@@ -199,31 +199,35 @@ describe('operator console container runtime catalog', () => {
     });
   });
 
-  it('shares one verified plugin catalog across concurrent bulk controls and reloads it for the next request', async () => {
+  it('verifies only the requested plugin once across concurrent controls and observes later removal', async () => {
     const db = fakeDb({
       pluginInstallations: [{
         pluginId: 'official.piwigo-gallery',
         packageManifestJson: JSON.parse(readFileSync(path.resolve('.cache/official-plugin-tests/piwigo-gallery/wa-plugin.json'), 'utf8'))
+      }, {
+        pluginId: 'official.community-events',
+        packageManifestJson: JSON.parse(readFileSync(path.resolve('.cache/official-plugin-tests/community-events/wa-plugin.json'), 'utf8'))
       }]
     });
     const { service } = fixture({ db });
     const descriptor = await service.getControlDescriptor('plugin.official.piwigo-gallery.maxFileBytes');
-    const load = vi.spyOn(PluginRuntimeLoader.prototype, 'loadPlugins');
+    const load = vi.spyOn(PluginRuntimeLoader.prototype, 'loadInstallation');
     const read = service.createReadSession(SELECTED_RUNTIME);
 
     const values = await Promise.all(Array.from({ length: 8 }, () => read(descriptor)));
     expect(load).toHaveBeenCalledTimes(1);
+    expect(load.mock.calls[0]?.[0].pluginId).toBe('official.piwigo-gallery');
     expect(values[0]?.effectiveValue).toBeTypeOf('number');
     expect(values.every((value) => value.effectiveValue === values[0]?.effectiveValue)).toBe(true);
 
     db.state.pluginInstallations[0]!.status = 'REMOVED';
     const nextRead = service.createReadSession(SELECTED_RUNTIME);
     const afterRemoval = await nextRead(descriptor);
-    expect(load).toHaveBeenCalledTimes(2);
+    expect(load).toHaveBeenCalledTimes(1);
     expect(afterRemoval.effectiveValue).toBeUndefined();
   }, 30_000);
 
-  it('retries a failed runtime catalog in a new controls request', async () => {
+  it('retries a failed plugin verification in a new controls request', async () => {
     const db = fakeDb({
       pluginInstallations: [{
         pluginId: 'official.piwigo-gallery',
@@ -232,7 +236,7 @@ describe('operator console container runtime catalog', () => {
     });
     const { service } = fixture({ db });
     const descriptor = await service.getControlDescriptor('plugin.official.piwigo-gallery.maxFileBytes');
-    const load = vi.spyOn(PluginRuntimeLoader.prototype, 'loadPlugins').mockRejectedValueOnce(new Error('Temporary load failure'));
+    const load = vi.spyOn(PluginRuntimeLoader.prototype, 'loadInstallation').mockRejectedValueOnce(new Error('Temporary load failure'));
     const read = service.createReadSession(SELECTED_RUNTIME);
 
     await Promise.all([read(descriptor), read(descriptor)]);
@@ -241,6 +245,26 @@ describe('operator console container runtime catalog', () => {
     expect(load).toHaveBeenCalledTimes(2);
     expect(retried.effectiveValue).toBeTypeOf('number');
   }, 30_000);
+
+  it('restores the read-only Events panel only while its installed plugin declares the scoped events operation', async () => {
+    const metadata = JSON.parse(readFileSync(path.resolve('.cache/official-plugin-tests/community-events/wa-plugin.json'), 'utf8'));
+    const db = fakeDb({ pluginInstallations: [{ pluginId: 'official.community-events', packageManifestJson: metadata }] });
+    const { service } = fixture({ db });
+    const descriptor = await service.getControlDescriptor('plugin.official.community-events.eventsPanel');
+
+    expect(descriptor).toMatchObject({
+      label: 'Events', configurable: false, storage: { kind: 'internal' },
+      ui: { builderId: 'official.community-events.events.v1', builderEndpoints: {
+        state: '/api/v1/plugins/official.community-events/events/:scopeId'
+      } }
+    });
+    await expect(service.patchControl(descriptor.id, { ...SELECTED_RUNTIME, scopeId: 'scope-1', value: {} }))
+      .rejects.toThrow('not configurable');
+
+    metadata.consoleOperations = metadata.consoleOperations.filter((operation: { operationId: string }) =>
+      operation.operationId !== 'official.community-events.officialEventsForScope');
+    expect((await service.listControls()).some((control) => control.id === descriptor.id)).toBe(false);
+  });
 
   // These integrations rehash real signed packages before each runtime import.
   it('patches installed official plugin controls with verified installed manifests', async () => {

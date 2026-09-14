@@ -304,6 +304,25 @@ describe('PluginStoreService', () => {
     });
   });
 
+  it('loads only the selected console provider and excludes plugins being removed', async () => {
+    const store = createPluginDb();
+    addPluginStoreDbModels(store);
+    for (const pluginId of ['official.community-events', 'official.piwigo-gallery']) {
+      store.pluginInstallations.push(installedPlugin(pluginId, officialPluginInstallation(pluginId)));
+    }
+    const load = vi.spyOn(PluginRuntimeLoader.prototype, 'loadInstallation');
+    const service = new PluginStoreService(store.db, config({ PLUGIN_OFFICIAL_REGISTRY_URL: officialCatalogPath() }));
+    const context = { whatsAppAccountId: 'test-bot', runtimeBindingId: 'test-binding' };
+    const provider = await service.consolePlugin('official.community-events', context);
+
+    expect(provider?.source.plugin.manifest.pluginId).toBe('official.community-events');
+    expect(provider?.manager).toBeInstanceOf(PluginManager);
+    expect(load.mock.calls.map(([installation]) => installation.pluginId)).toEqual(['official.community-events']);
+    store.pluginInstallations[0]!.status = 'REMOVING';
+    expect(await service.consolePlugin('official.community-events', context)).toBeUndefined();
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
   it('enables an official plugin using its installed signed package manifest', async () => {
     const store = createPluginDb();
     addPluginStoreDbModels(store);

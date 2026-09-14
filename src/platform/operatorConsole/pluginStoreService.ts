@@ -1,3 +1,4 @@
+import { loadConsolePluginSource } from './consolePluginSource';
 import {
   PluginInstallationStatus,
   type PluginInstallation,
@@ -543,9 +544,12 @@ export class PluginStoreService {
   async consolePlugin(pluginId: string, context: PluginStoreRuntimeContext): Promise<{ source: LoadedPluginRecord; manager: PluginManager } | undefined> {
     await this.migrateOfficialPluginIds(context);
     const selectedConfig = this.configForContext(context);
-    const runtime = await this.loadRuntimeCatalog(context, selectedConfig);
-    const source = runtime.loadedPluginSources.find(candidate => candidate.plugin.manifest.pluginId === pluginId);
-    return source ? { source, manager: await this.managerForCatalog(runtime, selectedConfig) } : undefined;
+    const source = await loadConsolePluginSource(this.db, selectedConfig, pluginId);
+    if (!source) return undefined;
+    const runtime: RuntimeCatalog = {
+      manifests: [source.plugin.manifest], loadedPluginSources: [source], pluginSources: [source], skipped: []
+    };
+    return { source, manager: await this.managerForCatalog(runtime, selectedConfig) };
   }
 
   private async pluginRuntimeActivationSummary(

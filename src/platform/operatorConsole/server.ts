@@ -36,7 +36,8 @@ const operatorConsoleControlParamsSchema = z.object({
 
 const operatorConsoleControlQuerySchema = z.object({
   runtimeBindingId: z.string().min(1).optional(),
-  scopeId: z.string().min(1).optional()
+  scopeId: z.string().min(1).optional(),
+  pluginId: z.string().trim().min(1).max(160).optional()
 });
 
 const FRONTEND_BUILD_METADATA_FILE = 'operator-console-build.json';
@@ -259,7 +260,7 @@ function createControlReadCoordinator(catalog: ControlCatalogService) {
   let generation = 0;
 
   const read = (query: OperatorConsoleControlQuery): Promise<{ controls: OperatorConsoleControlValue[] }> => {
-    const key = JSON.stringify([query.runtimeBindingId ?? null, query.scopeId ?? null]);
+    const key = JSON.stringify([query.runtimeBindingId ?? null, query.scopeId ?? null, query.pluginId ?? null]);
     const now = Date.now();
     for (const [cachedKey, cached] of successful) {
       if (cached.expiresAt <= now) successful.delete(cachedKey);
@@ -276,7 +277,14 @@ function createControlReadCoordinator(catalog: ControlCatalogService) {
     const scheduledGeneration = generation;
     const scheduled = queue.then(async () => {
       const descriptors = (await catalog.listControls())
-        .filter((control) => query.runtimeBindingId || !controlRequiresRuntime(control));
+        .filter((control) => query.runtimeBindingId || !controlRequiresRuntime(control))
+        .filter((control) => !query.pluginId || (
+          control.plane === 'plugin-scope-config' && (
+            control.storage.kind === 'plugin-scope-config'
+              ? control.storage.pluginId === query.pluginId
+              : control.id.startsWith(`plugin.${query.pluginId}.`)
+          )
+        ));
       const readControl = catalog.createReadSession(query);
       const controls: OperatorConsoleControlValue[] = [];
       for (let offset = 0; offset < descriptors.length; offset += CONTROL_READ_BATCH_SIZE) {

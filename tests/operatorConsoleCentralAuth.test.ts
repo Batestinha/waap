@@ -307,6 +307,40 @@ describe('operator-console central authorization boundary', () => {
     expect(maximumActiveReads).toBe(4);
   });
 
+  it('reads only the selected plugin controls and keeps their cache separate', async () => {
+    const descriptors = [
+      { id: 'plugin.vendor.alpha.option', plane: 'plugin-scope-config', storage: { kind: 'plugin-scope-config', pluginId: 'vendor.alpha' } },
+      { id: 'plugin.vendor.alpha.panel', plane: 'plugin-scope-config', storage: { kind: 'internal' } },
+      { id: 'plugin.vendor.beta.option', plane: 'plugin-scope-config', storage: { kind: 'plugin-scope-config', pluginId: 'vendor.beta' } },
+      { id: 'bootstrap.option', plane: 'compose-bootstrap', storage: { kind: 'compose-env' } }
+    ];
+    const readControl = vi.fn(async (descriptor) => ({ descriptor }));
+    const controlCatalog = {
+      listControls: vi.fn(async () => descriptors), createReadSession: vi.fn(() => readControl),
+      catalog: vi.fn(async () => ({})), search: vi.fn(async () => ({})), getActionDescriptor: vi.fn()
+    };
+    const server = testServer(testConfig(), vi.fn(async () => projectionResponse(canonicalOrigin)) as typeof fetch,
+      Date.now, controlCatalog as never);
+    const get = (pluginId: string) => server.inject({ method: 'GET',
+      url: '/api/v1/operator-console/controls?runtimeBindingId=runtime-1&scopeId=scope-1&pluginId=' + pluginId,
+      headers: authenticatedHeaders(canonicalOrigin) });
+    try {
+      const alpha = await get('vendor.alpha');
+      const beta = await get('vendor.beta');
+      const cachedAlpha = await get('vendor.alpha');
+      expect([alpha.statusCode, beta.statusCode, cachedAlpha.statusCode]).toEqual([200, 200, 200]);
+      expect(alpha.json().controls.map((control: { descriptor: { id: string } }) => control.descriptor.id))
+        .toEqual(['plugin.vendor.alpha.option', 'plugin.vendor.alpha.panel']);
+      expect(beta.json().controls.map((control: { descriptor: { id: string } }) => control.descriptor.id))
+        .toEqual(['plugin.vendor.beta.option']);
+      expect(cachedAlpha.json()).toEqual(alpha.json());
+      expect(readControl).toHaveBeenCalledTimes(3);
+      expect(controlCatalog.listControls).toHaveBeenCalledTimes(2);
+    } finally {
+      await server.close();
+    }
+  });
+
   it('rejects the retired alternate even when legacy bypass variables are present', async () => {
     const config = loadOperatorConsoleConfig({
       repoRoot: process.cwd(),

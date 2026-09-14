@@ -1,0 +1,45 @@
+import type { PluginPackageManifest } from '../../pluginRuntime/manager/pluginPackageManifest';
+import { defineControl } from './define';
+import type { ControlDescriptor } from './types';
+
+// Host-rendered panels are not config paths. Preserve their backend metadata when
+// an installed package declares the operation used by the existing console view.
+export function installedPluginPanelDescriptors(manifest: PluginPackageManifest): ControlDescriptor[] {
+  if (manifest.pluginId !== 'official.community-events' || !manifest.consoleOperations.some((operation) =>
+    operation.operationId === 'official.community-events.officialEventsForScope' && operation.access === 'read'
+  )) {
+    return [];
+  }
+  return [defineControl({
+    id: 'plugin.official.community-events.eventsPanel',
+    label: 'Events',
+    description: 'Published events recorded for this scope.',
+    plane: 'plugin-scope-config',
+    domain: 'plugin-management',
+    section: manifest.name,
+    order: 68,
+    visibility: 'bot_admin',
+    configurable: false,
+    storage: { kind: 'internal', reason: 'Scoped events are read from the plugin database; event actions use their audited endpoints.' },
+    schema: { type: 'object', properties: {} },
+    ui: {
+      widget: 'builder',
+      builderId: 'official.community-events.events.v1',
+      builderEndpoints: {
+        state: '/api/v1/plugins/official.community-events/events/:scopeId',
+        terminate: '/api/v1/plugins/official.community-events/events/:scopeId/:eventId/terminate',
+        retryCancellationCleanup: '/api/v1/plugins/official.community-events/events/:scopeId/:eventId/cancellation-cleanup/retry',
+        calendarHintReplay: '/api/v1/plugins/official.community-events/events/:scopeId/:eventId/calendar-hint/replay',
+        calendarDisposition: '/api/v1/plugins/official.community-events/events/:scopeId/:eventId/calendar',
+        calendarOwnership: '/api/v1/plugins/official.community-events/events/:scopeId/:eventId/calendar-ownership'
+      },
+      helpText: 'Published events recorded for this scope.'
+    },
+    restartRequirement: 'NO_RESTART',
+    dangerous: false,
+    sensitivity: { sensitive: false, redact: 'none' },
+    auditExemptReason: 'Panel rendering is read-only; event actions are audited by their endpoints.',
+    relatedCommandIds: ['/event list', '/event edit', '/event cancel'],
+    relatedActionIds: []
+  })];
+}

@@ -11,7 +11,7 @@ import { hasConfigPath, mergeConfigPaths, valueAtConfigPath } from '../../app/pl
 import { builderControlsFor, inlineBuilderControlsFor, OperatorControlBuilderHost } from '../../builders/OperatorControlBuilderHost';
 import type { OperatorControlBuilderSaveOptions } from '../../builders/operatorControlBuilderRegistry';
 import { ActionResultDrawer } from '../../components/ActionResultDrawer';
-import { AsyncBoundary, type AsyncState } from '../../components/AsyncState';
+import { AsyncBoundary } from '../../components/AsyncState';
 import { ResourceList } from '../../components/ResourceList';
 import { SchemaForm } from '../../components/SchemaForm';
 import { StatusTag } from '../../components/StatusTag';
@@ -763,15 +763,8 @@ function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; a
       stringValue(plugin.description)
     ].join(' ').toLowerCase().includes(normalizedQuery))
     : pluginRows;
-  const controls = useOptionalPageData<{ controls: ControlValueResponse[] }>(
-    scopeId && instances.length ? withQueryParams('/api/v1/operator-console/controls', { runtimeBindingId: props.runtimeBindingId, scopeId }) : null,
-    props.refreshKey,
-    props.onAuthLost
-  );
-  const controlsData = controls.data?.controls ?? null;
   return (
     <Space direction="vertical" size="middle" className="full-width">
-      <PluginControlsStatus state={controls} active={Boolean(scopeId && instances.length)} />
       {pluginRows.length >= 8 ? (
         <Input.Search
           allowClear
@@ -787,7 +780,6 @@ function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; a
           const instance = instances.find((candidate) => stringValue(candidate.pluginId) === pluginId);
           const enabled = instance?.enabled === true;
           const quotaRows = pluginQuotaRows(props.scope, pluginId);
-          const pluginControls = controlsData ? pluginScopeControls(controlsData, pluginId) : [];
           return (
             <article className="resource-list-item scope-plugin-row" key={pluginId || index}>
               <div className="scope-plugin-row-head">
@@ -799,13 +791,7 @@ function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; a
               </div>
               <Typography.Text type="secondary">
                 {instance
-                  ? controlsData
-                    ? pluginControls.length
-                      ? `${countLabel(pluginControls.length, 'registered control')}.`
-                      : 'No UI controls are registered for this plugin scope.'
-                    : controls.loading
-                      ? 'Loading plugin controls.'
-                      : 'Plugin controls are unavailable.'
+                  ? stringValue(plugin.description, 'Settings and tools for this scope.')
                   : 'Enable this plugin before editing scope config.'}
               </Typography.Text>
               <Space wrap>
@@ -824,8 +810,6 @@ function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; a
                     refreshKey={props.refreshKey}
                     onAuthLost={props.onAuthLost}
                     onChanged={props.onChanged}
-                    controls={controlsData}
-                    reloadControls={controls.reload}
                   />
                 ) : null}
               </Space>
@@ -836,25 +820,6 @@ function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; a
       {!pluginRows.length ? <Typography.Text type="secondary">No downloaded plugins are available.</Typography.Text> : null}
       {pluginRows.length && !visiblePluginRows.length ? <Typography.Text type="secondary">No matching plugins.</Typography.Text> : null}
     </Space>
-  );
-}
-
-function PluginControlsStatus(props: {
-  state: AsyncState<{ controls: ControlValueResponse[] }>;
-  active: boolean;
-}): ReactElement | null {
-  if (!props.active || !props.state.error) {
-    return null;
-  }
-  const stale = props.state.data !== null;
-  return (
-    <Alert
-      type={stale ? 'warning' : 'error'}
-      showIcon
-      message={stale ? 'Using last loaded plugin controls' : 'Unable to load plugin controls'}
-      description={props.state.error}
-      action={<Button size="small" icon={<RefreshCw size={14} />} onClick={props.state.reload}>Retry</Button>}
-    />
   );
 }
 
@@ -922,15 +887,22 @@ function PluginConfigDrawer(props: {
   refreshKey: number;
   onAuthLost: () => void;
   onChanged: () => void;
-  controls: ControlValueResponse[] | null;
-  reloadControls: () => void;
 }): ReactElement {
   const [open, setOpen] = useState(false);
+  const controls = useOptionalPageData<{ controls: ControlValueResponse[] }>(
+    open && props.pluginId && props.scopeId
+      ? withQueryParams('/api/v1/operator-console/controls', {
+        runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId, pluginId: props.pluginId
+      })
+      : null,
+    props.refreshKey,
+    props.onAuthLost
+  );
   return (
     <>
       <Button
         icon={<Settings size={15} />}
-        disabled={!props.controls || !props.pluginId || !props.scopeId}
+        disabled={!props.pluginId || !props.scopeId}
         onClick={() => setOpen(true)}
       >
         Configure
@@ -947,8 +919,11 @@ function PluginConfigDrawer(props: {
         width={980}
         destroyOnClose
       >
-        {props.controls
-          ? (
+        {controls.error && !controls.data ? (
+          <Alert type="error" showIcon message="Unable to load plugin controls" description={controls.error}
+            action={<Button icon={<RefreshCw size={14} />} onClick={controls.reload}>Retry</Button>} />
+        ) : <AsyncBoundary state={controls}>
+          {(data) => (
             <PluginConfigEditor
               pluginId={props.pluginId}
               scopeId={props.scopeId}
@@ -958,11 +933,11 @@ function PluginConfigDrawer(props: {
               refreshKey={props.refreshKey}
               onAuthLost={props.onAuthLost}
               onChanged={props.onChanged}
-              controls={props.controls}
-              reloadControls={props.reloadControls}
+              controls={data.controls}
+              reloadControls={controls.reload}
             />
-          )
-          : <Typography.Text type="secondary">Plugin controls are unavailable.</Typography.Text>}
+          )}
+        </AsyncBoundary>}
       </Drawer>
     </>
   );

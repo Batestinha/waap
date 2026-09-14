@@ -13,18 +13,19 @@ import { type AppConfig, loadConfig } from '../../config/runtimeConfig';
 import { GROUP_CONTROL_GOVERNOR_SETTING_KEY, validateRuntimeSettingValue } from '../../config/configModel';
 import { BotSettingsService } from '../../settings';
 import { BUNDLED_OFFICIAL_PLUGIN_CONTROLS } from '../../../plugins/official';
-import { BUNDLED_PLUGIN_SOURCES, getPluginManifest } from '../../pluginRuntime/registry';
+import { getPluginManifest } from '../../pluginRuntime/registry';
 import type { PluginManifest } from '../../pluginRuntime/manifest';
 import { PluginManager } from '../../pluginRuntime/manager/pluginManager';
-import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../../pluginRuntime/manager/pluginConfig';
+import { pluginManagerOptionsFromConfig } from '../../pluginRuntime/manager/pluginConfig';
 import { pluginPackageManifestSchema } from '../../pluginRuntime/manager/pluginPackageManifest';
-import { PluginRuntimeLoader } from '../../pluginRuntime/manager/pluginRuntimeLoader';
+import { loadConsolePluginSource } from '../consolePluginSource';
 import { PluginScopeResolver } from '../../pluginRuntime/runtime/pluginScopeResolver';
 import { defaultCommunityAnnouncementGroupWidForScope } from '../../governance/groups/communityAnnouncementDefaults';
 import { OperatorConsoleOperationsService } from '../operationsService';
 import { builtinActions } from './builtinActions';
 import { builtinControls } from './builtinControls';
 import { pluginPackageControlDescriptors } from './pluginPackageControls';
+import { installedPluginPanelDescriptors } from './installedPluginPanels';
 import type {
   ActionDescriptor,
   CatalogResponse,
@@ -63,9 +64,7 @@ interface ConfigurationActionState {
   rerunRequested: boolean;
 }
 
-interface PluginManifestReadSession {
-  runtime?: ReturnType<PluginRuntimeLoader['loadPlugins']>;
-}
+type PluginManifestReadSession = Map<string, Promise<PluginManifest | undefined>>;
 
 const PLATFORMS = [
   'compose-bootstrap',
@@ -155,9 +154,9 @@ export class ControlCatalogService {
     return this.readDescriptor(descriptor, context);
   }
 
-  /** Share one verified runtime catalog across a bulk read, never across requests or mutations. */
+  /** Verify each requested plugin once per read, never sharing manifests across requests or mutations. */
   createReadSession(context: ControlReadContext): (descriptor: ControlDescriptor) => Promise<ControlValueResponse> {
-    const session: PluginManifestReadSession = {};
+    const session: PluginManifestReadSession = new Map();
     return (descriptor) => this.readDescriptor(descriptor, context, session);
   }
 
@@ -869,6 +868,7 @@ export class ControlCatalogService {
           operatorConsole: packageManifest.data.operatorConsole,
           scopeClock: packageManifest.data.scopeClock
         }));
+        controls.push(...installedPluginPanelDescriptors(packageManifest.data));
       }
       return controls;
     } catch {
@@ -884,14 +884,18 @@ export class ControlCatalogService {
     if (!this.hasInstallationModel()) {
       return undefined;
     }
+    const existing = session?.get(pluginId);
+    if (existing) {
+      return existing;
+    }
+    const manifest = this.installedPluginManifest(pluginId);
+    session?.set(pluginId, manifest);
+    return manifest;
+  }
+
+  private async installedPluginManifest(pluginId: string): Promise<PluginManifest | undefined> {
     try {
-      const load = () => new PluginRuntimeLoader({
-        db: this.db,
-        bundledPlugins: BUNDLED_PLUGIN_SOURCES,
-        policy: pluginLoadPolicyFromConfig(this.appConfig)
-      }).loadPlugins();
-      const runtime = await (session ? session.runtime ??= load() : load());
-      return runtime.plugins.find((plugin) => plugin.manifest.pluginId === pluginId)?.manifest;
+      return (await loadConsolePluginSource(this.db, this.appConfig, pluginId))?.plugin.manifest;
     } catch {
       return undefined;
     }
