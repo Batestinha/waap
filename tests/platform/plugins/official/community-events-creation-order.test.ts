@@ -144,7 +144,7 @@ describe('Community Events final publication choice', () => {
     const profile = parseEventsConfig({}).eventProfiles[0]!;
     const definition = createEventFlowDefinition({ t, profiles: [profile], timezone: 'Europe/Lisbon', now });
     expect(definition.steps).not.toHaveProperty('event-poll-phase');
-    let state: FlowState = { currentStepId: definition.initialStepId, history: [], data: eventInitialFlowData([profile]) };
+    let state: FlowState = { currentStepId: definition.initialStepId, history: [], data: eventInitialFlowData([profile], undefined) };
     const answers = span === 'multi_day' ? ['2', 'Sintra', '2026-07-18', 'Bouldering', '2026-07-20', '.', '1'] : ['1', 'Sintra', '2026-07-18', '09:30', 'Bouldering', '1'];
     for (const answer of answers) {
       const restored = restoreEventFlowDefinition({ flowType: definition.flowType, t, profiles: [profile], timezone: 'Europe/Lisbon', initialData: JSON.parse(JSON.stringify(state.data)) });

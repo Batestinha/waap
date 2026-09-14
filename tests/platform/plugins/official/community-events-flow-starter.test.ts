@@ -86,7 +86,7 @@ describe('community-events creation flow starter', () => {
     const startInput = startFlowForIdentity.mock.calls[0]![0];
     expect(startInput.actorIdentityId).toBe('identity-creator');
     expect(startInput).not.toHaveProperty('message');
-    expect(startInput.initialData).toEqual({ profile: 'climbing' });
+    expect(startInput.initialData).toEqual({ __eventFlowVersion: 2, profile: 'climbing' });
     expect(fixture.registerCompletionHandlers).toHaveBeenCalledOnce();
   });
 
