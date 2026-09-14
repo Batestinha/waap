@@ -83,6 +83,8 @@ function OperatorConsoleApp(): ReactElement {
     setSelectedRuntimeBindingIdState(runtimeBindingId.trim());
   }, []);
 
+  const onAuthLost = useCallback(() => setAuthenticated(false), []);
+
   const reloadRuntimeContext = useCallback(async () => {
     if (authenticated !== true) {
       return;
@@ -155,17 +157,6 @@ function OperatorConsoleApp(): ReactElement {
     };
   }, [reloadBootstrap]);
 
-  const reloadPrivateManifest = useCallback(async () => {
-    if (authenticated !== true) {
-      return;
-    }
-    try {
-      setManifest(await api<OperatorConsoleManifest>('/api/v1/operator-console/manifest'));
-    } catch (error) {
-      setBootstrapError(errorMessage(error));
-    }
-  }, [authenticated]);
-
   useEffect(() => onFrontendStale(() => {
     notification.warning({
       key: FRONTEND_UPDATE_NOTIFICATION_KEY,
@@ -196,12 +187,11 @@ function OperatorConsoleApp(): ReactElement {
 
   useEffect(() => {
     if (authenticated === true) {
-      void reloadPrivateManifest();
       void reloadRuntimeContext();
       return;
     }
     setRuntimeContext(null);
-  }, [authenticated, reloadPrivateManifest, reloadRuntimeContext]);
+  }, [authenticated, reloadRuntimeContext]);
 
   useEffect(() => {
     try { window.localStorage.setItem(RUNTIME_SELECTION_STORAGE_KEY, selectedRuntimeBindingId); } catch { /* Storage may be disabled. */ }
@@ -281,7 +271,7 @@ function OperatorConsoleApp(): ReactElement {
           <Routes>
             <Route path="/" element={<Navigate to={defaultPage ? routeForPage(defaultPage) : '/'} replace />} />
             <Route path="/login" element={<Navigate to={defaultPage ? routeForPage(defaultPage) : '/'} replace />} />
-            <Route path="*" element={<PageRouter manifest={manifest} pages={pages} refreshKey={refreshKey} runtimeContext={runtimeSelection} onAuthLost={() => setAuthenticated(false)} />} />
+            <Route path="*" element={<PageRouter manifest={manifest} pages={pages} refreshKey={refreshKey} runtimeContext={runtimeSelection} onAuthLost={onAuthLost} />} />
           </Routes>
         </WhatsAppWebOverlayProvider>
       </OperatorLayout>

@@ -45,6 +45,7 @@ const FRONTEND_BUILD_REQUEST_HEADER = 'x-operator-console-frontend-build-id';
 const FRONTEND_BUILD_RESPONSE_HEADER = 'x-operator-console-served-frontend-build-id';
 const FRONTEND_STALE_RESPONSE_HEADER = 'x-operator-console-frontend-stale';
 const CONTROL_READ_BATCH_SIZE = 4;
+const CONTROL_READ_CONCURRENCY = 2;
 const CONTROL_READ_SUCCESS_TTL_MS = 30_000;
 const CONTROL_READ_CACHE_MAX_ENTRIES = 16;
 
@@ -256,7 +257,19 @@ function createControlReadCoordinator(catalog: ControlCatalogService) {
     expiresAt: number;
     value: { controls: OperatorConsoleControlValue[] };
   }>();
-  let queue: Promise<void> = Promise.resolve();
+  let running = 0;
+  const waiting: Array<() => void> = [];
+  const schedule = <T>(run: () => Promise<T>): Promise<T> => new Promise((resolve, reject) => {
+    const start = () => {
+      running += 1;
+      void run().then(resolve, reject).finally(() => {
+        running -= 1;
+        waiting.shift()?.();
+      });
+    };
+    if (running < CONTROL_READ_CONCURRENCY) start();
+    else waiting.push(start);
+  });
   let generation = 0;
 
   const read = (query: OperatorConsoleControlQuery): Promise<{ controls: OperatorConsoleControlValue[] }> => {
@@ -275,7 +288,7 @@ function createControlReadCoordinator(catalog: ControlCatalogService) {
     }
 
     const scheduledGeneration = generation;
-    const scheduled = queue.then(async () => {
+    const scheduled = schedule(async () => {
       const descriptors = (await catalog.listControls())
         .filter((control) => query.runtimeBindingId || !controlRequiresRuntime(control))
         .filter((control) => !query.pluginId || (
@@ -306,7 +319,6 @@ function createControlReadCoordinator(catalog: ControlCatalogService) {
       }
       return value;
     });
-    queue = scheduled.then(() => undefined, () => undefined);
     inFlight.set(key, scheduled);
     const clear = () => {
       if (inFlight.get(key) === scheduled) {

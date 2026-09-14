@@ -4,7 +4,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppConfig } from '../src/platform/config/runtimeConfig';
-import { PluginStoreService } from '../src/platform/operatorConsole/pluginStoreService';
+import { CONSOLE_REGISTRY_CACHE_TTL_MS, PluginStoreService } from '../src/platform/operatorConsole/pluginStoreService';
 import { piwigoGalleryManifest } from '../.cache/official-plugin-tests/piwigo-gallery/src/manifest';
 import { PluginManager } from '../src/platform/pluginRuntime/manager/pluginManager';
 import { PluginRuntimeLoader } from '../src/platform/pluginRuntime/manager/pluginRuntimeLoader';
@@ -41,6 +41,73 @@ describe('PluginStoreService', () => {
     expect(instanceRead).toHaveBeenCalledWith(expect.objectContaining({ where: { scope: { whatsAppAccountId: 'account-1' } } }));
     expect(runtimeLoad).not.toHaveBeenCalled();
     expect(registryRead).not.toHaveBeenCalled();
+  });
+
+  it('keeps overview and store reads independent of runtime loading and definition writes', async () => {
+    const store = createPluginDb();
+    addPluginStoreDbModels(store);
+    store.pluginInstallations.push(installedPlugin('vendor.installed'));
+    const runtimeLoad = vi.spyOn(PluginRuntimeLoader.prototype, 'loadPlugins').mockRejectedValue(new Error('Must not load'));
+    const packageLoad = vi.spyOn(PluginRuntimeLoader.prototype, 'loadInstallation').mockRejectedValue(new Error('Must not execute'));
+    const sync = vi.spyOn(PluginManager.prototype, 'syncDefinitions').mockRejectedValue(new Error('Must not sync'));
+    const service = new PluginStoreService(store.db, config());
+    const responses = await Promise.all([service.getStore(), service.getStore(), service.getStore()]);
+    for (const response of responses) {
+      expect(response.plugins).toContainEqual(expect.objectContaining({ pluginId: 'vendor.installed', installed: true }));
+    }
+    expect(runtimeLoad).not.toHaveBeenCalled();
+    expect(packageLoad).not.toHaveBeenCalled();
+    expect(sync).not.toHaveBeenCalled();
+  });
+
+  it('coalesces registry reads, serves stale metadata during refresh, and forces explicit checks', async () => {
+    const store = createPluginDb();
+    addPluginStoreDbModels(store);
+    let now = 1_000;
+    let release!: (response: Response) => void;
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(() => new Promise((resolve) => { release = resolve; }));
+    const service = new PluginStoreService(store.db, config({ PLUGIN_OFFICIAL_REGISTRY_URL: 'https://registry.example.test/index.json' }), {
+      fetchImpl, now: () => now
+    });
+    const reads = [service.getStore(), service.getStore()];
+    await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(1));
+    expect((fetchImpl.mock.calls[0]![1]?.signal as AbortSignal).aborted).toBe(false);
+    release(new Response(JSON.stringify(registryIndex('vendor.first'))));
+    await Promise.all(reads);
+    await service.getStore();
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+
+    now += CONSOLE_REGISTRY_CACHE_TTL_MS + 1;
+    const stale = await service.getStore();
+    expect(stale.plugins.some((plugin) => plugin.pluginId === 'vendor.first')).toBe(true);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    const checked = service.checkRegistrySource('official');
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    release(new Response(JSON.stringify(registryIndex('vendor.second'))));
+    await checked;
+    expect((await service.getStore()).plugins.some((plugin) => plugin.pluginId === 'vendor.second')).toBe(true);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+
+    fetchImpl.mockResolvedValueOnce(new Response('unavailable', { status: 503 }));
+    const failed = await service.checkRegistrySource('official');
+    expect(failed.status.ok).toBe(false);
+    const fallback = await service.getStore();
+    expect(fallback.plugins.some((plugin) => plugin.pluginId === 'vendor.second')).toBe(true);
+    expect(fallback.registries[0]?.ok).toBe(false);
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+  });
+
+  it('loads only the requested plugin for store detail', async () => {
+    const store = createPluginDb();
+    addPluginStoreDbModels(store);
+    store.pluginInstallations.push(installedPlugin('vendor.selected'), installedPlugin('vendor.unrelated'));
+    const runtimeLoad = vi.spyOn(PluginRuntimeLoader.prototype, 'loadPlugins').mockRejectedValue(new Error('Must not load everything'));
+    const packageLoad = vi.spyOn(PluginRuntimeLoader.prototype, 'loadInstallation').mockResolvedValue(undefined);
+    const service = new PluginStoreService(store.db, config());
+    const response = await service.getPlugin('vendor.selected');
+    expect(response.plugin?.pluginId).toBe('vendor.selected');
+    expect(runtimeLoad).not.toHaveBeenCalled();
+    expect(packageLoad.mock.calls.map(([installation]) => installation.pluginId)).toEqual(['vendor.selected']);
   });
 
   it('merges bundled, installed, and registry plugins while isolating registry failures', async () => {

@@ -53,6 +53,10 @@ import { PluginRuntimeRevisionService } from '../pluginRuntime/runtime/pluginRun
 type RegistrySourceType = 'official' | 'bootstrap' | 'custom';
 type SourceSummary = 'bundled' | 'registry' | 'installed-only' | 'mixed';
 
+export const CONSOLE_REGISTRY_CACHE_TTL_MS = 5 * 60_000;
+const CONSOLE_REGISTRY_FAILURE_TTL_MS = 30_000;
+const CONSOLE_REGISTRY_TIMEOUT_MS = 5_000;
+
 export interface OperatorConsoleRegistrySource {
   id: string;
   type: RegistrySourceType;
@@ -176,6 +180,8 @@ interface RuntimeCatalog {
 
 export interface PluginStoreServiceDeps {
   coordinatePluginRemoval?: PluginRemovalCoordinator | undefined;
+  fetchImpl?: typeof fetch | undefined;
+  now?: (() => number) | undefined;
 }
 
 export interface PluginStoreRuntimeContext {
@@ -186,6 +192,11 @@ export interface PluginStoreRuntimeContext {
 export class PluginStoreService {
   private readonly audit: PrismaAuditLogger;
   private bundledDefinitionsSynced = false;
+  private readonly registryReads = new Map<string, {
+    expiresAt: number;
+    result?: RegistryLoadResult;
+    pending?: Promise<RegistryLoadResult> | undefined;
+  }>();
 
   constructor(
     private readonly db: PrismaClient = prisma,
@@ -220,16 +231,15 @@ export class PluginStoreService {
   }
 
   async getStore(context?: PluginStoreRuntimeContext | undefined): Promise<PluginStoreResponse> {
-    await this.migrateOfficialPluginIds(context);
-    await this.syncBundledDefinitions();
-    const [registries, installations, instances, runtime, runtimeActivation] = await Promise.all([
+    // Browsing metadata must not execute or re-hash every installed package.
+    // Installation/activation and selected-plugin execution retain their trust checks.
+    const [registries, installations, instances, runtimeActivation] = await Promise.all([
       this.loadRegistryIndexes(),
       this.activeInstallations(),
       this.db.pluginInstance.findMany({
         ...(context ? { where: { scope: { whatsAppAccountId: context.whatsAppAccountId } } } : {}),
         orderBy: [{ pluginId: 'asc' }, { scopeId: 'asc' }]
       }),
-      this.loadRuntimeCatalog(context),
       this.pluginRuntimeActivationSummary(context)
     ]);
     return {
@@ -239,7 +249,7 @@ export class PluginStoreService {
       registries: registries.map((entry) => entry.status),
       plugins: buildPluginRows({
         bundledManifests: BUNDLED_PLUGINS.map((plugin) => plugin.manifest),
-        runtimeManifests: runtime.manifests,
+        runtimeManifests: [],
         registryIndexes: registries.flatMap((entry) => entry.index ? [entry.index] : []),
         installations,
         instances,
@@ -247,14 +257,20 @@ export class PluginStoreService {
       }),
       installations,
       instances: instances as unknown as Array<Record<string, unknown>>,
-      skippedRuntimePlugins: runtime.skipped,
+      skippedRuntimePlugins: this.unavailableInstalledPlugins(installations, context),
       runtimeActivation
     };
   }
 
   async getPlugin(pluginId: string, context?: PluginStoreRuntimeContext | undefined) {
     const store = await this.getStore(context);
-    const manager = await this.createPluginManager(context);
+    const selectedConfig = this.configForContext(context);
+    const source = await loadConsolePluginSource(this.db, selectedConfig, pluginId);
+    const sources = source ? [source] : [];
+    const manager = await this.managerForCatalog({
+      manifests: sources.map((entry) => entry.plugin.manifest),
+      loadedPluginSources: sources, pluginSources: sources, skipped: []
+    }, selectedConfig);
     const row = store.plugins.find((candidate) => candidate.pluginId === pluginId);
     const registryLoads = await this.loadRegistryIndexes();
     const versions = registryVersions(
@@ -272,8 +288,7 @@ export class PluginStoreService {
     }));
     const installation = store.installations.find((candidate) => candidate.pluginId === pluginId);
     const packageManifest = installation ? parsePackageManifest(installation) : undefined;
-    const runtime = await this.loadRuntimeCatalog(context);
-    const runtimeManifest = runtime.manifests.find((manifest) => manifest.pluginId === pluginId);
+    const runtimeManifest = source?.plugin.manifest;
     const enabledScopes = store.instances
       .filter((instance) => instance.pluginId === pluginId && instance.enabled === true)
       .map((instance) => instance.scopeId);
@@ -292,7 +307,9 @@ export class PluginStoreService {
         ? await this.removalStatus(installation)
         : null,
       safetyReview: safetyReview(row, installation, packageManifest),
-      skippedRuntimePlugins: runtime.skipped.filter((entry) => entry.pluginId === pluginId)
+      skippedRuntimePlugins: installation?.status === PluginInstallationStatus.INSTALLED && !source
+        ? [{ pluginId, reason: 'The installed plugin could not be verified or loaded.' }]
+        : store.skippedRuntimePlugins.filter((entry) => entry.pluginId === pluginId)
     };
   }
 
@@ -677,6 +694,10 @@ export class PluginStoreService {
 
   private async loadRegistryIndexes(): Promise<RegistryLoadResult[]> {
     const sources = await this.registrySources();
+    const keys = new Set(sources.map((source) => this.registryReadKey(source)));
+    for (const key of this.registryReads.keys()) {
+      if (!keys.has(key)) this.registryReads.delete(key);
+    }
     const results: RegistryLoadResult[] = [];
     for (const source of sources) {
       results.push(await this.loadRegistryIndexForSource(source, false));
@@ -697,9 +718,46 @@ export class PluginStoreService {
         }
       };
     }
-    const checkedAt = new Date();
+    const key = this.registryReadKey(source);
+    const now = this.deps.now?.() ?? Date.now();
+    let cached = this.registryReads.get(key);
+    if (!cached) {
+      cached = { expiresAt: 0 };
+      this.registryReads.set(key, cached);
+    }
+    if (!force && cached.result && cached.expiresAt > now) return cached.result;
+    let pending = cached.pending;
+    if (!pending) {
+      const entry = cached;
+      pending = this.readRegistryIndexForSource(source).then((result) => {
+        // Retain last-known metadata during a registry outage, while reporting its error.
+        entry.result = !result.index && entry.result?.index
+          ? { ...result, index: entry.result.index } : result;
+        entry.expiresAt = (this.deps.now?.() ?? Date.now())
+          + (result.status.ok ? CONSOLE_REGISTRY_CACHE_TTL_MS : CONSOLE_REGISTRY_FAILURE_TTL_MS);
+        return entry.result;
+      }).finally(() => { entry.pending = undefined; });
+      entry.pending = pending;
+    }
+    if (!force && cached.result) {
+      void pending.catch(() => undefined);
+      return cached.result;
+    }
+    return pending;
+  }
+
+  private registryReadKey(source: OperatorConsoleRegistrySource): string {
+    return JSON.stringify([source.id, source.url, source.enabled, source.mutable, source.name, source.trustLabel]);
+  }
+
+  private async readRegistryIndexForSource(source: OperatorConsoleRegistrySource): Promise<RegistryLoadResult> {
+    const checkedAt = new Date(this.deps.now?.() ?? Date.now());
     try {
-      const index = await loadPluginRegistryIndex(source.url);
+      const index = await loadPluginRegistryIndex(source.url, {
+        fetchImpl: (input, init) => (this.deps.fetchImpl ?? fetch)(input, {
+          ...init, signal: AbortSignal.timeout(CONSOLE_REGISTRY_TIMEOUT_MS)
+        })
+      });
       const status: OperatorConsoleRegistryStatus = {
         ...source,
         ok: true,
@@ -751,6 +809,22 @@ export class PluginStoreService {
         status: { in: [PluginInstallationStatus.INSTALLED, PluginInstallationStatus.REMOVING] }
       },
       orderBy: [{ pluginId: 'asc' }, { installedAt: 'desc' }]
+    });
+  }
+
+  private unavailableInstalledPlugins(installations: PluginInstallation[], context?: PluginStoreRuntimeContext) {
+    const policy = pluginLoadPolicyFromConfig(this.configForContext(context));
+    const seen = new Set<string>();
+    return installations.flatMap((installation) => {
+      if (seen.has(installation.pluginId)) return [];
+      seen.add(installation.pluginId);
+      if (installation.status !== PluginInstallationStatus.INSTALLED) return [];
+      const manifest = parsePackageManifest(installation);
+      const reason = !manifest ? 'Installed plugin package metadata is invalid.'
+        : !installationCompatible(installation, manifest) ? 'Installed plugin is incompatible with this core API.'
+        : !isTrustLevelLoadable(installation.trustLevel, policy) ? 'Installed plugin is disabled by its trust policy.'
+        : null;
+      return reason ? [{ pluginId: installation.pluginId, reason }] : [];
     });
   }
 

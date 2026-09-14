@@ -4701,10 +4701,12 @@ describe('operator console', () => {
     expect(app).toContain('function LoginPage');
     expect(app).toContain('/api/v1/auth/login');
     expect(app).toContain('/api/v1/auth/logout');
-    expect(app).toContain('window.location.replace(centralLoginUrl(returnTo))');
+    expect(app).toContain("autoSignIn('/api')");
+    expect(app).toContain('window.location.replace(loginUrl(prefix, locale))');
     expect(app).toContain("new URLSearchParams(window.location.search).get('signedOut') === '1'");
-    expect(app).toContain("redirectTo: '/login?signedOut=1'");
-    expect(app).toContain('Opening the secure Topomare session…');
+    expect(app).toContain("api<{ logoutUrl: string }>('/api/v1/auth/logout/workspace'");
+    expect(app).toContain('window.location.assign(logoutUrl)');
+    expect(app).toContain('Checking access…');
     expect(app).toContain('x-topomare-csrf');
     expect(app).not.toContain("'/api/v1/auth/session'");
     expect(app).toContain('BrowserRouter');

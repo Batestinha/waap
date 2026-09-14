@@ -307,6 +307,47 @@ describe('operator-console central authorization boundary', () => {
     expect(maximumActiveReads).toBe(4);
   });
 
+  it('allows another scope to load while one control read is slow, with bounded request concurrency', async () => {
+    const releases = new Map<string, () => void>();
+    let active = 0;
+    let maximum = 0;
+    const controlCatalog = {
+      listControls: vi.fn(async () => [{ id: 'control' }]),
+      createReadSession: vi.fn((query: { scopeId: string }) => async (descriptor: unknown) => {
+        active += 1;
+        maximum = Math.max(maximum, active);
+        await new Promise<void>((resolve) => releases.set(query.scopeId, resolve));
+        active -= 1;
+        return { descriptor, value: query.scopeId };
+      }),
+      catalog: vi.fn(async () => ({})), search: vi.fn(async () => ({})), getActionDescriptor: vi.fn()
+    };
+    const server = testServer(testConfig(), vi.fn(async () => projectionResponse(canonicalOrigin)) as typeof fetch,
+      Date.now, controlCatalog as never);
+    const get = (scopeId: string) => server.inject({ method: 'GET',
+      url: '/api/v1/operator-console/controls?runtimeBindingId=runtime-1&scopeId=' + scopeId,
+      headers: authenticatedHeaders(canonicalOrigin) }).then((response) => response);
+    const slow = get('slow');
+    await vi.waitFor(() => expect(releases.has('slow')).toBe(true));
+    const fast = get('fast');
+    const queued = get('queued');
+    try {
+      await vi.waitFor(() => expect(releases.has('fast')).toBe(true));
+      expect(releases.has('queued')).toBe(false);
+      releases.get('fast')!();
+      expect((await fast).statusCode).toBe(200);
+      await vi.waitFor(() => expect(releases.has('queued')).toBe(true));
+      expect(maximum).toBe(2);
+      releases.get('queued')!();
+      expect((await queued).statusCode).toBe(200);
+      releases.get('slow')!();
+      expect((await slow).statusCode).toBe(200);
+    } finally {
+      for (const release of releases.values()) release();
+      await server.close();
+    }
+  });
+
   it('reads only the selected plugin controls and keeps their cache separate', async () => {
     const descriptors = [
       { id: 'plugin.vendor.alpha.option', plane: 'plugin-scope-config', storage: { kind: 'plugin-scope-config', pluginId: 'vendor.alpha' } },

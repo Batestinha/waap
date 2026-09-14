@@ -32,6 +32,8 @@ export async function operatorNotificationSnapshot(deps: OperatorConsoleOverview
     deps.accountRuntimes.launcherState(), deps.operations.databaseStatus(), deps.operations.pluginStoreOverview()
   ]);
   const result: OperatorNotificationSnapshot = { incidents: [], completeDomains: [], stoppedByOperator: [], startedByOperator: [] };
+  const skippedPlugins = new Map<string, string>();
+  let runtimePluginsComplete = launcher.status === 'fulfilled';
   if (database.status === 'fulfilled') {
     result.incidents.push(...databaseIncidents(database.value));
     result.completeDomains.push('database');
@@ -46,6 +48,13 @@ export async function operatorNotificationSnapshot(deps: OperatorConsoleOverview
       if (lifecycle?.action === 'stop' && (lifecycle.status === 'succeeded' || lifecycle.status === 'pending')) result.stoppedByOperator.push(runtime.runtimeBindingId);
       if (runtime.bot.running || (lifecycle && lifecycle.action !== 'stop')) result.startedByOperator.push(runtime.runtimeBindingId);
       const state = overviewRuntime(runtime, connection, launcher.value);
+      if (runtime.bot.running) {
+        const pluginRuntime = 'connection' in connection ? connection.connection.runtimeStatus?.pluginRuntime : undefined;
+        if (!pluginRuntime) runtimePluginsComplete = false;
+        for (const skipped of pluginRuntime?.skippedPlugins ?? []) {
+          skippedPlugins.set(skipped.pluginId, skipped.reason);
+        }
+      }
       // A configured but never-started runtime is not an outage.
       if (!state.running && !state.lastReadyAt && !runtime.bot.exit?.code && !runtime.settings.startOnOperatorConsoleBoot) return null;
       if (state.running && !state.bridgeReachable) {
@@ -64,7 +73,7 @@ export async function operatorNotificationSnapshot(deps: OperatorConsoleOverview
     result.incidents.push(...whatsappAccountIncidents(launcher.value));
   }
   if (store.status === 'fulfilled') {
-    result.completeDomains.push('plugins');
+    if (runtimePluginsComplete) result.completeDomains.push('plugins');
     const data = record(store.value);
     for (const raw of array(data.plugins)) {
       const plugin = record(raw);
@@ -86,8 +95,11 @@ export async function operatorNotificationSnapshot(deps: OperatorConsoleOverview
     for (const raw of array(data.skippedRuntimePlugins)) {
       const plugin = record(raw);
       const id = stringValue(plugin.pluginId, 'unknown');
-      result.incidents.push({ id: `plugin-skipped:${id}`, severity: 'warning', domain: 'plugins', title: 'Plugin could not start', detail: stringValue(plugin.reason, 'The runtime skipped this plugin.'), primaryLabel: id, referenceId: id, actions: [pluginsAction()] });
+      skippedPlugins.set(id, stringValue(plugin.reason, 'The runtime skipped this plugin.'));
     }
+  }
+  for (const [id, reason] of skippedPlugins) {
+    result.incidents.push({ id: `plugin-skipped:${id}`, severity: 'warning', domain: 'plugins', title: 'Plugin could not start', detail: reason, primaryLabel: id, referenceId: id, actions: [pluginsAction()] });
   }
   return result;
 }
@@ -138,7 +150,17 @@ export function buildOperatorConsoleOverview(input: {
   const runtimes = input.launcher.runtimes.map((runtime) =>
     overviewRuntime(runtime, connectionByEnvFile.get(runtime.envFile), input.launcher)
   );
-  const plugins = overviewPlugins(input.pluginStore);
+  const store = record(input.pluginStore);
+  const skippedPlugins = new Map(array(store.skippedRuntimePlugins).map((entry) => {
+    const skipped = record(entry);
+    return [stringValue(skipped.pluginId), skipped] as const;
+  }));
+  for (const { connection } of input.connections) {
+    for (const skipped of connection?.runtimeStatus?.pluginRuntime?.skippedPlugins ?? []) {
+      skippedPlugins.set(skipped.pluginId, skipped);
+    }
+  }
+  const plugins = overviewPlugins({ ...store, skippedRuntimePlugins: [...skippedPlugins.values()] });
   const incidents = [
     ...databaseIncidents(input.database),
     ...runtimeIncidents(runtimes),

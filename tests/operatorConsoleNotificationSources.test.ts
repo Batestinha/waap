@@ -33,5 +33,31 @@ describe('notification source snapshots', () => {
     });
     expect(snapshot.incidents).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'runtime-bridge:bot-a', severity: 'warning' })]));
     expect(snapshot.completeDomains).not.toContain('whatsapp');
+    expect(snapshot.completeDomains).not.toContain('plugins');
+  });
+
+  it('uses the running bot snapshot for skipped plugin warnings', async () => {
+    const snapshot = await operatorNotificationSnapshot({
+      accountRuntimes: {
+        launcherState: async () => ({ accounts: [], launcher: {}, runtimes: [{
+          runtimeBindingId: 'bot-a', whatsAppAccountId: 'account-a', envFile: '.env.a',
+          runtimeBindingDisplayName: 'Weather bot', bot: { running: true }, settings: {}, whatsappSession: {}
+        }] }),
+        whatsappConnectionStatus: async () => ({
+          bridge: { healthReachable: true, bridgeActionAvailability: 'available' },
+          runtimeStatus: { whatsappReady: true, transport: {}, pluginRuntime: {
+            skippedPlugins: [{ pluginId: 'vendor.weather', reason: 'Installed plugin artifact content changed' }]
+          } }
+        })
+      } as never,
+      operations: {
+        databaseStatus: async () => ({ ok: true, connected: true, migrated: true }),
+        pluginStoreOverview: async () => ({ plugins: [] })
+      } as never
+    });
+    expect(snapshot.incidents).toContainEqual(expect.objectContaining({
+      id: 'plugin-skipped:vendor.weather', detail: 'Installed plugin artifact content changed'
+    }));
+    expect(snapshot.completeDomains).toContain('plugins');
   });
 });
