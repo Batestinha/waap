@@ -1,3 +1,5 @@
+import type { TemplateConditionVariable, TemplateMentionCapabilities } from './templates-v2';
+
 export type ConfigRestartRequirement = 'NO_RESTART' | 'RUNTIME_RESTART' | 'PLATFORM_RESTART';
 
 export type ControlPlane =
@@ -70,18 +72,16 @@ export interface ControlUiHint {
   dynamicOptions?: ControlDynamicOptionsHint | undefined;
   defaultSource?: 'community-announcement-group' | undefined;
   templateVariables?: ControlTemplateVariable[] | undefined;
-  templateDialect?: 'token-substitution-v1' | 'conditional-presence-v1' | undefined;
+  templateDialect?: 'token-substitution-v1' | 'conditional-presence-v1' | 'conditional-values-v2' | undefined;
+  templateMentions?: TemplateMentionCapabilities | undefined;
+  templateDefaultFragment?: boolean | undefined;
   templateActivation?: 'always' | 'when-used' | 'when-condition-used' | undefined;
   templateConditionVariables?: ControlTemplateVariable[] | undefined;
   templateEmptyResult?: 'reject' | 'suppress' | undefined;
   multiline?: boolean | undefined;
 }
 
-export interface ControlTemplateVariable {
-  token: string;
-  label: string;
-  sampleValue?: string | undefined;
-}
+export interface ControlTemplateVariable extends TemplateConditionVariable {}
 
 export interface ControlDynamicOptionsHint {
   source: 'command-inventory' | 'command-families';

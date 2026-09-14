@@ -65,6 +65,10 @@ export interface GroupControlReadOptions {
 }
 
 export interface SendTextOptions {
+  /** Native WhatsApp all-members mention. Valid only for a group destination. */
+  mentionAll?: boolean | undefined;
+  /** Native group links; these do not notify every member of the referenced group. */
+  groupMentions?: Array<{ groupJid: string; groupSubject: string }> | undefined;
   /** Stable logical send key. Supporting transports reuse one provider message ID on retries. */
   idempotencyKey?: string | undefined;
   /** Require one concrete provider; the router must not fall back. */

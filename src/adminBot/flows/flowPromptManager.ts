@@ -1915,7 +1915,9 @@ function persistedTextSendOptions(
   input: { targetChatId: string; mentionedWids: string[] }
 ): FlowPromptTextDeliveryPart['options'] {
   return {
-    ...(input.mentionedWids.length ? { mentionedWids: input.mentionedWids } : {}),
+    ...((input.mentionedWids.length || options?.mentionedWids?.length) ? { mentionedWids: unique([...input.mentionedWids, ...(options?.mentionedWids ?? [])]) } : {}),
+    ...(options?.mentionAll ? { mentionAll: true } : {}),
+    ...(options?.groupMentions?.length ? { groupMentions: options.groupMentions } : {}),
     ...(options?.quotePolicy ? { quotePolicy: options.quotePolicy } : {}),
     ...(options?.quotedMessageId ? { quotedMessageId: options.quotedMessageId } : {}),
     requiredRemoteChatId: input.targetChatId,

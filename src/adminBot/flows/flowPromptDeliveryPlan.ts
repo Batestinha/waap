@@ -14,6 +14,8 @@ export const FLOW_PROMPT_DELIVERY_PLAN_VERSION = 1;
 export type FlowPromptDeliveryRoute = 'primary' | 'fallback';
 
 export interface FlowPromptTextDeliveryOptions {
+  mentionAll?: boolean | undefined;
+  groupMentions?: Array<{ groupJid: string; groupSubject: string }> | undefined;
   mentionedWids?: string[] | undefined;
   quotePolicy?: QuotePolicy | undefined;
   quotedMessageId?: string | undefined;
@@ -75,6 +77,8 @@ const quotePolicySchema = z.discriminatedUnion('mode', [
 ]);
 
 const textDeliveryOptionsSchema = z.object({
+  mentionAll: z.boolean().optional(),
+  groupMentions: z.array(z.object({ groupJid: z.string().endsWith('@g.us'), groupSubject: z.string().min(1) }).strict()).optional(),
   mentionedWids: z.array(z.string().min(1)).optional(),
   quotePolicy: quotePolicySchema.optional(),
   quotedMessageId: z.string().min(1).optional(),

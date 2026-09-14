@@ -386,7 +386,11 @@ func (s *Server) handleSendText(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	contextInfo, err := sendContextInfo(request.QuotedMessageID, request.QuoteRequired, request.MentionedWIDs)
+	if request.MentionAll && chat.Server != types.GroupServer {
+		writeError(w, http.StatusBadRequest, "all-members mentions require a group destination")
+		return
+	}
+	contextInfo, err := sendContextInfo(request.QuotedMessageID, request.QuoteRequired, request.MentionedWIDs, request.MentionAll, request.GroupMentions)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -3388,13 +3392,27 @@ func buildPinInChatMessage(
 	}, nil
 }
 
-func sendContextInfo(quotedMessageID string, quoteRequired bool, mentionedWIDs []string) (*waE2E.ContextInfo, error) {
+func sendContextInfo(quotedMessageID string, quoteRequired bool, mentionedWIDs []string, mentionAll bool, groupMentions []rpc.GroupMention) (*waE2E.ContextInfo, error) {
 	mentions := uniqueNonEmpty(mentionedWIDs)
 	quotedMessageID = strings.TrimSpace(quotedMessageID)
-	if quotedMessageID == "" && len(mentions) == 0 {
+	if quotedMessageID == "" && len(mentions) == 0 && !mentionAll && len(groupMentions) == 0 {
 		return nil, nil
 	}
 	contextInfo := &waE2E.ContextInfo{}
+	if mentionAll {
+		contextInfo.NonJIDMentions = proto.Uint32(1)
+	}
+	seenGroups := make(map[string]bool)
+	for _, mention := range groupMentions {
+		group, err := parseJID(mention.GroupJID)
+		if err != nil || group.Server != types.GroupServer || strings.TrimSpace(mention.GroupSubject) == "" {
+			return nil, fmt.Errorf("invalid group mention")
+		}
+		if !seenGroups[group.String()] {
+			contextInfo.GroupMentions = append(contextInfo.GroupMentions, &waE2E.GroupMention{GroupJID: proto.String(group.String()), GroupSubject: proto.String(mention.GroupSubject)})
+			seenGroups[group.String()] = true
+		}
+	}
 	if len(mentions) > 0 {
 		contextInfo.MentionedJID = mentions
 	}
@@ -6066,7 +6084,11 @@ func (s *Server) handleSendMediaRequest(w http.ResponseWriter, r *http.Request, 
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid media data: %v", err))
 		return
 	}
-	contextInfo, err := sendContextInfo(request.QuotedMessageID, request.QuoteRequired, request.MentionedWIDs)
+	if request.MentionAll && chat.Server != types.GroupServer {
+		writeError(w, http.StatusBadRequest, "all-members mentions require a group destination")
+		return
+	}
+	contextInfo, err := sendContextInfo(request.QuotedMessageID, request.QuoteRequired, request.MentionedWIDs, request.MentionAll, request.GroupMentions)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

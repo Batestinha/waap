@@ -40,10 +40,10 @@ function validateDescriptor(input: ControlDescriptor): void {
   if (input.ui.templateDialect && input.schema.type !== 'string') {
     throw new Error(`Template control ${input.id} must use a string schema.`);
   }
-  if (input.ui.templateActivation && input.ui.templateDialect !== 'conditional-presence-v1') {
+  if (input.ui.templateActivation && !['conditional-presence-v1', 'conditional-values-v2'].includes(input.ui.templateDialect ?? '')) {
     throw new Error(`Template activation mode on ${input.id} requires the conditional template dialect.`);
   }
-  if (input.ui.templateDialect === 'conditional-presence-v1') {
+  if (input.ui.templateDialect === 'conditional-presence-v1' || input.ui.templateDialect === 'conditional-values-v2') {
     if (!input.ui.templateConditionVariables?.length) {
       throw new Error(`Conditional template control ${input.id} must declare condition variables.`);
     }
@@ -55,6 +55,9 @@ function validateDescriptor(input: ControlDescriptor): void {
     if (variables && new Set(variables.map((variable) => variable.token)).size !== variables.length) {
       throw new Error(`Template control ${input.id} must declare unique template variable tokens.`);
     }
+  }
+  if ((input.ui.templateMentions || input.ui.templateDefaultFragment) && input.ui.templateDialect !== 'conditional-values-v2') {
+    throw new Error(`Mention and default fragments on ${input.id} require conditional-values-v2.`);
   }
   if (
     (input.schema.unit === 'port' || input.schema.unit === 'milliseconds' || input.schema.unit === 'seconds' || input.schema.unit === 'minutes' || input.schema.unit === 'days' || input.schema.unit === 'bytes') &&

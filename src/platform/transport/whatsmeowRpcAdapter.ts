@@ -260,6 +260,8 @@ interface DownloadedMediaResponse {
 }
 
 interface RpcSendContext {
+  mentionAll?: boolean | undefined;
+  groupMentions?: Array<{ groupJid: string; groupSubject: string }> | undefined;
   idempotencyKey?: string | undefined;
   quotedMessageId?: string | undefined;
   quoteRequired?: boolean | undefined;
@@ -2402,7 +2404,9 @@ function rpcSendContext(options?: SendTextOptions | undefined): RpcSendContext {
     ...(options?.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : {}),
     ...(quotedMessageId ? { quotedMessageId } : {}),
     ...(policy?.mode === 'required' ? { quoteRequired: true } : {}),
-    ...(options?.mentionedWids?.length ? { mentionedWids: uniqueStrings(options.mentionedWids) } : {})
+    ...(options?.mentionedWids?.length ? { mentionedWids: uniqueStrings(options.mentionedWids) } : {}),
+    ...(options?.mentionAll ? { mentionAll: true } : {}),
+    ...(options?.groupMentions?.length ? { groupMentions: options.groupMentions } : {})
   };
 }
 

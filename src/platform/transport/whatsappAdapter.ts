@@ -680,6 +680,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       content: text,
       sendOptions: {
         ...quoteSendOptions(options),
+        ...webTemplateMentionOptions(options),
         ...(options?.mentionedWids?.length ? { mentions: options.mentionedWids } : {})
       },
       verifyOptions: options,
@@ -944,6 +945,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         ...(options?.caption ? { caption: options.caption } : {}),
         sendMediaAsDocument: true,
         ...quoteSendOptions(options),
+        ...webTemplateMentionOptions(options),
         ...(options?.mentionedWids?.length ? { mentions: options.mentionedWids } : {})
       },
       verifyOptions: options,
@@ -968,6 +970,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         media,
         ...(options?.caption ? { caption: options.caption } : {}),
         ...quoteSendOptions(options),
+        ...webTemplateMentionOptions(options),
         ...(options?.waitUntilMsgSent !== undefined ? { waitUntilMsgSent: options.waitUntilMsgSent } : {})
       },
       verifyOptions: options,
@@ -3680,4 +3683,13 @@ function assertGroupJid(value: string, fieldName: string): void {
   if (!value.endsWith('@g.us')) {
     throw new Error(`${fieldName} must be a WhatsApp group JID ending in @g.us.`);
   }
+}
+
+function webTemplateMentionOptions(options?: SendTextOptions): Pick<import('whatsapp-web.js').MessageSendOptions, 'mentions' | 'groupMentions'> {
+  // This provider does not expose native all-members metadata. Never silently drop it.
+  if (options?.mentionAll) throw new Error('Native all-members mentions require the whatsmeow transport.');
+  return {
+    ...(options?.mentionedWids?.length ? { mentions: options.mentionedWids } : {}),
+    ...(options?.groupMentions?.length ? { groupMentions: options.groupMentions.map(group => ({ id: group.groupJid, subject: group.groupSubject })) } : {})
+  };
 }

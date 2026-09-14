@@ -557,6 +557,8 @@ describe('WhatsmeowRpcAdapter', () => {
       idempotencyKey: 'flow:session-1:step-2',
       quotePolicy: requiredQuotePolicy('false_group@g.us_quoted_member@lid'),
       mentionedWids: ['member@lid'],
+      mentionAll: true,
+      groupMentions: [{ groupJid: '789@g.us', groupSubject: 'Walks' }],
       waitForServerAck: true,
       notAfter: new Date('2026-08-10T10:00:00.000Z'),
       requestTimeoutMs: 2_500
@@ -574,6 +576,8 @@ describe('WhatsmeowRpcAdapter', () => {
         quotedMessageId: 'false_group@g.us_quoted_member@lid',
         quoteRequired: true,
         mentionedWids: ['member@lid'],
+      mentionAll: true,
+      groupMentions: [{ groupJid: '789@g.us', groupSubject: 'Walks' }],
         notAfter: '2026-08-10T10:00:00.000Z'
       })
     }));

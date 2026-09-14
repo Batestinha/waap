@@ -29,3 +29,44 @@ Core API 0.3.1 adds `onRuntimeReady` for installed plugin recovery after host id
 Core API 0.3.2 adds `PluginOperatorActionContext` for hook plugins' declared admin actions. Its `operator` capability filters audit history by the calling plugin and owned scope, checks current group coverage and management mode before executing plugin actions, and bounds archive exports to covered account chats. The host fixes the action owner and manifest; provider input cannot substitute them or authorize an unrelated group. This capability exists only on the authenticated administration registration context, not on ordinary message hooks.
 
 Core API 0.3.3 adds signed `configuration` metadata. `changedActionId` must name the plugin's declared account mutation action; the console coalesces repeated changes separately for each runtime and plugin, without interrupting autosave. `permissionDeclarations` derives permission identifiers from validated array entries and never grants them to a principal. Controls may use `ui.defaultSource: "community-announcement-group"` for a contextual default. The host registers loaded controls against the exact manifest object, so assistant configuration summaries use installed metadata and its secret-redaction declarations. Shared checked-template and optional-name helpers keep previews consistent with plugin output.
+
+## Typed message templates and mentions
+
+Core API 0.3.6 and SDK 0.3.16 add the opt-in `conditional-values-v2` dialect.
+Existing presence helpers retain their original behavior. Declare `valueType`,
+canonical enum `options`, and optional raw `conditionSampleValue` on condition
+fields. Display substitutions and `conditionValues` are separate: a translated
+label such as “Privado” can have the canonical choice value `private`.
+
+```text
+{{#if ballotDelivery == "private"}}Check your private chat.{{else}}Vote here.{{/if}}
+{{#if (count >= 2 && open == true)}}Ready.{{/if}}
+{{#if (available(notice) || ballotDelivery in ["group"])}}{notice}{{/if}}
+```
+
+Comparisons are exact and do not coerce types. Missing values fail comparisons,
+including negative comparisons. `false` and `0` are available. A legacy bare
+`{{#if token}}` still tests the display string's presence. Expressions support
+ALL/ANY groups, finite numeric thresholds, text matching and enumerated choices;
+they never execute JavaScript. Use the shared parse, validation, rename and block
+editing helpers instead of string replacement.
+
+Declare `templateMentions` only on WhatsApp message bodies and captions. Fixed
+people use stable identity IDs; groups use group JIDs. Native all-members mentions
+and named group links are distinct. Example persisted source:
+
+```text
+{{mention person "identity-id" "Ana"}}
+{{mention group "123@g.us" "Community walks"}}
+{{mention target "creator" "Creator"}}
+{{mention all}}
+```
+
+`renderValueTemplate` returns a `TemplateFragment`. Pass nested fragments as
+substitution values, then resolve only the final fragment with
+`resolvePluginTemplateMentions` or `resolveTemplateMentions`. Paginate with
+`paginateResolvedTemplate` and persist each page's text and mention metadata
+together before delivery. Do not parse interpolated display text as template
+source. Plain-text destinations use `renderValueTemplateText`, which rejects
+surviving mentions. `{{default}}` expands a supplied localized default fragment
+without freezing a locale into configuration; recursive defaults are rejected.

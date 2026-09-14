@@ -1466,6 +1466,14 @@ export class BaileysAdapter implements TransportAdapter {
 
   private async sendMessage(chatId: string, content: AnyMessageContent, options?: SendTextOptions): Promise<OutboundSendResult> {
     const socket = await this.requireReadySocket();
+    if (options?.mentionAll && !chatId.endsWith('@g.us')) throw new Error('All-members mentions require a group destination.');
+    if (options?.mentionAll || options?.groupMentions?.length || options?.mentionedWids?.length) {
+      content = { ...content,
+        ...(options.mentionedWids?.length ? { mentions: options.mentionedWids.map(requireBaileysJid) } : {}),
+        ...(options.mentionAll ? { mentionAll: true } : {}),
+        ...(options.groupMentions?.length ? { contextInfo: { groupMentions: options.groupMentions.map(group => ({ groupJid: group.groupJid, groupSubject: group.groupSubject })) } } : {})
+      };
+    }
     const quoted = quotedMessageForOptions(options, this.messages);
     const sent = await socket.sendMessage(requireBaileysJid(chatId), content, quoted ? { quoted } : undefined);
     if (sent) {

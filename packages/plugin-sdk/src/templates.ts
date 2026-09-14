@@ -1,3 +1,6 @@
+export * from './templates-v2';
+export * from './template-mentions';
+
 export type ConditionalTemplateNode =
   | { kind: 'text'; value: string }
   | { kind: 'variable'; token: string }

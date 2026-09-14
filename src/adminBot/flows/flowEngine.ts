@@ -3306,7 +3306,10 @@ export class FlowEngine {
     const directPromptKey = promptDelivery?.prefaceText
       ? transportIdempotencyKeyForPart(deliveryKey, 'prompt')
       : deliveryKey;
-    const directPromptOptions = flowSendTextOptions(state, mentionedWids, directPromptKey);
+    const directPromptOptions = {
+      ...promptSendOptions,
+      ...flowSendTextOptions(state, [...new Set([...mentionedWids, ...(promptSendOptions?.mentionedWids ?? [])])], directPromptKey)
+    };
     const sent = await transport.sendText(
       session.chatId,
       renderStepPrompt({ ...step, prompt }, definition.t, canNavigateBack(state)),

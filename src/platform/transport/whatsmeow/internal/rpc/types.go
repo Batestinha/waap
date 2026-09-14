@@ -64,14 +64,21 @@ type ErrorResponse struct {
 	RetryAfterMS int64  `json:"retryAfterMs,omitempty"`
 }
 
+type GroupMention struct {
+	GroupJID     string `json:"groupJid"`
+	GroupSubject string `json:"groupSubject"`
+}
+
 type SendTextRequest struct {
-	ChatID          string   `json:"chatId"`
-	Text            string   `json:"text"`
-	IdempotencyKey  string   `json:"idempotencyKey,omitempty"`
-	NotAfter        string   `json:"notAfter,omitempty"`
-	QuotedMessageID string   `json:"quotedMessageId,omitempty"`
-	QuoteRequired   bool     `json:"quoteRequired,omitempty"`
-	MentionedWIDs   []string `json:"mentionedWids,omitempty"`
+	ChatID          string         `json:"chatId"`
+	Text            string         `json:"text"`
+	IdempotencyKey  string         `json:"idempotencyKey,omitempty"`
+	NotAfter        string         `json:"notAfter,omitempty"`
+	QuotedMessageID string         `json:"quotedMessageId,omitempty"`
+	QuoteRequired   bool           `json:"quoteRequired,omitempty"`
+	MentionedWIDs   []string       `json:"mentionedWids,omitempty"`
+	MentionAll      bool           `json:"mentionAll,omitempty"`
+	GroupMentions   []GroupMention `json:"groupMentions,omitempty"`
 }
 
 type SendPollRequest struct {
@@ -85,16 +92,18 @@ type SendPollRequest struct {
 }
 
 type SendMediaRequest struct {
-	ChatID          string   `json:"chatId"`
-	IdempotencyKey  string   `json:"idempotencyKey,omitempty"`
-	Filename        string   `json:"filename"`
-	MimeType        string   `json:"mimeType"`
-	DataBase64      string   `json:"dataBase64"`
-	Caption         string   `json:"caption,omitempty"`
-	ForceDocument   bool     `json:"forceDocument,omitempty"`
-	QuotedMessageID string   `json:"quotedMessageId,omitempty"`
-	QuoteRequired   bool     `json:"quoteRequired,omitempty"`
-	MentionedWIDs   []string `json:"mentionedWids,omitempty"`
+	ChatID          string         `json:"chatId"`
+	IdempotencyKey  string         `json:"idempotencyKey,omitempty"`
+	Filename        string         `json:"filename"`
+	MimeType        string         `json:"mimeType"`
+	DataBase64      string         `json:"dataBase64"`
+	Caption         string         `json:"caption,omitempty"`
+	ForceDocument   bool           `json:"forceDocument,omitempty"`
+	QuotedMessageID string         `json:"quotedMessageId,omitempty"`
+	QuoteRequired   bool           `json:"quoteRequired,omitempty"`
+	MentionedWIDs   []string       `json:"mentionedWids,omitempty"`
+	MentionAll      bool           `json:"mentionAll,omitempty"`
+	GroupMentions   []GroupMention `json:"groupMentions,omitempty"`
 }
 
 type ChatRequest struct {

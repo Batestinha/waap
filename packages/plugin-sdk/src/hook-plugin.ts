@@ -23,6 +23,7 @@ export interface PluginHookContext extends ServicePluginContext {
   getUserProfileNames?: ((wids: string[]) => Promise<WhatsAppUserProfileNames[]>) | undefined;
   isKnownContact?: ((wid: string) => Promise<boolean>) | undefined;
   resolveIdentityAddress?: ((wid: string) => Promise<StableIdentityAddressResolution>) | undefined;
+  resolveStableIdentityById?: ((identityId: string) => Promise<StableIdentityAddressResolution>) | undefined;
 }
 
 export interface HookPlugin<C extends PluginHookContext = PluginHookContext> {
