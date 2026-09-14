@@ -3,9 +3,9 @@
   "purpose": "Development-only integration sources; never fetched by WABP builds or runtime",
   "registry": {
     "repository": "https://github.com/Batestinha/wabs",
-    "commit": "6ad888c482ad41b63f400b87cded646fc602896d",
-    "url": "https://raw.githubusercontent.com/Batestinha/wabs/6ad888c482ad41b63f400b87cded646fc602896d/index.json",
-    "sha256": "c485f4aeb4854cb942232e089015dc1fc8fa4e0a1d9d4b24974926cb4b83400f"
+    "commit": "4c73476c50cd664dd20ac3228fffe14c697fc855",
+    "url": "https://raw.githubusercontent.com/Batestinha/wabs/4c73476c50cd664dd20ac3228fffe14c697fc855/index.json",
+    "sha256": "701d6e0e34b12e722a5767ddc3a8cc4ff23b84769a98e3f96198f74b2c3f79c4"
   },
   "plugins": [
     {

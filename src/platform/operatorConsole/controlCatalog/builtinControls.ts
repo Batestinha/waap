@@ -292,7 +292,6 @@ export const RUNTIME_BINDING_CONFIG_CONTROL_KEYS = [
   'PLUGIN_REGISTRY_INDEX_PATHS',
   'PLUGIN_ALLOW_LOCAL_DEV',
   'PLUGIN_MAX_PACKAGE_BYTES',
-  'PLUGIN_TRUSTED_PUBLIC_KEYS_JSON',
   'START_ON_OPERATOR_CONSOLE_BOOT'
 ] as const;
 
@@ -375,7 +374,6 @@ export const builtinControls: ControlDescriptor[] = [
   runtimeBindingConfigControl({ key: 'PLUGIN_REGISTRY_INDEX_PATHS', description: 'Bootstrap registry index paths used by plugin discovery.', order: 180, schema: { type: 'array', items: { type: 'string', format: 'path' } }, ui: { widget: 'tags' }, domain: 'plugins', section: 'Plugin Runtime' }),
   runtimeBindingConfigControl({ key: 'PLUGIN_ALLOW_LOCAL_DEV', description: 'Allow local development plugin directories to load.', order: 190, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'plugins', section: 'Plugin Runtime' }),
   runtimeBindingConfigControl({ key: 'PLUGIN_MAX_PACKAGE_BYTES', description: 'Maximum accepted plugin package size.', order: 210, schema: { type: 'number', unit: 'bytes', min: 1, max: 1073741824 }, ui: { widget: 'number' }, defaultValue: 52428800, domain: 'plugins', section: 'Plugin Runtime' }),
-  runtimeBindingConfigControl({ key: 'PLUGIN_TRUSTED_PUBLIC_KEYS_JSON', label: 'Trusted public keys', description: 'Trusted plugin-signing public keys.', order: 220, schema: { type: 'secret', format: 'json' }, ui: { widget: 'secret' }, defaultValue: '[]', sensitive: true, domain: 'plugins', section: 'Plugin Runtime' }),
   runtimeBindingConfigControl({ key: 'START_ON_OPERATOR_CONSOLE_BOOT', label: 'Start on console boot', description: 'Start this account when the operator console starts.', order: 230, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'container-runtime', section: 'Container Runtime' }),
 
   runtimeSetting({ id: 'runtime.chatArchive.archiveAllManagedGroups', key: 'chatArchive.policy', path: 'archiveAllManagedGroups', domain: 'chat-archive', section: 'Chat Archive Policy', label: 'Turn on chat archiving for all group scopes', description: 'Automatically archive every enrolled managed group. When enabled, this overrides scope-level archive toggles that are turned off.', order: 10, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),

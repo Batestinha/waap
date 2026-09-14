@@ -30,7 +30,6 @@ export function PluginSideloadForm(props: { apiPath: string; onInstalled: () => 
             <Select options={[
               { value: 'directory', label: 'Directory' },
               { value: 'archive', label: 'Archive' },
-              { value: 'signed_bundle', label: 'Signed bundle' },
               { value: 'npm', label: 'npm' },
               { value: 'git', label: 'Git' }
             ]} />

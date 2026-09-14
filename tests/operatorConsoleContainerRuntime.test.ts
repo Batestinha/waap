@@ -2698,7 +2698,7 @@ function fakeDb(seed: {
       ...installation,
       version: String(installation.packageManifestJson.version ?? '0.1.0'),
       status: installation.status ?? 'INSTALLED',
-      sourceKind: installation.pluginId === 'official.doas' ? 'BUNDLED' : 'SIGNED_BUNDLE',
+      sourceKind: installation.pluginId === 'official.doas' ? 'BUNDLED' : 'ARCHIVE',
       trustLevel: 'OFFICIAL',
       compatibilityJson: { coreApiRange: String(installation.packageManifestJson.coreApiRange ?? '*'), compatible: true },
       dependencyJson: Array.isArray(installation.packageManifestJson.dependencies)

@@ -54,8 +54,6 @@ function removingOwnedDataInstallation(): Record<string, any> {
     installedPath: null,
     packageName: null,
     checksumSha256: null,
-    signatureJson: null,
-    signerKeyId: null,
     trustLevel: 'OFFICIAL',
     manifestJson: {},
     packageManifestJson: {

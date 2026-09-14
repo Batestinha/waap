@@ -874,7 +874,7 @@ function registryArchiveManager(input: {
     }],
     packageSource: new PluginPackageSourceService({
       installDir: input.installDir,
-      policy: { allowLocalDev: false, allowUnverifiedLoad: false, trustedPublicKeys: [] },
+      policy: { allowLocalDev: false, allowUnverifiedLoad: false },
       fetchImpl: input.fetchImpl,
       maxPackageBytes: input.maxPackageBytes
     })

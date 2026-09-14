@@ -222,7 +222,7 @@ describe('official plugin registry', () => {
       pluginId, version: '0.15.1', status: 'INSTALLED', trustLevel: 'OFFICIAL', installedPath: null, packageManifestJson: {}
     }] } };
     const runtime = await new PluginRuntimeLoader({ db: db as never, bundledPlugins: BUNDLED_PLUGIN_SOURCES,
-      policy: { allowLocalDev: false, allowUnverifiedLoad: false, trustedPublicKeys: [] } }).loadPlugins();
+      policy: { allowLocalDev: false, allowUnverifiedLoad: false } }).loadPlugins();
     expect(runtime.plugins.map(plugin => plugin.manifest.pluginId)).toEqual(bundledOfficialPluginIds);
     expect(runtime.skipped).toEqual([{ pluginId, reason: 'not loadable by trust or compatibility policy' }]);
   });

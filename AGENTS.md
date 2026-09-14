@@ -82,7 +82,7 @@ This is a TypeScript/Node.js WhatsApp bot hosting platform. whatsmeow owns the l
 5. Add policy checks before state changes or transport operations.
 6. Add tests for parser, authorization, flow, manifest behavior, and localization coverage where the plugin emits user-facing text.
 7. Update `README.md` when commands or setup change.
-8. Publish a signed, immutable package version through WABS. Do not add optional implementations to `src/plugins/official/index.ts` or runtime entrypoints. Prepare pinned external integration sources with `npm run test:fixtures`; these live under ignored `.cache/official-plugin-tests` and must never enter the production image.
+8. Publish an immutable archive package with its SHA-256 checksum through WABS. Do not add optional implementations to `src/plugins/official/index.ts` or runtime entrypoints. Prepare pinned external integration sources with `npm run test:fixtures`; these live under ignored `.cache/official-plugin-tests` and must never enter the production image.
 
 ## Adding A Prisma Migration
 

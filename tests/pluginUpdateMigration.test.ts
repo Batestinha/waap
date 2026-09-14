@@ -88,7 +88,7 @@ describe('plugin update migrations', () => {
     await seedManager.installSource('directory', v1);
     const loadedV1 = await new PluginRuntimeLoader({
       db: store.db,
-      policy: { allowLocalDev: true, allowUnverifiedLoad: false, trustedPublicKeys: [] }
+      policy: { allowLocalDev: true, allowUnverifiedLoad: false }
     }).loadPlugins();
     const activeManifests: PluginManifest[] = [loadedV1.plugins[0]!.manifest];
     const manager = new PluginManager(store.db, activeManifests, { record: async () => undefined }, options);

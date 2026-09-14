@@ -6,12 +6,11 @@ import { Prisma, PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { adoptPluginRelease, adoptionDigest, capturePluginAdoptionSnapshot, preparePluginAdoption, rollbackPluginRelease } from '../src/platform/pluginRuntime/manager/pluginReleaseAdoption';
 import type { PreparedPluginPackage } from '../src/platform/pluginRuntime/manager/pluginPackageSource';
-import { WABS_OFFICIAL_PUBLISHER } from '../src/platform/pluginRuntime/manager/wabsOfficialRegistry';
 import { PluginRuntimeLoader } from '../src/platform/pluginRuntime/manager/pluginRuntimeLoader';
 
 const databaseUrl = process.env.WABP_PLUGIN_ADOPTION_POSTGRES_TEST_DATABASE_URL?.trim();
 const integration = databaseUrl ? describe : describe.skip;
-const policy = { allowLocalDev: false, allowUnverifiedLoad: false, trustedPublicKeys: [WABS_OFFICIAL_PUBLISHER] };
+const policy = { allowLocalDev: false, allowUnverifiedLoad: false };
 // This suite isolates database atomicity. Candidate admission and cross-store recovery have separate gates.
 const admittedFixture = async () => undefined;
 
@@ -94,7 +93,7 @@ integration('plugin adoption PostgreSQL atomicity and accepted-state preservatio
       expect(await restarted.botSetting.count({ where: { key: { startsWith: 'plugin-release-adoption.v1.' } } })).toBe(1);
     } finally { await restarted.$disconnect(); }
     expect(await db.pluginInstallation.findUnique({ where: { id: 'preserved-installation' } })).toMatchObject({
-      version: poll.packageManifest.version, sourceKind: 'SIGNED_BUNDLE', dataVersion: '5', installedAt: new Date('2026-06-01T00:00:00Z') });
+      version: poll.packageManifest.version, sourceKind: 'ARCHIVE', dataVersion: '5', installedAt: new Date('2026-06-01T00:00:00Z') });
   }, 30_000);
 
   it('holds a stale capture without losing a configuration edit', async () => {

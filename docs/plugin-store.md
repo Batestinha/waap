@@ -2,7 +2,7 @@
 
 The plugin store is a local operator-console feature. It is not a hosted marketplace and it does not let a remote service push code into a bot.
 
-The bot owner opens their own private operator console, reviews plugin metadata from configured static registries, and explicitly chooses install, update, remove, trust, config, and per-scope enablement actions. Registries provide metadata and package source URLs only. Package download, checksum/signature verification, installation, trust decisions, and runtime loading happen locally inside the bot app.
+The bot owner opens their own private operator console, reviews plugin metadata from configured static registries, and explicitly chooses install, update, remove, trust, config, and per-scope enablement actions. Registries provide metadata and package source URLs only. Package download, checksum verification, installation, trust decisions, and runtime loading happen locally inside the bot app.
 
 Plugin Catalog is the acquisition surface: official and custom registry sources, discovery, install/update, and optional sideloading. Plugin Management is the installed-plugin workspace: downloaded packages appear as cards, and each card opens a per-plugin management page for package operations, scope enablement, safety review, and configuration.
 
@@ -13,7 +13,7 @@ Per-plugin management detail also reports declared plugin-owned SQLite database 
 - Local operator console: owns install, update, remove, trust, config, and scope enablement.
 - Official registry: WABS at `https://batestinha.github.io/wabs/index.json`, configured by `PLUGIN_OFFICIAL_REGISTRY_URL` in the runtime policy.
 - Static registries: JSON indexes hosted anywhere the owner can reach, such as GitHub Pages.
-- Package assets: archives or signed bundles hosted by plugin authors, commonly on GitHub Releases.
+- Package assets: archives hosted by plugin authors, commonly on GitHub Releases.
 - Local authority: registry metadata is advisory; the bot verifies package manifests and trust policy locally.
 - No remote mutation: a registry cannot install, enable, update, or trust a plugin by itself.
 
@@ -41,13 +41,13 @@ PLUGIN_OFFICIAL_REGISTRY_URL=https://batestinha.github.io/wabs/index.json
 
 Set `PLUGIN_DISABLE_OFFICIAL_REGISTRY=true` to hide and stop loading the official source. Custom and bootstrap registries remain explicit owner-controlled sources. The official registry can offer first-party plugins that are not bundled or installed by default. Its metadata is still advisory: local install, trust, configuration, and scope enablement remain operator decisions.
 
-Only DOAS and NL Assistant are included in WABP. Each optional plugin has its own source repository, lockfile, tests, localization catalogs, and signed release archive. Opening the catalog downloads metadata; installing a plugin downloads its archive and verifies its SHA-256 digest and Ed25519 signature before publishing an immutable local installation. The official publisher key is pinned in the host policy; a registry response cannot add a trusted key. Existing policy overrides remain authoritative during upgrades.
+Only DOAS and NL Assistant are included in WABP. Each optional plugin has its own source repository, lockfile, tests, localization catalogs, and immutable release archive. Opening the catalog downloads metadata; installing a plugin downloads its archive and verifies its SHA-256 digest before publishing an immutable local installation. Publishing, installing, and loading packages do not require signing keys. Local development and operator loading policies remain authoritative during upgrades.
 
 An existing installation must migrate in place before using an image that removes the old catalog files. Keep plugin IDs, scope instances, raw configuration JSON, enabled flags, plugin databases, and queued deliveries. Stage verified replacement packages first, then adopt installation references under the release recovery transaction. Never uninstall and reinstall to perform this migration. If staging, compatibility, state checks, or recovery evidence fails, retain the current release.
 
-Integration tests prepare exact external source commits and signed archives with `npm run test:fixtures`. They are stored under ignored `.cache/official-plugin-tests` and excluded from production builds and images. `node scripts/check-plugin-bundle.mjs --image` enforces that exclusion.
+Integration tests prepare exact external source commits and archive checksums with `npm run test:fixtures`. They are stored under ignored `.cache/official-plugin-tests` and excluded from production builds and images. `node scripts/check-plugin-bundle.mjs --image` enforces that exclusion.
 
-Every runtime load rechecks installed content-addressed packages before importing their code, including already cached modules. The recorded package identity, extracted contents and manifest must match. Signed packages marked official or verified must still have a valid signature from the configured publisher; removing that publisher also prevents subsequent loads.
+Every runtime load rechecks installed content-addressed packages before importing their code, including already cached modules. The recorded package identity, extracted contents and manifest must match. Package signatures and publisher-key settings are no longer part of loading policy.
 
 The internal `pluginReleaseAdoption` service captures the global installation inventory and a digest of protected settings and records, prepares exactly the installed optional packages, and binds its plan to source, coordinated release, and recovery receipt digests. Adoption changes package references within the existing installation rows under one serializable database transaction and records a durable journal entry. A changed inventory or captured state stops adoption. Retrying a committed operation does not repeat it.
 
@@ -140,14 +140,14 @@ PLUGIN_ALLOW_LOCAL_DEV=true
 
 Unverified packages are not blocked by runtime policy. The operator console warns before proceeding and lets the operator continue or cancel.
 
-Supported sideload source kinds are `directory`, `archive`, `signed_bundle`, `npm`, and `git`. For this pass the operator console accepts source URI/path input only; it does not support multipart binary upload.
+Supported sideload source kinds are `directory`, `archive`, `npm`, and `git`. For this pass the operator console accepts source URI/path input only; it does not support multipart binary upload.
 
 ## Security Model
 
 - Installs and updates never enable a plugin in any scope.
 - Scope enablement is explicit and per scope.
 - Dangerous actions must be declared and shown before install or update when registry metadata provides them; the package manifest is verified locally before installation.
-- Checksum/signature verification is strict where metadata is provided.
+- Checksum verification is strict where metadata is provided.
 - Remote package archive downloads require HTTPS, HTTPS-preserving redirects, and the `PLUGIN_MAX_PACKAGE_BYTES` limit.
 - Registry metadata is not authority. The local package manifest and trust policy are authority.
 - Untrusted code is not imported for registry listing or install previews.
@@ -164,6 +164,8 @@ Archive and Git packages are prepared privately and published by atomic rename u
 
 Verification retains the pinned source checksum. It checks extracted files against their content identity and reports drift without adopting the changed checksum. Unreferenced prepared candidates may remain on disk after validation failure; release-aware retention must protect every active, previous and retained release before removing unreferenced artifacts.
 
-`PluginPackageSourceService({ requireVerifiedSignature: true, ... })` is the preparation boundary for adoption and automated promotion. It accepts only archives with a matching expected checksum and a valid Ed25519 signature from independently configured trusted keys. Registry `official` labels and explicit trust arguments cannot bypass this requirement. The ordinary manual sideload policy remains separate.
+`PluginPackageSourceService({ requireChecksum: true, ... })` is the preparation boundary for adoption and automated promotion. It accepts only archives with an explicit matching SHA-256 checksum. Registry labels and operator trust arguments cannot bypass the checksum requirement. The ordinary manual sideload policy remains separate.
 
 Both local and downloaded archives have a default 50 MiB compressed limit and 256 MiB expanded tar limit. Extraction validates header checksums, bounds, end markers and unique paths, rejects links/devices and ambiguous package roots, and never runs package code. Git preparation checks the private snapshot against the source before publishing it. Plugin installation, configuration adoption and data migrations remain separate operations.
+
+Existing registry entries using the retired `signed_bundle` source kind decode as ordinary archives; historical signature fields are ignored. The database migration converts installed source kinds to `ARCHIVE`, removes obsolete signature fields and publisher-key settings, and preserves package paths, checksums, versions, plugin data, and scope configuration. Registry conversion changes only retired signing metadata: archive bytes, URLs, checksums, permissions, and compatibility remain immutable.

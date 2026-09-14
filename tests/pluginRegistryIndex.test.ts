@@ -29,6 +29,22 @@ describe('plugin registry index', () => {
     });
   });
 
+  it('reads unsigned archives and normalizes retired signing metadata without using a publisher key', async () => {
+    const legacy = versionEntry({ source: { kind: 'signed_bundle', uri: 'https://example.test/old.tgz' },
+      signature: { algorithm: 'retired', keyId: 'missing-publisher', signature: 'unused' } });
+    const index = await loadPluginRegistryIndex(registryFile(registryIndex({ versions: [legacy] })));
+    expect(index.plugins[0]?.versions[0]?.source.kind).toBe('archive');
+    expect(index.plugins[0]?.versions[0]).not.toHaveProperty('signature');
+    const unsigned = await loadPluginRegistryIndex(registryFile(registryIndex()));
+    expect(unsigned.plugins[0]?.versions[0]?.checksumSha256).toBe('a'.repeat(64));
+  });
+
+  it('rejects registry archives that omit their checksum', async () => {
+    const version = versionEntry({ checksumSha256: undefined });
+    await expect(loadPluginRegistryIndex(registryFile(registryIndex({ versions: [version] }))))
+      .rejects.toThrow('Archive packages require a SHA-256 checksum');
+  });
+
   it('reports incompatible versions when no compatible version matches', async () => {
     const file = registryFile(registryIndex({
       versions: [
@@ -157,11 +173,6 @@ function versionEntry(overrides: Record<string, unknown> = {}) {
     dataVersion: '7',
     source: { kind: 'archive', uri: 'file:///tmp/vendor-plugin.tgz' },
     checksumSha256: 'a'.repeat(64),
-    signature: {
-      algorithm: 'ed25519',
-      keyId: 'example-key',
-      signature: 'base64signature'
-    },
     cancellation: { workflows: [] },
     dependencies: [],
     ...overrides

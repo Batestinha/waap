@@ -1,4 +1,4 @@
-import { generateKeyPairSync, sign, createHash } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync, renameSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -15,22 +15,18 @@ async function fixture() {
   createPluginPackage(source, { pluginId: 'vendor.integrity', version: '1.0.0' });
   const archive = createArchiveFromDirectory(source, path.join(artifacts, 'plugin.tgz'));
   const checksumSha256 = createHash('sha256').update(readFileSync(archive)).digest('hex');
-  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
-  const signature = { algorithm: 'ed25519' as const, keyId: 'test-publisher',
-    signature: sign(null, Buffer.from(checksumSha256), privateKey).toString('base64') };
-  const policy = { allowLocalDev: false, allowUnverifiedLoad: false, trustedPublicKeys: [{ keyId: signature.keyId,
-    publicKeyPem: publicKey.export({ type: 'spki', format: 'pem' }).toString(), official: true }] };
-  const prepared = await new PluginPackageSourceService({ installDir, policy, requireVerifiedSignature: true })
-    .prepare({ source: { kind: 'signed_bundle', uri: archive, checksumSha256, signature } });
+  const policy = { allowLocalDev: false, allowUnverifiedLoad: false };
+  const prepared = await new PluginPackageSourceService({ installDir, policy, requireChecksum: true })
+    .prepare({ source: { kind: 'archive', uri: archive, checksumSha256 } });
   const installation = { pluginId: prepared.packageManifest.pluginId, version: prepared.packageManifest.version,
     status: 'INSTALLED' as const, installedPath: prepared.packageDir, trustLevel: prepared.trustLevel,
-    sourceKind: prepared.sourceKind, checksumSha256, signatureJson: signature, signerKeyId: signature.keyId,
+    sourceKind: prepared.sourceKind, checksumSha256,
     packageManifestJson: JSON.parse(JSON.stringify(prepared.packageManifest)) };
   return { installation, policy, loader: new PluginRuntimeLoader({ policy }), marker: path.join(artifacts, 'must-not-execute') };
 }
 
 describe('installed package verification before runtime import', () => {
-  it('loads an intact signed artifact and rechecks it even after its module was cached', async () => {
+  it('loads an intact checksum-verified archive and rechecks it even after its module was cached', async () => {
     const { installation, loader } = await fixture();
     expect((await loader.loadInstallation(installation))?.plugin.manifest.pluginId).toBe('vendor.integrity');
     writeFileSync(path.join(installation.installedPath, 'extra.txt'), 'changed bytes');
@@ -53,12 +49,10 @@ describe('installed package verification before runtime import', () => {
     await expect(loader.loadInstallation({ ...installation, checksumSha256: '1'.repeat(64) })).rejects.toThrow('artifact identity');
   });
 
-  it('rejects a removed publisher key and an official label without official key authority', async () => {
-    const { installation, policy } = await fixture();
-    await expect(new PluginRuntimeLoader({ policy: { ...policy, trustedPublicKeys: [] } }).loadInstallation(installation))
-      .rejects.toThrow('publisher is no longer trusted');
-    await expect(new PluginRuntimeLoader({ policy: { ...policy, trustedPublicKeys: policy.trustedPublicKeys.map(key => ({ ...key, official: false })) } }).loadInstallation(installation))
-      .rejects.toThrow('publisher is no longer trusted');
+  it('loads without any publisher key or stored signature and still requires an artifact checksum', async () => {
+    const { installation, loader } = await fixture();
+    expect((await loader.loadInstallation(installation))?.plugin.manifest.pluginId).toBe('vendor.integrity');
+    await expect(loader.loadInstallation({ ...installation, checksumSha256: null })).rejects.toThrow('no recorded checksum');
   });
 
   it('rejects an artifact directory replaced with a link to identical content', async () => {

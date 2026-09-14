@@ -30,7 +30,7 @@ describe('plugin trust and load policy', () => {
 
     const loader = new PluginRuntimeLoader({
       db: store.db,
-      policy: { allowLocalDev: false, allowUnverifiedLoad: false, trustedPublicKeys: [] }
+      policy: { allowLocalDev: false, allowUnverifiedLoad: false }
     });
     await expect(loader.loadPlugins()).resolves.toMatchObject({
       plugins: [expect.objectContaining({ manifest: expect.objectContaining({ pluginId: 'vendor.unsafe' }) })],
@@ -52,12 +52,12 @@ describe('plugin trust and load policy', () => {
 
     await expect(new PluginRuntimeLoader({
       db: store.db,
-      policy: { allowLocalDev: false, allowUnverifiedLoad: false, trustedPublicKeys: [] }
+      policy: { allowLocalDev: false, allowUnverifiedLoad: false }
     }).loadPlugins()).resolves.toMatchObject({ plugins: [] });
 
     await expect(new PluginRuntimeLoader({
       db: store.db,
-      policy: { allowLocalDev: true, allowUnverifiedLoad: false, trustedPublicKeys: [] }
+      policy: { allowLocalDev: true, allowUnverifiedLoad: false }
     }).loadPlugins()).resolves.toMatchObject({
       plugins: [expect.objectContaining({ manifest: expect.objectContaining({ pluginId: 'vendor.dev' }) })]
     });

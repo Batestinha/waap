@@ -1,4 +1,4 @@
-import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync, symlinkSync, existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
@@ -10,7 +10,7 @@ import { cleanupDir, createArchiveFromDirectory, createPluginDb, createPluginPac
 const dirs: string[] = [];
 const temp = () => { const dir = makeTempDir(); dirs.push(dir); return dir; };
 const checksum = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
-const policy = { allowLocalDev: true, allowUnverifiedLoad: false, trustedPublicKeys: [] };
+const policy = { allowLocalDev: true, allowUnverifiedLoad: false };
 function fixture(version = '1.0.0') {
   const source = temp();
   createPluginPackage(source, { pluginId: 'vendor.immutable', version });
@@ -73,21 +73,21 @@ describe('immutable plugin artifacts', () => {
     expect(existsSync(path.join(previous[0]!.installedPath, 'dist/index.js'))).toBe(true);
   });
 
-  it('does not permit registry labels or explicit trust to bypass automated signature verification', async () => {
-    const { archive } = fixture();
-    const { privateKey, publicKey } = generateKeyPairSync('ed25519');
-    const sha = checksum(archive);
-    const signature = { algorithm: 'ed25519' as const, keyId: 'fixture-publisher', signature: sign(null, Buffer.from(sha), privateKey).toString('base64') };
-    const installDir = temp();
-    const service = new PluginPackageSourceService({ installDir, requireVerifiedSignature: true, policy: { ...policy, trustedPublicKeys: [{ keyId: signature.keyId, publicKeyPem: publicKey.export({ type: 'spki', format: 'pem' }).toString(), official: true }] } });
-    await expect(service.prepare({ source: { kind: 'archive', uri: archive }, trustLevel: 'OFFICIAL' })).rejects.toThrow('valid trusted publisher signature');
-    await expect(service.prepare({ source: { kind: 'signed_bundle', uri: archive, checksumSha256: sha, signature: { ...signature, keyId: 'unknown' } }, trustLevel: 'VERIFIED' })).rejects.toThrow('valid trusted publisher signature');
-    expect(readdirSync(installDir)).toEqual([]);
-    const valid = await service.prepare({ source: { kind: 'signed_bundle', uri: archive, checksumSha256: sha, signature } });
-    expect(valid.trustLevel).toBe('OFFICIAL');
-    await expect(service.prepare({ source: { kind: 'directory', uri: valid.packageDir }, trustLevel: 'OFFICIAL' })).rejects.toThrow('signed immutable archive');
+  it('requires exact archive checksums for release preparation without any signing setup', async () => {
+    const source = temp(), installDir = temp(), artifacts = temp();
+    createPluginPackage(source, { pluginId: 'vendor.integrity', version: '1.0.0' });
+    const archive = createArchiveFromDirectory(source, path.join(artifacts, 'plugin.tgz'));
+    const checksumSha256 = createHash('sha256').update(readFileSync(archive)).digest('hex');
+    const service = new PluginPackageSourceService({ installDir, requireChecksum: true, policy });
+    await expect(service.prepare({ source: { kind: 'archive', uri: archive }, trustLevel: 'OFFICIAL' }))
+      .rejects.toThrow('explicit matching SHA-256 checksum');
+    await expect(service.prepare({ source: { kind: 'archive', uri: archive, checksumSha256: '0'.repeat(64) }, trustLevel: 'VERIFIED' }))
+      .rejects.toThrow('checksum mismatch');
+    const valid = await service.prepare({ source: { kind: 'archive', uri: archive, checksumSha256 } });
+    expect(valid).toMatchObject({ sourceKind: 'ARCHIVE', checksumSha256, trustLevel: 'VERIFIED' });
+    await expect(service.prepare({ source: { kind: 'directory', uri: valid.packageDir }, trustLevel: 'OFFICIAL' }))
+      .rejects.toThrow('requires an immutable archive');
   });
-
   it('rejects local compressed and expanded size violations without publishing an artifact', async () => {
     const { archive } = fixture();
     const installDir = temp();

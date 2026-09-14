@@ -12,23 +12,13 @@ import {
   type PluginPackageManifest,
   readPluginPackageManifest
 } from './pluginPackageManifest';
-import {
-  type PluginLoadPolicy,
-  verifyEd25519ChecksumSignature
-} from './pluginTrust';
+import type { PluginLoadPolicy } from './pluginTrust';
 
 export type PluginInstallSource =
   | { kind: 'directory'; uri: string }
-  | { kind: 'archive'; uri: string }
-  | { kind: 'signed_bundle'; uri: string; checksumSha256?: string | undefined; signature?: SignatureMetadata | undefined }
+  | { kind: 'archive'; uri: string; checksumSha256?: string | undefined }
   | { kind: 'npm'; uri: string; packageName?: string | undefined }
   | { kind: 'git'; uri: string; ref?: string | undefined };
-
-export interface SignatureMetadata {
-  algorithm: 'ed25519';
-  keyId: string;
-  signature: string;
-}
 
 export interface PreparedPluginPackage {
   packageDir: string;
@@ -37,8 +27,6 @@ export interface PreparedPluginPackage {
   sourceKind: PrismaPluginSourceKind;
   sourceUri: string;
   packageName?: string | undefined;
-  signature?: SignatureMetadata | undefined;
-  signerKeyId?: string | undefined;
   trustLevel: PluginTrustLevel;
 }
 
@@ -61,8 +49,8 @@ export interface PluginPackageSourceOptions {
   policy: PluginLoadPolicy;
   maxPackageBytes?: number | undefined;
   maxExpandedBytes?: number | undefined;
-  /** Automated adoption/promotion must prove publisher trust independently of registry labels. */
-  requireVerifiedSignature?: boolean | undefined;
+  /** Automated release preparation requires an explicit immutable archive checksum. */
+  requireChecksum?: boolean | undefined;
   fetchImpl?: typeof fetch | undefined;
   execFile?: ExecFile | undefined;
   npmResolver?: NpmPluginResolver | undefined;
@@ -130,8 +118,8 @@ export class PluginPackageSourceService {
     trustLevel?: PluginTrustLevel | undefined;
     registryVersion?: RegistryPluginVersion | undefined;
   }): Promise<PreparedPluginPackage> {
-    if (this.options.requireVerifiedSignature && input.source.kind !== 'archive' && input.source.kind !== 'signed_bundle') {
-      throw new Error('Verified release preparation requires a signed immutable archive');
+    if (this.options.requireChecksum && input.source.kind !== 'archive') {
+      throw new Error('Release preparation requires an immutable archive');
     }
     await mkdir(this.options.installDir, { recursive: true });
     const tempDir = await this.makeTempDir();
@@ -140,7 +128,6 @@ export class PluginPackageSourceService {
         case 'directory':
           return await this.prepareDirectory(input.source, input.trustLevel, input.registryVersion);
         case 'archive':
-        case 'signed_bundle':
           return await this.prepareArchive(input.source, tempDir, input.trustLevel, input.registryVersion);
         case 'npm': {
           const archivePath = await this.npmResolver.resolve(input.source, tempDir);
@@ -199,19 +186,12 @@ export class PluginPackageSourceService {
       checksumSha256,
       sourceKind: 'DIRECTORY',
       sourceUri: source.uri,
-      trustLevel: trustLevel ?? trustFromRegistryOrSignature({
-        checksumSha256,
-        signature: registryVersion?.signature,
-        policy: this.options.policy,
-        fallback: 'LOCAL_DEV'
-      }),
-      ...(registryVersion?.signature ? { signature: registryVersion.signature } : {}),
-      ...(registryVersion?.signature?.keyId ? { signerKeyId: registryVersion.signature.keyId } : {})
+      trustLevel: trustLevel ?? 'LOCAL_DEV'
     };
   }
 
   private async prepareArchive(
-    source: Extract<PluginInstallSource, { kind: 'archive' | 'signed_bundle' }>,
+    source: Extract<PluginInstallSource, { kind: 'archive' }>,
     tempDir: string,
     trustLevel: PluginTrustLevel | undefined,
     registryVersion: RegistryPluginVersion | undefined,
@@ -221,16 +201,12 @@ export class PluginPackageSourceService {
   ): Promise<PreparedPluginPackage> {
     const archivePath = await this.resolveArchivePath(source.uri, tempDir);
     const checksumSha256 = await hashFile(archivePath);
-    const sourceChecksum = source.kind === 'signed_bundle' ? source.checksumSha256 : undefined;
-    const sourceSignature = source.kind === 'signed_bundle' ? source.signature : undefined;
-    const expectedChecksum = sourceChecksum ?? registryVersion?.checksumSha256;
+    const expectedChecksum = source.checksumSha256 ?? registryVersion?.checksumSha256;
     if (expectedChecksum && expectedChecksum.toLowerCase() !== checksumSha256.toLowerCase()) {
       throw new Error(`Plugin archive checksum mismatch for ${source.uri}.`);
     }
-    const signature = sourceSignature ?? registryVersion?.signature;
-    const verifiedTrust = trustFromRegistryOrSignature({ checksumSha256, signature, policy: this.options.policy, fallback: 'UNSAFE' });
-    if (this.options.requireVerifiedSignature && (!expectedChecksum || !signature || (verifiedTrust !== 'OFFICIAL' && verifiedTrust !== 'VERIFIED'))) {
-      throw new Error('Plugin release requires a matching checksum and valid trusted publisher signature');
+    if (this.options.requireChecksum && !expectedChecksum) {
+      throw new Error('Plugin release requires an explicit matching SHA-256 checksum');
     }
     const extractionDir = path.join(tempDir, 'extracted');
     await mkdir(extractionDir);
@@ -242,12 +218,10 @@ export class PluginPackageSourceService {
       packageDir: installedPackageDir,
       packageManifest,
       checksumSha256,
-      sourceKind: sourceKindOverride ?? (source.kind === 'signed_bundle' ? 'SIGNED_BUNDLE' : 'ARCHIVE'),
+      sourceKind: sourceKindOverride ?? 'ARCHIVE',
       sourceUri: sourceUriOverride ?? source.uri,
       ...(packageName ? { packageName } : {}),
-      ...(signature ? { signature } : {}),
-      ...(signature?.keyId ? { signerKeyId: signature.keyId } : {}),
-      trustLevel: this.options.requireVerifiedSignature ? verifiedTrust : trustLevel ?? verifiedTrust
+      trustLevel: trustLevel ?? (expectedChecksum ? 'VERIFIED' : 'UNSAFE')
     };
   }
 
@@ -278,14 +252,7 @@ export class PluginPackageSourceService {
       checksumSha256,
       sourceKind,
       sourceUri,
-      trustLevel: trustLevel ?? trustFromRegistryOrSignature({
-        checksumSha256,
-        signature: registryVersion?.signature,
-        policy: this.options.policy,
-        fallback: 'UNSAFE'
-      }),
-      ...(registryVersion?.signature ? { signature: registryVersion.signature } : {}),
-      ...(registryVersion?.signature?.keyId ? { signerKeyId: registryVersion.signature.keyId } : {})
+      trustLevel: trustLevel ?? 'UNSAFE'
     };
   }
 
@@ -387,27 +354,6 @@ export class GitClonePluginResolver implements GitPluginResolver {
     await this.execFile('git', args);
     return destination;
   }
-}
-
-function trustFromRegistryOrSignature(input: {
-  checksumSha256: string;
-  signature?: SignatureMetadata | undefined;
-  policy: PluginLoadPolicy;
-  fallback: PluginTrustLevel;
-}): PluginTrustLevel {
-  if (!input.signature) {
-    return input.fallback;
-  }
-  const verification = verifyEd25519ChecksumSignature({
-    checksumSha256: input.checksumSha256,
-    signatureBase64: input.signature.signature,
-    keyId: input.signature.keyId,
-    trustedKeys: input.policy.trustedPublicKeys
-  });
-  if (!verification.verified) {
-    return 'UNSAFE';
-  }
-  return verification.official ? 'OFFICIAL' : 'VERIFIED';
 }
 
 function isSafeArchiveEntry(entry: string): boolean {

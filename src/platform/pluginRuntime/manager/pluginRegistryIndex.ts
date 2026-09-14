@@ -22,7 +22,8 @@ import { compareSemver, satisfiesSemverRange } from '../semver';
 import { PLUGIN_CORE_API_VERSION } from '../coreApiVersion';
 import { PLUGIN_BACKGROUND_JOB_AVAILABILITY } from '../manifest';
 
-export const pluginSourceKindSchema = z.enum(['directory', 'archive', 'signed_bundle', 'npm', 'git']);
+export const pluginSourceKindSchema = z.preprocess(value => value === 'signed_bundle' ? 'archive' : value,
+  z.enum(['directory', 'archive', 'npm', 'git']));
 export type PluginSourceKind = z.infer<typeof pluginSourceKindSchema>;
 
 export const pluginTrustSchema = z.enum(['official', 'verified', 'local-dev', 'unsafe']);
@@ -35,12 +36,6 @@ export const registrySourceSchema = z.object({
   ref: z.string().min(1).optional()
 });
 
-export const pluginSignatureSchema = z.object({
-  algorithm: z.literal('ed25519'),
-  keyId: z.string().min(1),
-  signature: z.string().min(1)
-});
-
 export const registryPluginVersionSchema = z.object({
   version: semverSchema,
   coreApiRange: semverRangeSchema,
@@ -50,7 +45,6 @@ export const registryPluginVersionSchema = z.object({
   consoleOperations: z.array(pluginConsoleOperationDeclarationSchema).optional(),
   source: registrySourceSchema,
   checksumSha256: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
-  signature: pluginSignatureSchema.optional(),
   commands: z.array(z.string().min(1)).default([]),
   eventSubscriptions: z.array(z.string().min(1)).default([]),
   requiredPermissions: z.array(z.string().min(1)).default([]),
@@ -68,6 +62,10 @@ export const registryPluginVersionSchema = z.object({
   help: pluginHelpMetadataSchema.optional(),
   operatorConsole: pluginOperatorConsoleMetadataSchema.optional()
 }).superRefine((version, ctx) => {
+  if (version.source.kind === 'archive' && !version.checksumSha256) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['checksumSha256'],
+      message: 'Archive packages require a SHA-256 checksum' });
+  }
   if (version.backgroundJobAvailability === 'installed') {
     if (version.backgroundJobs.length === 0) {
       ctx.addIssue({

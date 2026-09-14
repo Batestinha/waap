@@ -131,7 +131,7 @@ const pluginTrustBodySchema = z.object({
 });
 
 const pluginSideloadBodySchema = z.object({
-  sourceKind: z.enum(['directory', 'archive', 'signed_bundle', 'npm', 'git']),
+  sourceKind: z.enum(['directory', 'archive', 'npm', 'git']),
   sourceUri: z.string().min(1),
   trustLevel: z.enum(['VERIFIED', 'LOCAL_DEV', 'UNSAFE']).optional()
 });

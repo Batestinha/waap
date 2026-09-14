@@ -4,8 +4,6 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { PluginPackageSourceService, type PreparedPluginPackage } from '../src/platform/pluginRuntime/manager/pluginPackageSource';
 import { pluginRegistryIndexSchema } from '../src/platform/pluginRuntime/manager/pluginRegistryIndex';
-import { WABS_OFFICIAL_PUBLISHER } from '../src/platform/pluginRuntime/manager/wabsOfficialRegistry';
-import { verifyEd25519ChecksumSignature } from '../src/platform/pluginRuntime/manager/pluginTrust';
 
 async function main() {
   const root = path.resolve('.cache/official-plugin-tests');
@@ -19,10 +17,7 @@ async function main() {
   for (const item of lock.plugins) {
     const entry = registry.plugins.find(plugin => plugin.pluginId === item.pluginId)!;
     const version = entry.versions.find(version => version.version === item.version)!;
-    assert.ok(version?.checksumSha256 && version.signature && version.source.kind === 'signed_bundle');
-    assert.ok(verifyEd25519ChecksumSignature({ checksumSha256: version.checksumSha256,
-      signatureBase64: version.signature.signature, keyId: version.signature.keyId,
-      trustedKeys: [WABS_OFFICIAL_PUBLISHER] }).official);
+    assert.ok(version?.checksumSha256 && version.source.kind === 'archive');
     const archive = path.join(archives, `${item.pluginId}-${item.version}.tgz`);
     let bytes: Buffer | undefined;
     try { bytes = await readFile(archive); } catch (error) {
@@ -42,14 +37,14 @@ async function main() {
     }
     assert.equal(createHash('sha256').update(bytes).digest('hex'), version.checksumSha256);
     const verifiedBytes = bytes;
-    const source = new PluginPackageSourceService({ installDir: path.join(root, 'packages'), requireVerifiedSignature: true,
-      policy: { allowLocalDev: false, allowUnverifiedLoad: false, trustedPublicKeys: [WABS_OFFICIAL_PUBLISHER] },
+    const source = new PluginPackageSourceService({ installDir: path.join(root, 'packages'), requireChecksum: true,
+      policy: { allowLocalDev: false, allowUnverifiedLoad: false },
       fetchImpl: async () => new Response(verifiedBytes) });
-    const prepared = await source.prepare({ source: { kind: 'signed_bundle', uri: version.source.uri,
-      checksumSha256: version.checksumSha256, signature: version.signature } });
+    const prepared = await source.prepare({ source: { kind: 'archive', uri: version.source.uri,
+      checksumSha256: version.checksumSha256 } });
     assert.equal(prepared.packageManifest.pluginId, item.pluginId);
     assert.equal(prepared.packageManifest.version, item.version);
-    assert.equal(prepared.trustLevel, 'OFFICIAL');
+    assert.equal(prepared.trustLevel, 'VERIFIED');
     packages.push(prepared);
     console.log(`Verified test archive ${item.pluginId} ${item.version}`);
   }

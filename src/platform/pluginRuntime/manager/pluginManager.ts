@@ -67,7 +67,6 @@ import {
 } from '../runtime/pluginDatabase';
 import {
   isTrustLevelLoadable,
-  parseTrustedPublicKeys,
   type PluginLoadPolicy
 } from './pluginTrust';
 import {
@@ -124,7 +123,6 @@ export interface PluginManagerOptions {
   allowLocalDev?: boolean | undefined;
   allowUnverifiedLoad?: boolean | undefined;
   maxPackageBytes?: number | undefined;
-  trustedPublicKeysJson?: string | undefined;
   packageSource?: PluginPackageSourceService | undefined;
   whatsAppAccountId?: string | undefined;
   runtimeBindingId?: string | undefined;
@@ -311,7 +309,6 @@ export class PluginManager {
     this.policy = {
       allowLocalDev: options.allowLocalDev ?? false,
       allowUnverifiedLoad: options.allowUnverifiedLoad ?? false,
-      trustedPublicKeys: parseTrustedPublicKeys(options.trustedPublicKeysJson)
     };
     this.explicitWhatsAppAccountId = options.whatsAppAccountId?.trim() || undefined;
     this.whatsAppAccountId = resolveWhatsAppAccountId(this.explicitWhatsAppAccountId);
@@ -1422,8 +1419,6 @@ export class PluginManager {
         installedPath: prepared.packageDir,
         packageName: prepared.packageName ?? null,
         checksumSha256: prepared.checksumSha256,
-        signatureJson: prepared.signature ? toJsonInput(prepared.signature) : Prisma.JsonNull,
-        signerKeyId: prepared.signerKeyId ?? null,
         trustLevel: prepared.trustLevel,
         manifestJson: toJsonInput(packageManifestToStoredManifest(prepared.packageManifest)),
         packageManifestJson: toJsonInput(prepared.packageManifest),
@@ -1752,7 +1747,6 @@ export class PluginManager {
         }),
         dependencyJson: toJsonInput(manifest.dependencies),
         checksumSha256: prepared.checksumSha256,
-        signatureJson: prepared.signature ? toJsonInput(prepared.signature) : Prisma.JsonNull
       },
       update: {
         name: manifest.name,
@@ -1764,7 +1758,6 @@ export class PluginManager {
         }),
         dependencyJson: toJsonInput(manifest.dependencies),
         checksumSha256: prepared.checksumSha256,
-        signatureJson: prepared.signature ? toJsonInput(prepared.signature) : Prisma.JsonNull
       }
     });
     await this.syncPermissionActions(
@@ -2385,8 +2378,6 @@ export class PluginManager {
           installedPath: null,
           packageName: null,
           checksumSha256: manifest.package?.checksumSha256 ?? null,
-          signatureJson: Prisma.JsonNull,
-          signerKeyId: null,
           trustLevel: 'OFFICIAL',
           manifestJson: toJsonInput(packageManifestToStoredManifest(packageManifest)),
           packageManifestJson: toJsonInput(packageManifest),
@@ -2498,7 +2489,6 @@ export class PluginManager {
           }),
           dependencyJson: toJsonInput(packageManifest.data.dependencies),
           checksumSha256: installation.checksumSha256,
-          signatureJson: installation.signatureJson ?? Prisma.JsonNull
         },
         update: {
           name: packageManifest.data.name,
@@ -2510,7 +2500,6 @@ export class PluginManager {
           }),
           dependencyJson: toJsonInput(packageManifest.data.dependencies),
           checksumSha256: installation.checksumSha256,
-          signatureJson: installation.signatureJson ?? Prisma.JsonNull
         }
       });
       await this.syncPermissionActions(
@@ -2872,8 +2861,6 @@ function parseInstallSource(sourceKind: string, sourceUri: string): PluginInstal
       return { kind: 'directory', uri: sourceUri };
     case 'archive':
       return { kind: 'archive', uri: sourceUri };
-    case 'signed_bundle':
-      return { kind: 'signed_bundle', uri: sourceUri };
     case 'npm':
       return { kind: 'npm', uri: sourceUri };
     case 'git':
@@ -2889,13 +2876,10 @@ function registrySourceToInstallSource(version: RegistryPluginVersion): PluginIn
     case 'directory':
       return { kind: 'directory', uri: source.uri };
     case 'archive':
-      return { kind: 'archive', uri: source.uri };
-    case 'signed_bundle':
       return {
-        kind: 'signed_bundle',
+        kind: 'archive',
         uri: source.uri,
-        ...(version.checksumSha256 ? { checksumSha256: version.checksumSha256 } : {}),
-        ...(version.signature ? { signature: version.signature } : {})
+        ...(version.checksumSha256 ? { checksumSha256: version.checksumSha256 } : {})
       };
     case 'npm':
       return {

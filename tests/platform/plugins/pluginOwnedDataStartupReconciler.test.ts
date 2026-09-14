@@ -98,8 +98,6 @@ function installation(
     installedPath: null,
     packageName: null,
     checksumSha256: null,
-    signatureJson: null,
-    signerKeyId: null,
     trustLevel: 'OFFICIAL',
     manifestJson: {},
     packageManifestJson: packageManifest(pluginId, ownsPollHistory),

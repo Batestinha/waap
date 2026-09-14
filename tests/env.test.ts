@@ -18,7 +18,6 @@ import {
   loadConfigWithDbOverrides
 } from '../src/platform/config/configModel';
 import { DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY } from '../src/platform/transport/groupControlGovernor';
-import { WABS_OFFICIAL_PUBLISHER } from '../src/platform/pluginRuntime/manager/wabsOfficialRegistry';
 
 const tempDirs: string[] = [];
 
@@ -252,7 +251,6 @@ describe('runtime env loading', () => {
     expect(config.PLUGIN_ALLOW_LOCAL_DEV).toBe(false);
     expect(config.PLUGIN_ALLOW_UNVERIFIED_LOAD).toBe(false);
     expect(config.PLUGIN_MAX_PACKAGE_BYTES).toBe(52428800);
-    expect(JSON.parse(config.PLUGIN_TRUSTED_PUBLIC_KEYS_JSON)).toEqual([WABS_OFFICIAL_PUBLISHER]);
   });
 
   it('loads optional Puppeteer deployment defaults from env', () => {

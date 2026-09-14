@@ -20,7 +20,7 @@ export async function loadConsolePluginSource(
   const loader = new PluginRuntimeLoader({ db, policy: pluginLoadPolicyFromConfig(config) });
   for (const installation of installations) {
     try {
-      // Keep the runtime's signature, content, identity and trust checks for every new read or mutation.
+      // Keep the runtime's content, identity and loading policy checks for every new read or mutation.
       const record = await loader.loadInstallation(installation);
       if (record) return record;
     } catch {

@@ -568,7 +568,7 @@ async function installedPackageMetadata(db: MigrationDb, rename: OfficialPluginI
   const supplied = await options.packageDirectoryFor?.(rename.newPluginId);
   const installation = supplied ? undefined : await db.pluginInstallation.findFirst({
     where: { pluginId: rename.newPluginId, status: PluginInstallationStatus.INSTALLED,
-      sourceKind: 'SIGNED_BUNDLE', trustLevel: { in: ['OFFICIAL', 'VERIFIED'] } }, orderBy: { installedAt: 'desc' }
+      sourceKind: 'ARCHIVE', trustLevel: { in: ['OFFICIAL', 'VERIFIED'] } }, orderBy: { installedAt: 'desc' }
   });
   const catalogPath = supplied ?? installation?.installedPath;
   if (!catalogPath) throw new Error(`Legacy plugin ${rename.oldPluginId} requires a verified ${rename.newPluginId} package before state adoption. Existing state was retained.`);

@@ -479,7 +479,6 @@ function PluginHealthPanels(props: { plugin: JsonRecord; detail: Record<string, 
         <Descriptions bordered size="small" column={1}>
           <Descriptions.Item label="Trust">{stringValue(safety.trustLevel ?? props.plugin.installedTrustLevel ?? props.plugin.trust)}</Descriptions.Item>
           <Descriptions.Item label="Checksum"><StatusTag value={safety.hasChecksum ?? props.plugin.hasChecksum} /></Descriptions.Item>
-          <Descriptions.Item label="Signature"><StatusTag value={safety.hasSignature ?? props.plugin.hasSignature} /></Descriptions.Item>
           <Descriptions.Item label="Dangerous actions">{stringList(safety.dangerousActions ?? props.plugin.dangerousActions).map((item) => <Tag key={item}>{item}</Tag>)}</Descriptions.Item>
           <Descriptions.Item label="Required permissions">{stringList(safety.requiredPermissions ?? props.plugin.requiredPermissions).map((item) => <Tag key={item}>{item}</Tag>)}</Descriptions.Item>
         </Descriptions>

@@ -87,7 +87,7 @@ describe('plugin dependencies', () => {
     await installer.install('vendor.app');
     const loaded = await new PluginRuntimeLoader({
       db: fixture.store.db,
-      policy: { allowLocalDev: true, allowUnverifiedLoad: false, trustedPublicKeys: [] }
+      policy: { allowLocalDev: true, allowUnverifiedLoad: false }
     }).loadPlugins();
     const manager = fixture.manager(
       registryPlugins,

@@ -188,7 +188,6 @@ enum PluginSourceKind {
   ARCHIVE
   NPM
   GIT
-  SIGNED_BUNDLE
 }
 
 enum PluginTrustLevel {
@@ -825,7 +824,6 @@ model PluginDefinition {
   compatibilityJson Json?
   dependencyJson    Json?
   checksumSha256    String?
-  signatureJson     Json?
 
   @@unique([pluginId, version])
 }
@@ -954,8 +952,6 @@ model PluginInstallation {
   installedPath       String?
   packageName         String?
   checksumSha256      String?
-  signatureJson       Json?
-  signerKeyId         String?
   trustLevel          PluginTrustLevel
   manifestJson        Json
   packageManifestJson Json

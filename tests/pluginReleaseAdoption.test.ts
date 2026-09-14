@@ -4,18 +4,17 @@ import { Prisma, type PluginInstallation, type PrismaClient } from '@prisma/clie
 import { describe, expect, it, vi } from 'vitest';
 import { adoptPluginRelease, adoptionDigest, capturePluginAdoptionSnapshot, preparePluginAdoption, rollbackPluginRelease } from '../src/platform/pluginRuntime/manager/pluginReleaseAdoption';
 import type { PreparedPluginPackage } from '../src/platform/pluginRuntime/manager/pluginPackageSource';
-import { WABS_OFFICIAL_PUBLISHER } from '../src/platform/pluginRuntime/manager/wabsOfficialRegistry';
 
 const packages = JSON.parse(readFileSync(path.resolve('.cache/official-plugin-tests/installed-packages.json'), 'utf8')) as PreparedPluginPackage[];
 const poll = packages.find(prepared => prepared.packageManifest.pluginId === 'official.poll-assistant')!;
-const policy = { allowLocalDev: false, allowUnverifiedLoad: false, trustedPublicKeys: [WABS_OFFICIAL_PUBLISHER] };
+const policy = { allowLocalDev: false, allowUnverifiedLoad: false };
 const verifyArtifacts = vi.fn(async () => undefined);
 
 function installation(): PluginInstallation {
   return { id: 'preserved-installation', pluginId: poll.packageManifest.pluginId, version: '0.4.0', status: 'INSTALLED',
     sourceKind: 'DIRECTORY', sourceUri: 'file:///app/src/plugins/official-catalog/poll-assistant',
     installedPath: '/app/src/plugins/official-catalog/poll-assistant', packageName: null,
-    checksumSha256: null, signatureJson: null, signerKeyId: null, trustLevel: 'OFFICIAL',
+    checksumSha256: null, trustLevel: 'OFFICIAL',
     manifestJson: { pluginId: poll.packageManifest.pluginId, version: '0.4.0' },
     packageManifestJson: { pluginId: poll.packageManifest.pluginId, version: '0.4.0' }, compatibilityJson: {}, dependencyJson: [],
     dataVersion: '5', installedAt: new Date('2026-06-01T00:00:00Z'), updatedAt: new Date('2026-06-01T00:00:00Z'),
@@ -73,14 +72,14 @@ async function fixture() {
 }
 
 describe('in-place plugin package adoption', () => {
-  it('verifies the actual signed package and changes only installation references', async () => {
+  it('verifies the actual archive package and changes only installation references', async () => {
     const { db, tables, snapshot, plan } = await fixture();
     const originalInstalledAt = tables.pluginInstallation![0]!.installedAt;
     expect(await adoptPluginRelease(db, plan, verifyArtifacts)).toMatchObject({ changed: true, state: 'adopted' });
     const after = await capturePluginAdoptionSnapshot(db);
     expect(after.protectedStateSha256).toBe(snapshot.protectedStateSha256);
     expect(after.inventorySha256).toBe(plan.afterInventorySha256);
-    expect(tables.pluginInstallation![0]).toMatchObject({ id: 'preserved-installation', version: '0.5.0', sourceKind: 'SIGNED_BUNDLE',
+    expect(tables.pluginInstallation![0]).toMatchObject({ id: 'preserved-installation', version: poll.packageManifest.version, sourceKind: 'ARCHIVE',
       installedPath: poll.packageDir, checksumSha256: poll.checksumSha256, dataVersion: '5', installedAt: originalInstalledAt });
     expect(Object.keys(plan.changes[0]!.after)).not.toContain('dataVersion');
     expect(await adoptPluginRelease(db, plan, verifyArtifacts)).toMatchObject({ changed: false });
@@ -132,12 +131,11 @@ describe('in-place plugin package adoption', () => {
     expect(adoptionDigest(tables)).toBe(original);
   });
 
-  it('rejects an untrusted publisher even when prepared metadata claims official trust', async () => {
+  it('rejects a mismatched archive checksum even when metadata claims official trust', async () => {
     const { input } = await fixture();
-    await expect(preparePluginAdoption({ ...input, policy: { ...policy, trustedPublicKeys: [] } }))
-      .rejects.toThrow('publisher is no longer trusted');
+    await expect(preparePluginAdoption({ ...input, packages: [{ ...poll, trustLevel: 'OFFICIAL', checksumSha256: '0'.repeat(64) }] }))
+      .rejects.toThrow('artifact identity does not match');
   });
-
   it('rolls back the database transaction if an installation disappears during the write', async () => {
     const { db, tables, plan } = await fixture();
     const original = adoptionDigest(tables);

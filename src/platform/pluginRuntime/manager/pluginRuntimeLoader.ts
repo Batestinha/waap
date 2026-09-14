@@ -1,6 +1,5 @@
 import { importPluginModule } from './pluginModule';
 import { isDeepStrictEqual } from 'node:util';
-import { z } from 'zod';
 import { verifyImmutablePluginDirectory } from './pluginPackageSource';
 import { registerPluginConfigControls } from '../runtime/pluginConfigControls';
 import { pluginPackageControlDescriptors } from '../../operatorConsole/controlCatalog/pluginPackageControls';
@@ -19,7 +18,7 @@ import {
   readPluginPackageManifest,
   resolvePluginEntrypoint
 } from './pluginPackageManifest';
-import { isTrustLevelLoadable, verifyEd25519ChecksumSignature, type PluginLoadPolicy } from './pluginTrust';
+import { isTrustLevelLoadable, type PluginLoadPolicy } from './pluginTrust';
 
 export interface PluginRuntimeLoaderOptions {
   db?: PrismaClient | undefined;
@@ -49,11 +48,8 @@ export interface LoadedPluginRuntime {
 type InstallationRecord = Pick<
   PluginInstallation,
   'pluginId' | 'version' | 'status' | 'installedPath' | 'trustLevel' | 'packageManifestJson' |
-  'sourceKind' | 'checksumSha256' | 'signatureJson' | 'signerKeyId'
+  'sourceKind' | 'checksumSha256'
 >;
-
-const signatureSchema = z.object({ algorithm: z.literal('ed25519'), keyId: z.string().min(1),
-  signature: z.string().regex(/^[A-Za-z0-9+/]{86}==$/) }).strict();
 
 export class PluginRuntimeLoader {
   private readonly db: PrismaClient;
@@ -127,20 +123,12 @@ export class PluginRuntimeLoader {
     if (packageManifest.pluginId !== installation.pluginId || packageManifest.version !== installation.version) {
       throw new Error('Installed plugin identity differs from its package metadata');
     }
-    if (installation.sourceKind === 'SIGNED_BUNDLE' || installation.installedPath.split(/[\\/]/).includes('.artifacts')) {
+    if (installation.installedPath.split(/[\\/]/).includes('.artifacts')) {
       if (!installation.checksumSha256) throw new Error('Installed plugin artifact has no recorded checksum');
       await verifyImmutablePluginDirectory({ packageDir: installation.installedPath, pluginId: installation.pluginId,
         version: installation.version, checksumSha256: installation.checksumSha256 });
       const storedPackage = await readPluginPackageManifest(installation.installedPath);
       if (!isDeepStrictEqual(storedPackage, packageManifest)) throw new Error('Installed plugin package metadata changed');
-      if ((installation.sourceKind === 'SIGNED_BUNDLE' || installation.signatureJson != null) &&
-          (installation.trustLevel === 'OFFICIAL' || installation.trustLevel === 'VERIFIED')) {
-        const signature = signatureSchema.parse(installation.signatureJson);
-        const verification = verifyEd25519ChecksumSignature({ checksumSha256: installation.checksumSha256,
-          signatureBase64: signature.signature, keyId: signature.keyId, trustedKeys: this.options.policy.trustedPublicKeys });
-        if (signature.keyId !== installation.signerKeyId || !verification.verified ||
-            installation.trustLevel === 'OFFICIAL' && !verification.official) throw new Error('Installed plugin publisher is no longer trusted');
-      }
     }
     const entrypoint = await resolvePluginEntrypoint(installation.installedPath, packageManifest.entrypoint);
     const moduleValue = await importPluginModule(entrypoint);

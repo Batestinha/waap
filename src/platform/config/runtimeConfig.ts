@@ -8,7 +8,7 @@ import {
 } from 'node:fs';
 import { isAbsolute, normalize } from 'node:path';
 import { z } from 'zod';
-import { WABS_OFFICIAL_PUBLISHER, WABS_OFFICIAL_REGISTRY_URL } from '../pluginRuntime/manager/wabsOfficialRegistry';
+import { WABS_OFFICIAL_REGISTRY_URL } from '../pluginRuntime/manager/wabsOfficialRegistry';
 import { loadRuntimeEnv } from './env';
 import { DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID, isPrimaryEligibleTransportProviderId } from '../transport/providerRegistry';
 
@@ -143,7 +143,6 @@ export const appConfigSchema = z.object({
   PLUGIN_ALLOW_LOCAL_DEV: booleanValue(false),
   PLUGIN_ALLOW_UNVERIFIED_LOAD: booleanValue(false),
   PLUGIN_MAX_PACKAGE_BYTES: z.coerce.number().int().positive().default(52428800),
-  PLUGIN_TRUSTED_PUBLIC_KEYS_JSON: z.string().optional().default(JSON.stringify([WABS_OFFICIAL_PUBLISHER])),
   CHAT_ARCHIVE_RETENTION_DAYS: z.coerce.number().int().positive().default(90),
   LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent']).default('info')
 });

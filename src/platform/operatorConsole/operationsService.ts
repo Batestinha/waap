@@ -1259,7 +1259,6 @@ export class OperatorConsoleOperationsService {
           allowSideload: true,
           allowLocalDev: this.config.PLUGIN_ALLOW_LOCAL_DEV,
           allowUnverifiedLoad: true,
-          trustedKeyCount: 0
         },
         registries: [],
         plugins: [],

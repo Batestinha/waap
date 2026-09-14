@@ -15,9 +15,9 @@ const sourceCommit = z.string().regex(/^[a-f0-9]{40}$/);
 const json = z.unknown().refine(value => value !== undefined, 'A JSON value is required');
 const nullableText = z.string().nullable();
 const packageReferenceSchema = z.object({
-  version: z.string(), sourceKind: z.enum(['BUNDLED', 'DIRECTORY', 'ARCHIVE', 'SIGNED_BUNDLE', 'NPM', 'GIT']),
+  version: z.string(), sourceKind: z.enum(['BUNDLED', 'DIRECTORY', 'ARCHIVE', 'NPM', 'GIT']),
   sourceUri: nullableText, installedPath: nullableText, packageName: nullableText,
-  checksumSha256: nullableText, signatureJson: json.nullable(), signerKeyId: nullableText,
+  checksumSha256: nullableText,
   trustLevel: z.enum(['OFFICIAL', 'VERIFIED', 'LOCAL_DEV', 'UNSAFE']),
   manifestJson: json, packageManifestJson: json, compatibilityJson: json, dependencyJson: json
 }).strict();
@@ -71,7 +71,7 @@ export async function capturePluginAdoptionSnapshot(db: Prisma.TransactionClient
 }
 
 /**
- * Prepares signed artifacts only. No install hooks, schema migrations, config writes or runtime activation.
+ * Prepares checksum-verified archives only. No install hooks, schema migrations, config writes or runtime activation.
  * The release compatibility stage must validate resolved configurations through PluginManager:
  * individual stored layers can contain legacy fields and depend on inheritance and derived clocks.
  */
@@ -116,19 +116,18 @@ export async function preparePluginAdoption(input: {
   const changes: PluginAdoptionPlan['changes'] = [];
   for (const installation of active) {
     const prepared = preparedById.get(installation.pluginId)!;
-    if (prepared.sourceKind !== 'SIGNED_BUNDLE' || !prepared.signature ||
-      !['OFFICIAL', 'VERIFIED'].includes(prepared.trustLevel) || !isPackageCompatibleWithCore(prepared.packageManifest)) {
-      throw new Error(`Plugin ${installation.pluginId} needs a compatible verified signed package`);
+    if (prepared.sourceKind !== 'ARCHIVE' || !/^[a-f0-9]{64}$/.test(prepared.checksumSha256) ||
+      !isPackageCompatibleWithCore(prepared.packageManifest)) {
+      throw new Error(`Plugin ${installation.pluginId} needs a compatible archive with a SHA-256 checksum`);
     }
     const loaded = await loader.loadInstallation({ ...installation, version: prepared.packageManifest.version,
       installedPath: prepared.packageDir, trustLevel: prepared.trustLevel, sourceKind: prepared.sourceKind,
-      checksumSha256: prepared.checksumSha256, signatureJson: cleanJson(prepared.signature) as Prisma.JsonValue,
-      signerKeyId: prepared.signerKeyId ?? null, packageManifestJson: cleanJson(prepared.packageManifest) as Prisma.JsonValue });
+      checksumSha256: prepared.checksumSha256, packageManifestJson: cleanJson(prepared.packageManifest) as Prisma.JsonValue });
     if (!loaded || loaded.plugin.manifest.pluginId !== installation.pluginId) throw new Error('Adoption runtime package did not load');
     const after = packageReferenceSchema.parse({
       version: prepared.packageManifest.version, sourceKind: prepared.sourceKind, sourceUri: prepared.sourceUri,
       installedPath: prepared.packageDir, packageName: prepared.packageName ?? null, checksumSha256: prepared.checksumSha256,
-      signatureJson: prepared.signature, signerKeyId: prepared.signerKeyId ?? null, trustLevel: prepared.trustLevel,
+      trustLevel: prepared.trustLevel,
       manifestJson: cleanJson(packageManifestToStoredManifest(prepared.packageManifest)), packageManifestJson: cleanJson(prepared.packageManifest),
       compatibilityJson: { coreApiRange: prepared.packageManifest.coreApiRange, coreApiVersion: PLUGIN_CORE_API_VERSION, compatible: true },
       dependencyJson: cleanJson(prepared.packageManifest.dependencies)
@@ -220,7 +219,6 @@ async function applyPackageReferences(tx: Prisma.TransactionClient, plan: Plugin
     const reference = change[direction];
     const result = await tx.pluginInstallation.updateMany({ where: { id: change.id, pluginId: change.pluginId, status: 'INSTALLED' },
       data: { ...reference,
-        signatureJson: reference.signatureJson === null ? Prisma.JsonNull : toJson(reference.signatureJson),
         manifestJson: toJson(reference.manifestJson), packageManifestJson: toJson(reference.packageManifestJson),
         compatibilityJson: toJson(reference.compatibilityJson), dependencyJson: toJson(reference.dependencyJson),
         lastVerifiedAt: new Date(), lastError: null }

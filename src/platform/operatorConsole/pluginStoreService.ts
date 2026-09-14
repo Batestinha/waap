@@ -45,7 +45,7 @@ import {
   pluginLoadPolicyFromConfig,
   pluginManagerOptionsFromConfig
 } from '../pluginRuntime/manager/pluginConfig';
-import { isTrustLevelLoadable, parseTrustedPublicKeys } from '../pluginRuntime/manager/pluginTrust';
+import { isTrustLevelLoadable } from '../pluginRuntime/manager/pluginTrust';
 import { migrateOfficialPluginIds } from '../pluginRuntime/manager/officialPluginIdMigration';
 import { createPluginRuntimeActivationRequester } from '../pluginRuntime/runtime/pluginRuntimeActivationSession';
 import { PluginRuntimeRevisionService } from '../pluginRuntime/runtime/pluginRuntimeRevisionService';
@@ -83,7 +83,6 @@ export interface PluginStoreResponse {
     allowSideload: boolean;
     allowLocalDev: boolean;
     allowUnverifiedLoad: boolean;
-    trustedKeyCount: number;
   };
   registries: OperatorConsoleRegistryStatus[];
   plugins: StorePluginRow[];
@@ -138,8 +137,6 @@ export interface StorePluginRow {
   updateAvailable: boolean;
   enabledScopeCount: number;
   hasChecksum: boolean;
-  hasSignature: boolean;
-  signerKeyId?: string | null | undefined;
   trust: string;
   commands: string[];
   eventSubscriptions: string[];
@@ -283,7 +280,6 @@ export class PluginStoreService {
       coreApiRange: entry.version.coreApiRange,
       source: entry.version.source,
       checksumSha256: entry.version.checksumSha256,
-      signature: entry.version.signature,
       dependencies: entry.version.dependencies
     }));
     const installation = store.installations.find((candidate) => candidate.pluginId === pluginId);
@@ -866,7 +862,6 @@ export class PluginStoreService {
       allowSideload: true,
       allowLocalDev: this.config.PLUGIN_ALLOW_LOCAL_DEV,
       allowUnverifiedLoad: true,
-      trustedKeyCount: parseTrustedPublicKeys(this.config.PLUGIN_TRUSTED_PUBLIC_KEYS_JSON).length
     };
   }
 
@@ -977,8 +972,6 @@ function buildPluginRows(input: {
       updateAvailable,
       enabledScopeCount,
       hasChecksum: Boolean(selectedRegistry?.version.checksumSha256 ?? installed?.checksumSha256 ?? bundled?.package?.checksumSha256),
-      hasSignature: Boolean(selectedRegistry?.version.signature ?? installed?.signatureJson),
-      signerKeyId: selectedRegistry?.version.signature?.keyId ?? installed?.signerKeyId,
       trust: installed?.trustLevel ?? registryTrustToConsole(selectedRegistry?.plugin.trust) ?? (bundled ? 'OFFICIAL' : 'UNSAFE'),
       commands: manifestSummary.commands,
       eventSubscriptions: manifestSummary.eventSubscriptions,
@@ -1127,8 +1120,7 @@ function safetyReview(
     requiredBotCapabilities: row?.requiredBotCapabilities ?? packageManifest?.requiredBotCapabilities ?? [],
     trustLevel: installation?.trustLevel ?? row?.trust ?? 'UNSAFE',
     hasChecksum: row?.hasChecksum ?? Boolean(installation?.checksumSha256),
-    hasSignature: row?.hasSignature ?? Boolean(installation?.signatureJson),
-    note: 'Registry metadata is advisory. Package manifests, checksums, signatures, compatibility, and runtime trust are verified locally before loading.'
+    note: 'Registry metadata is advisory. Package manifests, SHA-256 checksums, compatibility, and local loading policy are checked before loading.'
   };
 }
 

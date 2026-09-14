@@ -10,7 +10,6 @@ import { PluginManager } from '../src/platform/pluginRuntime/manager/pluginManag
 import { PluginRuntimeLoader } from '../src/platform/pluginRuntime/manager/pluginRuntimeLoader';
 import { createArchiveFromDirectory, createPluginDb, createPluginPackage } from './pluginLifecycleTestUtils';
 import { officialPluginInstallation } from './officialPluginInstallationsFixture';
-import { WABS_OFFICIAL_PUBLISHER } from '../src/platform/pluginRuntime/manager/wabsOfficialRegistry';
 
 const tempDirs: string[] = [];
 const OPERATOR_IDENTITY_ID = 'identity-operator-console';
@@ -692,9 +691,7 @@ function installedPlugin(pluginId: string, overrides: Record<string, unknown> = 
     installedPath: null,
     packageName: null,
     checksumSha256: 'a'.repeat(64),
-    signatureJson: null,
-    signerKeyId: null,
-    trustLevel: 'UNSAFE',
+            trustLevel: 'UNSAFE',
     manifestJson: manifest,
     packageManifestJson: manifest,
     compatibilityJson: { coreApiRange: '>=0.1.0', compatible: true },
@@ -842,7 +839,6 @@ function config(overrides: Partial<AppConfig> = {}): AppConfig {
     PLUGIN_ALLOW_LOCAL_DEV: false,
     PLUGIN_ALLOW_UNVERIFIED_LOAD: false,
     PLUGIN_MAX_PACKAGE_BYTES: 52428800,
-    PLUGIN_TRUSTED_PUBLIC_KEYS_JSON: JSON.stringify([WABS_OFFICIAL_PUBLISHER]),
     CHAT_ARCHIVE_RETENTION_DAYS: 90,
     LOG_LEVEL: 'silent',
     ...overrides
