@@ -348,6 +348,7 @@ export function SchemaValueInput(props: {
         templateDialect={props.ui.templateDialect}
         mentions={props.ui.templateMentions}
         allowDefault={props.ui.templateDefaultFragment}
+        defaultSource={props.ui.templateDefaultFragment ? props.ui.placeholder : undefined}
         conditionVariables={props.ui.templateDialect === 'conditional-presence-v1' || props.ui.templateDialect === 'conditional-values-v2'
           ? props.ui.templateConditionVariables
           : undefined}

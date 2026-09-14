@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { paginateInlineMentionMessage } from '../src/platform/templates/resolvedMessage';
+import { paginateInlineMentionMessage, splitTemplateTransportText } from '../src/platform/templates/resolvedMessage';
 import { pluginConfigurationMigrator, validateConfigurationPatches } from '../src/platform/pluginRuntime/manager/pluginConfigurationMigration';
 
 describe('resolved template delivery', () => {
@@ -18,6 +18,27 @@ describe('resolved template delivery', () => {
   it('does not turn ordinary at-sign text or longer numbers into mentions', () => {
     expect(paginateInlineMentionMessage({ text: '@1234 @all', mentionedWids: ['123@c.us'] }))
       .toEqual([{ text: '@1234 @all' }]);
+  });
+  it('keeps old queued payload boundaries and recipients unchanged', () => {
+    const first = 'A'.repeat(3490);
+    const options = { mentionedWids: ['123@c.us'], idempotencyKey: 'old-receipt' };
+    expect(splitTemplateTransportText(`${first}\n\nSecond chunk`, options)).toEqual([
+      { text: first, options }, { text: 'Second chunk', options }
+    ]);
+  });
+  it('splits opted-in bodies atomically while retaining delivery options on every page', () => {
+    const text = `${'😀'.repeat(3498)} @123456789 ${'A'.repeat(3500)} @all @456789@g.us`;
+    const pages = splitTemplateTransportText(text, { inlineMentions: true, mentionedWids: ['123456789@c.us'],
+      mentionAll: true, groupMentions: [{ groupJid: '456789@g.us', groupSubject: 'Walks' }],
+      idempotencyKey: 'receipt', waitForServerAck: true });
+    expect(pages.map(page => page.text).join('')).toBe(text);
+    for (const page of pages) {
+      expect([...page.text].length).toBeLessThanOrEqual(3500);
+      expect(page.options).toMatchObject({ inlineMentions: true, idempotencyKey: 'receipt', waitForServerAck: true });
+      expect(Boolean(page.options?.mentionedWids?.length)).toBe(page.text.includes('@123456789'));
+      expect(Boolean(page.options?.mentionAll)).toBe(page.text.includes('@all'));
+      expect(Boolean(page.options?.groupMentions?.length)).toBe(page.text.includes('@456789@g.us'));
+    }
   });
 });
 

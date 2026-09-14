@@ -65,6 +65,8 @@ export interface GroupControlReadOptions {
 }
 
 export interface SendTextOptions {
+  /** Preserve atomic mentions and page-local recipients when splitting a rendered template. */
+  inlineMentions?: boolean | undefined;
   /** Native WhatsApp all-members mention. Valid only for a group destination. */
   mentionAll?: boolean | undefined;
   /** Native group links; these do not notify every member of the referenced group. */

@@ -138,10 +138,10 @@ describe('Piwigo gallery scoped contract', () => {
     )).toBe('Novo álbum Praia.');
     expect(() => parsePiwigoGalleryConfig({
       newAlbumAnnouncementTemplate: 'Album {unknown}'
-    })).toThrow('unknown announcement template variable {unknown}');
+    })).toThrow(/unknown (?:template variable|condition field) \{unknown\}/i);
     expect(() => parsePiwigoGalleryConfig({
       newAlbumAnnouncementTemplate: '{{#if user}}Album {unknown}{{/if}}'
-    })).toThrow('unknown template variable {unknown}');
+    })).toThrow(/unknown (?:template variable|condition field) \{unknown\}/i);
 
     const legacyHint = parsePiwigoGalleryConfig({
       mediaDumpDocumentsHint: 'Keep {keepsake} literal.'
@@ -153,10 +153,10 @@ describe('Piwigo gallery scoped contract', () => {
     })).toBe('Keep {keepsake} literal.');
     expect(() => parsePiwigoGalleryConfig({
       mediaDumpDocumentsHint: '{{#if isGroup}}Send documents'
-    })).toThrow('unclosed');
+    })).toThrow(/unclosed/i);
     expect(() => parsePiwigoGalleryConfig({
       mediaDumpDocumentsHint: '{{#if unknown}}Send documents{{/if}}'
-    })).toThrow('unknown template variable {unknown}');
+    })).toThrow(/unknown (?:template variable|condition field) \{unknown\}/i);
   });
 
   it('uses the Topomare subject-bound Piwigo webservice namespace', async () => {

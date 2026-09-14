@@ -518,7 +518,7 @@ describe('official.poll-assistant ballot mapping and lifecycle', () => {
       '60 minutes after the first non-creator response'
     );
     expect(getPollDelivery(fixture.db, 'poll-announcement:round-1:published')?.text).toContain(
-      '@all — voting takes place in private messages.'
+      'voting takes place in private messages.'
     );
     expect(getPollDelivery(fixture.db, 'poll-announcement:round-1:activated')).toMatchObject({
       kind: 'activation',
@@ -592,7 +592,7 @@ describe('official.poll-assistant ballot mapping and lifecycle', () => {
     await ensurePollPublicationAnnouncement(context, 'round-1', new Date(CREATED_AT));
     const id = 'poll-announcement:round-1:published';
     const saved = getPollDelivery(fixture.db, id)!;
-    expect(saved.text).toContain('@all');
+    expect(saved.text).not.toContain('@all');
     expect(saved.mentionedWids ?? []).toEqual(mentionEligible ? ['111@s.whatsapp.net', '222@s.whatsapp.net'] : []);
     expect(getPollAggregate(fixture.db, 'poll-1')?.rounds[0]?.activationAnnouncementSuppressedAt).toBe(CREATED_AT);
     recordPollVoteEvent(fixture.db, {

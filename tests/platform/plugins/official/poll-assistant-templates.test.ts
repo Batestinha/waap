@@ -22,7 +22,7 @@ describe('editable poll templates', () => {
   });
 
   it('validates syntax and variables on save while allowing safe runtime fallback for an older stored customization', () => {
-    expect(() => pollAssistantConfigSchema.parse({ messages: { result: '{unknown}' } })).toThrow('unknown template variable');
+    expect(() => pollAssistantConfigSchema.parse({ messages: { result: '{unknown}' } })).toThrow(/unknown (?:template variable|condition field)/i);
     expect(() => pollAssistantConfigSchema.parse({ messages: { publication: '{{#if question}}' } })).toThrow();
     const stored = { messages: { result: '{unknown}' } };
     const config = parsePollAssistantConfig(stored);
@@ -48,7 +48,7 @@ describe('editable poll templates', () => {
   it('never treats values as template instructions or makes unavailable identity values visible', () => {
     expect(renderPollTemplate({ kind: 'resultOption', t, values: { option: '{voters}', count: 0, respondentPercent: 0, voterIdentityId: 'hidden-identity' } }))
       .toBe('{voters}: 0 resposta(s) (0% dos participantes)');
-    expect(() => pollAssistantConfigSchema.parse({ messages: { result: '{voterIdentityId}' } })).toThrow('unknown');
+    expect(() => pollAssistantConfigSchema.parse({ messages: { result: '{voterIdentityId}' } })).toThrow(/unknown/i);
   });
 
   it('keeps every localized outcome valid and every code point across long pages', () => {

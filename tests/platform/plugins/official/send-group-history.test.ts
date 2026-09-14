@@ -44,9 +44,9 @@ describe('official.send-group-history', () => {
   });
 
   it('rejects unknown intro text template variables', () => {
-    expect(() => parseSendGroupHistoryConfig({ introText: 'History for {roomTitle}.' })).toThrow(/unknown template variable/);
-    expect(() => parseSendGroupHistoryConfig({ introText: '{{#if roomTitle}}History{{/if}}' })).toThrow(/unknown template variable/);
-    expect(() => parseSendGroupHistoryConfig({ introText: '{{#if hasGroupDisplayName}}History' })).toThrow(/unclosed/);
+    expect(() => parseSendGroupHistoryConfig({ introText: 'History for {roomTitle}.' })).toThrow(/unknown (?:template variable|condition field)/i);
+    expect(() => parseSendGroupHistoryConfig({ introText: '{{#if roomTitle}}History{{/if}}' })).toThrow(/unknown (?:template variable|condition field)/i);
+    expect(() => parseSendGroupHistoryConfig({ introText: '{{#if hasGroupDisplayName}}History' })).toThrow(/unclosed/i);
   });
 
   it.each([

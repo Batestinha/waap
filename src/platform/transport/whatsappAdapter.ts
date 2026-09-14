@@ -1,3 +1,4 @@
+import { splitTemplateTransportText } from '../templates/resolvedMessage';
 import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AppConfig } from '../config/runtimeConfig';
@@ -19,7 +20,6 @@ import { qrCodeMatrix } from './qrCodeMatrix';
 import { preparePollContent } from './pollContract';
 import { recordTransportRawError } from './rawErrorLog';
 import { whatsappOutboundMimeType } from './mediaMimeType';
-import { splitTransportText } from './textChunking';
 import {
   loadTransportFileBuffer,
   NODE_BASE64_MAX_INPUT_BYTES,
@@ -666,9 +666,9 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
 
   async sendText(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult> {
     let result: OutboundSendResult | undefined;
-    const chunks = splitTransportText(text);
+    const chunks = splitTemplateTransportText(text, options);
     for (const chunk of chunks) {
-      result = await this.sendTextChunk(chatId, chunk, options);
+      result = await this.sendTextChunk(chatId, chunk.text, chunk.options);
     }
     return result ?? {};
   }
@@ -686,7 +686,8 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       verifyOptions: options,
       fallbackContent: (fallback) => formatPrivateDeliveryFallbackText(text, fallback.mentionedWids),
       fallbackSendOptions: (fallback) => ({
-        ...(fallback.mentionedWids.length ? { mentions: fallback.mentionedWids } : {})
+        ...webTemplateMentionOptions(options),
+        mentions: [...new Set([...(options?.mentionedWids ?? []), ...fallback.mentionedWids])]
       })
     });
   }

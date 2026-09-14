@@ -687,6 +687,20 @@ describe('official.nl-assistant', () => {
     expect(suppressingModel.decide).toHaveBeenCalledOnce();
   });
 
+  it('compares false as a real value and resolves only the selected sender mention', async () => {
+    const harness = assistantHarness({
+      config: { enabled: true, acknowledgement: { enabled: true,
+        text: '{{#if isGroup == false}}Hello {{mention target "sender" "Sender"}}{{else}}{{mention person "unavailable"}}{{/if}}' } },
+      identityAddressFor: wid => identityAddressResolution(wid, [wid], wid, 'Sender'),
+      model: fakeModel({ kind: 'final', text: 'assistant answer' })
+    });
+    await harness.ask('what can you do?', { actorWid: '351912345678@c.us' });
+    expect(harness.transport.sentMessages).toContainEqual(expect.objectContaining({
+      payload: expect.objectContaining({ text: 'Hello @351912345678',
+        options: expect.objectContaining({ mentionedWids: ['351912345678@c.us'] }) })
+    }));
+  });
+
   it('uses the authoritative actor display name when message metadata has no sender name', async () => {
     const harness = assistantHarness({
       config: {
@@ -2795,7 +2809,10 @@ function assistantHarness(input: {
     sendAssistantStatusText: async (status) => {
       input.onAssistantStatusText?.();
       await transport.sendText(status.chatId, status.text, {
-        ...(status.quotedMessageId ? { quotedMessageId: status.quotedMessageId } : {})
+        ...(status.quotedMessageId ? { quotedMessageId: status.quotedMessageId } : {}),
+        ...(status.mentionedWids ? { mentionedWids: status.mentionedWids } : {}),
+        ...(status.mentionAll ? { mentionAll: true } : {}),
+        ...(status.groupMentions ? { groupMentions: status.groupMentions } : {})
       });
     },
     enqueuePluginJob: vi.fn().mockResolvedValue(undefined)
@@ -2896,7 +2913,10 @@ function assistantHarness(input: {
             input.onAssistantStatusText?.();
             await transport.sendText(status.chatId, status.text, {
               ...(status.quotePolicy ? { quotePolicy: status.quotePolicy } : {}),
-              ...(status.quotedMessageId ? { quotedMessageId: status.quotedMessageId } : {})
+              ...(status.quotedMessageId ? { quotedMessageId: status.quotedMessageId } : {}),
+        ...(status.mentionedWids ? { mentionedWids: status.mentionedWids } : {}),
+        ...(status.mentionAll ? { mentionAll: true } : {}),
+        ...(status.groupMentions ? { groupMentions: status.groupMentions } : {})
             });
           },
           resolveLocale: (localeInput) => i18n.resolveLocale(localeInput),

@@ -1,3 +1,4 @@
+import { splitTemplateTransportText } from '../templates/resolvedMessage';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -28,7 +29,6 @@ import { acceptedPairingCode } from './pairingCode';
 import { downloadProfilePictureUrl } from './profilePicture';
 import { qrCodeMatrix } from './qrCodeMatrix';
 import { preparePollContent } from './pollContract';
-import { splitTransportText } from './textChunking';
 import { whatsappOutboundMimeType } from './mediaMimeType';
 import {
   TransportCommunityLinkError,
@@ -565,11 +565,11 @@ export class BaileysAdapter implements TransportAdapter {
 
   async sendText(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult> {
     let result: OutboundSendResult = {};
-    for (const chunk of splitTransportText(text)) {
+    for (const chunk of splitTemplateTransportText(text, options)) {
       result = await this.sendMessage(chatId, {
-        text: chunk,
-        ...(options?.mentionedWids?.length ? { mentions: options.mentionedWids.map(requireBaileysJid) } : {})
-      }, options);
+        text: chunk.text,
+        ...(chunk.options?.mentionedWids?.length ? { mentions: chunk.options.mentionedWids.map(requireBaileysJid) } : {})
+      }, chunk.options);
     }
     return result;
   }

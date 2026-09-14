@@ -952,6 +952,7 @@ async function main(): Promise<void> {
         ...(status.quotePolicy ? { quotePolicy: status.quotePolicy } : {}),
         ...(status.quotedMessageId ? { quotedMessageId: status.quotedMessageId } : {}),
         ...(status.mentionedWids?.length ? { mentionedWids: status.mentionedWids } : {}),
+        ...(status.inlineMentions ? { inlineMentions: true } : {}),
         ...(status.mentionAll ? { mentionAll: true } : {}),
         ...(status.groupMentions?.length ? { groupMentions: status.groupMentions } : {})
       });
@@ -1921,6 +1922,7 @@ async function main(): Promise<void> {
             ...(status.quotePolicy ? { quotePolicy: status.quotePolicy } : {}),
             ...(status.quotedMessageId ? { quotedMessageId: status.quotedMessageId } : {}),
         ...(status.mentionedWids?.length ? { mentionedWids: status.mentionedWids } : {}),
+        ...(status.inlineMentions ? { inlineMentions: true } : {}),
         ...(status.mentionAll ? { mentionAll: true } : {}),
         ...(status.groupMentions?.length ? { groupMentions: status.groupMentions } : {})
           });
@@ -2349,6 +2351,7 @@ async function main(): Promise<void> {
           ...(status.quotePolicy ? { quotePolicy: status.quotePolicy } : {}),
           ...(status.quotedMessageId ? { quotedMessageId: status.quotedMessageId } : {}),
         ...(status.mentionedWids?.length ? { mentionedWids: status.mentionedWids } : {}),
+        ...(status.inlineMentions ? { inlineMentions: true } : {}),
         ...(status.mentionAll ? { mentionAll: true } : {}),
         ...(status.groupMentions?.length ? { groupMentions: status.groupMentions } : {})
         });

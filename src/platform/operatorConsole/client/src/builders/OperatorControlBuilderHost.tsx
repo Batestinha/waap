@@ -4953,7 +4953,7 @@ function EventsOptionBuilder(props: {
                   value={option.label}
                   variables={eventsTemplateVariables(props.profile, locale)}
                   conditionVariables={[...EVENT_SPAN_CONDITION_VARIABLES, ...eventsTemplateVariables(props.profile, locale)]}
-                  previewForConditions={(conditions) => eventTemplatePreviewScenario(props.profile, conditions, locale)}
+                  previewForConditions={(conditions, values) => eventTemplatePreviewScenario(props.profile, eventPreviewPresence(conditions, values), locale)}
                   templateActivation="when-used"
                   emptyResult="reject"
                   onChange={(label) => update(index, { label })}
@@ -5052,7 +5052,7 @@ function EventsTemplateBuilder(props: {
       variables={variables}
       conditionVariables={[...EVENT_SPAN_CONDITION_VARIABLES, ...variables]}
       preview={renderEventsTemplatePreview(props.value, props.profile, locale)}
-      previewForConditions={(conditions) => eventTemplatePreviewScenario(props.profile, conditions, locale)}
+      previewForConditions={(conditions, values) => eventTemplatePreviewScenario(props.profile, eventPreviewPresence(conditions, values), locale)}
       multiline={props.multiline}
       onChange={props.onChange}
     />
@@ -5097,7 +5097,7 @@ function EventsCalendarHintBuilder(props: {
           variables={variables}
           conditionVariables={[...EVENT_SPAN_CONDITION_VARIABLES, ...variables]}
           preview={renderEventsTemplatePreview(props.value.template, props.profile, locale, props.calendar)}
-          previewForConditions={(conditions) => eventTemplatePreviewScenario(props.profile, conditions, locale, props.calendar)}
+          previewForConditions={(conditions, values) => eventTemplatePreviewScenario(props.profile, eventPreviewPresence(conditions, values), locale, props.calendar)}
           multiline
           onChange={(template) => update({ template })}
         />
@@ -5885,10 +5885,10 @@ function eventAdoptionPriorAnswerValues(
     const choice = question.choices.find((candidate) =>
       candidate.id === raw
       || candidate.label === raw
-      || renderEventAdoptionText(candidate.label, allowedTokens, values) === raw
+      || renderEventAdoptionText(candidate.label, allowedTokens, values, profile, answers) === raw
     );
     values[question.key] = choice
-      ? renderEventAdoptionText(choice.label, allowedTokens, values) || raw
+      ? renderEventAdoptionText(choice.label, allowedTokens, values, profile, answers) || raw
       : raw;
   });
   return values;
@@ -5918,7 +5918,7 @@ function eventAdoptionQuestionPresentation(
     values,
     `questions.${question.key}.prompt`,
     issues,
-    'Prompt'
+    'Prompt', profile, answers, question.type !== 'choice'
   ) || question.key || 'Answer';
   const choiceLabels = new Map<string, string>();
   for (const choice of question.choices) {
@@ -5928,7 +5928,7 @@ function eventAdoptionQuestionPresentation(
       values,
       `questions.${question.key}.choices.${choice.id}.label`,
       issues,
-      `Choice ${choice.id}`
+      `Choice ${choice.id}`, profile, answers
     ) || choice.id;
     choiceLabels.set(choice.id, label);
   }
@@ -5955,16 +5955,10 @@ function strictEventAdoptionText(
   values: Record<string, string>,
   field: string,
   issues: string[],
-  label: string
+  label: string, profile: EventsProfileDraft, rawValues: Record<string, string>, body = false
 ): string {
   try {
-    return renderEventConditionalText({
-      source,
-      allowedTokens,
-      values,
-      emptyResult: 'reject',
-      field
-    })?.trim() ?? '';
+    return renderAdoptionValueTemplate(source, allowedTokens, values, profile, rawValues, body);
   } catch (error) {
     issues.push(`${label} ${eventAdoptionTemplateErrorText(error)}.`);
     return '';
@@ -5987,22 +5981,12 @@ function eventAdoptionTemplateErrorText(error: unknown): string {
   }
 }
 
-function renderEventAdoptionText(
-  source: string,
-  allowedTokens: string[],
-  values: Record<string, string>
-): string {
-  try {
-    return renderEventConditionalText({
-      source,
-      allowedTokens,
-      values,
-      emptyResult: 'suppress',
-      field: 'operator-preview'
-    })?.trim() ?? '';
-  } catch {
-    return '';
-  }
+function renderAdoptionValueTemplate(source: string, allowedTokens: string[], values: Record<string, string>, profile: EventsProfileDraft, rawValues: Record<string, string>, body = false): string {
+  const variables = eventQuestionTemplateVariables(profile.questions).filter(field => allowedTokens.includes(field.token));
+  return previewTemplateFragment(renderValueTemplate(source, { variables, activation: 'when-used', ...(body ? { mentions: EVENT_BODY_MENTIONS } : {}) }, { displayValues: values, conditionValues: rawValues })).trim();
+}
+function renderEventAdoptionText(source: string, allowedTokens: string[], values: Record<string, string>, profile: EventsProfileDraft, rawValues: Record<string, string>): string {
+  try { return renderAdoptionValueTemplate(source, allowedTokens, values, profile, rawValues); } catch { return ''; }
 }
 
 function reconcileAdoptionAnswers(current: Record<string, string>, profile: EventsProfileDraft | undefined): Record<string, string> {
@@ -6067,6 +6051,11 @@ const EVENT_NUMERIC_TOKENS = new Set(['temperatureMax', 'temperatureMin', 'preci
 function typedEventFields(fields: BuilderTemplateVariable[]): BuilderTemplateVariable[] {
   return fields.map(field => ({ ...field, valueType: field.valueType ?? (EVENT_NUMERIC_TOKENS.has(field.token) ? 'number' : 'text'),
     ...(EVENT_NUMERIC_TOKENS.has(field.token) ? { conditionSampleValue: 20 } : {}) }));
+}
+
+function eventPreviewPresence(conditions: Readonly<Record<string, boolean>>, values?: Readonly<Record<string, string | number | boolean | undefined>>) {
+  return { ...conditions, ...(!Object.hasOwn(conditions, 'isMultiDay') && Object.hasOwn(conditions, 'spanKind')
+    ? { isMultiDay: values?.spanKind === 'multi_day' } : {}) };
 }
 
 function eventsTemplateVariables(profile: EventsProfileDraft, locale = 'en'): BuilderTemplateVariable[] {

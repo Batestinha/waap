@@ -1,3 +1,5 @@
+import type { SendTextOptions } from '../../../packages/plugin-sdk/src/transport';
+import { splitTransportText } from '../transport/textChunking';
 import { paginateResolvedTemplate, type ResolvedTemplateMessage, type ResolvedTemplateSegment } from '../../../packages/plugin-sdk/src/templates';
 
 /** Split an already resolved body without reparsing template source or splitting a mention. */
@@ -23,4 +25,11 @@ export function paginateInlineMentionMessage(message: ResolvedTemplateMessage, l
   }
   segments.push({ text: message.text.slice(offset) });
   return paginateResolvedTemplate(segments, limit);
+}
+
+/** Legacy receipts retain their original chunk boundaries and metadata. */
+export function splitTemplateTransportText(text: string, options?: SendTextOptions): Array<{ text: string; options?: SendTextOptions | undefined }> {
+  if (!options?.inlineMentions) return splitTransportText(text).map(chunk => ({ text: chunk, options }));
+  const { mentionedWids: _people, mentionAll: _all, groupMentions: _groups, ...otherOptions } = options;
+  return paginateInlineMentionMessage({ ...options, text }).map(({ text: chunk, ...mentions }) => ({ text: chunk, options: { ...otherOptions, ...mentions } }));
 }

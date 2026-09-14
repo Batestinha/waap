@@ -484,6 +484,7 @@ export class PluginActionExecutor {
               ...(action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
               ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
             ...(action.mentionedWids?.length ? { mentionedWids: action.mentionedWids } : {}),
+            ...(action.inlineMentions ? { inlineMentions: true } : {}),
             ...(action.mentionAll ? { mentionAll: true } : {}),
             ...(action.groupMentions?.length ? { groupMentions: action.groupMentions } : {}),
               ...(action.privateDeliveryFallback ? { privateDeliveryFallback: action.privateDeliveryFallback } : {})
@@ -495,6 +496,7 @@ export class PluginActionExecutor {
             ...(action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
             ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
             ...(action.mentionedWids?.length ? { mentionedWids: action.mentionedWids } : {}),
+            ...(action.inlineMentions ? { inlineMentions: true } : {}),
             ...(action.mentionAll ? { mentionAll: true } : {}),
             ...(action.groupMentions?.length ? { groupMentions: action.groupMentions } : {}),
             ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {}),
@@ -544,6 +546,7 @@ export class PluginActionExecutor {
           ...(action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
           ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
             ...(action.mentionedWids?.length ? { mentionedWids: action.mentionedWids } : {}),
+            ...(action.inlineMentions ? { inlineMentions: true } : {}),
             ...(action.mentionAll ? { mentionAll: true } : {}),
             ...(action.groupMentions?.length ? { groupMentions: action.groupMentions } : {}),
           ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {}),
@@ -557,6 +560,7 @@ export class PluginActionExecutor {
           ...(action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
           ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
             ...(action.mentionedWids?.length ? { mentionedWids: action.mentionedWids } : {}),
+            ...(action.inlineMentions ? { inlineMentions: true } : {}),
             ...(action.mentionAll ? { mentionAll: true } : {}),
             ...(action.groupMentions?.length ? { groupMentions: action.groupMentions } : {}),
           ...(action.waitUntilMsgSent !== undefined ? { waitUntilMsgSent: action.waitUntilMsgSent } : {}),
@@ -847,6 +851,7 @@ export class PluginActionExecutor {
       ...(action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
       ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
             ...(action.mentionedWids?.length ? { mentionedWids: action.mentionedWids } : {}),
+            ...(action.inlineMentions ? { inlineMentions: true } : {}),
             ...(action.mentionAll ? { mentionAll: true } : {}),
             ...(action.groupMentions?.length ? { groupMentions: action.groupMentions } : {}),
       waitForServerAck: true,
@@ -882,6 +887,7 @@ export class PluginActionExecutor {
           ...(bucket.quotePolicy ? { quotePolicy: bucket.quotePolicy } : {}),
           ...(bucket.quotedMessageId ? { quotedMessageId: bucket.quotedMessageId } : {}),
           mentionedWids: bucket.mentionedWids,
+          ...(bucket.inlineMentions ? { inlineMentions: true } : {}),
           ...(bucket.mentionAll ? { mentionAll: true } : {}),
           ...(bucket.groupMentions?.length ? { groupMentions: bucket.groupMentions } : {})
         });
@@ -949,6 +955,7 @@ export class PluginActionExecutor {
           ...(item.action.mentionedWids ?? [])
         ]);
         const combined = combineResolvedTemplate([{ ...existing, text: '' }, { ...item.action, text: '' }]);
+        existing.inlineMentions = combined.inlineMentions;
         existing.mentionAll = combined.mentionAll;
         existing.groupMentions = combined.groupMentions;
         existing.items.push(item);
@@ -962,6 +969,7 @@ export class PluginActionExecutor {
         ...(fallback.quotePolicy ? { quotePolicy: fallback.quotePolicy } : {}),
         ...(quotedMessageId ? { quotedMessageId } : {}),
         mentionedWids: normalizeGroupFallbackMentionWids([...fallback.mentionedWids, ...(item.action.mentionedWids ?? [])]),
+        ...(item.action.inlineMentions ? { inlineMentions: true } : {}),
         ...(item.action.mentionAll ? { mentionAll: true } : {}),
         ...(item.action.groupMentions ? { groupMentions: item.action.groupMentions } : {}),
         items: [item]

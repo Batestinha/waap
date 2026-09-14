@@ -69,6 +69,7 @@ export interface BuilderTokenTemplateInputProps {
   templateDialect?: 'token-substitution-v1' | 'conditional-presence-v1' | 'conditional-values-v2' | undefined;
   mentions?: TemplateMentionCapabilities | undefined;
   allowDefault?: boolean | undefined;
+  defaultSource?: string | undefined;
   label: string;
   value: string;
   variables: BuilderTemplateVariable[];
@@ -76,7 +77,7 @@ export interface BuilderTokenTemplateInputProps {
   templateActivation?: 'always' | 'when-used' | 'when-condition-used' | undefined;
   emptyResult?: 'reject' | 'suppress' | undefined;
   preview?: string | undefined;
-  previewForConditions?: ((presence: Readonly<Record<string, boolean>>) => {
+  previewForConditions?: ((presence: Readonly<Record<string, boolean>>, values?: Readonly<Record<string, string | number | boolean | undefined>>) => {
     values: Record<string, string | undefined>;
     unavailableTokens?: string[] | undefined;
   }) | undefined;

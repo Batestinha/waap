@@ -15,7 +15,9 @@ describe('Community Events duration-first creation', () => {
   afterEach(() => { vi.useRealTimers(); });
   it.each(['poll', 'unplanned'] as const)('asks duration before profile selection and skips required start time for the %s route', (phase) => {
     const first = parseEventsConfig({}).eventProfiles[0]!;
-    const profile = { ...first, id: 'second', startsAtTimeQuestionKey: 'meetingTime', questions: first.questions.map(q => q.key === first.startsAtTimeQuestionKey ? { ...q, key: 'meetingTime', required: true } : q) };
+    // A saved rename updates the question and every authored template together.
+    const renamed: typeof first = JSON.parse(JSON.stringify(first).replace(/\bstartTime\b/g, 'meetingTime'));
+    const profile = { ...renamed, id: 'second', questions: renamed.questions.map(q => q.key === 'meetingTime' ? { ...q, required: true } : q) };
     const profiles = [first, profile];
     let definition = createEventFlowDefinition({ t, profiles, timezone: 'Europe/Lisbon', locale: 'pt-PT', now });
     let state: FlowState = { currentStepId: definition.initialStepId, history: [], data: eventInitialFlowData(profiles, undefined) };

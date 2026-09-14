@@ -42,7 +42,7 @@ describe('community-events conditional participant text', () => {
           ? { ...question, prompt: '{{#if style}}Where for {style}?{{/if}}' }
           : question)
       }]
-    })).toThrow(/unknown template variable \{style\}/);
+    })).toThrow(/unknown (?:template variable|condition field) \{style\}/i);
 
     expect(() => parseEventsConfig({
       eventProfiles: [{
@@ -51,7 +51,7 @@ describe('community-events conditional participant text', () => {
           ? { ...question, prompt: '{{#if startDate}}Date: {startDate}{{/if}}' }
           : question)
       }]
-    })).toThrow(/unknown template variable \{startDate\}/);
+    })).toThrow(/unknown (?:template variable|condition field) \{startDate\}/i);
 
     expect(() => parseEventsConfig({
       eventProfiles: [{
@@ -61,7 +61,7 @@ describe('community-events conditional participant text', () => {
           ? { ...question, required: false }
           : question)
       }]
-    })).toThrow(/unknown template variable \{startTime\}/);
+    })).toThrow(/unknown (?:template variable|condition field) \{startTime\}/i);
   });
 
   it('constructs a fresh flow before required prior-answer branches can render', () => {

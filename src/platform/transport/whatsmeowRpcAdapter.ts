@@ -1,3 +1,4 @@
+import { splitTemplateTransportText } from '../templates/resolvedMessage';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createWriteStream } from 'node:fs';
@@ -108,7 +109,7 @@ import {
   TransportRateLimitError,
   TransportSendConstraintExpiredError
 } from './transportErrors';
-import { splitTransportText, transportIdempotencyKeyForPart } from './textChunking';
+import { transportIdempotencyKeyForPart } from './textChunking';
 import {
   loadTransportFileBuffer,
   NODE_BASE64_MAX_INPUT_BYTES,
@@ -458,25 +459,25 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
 
   async sendText(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult> {
     let result: OutboundSendResult | undefined;
-    const chunks = splitTransportText(text);
+    const chunks = splitTemplateTransportText(text, options);
     for (const [index, chunk] of chunks.entries()) {
       const chunkKey = chunks.length > 1
         ? transportIdempotencyKeyForPart(options?.idempotencyKey, `chunk:${index}`)
         : options?.idempotencyKey;
       const chunkOptions = chunkKey && chunkKey !== options?.idempotencyKey
-        ? { ...options, idempotencyKey: chunkKey }
-        : options;
+        ? { ...chunk.options, idempotencyKey: chunkKey }
+        : chunk.options;
       result = await this.sendWithPrivateDeliveryFallback({
         operation: 'sendText',
         requestedChatId: chatId,
         options: chunkOptions,
-        send: (targetChatId, sendOptions) => this.sendTextOnce(targetChatId, chunk, sendOptions),
+        send: (targetChatId, sendOptions) => this.sendTextOnce(targetChatId, chunk.text, sendOptions),
         fallbackSend: (fallback, sendOptions) => this.sendTextOnce(
           fallback.chatId,
-          formatPrivateDeliveryFallbackText(chunk, fallback.mentionedWids),
+          formatPrivateDeliveryFallbackText(chunk.text, fallback.mentionedWids),
           {
             ...sendOptions,
-            mentionedWids: fallback.mentionedWids,
+            mentionedWids: [...new Set([...(sendOptions?.mentionedWids ?? []), ...fallback.mentionedWids])],
             quotePolicy: fallback.quotePolicy,
             quotedMessageId: fallback.quotedMessageId,
             waitForServerAck: sendOptions?.waitForServerAck ?? true,

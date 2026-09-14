@@ -4,6 +4,8 @@ import type { PluginCoveredGroup } from './hook-plugin';
 
 export interface TemplateGroupMention { groupJid: string; groupSubject: string }
 export interface TemplateMessageMentions {
+  /** New rendered bodies opt into atomic, page-local mention splitting. Absent on legacy queued payloads. */
+  inlineMentions?: boolean | undefined;
   mentionedWids?: string[] | undefined;
   mentionAll?: boolean | undefined;
   groupMentions?: TemplateGroupMention[] | undefined;
@@ -38,7 +40,7 @@ export async function resolvePluginTemplateMentions(fragment: TemplateFragment, 
     if (!resolved?.mentionWid) throw new Error('Mention identity cannot be resolved.');
     return { text: `@${resolved.mentionWid.split('@')[0]}`, mentionedWids: [resolved.mentionWid], atomic: true };
   };
-  return resolveTemplateMentions(fragment, { chatId: input.chatId, resolve: async reference => {
+  const segments = await resolveTemplateMentions(fragment, { chatId: input.chatId, resolve: async reference => {
     if (reference.kind === 'person') {
       if (input.context.currentMemberIdentityIdsForScope) {
         members ??= input.context.currentMemberIdentityIdsForScope(input.scopeId);
@@ -68,6 +70,8 @@ export async function resolvePluginTemplateMentions(fragment: TemplateFragment, 
     }
     return result;
   } });
+  return segments.map(segment => segment.mentionedWids?.length || segment.mentionAll || segment.groupMentions?.length
+    ? { ...segment, inlineMentions: true } : segment);
 }
 
 /** Resolve only surviving fragments, then freeze the resulting text and metadata together. */
@@ -105,13 +109,16 @@ export function combineResolvedTemplate(segments: readonly ResolvedTemplateSegme
   const people = new Set<string>();
   const groups = new Map<string, TemplateGroupMention>();
   let mentionAll = false;
+  let inlineMentions = false;
   for (const segment of segments) {
     segment.mentionedWids?.forEach(wid => people.add(wid));
     segment.groupMentions?.forEach(group => groups.set(group.groupJid, group));
     mentionAll ||= segment.mentionAll === true;
+    inlineMentions ||= segment.inlineMentions === true;
   }
   return {
     text: segments.map(segment => segment.text).join(''),
+    ...(inlineMentions ? { inlineMentions: true } : {}),
     ...(people.size ? { mentionedWids: [...people].sort() } : {}),
     ...(mentionAll ? { mentionAll: true } : {}),
     ...(groups.size ? { groupMentions: [...groups.values()].sort((left, right) => left.groupJid.localeCompare(right.groupJid)) } : {})

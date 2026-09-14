@@ -271,6 +271,24 @@ describe('WhatsmeowRpcAdapter', () => {
     ]);
   });
 
+  it('sends long template bodies with only each page’s native mention recipients and stable retry keys', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ messageId: 'message-1', remoteChatId: '123@g.us', addressMode: 'direct' }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const text = `${'A'.repeat(3498)} @123456789 ${'B'.repeat(3500)} @all @456789@g.us`;
+    await adapter.sendText('123@g.us', text, { inlineMentions: true, mentionedWids: ['123456789@c.us'],
+      mentionAll: true, groupMentions: [{ groupJid: '456789@g.us', groupSubject: 'Walks' }], idempotencyKey: 'template-job' });
+    const pages = fetchImpl.mock.calls.filter(([url]) => String(url).endsWith('/v1/send/text'))
+      .map(([, init]) => JSON.parse(String(init?.body)));
+    expect(pages.length).toBeGreaterThan(1);
+    expect(pages.map(page => page.text).join('')).toBe(text);
+    pages.forEach((page, index) => {
+      expect(page.idempotencyKey).toBe(`template-job:chunk:${index}`);
+      expect(Boolean(page.mentionedWids?.length)).toBe(page.text.includes('@123456789'));
+      expect(Boolean(page.mentionAll)).toBe(page.text.includes('@all'));
+      expect(Boolean(page.groupMentions?.length)).toBe(page.text.includes('@456789@g.us'));
+    });
+  });
+
   it('marks normal RPCs unavailable after health reports an unpaired daemon', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async (url) => {
       if (String(url).endsWith('/v1/health')) {

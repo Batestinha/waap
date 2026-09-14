@@ -16,6 +16,7 @@ export type OutboxPayload =
   | {
       kind: 'text';
       mentionedWids?: TemplateMessageMentions['mentionedWids'];
+      inlineMentions?: TemplateMessageMentions['inlineMentions'];
       mentionAll?: TemplateMessageMentions['mentionAll'];
       groupMentions?: TemplateMessageMentions['groupMentions'];
       text: string;
@@ -456,6 +457,7 @@ export class OutboxService {
         ...(payload.quotePolicy ? { quotePolicy: payload.quotePolicy } : {}),
         ...(payload.quotedMessageId ? { quotedMessageId: payload.quotedMessageId } : {}),
             ...(payload.mentionedWids?.length ? { mentionedWids: payload.mentionedWids } : {}),
+            ...(payload.inlineMentions ? { inlineMentions: true } : {}),
             ...(payload.mentionAll ? { mentionAll: true } : {}),
             ...(payload.groupMentions?.length ? { groupMentions: payload.groupMentions } : {}),
         ...(payload.privateDeliveryFallback ? { privateDeliveryFallback: payload.privateDeliveryFallback } : {})

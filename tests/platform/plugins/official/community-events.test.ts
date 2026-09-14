@@ -668,7 +668,7 @@ describe('official.community-events', () => {
           template: 'Weather: {unknownWeatherToken}'
         }
       }]
-    })).toThrow(/unknown template variable/);
+    })).toThrow(/unknown (?:template variable|condition field)/i);
     expect(() => parseEventsConfig({
       eventProfiles: [{
         ...baseProfile,
@@ -1194,7 +1194,7 @@ describe('official.community-events', () => {
           titleTemplate: '{style} {groupJoinUrl}'
         }
       }]
-    })).toThrow(/unknown template variable \{groupJoinUrl\}/);
+    })).toThrow(/unknown (?:template variable|condition field) \{groupJoinUrl\}/i);
 
     expect(() => parseEventsConfig({
       eventProfiles: [{
@@ -1212,7 +1212,7 @@ describe('official.community-events', () => {
           titleTemplate: '{style} {groupJoinUrl}'
         }
       }]
-    })).toThrow(/unknown template variable \{groupJoinUrl\}/);
+    })).toThrow(/unknown (?:template variable|condition field) \{groupJoinUrl\}/i);
 
     expect(() => parseEventsConfig({
       eventProfiles: [{
@@ -1226,7 +1226,7 @@ describe('official.community-events', () => {
           }
         }
       }]
-    })).toThrow(/unknown template variable \{calendarSubscriptionURL\}/);
+    })).toThrow(/unknown (?:template variable|condition field) \{calendarSubscriptionURL\}/i);
 
     expect(() => parseEventsConfig({
       eventProfiles: [{

@@ -16,8 +16,8 @@ export interface ValueTemplateBuilderProps {
   templateActivation?: 'always' | 'when-used' | 'when-condition-used' | undefined;
   emptyResult?: 'reject' | 'suppress' | undefined; multiline?: boolean | undefined; disabled?: boolean | undefined;
   maxLength?: number | undefined; placeholder?: string | undefined; mentions?: TemplateMentionCapabilities | undefined;
-  allowDefault?: boolean | undefined; preview?: string | undefined;
-  previewForConditions?: ((presence: Readonly<Record<string, boolean>>) => {
+  allowDefault?: boolean | undefined; defaultSource?: string | undefined; preview?: string | undefined;
+  previewForConditions?: ((presence: Readonly<Record<string, boolean>>, values?: Readonly<Record<string, string | number | boolean | undefined>>) => {
     values: Record<string, string | undefined>; unavailableTokens?: string[] | undefined;
   }) | undefined;
   onChange(value: string): void; onCommit?: ((value: string) => void) | undefined;
@@ -47,17 +47,22 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
       : field.options?.find(option => option.value === raw)?.label ?? (Object.hasOwn(samples, field.token) ? String(raw) : field.sampleValue ?? String(raw));
   }
   const scenario = props.previewForConditions?.(Object.fromEntries([...used].map(token =>
-    [token, conditionValues[token] !== undefined && conditionValues[token] !== false])));
+    [token, conditionValues[token] !== undefined && conditionValues[token] !== false])), conditionValues);
   if (scenario) {
     for (const [token, value] of Object.entries(scenario.values)) {
-      if (!Object.hasOwn(samples, token) && !missing[token]) displayValues[token] = value;
+      if (!Object.hasOwn(samples, token) && !missing[token]) {
+        displayValues[token] = value;
+        const field = fields.find(candidate => candidate.token === token);
+        if (field?.valueType === 'boolean') conditionValues[token] = value === 'true';
+        else if (!field?.valueType || field.valueType === 'text') conditionValues[token] = value;
+      }
     }
     for (const token of scenario.unavailableTokens ?? []) {
       displayValues[token] = undefined; conditionValues[token] = undefined;
     }
   }
   let preview = '';
-  try { preview = previewTemplateFragment(renderValueTemplate(props.value, definition, { displayValues, conditionValues, defaultSource: props.preview ?? 'Default message' })); } catch { /* Validation renders the error above. */ }
+  try { preview = previewTemplateFragment(renderValueTemplate(props.allowDefault && !props.value.trim() ? '{{default}}' : props.value, definition, { displayValues, conditionValues, defaultSource: props.defaultSource ?? props.preview ?? 'Default message' })); } catch { /* Validation renders the error above. */ }
   const commit = (value: string) => { if (!validateValueTemplate(value, definition).length && (props.maxLength === undefined || value.length <= props.maxLength)) props.onCommit?.(value); };
   let draftIssue = '';
   let block = '';

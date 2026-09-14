@@ -1,6 +1,6 @@
 # WABS plugin SDK
 
-Version 0.3.15 supplies portable plugin manifests, service declarations, command parsing and registration, assistant tool contracts, archive export contracts, durable flow and state interfaces, metadata-driven console controls, conditional templates, workflows, ephemeral storage and IANA timezone validation. Runtime services, account ownership and persistence stay in WABP and are passed through plugin contexts. The SDK never imports host source, production configuration or optional plugins.
+Version 0.3.16 supplies portable plugin manifests, service declarations, command parsing and registration, assistant tool contracts, archive export contracts, durable flow and state interfaces, metadata-driven console controls, conditional templates, workflows, ephemeral storage and IANA timezone validation. Runtime services, account ownership and persistence stay in WABP and are passed through plugin contexts. The SDK never imports host source, production configuration or optional plugins.
 
 Console providers declare `consoleOperations` in signed package metadata and register their handlers through `registerConsoleOperations`. `PluginConsoleContext` fixes the account, runtime and owning plugin for each invocation. It supplies owned configuration reads, updates and compare-and-set, declared databases, account group lookup, scope clocks, audit and declared runtime actions. Read operations open SQLite in native read-only mode; resource-token routes cannot acquire operator or mutation authority. The provider validates its resource token and payload. WABP loads the installed provider and manager from the same catalog snapshot and keeps database resources open until the operation settles. Plugins using this interface require core API `^0.3.4` or a later compatible range.
 
@@ -70,3 +70,19 @@ together before delivery. Do not parse interpolated display text as template
 source. Plain-text destinations use `renderValueTemplateText`, which rejects
 surviving mentions. `{{default}}` expands a supplied localized default fragment
 without freezing a locale into configuration; recursive defaults are rejected.
+
+The shared resolver marks new bodies with `inlineMentions`; preserve this flag with
+the recipient metadata in actions, outbox rows and retry records. Transports use it
+to keep mention tokens atomic and recipients local to each page. Old queued sends
+without the flag retain their original chunk boundaries and recipient behavior.
+
+Controls declare `ui.templateDialect`, `templateConditionVariables` and
+`templateMentions`. Metadata-driven custom builders use `builderTemplateDialect`
+and `builderTemplateMentions`; older installed plugins continue using their
+original editor contract. Mention lookup requires the current account, runtime,
+plugin and scope. The host checks group coverage before using cached contacts.
+
+Lifecycle-only `migrateConfiguration` transforms owned configuration layers in a
+serializable transaction. The host backs up original scope and identity layers
+with the migration key before applying changes; repeating that key is a no-op.
+It does not grant runtime hooks or console resources migration authority.

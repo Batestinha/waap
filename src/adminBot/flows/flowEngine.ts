@@ -3270,7 +3270,8 @@ export class FlowEngine {
     const prompt = message?.text ?? step.promptForState?.(state) ?? step.prompt;
     const mentionedWids = [...new Set([...(step.mentionedWidsForState?.(state) ?? []), ...(message?.mentionedWids ?? [])])];
     const stepSendOptions = step.promptSendOptionsForState?.(state);
-    const promptSendOptions = message?.mentionAll || message?.groupMentions?.length ? { ...stepSendOptions,
+    const promptSendOptions = message?.inlineMentions || message?.mentionAll || message?.groupMentions?.length ? { ...stepSendOptions,
+      ...(message.inlineMentions ? { inlineMentions: true } : {}),
       ...(message.mentionAll ? { mentionAll: true } : {}),
       ...(message.groupMentions?.length ? { groupMentions: message.groupMentions } : {}) } : stepSendOptions;
     if (step.kind === 'choice' && message && (message.mentionedWids?.length || message.mentionAll || message.groupMentions?.length)) {
@@ -3588,7 +3589,7 @@ function withInitialPromptDeliveryStatus(
 }
 
 const templateMentionsSchema = z.object({
-  mentionedWids: z.array(z.string().min(1)).optional(), mentionAll: z.boolean().optional(),
+  inlineMentions: z.boolean().optional(), mentionedWids: z.array(z.string().min(1)).optional(), mentionAll: z.boolean().optional(),
   groupMentions: z.array(z.object({ groupJid: z.string().min(1), groupSubject: z.string().min(1) }).strict()).optional()
 }).strict();
 const resolvedTemplateMessageSchema = templateMentionsSchema.extend({ text: z.string() });

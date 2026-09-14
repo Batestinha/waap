@@ -13,6 +13,7 @@ export type PluginAction =
   | {
       type: 'message.sendText';
       mentionedWids?: TemplateMessageMentions['mentionedWids'];
+      inlineMentions?: TemplateMessageMentions['inlineMentions'];
       mentionAll?: TemplateMessageMentions['mentionAll'];
       groupMentions?: TemplateMessageMentions['groupMentions'];
       chatId: string;
@@ -39,6 +40,7 @@ export type PluginAction =
   | {
       type: 'message.sendDocument';
       mentionedWids?: TemplateMessageMentions['mentionedWids'];
+      inlineMentions?: TemplateMessageMentions['inlineMentions'];
       mentionAll?: TemplateMessageMentions['mentionAll'];
       groupMentions?: TemplateMessageMentions['groupMentions'];
       chatId: string;
@@ -52,6 +54,7 @@ export type PluginAction =
   | {
       type: 'message.sendMedia';
       mentionedWids?: TemplateMessageMentions['mentionedWids'];
+      inlineMentions?: TemplateMessageMentions['inlineMentions'];
       mentionAll?: TemplateMessageMentions['mentionAll'];
       groupMentions?: TemplateMessageMentions['groupMentions'];
       chatId: string;
@@ -68,6 +71,7 @@ export type PluginAction =
   | {
       type: 'message.sendTextAndDocument';
       mentionedWids?: TemplateMessageMentions['mentionedWids'];
+      inlineMentions?: TemplateMessageMentions['inlineMentions'];
       mentionAll?: TemplateMessageMentions['mentionAll'];
       groupMentions?: TemplateMessageMentions['groupMentions'];
       chatId: string;
