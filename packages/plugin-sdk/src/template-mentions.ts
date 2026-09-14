@@ -13,10 +13,10 @@ export interface ResolvedTemplateMessage extends TemplateMessageMentions { text:
 export type TemplateMentionResolver = (reference: Exclude<TemplateMentionReference, { kind: 'all' }>) => Promise<ResolvedTemplateSegment[] | undefined>;
 
 export interface PluginTemplateMentionContext {
-  resolveStableIdentityById?(id: string): Promise<StableIdentityAddressResolution>;
-  resolveIdentityAddress?(wid: string): Promise<StableIdentityAddressResolution>;
-  coveredGroupsForScope?(scopeId: string): Promise<PluginCoveredGroup[]>;
-  currentMemberIdentityIdsForScope?(scopeId: string): Promise<string[]>;
+  resolveStableIdentityById?: ((id: string) => Promise<StableIdentityAddressResolution>) | undefined;
+  resolveIdentityAddress?: ((wid: string) => Promise<StableIdentityAddressResolution>) | undefined;
+  coveredGroupsForScope?: ((scopeId: string) => Promise<PluginCoveredGroup[]>) | undefined;
+  currentMemberIdentityIdsForScope?: ((scopeId: string) => Promise<string[]>) | undefined;
 }
 export interface TemplatePersonTarget { identityId?: string | undefined; wid?: string | undefined }
 
@@ -25,6 +25,8 @@ export async function resolvePluginTemplateMentions(fragment: TemplateFragment, 
   context: PluginTemplateMentionContext;
   chatId: string;
   scopeId: string;
+  /** Logical source group for a body delivered privately, such as a history caption. */
+  currentGroupId?: string | undefined;
   targets?: Readonly<Record<string, readonly TemplatePersonTarget[] | undefined>> | undefined;
 }): Promise<ResolvedTemplateSegment[]> {
   let groups: Promise<PluginCoveredGroup[]> | undefined;
@@ -46,7 +48,7 @@ export async function resolvePluginTemplateMentions(fragment: TemplateFragment, 
     }
     if (reference.kind === 'group' || reference.id === 'currentGroup') {
       groups ??= input.context.coveredGroupsForScope?.(input.scopeId) ?? Promise.resolve([]);
-      const groupId = reference.kind === 'group' ? reference.id : input.chatId;
+      const groupId = reference.kind === 'group' ? reference.id : input.currentGroupId ?? input.chatId;
       const group = (await groups).find(candidate => candidate.groupWid === groupId);
       if (!group) throw new Error('Mentioned group is no longer available in this scope.');
       const subject = group.groupDisplayName || group.groupWid;

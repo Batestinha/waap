@@ -950,7 +950,10 @@ async function main(): Promise<void> {
     sendAssistantStatusText: async (status) => {
       await transport.sendText(status.chatId, status.text, {
         ...(status.quotePolicy ? { quotePolicy: status.quotePolicy } : {}),
-        ...(status.quotedMessageId ? { quotedMessageId: status.quotedMessageId } : {})
+        ...(status.quotedMessageId ? { quotedMessageId: status.quotedMessageId } : {}),
+        ...(status.mentionedWids?.length ? { mentionedWids: status.mentionedWids } : {}),
+        ...(status.mentionAll ? { mentionAll: true } : {}),
+        ...(status.groupMentions?.length ? { groupMentions: status.groupMentions } : {})
       });
     },
     sendText: (chatId, text, options) => transport.sendText(chatId, text, options),
@@ -1916,7 +1919,10 @@ async function main(): Promise<void> {
         sendStatusText: async (status) => {
           await transport.sendText(status.chatId, status.text, {
             ...(status.quotePolicy ? { quotePolicy: status.quotePolicy } : {}),
-            ...(status.quotedMessageId ? { quotedMessageId: status.quotedMessageId } : {})
+            ...(status.quotedMessageId ? { quotedMessageId: status.quotedMessageId } : {}),
+        ...(status.mentionedWids?.length ? { mentionedWids: status.mentionedWids } : {}),
+        ...(status.mentionAll ? { mentionAll: true } : {}),
+        ...(status.groupMentions?.length ? { groupMentions: status.groupMentions } : {})
           });
         },
         resolveLocale: (localeInput) => i18n.resolveLocale(localeInput),
@@ -2341,7 +2347,10 @@ async function main(): Promise<void> {
       sendAssistantStatusText: async (status) => {
         await transport.sendText(status.chatId, status.text, {
           ...(status.quotePolicy ? { quotePolicy: status.quotePolicy } : {}),
-          ...(status.quotedMessageId ? { quotedMessageId: status.quotedMessageId } : {})
+          ...(status.quotedMessageId ? { quotedMessageId: status.quotedMessageId } : {}),
+        ...(status.mentionedWids?.length ? { mentionedWids: status.mentionedWids } : {}),
+        ...(status.mentionAll ? { mentionAll: true } : {}),
+        ...(status.groupMentions?.length ? { groupMentions: status.groupMentions } : {})
         });
       },
       setConfig: async (scopeId: string, patch: Record<string, unknown>) => {

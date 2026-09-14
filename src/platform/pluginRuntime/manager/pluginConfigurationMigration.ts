@@ -1,0 +1,50 @@
+import { Prisma, type PrismaClient } from '@prisma/client';
+import type { PluginConfigurationMigrator, PluginConfigurationLayer, PluginConfigurationLayerPatch } from '../../../../packages/plugin-sdk/src/plugin-lifecycle';
+
+/** Called only during an authorized plugin lifecycle operation; never by a console read. */
+export function pluginConfigurationMigrator(db: PrismaClient, pluginId: string, whatsAppAccountId: string): PluginConfigurationMigrator {
+  return async (key, transform) => {
+    if (!/^[a-z][a-z0-9.-]{0,120}$/u.test(key)) throw new Error('Invalid configuration migration key.');
+    const backupKey = `configuration-migration:${whatsAppAccountId}:${key}`;
+    return db.$transaction(async tx => {
+      const previous = await tx.pluginDataRecord.findFirst({ where: { pluginId, scopeId: null, key: backupKey }, select: { id: true } });
+      if (previous) return { changed: 0, backupKey };
+      const scopes = await tx.scope.findMany({ where: { whatsAppAccountId }, select: { id: true, parentScopeId: true } });
+      const scopeIds = new Set(scopes.map(scope => scope.id));
+      const instances = await tx.pluginInstance.findMany({ where: { pluginId, scopeId: { in: [...scopeIds] } } });
+      const identities = await tx.pluginIdentityConfig.findMany({ where: { pluginId, whatsAppAccountId } });
+      const layers: PluginConfigurationLayer[] = [
+        ...instances.map(row => ({ id: row.id, scopeId: row.scopeId, config: record(row.configJson) })),
+        ...identities.map(row => ({ id: row.id, scopeId: row.scopeId, identityId: row.identityId, config: record(row.configJson) }))
+      ];
+      const patches = transform(structuredClone({ scopes, layers }));
+      validateConfigurationPatches(patches, scopeIds, new Set(identities.map(row => row.identityId)), new Set(instances.map(row => row.scopeId)));
+      for (const patch of patches) {
+        if (patch.identityId) {
+          const existing = identities.find(row => row.identityId === patch.identityId && row.scopeId === patch.scopeId);
+          if (existing) await tx.pluginIdentityConfig.update({ where: { id: existing.id }, data: { configJson: patch.config as Prisma.InputJsonObject } });
+          else await tx.pluginIdentityConfig.create({ data: { whatsAppAccountId, pluginId, identityId: patch.identityId, scopeId: patch.scopeId, configJson: patch.config as Prisma.InputJsonObject } });
+        } else {
+          const existing = instances.find(row => row.scopeId === patch.scopeId)!;
+          await tx.pluginInstance.update({ where: { id: existing.id }, data: { configJson: patch.config as Prisma.InputJsonObject } });
+        }
+      }
+      await tx.pluginDataRecord.create({ data: { pluginId, scopeId: null, key: backupKey,
+        valueJson: { version: 1, migratedAt: new Date().toISOString(), scopes, layers, changed: patches.length } as unknown as Prisma.InputJsonObject } });
+      return { changed: patches.length, backupKey };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 30_000 });
+  };
+}
+export function validateConfigurationPatches(patches: PluginConfigurationLayerPatch[], scopeIds: Set<string>, identityIds: Set<string>, instanceScopeIds: Set<string>): void {
+  if (!Array.isArray(patches) || patches.length > 100_000) throw new Error('Invalid configuration migration result.');
+  const seen = new Set<string>();
+  for (const patch of patches) {
+    if (patch.scopeId !== null && !scopeIds.has(patch.scopeId)) throw new Error('Configuration migration crossed the account scope boundary.');
+    if (patch.identityId ? !identityIds.has(patch.identityId) : !patch.scopeId || !instanceScopeIds.has(patch.scopeId)) throw new Error('Configuration migration requested an unknown owner.');
+    if (!patch.config || typeof patch.config !== 'object' || Array.isArray(patch.config)) throw new Error('Configuration migration must produce objects.');
+    const key = JSON.stringify([patch.scopeId, patch.identityId ?? null]);
+    if (seen.has(key)) throw new Error('Configuration migration produced duplicate layers.');
+    seen.add(key);
+  }
+}
+function record(value: unknown): Record<string, unknown> { return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}; }

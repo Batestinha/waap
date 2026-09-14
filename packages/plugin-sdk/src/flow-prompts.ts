@@ -1,3 +1,4 @@
+import type { TemplateMessageMentions } from './templates';
 import type { AssistantFlowOwner } from './assistant-flow';
 import type { TranslateFn } from './i18n';
 import type { SendTextOptions, PrivateDeliveryFallback, PrivateDeliveryFallbackResult } from './transport';
@@ -37,6 +38,7 @@ export interface FlowPromptPromptInput {
   question: string;
   /** Immutable text delivered before the question for every active route. */
   prefaceText?: string | undefined;
+  prefaceMentions?: TemplateMessageMentions | undefined;
   options: FlowPromptOptionInput[];
   freeTextOption?: FlowPromptFreeTextOptionInput | undefined;
   recipientWids: string[];

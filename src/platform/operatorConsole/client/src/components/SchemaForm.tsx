@@ -1,3 +1,4 @@
+import { TemplateMentionScopeContext } from './TemplateMentionEditor';
 import { queueControlMutation } from '../api/controlMutations';
 import type { ReactElement, ReactNode } from 'react';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
@@ -157,7 +158,10 @@ function ControlField(props: {
           }
         }}
       >
-        {renderControlInput({ control: props.control, draft, disabled, setDraft, save })}
+        <TemplateMentionScopeContext.Provider value={{ runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId,
+          pluginId: descriptor.storage.kind === 'plugin-scope-config' ? descriptor.storage.pluginId : undefined }}>
+          {renderControlInput({ control: props.control, draft, disabled, setDraft, save })}
+        </TemplateMentionScopeContext.Provider>
       </div>
     </Form.Item>
   );
@@ -334,14 +338,17 @@ export function SchemaValueInput(props: {
   }
   if (
     props.schema.type === 'string'
-    && (props.ui?.templateVariables?.length || props.ui?.templateDialect === 'conditional-presence-v1')
+    && (props.ui?.templateVariables?.length || props.ui?.templateDialect === 'conditional-presence-v1' || props.ui?.templateDialect === 'conditional-values-v2')
   ) {
     return (
       <BuilderTokenTemplateInput
         label={props.ui.label ?? 'Message template'}
         value={String(props.value ?? '')}
         variables={props.ui.templateVariables ?? []}
-        conditionVariables={props.ui.templateDialect === 'conditional-presence-v1'
+        templateDialect={props.ui.templateDialect}
+        mentions={props.ui.templateMentions}
+        allowDefault={props.ui.templateDefaultFragment}
+        conditionVariables={props.ui.templateDialect === 'conditional-presence-v1' || props.ui.templateDialect === 'conditional-values-v2'
           ? props.ui.templateConditionVariables
           : undefined}
         templateActivation={props.ui.templateActivation}

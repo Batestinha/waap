@@ -38,7 +38,7 @@ export interface ManagedGroupCapabilities {
   getGroupMetadataSnapshot?(groupWid: string): Promise<GroupMetadataSnapshot>;
   getCommunityLinkedGroups?(parentCommunityWid: string): Promise<CommunityLinkedGroup[]>;
   setConfig?(scopeId: string, config: Record<string, unknown>): Promise<void>;
-  sendAssistantStatusText?: ((input: { chatId: string; text: string; quotePolicy?: QuotePolicy | undefined; quotedMessageId?: string | undefined }) => Promise<void>) | undefined;
+  sendAssistantStatusText?: ((input: { chatId: string; text: string } & SendTextOptions) => Promise<void>) | undefined;
   botCapabilitiesFor?(groupWid: string): Promise<GroupCapabilities | undefined>;
   getGroupParticipants?(groupWid: string): Promise<GroupParticipant[]>;
   getUserProfileNames?(wids: string[]): Promise<WhatsAppUserProfileNames[]>;

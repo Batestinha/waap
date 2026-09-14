@@ -244,12 +244,7 @@ export interface PluginRuntimeContext {
     chatSurface?: AssistantChatSurface | undefined;
     storeText?: boolean | undefined;
   }): Promise<void>;
-  sendAssistantStatusText?(input: {
-    chatId: string;
-    text: string;
-    quotePolicy?: QuotePolicy | undefined;
-    quotedMessageId?: string | undefined;
-  }): Promise<void>;
+  sendAssistantStatusText?(input: { chatId: string; text: string } & SendTextOptions): Promise<void>;
   sendText?(chatId: string, text: string, options?: SendTextOptions | undefined): Promise<OutboundSendResult>;
   sendMedia?(
     chatId: string,

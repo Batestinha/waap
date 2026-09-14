@@ -67,6 +67,8 @@ export interface ControlUiHint {
   affectedService?: string | undefined;
   options?: SchemaEnumOption[] | undefined;
   builderId?: string | undefined;
+  builderTemplateDialect?: 'conditional-values-v2' | undefined;
+  builderTemplateMentions?: TemplateMentionCapabilities | undefined;
   builderEndpoints?: Record<string, string> | undefined;
   hideWhenBuilderMounted?: boolean | undefined;
   dynamicOptions?: ControlDynamicOptionsHint | undefined;

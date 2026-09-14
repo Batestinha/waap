@@ -1,3 +1,5 @@
+import { validateValueTemplate, renderValueTemplate, previewTemplateFragment, type TemplateConditionVariable, type TemplateMentionCapabilities } from '../../../../../../packages/plugin-sdk/src/templates';
+import { TemplateMentionScopeContext, TemplateBuilderCapabilitiesContext } from '../components/TemplateMentionEditor';
 import type { CSSProperties, ReactElement, ReactNode } from 'react';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
@@ -402,8 +404,9 @@ export function OperatorControlBuilderHost(props: {
         return null;
       }
       return (
-        <Builder
-          key={operatorControlBuilderKey(builderId, props.context)}
+        <TemplateBuilderCapabilitiesContext.Provider key={operatorControlBuilderKey(builderId, props.context)} value={{
+          dialect: control.descriptor.ui.builderTemplateDialect, mentions: control.descriptor.ui.builderTemplateMentions
+        }}><Builder
           context={props.context}
           config={props.config}
           controls={props.controls}
@@ -412,11 +415,14 @@ export function OperatorControlBuilderHost(props: {
           onAuthLost={props.onAuthLost}
           onChanged={props.onChanged}
           onConfigSaved={props.onConfigSaved}
-        />
+        /></TemplateBuilderCapabilitiesContext.Provider>
       );
     })
     .filter((element): element is ReactElement => Boolean(element));
-  return rendered.length ? <>{rendered}</> : null;
+  return rendered.length ? <TemplateMentionScopeContext.Provider value={{
+    runtimeBindingId: builderContextValue(props.context, 'runtimeBindingId'), scopeId: builderContextValue(props.context, 'scopeId'),
+    pluginId: builderContextValue(props.context, 'pluginId')
+  }}>{rendered}</TemplateMentionScopeContext.Provider> : null;
 }
 
 export function builderControlsFor(controls: ControlValueResponse[]): ControlValueResponse[] {
@@ -3258,6 +3264,7 @@ function SendGroupHistoryPreparePanel(props: {
                   <BuilderItemCard>
                     <BuilderTokenTemplateInput
                       label="Archive caption"
+                      mentionSupport
                       value={introText}
                       variables={SEND_GROUP_HISTORY_DISPLAY_TEMPLATE_VARIABLES}
                       conditionVariables={SEND_GROUP_HISTORY_CONDITION_VARIABLES}
@@ -4067,6 +4074,7 @@ function OfficialEventsProfileBuilder(props: {
               </label>
               <BuilderTokenTemplateInput
                 label="Optional question instruction"
+                mentionSupport={!draft.questions.some(question => question.type === 'choice' && !question.required)}
                 value={draft.optionalPromptSuffix}
                 variables={eventOptionalPromptTemplateVariables(draft.questions)}
                 conditionVariables={eventOptionalPromptTemplateVariables(draft.questions)}
@@ -4319,6 +4327,7 @@ function OfficialEventsProfileBuilder(props: {
                 <EventsTemplateBuilder
                   profile={draft}
                   label="Hint template"
+                  mentionSupport
                   value={draft.eventGroupHint.template}
                   multiline
                   extraVariables={EVENTS_GROUP_HINT_TEMPLATE_TOKENS}
@@ -4367,6 +4376,7 @@ function OfficialEventsProfileBuilder(props: {
                 <EventsTemplateBuilder
                   profile={draft}
                   label="Edit announcement template"
+                  mentionSupport
                   value={draft.eventEditAnnouncement.template}
                   multiline
                   extraVariables={EVENTS_EDIT_ANNOUNCEMENT_TEMPLATE_TOKENS}
@@ -4505,6 +4515,7 @@ function OfficialEventsProfileBuilder(props: {
                 <EventsTemplateBuilder
                   profile={draft}
                   label="Weather forecast template"
+                  mentionSupport
                   value={draft.weather.template}
                   multiline
                   extraVariables={EVENTS_WEATHER_TEMPLATE_TOKENS}
@@ -4724,6 +4735,7 @@ function EventsQuestionBuilder(props: {
                   </label>
                   <BuilderTokenTemplateInput
                     label="Prompt"
+                    mentionSupport={question.type !== 'choice'}
                     value={question.prompt}
                     variables={priorVariables}
                     conditionVariables={priorVariables}
@@ -5022,6 +5034,7 @@ function EventsPollCountingBuilder(props: {
 }
 
 function EventsTemplateBuilder(props: {
+  mentionSupport?: boolean | undefined;
   profile: EventsProfileDraft;
   label: string;
   value: string;
@@ -5030,10 +5043,11 @@ function EventsTemplateBuilder(props: {
   onChange: (value: string) => void;
 }): ReactElement {
   const locale = useContext(EventTemplateLocaleContext);
-  const variables = [...eventsTemplateVariables(props.profile, locale), ...(props.extraVariables ?? [])];
+  const variables = typedEventFields([...eventsTemplateVariables(props.profile, locale), ...(props.extraVariables ?? [])]);
   return (
     <BuilderTokenTemplateInput
       label={props.label}
+      mentionSupport={props.mentionSupport}
       value={props.value}
       variables={variables}
       conditionVariables={[...EVENT_SPAN_CONDITION_VARIABLES, ...variables]}
@@ -5078,6 +5092,7 @@ function EventsCalendarHintBuilder(props: {
         </Space>
         <BuilderTokenTemplateInput
           label="Hint template"
+                  mentionSupport
           value={props.value.template}
           variables={variables}
           conditionVariables={[...EVENT_SPAN_CONDITION_VARIABLES, ...variables]}
@@ -6046,6 +6061,14 @@ function reconcileEventQuestionReferences(current: EventsProfileDraft, questions
   };
 }
 
+const EVENT_BODY_MENTIONS: TemplateMentionCapabilities = { people: true, groups: true, all: true,
+  targets: [{ id: 'creator', label: 'Event creator' }, { id: 'currentGroup', label: 'Current group' }] };
+const EVENT_NUMERIC_TOKENS = new Set(['temperatureMax', 'temperatureMin', 'precipitation', 'precipitationProbability', 'windSpeed', 'windGust', 'windDirection', 'weatherCode']);
+function typedEventFields(fields: BuilderTemplateVariable[]): BuilderTemplateVariable[] {
+  return fields.map(field => ({ ...field, valueType: field.valueType ?? (EVENT_NUMERIC_TOKENS.has(field.token) ? 'number' : 'text'),
+    ...(EVENT_NUMERIC_TOKENS.has(field.token) ? { conditionSampleValue: 20 } : {}) }));
+}
+
 function eventsTemplateVariables(profile: EventsProfileDraft, locale = 'en'): BuilderTemplateVariable[] {
   const questionVariables = eventQuestionTemplateVariables(profile.questions);
   const samples = eventTemplatePreviewValues(profile, false, locale);
@@ -6059,6 +6082,9 @@ function eventQuestionTemplateVariables(questions: EventsQuestionDraft[]): Build
     .map((question) => ({
       token: question.key,
       label: question.prompt || question.key,
+      valueType: question.type === 'choice' ? 'enum' : 'text',
+      optional: !question.required,
+      ...(question.type === 'choice' ? { options: question.choices.map(choice => ({ value: choice.id, label: choice.label })), conditionSampleValue: question.choices[0]?.id } : {}),
       sampleValue: question.type === 'date'
         ? '2026-08-23'
         : question.type === 'time'
@@ -6175,6 +6201,14 @@ function uniqueDraftId<T>(items: T[], base: string, key: keyof T): string {
 }
 
 function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: Set<string>, calendarIds: Set<string>): void {
+  const validate = (label: string, source: string, tokens: Set<string>, activation: 'always' | 'when-used', body = false) => {
+    const known = typedEventFields([...eventsTemplateVariables(draft), ...EVENT_SPAN_CONDITION_VARIABLES, ...EVENTS_WEATHER_TEMPLATE_TOKENS]);
+    const fields: TemplateConditionVariable[] = [...tokens].map(token => known.find(field => field.token === token) ?? { token, label: token, valueType: 'text', optional: true });
+    const issue = validateValueTemplate(source, { variables: fields, activation, ...(body ? { mentions: EVENT_BODY_MENTIONS } : {}) })[0];
+    if (issue) throw new Error(`${label}: ${issue.message}`);
+  };
+  const validateEventsTemplateOrThrow = (label: string, source: string, tokens: Set<string>, body = false) => validate(label, source, tokens, 'always', body);
+  const validateEventsConditionalTextOrThrow = (label: string, source: string, tokens: Set<string>, body = false) => validate(label, source, tokens, 'when-used', body);
   if (!/^[a-z][a-z0-9-]*$/.test(draft.id)) {
     throw new Error('Profile ID must start with a lowercase letter and contain only lowercase letters, numbers, and hyphens.');
   }
@@ -6201,7 +6235,7 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
     if (!question.prompt) {
       throw new Error('Question prompts are required.');
     }
-    validateEventsConditionalTextOrThrow('Question prompt', question.prompt, questionKeys);
+    validateEventsConditionalTextOrThrow('Question prompt', question.prompt, questionKeys, question.type !== 'choice');
     if (questionKeys.has(question.key)) {
       throw new Error('Question keys must be unique.');
     }
@@ -6235,7 +6269,7 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
   validateEventsConditionalTextOrThrow(
     'Optional question instruction',
     draft.optionalPromptSuffix,
-    optionalSuffixTokens
+    optionalSuffixTokens, !draft.questions.some(question => question.type === 'choice' && !question.required)
   );
   const startsAtDate = draft.questions.find((question) => question.key === draft.startsAtDateQuestionKey);
   if (!startsAtDate || startsAtDate.type !== 'date') {
@@ -6388,10 +6422,10 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
   ] as const) {
     validateEventsTemplateOrThrow(label, template, allowedTokens);
   }
-  validateEventsTemplateOrThrow('Event group hint template', draft.eventGroupHint.template, groupHintTokens);
-  validateEventsTemplateOrThrow('Event edit announcement template', draft.eventEditAnnouncement.template, editAnnouncementTokens);
-  validateEventsTemplateOrThrow('Calendar hint template', draft.calendar.hint.template, calendarHintTokens);
-  validateEventsTemplateOrThrow('Weather forecast template', draft.weather.template, weatherTokens);
+  validateEventsTemplateOrThrow('Event group hint template', draft.eventGroupHint.template, groupHintTokens, true);
+  validateEventsTemplateOrThrow('Event edit announcement template', draft.eventEditAnnouncement.template, editAnnouncementTokens, true);
+  validateEventsTemplateOrThrow('Calendar hint template', draft.calendar.hint.template, calendarHintTokens, true);
+  validateEventsTemplateOrThrow('Weather forecast template', draft.weather.template, weatherTokens, true);
 }
 
 function validateEventsTemplateOrThrow(label: string, template: string, allowedTokens: Set<string>): void {

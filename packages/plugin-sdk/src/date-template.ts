@@ -1,3 +1,4 @@
+import type { TemplateConditionVariable } from './template-predicates';
 export function dateTemplateTokens(date: Date, timezone: string, locale = 'en'): Record<string, string> {
   const parts = new Intl.DateTimeFormat(locale || 'en', {
     timeZone: timezone,
@@ -54,8 +55,8 @@ export function dateSpanTemplateValues(input: {
   };
 }
 
-export const DATE_SPAN_TEMPLATE_VARIABLES = [
-  { token: 'spanKind', label: 'Duration type' },
+export const DATE_SPAN_TEMPLATE_VARIABLES: TemplateConditionVariable[] = [
+  { token: 'spanKind', label: 'Duration type', valueType: 'enum', options: [{ value: 'day_trip', label: 'Day trip' }, { value: 'multi_day', label: 'Multiple days' }] },
   { token: 'endsAt', label: 'End date and time' },
   { token: 'endDate', label: 'End date' },
   { token: 'endTime', label: 'End time' },
@@ -68,8 +69,8 @@ export const DATE_SPAN_TEMPLATE_VARIABLES = [
   { token: 'endMinute', label: 'End minute' }
 ];
 
-export const DATE_SPAN_CONDITION_VARIABLES = [
-  { token: 'isMultiDay', label: 'More than one day', sampleValue: 'true' }
+export const DATE_SPAN_CONDITION_VARIABLES: TemplateConditionVariable[] = [
+  { token: 'isMultiDay', label: 'More than one day', sampleValue: 'true', valueType: 'boolean', conditionSampleValue: true }
 ];
 
 export const DATE_SPAN_TEMPLATE_TOKENS = [

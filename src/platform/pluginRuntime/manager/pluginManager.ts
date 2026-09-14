@@ -27,6 +27,7 @@ import type { AuditLogger } from '../../audit/auditLog';
 import { PrismaAuditLogger } from '../../audit/auditLog';
 import { logger as defaultLogger } from '../../logging/logger';
 import type { BotPlugin, PluginLifecycleContext } from '../types';
+import { pluginConfigurationMigrator } from './pluginConfigurationMigration';
 import { ownsPluginDataResource } from '../pluginOwnedData';
 import type { PluginRuntimeSource } from './pluginRuntimeLoader';
 import type { PluginIdentityConfigMutationResult } from '../runtime/pluginRuntimeContext';
@@ -1680,6 +1681,7 @@ export class PluginManager {
       ...(lifecycleOperationId ? { lifecycleOperationId } : {}),
       ...(previous?.version ? { fromVersion: previous.version } : {}),
       toVersion: prepared.packageManifest.version,
+      migrateConfiguration: pluginConfigurationMigrator(this.db, prepared.packageManifest.pluginId, whatsAppAccountId),
       ...(fromDataVersion ? { fromDataVersion } : {}),
       ...(prepared.packageManifest.dataVersion ? { toDataVersion: prepared.packageManifest.dataVersion } : {}),
       logger: defaultLogger.child({ pluginId: plugin.manifest.pluginId }),

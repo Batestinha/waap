@@ -1,3 +1,4 @@
+import { ASSISTANT_MESSAGE_TEMPLATE_DEFINITION } from '../../../platform/nlAssistant/config';
 import { defineControl } from '../../../platform/operatorConsole/controlCatalog/define';
 import type { ControlDescriptor, ControlSchemaMetadata, ControlUiHint } from '../../../platform/operatorConsole/controlCatalog/types';
 import {
@@ -47,11 +48,11 @@ const assistantMessageTemplateVariables = [
 
 const assistantMessageConditionVariables = [
   ...assistantMessageTemplateVariables,
-  { token: 'isGroup', label: 'Group chat', sampleValue: 'true' },
-  { token: 'isPrivate', label: 'Private chat', sampleValue: 'true' },
-  { token: 'isMention', label: 'Mention request', sampleValue: 'true' },
-  { token: 'isDirect', label: 'Direct request', sampleValue: 'true' },
-  { token: 'isQuote', label: 'Quoted continuation', sampleValue: 'true' }
+  { token: 'isGroup', label: 'Group chat', sampleValue: 'true', valueType: 'boolean' as const, conditionSampleValue: true },
+  { token: 'isPrivate', label: 'Private chat', sampleValue: 'true', valueType: 'boolean' as const, conditionSampleValue: true },
+  { token: 'isMention', label: 'Mention request', sampleValue: 'true', valueType: 'boolean' as const, conditionSampleValue: true },
+  { token: 'isDirect', label: 'Direct request', sampleValue: 'true', valueType: 'boolean' as const, conditionSampleValue: true },
+  { token: 'isQuote', label: 'Quoted continuation', sampleValue: 'true', valueType: 'boolean' as const, conditionSampleValue: true }
 ];
 
 export const nlAssistantControls: ControlDescriptor[] = [
@@ -77,7 +78,8 @@ export const nlAssistantControls: ControlDescriptor[] = [
     widget: 'text',
     placeholder: 'I received your request and started thinking.',
     multiline: true,
-    templateDialect: 'conditional-presence-v1',
+    templateDialect: 'conditional-values-v2',
+    templateMentions: ASSISTANT_MESSAGE_TEMPLATE_DEFINITION.mentions,
     templateActivation: 'when-used',
     templateVariables: assistantMessageTemplateVariables,
     templateConditionVariables: assistantMessageConditionVariables,
@@ -99,7 +101,8 @@ export const nlAssistantControls: ControlDescriptor[] = [
     widget: 'text',
     placeholder: 'I could not complete that assistant request. Please try again later.',
     multiline: true,
-    templateDialect: 'conditional-presence-v1',
+    templateDialect: 'conditional-values-v2',
+    templateMentions: ASSISTANT_MESSAGE_TEMPLATE_DEFINITION.mentions,
     templateActivation: 'when-used',
     templateVariables: assistantMessageTemplateVariables,
     templateConditionVariables: assistantMessageConditionVariables,

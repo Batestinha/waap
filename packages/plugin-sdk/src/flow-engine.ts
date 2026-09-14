@@ -1,3 +1,4 @@
+import type { TemplateMessageMentions } from './templates';
 import type { FlowDefinition, FlowState } from './flow-types';
 import type { TranslateFn } from './i18n';
 import type { FlowPromptLock } from './flow-prompts';
@@ -68,6 +69,7 @@ export interface FlowStartOptions {
   initialPromptTranslator?: TranslateFn | undefined;
   /** Immutable text delivered immediately before the first prompt. */
   initialPromptPreface?: string | undefined;
+  initialPromptPrefaceMentions?: TemplateMessageMentions | undefined;
   scopeId?: string | undefined;
   /** Validated opaque choice ids for callers that already resolved a scope. */
   preselectedScopeChoiceIds?: string[] | undefined;

@@ -1,3 +1,5 @@
+import { z } from 'zod';
+import type { TemplateMessageMentions } from '../../../packages/plugin-sdk/src/templates';
 import { canNavigateBack, resolveFlowStepInput, resolveFlowStepInputForEngine, isSymbolOnlyFlowInput, resolveChoiceControlInput, recordStepAndAdvance, preserveInitialPromptDelivery, nextStepIdFor, flowValueKey, continueToStep, flowStepForState, isFlowCancelCommand, isFlowBackCommand } from '../../../packages/plugin-sdk/src/flow-input';
 export { resolveFlowStepInput } from '../../../packages/plugin-sdk/src/flow-input';
 import type { FlowPromptLockHandler, FlowPromptLockHandlerOptions, FlowSessionSnapshot, FlowDefinitionResolverRegistration, FlowStartResult, FlowStartOrigin, FlowStartOptions, FlowStartInput, FlowPrivateContinuationStartInput, FlowIdentityStartInput, FlowIdentityStartInspection } from '../../../packages/plugin-sdk/src/flow-engine';
@@ -1312,7 +1314,7 @@ export class FlowEngine {
         ? { initialPromptTranslator: input.initialPromptTranslator }
         : {}),
       ...(input.initialPromptPreface !== undefined
-        ? { initialPromptPreface: input.initialPromptPreface }
+        ? { initialPromptPreface: input.initialPromptPreface, initialPromptPrefaceMentions: input.initialPromptPrefaceMentions }
         : {}),
       origin: {
         chatId: input.message.chatId,
@@ -1429,7 +1431,7 @@ export class FlowEngine {
           ? { initialPromptTranslator: input.initialPromptTranslator }
           : {}),
         ...(input.initialPromptPreface !== undefined
-          ? { initialPromptPreface: input.initialPromptPreface }
+          ? { initialPromptPreface: input.initialPromptPreface, initialPromptPrefaceMentions: input.initialPromptPrefaceMentions }
           : {}),
         origin: input.origin,
         conversationChatId: recipientWid,
@@ -1500,7 +1502,7 @@ export class FlowEngine {
           ? { initialPromptTranslator: input.initialPromptTranslator }
           : {}),
         ...(input.initialPromptPreface !== undefined
-          ? { initialPromptPreface: input.initialPromptPreface }
+          ? { initialPromptPreface: input.initialPromptPreface, initialPromptPrefaceMentions: input.initialPromptPrefaceMentions }
           : {}),
         origin: {
           chatId: input.originMessage.chatId,
@@ -1663,7 +1665,8 @@ export class FlowEngine {
     const state = withInitialPromptDelivery(withNewPromptDelivery(
       initialScope?.state ?? baseState,
       input.onSessionCreated ? 'preparing' : 'pending',
-      initialPromptPreface
+      initialPromptPreface,
+      input.initialPromptPrefaceMentions
     ));
     const step = flowStepForState(rawStep, state);
     const resolvedScopeId = initialScope?.scopeId ?? input.scopeId ?? owner?.scopeId;
@@ -3114,6 +3117,11 @@ export class FlowEngine {
     this.dispatchingPromptSessions.add(session.id);
     try {
       const dispatchingState = withPromptDeliveryStatus(state, 'dispatching', randomUUID());
+      if (step.kind !== 'choice' && step.promptMessageForState && !dispatchingState.promptDelivery!.resolvedMessage) {
+        const message = await step.promptMessageForState(state);
+        dispatchingState.promptDelivery!.resolvedMessage = resolvedTemplateMessageSchema.parse({ ...message,
+          text: renderStepPrompt({ ...step, prompt: message.text }, definition.t, canNavigateBack(state)) });
+      }
       if (!await this.compareAndSetFlowState(session.id, state, dispatchingState)) {
         return { status: 'skipped' };
       }
@@ -3186,6 +3194,7 @@ export class FlowEngine {
     }
 
     const sent = await transport.sendText(session.chatId, delivery.prefaceText, {
+      ...delivery.prefaceMentions,
       idempotencyKey,
       requiredRemoteChatId: session.chatId
     });
@@ -3256,9 +3265,17 @@ export class FlowEngine {
     transport: TransportAdapter = this.transport
   ): Promise<StepSendResult> {
     step = flowStepForState(step, state);
-    const prompt = step.promptForState?.(state) ?? step.prompt;
-    const mentionedWids = step.mentionedWidsForState?.(state) ?? [];
-    const promptSendOptions = step.promptSendOptionsForState?.(state);
+    const frozenMessage = currentStepPromptDelivery(state)?.resolvedMessage;
+    const message = frozenMessage ?? await step.promptMessageForState?.(state);
+    const prompt = message?.text ?? step.promptForState?.(state) ?? step.prompt;
+    const mentionedWids = [...new Set([...(step.mentionedWidsForState?.(state) ?? []), ...(message?.mentionedWids ?? [])])];
+    const stepSendOptions = step.promptSendOptionsForState?.(state);
+    const promptSendOptions = message?.mentionAll || message?.groupMentions?.length ? { ...stepSendOptions,
+      ...(message.mentionAll ? { mentionAll: true } : {}),
+      ...(message.groupMentions?.length ? { groupMentions: message.groupMentions } : {}) } : stepSendOptions;
+    if (step.kind === 'choice' && message && (message.mentionedWids?.length || message.mentionAll || message.groupMentions?.length)) {
+      throw new Error('Native poll titles do not support mention templates.');
+    }
     const promptDelivery = currentStepPromptDelivery(state);
     const deliveryKey = promptDelivery?.deliveryKey;
     if (step.kind === 'choice') {
@@ -3279,7 +3296,7 @@ export class FlowEngine {
         }),
         subjectId: session.id,
         question: prompt,
-        ...(promptDelivery?.prefaceText ? { prefaceText: promptDelivery.prefaceText } : {}),
+        ...(promptDelivery?.prefaceText ? { prefaceText: promptDelivery.prefaceText, prefaceMentions: promptDelivery.prefaceMentions } : {}),
         options: flowPromptOptionsForStep(step, state, definition.t),
         recipientWids: [session.chatId],
         ...(questionSendOptions ? { questionSendOptions } : {}),
@@ -3312,7 +3329,7 @@ export class FlowEngine {
     };
     const sent = await transport.sendText(
       session.chatId,
-      renderStepPrompt({ ...step, prompt }, definition.t, canNavigateBack(state)),
+      frozenMessage?.text ?? renderStepPrompt({ ...step, prompt }, definition.t, canNavigateBack(state)),
       promptDelivery?.prefaceText
         ? {
             ...(directPromptOptions ?? {}),
@@ -3570,10 +3587,17 @@ function withInitialPromptDeliveryStatus(
   };
 }
 
+const templateMentionsSchema = z.object({
+  mentionedWids: z.array(z.string().min(1)).optional(), mentionAll: z.boolean().optional(),
+  groupMentions: z.array(z.object({ groupJid: z.string().min(1), groupSubject: z.string().min(1) }).strict()).optional()
+}).strict();
+const resolvedTemplateMessageSchema = templateMentionsSchema.extend({ text: z.string() });
+
 function withNewPromptDelivery(
   state: FlowState,
   status: FlowStepPromptDelivery['status'],
-  prefaceText?: string | undefined
+  prefaceText?: string | undefined,
+  prefaceMentions?: TemplateMessageMentions | undefined
 ): FlowState {
   return {
     ...state,
@@ -3581,7 +3605,7 @@ function withNewPromptDelivery(
       deliveryKey: `flow-step:${randomUUID()}`,
       stepId: state.currentStepId,
       status,
-      ...(prefaceText ? { prefaceText } : {}),
+      ...(prefaceText ? { prefaceText, ...(prefaceMentions ? { prefaceMentions } : {}) } : {}),
       updatedAt: new Date().toISOString()
     }
   };
@@ -3602,7 +3626,8 @@ function withPromptDeliveryStatus(
       deliveryKey: current.deliveryKey,
       stepId: current.stepId,
       status,
-      ...(current.prefaceText ? { prefaceText: current.prefaceText } : {}),
+      ...(current.prefaceText ? { prefaceText: current.prefaceText, prefaceMentions: current.prefaceMentions } : {}),
+      ...(current.resolvedMessage ? { resolvedMessage: current.resolvedMessage } : {}),
       ...(current.prefaceDeliveredAt
         ? { prefaceDeliveredAt: current.prefaceDeliveredAt }
         : {}),
@@ -3700,6 +3725,8 @@ function parseFlowStepPromptDelivery(value: unknown): FlowStepPromptDelivery | u
     deliveryKey: record.deliveryKey,
     stepId: record.stepId,
     status: status as FlowStepPromptDelivery['status'],
+    ...(record.prefaceMentions ? { prefaceMentions: templateMentionsSchema.parse(record.prefaceMentions) } : {}),
+    ...(record.resolvedMessage ? { resolvedMessage: resolvedTemplateMessageSchema.parse(record.resolvedMessage) } : {}),
     ...(typeof record.prefaceText === 'string' && record.prefaceText.trim()
       ? { prefaceText: record.prefaceText }
       : {}),

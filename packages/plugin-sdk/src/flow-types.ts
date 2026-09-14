@@ -1,3 +1,4 @@
+import type { TemplateMessageMentions, ResolvedTemplateMessage } from './templates';
 import type { NormalizedMessage, SendTextOptions } from './transport';
 import type { TranslateFn } from './i18n';
 
@@ -26,6 +27,8 @@ export interface FlowStep {
   kind: FlowStepKind;
   prompt: string;
   promptForState?: ((state: FlowState) => string) | undefined;
+  /** Body prompts may resolve scoped mentions asynchronously; native poll titles remain text-only. */
+  promptMessageForState?: ((state: FlowState) => import('./template-mentions').ResolvedTemplateMessage | Promise<import('./template-mentions').ResolvedTemplateMessage>) | undefined;
   optionsForState?: ((state: FlowState) => FlowOption[]) | undefined;
   mentionedWidsForState?: ((state: FlowState) => string[]) | undefined;
   promptSendOptionsForState?: ((state: FlowState) => SendTextOptions | undefined) | undefined;
@@ -147,6 +150,8 @@ export interface FlowStepPromptDelivery {
   status: FlowStepPromptDeliveryStatus;
   /** Immutable text delivered immediately before this step's first prompt. */
   prefaceText?: string | undefined;
+  prefaceMentions?: TemplateMessageMentions | undefined;
+  resolvedMessage?: ResolvedTemplateMessage | undefined;
   /** Durable receipt for a directly delivered, non-choice preface. */
   prefaceDeliveredAt?: string | undefined;
   prefaceMessageId?: string | undefined;

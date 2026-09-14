@@ -2517,3 +2517,26 @@ select {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Shared plain-text templates keep WhatsApp syntax and atomic mention chips. */
+.template-editor { position: relative; display: flex; flex-direction: column; gap: 8px; }
+.template-editor-input { min-height: 36px; padding: 8px 11px; border: 1px solid #424242; border-radius: 6px; outline: none; background: #141414; white-space: pre-wrap; overflow-wrap: anywhere; }
+.template-editor-input:focus { border-color: #5388df; box-shadow: 0 0 0 2px #5388df33; }
+.template-editor-input p { margin: 0; }
+.template-editor-multiline { min-height: 100px; max-height: 440px; overflow-y: auto; }
+.template-editor-placeholder { position: absolute; top: 8px; left: 12px; opacity: .4; pointer-events: none; }
+.template-mention-chip { color: #b6d9ff; background: #244a73; border-radius: 4px; padding: 1px 4px; white-space: pre-wrap; }
+.template-mention-menu { display: flex; flex-direction: column; background: #242424; border: 1px solid #424242; border-radius: 6px; padding: 6px; max-height: 300px; min-width: 220px; overflow-y: auto; box-shadow: 0 6px 20px #0007; }
+.template-mention-picker { width: 310px; max-height: 380px; overflow-y: auto; }
+.template-mention-option { width: 100%; height: auto; display: flex; flex-direction: column; align-items: start; gap: 2px; }
+.template-mention-option small { opacity: .65; }
+.template-rule-group { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid #424242; border-radius: 6px; }
+.template-rule { display: flex; gap: 6px; align-items: start; }
+.template-rule > :first-child { flex: 1; min-width: 0; }
+.template-rule-fields { display: flex; flex-wrap: wrap; gap: 8px; }
+.template-rule-fields > .ant-select { min-width: 155px; flex: 1; }
+.template-rule-fields > .ant-input { min-width: 150px; flex: 1; }
+.template-preview-field { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-block: 8px; }
+.template-preview-field > .ant-select { min-width: 130px; }
+.template-preview-output { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 8px; }
+.value-template-builder { display: flex; flex-direction: column; gap: 10px; }

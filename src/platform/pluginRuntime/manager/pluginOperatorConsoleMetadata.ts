@@ -69,6 +69,18 @@ const operatorConsoleDynamicOptionsHintSchema: z.ZodType<OperatorConsoleDynamicO
   }).strict().optional()
 }).strict();
 
+const templateVariableSchema = z.object({
+  token: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]*$/),
+  label: z.string().min(1),
+  sampleValue: z.string().optional(),
+  description: z.string().optional(),
+  valueType: z.enum(['text', 'number', 'boolean', 'enum']).optional(),
+  optional: z.boolean().optional(),
+  options: z.array(schemaEnumOptionSchema).optional(),
+  unit: z.string().optional(),
+  conditionSampleValue: z.union([z.string(), z.number().finite(), z.boolean()]).optional()
+}).strict();
+
 const operatorConsoleUiHintSchema = z.object({
   widget: z.enum([
     'toggle',
@@ -97,18 +109,20 @@ const operatorConsoleUiHintSchema = z.object({
   hideWhenBuilderMounted: z.boolean().optional(),
   dynamicOptions: operatorConsoleDynamicOptionsHintSchema.optional(),
   defaultSource: z.literal('community-announcement-group').optional(),
-  templateVariables: z.array(z.object({
-    token: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]*$/),
-    label: z.string().min(1),
-    sampleValue: z.string().min(1).optional()
-  }).strict()).min(1).optional(),
-  templateDialect: z.enum(['token-substitution-v1', 'conditional-presence-v1']).optional(),
+  templateVariables: z.array(templateVariableSchema).min(1).optional(),
+  templateDialect: z.enum(['token-substitution-v1', 'conditional-presence-v1', 'conditional-values-v2']).optional(),
   templateActivation: z.enum(['always', 'when-used', 'when-condition-used']).optional(),
-  templateConditionVariables: z.array(z.object({
-    token: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]*$/),
-    label: z.string().min(1),
-    sampleValue: z.string().min(1).optional()
-  }).strict()).min(1).optional(),
+  templateConditionVariables: z.array(templateVariableSchema).min(1).optional(),
+  templateDefaultFragment: z.boolean().optional(),
+  builderTemplateDialect: z.literal('conditional-values-v2').optional(),
+  builderTemplateMentions: z.object({
+    people: z.boolean().optional(), groups: z.boolean().optional(), all: z.boolean().optional(),
+    targets: z.array(z.object({ id: z.string().min(1), label: z.string().min(1), description: z.string().optional() }).strict()).optional()
+  }).strict().optional(),
+  templateMentions: z.object({
+    people: z.boolean().optional(), groups: z.boolean().optional(), all: z.boolean().optional(),
+    targets: z.array(z.object({ id: z.string().min(1), label: z.string().min(1), description: z.string().optional() }).strict()).optional()
+  }).strict().optional(),
   templateEmptyResult: z.enum(['reject', 'suppress']).optional(),
   multiline: z.boolean().optional()
 }).strict();
@@ -188,14 +202,14 @@ export const operatorConsolePluginControlSchema = z.object({
   if (control.ui.templateDialect && control.schema.type !== 'string') {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Template controls must use a string schema', path: ['schema', 'type'] });
   }
-  if (control.ui.templateActivation && control.ui.templateDialect !== 'conditional-presence-v1') {
+  if (control.ui.templateActivation && !['conditional-presence-v1', 'conditional-values-v2'].includes(control.ui.templateDialect ?? '')) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       message: 'Template activation mode requires the conditional template dialect',
       path: ['ui', 'templateActivation']
     });
   }
-  if (control.ui.templateDialect === 'conditional-presence-v1') {
+  if ((control.ui.templateDialect === 'conditional-presence-v1' || control.ui.templateDialect === 'conditional-values-v2')) {
     if (!control.ui.templateConditionVariables?.length) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,

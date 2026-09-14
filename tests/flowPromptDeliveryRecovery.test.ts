@@ -164,6 +164,30 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
     });
   });
 
+  it('freezes resolved text and native mention metadata across a failed send and restart', async () => {
+    const fixture = flowDbFixture();
+    const transport = new IdempotencyCapturingTransport();
+    transport.failOnSendNumber(1);
+    const resolve = vi.fn(async () => ({ text: 'Hi @123, see @456@g.us', mentionedWids: ['123@c.us'],
+      groupMentions: [{ groupJid: '456@g.us', groupSubject: 'Walks' }] }));
+    const mentionDefinition: FlowDefinition = { ...definition, steps: { ...definition.steps,
+      first: { ...definition.steps.first!, promptMessageForState: resolve } } };
+    const engine = new FlowEngine(transport, fixture.db as never, undefined, undefined, 'runtime-1', undefined, undefined, identityAddresses);
+    await expect(engine.startFlow({ definition: mentionDefinition, message: privateMessage('/start') })).rejects.toThrow('transport is not ready');
+    const frozen = (fixture.row?.stateJson as FlowState).promptDelivery?.resolvedMessage;
+    expect(frozen).toMatchObject({ text: expect.stringContaining('Hi @123, see @456@g.us'), mentionedWids: ['123@c.us'] });
+    const retryResolve = vi.fn(async () => ({ text: 'Changed caption' }));
+    const retryTransport = new IdempotencyCapturingTransport();
+    const retry = new FlowEngine(retryTransport, fixture.db as never, undefined, undefined, 'runtime-1', undefined, undefined, identityAddresses);
+    retry.register({ ...mentionDefinition, steps: { ...mentionDefinition.steps, first: { ...mentionDefinition.steps.first!, promptMessageForState: retryResolve } } });
+    await expect(retry.ensureInitialPromptDelivered('flow-session-1')).resolves.toBe(true);
+    expect(retryResolve).not.toHaveBeenCalled();
+    expect(resolve).toHaveBeenCalledTimes(1);
+    expect(retryTransport.sentMessages[0]?.payload).toMatchObject({ text: frozen!.text, options: {
+      mentionedWids: ['123@c.us'], groupMentions: [{ groupJid: '456@g.us', groupSubject: 'Walks' }]
+    } });
+  });
+
   it('rejects a non-choice preface with private fallback before creating a session', async () => {
     const fixture = flowDbFixture();
     const engine = new FlowEngine(

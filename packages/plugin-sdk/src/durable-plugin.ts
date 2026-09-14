@@ -90,6 +90,7 @@ export function pluginWorkflowGroupCapabilities(context: DurablePluginServiceCon
 }
 
 export interface DurablePlugin<Configuration = unknown> {
+  lifecycle?: import('./plugin-lifecycle').PluginLifecycleHooks | undefined;
   manifest: PluginManifest;
   registerCommands?(context: DurablePluginCommandContext<Configuration>): void | Promise<void>;
   registerCancellations?(context: DurablePluginCommandContext<Configuration>): PluginCancellationRegistration[] | void;

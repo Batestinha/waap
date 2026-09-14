@@ -24,7 +24,7 @@ import {
   resolveAssistantHelpSelection,
   sanitizeAssistantHelpExplanation,
   assistantHelpReferenceSchema,
-  ASSISTANT_MESSAGE_TEMPLATE_TOKENS,
+
   ASSISTANT_HELP_GET_TOOL,
   ASSISTANT_HELP_SEARCH_TOOL,
   type AssistantRunRegistry,
@@ -47,7 +47,8 @@ import {
   type AssistantHelpMatch,
   type ResolvedAssistantHelpSelection
 } from '../../../platform/nlAssistant';
-import { renderConditionalTemplateIfActive } from '../../../platform/templates/conditionalTemplate';
+import { renderValueTemplate, combineResolvedTemplate, resolvePluginTemplateMentions, type TemplateMessageMentions, type PluginTemplateMentionContext } from '../../../platform/templates/conditionalTemplate';
+import { ASSISTANT_MESSAGE_TEMPLATE_DEFINITION } from '../../../platform/nlAssistant/config';
 import type { AppConfig } from '../../../platform/config/runtimeConfig';
 import { logger } from '../../../platform/logging/logger';
 import type { PluginAction } from '../../../platform/pluginRuntime/runtime/pluginActionTypes';
@@ -78,6 +79,7 @@ import { assistantMessages } from './messages';
 const pluginId = 'official.nl-assistant';
 
 export interface AssistantConversationRuntime {
+  templateMentions?: PluginTemplateMentionContext | undefined;
   executeAssistantToolPluginActions?: import('../../../platform/pluginRuntime/types').PluginCommandContext['executeAssistantToolPluginActions'];
   config: AppConfig;
   ephemeralStore: PluginEphemeralStore;
@@ -128,7 +130,7 @@ export interface AssistantConversationRuntime {
     text: string;
     quotePolicy?: QuotePolicy | undefined;
     quotedMessageId?: string | undefined;
-  }) => Promise<void>) | undefined;
+  } & TemplateMessageMentions) => Promise<void>) | undefined;
 }
 
 export interface AssistantConversationInput {
@@ -155,6 +157,7 @@ export interface AssistantConversationInput {
 }
 
 export interface AssistantConversationResult {
+  messageMentions?: TemplateMessageMentions | undefined;
   text: string;
   reply: boolean;
   pluginActions: PluginAction[];
@@ -1036,7 +1039,7 @@ async function sendAcknowledgement(
   if (!config.acknowledgement.enabled || !input.runtime.sendStatusText) {
     return;
   }
-  const rendered = configuredOrLocalizedTemplateText(
+  const rendered = await configuredOrLocalizedTemplateText(
     config.acknowledgement.text,
     translate,
     'official.nl-assistant.acknowledged',
@@ -1060,6 +1063,7 @@ async function sendAcknowledgement(
     await input.runtime.sendStatusText({
       chatId: input.message.chatId,
       text,
+      ...rendered.mentions,
       ...(input.message.context === 'group' ? {
         quotePolicy: requiredQuotePolicy(input.message.id, input.message.chatId, 'assistant-acknowledgement')
       } : {}),
@@ -1121,7 +1125,7 @@ async function assistantFailureResult(
     messageId: input.message.id
   }, 'Assistant request failed');
   const translate = await resolveAssistantTranslate(input);
-  const rendered = configuredOrLocalizedTemplateText(
+  const rendered = await configuredOrLocalizedTemplateText(
     input.config.failure.text,
     translate,
     'official.nl-assistant.failed',
@@ -1136,6 +1140,7 @@ async function assistantFailureResult(
   );
   return {
     text,
+    messageMentions: rendered.mentions,
     reply: true,
     pluginActions: [
       assistantAuditRecordToPluginAction(assistantFailureAuditRecord({
@@ -1175,16 +1180,16 @@ function configuredOrLocalizedText(
   return custom || translate?.(key, {})?.trim() || fallback;
 }
 
-function configuredOrLocalizedTemplateText(
+async function configuredOrLocalizedTemplateText(
   configured: string,
   translate: TranslateFn | undefined,
   key: string,
   fallback: string,
   input: AssistantConversationInput
-): { text: string; invalidReason?: 'invalid-template' | 'rendered-empty' | undefined } {
+): Promise<{ text: string; mentions?: TemplateMessageMentions | undefined; invalidReason?: 'invalid-template' | 'rendered-empty' | undefined }> {
   const source = configured.trim() || translate?.(key, {})?.trim() || fallback;
   try {
-    const text = renderConditionalTemplateIfActive(source, ASSISTANT_MESSAGE_TEMPLATE_TOKENS, {
+    const fragment = renderValueTemplate(source, ASSISTANT_MESSAGE_TEMPLATE_DEFINITION, { displayValues: {
       senderDisplayName: input.message.senderDisplayName?.trim()
         || input.actor.identityAddress.displayName?.trim()
         || undefined,
@@ -1193,8 +1198,25 @@ function configuredOrLocalizedTemplateText(
       isMention: input.invocation === 'mention' ? 'true' : undefined,
       isDirect: input.invocation === 'direct' ? 'true' : undefined,
       isQuote: input.invocation === 'quote' ? 'true' : undefined
-    }).trim();
-    return text ? { text } : { text: '', invalidReason: 'rendered-empty' };
+    }, conditionValues: {
+      isGroup: input.chatSurface === 'group', isPrivate: input.chatSurface === 'private',
+      isMention: input.invocation === 'mention', isDirect: input.invocation === 'direct', isQuote: input.invocation === 'quote'
+    } });
+    const sender = input.actor.identityAddress;
+    const resolved = combineResolvedTemplate(await resolvePluginTemplateMentions(fragment, {
+      scopeId: input.scopeId, chatId: input.message.chatId,
+      context: { ...input.runtime.templateMentions,
+        resolveStableIdentityById: async id => {
+          if (id === sender.identityId) return sender;
+          const resolve = input.runtime.templateMentions?.resolveStableIdentityById;
+          if (!resolve) throw new Error('Mention identity is unavailable');
+          return resolve(id);
+        }
+      }, targets: { sender: [{ identityId: sender.identityId }] }
+    }));
+    const { text: body, ...mentions } = resolved;
+    const text = body.trim();
+    return text ? { text, mentions } : { text: '', invalidReason: 'rendered-empty' };
   } catch {
     return { text: '', invalidReason: 'invalid-template' };
   }

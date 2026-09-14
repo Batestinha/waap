@@ -221,6 +221,22 @@ export function renderValueTemplate(source: string, definition: ValueTemplateDef
 }
 
 export function textTemplateFragment(text: string): TemplateFragment { return { kind: 'template-fragment', segments: [{ kind: 'text', text }] }; }
+export function trimTemplateFragment(fragment: TemplateFragment): TemplateFragment {
+  const segments = fragment.segments.map(segment => ({ ...segment }));
+  while (segments[0]?.kind === 'text') {
+    segments[0].text = segments[0].text.trimStart();
+    if (segments[0].text) break;
+    segments.shift();
+  }
+  while (segments.at(-1)?.kind === 'text') {
+    const last = segments.at(-1)!;
+    if (last.kind !== 'text') break;
+    last.text = last.text.trimEnd();
+    if (last.text) break;
+    segments.pop();
+  }
+  return { kind: 'template-fragment', segments };
+}
 export function joinTemplateFragments(fragments: readonly TemplateFragment[], separator = ''): TemplateFragment {
   return { kind: 'template-fragment', segments: fragments.flatMap((fragment, index) => [...(index ? [{ kind: 'text' as const, text: separator }] : []), ...fragment.segments]) };
 }

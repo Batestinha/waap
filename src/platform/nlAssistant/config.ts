@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { validateConditionalTemplateIfActive } from '../templates/conditionalTemplate';
+import { validateValueTemplate, type ValueTemplateDefinition } from '../templates/conditionalTemplate';
 export const ASSISTANT_MODEL_PROVIDERS = ['deterministic', 'openai', 'anthropic', 'google', 'openrouter', 'ollama'] as const;
 export type AssistantModelProvider = typeof ASSISTANT_MODEL_PROVIDERS[number];
 
@@ -12,9 +12,16 @@ export const ASSISTANT_MESSAGE_TEMPLATE_TOKENS = [
   'isQuote'
 ] as const;
 
+export const ASSISTANT_MESSAGE_TEMPLATE_DEFINITION: ValueTemplateDefinition = {
+  variables: ASSISTANT_MESSAGE_TEMPLATE_TOKENS.map(token => ({ token, label: token, ...(token === 'senderDisplayName'
+    ? { valueType: 'text' as const, optional: true } : { valueType: 'boolean' as const, conditionSampleValue: true }) })),
+  activation: 'when-used',
+  mentions: { people: true, groups: true, all: true, targets: [{ id: 'sender', label: 'Sender' }, { id: 'currentGroup', label: 'Current group' }] }
+};
+
 function assistantMessageTemplateSchema(maxLength: number) {
   return z.string().max(maxLength).superRefine((template, ctx) => {
-    for (const issue of validateConditionalTemplateIfActive(template, ASSISTANT_MESSAGE_TEMPLATE_TOKENS)) {
+    for (const issue of validateValueTemplate(template, ASSISTANT_MESSAGE_TEMPLATE_DEFINITION)) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: issue.message });
     }
   });

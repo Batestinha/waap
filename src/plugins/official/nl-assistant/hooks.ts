@@ -97,6 +97,7 @@ export function createAssistantHooks(
         ...(helpSnapshot ? { helpSnapshot } : {}),
         config,
         runtime: {
+          templateMentions: context,
           config: context.config,
           executeAssistantToolPluginActions: context.executeAssistantToolPluginActions,
           ...(context.flowEngine ? { flowEngine: context.flowEngine } : {}),
@@ -131,7 +132,8 @@ export function createAssistantHooks(
           type: 'message.sendText',
           chatId: event.message.chatId,
           quotedMessageId: event.message.id,
-          text: result.text
+          text: result.text,
+          ...result.messageMentions
         });
       }
       return actions;

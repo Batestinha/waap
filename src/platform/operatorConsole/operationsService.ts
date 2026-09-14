@@ -1,3 +1,4 @@
+import { TemplateMentionDirectory } from './templateMentionDirectory';
 import type { PluginConsoleOperationDeclaration } from '../../../packages/plugin-sdk/src/console-operations';
 import { executePluginConsoleOperation } from '../pluginRuntime/runtime/pluginConsoleOperations';
 import { createPluginConsoleContext } from './pluginConsoleContext';
@@ -781,6 +782,21 @@ export class OperatorConsoleOperationsService {
       selectedBinding,
       database
     };
+  }
+
+  private templateMentionDirectory: TemplateMentionDirectory | undefined;
+
+  async templateMentions(input: unknown) {
+    const query = selectedRuntimeSchema.extend({
+      scopeId: z.string().trim().min(1), query: z.string().max(200).default(''),
+      offset: z.coerce.number().int().min(0).max(100_000).default(0),
+      people: z.enum(['true', 'false']).default('true').transform(value => value === 'true'),
+      groups: z.enum(['true', 'false']).default('true').transform(value => value === 'true')
+    }).parse(input);
+    const context = await this.resolveRuntimeContext(query);
+    this.templateMentionDirectory ??= new TemplateMentionDirectory(this.db,
+      (runtimeBindingId, chatId) => this.executeRuntimeBridgeActionForBinding('group.liveDetail', { chatId }, runtimeBindingId));
+    return this.templateMentionDirectory.search(context, query);
   }
 
   async groupLiveDetail(input: unknown = {}) {

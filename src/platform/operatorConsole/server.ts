@@ -119,6 +119,8 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
       throw error;
     }
   });
+  server.get('/api/v1/operator-console/template-mentions', async request => deps.operations.templateMentions(request.query));
+
   server.addHook('onSend', async (request, reply, payload) => {
     if (request.url.startsWith('/api/')) {
       reply.header('Cache-Control', 'no-store');

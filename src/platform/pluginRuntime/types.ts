@@ -355,6 +355,7 @@ export interface BotPlugin {
 export * from '../../../packages/plugin-sdk/src/hooks';
 
 export interface PluginLifecycleContext {
+  migrateConfiguration?: import('../../../packages/plugin-sdk/src/plugin-lifecycle').PluginConfigurationMigrator | undefined;
   pluginId: string;
   whatsAppAccountId: string;
   /** Stable removal generation used to make retried removal hooks idempotent. */

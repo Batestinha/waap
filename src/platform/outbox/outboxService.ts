@@ -1,3 +1,4 @@
+import type { TemplateMessageMentions } from '../../../packages/plugin-sdk/src/templates';
 import {
   OutboxDeliveryClass,
   OutboxStatus,
@@ -14,6 +15,9 @@ import { resolveRuntimeBindingId } from '../tenancy/accountTenant';
 export type OutboxPayload =
   | {
       kind: 'text';
+      mentionedWids?: TemplateMessageMentions['mentionedWids'];
+      mentionAll?: TemplateMessageMentions['mentionAll'];
+      groupMentions?: TemplateMessageMentions['groupMentions'];
       text: string;
       idempotencyKey?: string | undefined;
       quotePolicy?: QuotePolicy | undefined;
@@ -451,6 +455,9 @@ export class OutboxService {
         ...(payload.idempotencyKey ? { idempotencyKey: payload.idempotencyKey } : {}),
         ...(payload.quotePolicy ? { quotePolicy: payload.quotePolicy } : {}),
         ...(payload.quotedMessageId ? { quotedMessageId: payload.quotedMessageId } : {}),
+            ...(payload.mentionedWids?.length ? { mentionedWids: payload.mentionedWids } : {}),
+            ...(payload.mentionAll ? { mentionAll: true } : {}),
+            ...(payload.groupMentions?.length ? { groupMentions: payload.groupMentions } : {}),
         ...(payload.privateDeliveryFallback ? { privateDeliveryFallback: payload.privateDeliveryFallback } : {})
       });
       return;

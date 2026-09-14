@@ -94,10 +94,10 @@ describe('official.nl-assistant', () => {
     expect(() => parseAssistantConfig({ ambientContext: { maxMessages: 201 } })).toThrow();
     expect(() => parseAssistantConfig({
       acknowledgement: { text: '{{#if unknown}}Working{{/if}}' }
-    })).toThrow('unknown template variable {unknown}');
+    })).toThrow(/unknown (?:template variable|condition field) \{unknown\}/i);
     expect(() => parseAssistantConfig({
       failure: { text: '{{#if isPrivate}}Unavailable' }
-    })).toThrow('unclosed');
+    })).toThrow(/unclosed/i);
     expect(parseAssistantConfig({ advisoryOnly: false })).not.toHaveProperty('advisoryOnly');
   });
 

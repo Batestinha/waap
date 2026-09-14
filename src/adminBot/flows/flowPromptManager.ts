@@ -1,3 +1,5 @@
+import { paginateInlineMentionMessage } from '../../platform/templates/resolvedMessage';
+import type { TemplateMessageMentions } from '../../../packages/plugin-sdk/src/templates';
 import type { FlowPromptOptionInput, FlowPromptOption, FlowPromptFreeTextOptionInput, FlowPromptPromptInput, FlowPromptPromptResult, FlowPromptExpirationResult, FlowPromptLock, FlowPromptObservationResult } from '../../../packages/plugin-sdk/src/flow-prompts';
 export type { FlowPromptOptionInput, FlowPromptOption, FlowPromptFreeTextOptionInput, FlowPromptPromptInput, FlowPromptPromptResult, FlowPromptExpirationResult, FlowPromptLock, FlowPromptObservationResult } from '../../../packages/plugin-sdk/src/flow-prompts';
 import { randomUUID } from 'node:crypto';
@@ -89,6 +91,7 @@ interface NormalizedFlowPromptPromptInput {
   subjectId?: string | undefined;
   question: string;
   prefaceText?: string | undefined;
+  prefaceMentions?: TemplateMessageMentions | undefined;
   options: FlowPromptOption[];
   visibleOptions: FlowPromptOption[];
   recipientWids: string[];
@@ -1259,7 +1262,7 @@ function normalizePromptInput(
   return {
     purpose,
     question,
-    ...(prefaceText ? { prefaceText } : {}),
+    ...(prefaceText ? { prefaceText, prefaceMentions: input.prefaceMentions } : {}),
     options,
     visibleOptions,
     recipientWids,
@@ -1734,7 +1737,8 @@ async function buildFlowPromptDeliveryPlan(
         targetChatId,
         part: `${partPrefix}preface`,
         text: input.prefaceText,
-        options: { requiredRemoteChatId: targetChatId },
+        inlineMentions: Boolean(input.prefaceMentions),
+        options: { ...input.prefaceMentions, requiredRemoteChatId: targetChatId },
         questionAnchor: false
       }));
     }
@@ -1828,8 +1832,10 @@ async function buildFlowPromptDeliveryPlan(
           targetChatId: fallback.chatId,
           part: 'preface',
           text: formatPrivateDeliveryFallbackText(input.prefaceText, fallback.mentionedWids),
+          inlineMentions: Boolean(input.prefaceMentions),
           options: {
-            mentionedWids: fallback.mentionedWids,
+            ...input.prefaceMentions,
+            mentionedWids: unique([...(input.prefaceMentions?.mentionedWids ?? []), ...fallback.mentionedWids]),
             ...(fallback.quotePolicy ? { quotePolicy: fallback.quotePolicy } : {}),
             ...(fallback.quotedMessageId ? { quotedMessageId: fallback.quotedMessageId } : {}),
             requiredRemoteChatId: fallback.chatId,
@@ -1888,12 +1894,17 @@ function plannedTextParts(input: {
   targetChatId: string;
   part: string;
   text: string;
+  inlineMentions?: boolean | undefined;
   options?: FlowPromptTextDeliveryPart['options'] | undefined;
   preserveBaseKey?: boolean | undefined;
   questionAnchor: boolean;
 }): FlowPromptTextDeliveryPart[] {
-  const chunks = splitTransportText(input.text);
+  const pages = input.inlineMentions ? paginateInlineMentionMessage({ text: input.text, ...input.options }) : undefined;
+  const chunks = pages?.map(page => page.text) ?? splitTransportText(input.text);
   return chunks.map((text, chunkIndex) => {
+    const { mentionedWids: _people, mentionAll: _all, groupMentions: _groups, ...otherOptions } = input.options ?? {};
+    const { text: _text, ...pageMentions } = pages?.[chunkIndex] ?? { text };
+    const options = pages ? { ...otherOptions, ...pageMentions } : input.options;
     const part = chunks.length === 1 ? input.part : `${input.part}:chunk:${chunkIndex}`;
     const idempotencyKey = input.preserveBaseKey && chunks.length === 1
       ? input.deliveryKey
@@ -1905,7 +1916,7 @@ function plannedTextParts(input: {
       messageKind: 'text',
       text,
       questionAnchor: input.questionAnchor && chunkIndex === 0,
-      ...(input.options ? { options: input.options } : {})
+      ...(options ? { options } : {})
     };
   });
 }

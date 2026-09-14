@@ -1,3 +1,4 @@
+import { combineResolvedTemplate, type TemplateMessageMentions } from '../../../../packages/plugin-sdk/src/templates';
 import { randomUUID } from 'node:crypto';
 import { OutboxDeliveryClass, type ManagementMode } from '@prisma/client';
 import type { AuditLogger } from '../../audit/auditLog';
@@ -118,7 +119,7 @@ interface PendingTextAndDocumentGroupFallback {
   privateFailureReason: string;
 }
 
-interface TextAndDocumentGroupFallbackBucket {
+interface TextAndDocumentGroupFallbackBucket extends TemplateMessageMentions {
   key: string;
   chatId: string;
   text?: string | undefined;
@@ -482,6 +483,9 @@ export class PluginActionExecutor {
               ...(action.idempotencyKey ? { idempotencyKey: action.idempotencyKey } : {}),
               ...(action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
               ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
+            ...(action.mentionedWids?.length ? { mentionedWids: action.mentionedWids } : {}),
+            ...(action.mentionAll ? { mentionAll: true } : {}),
+            ...(action.groupMentions?.length ? { groupMentions: action.groupMentions } : {}),
               ...(action.privateDeliveryFallback ? { privateDeliveryFallback: action.privateDeliveryFallback } : {})
             }
           });
@@ -490,6 +494,9 @@ export class PluginActionExecutor {
             ...(action.idempotencyKey ? { idempotencyKey: action.idempotencyKey } : {}),
             ...(action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
             ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
+            ...(action.mentionedWids?.length ? { mentionedWids: action.mentionedWids } : {}),
+            ...(action.mentionAll ? { mentionAll: true } : {}),
+            ...(action.groupMentions?.length ? { groupMentions: action.groupMentions } : {}),
             ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {}),
             ...(action.privateDeliveryFallback ? { privateDeliveryFallback: action.privateDeliveryFallback } : {})
           });
@@ -536,6 +543,9 @@ export class PluginActionExecutor {
           ...(action.idempotencyKey ? { idempotencyKey: action.idempotencyKey } : {}),
           ...(action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
           ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
+            ...(action.mentionedWids?.length ? { mentionedWids: action.mentionedWids } : {}),
+            ...(action.mentionAll ? { mentionAll: true } : {}),
+            ...(action.groupMentions?.length ? { groupMentions: action.groupMentions } : {}),
           ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {}),
           ...(action.privateDeliveryFallback ? { privateDeliveryFallback: action.privateDeliveryFallback } : {})
         }));
@@ -546,6 +556,9 @@ export class PluginActionExecutor {
           ...(action.caption ? { caption: action.caption } : {}),
           ...(action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
           ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
+            ...(action.mentionedWids?.length ? { mentionedWids: action.mentionedWids } : {}),
+            ...(action.mentionAll ? { mentionAll: true } : {}),
+            ...(action.groupMentions?.length ? { groupMentions: action.groupMentions } : {}),
           ...(action.waitUntilMsgSent !== undefined ? { waitUntilMsgSent: action.waitUntilMsgSent } : {}),
           ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {}),
           ...(action.privateDeliveryFallback ? { privateDeliveryFallback: action.privateDeliveryFallback } : {})
@@ -833,6 +846,9 @@ export class PluginActionExecutor {
       ...(action.idempotencyKey ? { idempotencyKey: action.idempotencyKey } : {}),
       ...(action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
       ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
+            ...(action.mentionedWids?.length ? { mentionedWids: action.mentionedWids } : {}),
+            ...(action.mentionAll ? { mentionAll: true } : {}),
+            ...(action.groupMentions?.length ? { groupMentions: action.groupMentions } : {}),
       waitForServerAck: true,
       ...(caption ? { caption } : {}),
       ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {})
@@ -865,7 +881,9 @@ export class PluginActionExecutor {
           ...(caption ? { caption } : {}),
           ...(bucket.quotePolicy ? { quotePolicy: bucket.quotePolicy } : {}),
           ...(bucket.quotedMessageId ? { quotedMessageId: bucket.quotedMessageId } : {}),
-          mentionedWids: bucket.mentionedWids
+          mentionedWids: bucket.mentionedWids,
+          ...(bucket.mentionAll ? { mentionAll: true } : {}),
+          ...(bucket.groupMentions?.length ? { groupMentions: bucket.groupMentions } : {})
         });
         const sent: TextAndDocumentSendResult = {
           deliveryChatId: documentSent.deliveryChatId ?? bucket.chatId,
@@ -927,8 +945,12 @@ export class PluginActionExecutor {
       if (existing) {
         existing.mentionedWids = normalizeGroupFallbackMentionWids([
           ...existing.mentionedWids,
-          ...fallback.mentionedWids
+          ...fallback.mentionedWids,
+          ...(item.action.mentionedWids ?? [])
         ]);
+        const combined = combineResolvedTemplate([{ ...existing, text: '' }, { ...item.action, text: '' }]);
+        existing.mentionAll = combined.mentionAll;
+        existing.groupMentions = combined.groupMentions;
         existing.items.push(item);
         continue;
       }
@@ -939,7 +961,9 @@ export class PluginActionExecutor {
         file: item.action.file,
         ...(fallback.quotePolicy ? { quotePolicy: fallback.quotePolicy } : {}),
         ...(quotedMessageId ? { quotedMessageId } : {}),
-        mentionedWids: normalizeGroupFallbackMentionWids(fallback.mentionedWids),
+        mentionedWids: normalizeGroupFallbackMentionWids([...fallback.mentionedWids, ...(item.action.mentionedWids ?? [])]),
+        ...(item.action.mentionAll ? { mentionAll: true } : {}),
+        ...(item.action.groupMentions ? { groupMentions: item.action.groupMentions } : {}),
         items: [item]
       });
     }
