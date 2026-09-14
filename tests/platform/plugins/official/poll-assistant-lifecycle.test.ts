@@ -606,7 +606,7 @@ describe('official.poll-assistant ballot mapping and lifecycle', () => {
     await deliverPollMessage(context, id, () => new Date('2026-08-10T09:11:00Z'));
     expect(sendText).toHaveBeenCalledWith('group-1@g.us', saved.text, {
       idempotencyKey: saved.idempotencyKey, requiredProviderId: 'whatsmeow',
-      ...(mentionEligible ? { mentionedWids: ['111@s.whatsapp.net', '222@s.whatsapp.net'] } : {})
+      ...(mentionEligible ? { inlineMentions: true, mentionedWids: ['111@s.whatsapp.net', '222@s.whatsapp.net'] } : {})
     });
   });
 

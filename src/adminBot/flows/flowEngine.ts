@@ -3627,7 +3627,8 @@ function withPromptDeliveryStatus(
       deliveryKey: current.deliveryKey,
       stepId: current.stepId,
       status,
-      ...(current.prefaceText ? { prefaceText: current.prefaceText, prefaceMentions: current.prefaceMentions } : {}),
+      ...(current.prefaceText ? { prefaceText: current.prefaceText,
+        ...(current.prefaceMentions ? { prefaceMentions: current.prefaceMentions } : {}) } : {}),
       ...(current.resolvedMessage ? { resolvedMessage: current.resolvedMessage } : {}),
       ...(current.prefaceDeliveredAt
         ? { prefaceDeliveredAt: current.prefaceDeliveredAt }
