@@ -3,9 +3,9 @@
   "purpose": "Development-only integration sources; never fetched by WABP builds or runtime",
   "registry": {
     "repository": "https://github.com/Batestinha/wabs",
-    "commit": "5fea11bd77d4daef59953c4ee467d624f9d87fbc",
-    "url": "https://raw.githubusercontent.com/Batestinha/wabs/5fea11bd77d4daef59953c4ee467d624f9d87fbc/index.json",
-    "sha256": "b699e26e37f4408f422a8c592cecfb837fd60c0d1f726aa15ad3d6abf7516b2d"
+    "commit": "e04cbde43fc089803b6a1bc3cdc884aec9fe90a4",
+    "url": "https://raw.githubusercontent.com/Batestinha/wabs/e04cbde43fc089803b6a1bc3cdc884aec9fe90a4/index.json",
+    "sha256": "ecbd1cfe1f430a42e9e38b8820fe43f971eaeff5b32360ad35d275528adbff34"
   },
   "plugins": [
     {
@@ -21,10 +21,10 @@
       "pluginId": "official.community-events",
       "directory": "community-events",
       "repository": "https://github.com/Batestinha/wabp-plugin-community-events.git",
-      "commit": "2c341f51abbe93c9f2a3d96c8cd3973f12c45e10",
-      "tree": "b2dabec6920581b60ac71d023f6e965a5d8b2281",
-      "version": "0.17.0",
-      "packageLockSha256": "90cfa99528176ba1da9c83b50eafcd4e72b2cd51bdc2f5406d58800891f53aa8"
+      "commit": "46c6349b1dd87b2e749cad9e7c51ebf4a52ce8e8",
+      "tree": "eada05b4360c5057fb5b6049eaa4f8762779138c",
+      "version": "0.17.1",
+      "packageLockSha256": "5e32ebd9229aa03b62760d74c634fac00d3882fff6d3eee708fa8ab1c47bfcbc"
     },
     {
       "pluginId": "official.community-permanent-member-tag",

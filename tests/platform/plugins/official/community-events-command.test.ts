@@ -119,6 +119,22 @@ function testCandidateCreatorParticipant() {
 }
 
 describe('official.community-events command flow startup', () => {
+  it('retains an already-published poll when its final choice is recovered after the deadline', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-09-01T12:00:00Z'));
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-recovered-decision-'));
+    const harness = await createCreationHarness(rootDir, parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' }));
+    try {
+      await harness.completeEventFlow(48);
+      const original = eventsDatabase(harness.registry).get<{ id: string; close_at: string }>('SELECT id, close_at FROM event_records')!;
+      vi.setSystemTime(new Date(Date.parse(original.close_at) + 1));
+      await completePublicationChoice(harness.flowEngine, harness.activeTransport, 'poll');
+      expect(eventsDatabase(harness.registry).all('SELECT id, origin FROM event_records')).toEqual([{ id: original.id, origin: 'created' }]);
+      expect(harness.createSubgroupServiceCall).not.toHaveBeenCalled();
+      expect(harness.activeTransport.sentMessages.some(entry => sentTextIncludes(entry, 'poll deadline'))).toBe(false);
+    } finally { harness.registry.closeAll(); rmSync(rootDir, { recursive: true, force: true }); vi.useRealTimers(); }
+  });
+
   it('explains an expired poll deadline when the creator answers the final choice late', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-09-01T12:00:00Z'));
