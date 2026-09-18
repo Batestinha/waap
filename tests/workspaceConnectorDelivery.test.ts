@@ -141,7 +141,11 @@ describe('Workspace connector outbound delivery', () => {
   });
 });
 
-function mediaDelivery(bytes: Buffer): WorkspaceConnectorDeliveryV2 {
+// The pinned older plugin fixture supports media; it deliberately cannot receive
+// the newly negotiated start_session action.
+function mediaDelivery(bytes: Buffer): WorkspaceConnectorDeliveryV2 & {
+  action: Extract<WorkspaceConnectorDeliveryV2['action'], { kind: 'media' }>;
+} {
   return {
     protocolVersion: 2,
     deliveryId: 'delivery-v2-1',

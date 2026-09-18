@@ -562,3 +562,10 @@ The adapter supports documents from in-memory buffers or file paths. Scheduled e
 ## Roadmap
 
 - Additional managed-group operational plugins.
+
+
+Topo & Maré account admission uses the private registration-link service's
+`resolve-whatsapp` operation to resolve an exact, known WhatsApp contact. The
+Workspace connector membership hook reads authoritative whatsmeow snapshots;
+transport failures stop membership publication instead of refreshing cached
+membership timestamps. Account acceptance remains owned by the Platform Hub.

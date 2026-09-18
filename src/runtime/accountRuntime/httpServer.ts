@@ -189,6 +189,16 @@ function registerTopomareRegistrationLinkRoute(
       }
       return reply.code(503).send({ error: 'service_unavailable' });
     });
+    registrationRoutes.post('/v1/internal/topomare-registration/resolve-whatsapp', {
+      bodyLimit: TOPOMARE_REGISTRATION_LINK_BODY_LIMIT_BYTES,
+      onRequest: async (request) => {
+        principals.set(request, await service.authenticate(exactRawHeader(request, 'authorization')));
+      }
+    }, async (request) => {
+      const principal = principals.get(request);
+      if (!principal) throw new PiwigoGalleryCallbackAuthenticationError();
+      return service.resolveWhatsapp(request.body, principal);
+    });
     registrationRoutes.post(TOPOMARE_REGISTRATION_LINK_PATH, {
       bodyLimit: TOPOMARE_REGISTRATION_LINK_BODY_LIMIT_BYTES,
       onRequest: async (request) => {

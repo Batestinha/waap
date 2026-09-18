@@ -1,3 +1,4 @@
+import { createFreshScopeMembershipReader } from '../../platform/governance/authz/freshScopeMembership';
 import { createPluginOperatorCapabilities } from '../../platform/pluginRuntime/runtime/pluginOperatorCapabilities';
 import { AccountPluginIdentityAccess } from '../../platform/pluginRuntime/runtime/pluginIdentityAccess';
 import type { ScopeClockContext } from '../../platform/governance/scopes/scopeClock';
@@ -551,6 +552,14 @@ async function main(): Promise<void> {
   };
   const pluginScopeResolver = new PluginScopeResolver(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const identityAccess = new IdentityAccessService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID);
+  const freshScopeMembers = createFreshScopeMembershipReader({
+    groups: scopeId => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
+    snapshot: async groupWid => {
+      if (!transport.getGroupParticipantSnapshot) throw new Error('Authoritative WhatsApp membership is unavailable');
+      return transport.getGroupParticipantSnapshot(groupWid, { requiredProviderId: 'whatsmeow', signal: AbortSignal.timeout(20_000) });
+    },
+    identity: wid => identityAddresses.resolveStableIdentity(wid),
+  });
   const knownAccounts = new KnownAccountService(prisma, undefined, undefined, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const privateManagedTargetResolver = new PrivateManagedTargetResolver(
     prisma,
@@ -682,7 +691,9 @@ async function main(): Promise<void> {
         tokenVerifier: new PiwigoGalleryCallbackTokenVerifier(
           topomareRegistrationLinkOidcConfig
         ),
-        db: prisma
+        db: prisma,
+        resolveNumber: (number) => identityAddresses.resolveSensitiveStableIdentityReference(number, 'whatsmeow'),
+        isKnownContact: (chatId) => transport.isKnownContact(chatId, { requiredProviderId: 'whatsmeow' })
       })
     : undefined;
   const topomareMfaWhatsappConfig = topomareMfaWhatsappConfigFromAppConfig(config);
@@ -1013,7 +1024,7 @@ async function main(): Promise<void> {
     resolveStableIdentityById: (identityId) => identityAddresses.resolveStableIdentityById(identityId),
     coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
     currentMemberIdentityIdsForScope: (scopeId) =>
-      identityAccess.currentManagedGroupMemberIdentityIdsForScope(scopeId),
+      freshScopeMembers(scopeId),
     getGroupInviteCode: (groupWid) => transport.getGroupInviteCode(groupWid),
     exportChatArchive: (input) => chatArchiveExporter.exportChat(input),
     exportChatArchiveSet: (input) => chatArchiveExporter.exportChatSet(input),
@@ -2343,7 +2354,7 @@ async function main(): Promise<void> {
       isCommunityChildGroup: pluginCommunityOperations.isCommunityChildGroup,
       coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
       currentMemberIdentityIdsForScope: (scopeId) =>
-        identityAccess.currentManagedGroupMemberIdentityIdsForScope(scopeId),
+        freshScopeMembers(scopeId),
       ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
       createGroup: pluginCommunityOperations.createGroup,
       registerManagedGroup: pluginCommunityOperations.registerManagedGroup,
@@ -2455,7 +2466,7 @@ async function main(): Promise<void> {
       isCommunityChildGroup: pluginCommunityOperations.isCommunityChildGroup,
       coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
       currentMemberIdentityIdsForScope: (scopeId) =>
-        identityAccess.currentManagedGroupMemberIdentityIdsForScope(scopeId),
+        freshScopeMembers(scopeId),
       ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
       createGroup: pluginCommunityOperations.createGroup,
       registerManagedGroup: pluginCommunityOperations.registerManagedGroup,

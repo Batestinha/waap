@@ -15,3 +15,11 @@ capability references, or command namespaces fail validation.
 
 The checked-in `fixtures/v2` messages are known answers. Every packaged or
 vendored consumer must parse these exact files and verify the catalog digest.
+
+
+Version 0.4.0 adds the optional v2 `start_session` delivery action, containing an
+interactive capability, scope, bounded session descriptor, prompt and choices.
+Consumers opt in with `x-workspace-supported-actions: start_session`; optional
+`x-workspace-private-session-scopes` declares their current scope capability
+allowlists. Old consumers must not receive this action. Account policy and
+WhatsApp transport details remain outside the neutral contract.

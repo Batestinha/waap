@@ -32,10 +32,25 @@ export class TopomareRegistrationLinkService {
     config: TopomareRegistrationLinkOidcConfig;
     tokenVerifier: PiwigoGalleryCallbackTokenVerifier;
     db?: PrismaClient | undefined;
+    resolveNumber?: ((number: string) => Promise<{ identityId: string; phoneNumber?: string | null | undefined; deliveryChatId: string }>) | undefined;
+    isKnownContact?: ((chatId: string) => Promise<boolean>) | undefined;
   }) {}
 
   async authenticate(header: string | undefined): Promise<PiwigoGalleryCallbackPrincipal> {
     return await this.input.tokenVerifier.authenticateAuthorizationHeader(header);
+  }
+
+  async resolveWhatsapp(raw: unknown, principal: PiwigoGalleryCallbackPrincipal) {
+    const input = z.object({ schemaVersion: z.literal(1), whatsappNumber: z.string().regex(/^\+[1-9][0-9]{7,14}$/u),
+      idempotencyKey: z.string().min(1).max(512) }).strict().parse(raw);
+    if (principal.issuer !== this.input.config.issuer || principal.clientId !== this.input.config.clientId) {
+      throw new TopomareRegistrationLinkHttpError(403, 'link_scope_denied');
+    }
+    if (!this.input.resolveNumber || !this.input.isKnownContact) throw new TopomareRegistrationLinkHttpError(503, 'service_unavailable');
+    const address = await this.input.resolveNumber(input.whatsappNumber);
+    if (address.phoneNumber?.replace(/^\+/u, '') !== input.whatsappNumber.slice(1)
+      || !await this.input.isKnownContact(address.deliveryChatId)) throw new TopomareRegistrationLinkHttpError(409, 'identity_unavailable');
+    return { schemaVersion: 1, identityId: address.identityId, whatsappNumber: input.whatsappNumber };
   }
 
   async process(
