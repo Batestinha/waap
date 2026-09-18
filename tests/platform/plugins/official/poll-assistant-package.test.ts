@@ -38,7 +38,7 @@ describe('official.poll-assistant package integration', () => {
       pollAssistantPlugin.manifest,
       packageManifest
     )).not.toThrow();
-    expect(packageManifest.dataVersion).toBe('8');
+    expect(packageManifest.dataVersion).toBe('9');
 
     const registry = pluginRegistryIndexSchema.parse(readJson(
       path.join(repoRoot, '.cache/official-plugin-tests/index.json')
@@ -70,7 +70,9 @@ describe('official.poll-assistant package integration', () => {
       '003_timing_and_announcements.sql',
       '004_source_survey_lifecycles.sql',
       '005_poll_outcomes.sql',
-      '006_delivery_recipients_and_activation_suppression.sql'
+      '006_delivery_recipients_and_activation_suppression.sql',
+      '007_template_mentions.sql',
+      '008_message_lifecycle.sql'
     ]) {
       const sourceMigration = readFileSync(path.join(
         repoRoot,

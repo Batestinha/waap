@@ -3,9 +3,9 @@
   "purpose": "Development-only integration sources; never fetched by WABP builds or runtime",
   "registry": {
     "repository": "https://github.com/Batestinha/wabs",
-    "commit": "e2b11aa60949e2b6c84cf33395391b3efdb93cd6",
-    "url": "https://raw.githubusercontent.com/Batestinha/wabs/e2b11aa60949e2b6c84cf33395391b3efdb93cd6/index.json",
-    "sha256": "a084007dc5f4a08d2032879d955d66d93ae1a9850725d2af82ee8e747362fe85"
+    "commit": "5f1a8f5b3ca0030185cc8d8b39d914f54d11145d",
+    "url": "https://raw.githubusercontent.com/Batestinha/wabs/5f1a8f5b3ca0030185cc8d8b39d914f54d11145d/index.json",
+    "sha256": "63efb2bb813e41dd3ad8caee2f8e1fdaed99b520ec71a5b098418a3656952b3c"
   },
   "plugins": [
     {
@@ -66,10 +66,10 @@
       "pluginId": "official.poll-assistant",
       "directory": "poll-assistant",
       "repository": "https://github.com/Batestinha/wabp-plugin-poll-assistant.git",
-      "commit": "a5802ac6490101278ac0cf1942b32b4fa19a941d",
-      "tree": "0ff65c9e60f00db94e67d2ba488cef36e82ccbc2",
-      "version": "0.7.0",
-      "packageLockSha256": "cd45a6bf0e9b32d8ba342d7f2b7cb2edeaffe96cfb8e1fc46f77db4f672461e9"
+      "commit": "5d4ce1deb2e49da693277d9d7d10a208b1ea51a6",
+      "tree": "34d9a2ef8d46826a74c3a377be4a276159962387",
+      "version": "0.7.1",
+      "packageLockSha256": "d294b5bca56dadfd20385a240333f1f89caedbf712447bd75099063cab847d39"
     },
     {
       "pluginId": "official.send-group-history",
