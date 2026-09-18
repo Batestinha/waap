@@ -1,5 +1,8 @@
 generator client {
   provider = "prisma-client-js"
+  // The library engine uses RTLD_DEEPBIND and bypasses the container allocator.
+  // A child process inherits jemalloc and returns freed query memory to the OS.
+  engineType = "binary"
 }
 
 model WorkflowRun {

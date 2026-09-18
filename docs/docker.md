@@ -348,3 +348,8 @@ Production bot V8 and native allocator limits reserve memory inside its existing
 preloads the image's pinned jemalloc library with a bounded arena count and
 background page reclamation; glibc previously retained more than 800 MiB of
 already-freed native allocations even when the JavaScript heap was below 100 MiB.
+Prisma uses its supported binary query engine so the query process inherits this
+allocator. Its library engine loads with `RTLD_DEEPBIND`, which bypasses
+`LD_PRELOAD` and would retain the same glibc allocation problem inside Node.
+This generator setting changes the client runtime only; no database migration
+or data reset is needed.
