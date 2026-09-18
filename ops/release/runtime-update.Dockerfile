@@ -20,6 +20,7 @@ COPY release-build-bin/wabp-whatsmeow-daemon release-build-bin/wabp-lifecycle-br
 RUN npm run prisma:generate && npm run contracts:verify && npm run plugin-sdk:build \
   && NODE_OPTIONS=--max-old-space-size=1024 npm run operator-console:build \
   && NODE_OPTIONS=--max-old-space-size=3072 ./node_modules/.bin/tsc -p tsconfig.build.json \
+  && rm -rf /app/.cache \
   && node scripts/check-plugin-bundle.mjs --image \
   && chown -R topomare-wabp:topomare-wabp /app
 USER topomare-wabp
