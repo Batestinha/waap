@@ -717,7 +717,15 @@ async function main(): Promise<void> {
         transport: runtimeTransport,
         i18n,
         audit: new PrismaAuditLogger(prisma),
-        releaseBinding: topomareMfaReleaseBinding!
+        releaseBinding: topomareMfaReleaseBinding!,
+        resolveMessageSettings: async () => {
+          const pluginId = 'official.workspace-connector';
+          if (!loadedPluginIds.has(pluginId)) return {};
+          const scope = await prisma.scope.findFirst({
+            where: { whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, kind: 'GLOBAL' }, select: { id: true }
+          });
+          return scope ? (await pluginManager.resolveConfig(pluginId, scope.id)).config : {};
+        }
       })
     : undefined;
   const topomareMfaWhatsappTransportReady = topomareMfaWhatsappConfig
@@ -959,6 +967,12 @@ async function main(): Promise<void> {
     },
     sendText: (chatId, text, options) => transport.sendText(chatId, text, options),
     sendMedia: (chatId, file, options) => transport.sendMedia(chatId, file, options),
+    pinMessage: (messageId, durationSeconds) => transport.pinMessage(messageId, durationSeconds),
+    unpinMessage: (messageId) => transport.unpinMessage(messageId),
+    editMessage: async (messageId, text, options) => {
+      if (!transport.editMessage) throw new Error('Message editing is unavailable.');
+      await transport.editMessage(messageId, text, options);
+    },
     deleteMessage: (messageId) => transport.deleteMessage(messageId),
     setGroupSubject: (chatId, subject) => groupManager.setGroupSubject(chatId, subject, transport),
     dataStoreFactory: (pluginId) => new PrismaPluginDataStore(pluginId, prisma, {

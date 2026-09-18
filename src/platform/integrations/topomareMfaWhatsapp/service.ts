@@ -1,6 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import type { AuditLogger } from '../../audit/auditLog';
+import { requiredQuotePolicy } from '../../transport/transportTypes';
 import type { StableIdentityAddressResolution } from '../../identity/identityAddressService';
 import type { I18nService } from '../../i18n';
 import type {
@@ -86,6 +87,7 @@ export interface TopomareMfaWhatsappServiceOptions {
   i18n: Pick<I18nService, 'translator'>;
   audit: AuditLogger;
   releaseBinding: TopomareMfaReleaseBinding;
+  resolveMessageSettings?: (() => Promise<unknown>) | undefined;
   now?: (() => Date) | undefined;
   monotonicNow?: (() => number) | undefined;
 }
@@ -374,6 +376,7 @@ export class TopomareMfaWhatsappService {
     }
 
     let text: string;
+    let explanation: string | undefined;
     try {
       const messageKey = MESSAGE_KEYS[request.purpose];
       const translate = this.options.i18n.translator(request.locale);
@@ -386,6 +389,24 @@ export class TopomareMfaWhatsappService {
         || /[\0\r]/u.test(text)
       ) {
         throw new Error('Topomare MFA WhatsApp message catalog entry is unavailable.');
+      }
+      const settings = z.object({
+        otpCodeSeparate: z.boolean().default(false),
+        otpLoginExplanation: z.string().trim().max(400).default(''),
+        otpRecoveryExplanation: z.string().trim().max(400).default('')
+      }).parse(await runBeforeDeadline(
+        () => this.options.resolveMessageSettings?.() ?? Promise.resolve({}),
+        providerDeadlineMs, this.monotonicNow
+      ));
+      if (settings.otpCodeSeparate) {
+        const login = request.purpose === TOPOMARE_MFA_WHATSAPP_PURPOSE;
+        const key = `official.workspace-connector.otp.${login ? 'login' : 'recovery'}Explanation`;
+        explanation = (login ? settings.otpLoginExplanation : settings.otpRecoveryExplanation) || translate(key);
+        if (!explanation || explanation === key || explanation.includes(request.code)
+          || Buffer.byteLength(explanation, 'utf8') > TOPOMARE_MFA_WHATSAPP_MESSAGE_LIMIT_BYTES || /[\0\r]/u.test(explanation)) {
+          throw new Error('OTP explanation is unavailable.');
+        }
+        text = request.code;
       }
     } catch (error) {
       await this.failClaim(
@@ -458,6 +479,24 @@ export class TopomareMfaWhatsappService {
         claim.claimToken, fingerprints, 'AMBIGUOUS', 'provider_receipt_invalid', requestDeadlineMs
       );
       throw new TopomareMfaWhatsappHttpError(503, 'service_unavailable');
+    }
+    if (explanation) {
+      try {
+        const budget = Math.min(this.options.config.sendTimeoutMs, Math.floor(providerDeadlineMs - this.monotonicNow()));
+        if (budget < MINIMUM_PROVIDER_BUDGET_MS) throw new TopomareMfaWhatsappDeadlineError();
+        const reply = await runBeforeDeadline(() => this.options.transport.sendText(address.deliveryChatId, explanation!, {
+          idempotencyKey: `${providerIdempotencyPrefix(request.purpose)}:v2:${fingerprints.challengeHmac}:explanation`,
+          requiredProviderId: 'whatsmeow', requiredRemoteChatId: address.deliveryChatId,
+          quotePolicy: requiredQuotePolicy(result.messageId!, address.deliveryChatId, 'OTP explanation'),
+          waitForServerAck: true, deliveryAckTimeoutMs: budget, requestTimeoutMs: budget, notAfter: providerNotAfter
+        }), providerDeadlineMs, this.monotonicNow);
+        if (!reply.messageId || reply.remoteChatId !== address.deliveryChatId || typeof reply.ack !== 'number' || reply.ack < 1) {
+          throw new Error('OTP explanation receipt is unavailable.');
+        }
+      } catch {
+        await this.failClaim(claim.claimToken, fingerprints, 'AMBIGUOUS', 'explanation_outcome_unknown', requestDeadlineMs);
+        throw new TopomareMfaWhatsappHttpError(503, 'service_unavailable');
+      }
     }
     try {
       const providerReceiptHmac = this.hmac('provider-receipt', result.messageId);

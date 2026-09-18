@@ -925,6 +925,12 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return { status: 'submitted', provider: 'whatsmeow' };
   }
 
+  async editMessage(messageId: string, text: string, options?: SendTextOptions): Promise<void> {
+    await this.postOk('/v1/messages/edit', { messageId, text,
+      mentionedWids: options?.mentionedWids, mentionAll: options?.mentionAll,
+      groupMentions: options?.groupMentions });
+  }
+
   async pinMessage(messageId: string, durationSeconds: number): Promise<void> {
     await this.postOk('/v1/messages/pin', { messageId, durationSeconds });
   }

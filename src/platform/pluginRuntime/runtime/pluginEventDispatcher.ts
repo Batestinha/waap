@@ -126,6 +126,9 @@ export interface PluginEventDispatcherDeps {
   sendAssistantStatusText?: NonNullable<PluginRuntimeContext['sendAssistantStatusText']> | undefined;
   sendText?: NonNullable<PluginRuntimeContext['sendText']> | undefined;
   sendMedia?: NonNullable<PluginRuntimeContext['sendMedia']> | undefined;
+  pinMessage?: NonNullable<PluginRuntimeContext['pinMessage']> | undefined;
+  unpinMessage?: NonNullable<PluginRuntimeContext['unpinMessage']> | undefined;
+  editMessage?: NonNullable<PluginRuntimeContext['editMessage']> | undefined;
   deleteMessage?: NonNullable<PluginRuntimeContext['deleteMessage']> | undefined;
   setGroupSubject?: NonNullable<PluginRuntimeContext['setGroupSubject']> | undefined;
   dataStoreFactory?: ((pluginId: string) => PluginDataStore) | undefined;
@@ -968,6 +971,9 @@ export class PluginEventDispatcher {
       ...(this.deps.sendAssistantStatusText ? { sendAssistantStatusText: this.deps.sendAssistantStatusText } : {}),
       ...(this.deps.sendText ? { sendText: this.deps.sendText } : {}),
       ...(this.deps.sendMedia ? { sendMedia: this.deps.sendMedia } : {}),
+      ...(this.deps.pinMessage ? { pinMessage: this.deps.pinMessage } : {}),
+      ...(this.deps.unpinMessage ? { unpinMessage: this.deps.unpinMessage } : {}),
+      ...(this.deps.editMessage ? { editMessage: this.deps.editMessage } : {}),
       ...(this.deps.deleteMessage ? { deleteMessage: this.deps.deleteMessage } : {}),
       ...(this.deps.setGroupSubject ? { setGroupSubject: this.deps.setGroupSubject } : {}),
       clockFor: (scopeId: string, context?: ScopeClockContext) => this.deps.pluginManager.clockFor(scopeId, context),

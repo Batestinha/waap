@@ -97,6 +97,11 @@ services:
     cpus: 1.0
     environment:
       HOME: /app/tmp
+      # The bot shares its 1 GiB cgroup with the transport daemon and optional
+      # Chromium. Bound V8 and glibc arenas before either consumes that headroom.
+      NODE_OPTIONS: "--max-old-space-size=384 --max-semi-space-size=8"
+      MALLOC_ARENA_MAX: "2"
+      MALLOC_TRIM_THRESHOLD_: "65536"
       PIWIGO_WABP_CONFIG_DIR: /run/piwigo-wabp
       BOT_INTERNAL_ADMIN_TOKEN: ""
       BOT_INTERNAL_ADMIN_TOKEN_FILE: /run/piwigo-wabp/wabp-bot-admin-token.txt

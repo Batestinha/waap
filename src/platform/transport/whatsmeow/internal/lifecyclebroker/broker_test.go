@@ -3,11 +3,78 @@ package lifecyclebroker
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
 )
+
+func TestHandlerValidatesEveryRequestAgainstCurrentManifest(t *testing.T) {
+	executor := &fakeExecutor{}
+	manifestChanged := false
+	checks := 0
+	handler := Handler{ExpectedPeerUID: 62003, ExpectedReleaseHash: "sha256:" + strings.Repeat("b", 64),
+		Bindings: fakeBindings{}, Executor: executor, ValidateRelease: func(expected string) error {
+			checks++
+			if expected != "sha256:"+strings.Repeat("a", 64) {
+				t.Fatal("lost console release identity")
+			}
+			if manifestChanged {
+				return errors.New("enabled WABP release changed")
+			}
+			return nil
+		}}
+	if result := handler.Handle(context.Background(), 62003, strings.NewReader(validRequest())); result.Status != "succeeded" {
+		t.Fatalf("unchanged WABP release should survive unrelated deployment: %#v", result)
+	}
+	manifestChanged = true
+	if result := handler.Handle(context.Background(), 62003, strings.NewReader(validRequest())); result.Status != "failed" {
+		t.Fatal("changed WABP manifest must invalidate the old console")
+	}
+	if checks != 2 {
+		t.Fatal("release validation must not be cached")
+	}
+	handler.Handle(context.Background(), 1000, strings.NewReader(validRequest()))
+	if checks != 2 {
+		t.Fatal("wrong peers must be rejected before release reads")
+	}
+}
+
+func TestStoredDigestRejectsTamperingAndIndirectPaths(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "manifest.json")
+	data := []byte(`{"image":"verified"}`)
+	if err := os.WriteFile(file, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	digest := fmt.Sprintf("sha256:%x", sha256.Sum256(data))
+	if os.Geteuid() != 0 {
+		if verifyStoredDigest(file, digest) == nil {
+			t.Fatal("non-root manifest accepted")
+		}
+		return
+	}
+	if err := verifyStoredDigest(file, digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(`{"image":"changed"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if verifyStoredDigest(file, digest) == nil {
+		t.Fatal("changed manifest accepted")
+	}
+	link := filepath.Join(dir, "link.json")
+	if err := os.Symlink(file, link); err != nil {
+		t.Fatal(err)
+	}
+	if verifyStoredDigest(link, digest) == nil {
+		t.Fatal("indirect manifest accepted")
+	}
+}
 
 type fakeBindings struct {
 	envFile string

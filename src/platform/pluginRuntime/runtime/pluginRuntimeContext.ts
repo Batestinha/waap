@@ -245,6 +245,9 @@ export interface PluginRuntimeContext {
     storeText?: boolean | undefined;
   }): Promise<void>;
   sendAssistantStatusText?(input: { chatId: string; text: string } & SendTextOptions): Promise<void>;
+  pinMessage?(messageId: string, durationSeconds: number): Promise<void>;
+  unpinMessage?(messageId: string): Promise<void>;
+  editMessage?(messageId: string, text: string, options?: SendTextOptions): Promise<void>;
   sendText?(chatId: string, text: string, options?: SendTextOptions | undefined): Promise<OutboundSendResult>;
   sendMedia?(
     chatId: string,

@@ -395,7 +395,7 @@ func TestSupportedMethodsIncludesAccountDisplayName(t *testing.T) {
 }
 
 func TestSupportedMethodsIncludesNativeMessagePinning(t *testing.T) {
-	for _, want := range []string{"pinMessage", "unpinMessage"} {
+	for _, want := range []string{"pinMessage", "unpinMessage", "editMessage"} {
 		found := false
 		for _, method := range supportedMethods {
 			if method == want {
@@ -805,6 +805,21 @@ func TestMessagePinEndpointsValidateTargetsBeforeClientUse(t *testing.T) {
 			name: "malformed pin target",
 			path: "/v1/messages/pin",
 			body: `{"messageId":"not-serialized","durationSeconds":86400}`,
+		},
+		{
+			name: "edit another sender's message",
+			path: "/v1/messages/edit",
+			body: `{"messageId":"false_group@g.us_message-1_member@lid","text":"Closed"}`,
+		},
+		{
+			name: "empty edit",
+			path: "/v1/messages/edit",
+			body: `{"messageId":"true_group@g.us_message-1","text":" "}`,
+		},
+		{
+			name: "private all-members edit",
+			path: "/v1/messages/edit",
+			body: `{"messageId":"true_user@s.whatsapp.net_message-1","text":"Closed","mentionAll":true}`,
 		},
 		{
 			name: "private pin target",

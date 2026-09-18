@@ -3,6 +3,7 @@ package lifecyclebroker
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -65,6 +66,7 @@ type Executor interface {
 type Handler struct {
 	ExpectedPeerUID     uint32
 	ExpectedReleaseHash string
+	ValidateRelease     func(string) error
 	Bindings            BindingResolver
 	Executor            Executor
 }
@@ -87,7 +89,12 @@ func (h Handler) Handle(ctx context.Context, peerUID uint32, input io.Reader) Re
 		response.Output = "peer credential is not the reserved WABP service identity"
 		return response
 	}
-	if request.ExpectedReleaseDigest != h.ExpectedReleaseHash {
+	if h.ValidateRelease != nil {
+		if err := h.ValidateRelease(request.ExpectedReleaseDigest); err != nil {
+			response.Output = bounded(err.Error())
+			return response
+		}
+	} else if request.ExpectedReleaseDigest != h.ExpectedReleaseHash {
 		response.Output = "expected coordinated release digest does not match the enabled release"
 		return response
 	}
@@ -239,11 +246,21 @@ type ReleaseExecutor struct {
 	ManifestPath      string
 	ManifestDigest    string
 	CoordinatedDigest string
+	RefreshRelease    bool
 	Timeout           time.Duration
 	mu                sync.Mutex
 }
 
 func (e *ReleaseExecutor) command(ctx context.Context, action, bindingID, envFile string) (*exec.Cmd, error) {
+	// Resolve under the lifecycle lock. Other applications may advance the shared
+	// release while this console and its byte-identical WABP manifest stay live.
+	if e.RefreshRelease {
+		digest, err := enabledReleaseForManifest(e.ManifestDigest)
+		if err != nil {
+			return nil, err
+		}
+		e.CoordinatedDigest = digest
+	}
 	if e.ReleaseRoot != "/opt/topomare/wabp/current" || e.RuntimeConfigRoot != "/etc/topomare/wabp/runtime-bindings" {
 		return nil, errors.New("broker release or runtime root is not canonical")
 	}
@@ -392,6 +409,81 @@ func requireCoordinatedManifest(candidate, coordinatedDigest string) error {
 		return errors.New("manifest store path contains an indirect component")
 	}
 	return requireImmutableFile(expectedTarget)
+}
+
+// ValidateConsoleRelease accepts an older console only while its immutable
+// WABP manifest is identical to the enabled one. A WABP deployment still
+// requires a new console and broker; unrelated deployments do not.
+func ValidateConsoleRelease(expectedDigest, manifestDigest string) error {
+	if !releaseDigest.MatchString(expectedDigest) || !releaseDigest.MatchString(manifestDigest) {
+		return errors.New("invalid lifecycle release digest")
+	}
+	if err := verifyStoredDigest(filepath.Join(releaseStore, strings.TrimPrefix(expectedDigest, "sha256:"), "release.json"), expectedDigest); err != nil {
+		return fmt.Errorf("console release: %w", err)
+	}
+	if err := verifyStoredDigest(filepath.Join(releaseStore, strings.TrimPrefix(expectedDigest, "sha256:"), "wabp-release-manifest.json"), manifestDigest); err != nil {
+		return fmt.Errorf("console WABP manifest: %w", err)
+	}
+	_, err := enabledReleaseForManifest(manifestDigest)
+	return err
+}
+
+func enabledReleaseForManifest(manifestDigest string) (string, error) {
+	const link = "/etc/topomare/enabled-release-set.json"
+	info, err := os.Lstat(link)
+	if err != nil {
+		return "", err
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		return "", errors.New("enabled release must be a symlink")
+	}
+	if err := requireFileOwner(info, 0); err != nil {
+		return "", err
+	}
+	target, err := os.Readlink(link)
+	if err != nil {
+		return "", err
+	}
+	digest := "sha256:" + filepath.Base(filepath.Dir(target))
+	if !releaseDigest.MatchString(digest) || target != filepath.Join(releaseStore, strings.TrimPrefix(digest, "sha256:"), "release.json") {
+		return "", errors.New("enabled release does not select the canonical release store")
+	}
+	if err := verifyStoredDigest(target, digest); err != nil {
+		return "", err
+	}
+	if err := requireCoordinatedManifest(manifestLink, digest); err != nil {
+		return "", err
+	}
+	if err := verifyStoredDigest(filepath.Join(filepath.Dir(target), "wabp-release-manifest.json"), manifestDigest); err != nil {
+		return "", fmt.Errorf("enabled WABP release changed; recreate the console and broker: %w", err)
+	}
+	return digest, nil
+}
+
+func verifyStoredDigest(path, digest string) error {
+	if err := requireImmutableFile(path); err != nil {
+		return err
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return err
+	}
+	if resolved != path {
+		return errors.New("release store path contains an indirect component")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, 8*1024*1024+1))
+	if err != nil {
+		return err
+	}
+	if len(data) > 8*1024*1024 || fmt.Sprintf("sha256:%x", sha256.Sum256(data)) != digest {
+		return errors.New("immutable release content does not match its expected digest")
+	}
+	return nil
 }
 
 type tailBuffer struct {

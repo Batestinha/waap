@@ -30,6 +30,38 @@ const CODE = '01234567';
 const CHALLENGE = 'a'.repeat(43);
 
 describe('Topomare MFA WhatsApp service', () => {
+  it('sends an isolated code followed by a required quote and never repeats either message on replay', async () => {
+    const fixture = serviceFixture({ messageSettings: { otpCodeSeparate: true } });
+    await fixture.service.process(validRequest(), CHALLENGE);
+    expect(fixture.sendText).toHaveBeenCalledTimes(2);
+    expect(fixture.sendText).toHaveBeenNthCalledWith(1, '900000000001@lid', CODE, expect.any(Object));
+    expect(fixture.sendText).toHaveBeenNthCalledWith(2, '900000000001@lid',
+      'Topomare sign-in code. Expires in 5 minutes. If you did not request this code, ignore this message.',
+      expect.objectContaining({ quotePolicy: expect.objectContaining({ messageId: 'provider-message-id', mode: 'required' }),
+        idempotencyKey: expect.stringMatching(/:explanation$/), requiredProviderId: 'whatsmeow' }));
+    await fixture.service.process(validRequest(), CHALLENGE);
+    expect(fixture.sendText).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(fixture.auditRecords)).not.toContain(CODE);
+  });
+
+  it('retains an ambiguous receipt when the explanation fails after the OTP is accepted', async () => {
+    const fixture = serviceFixture({ messageSettings: { otpCodeSeparate: true, otpLoginExplanation: 'Configured explanation' } });
+    fixture.sendText.mockResolvedValueOnce({ messageId: 'code-id', remoteChatId: '900000000001@lid', acceptedAt: '2026-08-21T10:00:00.000Z', ack: 1 })
+      .mockRejectedValueOnce(new Error('timeout'));
+    await expect(fixture.service.process(validRequest(), CHALLENGE)).rejects.toMatchObject({ statusCode: 503 });
+    await expect(fixture.service.process(validRequest(), CHALLENGE)).rejects.toMatchObject({ statusCode: 409 });
+    expect(fixture.sendText).toHaveBeenCalledTimes(2);
+    expect(fixture.receipts.completed).toHaveLength(0);
+    expect(JSON.stringify(fixture.auditRecords)).not.toContain(CODE);
+  });
+
+  it('does not send an explanation if the code has no authoritative acknowledgement', async () => {
+    const fixture = serviceFixture({ messageSettings: { otpCodeSeparate: true } });
+    fixture.sendText.mockResolvedValueOnce({ messageId: 'code-id', remoteChatId: '900000000001@lid', acceptedAt: '2026-08-21T10:00:00.000Z', ack: 0 });
+    await expect(fixture.service.process(validRequest(), CHALLENGE)).rejects.toMatchObject({ statusCode: 503 });
+    expect(fixture.sendText).toHaveBeenCalledTimes(1);
+  });
+
   it('requires the exact ready whatsmeow component and expected linked account', async () => {
     const matchesExpectedAccount = vi.fn(async (wid: string) => wid === 'expected@s.whatsapp.net');
     const status: TransportStatusSnapshot = {
@@ -335,6 +367,7 @@ function validRequest() {
 }
 
 function serviceFixture(options: {
+  messageSettings?: Record<string, unknown> | undefined;
   receipts?: MemoryReceiptStore | undefined;
   resolvedPhoneNumber?: string | undefined;
   knownContact?: boolean | undefined;
@@ -376,6 +409,8 @@ function serviceFixture(options: {
         ? `Código de recuperação da palavra-passe do Topomare: ${String(params?.code)}\n\nExpira dentro de 5 minutos.`
         : `Topomare password recovery code: ${String(params?.code)}\n\nIt expires in 5 minutes.`;
     }
+    if (key === 'official.workspace-connector.otp.loginExplanation') return 'Topomare sign-in code. Expires in 5 minutes. If you did not request this code, ignore this message.';
+    if (key === 'official.workspace-connector.otp.recoveryExplanation') return 'Topomare password-recovery code. Expires in 5 minutes.';
     return key;
   });
   const service = new TopomareMfaWhatsappService({
@@ -393,6 +428,7 @@ function serviceFixture(options: {
       sendTimeoutMs: 2_500
     },
     receipts,
+    resolveMessageSettings: async () => options.messageSettings ?? {},
     identities: { resolveSensitiveStableIdentityReference },
     transport: { isKnownContact, sendText },
     i18n: { translator },

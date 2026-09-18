@@ -1490,6 +1490,16 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it('edits an existing message through whatsmeow with the rendered mention metadata', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const messageId = 'true_group@g.us_original';
+    await adapter.editMessage(messageId, 'Closed: @351900000001', { mentionedWids: ['351900000001@s.whatsapp.net'] });
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/messages/edit', expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ messageId, text: 'Closed: @351900000001', mentionedWids: ['351900000001@s.whatsapp.net'] })
+    }));
+  });
+
   it('pins and unpins messages through the daemon RPC API', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });

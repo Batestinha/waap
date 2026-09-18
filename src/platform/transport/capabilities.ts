@@ -33,6 +33,7 @@ export const TRANSPORT_METHOD_NAMES = [
   'downloadMedia',
   'downloadProfilePicture',
   'deleteMessage',
+  'editMessage',
   'pinMessage',
   'unpinMessage',
   'getCurrentBotWid',
@@ -132,6 +133,7 @@ void TRANSPORT_METHOD_CLASSIFICATION_IS_EXHAUSTIVE;
 void TRANSPORT_METHOD_CLASSIFICATION_HAS_NO_OVERLAP;
 
 export const OPTIONAL_TRANSPORT_METHOD_NAMES = [
+  'editMessage',
   'requestPairingCode',
   'unpair',
   'getPrivateProbeStatuses',
@@ -254,6 +256,7 @@ export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES = [
   'downloadMedia',
   'downloadProfilePicture',
   'deleteMessage',
+  'editMessage',
   'pinMessage',
   'unpinMessage',
   'getCurrentBotWid',
@@ -320,6 +323,7 @@ export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES = [
   'downloadMedia',
   'downloadProfilePicture',
   'deleteMessage',
+  'editMessage',
   'pinMessage',
   'unpinMessage',
   'getCurrentBotWid',
@@ -393,6 +397,7 @@ export const WHATSMEOW_TARGET_TRANSPORT_METHOD_NAMES = [
   'downloadMedia',
   'downloadProfilePicture',
   'deleteMessage',
+  'editMessage',
   'pinMessage',
   'unpinMessage',
   'getCurrentBotWid',
@@ -462,6 +467,7 @@ export const WHATSMEOW_OWNED_TRANSPORT_METHOD_NAMES = [
   'getCommunityLinkedGroups',
   'getUserProfileNames',
   'getGroupMetadataSnapshot',
+  'editMessage',
   'pinMessage',
   'unpinMessage',
   'setGroupMessagesAdminsOnly',

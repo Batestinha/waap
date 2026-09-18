@@ -334,3 +334,14 @@ overlay, and the fixed account-run grammar before it can reach Docker. The host
 CLI is an operator recovery path with the same release gate.
 
 The real WhatsApp runtime uses the unofficial whatsmeow client for runtime ownership, with Chromium-backed WhatsApp Web started only for feature-gap probes. Use a dedicated WhatsApp session and keep the SQL store and Web auth volumes private.
+
+The lifecycle broker validates each console request against the enabled WABP
+manifest. A console from an older coordinated release remains valid only if its
+protected release-store manifest has exactly the enabled manifest's SHA-256;
+a change to WABP images or Compose configuration still requires recreating the
+console and broker. The executor reads the enabled release while holding the
+lifecycle lock, so unrelated application deployments do not strand bot controls
+with startup-time systemd credential snapshots.
+
+Production bot V8 and native allocator limits reserve memory inside its existing
+1 GiB container budget for the transport daemon and optional Chromium.

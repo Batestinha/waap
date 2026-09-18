@@ -67,6 +67,7 @@ var supportedMethods = []string{
 	"sendMedia",
 	"sendDocument",
 	"deleteMessage",
+	"editMessage",
 	"pinMessage",
 	"unpinMessage",
 	"downloadMedia",
@@ -199,6 +200,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/messages/delete", s.handleDeleteMessage)
 	mux.HandleFunc("POST /v1/messages/pin", s.handlePinMessage)
 	mux.HandleFunc("POST /v1/messages/unpin", s.handleUnpinMessage)
+	mux.HandleFunc("POST /v1/messages/edit", s.handleEditMessage)
 	mux.HandleFunc("GET /v1/messages/{messageId}/media", s.handleDownloadMedia)
 	mux.HandleFunc("GET /v1/messages/{messageId}/media-file", s.handleDownloadMediaFile)
 	mux.HandleFunc("GET /v1/contacts/{jid}/picture", s.handleProfilePicture)

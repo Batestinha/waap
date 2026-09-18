@@ -43,6 +43,9 @@ export interface IntegrationRuntimeContext<Configuration> extends IntegrationSer
   listEnabledScopes?(): Promise<PluginEnabledScope[]>;
   currentMemberIdentityIdsForScope?: ((scopeId: string) => Promise<string[]>) | undefined;
   resolveStableIdentityById?(identityId: string): Promise<StableIdentityAddressResolution>;
+  pinMessage?(messageId: string, durationSeconds: number): Promise<void>;
+  unpinMessage?(messageId: string): Promise<void>;
+  editMessage?(messageId: string, text: string, options?: SendTextOptions): Promise<void>;
   sendText?(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult>;
   sendMedia?(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult>;
 }

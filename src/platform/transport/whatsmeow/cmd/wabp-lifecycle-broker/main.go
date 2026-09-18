@@ -149,13 +149,17 @@ func main() {
 	handler := lifecyclebroker.Handler{
 		ExpectedPeerUID:     62003,
 		ExpectedReleaseHash: releaseHash,
-		Bindings:            lifecyclebroker.PostgresBindings{DB: database},
+		ValidateRelease: func(expected string) error {
+			return lifecyclebroker.ValidateConsoleRelease(expected, manifestHash)
+		},
+		Bindings: lifecyclebroker.PostgresBindings{DB: database},
 		Executor: &lifecyclebroker.ReleaseExecutor{
 			ReleaseRoot:       "/opt/topomare/wabp/current",
 			RuntimeConfigRoot: "/etc/topomare/wabp/runtime-bindings",
 			ManifestPath:      "/etc/topomare/wabp/release-manifest.json",
 			ManifestDigest:    manifestHash,
 			CoordinatedDigest: releaseHash,
+			RefreshRelease:    true,
 			Timeout:           20 * time.Minute,
 		},
 	}

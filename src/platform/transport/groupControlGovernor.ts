@@ -48,6 +48,7 @@ export const TRANSPORT_GROUP_CONTROL_POLICIES = {
   downloadMedia: BYPASS,
   downloadProfilePicture: BYPASS,
   deleteMessage: BYPASS,
+  editMessage: BYPASS,
   pinMessage: BYPASS,
   unpinMessage: BYPASS,
   getCurrentBotWid: BYPASS,
