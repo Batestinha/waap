@@ -344,4 +344,7 @@ lifecycle lock, so unrelated application deployments do not strand bot controls
 with startup-time systemd credential snapshots.
 
 Production bot V8 and native allocator limits reserve memory inside its existing
-1 GiB container budget for the transport daemon and optional Chromium.
+1 GiB container budget for the transport daemon and optional Chromium. The bot
+preloads the image's pinned jemalloc library with a bounded arena count and
+background page reclamation; glibc previously retained more than 800 MiB of
+already-freed native allocations even when the JavaScript heap was below 100 MiB.

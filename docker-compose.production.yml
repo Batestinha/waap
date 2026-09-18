@@ -97,11 +97,11 @@ services:
     cpus: 1.0
     environment:
       HOME: /app/tmp
-      # The bot shares its 1 GiB cgroup with the transport daemon and optional
-      # Chromium. Bound V8 and glibc arenas before either consumes that headroom.
+      # Bound V8 and promptly return freed native allocations. glibc retained
+      # over 800 MiB of free arenas in this 1 GiB bot cgroup after startup.
       NODE_OPTIONS: "--max-old-space-size=384 --max-semi-space-size=8"
-      MALLOC_ARENA_MAX: "2"
-      MALLOC_TRIM_THRESHOLD_: "65536"
+      LD_PRELOAD: "libjemalloc.so.2"
+      MALLOC_CONF: "background_thread:true,narenas:2,dirty_decay_ms:1000,muzzy_decay_ms:1000"
       PIWIGO_WABP_CONFIG_DIR: /run/piwigo-wabp
       BOT_INTERNAL_ADMIN_TOKEN: ""
       BOT_INTERNAL_ADMIN_TOKEN_FILE: /run/piwigo-wabp/wabp-bot-admin-token.txt

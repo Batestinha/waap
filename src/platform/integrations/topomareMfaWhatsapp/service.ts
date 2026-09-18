@@ -1,5 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
+import { workspaceOtpMessageSettingsSchema } from './messageSettings';
 import type { AuditLogger } from '../../audit/auditLog';
 import { requiredQuotePolicy } from '../../transport/transportTypes';
 import type { StableIdentityAddressResolution } from '../../identity/identityAddressService';
@@ -390,11 +391,7 @@ export class TopomareMfaWhatsappService {
       ) {
         throw new Error('Topomare MFA WhatsApp message catalog entry is unavailable.');
       }
-      const settings = z.object({
-        otpCodeSeparate: z.boolean().default(false),
-        otpLoginExplanation: z.string().trim().max(400).default(''),
-        otpRecoveryExplanation: z.string().trim().max(400).default('')
-      }).parse(await runBeforeDeadline(
+      const settings = workspaceOtpMessageSettingsSchema.parse(await runBeforeDeadline(
         () => this.options.resolveMessageSettings?.() ?? Promise.resolve({}),
         providerDeadlineMs, this.monotonicNow
       ));

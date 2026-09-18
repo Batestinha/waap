@@ -1,0 +1,55 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { PrismaClient, ScopeKind } from '@prisma/client';
+import { resolveWorkspaceOtpMessageSettings } from '../src/platform/integrations/topomareMfaWhatsapp/messageSettings';
+
+function setup(scopes: Array<{ id: string; kind: ScopeKind }>, configs: Record<string, Record<string, unknown>>) {
+  const findMany = vi.fn().mockResolvedValue(scopes);
+  const resolveConfig = vi.fn(async (_pluginId: string, scopeId: string) => ({ config: configs[scopeId] ?? {} }));
+  const run = () => resolveWorkspaceOtpMessageSettings({
+    db: { scope: { findMany } } as unknown as Pick<PrismaClient, 'scope'>,
+    whatsAppAccountId: 'account-fixture', resolveConfig
+  });
+  return { run, findMany, resolveConfig };
+}
+
+describe('account OTP message settings', () => {
+  it('uses an existing community scope when the account has no Global scope', async () => {
+    const fixture = setup([{ id: 'community', kind: 'COMMUNITY_LIKE' }], {
+      community: { otpCodeSeparate: true, otpLoginExplanation: 'Custom explanation' }
+    });
+    expect(await fixture.run()).toMatchObject({ otpCodeSeparate: true, otpLoginExplanation: 'Custom explanation' });
+    expect(fixture.findMany.mock.calls[0]?.[0].where).toEqual({ whatsAppAccountId: 'account-fixture', OR: [
+      { kind: 'GLOBAL' }, { pluginInstances: { some: { pluginId: 'official.workspace-connector', enabled: true } } }
+    ] });
+  });
+  it('prefers the account Global scope over group overrides', async () => {
+    const fixture = setup([{ id: 'community', kind: 'COMMUNITY_LIKE' }, { id: 'global', kind: 'GLOBAL' }], {
+      community: { otpCodeSeparate: true }, global: { otpCodeSeparate: false }
+    });
+    expect((await fixture.run()).otpCodeSeparate).toBe(false);
+    expect(fixture.resolveConfig).toHaveBeenCalledTimes(1);
+    expect(fixture.resolveConfig).toHaveBeenCalledWith('official.workspace-connector', 'global');
+  });
+  it('accepts matching private-delivery settings across multiple enabled scopes', async () => {
+    const fixture = setup([{ id: 'one', kind: 'COMMUNITY_LIKE' }, { id: 'two', kind: 'SINGLE_GROUP' }], {
+      one: { otpCodeSeparate: true, allowedCapabilities: ['one'] },
+      two: { otpCodeSeparate: true, allowedCapabilities: ['two'] }
+    });
+    expect((await fixture.run()).otpCodeSeparate).toBe(true);
+  });
+  it('rejects conflicting account-wide modes instead of picking an arbitrary scope', async () => {
+    const fixture = setup([{ id: 'one', kind: 'COMMUNITY_LIKE' }, { id: 'two', kind: 'SINGLE_GROUP' }], {
+      one: { otpCodeSeparate: true }, two: { otpCodeSeparate: false }
+    });
+    await expect(fixture.run()).rejects.toThrow('must match');
+  });
+  it('ignores inactive explanation overrides while combined mode is selected', async () => {
+    const fixture = setup([{ id: 'one', kind: 'COMMUNITY_LIKE' }, { id: 'two', kind: 'SINGLE_GROUP' }], {
+      one: { otpLoginExplanation: 'Unused' }, two: {}
+    });
+    expect((await fixture.run()).otpCodeSeparate).toBe(false);
+  });
+  it('preserves combined delivery when no connector scope is configured', async () => {
+    expect((await setup([], {}).run()).otpCodeSeparate).toBe(false);
+  });
+});

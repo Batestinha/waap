@@ -3,9 +3,9 @@
   "purpose": "Development-only integration sources; never fetched by WABP builds or runtime",
   "registry": {
     "repository": "https://github.com/Batestinha/wabs",
-    "commit": "b3e0fe77cf18b127aed7e4599c5f8d47019ccdfe",
-    "url": "https://raw.githubusercontent.com/Batestinha/wabs/b3e0fe77cf18b127aed7e4599c5f8d47019ccdfe/index.json",
-    "sha256": "20dcd505236c77c087fcc6105c8d5fa9e2a63e17015b06ac0870352f10862de2"
+    "commit": "e2b11aa60949e2b6c84cf33395391b3efdb93cd6",
+    "url": "https://raw.githubusercontent.com/Batestinha/wabs/e2b11aa60949e2b6c84cf33395391b3efdb93cd6/index.json",
+    "sha256": "a084007dc5f4a08d2032879d955d66d93ae1a9850725d2af82ee8e747362fe85"
   },
   "plugins": [
     {
@@ -93,10 +93,10 @@
       "pluginId": "official.workspace-connector",
       "directory": "workspace-connector",
       "repository": "https://github.com/Batestinha/wabp-plugin-workspace-connector.git",
-      "commit": "74a06d8e418bf6a007935c84453e14f7b9dfcc37",
-      "tree": "05c218795bcad7d8298d58eb0f505858e19b541f",
-      "version": "0.7.0",
-      "packageLockSha256": "187eab9a2e7e5f637e0714850a97a4fe30046ab82fef3ec522c9cfd3c35b159e"
+      "commit": "8d3e10adf7ffd1b88639b85da1c709fb876cae3f",
+      "tree": "41e6c7bd73c19860794de1af3adeb349f1b12606",
+      "version": "0.7.1",
+      "packageLockSha256": "539b9f2008218c1e701abfee8e8f5aa6223605cbaad66d1f30da0a65759af07d"
     }
   ]
 }

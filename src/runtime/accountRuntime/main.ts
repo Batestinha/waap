@@ -211,6 +211,7 @@ import {
   isTopomareMfaWhatsappTransportReady,
   TopomareMfaWhatsappService
 } from '../../platform/integrations/topomareMfaWhatsapp/service';
+import { resolveWorkspaceOtpMessageSettings } from '../../platform/integrations/topomareMfaWhatsapp/messageSettings';
 
 const PRIMARY_TRANSPORT_PROVIDER_REFRESH_INTERVAL_MS = 10_000;
 const GROUP_CAPABILITY_REFRESH_INTERVAL_MS = 60_000;
@@ -721,10 +722,10 @@ async function main(): Promise<void> {
         resolveMessageSettings: async () => {
           const pluginId = 'official.workspace-connector';
           if (!loadedPluginIds.has(pluginId)) return {};
-          const scope = await prisma.scope.findFirst({
-            where: { whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, kind: 'GLOBAL' }, select: { id: true }
+          return resolveWorkspaceOtpMessageSettings({
+            db: prisma, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
+            resolveConfig: (id, scopeId) => pluginManager.resolveConfig(id, scopeId)
           });
-          return scope ? (await pluginManager.resolveConfig(pluginId, scope.id)).config : {};
         }
       })
     : undefined;

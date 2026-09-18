@@ -65,6 +65,7 @@ RUN set -eux; \
     dumb-init=1.2.5-2 \
     fonts-liberation=1:1.07.4-11 \
     fonts-noto-color-emoji=2.042-0+deb12u1 \
+    libjemalloc2=5.3.0-1 \
     redis-tools=5:7.0.15-1~deb12u9 \
     /tmp/wabp-packages/postgresql-client-common.deb \
     "/tmp/wabp-packages/libpq5_${architecture}.deb" \
