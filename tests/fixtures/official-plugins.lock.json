@@ -3,9 +3,9 @@
   "purpose": "Development-only integration sources; never fetched by WABP builds or runtime",
   "registry": {
     "repository": "https://github.com/Batestinha/wabs",
-    "commit": "5fea11bd77d4daef59953c4ee467d624f9d87fbc",
-    "url": "https://raw.githubusercontent.com/Batestinha/wabs/5fea11bd77d4daef59953c4ee467d624f9d87fbc/index.json",
-    "sha256": "b699e26e37f4408f422a8c592cecfb837fd60c0d1f726aa15ad3d6abf7516b2d"
+    "commit": "b3e0fe77cf18b127aed7e4599c5f8d47019ccdfe",
+    "url": "https://raw.githubusercontent.com/Batestinha/wabs/b3e0fe77cf18b127aed7e4599c5f8d47019ccdfe/index.json",
+    "sha256": "20dcd505236c77c087fcc6105c8d5fa9e2a63e17015b06ac0870352f10862de2"
   },
   "plugins": [
     {
@@ -66,10 +66,10 @@
       "pluginId": "official.poll-assistant",
       "directory": "poll-assistant",
       "repository": "https://github.com/Batestinha/wabp-plugin-poll-assistant.git",
-      "commit": "f005b847bb6cc48b736fc3b9a4616a1ab1ec103b",
-      "tree": "55446c354b5fe7d5fc02e9ee132158ce617adfc9",
-      "version": "0.6.1",
-      "packageLockSha256": "0cf649b5a909bdf9446fbbefbf68a7ff8382d3a6a6b480fc6cdde6d331d51a84"
+      "commit": "a5802ac6490101278ac0cf1942b32b4fa19a941d",
+      "tree": "0ff65c9e60f00db94e67d2ba488cef36e82ccbc2",
+      "version": "0.7.0",
+      "packageLockSha256": "cd45a6bf0e9b32d8ba342d7f2b7cb2edeaffe96cfb8e1fc46f77db4f672461e9"
     },
     {
       "pluginId": "official.send-group-history",
@@ -93,10 +93,10 @@
       "pluginId": "official.workspace-connector",
       "directory": "workspace-connector",
       "repository": "https://github.com/Batestinha/wabp-plugin-workspace-connector.git",
-      "commit": "6ed5afa18f56c6a15e09fb47da9c705a34836d15",
-      "tree": "e23e35f57c452e39907e113ba6b49e47e818ea33",
-      "version": "0.6.1",
-      "packageLockSha256": "ce3b657b88bc1c196f42ec6e0fe731e781c7df6aac2f84cfacf4e9cd4bf4faee"
+      "commit": "74a06d8e418bf6a007935c84453e14f7b9dfcc37",
+      "tree": "05c218795bcad7d8298d58eb0f505858e19b541f",
+      "version": "0.7.0",
+      "packageLockSha256": "187eab9a2e7e5f637e0714850a97a4fe30046ab82fef3ec522c9cfd3c35b159e"
     }
   ]
 }
