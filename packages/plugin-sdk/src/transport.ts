@@ -77,6 +77,8 @@ export interface SendTextOptions {
   requiredProviderId?: TransportProviderRuntimeId | undefined;
   quotePolicy?: QuotePolicy | undefined;
   quotedMessageId?: string | undefined;
+  /** Body of an outgoing text message being quoted, for providers that require quote content. */
+  quotedMessageText?: string | undefined;
   mentionedWids?: string[] | undefined;
   requiredRemoteChatId?: string | undefined;
   waitForServerAck?: boolean | undefined;

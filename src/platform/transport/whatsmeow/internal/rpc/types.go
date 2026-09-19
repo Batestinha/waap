@@ -70,15 +70,16 @@ type GroupMention struct {
 }
 
 type SendTextRequest struct {
-	ChatID          string         `json:"chatId"`
-	Text            string         `json:"text"`
-	IdempotencyKey  string         `json:"idempotencyKey,omitempty"`
-	NotAfter        string         `json:"notAfter,omitempty"`
-	QuotedMessageID string         `json:"quotedMessageId,omitempty"`
-	QuoteRequired   bool           `json:"quoteRequired,omitempty"`
-	MentionedWIDs   []string       `json:"mentionedWids,omitempty"`
-	MentionAll      bool           `json:"mentionAll,omitempty"`
-	GroupMentions   []GroupMention `json:"groupMentions,omitempty"`
+	ChatID            string         `json:"chatId"`
+	Text              string         `json:"text"`
+	IdempotencyKey    string         `json:"idempotencyKey,omitempty"`
+	NotAfter          string         `json:"notAfter,omitempty"`
+	QuotedMessageID   string         `json:"quotedMessageId,omitempty"`
+	QuotedMessageText string         `json:"quotedMessageText,omitempty"`
+	QuoteRequired     bool           `json:"quoteRequired,omitempty"`
+	MentionedWIDs     []string       `json:"mentionedWids,omitempty"`
+	MentionAll        bool           `json:"mentionAll,omitempty"`
+	GroupMentions     []GroupMention `json:"groupMentions,omitempty"`
 }
 
 type SendPollRequest struct {

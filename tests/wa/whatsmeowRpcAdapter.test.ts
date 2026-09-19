@@ -601,6 +601,22 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it('passes an OTP quote body to the daemon with its required message id', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      messageId: 'true_123@lid_reply', remoteChatId: '123@lid', addressMode: 'direct'
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await adapter.sendText('123@lid', 'Explanation', {
+      quotePolicy: requiredQuotePolicy('true_123@lid_code-id'), quotedMessageText: '56612617'
+    });
+
+    const body = JSON.parse(String((fetchImpl.mock.calls[0]?.[1] as RequestInit)?.body));
+    expect(body).toMatchObject({
+      quotedMessageId: 'true_123@lid_code-id', quoteRequired: true, quotedMessageText: '56612617'
+    });
+  });
+
   it('sends numbered polls through the daemon RPC API', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
       messageId: 'true_group@g.us_poll_bot@lid',

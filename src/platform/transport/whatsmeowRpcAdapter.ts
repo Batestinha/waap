@@ -1500,6 +1500,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       chatId,
       text,
       ...rpcSendContext(options),
+      ...(options?.quotedMessageText ? { quotedMessageText: options.quotedMessageText } : {}),
       ...(options?.notAfter ? { notAfter: options.notAfter.toISOString() } : {})
     }, normalizeOutboundRequestTimeout(options?.requestTimeoutMs), true);
   }

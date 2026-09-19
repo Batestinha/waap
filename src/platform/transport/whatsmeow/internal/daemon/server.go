@@ -397,6 +397,28 @@ func (s *Server) handleSendText(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if request.QuotedMessageText != "" {
+		quoted, quoteErr := parseSerializedMessageID(request.QuotedMessageID)
+		if quoteErr != nil || !quoted.fromMe || quoted.chat.String() != chat.String() || contextInfo == nil {
+			writeError(w, http.StatusBadRequest, "quotedMessageText requires an outgoing message in this chat")
+			return
+		}
+		sender := types.EmptyJID
+		if client.Store != nil {
+			if chat.Server == types.HiddenUserServer && !client.Store.LID.IsEmpty() {
+				sender = client.Store.LID.ToNonAD()
+			} else if client.Store.ID != nil {
+				sender = client.Store.ID.ToNonAD()
+			}
+		}
+		if sender.IsEmpty() {
+			writeError(w, http.StatusServiceUnavailable, "quoted message sender is unavailable")
+			return
+		}
+		contextInfo.Participant = proto.String(sender.String())
+		contextInfo.QuotedMessage = &waE2E.Message{Conversation: proto.String(request.QuotedMessageText)}
+		contextInfo.RemoteJID = nil
+	}
 	message := &waE2E.Message{Conversation: proto.String(request.Text)}
 	if contextInfo != nil {
 		message = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{

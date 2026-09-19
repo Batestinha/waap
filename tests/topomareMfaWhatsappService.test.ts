@@ -38,6 +38,7 @@ describe('Topomare MFA WhatsApp service', () => {
     expect(fixture.sendText).toHaveBeenNthCalledWith(2, '900000000001@lid',
       'Topomare sign-in code. Expires in 5 minutes. If you did not request this code, ignore this message.',
       expect.objectContaining({ quotePolicy: expect.objectContaining({ messageId: 'provider-message-id', mode: 'required' }),
+        quotedMessageText: CODE,
         idempotencyKey: expect.stringMatching(/:explanation$/), requiredProviderId: 'whatsmeow' }));
     await fixture.service.process(validRequest(), CHALLENGE);
     expect(fixture.sendText).toHaveBeenCalledTimes(2);

@@ -485,6 +485,7 @@ export class TopomareMfaWhatsappService {
           idempotencyKey: `${providerIdempotencyPrefix(request.purpose)}:v2:${fingerprints.challengeHmac}:explanation`,
           requiredProviderId: 'whatsmeow', requiredRemoteChatId: address.deliveryChatId,
           quotePolicy: requiredQuotePolicy(result.messageId!, address.deliveryChatId, 'OTP explanation'),
+          quotedMessageText: text,
           waitForServerAck: true, deliveryAckTimeoutMs: budget, requestTimeoutMs: budget, notAfter: providerNotAfter
         }), providerDeadlineMs, this.monotonicNow);
         if (!reply.messageId || reply.remoteChatId !== address.deliveryChatId || typeof reply.ack !== 'number' || reply.ack < 1) {

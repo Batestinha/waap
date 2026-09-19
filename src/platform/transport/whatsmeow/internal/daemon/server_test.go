@@ -189,6 +189,60 @@ func TestSendTextRechecksNotAfterImmediatelyBeforeProviderMutation(t *testing.T)
 	}
 }
 
+func TestSendTextQuotesOwnPrivateOTPWithBodyAndSender(t *testing.T) {
+	server := NewServer(Config{})
+	bot, err := parseJID("351900000002@s.whatsapp.net")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.client = &whatsmeow.Client{Store: &store.Device{ID: &bot}}
+	var sent *waE2E.Message
+	server.textSendMutation = func(_ context.Context, _ *whatsmeow.Client, _ types.JID, message *waE2E.Message, _ whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
+		sent = message
+		return whatsmeow.SendResponse{ID: "reply-id", Timestamp: time.Now()}, nil
+	}
+	request := httptest.NewRequest(http.MethodPost, "/v1/send/text", strings.NewReader(
+		`{"chatId":"351900000001@s.whatsapp.net","text":"Explanation","quotedMessageId":"true_351900000001@s.whatsapp.net_code-id","quotedMessageText":"56612617","quoteRequired":true}`))
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d; body = %s", recorder.Code, recorder.Body.String())
+	}
+	context := sent.GetExtendedTextMessage().GetContextInfo()
+	if context.GetStanzaID() != "code-id" || context.GetParticipant() != bot.String() || context.GetQuotedMessage().GetConversation() != "56612617" || context.GetRemoteJID() != "" {
+		t.Fatalf("OTP quote has incomplete or misleading context: %+v", context)
+	}
+}
+
+func TestSendTextQuotesOwnPrivateOTPWithLIDSender(t *testing.T) {
+	server := NewServer(Config{})
+	botPN, err := parseJID("351900000002@s.whatsapp.net")
+	if err != nil {
+		t.Fatal(err)
+	}
+	botLID, err := parseJID("777777777@lid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.client = &whatsmeow.Client{Store: &store.Device{ID: &botPN, LID: botLID}}
+	var sent *waE2E.Message
+	server.textSendMutation = func(_ context.Context, _ *whatsmeow.Client, _ types.JID, message *waE2E.Message, _ whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
+		sent = message
+		return whatsmeow.SendResponse{ID: "reply-id", Timestamp: time.Now()}, nil
+	}
+	request := httptest.NewRequest(http.MethodPost, "/v1/send/text", strings.NewReader(
+		`{"chatId":"123456789@lid","text":"Explanation","quotedMessageId":"true_123456789@lid_code-id","quotedMessageText":"56612617","quoteRequired":true}`))
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d; body = %s", recorder.Code, recorder.Body.String())
+	}
+	context := sent.GetExtendedTextMessage().GetContextInfo()
+	if context.GetParticipant() != botLID.String() || context.GetQuotedMessage().GetConversation() != "56612617" {
+		t.Fatalf("LID OTP quote has wrong sender or body: %+v", context)
+	}
+}
+
 func TestSendTextRejectsInvalidOrAlreadyExpiredNotAfterWithoutProviderMutation(t *testing.T) {
 	deadline := time.Date(2026, 8, 21, 12, 0, 1, 0, time.UTC)
 	for _, test := range []struct {
