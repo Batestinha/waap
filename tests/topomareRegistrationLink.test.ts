@@ -117,7 +117,7 @@ function principal() {
 
 function serviceFixture(options: { priorReceiptSha256?: string } = {}) {
   const transaction = {
-    $queryRaw: vi.fn().mockResolvedValue([]),
+    $executeRaw: vi.fn().mockResolvedValue(1),
     topomareRegistrationLinkReceipt: {
       findUnique: vi.fn().mockResolvedValue(options.priorReceiptSha256
         ? { requestSha256: options.priorReceiptSha256 }

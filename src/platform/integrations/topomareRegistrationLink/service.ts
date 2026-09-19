@@ -75,7 +75,8 @@ export class TopomareRegistrationLinkService {
       .digest('hex');
     const db = this.input.db ?? prisma;
     await db.$transaction(async (transaction) => {
-      await transaction.$queryRaw`
+      // Advisory locks return void, which Prisma cannot deserialize as a query row.
+      await transaction.$executeRaw`
         SELECT pg_advisory_xact_lock(hashtextextended('topomare-registration-link', 0))
       `;
       const priorReceipt = await transaction.topomareRegistrationLinkReceipt.findUnique({
