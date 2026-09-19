@@ -1974,6 +1974,7 @@ function persistedTextSendOptions(
 ): FlowPromptTextDeliveryPart['options'] {
   return {
     ...((input.mentionedWids.length || options?.mentionedWids?.length) ? { mentionedWids: unique([...input.mentionedWids, ...(options?.mentionedWids ?? [])]) } : {}),
+    ...(options?.urlPreview ? { urlPreview: options.urlPreview } : {}),
     ...(options?.inlineMentions ? { inlineMentions: true } : {}),
     ...(options?.mentionAll ? { mentionAll: true } : {}),
     ...(options?.groupMentions?.length ? { groupMentions: options.groupMentions } : {}),

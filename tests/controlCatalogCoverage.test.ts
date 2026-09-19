@@ -67,7 +67,7 @@ describe('operator console control catalog coverage', () => {
       ), path).toMatchObject({
         id: `runtime.chatArchive.${path}`,
         domain: 'chat-archive',
-        section: 'Chat Archive Policy'
+        section: path === 'noticeTemplate' ? 'Private archive notice' : 'Chat Archive Policy'
       });
     }
     for (const path of GROUP_CONTROL_GOVERNOR_CONTROL_PATHS) {

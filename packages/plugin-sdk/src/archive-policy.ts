@@ -9,6 +9,7 @@ export type ChatArchiveSkipReason =
   | 'redacted-message';
 
 export interface ChatArchiveScopePolicy {
+  noticeTemplate?: string | undefined;
   includePrivateChats?: boolean | undefined;
   includeBotMessages?: boolean | undefined;
   includeCommands?: boolean | undefined;
@@ -16,6 +17,7 @@ export interface ChatArchiveScopePolicy {
 }
 
 export interface ChatArchivePolicy {
+  noticeTemplate?: string | undefined;
   archiveAllManagedGroups?: boolean | undefined;
   archivePrivateChats?: boolean | undefined;
   communityMemberAccess?: boolean | undefined;

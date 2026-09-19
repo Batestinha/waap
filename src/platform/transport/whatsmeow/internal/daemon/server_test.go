@@ -2403,3 +2403,24 @@ func TestRequiredCreatorParticipantResultRejectsEveryMultirowOrdering(t *testing
 		}
 	}
 }
+
+func TestSendTextNativeURLPreviewPreservesQuote(t *testing.T) {
+	server := NewServer(Config{})
+	bot, _ := parseJID("351900000002@s.whatsapp.net")
+	server.client = &whatsmeow.Client{Store: &store.Device{ID: &bot}}
+	var sent *waE2E.Message
+	server.textSendMutation = func(_ context.Context, _ *whatsmeow.Client, _ types.JID, message *waE2E.Message, _ whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
+		sent = message
+		return whatsmeow.SendResponse{ID: "preview-id", Timestamp: time.Now()}, nil
+	}
+	request := httptest.NewRequest(http.MethodPost, "/v1/send/text", strings.NewReader(`{"chatId":"351900000001@s.whatsapp.net","text":"Browse https://chatarchive.topomare.pt","quotedMessageId":"true_351900000001@s.whatsapp.net_question","quoteRequired":true,"urlPreview":{"url":"https://chatarchive.topomare.pt","title":"Archive","description":"Your conversations"}}`))
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d; body = %s", recorder.Code, recorder.Body.String())
+	}
+	extended := sent.GetExtendedTextMessage()
+	if extended.GetMatchedText() != "https://chatarchive.topomare.pt" || extended.GetTitle() != "Archive" || extended.GetDescription() != "Your conversations" || extended.GetContextInfo().GetStanzaID() != "question" {
+		t.Fatalf("native preview and quote missing: %+v", extended)
+	}
+}

@@ -64,7 +64,18 @@ export interface GroupControlReadOptions {
   signal?: AbortSignal | undefined;
 }
 
+export interface NativeUrlPreview {
+  url: string;
+  title: string;
+  description?: string | undefined;
+}
+
 export interface SendTextOptions {
+  /** Native URL card. The configured URL must also occur in the visible text. */
+  urlPreview?: NativeUrlPreview | undefined;
+  /** Explicit capture exclusion; durable provenance is registered before sending. */
+  sensitiveContent?: 'authentication-code' | undefined;
+
   /** Preserve atomic mentions and page-local recipients when splitting a rendered template. */
   inlineMentions?: boolean | undefined;
   /** Native WhatsApp all-members mention. Valid only for a group destination. */

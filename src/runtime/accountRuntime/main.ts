@@ -1,3 +1,10 @@
+import { ChatArchiveNoticeService } from '../../platform/chatArchive/chatArchiveNotice';
+import { backfillLegacySensitiveMessages, SensitiveMessageSuppressionService } from '../../platform/chatArchive/sensitiveMessageSuppression';
+import { chatArchiveWebConfigFromAppConfig } from '../../platform/chatArchive/chatArchiveWebConfig';
+import { ChatArchiveWebService } from '../../platform/chatArchive/chatArchiveWebService';
+import { createChatArchiveWebTokenVerifier, CHAT_ARCHIVE_WEB_AUDIENCE } from '../../platform/chatArchive/chatArchiveWebHttp';
+import { backfillChatArchiveScopeHistory } from '../../platform/chatArchive/chatArchiveScopeHistory';
+import { TopomareBrowserRegistrationService } from '../../platform/integrations/topomareBrowserRegistration/service';
 import { createFreshScopeMembershipReader } from '../../platform/governance/authz/freshScopeMembership';
 import { createPluginOperatorCapabilities } from '../../platform/pluginRuntime/runtime/pluginOperatorCapabilities';
 import { AccountPluginIdentityAccess } from '../../platform/pluginRuntime/runtime/pluginIdentityAccess';
@@ -251,6 +258,41 @@ async function main(): Promise<void> {
     identityAddresses
   });
   identityAddresses.bindSource(runtimeTransport);
+  const sensitiveMessages = new SensitiveMessageSuppressionService(prisma, config.RUNTIME_BINDING_ID, config.WHATSAPP_ACCOUNT_ID);
+  if (await prisma.topomareMfaWhatsappReceipt.count({ where: { whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID } })) {
+    const privateChats = await prisma.waChat.findMany({ where: { runtimeBindingId: config.RUNTIME_BINDING_ID, context: 'PRIVATE' }, select: { chatId: true } });
+    const candidateChatIds = privateChats.map(chat => chat.chatId);
+    let identityCursor: string | undefined;
+    for (;;) {
+      // Candidate generation grants no access. Include persisted former contacts
+      // whose old LID may no longer have an account access record.
+      const identities = await prisma.waIdentity.findMany({ select: { id: true }, orderBy: { id: 'asc' }, take: 500,
+        ...(identityCursor ? { cursor: { id: identityCursor }, skip: 1 } : {}) });
+      for (const identity of identities) candidateChatIds.push(...await identityAddresses.privateArchiveChatIds(identity.id));
+      if (identities.length < 500) break;
+      identityCursor = identities.at(-1)!.id;
+    }
+    const observedMessageIds: string[] = [];
+    let cursor: string | undefined;
+    for (;;) {
+      const page = await prisma.waMessage.findMany({ where: { runtimeBindingId: config.RUNTIME_BINDING_ID },
+        select: { id: true, chatId: true, waMsgId: true, reply: { select: { targetWaMsgId: true } } },
+        orderBy: { id: 'asc' }, take: 1_000, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}) });
+      for (const row of page) {
+        candidateChatIds.push(row.chatId);
+        observedMessageIds.push(row.waMsgId);
+        if (row.reply) observedMessageIds.push(row.reply.targetWaMsgId);
+      }
+      if (page.length < 1_000) break;
+      cursor = page.at(-1)!.id;
+    }
+    const backfill = await backfillLegacySensitiveMessages({ db: prisma, runtimeBindingId: config.RUNTIME_BINDING_ID,
+      whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, candidateChatIds, observedMessageIds });
+    // An unresolved receipt may represent an unsent code or an unknown old alias.
+    // Exact receipt-based checks also guard later private replay/capture.
+    logger.info(backfill, 'Legacy OTP archive suppression backfill completed');
+  }
+  const chatArchiveWebConfig = chatArchiveWebConfigFromAppConfig(config);
   const chatArchive = new ChatArchiveService(prisma, config.WHATSAPP_ACCOUNT_ID, {
     mediaStore: new LocalChatArchiveMediaStore(config.MEDIA_STORAGE_DIR),
     runtimeBindingId: config.RUNTIME_BINDING_ID,
@@ -723,6 +765,7 @@ async function main(): Promise<void> {
         runtimeBindingId: config.RUNTIME_BINDING_ID,
         config: topomareMfaWhatsappConfig,
         receipts: topomareMfaWhatsappReceipts!,
+        sensitiveMessages,
         identities: identityAddresses,
         // OTP text must bypass chat-archive capture while retaining the routed
         // transport's provider pinning, readiness checks, and stable send ID.
@@ -759,6 +802,52 @@ async function main(): Promise<void> {
         });
       }
     : undefined;
+  const topomareBrowserRegistration = topomareRegistrationLinkOidcConfig && topomareMfaWhatsapp && topomareMfaWhatsappTransportReady
+    ? new TopomareBrowserRegistrationService({
+        config: topomareRegistrationLinkOidcConfig,
+        tokenVerifier: new PiwigoGalleryCallbackTokenVerifier(topomareRegistrationLinkOidcConfig),
+        identities: identityAddresses,
+        isKnownContact: chatId => runtimeTransport.isKnownContact(chatId, { requiredProviderId: 'whatsmeow' }),
+        otp: topomareMfaWhatsapp, transportReady: topomareMfaWhatsappTransportReady,
+        eligibleScopes: async identityId => {
+          const pluginId = 'official.workspace-connector';
+          const installationId = config.WORKSPACE_CONNECTOR_INSTALLATION_ID;
+          if (!installationId || !loadedPluginIds.has(pluginId)) return [];
+          const scopes = await pluginManager.listEnabledScopes(pluginId);
+          const eligible = [];
+          for (const scope of scopes) {
+            if (scope.kind === 'GLOBAL') continue;
+            const resolved = (await pluginManager.resolveConfig(pluginId, scope.scopeId)).config;
+            if (resolved.enabled !== true || !Array.isArray(resolved.allowedCapabilities)
+              || !resolved.allowedCapabilities.includes('account.registration.v1')) continue;
+            if ((await freshScopeMembers(scope.scopeId)).includes(identityId)) {
+              eligible.push({ installationId, scopeId: scope.scopeId, label: scope.name });
+            }
+          }
+          return eligible;
+        }
+      })
+    : undefined;
+  const chatArchiveWeb = chatArchiveWebConfig ? {
+    service: new ChatArchiveWebService({ db: prisma, archive: chatArchive, exporter: chatArchiveExporter,
+      whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, runtimeBindingId: config.RUNTIME_BINDING_ID,
+      issuer: chatArchiveWebConfig.issuer, allowedScopeIds: chatArchiveWebConfig.allowedScopeIds,
+      currentMemberIdentityIdsForScope: freshScopeMembers
+    }),
+    verifier: createChatArchiveWebTokenVerifier({ issuer: chatArchiveWebConfig.issuer,
+      audience: CHAT_ARCHIVE_WEB_AUDIENCE, clientId: chatArchiveWebConfig.clientId })
+  } : undefined;
+  if (chatArchiveWebConfig) {
+    const scopes = await prisma.scope.findMany({ where: { id: { in: chatArchiveWebConfig.allowedScopeIds },
+      whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, kind: { not: 'GLOBAL' } }, select: { id: true } });
+    if (scopes.length !== chatArchiveWebConfig.allowedScopeIds.length) throw new Error('Chat Archive contains an unavailable account scope.');
+    const backfill = await backfillChatArchiveScopeHistory({ db: prisma, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, runtimeBindingId: config.RUNTIME_BINDING_ID });
+    logger.info(backfill, 'Chat archive scope history backfill completed');
+  }
+  const chatArchiveNotice = chatArchiveWebConfig ? new ChatArchiveNoticeService({
+    runtimeBindingId: config.RUNTIME_BINDING_ID, archiveUrl: chatArchiveWebConfig.publicUrl, runtimeConfig, outbox,
+    resolveScopeName: async scopeId => (await prisma.scope.findFirst({ where: { id: scopeId, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID }, select: { name: true } }))?.name
+  }) : undefined;
   const assistantPlatformContext = async () => {
     const [
       jobCounts,
@@ -1114,6 +1203,8 @@ async function main(): Promise<void> {
     config,
     ...(piwigoGalleryCallback ? { piwigoGalleryCallback } : {}),
     ...(topomareRegistrationLink ? { topomareRegistrationLink } : {}),
+    ...(topomareBrowserRegistration ? { topomareBrowserRegistration } : {}),
+    ...(chatArchiveWeb ? { chatArchiveWeb } : {}),
     ...(topomareMfaWhatsapp ? { topomareMfaWhatsapp } : {}),
     ...(topomareMfaWhatsappTransportReady ? { topomareMfaWhatsappTransportReady } : {}),
     runtimeStatus: () => runtimeStatusSnapshot({
@@ -2642,6 +2733,7 @@ async function main(): Promise<void> {
   registerAuditCommands(router, auditService);
   registerOpsCommands(router, opsService, outbox);
   registerChatArchiveCommands(router, {
+    notice: chatArchiveNotice,
     archive: chatArchive,
     access: chatArchiveAccess,
     exporter: chatArchiveExporter,
@@ -2808,6 +2900,9 @@ async function main(): Promise<void> {
       },
       onMessage: async (observation) => {
         const message = observation.message;
+        // Provider history and alternate event sources must be filtered before
+        // admission, assistant memory, or any message ledger can persist bytes.
+        if (!await sensitiveMessages.sanitize(message)) return;
         const receivedAt = new Date();
         const admission = await admitInboundMessage({
           observation,
@@ -3002,6 +3097,8 @@ async function main(): Promise<void> {
         await pluginEventDispatcher.dispatchPollVote({ vote, receivedAt });
       },
       onObjectStateUpdate: async (update) => {
+        if (await sensitiveMessages.isSuppressed(update.sourceWaMsgId)
+          || await sensitiveMessages.isSuppressed(update.targetWaMsgId)) return;
         const routeDecision = await accountRouting.routeObjectStateUpdate(update);
         if (routeDecision.disposition === 'ignore') {
           logger.debug({

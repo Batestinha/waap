@@ -601,6 +601,21 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it('passes the native URL preview only on its text chunk while preserving quotes and stable keys', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ messageId: 'true_123@lid_reply', remoteChatId: '123@lid', addressMode: 'direct' }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const url = 'https://chatarchive.topomare.pt';
+    await adapter.sendText('123@lid', `${'A'.repeat(3490)}\n\n${url}`, {
+      idempotencyKey: 'notice', quotePolicy: requiredQuotePolicy('true_123@lid_question'),
+      urlPreview: { url, title: 'Archive', description: 'Your history' }
+    });
+    const sends = fetchImpl.mock.calls.filter(([url]) => String(url).endsWith('/v1/send/text')).map(([, init]) => JSON.parse(String(init?.body)));
+    expect(sends).toHaveLength(2);
+    expect(sends[0].urlPreview).toBeUndefined();
+    expect(sends[1]).toMatchObject({ urlPreview: { url, title: 'Archive', description: 'Your history' }, quotedMessageId: 'true_123@lid_question', quoteRequired: true });
+    expect(sends[0].idempotencyKey).not.toBe(sends[1].idempotencyKey);
+  });
+
   it('passes an OTP quote body to the daemon with its required message id', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
       messageId: 'true_123@lid_reply', remoteChatId: '123@lid', addressMode: 'direct'

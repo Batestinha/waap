@@ -1,3 +1,4 @@
+import { chatArchiveNoticeTemplateSchema, chatArchiveNoticeUrlSchema } from '../chatArchive/chatArchiveNoticeTemplate';
 import { z } from 'zod';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { ConfigRestartRequirement } from '@prisma/client';
@@ -69,6 +70,10 @@ export const RUNTIME_BINDING_BOOTSTRAP_KEYS = [
   'TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_ID',
   'TOPOMARE_REGISTRATION_PROVISIONER_OIDC_AUDIENCE',
   'TOPOMARE_REGISTRATION_PROVISIONER_OIDC_CLIENT_ID',
+  'TOPOMARE_CHATARCHIVE_MODE',
+  'TOPOMARE_CHATARCHIVE_PUBLIC_URL',
+  'TOPOMARE_CHATARCHIVE_SERVICE_OIDC_CLIENT_ID',
+  'TOPOMARE_CHATARCHIVE_SCOPE_IDS',
   'TOPOMARE_WABP_PROVIDER_NAMESPACE',
   'TOPOMARE_PIWIGO_PROVIDER_NAMESPACE',
   'PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE',
@@ -97,6 +102,7 @@ export const PLATFORM_BOOTSTRAP_KEYS = [
 ] as const satisfies readonly (keyof AppConfig)[];
 
 const chatArchiveScopePolicySchema = z.object({
+  noticeTemplate: chatArchiveNoticeTemplateSchema.optional(),
   includePrivateChats: z.boolean().optional(),
   includeBotMessages: z.boolean().optional(),
   includeCommands: z.boolean().optional(),
@@ -108,6 +114,7 @@ const optionalRetentionDaysSchema = z.preprocess((value) => (
 ), z.number().int().positive().optional());
 
 const chatArchivePolicySchema = z.object({
+  noticeTemplate: chatArchiveNoticeTemplateSchema.optional(),
   archiveAllManagedGroups: z.boolean().optional(),
   archivePrivateChats: z.boolean().optional(),
   communityMemberAccess: z.boolean().optional(),
@@ -149,6 +156,8 @@ export function groupControlGovernorPolicyFromSetting(value: unknown): GroupCont
 
 /** Validates aggregate invariants for settings edited as individual controls. */
 export function validateRuntimeSettingValue(key: string, value: unknown): void {
+  if (key === 'chatArchive.notice') z.object({ archiveUrl: chatArchiveNoticeUrlSchema }).strict().parse(value);
+  if (key === CHAT_ARCHIVE_POLICY_SETTING_KEY) chatArchivePolicyInputSchema.parse(value);
   if (key === GROUP_CONTROL_GOVERNOR_SETTING_KEY) {
     groupControlGovernorPolicyFromSetting(value);
   }
@@ -207,6 +216,14 @@ export class RuntimeConfigService {
     private readonly runtimeBindingId?: string | undefined,
     private readonly options: RuntimeConfigServiceOptions = {}
   ) {}
+
+  async chatArchiveNoticeSettings(): Promise<{ archiveUrl: string; template: string; scopeTemplates: Record<string, string> }> {
+    const [notice, policySetting] = await Promise.all([this.findSetting('chatArchive.notice'), this.findSetting(CHAT_ARCHIVE_POLICY_SETTING_KEY)]);
+    const policy = chatArchivePolicySchema.parse(policySetting?.valueJson ?? {});
+    const settings = z.object({ archiveUrl: chatArchiveNoticeUrlSchema.default('') }).parse(notice?.valueJson ?? {});
+    return { archiveUrl: settings.archiveUrl, template: policy.noticeTemplate ?? '',
+      scopeTemplates: Object.fromEntries(Object.entries(policy.scopePolicies ?? {}).map(([id, value]) => [id, value.noticeTemplate ?? ''])) };
+  }
 
   async chatArchivePolicy(fallback: Pick<
     AppConfig,
@@ -506,6 +523,7 @@ export function chatArchivePolicyFromAppConfig(config: AppConfig): ChatArchivePo
 
 function normalizeChatArchivePolicy(policy: ChatArchivePolicy): ChatArchivePolicy {
   return {
+    ...(policy.noticeTemplate !== undefined ? { noticeTemplate: policy.noticeTemplate } : {}),
     archiveAllManagedGroups: policy.archiveAllManagedGroups !== false,
     archivePrivateChats: policy.archivePrivateChats !== false,
     communityMemberAccess: policy.communityMemberAccess !== false,
@@ -523,6 +541,7 @@ function normalizeChatArchiveScopePolicies(
     const normalizedScopeId = scopeId.trim();
     if (!normalizedScopeId) continue;
     normalized[normalizedScopeId] = {
+      ...(policy.noticeTemplate !== undefined ? { noticeTemplate: policy.noticeTemplate } : {}),
       includePrivateChats: policy.includePrivateChats === true,
       includeBotMessages: policy.includeBotMessages === true,
       includeCommands: policy.includeCommands === true,

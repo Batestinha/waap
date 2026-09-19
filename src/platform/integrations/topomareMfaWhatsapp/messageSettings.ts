@@ -4,6 +4,7 @@ import { z } from 'zod';
 export const workspaceOtpMessageSettingsSchema = z.object({
   otpCodeSeparate: z.boolean().default(false),
   otpLoginExplanation: z.string().trim().max(400).default(''),
+  otpRegistrationExplanation: z.string().trim().max(400).default(''),
   otpRecoveryExplanation: z.string().trim().max(400).default('')
 });
 

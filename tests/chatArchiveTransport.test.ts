@@ -4,6 +4,15 @@ import { TRANSPORT_TEXT_CHUNK_CHARACTER_LIMIT } from '../src/platform/transport/
 import type { OutboundSendResult, TransportAdapter } from '../src/platform/transport/transportTypes';
 
 describe('chat archive transport capture', () => {
+  it('never captures explicitly sensitive authentication messages or their explanations', async () => {
+    const archiveMessageIfEligible = vi.fn();
+    const base = transportMock();
+    const transport = createChatArchiveTransport(base, { archive: { archiveMessageIfEligible } as never, policy: async () => ({}) });
+    await transport.sendText('recipient@c.us', '01234567', { sensitiveContent: 'authentication-code' } as never);
+    expect(base.sendText).toHaveBeenCalledOnce();
+    expect(archiveMessageIfEligible).not.toHaveBeenCalled();
+  });
+
   it('archives the successful outbound text payload under the returned WhatsApp message id', async () => {
     const archiveMessageIfEligible = vi.fn(async () => ({
       archived: true as const,

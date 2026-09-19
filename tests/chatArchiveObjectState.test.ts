@@ -268,7 +268,7 @@ describe('chat archive object state', () => {
         upsert
       }
     };
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       $transaction: vi.fn(async (operation) => operation(tx))
     } as never, 'account-1', { runtimeBindingId: 'binding-1' });
     const vote = {
@@ -314,7 +314,7 @@ describe('chat archive object state', () => {
   });
 
   it('preserves provider receipt time during replay and leaves legacy receipt time unknown', async () => {
-    const service = new ChatArchiveService({} as never, 'account-1', { runtimeBindingId: 'binding-1' });
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },} as never, 'account-1', { runtimeBindingId: 'binding-1' });
     const archiveObjectStateEvent = vi.spyOn(service, 'archiveObjectStateEvent').mockResolvedValue({
       archived: true,
       eventId: 'state-event-1',
@@ -378,7 +378,7 @@ describe('chat archive object state', () => {
         upsert
       }
     };
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       $transaction: vi.fn(async (operation) => operation(tx))
     } as never, 'account-1', { runtimeBindingId: 'binding-1' });
 
@@ -426,7 +426,7 @@ describe('chat archive object state', () => {
       eventKind: 'LIVE_LOCATION'
     }
   ] as const)('maps $eventKind transport updates into canonical archive state', async ({ payload, eventKind }) => {
-    const service = new ChatArchiveService({} as never, 'account-1', { runtimeBindingId: 'binding-1' });
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },} as never, 'account-1', { runtimeBindingId: 'binding-1' });
     const archiveObjectStateEvent = vi.spyOn(service, 'archiveObjectStateEvent').mockResolvedValue({
       archived: true,
       eventId: 'state-event-1',
@@ -483,7 +483,7 @@ describe('chat archive object state', () => {
         upsert
       }
     };
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       $transaction: vi.fn(async (operation) => operation(tx))
     } as never, 'account-1', { runtimeBindingId: 'binding-1' });
 
@@ -514,7 +514,7 @@ describe('chat archive object state', () => {
         }))
       }
     };
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       $transaction: vi.fn(async (operation) => operation(tx))
     } as never, 'account-1', { runtimeBindingId: 'binding-1' });
 
@@ -555,7 +555,7 @@ describe('chat archive object state', () => {
         upsert
       }
     };
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       $transaction: vi.fn(async (operation) => operation(tx))
     } as never, 'account-1', { runtimeBindingId: 'binding-1' });
 

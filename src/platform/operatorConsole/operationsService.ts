@@ -1,3 +1,4 @@
+import { chatArchiveNoticeTemplateSchema } from '../chatArchive/chatArchiveNoticeTemplate';
 import { TemplateMentionDirectory } from './templateMentionDirectory';
 import type { PluginConsoleOperationDeclaration } from '../../../packages/plugin-sdk/src/console-operations';
 import { executePluginConsoleOperation } from '../pluginRuntime/runtime/pluginConsoleOperations';
@@ -2914,6 +2915,7 @@ export class OperatorConsoleOperationsService {
 
   async setChatArchivePolicy(input: unknown) {
     const scopePolicySchema = z.object({
+      noticeTemplate: chatArchiveNoticeTemplateSchema.optional(),
       includePrivateChats: z.boolean().optional(),
       includeBotMessages: z.boolean().optional(),
       includeCommands: z.boolean().optional(),
@@ -2924,6 +2926,7 @@ export class OperatorConsoleOperationsService {
     ), z.number().int().positive().optional());
     const policy = z.object({
       runtimeBindingId: requiredRuntimeBindingIdSchema,
+      noticeTemplate: chatArchiveNoticeTemplateSchema.optional(),
       archiveAllManagedGroups: z.boolean().optional(),
       archivePrivateChats: z.boolean().optional(),
       communityMemberAccess: z.boolean().optional(),

@@ -1,3 +1,5 @@
+import { CHAT_ARCHIVE_NOTICE_TEMPLATE_DEFINITION } from '../../../../../chatArchive/chatArchiveNoticeTemplate';
+import { ValueTemplateBuilder } from '../../components/ValueTemplateBuilder';
 import { TimezoneInput } from '../../components/TimezoneInput';
 import type { Key, ReactElement } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -1347,10 +1349,16 @@ function ScopeArchivePanel(props: { scope: JsonRecord; policy: JsonRecord; runti
   const scopeIds = new Set(asArray(props.policy.scopeIds).map(String));
   const included = archiveAllGroupScopes || scopeIds.has(scopeId);
   const scopePolicy = asRecord(asRecord(props.policy.scopePolicies)[scopeId]);
+  const [noticeDraft, setNoticeDraft] = useState(() => stringValue(scopePolicy.noticeTemplate));
   const communityMemberAccess = communityAccessAllScopes || scopePolicy.communityMemberAccess === true;
   const save = async (nextPolicy: JsonRecord) => {
     try {
-      await api('/api/v1/chat/archive-policy', { method: 'POST', bodyJson: { ...nextPolicy, runtimeBindingId: props.runtimeBindingId } });
+      const scopePolicies = asRecord(nextPolicy.scopePolicies);
+      await api('/api/v1/chat/archive-policy', { method: 'POST', bodyJson: {
+        ...nextPolicy,
+        scopePolicies: { ...scopePolicies, [scopeId]: { ...asRecord(scopePolicies[scopeId]), noticeTemplate: noticeDraft } },
+        runtimeBindingId: props.runtimeBindingId
+      } });
       message.success('Archive policy saved.');
       props.onChanged();
     } catch (error) {
@@ -1358,7 +1366,7 @@ function ScopeArchivePanel(props: { scope: JsonRecord; policy: JsonRecord; runti
     }
   };
   const saveScopeKey = (key: string, value: unknown) => {
-    const nextPolicy = { ...props.policy, scopePolicies: { ...asRecord(props.policy.scopePolicies), [scopeId]: { ...scopePolicy, [key]: value } } };
+    const nextPolicy = { ...props.policy, scopePolicies: { ...asRecord(props.policy.scopePolicies), [scopeId]: { ...scopePolicy, noticeTemplate: noticeDraft, [key]: value } } };
     if (['includeCommands', 'includeBotMessages', 'communityMemberAccess'].includes(key)) {
       const isAccessChange = key === 'communityMemberAccess';
       modal.confirm({
@@ -1397,6 +1405,15 @@ function ScopeArchivePanel(props: { scope: JsonRecord; policy: JsonRecord; runti
       <Checkbox disabled={communityAccessAllScopes} checked={communityMemberAccess} onChange={(event) => saveScopeKey('communityMemberAccess', event.target.checked)}>Community member archive access</Checkbox>
       {communityAccessAllScopes ? <Typography.Text type="secondary">Global toggle enabled: community member access is on for all managed community scopes.</Typography.Text> : null}
       <Checkbox checked={Boolean(scopePolicy.includeCommands)} onChange={(event) => saveScopeKey('includeCommands', event.target.checked)}>Include commands</Checkbox>
+      <ValueTemplateBuilder label="Private archive notice override" value={noticeDraft}
+        variables={CHAT_ARCHIVE_NOTICE_TEMPLATE_DEFINITION.variables} allowDefault multiline maxLength={4000}
+        defaultSource={stringValue(props.policy.noticeTemplate) || 'Open the archive: {archiveUrl}'}
+        placeholder="Leave blank to use the account notice" onChange={setNoticeDraft}
+        onCommit={value => {
+          const nextPolicy = { ...props.policy, scopePolicies: { ...asRecord(props.policy.scopePolicies), [scopeId]: { ...scopePolicy, noticeTemplate: value } } };
+          void api('/api/v1/chat/archive-policy', { method: 'POST', bodyJson: { ...nextPolicy, runtimeBindingId: props.runtimeBindingId } })
+            .catch(error => message.error(errorMessage(error)));
+        }} />
       <Checkbox checked={Boolean(scopePolicy.includeBotMessages)} onChange={(event) => saveScopeKey('includeBotMessages', event.target.checked)}>Include bot messages</Checkbox>
     </Space>
   );

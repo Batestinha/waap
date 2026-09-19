@@ -30,6 +30,18 @@ const CODE = '01234567';
 const CHALLENGE = 'a'.repeat(43);
 
 describe('Topomare MFA WhatsApp service', () => {
+  it('sends registration OTP with durable sensitivity provenance before each provider mutation', async () => {
+    const fixture = serviceFixture({ messageSettings: { otpCodeSeparate: true, otpRegistrationExplanation: 'Registration explanation' } });
+    await fixture.service.process({ ...validRequest(), purpose: 'TOPOMARE_REGISTRATION_OTP' }, `registration-${CHALLENGE}`, undefined, 'TOPOMARE_REGISTRATION_OTP' as never);
+    expect(fixture.sendText).toHaveBeenCalledTimes(2);
+    expect(fixture.sendText).toHaveBeenNthCalledWith(1, '900000000001@lid', CODE, expect.objectContaining({ sensitiveContent: 'authentication-code' }));
+    expect(fixture.sendText).toHaveBeenNthCalledWith(2, '900000000001@lid', 'Registration explanation', expect.objectContaining({ sensitiveContent: 'authentication-code', quotedMessageText: CODE }));
+    expect(fixture.registerSuppression).toHaveBeenCalledTimes(2);
+    expect(fixture.registerSuppression.mock.invocationCallOrder[0]).toBeLessThan(fixture.sendText.mock.invocationCallOrder[0]!);
+    expect(fixture.registerSuppression.mock.invocationCallOrder[1]).toBeLessThan(fixture.sendText.mock.invocationCallOrder[1]!);
+    expect(JSON.stringify(fixture.registerSuppression.mock.calls)).not.toContain(CODE);
+  });
+
   it('sends an isolated code followed by a required quote and never repeats either message on replay', async () => {
     const fixture = serviceFixture({ messageSettings: { otpCodeSeparate: true } });
     await fixture.service.process(validRequest(), CHALLENGE);
@@ -380,6 +392,7 @@ function serviceFixture(options: {
   whatsAppSessionId?: string | undefined;
   runtimeBindingId?: string | undefined;
 } = {}) {
+  const registerSuppression = vi.fn(async () => undefined);
   const receipts = options.receipts ?? new MemoryReceiptStore();
   const auditRecords: AuditRecordInput[] = [];
   const resolveSensitiveStableIdentityReference = vi.fn(async () => identityResolution(
@@ -400,6 +413,7 @@ function serviceFixture(options: {
     params?: Record<string, unknown>
   ) => {
     if (options.renderedText !== undefined) return options.renderedText;
+    if (key === 'core.mfa.topomareRegistrationOtp') return `Registration code: ${String(params?.code)}`;
     if (key === 'core.mfa.topomareLoginOtp') {
       return locale === 'pt-PT'
         ? `Código de início de sessão no Topomare: ${String(params?.code)}\n\nExpira dentro de 5 minutos.`
@@ -429,6 +443,7 @@ function serviceFixture(options: {
       sendTimeoutMs: 2_500
     },
     receipts,
+    sensitiveMessages: { register: registerSuppression },
     resolveMessageSettings: async () => options.messageSettings ?? {},
     identities: { resolveSensitiveStableIdentityReference },
     transport: { isKnownContact, sendText },
@@ -454,6 +469,7 @@ function serviceFixture(options: {
   });
   return {
     service,
+    registerSuppression,
     receipts,
     resolveSensitiveStableIdentityReference,
     isKnownContact,

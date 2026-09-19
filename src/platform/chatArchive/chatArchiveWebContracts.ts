@@ -1,0 +1,57 @@
+import { z } from 'zod';
+
+/** Shared browser/BFF/WABP wire contract. IDs are opaque archive IDs, never WhatsApp addresses. */
+export const chatArchiveWebIdSchema = z.string().min(1).max(160).regex(/^[A-Za-z0-9_-]+$/u);
+const date = z.string().datetime();
+const actor = z.object({ issuer: z.string().url().max(512), subject: z.string().min(1).max(160), topomareUserId: z.string().uuid() }).strict();
+export const chatArchiveWebSelectionSchema = z.union([
+  z.object({ scopeId: chatArchiveWebIdSchema }).strict(),
+  z.object({ personal: z.literal(true) }).strict()
+]);
+const base = { schemaVersion: z.literal(1), actor };
+const selected = { ...base, selection: chatArchiveWebSelectionSchema };
+const filters = { query: z.string().trim().max(300).optional(), since: date.optional(), until: date.optional() };
+const page = { pageSize: z.number().int().min(1).max(100).optional(), cursor: z.string().min(1).max(2048).optional() };
+export const chatArchiveWebRequestSchema = z.discriminatedUnion('op', [
+  z.object({ ...base, op: z.literal('catalog') }).strict(),
+  z.object({ ...selected, op: z.literal('chats'), ...filters, ...page, status: z.enum(['all', 'active', 'retired']).optional() }).strict(),
+  z.object({ ...selected, op: z.literal('messages'), chatId: chatArchiveWebIdSchema, ...filters, ...page }).strict(),
+  z.object({ ...selected, op: z.literal('message'), chatId: chatArchiveWebIdSchema, messageId: chatArchiveWebIdSchema }).strict(),
+  z.object({ ...selected, op: z.literal('media'), chatId: chatArchiveWebIdSchema, mediaId: chatArchiveWebIdSchema }).strict(),
+  z.object({ ...selected, op: z.literal('export'), chatId: chatArchiveWebIdSchema, ...filters, format: z.enum(['html', 'pdf']) }).strict()
+]);
+export type ChatArchiveWebRequest = z.infer<typeof chatArchiveWebRequestSchema>;
+export type ChatArchiveWebActor = ChatArchiveWebRequest['actor'];
+export type ChatArchiveWebSelection = z.infer<typeof chatArchiveWebSelectionSchema>;
+
+const pageInfo = z.object({ nextCursor: z.string().nullable(), hasNextPage: z.boolean() }).strict();
+export const chatArchiveWebMediaSchema = z.object({
+  id: chatArchiveWebIdSchema, mimeType: z.string(), filename: z.string().optional(), sizeBytes: z.number().int().nonnegative().optional()
+}).strict();
+// Only public display data; raw payloads, transport IDs, addresses and diagnostic metadata never cross this boundary.
+export const chatArchiveWebObjectViewSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('poll'), question: z.string(), totalVoters: z.number().int(), options: z.array(z.object({ id: z.string(), name: z.string(), voteCount: z.number().int() }).strict()) }).strict(),
+  z.object({ kind: z.literal('event'), title: z.string(), description: z.string().optional(), startsAt: date.optional(), endsAt: date.optional(), cancelled: z.boolean(), location: z.object({ latitude: z.number(), longitude: z.number(), name: z.string().optional(), address: z.string().optional() }).strict().optional(), rsvp: z.object({ going: z.number().int(), notGoing: z.number().int(), maybe: z.number().int() }).strict().optional() }).strict(),
+  z.object({ kind: z.literal('location'), latitude: z.number(), longitude: z.number(), name: z.string().optional(), address: z.string().optional(), live: z.boolean() }).strict(),
+  z.object({ kind: z.literal('contacts'), contacts: z.array(z.object({ displayName: z.string().optional(), phones: z.array(z.string()) }).strict()) }).strict(),
+  z.object({ kind: z.literal('interactive_response'), label: z.string() }).strict()
+]);
+export const chatArchiveWebMessageSchema = z.object({
+  id: chatArchiveWebIdSchema, chatId: chatArchiveWebIdSchema, sentAt: date,
+  author: z.object({ name: z.string() }).strict(), fromMe: z.boolean(), type: z.string(), text: z.string(), textTruncated: z.boolean(),
+  media: z.array(chatArchiveWebMediaSchema),
+  reply: z.object({ messageId: chatArchiveWebIdSchema, text: z.string(), authorName: z.string() }).strict().optional(),
+  objectView: chatArchiveWebObjectViewSchema.optional()
+}).strict();
+export const chatArchiveWebChatSchema = z.object({
+  id: chatArchiveWebIdSchema, title: z.string(), kind: z.enum(['group', 'personal']), retired: z.boolean(), messageCount: z.number().int().nonnegative(), firstMessageAt: date.nullable(), lastMessageAt: date.nullable()
+}).strict();
+export const chatArchiveWebCatalogSchema = z.object({ schemaVersion: z.literal(1), scopes: z.array(z.object({ id: chatArchiveWebIdSchema, name: z.string() }).strict()), personal: z.object({ available: z.boolean() }).strict() }).strict();
+export const chatArchiveWebChatsSchema = z.object({ schemaVersion: z.literal(1), items: z.array(chatArchiveWebChatSchema), pageInfo }).strict();
+export const chatArchiveWebMessagesSchema = z.object({ schemaVersion: z.literal(1), items: z.array(chatArchiveWebMessageSchema), pageInfo, total: z.number().int().nonnegative() }).strict();
+export const chatArchiveWebMessageResponseSchema = z.object({ schemaVersion: z.literal(1), message: chatArchiveWebMessageSchema }).strict();
+export const chatArchiveWebErrorSchema = z.object({ error: z.object({ code: z.string(), message: z.string() }).strict() }).strict();
+export type ChatArchiveWebMessage = z.infer<typeof chatArchiveWebMessageSchema>;
+export type ChatArchiveWebChat = z.infer<typeof chatArchiveWebChatSchema>;
+export type ChatArchiveWebCatalog = z.infer<typeof chatArchiveWebCatalogSchema>;
+export type ChatArchiveWebJsonResponse = ChatArchiveWebCatalog | z.infer<typeof chatArchiveWebChatsSchema> | z.infer<typeof chatArchiveWebMessagesSchema> | z.infer<typeof chatArchiveWebMessageResponseSchema>;

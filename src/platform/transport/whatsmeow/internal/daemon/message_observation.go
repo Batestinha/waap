@@ -92,6 +92,9 @@ type messageIngestResult struct {
 }
 
 func (s *Server) ingestMessageObservation(event *events.Message, origin messageObservationOrigin) messageIngestResult {
+	if s.sensitiveObservationExcluded(event) {
+		return messageIngestResult{action: messageIngestIgnore}
+	}
 	projection := s.projectMessageObservation(event, origin == messageObservationHistory)
 	if projection.sourceEventID == "" || projection.message.ID == "" || projection.message.ChatID == "" {
 		return messageIngestResult{action: messageIngestIgnore}

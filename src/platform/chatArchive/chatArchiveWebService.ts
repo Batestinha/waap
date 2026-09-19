@@ -1,0 +1,230 @@
+import { createHash } from 'node:crypto';
+import { Prisma, type PrismaClient } from '@prisma/client';
+import { z } from 'zod';
+import { parseCanonicalHttpsIssuer } from '../identity/clientCredentialsTokenProvider';
+import { IdentityAddressService } from '../identity/identityAddressService';
+import type { ChatArchiveSearchResult, ChatArchiveService } from './chatArchiveService';
+import { normalizedArchiveMediaMimeType, type ChatArchiveExportService } from './chatArchiveExportService';
+import { chatArchiveWebRequestSchema, type ChatArchiveWebActor, type ChatArchiveWebChat, type ChatArchiveWebJsonResponse, type ChatArchiveWebMessage, type ChatArchiveWebRequest, type ChatArchiveWebSelection } from './chatArchiveWebContracts';
+
+const MAX_EXPORT_MESSAGES = 5_000;
+const MAX_BINARY_BYTES = 50 * 1024 * 1024;
+const PREVIEW_CHARACTERS = 1200;
+const DETAIL_CHARACTERS = 1_000_000;
+interface Window { chatId: string; displayName?: string | null; validFrom: Date | null; validUntil: Date | null }
+interface Grants { scopes: Array<{ id: string; name: string }>; privateAddresses: string[] }
+interface SelectedChat { id: string; chatId: string; context: string; displayName: string | null; group: { displayName: string; enrollmentStatus: string } | null }
+export type ChatArchiveWebResult = { kind: 'json'; body: ChatArchiveWebJsonResponse } | { kind: 'binary'; buffer: Buffer; mimeType: string; filename: string };
+export class ChatArchiveWebError extends Error {
+  constructor(readonly statusCode: number, readonly publicCode: string, message: string) { super(message); }
+}
+const notFound = () => new ChatArchiveWebError(404, 'not_found', 'The archive resource is unavailable.');
+
+export class ChatArchiveWebService {
+  private readonly issuer: string;
+  private readonly allowedScopeIds: string[];
+  private readonly identityAddresses: IdentityAddressService;
+  constructor(private readonly options: {
+    db: PrismaClient;
+    archive: Pick<ChatArchiveService, 'getMessageDetail' | 'getMediaDownload'>;
+    exporter: Pick<ChatArchiveExportService, 'exportAuthorizedMessages'>;
+    whatsAppAccountId: string; runtimeBindingId: string; issuer: string; allowedScopeIds: readonly string[];
+    now?: (() => Date) | undefined;
+    currentMemberIdentityIdsForScope?: ((scopeId: string) => Promise<readonly string[]>) | undefined;
+  }) {
+    this.issuer = parseCanonicalHttpsIssuer(options.issuer);
+    this.allowedScopeIds = [...new Set(options.allowedScopeIds)];
+    this.identityAddresses = new IdentityAddressService(options.db);
+    if (!options.runtimeBindingId || !options.whatsAppAccountId || !this.allowedScopeIds.length) throw new Error('Archive requires an explicit account, runtime and workspace scope allowlist.');
+  }
+
+  async read(raw: unknown): Promise<ChatArchiveWebResult> {
+    const request = chatArchiveWebRequestSchema.parse(raw);
+    const now = this.options.now?.() ?? new Date();
+    const grants = await this.grants(request.actor, now);
+    if (request.op === 'catalog') return { kind: 'json', body: { schemaVersion: 1, scopes: grants.scopes, personal: { available: grants.privateAddresses.length > 0 && grants.scopes.length > 0 } } };
+    const windows = await this.windows(request.selection, grants);
+    const base = await this.predicate(windows, now);
+    if (request.op === 'chats') return { kind: 'json', body: await this.chats(request, windows, base) };
+    const chat = await this.options.db.waChat.findFirst({ where: { id: request.chatId, runtimeBindingId: this.options.runtimeBindingId }, select: { id: true, chatId: true, context: true, displayName: true, group: { select: { displayName: true, enrollmentStatus: true } } } });
+    if (!chat || !windows.some(window => window.chatId === chat.chatId) || (('scopeId' in request.selection) !== (chat.context === 'GROUP'))) throw notFound();
+    const where: Prisma.WaMessageSearchDocumentWhereInput = { AND: [base, { chatId: chat.chatId }, ...filterPredicates(request)] };
+    if (request.op === 'messages') return { kind: 'json', body: await this.messages(request, chat, windows, where, now) };
+    if (request.op === 'message') {
+      const row = await this.options.db.waMessageSearchDocument.findFirst({ where: { AND: [where, { id: request.messageId }] }, select: { id: true, timestamp: true } });
+      if (!row) throw notFound();
+      const message = await this.detail(row, chat, windows, base, now);
+      return { kind: 'json', body: { schemaVersion: 1, message: this.project(message, chat.id, DETAIL_CHARACTERS, now) } };
+    }
+    if (request.op === 'media') {
+      const row = await this.options.db.waMessageMedia.findFirst({ where: { id: request.mediaId, runtimeBindingId: this.options.runtimeBindingId, redactedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }], message: { is: { searchDocument: { is: where } } } }, select: { id: true, sizeBytes: true } });
+      if (!row) throw notFound();
+      if (row.sizeBytes && row.sizeBytes > MAX_BINARY_BYTES) throw new ChatArchiveWebError(413, 'media_too_large', 'This file is too large for a browser download.');
+      const media = await this.options.archive.getMediaDownload(row.id, now);
+      if (!media || media.chatId !== chat.chatId) throw notFound();
+      if (media.buffer.length > MAX_BINARY_BYTES) throw new ChatArchiveWebError(413, 'media_too_large', 'This file is too large for a browser download.');
+      await this.assertStillAuthorized(request, windows);
+      return { kind: 'binary', buffer: media.buffer, mimeType: normalizedArchiveMediaMimeType(media.media.mimeType), filename: media.media.filename || 'archive-file' };
+    }
+    const count = await this.options.db.waMessageSearchDocument.count({ where });
+    if (count > MAX_EXPORT_MESSAGES) throw new ChatArchiveWebError(422, 'export_too_large', 'Choose a narrower date range for this export.');
+    const rows = await this.options.db.waMessageSearchDocument.findMany({ where, select: { id: true, timestamp: true }, orderBy: [{ timestamp: 'asc' }, { id: 'asc' }], take: MAX_EXPORT_MESSAGES + 1 });
+    if (rows.length > MAX_EXPORT_MESSAGES) throw new ChatArchiveWebError(422, 'export_too_large', 'Choose a narrower date range for this export.');
+    const details: ChatArchiveSearchResult[] = [];
+    for (const row of rows) details.push(await this.detail(row, chat, windows, base, now, request.until));
+    const document = await this.options.exporter.exportAuthorizedMessages({ chatId: chat.id, chatTitle: chatMetadata(chat, windows).title, format: request.format, messages: details.map(detail => sanitizedExportMessage(detail, chat.id, now)), maxBytes: MAX_BINARY_BYTES });
+    await this.assertStillAuthorized(request, windows);
+    return { kind: 'binary', buffer: document.buffer, mimeType: document.mimeType, filename: document.filename };
+  }
+
+  private async grants(actor: ChatArchiveWebActor, now: Date): Promise<Grants> {
+    if (actor.issuer !== this.issuer) return { scopes: [], privateAddresses: [] };
+    const links = await this.options.db.federatedSubjectLink.findMany({ where: { ...actor, revokedAt: null, verifiedAt: { lte: now } }, select: { identityId: true } });
+    if (!links.length) return { scopes: [], privateAddresses: [] };
+    const scopes = await this.options.db.scope.findMany({ where: {
+      id: { in: this.allowedScopeIds }, whatsAppAccountId: this.options.whatsAppAccountId, kind: { not: 'GLOBAL' },
+      pluginInstances: { some: { pluginId: 'official.workspace-connector', enabled: true } },
+      groups: {
+        some: {
+          group: {
+            is: {
+              runtimeBindingId: this.options.runtimeBindingId,
+              enrollmentStatus: 'ENROLLED',
+              accessRecords: {
+                some: {
+                  runtimeBindingId: this.options.runtimeBindingId,
+                  identityId: { in: links.map(link => link.identityId) },
+                  active: true,
+                  sourceKind: { in: ['MANAGED_GROUP_ADMIN', 'MANAGED_GROUP_MEMBER'] }
+                }
+              }
+            }
+          }
+        }
+      }
+    }, select: { id: true, name: true }, orderBy: [{ name: 'asc' }, { id: 'asc' }] });
+    const privateAddresses = [...new Set((await Promise.all(links.map(link => this.identityAddresses.privateArchiveChatIds(link.identityId)))).flat())];
+    if (!this.options.currentMemberIdentityIdsForScope) return { scopes, privateAddresses };
+    const identities = new Set(links.map(link => link.identityId));
+    const current = await Promise.all(scopes.map(async scope => ({ scope, members: await this.options.currentMemberIdentityIdsForScope!(scope.id) })));
+    return { scopes: current.filter(item => item.members.some(id => identities.has(id))).map(item => item.scope), privateAddresses };
+  }
+
+  private async windows(selection: ChatArchiveWebSelection, grants: Grants): Promise<Window[]> {
+    if (!grants.scopes.length) throw notFound();
+    if ('personal' in selection) {
+      if (!grants.privateAddresses.length) throw notFound();
+      return grants.privateAddresses.map(chatId => ({ chatId, validFrom: null, validUntil: null }));
+    }
+    if (!grants.scopes.some(scope => scope.id === selection.scopeId)) throw notFound();
+    return this.options.db.waChatArchiveScopeLink.findMany({ where: { whatsAppAccountId: this.options.whatsAppAccountId, runtimeBindingId: this.options.runtimeBindingId, scopeId: selection.scopeId }, select: { chatId: true, displayName: true, validFrom: true, validUntil: true }, orderBy: { id: 'asc' } });
+  }
+
+  private async predicate(windows: Window[], now: Date): Promise<Prisma.WaMessageSearchDocumentWhereInput> {
+    const suppressed = await this.options.db.sensitiveMessageSuppression.findMany({ where: { runtimeBindingId: this.options.runtimeBindingId }, select: { providerMessageId: true } });
+    const sensitive: Prisma.WaMessageWhereInput[] = suppressed.flatMap(({ providerMessageId }) => [{ waMsgId: { contains: providerMessageId } }, { reply: { is: { targetWaMsgId: { contains: providerMessageId } } } }]);
+    return { runtimeBindingId: this.options.runtimeBindingId, redactedAt: null, AND: [
+      { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+      { OR: windows.map(window => ({ chatId: window.chatId, timestamp: { ...(window.validFrom ? { gte: window.validFrom } : {}), ...(window.validUntil ? { lt: window.validUntil } : {}) } })) },
+      { message: { is: { archiveDisposition: { notIn: ['technical_hidden', 'unsupported_diagnostic'] }, ...(sensitive.length ? { NOT: { OR: sensitive } } : {}) } } }
+    ] };
+  }
+
+  private async chats(request: Extract<ChatArchiveWebRequest, { op: 'chats' }>, windows: Window[], base: Prisma.WaMessageSearchDocumentWhereInput) {
+    const records = await this.options.db.waChat.findMany({ where: { runtimeBindingId: this.options.runtimeBindingId, chatId: { in: [...new Set(windows.map(window => window.chatId))] }, context: 'scopeId' in request.selection ? 'GROUP' : 'PRIVATE' }, select: { id: true, chatId: true, context: true, displayName: true, group: { select: { displayName: true, enrollmentStatus: true } } } });
+    const candidates = records.map(chat => ({ chat, ...chatMetadata(chat, windows) })).filter(item => !request.status || request.status === 'all' || item.retired === (request.status === 'retired'));
+    const titleMatches = request.query ? candidates.filter(item => item.title.toLocaleLowerCase().includes(request.query!.toLocaleLowerCase())).map(item => item.chat.chatId) : [];
+    const where: Prisma.WaMessageSearchDocumentWhereInput = { AND: [base, { chatId: { in: candidates.map(item => item.chat.chatId) } }, ...filterPredicates({ ...request, query: undefined }), ...(request.query ? [{ OR: [{ searchText: { contains: request.query, mode: 'insensitive' as const } }, { chatId: { in: titleMatches } }] }] : [])] };
+    const grouped = await this.options.db.waMessageSearchDocument.groupBy({ by: ['chatId'], where, _count: { _all: true }, _min: { timestamp: true }, _max: { timestamp: true } });
+    const byChat = new Map(grouped.map(group => [group.chatId, group]));
+    const items: ChatArchiveWebChat[] = candidates.flatMap(({ chat, title, retired }): ChatArchiveWebChat[] => {
+      const group = byChat.get(chat.chatId);
+      return group ? [{ id: chat.id, title, kind: chat.context === 'GROUP' ? 'group' : 'personal', retired, messageCount: group._count._all, firstMessageAt: group._min.timestamp?.toISOString() ?? null, lastMessageAt: group._max.timestamp?.toISOString() ?? null }] : [];
+    });
+    items.sort((left, right) => (right.lastMessageAt ?? '').localeCompare(left.lastMessageAt ?? '') || right.id.localeCompare(left.id));
+    const cursor = decodeCursor(request);
+    const remaining = cursor ? items.filter(item => (item.lastMessageAt ?? '') < cursor.t || ((item.lastMessageAt ?? '') === cursor.t && item.id < cursor.id)) : items;
+    const page = remaining.slice(0, request.pageSize ?? 50);
+    return { schemaVersion: 1 as const, items: page, pageInfo: pageInfo(request, page.at(-1)?.id, page.at(-1)?.lastMessageAt ?? undefined, remaining.length > page.length) };
+  }
+
+  private async messages(request: Extract<ChatArchiveWebRequest, { op: 'messages' }>, chat: SelectedChat, windows: Window[], where: Prisma.WaMessageSearchDocumentWhereInput, now: Date) {
+    const cursor = decodeCursor(request);
+    const total = await this.options.db.waMessageSearchDocument.count({ where });
+    const rows = await this.options.db.waMessageSearchDocument.findMany({ where: { AND: [where, ...(cursor ? [{ OR: [{ timestamp: { lt: new Date(cursor.t) } }, { timestamp: new Date(cursor.t), id: { lt: cursor.id } }] }] : [])] }, select: { id: true, timestamp: true }, orderBy: [{ timestamp: 'desc' }, { id: 'desc' }], take: (request.pageSize ?? 50) + 1 });
+    const page = rows.slice(0, request.pageSize ?? 50);
+    const base = await this.predicate(windows, now);
+    const items = await Promise.all(page.map(async row => this.project(await this.detail(row, chat, windows, base, now, request.until), chat.id, PREVIEW_CHARACTERS, now)));
+    return { schemaVersion: 1 as const, items, total, pageInfo: pageInfo(request, page.at(-1)?.id, page.at(-1)?.timestamp.toISOString(), rows.length > page.length) };
+  }
+
+  private async detail(row: { id: string; timestamp: Date }, chat: SelectedChat, windows: Window[], base: Prisma.WaMessageSearchDocumentWhereInput, now: Date, until?: string): Promise<ChatArchiveSearchResult> {
+    const applicable = windows.filter(window => window.chatId === chat.chatId && (!window.validFrom || row.timestamp >= window.validFrom) && (!window.validUntil || row.timestamp < window.validUntil));
+    if (!applicable.length) throw notFound();
+    const stateAsOf = new Date(Math.min(now.getTime(), until ? new Date(until).getTime() - 1 : now.getTime(), Math.max(...applicable.map(window => window.validUntil ? window.validUntil.getTime() - 1 : now.getTime()))));
+    const detail = await this.options.archive.getMessageDetail({ chatId: chat.chatId, searchDocumentId: row.id, includeExpired: false, includeCommunityRootGroups: true, now, stateAsOf });
+    if (!detail) throw notFound();
+    const { replyTo, ...safe } = detail;
+    if (!replyTo) return safe;
+    // Stored quote text is not authority: resolve the actual retained target through the
+    // same chat, scope intervals, expiration and sensitive-message filter every time.
+    const target = await this.options.db.waMessageSearchDocument.findFirst({ where: { AND: [base, { chatId: chat.chatId, message: { is: { waMsgId: replyTo.messageId } } }] }, select: { id: true, bodyText: true, authorWid: true, messageType: true } });
+    if (!target) return safe;
+    return { ...safe, replyTo: { messageId: target.id, bodyText: target.bodyText, messageType: target.messageType, authorIdentity: replyTo.authorIdentity } };
+  }
+
+  private project(detail: ChatArchiveSearchResult, chatId: string, maxText: number, now: Date): ChatArchiveWebMessage {
+    return { id: detail.searchDocumentId, chatId, sentAt: detail.timestamp.toISOString(), author: { name: authorName(detail) }, fromMe: detail.fromMe, type: detail.messageType, text: detail.bodyText.slice(0, maxText), textTruncated: detail.bodyText.length > maxText,
+      media: (detail.media ?? []).filter(media => media.hasBinary && (!media.expiresAt || media.expiresAt > now)).map(media => ({ id: media.id, mimeType: normalizedArchiveMediaMimeType(media.mimeType), ...(media.filename ? { filename: media.filename } : {}), ...(media.sizeBytes !== undefined && media.sizeBytes !== null ? { sizeBytes: media.sizeBytes } : {}) })),
+      ...(detail.replyTo ? { reply: { messageId: detail.replyTo.messageId, text: (detail.replyTo.bodyText ?? '').slice(0, PREVIEW_CHARACTERS), authorName: detail.replyTo.authorIdentity?.displayName || 'WhatsApp' } } : {}),
+      ...publicObjectView(detail)
+    };
+  }
+
+  private async assertStillAuthorized(request: Extract<ChatArchiveWebRequest, { selection: ChatArchiveWebSelection }>, expected: Window[]) {
+    const current = await this.windows(request.selection, await this.grants(request.actor, this.options.now?.() ?? new Date()));
+    if (JSON.stringify(current) !== JSON.stringify(expected)) throw notFound();
+  }
+}
+
+function chatMetadata(chat: SelectedChat, windows: Window[]): { title: string; retired: boolean } {
+  const selected = windows.filter(window => window.chatId === chat.chatId);
+  const retired = chat.context === 'GROUP' && (chat.group?.enrollmentStatus !== 'ENROLLED' || !selected.some(window => window.validUntil === null));
+  if (!retired) return { title: chat.displayName || chat.group?.displayName || 'WhatsApp', retired };
+  selected.sort((left, right) => (right.validUntil?.getTime() ?? Number.MAX_SAFE_INTEGER) - (left.validUntil?.getTime() ?? Number.MAX_SAFE_INTEGER));
+  return { title: selected.find(window => window.displayName)?.displayName || 'WhatsApp', retired };
+}
+function filterPredicates(input: object): Prisma.WaMessageSearchDocumentWhereInput[] {
+  const request = input as { query?: string; since?: string; until?: string; op?: string };
+  if (request.since && request.until && request.since >= request.until) throw new ChatArchiveWebError(400, 'invalid_range', 'The start date must precede the end date.');
+  return [
+    ...(request.query ? [{ searchText: { contains: request.query, mode: 'insensitive' as const } }] : []),
+    ...(request.since || request.until ? [{ timestamp: { ...(request.since ? { gte: new Date(request.since) } : {}), ...(request.until ? { lt: new Date(request.until) } : {}) } }] : [])
+  ];
+}
+function authorName(detail: ChatArchiveSearchResult): string { return detail.authorIdentity?.displayName || (detail.fromMe ? 'Topo & Maré' : 'WhatsApp'); }
+const cursorSchema = z.object({ v: z.literal(1), hash: z.string(), id: z.string().min(1).max(160), t: z.string().datetime() }).strict();
+function filterHash(request: ChatArchiveWebRequest) { const { cursor: _cursor, pageSize: _pageSize, ...rest } = request as ChatArchiveWebRequest & { cursor?: string; pageSize?: number }; return createHash('sha256').update(JSON.stringify(rest)).digest('hex'); }
+function decodeCursor(request: ChatArchiveWebRequest & { cursor?: string | undefined }) {
+  if (!request.cursor) return null;
+  try { const value = cursorSchema.parse(JSON.parse(Buffer.from(request.cursor, 'base64url').toString('utf8'))); if (value.hash !== filterHash(request)) throw new Error(); return value; } catch { throw new ChatArchiveWebError(400, 'invalid_cursor', 'This page reference is invalid.'); }
+}
+function pageInfo(request: ChatArchiveWebRequest, id: string | undefined, t: string | undefined, hasNextPage: boolean) { return { hasNextPage, nextCursor: hasNextPage && id && t ? Buffer.from(JSON.stringify({ v: 1, hash: filterHash(request), id, t })).toString('base64url') : null }; }
+function publicObjectView(detail: ChatArchiveSearchResult): { objectView?: ChatArchiveWebMessage['objectView'] } {
+  const view = detail.objectView;
+  if (!view || view.kind === 'unsupported') return {};
+  if (view.kind === 'poll') return { objectView: { kind: 'poll', question: view.question, totalVoters: view.totalVoters, options: view.options.map(option => ({ id: option.id, name: option.name, voteCount: option.voteCount })) } };
+  if (view.kind === 'location' && (view.location.latitude === undefined || view.location.longitude === undefined)) return {};
+  if (view.kind === 'location') return { objectView: { kind: 'location', latitude: view.location.latitude!, longitude: view.location.longitude!, ...(view.location.name ? { name: view.location.name } : {}), ...(view.location.address ? { address: view.location.address } : {}), live: view.live } };
+  if (view.kind === 'event') return { objectView: { kind: 'event', title: view.title, cancelled: view.cancelled, ...(view.description ? { description: view.description } : {}), ...(view.startsAt ? { startsAt: view.startsAt } : {}), ...(view.endsAt ? { endsAt: view.endsAt } : {}), ...(view.rsvp ? { rsvp: { going: view.rsvp.going, notGoing: view.rsvp.notGoing, maybe: view.rsvp.maybe } } : {}) } };
+  if (view.kind === 'contacts') return { objectView: { kind: 'contacts', contacts: view.contacts.map(contact => ({ ...(contact.displayName ? { displayName: contact.displayName } : {}), phones: contact.phones })) } };
+  return { objectView: { kind: 'interactive_response', label: view.selectedLabel || '' } };
+}
+function sanitizedExportMessage(detail: ChatArchiveSearchResult, chatId: string, now: Date): ChatArchiveSearchResult {
+  const identity = { identityId: detail.authorIdentity?.identityId || detail.searchDocumentId, displayName: authorName(detail), wids: [], lids: [], aliases: [] };
+  return { searchDocumentId: detail.searchDocumentId, waMessageId: detail.searchDocumentId, waMsgId: detail.searchDocumentId, chatId, authorIdentity: identity, fromMe: detail.fromMe, timestamp: detail.timestamp, messageType: detail.messageType, bodyText: detail.bodyText, mentions: [], reactions: [], hasMedia: detail.hasMedia,
+    media: (detail.media ?? []).filter(media => !media.expiresAt || media.expiresAt > now),
+    ...(detail.replyTo ? { replyTo: { messageId: detail.replyTo.messageId, bodyText: detail.replyTo.bodyText, messageType: detail.replyTo.messageType, authorIdentity: { ...identity, displayName: detail.replyTo.authorIdentity?.displayName || 'WhatsApp' } } } : {}),
+    ...(detail.objectView ? { objectView: detail.objectView.kind === 'poll' ? { ...detail.objectView, options: detail.objectView.options.map(option => ({ ...option, voters: [] })) } : detail.objectView.kind === 'event' && detail.objectView.rsvp ? { ...detail.objectView, rsvp: { ...detail.objectView.rsvp, responses: [] } } : detail.objectView } : {})
+  };
+}

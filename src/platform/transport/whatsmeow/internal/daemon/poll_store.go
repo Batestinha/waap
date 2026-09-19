@@ -134,6 +134,12 @@ func openSQLPollRegistry(ctx context.Context, dialect string, dsn string) (*sqlP
 
 func (s *sqlPollRegistry) migrate(ctx context.Context) error {
 	statements := []string{
+		`CREATE TABLE IF NOT EXISTS wabp_sensitive_message_provenance (
+   account_id TEXT NOT NULL,
+   provider_message_id TEXT NOT NULL,
+   created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+   PRIMARY KEY (account_id,provider_message_id)
+  )`,
 		`CREATE TABLE IF NOT EXISTS wabp_poll_creations (
 			account_id TEXT NOT NULL,
 			canonical_message_id TEXT NOT NULL,

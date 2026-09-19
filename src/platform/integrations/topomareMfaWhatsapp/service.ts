@@ -29,12 +29,14 @@ export const TOPOMARE_MFA_WHATSAPP_PATH = '/v1/whatsapp/topomare-login-otp';
 export const TOPOMARE_PASSWORD_RECOVERY_WHATSAPP_PATH =
   '/v1/whatsapp/topomare-password-recovery-otp';
 export const TOPOMARE_MFA_WHATSAPP_BODY_LIMIT_BYTES = 1_024;
+export const TOPOMARE_REGISTRATION_WHATSAPP_PURPOSE = 'TOPOMARE_REGISTRATION_OTP' as const;
 export const TOPOMARE_MFA_WHATSAPP_PURPOSE = 'TOPOMARE_LOGIN_OTP' as const;
 export const TOPOMARE_PASSWORD_RECOVERY_WHATSAPP_PURPOSE =
   'TOPOMARE_PASSWORD_RECOVERY_OTP' as const;
 export type TopomareMfaWhatsappPurpose =
   | typeof TOPOMARE_MFA_WHATSAPP_PURPOSE
-  | typeof TOPOMARE_PASSWORD_RECOVERY_WHATSAPP_PURPOSE;
+  | typeof TOPOMARE_PASSWORD_RECOVERY_WHATSAPP_PURPOSE
+  | typeof TOPOMARE_REGISTRATION_WHATSAPP_PURPOSE;
 export type TopomareMfaWhatsappLocale = 'pt-PT' | 'en';
 export const TOPOMARE_MFA_WHATSAPP_REQUEST_DEADLINE_MS = 4_500;
 export const TOPOMARE_MFA_WHATSAPP_MESSAGE_LIMIT_BYTES = 512;
@@ -44,6 +46,7 @@ const RECOVERY_IDEMPOTENCY_KEY_PATTERN = /^password-recovery-[A-Za-z0-9_-]{43}$/
 const BEARER_TOKEN_PATTERN = /^[\x21-\x7e]{16,4096}$/u;
 const FINGERPRINT_KEY_PATTERN = /^[A-Za-z0-9_-]{43,128}$/u;
 const MESSAGE_KEYS: Record<TopomareMfaWhatsappPurpose, string> = {
+  TOPOMARE_REGISTRATION_OTP: 'core.mfa.topomareRegistrationOtp',
   TOPOMARE_LOGIN_OTP: 'core.mfa.topomareLoginOtp',
   TOPOMARE_PASSWORD_RECOVERY_OTP: 'core.mfa.topomarePasswordRecoveryOtp'
 };
@@ -54,7 +57,8 @@ export const topomareMfaWhatsappRequestSchema = z.object({
   schemaVersion: z.literal(2),
   purpose: z.enum([
     TOPOMARE_MFA_WHATSAPP_PURPOSE,
-    TOPOMARE_PASSWORD_RECOVERY_WHATSAPP_PURPOSE
+    TOPOMARE_PASSWORD_RECOVERY_WHATSAPP_PURPOSE,
+    TOPOMARE_REGISTRATION_WHATSAPP_PURPOSE
   ]),
   locale: z.enum(['pt-PT', 'en']),
   recipient: z.string().regex(/^\+[1-9][0-9]{6,14}$/u),
@@ -88,6 +92,7 @@ export interface TopomareMfaWhatsappServiceOptions {
   i18n: Pick<I18nService, 'translator'>;
   audit: AuditLogger;
   releaseBinding: TopomareMfaReleaseBinding;
+  sensitiveMessages?: { register(input: { chatId: string; idempotencyKey: string; purpose: string }): Promise<void> } | undefined;
   resolveMessageSettings?: (() => Promise<unknown>) | undefined;
   now?: (() => Date) | undefined;
   monotonicNow?: (() => number) | undefined;
@@ -396,9 +401,12 @@ export class TopomareMfaWhatsappService {
         providerDeadlineMs, this.monotonicNow
       ));
       if (settings.otpCodeSeparate) {
-        const login = request.purpose === TOPOMARE_MFA_WHATSAPP_PURPOSE;
-        const key = `official.workspace-connector.otp.${login ? 'login' : 'recovery'}Explanation`;
-        explanation = (login ? settings.otpLoginExplanation : settings.otpRecoveryExplanation) || translate(key);
+        const purpose = request.purpose === TOPOMARE_MFA_WHATSAPP_PURPOSE ? 'login'
+          : request.purpose === TOPOMARE_REGISTRATION_WHATSAPP_PURPOSE ? 'registration' : 'recovery';
+        const key = `official.workspace-connector.otp.${purpose}Explanation`;
+        const configured = purpose === 'login' ? settings.otpLoginExplanation
+          : purpose === 'registration' ? settings.otpRegistrationExplanation : settings.otpRecoveryExplanation;
+        explanation = configured || translate(key);
         if (!explanation || explanation === key || explanation.includes(request.code)
           || Buffer.byteLength(explanation, 'utf8') > TOPOMARE_MFA_WHATSAPP_MESSAGE_LIMIT_BYTES || /[\0\r]/u.test(explanation)) {
           throw new Error('OTP explanation is unavailable.');
@@ -433,11 +441,26 @@ export class TopomareMfaWhatsappService {
       throw new TopomareMfaWhatsappHttpError(503, 'service_unavailable');
     }
 
+    const sendKey = `${providerIdempotencyPrefix(request.purpose)}:v2:${fingerprints.challengeHmac}`;
+    try {
+      // Persist the deterministic provider IDs before any external mutation. A send
+      // timeout or process crash must never leave an echo/replay without provenance.
+      if (!this.options.sensitiveMessages) throw new Error('Sensitive message provenance is unavailable.');
+      for (const idempotencyKey of [sendKey, ...(explanation ? [`${sendKey}:explanation`] : [])]) {
+        await runBeforeDeadline(() => this.options.sensitiveMessages!.register({
+          chatId: address.deliveryChatId, idempotencyKey, purpose: request.purpose
+        }), providerDeadlineMs, this.monotonicNow);
+      }
+    } catch {
+      await this.failClaim(claim.claimToken, fingerprints, 'FAILED', 'sensitive_provenance_unavailable', requestDeadlineMs);
+      throw new TopomareMfaWhatsappHttpError(503, 'service_unavailable');
+    }
     let result: OutboundSendResult;
     try {
       result = await runBeforeDeadline(
         () => this.options.transport.sendText(address.deliveryChatId, text, {
-          idempotencyKey: `${providerIdempotencyPrefix(request.purpose)}:v2:${fingerprints.challengeHmac}`,
+          idempotencyKey: sendKey,
+          sensitiveContent: 'authentication-code',
           requiredProviderId: 'whatsmeow',
           requiredRemoteChatId: address.deliveryChatId,
           waitForServerAck: true,
@@ -482,7 +505,8 @@ export class TopomareMfaWhatsappService {
         const budget = Math.min(this.options.config.sendTimeoutMs, Math.floor(providerDeadlineMs - this.monotonicNow()));
         if (budget < MINIMUM_PROVIDER_BUDGET_MS) throw new TopomareMfaWhatsappDeadlineError();
         const reply = await runBeforeDeadline(() => this.options.transport.sendText(address.deliveryChatId, explanation!, {
-          idempotencyKey: `${providerIdempotencyPrefix(request.purpose)}:v2:${fingerprints.challengeHmac}:explanation`,
+          idempotencyKey: `${sendKey}:explanation`,
+          sensitiveContent: 'authentication-code',
           requiredProviderId: 'whatsmeow', requiredRemoteChatId: address.deliveryChatId,
           quotePolicy: requiredQuotePolicy(result.messageId!, address.deliveryChatId, 'OTP explanation'),
           quotedMessageText: text,
@@ -629,12 +653,14 @@ interface DeliveryFingerprints {
 }
 
 function idempotencyPattern(purpose: TopomareMfaWhatsappPurpose): RegExp {
+  if (purpose === TOPOMARE_REGISTRATION_WHATSAPP_PURPOSE) return /^registration-[A-Za-z0-9_-]{43}$/u;
   return purpose === TOPOMARE_MFA_WHATSAPP_PURPOSE
     ? LOGIN_IDEMPOTENCY_KEY_PATTERN
     : RECOVERY_IDEMPOTENCY_KEY_PATTERN;
 }
 
 function providerIdempotencyPrefix(purpose: TopomareMfaWhatsappPurpose): string {
+  if (purpose === TOPOMARE_REGISTRATION_WHATSAPP_PURPOSE) return 'topomare-registration-otp';
   return purpose === TOPOMARE_MFA_WHATSAPP_PURPOSE
     ? 'topomare-login-otp'
     : 'topomare-password-recovery-otp';

@@ -1,3 +1,6 @@
+import type { TopomareBrowserRegistrationService } from '../../platform/integrations/topomareBrowserRegistration/service';
+import { registerTopomareBrowserRegistrationRoutes } from '../../platform/integrations/topomareBrowserRegistration/routes';
+import { registerChatArchiveWebRoute } from '../../platform/chatArchive/chatArchiveWebHttp';
 import cors from '@fastify/cors';
 import fastify, {
   type FastifyError,
@@ -99,6 +102,8 @@ export function createServer(input: {
   runtimeStatus?: (() => RuntimeStatus | Promise<RuntimeStatus>) | undefined;
   piwigoGalleryCallback?: PiwigoGalleryCallbackService | undefined;
   topomareRegistrationLink?: TopomareRegistrationLinkService | undefined;
+  topomareBrowserRegistration?: TopomareBrowserRegistrationService | undefined;
+  chatArchiveWeb?: Parameters<typeof registerChatArchiveWebRoute>[1] | undefined;
   topomareMfaWhatsapp?: TopomareMfaWhatsappService | undefined;
   topomareMfaWhatsappTransportReady?: (() => Promise<boolean>) | undefined;
 }) {
@@ -158,6 +163,8 @@ export function createServer(input: {
     );
   }
 
+  if (input.topomareBrowserRegistration) registerTopomareBrowserRegistrationRoutes(server, input.topomareBrowserRegistration);
+  if (input.chatArchiveWeb) registerChatArchiveWebRoute(server, input.chatArchiveWeb);
   return server;
 }
 

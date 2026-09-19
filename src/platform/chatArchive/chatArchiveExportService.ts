@@ -241,6 +241,25 @@ export class ChatArchiveExportService {
     private readonly pdfRenderer: ChatArchivePdfRenderer = renderPdfWithPuppeteer
   ) {}
 
+  /** Render an already authorized, sanitized selection. This path performs no archive
+   * selection or identity authorization and cannot broaden the supplied rows. */
+  async exportAuthorizedMessages(input: {
+    chatId: string; chatTitle: string; format: 'html' | 'pdf';
+    messages: ChatArchiveSearchResult[]; maxBytes?: number | undefined;
+  }): Promise<ChatArchiveExportDocument> {
+    const messages = input.messages.filter(isChatArchiveRowVisible);
+    const transcript = buildChatArchiveTranscript(messages).messages;
+    const coverage = buildExportCoverage({ totalMessageCount: messages.length, includedMessages: messages,
+      omittedMessageCount: 0, omittedRange: null, overflowStrategy: 'reject' });
+    const embeddedMedia = await this.embeddedMedia(messages, { imagesOnly: input.format === 'pdf', maxBytes: 16 * 1024 * 1024 });
+    return this.renderPreparedDocument({
+      renderInput: { format: input.format, chatTitle: input.chatTitle, chatId: input.chatId, actorWid: '',
+        generatedAt: new Date(), messageCount: messages.length, coverage, messages: transcript, embeddedMedia },
+      transcriptWithoutAvatars: transcript, avatarDataUrls: new Map(), primaryMessages: messages,
+      filename: `${safeFilename(input.chatTitle)}-archive.${input.format}`, maxBytes: input.maxBytes
+    });
+  }
+
   async exportChat(input: ChatArchiveExportInput): Promise<ChatArchiveExportDocument> {
     const truncateOldestToMaxBytes = input.maxBytes !== undefined
       && input.overflowStrategy === 'truncate_oldest';

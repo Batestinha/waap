@@ -130,8 +130,9 @@ type StartOptions struct {
 const healthDisplayNameFallbackTimeout = 250 * time.Millisecond
 
 type Server struct {
-	config Config
-	broker *Broker
+	sensitiveMessages sensitiveMessageRegistry
+	config            Config
+	broker            *Broker
 
 	mu                   sync.Mutex
 	container            *sqlstore.Container
@@ -420,16 +421,37 @@ func (s *Server) handleSendText(w http.ResponseWriter, r *http.Request) {
 		contextInfo.RemoteJID = nil
 	}
 	message := &waE2E.Message{Conversation: proto.String(request.Text)}
-	if contextInfo != nil {
+	if contextInfo != nil || request.URLPreview != nil {
 		message = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
 			Text:        proto.String(request.Text),
 			ContextInfo: contextInfo,
 		}}
 	}
+	if preview := request.URLPreview; preview != nil {
+		target, parseErr := url.Parse(preview.URL)
+		if parseErr != nil || target.Scheme != "https" || target.Host == "" || target.User != nil || len(preview.URL) > 2048 || len(preview.Title) == 0 || len(preview.Title) > 512 || len(preview.Description) > 2048 || !strings.Contains(request.Text, preview.URL) {
+			writeError(w, http.StatusBadRequest, "invalid native URL preview")
+			return
+		}
+		message.ExtendedTextMessage.MatchedText = proto.String(preview.URL)
+		message.ExtendedTextMessage.Title = proto.String(preview.Title)
+		message.ExtendedTextMessage.Description = proto.String(preview.Description)
+		message.ExtendedTextMessage.PreviewType = waE2E.ExtendedTextMessage_NONE.Enum()
+	}
 	extra, err := idempotentSendRequestExtra(chat, request.IdempotencyKey)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if request.SensitiveContent != "" {
+		if request.SensitiveContent != "authentication-code" || chat.Server == types.GroupServer || extra.ID == "" {
+			writeError(w, http.StatusBadRequest, "invalid sensitive send constraints")
+			return
+		}
+		if err := s.registerSensitiveSend(r.Context(), string(extra.ID)); err != nil {
+			writeError(w, http.StatusServiceUnavailable, "sensitive provenance unavailable")
+			return
+		}
 	}
 	if s.textSendDeadlineExpired(notAfter) {
 		writeCodedError(w, http.StatusConflict, "send_constraint_expired", "text send deadline expired before provider delivery")
@@ -2670,6 +2692,9 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 	case *events.LoggedOut:
 		s.publish(rpc.Event{Type: "disconnected", Reason: event.Reason.String()})
 	case *events.Message:
+		if s.sensitiveObservationExcluded(event) {
+			return
+		}
 		stateUpdate, isObjectStateUpdate, err := s.normalizeObjectStateUpdate(event)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "process incoming object state update: %v\n", err)
@@ -3511,6 +3536,13 @@ func (s *Server) storeHistorySync(event *events.HistorySync) {
 }
 
 func (s *Server) storeParsedHistoryMessages(messages []*events.Message) {
+	admitted := make([]*events.Message, 0, len(messages))
+	for _, message := range messages {
+		if !s.sensitiveObservationExcluded(message) {
+			admitted = append(admitted, message)
+		}
+	}
+	messages = admitted
 	// Poll creations and ordinary targets must be registered before decrypting
 	// updates. History bundles are not guaranteed to be ordered oldest-first.
 	for _, parsed := range messages {

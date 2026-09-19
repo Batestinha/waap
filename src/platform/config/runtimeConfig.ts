@@ -1,3 +1,4 @@
+import { chatArchiveWebConfigFromAppConfig } from '../chatArchive/chatArchiveWebConfig';
 import {
   closeSync,
   constants,
@@ -111,6 +112,10 @@ export const appConfigSchema = z.object({
   TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_ID: z.string().optional(),
   TOPOMARE_REGISTRATION_PROVISIONER_OIDC_AUDIENCE: z.string().optional(),
   TOPOMARE_REGISTRATION_PROVISIONER_OIDC_CLIENT_ID: z.string().optional(),
+  TOPOMARE_CHATARCHIVE_MODE: z.enum(['off', 'active']).default('off'),
+  TOPOMARE_CHATARCHIVE_PUBLIC_URL: optionalUrlString,
+  TOPOMARE_CHATARCHIVE_SERVICE_OIDC_CLIENT_ID: z.string().default(''),
+  TOPOMARE_CHATARCHIVE_SCOPE_IDS: commaSeparatedList,
   TOPOMARE_WABP_PROVIDER_NAMESPACE: z.string().optional().default(''),
   TOPOMARE_PIWIGO_PROVIDER_NAMESPACE: z.string().optional().default(''),
   PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE: z.string().optional().default(''),
@@ -149,6 +154,10 @@ export const appConfigSchema = z.object({
 
 export type AppConfig = Omit<
   z.infer<typeof appConfigSchema>,
+  | 'TOPOMARE_CHATARCHIVE_MODE'
+  | 'TOPOMARE_CHATARCHIVE_PUBLIC_URL'
+  | 'TOPOMARE_CHATARCHIVE_SERVICE_OIDC_CLIENT_ID'
+  | 'TOPOMARE_CHATARCHIVE_SCOPE_IDS'
   | 'WHATSAPP_SESSION_ID'
   | 'RUNTIME_BINDING_ID'
   | 'WA_BAILEYS_AUTH_PATH'
@@ -162,6 +171,10 @@ export type AppConfig = Omit<
   | 'EVENT_CALENDAR_PUBLICATION_MODE'
   | 'WORKSPACE_CONNECTOR_DELIVERY_POLL_ENABLED'
 > & {
+  TOPOMARE_CHATARCHIVE_MODE?: 'off' | 'active' | undefined;
+  TOPOMARE_CHATARCHIVE_PUBLIC_URL?: string | undefined;
+  TOPOMARE_CHATARCHIVE_SERVICE_OIDC_CLIENT_ID?: string | undefined;
+  TOPOMARE_CHATARCHIVE_SCOPE_IDS?: string[] | undefined;
   WHATSAPP_SESSION_ID: string;
   RUNTIME_BINDING_ID: string;
   WA_BAILEYS_AUTH_PATH?: string | undefined;
@@ -220,6 +233,10 @@ export const APP_CONFIG_ENV_BOOTSTRAP_KEYS = [
   'TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_ID',
   'TOPOMARE_REGISTRATION_PROVISIONER_OIDC_AUDIENCE',
   'TOPOMARE_REGISTRATION_PROVISIONER_OIDC_CLIENT_ID',
+  'TOPOMARE_CHATARCHIVE_MODE',
+  'TOPOMARE_CHATARCHIVE_PUBLIC_URL',
+  'TOPOMARE_CHATARCHIVE_SERVICE_OIDC_CLIENT_ID',
+  'TOPOMARE_CHATARCHIVE_SCOPE_IDS',
   'TOPOMARE_WABP_PROVIDER_NAMESPACE',
   'TOPOMARE_PIWIGO_PROVIDER_NAMESPACE',
   'PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE',
@@ -261,6 +278,7 @@ export function parseAppConfigEnv(env: NodeJS.ProcessEnv): AppConfig {
 
 export function parseAppConfigInput(input: Record<string, unknown>): AppConfig {
   const parsed = appConfigSchema.parse(input);
+  chatArchiveWebConfigFromAppConfig(parsed);
   const whatsAppSessionId = parsed.WHATSAPP_SESSION_ID.trim() || parsed.WHATSAPP_ACCOUNT_ID;
   const runtimeBindingId = parsed.RUNTIME_BINDING_ID.trim() || whatsAppSessionId;
   const topomareWabpGalleryServiceOidcClientSecret = readStrictDeploymentSecretFile(

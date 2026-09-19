@@ -1,6 +1,7 @@
 import { ChatArchiveSkipReason, ChatArchiveScopePolicy, ChatArchivePolicy, ChatArchiveReplayResult } from '../../../packages/plugin-sdk/src/archive-policy';
 export { type ChatArchiveSkipReason, type ChatArchiveScopePolicy, type ChatArchivePolicy, type ChatArchiveReplayResult } from '../../../packages/plugin-sdk/src/archive-policy';
 import { createHash, randomUUID } from 'node:crypto';
+import { SensitiveMessageSuppressionService } from './sensitiveMessageSuppression';
 import { ChatContext as PrismaChatContext, EnrollmentStatus, Prisma, ScopeKind, type PrismaClient, type Scope } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import {
@@ -235,6 +236,8 @@ export interface ChatArchiveMessageSelectionMetrics {
 
 interface ChatArchiveMessageDetailFilter {
   chatId: string;
+  /** Maximum event-state time for a separately authorized historical selection. */
+  stateAsOf?: Date | undefined;
   includeExpired?: boolean | undefined;
   includeCommunityRootGroups?: boolean | undefined;
   now?: Date | undefined;
@@ -459,6 +462,7 @@ const MISSING_OBJECT_STATE_TARGET_RETRY_MS = 24 * 60 * 60 * 1_000;
 
 export class ChatArchiveService {
   private readonly mediaStore: ChatArchiveMediaStore;
+  private readonly sensitiveMessages: SensitiveMessageSuppressionService;
   private readonly runtimeBindingId: string;
   private readonly archiveShadowStore: Pick<TransportAdapter, 'deleteArchiveShadows'> | undefined;
   private readonly identityAddresses: Pick<IdentityAddressService, 'contactLookupAddresses' | 'resolveStableIdentity'>;
@@ -471,6 +475,7 @@ export class ChatArchiveService {
     this.mediaStore = options.mediaStore ?? new LocalChatArchiveMediaStore();
     this.runtimeBindingId = resolveRuntimeBindingId(options.runtimeBindingId, whatsAppAccountId);
     this.archiveShadowStore = options.archiveShadowStore;
+    this.sensitiveMessages = new SensitiveMessageSuppressionService(db, this.runtimeBindingId, this.whatsAppAccountId);
     this.identityAddresses = options.identityAddresses ?? new IdentityAddressService(db);
   }
 
@@ -479,6 +484,7 @@ export class ChatArchiveService {
     policy: ChatArchivePolicy = {},
     options: ChatArchiveMessageOptions = {}
   ): Promise<ChatArchiveEligibleWriteResult> {
+    if (!await this.sensitiveMessages.sanitize(message)) return skipped(message, 'redacted-message');
     const archiveAllManagedGroups = policy.archiveAllManagedGroups !== false;
     const boundScopeIds = uniqueStrings(policy.scopeIds ?? []);
     if (message.context === 'group' && boundScopeIds.length === 0 && !archiveAllManagedGroups) {
@@ -894,6 +900,7 @@ export class ChatArchiveService {
     message: NormalizedMessage,
     options: ChatArchiveMessageOptions = {}
   ): Promise<ChatArchiveWriteResult> {
+    if (!await this.sensitiveMessages.sanitize(message)) return skipped(message, 'redacted-message');
     const bodyText = archiveBodyText(message);
     const searchText = archiveSearchText(message, bodyText);
 
@@ -1474,6 +1481,15 @@ export class ChatArchiveService {
     }));
   }
 
+  private async sensitiveMessageExclusion(): Promise<Prisma.WaMessageSearchDocumentWhereInput> {
+    const suppressed = await this.sensitiveMessages.suppressedProviderIds();
+    if (suppressed.size === 0) return {};
+    return { message: { is: { NOT: { OR: [...suppressed].flatMap(providerMessageId => [
+      { waMsgId: { contains: providerMessageId } },
+      { reply: { is: { targetWaMsgId: { contains: providerMessageId } } } }
+    ]) } } } };
+  }
+
   private async searchWhere(
     input: ChatArchiveSearchInput
   ): Promise<Prisma.WaMessageSearchDocumentWhereInput | null> {
@@ -1493,6 +1509,7 @@ export class ChatArchiveService {
         searchPredicate(query, input.mode ?? 'literal'),
         communityRootExclusion,
         expirationPredicate(input),
+        await this.sensitiveMessageExclusion(),
         ...(chatIdFilter.kind === 'some' ? [{ chatId: { in: chatIdFilter.chatIds } }] : []),
         ...(input.authorWid ? [{ authorWid: input.authorWid }] : []),
         ...(input.mentionedWid ? [{ mentions: { some: { mentionedWid: input.mentionedWid } } }] : []),
@@ -1622,7 +1639,7 @@ export class ChatArchiveService {
     if (!row) {
       return null;
     }
-    const [result] = await this.withAuthorIdentities([toSearchResult(row)], input.now ?? new Date());
+    const [result] = await this.withAuthorIdentities([toSearchResult(row)], input.stateAsOf ?? input.now ?? new Date());
     return result ?? null;
   }
 
@@ -1662,6 +1679,7 @@ export class ChatArchiveService {
       AND: [
         communityRootExclusion,
         expirationPredicate(input),
+        await this.sensitiveMessageExclusion(),
         ...(options.excludeHidden === true || input.excludeHidden === true
           ? [{
               message: {
@@ -1911,6 +1929,7 @@ export class ChatArchiveService {
       redactedAt: null,
       AND: [
         expirationPredicate(input),
+        await this.sensitiveMessageExclusion(),
         ...(requestedChatIds.length > 0 ? [{ chatId: { in: requestedChatIds } }] : [])
       ]
     };
@@ -2258,6 +2277,7 @@ export class ChatArchiveService {
         runtimeBindingId: this.runtimeBindingId,
         redactedAt: null,
         storageKey: { not: null },
+        message: { is: { searchDocument: { is: await this.sensitiveMessageExclusion() } } },
         OR: [
           { expiresAt: null },
           { expiresAt: { gt: now } }

@@ -429,5 +429,9 @@
   "language.reloadedAll": "Catálogos de idioma em runtime recarregados para as localizações: {locales}.",
   "language.reloadedAllForLocale": "Foram recarregados todos os catálogos de idioma em runtime. O recarregamento específico por localidade para {locale} não é suportado; localizações ativas: {locales}.",
   "language.reloadFailed": "A recarga do catálogo de idioma falhou: {reason}. Os catálogos de runtime anteriores foram preservados.",
-  "language.builtInSource": "integrado"
+  "language.builtInSource": "integrado",
+  "mfa.topomareRegistrationOtp": "Código de registo de Topo & Maré: {code}\n\nExpira em 5 minutos. Se não pediste este código, ignora esta mensagem.",
+  "archive.webNotice": "Também podes consultar as conversas disponíveis para ti no Arquivo de Conversas de Topo & Maré: {archiveUrl}",
+  "archive.webNoticeTitle": "Arquivo de Conversas de Topo & Maré",
+  "archive.webNoticeDescription": "Consulta o histórico dos grupos e as tuas conversas pessoais disponíveis."
 }

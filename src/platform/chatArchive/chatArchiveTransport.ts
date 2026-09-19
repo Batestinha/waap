@@ -66,6 +66,7 @@ class ChatArchiveTransportCapture {
   ) {}
 
   async sendText(chatId: string, text: string, sendOptions?: SendTextOptions): Promise<OutboundSendResult> {
+    if (sendOptions?.sensitiveContent) return this.transport.sendText(chatId, text, sendOptions);
     let lastResult: OutboundSendResult = {};
     const chunks = splitTransportText(text);
     for (const [index, chunk] of chunks.entries()) {

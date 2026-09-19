@@ -17,6 +17,14 @@ const SELECTED_AT = new Date('2026-09-01T10:00:00.000Z');
 const SENT_AT = new Date('2026-09-01T10:00:00.125Z');
 
 describe('OutboxService delivery selection', () => {
+  it('restores a persisted native preview together with the stable send and quote', async () => {
+    const urlPreview = { url: 'https://chatarchive.topomare.de', title: 'Archive', description: 'Your history' };
+    const row = outboxRow({ payloadJson: { kind: 'text', text: urlPreview.url, idempotencyKey: 'notice', quotedMessageId: 'origin', urlPreview } });
+    const transport = transportMock();
+    await outboxService(sendDb(row)).sendNext(transport);
+    expect(transport.sendText).toHaveBeenCalledWith(row.chatId, urlPreview.url, { idempotencyKey: 'notice', quotedMessageId: 'origin', urlPreview });
+  });
+
   it('prefers interactive output over an older background row', async () => {
     const background = outboxRow({
       id: 'background-old',

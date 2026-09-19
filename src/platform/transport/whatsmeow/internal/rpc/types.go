@@ -69,7 +69,15 @@ type GroupMention struct {
 	GroupSubject string `json:"groupSubject"`
 }
 
+type URLPreview struct {
+	URL         string `json:"url"`
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+}
+
 type SendTextRequest struct {
+	SensitiveContent  string         `json:"sensitiveContent,omitempty"`
+	URLPreview        *URLPreview    `json:"urlPreview,omitempty"`
 	ChatID            string         `json:"chatId"`
 	Text              string         `json:"text"`
 	IdempotencyKey    string         `json:"idempotencyKey,omitempty"`

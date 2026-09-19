@@ -569,3 +569,41 @@ Topo & Maré account admission uses the private registration-link service's
 Workspace connector membership hook reads authoritative whatsmeow snapshots;
 transport failures stop membership publication instead of refreshing cached
 membership timestamps. Account acceptance remains owned by the Platform Hub.
+
+
+### Browser registration and authenticated Chat Archive
+
+The private OIDC endpoints `/v1/internal/topomare-registration/membership` and
+`/v1/internal/topomare-registration/otp` use the existing registration provisioner
+client and `topomare-api` audience. OTP delivery requires the configured MFA
+receiver and release readiness, a known exact WhatsApp identity, and current
+WhatsApp membership in a scope whose Workspace Connector enables
+`account.registration.v1`. Registration uses the same sensitive acknowledgement,
+rate-limit and idempotency receipt service as sign-in and recovery. Code and
+explanation provenance is stored before sending; transport history, echoes and
+quoted copies are excluded from the archive without storing code bytes.
+Before HTTP startup, retained login and recovery receipts are matched against
+exact historical WhatsApp message IDs and quote targets. Only proven matches
+receive durable suppression markers; ordinary numeric messages remain visible.
+Startup logs unresolved receipt counts without message contents, and later
+private capture/replay can recognize an old address from the same receipt keys.
+
+The separate archive reader `/v1/internal/topomare-chatarchive/read` requires
+`TOPOMARE_CHATARCHIVE_MODE=active`, `TOPOMARE_OIDC_ISSUER`, a dedicated
+`TOPOMARE_CHATARCHIVE_SERVICE_OIDC_CLIENT_ID` with audience `wabp-chatarchive`,
+explicit `TOPOMARE_CHATARCHIVE_SCOPE_IDS`, and canonical HTTPS
+`TOPOMARE_CHATARCHIVE_PUBLIC_URL` (normally `https://chatarchive.topomare.de`).
+Apply the additive archive migration before activation. Startup backfills durable
+scope provenance from existing links and audit evidence; unresolved chats remain
+inaccessible through the web reader. Current membership is checked against
+whatsmeow for every read, alongside the verified central subject link.
+
+When enabled, every valid `/chatarchive` invocation queues one additional private
+notice, including when the legacy archive inventory is empty. Configure its
+account template in the archive controls or override it in each scope's archive
+settings. Both use the shared template builder with `{archiveUrl}`, `{scopeName}`
+and `{userDisplayName}`; missing or ambiguous scope uses the account default.
+Blank text uses the localized default, and the canonical URL is always included
+with a native WhatsApp link preview. The account URL control can override the
+deployment URL. Notice delivery uses the durable interactive outbox and does not
+interrupt the existing archive flow on failure.

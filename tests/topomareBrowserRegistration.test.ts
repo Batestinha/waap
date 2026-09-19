@@ -1,0 +1,86 @@
+import Fastify from 'fastify';
+import { describe, expect, it, vi } from 'vitest';
+import { TopomareBrowserRegistrationService } from '../src/platform/integrations/topomareBrowserRegistration/service';
+import { registerTopomareBrowserRegistrationRoutes } from '../src/platform/integrations/topomareBrowserRegistration/routes';
+import { PiwigoGalleryCallbackAuthenticationError } from '../src/platform/integrations/piwigoGalleryCallback/tokenVerifier';
+
+const principal = { audience: 'topomare-api', issuer: 'https://auth.topomare.pt/realms/topomare', clientId: 'provisioner', subject: 'machine' };
+const config = { ...principal, audience: 'topomare-api', providerNamespace: 'wabp' };
+const body = { schemaVersion: 1, idempotencyKey: 'otp:draft:1', draftId: 'draft', whatsappNumber: '+351900000001', code: '01234567', locale: 'pt-PT', expiresAt: '2026-09-19T12:05:00.000Z' };
+function fixture(scopes = [{ installationId: 'installation', scopeId: 'scope', label: 'Coast' }], ready = true) {
+  const process = vi.fn(async () => undefined);
+  const membership = vi.fn(async () => scopes);
+  const service = new TopomareBrowserRegistrationService({ config, tokenVerifier: {
+    authenticateAuthorizationHeader: async (header: string | undefined) => { if (header !== 'Bearer provisioner') throw new PiwigoGalleryCallbackAuthenticationError(); return principal; }
+  } as never, identities: { resolveSensitiveStableIdentityReference: async () => ({ identityId: 'identity', phoneNumber: '351900000001', deliveryChatId: '123@lid' }) as never },
+    isKnownContact: async () => true, eligibleScopes: membership,
+    otp: { process, beginRequestDeadline: () => 4500, releaseReadiness: () => ({}), transportReadyBeforeDeadline: async () => ready } as never,
+    transportReady: async () => ready, now: () => new Date('2026-09-19T12:00:00.000Z')
+  });
+  const server = Fastify({ logger: false });
+  registerTopomareBrowserRegistrationRoutes(server, service);
+  return { service, server, process, membership };
+}
+
+describe('private browser registration routes', () => {
+  it('rejects readiness probes when the linked transport is unavailable without reading membership or sending', async () => {
+    const h = fixture([], false);
+    try {
+      for (const operation of ['membership', 'otp']) {
+        const response = await h.server.inject({ method: 'POST', url: `/v1/internal/topomare-registration/${operation}`,
+          headers: { authorization: 'Bearer provisioner', 'idempotency-key': 'browser-registration-readiness-v1' }, payload: { schemaVersion: 0 } });
+        expect(response.statusCode).toBe(503);
+        expect(response.json()).toEqual({ error: 'service_unavailable' });
+      }
+      expect(h.membership).not.toHaveBeenCalled();
+      expect(h.process).not.toHaveBeenCalled();
+    } finally { await h.server.close(); }
+  });
+
+  it('answers authenticated readiness probes before any identity lookup or delivery', async () => {
+    const h = fixture();
+    try {
+      for (const operation of ['membership', 'otp']) {
+        const response = await h.server.inject({ method: 'POST', url: `/v1/internal/topomare-registration/${operation}`,
+          headers: { authorization: 'Bearer provisioner', 'idempotency-key': 'browser-registration-readiness-v1' }, payload: { schemaVersion: 0 } });
+        expect(response.statusCode).toBe(400);
+        expect(response.json()).toEqual({ error: 'invalid_request' });
+      }
+      expect(h.membership).not.toHaveBeenCalled();
+      expect(h.process).not.toHaveBeenCalled();
+    } finally { await h.server.close(); }
+  });
+
+  it('returns fresh authoritative memberships only to the provisioner identity', async () => {
+    const h = fixture();
+    try {
+      const denied = await h.server.inject({ method: 'POST', url: '/v1/internal/topomare-registration/membership', payload: { schemaVersion: 1, whatsappNumber: body.whatsappNumber } });
+      expect(denied.statusCode).toBe(401);
+      expect(h.membership).not.toHaveBeenCalled();
+      const allowed = await h.server.inject({ method: 'POST', url: '/v1/internal/topomare-registration/membership', headers: { authorization: 'Bearer provisioner' }, payload: { schemaVersion: 1, whatsappNumber: body.whatsappNumber } });
+      expect(allowed.statusCode).toBe(200);
+      expect(allowed.headers['cache-control']).toBe('no-store');
+      expect(allowed.json()).toMatchObject({ identityId: 'identity', providerNamespace: 'wabp', capturedAt: '2026-09-19T12:00:00.000Z', scopes: [{ scopeId: 'scope' }] });
+    } finally { await h.server.close(); }
+  });
+  it('delivers through the existing sensitive receipt service and returns only a safe acknowledgement', async () => {
+    const h = fixture();
+    try {
+      const result = await h.server.inject({ method: 'POST', url: '/v1/internal/topomare-registration/otp', headers: { authorization: 'Bearer provisioner', 'idempotency-key': body.idempotencyKey }, payload: body });
+      expect(result.statusCode).toBe(200);
+      expect(result.json()).toEqual({ schemaVersion: 1, deliveryStatus: 'sent', sensitive: true, archiveExcluded: true });
+      expect(h.process).toHaveBeenCalledWith(expect.objectContaining({ purpose: 'TOPOMARE_REGISTRATION_OTP', recipient: body.whatsappNumber }), expect.stringMatching(/^registration-[A-Za-z0-9_-]{43}$/u), 4500, 'TOPOMARE_REGISTRATION_OTP');
+      expect(result.body).not.toContain(body.code);
+    } finally { await h.server.close(); }
+  });
+  it('rejects expired or changed idempotency requests and membership loss before delivery', async () => {
+    const h = fixture([]);
+    try {
+      await expect(h.service.deliver(body, 'different', principal)).rejects.toMatchObject({ statusCode: 400 });
+      await expect(h.service.deliver({ ...body, expiresAt: '2026-09-19T11:59:59.000Z' }, body.idempotencyKey, principal)).rejects.toMatchObject({ statusCode: 400 });
+      await expect(h.service.deliver(body, body.idempotencyKey, principal)).rejects.toMatchObject({ statusCode: 403 });
+      await expect(h.service.membership({ schemaVersion: 1, whatsappNumber: body.whatsappNumber }, { ...principal, clientId: 'other' })).rejects.toMatchObject({ statusCode: 403 });
+      expect(h.process).not.toHaveBeenCalled();
+    } finally { await h.server.close(); }
+  });
+});

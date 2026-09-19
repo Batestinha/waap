@@ -313,6 +313,13 @@ export class IdentityAddressService {
     );
   }
 
+  /** Private archive addresses proven by persisted identity evidence only. */
+  async privateArchiveChatIds(identityId: string): Promise<string[]> {
+    const identity = await this.identities.findById(identityId.trim());
+    if (!identity) return [];
+    return normalizedAliases([identity.wid, ...identity.aliases.map(alias => alias.wid)]).filter(isPrivateWid);
+  }
+
   /**
    * Resolve many already-persisted addresses without probing WhatsApp or
    * mutating identity state. This is the bounded read path for optional UI

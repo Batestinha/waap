@@ -1,3 +1,4 @@
+import { CHAT_ARCHIVE_NOTICE_TEMPLATE_UI } from '../../chatArchive/chatArchiveNoticeTemplate';
 import { WABS_OFFICIAL_REGISTRY_URL } from '../../pluginRuntime/manager/wabsOfficialRegistry';
 import { defineControl } from './define';
 import type { ControlDescriptor, ControlSchemaMetadata, ControlUiHint } from './types';
@@ -296,6 +297,7 @@ export const RUNTIME_BINDING_CONFIG_CONTROL_KEYS = [
 ] as const;
 
 export const CHAT_ARCHIVE_CONTROL_PATHS = [
+  'noticeTemplate',
   'archiveAllManagedGroups',
   'archivePrivateChats',
   'communityMemberAccess',
@@ -376,6 +378,8 @@ export const builtinControls: ControlDescriptor[] = [
   runtimeBindingConfigControl({ key: 'PLUGIN_MAX_PACKAGE_BYTES', description: 'Maximum accepted plugin package size.', order: 210, schema: { type: 'number', unit: 'bytes', min: 1, max: 1073741824 }, ui: { widget: 'number' }, defaultValue: 52428800, domain: 'plugins', section: 'Plugin Runtime' }),
   runtimeBindingConfigControl({ key: 'START_ON_OPERATOR_CONSOLE_BOOT', label: 'Start on console boot', description: 'Start this account when the operator console starts.', order: 230, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'container-runtime', section: 'Container Runtime' }),
 
+  runtimeSetting({ id: 'runtime.chatArchive.noticeUrl', key: 'chatArchive.notice', path: 'archiveUrl', domain: 'chat-archive', section: 'Private archive notice', label: 'Archive application URL', description: 'Canonical HTTPS address included in the private /chatarchive notice.', order: 1, schema: { type: 'string', format: 'url' }, ui: { widget: 'text' }, defaultValue: '' }),
+  runtimeSetting({ id: 'runtime.chatArchive.noticeTemplate', key: 'chatArchive.policy', path: 'noticeTemplate', domain: 'chat-archive', section: 'Private archive notice', label: 'Private archive notice', description: 'Account default. Leave blank for localized text. Scope overrides use the same template variables; the archive URL is always included.', order: 2, schema: { type: 'string', max: 4000 }, ui: CHAT_ARCHIVE_NOTICE_TEMPLATE_UI, defaultValue: '' }),
   runtimeSetting({ id: 'runtime.chatArchive.archiveAllManagedGroups', key: 'chatArchive.policy', path: 'archiveAllManagedGroups', domain: 'chat-archive', section: 'Chat Archive Policy', label: 'Turn on chat archiving for all group scopes', description: 'Automatically archive every enrolled managed group. When enabled, this overrides scope-level archive toggles that are turned off.', order: 10, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
   runtimeSetting({ id: 'runtime.chatArchive.archivePrivateChats', key: 'chatArchive.policy', path: 'archivePrivateChats', domain: 'chat-archive', section: 'Chat Archive Policy', label: 'Turn on chat archiving for private chats', description: 'Automatically archive eligible private chats with the bot. Bot messages and commands still follow their separate include flags.', order: 12, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
   runtimeSetting({ id: 'runtime.chatArchive.communityMemberAccess', key: 'chatArchive.policy', path: 'communityMemberAccess', domain: 'chat-archive', section: 'Chat Archive Policy', label: 'Turn on community member access for all managed community scopes', description: 'Allow current community members to view and export child-group archives. When enabled, this overrides scope-level member-access toggles that are turned off.', order: 15, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
@@ -413,6 +417,10 @@ export const builtinControls: ControlDescriptor[] = [
   internalBootstrapEnv({ key: 'TOPOMARE_WABP_GALLERY_CALLBACK_OIDC_AUDIENCE', reason: 'Exact audience accepted only by the Piwigo Gallery callback receiver.', order: 964 }),
   internalBootstrapEnv({ key: 'TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_ID', reason: 'Exact Piwigo service client accepted only by the Gallery callback receiver.', order: 965 }),
   internalBootstrapEnv({ key: 'TOPOMARE_REGISTRATION_PROVISIONER_OIDC_AUDIENCE', reason: 'Exact Topomare API audience accepted only for registration federated-link provisioning.', order: 965.1 }),
+  internalBootstrapEnv({ key: 'TOPOMARE_CHATARCHIVE_MODE', reason: 'Deployment gate for the authenticated archive application and private command notice.', order: 965.3, schema: { type: 'enum', enum: enumOptions(['off', 'active']) }, defaultValue: 'off' }),
+  internalBootstrapEnv({ key: 'TOPOMARE_CHATARCHIVE_PUBLIC_URL', reason: 'Canonical HTTPS origin of the archive application, required when active.', order: 965.4, schema: { type: 'string', format: 'url' } }),
+  internalBootstrapEnv({ key: 'TOPOMARE_CHATARCHIVE_SERVICE_OIDC_CLIENT_ID', reason: 'Dedicated archive BFF service client with the wabp-chatarchive audience.', order: 965.5 }),
+  internalBootstrapEnv({ key: 'TOPOMARE_CHATARCHIVE_SCOPE_IDS', reason: 'Explicit account scope allowlist for the archive application.', order: 965.6, schema: { type: 'array', items: { type: 'string' } } }),
   internalBootstrapEnv({ key: 'TOPOMARE_REGISTRATION_PROVISIONER_OIDC_CLIENT_ID', reason: 'Dedicated Topomare registration provisioner client accepted by the federated-link boundary.', order: 965.2 }),
   internalBootstrapEnv({ key: 'TOPOMARE_WABP_PROVIDER_NAMESPACE', reason: 'Stable Topomare provider namespace assigned to this WABP deployment.', order: 966 }),
   internalBootstrapEnv({ key: 'TOPOMARE_PIWIGO_PROVIDER_NAMESPACE', reason: 'Stable Topomare provider namespace expected from the target Piwigo deployment.', order: 967 }),

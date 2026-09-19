@@ -14,7 +14,7 @@ const USER_IDENTITY_ID = 'identity-user';
 const MEMBER_IDENTITY_ID = 'identity-member';
 
 describe('I18nService', () => {
-  it('ships login and recovery OTP messages in both Hub locales', () => {
+  it('ships login, recovery, and registration OTP messages in both Hub locales', () => {
     const i18n = new I18nService();
 
     expect(i18n.translator('en')(
@@ -24,7 +24,11 @@ describe('I18nService', () => {
     expect(i18n.translator('pt-PT')(
       'core.mfa.topomareLoginOtp',
       { code: '76543210' }
-    )).toContain('Código de início de sessão no Topomare: 76543210');
+    )).toContain('Código de início de sessão em Topo & Maré: 76543210');
+    expect(i18n.translator('pt-PT')('core.mfa.topomareRegistrationOtp', { code: '01234567' }))
+      .toContain('Código de registo de Topo & Maré: 01234567');
+    expect(i18n.translator('en')('core.mfa.topomareRegistrationOtp', { code: '01234567' }))
+      .toContain('Topo & Maré registration code: 01234567');
   });
 
   it('installs a local language pack directory and uses its catalog', async () => {
@@ -205,7 +209,9 @@ describe('I18nService', () => {
 
     await installer.installFromDirectory(sourcePath);
     await writeFile(path.join(sourcePath, 'core.json'), JSON.stringify({
-      'router.unknownCommand': 'Comando atualizado.'
+      'router.unknownCommand': 'Comando atualizado.',
+      'mfa.topomareRegistrationOtp': 'Código de registo: {code}',
+      'archive.webNotice': 'Abre o Arquivo de Conversas: {archiveUrl}'
     }), 'utf8');
 
     const runtime = new I18nService({ db });
@@ -213,6 +219,9 @@ describe('I18nService', () => {
     await runtime.loadInstalledLanguagePacks();
 
     expect(runtime.translate('pt', 'core.router.unknownCommand')).toBe('Comando atualizado.');
+    expect(runtime.translate('pt', 'core.mfa.topomareRegistrationOtp', { code: '01234567' })).toBe('Código de registo: 01234567');
+    expect(runtime.translate('pt', 'core.archive.webNotice', { archiveUrl: 'https://chatarchive.topomare.de' }))
+      .toBe('Abre o Arquivo de Conversas: https://chatarchive.topomare.de');
   });
 
   it('can refresh source-backed language pack rows across accounts during startup', async () => {

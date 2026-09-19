@@ -24,6 +24,25 @@ import { MockTransportAdapter, type NormalizedMessage } from './support/transpor
 const ACTOR_WID = '351900000001@c.us';
 
 describe('chat archive commands', () => {
+  it('queues a private notice for valid empty invocations and keeps the legacy empty result', async () => {
+    const harness = createHarness({ chats: [] });
+    const sendForInvocation = vi.fn(async () => undefined);
+    const router = registeredRouter({ ...harness.services, notice: { sendForInvocation } } as never);
+    await expect(route(router, new MockTransportAdapter(), '/chatarchive')).resolves.toMatchObject({
+      response: { kind: 'text', text: 'No archived chats are available to you.' }
+    });
+    expect(sendForInvocation).toHaveBeenCalledOnce();
+    await route(router, new MockTransportAdapter(), '/chatarchive invalid');
+    expect(sendForInvocation).toHaveBeenCalledOnce();
+  });
+
+  it('continues the private archive flow when the independent notice fails', async () => {
+    const harness = createHarness();
+    const router = registeredRouter({ ...harness.services, notice: { sendForInvocation: async () => { throw new Error('unavailable'); } } } as never);
+    await route(router, new MockTransportAdapter(), '/chatarchive');
+    expect(harness.flow.startFlowForIdentity).toHaveBeenCalledOnce();
+  });
+
   it('registers one argument-free /chatarchive route and removes the legacy search command', async () => {
     const harness = createHarness();
     const router = registeredRouter(harness.services);

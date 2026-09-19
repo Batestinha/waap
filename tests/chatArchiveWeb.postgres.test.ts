@@ -1,0 +1,205 @@
+import { randomUUID } from 'node:crypto';
+import { PrismaClient } from '@prisma/client';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { ChatArchiveWebService } from '../src/platform/chatArchive/chatArchiveWebService';
+import { ChatArchiveService } from '../src/platform/chatArchive/chatArchiveService';
+import { ChatArchiveExportService } from '../src/platform/chatArchive/chatArchiveExportService';
+import { ChatArchiveAccessService } from '../src/platform/chatArchive/chatArchiveAccessService';
+import { backfillChatArchiveScopeHistory } from '../src/platform/chatArchive/chatArchiveScopeHistory';
+import { chatArchiveWebMessagesSchema, chatArchiveWebChatsSchema } from '../src/platform/chatArchive/chatArchiveWebContracts';
+import { backfillLegacySensitiveMessages, sensitiveProviderMessageId } from '../src/platform/chatArchive/sensitiveMessageSuppression';
+import { PrismaTopomareMfaWhatsappReceiptStore } from '../src/platform/integrations/topomareMfaWhatsapp/receiptStore';
+
+const url = process.env.WABP_ARCHIVE_POSTGRES_TEST_DATABASE_URL;
+const database = url ? describe : describe.skip;
+const issuer = 'https://id.example/realms/topomare';
+const past = new Date('2020-01-01T00:00:00.000Z');
+const now = new Date('2040-01-01T00:00:00.000Z');
+database('archive scope and read isolation with PostgreSQL', () => {
+  let db: PrismaClient;
+  const accounts: string[] = [];
+  beforeAll(() => { db = new PrismaClient({ datasourceUrl: url! }); });
+  afterAll(async () => {
+    for (const id of accounts) {
+      await db.waChatArchiveScopeLink.deleteMany({ where: { whatsAppAccountId: id } });
+      await db.sensitiveMessageSuppression.deleteMany({ where: { runtimeBindingId: id } });
+      await db.topomareMfaWhatsappReceipt.deleteMany({ where: { whatsAppAccountId: id } });
+      await db.topomareMfaWhatsappRateWindow.deleteMany({ where: { whatsAppAccountId: id } });
+      await db.whatsAppAccount.delete({ where: { id } });
+    }
+    await db.$disconnect();
+  });
+  async function fixture() {
+    const id = `test-${randomUUID()}`; accounts.push(id);
+    const identity = await db.waIdentity.create({ data: { wid: `${id}@c.us`, displayName: 'Verified person', aliases: { create: { wid: `${id}@lid` } } } });
+    await db.whatsAppAccount.create({ data: { id, sessions: { create: { id, localAuthPath: `/unused/${id}` } } } });
+    await db.runtimeBinding.create({ data: { id, whatsAppAccountId: id, whatsAppSessionId: id } });
+    const actor = { issuer, subject: id, topomareUserId: randomUUID() };
+    await db.federatedSubjectLink.create({ data: { ...actor, identityId: identity.id, verifiedAt: past } });
+    const scope = await db.scope.create({ data: { whatsAppAccountId: id, kind: 'COMMUNITY_LIKE', name: 'My community', pluginInstances: { create: { pluginId: 'official.workspace-connector', enabled: true } } } });
+    const memberGroup = await db.groupRegistry.create({ data: { runtimeBindingId: id, chatId: `${id}-member@g.us`, displayName: 'Current membership', enrollmentStatus: 'ENROLLED', scopes: { create: { scopeId: scope.id } } } });
+    const membership = await db.identityAccessRecord.create({ data: { runtimeBindingId: id, identityId: identity.id, plane: 'GROUP_MEMBER', sourceKind: 'MANAGED_GROUP_MEMBER', groupId: memberGroup.id, active: true } });
+    const group = await db.groupRegistry.create({ data: { runtimeBindingId: id, chatId: `${id}-archive@g.us`, displayName: 'History', enrollmentStatus: 'ENROLLED', scopes: { create: { scopeId: scope.id } } } });
+    const chat = await db.waChat.create({ data: { runtimeBindingId: id, chatId: group.chatId, context: 'GROUP', displayName: 'History', groupId: group.id } });
+    const buffers = new Map<string, Buffer>();
+    const archive = new ChatArchiveService(db, id, { runtimeBindingId: id, mediaStore: { read: async key => buffers.get(key) ?? null, write: async () => 'unused', delete: async () => {} } });
+    const exporter = new ChatArchiveExportService(archive, new ChatArchiveAccessService(db, id, id));
+    const service = new ChatArchiveWebService({ db, archive, exporter, whatsAppAccountId: id, runtimeBindingId: id, issuer, allowedScopeIds: [scope.id], now: () => now });
+    const request = (extra: object) => ({ schemaVersion: 1, actor, selection: { scopeId: scope.id }, chatId: chat.id, ...extra });
+    async function message(input: { chatId?: string; text: string; timestamp?: Date; waMsgId?: string; reply?: string }) {
+      const waMsgId = input.waMsgId ?? randomUUID();
+      const stored = await db.waMessage.create({ data: { runtimeBindingId: id, chatId: input.chatId ?? chat.chatId, authorWid: identity.wid, waMsgId, timestamp: input.timestamp ?? past, messageType: 'chat', ...(input.reply ? { reply: { create: { targetWaMsgId: input.reply, targetBodyText: 'UNAUTHORIZED QUOTE SNAPSHOT' } } } : {}) } });
+      return db.waMessageSearchDocument.create({ data: { waMessageId: stored.id, runtimeBindingId: id, chatId: input.chatId ?? chat.chatId, authorWid: identity.wid, timestamp: input.timestamp ?? past, messageType: 'chat', bodyText: input.text, searchText: input.text, bodyLength: input.text.length } });
+    }
+    return { id, actor, identity, scope, membership, group, chat, buffers, service, request, message };
+  }
+
+  it('preserves detached/deleted history and filters later ownership before search, counts and export', async () => {
+    const f = await fixture();
+    await f.message({ text: 'old retained needle' });
+    await db.scopeGroup.deleteMany({ where: { groupId: f.group.id } });
+    const link = await db.waChatArchiveScopeLink.findFirstOrThrow({ where: { runtimeBindingId: f.id, scopeId: f.scope.id, chatId: f.chat.chatId } });
+    expect(link.validUntil).not.toBeNull();
+    await f.message({ text: 'new forbidden needle', timestamp: new Date(link.validUntil!.getTime() + 60_000) });
+    await db.groupRegistry.update({ where: { id: f.group.id }, data: { displayName: 'FORBIDDEN LATER NAME' } });
+    await db.waChat.update({ where: { id: f.chat.id }, data: { displayName: 'FORBIDDEN LATER NAME' } });
+    const { chatId: _chatId, ...chatsRequest } = f.request({ op: 'chats', status: 'retired' });
+    const detached = await f.service.read(chatsRequest);
+    expect(detached).toMatchObject({ kind: 'json', body: { items: [{ id: f.chat.id, title: 'History', retired: true, messageCount: 1 }] } });
+    const laterNameSearch = await f.service.read({ ...chatsRequest, query: 'FORBIDDEN LATER NAME' });
+    expect(laterNameSearch).toMatchObject({ kind: 'json', body: { items: [] } });
+    await db.groupRegistry.delete({ where: { id: f.group.id } });
+    const response = await f.service.read(f.request({ op: 'messages', query: 'needle', pageSize: 1 }));
+    if (response.kind !== 'json') throw new Error();
+    const page = chatArchiveWebMessagesSchema.parse(response.body);
+    expect(page.total).toBe(1); expect(page.items.map(item => item.text)).toEqual(['old retained needle']); expect(page.pageInfo.hasNextPage).toBe(false);
+    const chats = await f.service.read(chatsRequest);
+    if (chats.kind !== 'json') throw new Error();
+    expect(chatArchiveWebChatsSchema.parse(chats.body).items).toMatchObject([{ id: f.chat.id, retired: true, messageCount: 1 }]);
+    const exported = await f.service.read(f.request({ op: 'export', format: 'html' }));
+    if (exported.kind !== 'binary') throw new Error();
+    expect(exported.buffer.toString()).toContain('old retained needle'); expect(exported.buffer.toString()).not.toContain('new forbidden needle'); expect(exported.buffer.toString()).not.toContain('FORBIDDEN LATER NAME');
+  });
+
+  it('keeps leave and rejoin intervals separate and never broadens them during audit backfill', async () => {
+    const f = await fixture();
+    await db.groupRegistry.update({ where: { id: f.group.id }, data: { enrollmentStatus: 'LEFT' } });
+    const closed = await db.waChatArchiveScopeLink.findFirstOrThrow({ where: { runtimeBindingId: f.id, chatId: f.chat.chatId } });
+    expect(closed.validUntil).not.toBeNull();
+    await db.groupRegistry.update({ where: { id: f.group.id }, data: { enrollmentStatus: 'ENROLLED' } });
+    const links = await db.waChatArchiveScopeLink.findMany({ where: { runtimeBindingId: f.id, chatId: f.chat.chatId }, orderBy: { createdAt: 'asc' } });
+    expect(links).toHaveLength(2); expect(links[1]!.validFrom!.getTime()).toBeGreaterThanOrEqual(closed.validUntil!.getTime());
+    await db.auditLog.create({ data: { groupId: f.group.id, action: 'group.unenrolled', targetJson: { chatId: f.chat.chatId, detachedScopeIds: [f.scope.id] } } });
+    await backfillChatArchiveScopeHistory({ db, whatsAppAccountId: f.id, runtimeBindingId: f.id });
+    expect(await db.waChatArchiveScopeLink.count({ where: { runtimeBindingId: f.id, chatId: f.chat.chatId } })).toBe(2);
+  });
+
+  it('allows only verified private aliases and denies a substituted private media or quote target', async () => {
+    const f = await fixture();
+    const own = await db.waChat.create({ data: { runtimeBindingId: f.id, chatId: `${f.id}@lid`, context: 'PRIVATE', displayName: 'My conversation' } });
+    const victim = await db.waChat.create({ data: { runtimeBindingId: f.id, chatId: `victim-${f.id}@c.us`, context: 'PRIVATE' } });
+    const victimMessage = await f.message({ chatId: victim.chatId, text: 'VICTIM PRIVATE SECRET', waMsgId: `victim-message-${f.id}` });
+    await f.message({ chatId: own.chatId, text: 'my own history' });
+    const groupMessage = await f.message({ text: 'public reply', reply: `victim-message-${f.id}` });
+    const media = await db.waMessageMedia.create({ data: { runtimeBindingId: f.id, waMessageId: victimMessage.waMessageId, filename: 'secret.txt', storageKey: 'secret', sizeBytes: 6 } });
+    f.buffers.set('secret', Buffer.from('secret'));
+    const personal = await f.service.read(f.request({ op: 'messages', selection: { personal: true }, chatId: own.id }));
+    expect(JSON.stringify(personal)).toContain('my own history');
+    for (const op of ['messages', 'message', 'media', 'export']) {
+      const request = { op, selection: { personal: true }, chatId: victim.id, ...(op === 'message' ? { messageId: victimMessage.id } : {}), ...(op === 'media' ? { mediaId: media.id } : {}), ...(op === 'export' ? { format: 'html' } : {}) };
+      await expect(f.service.read(f.request(request))).rejects.toMatchObject({ statusCode: 404 });
+    }
+    await expect(f.service.read(f.request({ op: 'media', mediaId: media.id }))).rejects.toMatchObject({ statusCode: 404 });
+    const detail = await f.service.read(f.request({ op: 'message', messageId: groupMessage.id }));
+    expect(JSON.stringify(detail)).not.toContain('VICTIM'); expect(JSON.stringify(detail)).not.toContain('UNAUTHORIZED'); expect(JSON.stringify(detail)).not.toContain('"reply":');
+    await db.federatedSubjectLink.updateMany({ where: { identityId: f.identity.id }, data: { revokedAt: new Date() } });
+    await expect(f.service.read(f.request({ op: 'messages', selection: { personal: true }, chatId: own.id }))).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it('rejects another scope and runtime before returning counts, messages or media', async () => {
+    const f = await fixture();
+    const other = await fixture();
+    await f.message({ text: 'permitted history' });
+    const otherMessage = await other.message({ text: 'FOREIGN RUNTIME SECRET' });
+    const otherMedia = await db.waMessageMedia.create({ data: { runtimeBindingId: other.id, waMessageId: otherMessage.waMessageId, storageKey: 'foreign', sizeBytes: 7 } });
+    const otherScope = await db.scope.create({ data: { whatsAppAccountId: f.id, kind: 'GROUP_BUNDLE', name: 'Other scope', pluginInstances: { create: { pluginId: 'official.workspace-connector', enabled: true } } } });
+    for (const extra of [
+      { op: 'chats', selection: { scopeId: otherScope.id } },
+      { op: 'messages', chatId: other.chat.id },
+      { op: 'message', messageId: otherMessage.id },
+      { op: 'media', mediaId: otherMedia.id },
+      { op: 'export', chatId: other.chat.id, format: 'html' }
+    ]) {
+      const request = f.request(extra);
+      if (extra.op === 'chats') delete (request as { chatId?: string }).chatId;
+      await expect(f.service.read(request)).rejects.toMatchObject({ statusCode: 404 });
+    }
+    const allowed = await f.service.read(f.request({ op: 'messages' }));
+    expect(JSON.stringify(allowed)).not.toContain('FOREIGN');
+    expect(allowed).toMatchObject({ kind: 'json', body: { total: 1 } });
+  });
+
+  it('bounds poll state by the requested end date and the retired scope cutoff', async () => {
+    const f = await fixture();
+    const pollId = `poll-${f.id}`;
+    const row = await f.message({ text: 'Choose', waMsgId: pollId });
+    await db.waMessage.update({ where: { id: row.waMessageId }, data: { messageType: 'poll', payloadJson: { version: 1, kind: 'poll', poll: { question: 'Choose', options: [{ id: 'a', name: 'Alpha', ordinal: 1 }], selectableOptionsCount: 1, allowAddOption: false, hideParticipantName: false } } } });
+    await db.waObjectStateEvent.create({ data: { runtimeBindingId: f.id, sourceWaMsgId: `vote-${f.id}`, targetWaMessageId: row.waMessageId, targetWaMsgId: pollId, eventKind: 'POLL_VOTE', actorWid: f.identity.wid, payloadJson: { version: 1, kind: 'poll_vote', selectedOptions: [{ id: 'a' }] }, occurredAt: new Date('2030-01-01T00:00:00Z') } });
+    const response = await f.service.read(f.request({ op: 'messages', until: '2025-01-01T00:00:00.000Z' }));
+    expect(response).toMatchObject({ kind: 'json', body: { items: [{ objectView: { kind: 'poll', totalVoters: 0 } }] } });
+    await db.groupRegistry.update({ where: { id: f.group.id }, data: { enrollmentStatus: 'LEFT' } });
+    const retired = await f.service.read(f.request({ op: 'message', messageId: row.id }));
+    expect(retired).toMatchObject({ kind: 'json', body: { message: { objectView: { kind: 'poll', totalVoters: 0 } } } });
+  });
+
+  it('suppresses OTP contents and quoted copies before search and exports, then revokes current membership', async () => {
+    const f = await fixture();
+    await f.message({ text: 'visible message' });
+    await f.message({ text: '87654321 OTP', waMsgId: 'true_recipient@c.us_3EB0SENSITIVE' });
+    await f.message({ text: '87654321 quoted OTP', reply: 'true_recipient@c.us_3EB0SENSITIVE' });
+    await db.sensitiveMessageSuppression.create({ data: { runtimeBindingId: f.id, providerMessageId: '3EB0SENSITIVE', purpose: 'registration' } });
+    const page = await f.service.read(f.request({ op: 'messages' }));
+    expect(JSON.stringify(page)).not.toContain('87654321');
+    const found = await f.service.read(f.request({ op: 'messages', query: '87654321' }));
+    expect(found).toMatchObject({ kind: 'json', body: { total: 0, items: [] } });
+    const document = await f.service.read(f.request({ op: 'export', format: 'html' }));
+    if (document.kind !== 'binary') throw new Error();
+    expect(document.buffer.toString()).not.toContain('87654321');
+    await db.identityAccessRecord.update({ where: { id: f.membership.id }, data: { active: false } });
+    await expect(f.service.read(f.request({ op: 'messages' }))).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it.each([
+    { purpose: 'TOPOMARE_LOGIN_OTP', prefix: 'topomare-login-otp' },
+    { purpose: 'TOPOMARE_REGISTRATION_OTP', prefix: 'topomare-registration-otp' }
+  ] as const)('backfills exact retained $purpose IDs while retaining ordinary numeric text', async ({ purpose, prefix }) => {
+    const f = await fixture();
+    const chatId = `351${(BigInt(`0x${randomUUID().replaceAll('-', '').slice(0, 10)}`) % 1_000_000_000_000n).toString().padStart(12, '0')}@c.us`;
+    await db.waIdentity.update({ where: { id: f.identity.id }, data: { aliases: { create: { wid: chatId } } } });
+    const own = await db.waChat.create({ data: { runtimeBindingId: f.id, chatId, context: 'PRIVATE', displayName: 'My conversation' } });
+    const challengeHmac = 'a'.repeat(64);
+    const receipts = new PrismaTopomareMfaWhatsappReceiptStore(db, () => past);
+    const delivery = { whatsAppAccountId: f.id, purpose, fingerprintKeyNamespace: 'wabp-topomare-mfa-hmac-v1', fingerprintKeyId: 'd'.repeat(64), challengeHmac, recipientHmac: 'b'.repeat(64), payloadHmac: 'c'.repeat(64), accountRateHmac: 'e'.repeat(64), recipientLimit: 3, accountLimit: 10, rateWindowMs: 60_000 };
+    const claim = await receipts.claim(delivery);
+    expect(claim.status).toBe('CLAIMED');
+    if (claim.status !== 'CLAIMED') throw new Error('OTP delivery was not claimed');
+    await receipts.complete({ whatsAppAccountId: f.id, purpose, challengeHmac, payloadHmac: delivery.payloadHmac, claimToken: claim.claimToken, providerReceiptHmac: 'f'.repeat(64), providerAcceptedAt: past });
+    expect(await receipts.claim(delivery)).toEqual({ status: 'SENT' });
+    const providerId = sensitiveProviderMessageId(chatId, `${prefix}:v2:${challengeHmac}`);
+    const serializedId = `true_${chatId}_${providerId}`;
+    await f.message({ chatId, text: '12345678 historical login code', waMsgId: serializedId });
+    await f.message({ chatId, text: 'Ordinary reference 87654321' });
+    await f.message({ text: '12345678 quoted copy', reply: serializedId });
+    const recovery = await backfillLegacySensitiveMessages({ db, whatsAppAccountId: f.id, runtimeBindingId: f.id, candidateChatIds: [chatId], observedMessageIds: [serializedId] });
+    expect(recovery).toMatchObject({ receiptCount: 1, registeredProviderIds: 2, unresolvedReceiptCount: 0 });
+    const personal = f.request({ op: 'messages', selection: { personal: true }, chatId: own.id });
+    const response = await f.service.read(personal);
+    expect(response).toMatchObject({ kind: 'json', body: { total: 1, items: [{ text: 'Ordinary reference 87654321' }] } });
+    const group = await f.service.read(f.request({ op: 'messages' }));
+    expect(group).toMatchObject({ kind: 'json', body: { total: 0, items: [] } });
+    const exported = await f.service.read({ ...personal, op: 'export', format: 'html' });
+    if (exported.kind !== 'binary') throw new Error();
+    expect(exported.buffer.toString()).toContain('87654321');
+    expect(exported.buffer.toString()).not.toContain('12345678');
+  });
+});

@@ -11,7 +11,7 @@ import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
 describe('ChatArchiveService', () => {
   it('skips bot, command, and unmanaged group messages by default', async () => {
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       groupRegistry: {
         findUnique: vi.fn(async () => ({
           id: 'group-1',
@@ -33,7 +33,7 @@ describe('ChatArchiveService', () => {
       { scopeIds: ['scope-1'], scopePolicies: { 'scope-1': {} } }
     ))
       .resolves.toMatchObject({ archived: false, reason: 'command-message' });
-    const unmanagedService = new ChatArchiveService({
+    const unmanagedService = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       groupRegistry: {
         findUnique: vi.fn(async () => null)
       }
@@ -44,7 +44,7 @@ describe('ChatArchiveService', () => {
 
   it('retains technical rows in the ledger while projecting semantic system activity', async () => {
     const tx = transactionHarness();
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       groupRegistry: {
         findUnique: vi.fn(async () => ({
           id: 'group-1',
@@ -102,7 +102,7 @@ describe('ChatArchiveService', () => {
       buffer: Buffer.from('private-provider-bytes'),
       mimeType: 'application/octet-stream'
     }));
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       $transaction: vi.fn(async (callback) => callback(tx))
     } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
 
@@ -144,7 +144,7 @@ describe('ChatArchiveService', () => {
 
   it('archives a literal declared [text] body without rewriting it', async () => {
     const tx = transactionHarness();
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       $transaction: vi.fn(async (callback) => callback(tx))
     } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
 
@@ -176,7 +176,7 @@ describe('ChatArchiveService', () => {
       },
       reply: null
     });
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       $transaction: vi.fn(async (callback) => callback(tx))
     } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
 
@@ -228,7 +228,7 @@ describe('ChatArchiveService', () => {
       },
       reply: null
     });
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       $transaction: vi.fn(async (callback) => callback(tx))
     } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
 
@@ -274,7 +274,7 @@ describe('ChatArchiveService', () => {
       },
       reply: null
     });
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       $transaction: vi.fn(async (callback) => callback(tx))
     } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
 
@@ -465,7 +465,7 @@ describe('ChatArchiveService', () => {
       },
       reply: null
     });
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       $transaction: vi.fn(async (callback) => callback(tx))
     } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
 
@@ -526,7 +526,7 @@ describe('ChatArchiveService', () => {
       },
       reply: null
     });
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       $transaction: vi.fn(async (callback) => callback(tx))
     } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
 
@@ -581,7 +581,7 @@ describe('ChatArchiveService', () => {
         targetHasMedia: false
       }
     });
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       $transaction: vi.fn(async (callback) => callback(tx))
     } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
 
@@ -603,7 +603,7 @@ describe('ChatArchiveService', () => {
 
   it('archives private chats by default without manual scope bindings', async () => {
     const tx = transactionHarness();
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       $transaction: vi.fn(async (callback) => callback(tx))
     } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
 
@@ -628,7 +628,7 @@ describe('ChatArchiveService', () => {
 
   it('always archives the bot side of enabled private conversations', async () => {
     const tx = transactionHarness();
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       $transaction: vi.fn(async (callback) => callback(tx))
     } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
 
@@ -649,7 +649,7 @@ describe('ChatArchiveService', () => {
   });
 
   it('skips private chats when private capture is explicitly disabled', async () => {
-    const service = new ChatArchiveService({} as never);
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },} as never);
 
     await expect(service.archiveMessageIfEligible(
       message({ context: 'private', chatId: 'user@c.us', body: 'hello' }),
@@ -659,7 +659,7 @@ describe('ChatArchiveService', () => {
   });
 
   it('requires chat archive policy to be bound to a matching scope', async () => {
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       groupRegistry: {
         findUnique: vi.fn(async () => ({
           id: 'group-1',
@@ -681,7 +681,7 @@ describe('ChatArchiveService', () => {
   });
 
   it('skips CommunityRootGroup archive capture', async () => {
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       groupRegistry: {
         findUnique: vi.fn(async () => ({
           id: 'community-root',
@@ -706,7 +706,7 @@ describe('ChatArchiveService', () => {
 
   it('archives enrolled managed group messages by default without manual scope bindings', async () => {
     const tx = transactionHarness();
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       groupRegistry: {
         findUnique: vi.fn(async () => ({
           id: 'group-1',
@@ -726,7 +726,7 @@ describe('ChatArchiveService', () => {
 
   it('remembers managed group display names when archiving', async () => {
     const tx = transactionHarness();
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       groupRegistry: {
         findUnique: vi.fn(async () => ({
           id: 'group-1',
@@ -749,7 +749,7 @@ describe('ChatArchiveService', () => {
   });
 
   it('requires enrolled managed groups and scopes as invariants', async () => {
-    const unmanagedService = new ChatArchiveService({
+    const unmanagedService = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       groupRegistry: {
         findUnique: vi.fn(async () => ({
           id: 'group-1',
@@ -765,7 +765,7 @@ describe('ChatArchiveService', () => {
       scopeIds: ['scope-1']
     })).resolves.toMatchObject({ archived: false, reason: 'unmanaged-group' });
 
-    const unscopedService = new ChatArchiveService({
+    const unscopedService = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       groupRegistry: {
         findUnique: vi.fn(async () => ({
           id: 'group-1',
@@ -792,7 +792,7 @@ describe('ChatArchiveService', () => {
       communityMetadata: null,
       scopes: [{ scopeId: 'scope-1' }]
     }));
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       groupRegistry: { findUnique: groupRegistryFindUnique },
       $transaction: vi.fn(async (callback) => callback(tx))
     } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
@@ -870,7 +870,7 @@ describe('ChatArchiveService', () => {
 
   it('keeps display text concise while indexing structured object semantics', async () => {
     const tx = transactionHarness();
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       $transaction: vi.fn(async (callback) => callback(tx))
     } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
 
@@ -907,7 +907,7 @@ describe('ChatArchiveService', () => {
 
   it('stores replies and reactions as transcript semantics instead of pseudo-message text', async () => {
     const tx = transactionHarness();
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       groupRegistry: {
         findUnique: vi.fn(async () => ({
           id: 'group-1',
@@ -970,7 +970,7 @@ describe('ChatArchiveService', () => {
   it('does not downgrade retained media when replay can recover only metadata', async () => {
     const tx = transactionHarness();
     tx.waMessageMedia.findMany.mockResolvedValueOnce([{ storageKey: 'test-bot/existing.bin' }] as never);
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       groupRegistry: {
         findUnique: vi.fn(async () => ({
           id: 'group-1',
@@ -1011,7 +1011,7 @@ describe('ChatArchiveService', () => {
       read: vi.fn(),
       delete: vi.fn()
     };
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       groupRegistry: {
         findUnique: vi.fn(async () => ({
           id: 'group-1',
@@ -1091,7 +1091,7 @@ describe('ChatArchiveService', () => {
 
   it('applies include flags only from the matched scope policy', async () => {
     const tx = transactionHarness();
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       groupRegistry: {
         findUnique: vi.fn(async () => ({
           id: 'group-1',
@@ -1121,7 +1121,7 @@ describe('ChatArchiveService', () => {
 
   it('archives group messages when policy is bound to an inherited parent scope', async () => {
     const tx = transactionHarness();
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       groupRegistry: {
         findUnique: vi.fn(async () => ({
           id: 'group-1',
@@ -1156,7 +1156,7 @@ describe('ChatArchiveService', () => {
 
   it('replays recent eligible chat history from the transport archive window', async () => {
     const tx = transactionHarness();
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       groupRegistry: {
         findUnique: vi.fn(async () => ({
           id: 'group-1',
@@ -1206,7 +1206,7 @@ describe('ChatArchiveService', () => {
 
   it('reconciles complete poll readback during replay so exports have a current vote snapshot', async () => {
     const tx = transactionHarness();
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       groupRegistry: {
         findUnique: vi.fn(async () => ({
           id: 'group-1',
@@ -1274,7 +1274,7 @@ describe('ChatArchiveService', () => {
   });
 
   it('does not turn a source-less current poll snapshot into a timeline event', async () => {
-    const service = new ChatArchiveService({} as never, 'test-bot');
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },} as never, 'test-bot');
     vi.spyOn(service, 'archiveMessageIfEligible').mockResolvedValue({
       archived: true,
       waMessageId: 'poll-1',
@@ -1326,7 +1326,7 @@ describe('ChatArchiveService', () => {
   });
 
   it('archives typed history state only after target messages and acknowledges successful sources', async () => {
-    const service = new ChatArchiveService({} as never, 'test-bot');
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },} as never, 'test-bot');
     const sequence: string[] = [];
     vi.spyOn(service, 'archiveMessageIfEligible').mockImplementation(async (candidate) => {
       sequence.push(`message:${candidate.id}`);
@@ -1414,7 +1414,7 @@ describe('ChatArchiveService', () => {
   });
 
   it('keeps failed pending state staged and acknowledges it after a later bounded recovery', async () => {
-    const service = new ChatArchiveService({} as never, 'test-bot');
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },} as never, 'test-bot');
     const vote = {
       sourceWaMsgId: 'vote-update-retry',
       pollWaMsgId: 'poll-origin-1',
@@ -1464,7 +1464,7 @@ describe('ChatArchiveService', () => {
   });
 
   it('acknowledges a terminal poison row so a bounded oldest-first queue keeps progressing', async () => {
-    const service = new ChatArchiveService({} as never, 'test-bot');
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },} as never, 'test-bot');
     const poison = {
       sourceWaMsgId: 'false_group@g.us_vote-poison_member@lid',
       pollWaMsgId: 'false_group@g.us_poll-origin_owner@lid',
@@ -1532,7 +1532,7 @@ describe('ChatArchiveService', () => {
   });
 
   it('bounds missing-target retries and removes terminal privacy shadows', async () => {
-    const service = new ChatArchiveService({} as never, 'test-bot');
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },} as never, 'test-bot');
     const now = new Date('2026-08-04T12:00:00.000Z');
     const vote = (
       sourceWaMsgId: string,
@@ -1618,7 +1618,7 @@ describe('ChatArchiveService', () => {
   });
 
   it('keeps a terminal privacy event pending until provider shadow cleanup succeeds', async () => {
-    const service = new ChatArchiveService({} as never, 'test-bot');
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },} as never, 'test-bot');
     const redacted = {
       sourceWaMsgId: 'false_group@g.us_vote-redacted_member@lid',
       pollWaMsgId: 'false_group@g.us_poll-redacted_owner@lid',
@@ -1655,7 +1655,7 @@ describe('ChatArchiveService', () => {
   });
 
   it('treats replay until as an exclusive boundary for messages and object state', async () => {
-    const service = new ChatArchiveService({} as never, 'test-bot');
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },} as never, 'test-bot');
     const until = new Date('2026-08-04T10:02:00.000Z');
     const sequence: string[] = [];
     vi.spyOn(service, 'archiveMessageIfEligible').mockImplementation(async (candidate) => {
@@ -1715,7 +1715,7 @@ describe('ChatArchiveService', () => {
 
   it('uses replay chat display name when archiving private chat history', async () => {
     const tx = transactionHarness();
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       $transaction: vi.fn(async (callback) => callback(tx))
     } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
     const prepareChatHistoryForArchive = vi.fn(async () => ({ chatId: '153176149872686@lid' }));
@@ -1760,7 +1760,7 @@ describe('ChatArchiveService', () => {
       mimeType: 'image/jpeg'
     }));
     const avatarUpsert = vi.fn(async () => ({ id: 'avatar-row' }));
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       waMessage: {
         findMany: vi.fn(async () => [{
           authorWid: 'alice@lid',
@@ -1827,7 +1827,7 @@ describe('ChatArchiveService', () => {
       mimeType: 'image/jpeg',
       storageKey: 'test-bot/avatar-alice.bin'
     }]);
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       waArchiveAvatar: { findMany: avatarFindMany }
     } as never, 'test-bot', {
       runtimeBindingId: 'test-bot',
@@ -1874,7 +1874,7 @@ describe('ChatArchiveService', () => {
     const read = vi.fn(async (storageKey: string) =>
       storageKey.includes('alice') ? firstAvatar : Buffer.from('other-avatar')
     );
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       waArchiveAvatar: {
         findMany: vi.fn(async () => [{
           wid: 'alice@c.us',
@@ -1962,7 +1962,7 @@ describe('ChatArchiveService', () => {
       fromMe: false,
       timestamp: oldestTimestamp
     }));
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       waMessage: {
         findFirst: waMessageFindFirst
       },
@@ -2017,7 +2017,7 @@ describe('ChatArchiveService', () => {
   it('archives unmanaged group chat history when manual replay allows all known chats', async () => {
     const tx = transactionHarness();
     const groupRegistryFindUnique = vi.fn(async () => null);
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       groupRegistry: {
         findUnique: groupRegistryFindUnique
       },
@@ -2051,7 +2051,7 @@ describe('ChatArchiveService', () => {
 
   it('prepares WhatsApp history before replaying fetched messages', async () => {
     const tx = transactionHarness();
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       groupRegistry: {
         findUnique: vi.fn(async () => ({
           id: 'group-1',
@@ -2111,7 +2111,7 @@ describe('ChatArchiveService', () => {
 
   it('continues requesting older history pages until the replay limit is filled', async () => {
     const tx = transactionHarness();
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       groupRegistry: {
         findUnique: vi.fn(async () => ({
           id: 'group-1',
@@ -2165,7 +2165,7 @@ describe('ChatArchiveService', () => {
 
   it('still replays available fetched messages when WhatsApp preparation reports sync failure', async () => {
     const tx = transactionHarness();
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       groupRegistry: {
         findUnique: vi.fn(async () => ({
           id: 'group-1',
@@ -2229,7 +2229,7 @@ describe('ChatArchiveService', () => {
         }]
       }
     ]);
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       scopeGroup: {
         findMany: vi.fn(async () => [{ group: { chatId: 'group@g.us' } }])
       },
@@ -2312,7 +2312,7 @@ describe('ChatArchiveService', () => {
       { chatId: 'launch@g.us', _count: { chatId: 137 } },
       { chatId: 'ops@g.us', _count: { chatId: 4 } }
     ]);
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       waMessageSearchDocument: { groupBy }
     } as never, 'test-bot', { runtimeBindingId: 'runtime-1' });
 
@@ -2351,7 +2351,7 @@ describe('ChatArchiveService', () => {
       .mockResolvedValueOnce([
         pageArchiveRow({ id: 'doc-a', waMsgId: 'msg-a', timestamp: sameTimestamp })
       ]);
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       waMessageSearchDocument: { findMany }
     } as never, 'test-bot', {
       runtimeBindingId: 'test-bot',
@@ -2451,7 +2451,7 @@ describe('ChatArchiveService', () => {
         timestamp: new Date('2026-06-12T10:00:00.000Z')
       })
     ]);
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       waMessageSearchDocument: { findMany }
     } as never, 'test-bot', {
       runtimeBindingId: 'test-bot',
@@ -2526,7 +2526,7 @@ describe('ChatArchiveService', () => {
           bodyText: 'decoded body after replay'
         })
       ]);
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       waMessageSearchDocument: { findMany }
     } as never, 'test-bot', {
       runtimeBindingId: 'test-bot',
@@ -2590,7 +2590,7 @@ describe('ChatArchiveService', () => {
         pageArchiveRow({ id: 'doc-3', waMsgId: 'msg-3', timestamp: new Date('2026-06-12T10:03:00.000Z') }),
         pageArchiveRow({ id: 'doc-4', waMsgId: 'msg-4', timestamp: new Date('2026-06-12T10:04:00.000Z') })
       ]);
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       waMessageSearchDocument: { findMany }
     } as never, 'test-bot', {
       runtimeBindingId: 'test-bot',
@@ -2636,7 +2636,7 @@ describe('ChatArchiveService', () => {
       timestamp: new Date(`2026-06-12T10:0${index}:00.000Z`),
       bodyText
     }));
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       waMessageSearchDocument: { findMany: vi.fn(async () => rows) }
     } as never, 'test-bot', {
       runtimeBindingId: 'test-bot',
@@ -2666,7 +2666,7 @@ describe('ChatArchiveService', () => {
 
   it('defaults archive pages to 50 messages and caps requested pages at 100', async () => {
     const findMany = vi.fn(async () => []);
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       waMessageSearchDocument: { findMany }
     } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
 
@@ -2723,7 +2723,7 @@ describe('ChatArchiveService', () => {
       }
     ]);
     const resolveStableIdentity = vi.spyOn(identityAddresses, 'resolveStableIdentity');
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       waMessageSearchDocument: { findMany },
       waMessageReaction: { findMany: vi.fn(async () => []) },
       waIdentity: { findMany: directIdentityFindMany },
@@ -2784,7 +2784,7 @@ describe('ChatArchiveService', () => {
   it('removes poll voter identities and serialized source WIDs from hidden-participant results', async () => {
     const occurredAt = new Date('2026-06-12T10:05:00.000Z');
     const serializedSource = 'false_group@g.us_vote_alice@c.us';
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       waMessageSearchDocument: {
         findMany: vi.fn(async () => [{
           id: 'search-doc-poll',
@@ -2866,7 +2866,7 @@ describe('ChatArchiveService', () => {
     const findDocuments = vi.fn(async () => []);
     const findStateEvents = vi.fn(async () => [{ targetWaMsgId: 'poll-before-window' }]);
     const findReactions = vi.fn(async () => [{ targetWaMsgId: 'message-before-window' }]);
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       waMessageSearchDocument: { findMany: findDocuments },
       waObjectStateEvent: { findMany: findStateEvents },
       waMessageReaction: { findMany: findReactions }
@@ -2904,7 +2904,7 @@ describe('ChatArchiveService', () => {
     const findMany = vi.fn();
     const identityFindMany = vi.fn();
     const since = new Date('2026-06-12T00:00:00.000Z');
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       waMessageSearchDocument: { count, findMany },
       waIdentity: { findMany: identityFindMany }
     } as never, undefined, {
@@ -2930,7 +2930,7 @@ describe('ChatArchiveService', () => {
       _count: { _all: 4 },
       _sum: { bodyLength: 1234 }
     }));
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       waMessageSearchDocument: { aggregate }
     } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
     const since = new Date('2026-06-12T09:00:00.000Z');
@@ -2988,7 +2988,7 @@ describe('ChatArchiveService', () => {
       },
       mentions: []
     }));
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       waMessageSearchDocument: { findFirst },
       waMessageReaction: { findMany: vi.fn(async () => []) }
     } as never, 'test-bot', {
@@ -3046,7 +3046,7 @@ describe('ChatArchiveService', () => {
       ])
       .mockResolvedValueOnce([]);
     const since = new Date('2026-06-12T00:00:00.000Z');
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       waMessageSearchDocument: { groupBy }
     } as never);
 
@@ -3119,7 +3119,7 @@ describe('ChatArchiveService', () => {
       archiveSourceEventId: 'event:opaque-1',
       archiveDetectedObjectTypes: ['requestPhoneNumberMessage']
     }]);
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       waMessage: {
         count: vi.fn(async () => 2),
         groupBy,
@@ -3162,7 +3162,7 @@ describe('ChatArchiveService', () => {
   it('lists retired archived chats with the remembered display name', async () => {
     const firstMessageAt = new Date('2026-06-12T09:00:00.000Z');
     const lastMessageAt = new Date('2026-06-12T10:00:00.000Z');
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       waMessageSearchDocument: {
         groupBy: vi.fn(async () => [
           {
@@ -3211,7 +3211,7 @@ describe('ChatArchiveService', () => {
   it('treats explicit empty chat filters as no readable chats', async () => {
     const groupBy = vi.fn(async () => []);
     const findMany = vi.fn(async () => []);
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       waMessageSearchDocument: { groupBy, findMany }
     } as never);
 
@@ -3226,7 +3226,7 @@ describe('ChatArchiveService', () => {
   it('lists private chats with contact names and omits CommunityRootGroup rows by default', async () => {
     const firstMessageAt = new Date('2026-06-12T09:00:00.000Z');
     const lastMessageAt = new Date('2026-06-12T10:00:00.000Z');
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       waMessageSearchDocument: {
         groupBy: vi.fn(async () => [
           {
@@ -3336,7 +3336,7 @@ describe('ChatArchiveService', () => {
 
   it('excludes requested CommunityRootGroup message lists unless explicitly included', async () => {
     const findMany = vi.fn(async () => []);
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       groupRegistry: {
         findMany: vi.fn(async () => [{ chatId: 'community@g.us' }])
       },
@@ -3370,7 +3370,7 @@ describe('ChatArchiveService', () => {
         deleteMany: vi.fn(async () => ({ count: 1 }))
       }
     };
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       waMessageMedia: {
         findMany: vi.fn(async () => [
           { id: 'media-1', storageKey: 'test-bot/media-1.bin' },
@@ -3455,7 +3455,7 @@ describe('ChatArchiveService', () => {
     const transaction = vi.fn(async (operation: unknown) => typeof operation === 'function'
       ? (operation as (tx: typeof db) => Promise<unknown>)(db)
       : Promise.all(operation as Promise<unknown>[]));
-    const service = new ChatArchiveService({ ...db, $transaction: transaction } as never, 'test-bot', {
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) }, ...db, $transaction: transaction } as never, 'test-bot', {
       runtimeBindingId: 'test-bot',
       archiveShadowStore: { deleteArchiveShadows }
     });
@@ -3493,7 +3493,7 @@ describe('ChatArchiveService', () => {
 
   it('does not redact the archive ledger when provider shadow deletion fails', async () => {
     const transaction = vi.fn();
-    const service = new ChatArchiveService({
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       waMessage: {
         findFirst: vi.fn(async () => ({
           id: 'wa-message-row-1',

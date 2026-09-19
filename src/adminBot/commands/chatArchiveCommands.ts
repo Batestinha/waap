@@ -1,3 +1,5 @@
+import type { ChatArchiveNoticeService } from '../../platform/chatArchive/chatArchiveNotice';
+import { logger } from '../../platform/logging/logger';
 import type { AppConfig } from '../../platform/config/runtimeConfig';
 import type { RuntimeConfigService } from '../../platform/config/configModel';
 import type {
@@ -24,6 +26,7 @@ export interface ChatArchiveCommandServices {
   config: AppConfig;
   flowEngine: FlowEngine;
   audit?: AuditLogger | undefined;
+  notice?: Pick<ChatArchiveNoticeService, 'sendForInvocation'> | undefined;
 }
 
 const ARCHIVE_COMMAND_META = {
@@ -61,6 +64,9 @@ async function startArchiveBrowser(ctx: CommandContext, services: ChatArchiveCom
   if (ctx.command.args.length > 0) {
     return { handled: true, text: ctx.t('core.archive.usage') };
   }
+  await services.notice?.sendForInvocation(ctx).catch(() => {
+    logger.warn({ messageId: ctx.message.id }, 'Unable to queue the private chat archive notice');
+  });
   const inventory = await readableArchiveInventory(ctx, services);
   if (inventory.chats.length === 0) {
     return { handled: true, text: ctx.t('core.archive.empty') };

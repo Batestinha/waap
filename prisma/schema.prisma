@@ -1725,3 +1725,33 @@ model OperatorConsoleNotification {
   @@index([severity, lastSeenAt])
   @@index([domain, lastSeenAt])
 }
+
+// Deliberately independent of Scope/GroupRegistry: their deletion must not erase archive provenance.
+model WaChatArchiveScopeLink {
+  id                String   @id @default(cuid())
+  whatsAppAccountId  String
+  runtimeBindingId  String
+  chatId            String
+  scopeId           String
+  displayName       String?
+  validFrom         DateTime?
+  validUntil        DateTime?
+  provenance        String
+  evidenceKey       String   @unique
+  createdAt         DateTime @default(now())
+
+  @@index([runtimeBindingId, scopeId, chatId])
+  @@index([runtimeBindingId, chatId, validUntil])
+  @@index([whatsAppAccountId])
+}
+
+// No OTP text, phone number or code digest is stored here; markers outlive receipt expiry/replay.
+model SensitiveMessageSuppression {
+  id                String   @id @default(cuid())
+  runtimeBindingId  String
+  providerMessageId String
+  purpose           String
+  createdAt         DateTime @default(now())
+
+  @@unique([runtimeBindingId, providerMessageId])
+}

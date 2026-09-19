@@ -9,12 +9,13 @@ import {
 import type { AuditLogger } from '../audit/auditLog';
 import { PrismaAuditLogger } from '../audit/auditLog';
 import { prisma } from '../db/prisma';
-import type { PrivateDeliveryFallback, QuotePolicy, ScheduledEventInput, TransportAdapter } from '../transport/transportTypes';
+import type { NativeUrlPreview, PrivateDeliveryFallback, QuotePolicy, ScheduledEventInput, TransportAdapter } from '../transport/transportTypes';
 import { resolveRuntimeBindingId } from '../tenancy/accountTenant';
 
 export type OutboxPayload =
   | {
       kind: 'text';
+      urlPreview?: NativeUrlPreview | undefined;
       mentionedWids?: TemplateMessageMentions['mentionedWids'];
       inlineMentions?: TemplateMessageMentions['inlineMentions'];
       mentionAll?: TemplateMessageMentions['mentionAll'];
@@ -453,6 +454,7 @@ export class OutboxService {
     const payload = readOutboxPayload(row);
     if (payload.kind === 'text') {
       await transport.sendText(row.chatId, payload.text, {
+        ...(payload.urlPreview ? { urlPreview: payload.urlPreview } : {}),
         ...(payload.idempotencyKey ? { idempotencyKey: payload.idempotencyKey } : {}),
         ...(payload.quotePolicy ? { quotePolicy: payload.quotePolicy } : {}),
         ...(payload.quotedMessageId ? { quotedMessageId: payload.quotedMessageId } : {}),
