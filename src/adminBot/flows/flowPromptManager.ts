@@ -982,6 +982,36 @@ export class FlowPromptManager {
     return { handled: false };
   }
 
+  /** A recoverable human decision owns its private replies until its handler acknowledges it. */
+  async observePendingPlainReply(input: {
+    chatId: string;
+    voterWid: string;
+    body: string;
+    fromMe?: boolean | undefined;
+    transport?: TransportAdapter | undefined;
+  }, recoverablePurposes: readonly string[]): Promise<FlowPromptObservationResult> {
+    if (!recoverablePurposes.length || isSlashPrefixedReply(input.body) || coreFlowControlCommand(input.body)) {
+      return { handled: false };
+    }
+    const chatIds = await this.resolvePlainReplyChatIds(input);
+    const messages = await this.db.flowPromptMessage.findMany({
+      where: {
+        chatId: { in: chatIds },
+        flowPrompt: {
+          status: FlowPromptStatus.LOCKED,
+          purpose: { in: [...recoverablePurposes] },
+          OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
+        }
+      },
+      include: { flowPrompt: true }, orderBy: { createdAt: 'desc' }, take: 20
+    });
+    const voter = await this.identityAddresses.resolveStableIdentity(input.voterWid);
+    return messages.some(message => promptSubjectBelongsToRuntime(message.flowPrompt.subjectType, this.runtimeBindingId)
+      && isEligibleVoterIdentity(message.flowPrompt, voter.identityId))
+      ? { handled: true, locked: false, reason: 'already_closed' }
+      : { handled: false };
+  }
+
   private async resolvePlainReplyChatIds(input: {
     chatId: string;
     voterWid: string;

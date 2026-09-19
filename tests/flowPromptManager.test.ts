@@ -6,6 +6,7 @@ import {
   FlowPromptManager
 } from '../src/adminBot/flows/flowPromptManager';
 import { runtimeBoundPromptSubjectType } from '../src/adminBot/flows/runtimeBoundPrompt';
+import { FlowEngine } from '../src/adminBot/flows/flowEngine';
 import {
   WHATSAPP_POLL_MAX_OPTION_CODEPOINTS,
   WHATSAPP_POLL_MAX_TITLE_CODEPOINTS
@@ -23,6 +24,39 @@ import type { TranslateFn } from '../src/platform/i18n';
 describe('FlowPromptManager', () => {
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('retains private reply ownership while a recoverable human choice is awaiting acknowledgement', async () => {
+    const fixture = createFlowPromptFixture(undefined, 'runtime-1');
+    const transport = new MockTransportAdapter();
+    const engineFor = (runtimeBindingId: string) => new FlowEngine(transport, fixture.db, fixture.audit,
+      undefined, runtimeBindingId, undefined, undefined, fixture.identityAddresses as never);
+    const engine = engineFor('runtime-1');
+    engine.registerPromptHandler('test.recoverable', () => true, { recoverLocked: true });
+    const prompt = await fixture.manager.prompt({
+      purpose: 'test.recoverable', subjectType: runtimeBoundPromptSubjectType({ runtimeBindingId: 'runtime-1', subjectType: 'RemoteChoice' }),
+      subjectId: 'remote-session', question: 'Choose', options: numberedOptions(2), presentation: 'text',
+      recipientWids: ['owner@c.us'], eligibleVoterIdentityIds: ['identity:owner@c.us']
+    }, transport);
+    const reply = { chatId: 'owner@c.us', voterWid: 'owner@c.us', body: '1', transport };
+    expect(await engine.observePlainReply(reply)).toMatchObject({ handled: true, locked: true });
+    for (const body of ['1', 'invalid choice']) {
+      expect(await engine.observePlainReply({ ...reply, body }))
+        .toEqual({ handled: true, locked: false, reason: 'already_closed' });
+    }
+    const ordinary = engineFor('runtime-1');
+    ordinary.registerPromptHandler('test.recoverable', () => true);
+    expect(await ordinary.observePlainReply(reply)).toEqual({ handled: false });
+    const otherRuntime = engineFor('runtime-2');
+    otherRuntime.registerPromptHandler('test.recoverable', () => true, { recoverLocked: true });
+    expect(await otherRuntime.observePlainReply(reply)).toEqual({ handled: false });
+    expect(await engine.observePlainReply({ ...reply, voterWid: 'unrelated@c.us' }))
+      .toEqual({ handled: false });
+    expect(await engine.observePlainReply({ ...reply, body: '/cancel' }))
+      .toEqual({ handled: false });
+    expect(fixture.flowPrompts[0].lockedOptionIdsJson).toEqual(['o1']);
+    await fixture.manager.acknowledgePromptLock(prompt.flowPromptId);
+    expect(await engine.observePlainReply(reply)).toEqual({ handled: false });
   });
 
   it.each(['keep', 'skip'] as const)('requires owned, canonical, exclusive %s controls', async control => {
@@ -2590,6 +2624,7 @@ function createFlowPromptFixture(
               chatIdMatches &&
               (!where.messageKind || message.messageKind === where.messageKind) &&
               (!where.flowPrompt?.status || flowPrompt?.status === where.flowPrompt.status) &&
+              (!where.flowPrompt?.purpose?.in || where.flowPrompt.purpose.in.includes(flowPrompt?.purpose)) &&
               expiryMatches
             );
           })

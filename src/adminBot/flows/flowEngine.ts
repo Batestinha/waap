@@ -954,7 +954,7 @@ export class FlowEngine {
     return this.prompts.observeQuotedReply(input);
   }
 
-  observePlainReply(input: {
+  async observePlainReply(input: {
     chatId: string;
     voterWid: string;
     body: string;
@@ -962,7 +962,12 @@ export class FlowEngine {
     transport?: TransportAdapter | undefined;
     t?: TranslateFn | undefined;
   }): Promise<FlowPromptObservationResult> {
-    return this.prompts.observePlainReply(input);
+    const observed = await this.prompts.observePlainReply(input);
+    if (observed.handled) return observed;
+    const recoverablePurposes = [...this.promptHandlers].flatMap(([purpose, registrations]) =>
+      registrations.length && registrations.every(registration => registration.options.recoverLocked)
+        ? [purpose] : []);
+    return this.prompts.observePendingPlainReply(input, recoverablePurposes);
   }
 
   reconcilePrompt(flowPromptId: string, transport: TransportAdapter = this.transport): Promise<FlowPromptObservationResult[]> {
