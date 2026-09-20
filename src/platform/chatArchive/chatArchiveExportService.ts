@@ -1307,14 +1307,14 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .tabs .tab-messages { background: var(--accent); color: #071a14; border-color: var(--accent); }
     .archive-enhanced .tabs a { background: var(--incoming); color: var(--text); border-color: var(--line); }
     .archive-enhanced .tabs a[aria-current="page"] { background: var(--accent); color: #071a14; border-color: var(--accent); }
-    #archive-view-media:target ~ .tabs .tab-messages, #archive-view-media-newest:target ~ .tabs .tab-messages, #archive-view-media-oldest:target ~ .tabs .tab-messages { background: var(--incoming); color: var(--text); border-color: var(--line); }
-    #archive-view-media:target ~ .tabs .tab-media, #archive-view-media-newest:target ~ .tabs .tab-media, #archive-view-media-oldest:target ~ .tabs .tab-media { background: var(--accent); color: #071a14; border-color: var(--accent); }
+    html:not(.archive-enhanced) main #archive-view-media:target ~ .tabs .tab-messages, html:not(.archive-enhanced) main #archive-view-media-newest:target ~ .tabs .tab-messages, html:not(.archive-enhanced) main #archive-view-media-oldest:target ~ .tabs .tab-messages { background: var(--incoming); color: var(--text); border-color: var(--line); }
+    html:not(.archive-enhanced) main #archive-view-media:target ~ .tabs .tab-media, html:not(.archive-enhanced) main #archive-view-media-newest:target ~ .tabs .tab-media, html:not(.archive-enhanced) main #archive-view-media-oldest:target ~ .tabs .tab-media { background: var(--accent); color: #071a14; border-color: var(--accent); }
     #messages-panel { display: block; }
     #media-panel { display: none; }
     .archive-enhanced.archive-media-view #messages-panel { display: none; }
     .archive-enhanced.archive-media-view #media-panel { display: block; }
-    #archive-view-media:target ~ #messages-panel, #archive-view-media-newest:target ~ #messages-panel, #archive-view-media-oldest:target ~ #messages-panel { display: none; }
-    #archive-view-media:target ~ #media-panel, #archive-view-media-newest:target ~ #media-panel, #archive-view-media-oldest:target ~ #media-panel { display: block; }
+    html:not(.archive-enhanced) main #archive-view-media:target ~ #messages-panel, html:not(.archive-enhanced) main #archive-view-media-newest:target ~ #messages-panel, html:not(.archive-enhanced) main #archive-view-media-oldest:target ~ #messages-panel { display: none; }
+    html:not(.archive-enhanced) main #archive-view-media:target ~ #media-panel, html:not(.archive-enhanced) main #archive-view-media-newest:target ~ #media-panel, html:not(.archive-enhanced) main #archive-view-media-oldest:target ~ #media-panel { display: block; }
     .archive-order-controls { display: none; width: fit-content; margin: 0 auto 14px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: rgba(32,44,51,.92); }
     .archive-enhanced .archive-order-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
     .archive-order-controls legend { float: left; margin-right: 4px; padding: 5px 4px; color: var(--muted); font-size: 12px; }
@@ -1352,8 +1352,8 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
       #media-panel { display: none !important; }
       .archive-media-view #messages-panel { display: none !important; }
       .archive-media-view #media-panel { display: block !important; }
-      #archive-view-media:target ~ #messages-panel, #archive-view-media-newest:target ~ #messages-panel, #archive-view-media-oldest:target ~ #messages-panel { display: none !important; }
-      #archive-view-media:target ~ #media-panel, #archive-view-media-newest:target ~ #media-panel, #archive-view-media-oldest:target ~ #media-panel { display: block !important; }
+      html:not(.archive-enhanced) main #archive-view-media:target ~ #messages-panel, html:not(.archive-enhanced) main #archive-view-media-newest:target ~ #messages-panel, html:not(.archive-enhanced) main #archive-view-media-oldest:target ~ #messages-panel { display: none !important; }
+      html:not(.archive-enhanced) main #archive-view-media:target ~ #media-panel, html:not(.archive-enhanced) main #archive-view-media-newest:target ~ #media-panel, html:not(.archive-enhanced) main #archive-view-media-oldest:target ~ #media-panel { display: block !important; }
     }
   </style>
 </head>

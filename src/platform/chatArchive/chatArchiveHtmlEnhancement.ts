@@ -26,7 +26,6 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
   const pages = Array.from(pageRoot.querySelectorAll('.archive-message-page'));
   const pageCount = Math.max(1, pages.length);
   let state = { start: 'newest', view: 'messages', page: pageCount, showAll: false };
-  let pendingEntryIndex = null;
   let initialPositionPending = true;
 
   const messageHash = (start, page) => '#archive-view-message-' + start + '-page-' + page;
@@ -34,8 +33,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
   const mediaHash = (start) => '#archive-view-media-' + start;
   const startPage = (start) => start === 'newest' ? pageCount : 1;
 
-  const stateFromHash = () => {
-    const hash = window.location.hash;
+  const stateFromHash = (hash = window.location.hash) => {
     let match = hash.match(/^#archive-view-message-(newest|oldest)-page-([0-9]+)$/);
     if (match) {
       return {
@@ -173,15 +171,9 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     const hash = messageHash(start, page);
     try {
       window.history.replaceState(null, '', hash);
-      render();
-      positionCurrentView(true);
-    } catch {
-      if (window.location.hash === hash) {
-        render();
-        positionCurrentView(true);
-      }
-      else window.location.hash = hash;
-    }
+    } catch { /* Sandboxed blob documents cannot navigate their opaque origin. */ }
+    render();
+    positionCurrentView(true);
   };
 
   if (newestInput instanceof HTMLInputElement) {
@@ -194,24 +186,26 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
       if (oldestInput.checked) selectStart('oldest');
     });
   }
-  for (const link of document.querySelectorAll('.media-conversation-link')) {
+  for (const link of document.querySelectorAll('a[href^="#archive-view-"]')) {
     if (!(link instanceof HTMLAnchorElement)) continue;
-    link.addEventListener('click', () => {
-      pendingEntryIndex = link.dataset.archiveEntry || null;
+    link.addEventListener('click', (event) => {
+      event.preventDefault();
       initialPositionPending = false;
+      const hash = link.getAttribute('href') || '';
+      state = stateFromHash(hash);
+      try {
+        window.history.pushState(null, '', hash);
+      } catch { /* State navigation also works in an opaque sandbox. */ }
+      render();
+      if (link.dataset.archiveEntry !== undefined) positionEntry(link.dataset.archiveEntry);
+      else positionCurrentView(true);
     });
   }
   window.addEventListener('hashchange', () => {
     initialPositionPending = false;
     state = stateFromHash();
     render();
-    if (pendingEntryIndex !== null) {
-      const entryIndex = pendingEntryIndex;
-      pendingEntryIndex = null;
-      positionEntry(entryIndex);
-    } else {
-      positionCurrentView(true);
-    }
+    positionCurrentView(true);
   });
   window.addEventListener('beforeprint', () => root.classList.add('archive-printing'));
   window.addEventListener('afterprint', () => root.classList.remove('archive-printing'));

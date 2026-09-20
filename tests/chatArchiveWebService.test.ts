@@ -19,6 +19,36 @@ function harness(currentMemberIdentityIdsForScope?: (scopeId: string) => Promise
   return { db, archive, exporter, service };
 }
 describe('archive web service authorization', () => {
+  it('renders a bounded rich page even when the conversation is too large for a full export', async () => {
+    const { db, archive, exporter, service } = harness();
+    const rows = ['newest', 'older', 'next'].map((id, index) => ({ id, timestamp: new Date(Date.UTC(2026, 7, 3 - index)) }));
+    db.waMessageSearchDocument.count.mockResolvedValue(9000);
+    db.waMessageSearchDocument.findMany.mockResolvedValue(rows as never);
+    archive.getMessageDetail.mockImplementation(async ({ searchDocumentId }) => ({
+      searchDocumentId, waMessageId: 'transport-row', waMsgId: 'transport-id', chatId: 'retired@g.us',
+      authorWid: '111@c.us', authorIdentity: { identityId: 'identity', displayName: 'Alex', wids: ['111@c.us'] },
+      timestamp: rows.find(row => row.id === searchDocumentId)!.timestamp, messageType: 'chat', bodyText: searchDocumentId,
+      fromMe: false, hasMedia: false, media: [], mentions: [], reactions: [], payloadJson: { secret: true },
+    }));
+    exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html>rich page</html>') });
+    const input = request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired', pageSize: 2 });
+    const result = await service.read(input);
+    expect(result).toMatchObject({ kind: 'json', body: { html: '<html>rich page</html>', total: 9000, pageInfo: { hasNextPage: true } } });
+    expect(archive.getMessageDetail).toHaveBeenCalledTimes(2);
+    expect(db.waMessageSearchDocument.findMany).toHaveBeenCalledWith(expect.objectContaining({ take: 3, orderBy: [{ timestamp: 'desc' }, { id: 'desc' }] }));
+    expect(exporter.exportAuthorizedMessages).toHaveBeenCalledWith(expect.objectContaining({ format: 'html', chatId: 'retired', messages: [expect.objectContaining({ bodyText: 'newest' }), expect.objectContaining({ bodyText: 'older' })] }));
+    expect(JSON.stringify(exporter.exportAuthorizedMessages.mock.calls)).not.toMatch(/111@c.us|transport-id|payloadJson/);
+    const cursor = (result as { body: { pageInfo: { nextCursor: string } } }).body.pageInfo.nextCursor;
+    await expect(service.read({ ...input, cursor, query: 'different' })).rejects.toMatchObject({ publicCode: 'invalid_cursor' });
+  });
+  it('rechecks access after rendering a rich page and discards it on revocation', async () => {
+    const { db, exporter, service } = harness();
+    exporter.exportAuthorizedMessages.mockImplementation(async () => {
+      db.federatedSubjectLink.findMany.mockResolvedValue([]);
+      return { buffer: Buffer.from('<html>must not escape</html>') };
+    });
+    await expect(service.read(request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired' }))).rejects.toMatchObject({ statusCode: 404 });
+  });
   it('uses exact verified central subject and exact enabled deployment scopes, with no bot administrator override', async () => {
     const { db, service } = harness();
     const response = await service.read(request({ op: 'catalog' }));

@@ -6,7 +6,7 @@ import { ChatArchiveService } from '../src/platform/chatArchive/chatArchiveServi
 import { ChatArchiveExportService } from '../src/platform/chatArchive/chatArchiveExportService';
 import { ChatArchiveAccessService } from '../src/platform/chatArchive/chatArchiveAccessService';
 import { backfillChatArchiveScopeHistory } from '../src/platform/chatArchive/chatArchiveScopeHistory';
-import { chatArchiveWebMessagesSchema, chatArchiveWebChatsSchema } from '../src/platform/chatArchive/chatArchiveWebContracts';
+import { chatArchiveWebMessagesSchema, chatArchiveWebChatsSchema, chatArchiveWebViewSchema } from '../src/platform/chatArchive/chatArchiveWebContracts';
 import { backfillLegacySensitiveMessages, sensitiveProviderMessageId } from '../src/platform/chatArchive/sensitiveMessageSuppression';
 import { PrismaTopomareMfaWhatsappReceiptStore } from '../src/platform/integrations/topomareMfaWhatsapp/receiptStore';
 
@@ -79,6 +79,25 @@ database('archive scope and read isolation with PostgreSQL', () => {
     const exported = await f.service.read(f.request({ op: 'export', format: 'html' }));
     if (exported.kind !== 'binary') throw new Error();
     expect(exported.buffer.toString()).toContain('old retained needle'); expect(exported.buffer.toString()).not.toContain('new forbidden needle'); expect(exported.buffer.toString()).not.toContain('FORBIDDEN LATER NAME');
+    const view = await f.service.read(f.request({ op: 'view' }));
+    if (view.kind !== 'json') throw new Error();
+    const html = chatArchiveWebViewSchema.parse(view.body).html;
+    expect(html).toContain('old retained needle'); expect(html).not.toContain('new forbidden needle'); expect(html).not.toContain('FORBIDDEN LATER NAME');
+  });
+
+  it('paginates rich history without duplicating messages and binds cursors to the selection', async () => {
+    const f = await fixture();
+    for (let index = 0; index < 3; index++) await f.message({ text: `Rich page message ${index}`, timestamp: new Date(past.getTime() + index * 60_000) });
+    const first = await f.service.read(f.request({ op: 'view', pageSize: 2 }));
+    if (first.kind !== 'json') throw new Error();
+    const newest = chatArchiveWebViewSchema.parse(first.body);
+    expect(newest.total).toBe(3); expect(newest.pageInfo.hasNextPage).toBe(true);
+    expect(newest.html).toContain('Rich page message 2'); expect(newest.html).toContain('Rich page message 1'); expect(newest.html).not.toContain('Rich page message 0');
+    const next = await f.service.read(f.request({ op: 'view', pageSize: 2, cursor: newest.pageInfo.nextCursor }));
+    if (next.kind !== 'json') throw new Error();
+    const oldest = chatArchiveWebViewSchema.parse(next.body);
+    expect(oldest.pageInfo.hasNextPage).toBe(false); expect(oldest.html).toContain('Rich page message 0'); expect(oldest.html).not.toContain('Rich page message 1');
+    await expect(f.service.read(f.request({ op: 'view', selection: { personal: true }, chatId: f.chat.id, cursor: newest.pageInfo.nextCursor }))).rejects.toMatchObject({ statusCode: 404 });
   });
 
   it('keeps leave and rejoin intervals separate and never broadens them during audit backfill', async () => {
@@ -105,7 +124,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
     f.buffers.set('secret', Buffer.from('secret'));
     const personal = await f.service.read(f.request({ op: 'messages', selection: { personal: true }, chatId: own.id }));
     expect(JSON.stringify(personal)).toContain('my own history');
-    for (const op of ['messages', 'message', 'media', 'export']) {
+    for (const op of ['messages', 'view', 'message', 'media', 'export']) {
       const request = { op, selection: { personal: true }, chatId: victim.id, ...(op === 'message' ? { messageId: victimMessage.id } : {}), ...(op === 'media' ? { mediaId: media.id } : {}), ...(op === 'export' ? { format: 'html' } : {}) };
       await expect(f.service.read(f.request(request))).rejects.toMatchObject({ statusCode: 404 });
     }
@@ -126,6 +145,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
     for (const extra of [
       { op: 'chats', selection: { scopeId: otherScope.id } },
       { op: 'messages', chatId: other.chat.id },
+      { op: 'view', chatId: other.chat.id },
       { op: 'message', messageId: otherMessage.id },
       { op: 'media', mediaId: otherMedia.id },
       { op: 'export', chatId: other.chat.id, format: 'html' }

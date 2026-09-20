@@ -506,6 +506,19 @@ describe('ChatArchiveExportService', () => {
       expect(await visibleArchiveMessageTexts(page, 'age-sort-entry-')).toEqual(labels(range(50, 99)));
       expect(await currentArchivePageEdge(page)).toBe('bottom');
 
+      await page.click('[data-archive-media-link]');
+      await page.waitForFunction(() => document.documentElement.dataset.archiveView === 'media');
+      await page.click('[data-archive-messages-link]');
+      await page.waitForFunction(() => document.documentElement.dataset.archiveView === 'messages');
+      await page.evaluate(() => window.history.back());
+      await page.waitForFunction(() => document.documentElement.dataset.archiveView === 'media');
+      await page.click('[data-archive-messages-link]');
+      await page.waitForFunction(() => document.documentElement.dataset.archiveView === 'messages');
+      expect(await page.evaluate(() => ({
+        messages: getComputedStyle(document.getElementById('messages-panel')!).display,
+        media: getComputedStyle(document.getElementById('media-panel')!).display
+      }))).toEqual({ messages: 'block', media: 'none' });
+
       await loadArchiveHtml(page, html);
       await selectArchiveStartingPoint(page, 'oldest');
       expect(await page.evaluate(() => window.location.hash)).toBe('#archive-view-message-oldest-page-1');
@@ -528,6 +541,38 @@ describe('ChatArchiveExportService', () => {
       await clickVisibleArchiveLink(page, 'next message page');
       await page.emulateMediaType('print');
       expect(await visibleArchiveMessageTexts(page, 'age-sort-entry-')).toEqual(labels(range(0, 100)));
+    });
+  }, 30_000);
+
+  it('navigates rich HTML inside an opaque sandbox without blob URL navigation', async () => {
+    const service = new ChatArchiveExportService({} as never, {} as never);
+    const html = (await service.exportAuthorizedMessages({ chatId: 'chat', chatTitle: 'Rich history', format: 'html',
+      messages: Array.from({ length: 51 }, (_, index) => message(`sandbox-entry-${index}`, {
+        searchDocumentId: `sandbox-${index}`, waMsgId: `sandbox-${index}`, timestamp: new Date(Date.UTC(2026, 5, 1, 10, 0, index)),
+      })) })).buffer.toString('utf8');
+    await withArchiveHtmlPage('<!doctype html><body></body>', async page => {
+      await page.evaluate(document => {
+        const frame = window.document.createElement('iframe');
+        frame.sandbox.add('allow-scripts', 'allow-downloads');
+        frame.style.cssText = 'width: 100%; height: 700px';
+        frame.src = URL.createObjectURL(new Blob([document], { type: 'text/html' }));
+        window.document.body.append(frame);
+      }, html);
+      const element = await page.waitForSelector('iframe');
+      const frame = await element!.contentFrame();
+      await frame!.waitForSelector('html.archive-enhanced');
+      await frame!.click('[data-archive-media-link]');
+      await frame!.waitForFunction(() => document.documentElement.dataset.archiveView === 'media');
+      await frame!.click('[data-archive-messages-link]');
+      await frame!.waitForFunction(() => document.documentElement.dataset.archiveView === 'messages');
+      await frame!.evaluate(() => document.querySelector<HTMLInputElement>('#archive-order-oldest')!.click());
+      await frame!.waitForFunction(() => document.documentElement.dataset.archiveStart === 'oldest');
+      await frame!.evaluate(() => {
+        const link = Array.from(document.querySelectorAll<HTMLAnchorElement>('a[aria-label="Next message page"]')).find(candidate => candidate.getClientRects().length);
+        link!.click();
+      });
+      expect(await frame!.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>('.archive-message-page')).filter(page => !page.hidden).map(page => page.textContent))).toEqual([expect.stringContaining('sandbox-entry-50')]);
+      expect(await element!.evaluate(el => el.getAttribute('sandbox'))).not.toContain('allow-same-origin');
     });
   }, 30_000);
 

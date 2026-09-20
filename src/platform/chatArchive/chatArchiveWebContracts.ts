@@ -16,6 +16,7 @@ export const chatArchiveWebRequestSchema = z.discriminatedUnion('op', [
   z.object({ ...base, op: z.literal('catalog') }).strict(),
   z.object({ ...selected, op: z.literal('chats'), ...filters, ...page, status: z.enum(['all', 'active', 'retired']).optional() }).strict(),
   z.object({ ...selected, op: z.literal('messages'), chatId: chatArchiveWebIdSchema, ...filters, ...page }).strict(),
+  z.object({ ...selected, op: z.literal('view'), chatId: chatArchiveWebIdSchema, ...filters, ...page }).strict(),
   z.object({ ...selected, op: z.literal('message'), chatId: chatArchiveWebIdSchema, messageId: chatArchiveWebIdSchema }).strict(),
   z.object({ ...selected, op: z.literal('media'), chatId: chatArchiveWebIdSchema, mediaId: chatArchiveWebIdSchema }).strict(),
   z.object({ ...selected, op: z.literal('export'), chatId: chatArchiveWebIdSchema, ...filters, format: z.enum(['html', 'pdf']) }).strict()
@@ -49,9 +50,10 @@ export const chatArchiveWebChatSchema = z.object({
 export const chatArchiveWebCatalogSchema = z.object({ schemaVersion: z.literal(1), scopes: z.array(z.object({ id: chatArchiveWebIdSchema, name: z.string() }).strict()), personal: z.object({ available: z.boolean() }).strict() }).strict();
 export const chatArchiveWebChatsSchema = z.object({ schemaVersion: z.literal(1), items: z.array(chatArchiveWebChatSchema), pageInfo }).strict();
 export const chatArchiveWebMessagesSchema = z.object({ schemaVersion: z.literal(1), items: z.array(chatArchiveWebMessageSchema), pageInfo, total: z.number().int().nonnegative() }).strict();
+export const chatArchiveWebViewSchema = z.object({ schemaVersion: z.literal(1), html: z.string().max(50 * 1024 * 1024), pageInfo, total: z.number().int().nonnegative() }).strict();
 export const chatArchiveWebMessageResponseSchema = z.object({ schemaVersion: z.literal(1), message: chatArchiveWebMessageSchema }).strict();
 export const chatArchiveWebErrorSchema = z.object({ error: z.object({ code: z.string(), message: z.string() }).strict() }).strict();
 export type ChatArchiveWebMessage = z.infer<typeof chatArchiveWebMessageSchema>;
 export type ChatArchiveWebChat = z.infer<typeof chatArchiveWebChatSchema>;
 export type ChatArchiveWebCatalog = z.infer<typeof chatArchiveWebCatalogSchema>;
-export type ChatArchiveWebJsonResponse = ChatArchiveWebCatalog | z.infer<typeof chatArchiveWebChatsSchema> | z.infer<typeof chatArchiveWebMessagesSchema> | z.infer<typeof chatArchiveWebMessageResponseSchema>;
+export type ChatArchiveWebJsonResponse = ChatArchiveWebCatalog | z.infer<typeof chatArchiveWebChatsSchema> | z.infer<typeof chatArchiveWebMessagesSchema> | z.infer<typeof chatArchiveWebViewSchema> | z.infer<typeof chatArchiveWebMessageResponseSchema>;
