@@ -1,4 +1,5 @@
 import type { TransportEventHandlers } from '../../transport/transportTypes';
+import { TransportIngressClosedError } from '../../transport/transportErrors';
 
 /**
  * Process-local ingress fence used during structural plugin runtime recycle.
@@ -22,6 +23,10 @@ export class RuntimeIngressDrain {
     this.accepting = true;
   }
 
+  isOpen(): boolean {
+    return this.accepting && !this.draining;
+  }
+
   wrap(
     handlers: TransportEventHandlers,
     passthroughHandlerNames: readonly (keyof TransportEventHandlers)[] = []
@@ -34,7 +39,7 @@ export class RuntimeIngressDrain {
       }
       wrapped[name] = passthrough.has(name)
         ? (...args: unknown[]) => this.runStartup(() => Reflect.apply(handler, handlers, args))
-        : (...args: unknown[]) => this.run(() => Reflect.apply(handler, handlers, args));
+        : (...args: unknown[]) => this.run(() => Reflect.apply(handler, handlers, args), name === 'onMessage');
     }
     return wrapped as TransportEventHandlers;
   }
@@ -48,8 +53,9 @@ export class RuntimeIngressDrain {
     await new Promise<void>((resolve) => this.waiters.add(resolve));
   }
 
-  private async run(operation: () => unknown): Promise<void> {
+  private async run(operation: () => unknown, rejectWhenClosed = false): Promise<void> {
     if (!this.accepting) {
+      if (rejectWhenClosed) throw new TransportIngressClosedError();
       return;
     }
     await this.track(operation);

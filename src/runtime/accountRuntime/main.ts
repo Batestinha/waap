@@ -275,7 +275,9 @@ async function main(): Promise<void> {
   await ensureRuntimeBinding(prisma, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID, config.WHATSAPP_ACCOUNT_ID);
   const runtimeConfig = new RuntimeConfigService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const identityAddresses = new IdentityAddressService(prisma, config.WA_PRIMARY_TRANSPORT_PROVIDER, logger);
+  const inboundIngress = new RuntimeIngressDrain(false);
   const runtimeTransport = createRuntimeTransport(config, {
+    isIngressOpen: () => inboundIngress.isOpen(),
     methodPolicy: await runtimeConfig.providerMethodPolicy(),
     groupControlPolicy: () => runtimeConfig.cachedGroupControlGovernorPolicy(),
     identityAddresses
@@ -2874,7 +2876,6 @@ async function main(): Promise<void> {
   }
   assertHelpCoverage(router.listCommands(), loadedPluginManifests);
 
-  const inboundIngress = new RuntimeIngressDrain(false);
   let pluginRuntimeInitializationInFlight: Promise<void> | undefined;
   let pluginRuntimeInitialized = false;
   initializeVerifiedPluginRuntime = async (): Promise<void> => {
@@ -3129,6 +3130,8 @@ async function main(): Promise<void> {
             });
           }
         });
+        observation.processingReceiptStatus = admission.outcome === 'processed' ? 'completed' : 'suppressed';
+        observation.processingReceiptReason = admission.reason;
         if (admission.outcome !== 'processed') {
           logger.debug({
             sourceEventId: observation.sourceEventId,

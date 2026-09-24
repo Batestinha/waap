@@ -143,6 +143,7 @@ type Server struct {
 	groupSettingsMu      sync.Mutex
 	nativeGroupMutations *nativeGroupMutationPacer
 	textSendNow          func() time.Time
+	persistInboundEvent  func(rpc.Event) error
 	textSendMutation     func(
 		context.Context,
 		*whatsmeow.Client,
@@ -181,6 +182,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/health", s.handleHealth)
 	mux.HandleFunc("GET /v1/capabilities", s.handleCapabilities)
 	mux.HandleFunc("GET /v1/events", s.handleEvents)
+	mux.HandleFunc("GET /v1/messages/pending", s.handlePendingMessages)
+	mux.HandleFunc("GET /v1/messages/review", s.handleReviewMessages)
+	mux.HandleFunc("POST /v1/messages/start", s.handleInboundReceipt)
+	mux.HandleFunc("POST /v1/messages/requeue", s.handleInboundReceipt)
+	mux.HandleFunc("POST /v1/messages/ack", s.handleInboundReceipt)
+	mux.HandleFunc("POST /v1/messages/review", s.handleInboundReceipt)
+	mux.HandleFunc("POST /v1/watchdog/incidents", s.handleWatchdogIncident)
+	mux.HandleFunc("POST /v1/watchdog/restart", s.handleWatchdogRestart)
 	mux.HandleFunc("POST /v1/start", s.handleStart)
 	mux.HandleFunc("POST /v1/stop", s.handleStop)
 	mux.HandleFunc("POST /v1/pairing-code", s.handlePairingCode)
@@ -2452,11 +2461,6 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 	}
 	client := whatsmeow.NewClient(device, waLog.Stdout("Whatsmeow", "WARN", false))
 	client.AddEventHandler(s.handleWhatsmeowEvent)
-	if err := client.Connect(); err != nil {
-		_ = polls.db.Close()
-		_ = container.Close()
-		return fmt.Errorf("connect whatsmeow client: %w", err)
-	}
 	s.mu.Lock()
 	s.container = container
 	s.polls = polls
@@ -2466,6 +2470,18 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 	s.client = client
 	s.started = true
 	s.mu.Unlock()
+	if err := client.Connect(); err != nil {
+		s.mu.Lock()
+		s.container = nil
+		s.polls = nil
+		s.pollAccountID = ""
+		s.client = nil
+		s.started = false
+		s.mu.Unlock()
+		_ = polls.db.Close()
+		_ = container.Close()
+		return fmt.Errorf("connect whatsmeow client: %w", err)
+	}
 	return nil
 }
 
@@ -2634,6 +2650,9 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 			s.publish(rpc.Event{Type: "qr", QR: code})
 		}
 	case *events.PairSuccess:
+		s.mu.Lock()
+		s.pollAccountID = platformUserWid(event.ID)
+		s.mu.Unlock()
 		s.publish(rpc.Event{Type: "pair_success", BotWid: event.ID.String()})
 	case *events.Connected:
 		s.publish(rpc.Event{Type: "ready", BotWid: s.currentBotWid(), DisplayName: s.currentDisplayName(context.Background())})
@@ -2702,7 +2721,7 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 			s.acknowledgeMessageEmission(ingested)
 			return
 		}
-		if !s.publish(rpc.Event{
+		messageEvent := rpc.Event{
 			Type:              "message",
 			RawType:           "message",
 			ChatID:            normalized.ChatID,
@@ -2710,7 +2729,16 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 			SourceEventID:     ingested.sourceEventID,
 			MessageKind:       ingested.messageKind,
 			NormalizedMessage: &normalized,
-		}) {
+		}
+		if !isSensitiveInboundMessage(normalized) {
+			messageEvent.DeliveryID = ingested.sourceEventID + ":" + ingested.revision
+			if err := s.persistInbound(messageEvent); err != nil {
+				fmt.Fprintf(os.Stderr, "persist incoming message before emission: %v\n", err)
+				s.releaseMessageEmission(ingested)
+				return
+			}
+		}
+		if !s.publish(messageEvent) {
 			s.releaseMessageEmission(ingested)
 			return
 		}

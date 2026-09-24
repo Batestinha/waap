@@ -1059,6 +1059,8 @@ export interface TransportMessageObservation {
   sourceEventId: string;
   kind: TransportMessageObservationKind;
   message: NormalizedMessage;
+  processingReceiptStatus?: 'completed' | 'suppressed' | undefined;
+  processingReceiptReason?: string | undefined;
 }
 
 export interface NormalizedParticipantChangeEvent {

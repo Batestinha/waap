@@ -509,3 +509,9 @@ export class TransportPairingCodeNotAcknowledgedError extends Error {
     this.name = 'TransportPairingCodeNotAcknowledgedError';
   }
 }
+export class TransportIngressClosedError extends Error {
+  constructor() {
+    super('Runtime ingress closed before message handling began.');
+    this.name = 'TransportIngressClosedError';
+  }
+}

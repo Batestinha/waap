@@ -2629,7 +2629,187 @@ describe('WhatsmeowRpcAdapter', () => {
     expect(provider.capabilities.has('getPendingObjectStateUpdates')).toBe(true);
     expect(provider.capabilities.has('acknowledgeObjectStateUpdates')).toBe(true);
   });
+
+  it('drains durable messages in order only after ingress opens and acknowledges suppression', async () => {
+    let ingressOpen = false;
+    const states = new Map([['first', 'pending'], ['second', 'pending']]);
+    const delivered: string[] = [];
+    const events = ['first', 'second'].map((deliveryId) => ({
+      type: 'message', at: '2026-07-15T12:00:00.000Z', deliveryId,
+      sourceEventId: `false_group@g.us_${deliveryId}_member@lid`,
+      messageKind: 'content', normalizedMessage: rpcMessage({ id: `false_group@g.us_${deliveryId}_member@lid` })
+    }));
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const path = String(input);
+      if (path.endsWith('/v1/events')) return openSseResponse();
+      if (path.endsWith('/v1/messages/pending')) return jsonResponse({
+        messages: events.filter((event) => states.get(event.deliveryId) === 'pending').map((event) => ({ event, receivedAt: event.at })),
+        reviewCount: 0
+      });
+      if (path.endsWith('/v1/messages/start')) {
+        const { deliveryId } = JSON.parse(String(init?.body)) as { deliveryId: string };
+        const updated = states.get(deliveryId) === 'pending';
+        if (updated) states.set(deliveryId, 'started');
+        return jsonResponse({ updated });
+      }
+      if (path.endsWith('/v1/messages/ack')) {
+        const { deliveryId, status } = JSON.parse(String(init?.body)) as { deliveryId: string; status: string };
+        states.set(deliveryId, status);
+        return jsonResponse({ updated: true });
+      }
+      return jsonResponse({ providerId: 'whatsmeow', ready: true, connected: true, userJid: 'bot@s.whatsapp.net' });
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl, isIngressOpen: () => ingressOpen });
+    await adapter.start({ onMessage: async (observation) => {
+      delivered.push(observation.message.id);
+      if (observation.message.id.includes('second')) observation.processingReceiptStatus = 'suppressed';
+    } });
+    expect(delivered).toEqual([]);
+    ingressOpen = true;
+    (adapter as unknown as { wakePendingDrain(): void }).wakePendingDrain();
+    await vi.waitFor(() => expect(states.get('second')).toBe('suppressed'));
+    expect(delivered).toEqual(events.map((event) => event.normalizedMessage.id));
+    (adapter as unknown as { wakePendingDrain(): void }).wakePendingDrain();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(delivered).toHaveLength(2);
+    await adapter.stop();
+  });
+
+  it('halts later durable messages and requests a restart when a handler exceeds its deadline', async () => {
+    vi.useFakeTimers();
+    try {
+      const deliveries: string[] = [];
+      const reviewed: string[] = [];
+      const restartRuntime = vi.fn();
+      const events = ['hung', 'later'].map((deliveryId) => ({
+        type: 'message', at: '2026-07-15T12:00:00.000Z', deliveryId,
+        sourceEventId: `false_group@g.us_${deliveryId}_member@lid`,
+        messageKind: 'content', normalizedMessage: rpcMessage({ id: `false_group@g.us_${deliveryId}_member@lid` })
+      }));
+      const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+        const path = String(input);
+        if (path.endsWith('/v1/messages/pending')) return jsonResponse({ messages: events.map((event) => ({ event, receivedAt: event.at })), reviewCount: 0 });
+        if (path.endsWith('/v1/messages/start')) return jsonResponse({ updated: true });
+        if (path.endsWith('/v1/messages/review')) {
+          reviewed.push((JSON.parse(String(init?.body)) as { deliveryId: string }).deliveryId);
+          return jsonResponse({ updated: true });
+        }
+        if (path.endsWith('/v1/watchdog/restart')) return jsonResponse({ allowed: true, restartCount: 1 });
+        return jsonResponse({ updated: true });
+      });
+      const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl, restartRuntime });
+      (adapter as unknown as { handlers: { onMessage: (observation: TransportMessageObservation) => Promise<void> } }).handlers = {
+        onMessage: async (observation) => {
+          deliveries.push(observation.message.id);
+          await new Promise<void>(() => undefined);
+        }
+      };
+      const draining = (adapter as unknown as { drainPendingMessages(): Promise<void> }).drainPendingMessages();
+      for (let index = 0; index < 20; index += 1) await Promise.resolve();
+      expect(deliveries).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(180_000);
+      await draining;
+      expect(reviewed).toEqual(['hung']);
+      expect(restartRuntime).toHaveBeenCalledTimes(1);
+      expect(deliveries).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('detects a blocked SSE read after 75 seconds and records the incident', async () => {
+    vi.useFakeTimers();
+    try {
+      const incidents: unknown[] = [];
+      const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+        if (String(input).endsWith('/v1/events')) return openSseResponse();
+        if (String(input).endsWith('/v1/watchdog/incidents')) {
+          incidents.push(JSON.parse(String(init?.body)));
+          return jsonResponse({ recorded: true });
+        }
+        return jsonResponse({});
+      });
+      const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+      const controller = new AbortController();
+      const reading = (adapter as unknown as { consumeEventStream(controller: AbortController, onConnected: () => void): Promise<void> })
+        .consumeEventStream(controller, () => undefined);
+      const rejected = expect(reading).rejects.toThrow(/no complete frame/);
+      for (let index = 0; index < 10; index += 1) await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(75_000);
+      await rejected;
+      expect(incidents).toEqual([expect.objectContaining({ kind: 'stream_stalled', outcome: 'reconnecting' })]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('continues reading heartbeats while a separate message handler is blocked', async () => {
+    vi.useFakeTimers();
+    try {
+      let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
+      const encoder = new TextEncoder();
+      const incidents: unknown[] = [];
+      const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+        if (String(input).endsWith('/v1/events')) return new Response(new ReadableStream<Uint8Array>({
+          start(controller) {
+            stream = controller;
+            controller.enqueue(encoder.encode(': connected\n\n'));
+          }
+        }), { headers: { 'content-type': 'text/event-stream' } });
+        if (String(input).endsWith('/v1/watchdog/incidents')) incidents.push(JSON.parse(String(init?.body)));
+        return jsonResponse({ recorded: true });
+      });
+      const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+      (adapter as unknown as { handlers: { onMessage: () => Promise<void> } }).handlers = {
+        onMessage: () => new Promise<void>(() => undefined)
+      };
+      const controller = new AbortController();
+      const reading = (adapter as unknown as { consumeEventStream(controller: AbortController, onConnected: () => void): Promise<void> })
+        .consumeEventStream(controller, () => undefined);
+      for (let index = 0; index < 10; index += 1) await Promise.resolve();
+      stream?.enqueue(encoder.encode(`data: ${JSON.stringify({
+        type: 'message', at: '2026-07-15T12:00:00.000Z',
+        sourceEventId: 'false_group@g.us_blocked_member@lid', messageKind: 'content',
+        normalizedMessage: rpcMessage({ id: 'false_group@g.us_blocked_member@lid' })
+      })}\n\n`));
+      await vi.advanceTimersByTimeAsync(70_000);
+      stream?.enqueue(encoder.encode(': heartbeat\n\n'));
+      await vi.advanceTimersByTimeAsync(70_000);
+      expect(incidents).toEqual([]);
+      controller.abort();
+      await reading;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([true, false])('limits runtime restart after three stream failures (allowed=%s)', async (allowed) => {
+    vi.useFakeTimers();
+    try {
+      const restartRuntime = vi.fn();
+      const fetchImpl = vi.fn<typeof fetch>(async (input) => String(input).endsWith('/v1/events')
+        ? sseResponse([])
+        : jsonResponse({ allowed, restartCount: allowed ? 1 : 4 }));
+      const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl, restartRuntime });
+      const controller = new AbortController();
+      const loop = (adapter as unknown as { consumeEventStreamLoop(controller: AbortController, onConnected: () => void): Promise<void> })
+        .consumeEventStreamLoop(controller, () => undefined);
+      await vi.advanceTimersByTimeAsync(2_000);
+      await loop;
+      expect(fetchImpl.mock.calls.filter(([input]) => String(input).endsWith('/v1/events'))).toHaveLength(3);
+      expect(restartRuntime).toHaveBeenCalledTimes(allowed ? 1 : 0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
+
+function openSseResponse(): Response {
+  const encoder = new TextEncoder();
+  return new Response(new ReadableStream<Uint8Array>({
+    start(controller) { controller.enqueue(encoder.encode(': connected\n\n')); }
+  }), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+}
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {

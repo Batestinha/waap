@@ -106,6 +106,7 @@ import {
   TransportGroupNotFoundError,
   TransportProviderUnavailableError,
   TransportRateLimitError,
+  TransportIngressClosedError,
   TransportSendConstraintExpiredError
 } from './transportErrors';
 import { splitTransportText, transportIdempotencyKeyForPart } from './textChunking';
@@ -130,10 +131,14 @@ interface WhatsmeowRpcAdapterOptions {
   spawnDaemon?: boolean | undefined;
   fetchImpl?: typeof fetch | undefined;
   nativeGroupMutationPolicy?: NativeGroupMutationPacingPolicyProvider | undefined;
+  isIngressOpen?: (() => boolean) | undefined;
+  restartRuntime?: (() => void) | undefined;
 }
 
 const EVENT_STREAM_RECONNECT_BASE_DELAY_MS = 250;
 const EVENT_STREAM_RECONNECT_MAX_DELAY_MS = 30_000;
+const EVENT_STREAM_STALL_MS = 75_000;
+const MESSAGE_HANDLER_DEADLINE_MS = 180_000;
 const MAX_ARCHIVE_SHADOW_MUTATION_BATCH = 1000;
 const MEDIA_FILE_DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 const WHATSMEOW_HEALTH_REQUEST_TIMEOUT_MS = 2_000;
@@ -203,11 +208,23 @@ interface RpcEvent {
   reason?: string | undefined;
   message?: string | undefined;
   sourceEventId?: string | undefined;
+  deliveryId?: string | undefined;
   messageKind?: string | undefined;
   normalizedMessage?: RpcNormalizedMessage | undefined;
   pollVote?: RpcPollVoteEvent | undefined;
   objectStateUpdate?: unknown;
   participantChange?: RpcParticipantChangeEvent | undefined;
+}
+
+interface PendingRpcMessage {
+  event: RpcEvent;
+  receivedAt: string;
+}
+
+interface PendingRpcMessagesResponse {
+  messages: PendingRpcMessage[];
+  pendingCount: number;
+  reviewCount: number;
 }
 
 interface RpcNormalizedMessage extends Omit<NormalizedMessage, 'timestamp' | 'reaction'> {
@@ -290,10 +307,23 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   private readonly spawnDaemon: boolean;
   private readonly fetchImpl: typeof fetch;
   private readonly nativeGroupMutationPolicy: NativeGroupMutationPacingPolicyProvider;
+  private readonly isIngressOpen: () => boolean;
+  private readonly restartRuntime: () => void;
   private daemonProcess: ChildProcessWithoutNullStreams | undefined;
   private eventAbortController: AbortController | undefined;
   private eventStreamTask: Promise<void> | undefined;
   private readonly eventHandlerContext = new AsyncLocalStorage<boolean>();
+  private readonly activeHandlers = new Set<Promise<unknown>>();
+  private messageSequence: Promise<void> = Promise.resolve();
+  private pendingDrainTask: Promise<void> | undefined;
+  private pendingPollTimer: ReturnType<typeof setInterval> | undefined;
+  private streamHealthy = false;
+  private streamHalted = false;
+  private lastHeartbeatAt: string | undefined;
+  private lastEventAt: string | undefined;
+  private lastEventId: string | undefined;
+  private activeDeliveryId: string | undefined;
+  private activeStage: string | undefined;
   private handlers: TransportEventHandlers = {};
   private emittedReadyWid: string | undefined;
   private emittedPairingCode: string | undefined;
@@ -310,6 +340,8 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.nativeGroupMutationPolicy = options.nativeGroupMutationPolicy
       ?? defaultNativeGroupMutationPacingPolicy;
+    this.isIngressOpen = options.isIngressOpen ?? (() => true);
+    this.restartRuntime = options.restartRuntime ?? (() => process.exit(75));
   }
 
   async start(handlers: TransportEventHandlers): Promise<void> {
@@ -329,12 +361,17 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     if (health.ready && botWid) {
       await this.emitReady(botWid, health.displayName);
     }
+    this.pendingPollTimer = setInterval(() => this.wakePendingDrain(), 2000);
+    this.wakePendingDrain();
   }
 
   async stop(): Promise<void> {
     const eventStreamTask = this.eventStreamTask;
     this.eventAbortController?.abort();
     this.eventAbortController = undefined;
+    if (this.pendingPollTimer) clearInterval(this.pendingPollTimer);
+    this.pendingPollTimer = undefined;
+    this.streamHealthy = false;
     this.ready = false;
     this.readinessKnown = false;
     if (eventStreamTask && this.eventHandlerContext.getStore() !== true) {
@@ -342,6 +379,11 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       if (this.eventStreamTask === eventStreamTask) {
         this.eventStreamTask = undefined;
       }
+    }
+    if (this.eventHandlerContext.getStore() !== true) {
+      await Promise.allSettled([...this.activeHandlers]);
+      if (this.pendingDrainTask) await Promise.allSettled([this.pendingDrainTask]);
+      await this.messageSequence;
     }
     try {
       await this.request<HealthResponse>('POST', '/v1/stop');
@@ -393,13 +435,15 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
         WHATSMEOW_HEALTH_REQUEST_TIMEOUT_MS
       );
       const userWid = platformBotWidFromUserJid(health.userJid);
-      const ready = health.ready && Boolean(userWid);
+      const ready = health.ready && Boolean(userWid) && (!this.eventAbortController || this.streamHealthy) && !this.streamHalted;
       this.readinessKnown = true;
       this.ready = ready;
       const message = ready
         ? undefined
         : health.connected
-          ? 'Whatsmeow daemon is connected but not paired yet.'
+          ? this.streamHalted || (this.eventAbortController && !this.streamHealthy)
+            ? 'Whatsmeow event stream is stalled or disconnected.'
+            : 'Whatsmeow daemon is connected but not paired yet.'
           : 'Whatsmeow daemon is not connected.';
       return {
         mode: 'hybrid',
@@ -1674,7 +1718,10 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
         }
       }
     );
-    await firstConnection;
+    await Promise.race([
+      firstConnection,
+      eventStreamTask.then(() => { throw new Error('Whatsmeow event stream stopped before connecting.'); })
+    ]);
   }
 
   private async consumeEventStreamLoop(
@@ -1683,24 +1730,27 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   ): Promise<void> {
     let reconnects = 0;
     while (!controller.signal.aborted) {
+      const connectedAt = performance.now();
       try {
         await this.consumeEventStream(controller, onConnected);
         if (controller.signal.aborted) {
           return;
         }
-        reconnects += 1;
-        const retryInMs = eventStreamReconnectDelayMs(reconnects);
-        logger.warn({ retryInMs }, 'Whatsmeow daemon event stream ended; reconnecting');
-        await delayWithAbort(retryInMs, controller.signal);
       } catch (error) {
         if (controller.signal.aborted) {
           return;
         }
-        reconnects += 1;
-        const retryInMs = eventStreamReconnectDelayMs(reconnects);
-        logger.warn({ error, retryInMs }, 'Whatsmeow daemon event stream failed; reconnecting');
-        await delayWithAbort(retryInMs, controller.signal);
+        logger.warn({ error }, 'Whatsmeow daemon event stream failed');
       }
+      this.streamHealthy = false;
+      reconnects = performance.now() - connectedAt > EVENT_STREAM_STALL_MS ? 1 : reconnects + 1;
+      if (reconnects >= 3) {
+        await this.requestRuntimeRestart('stream_reconnect_exhausted');
+        return;
+      }
+      const retryInMs = eventStreamReconnectDelayMs(reconnects);
+      logger.warn({ retryInMs, reconnects }, 'Whatsmeow daemon event stream ended; reconnecting');
+      await delayWithAbort(retryInMs, controller.signal);
     }
   }
 
@@ -1708,32 +1758,62 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     controller: AbortController,
     onConnected: () => void
   ): Promise<void> {
-    const response = await this.fetchImpl(`${this.baseUrl}/v1/events`, {
-      method: 'GET',
-      signal: controller.signal
-    });
-    if (!response.ok || !response.body) {
-      throw new Error(`Whatsmeow event stream failed with HTTP ${response.status}.`);
-    }
-    onConnected();
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    while (!controller.signal.aborted) {
-      const result = await reader.read();
-      if (result.done) {
-        return;
+    const streamController = new AbortController();
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    let rejectStall: ((reason: Error) => void) | undefined;
+    const stalled = new Promise<never>((_resolve, reject) => { rejectStall = reject; });
+    const abortStream = () => {
+      streamController.abort();
+      void reader?.cancel().catch(() => undefined);
+    };
+    controller.signal.addEventListener('abort', abortStream, { once: true });
+    const pet = (chunk: string) => {
+      if (timeout) clearTimeout(timeout);
+      if (chunk.startsWith(': heartbeat')) this.lastHeartbeatAt = new Date().toISOString();
+      else if (chunk.includes('data:')) this.lastEventAt = new Date().toISOString();
+      if (chunk) this.streamHealthy = true;
+      timeout = setTimeout(() => {
+        this.streamHealthy = false;
+        void this.recordWatchdogIncident('stream_stalled', 'reconnecting');
+        rejectStall?.(new Error('Whatsmeow event stream had no complete frame for 75 seconds.'));
+        abortStream();
+      }, EVENT_STREAM_STALL_MS);
+    };
+    pet('');
+    try {
+      const response = await Promise.race([
+        this.fetchImpl(`${this.baseUrl}/v1/events`, { method: 'GET', signal: streamController.signal }),
+        stalled
+      ]);
+      if (!response.ok || !response.body) {
+        throw new Error(`Whatsmeow event stream failed with HTTP ${response.status}.`);
       }
-      buffer += decoder.decode(result.value, { stream: true });
-      const chunks = buffer.split('\n\n');
-      buffer = chunks.pop() ?? '';
-      for (const chunk of chunks) {
-        await this.handleSseChunk(chunk);
+      onConnected();
+      reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      while (!controller.signal.aborted) {
+        const result = await Promise.race([reader.read(), stalled]);
+        if (result.done) return;
+        buffer += decoder.decode(result.value, { stream: true });
+        const chunks = buffer.split('\n\n');
+        buffer = chunks.pop() ?? '';
+        for (const chunk of chunks) {
+          if (chunk.startsWith(': heartbeat') || chunk.startsWith(': connected') || chunk.split('\n').some((line) => line.startsWith('data:'))) {
+            pet(chunk);
+          }
+          this.handleSseChunk(chunk);
+        }
       }
+    } finally {
+      if (timeout) clearTimeout(timeout);
+      controller.signal.removeEventListener('abort', abortStream);
+      abortStream();
     }
   }
 
-  private async handleSseChunk(chunk: string): Promise<void> {
+  private handleSseChunk(chunk: string): void {
     const data = chunk
       .split('\n')
       .filter((line) => line.startsWith('data:'))
@@ -1742,13 +1822,153 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     if (!data) {
       return;
     }
-    await this.eventHandlerContext.run(
-      true,
-      () => this.handleEvent(JSON.parse(data) as RpcEvent)
-    );
+    let event: RpcEvent;
+    try { event = JSON.parse(data) as RpcEvent; }
+    catch (error) { logger.warn({ error }, 'Invalid whatsmeow SSE frame'); return; }
+    this.lastEventId = event.deliveryId ?? event.sourceEventId ?? event.type;
+    if (event.type === 'message' && event.deliveryId) {
+      this.wakePendingDrain();
+      return;
+    }
+    if (event.type === 'message') {
+      void this.enqueueMessage(() => this.handleVolatileMessage(event)).catch((error) => {
+        logger.error({ error, sourceEventId: event.sourceEventId }, 'Volatile whatsmeow message handler failed');
+      });
+      return;
+    }
+    const task = this.eventHandlerContext.run(true, () => this.handleEvent(event));
+    this.activeHandlers.add(task);
+    void task.catch((error) => logger.error({ error, eventType: event.type }, 'Whatsmeow event handler failed')).finally(() => this.activeHandlers.delete(task));
   }
 
-  private async handleEvent(event: RpcEvent): Promise<void> {
+  private enqueueMessage<T>(work: () => Promise<T>): Promise<T | undefined> {
+    const task = this.messageSequence.then(async () => {
+      if (!this.streamHalted) return await work();
+      return undefined;
+    });
+    this.messageSequence = task.then(() => undefined, (error) => logger.error({ error }, 'Whatsmeow message sequence failed'));
+    return task;
+  }
+
+  private async handleMessageWithDeadline(event: RpcEvent): Promise<{ status: 'completed' | 'suppressed'; reason?: string | undefined } | void> {
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const handler = this.eventHandlerContext.run(true, () => this.handleEvent(event));
+      const deadline = new Promise<never>((_resolve, reject) => {
+        timeout = setTimeout(() => reject(new Error('Inbound message handler exceeded 180 seconds.')), MESSAGE_HANDLER_DEADLINE_MS);
+      });
+      return await Promise.race([handler, deadline]);
+    } finally {
+      if (timeout) clearTimeout(timeout);
+    }
+  }
+
+  private async handleVolatileMessage(event: RpcEvent): Promise<void> {
+    this.activeDeliveryId = event.sourceEventId;
+    this.activeStage = 'handler';
+    try {
+      await this.handleMessageWithDeadline(event);
+    } catch (error) {
+      if (error instanceof TransportIngressClosedError) return;
+      this.streamHalted = true;
+      await this.requestRuntimeRestart('handler_failed');
+    } finally {
+      this.activeDeliveryId = undefined;
+      this.activeStage = undefined;
+    }
+  }
+
+  private wakePendingDrain(): void {
+    if (this.pendingDrainTask || this.streamHalted || !this.isIngressOpen() || !this.eventAbortController || this.eventAbortController.signal.aborted) return;
+    const task = this.enqueueMessage(() => this.drainPendingMessages());
+    this.pendingDrainTask = task;
+    void task.catch((error) => logger.warn({ error }, 'Unable to drain durable whatsmeow messages')).finally(() => {
+      if (this.pendingDrainTask === task) this.pendingDrainTask = undefined;
+    });
+  }
+
+  private async drainPendingMessages(): Promise<void> {
+    if (!this.streamHalted && this.isIngressOpen() && !this.eventAbortController?.signal.aborted) {
+      const pending = await this.request<PendingRpcMessagesResponse>('GET', '/v1/messages/pending', undefined, 10_000);
+      if (!Array.isArray(pending.messages)) throw new Error('Whatsmeow pending message response is invalid.');
+      if (!pending.messages.length) return;
+      for (const item of pending.messages) {
+        if (!this.isIngressOpen() || this.streamHalted || this.eventAbortController?.signal.aborted) return;
+        const deliveryId = item.event.deliveryId;
+        if (!deliveryId) continue;
+        const continued = await this.processDurableMessage(item.event, deliveryId);
+        if (!continued) return;
+      }
+    }
+  }
+
+  private async processDurableMessage(event: RpcEvent, deliveryId: string): Promise<boolean> {
+    if (!this.isIngressOpen() || this.streamHalted || this.eventAbortController?.signal.aborted) return false;
+    this.activeDeliveryId = deliveryId;
+    this.activeStage = 'claim';
+    let started = false;
+    try {
+      const receipt = await this.request<{ updated: boolean }>('POST', '/v1/messages/start', { deliveryId }, 10_000);
+      if (!receipt.updated) return true;
+      started = true;
+      this.activeStage = 'handler';
+      const outcome = await this.handleMessageWithDeadline(event);
+      this.activeStage = 'acknowledge';
+      await this.request('POST', '/v1/messages/ack', { deliveryId, status: outcome?.status ?? 'completed', reason: outcome?.reason }, 10_000);
+      return true;
+    } catch (error) {
+      if (error instanceof TransportIngressClosedError) {
+        if (started) await this.request('POST', '/v1/messages/requeue', { deliveryId }, 10_000).catch((requeueError) => {
+          logger.error({ requeueError, deliveryId }, 'Unable to requeue message refused by closed runtime ingress');
+        });
+        return false;
+      }
+      if (!started) throw error;
+      this.streamHalted = true;
+      await this.request('POST', '/v1/messages/review', {
+        deliveryId,
+        reason: error instanceof Error ? error.message : String(error)
+      }, 10_000).catch((reviewError) => logger.error({ reviewError, deliveryId }, 'Unable to flag uncertain message for review'));
+      await this.requestRuntimeRestart('handler_failed');
+      return false;
+    } finally {
+      this.activeDeliveryId = undefined;
+      this.activeStage = undefined;
+    }
+  }
+
+  private async requestRuntimeRestart(kind: string): Promise<void> {
+    this.streamHalted = true;
+    const evidence = {
+      kind,
+      ...(this.lastHeartbeatAt ? { lastHeartbeatAt: this.lastHeartbeatAt } : {}),
+      ...(this.lastEventAt ? { lastEventAt: this.lastEventAt } : {}),
+      ...(this.lastEventId ? { lastEventId: this.lastEventId } : {}),
+      ...(this.activeDeliveryId ? { activeDeliveryId: this.activeDeliveryId } : {}),
+      ...(this.activeStage ? { activeStage: this.activeStage } : {})
+    };
+    try {
+      const result = await this.request<{ allowed: boolean; restartCount: number }>('POST', '/v1/watchdog/restart', evidence, 10_000);
+      if (result.allowed) this.restartRuntime();
+      else logger.error({ kind, restartCount: result.restartCount }, 'Whatsmeow watchdog restart limit reached');
+    } catch (error) {
+      logger.error({ error, kind }, 'Unable to persist watchdog restart decision');
+    }
+  }
+
+  private async recordWatchdogIncident(kind: string, outcome: string): Promise<void> {
+    await this.request('POST', '/v1/watchdog/incidents', {
+      kind,
+      outcome,
+      ...(this.lastHeartbeatAt ? { lastHeartbeatAt: this.lastHeartbeatAt } : {}),
+      ...(this.lastEventAt ? { lastEventAt: this.lastEventAt } : {}),
+      ...(this.lastEventId ? { lastEventId: this.lastEventId } : {}),
+      ...(this.activeDeliveryId ? { activeDeliveryId: this.activeDeliveryId } : {}),
+      ...(this.activeStage ? { activeStage: this.activeStage } : {})
+    }, 10_000).catch((error) => logger.error({ error, kind }, 'Unable to persist whatsmeow watchdog incident'));
+  }
+
+  private async handleEvent(event: RpcEvent): Promise<{ status: 'completed' | 'suppressed'; reason?: string | undefined } | void> {
     if (event.type === 'qr' && event.qr) {
       await this.handlers.onQrCode?.({
         value: event.qr,
@@ -1774,7 +1994,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     if (event.type === 'message') {
       const observation = normalizeRpcMessageObservation(event);
       await this.handlers.onMessage?.(observation);
-      return;
+      return { status: observation.processingReceiptStatus ?? 'completed', reason: observation.processingReceiptReason };
     }
     if (event.type === 'poll_vote' && event.pollVote) {
       const vote = normalizeRpcPollVoteEvent(event.pollVote);
@@ -1985,6 +2205,8 @@ function isWhatsmeowLifecyclePath(path: string): boolean {
     path === '/v1/stop' ||
     path === '/v1/pairing-code' ||
     path === '/v1/unpair' ||
+    path.startsWith('/v1/messages/') ||
+    path.startsWith('/v1/watchdog/') ||
     // Owner-wide poll history maintenance only touches the daemon's durable
     // registry. Verified account startup must be able to reconcile it while
     // the provider readiness signal is still settling.
