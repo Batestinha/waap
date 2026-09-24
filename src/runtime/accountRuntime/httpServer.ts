@@ -117,7 +117,8 @@ export function createServer(input: {
 
   server.get('/ready', async (_request, reply) => {
     const status = await runtimeStatusFor(input.config, input.runtimeStatus);
-    const ok = status.whatsappReady;
+    const primary = status.transport.components.find((component) => component.role === 'primary');
+    const ok = status.whatsappReady && (primary?.ready ?? true);
     const { pairingCode: _pairingCode, qrCode: _qrCode, ...publicStatus } = status;
     return reply.code(ok ? 200 : 503).send({
       ok,

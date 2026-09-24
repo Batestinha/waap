@@ -120,4 +120,4 @@ USER topomare-wabp
 EXPOSE 3000 3100
 
 ENTRYPOINT ["dumb-init", "--"]
-CMD ["node", "--expose-gc", "dist/src/runtime/accountRuntime/main.js"]
+CMD ["node", "scripts/account-runtime-supervisor.mjs"]

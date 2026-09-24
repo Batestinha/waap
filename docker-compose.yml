@@ -161,7 +161,7 @@ services:
     group_add:
       - "${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for Gallery integration secret-file access}"
       - "${TOPOMARE_MFA_WHATSAPP_CONFIG_GID:?TOPOMARE_MFA_WHATSAPP_CONFIG_GID is required}"
-    command: ["node", "--expose-gc", "dist/src/runtime/accountRuntime/main.js"]
+    command: ["node", "scripts/account-runtime-supervisor.mjs"]
     restart: unless-stopped
     profiles:
       - account-runtime

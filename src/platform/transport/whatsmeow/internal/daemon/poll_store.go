@@ -129,6 +129,10 @@ func openSQLPollRegistry(ctx context.Context, dialect string, dsn string) (*sqlP
 		_ = db.Close()
 		return nil, err
 	}
+	if err := registry.migrateInbound(ctx); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	return registry, nil
 }
 

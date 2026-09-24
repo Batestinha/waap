@@ -24,6 +24,7 @@ import { logger } from '../logging/logger';
 import { NativeGroupMutationPacer } from './nativeGroupMutationPacer';
 
 export interface CreateRuntimeTransportOptions {
+  isIngressOpen?: (() => boolean) | undefined;
   groupControlPolicy: () => GroupControlGovernorPolicy | Promise<GroupControlGovernorPolicy>;
   webFeatureEventMode?: TransportProviderBinding['eventMode'] | undefined;
   providerEventModes?: Partial<Record<string, TransportProviderBinding['eventMode']>> | undefined;
@@ -64,7 +65,8 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
   return createTransportRouter([
     createWhatsmeowTransportProvider(
       new WhatsmeowRpcAdapter(config, {
-        nativeGroupMutationPolicy
+        nativeGroupMutationPolicy,
+        isIngressOpen: options.isIngressOpen
       }),
       options.providerEventModes?.whatsmeow,
       'hybrid'

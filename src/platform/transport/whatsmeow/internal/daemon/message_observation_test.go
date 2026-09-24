@@ -17,8 +17,45 @@ import (
 	"whatsapp-bot-platform/src/platform/transport/whatsmeow/internal/rpc"
 )
 
-func TestMessageObservationWaitsForRecoveredQuotedPinContent(t *testing.T) {
+func newMessageObservationTestServer() *Server {
 	server := NewServer(Config{})
+	server.persistInboundEvent = func(rpc.Event) error { return nil }
+	return server
+}
+
+func TestMessageEmissionWaitsForDurableInbox(t *testing.T) {
+	server := newMessageObservationTestServer()
+	subscriberID, events := server.broker.Subscribe()
+	defer server.broker.Unsubscribe(subscriberID)
+	event := groupObservationEvent("durable-retry", "text", &waE2E.Message{Conversation: proto.String("hello")})
+	server.persistInboundEvent = func(rpc.Event) error { return errors.New("store unavailable") }
+	server.handleWhatsmeowEvent(event)
+	assertNoBrokerEvent(t, events)
+	server.persistInboundEvent = func(rpc.Event) error { return nil }
+	server.handleWhatsmeowEvent(event)
+	if got := receiveBrokerEvent(t, events); got.Type != "message" || got.DeliveryID == "" {
+		t.Fatalf("recovered durable emission = %#v", got)
+	}
+}
+
+func TestSensitiveMessageSkipsDurableInbox(t *testing.T) {
+	server := newMessageObservationTestServer()
+	writes := 0
+	server.persistInboundEvent = func(rpc.Event) error { writes++; return nil }
+	subscriberID, events := server.broker.Subscribe()
+	defer server.broker.Unsubscribe(subscriberID)
+	event := groupObservationEvent("secret-message", "text", &waE2E.Message{Conversation: proto.String("Your verification code is 123456")})
+	server.handleWhatsmeowEvent(event)
+	if got := receiveBrokerEvent(t, events); got.Type != "message" || got.DeliveryID != "" {
+		t.Fatalf("sensitive emission = %#v", got)
+	}
+	if writes != 0 {
+		t.Fatalf("sensitive message made %d durable writes", writes)
+	}
+}
+
+func TestMessageObservationWaitsForRecoveredQuotedPinContent(t *testing.T) {
+	server := newMessageObservationTestServer()
 	subscriberID, eventChannel := server.broker.Subscribe()
 	defer server.broker.Unsubscribe(subscriberID)
 
@@ -78,7 +115,7 @@ func TestMessageObservationWaitsForRecoveredQuotedPinContent(t *testing.T) {
 }
 
 func TestMessageObservationWaitsForDecodedTextWhenRawProjectionIsOpaque(t *testing.T) {
-	server := NewServer(Config{})
+	server := newMessageObservationTestServer()
 	subscriberID, eventChannel := server.broker.Subscribe()
 	defer server.broker.Unsubscribe(subscriberID)
 
@@ -133,7 +170,7 @@ func TestMessageObservationWaitsForDecodedTextWhenRawProjectionIsOpaque(t *testi
 }
 
 func TestMessageEmissionReservationCanBeReleasedAndRetried(t *testing.T) {
-	server := NewServer(Config{})
+	server := newMessageObservationTestServer()
 	event := groupObservationEvent("retry-message", "text", &waE2E.Message{Conversation: proto.String("hello")})
 
 	first := server.ingestMessageObservation(event, messageObservationLive)
@@ -156,7 +193,7 @@ func TestMessageEmissionReservationCanBeReleasedAndRetried(t *testing.T) {
 }
 
 func TestMessageEmissionRetriesAfterPollCreationPersistenceFailure(t *testing.T) {
-	server := NewServer(Config{})
+	server := newMessageObservationTestServer()
 	registry := &flakyPollRegistry{
 		pollRegistry:     newMemoryPollRegistry(),
 		registerFailures: 1,
@@ -185,7 +222,7 @@ func TestMessageEmissionRetriesAfterPollCreationPersistenceFailure(t *testing.T)
 }
 
 func TestMessageEmissionBacklogsUntilEventSubscriberConnects(t *testing.T) {
-	server := NewServer(Config{})
+	server := newMessageObservationTestServer()
 	event := groupObservationEvent("subscriber-gap", "text", &waE2E.Message{Conversation: proto.String("hello")})
 
 	server.handleWhatsmeowEvent(event)
@@ -216,7 +253,7 @@ func TestBrokerBacklogIsBounded(t *testing.T) {
 }
 
 func TestMessageObservationRecoversLiveContentAfterHistoryAndPlaceholder(t *testing.T) {
-	server := NewServer(Config{})
+	server := newMessageObservationTestServer()
 	recovered := groupObservationEvent("history-placeholder-live", "text", &waE2E.Message{
 		ExtendedTextMessage: &waE2E.ExtendedTextMessage{
 			Text: proto.String("/pin"),
@@ -246,7 +283,7 @@ func TestMessageObservationRecoversLiveContentAfterHistoryAndPlaceholder(t *test
 }
 
 func TestMessageObservationAllowsABAContentRevisions(t *testing.T) {
-	server := NewServer(Config{})
+	server := newMessageObservationTestServer()
 	subscriberID, eventChannel := server.broker.Subscribe()
 	defer server.broker.Unsubscribe(subscriberID)
 
@@ -268,7 +305,7 @@ func TestMessageObservationAllowsABAContentRevisions(t *testing.T) {
 }
 
 func TestMessageObservationJournalSuppressesAcknowledgedDuplicateAfterStateEviction(t *testing.T) {
-	server := NewServer(Config{})
+	server := newMessageObservationTestServer()
 	event := groupObservationEvent("journal-dedupe", "text", &waE2E.Message{Conversation: proto.String("hello")})
 	first := server.ingestMessageObservation(event, messageObservationLive)
 	if first.action != messageIngestEmit {
@@ -299,7 +336,7 @@ func TestMessageObservationJournalSuppressesAcknowledgedDuplicateAfterStateEvict
 }
 
 func TestMessageObservationPreservesEverEmittedAcrossHistoryAndStateEviction(t *testing.T) {
-	server := NewServer(Config{})
+	server := newMessageObservationTestServer()
 	initial := groupObservationEvent("history-eviction", "text", &waE2E.Message{Conversation: proto.String("hello")})
 	first := server.ingestMessageObservation(initial, messageObservationLive)
 	if first.action != messageIngestEmit {
@@ -330,7 +367,7 @@ func TestMessageObservationPreservesEverEmittedAcrossHistoryAndStateEviction(t *
 }
 
 func TestMessageProjectionFindsPlaceholderAcrossRootsAndWrappers(t *testing.T) {
-	server := NewServer(Config{})
+	server := newMessageObservationTestServer()
 	placeholder := func() *waE2E.Message {
 		return &waE2E.Message{PlaceholderMessage: &waE2E.PlaceholderMessage{}}
 	}
@@ -381,7 +418,7 @@ func TestMessageProjectionFindsPlaceholderAcrossRootsAndWrappers(t *testing.T) {
 }
 
 func TestMessageObservationEmitsEnrichmentAsUpdate(t *testing.T) {
-	server := NewServer(Config{})
+	server := newMessageObservationTestServer()
 	subscriberID, eventChannel := server.broker.Subscribe()
 	defer server.broker.Unsubscribe(subscriberID)
 
@@ -415,7 +452,7 @@ func TestMessageObservationEmitsEnrichmentAsUpdate(t *testing.T) {
 }
 
 func TestMessageObservationEmitsReadableSenderNameEnrichmentAsUpdate(t *testing.T) {
-	server := NewServer(Config{})
+	server := newMessageObservationTestServer()
 	subscriberID, eventChannel := server.broker.Subscribe()
 	defer server.broker.Unsubscribe(subscriberID)
 
@@ -433,7 +470,7 @@ func TestMessageObservationEmitsReadableSenderNameEnrichmentAsUpdate(t *testing.
 }
 
 func TestMessageObservationUsesRecursiveProtocolAndAuthoritativeEditOrdering(t *testing.T) {
-	server := NewServer(Config{})
+	server := newMessageObservationTestServer()
 	subscriberID, eventChannel := server.broker.Subscribe()
 	defer server.broker.Unsubscribe(subscriberID)
 
@@ -509,7 +546,7 @@ func TestMessageObservationUsesRecursiveProtocolAndAuthoritativeEditOrdering(t *
 }
 
 func TestMessageObservationHistoryDoesNotConsumeLiveEmission(t *testing.T) {
-	server := NewServer(Config{})
+	server := newMessageObservationTestServer()
 	event := groupObservationEvent("history-live-1", "text", &waE2E.Message{Conversation: proto.String("hello")})
 
 	history := server.ingestMessageObservation(event, messageObservationHistory)
@@ -526,7 +563,7 @@ func TestMessageObservationHistoryDoesNotConsumeLiveEmission(t *testing.T) {
 }
 
 func TestMessageObservationHistoryArchiveReadbackRetainsMetadata(t *testing.T) {
-	server := NewServer(Config{})
+	server := newMessageObservationTestServer()
 	event := groupObservationEvent("history-bundle-1", "media", &waE2E.Message{
 		MessageHistoryBundle: &waE2E.MessageHistoryBundle{
 			Mimetype: proto.String("application/octet-stream"),
@@ -555,7 +592,7 @@ func TestMessageObservationHistoryArchiveReadbackRetainsMetadata(t *testing.T) {
 }
 
 func TestMessageObservationOutboundDoesNotConsumeLiveEmission(t *testing.T) {
-	server := NewServer(Config{})
+	server := newMessageObservationTestServer()
 	event := groupObservationEvent("outbound-live-1", "text", &waE2E.Message{Conversation: proto.String("sent text")})
 	event.Info.IsFromMe = true
 	event.Info.Sender = types.NewJID("351920121402", types.DefaultUserServer)
@@ -582,7 +619,7 @@ func TestMessageObservationNormalizesPinActionsAsFriendlySemanticSystemMessages(
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			server := NewServer(Config{})
+			server := newMessageObservationTestServer()
 			event := groupObservationEvent(test.name+"-event-1", "protocol", &waE2E.Message{
 				PinInChatMessage: &waE2E.PinInChatMessage{
 					Key: &waCommon.MessageKey{
@@ -616,7 +653,7 @@ func TestMessageObservationNormalizesPinActionsAsFriendlySemanticSystemMessages(
 }
 
 func TestMessageObservationMarksAlbumEnvelopeHiddenWithoutChangingRoutingKind(t *testing.T) {
-	server := NewServer(Config{})
+	server := newMessageObservationTestServer()
 	event := groupObservationEvent("album-envelope-1", "media", &waE2E.Message{
 		AlbumMessage: &waE2E.AlbumMessage{
 			ExpectedImageCount: proto.Uint32(2),
@@ -643,7 +680,7 @@ func TestMessageObservationMarksAlbumEnvelopeHiddenWithoutChangingRoutingKind(t 
 }
 
 func TestMessageObservationMarksOpaqueUnknownAsSafeUnsupportedDiagnostic(t *testing.T) {
-	server := NewServer(Config{})
+	server := newMessageObservationTestServer()
 	event := groupObservationEvent("opaque-request-phone-1", "unknown", &waE2E.Message{
 		MessageContextInfo:        &waE2E.MessageContextInfo{},
 		RequestPhoneNumberMessage: &waE2E.RequestPhoneNumberMessage{},
@@ -669,7 +706,7 @@ func TestMessageObservationMarksOpaqueUnknownAsSafeUnsupportedDiagnostic(t *test
 }
 
 func TestMessageObservationMarksTranslatedRevokeAsSemanticSystem(t *testing.T) {
-	server := NewServer(Config{})
+	server := newMessageObservationTestServer()
 	event := privateObservationEvent("revoke-event-1", &waE2E.Message{
 		ProtocolMessage: &waE2E.ProtocolMessage{
 			Type: waE2E.ProtocolMessage_REVOKE.Enum(),
@@ -695,7 +732,7 @@ func TestMessageObservationMarksTranslatedRevokeAsSemanticSystem(t *testing.T) {
 }
 
 func TestMessageObservationEmitsDeclaredTypeOnlySystemMessage(t *testing.T) {
-	server := NewServer(Config{})
+	server := newMessageObservationTestServer()
 	event := groupObservationEvent("e2e-system", "e2e_notification", &waE2E.Message{})
 	projection := server.projectMessageObservation(event, false)
 
@@ -783,7 +820,7 @@ func TestMessageKeyTargetResolutionIsActorRelative(t *testing.T) {
 }
 
 func TestMessageKeyTargetResolutionPrefersJournalCanonicalIdentity(t *testing.T) {
-	server := NewServer(Config{})
+	server := newMessageObservationTestServer()
 	groupID := "120363412501842744@g.us"
 	canonicalID := "true_120363412501842744@g.us_target-message_219606660714619@lid"
 	server.messages[groupID] = []journalMessage{{
@@ -805,7 +842,7 @@ func TestMessageKeyTargetResolutionPrefersJournalCanonicalIdentity(t *testing.T)
 }
 
 func TestMessageProjectionUsesStructureInsteadOfLegacyBodySentinels(t *testing.T) {
-	server := NewServer(Config{})
+	server := newMessageObservationTestServer()
 	for _, body := range []string{"[media]", "[protocol]", "[sticker]", "[text]", "[unknown]"} {
 		event := groupObservationEvent("literal-"+body, "text", &waE2E.Message{Conversation: proto.String(body)})
 		if got := server.projectMessageObservation(event, false).decodeClass; got != messageDecodeComplete {
@@ -841,7 +878,7 @@ func TestMessageProjectionUsesStructureInsteadOfLegacyBodySentinels(t *testing.T
 }
 
 func TestMessageObservationStateIsBoundedByAgeAndCapacity(t *testing.T) {
-	server := NewServer(Config{})
+	server := newMessageObservationTestServer()
 	now := time.Date(2026, 7, 31, 12, 0, 0, 0, time.UTC)
 	for index := 0; index < maxMessageObservationStates; index++ {
 		server.messageObservations[fmt.Sprintf("event-%d", index)] = &messageObservationState{
@@ -874,7 +911,7 @@ func TestMessageObservationStateIsBoundedByAgeAndCapacity(t *testing.T) {
 }
 
 func TestMessageObservationBackpressuresWhenEveryStateIsInflight(t *testing.T) {
-	server := NewServer(Config{})
+	server := newMessageObservationTestServer()
 	for index := 0; index < maxMessageObservationStates; index++ {
 		server.messageObservations[fmt.Sprintf("reserved-%d", index)] = &messageObservationState{
 			lastSeenAt: time.Now(),

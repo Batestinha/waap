@@ -1,7 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
 import { RuntimeIngressDrain } from '../../../src/platform/pluginRuntime/runtime/runtimeIngressDrain';
+import { TransportIngressClosedError } from '../../../src/platform/transport/transportErrors';
 
 describe('RuntimeIngressDrain', () => {
+  it('reports when message handling never entered the gate', async () => {
+    const ingress = new RuntimeIngressDrain(false);
+    const onMessage = vi.fn();
+    const handlers = ingress.wrap({ onMessage });
+    await expect(handlers.onMessage?.({} as never)).rejects.toBeInstanceOf(TransportIngressClosedError);
+    expect(onMessage).not.toHaveBeenCalled();
+  });
   it('keeps startup callbacks fenced until explicitly opened', async () => {
     const ready = vi.fn(async () => undefined);
     const ingress = new RuntimeIngressDrain(false);

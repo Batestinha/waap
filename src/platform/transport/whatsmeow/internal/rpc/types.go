@@ -25,6 +25,7 @@ type HealthResponse struct {
 type Event struct {
 	Type              string                            `json:"type"`
 	At                string                            `json:"at"`
+	DeliveryID        string                            `json:"deliveryId,omitempty"`
 	QR                string                            `json:"qr,omitempty"`
 	Code              string                            `json:"code,omitempty"`
 	BotWid            string                            `json:"botWid,omitempty"`
@@ -40,6 +41,33 @@ type Event struct {
 	PollVote          *PollVoteUpdate                   `json:"pollVote,omitempty"`
 	ObjectStateUpdate *ObjectStateUpdate                `json:"objectStateUpdate,omitempty"`
 	ParticipantChange *NormalizedParticipantChangeEvent `json:"participantChange,omitempty"`
+}
+
+type PendingMessage struct {
+	Event      Event  `json:"event"`
+	ReceivedAt string `json:"receivedAt"`
+}
+
+type PendingMessagesResponse struct {
+	Messages     []PendingMessage `json:"messages"`
+	PendingCount int              `json:"pendingCount"`
+	ReviewCount  int              `json:"reviewCount"`
+}
+
+type MessageReceiptRequest struct {
+	DeliveryID string `json:"deliveryId"`
+	Status     string `json:"status,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+}
+
+type WatchdogIncidentRequest struct {
+	Kind             string `json:"kind"`
+	LastHeartbeatAt  string `json:"lastHeartbeatAt,omitempty"`
+	LastEventAt      string `json:"lastEventAt,omitempty"`
+	LastEventID      string `json:"lastEventId,omitempty"`
+	ActiveDeliveryID string `json:"activeDeliveryId,omitempty"`
+	ActiveStage      string `json:"activeStage,omitempty"`
+	Outcome          string `json:"outcome"`
 }
 
 type StartRequest struct {
