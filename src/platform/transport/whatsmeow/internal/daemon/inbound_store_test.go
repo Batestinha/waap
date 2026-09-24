@@ -45,7 +45,7 @@ func TestDurableInboundReplayAndRestartLimit(t *testing.T) {
 	server.polls = registry
 	server.pollAccountID = fmt.Sprintf("watchdog-test-%d@c.us", time.Now().UnixNano())
 	now := time.Now().UTC()
-	for index, id := range []string{"first", "second", "old"} {
+	for _, id := range []string{"first", "second", "old"} {
 		stamp := now
 		if id == "old" {
 			stamp = now.Add(-16 * time.Minute)
@@ -54,9 +54,6 @@ func TestDurableInboundReplayAndRestartLimit(t *testing.T) {
 			NormalizedMessage: &rpc.NormalizedMessage{ID: id, ChatID: "group@g.us", Timestamp: stamp.Format(time.RFC3339Nano), Body: "poll request", Context: "group"}}
 		if err := server.persistInbound(event); err != nil {
 			t.Fatal(err)
-		}
-		if index < 2 {
-			time.Sleep(time.Millisecond)
 		}
 	}
 	if err := server.persistInbound(rpc.Event{Type: "message", DeliveryID: "first"}); err != nil {

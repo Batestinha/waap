@@ -39,6 +39,7 @@ func isSensitiveInboundMessage(message rpc.NormalizedMessage) bool {
 func (s *sqlPollRegistry) migrateInbound(ctx context.Context) error {
 	statements := []string{
 		`CREATE TABLE IF NOT EXISTS wabp_inbound_messages (
+			arrival_order BIGSERIAL,
 			account_id TEXT NOT NULL,
 			delivery_id TEXT NOT NULL,
 			event_json JSONB NOT NULL,
@@ -49,8 +50,9 @@ func (s *sqlPollRegistry) migrateInbound(ctx context.Context) error {
 			review_reason TEXT,
 			PRIMARY KEY (account_id, delivery_id)
 		)`,
-		`CREATE INDEX IF NOT EXISTS wabp_inbound_messages_pending_idx
-			ON wabp_inbound_messages(account_id, received_at, delivery_id)
+		`ALTER TABLE wabp_inbound_messages ADD COLUMN IF NOT EXISTS arrival_order BIGSERIAL`,
+		`CREATE INDEX IF NOT EXISTS wabp_inbound_messages_pending_arrival_idx
+			ON wabp_inbound_messages(account_id, arrival_order)
 			WHERE status = 'pending'`,
 		`CREATE TABLE IF NOT EXISTS wabp_stream_watchdog_incidents (
 			id BIGSERIAL PRIMARY KEY,
@@ -122,7 +124,7 @@ func (s *Server) handlePendingMessages(w http.ResponseWriter, r *http.Request) {
 	rows, err := store.db.QueryContext(r.Context(), `
 		SELECT event_json, received_at FROM wabp_inbound_messages
 		WHERE account_id = $1 AND status = 'pending'
-		ORDER BY received_at, delivery_id LIMIT 100
+		ORDER BY arrival_order LIMIT 100
 	`, accountID)
 	if err != nil {
 		writeError(w, 500, err.Error())
@@ -210,7 +212,7 @@ func (s *Server) handleReviewMessages(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 503, err.Error())
 		return
 	}
-	rows, err := store.db.QueryContext(r.Context(), `SELECT delivery_id, status, received_at, coalesce(review_reason, ''), event_json FROM wabp_inbound_messages WHERE account_id=$1 AND status IN ('started','review') ORDER BY received_at, delivery_id LIMIT 100`, accountID)
+	rows, err := store.db.QueryContext(r.Context(), `SELECT delivery_id, status, received_at, coalesce(review_reason, ''), event_json FROM wabp_inbound_messages WHERE account_id=$1 AND status IN ('started','review') ORDER BY arrival_order LIMIT 100`, accountID)
 	if err != nil {
 		writeError(w, 500, err.Error())
 		return

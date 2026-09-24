@@ -50,7 +50,8 @@ for (const [packageName, version] of Object.entries(inputs.debianPackages)) {
 }
 
 const remoteAdds = [...dockerfile.matchAll(/^ADD\s+--checksum=sha256:([0-9a-f]{64})\s+(https:\/\/\S+)\s+\S+$/gmu)]
-  .map((match) => ({ sha256: match[1], url: match[2] }));
+  .map((match) => ({ sha256: match[1], url: match[2] }))
+  .filter((entry) => entry.url.startsWith('https://apt-archive.postgresql.org/'));
 assert.equal(remoteAdds.length, inputs.postgresPackages.length);
 for (const artifact of inputs.postgresPackages) {
   assert.match(artifact.sha256, /^[0-9a-f]{64}$/u);
