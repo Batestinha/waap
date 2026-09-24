@@ -2105,9 +2105,12 @@ function archivePdfPuppeteerArgs(): string[] {
   const configured = process.env.PUPPETEER_ARGS?.split(',')
     .map((arg) => arg.trim())
     .filter(Boolean);
-  return configured && configured.length > 0
+  const base = configured && configured.length > 0
     ? configured
     : ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'];
+  // Chromium 151 exits during GPU process startup in the production bot
+  // container unless PDF rendering uses a single browser process.
+  return [...new Set([...base, '--no-zygote', '--single-process'])];
 }
 
 function pdfRenderConcurrency(): number {

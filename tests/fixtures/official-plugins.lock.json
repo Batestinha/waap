@@ -84,10 +84,10 @@
       "pluginId": "official.weather",
       "directory": "weather",
       "repository": "https://github.com/Batestinha/wabp-plugin-weather.git",
-      "commit": "e1e419883f612ddf20c6cc8fdbdb96f3c8a99fae",
-      "tree": "5a09004f92ff1d6f1db28924f249d97624d33fb3",
-      "version": "0.5.0",
-      "packageLockSha256": "c28159d16087aad552a0a605935b3131e6b1ad63870497faee0d6e5e7f0a2a16"
+      "commit": "a695330da1e1e92d1bf3edd2ed14380b2974241f",
+      "tree": "3d4087c5bb27fd19c035083338e6502f3497d2a9",
+      "version": "0.4.2",
+      "packageLockSha256": "8416581ec81bc6be8dd3996800df1959c6c6d0dee26f9de4142251c5d9f7f45d"
     },
     {
       "pluginId": "official.workspace-connector",
