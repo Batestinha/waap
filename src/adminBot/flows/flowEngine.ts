@@ -919,7 +919,7 @@ export class FlowEngine {
     if (!prompt) return undefined;
     if (prompt.status === FlowPromptStatus.PENDING_DELIVERY) await this.reconcilePrompt(prompt.id);
     const current = await this.db.flowPrompt.findUnique({ where: { id: prompt.id }, include: { messages: true } });
-    if (!current || ![FlowPromptStatus.OPEN, FlowPromptStatus.LOCKED].includes(current.status) || !current.messages.length) {
+    if (!current || (current.status !== FlowPromptStatus.OPEN && current.status !== FlowPromptStatus.LOCKED) || !current.messages.length) {
       throw new Error('Saved assistant proposal prompt is not delivered yet');
     }
     return current.messages.map((message) => message.pollWaMsgId);
