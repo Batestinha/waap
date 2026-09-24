@@ -1742,9 +1742,16 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   ): Promise<void> {
     let reconnects = 0;
     while (!controller.signal.aborted) {
-      const connectedAt = performance.now();
+      let receivedHeartbeatOrEvent = false;
+      let recoveryRecorded = false;
       try {
-        await this.consumeEventStream(controller, onConnected);
+        await this.consumeEventStream(controller, onConnected, () => {
+          receivedHeartbeatOrEvent = true;
+          if (reconnects > 0 && !recoveryRecorded) {
+            recoveryRecorded = true;
+            void this.recordWatchdogIncident('stream_recovered', 'reconnected');
+          }
+        });
         if (controller.signal.aborted) {
           return;
         }
@@ -1755,11 +1762,14 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
         logger.warn({ error }, 'Whatsmeow daemon event stream failed');
       }
       this.streamHealthy = false;
-      reconnects = performance.now() - connectedAt > EVENT_STREAM_STALL_MS ? 1 : reconnects + 1;
+      // A connected comment alone does not prove that a reconnect restored the
+      // stream. Count successive attempts that never deliver a heartbeat/event.
+      reconnects = receivedHeartbeatOrEvent ? 1 : reconnects + 1;
       if (reconnects >= 3) {
         await this.requestRuntimeRestart('stream_reconnect_exhausted');
         return;
       }
+      void this.recordWatchdogIncident('stream_reconnect', 'retrying');
       const retryInMs = eventStreamReconnectDelayMs(reconnects);
       logger.warn({ retryInMs, reconnects }, 'Whatsmeow daemon event stream ended; reconnecting');
       await delayWithAbort(retryInMs, controller.signal);
@@ -1768,7 +1778,8 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
 
   private async consumeEventStream(
     controller: AbortController,
-    onConnected: () => void
+    onConnected: () => void,
+    onHeartbeatOrEvent: () => void = () => undefined
   ): Promise<void> {
     const streamController = new AbortController();
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
@@ -1782,8 +1793,13 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     controller.signal.addEventListener('abort', abortStream, { once: true });
     const pet = (chunk: string) => {
       if (timeout) clearTimeout(timeout);
-      if (chunk.startsWith(': heartbeat')) this.lastHeartbeatAt = new Date().toISOString();
-      else if (chunk.includes('data:')) this.lastEventAt = new Date().toISOString();
+      if (chunk.startsWith(': heartbeat')) {
+        this.lastHeartbeatAt = new Date().toISOString();
+        onHeartbeatOrEvent();
+      } else if (chunk.includes('data:')) {
+        this.lastEventAt = new Date().toISOString();
+        onHeartbeatOrEvent();
+      }
       if (chunk) this.streamHealthy = true;
       timeout = setTimeout(() => {
         this.streamHealthy = false;

@@ -2865,6 +2865,34 @@ describe('WhatsmeowRpcAdapter', () => {
       vi.useRealTimers();
     }
   });
+
+  it('restarts after three reconnects that open but never deliver a heartbeat', async () => {
+    vi.useFakeTimers();
+    try {
+      const restartRuntime = vi.fn();
+      const incidents: Array<{ kind: string; outcome: string }> = [];
+      const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+        const path = String(input);
+        if (path.endsWith('/v1/events')) return openSseResponse();
+        if (path.endsWith('/v1/watchdog/incidents')) {
+          incidents.push(JSON.parse(String(init?.body)));
+          return jsonResponse({ recorded: true });
+        }
+        if (path.endsWith('/v1/watchdog/restart')) return jsonResponse({ allowed: true, restartCount: 1 });
+        return jsonResponse({});
+      });
+      const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl, restartRuntime });
+      const loop = (adapter as unknown as { consumeEventStreamLoop(controller: AbortController, onConnected: () => void): Promise<void> })
+        .consumeEventStreamLoop(new AbortController(), () => undefined);
+      await vi.advanceTimersByTimeAsync(230_000);
+      await loop;
+      expect(fetchImpl.mock.calls.filter(([input]) => String(input).endsWith('/v1/events'))).toHaveLength(3);
+      expect(incidents.filter((item) => item.kind === 'stream_stalled')).toHaveLength(3);
+      expect(restartRuntime).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 function openSseResponse(): Response {
