@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { MemoryWorkflowRunStore } from '../src/platform/workflows/memoryStore';
 import { parseAssistantConfig } from '../src/platform/nlAssistant/config';
 import { StaticAssistantToolRegistry, type AssistantToolContext } from '../src/platform/nlAssistant/tools';
-import type { AssistantModelTurn } from '../src/platform/nlAssistant/assistant';
+import { runAssistant, type AssistantModelTurn } from '../src/platform/nlAssistant/assistant';
 import { matchAssistantTask, runConfirmedAssistant } from '../src/plugins/official/nl-assistant/taskWorkflow';
 import { testMessageActor } from './identityAddressTestDouble';
 import { previewAssistantFlow } from '../src/adminBot/flows/assistantFlowPreview';
@@ -54,10 +54,91 @@ function fixture() {
     expect(await store.approve(current.id, 'requester', current.state.proposalDigest!, 'confirm')).toBe(true);
     return store.get(current.id);
   };
-  return { store, context, run, execute, promptChoice, answer, inspect, approve };
+  return { store, context, registry, run, execute, promptChoice, answer, inspect, approve };
 }
 
 describe('confirmed assistant tasks', () => {
+  it('bounds a provider call that never returns', async () => {
+    const f = fixture();
+    await expect(runAssistant({
+      question: 'Prepare a task', context: f.context.context, config: f.context.assistantConfig,
+      tools: [], executeTool: vi.fn(), modelTurnTimeoutMs: 10,
+      model: { decide: () => new Promise(() => undefined) }
+    })).rejects.toThrow('Assistant model turn timed out');
+  });
+  it('queues a new request without calling the model in the inbound handler', async () => {
+    const f = fixture();
+    const enqueueWorkflowRun = vi.fn(async () => undefined);
+    Object.assign(f.context.flowEngine!, { enqueueWorkflowRun });
+    const decide = vi.fn(async () => finish);
+    const result = await runConfirmedAssistant({
+      question: f.context.message.body, context: f.context.context, config: f.context.assistantConfig,
+      toolContext: f.context, registry: new StaticAssistantToolRegistry([]), tools: [],
+      model: { decide }, executeTool: vi.fn(), executeApproved: vi.fn(), deferPreparation: true
+    });
+    expect(result.kind).toBe('continuing');
+    expect(decide).not.toHaveBeenCalled();
+    expect((await f.store.list())[0]?.status).toBe('preparing');
+    expect(enqueueWorkflowRun).toHaveBeenCalledOnce();
+  });
+
+  it('saves one model turn per worker pass and resumes after a crash', async () => {
+    const f = fixture();
+    const enqueueWorkflowRun = vi.fn(async () => undefined);
+    Object.assign(f.context.flowEngine!, { enqueueWorkflowRun });
+    const turns = [call('assistant.flow.inspect', {}), call('assistant.task.propose', specification)];
+    const decide = vi.fn(async () => turns.shift() ?? finish);
+    const runPass = async (run?: Awaited<ReturnType<typeof f.store.get>>) => runConfirmedAssistant({
+      question: f.context.message.body, context: f.context.context, config: f.context.assistantConfig,
+      toolContext: f.context, registry: f.registry, tools: f.registry.list().map((tool) => tool.descriptor), run,
+      model: { decide }, executeTool: vi.fn(), executeApproved: vi.fn(), workerPass: true
+    });
+    const first = await runPass();
+    expect(first.kind).toBe('continuing');
+    const saved = (await f.store.list())[0]!;
+    expect(saved.status).toBe('preparing');
+    expect((saved.state.continuation as { history: unknown[] }).history).toHaveLength(1);
+    const second = await runPass(await f.store.get(saved.id));
+    expect(second.kind).toBe('pending_approval');
+    expect(decide).toHaveBeenCalledTimes(2);
+    expect(f.promptChoice).toHaveBeenCalledOnce();
+    expect((await f.store.get(saved.id))?.status).toBe('awaiting_approval');
+  });
+
+  it('redelivers an interrupted proposal with the same prompt key', async () => {
+    const f = fixture();
+    f.promptChoice.mockRejectedValueOnce(new Error('delivery interrupted'));
+    const runPass = async (run?: Awaited<ReturnType<typeof f.store.get>>) => runConfirmedAssistant({
+      question: f.context.message.body, context: f.context.context, config: f.context.assistantConfig,
+      toolContext: f.context, registry: f.registry, tools: f.registry.list().map((tool) => tool.descriptor), run,
+      model: { decide: vi.fn(async () => call('assistant.task.propose', specification)) },
+      executeTool: vi.fn(), executeApproved: vi.fn(), workerPass: true
+    });
+    await expect(runPass()).rejects.toThrow('delivery interrupted');
+    const saved = (await f.store.list())[0]!;
+    expect(saved.status).toBe('awaiting_approval');
+    const result = await runPass(await f.store.get(saved.id));
+    expect(result.kind).toBe('pending_approval');
+    expect(f.promptChoice).toHaveBeenCalledTimes(2);
+    expect((f.promptChoice.mock.calls[0]?.[0] as { questionSendOptions: { idempotencyKey: string } }).questionSendOptions.idempotencyKey)
+      .toBe((f.promptChoice.mock.calls[1]?.[0] as { questionSendOptions: { idempotencyKey: string } }).questionSendOptions.idempotencyKey);
+  });
+
+  it('reuses a previously delivered confirmation prompt', async () => {
+    const f = fixture();
+    await f.run([call('assistant.task.propose', specification)]);
+    const saved = (await f.store.list())[0]!;
+    const recoverAssistantProposalPrompt = vi.fn(async () => ['approval-message']);
+    Object.assign(f.context.flowEngine!, { recoverAssistantProposalPrompt });
+    const result = await runConfirmedAssistant({
+      question: f.context.message.body, context: f.context.context, config: f.context.assistantConfig,
+      toolContext: f.context, registry: f.registry, tools: f.registry.list().map((tool) => tool.descriptor),
+      run: saved, model: { decide: vi.fn() }, executeTool: vi.fn(), executeApproved: vi.fn(), workerPass: true
+    });
+    expect(result.kind).toBe('pending_approval');
+    expect(recoverAssistantProposalPrompt).toHaveBeenCalledOnce();
+    expect(f.promptChoice).toHaveBeenCalledOnce();
+  });
   it('prepares declared actions on the server and waits for a real publication receipt', async () => {
     const f = fixture();
     const prepare = vi.fn(async (_principal: unknown, node: WorkflowNode) => ({ input: node.input, guard: { version: 'reviewed' }, effects: [], summary: 'Publish a crashpad count poll for Saturday.' }));

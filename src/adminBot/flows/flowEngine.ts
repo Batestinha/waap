@@ -790,13 +790,14 @@ export class FlowEngine {
     const run = await this.workflowRuns.get(runId);
     const queue = run?.state.kind === 'assistant' ? this.assistantContinuationQueue ?? this.queue : this.queue;
     await enqueueJob(queue, 'workflow.reconcile', { runId }, {
-      delay: delayMs, jobId: `workflow:${runId}:${Math.floor((Date.now() + delayMs) / 30000)}`
+      delay: delayMs, jobId: `workflow:${runId}:${run?.revision ?? 0}:${Math.floor((Date.now() + delayMs) / 30000)}`
     });
   }
 
   async reconcileWorkflowRun(runId: string): Promise<void> {
     const run = await this.workflowRuns.get(runId);
-    if (!run || !['ready', 'running', 'pending'].includes(run.status)) return;
+    if (!run || !['preparing', 'awaiting_approval', 'ready', 'running', 'pending'].includes(run.status)) return;
+    if (run.status === 'awaiting_approval' && Date.parse(run.state.approvalExpiresAt ?? '') <= Date.now()) return;
     if (run.state.kind === 'actions') {
       if (!this.workflowExecutor) throw new Error('Workflow action executor is unavailable');
       await this.workflowExecutor.run(runId);
@@ -807,7 +808,7 @@ export class FlowEngine {
       await handler(run, this.transport);
     }
     const current = await this.workflowRuns.get(runId);
-    if (current && ['ready', 'running', 'pending'].includes(current.status)) await this.enqueueWorkflowRun(runId, 30000);
+    if (current && ['preparing', 'ready', 'running', 'pending'].includes(current.status)) await this.enqueueWorkflowRun(runId, 30000);
   }
 
   async cancelAssistantWorkflow(runId: string, actorIdentityId: string): Promise<void> {
@@ -905,6 +906,23 @@ export class FlowEngine {
       return this.prompts.promptForAssistant(input, owner);
     }
     return this.prompts.prompt(input, transport);
+  }
+
+  async recoverAssistantProposalPrompt(purpose: string, runId: string, digest: string): Promise<string[] | undefined> {
+    const candidates = await this.db.flowPrompt.findMany({ where: {
+      purpose, subjectType: 'AssistantTask', subjectId: runId,
+      status: { in: [FlowPromptStatus.PENDING_DELIVERY, FlowPromptStatus.OPEN, FlowPromptStatus.LOCKED] }
+    }, orderBy: { createdAt: 'desc' }, take: 10, include: { messages: true } });
+    const prompt = candidates.find((candidate) => Array.isArray(candidate.optionsJson)
+      && candidate.optionsJson.some((option) => typeof option === 'object' && option !== null
+        && 'id' in option && option.id === `confirm:${digest}`));
+    if (!prompt) return undefined;
+    if (prompt.status === FlowPromptStatus.PENDING_DELIVERY) await this.reconcilePrompt(prompt.id);
+    const current = await this.db.flowPrompt.findUnique({ where: { id: prompt.id }, include: { messages: true } });
+    if (!current || ![FlowPromptStatus.OPEN, FlowPromptStatus.LOCKED].includes(current.status) || !current.messages.length) {
+      throw new Error('Saved assistant proposal prompt is not delivered yet');
+    }
+    return current.messages.map((message) => message.pollWaMsgId);
   }
 
   expirePromptIfDue(

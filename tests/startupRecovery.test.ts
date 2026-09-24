@@ -7,6 +7,19 @@ import { OUTBOX_WAKE_JOB_NAME, type OutboxDeliveryQueue } from '../src/platform/
 import type { OutboxService } from '../src/platform/outbox/outboxService';
 
 describe('recoverStartupJobs', () => {
+  it('routes preparing and interrupted assistant proposals to the dedicated queue', async () => {
+    const fixture = recoveryFixture({ workflowRuns: [
+      { id: 'assistant-preparing', source: 'assistant' },
+      { id: 'assistant-proposal', source: 'assistant' },
+      { id: 'action-ready', source: 'poll_outcome' }
+    ] });
+    await recover(fixture);
+    expect(fixture.db.workflowRun.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
+      status: { in: ['preparing', 'awaiting_approval', 'ready', 'running', 'pending'] }
+    }) }));
+    expect(fixture.assistantQueue.add).toHaveBeenCalledTimes(2);
+    expect(fixture.queue.add).toHaveBeenCalledTimes(1);
+  });
   it('does not enqueue jobs when there is no durable work to recover', async () => {
     const fixture = recoveryFixture();
 
@@ -175,8 +188,10 @@ function recoveryFixture(input: {
   flowPrompts?: Array<{ id: string; expiresAt: Date; subjectType?: string | undefined }> | undefined;
   flowSessions?: Array<{ id: string; expiresAt: Date }> | undefined;
   runtimeBindingId?: string | undefined;
+  workflowRuns?: Array<{ id: string; source: string }> | undefined;
 } = {}) {
   const queue = { add: vi.fn().mockResolvedValue(undefined) };
+  const assistantQueue = { add: vi.fn().mockResolvedValue(undefined) };
   const outboxQueue = { add: vi.fn().mockResolvedValue(undefined) };
   const outbox = {
     countSendable: vi.fn().mockResolvedValue(input.eligibleOutboxMessages ?? 0),
@@ -192,9 +207,12 @@ function recoveryFixture(input: {
     },
     flowSession: {
       findMany: vi.fn().mockResolvedValue(input.flowSessions ?? [])
+    },
+    workflowRun: {
+      findMany: vi.fn().mockResolvedValue(input.workflowRuns ?? [])
     }
   };
-  return { queue, outboxQueue, outbox, db, runtimeBindingId: input.runtimeBindingId };
+  return { queue, assistantQueue, outboxQueue, outbox, db, runtimeBindingId: input.runtimeBindingId };
 }
 
 async function recover(fixture: ReturnType<typeof recoveryFixture>) {
@@ -203,6 +221,7 @@ async function recover(fixture: ReturnType<typeof recoveryFixture>) {
     fixture.outboxQueue as unknown as OutboxDeliveryQueue,
     fixture.outbox as unknown as Pick<OutboxService, 'countSendable' | 'nextRetryAt'>,
     fixture.db as unknown as PrismaClient,
-    fixture.runtimeBindingId
+    fixture.runtimeBindingId,
+    fixture.assistantQueue as unknown as BotJobQueue
   );
 }

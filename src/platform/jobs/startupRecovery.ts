@@ -30,7 +30,8 @@ export async function recoverStartupJobs(
   outboxQueue: OutboxDeliveryQueue,
   outbox: Pick<OutboxService, 'countSendable' | 'nextRetryAt'>,
   db: PrismaClient = prisma,
-  runtimeBindingId?: string | undefined
+  runtimeBindingId?: string | undefined,
+  assistantQueue?: BotJobQueue | undefined
 ): Promise<StartupRecoveryResult> {
   const now = new Date();
   const [
@@ -134,9 +135,9 @@ export async function recoverStartupJobs(
 
   if (db.workflowRun?.findMany) {
     const workflows = await db.workflowRun.findMany({ where: {
-      ...(runtimeBindingId ? { runtimeBindingId } : {}), status: { in: ['ready', 'running', 'pending'] }
-    }, select: { id: true } });
-    for (const run of workflows) await enqueueJob(queue, 'workflow.reconcile', { runId: run.id }, { jobId: `startup:workflow:${run.id}:${now.getTime()}` });
+      ...(runtimeBindingId ? { runtimeBindingId } : {}), status: { in: ['preparing', 'awaiting_approval', 'ready', 'running', 'pending'] }
+    }, select: { id: true, source: true } });
+    for (const run of workflows) await enqueueJob(run.source === 'assistant' ? assistantQueue ?? queue : queue, 'workflow.reconcile', { runId: run.id }, { jobId: `startup:workflow:${run.id}:${now.getTime()}` });
   }
 
   return {

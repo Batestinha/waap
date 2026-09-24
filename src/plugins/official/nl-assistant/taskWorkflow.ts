@@ -40,6 +40,7 @@ interface Continuation {
   preparedActions?: Record<string, WorkflowNode> | undefined;
   replyMessageIds?: string[] | undefined;
   quotaReserved: boolean;
+  failureCount?: number | undefined;
   answeredFields?: Record<string, string[]> | undefined;
 }
 
@@ -103,9 +104,33 @@ export async function recordAssistantTaskReply(engine: FlowEngine, runId: string
   await engine.workflowRuns.save(run);
 }
 
+async function deliverTaskProposal(engine: FlowEngine, context: AssistantToolContext, run: WorkflowRunRecord): Promise<void> {
+  const continuation = taskContinuation(run);
+  if (!continuation.specification || !run.state.proposalDigest || !run.state.approvalExpiresAt) throw new Error('Saved task proposal is incomplete');
+  const recoveredMessageIds = await engine.recoverAssistantProposalPrompt?.(ASSISTANT_TASK_APPROVAL_PURPOSE, run.id, run.state.proposalDigest);
+  const prompt = recoveredMessageIds ? { messageIds: recoveredMessageIds } : await engine.promptChoice({
+    purpose: ASSISTANT_TASK_APPROVAL_PURPOSE, subjectType: 'AssistantTask', subjectId: run.id,
+    question: renderTaskProposal(context, continuation.specification),
+    options: [
+      { id: `confirm:${run.state.proposalDigest}`, label: taskText(context, 'confirm') },
+      { id: `cancel:${run.state.proposalDigest}`, label: taskText(context, 'cancel') }
+    ],
+    recipientWids: [run.state.principal.chatId],
+    eligibleVoterIdentityIds: [run.state.principal.actorIdentityId],
+    expiresAt: new Date(run.state.approvalExpiresAt),
+    questionSendOptions: { idempotencyKey: `${run.id}:proposal:${run.state.proposalVersion}` }
+  });
+  continuation.replyMessageIds = [...new Set([...(continuation.replyMessageIds ?? []), ...(prompt.messageIds ?? [])])].slice(-100);
+  continuation.failureCount = 0;
+  run.state.continuation = clean(continuation);
+  if (!await engine.workflowRuns.save(run)) throw new Error('Task changed while recording proposal delivery');
+}
+
 export async function runConfirmedAssistant(input: AssistantRunInput & {
   toolContext: AssistantToolContext; registry: AssistantToolRegistry;
   run?: WorkflowRunRecord | undefined;
+  deferPreparation?: boolean | undefined;
+  workerPass?: boolean | undefined;
   executeApproved(call: AssistantToolCall, context: AssistantToolContext): Promise<AssistantToolResult>;
 }): Promise<AssistantRunResult> {
   const context = input.toolContext;
@@ -126,13 +151,26 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
     continuation: clean({ pending: pendingContext(context), history: [], receipts: {}, quotaReserved: true })
   }, 'preparing');
   if (run.state.principal.actorIdentityId !== actorIdentityId || run.state.principal.scopeId !== context.scopeId) throw new Error('Task ownership mismatch');
+  if (input.deferPreparation && run.status === 'preparing') {
+    await engine.enqueueWorkflowRun?.(run.id);
+    return { kind: 'continuing', text: '', history: taskContinuation(run).history };
+  }
   if (run.status === 'awaiting_approval') {
-    if (Date.parse(run.state.approvalExpiresAt ?? '') > Date.now()) return { kind: 'pending_approval', text: '', history: taskContinuation(run).history };
-    run.status = 'awaiting_input';
-    if (!await store.save(run)) throw new Error('Task changed while renewing an expired proposal');
+    if (Date.parse(run.state.approvalExpiresAt ?? '') > Date.now()) {
+      if (!input.workerPass) return { kind: 'pending_approval', text: '', history: taskContinuation(run).history };
+    } else {
+      run.status = 'awaiting_input';
+      if (!await store.save(run)) throw new Error('Task changed while renewing an expired proposal');
+    }
   }
   const claimed = await store.claim(run.id);
-  if (!claimed) return { kind: 'stopped', text: taskText(context, 'busy'), history: [] };
+  if (!claimed) {
+    if (input.workerPass) {
+      await engine.enqueueWorkflowRun?.(run.id, 30000);
+      return { kind: 'continuing', text: '', history: [] };
+    }
+    return { kind: 'stopped', text: taskText(context, 'busy'), history: [] };
+  }
   run = claimed;
   let continuation = taskContinuation(run);
   const persist = async () => {
@@ -158,6 +196,10 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
     return response;
   };
   try {
+    if (run.status === 'awaiting_approval') {
+      await deliverTaskProposal(engine, context, run);
+      return { kind: 'pending_approval', text: '', history: continuation.history };
+    }
     if (run.state.approvedDigest) {
       ensureApproved();
       run.status = 'running';
@@ -188,11 +230,18 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
       }
     }
     const resumed = continuation.history.length > 0;
+    const remainingTurns = (input.config.maxWorkflowTurns ?? 32) - continuation.history.length;
+    if (remainingTurns <= 0) {
+      run.status = 'awaiting_input';
+      await persist();
+      return { kind: 'stopped', text: taskText(context, 'paused'), history: continuation.history };
+    }
     const response = await runAssistant({ ...input,
-      question: resumed ? `${run.state.request}\n${taskText(context, 'continuation')}: ${input.question}` : input.question,
+      question: resumed && !input.workerPass ? `${run.state.request}\n${taskText(context, 'continuation')}: ${input.question}` : run.state.request,
       tools: [...input.tools, ...assistantTaskDescriptors], history: continuation.history,
+      ...(input.workerPass ? { maxSteps: 1, yieldAtStepLimit: true, modelTurnTimeoutMs: 45_000 } : {}),
       continueAfterDispatch: true,
-      onHistory: async (history) => { continuation.history = history; await persist(); },
+      onHistory: async (history) => { continuation.history = history; continuation.failureCount = 0; await persist(); },
       executeTool: async (call) => {
         try {
           if (call.name.startsWith('assistant.actions.') && call.name !== 'assistant.actions.execute') {
@@ -247,14 +296,8 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
             run.state.continuation = clean(continuation);
             run = await store.propose(run, new Date(Date.now() + 10 * 60_000));
             continuation = taskContinuation(run);
-            const proposalPrompt = await engine.promptChoice({ purpose: ASSISTANT_TASK_APPROVAL_PURPOSE, subjectType: 'AssistantTask', subjectId: run.id,
-              question: renderTaskProposal(context, specification),
-              options: [{ id: `confirm:${run.state.proposalDigest}`, label: taskText(context, 'confirm') }, { id: `cancel:${run.state.proposalDigest}`, label: taskText(context, 'cancel') }],
-              recipientWids: [context.message.chatId], eligibleVoterIdentityIds: [actorIdentityId], expiresAt: new Date(run.state.approvalExpiresAt!),
-              questionSendOptions: { idempotencyKey: `${run.id}:proposal:${run.revision}` }
-            });
-            continuation.replyMessageIds = [...new Set([...(continuation.replyMessageIds ?? []), ...(proposalPrompt.messageIds ?? [])])].slice(-100);
-            await persist();
+            await deliverTaskProposal(engine, context, run);
+            continuation = taskContinuation((await store.get(run.id))!);
             return result(call, 'needs_approval', { summary: specification.summary, taskId: run.id });
           }
           if (call.name === 'assistant.flow.inspect') { ensureApproved(); return result(call, 'ok', { steps: await inspect() }); }
@@ -304,11 +347,19 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
           continuation.receipts[step.id] = { status: executed.status === 'ok' ? 'completed' : 'uncertain', result: executed };
           await persist();
           return executed;
-        } catch (error) { return result(call, 'error', { error: error instanceof Error ? error.message : String(error) }); }
+        } catch (error) {
+          if (call.name === 'assistant.task.propose' && run.status === 'awaiting_approval') throw error;
+          return result(call, 'error', { error: error instanceof Error ? error.message : String(error) });
+        }
       }
     });
     continuation.history = response.history;
     if (response.kind === 'pending_approval') { await persist(); return response; }
+    if (response.kind === 'continuing') {
+      await persist();
+      await engine.enqueueWorkflowRun?.(run.id, 1000);
+      return response;
+    }
     if (response.kind === 'clarify' || response.kind === 'stopped') {
       run.status = response.kind === 'stopped' && Object.values(continuation.receipts).some((receipt) => receipt.status === 'pending') ? 'pending' : 'awaiting_input';
       if (run.status === 'pending') await engine.enqueueWorkflowRun?.(run.id, 30000);
@@ -338,7 +389,7 @@ export function registerAssistantTaskApproval(engine: FlowEngine | undefined, re
   taskResumers.set(engine, resume);
   if (registered) return;
   engine.registerWorkflowRunHandler?.('assistant', (run, transport) => taskResumers.get(engine)!(run, transport));
-  engine.registerPromptHandler(ASSISTANT_TASK_APPROVAL_PURPOSE, async (lock, transport) => {
+  engine.registerPromptHandler(ASSISTANT_TASK_APPROVAL_PURPOSE, async (lock) => {
     if (!lock.subjectId || lock.selectedOptions.length !== 1) return false;
     const [decision, digest] = lock.selectedOptions[0]!.id.split(':');
     if (!digest || (decision !== 'confirm' && decision !== 'cancel')) return false;
@@ -347,11 +398,8 @@ export function registerAssistantTaskApproval(engine: FlowEngine | undefined, re
     const run = await store.get(lock.subjectId);
     if (!run || run.state.principal.actorIdentityId !== lock.voterIdentityId || run.state.proposalDigest !== digest) return false;
     if (decision === 'confirm' && ['ready', 'running', 'pending'].includes(run.status)) {
-      await engine.enqueueWorkflowRun?.(run.id, 30000);
-      await taskResumers.get(engine)!(run, transport);
+      await engine.enqueueWorkflowRun?.(run.id);
     }
-    const current = await store.get(run.id);
-    if (current?.leaseToken && ['ready', 'running', 'pending'].includes(current.status)) throw new Error('Task execution is already claimed; retry its approval continuation');
     await engine.acknowledgePromptLock(lock.flowPromptId);
     return true;
   }, { recoverLocked: true });

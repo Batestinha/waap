@@ -2799,7 +2799,8 @@ async function main(): Promise<void> {
         outboxQueue,
         outbox,
         prisma,
-        config.RUNTIME_BINDING_ID
+        config.RUNTIME_BINDING_ID,
+        assistantContinuationQueue
       );
       logger.info({ recoveredInteractiveBurst }, 'Outbox delivery fairness state recovered');
       logger.info(startupRecovery, 'Startup job recovery completed');
