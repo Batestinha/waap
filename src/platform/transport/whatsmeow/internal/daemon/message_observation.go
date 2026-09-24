@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"sort"
 	"strings"
@@ -752,7 +753,7 @@ func semanticMessageRevision(message rpc.NormalizedMessage) string {
 
 func stringHash(value []byte) string {
 	hash := sha256.Sum256(value)
-	return string(hash[:])
+	return hex.EncodeToString(hash[:])
 }
 
 func normalizedMessageQuality(message rpc.NormalizedMessage) int {

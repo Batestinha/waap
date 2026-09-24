@@ -31,6 +31,26 @@ func TestSensitiveInboundMessagesStayOutOfReplayStore(t *testing.T) {
 	}
 }
 
+func TestInboundIdentifiersAreValidatedBeforeWriting(t *testing.T) {
+	server := NewServer(Config{})
+	writes := 0
+	server.persistInboundEvent = func(rpc.Event) error { writes++; return nil }
+	base := rpc.Event{Type: "message", DeliveryID: "source:revision", SourceEventID: "source", ChatID: "group@g.us", MessageID: "message"}
+	for _, invalid := range []string{"source:\xff", "source:\x00revision", ""} {
+		event := base
+		event.DeliveryID = invalid
+		if err := server.persistInbound(event); err == nil {
+			t.Fatalf("accepted invalid delivery ID %q", invalid)
+		}
+	}
+	if writes != 0 {
+		t.Fatalf("invalid identifiers reached store %d times", writes)
+	}
+	if err := server.persistInbound(base); err != nil || writes != 1 {
+		t.Fatalf("valid identifier was not stored: writes=%d error=%v", writes, err)
+	}
+}
+
 func TestDurableInboundReplayAndRestartLimit(t *testing.T) {
 	dsn := strings.TrimSpace(os.Getenv("WABP_TEST_POSTGRES_DSN"))
 	if dsn == "" {
@@ -50,13 +70,13 @@ func TestDurableInboundReplayAndRestartLimit(t *testing.T) {
 		if id == "old" {
 			stamp = now.Add(-16 * time.Minute)
 		}
-		event := rpc.Event{Type: "message", DeliveryID: id, SourceEventID: id, MessageKind: rpc.MessageKindContent,
+		event := rpc.Event{Type: "message", DeliveryID: id, SourceEventID: id, ChatID: "group@g.us", MessageID: id, MessageKind: rpc.MessageKindContent,
 			NormalizedMessage: &rpc.NormalizedMessage{ID: id, ChatID: "group@g.us", Timestamp: stamp.Format(time.RFC3339Nano), Body: "poll request", Context: "group"}}
 		if err := server.persistInbound(event); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := server.persistInbound(rpc.Event{Type: "message", DeliveryID: "first"}); err != nil {
+	if err := server.persistInbound(rpc.Event{Type: "message", DeliveryID: "first", SourceEventID: "first", ChatID: "group@g.us", MessageID: "first"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -101,6 +121,19 @@ func TestDurableInboundReplayAndRestartLimit(t *testing.T) {
 	}
 	if len(review.Messages) != 2 || review.Messages[0].Event.NormalizedMessage == nil {
 		t.Fatalf("review messages = %#v", review)
+	}
+	if err := server.persistInbound(rpc.Event{Type: "message", DeliveryID: "fallback", SourceEventID: "fallback", ChatID: "group@g.us", MessageID: "fallback"}); err != nil {
+		t.Fatal(err)
+	}
+	call(http.MethodPost, "/v1/messages/fallback-complete", rpc.MessageReceiptRequest{DeliveryID: "fallback"})
+	var fallbackStatus string
+	if err := registry.db.QueryRowContext(context.Background(), `SELECT status FROM wabp_inbound_messages WHERE account_id=$1 AND delivery_id='fallback'`, server.pollAccountID).Scan(&fallbackStatus); err != nil || fallbackStatus != "completed" {
+		t.Fatalf("fallback receipt status=%q err=%v", fallbackStatus, err)
+	}
+	server.recordIngestionFailure(rpc.Event{DeliveryID: "fallback"}, fmt.Errorf("test persistence failure"))
+	var incidentOutcome string
+	if err := registry.db.QueryRowContext(context.Background(), `SELECT outcome FROM wabp_ingestion_incidents WHERE account_id=$1 AND delivery_id='fallback' ORDER BY id DESC LIMIT 1`, server.pollAccountID).Scan(&incidentOutcome); err != nil || incidentOutcome != "live_fallback" {
+		t.Fatalf("ingestion incident outcome=%q err=%v", incidentOutcome, err)
 	}
 	for index := 0; index < 4; index++ {
 		var decision struct {

@@ -453,6 +453,7 @@ export interface TransportProviderStatus {
   coveredByHigherPriorityFeatures?: string[];
   userWid?: string;
   message?: string;
+  ingestion?: { healthy: boolean; failureCount: number; lastFailureAt?: string };
 }
 
 export interface GroupControlGovernorStatus {

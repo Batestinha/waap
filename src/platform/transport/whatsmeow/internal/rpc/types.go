@@ -14,33 +14,37 @@ type CapabilityResponse struct {
 }
 
 type HealthResponse struct {
-	ProviderID  string `json:"providerId"`
-	Ready       bool   `json:"ready"`
-	Connected   bool   `json:"connected"`
-	UserJID     string `json:"userJid,omitempty"`
-	LID         string `json:"lid,omitempty"`
-	DisplayName string `json:"displayName,omitempty"`
+	ProviderID             string `json:"providerId"`
+	Ready                  bool   `json:"ready"`
+	Connected              bool   `json:"connected"`
+	IngestionHealthy       bool   `json:"ingestionHealthy"`
+	IngestionFailureCount  uint64 `json:"ingestionFailureCount"`
+	LastIngestionFailureAt string `json:"lastIngestionFailureAt,omitempty"`
+	UserJID                string `json:"userJid,omitempty"`
+	LID                    string `json:"lid,omitempty"`
+	DisplayName            string `json:"displayName,omitempty"`
 }
 
 type Event struct {
-	Type              string                            `json:"type"`
-	At                string                            `json:"at"`
-	DeliveryID        string                            `json:"deliveryId,omitempty"`
-	QR                string                            `json:"qr,omitempty"`
-	Code              string                            `json:"code,omitempty"`
-	BotWid            string                            `json:"botWid,omitempty"`
-	DisplayName       string                            `json:"displayName,omitempty"`
-	Reason            string                            `json:"reason,omitempty"`
-	Message           string                            `json:"message,omitempty"`
-	RawType           string                            `json:"rawType,omitempty"`
-	ChatID            string                            `json:"chatId,omitempty"`
-	MessageID         string                            `json:"messageId,omitempty"`
-	SourceEventID     string                            `json:"sourceEventId,omitempty"`
-	MessageKind       MessageKind                       `json:"messageKind,omitempty"`
-	NormalizedMessage *NormalizedMessage                `json:"normalizedMessage,omitempty"`
-	PollVote          *PollVoteUpdate                   `json:"pollVote,omitempty"`
-	ObjectStateUpdate *ObjectStateUpdate                `json:"objectStateUpdate,omitempty"`
-	ParticipantChange *NormalizedParticipantChangeEvent `json:"participantChange,omitempty"`
+	Type               string                            `json:"type"`
+	At                 string                            `json:"at"`
+	DeliveryID         string                            `json:"deliveryId,omitempty"`
+	FallbackDeliveryID string                            `json:"fallbackDeliveryId,omitempty"`
+	QR                 string                            `json:"qr,omitempty"`
+	Code               string                            `json:"code,omitempty"`
+	BotWid             string                            `json:"botWid,omitempty"`
+	DisplayName        string                            `json:"displayName,omitempty"`
+	Reason             string                            `json:"reason,omitempty"`
+	Message            string                            `json:"message,omitempty"`
+	RawType            string                            `json:"rawType,omitempty"`
+	ChatID             string                            `json:"chatId,omitempty"`
+	MessageID          string                            `json:"messageId,omitempty"`
+	SourceEventID      string                            `json:"sourceEventId,omitempty"`
+	MessageKind        MessageKind                       `json:"messageKind,omitempty"`
+	NormalizedMessage  *NormalizedMessage                `json:"normalizedMessage,omitempty"`
+	PollVote           *PollVoteUpdate                   `json:"pollVote,omitempty"`
+	ObjectStateUpdate  *ObjectStateUpdate                `json:"objectStateUpdate,omitempty"`
+	ParticipantChange  *NormalizedParticipantChangeEvent `json:"participantChange,omitempty"`
 }
 
 type PendingMessage struct {

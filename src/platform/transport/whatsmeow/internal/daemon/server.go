@@ -134,19 +134,22 @@ type Server struct {
 	config            Config
 	broker            *Broker
 
-	mu                   sync.Mutex
-	container            *sqlstore.Container
-	polls                pollRegistry
-	pollAccountID        string
-	client               *whatsmeow.Client
-	started              bool
-	messages             map[string][]journalMessage
-	messageObservations  map[string]*messageObservationState
-	groupSettingsMu      sync.Mutex
-	nativeGroupMutations *nativeGroupMutationPacer
-	textSendNow          func() time.Time
-	persistInboundEvent  func(rpc.Event) error
-	textSendMutation     func(
+	mu                     sync.Mutex
+	container              *sqlstore.Container
+	polls                  pollRegistry
+	pollAccountID          string
+	client                 *whatsmeow.Client
+	started                bool
+	messages               map[string][]journalMessage
+	messageObservations    map[string]*messageObservationState
+	groupSettingsMu        sync.Mutex
+	nativeGroupMutations   *nativeGroupMutationPacer
+	textSendNow            func() time.Time
+	persistInboundEvent    func(rpc.Event) error
+	ingestionHealthy       bool
+	ingestionFailureCount  uint64
+	lastIngestionFailureAt string
+	textSendMutation       func(
 		context.Context,
 		*whatsmeow.Client,
 		types.JID,
@@ -176,6 +179,7 @@ func NewServer(config Config) *Server {
 		messageObservations:  map[string]*messageObservationState{},
 		nativeGroupMutations: newNativeGroupMutationPacer(),
 		textSendNow:          time.Now,
+		ingestionHealthy:     true,
 	}
 }
 
@@ -189,6 +193,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/messages/start", s.handleInboundReceipt)
 	mux.HandleFunc("POST /v1/messages/requeue", s.handleInboundReceipt)
 	mux.HandleFunc("POST /v1/messages/ack", s.handleInboundReceipt)
+	mux.HandleFunc("POST /v1/messages/fallback-complete", s.handleInboundReceipt)
 	mux.HandleFunc("POST /v1/messages/review", s.handleInboundReceipt)
 	mux.HandleFunc("POST /v1/watchdog/incidents", s.handleWatchdogIncident)
 	mux.HandleFunc("POST /v1/watchdog/restart", s.handleWatchdogRestart)
@@ -2676,9 +2681,12 @@ func (s *Server) health(ctx context.Context) rpc.HealthResponse {
 	s.mu.Lock()
 	client := s.client
 	response := rpc.HealthResponse{
-		ProviderID: providerID,
-		Ready:      s.started && client != nil && client.IsLoggedIn(),
-		Connected:  client != nil && client.IsConnected(),
+		ProviderID:             providerID,
+		Ready:                  s.started && client != nil && client.IsLoggedIn(),
+		Connected:              client != nil && client.IsConnected(),
+		IngestionHealthy:       s.ingestionHealthy,
+		IngestionFailureCount:  s.ingestionFailureCount,
+		LastIngestionFailureAt: s.lastIngestionFailureAt,
 	}
 	if client != nil && client.Store != nil {
 		if client.Store.ID != nil {
@@ -2787,8 +2795,13 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 			messageEvent.DeliveryID = ingested.sourceEventID + ":" + ingested.revision
 			if err := s.persistInbound(messageEvent); err != nil {
 				fmt.Fprintf(os.Stderr, "persist incoming message before emission: %v\n", err)
-				s.releaseMessageEmission(ingested)
-				return
+				s.recordIngestionFailure(messageEvent, err)
+				// The durable claim path cannot consume a message that was not stored.
+				// Keep its source identity while routing it through live ingress.
+				messageEvent.FallbackDeliveryID = messageEvent.DeliveryID
+				messageEvent.DeliveryID = ""
+			} else {
+				s.markIngestionHealthy()
 			}
 		}
 		if !s.publish(messageEvent) {

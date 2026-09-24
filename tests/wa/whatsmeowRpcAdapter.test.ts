@@ -563,6 +563,22 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it('reports inbox ingestion failure independently of transport readiness', async () => {
+    const adapter = new WhatsmeowRpcAdapter(config(), {
+      spawnDaemon: false,
+      fetchImpl: vi.fn<typeof fetch>(async () => jsonResponse({
+        providerId: 'whatsmeow', ready: true, connected: true,
+        userJid: 'bot@s.whatsapp.net', ingestionHealthy: false,
+        ingestionFailureCount: 1, lastIngestionFailureAt: '2026-09-24T20:25:00Z'
+      }))
+    });
+    const status = await adapter.getTransportStatus();
+    expect(status.components[0]).toMatchObject({
+      ready: true,
+      ingestion: { healthy: false, failureCount: 1, lastFailureAt: '2026-09-24T20:25:00Z' }
+    });
+  });
+
   it('sends text with quote and mention context through the daemon RPC API', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
       messageId: 'true_group@g.us_reply_bot@lid',
@@ -2736,6 +2752,42 @@ describe('WhatsmeowRpcAdapter', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(delivered).toHaveLength(2);
     await adapter.stop();
+  });
+
+  it('delivers a live ingestion fallback with its mention once even if the durable row also appears', async () => {
+    const delivered: TransportMessageObservation[] = [];
+    const receipts: string[] = [];
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const path = String(input);
+      if (path.endsWith('/v1/messages/start')) return jsonResponse({ updated: true });
+      if (path.endsWith('/v1/messages/ack') || path.endsWith('/v1/messages/fallback-complete')) {
+        receipts.push(path.split('/').pop() ?? '');
+        return jsonResponse({ updated: true });
+      }
+      return jsonResponse({});
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    (adapter as unknown as { handlers: { onMessage: (observation: TransportMessageObservation) => Promise<void> } }).handlers = {
+      onMessage: async (observation) => { delivered.push(observation); }
+    };
+    const event = {
+      type: 'message', at: '2026-09-24T19:25:00.000Z', sourceEventId: 'source-1',
+      fallbackDeliveryId: 'source-1:revision', messageKind: 'content',
+      normalizedMessage: rpcMessage({
+        body: '@bot make a location poll',
+        mentions: [{ wid: 'bot@lid', token: '@bot', start: 0, length: 4 }]
+      })
+    };
+    const internals = adapter as unknown as {
+      handleVolatileMessage(event: unknown): Promise<void>;
+      processDurableMessage(event: unknown, deliveryId: string): Promise<boolean>;
+    };
+    await internals.handleVolatileMessage(event);
+    await internals.handleVolatileMessage(event);
+    await internals.processDurableMessage({ ...event, deliveryId: event.fallbackDeliveryId }, event.fallbackDeliveryId);
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0]?.message.mentions).toEqual([{ wid: 'bot@lid', token: '@bot', start: 0, length: 4 }]);
+    expect(receipts).toEqual(['fallback-complete', 'ack']);
   });
 
   it('halts later durable messages and requests a restart when a handler exceeds its deadline', async () => {

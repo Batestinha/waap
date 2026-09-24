@@ -149,6 +149,9 @@ interface HealthResponse {
   providerId: string;
   ready: boolean;
   connected: boolean;
+  ingestionHealthy?: boolean | undefined;
+  ingestionFailureCount?: number | undefined;
+  lastIngestionFailureAt?: string | undefined;
   userJid?: string | undefined;
   lid?: string | undefined;
   displayName?: string | undefined;
@@ -210,6 +213,7 @@ interface RpcEvent {
   message?: string | undefined;
   sourceEventId?: string | undefined;
   deliveryId?: string | undefined;
+  fallbackDeliveryId?: string | undefined;
   messageKind?: string | undefined;
   normalizedMessage?: RpcNormalizedMessage | undefined;
   pollVote?: RpcPollVoteEvent | undefined;
@@ -327,6 +331,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   private lastEventId: string | undefined;
   private activeDeliveryId: string | undefined;
   private activeStage: string | undefined;
+  private readonly completedMessageIds = new Set<string>();
   private handlers: TransportEventHandlers = {};
   private emittedReadyWid: string | undefined;
   private emittedPairingCode: string | undefined;
@@ -460,6 +465,11 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
             ready,
             connected: health.connected,
             state: ready ? 'ready' : health.connected ? 'starting' : 'disconnected',
+            ...(health.ingestionHealthy !== undefined ? { ingestion: {
+              healthy: health.ingestionHealthy,
+              failureCount: health.ingestionFailureCount ?? 0,
+              ...(health.lastIngestionFailureAt ? { lastFailureAt: health.lastIngestionFailureAt } : {})
+            } } : {}),
             ...(userWid ? { userWid } : {}),
             ...(message ? { message } : {})
           }
@@ -1892,10 +1902,16 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   private async handleVolatileMessage(event: RpcEvent): Promise<void> {
+    if (event.fallbackDeliveryId && this.completedMessageIds.has(event.fallbackDeliveryId)) return;
     this.activeDeliveryId = event.sourceEventId;
     this.activeStage = 'handler';
     try {
       await this.handleMessageWithDeadline(event);
+      if (event.fallbackDeliveryId) {
+        this.rememberCompletedMessage(event.fallbackDeliveryId);
+        await this.request('POST', '/v1/messages/fallback-complete', { deliveryId: event.fallbackDeliveryId }, 10_000)
+          .catch((error) => logger.warn({ error, deliveryId: event.fallbackDeliveryId }, 'Unable to reconcile live fallback with durable inbox'));
+      }
     } catch (error) {
       if (error instanceof TransportIngressClosedError) return;
       this.streamHalted = true;
@@ -1939,10 +1955,15 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       const receipt = await this.request<{ updated: boolean }>('POST', '/v1/messages/start', { deliveryId }, 10_000);
       if (!receipt.updated) return true;
       started = true;
+      if (this.completedMessageIds.has(deliveryId)) {
+        await this.request('POST', '/v1/messages/ack', { deliveryId, status: 'completed', reason: 'completed through live fallback' }, 10_000);
+        return true;
+      }
       this.activeStage = 'handler';
       const outcome = await this.handleMessageWithDeadline(event);
       this.activeStage = 'acknowledge';
       await this.request('POST', '/v1/messages/ack', { deliveryId, status: outcome?.status ?? 'completed', reason: outcome?.reason }, 10_000);
+      this.rememberCompletedMessage(deliveryId);
       return true;
     } catch (error) {
       if (error instanceof TransportIngressClosedError) {
@@ -1962,6 +1983,14 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     } finally {
       this.activeDeliveryId = undefined;
       this.activeStage = undefined;
+    }
+  }
+
+  private rememberCompletedMessage(deliveryId: string): void {
+    this.completedMessageIds.add(deliveryId);
+    if (this.completedMessageIds.size > 1000) {
+      const oldest = this.completedMessageIds.values().next().value;
+      if (oldest) this.completedMessageIds.delete(oldest);
     }
   }
 

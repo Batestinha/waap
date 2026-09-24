@@ -397,6 +397,7 @@ export interface TransportProviderStatus {
   coveredByHigherPriorityFeatures?: string[] | undefined;
   userWid?: string | undefined;
   message?: string | undefined;
+  ingestion?: { healthy: boolean; failureCount: number; lastFailureAt?: string | undefined } | undefined;
 }
 
 export interface TransportStatusSnapshot {

@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"whatsapp-bot-platform/src/platform/transport/whatsmeow/internal/rpc"
 )
@@ -67,6 +69,14 @@ func (s *sqlPollRegistry) migrateInbound(ctx context.Context) error {
 			created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
 		)`,
 		`ALTER TABLE wabp_stream_watchdog_incidents ADD COLUMN IF NOT EXISTS last_event_id TEXT`,
+		`CREATE TABLE IF NOT EXISTS wabp_ingestion_incidents (
+			id BIGSERIAL PRIMARY KEY,
+			account_id TEXT NOT NULL,
+			delivery_id TEXT NOT NULL,
+			failure TEXT NOT NULL,
+			outcome TEXT NOT NULL,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+		)`,
 	}
 	for _, statement := range statements {
 		if _, err := s.db.ExecContext(ctx, statement); err != nil {
@@ -87,11 +97,17 @@ func (s *Server) inboundRegistry() (*sqlPollRegistry, string, error) {
 }
 
 func (s *Server) persistInbound(event rpc.Event) error {
+	if err := validateInboundEventIdentifiers(event); err != nil {
+		return err
+	}
 	if s.persistInboundEvent != nil {
 		return s.persistInboundEvent(event)
 	}
 	store, accountID, err := s.inboundRegistry()
 	if err != nil {
+		return err
+	}
+	if err := validateInboundIdentifier("account ID", accountID); err != nil {
 		return err
 	}
 	payload, err := json.Marshal(event)
@@ -103,6 +119,73 @@ func (s *Server) persistInbound(event rpc.Event) error {
 		VALUES ($1, $2, $3) ON CONFLICT (account_id, delivery_id) DO NOTHING
 	`, accountID, event.DeliveryID, payload)
 	return err
+}
+
+func validateInboundIdentifier(name, value string) error {
+	if value == "" || len(value) > 512 || !utf8.ValidString(value) || strings.ContainsRune(value, 0) {
+		return fmt.Errorf("invalid %s", name)
+	}
+	return nil
+}
+
+func validateInboundEventIdentifiers(event rpc.Event) error {
+	if event.Type != "message" {
+		return errors.New("inbound event must be a message")
+	}
+	for _, entry := range []struct{ name, value string }{
+		{"delivery ID", event.DeliveryID},
+		{"source event ID", event.SourceEventID},
+		{"chat ID", event.ChatID},
+		{"message ID", event.MessageID},
+	} {
+		if err := validateInboundIdentifier(entry.name, entry.value); err != nil {
+			return err
+		}
+	}
+	if event.NormalizedMessage != nil {
+		for _, entry := range []struct{ name, value string }{
+			{"normalized chat ID", event.NormalizedMessage.ChatID},
+			{"normalized message ID", event.NormalizedMessage.ID},
+		} {
+			if err := validateInboundIdentifier(entry.name, entry.value); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Server) markIngestionHealthy() {
+	s.mu.Lock()
+	s.ingestionHealthy = true
+	s.mu.Unlock()
+}
+
+func (s *Server) recordIngestionFailure(event rpc.Event, cause error) {
+	s.mu.Lock()
+	s.ingestionHealthy = false
+	s.ingestionFailureCount++
+	s.lastIngestionFailureAt = time.Now().UTC().Format(time.RFC3339Nano)
+	s.mu.Unlock()
+	store, accountID, err := s.inboundRegistry()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "record ingestion incident: %v\n", err)
+		return
+	}
+	if err := validateInboundIdentifier("account ID", accountID); err != nil {
+		fmt.Fprintf(os.Stderr, "record ingestion incident: %v\n", err)
+		return
+	}
+	deliveryID := event.DeliveryID
+	if validateInboundIdentifier("delivery ID", deliveryID) != nil {
+		deliveryID = "invalid-delivery-id"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, err = store.db.ExecContext(ctx, `INSERT INTO wabp_ingestion_incidents(account_id,delivery_id,failure,outcome) VALUES ($1,$2,$3,$4)`, accountID, deliveryID, cause.Error(), "live_fallback")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "record ingestion incident: %v\n", err)
+	}
 }
 
 func (s *Server) handlePendingMessages(w http.ResponseWriter, r *http.Request) {
@@ -194,6 +277,8 @@ func (s *Server) handleInboundReceipt(w http.ResponseWriter, r *http.Request) {
 		result, err = store.db.ExecContext(r.Context(), `UPDATE wabp_inbound_messages SET status=$3, review_reason=$4, finished_at=clock_timestamp() WHERE account_id=$1 AND delivery_id=$2 AND status='started'`, accountID, request.DeliveryID, request.Status, request.Reason)
 	case "/v1/messages/review":
 		result, err = store.db.ExecContext(r.Context(), `UPDATE wabp_inbound_messages SET status='review', review_reason=$3, finished_at=clock_timestamp() WHERE account_id=$1 AND delivery_id=$2 AND status IN ('pending','started')`, accountID, request.DeliveryID, request.Reason)
+	case "/v1/messages/fallback-complete":
+		result, err = store.db.ExecContext(r.Context(), `UPDATE wabp_inbound_messages SET status='completed', review_reason='completed through live fallback', finished_at=clock_timestamp() WHERE account_id=$1 AND delivery_id=$2 AND status IN ('pending','started')`, accountID, request.DeliveryID)
 	default:
 		writeError(w, 404, "unknown receipt path")
 		return

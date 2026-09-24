@@ -2,10 +2,12 @@ package daemon
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -23,18 +25,34 @@ func newMessageObservationTestServer() *Server {
 	return server
 }
 
-func TestMessageEmissionWaitsForDurableInbox(t *testing.T) {
+func TestMessageEmissionFallsBackWhenDurableInboxFails(t *testing.T) {
 	server := newMessageObservationTestServer()
 	subscriberID, events := server.broker.Subscribe()
 	defer server.broker.Unsubscribe(subscriberID)
 	event := groupObservationEvent("durable-retry", "text", &waE2E.Message{Conversation: proto.String("hello")})
 	server.persistInboundEvent = func(rpc.Event) error { return errors.New("store unavailable") }
 	server.handleWhatsmeowEvent(event)
-	assertNoBrokerEvent(t, events)
+	got := receiveBrokerEvent(t, events)
+	if got.Type != "message" || got.DeliveryID != "" || got.FallbackDeliveryID == "" || got.NormalizedMessage == nil || got.NormalizedMessage.Body != "hello" {
+		t.Fatalf("live fallback = %#v", got)
+	}
+	if health := server.health(context.Background()); health.IngestionHealthy || health.IngestionFailureCount != 1 || health.LastIngestionFailureAt == "" {
+		t.Fatalf("ingestion health after failure = %#v", health)
+	}
 	server.persistInboundEvent = func(rpc.Event) error { return nil }
 	server.handleWhatsmeowEvent(event)
-	if got := receiveBrokerEvent(t, events); got.Type != "message" || got.DeliveryID == "" {
-		t.Fatalf("recovered durable emission = %#v", got)
+	assertNoBrokerEvent(t, events)
+}
+
+func TestSemanticRevisionUsesPostgresSafeHex(t *testing.T) {
+	// The old raw SHA-256 for this input contains invalid UTF-8 bytes.
+	raw := sha256.Sum256([]byte("hello"))
+	if utf8.Valid(raw[:]) {
+		t.Fatal("fixture no longer reproduces invalid UTF-8")
+	}
+	got := stringHash([]byte("hello"))
+	if got != "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824" || !utf8.ValidString(got) {
+		t.Fatalf("revision = %q", got)
 	}
 }
 
