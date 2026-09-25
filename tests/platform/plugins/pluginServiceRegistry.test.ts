@@ -308,6 +308,34 @@ describe('PluginServiceRegistry', () => {
     expect(providerMutation).not.toHaveBeenCalled();
   });
 
+  it('returns a successful mutation result when the handler finishes after the deadline', async () => {
+    vi.useFakeTimers();
+    let release!: () => void;
+    const completion = new Promise<void>((resolve) => { release = resolve; });
+    const registry = new PluginServiceRegistry({
+      pluginManager: managerMock({ 'provider.plugin': true, 'caller.plugin': true }),
+      identityAddresses: identityAddressesMock(),
+      audit: auditMock(),
+      logger,
+      defaultTimeoutMs: 5
+    });
+    registry.register({ manifest: manifest({
+      services: [{ serviceId: 'provider.plugin.v1', methods: [{ name: 'mutate', access: 'mutation' }] }]
+    }) }, [{ serviceId: 'provider.plugin.v1', methods: [{
+      name: 'mutate',
+      access: 'mutation',
+      inputSchema: z.object({}),
+      outputSchema: z.object({ ok: z.boolean() }),
+      handler: async () => { await completion; return { ok: true }; }
+    }] }]);
+    const call = registry.forPlugin('caller.plugin').call({
+      serviceId: 'provider.plugin.v1', method: 'mutate', scopeId: 'scope-1', input: {}
+    });
+    await vi.advanceTimersByTimeAsync(5);
+    release();
+    await expect(call).resolves.toEqual({ ok: true });
+  });
+
   it('applies one total deadline to preparation and never enters the handler after timeout', async () => {
     vi.useFakeTimers();
     let releasePreparation!: () => void;

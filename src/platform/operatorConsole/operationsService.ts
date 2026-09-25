@@ -633,6 +633,23 @@ export class OperatorConsoleOperationsService {
   private readonly nativeControlOperations: NativeControlOperationService;
   private readonly migratedOfficialPluginRuntimeIds = new Set<string>();
 
+  async assistantWorkflowHealth(): Promise<{ stalled: number; preparing: number; undeliveredProposals: number }> {
+    const now = new Date();
+    const rows = await this.db.workflowRun.findMany({ where: {
+      source: 'assistant', status: { in: ['preparing', 'awaiting_approval'] },
+      updatedAt: { lt: new Date(now.getTime() - 2 * 60_000) }
+    }, select: { id: true, status: true } });
+    const proposals = rows.filter((row) => row.status === 'awaiting_approval');
+    const delivered = proposals.length ? await this.db.flowPrompt.findMany({ where: {
+      subjectType: 'AssistantTask', subjectId: { in: proposals.map((row) => row.id) },
+      status: { in: ['OPEN', 'LOCKED'] }
+    }, select: { subjectId: true } }) : [];
+    const deliveredIds = new Set(delivered.map((prompt) => prompt.subjectId));
+    const preparing = rows.filter((row) => row.status === 'preparing').length;
+    const undeliveredProposals = proposals.filter((row) => !deliveredIds.has(row.id)).length;
+    return { stalled: preparing + undeliveredProposals, preparing, undeliveredProposals };
+  }
+
   constructor(
     private readonly db: PrismaClient = prisma,
     private readonly config: AppConfig = loadConfig(),

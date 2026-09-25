@@ -717,8 +717,11 @@ async function askAssistantWithSignal(
     } else toolPluginActions.push(...executed.pluginActions);
     return executed.result;
   };
+  const deferPreparation = (!existingTask || existingTask.status === 'preparing') && Boolean(input.runtime.flowEngine?.assistantContinuationQueue);
+  if (deferPreparation && !existingTask) await sendAcknowledgement(input, assistantConfig, translate, signal);
   const result = await runConfirmedAssistant({
     toolContext, registry: toolRegistry, run: existingTask,
+    deferPreparation,
     executeApproved: (call, executionContext) => executeTaskTool(call, executionContext, true),
     question: input.question,
     context: assistantContext,
@@ -727,7 +730,7 @@ async function askAssistantWithSignal(
     model,
     ...(signal ? { signal } : {}),
     cancelledText: localizedHelpText(translate, 'official.nl-assistant.cancelled'),
-    beforeFirstModelTurn: () => sendAcknowledgement(input, assistantConfig, translate, signal),
+    beforeFirstModelTurn: deferPreparation ? undefined : () => sendAcknowledgement(input, assistantConfig, translate, signal),
     executeTool: async (call) => {
       const executed = await executeAssistantToolCall({
         call,

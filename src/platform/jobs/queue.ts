@@ -4,6 +4,9 @@ import type { BotJob, JobType } from './jobTypes';
 
 export type BotJobQueue = Queue<BotJob, void, JobType>;
 
+export type JobExecutionClass = 'interactive' | 'maintenance';
+export const JOB_PRIORITIES = { interactive: 1, maintenance: 10 } as const;
+
 const queueNamePrefix = 'bot-jobs';
 
 export function createRedisConnection(config: Pick<AppConfig, 'REDIS_URL'>): ConnectionOptions {
@@ -51,6 +54,9 @@ export async function enqueueJob<T extends JobType>(
     backoff: { type: 'exponential', delay: 5_000 },
     removeOnComplete: 100,
     removeOnFail: 500,
+    priority: type === 'contacts.refresh' || type === 'group.capabilityCheck'
+      ? JOB_PRIORITIES.maintenance
+      : JOB_PRIORITIES.interactive,
     ...queueOptions
   });
 }
@@ -60,6 +66,7 @@ export async function enqueuePluginJob(
   input: {
     pluginId: string;
     jobName: string;
+    executionClass?: JobExecutionClass | undefined;
     scopeId?: string | undefined;
     groupId?: string | undefined;
     groupWid?: string | undefined;
@@ -96,6 +103,9 @@ export async function enqueuePluginJob(
     payload: input.payload
   }, {
     ...(delay !== undefined ? { delay } : {}),
+    priority: (input.executionClass ?? (delay && delay > 0 ? 'maintenance' : 'interactive')) === 'interactive'
+      ? JOB_PRIORITIES.interactive
+      : JOB_PRIORITIES.maintenance,
     ...(input.dedupeKey ? { jobId: input.dedupeKey } : {})
   });
 }

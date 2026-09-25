@@ -2,6 +2,17 @@ import { describe, expect, it } from 'vitest';
 import { operatorNotificationSnapshot } from '../src/platform/operatorConsole/overviewService';
 
 describe('notification source snapshots', () => {
+  it('reports stalled assistant preparation as its own runtime incident', async () => {
+    const snapshot = await operatorNotificationSnapshot({
+      accountRuntimes: { launcherState: async () => ({ runtimes: [], accounts: [] }) } as never,
+      operations: {
+        databaseStatus: async () => ({ ok: true, connected: true, migrated: true }),
+        pluginStoreOverview: async () => ({ plugins: [] }),
+        assistantWorkflowHealth: async () => ({ stalled: 2, preparing: 2, undeliveredProposals: 0 })
+      } as never
+    });
+    expect(snapshot.incidents).toContainEqual(expect.objectContaining({ id: 'assistant-workflows-stalled', domain: 'runtime' }));
+  });
   it('collects every installed plugin issue and version without the dashboard limit', async () => {
     const snapshot = await operatorNotificationSnapshot({
       accountRuntimes: { launcherState: async () => ({ runtimes: [], accounts: [] }) } as never,

@@ -19,6 +19,13 @@ const OVERVIEW_ACCOUNTS_PATH = '/platform/whatsapp-accounts-providers';
 const OVERVIEW_PLUGINS_PATH = '/plugins/wabs';
 const OVERVIEW_REMOTE_ACCESS_PATH = '/operator-console/overview';
 
+function assistantWorkflowIncident(count: number): OperatorConsoleOverviewIncident {
+  return { id: 'assistant-workflows-stalled', severity: 'warning', domain: 'runtime',
+    title: 'Assistant workflows are stalled',
+    detail: `${count} assistant workflow${count === 1 ? '' : 's'} have not progressed or delivered confirmation.`,
+    primaryLabel: 'Assistant workflows', referenceId: 'assistant-workflows', actions: [inspectAccountsAction()] };
+}
+
 export interface OperatorNotificationSnapshot {
   incidents: OperatorConsoleOverviewIncident[];
   completeDomains: OperatorConsoleOverviewIncident['domain'][];
@@ -28,8 +35,9 @@ export interface OperatorNotificationSnapshot {
 
 /** The collector consumes full source data, independently of dashboard display limits. */
 export async function operatorNotificationSnapshot(deps: OperatorConsoleOverviewDeps): Promise<OperatorNotificationSnapshot> {
-  const [launcher, database, store] = await Promise.allSettled([
-    deps.accountRuntimes.launcherState(), deps.operations.databaseStatus(), deps.operations.pluginStoreOverview()
+  const [launcher, database, store, assistant] = await Promise.allSettled([
+    deps.accountRuntimes.launcherState(), deps.operations.databaseStatus(), deps.operations.pluginStoreOverview(),
+    deps.operations.assistantWorkflowHealth?.() ?? Promise.resolve({ stalled: 0 })
   ]);
   const result: OperatorNotificationSnapshot = { incidents: [], completeDomains: [], stoppedByOperator: [], startedByOperator: [] };
   const skippedPlugins = new Map<string, string>();
@@ -37,6 +45,9 @@ export async function operatorNotificationSnapshot(deps: OperatorConsoleOverview
   if (database.status === 'fulfilled') {
     result.incidents.push(...databaseIncidents(database.value));
     result.completeDomains.push('database');
+  }
+  if (assistant.status === 'fulfilled' && assistant.value.stalled > 0) {
+    result.incidents.push(assistantWorkflowIncident(assistant.value.stalled));
   }
   if (launcher.status === 'fulfilled') {
     result.completeDomains.push('runtime', 'whatsapp');
@@ -110,7 +121,7 @@ export interface OperatorConsoleOverviewDeps {
 }
 
 export async function operatorConsoleOverview(deps: OperatorConsoleOverviewDeps): Promise<OperatorConsoleOverviewState> {
-  const [launcher, database, pluginStore, auditEvents] = await Promise.all([
+  const [launcher, database, pluginStore, auditEvents, assistantHealth] = await Promise.all([
     deps.accountRuntimes.launcherState(),
     deps.operations.databaseStatus(),
     deps.operations.pluginStoreOverview().catch((error) => ({
@@ -121,7 +132,8 @@ export async function operatorConsoleOverview(deps: OperatorConsoleOverviewDeps)
       registries: [],
       skippedRuntimePlugins: [{ pluginId: 'plugin-store', reason: errorMessage(error) }]
     })),
-    deps.operations.auditRecent({ limit: 6 }).catch(() => [])
+    deps.operations.auditRecent({ limit: 6 }).catch(() => []),
+    deps.operations.assistantWorkflowHealth?.().catch(() => ({ stalled: 0 })) ?? Promise.resolve({ stalled: 0 })
   ]);
   const connections = await Promise.all(
     launcher.runtimes.map((runtime) =>
@@ -135,7 +147,8 @@ export async function operatorConsoleOverview(deps: OperatorConsoleOverviewDeps)
     database,
     pluginStore,
     auditEvents,
-    connections
+    connections,
+    assistantStalled: assistantHealth.stalled
   });
 }
 
@@ -145,6 +158,7 @@ export function buildOperatorConsoleOverview(input: {
   pluginStore: unknown;
   auditEvents: AuditEventRecord[];
   connections: Array<{ envFile: string; connection?: WhatsappConnectionState | undefined; error?: string | undefined }>;
+  assistantStalled?: number | undefined;
 }): OperatorConsoleOverviewState {
   const connectionByEnvFile = new Map(input.connections.map((entry) => [entry.envFile, entry]));
   const runtimes = input.launcher.runtimes.map((runtime) =>
@@ -165,7 +179,8 @@ export function buildOperatorConsoleOverview(input: {
     ...databaseIncidents(input.database),
     ...runtimeIncidents(runtimes),
     ...whatsappAccountIncidents(input.launcher),
-    ...pluginIncidents(plugins)
+    ...pluginIncidents(plugins),
+    ...(input.assistantStalled ? [assistantWorkflowIncident(input.assistantStalled)] : [])
   ].slice(0, 12);
   const overallStatus = incidentStatus(incidents, input.database);
   return {

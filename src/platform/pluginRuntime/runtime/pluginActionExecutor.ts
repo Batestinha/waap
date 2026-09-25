@@ -822,6 +822,7 @@ export class PluginActionExecutor {
         await enqueuePluginJob(this.deps.queue, {
           pluginId: action.pluginId,
           jobName: action.jobName,
+          ...(action.executionClass ? { executionClass: action.executionClass } : {}),
           scopeId: action.scopeId ?? input.scopeId,
           groupId: input.groupId,
           groupWid: input.groupWid,

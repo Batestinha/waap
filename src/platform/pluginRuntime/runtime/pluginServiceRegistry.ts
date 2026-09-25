@@ -369,9 +369,16 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
       controller.abort(error);
       resolveCancellation({ kind: 'cancelled', error });
     };
-    const timeout = setTimeout(() => requestCancellation(
-      new Error(`Plugin service call timed out after ${timeoutMs}ms: ${label}`)
-    ), timeoutMs);
+    const timeout = setTimeout(() => {
+      const memory = process.memoryUsage();
+      this.deps.logger.warn({
+        serviceMethod: label,
+        timeoutMs,
+        rssBytes: memory.rss,
+        heapUsedBytes: memory.heapUsed
+      }, 'Plugin service deadline reached');
+      requestCancellation(new Error(`Plugin service call timed out after ${timeoutMs}ms: ${label}`));
+    }, timeoutMs);
     let abortHandler: (() => void) | undefined;
     if (signal) {
       abortHandler = () => requestCancellation(new Error(`Plugin service call aborted: ${label}`));
@@ -424,15 +431,15 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
       return first.value;
     }
 
-    // A timeout is a cancellation request, not permission to detach a
-    // mutation. Wait for the provider handler to observe the abort and
-    // quiesce so it cannot cross a later side-effect boundary after this
-    // service call has returned to its caller.
+    // A timeout requests cancellation; the handler must still quiesce before
+    // the caller can safely retry. If it finished successfully while we were
+    // waiting, its successful result is authoritative. Reporting a timeout in
+    // that case strands callers after a completed external mutation.
     const settled = await handler;
     if (settled.status === 'rejected') {
       throw settled.reason;
     }
-    throw first.error;
+    return settled.value;
   }
 }
 

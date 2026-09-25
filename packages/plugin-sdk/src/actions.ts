@@ -288,6 +288,7 @@ export type PluginAction =
       type: 'plugin.enqueueJob';
       pluginId: string;
       jobName: string;
+      executionClass?: 'interactive' | 'maintenance' | undefined;
       scopeId?: string | undefined;
       runAt: Date;
       payload: unknown;

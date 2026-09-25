@@ -61,7 +61,7 @@ export class PrismaWorkflowRunStore implements WorkflowRunStore {
   async claim(id: string): Promise<WorkflowRunRecord | undefined> {
     const token = randomUUID();
     const claimed = await this.db.workflowRun.updateMany({
-      where: { id, runtimeBindingId: this.runtimeBindingId, status: { in: ['preparing', 'awaiting_input', 'ready', 'running', 'pending'] },
+      where: { id, runtimeBindingId: this.runtimeBindingId, status: { in: ['preparing', 'awaiting_approval', 'awaiting_input', 'ready', 'running', 'pending'] },
         OR: [{ leaseToken: null }, { leaseExpiresAt: { lt: new Date() } }] },
       data: { leaseToken: token, leaseExpiresAt: new Date(Date.now() + LEASE_MS), revision: { increment: 1 } }
     });

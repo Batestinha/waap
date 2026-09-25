@@ -630,6 +630,32 @@ async function completeManagedCommunitySubgroup(
   deps: PluginCommunityOperationsDeps,
   input: ManagedCommunitySubgroupProvisioningRunInput
 ): Promise<ManagedCommunitySubgroupProvisioningResult> {
+  const runStage = async <T>(stage: string, run: () => Promise<T>): Promise<T> => {
+    const startedAt = Date.now();
+    const record = async (status: 'started' | 'completed' | 'failed', error?: unknown) => {
+      await deps.db.auditLog.create({ data: {
+        scopeId: input.scopeId,
+        action: `community_subgroup.complete.${status}`,
+        targetJson: { chatId: input.created.chatId, parentCommunityWid: input.parentCommunityWid },
+        metadataJson: {
+          stage,
+          durationMs: Date.now() - startedAt,
+          ...(error ? { reason: error instanceof Error ? error.message : String(error) } : {})
+        }
+      } });
+    };
+    // Persist the entry fence before an external effect. A crash then leaves
+    // the exact last attempted stage visible to the operator and readback path.
+    await record('started');
+    try {
+      const result = await run();
+      await record('completed');
+      return result;
+    } catch (error) {
+      await record('failed', error).catch(() => undefined);
+      throw error;
+    }
+  };
   let created = input.created;
   let provisioning: ManagedCommunitySubgroupProvisioningContext = {
     scopeId: input.scopeId,
@@ -640,11 +666,11 @@ async function completeManagedCommunitySubgroup(
     communityLinkConfirmed: false,
     linkedChildRegistered: false
   };
-  await createPostCreateSubgroupStage(
+  await runStage('register_standalone', () => createPostCreateSubgroupStage(
     'register_standalone',
     provisioning,
     () => deps.groups.attach(input.scopeId, created.chatId, created.title)
-  );
+  ));
   provisioning = {
     ...provisioning,
     standaloneRegistered: true
@@ -652,11 +678,11 @@ async function completeManagedCommunitySubgroup(
 
   let creatorReconciliation;
   try {
-    creatorReconciliation = await verifyRequiredCommunitySubgroupCreator(
+    creatorReconciliation = await runStage('reconcile_creator', () => verifyRequiredCommunitySubgroupCreator(
       deps.transport,
       deps.identityAddresses,
       created
-    );
+    ));
   } catch (error) {
     throw new ManagedCommunitySubgroupProvisioningError(
       'reconcile_creator',
@@ -680,11 +706,11 @@ async function completeManagedCommunitySubgroup(
     );
   }
 
-  const creatorEvidence = await authoritativeRequiredCreatorEvidence(
+  const creatorEvidence = await runStage('resolve_creator_evidence', () => authoritativeRequiredCreatorEvidence(
     deps.identityAddresses,
     created.requiredCreator
-  );
-  await createPostCreateSubgroupStage(
+  ));
+  await runStage('link_parent_verify', () => createPostCreateSubgroupStage(
     'link_parent',
     provisioning,
     () => deps.transport.linkCommunityGroup(
@@ -694,28 +720,28 @@ async function completeManagedCommunitySubgroup(
       [],
       { mutationPolicy: 'verify_only' }
     )
-  );
+  ));
   provisioning = {
     ...provisioning,
     created,
     communityLinkConfirmed: true
   };
 
-  const participantResolution = await bestEffortGroupCreateParticipantTargets(
+  const participantResolution = await runStage('resolve_attendees', () => bestEffortGroupCreateParticipantTargets(
     deps.identityAddresses,
     input.participantWids ?? []
-  );
+  ));
   const attendeeTargets = participantResolution.targets.filter(
     (target) => target.identityId !== created.requiredCreator.identityId
   );
-  const attendeeResult = await ensureSubgroupAttendees(
+  const attendeeResult = await runStage('reconcile_attendees', () => ensureSubgroupAttendees(
     deps.transport,
     deps.identityAddresses,
     created.chatId,
     attendeeTargets,
     input.attendeeMode === 'allow_invited',
     created.participants
-  );
+  ));
   created = withReconciledCreatedGroupParticipants(created, attendeeResult);
   created = {
     ...created,
@@ -730,7 +756,7 @@ async function completeManagedCommunitySubgroup(
     attendeesReconciled: true
   };
 
-  await createPostCreateSubgroupStage(
+  await runStage('register_linked_child', () => createPostCreateSubgroupStage(
     'register_linked_child',
     provisioning,
     () => deps.groups.registerLinkedCommunityChild({
@@ -741,18 +767,18 @@ async function completeManagedCommunitySubgroup(
       metadataSource: 'plugin.communitySubgroup.complete',
       transport: deps.transport
     })
-  );
+  ));
   provisioning = {
     ...provisioning,
     linkedChildRegistered: true
   };
 
-  const participantCount = await deps.groups.syncCurrentGroupMembers(created.chatId, deps.transport).catch(() => undefined);
-  await createPostCreateSubgroupStage(
+  const participantCount = await runStage('sync_group_members', () => deps.groups.syncCurrentGroupMembers(created.chatId, deps.transport).catch(() => undefined));
+  await runStage('reconcile_parent_policy', () => createPostCreateSubgroupStage(
     'reconcile_parent_policy',
     provisioning,
     input.reconcileParentCommunityPolicy
-  );
+  ));
   return {
     created,
     ...(participantCount !== undefined ? { participantCount } : {})

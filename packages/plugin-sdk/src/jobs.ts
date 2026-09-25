@@ -1,5 +1,7 @@
 export interface PluginJobInput {
   jobName: string;
+  /** User-visible continuation work may retain interactive queue priority after a delay. */
+  executionClass?: 'interactive' | 'maintenance' | undefined;
   scopeId?: string | undefined;
   groupId?: string | undefined;
   groupWid?: string | undefined;

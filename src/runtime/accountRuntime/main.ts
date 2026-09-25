@@ -1183,6 +1183,7 @@ async function main(): Promise<void> {
     process.exit(1);
   });
   let worker: ReturnType<typeof createBotJobWorker> | undefined;
+  let interactiveMessageOperations = 0;
   let assistantWorker: ReturnType<typeof createBotJobWorker> | undefined;
   let outboxWorker: ReturnType<typeof createOutboxDeliveryWorker> | undefined;
   let runtimeDraining = false;
@@ -1273,11 +1274,13 @@ async function main(): Promise<void> {
         flowEngine,
         groups: groupManager,
         contacts: new ContactCacheService(),
+        interactiveMessageActive: () => interactiveMessageOperations > 0,
         pluginEvents: pluginEventDispatcher
       });
         outboxWorker = nextOutboxWorker;
         assistantWorker = createBotJobWorker(config, { transport, outboxQueue, flowEngine, groups: groupManager,
-          contacts: new ContactCacheService(), pluginEvents: pluginEventDispatcher }, assistantContinuationQueue.name);
+          contacts: new ContactCacheService(), interactiveMessageActive: () => interactiveMessageOperations > 0,
+          pluginEvents: pluginEventDispatcher }, assistantContinuationQueue.name);
     } catch (error) {
       await nextOutboxWorker.close().catch(() => undefined);
       throw error;
@@ -1285,7 +1288,7 @@ async function main(): Promise<void> {
     logger.info({
       generalQueueName: queue.name,
       outboxQueueName: getOutboxQueueName(config),
-      generalConcurrency: 1,
+      generalConcurrency: 2,
       outboxConcurrency: 1
     }, 'Embedded general and outbox workers started');
   };
@@ -2799,7 +2802,8 @@ async function main(): Promise<void> {
         outboxQueue,
         outbox,
         prisma,
-        config.RUNTIME_BINDING_ID
+        config.RUNTIME_BINDING_ID,
+        assistantContinuationQueue
       );
       logger.info({ recoveredInteractiveBurst }, 'Outbox delivery fairness state recovered');
       logger.info(startupRecovery, 'Startup job recovery completed');
@@ -2914,6 +2918,8 @@ async function main(): Promise<void> {
           claim: (candidate, accountId) => accountRouting.claimMessageProcessing(candidate, accountId),
           release: (candidate, accountId) => accountRouting.releaseMessageProcessing(candidate, accountId),
           operate: async (message) => {
+            interactiveMessageOperations += 1;
+            try {
             await rememberOutboundAssistantThreadMessage({
               store: assistantThreadStore,
               message,
@@ -3029,6 +3035,9 @@ async function main(): Promise<void> {
               textFallback: ({ message, actor: fallbackActor, text }) =>
                 handlePrivateAssistantFallback({ message, actor: fallbackActor, text })
             });
+            } finally {
+              interactiveMessageOperations -= 1;
+            }
           }
         });
         observation.processingReceiptStatus = admission.outcome === 'processed' ? 'completed' : 'suppressed';

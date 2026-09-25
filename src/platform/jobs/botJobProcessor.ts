@@ -1,4 +1,4 @@
-import { Worker, type Job } from 'bullmq';
+import { DelayedError, Worker, type Job } from 'bullmq';
 import type { FlowEngine } from '../../adminBot/flows/flowEngine';
 import type { AppConfig } from '../config/runtimeConfig';
 import { logger } from '../logging/logger';
@@ -8,7 +8,7 @@ import type { TransportAdapter } from '../transport/transportTypes';
 import type { ContactCacheService } from '../governance/authz/contactCache';
 import type { PluginEventDispatcher } from '../pluginRuntime/runtime/pluginEventDispatcher';
 import type { BotJob, JobType } from './jobTypes';
-import { createRedisConnection, getBotQueueName } from './queue';
+import { createRedisConnection, getBotQueueName, JOB_PRIORITIES } from './queue';
 
 export interface BotJobProcessorDeps {
   transport: TransportAdapter;
@@ -17,6 +17,7 @@ export interface BotJobProcessorDeps {
   groups: GroupManager;
   contacts: ContactCacheService;
   pluginEvents?: PluginEventDispatcher | undefined;
+  interactiveMessageActive?: (() => boolean) | undefined;
 }
 
 export async function processBotJob(job: Job<BotJob, void, JobType>, deps: BotJobProcessorDeps): Promise<void> {
@@ -71,13 +72,45 @@ export async function processBotJob(job: Job<BotJob, void, JobType>, deps: BotJo
 }
 
 export function createBotJobWorker(config: AppConfig, deps: BotJobProcessorDeps, queueName = getBotQueueName(config)): Worker<BotJob, void, JobType> {
+  let interactiveActive = 0;
+  let maintenanceActive = 0;
   const worker = new Worker<BotJob, void, JobType>(
     queueName,
-    (job) => processBotJob(job, deps),
-    { connection: createRedisConnection(config) }
+    async (job, token) => {
+      const maintenance = job.opts.priority === JOB_PRIORITIES.maintenance;
+      if (maintenance && (interactiveActive > 0 || maintenanceActive > 0 || deps.interactiveMessageActive?.())) {
+        // Leave one worker slot available for a new human continuation even
+        // while an older maintenance task is in flight.
+        await job.moveToDelayed(Date.now() + 2_000, token);
+        throw new DelayedError();
+      }
+      if (maintenance) maintenanceActive += 1;
+      else interactiveActive += 1;
+      try {
+        await processBotJob(job, deps);
+      } finally {
+        if (maintenance) maintenanceActive -= 1;
+        else interactiveActive -= 1;
+      }
+    },
+    { connection: createRedisConnection(config), concurrency: 2 }
   );
 
-  worker.on('completed', (job) => logger.info({ jobId: job.id, name: job.name }, 'job completed'));
-  worker.on('failed', (job, error) => logger.error({ jobId: job?.id, error }, 'job failed'));
+  worker.on('active', (job) => logger.info({
+    jobId: job.id,
+    name: job.name,
+    priority: job.opts.priority,
+    queuedMs: Date.now() - job.timestamp
+  }, 'job started'));
+  worker.on('completed', (job) => logger.info({
+    jobId: job.id,
+    name: job.name,
+    durationMs: job.processedOn ? Date.now() - job.processedOn : undefined
+  }, 'job completed'));
+  worker.on('failed', (job, error) => logger.error({
+    jobId: job?.id,
+    durationMs: job?.processedOn ? Date.now() - job.processedOn : undefined,
+    error
+  }, 'job failed'));
   return worker;
 }

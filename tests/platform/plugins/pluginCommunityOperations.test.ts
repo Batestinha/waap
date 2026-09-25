@@ -62,6 +62,10 @@ function createPluginCommunityOperations(
   const identityAddresses = Object.assign(defaultIdentityAddresses, deps.identityAddresses ?? {});
   return createPluginCommunityOperationsImpl({
     ...deps,
+    db: {
+      ...deps.db,
+      auditLog: deps.db.auditLog ?? { create: vi.fn(async () => ({})) }
+    } as PluginCommunityOperationsDeps['db'],
     identityAddresses,
     transport
   });
@@ -2252,8 +2256,9 @@ describe('PluginCommunityOperations', () => {
         identityId: 'identity:creator'
       }
     ]);
+    const stageJournal = vi.fn(async (_entry: { data: { action: string; metadataJson: unknown } }) => ({}));
     const ops = createPluginCommunityOperations({
-      db: {} as never,
+      db: { auditLog: { create: stageJournal } } as never,
       whatsAppAccountId: 'profile-1',
       config: {} as never,
       runtimeConfig: {
@@ -2300,6 +2305,12 @@ describe('PluginCommunityOperations', () => {
       },
       participantCount: 1
     });
+
+    const journalEntries = stageJournal.mock.calls.map(([call]) => call.data);
+    expect(journalEntries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ action: 'community_subgroup.complete.started', metadataJson: expect.objectContaining({ stage: 'link_parent_verify' }) }),
+      expect.objectContaining({ action: 'community_subgroup.complete.completed', metadataJson: expect.objectContaining({ stage: 'reconcile_parent_policy' }) })
+    ]));
 
     expect(transport.createCommunitySubgroupCandidate).not.toHaveBeenCalled();
     expect(transport.addParticipant).toHaveBeenCalledWith('child@g.us', '351100000002@c.us');

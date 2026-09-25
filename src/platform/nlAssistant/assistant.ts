@@ -59,10 +59,13 @@ export interface AssistantRunInput {
   history?: AssistantTurnHistoryEntry[] | undefined;
   onHistory?: ((history: AssistantTurnHistoryEntry[]) => Promise<void>) | undefined;
   continueAfterDispatch?: boolean | undefined;
+  /** Return after a saved model turn so a durable worker can resume later. */
+  yieldAtStepLimit?: boolean | undefined;
+  modelTurnTimeoutMs?: number | undefined;
 }
 
 export interface AssistantRunResult {
-  kind: 'final' | 'clarify' | 'refusal' | 'pending_approval' | 'tool_response_dispatched' | 'stopped' | 'cancelled';
+  kind: 'final' | 'clarify' | 'refusal' | 'pending_approval' | 'tool_response_dispatched' | 'continuing' | 'stopped' | 'cancelled';
   text: string;
   history: AssistantTurnHistoryEntry[];
 }
@@ -84,13 +87,31 @@ export async function runAssistant(input: AssistantRunInput): Promise<AssistantR
         await input.beforeFirstModelTurn?.();
         throwIfAborted(input.signal);
       }
-      const turn = parseAssistantModelTurn(await model.decide({
+      const controller = new AbortController();
+      const onAbort = () => controller.abort(input.signal?.reason);
+      input.signal?.addEventListener('abort', onAbort, { once: true });
+      let rejectTimeout: ((reason: Error) => void) | undefined;
+      const timedOut = new Promise<never>((_resolve, reject) => { rejectTimeout = reject; });
+      const timeout = setTimeout(() => {
+        const reason = new Error('Assistant model turn timed out');
+        rejectTimeout?.(reason);
+        controller.abort(reason);
+      }, input.modelTurnTimeoutMs ?? 45_000);
+      let rawTurn: unknown;
+      try {
+        rawTurn = await Promise.race([model.decide({
         question: input.question,
         context: input.context,
         tools: input.tools,
         history,
-        ...(input.signal ? { signal: input.signal } : {})
-      }));
+        signal: controller.signal
+        }), timedOut]);
+        if (controller.signal.aborted) throw controller.signal.reason;
+      } finally {
+        clearTimeout(timeout);
+        input.signal?.removeEventListener('abort', onAbort);
+      }
+      const turn = parseAssistantModelTurn(rawTurn);
       throwIfAborted(input.signal);
 
       if (turn.kind === 'final') {
@@ -148,11 +169,9 @@ export async function runAssistant(input: AssistantRunInput): Promise<AssistantR
     throw error;
   }
 
-  return {
-    kind: 'stopped',
-    text: 'I reached the assistant tool step limit before completing the request.',
-    history
-  };
+  return input.yieldAtStepLimit
+    ? { kind: 'continuing', text: '', history }
+    : { kind: 'stopped', text: 'I reached the assistant tool step limit before completing the request.', history };
 }
 
 function cancelledResult(input: AssistantRunInput, history: AssistantTurnHistoryEntry[]): AssistantRunResult {

@@ -23,8 +23,9 @@ import {
   type PendingAssistantToolExecution
 } from './execution';
 import { summarizeOfficialPluginConfig } from './contextSummaries';
-import { recordAssistantTaskReply, registerAssistantTaskApproval, runConfirmedAssistant, taskContinuation } from './taskWorkflow';
+import { ASSISTANT_TASK_APPROVAL_PURPOSE, recordAssistantTaskReply, registerAssistantTaskApproval, runConfirmedAssistant, taskContinuation } from './taskWorkflow';
 import { executeAssistantToolCall } from './execution';
+import { assistantMessages } from './messages';
 
 const pluginId = 'official.nl-assistant';
 
@@ -62,12 +63,39 @@ export function registerAssistantCommands(
       }
       return execution.result;
     };
-    const result = await runConfirmedAssistant({ run, question: run.state.request,
-      context: toolContext.context, config: toolContext.assistantConfig, toolContext, registry,
-      tools: registry.list().map((tool) => tool.descriptor),
-      model: options.model ?? await createAssistantModelFromSettings(toolContext.assistantConfig, context.config),
-      executeTool: (call) => execute(call), executeApproved: (call, activeContext) => execute(call, activeContext, true)
-    });
+    let result: Awaited<ReturnType<typeof runConfirmedAssistant>>;
+    try {
+      result = await runConfirmedAssistant({ run, workerPass: true, question: run.state.request,
+        context: toolContext.context, config: toolContext.assistantConfig, toolContext, registry,
+        tools: registry.list().map((tool) => tool.descriptor),
+        model: options.model ?? await createAssistantModelFromSettings(toolContext.assistantConfig, context.config),
+        executeTool: (call) => execute(call), executeApproved: (call, activeContext) => execute(call, activeContext, true)
+      });
+    } catch (error) {
+      const engine = context.flowEngine;
+      if (!engine) throw error;
+      const store = engine.workflowRuns;
+      const claimed = await store.claim(run.id);
+      if (!claimed) throw error;
+      try {
+        const continuation = taskContinuation(claimed);
+        continuation.failureCount = (continuation.failureCount ?? 0) + 1;
+        claimed.state.continuation = JSON.parse(JSON.stringify(continuation));
+        if (!await store.save(claimed)) throw error;
+        if (continuation.failureCount < 3) {
+          await engine.enqueueWorkflowRun?.(run.id, 5000 * 2 ** (continuation.failureCount - 1));
+        } else {
+          await engine.cancelPromptBySubject({ purpose: ASSISTANT_TASK_APPROVAL_PURPOSE, subjectId: run.id, includeLocked: true });
+          const failureText = toolContext.translate?.('official.nl-assistant.failed') ?? assistantMessages['official.nl-assistant.failed']!;
+          await sender.sendText(pending.chatId, failureText, { idempotencyKey: `${run.id}:failure` });
+          claimed.status = 'awaiting_input';
+          if (!await store.save(claimed)) throw error;
+        }
+      } finally {
+        await store.release(claimed);
+      }
+      return;
+    }
     if (result.text) {
       const sent = await sender.sendText(pending.chatId, result.text, { idempotencyKey: `${run.id}:response:${run.revision}` });
       if (sent.messageId) await recordAssistantTaskReply(context.flowEngine, run.id, sent.messageId);
