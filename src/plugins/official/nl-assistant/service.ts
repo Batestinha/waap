@@ -49,6 +49,7 @@ import {
 } from '../../../platform/nlAssistant';
 import { renderValueTemplate, combineResolvedTemplate, resolvePluginTemplateMentions, type TemplateMessageMentions, type PluginTemplateMentionContext } from '../../../platform/templates/conditionalTemplate';
 import { ASSISTANT_MESSAGE_TEMPLATE_DEFINITION } from '../../../platform/nlAssistant/config';
+import { selectAcknowledgementText } from './acknowledgementSelection';
 import type { AppConfig } from '../../../platform/config/runtimeConfig';
 import { logger } from '../../../platform/logging/logger';
 import type { PluginAction } from '../../../platform/pluginRuntime/runtime/pluginActionTypes';
@@ -1053,6 +1054,7 @@ async function sendAcknowledgement(
   if (!config.acknowledgement.enabled || !input.runtime.sendStatusText) {
     return;
   }
+  if (signal?.aborted) return;
   const rendered = await renderAssistantAcknowledgement(config, translate, input);
   const text = rendered.text;
   if (!text) {
@@ -1097,7 +1099,7 @@ export function renderAssistantAcknowledgement(
   input: AssistantStatusTemplateInput
 ): Promise<{ text: string; mentions?: TemplateMessageMentions | undefined; invalidReason?: 'invalid-template' | 'rendered-empty' | undefined }> {
   return configuredOrLocalizedTemplateText(
-    config.acknowledgement.text,
+    selectAcknowledgementText(config, input.scopeId, input.message.id),
     translate,
     'official.nl-assistant.acknowledged',
     localizedHelpText(undefined, 'official.nl-assistant.acknowledged'),

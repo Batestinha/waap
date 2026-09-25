@@ -34,5 +34,5 @@ export function withAssistantAcknowledgement(config: unknown, text: string, dela
   const current = config as Record<string, unknown>;
   const acknowledgement = current.acknowledgement && typeof current.acknowledgement === 'object' && !Array.isArray(current.acknowledgement)
     ? current.acknowledgement as Record<string, unknown> : {};
-  return { ...current, acknowledgement: { ...acknowledgement, text, delaySeconds } };
+  return { ...current, acknowledgement: { ...acknowledgement, text, texts: [], delaySeconds } };
 }

@@ -37,8 +37,9 @@ function validateDescriptor(input: ControlDescriptor): void {
   if (input.ui.widget === 'builder' && !input.ui.builderId) {
     throw new Error(`Builder control ${input.id} must declare ui.builderId.`);
   }
-  if (input.ui.templateDialect && input.schema.type !== 'string') {
-    throw new Error(`Template control ${input.id} must use a string schema.`);
+  if (input.ui.templateDialect && input.schema.type !== 'string'
+    && !(input.schema.type === 'array' && input.schema.items?.type === 'string')) {
+    throw new Error(`Template control ${input.id} must use a string or string-array schema.`);
   }
   if (input.ui.templateActivation && !['conditional-presence-v1', 'conditional-values-v2'].includes(input.ui.templateDialect ?? '')) {
     throw new Error(`Template activation mode on ${input.id} requires the conditional template dialect.`);

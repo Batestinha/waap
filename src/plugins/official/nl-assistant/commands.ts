@@ -48,16 +48,14 @@ export function registerAssistantCommands(
     const pending = taskContinuation(run).pending;
     pending.message.timestamp = new Date(pending.message.timestamp);
     const toolContext = await toolContextFromPending(context, runtime, pending);
-    const acknowledgement = await renderAssistantAcknowledgement(toolContext.assistantConfig, toolContext.translate, {
-      message: pending.message, actor: toolContext.actor, scopeId: pending.scopeId,
-      chatSurface: pending.chatSurface, invocation: pending.invocation,
-      runtime: { templateMentions: context }
-    });
     const stopProgress = scheduleAssistantPreparationProgress(context.flowEngine, run, sender,
-      acknowledgement.text,
-      toolContext.assistantConfig.acknowledgement.enabled && acknowledgement.text
-        ? toolContext.assistantConfig.acknowledgement.delaySeconds : -1,
-      acknowledgement.mentions);
+      () => renderAssistantAcknowledgement(toolContext.assistantConfig, toolContext.translate, {
+        message: pending.message, actor: toolContext.actor, scopeId: pending.scopeId,
+        chatSurface: pending.chatSurface, invocation: pending.invocation,
+        runtime: { templateMentions: context }
+      }),
+      toolContext.assistantConfig.acknowledgement.enabled
+        ? toolContext.assistantConfig.acknowledgement.delaySeconds : -1);
     const registry = new StaticAssistantToolRegistry([...createCoreAssistantTools(), ...(context.assistantTools ?? [])]);
     const execute = async (call: import('../../../platform/nlAssistant').AssistantToolCall, activeContext = toolContext, approvedWorkflow = false) => {
       const execution = await executeAssistantToolCall({ call, approvedWorkflow,
@@ -252,7 +250,7 @@ export function scheduleAssistantPreparationProgress(
   engine: NonNullable<PluginCommandContext['flowEngine']>,
   run: Parameters<Parameters<typeof registerAssistantTaskApproval>[1]>[0],
   sender: Parameters<Parameters<typeof registerAssistantTaskApproval>[1]>[1],
-  text: string,
+  text: string | (() => Promise<{ text: string; mentions?: TemplateMessageMentions | undefined }>),
   delaySeconds = 10,
   mentions?: TemplateMessageMentions | undefined
 ): () => Promise<void> {
@@ -265,9 +263,11 @@ export function scheduleAssistantPreparationProgress(
     progressTask = (async () => {
       const current = await engine.workflowRuns.get(run.id);
       if (current?.status !== 'preparing') return;
-      await sender.sendText(continuation.pending.chatId, text, {
+      const rendered = typeof text === 'string' ? { text, mentions } : await text();
+      if (!rendered.text) return;
+      await sender.sendText(continuation.pending.chatId, rendered.text, {
         idempotencyKey: `${run.id}:acknowledgement`, quotedMessageId: continuation.pending.message.id,
-        ...mentions
+        ...rendered.mentions
       });
     })().catch((error) => logger.warn({ error, workflowId: run.id, messageId: run.state.sourceKey }, 'Unable to send assistant preparation update'));
   }, Math.max(0, delaySeconds * 1000 - elapsed));
@@ -434,6 +434,7 @@ function formatAssistantConfig(config: AssistantConfig): string {
     `acknowledgement.enabled=${config.acknowledgement.enabled}`,
     `acknowledgement.delaySeconds=${config.acknowledgement.delaySeconds}`,
     `acknowledgement.text=${config.acknowledgement.text || 'localized default'}`,
+    `acknowledgement.additionalTexts=${config.acknowledgement.texts.length}`,
     `failure.text=${config.failure.text || 'localized default'}`,
     `maxQuestionLength=${config.maxQuestionLength}`,
     `quota.enabled=${config.quota.enabled}`,
@@ -497,7 +498,7 @@ function configPatch(args: string[], current: AssistantConfig): Record<string, u
         break;
       }
       case 'acknowledgement.text':
-        acknowledgementPatch = { ...(acknowledgementPatch ?? {}), text: value };
+        acknowledgementPatch = { ...(acknowledgementPatch ?? {}), text: value, texts: [] };
         break;
       case 'acknowledgement.delaySeconds': {
         const seconds = Number(value);

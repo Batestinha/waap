@@ -26,10 +26,10 @@ describe('local operator-console machine command', () => {
   it('changes acknowledgement without dropping other scoped settings', () => {
     expect(withAssistantAcknowledgement({
       enabled: true, model: { provider: 'openai' },
-      acknowledgement: { enabled: true, text: 'old' }
+      acknowledgement: { enabled: true, text: 'old', texts: ['another'] }
     }, 'Estou a pensar…', 10)).toEqual({
       enabled: true, model: { provider: 'openai' },
-      acknowledgement: { enabled: true, text: 'Estou a pensar…', delaySeconds: 10 }
+      acknowledgement: { enabled: true, text: 'Estou a pensar…', texts: [], delaySeconds: 10 }
     });
     expect(() => withAssistantAcknowledgement([], 'text', 10)).toThrow();
   });

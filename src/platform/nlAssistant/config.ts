@@ -49,7 +49,19 @@ export const assistantConfigSchema = z.object({
   acknowledgement: z.object({
     enabled: z.boolean().default(true),
     delaySeconds: z.number().int().min(0).max(120).default(10),
-    text: assistantMessageTemplateSchema(500).default('')
+    text: assistantMessageTemplateSchema(500).default(''),
+    texts: z.array(assistantMessageTemplateSchema(500).refine((text) => text.trim().length > 0, 'Acknowledgement text cannot be empty.'))
+      .max(19)
+      .superRefine((texts, ctx) => {
+        const seen = new Set<string>();
+        texts.forEach((text, index) => {
+          const normalized = text.trim();
+          if (seen.has(normalized)) {
+            ctx.addIssue({ code: z.ZodIssueCode.custom, path: [index], message: 'Acknowledgement texts must be distinct.' });
+          }
+          seen.add(normalized);
+        });
+      }).default([])
   }).default({}),
   failure: z.object({
     text: assistantMessageTemplateSchema(1000).default('')

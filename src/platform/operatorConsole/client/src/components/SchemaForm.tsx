@@ -240,7 +240,7 @@ export function SchemaValueInput(props: {
     );
   }
   if (props.schema.type === 'array' || props.ui?.widget === 'tags') {
-    if (props.ui?.widget === 'tags' || props.schema.items?.type === 'string' || !props.schema.items) {
+    if (props.ui?.widget === 'tags' || ((props.schema.items?.type === 'string' || !props.schema.items) && !props.ui?.multiline)) {
       return (
         <StringListInput
           value={arrayDraft(props.value).map(String)}
@@ -571,7 +571,7 @@ function ArrayInput(props: {
         </Card>
       ))}
       {!props.value.length ? <Typography.Text type="secondary">No entries.</Typography.Text> : null}
-      <Button disabled={Boolean(props.disabled)} icon={<Plus size={15} />} onClick={add}>Add entry</Button>
+      <Button disabled={Boolean(props.disabled) || (props.schema.max !== undefined && props.value.length >= props.schema.max)} icon={<Plus size={15} />} onClick={add}>Add entry</Button>
     </Space>
   );
 }

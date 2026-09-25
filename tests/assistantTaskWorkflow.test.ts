@@ -124,6 +124,29 @@ describe('confirmed assistant tasks', () => {
     }
   });
 
+  it('does not choose a variant when preparation finishes before the delay', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-09-25T12:00:00Z'));
+    try {
+      const f = fixture();
+      Object.assign(f.context.flowEngine!, { enqueueWorkflowRun: vi.fn().mockResolvedValue(undefined) });
+      await runConfirmedAssistant({ question: f.context.message.body, context: f.context.context, config: f.context.assistantConfig,
+        toolContext: f.context, registry: f.registry, tools: [], model: { decide: vi.fn() },
+        executeTool: vi.fn(), executeApproved: vi.fn(), deferPreparation: true });
+      const run = (await f.store.list())[0]!;
+      const sender = { sendText: vi.fn() };
+      const render = vi.fn().mockResolvedValue({ text: 'A variant' });
+      const stop = scheduleAssistantPreparationProgress(f.context.flowEngine as never, run, sender as never, render);
+      await vi.advanceTimersByTimeAsync(5_000);
+      await stop();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(render).not.toHaveBeenCalled();
+      expect(sender.sendText).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('uses the scoped acknowledgement template and delay for queued preparation', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-09-25T12:00:00Z'));

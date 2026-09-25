@@ -75,9 +75,20 @@ export const nlAssistantControls: ControlDescriptor[] = [
       test: '/api/v1/plugins/official.nl-assistant/model-provider/test'
     }
   }),
-  control('acknowledgement.text', 'Acknowledgement text', 'Message sent when an assistant request is accepted. Leave blank for the localized default.', 70, { type: 'string', max: 500 }, {
+  control('acknowledgement.text', 'First acknowledgement text', 'The first acknowledgement variant. The assistant shuffles this with any additional texts after the delay while a request is still unfinished. Leave all texts blank for the localized default.', 70, { type: 'string', max: 500 }, {
     widget: 'text',
     placeholder: 'I received your request and started thinking.',
+    multiline: true,
+    templateDialect: 'conditional-values-v2',
+    templateMentions: ASSISTANT_MESSAGE_TEMPLATE_DEFINITION.mentions,
+    templateActivation: 'when-used',
+    templateVariables: assistantMessageTemplateVariables,
+    templateConditionVariables: assistantMessageConditionVariables,
+    templateEmptyResult: 'suppress'
+  }),
+  control('acknowledgement.texts', 'Additional acknowledgement texts', 'Add up to 19 more acknowledgement variants. The assistant plays each configured text once in a shuffled cycle before repeating, and avoids repeating the same text at the cycle boundary.', 75, { type: 'array', max: 19, items: { type: 'string', max: 500 } }, {
+    widget: 'text',
+    placeholder: 'Another short acknowledgement',
     multiline: true,
     templateDialect: 'conditional-values-v2',
     templateMentions: ASSISTANT_MESSAGE_TEMPLATE_DEFINITION.mentions,
