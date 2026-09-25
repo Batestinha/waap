@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FlowPromptStatus, FlowSessionStatus } from '@prisma/client';
+import { ChatContext, FlowPromptStatus, FlowSessionStatus } from '@prisma/client';
 import { isDeepStrictEqual } from 'node:util';
 import { FlowEngine, resolveFlowStepInput } from '../src/adminBot/flows/flowEngine';
 import type { FlowDefinition, FlowState } from '../src/adminBot/flows/flowTypes';
@@ -1495,6 +1495,41 @@ describe('flow step resolution', () => {
     expect(transport.sentMessages).toContainEqual(expect.objectContaining({
       chatId: 'owner@c.us',
       payload: expect.objectContaining({ text: 'Flow expired localized.' })
+    }));
+  });
+
+  it('mentions the flow starter in a group expiry notice', async () => {
+    const transport = new MockTransportAdapter();
+    const session = {
+      id: 'group-flow', runtimeBindingId: 'runtime-1', flowType: definition.flowType,
+      status: FlowSessionStatus.ACTIVE, chatId: 'group@g.us',
+      conversationContext: ChatContext.GROUP, identityId: 'identity:owner@c.us',
+      stateJson: state, expiresAt: new Date('2026-07-07T12:00:00.000Z')
+    };
+    const db: any = {
+      flowSession: {
+        findUnique: async () => session,
+        updateMany: async ({ data }: { data: Record<string, unknown> }) => {
+          Object.assign(session, data);
+          return { count: 1 };
+        }
+      },
+      flowPrompt: { updateMany: async () => ({ count: 1 }) }
+    };
+    db.$transaction = async (operation: (transaction: typeof db) => Promise<unknown>) => operation(db);
+    const engine = new FlowEngine(transport, db as never, undefined, undefined, 'runtime-1',
+      undefined, undefined, new IdentityAddressTestDouble([{
+        wid: 'owner@c.us', identityId: 'identity:owner@c.us'
+      }]));
+
+    await expect(engine.expireSessionIfDue(session.id, { now: new Date('2026-07-07T12:01:00.000Z') }))
+      .resolves.toMatchObject({ status: 'expired' });
+    expect(transport.sentMessages).toContainEqual(expect.objectContaining({
+      chatId: 'group@g.us',
+      payload: expect.objectContaining({
+        text: '@owner Flow expired. Start again when ready.',
+        options: expect.objectContaining({ mentionedWids: ['owner@c.us'] })
+      })
     }));
   });
 

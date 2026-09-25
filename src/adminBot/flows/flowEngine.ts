@@ -1869,6 +1869,8 @@ export class FlowEngine {
     const expiryCandidate = {
       id: session.id,
       runtimeBindingId: session.runtimeBindingId,
+      identityId: session.identityId,
+      conversationContext: session.conversationContext,
       stateJson: session.stateJson,
       expiresAt: session.expiresAt
     };
@@ -3119,7 +3121,7 @@ export class FlowEngine {
   }
 
   private async expireSession(
-    session: Pick<FlowSession, 'id' | 'runtimeBindingId' | 'stateJson' | 'expiresAt'>,
+    session: Pick<FlowSession, 'id' | 'runtimeBindingId' | 'identityId' | 'conversationContext' | 'stateJson' | 'expiresAt'>,
     chatId: string,
     t: TranslateFn | undefined
   ): Promise<boolean> {
@@ -3155,17 +3157,18 @@ export class FlowEngine {
     if (!expired) {
       return false;
     }
+    const notice = await this.flowExpiryNotice(session, (t ?? this.fallbackT)('core.flow.expired'));
     const sent = await this.transport.sendText(
       chatId,
-      (t ?? this.fallbackT)('core.flow.expired'),
-      flowSendTextOptions(parseFlowState(session.stateJson))
+      notice.text,
+      flowSendTextOptions(parseFlowState(session.stateJson), notice.mentionedWids)
     );
     await this.applyPrivateDeliveryFallbackResult(session.id, sent);
     return true;
   }
 
   private async cancelUnpreparedSession(
-    session: { id: string; chatId: string },
+    session: Pick<FlowSession, 'id' | 'chatId' | 'identityId' | 'conversationContext'>,
     definition: FlowDefinition,
     state: FlowState,
     transport: TransportAdapter
@@ -3179,12 +3182,13 @@ export class FlowEngine {
       return false;
     }
 
+    const notice = await this.flowExpiryNotice(session, definition.t('core.flow.expired'));
     await transport.sendText(
       session.chatId,
-      definition.t('core.flow.expired'),
+      notice.text,
       flowSendTextOptions(
         failedState,
-        [],
+        notice.mentionedWids,
         `${delivery.deliveryKey}:preparation-failed`
       )
     );
@@ -3194,6 +3198,18 @@ export class FlowEngine {
       expectedState: failedState,
       cancelledState
     });
+  }
+
+  private async flowExpiryNotice(
+    session: Pick<FlowSession, 'identityId' | 'conversationContext'>,
+    text: string
+  ): Promise<{ text: string; mentionedWids: string[] }> {
+    if (session.conversationContext !== ChatContext.GROUP) return { text, mentionedWids: [] };
+    const address = await this.identityAddresses.resolveStableIdentityById(session.identityId).catch(() => undefined);
+    const mentionWid = address?.mentionWid.trim();
+    return mentionWid
+      ? { text: `@${mentionWid.split('@')[0]} ${text}`, mentionedWids: [mentionWid] }
+      : { text, mentionedWids: [] };
   }
 
   private deliverStepPrompt(
