@@ -211,8 +211,7 @@ interface EventsProfileDraft {
     titleTemplate: string;
     descriptionTemplate: string;
     hint: {
-      sendOnPollPublished: boolean;
-      sendOnUnplannedCreated: boolean;
+      enabled: boolean;
       template: string;
     };
   };
@@ -5060,23 +5059,15 @@ function EventsCalendarHintBuilder(props: {
   return (
     <BuilderSection
       title="Calendar Hint"
-      description="Optional message sent with the poll or unplanned event so participants can find the calendar subscription link."
+      description="When enabled, sends the hint for every event, whether or not it has a poll."
     >
       <Space direction="vertical" size="middle" className="full-width">
-        <Space wrap>
-          <Checkbox
-            checked={props.value.sendOnPollPublished}
-            onChange={(event) => update({ sendOnPollPublished: event.target.checked })}
-          >
-            Send with poll
-          </Checkbox>
-          <Checkbox
-            checked={props.value.sendOnUnplannedCreated}
-            onChange={(event) => update({ sendOnUnplannedCreated: event.target.checked })}
-          >
-            Send with unplanned event
-          </Checkbox>
-        </Space>
+        <Checkbox
+          checked={props.value.enabled}
+          onChange={(event) => update({ enabled: event.target.checked })}
+        >
+          Send calendar hint
+        </Checkbox>
         <BuilderTokenTemplateInput
           label="Hint template"
                   mentionSupport
@@ -5354,8 +5345,9 @@ function eventProfileDraftFromRecord(profile: JsonRecord): EventsProfileDraft {
       titleTemplate: stringValue(calendar.titleTemplate, fallback.calendar.titleTemplate),
       descriptionTemplate: stringValue(calendar.descriptionTemplate, fallback.calendar.descriptionTemplate),
       hint: {
-        sendOnPollPublished: calendarHint.sendOnPollPublished === true,
-        sendOnUnplannedCreated: calendarHint.sendOnUnplannedCreated === true,
+        enabled: typeof calendarHint.enabled === 'boolean'
+          ? calendarHint.enabled
+          : calendarHint.sendOnPollPublished === true || calendarHint.sendOnUnplannedCreated === true,
         template: stringValue(calendarHint.template, fallback.calendar.hint.template)
       }
     },
@@ -5474,8 +5466,7 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
       titleTemplate: calendarTitleTemplate,
       descriptionTemplate: calendarDescriptionTemplate,
       hint: {
-        sendOnPollPublished: draft.calendar.hint.sendOnPollPublished,
-        sendOnUnplannedCreated: draft.calendar.hint.sendOnUnplannedCreated,
+        enabled: draft.calendar.hint.enabled,
         template: calendarHintTemplate
       }
     },
@@ -5496,8 +5487,7 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
     calendar.descriptionTemplate = calendarDescriptionTemplate;
   }
   calendar.hint = {
-    sendOnPollPublished: draft.calendar.hint.sendOnPollPublished,
-    sendOnUnplannedCreated: draft.calendar.hint.sendOnUnplannedCreated,
+    enabled: draft.calendar.hint.enabled,
     template: calendarHintTemplate
   };
   const record: JsonRecord = {
@@ -5631,8 +5621,7 @@ function defaultEventProfileDraft(id: string): EventsProfileDraft {
       titleTemplate: '{style} in {place}',
       descriptionTemplate: '',
       hint: {
-        sendOnPollPublished: false,
-        sendOnUnplannedCreated: false,
+        enabled: false,
         template: DEFAULT_EVENTS_CALENDAR_HINT_TEMPLATE
       }
     },
@@ -6370,7 +6359,7 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
   if (draft.calendar.calendarId && !calendarIds.has(draft.calendar.calendarId)) {
     throw new Error('Calendar export must reference a configured calendar.');
   }
-  if ((draft.calendar.hint.sendOnPollPublished || draft.calendar.hint.sendOnUnplannedCreated) && !draft.calendar.calendarId) {
+  if (draft.calendar.hint.enabled && !draft.calendar.calendarId) {
     throw new Error('Calendar hint requires a configured calendar export.');
   }
   if (!draft.calendar.hint.template.trim()) {
