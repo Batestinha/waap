@@ -158,6 +158,11 @@ export interface AssistantConversationInput {
   helpSnapshot?: AssistantHelpSnapshot | undefined;
 }
 
+type AssistantStatusTemplateInput = Pick<AssistantConversationInput,
+  'message' | 'actor' | 'scopeId' | 'chatSurface' | 'invocation'> & {
+    runtime: Pick<AssistantConversationRuntime, 'templateMentions'>;
+  };
+
 export interface AssistantConversationResult {
   messageMentions?: TemplateMessageMentions | undefined;
   text: string;
@@ -1048,13 +1053,7 @@ async function sendAcknowledgement(
   if (!config.acknowledgement.enabled || !input.runtime.sendStatusText) {
     return;
   }
-  const rendered = await configuredOrLocalizedTemplateText(
-    config.acknowledgement.text,
-    translate,
-    'official.nl-assistant.acknowledged',
-    localizedHelpText(undefined, 'official.nl-assistant.acknowledged'),
-    input
-  );
+  const rendered = await renderAssistantAcknowledgement(config, translate, input);
   const text = rendered.text;
   if (!text) {
     if (rendered.invalidReason === 'invalid-template') {
@@ -1090,6 +1089,20 @@ async function sendAcknowledgement(
       messageId: input.message.id
     }, 'Assistant acknowledgement send failed');
   }
+}
+
+export function renderAssistantAcknowledgement(
+  config: AssistantConfig,
+  translate: TranslateFn | undefined,
+  input: AssistantStatusTemplateInput
+): Promise<{ text: string; mentions?: TemplateMessageMentions | undefined; invalidReason?: 'invalid-template' | 'rendered-empty' | undefined }> {
+  return configuredOrLocalizedTemplateText(
+    config.acknowledgement.text,
+    translate,
+    'official.nl-assistant.acknowledged',
+    localizedHelpText(undefined, 'official.nl-assistant.acknowledged'),
+    input
+  );
 }
 
 function scheduleAcknowledgement(
@@ -1209,7 +1222,7 @@ async function configuredOrLocalizedTemplateText(
   translate: TranslateFn | undefined,
   key: string,
   fallback: string,
-  input: AssistantConversationInput
+  input: AssistantStatusTemplateInput
 ): Promise<{ text: string; mentions?: TemplateMessageMentions | undefined; invalidReason?: 'invalid-template' | 'rendered-empty' | undefined }> {
   const source = configured.trim() || translate?.(key, {})?.trim() || fallback;
   try {

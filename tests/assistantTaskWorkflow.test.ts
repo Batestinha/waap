@@ -6,6 +6,7 @@ import { StaticAssistantToolRegistry, type AssistantToolContext } from '../src/p
 import { runAssistant, type AssistantModelTurn } from '../src/platform/nlAssistant/assistant';
 import { matchAssistantTask, normalizeAssistantProposalIds, runConfirmedAssistant } from '../src/plugins/official/nl-assistant/taskWorkflow';
 import { scheduleAssistantPreparationProgress } from '../src/plugins/official/nl-assistant/commands';
+import { renderAssistantAcknowledgement } from '../src/plugins/official/nl-assistant/service';
 import { testMessageActor } from './identityAddressTestDouble';
 import { previewAssistantFlow } from '../src/adminBot/flows/assistantFlowPreview';
 import { createPollCreationFlowDefinition } from '../.cache/official-plugin-tests/poll-assistant/src/flow';
@@ -117,6 +118,38 @@ describe('confirmed assistant tasks', () => {
       await stop();
       expect(sender.sendText).toHaveBeenCalledOnce();
       expect(sender.sendText).toHaveBeenCalledWith('group@g.us', 'Estou a pensar…',
+        { idempotencyKey: `${run.id}:acknowledgement`, quotedMessageId: 'request' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('uses the scoped acknowledgement template and delay for queued preparation', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-09-25T12:00:00Z'));
+    try {
+      const f = fixture();
+      const config = parseAssistantConfig({ enabled: true, acknowledgement: {
+        text: 'Estou a pensar um bocado antes de te responder…', delaySeconds: 20
+      } });
+      Object.assign(f.context.flowEngine!, { enqueueWorkflowRun: vi.fn().mockResolvedValue(undefined) });
+      await runConfirmedAssistant({ question: f.context.message.body, context: f.context.context, config,
+        toolContext: f.context, registry: f.registry, tools: [], model: { decide: vi.fn() },
+        executeTool: vi.fn(), executeApproved: vi.fn(), deferPreparation: true });
+      const run = (await f.store.list())[0]!;
+      const rendered = await renderAssistantAcknowledgement(config, undefined, {
+        message: f.context.message, actor: f.context.actor, scopeId: f.context.scopeId,
+        chatSurface: f.context.chatSurface, invocation: f.context.invocation,
+        runtime: { templateMentions: {} }
+      });
+      const sender = { sendText: vi.fn().mockResolvedValue({ messageId: 'progress' }) };
+      const stop = scheduleAssistantPreparationProgress(f.context.flowEngine as never, run, sender as never,
+        rendered.text, config.acknowledgement.delaySeconds, rendered.mentions);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(sender.sendText).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(10_000);
+      await stop();
+      expect(sender.sendText).toHaveBeenCalledWith('group@g.us', config.acknowledgement.text,
         { idempotencyKey: `${run.id}:acknowledgement`, quotedMessageId: 'request' });
     } finally {
       vi.useRealTimers();
