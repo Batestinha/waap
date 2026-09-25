@@ -1034,10 +1034,10 @@ function PluginConfigEditor(props: { pluginId: string; scopeId: string; actions:
       throw error;
     }
   };
-  const settingsTab = formControls.length
-    ? (
+  const renderSettings = (rows: ControlValueResponse[], showSectionTitles: boolean) => (
       <SchemaForm
-        controls={formControls}
+        controls={rows}
+        showSectionTitles={showSectionTitles}
         {...(pollAssistant ? { sectionOrder: 'control' as const } : {})}
         runtimeBindingId={props.runtimeBindingId}
         scopeId={props.scopeId}
@@ -1061,8 +1061,19 @@ function PluginConfigEditor(props: { pluginId: string; scopeId: string; actions:
           )
           : null}
       />
-    )
-    : null;
+    );
+  const pollSections = new Map<string, ControlValueResponse[]>();
+  if (pollAssistant) {
+    for (const control of formControls) {
+      const section = control.descriptor.section;
+      pollSections.set(section, [...(pollSections.get(section) ?? []), control]);
+    }
+  }
+  const pollSectionTabs = [...pollSections.entries()]
+    .sort((left, right) => Math.min(...left[1].map((control) => control.descriptor.order))
+      - Math.min(...right[1].map((control) => control.descriptor.order)))
+    .map(([section, rows]) => ({ key: `section:${section}`, label: section,
+      children: renderSettings(rows, false) }));
   const tabItems = [
     ...topLevelBuilderControls.map((control) => ({
       key: `builder:${control.descriptor.ui.builderId ?? control.descriptor.id}`,
@@ -1080,7 +1091,10 @@ function PluginConfigEditor(props: { pluginId: string; scopeId: string; actions:
         />
       )
     })),
-    ...(settingsTab ? [{ key: 'settings', label: 'Settings', children: settingsTab }] : [])
+    ...pollSectionTabs,
+    ...(!pollAssistant && formControls.length
+      ? [{ key: 'settings', label: 'Settings', children: renderSettings(formControls, true) }]
+      : [])
   ];
   return (
     <Space direction="vertical" size="middle" className="full-width">
