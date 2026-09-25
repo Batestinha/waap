@@ -718,7 +718,6 @@ async function askAssistantWithSignal(
     return executed.result;
   };
   const deferPreparation = (!existingTask || existingTask.status === 'preparing') && Boolean(input.runtime.flowEngine?.assistantContinuationQueue);
-  if (deferPreparation && !existingTask) await sendAcknowledgement(input, assistantConfig, translate, signal);
   const result = await runConfirmedAssistant({
     toolContext, registry: toolRegistry, run: existingTask,
     deferPreparation,
@@ -757,6 +756,11 @@ async function askAssistantWithSignal(
       return executed.result;
     }
   });
+  // The acknowledgement is an external effect. Only send it after the workflow
+  // and its continuation job have both been recorded successfully.
+  if (deferPreparation && !existingTask && result.kind === 'continuing') {
+    await sendAcknowledgement(input, assistantConfig, translate, signal);
+  }
   const responseText = assistantRunResponseText(result, translate);
   return {
     text: responseText,
@@ -969,7 +973,10 @@ function helpFallbackAuditAction(reason: string): PluginAction {
 }
 
 function assistantResultShouldReply(result: AssistantRunResult): boolean {
-  return result.kind !== 'pending_approval' && result.kind !== 'tool_response_dispatched';
+  return result.text.trim().length > 0
+    && result.kind !== 'continuing'
+    && result.kind !== 'pending_approval'
+    && result.kind !== 'tool_response_dispatched';
 }
 
 async function resolveAmbientConversation(

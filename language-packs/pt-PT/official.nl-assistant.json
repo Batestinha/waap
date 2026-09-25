@@ -62,6 +62,7 @@
   "official.nl-assistant.invalidQuotaConfig": "Configuracao de quota do assistente invalida: {reason}",
   "official.nl-assistant.questionTooLong": "A pergunta e demasiado longa. Limite={limit} caracteres.",
   "official.nl-assistant.acknowledged": "Recebi o teu pedido e comecei a pensar.",
+  "official.nl-assistant.preparing": "Ainda estou a preparar a proposta. Envio-a aqui quando estiver pronta.",
   "official.nl-assistant.failed": "Nao consegui concluir esse pedido ao assistente. Tenta novamente mais tarde.",
   "official.nl-assistant.templateConfigurationError": "Nao consegui enviar a mensagem configurada do assistente. Pede a um administrador para a rever.",
   "official.nl-assistant.permissionDenied": "O assistente não está disponível para ti neste grupo ou comunidade.",

@@ -2,6 +2,7 @@
   "router.unknownCommand": "Comando desconhecido. Experimenta /help.",
   "router.notAuthorized": "Não autorizado.",
   "router.commandFailed": "O comando falhou. Consulta os registos do bot para obter detalhes.",
+  "mfa.topomareRegistrationOtp": "Código de registo de Topo & Maré: {code}\n\nExpira em 5 minutos. Se não pediste este código, ignora esta mensagem.",
   "mfa.topomareLoginOtp": "Código de início de sessão em Topo & Maré: {code}\n\nExpira dentro de 5 minutos. Se não pediste este código, ignora esta mensagem.",
   "mfa.topomarePasswordRecoveryOtp": "Código de recuperação da palavra-passe de Topo & Maré: {code}\n\nExpira dentro de 5 minutos. Se não pediste este código, ignora esta mensagem.",
   "cancel.cancelled": "Trabalho ativo cancelado.",
@@ -191,6 +192,9 @@
   "help.description.languageStatus": "Mostrar a localidade resolvida e os pacotes disponíveis.",
   "help.description.languageValidate": "Validar um diretório de pacote de idioma sem o instalar.",
   "archive.usage": "Utilização: /chatarchive",
+  "archive.webNotice": "Também podes consultar as conversas disponíveis para ti no Arquivo de Conversas de Topo & Maré: {archiveUrl}",
+  "archive.webNoticeTitle": "Arquivo de Conversas de Topo & Maré",
+  "archive.webNoticeDescription": "Consulta o histórico dos grupos e as tuas conversas pessoais disponíveis.",
   "archive.empty": "Não há conversas arquivadas disponíveis para ti.",
   "archive.flow.scopePrompt": "Tens arquivos em mais do que um âmbito. Que âmbito devo usar?",
   "archive.flow.chatsPrompt": "Escolhe uma ou mais conversas disponíveis.",
@@ -429,9 +433,5 @@
   "language.reloadedAll": "Catálogos de idioma em runtime recarregados para as localizações: {locales}.",
   "language.reloadedAllForLocale": "Foram recarregados todos os catálogos de idioma em runtime. O recarregamento específico por localidade para {locale} não é suportado; localizações ativas: {locales}.",
   "language.reloadFailed": "A recarga do catálogo de idioma falhou: {reason}. Os catálogos de runtime anteriores foram preservados.",
-  "language.builtInSource": "integrado",
-  "mfa.topomareRegistrationOtp": "Código de registo de Topo & Maré: {code}\n\nExpira em 5 minutos. Se não pediste este código, ignora esta mensagem.",
-  "archive.webNotice": "Também podes consultar as conversas disponíveis para ti no Arquivo de Conversas de Topo & Maré: {archiveUrl}",
-  "archive.webNoticeTitle": "Arquivo de Conversas de Topo & Maré",
-  "archive.webNoticeDescription": "Consulta o histórico dos grupos e as tuas conversas pessoais disponíveis."
+  "language.builtInSource": "integrado"
 }

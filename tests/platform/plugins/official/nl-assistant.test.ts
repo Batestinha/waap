@@ -12,6 +12,7 @@ import { assistantManifest } from '../../../../src/plugins/official/nl-assistant
 import { nlAssistantPlugin } from '../../../../src/plugins/official/nl-assistant';
 import { registerAssistantCommands } from '../../../../src/plugins/official/nl-assistant/commands';
 import { askAssistant } from '../../../../src/plugins/official/nl-assistant/service';
+import { MemoryWorkflowRunStore } from '../../../../src/platform/workflows/memoryStore';
 import { createAssistantHooks } from '../../../../src/plugins/official/nl-assistant/hooks';
 import {
   AnthropicAssistantModel,
@@ -613,6 +614,36 @@ describe('official.nl-assistant', () => {
       text: 'assistant answer'
     });
 
+    expect(harness.transport.sentMessages).toHaveLength(0);
+  });
+
+  it('sends one acknowledgement only after a durable continuation is queued and never sends blank handoff text', async () => {
+    const store = new MemoryWorkflowRunStore();
+    const enqueueWorkflowRun = vi.fn(async () => undefined);
+    const model = fakeModel({ kind: 'final', text: 'Proposal ready' });
+    const harness = assistantHarness({
+      config: { enabled: true, acknowledgement: { enabled: true, text: '' } }, model,
+      flowEngine: { workflowRuns: store, workflowRuntimeBindingId: 'test-runtime', assistantContinuationQueue: {}, enqueueWorkflowRun }
+    });
+    const result = await harness.ask('Make a Saturday poll');
+    expect(result.reply).toBe(false);
+    expect(result.text).toBe('');
+    expect(model.decide).not.toHaveBeenCalled();
+    expect(enqueueWorkflowRun).toHaveBeenCalledOnce();
+    expect(harness.transport.sentMessages).toMatchObject([{ kind: 'text', payload: { text: 'I received your request and started thinking.' } }]);
+    expect(harness.transport.sentMessages).toHaveLength(1);
+  });
+
+  it('does not acknowledge a failed workflow handoff', async () => {
+    const store = new MemoryWorkflowRunStore();
+    const harness = assistantHarness({
+      config: { enabled: true, acknowledgement: { enabled: true, text: '' } },
+      model: fakeModel({ kind: 'final', text: 'unused' }),
+      flowEngine: { workflowRuns: store, workflowRuntimeBindingId: 'test-runtime', assistantContinuationQueue: {},
+        enqueueWorkflowRun: vi.fn().mockRejectedValue(new Error('queue unavailable')) }
+    });
+    const result = await harness.ask('Make a Saturday poll');
+    expect(result.text).toBeTruthy();
     expect(harness.transport.sentMessages).toHaveLength(0);
   });
 

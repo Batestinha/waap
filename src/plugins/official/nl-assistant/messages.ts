@@ -64,6 +64,7 @@ export const assistantMessages: MessageCatalog = {
   'official.nl-assistant.invalidQuotaConfig': 'Invalid assistant quota config: {reason}',
   'official.nl-assistant.questionTooLong': 'Question is too long. Limit={limit} characters.',
   'official.nl-assistant.acknowledged': 'I received your request and started thinking.',
+  'official.nl-assistant.preparing': 'I am still preparing the proposal. I will send it here when it is ready.',
   'official.nl-assistant.failed': 'I could not complete that assistant request. Please try again later.',
   'official.nl-assistant.templateConfigurationError': 'I could not send the configured assistant message. Ask an administrator to review it.',
   'official.nl-assistant.permissionDenied': 'The assistant is not available to you in this group or community.',

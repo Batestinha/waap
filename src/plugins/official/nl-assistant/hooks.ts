@@ -127,7 +127,7 @@ export function createAssistantHooks(
       });
 
       const actions: PluginAction[] = [...result.pluginActions];
-      if (result.reply) {
+      if (result.reply && result.text.trim()) {
         actions.push({
           type: 'message.sendText',
           chatId: event.message.chatId,

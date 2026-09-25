@@ -466,6 +466,9 @@ export class PluginActionExecutor {
     const action = input.action;
     switch (action.type) {
       case 'message.sendText':
+        if (!action.text.trim()) {
+          throw new Error('message.sendText requires non-blank text.');
+        }
         if (this.isOutboxBackedMessageSend(input)) {
           const outbox = this.deps.outbox;
           if (!outbox) {

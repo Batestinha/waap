@@ -8,6 +8,16 @@ import type { PluginManifest } from '../../../src/platform/pluginRuntime/manifes
 import { MockTransportAdapter, type GroupCapabilities } from '../../support/transportTypes';
 
 describe('PluginActionExecutor', () => {
+  it('rejects blank text actions without invoking transport', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+    await executor.execute({ ...baseInput([]), action: { type: 'message.sendText', chatId: 'admin@c.us', text: '  \n ' } });
+    expect(transport.sentMessages).toHaveLength(0);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.failed', metadataJson: expect.objectContaining({ reason: expect.stringContaining('non-blank') })
+    }));
+  });
   it('routes group subject mutations through managed metadata synchronization', async () => {
     const transport = new MockTransportAdapter();
     const audit = auditMock();

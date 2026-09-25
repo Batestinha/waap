@@ -26,6 +26,7 @@ import { summarizeOfficialPluginConfig } from './contextSummaries';
 import { ASSISTANT_TASK_APPROVAL_PURPOSE, recordAssistantTaskReply, registerAssistantTaskApproval, runConfirmedAssistant, taskContinuation } from './taskWorkflow';
 import { executeAssistantToolCall } from './execution';
 import { assistantMessages } from './messages';
+import { logger } from '../../../platform/logging/logger';
 
 const pluginId = 'official.nl-assistant';
 
@@ -45,6 +46,8 @@ export function registerAssistantCommands(
     const pending = taskContinuation(run).pending;
     pending.message.timestamp = new Date(pending.message.timestamp);
     const toolContext = await toolContextFromPending(context, runtime, pending);
+    const stopProgress = scheduleAssistantPreparationProgress(context.flowEngine, run, sender,
+      toolContext.translate?.('official.nl-assistant.preparing') ?? assistantMessages['official.nl-assistant.preparing']!);
     const registry = new StaticAssistantToolRegistry([...createCoreAssistantTools(), ...(context.assistantTools ?? [])]);
     const execute = async (call: import('../../../platform/nlAssistant').AssistantToolCall, activeContext = toolContext, approvedWorkflow = false) => {
       const execution = await executeAssistantToolCall({ call, approvedWorkflow,
@@ -95,6 +98,8 @@ export function registerAssistantCommands(
         await store.release(claimed);
       }
       return;
+    } finally {
+      await stopProgress();
     }
     if (result.text) {
       const sent = await sender.sendText(pending.chatId, result.text, { idempotencyKey: `${run.id}:response:${run.revision}` });
@@ -231,6 +236,29 @@ export function registerAssistantCommands(
     };
   });
 
+}
+
+export function scheduleAssistantPreparationProgress(
+  engine: NonNullable<PluginCommandContext['flowEngine']>,
+  run: Parameters<Parameters<typeof registerAssistantTaskApproval>[1]>[0],
+  sender: Parameters<Parameters<typeof registerAssistantTaskApproval>[1]>[1],
+  text: string
+): () => Promise<void> {
+  if (run.status !== 'preparing') return async () => undefined;
+  const continuation = taskContinuation(run);
+  const startedAt = Date.parse(continuation.preparationStartedAt ?? '');
+  const elapsed = Number.isFinite(startedAt) ? Date.now() - startedAt : 0;
+  let progressTask: Promise<void> | undefined;
+  const timer = setTimeout(() => {
+    progressTask = (async () => {
+      const current = await engine.workflowRuns.get(run.id);
+      if (current?.status !== 'preparing') return;
+      await sender.sendText(continuation.pending.chatId, text, {
+        idempotencyKey: `${run.id}:preparing`, quotedMessageId: continuation.pending.message.id
+      });
+    })().catch((error) => logger.warn({ error, workflowId: run.id, messageId: run.state.sourceKey }, 'Unable to send assistant preparation update'));
+  }, Math.max(0, 60_000 - elapsed));
+  return async () => { clearTimeout(timer); await progressTask; };
 }
 
 function assistantCommandHelp(

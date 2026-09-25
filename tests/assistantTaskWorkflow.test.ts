@@ -4,7 +4,8 @@ import { MemoryWorkflowRunStore } from '../src/platform/workflows/memoryStore';
 import { parseAssistantConfig } from '../src/platform/nlAssistant/config';
 import { StaticAssistantToolRegistry, type AssistantToolContext } from '../src/platform/nlAssistant/tools';
 import { runAssistant, type AssistantModelTurn } from '../src/platform/nlAssistant/assistant';
-import { matchAssistantTask, runConfirmedAssistant } from '../src/plugins/official/nl-assistant/taskWorkflow';
+import { matchAssistantTask, normalizeAssistantProposalIds, runConfirmedAssistant } from '../src/plugins/official/nl-assistant/taskWorkflow';
+import { scheduleAssistantPreparationProgress } from '../src/plugins/official/nl-assistant/commands';
 import { testMessageActor } from './identityAddressTestDouble';
 import { previewAssistantFlow } from '../src/adminBot/flows/assistantFlowPreview';
 import { createPollCreationFlowDefinition } from '../.cache/official-plugin-tests/poll-assistant/src/flow';
@@ -80,6 +81,85 @@ describe('confirmed assistant tasks', () => {
     expect(decide).not.toHaveBeenCalled();
     expect((await f.store.list())[0]?.status).toBe('preparing');
     expect(enqueueWorkflowRun).toHaveBeenCalledOnce();
+    expect(enqueueWorkflowRun).toHaveBeenCalledWith((await f.store.list())[0]!.id, 1000);
+    expect(((await f.store.list())[0]!.state.continuation as { diagnostics: { sourceMessageId: string; workflowId: string; lastStage: string } }).diagnostics)
+      .toMatchObject({ sourceMessageId: 'request', workflowId: (await f.store.list())[0]!.id, lastStage: 'queued' });
+  });
+
+  it('retains a preparing workflow when enqueue fails so startup recovery can schedule it', async () => {
+    const f = fixture();
+    Object.assign(f.context.flowEngine!, { enqueueWorkflowRun: vi.fn().mockRejectedValue(new Error('queue unavailable')) });
+    await expect(runConfirmedAssistant({
+      question: f.context.message.body, context: f.context.context, config: f.context.assistantConfig,
+      toolContext: f.context, registry: f.registry, tools: [], model: { decide: vi.fn() },
+      executeTool: vi.fn(), executeApproved: vi.fn(), deferPreparation: true
+    })).rejects.toThrow('queue unavailable');
+    expect((await f.store.list())[0]?.status).toBe('preparing');
+  });
+
+  it('sends one localized progress update after sixty seconds of preparation', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-09-25T12:00:00Z'));
+    try {
+      const f = fixture();
+      Object.assign(f.context.flowEngine!, { enqueueWorkflowRun: vi.fn().mockResolvedValue(undefined) });
+      await runConfirmedAssistant({ question: f.context.message.body, context: f.context.context, config: f.context.assistantConfig,
+        toolContext: f.context, registry: f.registry, tools: [], model: { decide: vi.fn() },
+        executeTool: vi.fn(), executeApproved: vi.fn(), deferPreparation: true });
+      const run = (await f.store.list())[0]!;
+      const sender = { sendText: vi.fn().mockResolvedValue({ messageId: 'progress' }) };
+      const stop = scheduleAssistantPreparationProgress(f.context.flowEngine as never, run, sender as never, 'Ainda estou a preparar a proposta.');
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(sender.sendText).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await stop();
+      expect(sender.sendText).toHaveBeenCalledOnce();
+      expect(sender.sendText).toHaveBeenCalledWith('group@g.us', 'Ainda estou a preparar a proposta.',
+        { idempotencyKey: `${run.id}:preparing`, quotedMessageId: 'request' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('repairs duplicate proposal IDs without changing field labels or values', () => {
+    const proposed = { summary: 'Create two polls', steps: [
+      { id: 'poll', tool: 'test.create', input: { target: 'A' }, inputs: [
+        { field: 'question', sourceField: 'forged-purpose', label: 'First question', values: ['A?'] },
+        { field: 'question', label: 'Second question', values: ['B?'] }
+      ] },
+      { id: 'poll', tool: 'test.create', input: { target: 'B' }, inputs: [] }
+    ] };
+    const normalized = normalizeAssistantProposalIds(proposed) as typeof proposed;
+    expect(normalized.steps.map((step) => step.id)).toEqual(['poll', 'poll_2']);
+    expect(normalized.steps[0]?.inputs).toMatchObject([
+      { field: 'question', label: 'First question', values: ['A?'] },
+      { field: 'question_2', sourceField: 'question', label: 'Second question', values: ['B?'] }
+    ]);
+    expect(normalized.steps[0]?.inputs[0]).not.toHaveProperty('sourceField');
+  });
+
+  it('records a six-turn preparation with two validation errors and one confirmation', async () => {
+    const f = fixture();
+    const reads = [1, 2, 3].map((number) => call('test.read', { number }));
+    const invalid = call('assistant.task.propose', { ...specification, steps: [{ ...specification.steps[0], input: {} }] });
+    const turns = [...reads, invalid, invalid, call('assistant.task.propose', specification)];
+    const readTool = { descriptor: { name: 'test.read', description: 'Read only', inputSchema: {}, outputSchema: {}, mutation: 'none' as const, dangerous: false, approval: 'never' as const },
+      inputSchema: z.object({ number: z.number() }), outputSchema: z.unknown(), run: () => ({ content: {} }) };
+    const registry = new StaticAssistantToolRegistry([...f.registry.list(), readTool]);
+    const result = await runConfirmedAssistant({
+      question: f.context.message.body, context: f.context.context, config: f.context.assistantConfig,
+      toolContext: f.context, registry, tools: registry.list().map((tool) => tool.descriptor),
+      model: { decide: vi.fn(async () => turns.shift() ?? finish) },
+      executeTool: async (toolCall) => ({ ...toolCall, status: 'ok', content: toolCall.input }), executeApproved: vi.fn()
+    });
+    const saved = (await f.store.list())[0]!;
+    expect(result.kind).toBe('pending_approval');
+    expect(result.text).toBe('');
+    expect(f.promptChoice).toHaveBeenCalledOnce();
+    expect((saved.state.continuation as { diagnostics: { sourceMessageId: string; workflowId: string; modelTurns: number; validationErrors: unknown[]; promptMessageIds: string[]; lastStage: string } }).diagnostics)
+      .toMatchObject({ sourceMessageId: 'request', workflowId: saved.id, modelTurns: 6,
+        validationErrors: [expect.objectContaining({ turn: 4 }), expect.objectContaining({ turn: 5 })],
+        promptMessageIds: ['approval-message'], lastStage: 'prompt_delivered' });
   });
 
   it('saves one model turn per worker pass and resumes after a crash', async () => {
