@@ -11,6 +11,8 @@ import { previewAssistantFlow } from '../src/adminBot/flows/assistantFlowPreview
 import { createPollCreationFlowDefinition } from '../.cache/official-plugin-tests/poll-assistant/src/flow';
 import { pollAssistantMessages } from '../.cache/official-plugin-tests/poll-assistant/src/messages';
 import type { WorkflowNode } from '../src/platform/workflows/contracts';
+import { canonicalJson } from '../src/platform/workflows/contracts';
+import type { TranslateFn } from '../packages/plugin-sdk/src/i18n';
 
 const specification = { summary: 'Collect crashpad counts for Saturday.', steps: [
   { id: 'poll', tool: 'test.create', input: { target: 'Saturday' }, inputs: [{ field: 'question', label: 'Poll question', values: ['How many crashpads can you bring?'] }] }
@@ -221,6 +223,11 @@ describe('confirmed assistant tasks', () => {
   });
   it('revises a quoted proposal and rejects its old approval digest', async () => {
     const f = fixture();
+    const save = f.store.save.bind(f.store);
+    vi.spyOn(f.store, 'save').mockImplementation(async (record) => {
+      canonicalJson(record.state);
+      return save(record);
+    });
     const cancelPromptBySubject = vi.fn(async () => undefined);
     Object.assign(f.context.flowEngine!, { cancelPromptBySubject });
     await f.run([call('assistant.task.propose', specification)]);
@@ -240,7 +247,11 @@ describe('confirmed assistant tasks', () => {
   });
   it('prepares declared actions on the server and waits for a real publication receipt', async () => {
     const f = fixture();
+    const translate: TranslateFn = vi.fn((key, values) =>
+      key === 'official.nl-assistant.task.proposal' ? `${values?.fields}\n\nPosso avançar?` : key);
+    f.context.translate = translate;
     const prepare = vi.fn(async (_principal: unknown, node: WorkflowNode) => ({ input: node.input, guard: { version: 'reviewed' }, effects: [], summary: 'Publish a crashpad count poll for Saturday.',
+      proposalText: '*Pergunta*\nCrashpads?\n\n*Opções*\n1) - 2\n2) - 3\n\n*Regra*: Somar as quantidades',
       entries: [{ title: 'Opções', value: '2, 3' }, { title: 'Regra', value: 'Sum the votes' }] }));
     const execute = vi.fn(async () => ({ status: 'pending', operationId: 'op', summary: 'Publishing' }));
     const inspect = vi.fn(async () => ({ status: 'pending', operationId: 'op', summary: 'Publishing' }));
@@ -251,6 +262,9 @@ describe('confirmed assistant tasks', () => {
     })]);
     expect(execute).not.toHaveBeenCalled();
     expect(f.promptChoice).toHaveBeenCalledWith(expect.objectContaining({ question: expect.stringContaining('*Opções*') }));
+    expect((f.promptChoice.mock.calls[0]?.[0] as { question: string }).question).toContain('1) - 2');
+    expect((f.promptChoice.mock.calls[0]?.[0] as { question: string }).question.match(/\*Regra\*/g)).toHaveLength(1);
+    expect(f.promptChoice).toHaveBeenCalledWith(expect.objectContaining({ t: translate }));
     expect((f.promptChoice.mock.calls[0]?.[0] as { question: string }).question).not.toContain('Publish a crashpad count poll');
     const run = await f.approve();
     const pending = await f.run([call('assistant.actions.execute', action), finish], run);

@@ -176,7 +176,8 @@ async function deliverTaskProposal(engine: FlowEngine, context: AssistantToolCon
     recipientWids: [run.state.principal.chatId],
     eligibleVoterIdentityIds: [run.state.principal.actorIdentityId],
     expiresAt: new Date(run.state.approvalExpiresAt),
-    questionSendOptions: { idempotencyKey: `${run.id}:proposal:${run.state.proposalVersion}` }
+    questionSendOptions: { idempotencyKey: `${run.id}:proposal:${run.state.proposalVersion}` },
+    ...(context.translate ? { t: context.translate } : {})
   });
   continuation.replyMessageIds = [...new Set([...(continuation.replyMessageIds ?? []), ...(prompt.messageIds ?? [])])].slice(-100);
   continuation.failureCount = 0;
@@ -228,9 +229,9 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
   if (run.status === 'awaiting_approval') {
     if (!input.workerPass && context.message.id !== run.state.sourceKey && input.question.trim()) {
       // Invalidate the old digest before the model sees the requester's correction.
-      run.state.proposalDigest = undefined;
-      run.state.approvalExpiresAt = undefined;
-      run.state.approvedDigest = undefined;
+      delete run.state.proposalDigest;
+      delete run.state.approvalExpiresAt;
+      delete run.state.approvedDigest;
       run.status = 'awaiting_input';
       if (!await store.save(run)) throw new Error('Task changed while accepting a correction');
       await engine.cancelPromptBySubject({ purpose: ASSISTANT_TASK_APPROVAL_PURPOSE, subjectId: run.id, includeLocked: true });
@@ -513,16 +514,17 @@ function taskText(context: AssistantToolContext, key: string, values: Record<str
   return (assistantMessages[name] ?? name).replace(/\{(\w+)\}/g, (match, key: string) => values[key] ?? match);
 }
 function renderTaskProposal(context: AssistantToolContext, continuation: Continuation): string {
-  const entries = (continuation.specification?.steps ?? []).flatMap((step) => {
+  const fields = (continuation.specification?.steps ?? []).map((step) => {
     const prepared = continuation.preparedActions?.[step.id]?.prepared;
-    return [
+    if (prepared?.proposalText) return prepared.proposalText;
+    const entries = [
       ...(prepared?.entries?.length ? prepared.entries : prepared
         ? Object.entries(prepared.input).map(([title, value]) => ({
           title, value: typeof value === 'string' ? value : JSON.stringify(value)
         })) : []),
       ...(prepared?.entries?.length ? [] : step.inputs.map((field) => ({ title: field.label, value: field.values.join(', ') })))
     ];
-  });
-  const fields = entries.map(({ title, value }) => `*${title.replace(/[\r\n*]/g, ' ').trim()}*\n${value}`).join('\n\n');
+    return entries.map(({ title, value }) => `*${title.replace(/[\r\n*]/g, ' ').trim()}*\n${value}`).join('\n\n');
+  }).filter(Boolean).join('\n\n');
   return taskText(context, 'proposal', { fields });
 }
