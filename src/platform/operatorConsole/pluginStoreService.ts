@@ -400,10 +400,10 @@ export class PluginStoreService {
     return result;
   }
 
-  async update(pluginId: string, actorIdentityId: string, version?: string | undefined) {
+  async update(pluginId: string, actorIdentityId: string, version?: string | undefined, source: 'operator-console' | 'operator-console-machine' = 'operator-console') {
     const manager = await this.createPluginManager();
     const result = await manager.update(pluginId, version, actorIdentityId);
-    await this.auditOperatorConsole('plugin.updated', { pluginId, version, result }, undefined, actorIdentityId);
+    await this.auditOperatorConsole('plugin.updated', { pluginId, version, result }, undefined, actorIdentityId, source);
     return result;
   }
 
@@ -524,10 +524,11 @@ export class PluginStoreService {
     return { ok: true, pluginId, scopeId, enabled: false };
   }
 
-  async configure(pluginId: string, scopeId: string, config: unknown, context: PluginStoreRuntimeContext) {
+  async configure(pluginId: string, scopeId: string, config: unknown, context: PluginStoreRuntimeContext,
+    actorIdentityId?: string, source: 'operator-console' | 'operator-console-machine' = 'operator-console') {
     const manager = await this.createPluginManager(context);
     await manager.configure(pluginId, scopeId, config);
-    await this.auditOperatorConsole('plugin.config.updated', { pluginId, scopeId, updatedKeys: Object.keys(asRecord(config)) }, scopeId);
+    await this.auditOperatorConsole('plugin.config.updated', { pluginId, scopeId, updatedKeys: Object.keys(asRecord(config)) }, scopeId, actorIdentityId, source);
     return { ok: true, pluginId, scopeId };
   }
 
@@ -880,14 +881,15 @@ export class PluginStoreService {
     action: string,
     targetJson: Record<string, unknown>,
     scopeId?: string | undefined,
-    actorIdentityId?: string | undefined
+    actorIdentityId?: string | undefined,
+    source: 'operator-console' | 'operator-console-machine' = 'operator-console'
   ): Promise<void> {
     await this.audit.record({
       ...(actorIdentityId ? { actorIdentityId } : {}),
       ...(scopeId ? { scopeId } : {}),
       action,
       targetJson,
-      metadataJson: { source: 'operator-console' }
+      metadataJson: { source }
     });
   }
 }

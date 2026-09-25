@@ -120,6 +120,7 @@ import { validatePluginManifest } from '../pluginRuntime/manifest';
 import type { TransportAdapter } from '../transport/transportTypes';
 import { OperatorConsoleProviderMethodService } from './providerMethodService';
 import { operatorConsoleActorWid } from './auth';
+import { withAssistantAcknowledgement, type MachineCommand } from './machineCommand';
 import { WABP_CONSOLE_CANONICAL_ORIGIN } from './config';
 import {
   NATIVE_CONTROL_CATALOG,
@@ -1349,6 +1350,35 @@ export class OperatorConsoleOperationsService {
   async updatePlugin(input: { pluginId: string; version?: string | undefined }) {
     const actorIdentityId = await this.ensureOperatorConsoleActorIdentityId();
     return this.pluginStore.update(input.pluginId, actorIdentityId, input.version);
+  }
+
+  async machineUpdatePlugin(input: Extract<MachineCommand, { kind: 'plugin-update' }>) {
+    const actorIdentityId = await this.ensureOperatorConsoleMachineActorIdentityId();
+    await this.auditOperatorConsoleMachineRequest(actorIdentityId, input.kind, {
+      pluginId: input.pluginId, version: input.version
+    });
+    return this.pluginStore.update(input.pluginId, actorIdentityId, input.version, 'operator-console-machine');
+  }
+
+  async machineConfigureAssistantAcknowledgement(input: Extract<MachineCommand, { kind: 'assistant-acknowledgement' }>) {
+    const context = await this.resolveRuntimeContext(input);
+    const instance = await this.db.pluginInstance.findUnique({
+      where: { pluginId_scopeId: { pluginId: 'official.nl-assistant', scopeId: input.scopeId } },
+      select: { configJson: true, scope: { select: { whatsAppAccountId: true } } }
+    });
+    if (!instance || instance.scope.whatsAppAccountId !== context.whatsAppAccountId) {
+      throw httpError(404, 'NL Assistant is not configured in the selected scope.');
+    }
+    const updated = withAssistantAcknowledgement(instance.configJson, input.text, input.delaySeconds);
+    const actorIdentityId = await this.ensureOperatorConsoleMachineActorIdentityId();
+    await this.auditOperatorConsoleMachineRequest(actorIdentityId, input.kind, {
+      pluginId: 'official.nl-assistant', scopeId: input.scopeId,
+      runtimeBindingId: input.runtimeBindingId, delaySeconds: input.delaySeconds
+    });
+    const result = await this.pluginStore.configure('official.nl-assistant', input.scopeId, updated, context,
+      actorIdentityId, 'operator-console-machine');
+    const configurationEffect = await this.runPluginConfigurationAction(context.runtimeBindingId, 'official.nl-assistant');
+    return configurationEffect === undefined ? result : { ...result, configurationEffect };
   }
 
   async removePlugin(input: { pluginId: string; force?: boolean | undefined; purgeData?: boolean | undefined }) {
@@ -3146,6 +3176,23 @@ export class OperatorConsoleOperationsService {
       'Topomare owner'
     );
     return actor.id;
+  }
+
+  private async ensureOperatorConsoleMachineActorIdentityId(): Promise<string> {
+    const actor = await this.identityAddresses.ensureIdentity(
+      'wabp-console-machine@system', 'Operator console machine'
+    );
+    return actor.id;
+  }
+
+  private async auditOperatorConsoleMachineRequest(actorIdentityId: string, operation: string,
+    target: Record<string, unknown>): Promise<void> {
+    await new PrismaAuditLogger(this.db).record({
+      actorIdentityId,
+      action: 'operator_console.machine.requested',
+      targetJson: { operation, ...target },
+      metadataJson: { source: 'operator-console-machine' }
+    });
   }
 
   private async boundOwnerIdentityId(ownerManager: OwnerManager = this.ownerManager): Promise<string> {

@@ -17,6 +17,7 @@
     "config:import-env": "tsx scripts/import-env-config.ts",
     "config:sync-topomare-mfa-runtime-binding": "node dist/src/tools/syncTopomareMfaRuntimeBindingConfig.js",
     "operator-console": "docker compose up operator-console",
+    "operator-console:machine": "node dist/src/platform/operatorConsole/machineCli.js",
     "operator-console:build": "vite build --config vite.operator-console.config.ts",
     "operator-console:dev": "vite --config vite.operator-console.config.ts --host 0.0.0.0",
     "operator-console:soak:browser": "tsx scripts/operator-console-browser-soak.ts",
