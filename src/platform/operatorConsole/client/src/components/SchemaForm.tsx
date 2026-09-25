@@ -18,11 +18,14 @@ export function SchemaForm(props: {
   onSaved?: ((control: ControlValueResponse) => void) | undefined;
   onMessage: (type: 'success' | 'warning' | 'error', message: string) => void;
   showSectionTitles?: boolean | undefined;
+  sectionOrder?: 'alphabetical' | 'control' | undefined;
   renderAfterControl?: (control: ControlValueResponse) => ReactNode;
 }): ReactElement {
   const visible = useMemo(() => props.controls
     .filter((control) => control.descriptor.visibility !== 'internal')
-    .sort((left, right) => left.descriptor.section.localeCompare(right.descriptor.section) || left.descriptor.order - right.descriptor.order), [props.controls]);
+    .sort((left, right) => props.sectionOrder === 'control'
+      ? left.descriptor.order - right.descriptor.order || left.descriptor.section.localeCompare(right.descriptor.section)
+      : left.descriptor.section.localeCompare(right.descriptor.section) || left.descriptor.order - right.descriptor.order), [props.controls, props.sectionOrder]);
 
   if (!visible.length) {
     return <Alert type="info" showIcon message="No configurable controls are registered for this page." />;
@@ -43,14 +46,14 @@ export function SchemaForm(props: {
           <Space direction="vertical" size="middle" className="full-width">
             {controls.map((control) => (
               <Fragment key={control.descriptor.id}>
-                <ControlField
+                {control.descriptor.ui.widget === 'builder' && props.renderAfterControl ? null : <ControlField
                   control={control}
                   onChanged={props.onChanged}
                   onSaved={props.onSaved}
                   onMessage={props.onMessage}
                   {...(props.runtimeBindingId ? { runtimeBindingId: props.runtimeBindingId } : {})}
                   {...(props.scopeId ? { scopeId: props.scopeId } : {})}
-                />
+                />}
                 {props.renderAfterControl?.(control)}
               </Fragment>
             ))}

@@ -773,7 +773,7 @@ function PollAssistantCreationPresetsBuilder(
       >
         <Space direction="vertical" size="middle" style={{ width: '100%' }}>
           <Typography.Text type="secondary">
-            Fixed settings are skipped in WhatsApp, suggested settings are offered first, and ask leaves the choice entirely to the creator. The default preset is used by /poll; other presets can be selected with /poll &lt;preset ID&gt; or /poll create &lt;preset ID&gt;.
+            The default preset is shared by /poll and natural-language proposals. In guided setup, Ask requests a creator choice, Suggest offers the preset value first, and Fixed requires it. A proposal uses the preset value when the request omits a setting. Other presets can be selected with /poll &lt;preset ID&gt; or /poll create &lt;preset ID&gt;.
           </Typography.Text>
           {saveError ? <Alert type="error" showIcon message="Preset changes were not saved" description={saveError} /> : null}
           {saving ? <Typography.Text type="secondary">Saving…</Typography.Text> : null}
@@ -841,8 +841,9 @@ function PollAssistantCreationPresetsBuilder(
                           setPresets(next);
                           void save(next);
                         }}
-                      >Default for /poll</Checkbox>
+                      >Default for /poll and proposals</Checkbox>
                     </Space>
+                    <Typography.Title level={5} className="poll-preset-group-heading">Purpose and tally</Typography.Title>
                     <PollPresetPolicyRow
                       label="Purpose"
                       mode={preset.purpose.mode}
@@ -910,6 +911,7 @@ function PollAssistantCreationPresetsBuilder(
                         onBlur={() => void save(presetsRef.current)}
                       />
                     </PollPresetPolicyRow>
+                    <Typography.Title level={5} className="poll-preset-group-heading">Schedule and turnout</Typography.Title>
                     <PollPresetPolicyRow
                       label="Closing"
                       mode={preset.closing.mode}
@@ -989,6 +991,7 @@ function PollAssistantCreationPresetsBuilder(
                         onChange={(kind) => updatePreset(index, (current) => ({ ...current, tiePolicy: { ...current.tiePolicy, kind } }))}
                       />
                     </PollPresetPolicyRow>
+                    <Typography.Title level={5} className="poll-preset-group-heading">Ballot and privacy</Typography.Title>
                     <PollPresetPolicyRow
                       label="Ballot delivery"
                       mode={preset.ballotDelivery.mode}
@@ -1029,6 +1032,7 @@ function PollAssistantCreationPresetsBuilder(
                         }))}
                       />
                     </PollPresetPolicyRow>
+                    <Typography.Title level={5} className="poll-preset-group-heading">Result actions</Typography.Title>
                     {actionCatalog.error ? <Alert type="warning" message={actionCatalog.error} /> : null}
                     <WorkflowProgramBuilder actions={actionCatalog.data?.actions ?? []} value={preset.outcome?.program}
                       onChange={(program, commit) => updatePreset(index, (current) => {
@@ -1054,10 +1058,10 @@ function PollPresetPolicyRow(props: {
   children: ReactNode;
 }): ReactElement {
   return (
-    <Card size="small" title={props.label}>
+    <Card size="small" title={props.label} className="poll-preset-policy-row">
       <div className="builder-grid-two">
         <label>
-          <span>Creator interaction</span>
+          <span>Guided setup</span>
           <Select
             value={props.mode}
             options={pollSelectOptions(['ask', 'suggest', 'fixed'])}
@@ -1065,7 +1069,7 @@ function PollPresetPolicyRow(props: {
           />
         </label>
         <label>
-          <span>Operator value</span>
+          <span>Preset value</span>
           {props.children}
         </label>
       </div>

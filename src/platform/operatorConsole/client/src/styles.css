@@ -1539,6 +1539,46 @@ select {
   min-width: 0;
 }
 
+.builder-grid-two {
+  display: grid;
+  grid-template-columns: minmax(150px, 0.75fr) minmax(230px, 1.25fr);
+  align-items: start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.builder-grid-two > label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.builder-grid-two > label > span:first-child {
+  color: rgba(255, 255, 255, 0.68);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.builder-grid-two > label > .ant-select,
+.builder-grid-two > label > .ant-input,
+.builder-grid-two > label > .ant-input-number {
+  width: 100%;
+}
+
+.poll-preset-policy-row .ant-card-body {
+  padding: 12px;
+}
+
+.poll-preset-group-heading.ant-typography {
+  margin: 14px 0 0;
+}
+
+@media (max-width: 700px) {
+  .builder-grid-two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .events-choice-list,
 .event-permission-list {
   display: grid;

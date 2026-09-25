@@ -947,13 +947,14 @@ function PluginConfigDrawer(props: {
 
 function PluginConfigEditor(props: { pluginId: string; scopeId: string; actions: OperatorConsoleActionDescriptor[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void; onChanged: () => void; controls: ControlValueResponse[]; reloadControls: () => void }): ReactElement {
   const { message } = App.useApp();
+  const pollAssistant = props.pluginId === 'official.poll-assistant';
   const pluginControls = useMemo(() => pluginScopeControls(props.controls, props.pluginId), [props.controls, props.pluginId]);
   const formControls = pluginControls.filter((control) =>
-    control.descriptor.ui.widget !== 'builder' &&
+    (pollAssistant || control.descriptor.ui.widget !== 'builder') &&
     !(control.descriptor.ui.builderId && control.descriptor.ui.hideWhenBuilderMounted)
   );
-  const inlineBuilderControlIds = new Set(inlineBuilderControlsFor(pluginControls).map((control) => control.descriptor.id));
-  const topLevelBuilderControls = uniqueBuilderControlsForTabs(builderControlsFor(pluginControls));
+  const inlineBuilderControlIds = new Set((pollAssistant ? pluginControls.filter((control) => Boolean(control.descriptor.ui.builderId)) : inlineBuilderControlsFor(pluginControls)).map((control) => control.descriptor.id));
+  const topLevelBuilderControls = pollAssistant ? [] : uniqueBuilderControlsForTabs(builderControlsFor(pluginControls));
   const relatedActions = relatedControlActions(pluginControls, props.actions);
   const serverConfig = useMemo(() => pluginConfigFromControls(pluginControls), [pluginControls]);
   const [config, setConfig] = useState<JsonRecord>(() => serverConfig);
@@ -1037,6 +1038,7 @@ function PluginConfigEditor(props: { pluginId: string; scopeId: string; actions:
     ? (
       <SchemaForm
         controls={formControls}
+        {...(pollAssistant ? { sectionOrder: 'control' as const } : {})}
         runtimeBindingId={props.runtimeBindingId}
         scopeId={props.scopeId}
         onChanged={() => {
