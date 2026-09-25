@@ -1197,6 +1197,20 @@ func TestContactProfileNamesReadsOnlyPushNameAndUsernameAcrossAliases(t *testing
 	}
 }
 
+func TestHealthRecordsWhatsAppConnectionAndCallbackTimes(t *testing.T) {
+	server := NewServer(Config{})
+	server.handleWhatsmeowEvent(&events.Connected{})
+	connected := server.health(context.Background())
+	if connected.LastConnectedAt == "" || connected.LastCallbackAt == "" {
+		t.Fatalf("missing connection or callback evidence: %+v", connected)
+	}
+	server.handleWhatsmeowEvent(&events.Disconnected{})
+	disconnected := server.health(context.Background())
+	if disconnected.LastConnectedAt != connected.LastConnectedAt || disconnected.LastCallbackAt == "" {
+		t.Fatalf("lost connection or callback evidence: %+v", disconnected)
+	}
+}
+
 func TestHealthDisplayNameFallbackDoesNotHoldServerMutex(t *testing.T) {
 	botPN := types.NewJID("351920121402", types.DefaultUserServer)
 	contacts := &blockingContactStore{

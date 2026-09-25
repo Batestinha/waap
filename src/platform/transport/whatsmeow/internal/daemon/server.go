@@ -149,6 +149,8 @@ type Server struct {
 	ingestionHealthy       bool
 	ingestionFailureCount  uint64
 	lastIngestionFailureAt string
+	lastConnectedAt        string
+	lastCallbackAt         string
 	textSendMutation       func(
 		context.Context,
 		*whatsmeow.Client,
@@ -2687,6 +2689,8 @@ func (s *Server) health(ctx context.Context) rpc.HealthResponse {
 		IngestionHealthy:       s.ingestionHealthy,
 		IngestionFailureCount:  s.ingestionFailureCount,
 		LastIngestionFailureAt: s.lastIngestionFailureAt,
+		LastConnectedAt:        s.lastConnectedAt,
+		LastCallbackAt:         s.lastCallbackAt,
 	}
 	if client != nil && client.Store != nil {
 		if client.Store.ID != nil {
@@ -2702,6 +2706,12 @@ func (s *Server) health(ctx context.Context) rpc.HealthResponse {
 }
 
 func (s *Server) handleWhatsmeowEvent(evt any) {
+	s.mu.Lock()
+	s.lastCallbackAt = time.Now().UTC().Format(time.RFC3339Nano)
+	if _, connected := evt.(*events.Connected); connected {
+		s.lastConnectedAt = s.lastCallbackAt
+	}
+	s.mu.Unlock()
 	switch event := evt.(type) {
 	case *events.QR:
 		for _, code := range event.Codes {

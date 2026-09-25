@@ -63,12 +63,16 @@ func (s *sqlPollRegistry) migrateInbound(ctx context.Context) error {
 			last_heartbeat_at TIMESTAMPTZ,
 			last_event_at TIMESTAMPTZ,
 			last_event_id TEXT,
+			last_connected_at TIMESTAMPTZ,
+			last_callback_at TIMESTAMPTZ,
 			active_delivery_id TEXT,
 			active_stage TEXT,
 			outcome TEXT NOT NULL,
 			created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
 		)`,
 		`ALTER TABLE wabp_stream_watchdog_incidents ADD COLUMN IF NOT EXISTS last_event_id TEXT`,
+		`ALTER TABLE wabp_stream_watchdog_incidents ADD COLUMN IF NOT EXISTS last_connected_at TIMESTAMPTZ`,
+		`ALTER TABLE wabp_stream_watchdog_incidents ADD COLUMN IF NOT EXISTS last_callback_at TIMESTAMPTZ`,
 		`CREATE TABLE IF NOT EXISTS wabp_ingestion_incidents (
 			id BIGSERIAL PRIMARY KEY,
 			account_id TEXT NOT NULL,
@@ -356,7 +360,10 @@ func (s *Server) handleWatchdogIncident(w http.ResponseWriter, r *http.Request) 
 		}
 		return parsed
 	}
-	_, err = store.db.ExecContext(r.Context(), `INSERT INTO wabp_stream_watchdog_incidents(account_id,kind,last_heartbeat_at,last_event_at,last_event_id,active_delivery_id,active_stage,outcome) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, accountID, request.Kind, parseTime(request.LastHeartbeatAt), parseTime(request.LastEventAt), request.LastEventID, request.ActiveDeliveryID, request.ActiveStage, request.Outcome)
+	s.mu.Lock()
+	connectedAt, callbackAt := s.lastConnectedAt, s.lastCallbackAt
+	s.mu.Unlock()
+	_, err = store.db.ExecContext(r.Context(), `INSERT INTO wabp_stream_watchdog_incidents(account_id,kind,last_heartbeat_at,last_event_at,last_event_id,active_delivery_id,active_stage,outcome,last_connected_at,last_callback_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, accountID, request.Kind, parseTime(request.LastHeartbeatAt), parseTime(request.LastEventAt), request.LastEventID, request.ActiveDeliveryID, request.ActiveStage, request.Outcome, parseTime(connectedAt), parseTime(callbackAt))
 	if err != nil {
 		writeError(w, 500, err.Error())
 		return
@@ -399,7 +406,10 @@ func (s *Server) handleWatchdogRestart(w http.ResponseWriter, r *http.Request) {
 	if allowed {
 		outcome = "runtime_restart"
 	}
-	if _, err := tx.ExecContext(r.Context(), `INSERT INTO wabp_stream_watchdog_incidents(account_id,kind,last_heartbeat_at,last_event_at,last_event_id,active_delivery_id,active_stage,outcome) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, accountID, request.Kind, nullableWatchdogTime(request.LastHeartbeatAt), nullableWatchdogTime(request.LastEventAt), request.LastEventID, request.ActiveDeliveryID, request.ActiveStage, outcome); err != nil {
+	s.mu.Lock()
+	connectedAt, callbackAt := s.lastConnectedAt, s.lastCallbackAt
+	s.mu.Unlock()
+	if _, err := tx.ExecContext(r.Context(), `INSERT INTO wabp_stream_watchdog_incidents(account_id,kind,last_heartbeat_at,last_event_at,last_event_id,active_delivery_id,active_stage,outcome,last_connected_at,last_callback_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, accountID, request.Kind, nullableWatchdogTime(request.LastHeartbeatAt), nullableWatchdogTime(request.LastEventAt), request.LastEventID, request.ActiveDeliveryID, request.ActiveStage, outcome, nullableWatchdogTime(connectedAt), nullableWatchdogTime(callbackAt)); err != nil {
 		writeError(w, 500, err.Error())
 		return
 	}

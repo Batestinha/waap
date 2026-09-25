@@ -152,6 +152,8 @@ interface HealthResponse {
   ingestionHealthy?: boolean | undefined;
   ingestionFailureCount?: number | undefined;
   lastIngestionFailureAt?: string | undefined;
+  lastConnectedAt?: string | undefined;
+  lastCallbackAt?: string | undefined;
   userJid?: string | undefined;
   lid?: string | undefined;
   displayName?: string | undefined;
@@ -469,6 +471,10 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
               healthy: health.ingestionHealthy,
               failureCount: health.ingestionFailureCount ?? 0,
               ...(health.lastIngestionFailureAt ? { lastFailureAt: health.lastIngestionFailureAt } : {})
+            } } : {}),
+            ...((health.lastConnectedAt || health.lastCallbackAt) ? { connectionEvidence: {
+              ...(health.lastConnectedAt ? { lastConnectedAt: health.lastConnectedAt } : {}),
+              ...(health.lastCallbackAt ? { lastCallbackAt: health.lastCallbackAt } : {})
             } } : {}),
             ...(userWid ? { userWid } : {}),
             ...(message ? { message } : {})

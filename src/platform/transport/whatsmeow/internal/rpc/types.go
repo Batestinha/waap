@@ -20,6 +20,8 @@ type HealthResponse struct {
 	IngestionHealthy       bool   `json:"ingestionHealthy"`
 	IngestionFailureCount  uint64 `json:"ingestionFailureCount"`
 	LastIngestionFailureAt string `json:"lastIngestionFailureAt,omitempty"`
+	LastConnectedAt        string `json:"lastConnectedAt,omitempty"`
+	LastCallbackAt         string `json:"lastCallbackAt,omitempty"`
 	UserJID                string `json:"userJid,omitempty"`
 	LID                    string `json:"lid,omitempty"`
 	DisplayName            string `json:"displayName,omitempty"`

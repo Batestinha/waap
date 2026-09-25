@@ -340,6 +340,7 @@ export interface TransportProviderStatus {
   coveredByHigherPriorityFeatures?: string[] | undefined;
   userWid?: string | undefined;
   message?: string | undefined;
+  connectionEvidence?: { lastConnectedAt?: string | undefined; lastCallbackAt?: string | undefined } | undefined;
 }
 
 export interface TransportStatusSnapshot {
