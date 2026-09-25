@@ -155,6 +155,7 @@ export interface AssistantConversationInput {
   botIdentityId?: string | undefined;
   mentionsBot?: boolean | undefined;
   isQuoteReplyToBot?: boolean | undefined;
+  quotedAssistantTaskRunId?: string | undefined;
   signal?: AbortSignal | undefined;
   helpSnapshot?: AssistantHelpSnapshot | undefined;
 }
@@ -645,7 +646,9 @@ async function askAssistantWithSignal(
     actorIdentityId: requireAssistantActorIdentityId(input.actor), chatId: input.message.chatId
   }) ?? [];
   const ownTasks = existingTasks.filter((run) => run.state.kind === 'assistant' && run.state.principal.scopeId === input.scopeId);
-  const existingTask = matchAssistantTask(ownTasks, input.message, quoteThread?.messages.map((message) => message.waMsgId));
+  const existingTask = (input.quotedAssistantTaskRunId
+    ? ownTasks.find((run) => run.id === input.quotedAssistantTaskRunId) : undefined)
+    ?? matchAssistantTask(ownTasks, input.message, quoteThread?.messages.map((message) => message.waMsgId));
   const quota = existingTask && taskContinuation(existingTask).quotaReserved ? { kind: 'allowed' as const, auditRecords: [] } : await checkAssistantQuota({
     quotaKey: pluginId,
     config: assistantConfig,

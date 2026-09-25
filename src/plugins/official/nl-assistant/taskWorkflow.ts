@@ -215,6 +215,20 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
       preparationStartedAt: new Date().toISOString() })
   }, 'preparing');
   if (run.state.principal.actorIdentityId !== actorIdentityId || run.state.principal.scopeId !== context.scopeId) throw new Error('Task ownership mismatch');
+  if (!input.workerPass && run.status === 'awaiting_approval' && run.leaseToken
+    && context.message.id !== run.state.sourceKey) {
+    // The proposal body can be quoted while the following choice message is
+    // still being delivered under the worker lease. Wait for that delivery to
+    // finish so the correction cannot race with its saved proposal state.
+    const deadline = Date.now() + 45_000;
+    while (run.leaseToken && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      const current = await store.get(run.id);
+      if (!current) throw new Error('Assistant task disappeared while receiving a correction');
+      run = current;
+    }
+    if (run.leaseToken) return { kind: 'stopped', text: taskText(context, 'busy'), history: taskContinuation(run).history };
+  }
   if (input.deferPreparation && run.status === 'preparing') {
     if (!existingRun) {
       const continuation = taskContinuation(run);
@@ -308,6 +322,40 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
         run.status = 'pending'; await persist(); await engine.enqueueWorkflowRun?.(run.id, 30000);
         return { kind: 'tool_response_dispatched', text: '', history: continuation.history };
       }
+      // A single prepared action has all of its inputs fixed by the approval.
+      // Execute that exact preparation instead of asking the model to plan again.
+      if (tasks.length === 1 && tasks[0]!.tool === 'assistant.actions.execute') {
+        const step = tasks[0]!;
+        const node = continuation.preparedActions?.[step.id];
+        if (!node?.prepared || !engine.workflowActions) throw new Error('Approved action preparation is unavailable');
+        let receipt = continuation.receipts[step.id];
+        if (!receipt) {
+          continuation.receipts[step.id] = { status: 'running' };
+          await persist();
+          const action = await engine.withAssistantWorkflow(owner(step.id), () =>
+            engine.workflowActions!.execute(run.state.principal, node, node.prepared!.input, `${run.id}:${step.id}`, {}));
+          await recordActionResult(step.id, { id: step.id, name: step.tool, input: step.input }, action);
+          receipt = continuation.receipts[step.id];
+        } else if (receipt.status === 'running' || receipt.status === 'pending') {
+          const action = await engine.workflowActions.inspect(run.state.principal, node, `${run.id}:${step.id}`);
+          await recordActionResult(step.id, { id: step.id, name: step.tool, input: step.input }, action);
+          receipt = continuation.receipts[step.id];
+        }
+        if (receipt?.status === 'completed') {
+          run.status = 'completed';
+          await persist();
+          return { kind: 'final', text: '', history: continuation.history };
+        }
+        if (receipt?.status === 'pending') {
+          run.status = 'pending';
+          await persist();
+          await engine.enqueueWorkflowRun?.(run.id, 30000);
+          return { kind: 'tool_response_dispatched', text: '', history: continuation.history };
+        }
+        run.status = 'awaiting_input';
+        await persist();
+        return { kind: 'stopped', text: taskText(context, 'paused'), history: continuation.history };
+      }
     }
     const resumed = continuation.history.length > 0;
     const remainingTurns = (input.config.maxWorkflowTurns ?? 32) - continuation.history.length;
@@ -339,6 +387,7 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
             return result(call, 'ok', await engine.prepareAssistantCommand({ body, context, answers }));
           }
           if (call.name === 'assistant.task.propose') {
+            if (run.state.approvedDigest) throw new Error('The confirmed task is already running; do not replace it with a new proposal');
             const specification = assistantTaskSpecificationSchema.parse(normalizeAssistantProposalIds(call.input));
             const preparedActions: Record<string, WorkflowNode> = {};
             for (const step of specification.steps) {

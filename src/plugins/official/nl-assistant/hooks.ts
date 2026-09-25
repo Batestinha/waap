@@ -10,6 +10,7 @@ import {
 } from '../../../platform/nlAssistant';
 import { askAssistant } from './service';
 import { explainManagedAssistantAccess } from './accessPolicy';
+import { ASSISTANT_TASK_APPROVAL_PURPOSE } from './taskWorkflow';
 
 const pluginId = 'official.nl-assistant';
 
@@ -26,7 +27,15 @@ export function createAssistantHooks(
   return {
     async onMessage(event) {
       const config = parseAssistantConfig(await context.configFor(event.scopeId, event.actorIdentityId));
-      const invocation = groupAssistantInvocation(event);
+      const proposal = event.isQuoteReplyToBot && event.message.replyTo && context.flowEngine
+        ? await context.flowEngine.resolveAssistantProposalReply({
+          quotedMessageId: event.message.replyTo.messageId,
+          chatId: event.message.chatId,
+          actorIdentityId: event.actorIdentityId,
+          scopeId: event.scopeId,
+          purpose: ASSISTANT_TASK_APPROVAL_PURPOSE
+        }) : undefined;
+      const invocation = groupAssistantInvocation(event, Boolean(proposal));
       if (!config.enabled || !config.respondToMentions || event.isCommandLike || !invocation) {
         return;
       }
@@ -92,6 +101,7 @@ export function createAssistantHooks(
         ...(event.groupWid ? { groupWid: event.groupWid } : {}),
         ...(event.managementMode ? { managementMode: event.managementMode } : {}),
         invocation,
+        ...(proposal ? { quotedAssistantTaskRunId: proposal.id } : {}),
         chatSurface: 'group',
         question,
         ...(helpSnapshot ? { helpSnapshot } : {}),
@@ -141,8 +151,8 @@ export function createAssistantHooks(
   };
 }
 
-function groupAssistantInvocation(event: PluginMessageEvent): AssistantInvocationKind | undefined {
-  if (!event.mentionsBot) {
+function groupAssistantInvocation(event: PluginMessageEvent, quotesProposal: boolean): AssistantInvocationKind | undefined {
+  if (!event.mentionsBot && !quotesProposal) {
     return undefined;
   }
   return event.isQuoteReplyToBot ? 'quote' : 'mention';

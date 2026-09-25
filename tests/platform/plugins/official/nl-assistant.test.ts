@@ -976,6 +976,22 @@ describe('official.nl-assistant', () => {
     expect(model.decide).not.toHaveBeenCalled();
   });
 
+  it.each(['proposal-body', 'confirmation-choice'])('routes a quote to %s without requiring a mention', async (quotedMessageId) => {
+    const resolveAssistantProposalReply = vi.fn().mockResolvedValue({ id: 'task-1' });
+    const runtime = { ...assistantRuntime({ enabled: true, maxQuestionLength: 1 }),
+      flowEngine: { resolveAssistantProposalReply } } as never;
+    const hooks = createAssistantHooks(runtime);
+    const actions = await hooks.onMessage?.(messageEvent({
+      body: 'Muda a opção 2 para 3', mentionedWids: [], isQuoteReplyToBot: true,
+      replyToMessageId: quotedMessageId
+    }));
+
+    expect(resolveAssistantProposalReply).toHaveBeenCalledWith(expect.objectContaining({
+      quotedMessageId, actorIdentityId: 'identity:admin@c.us', scopeId: 'scope-1'
+    }));
+    expect(actions).toContainEqual(expect.objectContaining({ type: 'message.sendText' }));
+  });
+
   it('answers mentioned quote-replies to bot messages as quote continuations', async () => {
     const model = fakeModel({ kind: 'final', text: 'quoted assistant answer' });
     const enabled = createAssistantHooks(assistantRuntime({ enabled: true }), { model });

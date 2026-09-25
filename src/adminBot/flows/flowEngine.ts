@@ -925,6 +925,39 @@ export class FlowEngine {
     return current.messages.map((message) => message.pollWaMsgId);
   }
 
+  /** All delivered parts of a proposal prompt identify the same assistant task. */
+  async resolveAssistantProposalReply(input: {
+    quotedMessageId: string;
+    chatId: string;
+    actorIdentityId: string;
+    scopeId: string;
+    purpose: string;
+  }): Promise<WorkflowRunRecord | undefined> {
+    const message = await this.db.flowPromptMessage.findUnique({
+      where: { pollWaMsgId: input.quotedMessageId },
+      include: { flowPrompt: true }
+    });
+    if (!message || message.chatId !== input.chatId) return undefined;
+    const prompt = message.flowPrompt;
+    if (prompt.purpose !== input.purpose || prompt.subjectType !== 'AssistantTask' || !prompt.subjectId
+      || (prompt.status !== FlowPromptStatus.OPEN && prompt.status !== FlowPromptStatus.PENDING_DELIVERY)
+      || (prompt.expiresAt && prompt.expiresAt <= new Date())) return undefined;
+    if (!Array.isArray(prompt.eligibleVoterIdentityIdsJson)
+      || !prompt.eligibleVoterIdentityIdsJson.includes(input.actorIdentityId)) return undefined;
+    const run = await this.workflowRuns.get(prompt.subjectId);
+    if (!run || run.status !== 'awaiting_approval' || run.state.kind !== 'assistant'
+      || run.state.principal.runtimeBindingId !== this.runtimeBindingId
+      || run.state.principal.scopeId !== input.scopeId
+      || run.state.principal.actorIdentityId !== input.actorIdentityId
+      || run.state.principal.chatId !== input.chatId
+      || !run.state.proposalDigest
+      || !(Date.parse(run.state.approvalExpiresAt ?? '') > Date.now())
+      || !Array.isArray(prompt.optionsJson)
+      || !prompt.optionsJson.some((option) => typeof option === 'object' && option !== null
+        && 'id' in option && option.id === `confirm:${run.state.proposalDigest}`)) return undefined;
+    return run;
+  }
+
   expirePromptIfDue(
     flowPromptId: string,
     transport: TransportAdapter = this.transport,

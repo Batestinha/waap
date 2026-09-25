@@ -290,9 +290,12 @@ describe('confirmed assistant tasks', () => {
     const original = (await f.store.list())[0]!;
     f.context.message = { ...f.context.message, id: 'correction', body: 'Change the question to Sunday',
       replyTo: { messageId: 'approval-message' } };
+    const deliveryLease = await f.store.claim(original.id);
+    expect(deliveryLease).toBeDefined();
+    setTimeout(() => { void f.store.release(deliveryLease!); }, 20);
     const revised = { ...specification, summary: 'A Sunday poll', steps: [{ ...specification.steps[0],
       inputs: [{ field: 'question', label: 'Poll question', values: ['How many crashpads can you bring on Sunday?'] }] }] };
-    const result = await f.run([call('assistant.task.propose', revised)], original);
+    const result = await f.run([call('assistant.task.propose', revised)], await f.store.get(original.id));
     const current = (await f.store.list())[0]!;
     expect(result.kind).toBe('pending_approval');
     expect(cancelPromptBySubject).toHaveBeenCalledWith(expect.objectContaining({ subjectId: original.id }));
@@ -300,6 +303,31 @@ describe('confirmed assistant tasks', () => {
     expect(await f.store.approve(current.id, 'requester', original.state.proposalDigest!, 'confirm')).toBe(false);
     expect(f.execute).not.toHaveBeenCalled();
     expect((f.promptChoice.mock.calls[1]?.[0] as { question: string }).question).toContain('Sunday?');
+  });
+  it('executes the approved prepared action without letting a later model turn replace it', async () => {
+    const f = fixture();
+    const prepare = vi.fn(async (_principal: unknown, node: WorkflowNode) => ({
+      input: node.input, guard: { revision: 'approved' }, effects: [], summary: 'Create a count poll'
+    }));
+    const execute = vi.fn(async (_principal: unknown, _node: WorkflowNode) =>
+      ({ status: 'completed' as const, output: { pollId: 'poll-1' }, summary: 'Poll created' }));
+    Object.assign(f.context.flowEngine!, { workflowActions: { prepare, execute, inspect: vi.fn() } });
+    const approvedAction = { actionId: 'fixture.poll.create', version: 1, input: { options: [1, 3] } };
+    await f.run([call('assistant.task.propose', {
+      summary: 'Create the corrected count poll.', steps: [{
+        id: 'poll', tool: 'assistant.actions.execute', input: approvedAction, inputs: []
+      }]
+    })]);
+    const approved = await f.approve();
+    await f.run([call('assistant.task.propose', {
+      summary: 'Wrong new proposal', steps: [{ id: 'poll', tool: 'assistant.actions.execute',
+        input: { ...approvedAction, input: { options: [1, 2] } }, inputs: [] }]
+    })], approved);
+
+    expect(execute).toHaveBeenCalledOnce();
+    expect(execute.mock.calls[0]?.[1]).toMatchObject({ input: { options: [1, 3] } });
+    expect(f.promptChoice).toHaveBeenCalledOnce();
+    expect((await f.store.get(approved!.id))?.status).toBe('completed');
   });
   it('prepares declared actions on the server and waits for a real publication receipt', async () => {
     const f = fixture();
@@ -324,7 +352,7 @@ describe('confirmed assistant tasks', () => {
     expect((f.promptChoice.mock.calls[0]?.[0] as { question: string }).question).not.toContain('Publish a crashpad count poll');
     const run = await f.approve();
     const pending = await f.run([call('assistant.actions.execute', action), finish], run);
-    expect(pending.kind).toBe('stopped');
+    expect(pending.kind).toBe('tool_response_dispatched');
     expect((await f.store.get(run!.id))?.status).toBe('pending');
     expect(execute).toHaveBeenCalledOnce();
     const waiting = await f.run([], await f.store.get(run!.id));
