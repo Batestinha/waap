@@ -97,7 +97,7 @@ describe('confirmed assistant tasks', () => {
     expect((await f.store.list())[0]?.status).toBe('preparing');
   });
 
-  it('sends one localized progress update after sixty seconds of preparation', async () => {
+  it('sends one localized acknowledgement after ten seconds of unfinished preparation', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-09-25T12:00:00Z'));
     try {
@@ -108,14 +108,14 @@ describe('confirmed assistant tasks', () => {
         executeTool: vi.fn(), executeApproved: vi.fn(), deferPreparation: true });
       const run = (await f.store.list())[0]!;
       const sender = { sendText: vi.fn().mockResolvedValue({ messageId: 'progress' }) };
-      const stop = scheduleAssistantPreparationProgress(f.context.flowEngine as never, run, sender as never, 'Ainda estou a preparar a proposta.');
-      await vi.advanceTimersByTimeAsync(59_999);
+      const stop = scheduleAssistantPreparationProgress(f.context.flowEngine as never, run, sender as never, 'Estou a pensar…');
+      await vi.advanceTimersByTimeAsync(9_999);
       expect(sender.sendText).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
       await stop();
       expect(sender.sendText).toHaveBeenCalledOnce();
-      expect(sender.sendText).toHaveBeenCalledWith('group@g.us', 'Ainda estou a preparar a proposta.',
-        { idempotencyKey: `${run.id}:preparing`, quotedMessageId: 'request' });
+      expect(sender.sendText).toHaveBeenCalledWith('group@g.us', 'Estou a pensar…',
+        { idempotencyKey: `${run.id}:acknowledgement`, quotedMessageId: 'request' });
     } finally {
       vi.useRealTimers();
     }
@@ -219,9 +219,29 @@ describe('confirmed assistant tasks', () => {
     expect(recoverAssistantProposalPrompt).toHaveBeenCalledOnce();
     expect(f.promptChoice).toHaveBeenCalledOnce();
   });
+  it('revises a quoted proposal and rejects its old approval digest', async () => {
+    const f = fixture();
+    const cancelPromptBySubject = vi.fn(async () => undefined);
+    Object.assign(f.context.flowEngine!, { cancelPromptBySubject });
+    await f.run([call('assistant.task.propose', specification)]);
+    const original = (await f.store.list())[0]!;
+    f.context.message = { ...f.context.message, id: 'correction', body: 'Change the question to Sunday',
+      replyTo: { messageId: 'approval-message' } };
+    const revised = { ...specification, summary: 'A Sunday poll', steps: [{ ...specification.steps[0],
+      inputs: [{ field: 'question', label: 'Poll question', values: ['How many crashpads can you bring on Sunday?'] }] }] };
+    const result = await f.run([call('assistant.task.propose', revised)], original);
+    const current = (await f.store.list())[0]!;
+    expect(result.kind).toBe('pending_approval');
+    expect(cancelPromptBySubject).toHaveBeenCalledWith(expect.objectContaining({ subjectId: original.id }));
+    expect(current.state.proposalDigest).not.toBe(original.state.proposalDigest);
+    expect(await f.store.approve(current.id, 'requester', original.state.proposalDigest!, 'confirm')).toBe(false);
+    expect(f.execute).not.toHaveBeenCalled();
+    expect((f.promptChoice.mock.calls[1]?.[0] as { question: string }).question).toContain('Sunday?');
+  });
   it('prepares declared actions on the server and waits for a real publication receipt', async () => {
     const f = fixture();
-    const prepare = vi.fn(async (_principal: unknown, node: WorkflowNode) => ({ input: node.input, guard: { version: 'reviewed' }, effects: [], summary: 'Publish a crashpad count poll for Saturday.' }));
+    const prepare = vi.fn(async (_principal: unknown, node: WorkflowNode) => ({ input: node.input, guard: { version: 'reviewed' }, effects: [], summary: 'Publish a crashpad count poll for Saturday.',
+      entries: [{ title: 'Opções', value: '2, 3' }, { title: 'Regra', value: 'Sum the votes' }] }));
     const execute = vi.fn(async () => ({ status: 'pending', operationId: 'op', summary: 'Publishing' }));
     const inspect = vi.fn(async () => ({ status: 'pending', operationId: 'op', summary: 'Publishing' }));
     Object.assign(f.context.flowEngine!, { workflowActions: { prepare, execute, inspect }, enqueueWorkflowRun: vi.fn(async () => undefined) });
@@ -230,7 +250,8 @@ describe('confirmed assistant tasks', () => {
       summary: 'Create the requested poll.', steps: [{ id: 'poll', tool: 'assistant.actions.execute', input: action, inputs: [] }]
     })]);
     expect(execute).not.toHaveBeenCalled();
-    expect(f.promptChoice).toHaveBeenCalledWith(expect.objectContaining({ question: expect.stringContaining('Publish a crashpad count poll') }));
+    expect(f.promptChoice).toHaveBeenCalledWith(expect.objectContaining({ question: expect.stringContaining('*Opções*') }));
+    expect(f.promptChoice.mock.calls[0]?.[0].question).not.toContain('Publish a crashpad count poll');
     const run = await f.approve();
     const pending = await f.run([call('assistant.actions.execute', action), finish], run);
     expect(pending.kind).toBe('stopped');

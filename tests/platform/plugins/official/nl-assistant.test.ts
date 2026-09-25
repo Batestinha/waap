@@ -64,7 +64,8 @@ describe('official.nl-assistant', () => {
       requireConfirmation: true,
       allowCommandExecution: true,
       acknowledgement: {
-        enabled: false,
+        enabled: true,
+        delaySeconds: 10,
         text: ''
       },
       access: {
@@ -603,7 +604,7 @@ describe('official.nl-assistant', () => {
     expect(model.decide).toHaveBeenCalledTimes(1);
   });
 
-  it('does not send an acknowledgement by default for private direct requests', async () => {
+  it('does not send a delayed acknowledgement for a completed private request', async () => {
     const model = fakeModel({ kind: 'final', text: 'assistant answer' });
     const harness = assistantHarness({
       config: { enabled: true },
@@ -617,7 +618,7 @@ describe('official.nl-assistant', () => {
     expect(harness.transport.sentMessages).toHaveLength(0);
   });
 
-  it('sends one acknowledgement only after a durable continuation is queued and never sends blank handoff text', async () => {
+  it('queues a durable continuation without an immediate acknowledgement or blank handoff text', async () => {
     const store = new MemoryWorkflowRunStore();
     const enqueueWorkflowRun = vi.fn(async () => undefined);
     const model = fakeModel({ kind: 'final', text: 'Proposal ready' });
@@ -630,8 +631,7 @@ describe('official.nl-assistant', () => {
     expect(result.text).toBe('');
     expect(model.decide).not.toHaveBeenCalled();
     expect(enqueueWorkflowRun).toHaveBeenCalledOnce();
-    expect(harness.transport.sentMessages).toMatchObject([{ kind: 'text', payload: { text: 'I received your request and started thinking.' } }]);
-    expect(harness.transport.sentMessages).toHaveLength(1);
+    expect(harness.transport.sentMessages).toHaveLength(0);
   });
 
   it('does not acknowledge a failed workflow handoff', async () => {
@@ -652,6 +652,7 @@ describe('official.nl-assistant', () => {
     const model: AssistantModel = {
       decide: vi.fn(async () => {
         order.push('model');
+        await new Promise((resolve) => setTimeout(resolve, 10));
         return { kind: 'final', text: 'assistant answer' };
       })
     };
@@ -660,6 +661,7 @@ describe('official.nl-assistant', () => {
         enabled: true,
         acknowledgement: {
           enabled: true,
+          delaySeconds: 0,
           text: 'Working on that now.'
         }
       },
@@ -683,7 +685,7 @@ describe('official.nl-assistant', () => {
         })
       })
     ]);
-    expect(order).toEqual(['ack', 'model']);
+    expect(order).toEqual(['model', 'ack']);
   });
 
   it('renders acknowledgement conditions from safe request context and suppresses empty output', async () => {
@@ -692,10 +694,11 @@ describe('official.nl-assistant', () => {
         enabled: true,
         acknowledgement: {
           enabled: true,
+          delaySeconds: 0,
           text: '{{#if isPrivate}}Private {{#if isDirect}}direct{{else}}quoted{{/if}} request.{{else}}Group request.{{/if}}'
         }
       },
-      model: fakeModel({ kind: 'final', text: 'assistant answer' })
+      model: slowModel({ kind: 'final', text: 'assistant answer' })
     });
     await conditional.ask('what can you do?');
     expect(conditional.transport.sentMessages).toContainEqual(expect.objectContaining({
@@ -721,9 +724,10 @@ describe('official.nl-assistant', () => {
   it('compares false as a real value and resolves only the selected sender mention', async () => {
     const harness = assistantHarness({
       config: { enabled: true, acknowledgement: { enabled: true,
+        delaySeconds: 0,
         text: '{{#if isGroup == false}}Hello {{mention target "sender" "Sender"}}{{else}}{{mention person "unavailable"}}{{/if}}' } },
       identityAddressFor: wid => identityAddressResolution(wid, [wid], wid, 'Sender'),
-      model: fakeModel({ kind: 'final', text: 'assistant answer' })
+      model: slowModel({ kind: 'final', text: 'assistant answer' })
     });
     await harness.ask('what can you do?', { actorWid: '351912345678@c.us' });
     expect(harness.transport.sentMessages).toContainEqual(expect.objectContaining({
@@ -738,11 +742,12 @@ describe('official.nl-assistant', () => {
         enabled: true,
         acknowledgement: {
           enabled: true,
+          delaySeconds: 0,
           text: '{{#if senderDisplayName}}Hi {senderDisplayName}.{{else}}Unknown sender.{{/if}}'
         }
       },
       identityAddressFor: (wid) => identityAddressResolution(wid, [wid], wid, 'Resolved Diogo'),
-      model: fakeModel({ kind: 'final', text: 'assistant answer' })
+      model: slowModel({ kind: 'final', text: 'assistant answer' })
     });
 
     await harness.ask('what can you do?');
@@ -779,12 +784,13 @@ describe('official.nl-assistant', () => {
   });
 
   it('sends configured acknowledgement text for accepted mention requests', async () => {
-    const model = fakeModel({ kind: 'final', text: 'assistant answer' });
+    const model = slowModel({ kind: 'final', text: 'assistant answer' });
     const runtime = {
       ...assistantRuntime({
         enabled: true,
         acknowledgement: {
           enabled: true,
+          delaySeconds: 0,
           text: 'Checking that now.'
         }
       }),
@@ -803,6 +809,7 @@ describe('official.nl-assistant', () => {
     expect(runtime.sendAssistantStatusText).toHaveBeenCalledWith({
       chatId: 'group@g.us',
       text: 'Checking that now.',
+      idempotencyKey: 'assistant:ack:scope-1:msg-1',
       quotePolicy: {
         mode: 'required',
         messageId: 'msg-1',
@@ -3105,6 +3112,14 @@ class MemoryAssistantQuotaStore implements AssistantQuotaStore {
           : 'scope daily'
     };
   }
+}
+
+function slowModel(decision: unknown): AssistantModel {
+  const model = fakeModel(decision);
+  return { decide: async (input) => {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    return model.decide(input);
+  } };
 }
 
 function fakeModel(decision: unknown): AssistantModel {

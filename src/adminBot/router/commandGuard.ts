@@ -330,7 +330,7 @@ export class CommandGuard {
       }
     }
 
-    if (metadata.dangerous) {
+    if (metadata.dangerous && !metadata.rateLimitExempt) {
       const action = metadata.auditAction ?? metadata.permission ?? `${metadata.plane}.dangerous`;
       const rateLimit = await this.rateLimiter.attempt({
         actorIdentityId: actor.identityId,

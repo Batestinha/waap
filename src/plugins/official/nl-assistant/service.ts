@@ -124,10 +124,12 @@ export interface AssistantConversationRuntime {
     storeText?: boolean | undefined;
   }) => Promise<void>) | undefined;
   resolveLocale?: ((input: LocaleResolutionContext) => Promise<ResolvedLocale>) | undefined;
+  resolveScopeLocale?: ((scopeId: string) => Promise<ResolvedLocale>) | undefined;
   translateResolvedLocale?: ((locale: ResolvedLocale) => TranslateFn) | undefined;
   sendStatusText?: ((input: {
     chatId: string;
     text: string;
+    idempotencyKey?: string | undefined;
     quotePolicy?: QuotePolicy | undefined;
     quotedMessageId?: string | undefined;
   } & TemplateMessageMentions) => Promise<void>) | undefined;
@@ -718,6 +720,7 @@ async function askAssistantWithSignal(
     return executed.result;
   };
   const deferPreparation = (!existingTask || existingTask.status === 'preparing') && Boolean(input.runtime.flowEngine?.assistantContinuationQueue);
+  let stopAcknowledgement: (() => Promise<void>) | undefined;
   const result = await runConfirmedAssistant({
     toolContext, registry: toolRegistry, run: existingTask,
     deferPreparation,
@@ -729,7 +732,9 @@ async function askAssistantWithSignal(
     model,
     ...(signal ? { signal } : {}),
     cancelledText: localizedHelpText(translate, 'official.nl-assistant.cancelled'),
-    beforeFirstModelTurn: deferPreparation ? undefined : () => sendAcknowledgement(input, assistantConfig, translate, signal),
+    beforeFirstModelTurn: deferPreparation ? undefined : async () => {
+      stopAcknowledgement = scheduleAcknowledgement(input, assistantConfig, translate, signal);
+    },
     executeTool: async (call) => {
       const executed = await executeAssistantToolCall({
         call,
@@ -755,12 +760,7 @@ async function askAssistantWithSignal(
       toolPluginActions.push(...executed.pluginActions);
       return executed.result;
     }
-  });
-  // The acknowledgement is an external effect. Only send it after the workflow
-  // and its continuation job have both been recorded successfully.
-  if (deferPreparation && !existingTask && result.kind === 'continuing') {
-    await sendAcknowledgement(input, assistantConfig, translate, signal);
-  }
+  }).finally(async () => { await stopAcknowledgement?.(); });
   const responseText = assistantRunResponseText(result, translate);
   return {
     text: responseText,
@@ -1030,10 +1030,9 @@ function assistantRequestSource(input: AssistantConversationInput): string {
 async function resolveAssistantResponseLocale(
   input: AssistantConversationInput
 ): Promise<ResolvedLocale | undefined> {
-  if (!input.runtime.resolveLocale) {
-    return undefined;
-  }
-  return input.runtime.resolveLocale({
+  const scoped = await input.runtime.resolveScopeLocale?.(input.scopeId).catch(() => undefined);
+  if (scoped) return scoped;
+  return input.runtime.resolveLocale?.({
     message: input.message,
     actor: input.actor,
     scopeId: input.scopeId
@@ -1073,6 +1072,7 @@ async function sendAcknowledgement(
     await input.runtime.sendStatusText({
       chatId: input.message.chatId,
       text,
+      idempotencyKey: `assistant:ack:${input.scopeId}:${input.message.id}`,
       ...rendered.mentions,
       ...(input.message.context === 'group' ? {
         quotePolicy: requiredQuotePolicy(input.message.id, input.message.chatId, 'assistant-acknowledgement')
@@ -1090,6 +1090,20 @@ async function sendAcknowledgement(
       messageId: input.message.id
     }, 'Assistant acknowledgement send failed');
   }
+}
+
+function scheduleAcknowledgement(
+  input: AssistantConversationInput,
+  config: AssistantConfig,
+  translate: TranslateFn | undefined,
+  signal?: AbortSignal
+): () => Promise<void> {
+  if (!config.acknowledgement.enabled) return async () => undefined;
+  let pending: Promise<void> | undefined;
+  const timer = setTimeout(() => {
+    pending = sendAcknowledgement(input, config, translate, signal);
+  }, config.acknowledgement.delaySeconds * 1000);
+  return async () => { clearTimeout(timer); await pending; };
 }
 
 async function assistantCancellationResult(input: AssistantConversationInput): Promise<AssistantConversationResult> {

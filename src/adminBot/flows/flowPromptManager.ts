@@ -874,6 +874,12 @@ export class FlowPromptManager {
     const parsed = parseFlowPromptReply(input.body, options, message.flowPrompt);
     const voter = await this.identityAddresses.resolveStableIdentity(input.voterWid);
     if (!parsed.ok) {
+      if (message.flowPrompt.purpose === 'official.nl-assistant.task.confirm.v1'
+        && message.flowPrompt.status === FlowPromptStatus.OPEN
+        && isEligibleVoterIdentity(message.flowPrompt, voter.identityId)) {
+        // A quoted free-form reply from the requester revises the proposal.
+        return { handled: false };
+      }
       return this.rejectInvalidReply({
         flowPrompt: message.flowPrompt,
         message,

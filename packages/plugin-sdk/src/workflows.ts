@@ -50,6 +50,10 @@ export const workflowEffectSchema = z.object({
 
 export const preparedActionSchema = z.object({
   summary: z.string().min(1).max(12000),
+  entries: z.array(z.object({
+    title: z.string().min(1).max(200),
+    value: z.string().min(1).max(4000)
+  }).strict()).max(100).optional(),
   input: jsonRecord,
   guard: jsonRecord,
   effects: z.array(workflowEffectSchema).max(100)

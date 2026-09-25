@@ -134,6 +134,8 @@ export interface CommandMetadata {
   mutation: CommandMutation;
   auditAction?: string | undefined;
   dangerous?: boolean | undefined;
+  /** Skip the generic 60-second dangerous-command throttle; authorization and auditing still apply. */
+  rateLimitExempt?: boolean | undefined;
   help?: CommandHelpMetadata | undefined;
   assistant?: CommandAssistantMetadata | undefined;
 }

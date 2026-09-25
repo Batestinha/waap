@@ -1,7 +1,7 @@
 import type { MessageCatalog } from '../../../platform/i18n';
 
 export const assistantMessages: MessageCatalog = {
-  'official.nl-assistant.task.proposal': 'I understood that you want me to:\n{summary}\n\nSettings:\n{fields}\n\nShall I proceed?',
+  'official.nl-assistant.task.proposal': '{fields}\n\nShall I proceed?',
   'official.nl-assistant.task.confirm': 'Confirm and proceed',
   'official.nl-assistant.task.cancel': 'Cancel',
   'official.nl-assistant.task.busy': 'This task is already being processed.',
@@ -63,8 +63,7 @@ export const assistantMessages: MessageCatalog = {
   'official.nl-assistant.usageQuota': 'Usage: /assistant quota @user daily=20 monthly=500 scopeDaily=200 mode=enforce enabled=true | /assistant quota @user clear',
   'official.nl-assistant.invalidQuotaConfig': 'Invalid assistant quota config: {reason}',
   'official.nl-assistant.questionTooLong': 'Question is too long. Limit={limit} characters.',
-  'official.nl-assistant.acknowledged': 'I received your request and started thinking.',
-  'official.nl-assistant.preparing': 'I am still preparing the proposal. I will send it here when it is ready.',
+  'official.nl-assistant.acknowledged': 'Thinking…',
   'official.nl-assistant.failed': 'I could not complete that assistant request. Please try again later.',
   'official.nl-assistant.templateConfigurationError': 'I could not send the configured assistant message. Ask an administrator to review it.',
   'official.nl-assistant.permissionDenied': 'The assistant is not available to you in this group or community.',

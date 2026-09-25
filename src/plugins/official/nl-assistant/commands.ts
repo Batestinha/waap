@@ -47,7 +47,8 @@ export function registerAssistantCommands(
     pending.message.timestamp = new Date(pending.message.timestamp);
     const toolContext = await toolContextFromPending(context, runtime, pending);
     const stopProgress = scheduleAssistantPreparationProgress(context.flowEngine, run, sender,
-      toolContext.translate?.('official.nl-assistant.preparing') ?? assistantMessages['official.nl-assistant.preparing']!);
+      toolContext.translate?.('official.nl-assistant.acknowledged') ?? assistantMessages['official.nl-assistant.acknowledged']!,
+      toolContext.assistantConfig.acknowledgement.enabled ? toolContext.assistantConfig.acknowledgement.delaySeconds : -1);
     const registry = new StaticAssistantToolRegistry([...createCoreAssistantTools(), ...(context.assistantTools ?? [])]);
     const execute = async (call: import('../../../platform/nlAssistant').AssistantToolCall, activeContext = toolContext, approvedWorkflow = false) => {
       const execution = await executeAssistantToolCall({ call, approvedWorkflow,
@@ -242,9 +243,10 @@ export function scheduleAssistantPreparationProgress(
   engine: NonNullable<PluginCommandContext['flowEngine']>,
   run: Parameters<Parameters<typeof registerAssistantTaskApproval>[1]>[0],
   sender: Parameters<Parameters<typeof registerAssistantTaskApproval>[1]>[1],
-  text: string
+  text: string,
+  delaySeconds = 10
 ): () => Promise<void> {
-  if (run.status !== 'preparing') return async () => undefined;
+  if (run.status !== 'preparing' || delaySeconds < 0) return async () => undefined;
   const continuation = taskContinuation(run);
   const startedAt = Date.parse(continuation.preparationStartedAt ?? '');
   const elapsed = Number.isFinite(startedAt) ? Date.now() - startedAt : 0;
@@ -254,10 +256,10 @@ export function scheduleAssistantPreparationProgress(
       const current = await engine.workflowRuns.get(run.id);
       if (current?.status !== 'preparing') return;
       await sender.sendText(continuation.pending.chatId, text, {
-        idempotencyKey: `${run.id}:preparing`, quotedMessageId: continuation.pending.message.id
+        idempotencyKey: `${run.id}:acknowledgement`, quotedMessageId: continuation.pending.message.id
       });
     })().catch((error) => logger.warn({ error, workflowId: run.id, messageId: run.state.sourceKey }, 'Unable to send assistant preparation update'));
-  }, Math.max(0, 60_000 - elapsed));
+  }, Math.max(0, delaySeconds * 1000 - elapsed));
   return async () => { clearTimeout(timer); await progressTask; };
 }
 
@@ -339,15 +341,7 @@ async function toolContextFromPending(
     ...createCoreAssistantTools(),
     ...(context.assistantTools ?? [])
   ]);
-  const responseLocale = await context.i18n.resolveLocale({
-    message: pending.message,
-    actor: {
-      wid: actorIdentityAddress.canonicalWid,
-      identityAddress: actorIdentityAddress,
-      fromMe: false
-    },
-    scopeId: pending.scopeId
-  }).catch(() => undefined);
+  const responseLocale = await context.i18n.resolveScopeLocale(pending.scopeId).catch(() => undefined);
   const translate = responseLocale
     ? context.i18n.translator(responseLocale.locale, responseLocale.languagePackScopes)
     : undefined;
@@ -427,6 +421,7 @@ function formatAssistantConfig(config: AssistantConfig): string {
     `model.reasoningEffort=${config.model.reasoningEffort}`,
     `model.endpoint=${config.model.endpoint || 'provider default'}`,
     `acknowledgement.enabled=${config.acknowledgement.enabled}`,
+    `acknowledgement.delaySeconds=${config.acknowledgement.delaySeconds}`,
     `acknowledgement.text=${config.acknowledgement.text || 'localized default'}`,
     `failure.text=${config.failure.text || 'localized default'}`,
     `maxQuestionLength=${config.maxQuestionLength}`,
@@ -493,6 +488,12 @@ function configPatch(args: string[], current: AssistantConfig): Record<string, u
       case 'acknowledgement.text':
         acknowledgementPatch = { ...(acknowledgementPatch ?? {}), text: value };
         break;
+      case 'acknowledgement.delaySeconds': {
+        const seconds = Number(value);
+        if (!Number.isInteger(seconds) || seconds < 0 || seconds > 120) return undefined;
+        acknowledgementPatch = { ...(acknowledgementPatch ?? {}), delaySeconds: seconds };
+        break;
+      }
       case 'failure.text':
         failurePatch = { ...(failurePatch ?? {}), text: value };
         break;

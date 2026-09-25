@@ -2041,6 +2041,7 @@ async function main(): Promise<void> {
         rememberQuoteThreadMessage: rememberAssistantQuoteThreadMessageForRuntime,
         sendStatusText: async (status) => {
           await transport.sendText(status.chatId, status.text, {
+            ...(status.idempotencyKey ? { idempotencyKey: status.idempotencyKey } : {}),
             ...(status.quotePolicy ? { quotePolicy: status.quotePolicy } : {}),
             ...(status.quotedMessageId ? { quotedMessageId: status.quotedMessageId } : {}),
         ...(status.mentionedWids?.length ? { mentionedWids: status.mentionedWids } : {}),
@@ -2050,6 +2051,7 @@ async function main(): Promise<void> {
           });
         },
         resolveLocale: (localeInput) => i18n.resolveLocale(localeInput),
+        resolveScopeLocale: (scopeId) => i18n.resolveScopeLocale(scopeId),
         translateResolvedLocale: (locale) => i18n.translator(locale.locale, locale.languagePackScopes)
       },
       ...(quotedTarget ? { isQuoteReplyToBot: true } : {})
@@ -2708,6 +2710,7 @@ async function main(): Promise<void> {
           explainPermission: explainPluginPermission,
           runRegistry: assistantRunRegistry,
           resolveLocale: (localeInput) => i18n.resolveLocale(localeInput),
+          resolveScopeLocale: (scopeId) => i18n.resolveScopeLocale(scopeId),
           translateResolvedLocale: (locale) => i18n.translator(locale.locale, locale.languagePackScopes)
         }
       });

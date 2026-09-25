@@ -168,7 +168,7 @@ async function deliverTaskProposal(engine: FlowEngine, context: AssistantToolCon
   const recoveredMessageIds = await engine.recoverAssistantProposalPrompt?.(ASSISTANT_TASK_APPROVAL_PURPOSE, run.id, run.state.proposalDigest);
   const prompt = recoveredMessageIds ? { messageIds: recoveredMessageIds } : await engine.promptChoice({
     purpose: ASSISTANT_TASK_APPROVAL_PURPOSE, subjectType: 'AssistantTask', subjectId: run.id,
-    question: renderTaskProposal(context, continuation.specification),
+    question: renderTaskProposal(context, continuation),
     options: [
       { id: `confirm:${run.state.proposalDigest}`, label: taskText(context, 'confirm') },
       { id: `cancel:${run.state.proposalDigest}`, label: taskText(context, 'cancel') }
@@ -226,7 +226,15 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
     return { kind: 'continuing', text: '', history: taskContinuation(run).history };
   }
   if (run.status === 'awaiting_approval') {
-    if (Date.parse(run.state.approvalExpiresAt ?? '') > Date.now()) {
+    if (!input.workerPass && context.message.id !== run.state.sourceKey && input.question.trim()) {
+      // Invalidate the old digest before the model sees the requester's correction.
+      run.state.proposalDigest = undefined;
+      run.state.approvalExpiresAt = undefined;
+      run.state.approvedDigest = undefined;
+      run.status = 'awaiting_input';
+      if (!await store.save(run)) throw new Error('Task changed while accepting a correction');
+      await engine.cancelPromptBySubject({ purpose: ASSISTANT_TASK_APPROVAL_PURPOSE, subjectId: run.id, includeLocked: true });
+    } else if (Date.parse(run.state.approvalExpiresAt ?? '') > Date.now()) {
       if (!input.workerPass) return { kind: 'pending_approval', text: '', history: taskContinuation(run).history };
     } else {
       run.status = 'awaiting_input';
@@ -362,7 +370,6 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
             }
             continuation.specification = specification;
             continuation.preparedActions = preparedActions;
-            specification.summary += Object.keys(preparedActions).length ? '\n\n' + Object.values(preparedActions).map((node) => node.prepared!.summary).join('\n\n') : '';
             run.state.summary = specification.summary;
             run.state.continuation = clean(continuation);
             run = await store.propose(run, new Date(Date.now() + 10 * 60_000));
@@ -505,7 +512,17 @@ function taskText(context: AssistantToolContext, key: string, values: Record<str
   if (context.translate) return context.translate(name, values);
   return (assistantMessages[name] ?? name).replace(/\{(\w+)\}/g, (match, key: string) => values[key] ?? match);
 }
-function renderTaskProposal(context: AssistantToolContext, specification: Specification): string {
-  const fields = specification.steps.flatMap((step) => step.inputs.map((field) => `${field.label}: ${field.values.join(', ')}`));
-  return taskText(context, 'proposal', { summary: specification.summary, fields: fields.join('\n') });
+function renderTaskProposal(context: AssistantToolContext, continuation: Continuation): string {
+  const entries = (continuation.specification?.steps ?? []).flatMap((step) => {
+    const prepared = continuation.preparedActions?.[step.id]?.prepared;
+    return [
+      ...(prepared?.entries?.length ? prepared.entries : prepared
+        ? Object.entries(prepared.input).map(([title, value]) => ({
+          title, value: typeof value === 'string' ? value : JSON.stringify(value)
+        })) : []),
+      ...(prepared?.entries?.length ? [] : step.inputs.map((field) => ({ title: field.label, value: field.values.join(', ') })))
+    ];
+  });
+  const fields = entries.map(({ title, value }) => `*${title.replace(/[\r\n*]/g, ' ').trim()}*\n${value}`).join('\n\n');
+  return taskText(context, 'proposal', { fields });
 }

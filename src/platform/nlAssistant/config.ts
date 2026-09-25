@@ -47,7 +47,8 @@ export const assistantConfigSchema = z.object({
     allowScopeMemberMentions: z.boolean().default(false)
   }).default({}),
   acknowledgement: z.object({
-    enabled: z.boolean().default(false),
+    enabled: z.boolean().default(true),
+    delaySeconds: z.number().int().min(0).max(120).default(10),
     text: assistantMessageTemplateSchema(500).default('')
   }).default({}),
   failure: z.object({
