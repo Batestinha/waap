@@ -251,7 +251,7 @@ describe('confirmed assistant tasks', () => {
     })]);
     expect(execute).not.toHaveBeenCalled();
     expect(f.promptChoice).toHaveBeenCalledWith(expect.objectContaining({ question: expect.stringContaining('*Opções*') }));
-    expect(f.promptChoice.mock.calls[0]?.[0].question).not.toContain('Publish a crashpad count poll');
+    expect((f.promptChoice.mock.calls[0]?.[0] as { question: string }).question).not.toContain('Publish a crashpad count poll');
     const run = await f.approve();
     const pending = await f.run([call('assistant.actions.execute', action), finish], run);
     expect(pending.kind).toBe('stopped');
