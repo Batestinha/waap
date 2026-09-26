@@ -64,6 +64,8 @@ function AccountBotCard(props: {
   const { message } = App.useApp();
   const [busyAction, setBusyAction] = useState<LifecycleAction | null>(null);
   const [savingBootStart, setSavingBootStart] = useState(false);
+  const [savingAlwaysOn, setSavingAlwaysOn] = useState(false);
+  const [alwaysOnDraft, setAlwaysOnDraft] = useState<boolean | null>(null);
   const [bootStartDraft, setBootStartDraft] = useState<boolean | null>(null);
   const runtime = props.account.runtime;
   const status: BotContainerStatus = runtime?.status ?? 'not-configured';
@@ -73,10 +75,33 @@ function AccountBotCard(props: {
   const canStop = Boolean(runtime && runtime.bot.running && !locallyBusy && pendingAction !== 'stop');
   const canRestart = Boolean(runtime && runtime.bot.running && !locallyBusy && !pendingAction);
   const bootStartEnabled = bootStartDraft ?? runtime?.settings.startOnOperatorConsoleBoot ?? false;
+  const alwaysOnEnabled = alwaysOnDraft ?? runtime?.autoRecoverEnabled ?? false;
 
   useEffect(() => {
     setBootStartDraft(null);
   }, [runtime?.runtimeBindingId, runtime?.settings.startOnOperatorConsoleBoot]);
+
+  useEffect(() => {
+    setAlwaysOnDraft(null);
+  }, [runtime?.runtimeBindingId, runtime?.autoRecoverEnabled]);
+
+  const setAlwaysOn = async (enabled: boolean) => {
+    if (!runtime || savingAlwaysOn) return;
+    setSavingAlwaysOn(true);
+    setAlwaysOnDraft(enabled);
+    try {
+      await api(`/api/v1/runtimes/${encodeURIComponent(runtime.envFile)}/always-on`, {
+        method: 'PATCH', bodyJson: { enabled }
+      });
+      message.success(enabled ? 'Always on recovery enabled.' : 'Always on recovery disabled.');
+      props.onChanged();
+    } catch (error) {
+      setAlwaysOnDraft(null);
+      message.error(errorMessage(error));
+    } finally {
+      setSavingAlwaysOn(false);
+    }
+  };
 
   const requestRuntimeAction = async (action: LifecycleAction) => {
     if (!runtime || locallyBusy) {
@@ -133,8 +158,23 @@ function AccountBotCard(props: {
           <Descriptions.Item label="Env file">{runtime?.envFile ?? 'None'}</Descriptions.Item>
           <Descriptions.Item label="Endpoint">{runtime?.appBaseUrl ?? 'None'}</Descriptions.Item>
           <Descriptions.Item label="Last start">{runtime?.bot.startedAt ?? 'Never'}</Descriptions.Item>
+          <Descriptions.Item label="Desired state">{runtime?.desiredRunning ? 'Running' : 'Stopped'}</Descriptions.Item>
+          <Descriptions.Item label="Recovery">{runtime?.autoRecoverEnabled
+            ? runtime.recovery?.incident ? `Critical: ${runtime.recovery.incident}`
+              : runtime.recovery?.lastOutcome ? `${runtime.recovery.lastOutcome}${runtime.recovery.lastReason ? ` (${runtime.recovery.lastReason})` : ''}`
+              : 'Watching'
+            : 'Off'}</Descriptions.Item>
+          {runtime?.recovery?.lastAttemptAt ? <Descriptions.Item label="Last recovery attempt">{new Date(runtime.recovery.lastAttemptAt).toLocaleString()}</Descriptions.Item> : null}
         </Descriptions>
         <Space wrap className="runtime-action-row">
+          {runtime && props.lifecycleActionsAvailable ? (
+            <Space className="runtime-boot-action" size={8}>
+              <Typography.Text strong>Always on</Typography.Text>
+              <Switch checked={alwaysOnEnabled} loading={savingAlwaysOn} checkedChildren="On" unCheckedChildren="Off"
+                aria-label={`Always on recovery for ${runtimeBotLabel(props.account)}`}
+                onChange={(enabled) => void setAlwaysOn(enabled)} />
+            </Space>
+          ) : null}
           {runtime && props.lifecycleActionsAvailable ? (
             <Space className="runtime-boot-action" size={8}>
               <Typography.Text strong>Start on Operator Console boot</Typography.Text>

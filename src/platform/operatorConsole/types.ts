@@ -123,6 +123,9 @@ export interface AccountRuntimeMetadata {
 }
 
 export interface AccountRuntimeState extends AccountRuntimeMetadata {
+  autoRecoverEnabled?: boolean;
+  desiredRunning?: boolean;
+  recovery?: BotRecoveryState | null;
   whatsAppAccountDisplayName: string | null;
   whatsAppAccountWid: string | null;
   whatsAppAccountPhoneNumber: string | null;
@@ -137,6 +140,19 @@ export interface AccountRuntimeState extends AccountRuntimeMetadata {
   settings: AccountRuntimeSettings;
   bot: BotRuntimeState;
   logs: string;
+}
+
+export interface BotRecoveryState {
+  lastObservedAt?: string;
+  lastReadyAt?: string;
+  failureSince?: string;
+  lastAttemptAt?: string;
+  lastOutcome?: string;
+  lastReason?: string;
+  incidentAt?: string;
+  incident?: string;
+  health: boolean;
+  ready: boolean;
 }
 
 export interface WhatsAppSessionSummary {

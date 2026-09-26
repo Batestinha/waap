@@ -69,6 +69,7 @@ type Handler struct {
 	ValidateRelease     func(string) error
 	Bindings            BindingResolver
 	Executor            Executor
+	RecoveryStatus      func(string) (string, error)
 }
 
 func (h Handler) Handle(ctx context.Context, peerUID uint32, input io.Reader) Response {
@@ -105,6 +106,22 @@ func (h Handler) Handle(ctx context.Context, peerUID uint32, input io.Reader) Re
 	}
 	if !safeEnvFile.MatchString(envFile) {
 		response.Output = "runtime binding resolved an unsafe descriptor name"
+		return response
+	}
+	if request.Action == "status" {
+		if h.RecoveryStatus == nil {
+			response.Output = "recovery status is unavailable"
+			return response
+		}
+		output, err := h.RecoveryStatus(request.RuntimeBindingID)
+		if err != nil {
+			response.Output = bounded(err.Error())
+			return response
+		}
+		zero := 0
+		response.ExitCode = &zero
+		response.Status = "succeeded"
+		response.Output = bounded(output)
 		return response
 	}
 	exitCode, output, executeErr := h.Executor.Execute(ctx, request.Action, request.RuntimeBindingID, envFile)
@@ -152,7 +169,7 @@ func decodeRequest(input io.Reader) (Request, error) {
 	if request.SchemaVersion != RequestSchema {
 		return request, errors.New("unsupported request schema")
 	}
-	if request.Action != "start" && request.Action != "stop" && request.Action != "restart" {
+	if request.Action != "start" && request.Action != "stop" && request.Action != "restart" && request.Action != "status" {
 		return request, errors.New("action is not allowlisted")
 	}
 	if !safeBindingID.MatchString(request.RuntimeBindingID) {
@@ -219,6 +236,49 @@ func bounded(value string) string {
 
 type PostgresBindings struct {
 	DB *sql.DB
+}
+
+type RecoveryBinding struct {
+	ID                 string
+	EnvFile            string
+	HostPort           int
+	AutoRecoverEnabled bool
+	DesiredRunning     bool
+}
+
+func (p PostgresBindings) ListRecoveryBindings(ctx context.Context) ([]RecoveryBinding, error) {
+	rows, err := p.DB.QueryContext(ctx, `SELECT runtime_binding_id, env_file, host_port, auto_recover_enabled, desired_running
+FROM public.wabp_lifecycle_runtime_bindings_v1 WHERE auto_recover_enabled AND desired_running`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []RecoveryBinding
+	for rows.Next() {
+		var binding RecoveryBinding
+		if err := rows.Scan(&binding.ID, &binding.EnvFile, &binding.HostPort, &binding.AutoRecoverEnabled, &binding.DesiredRunning); err != nil {
+			return nil, err
+		}
+		if !safeBindingID.MatchString(binding.ID) || !safeEnvFile.MatchString(binding.EnvFile) || binding.HostPort < 1 || binding.HostPort > 65535 {
+			return nil, errors.New("recovery view returned an unsafe binding")
+		}
+		result = append(result, binding)
+	}
+	return result, rows.Err()
+}
+
+func (p PostgresBindings) RecoveryEligible(ctx context.Context, expected RecoveryBinding) error {
+	var current RecoveryBinding
+	err := p.DB.QueryRowContext(ctx, `SELECT runtime_binding_id, env_file, host_port, auto_recover_enabled, desired_running
+FROM public.wabp_lifecycle_runtime_bindings_v1 WHERE runtime_binding_id = $1`, expected.ID).Scan(
+		&current.ID, &current.EnvFile, &current.HostPort, &current.AutoRecoverEnabled, &current.DesiredRunning)
+	if err != nil {
+		return fmt.Errorf("recheck recovery binding: %w", err)
+	}
+	if current != expected || !current.AutoRecoverEnabled || !current.DesiredRunning {
+		return errors.New("automatic recovery canceled by changed operator intent or binding")
+	}
+	return nil
 }
 
 func (p PostgresBindings) ResolveBinding(ctx context.Context, bindingID string) (string, error) {
@@ -307,6 +367,16 @@ func (e *ReleaseExecutor) command(ctx context.Context, action, bindingID, envFil
 }
 
 func (e *ReleaseExecutor) Execute(parent context.Context, action, bindingID, envFile string) (int, string, error) {
+	return e.execute(parent, action, bindingID, envFile, nil)
+}
+
+// ExecuteRecovery revalidates operator intent while holding the same host lock
+// used by manual lifecycle actions and coordinated release changes.
+func (e *ReleaseExecutor) ExecuteRecovery(parent context.Context, bindingID, envFile string, eligible func(context.Context) error) (int, string, error) {
+	return e.execute(parent, "restart", bindingID, envFile, eligible)
+}
+
+func (e *ReleaseExecutor) execute(parent context.Context, action, bindingID, envFile string, eligible func(context.Context) error) (int, string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	timeout := e.Timeout
@@ -320,6 +390,11 @@ func (e *ReleaseExecutor) Execute(parent context.Context, action, bindingID, env
 		return 1, "", err
 	}
 	defer releaseLock()
+	if eligible != nil {
+		if err := eligible(ctx); err != nil {
+			return 1, "", err
+		}
+	}
 	command, err := e.command(ctx, action, bindingID, envFile)
 	if err != nil {
 		return 1, "", err

@@ -37,6 +37,9 @@ LockPersonality=true
 SystemCallArchitectures=native
 UMask=0077
 ReadWritePaths=/run/topomare/wabp
+StateDirectory=topomare/wabp-recovery
+StateDirectoryMode=0700
 
 [Install]
+WantedBy=multi-user.target
 Also=topomare-wabp-lifecycle.socket

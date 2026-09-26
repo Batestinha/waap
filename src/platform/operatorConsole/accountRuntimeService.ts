@@ -15,6 +15,7 @@ import type {
   WhatsAppAccountSummary,
   WhatsAppSessionSummary,
   BotRuntimeState,
+  BotRecoveryState,
   BotContainerStatus,
   BotLifecycleAction,
   BotLifecycleOperationState,
@@ -78,8 +79,7 @@ import {
 import { pluginRemovalStateSchema } from '../pluginRuntime/manager/pluginRemovalState';
 import {
   UnixLifecycleBrokerClient,
-  type LifecycleBroker,
-  type LifecycleBrokerAction
+  type LifecycleBroker
 } from './lifecycleBrokerClient';
 
 const START_ON_OPERATOR_CONSOLE_BOOT_KEY = 'START_ON_OPERATOR_CONSOLE_BOOT';
@@ -438,6 +438,9 @@ export class OperatorConsoleAccountRuntimeService {
           appBaseUrl: runtime.appBaseUrl,
           composeInfraMode: runtime.composeInfraMode,
           status: botContainerStatus(runtime.bot),
+          autoRecoverEnabled: runtime.autoRecoverEnabled,
+          desiredRunning: runtime.desiredRunning,
+          recovery: runtime.recovery,
           settings: runtime.settings,
           bot: runtime.bot
         }
@@ -609,15 +612,17 @@ export class OperatorConsoleAccountRuntimeService {
     const env = this.envForFile(envFile);
     const envMap = this.readEnvMap(envFile);
     const metadata = this.metadataFor(envFile, env, envMap);
-    const [dbConfig, names] = await Promise.all([
+    const [dbConfig, names, recovery] = await Promise.all([
       this.runtimeBindingConfig(metadata.runtimeBindingId),
-      this.accountRuntimeNames(metadata.whatsAppSessionId, metadata.runtimeBindingId, metadata.whatsAppAccountId)
+      this.accountRuntimeNames(metadata.whatsAppSessionId, metadata.runtimeBindingId, metadata.whatsAppAccountId),
+      this.recoveryStatus(metadata.runtimeBindingId)
     ]);
     const runtime = this.managed.get(envFile);
     const external = runtime?.process ? null : await this.findExternalBot(metadata, false, envFile);
     return {
       ...metadata,
       ...names,
+      recovery,
       whatsappSession: this.whatsappSessionState(metadata, envMap, dbConfig),
       settings: this.runtimeSettings(envMap, metadata.envPath, dbConfig),
       bot: {
@@ -989,6 +994,7 @@ export class OperatorConsoleAccountRuntimeService {
       }
 
       if (this.lifecycleBroker) {
+        await this.setDesiredRunning(metadata.runtimeBindingId, true);
         await this.runBrokerLifecycle(envFile, metadata, 'start');
         return;
       }
@@ -1016,13 +1022,14 @@ export class OperatorConsoleAccountRuntimeService {
 
   async stopBot(envFile: string): Promise<void> {
     this.assertKnownEnvFile(envFile);
+    const metadata = this.metadataFor(envFile, this.envForFile(envFile), this.readEnvMap(envFile));
+    if (this.lifecycleBroker) await this.setDesiredRunning(metadata.runtimeBindingId, false);
     const runtime = this.ensureRuntime(envFile);
     beginLifecycle(runtime, 'stop');
     if (this.lifecycleBroker) {
-      const envMap = this.readEnvMap(envFile);
       await this.runBrokerLifecycle(
         envFile,
-        this.metadataFor(envFile, this.envForFile(envFile), envMap),
+        metadata,
         'stop'
       );
       return;
@@ -1103,6 +1110,7 @@ export class OperatorConsoleAccountRuntimeService {
     const metadata = this.metadataFor(envFile, this.envForFile(envFile), envMap);
     this.prepareLocalAuthPermissions(envFile, metadata, envMap);
     if (this.lifecycleBroker) {
+      await this.setDesiredRunning(metadata.runtimeBindingId, true);
       await this.runBrokerLifecycle(envFile, metadata, 'restart');
       return;
     }
@@ -1655,7 +1663,7 @@ export class OperatorConsoleAccountRuntimeService {
   private async runBrokerLifecycle(
     envFile: string,
     metadata: AccountRuntimeMetadata,
-    action: LifecycleBrokerAction,
+    action: BotLifecycleAction,
     task = lifecycleFinalTask(action)
   ): Promise<number> {
     if (!this.lifecycleBroker) {
@@ -2255,6 +2263,8 @@ export class OperatorConsoleAccountRuntimeService {
   }
 
   private async accountRuntimeNames(whatsAppSessionId: string, runtimeBindingId: string, whatsAppAccountId: string): Promise<{
+    autoRecoverEnabled: boolean;
+    desiredRunning: boolean;
     whatsAppAccountId: string;
     whatsAppAccountDisplayName: string | null;
     whatsAppAccountWid: string | null;
@@ -2290,12 +2300,16 @@ export class OperatorConsoleAccountRuntimeService {
         where: { id: runtimeBindingId },
         select: {
           displayName: true,
+          autoRecoverEnabled: true,
+          desiredRunning: true,
           account: { select: { displayName: true, wid: true, phoneNumber: true } }
         }
       })
     ]);
     const phoneNumber = session?.account?.phoneNumber ?? runtimeBinding?.account.phoneNumber ?? null;
     return {
+      autoRecoverEnabled: runtimeBinding?.autoRecoverEnabled ?? false,
+      desiredRunning: runtimeBinding?.desiredRunning ?? false,
       whatsAppAccountId: session?.account?.id ?? whatsAppAccountId,
       whatsAppAccountDisplayName: session?.account?.displayName ?? runtimeBinding?.account.displayName ?? null,
       whatsAppAccountWid: session?.account?.wid ?? runtimeBinding?.account.wid ?? null,
@@ -2308,6 +2322,43 @@ export class OperatorConsoleAccountRuntimeService {
       whatsAppSessionLastReadyAt: dateString(session?.readyAt),
       runtimeBindingDisplayName: runtimeBinding?.displayName ?? null
     };
+  }
+
+  async setAutoRecoverEnabled(envFile: string, enabled: boolean): Promise<AccountRuntimeState> {
+    this.assertKnownEnvFile(envFile);
+    const metadata = this.metadataFor(envFile, this.envForFile(envFile), this.readEnvMap(envFile));
+    const observed = enabled ? await this.runtimeState(envFile) : null;
+    await this.db.runtimeBinding.update({
+      where: { id: metadata.runtimeBindingId },
+      data: {
+        autoRecoverEnabled: enabled,
+        ...(observed?.bot.running ? { desiredRunning: true } : {})
+      }
+    });
+    this.appendRuntimeLog(envFile, `Always on ${enabled ? 'enabled' : 'disabled'} by operator.`);
+    return this.runtimeState(envFile);
+  }
+
+  private async recoveryStatus(runtimeBindingId: string): Promise<BotRecoveryState | null> {
+    if (!this.lifecycleBroker) return null;
+    try {
+      const result = await this.lifecycleBroker.request('status', runtimeBindingId);
+      if (result.status !== 'succeeded') return null;
+      const value: unknown = JSON.parse(result.output);
+      if (!isRecord(value) || value.runtimeBindingId !== runtimeBindingId || value.schemaVersion !== 1
+        || typeof value.health !== 'boolean' || typeof value.ready !== 'boolean') return null;
+      for (const key of ['lastObservedAt', 'lastReadyAt', 'failureSince', 'lastAttemptAt', 'incidentAt']) {
+        if (typeof value[key] === 'string' && value[key].startsWith('0001-')) delete value[key];
+      }
+      return value as unknown as BotRecoveryState;
+    } catch { return null; }
+  }
+
+  private async setDesiredRunning(runtimeBindingId: string, desiredRunning: boolean): Promise<void> {
+    await this.db.runtimeBinding.update({
+      where: { id: runtimeBindingId },
+      data: { desiredRunning }
+    });
   }
 
   private async runtimeBindingConfig(runtimeBindingId: string): Promise<Record<string, unknown> | undefined> {

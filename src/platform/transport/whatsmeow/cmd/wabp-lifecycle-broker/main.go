@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log"
 	"net"
 	"os"
 	"os/signal"
@@ -146,25 +147,48 @@ func main() {
 		fatal("accept systemd socket: %v", err)
 	}
 	defer listener.Close()
+	bindings := lifecyclebroker.PostgresBindings{DB: database}
+	executor := &lifecyclebroker.ReleaseExecutor{
+		ReleaseRoot:       "/opt/topomare/wabp/current",
+		RuntimeConfigRoot: "/etc/topomare/wabp/runtime-bindings",
+		ManifestPath:      "/etc/topomare/wabp/release-manifest.json",
+		ManifestDigest:    manifestHash,
+		CoordinatedDigest: releaseHash,
+		RefreshRelease:    true,
+		Timeout:           20 * time.Minute,
+	}
+	recovery := &lifecyclebroker.RecoveryController{
+		Bindings: bindings,
+		Executor: executor,
+		Observer: lifecyclebroker.DockerRecoveryObserver{},
+		Logf:     log.Printf,
+	}
 	handler := lifecyclebroker.Handler{
 		ExpectedPeerUID:     62003,
 		ExpectedReleaseHash: releaseHash,
 		ValidateRelease: func(expected string) error {
 			return lifecyclebroker.ValidateConsoleRelease(expected, manifestHash)
 		},
-		Bindings: lifecyclebroker.PostgresBindings{DB: database},
-		Executor: &lifecyclebroker.ReleaseExecutor{
-			ReleaseRoot:       "/opt/topomare/wabp/current",
-			RuntimeConfigRoot: "/etc/topomare/wabp/runtime-bindings",
-			ManifestPath:      "/etc/topomare/wabp/release-manifest.json",
-			ManifestDigest:    manifestHash,
-			CoordinatedDigest: releaseHash,
-			RefreshRelease:    true,
-			Timeout:           20 * time.Minute,
-		},
+		Bindings:       bindings,
+		Executor:       executor,
+		RecoveryStatus: recovery.Status,
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	go func() {
+		ticker := time.NewTicker(10 * time.Second)
+		defer ticker.Stop()
+		for {
+			if err := recovery.Tick(ctx); err != nil && ctx.Err() == nil {
+				log.Printf("recovery observation failed: %v", err)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
 	go func() {
 		<-ctx.Done()
 		_ = listener.Close()

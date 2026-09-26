@@ -149,6 +149,9 @@ export interface ContainerRuntimeAccountState {
     appBaseUrl: string;
     composeInfraMode: 'local' | 'external';
     status: BotContainerStatus;
+    autoRecoverEnabled: boolean;
+    desiredRunning: boolean;
+    recovery: AccountRuntimeState['recovery'];
     settings: AccountRuntimeSettings;
     bot: AccountRuntimeState['bot'];
   } | null;
@@ -331,6 +334,20 @@ export interface WhatsAppAccountSummary {
 
 export interface AccountRuntimeState {
   envFile: string;
+  autoRecoverEnabled?: boolean;
+  desiredRunning?: boolean;
+  recovery?: {
+    lastObservedAt?: string;
+    lastReadyAt?: string;
+    failureSince?: string;
+    lastAttemptAt?: string;
+    lastOutcome?: string;
+    lastReason?: string;
+    incidentAt?: string;
+    incident?: string;
+    health: boolean;
+    ready: boolean;
+  } | null;
   whatsAppSessionId: string;
   runtimeBindingId: string;
   whatsAppAccountDisplayName: string | null;

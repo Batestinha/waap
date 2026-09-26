@@ -704,6 +704,17 @@ function whatsAppAccountsProvidersModule(): OperatorConsoleModule {
         await deps.accountRuntimes.stopBot(decodeURIComponent(envFile));
         return deps.accountRuntimes.runtimeState(decodeURIComponent(envFile));
       });
+      server.patch('/api/v1/runtimes/:envFile/always-on', async (request) => {
+        const { envFile } = envFileParamsSchema.parse(request.params);
+        const { enabled } = z.object({ enabled: z.boolean() }).strict().parse(request.body);
+        const state = await deps.accountRuntimes.setAutoRecoverEnabled(decodeURIComponent(envFile), enabled);
+        await deps.operations.auditOperatorConsoleControlChange({
+          auditAction: enabled ? 'operator_console.runtime.always_on_enabled' : 'operator_console.runtime.always_on_disabled',
+          controlId: 'runtime.always-on', plane: 'db-runtime-setting', storageKind: 'runtime-binding',
+          runtimeBindingId: state.runtimeBindingId, clear: !enabled, sensitive: false
+        });
+        return state;
+      });
       server.post('/api/v1/runtimes/:envFile/restart', async (request) => {
         const { envFile } = envFileParamsSchema.parse(request.params);
         await deps.accountRuntimes.restartBot(decodeURIComponent(envFile));

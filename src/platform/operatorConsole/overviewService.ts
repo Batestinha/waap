@@ -51,6 +51,7 @@ export async function operatorNotificationSnapshot(deps: OperatorConsoleOverview
   }
   if (launcher.status === 'fulfilled') {
     result.completeDomains.push('runtime', 'whatsapp');
+    result.incidents.push(...recoveryIncidents(launcher.value));
     const states = await Promise.all(launcher.value.runtimes.map(async (runtime) => {
       const connection = await deps.accountRuntimes.whatsappConnectionStatus(runtime.envFile)
         .then((value) => ({ envFile: runtime.envFile, connection: value }))
@@ -177,6 +178,7 @@ export function buildOperatorConsoleOverview(input: {
   const plugins = overviewPlugins({ ...store, skippedRuntimePlugins: [...skippedPlugins.values()] });
   const incidents = [
     ...databaseIncidents(input.database),
+    ...recoveryIncidents(input.launcher),
     ...runtimeIncidents(runtimes),
     ...whatsappAccountIncidents(input.launcher),
     ...pluginIncidents(plugins),
@@ -212,6 +214,22 @@ export function buildOperatorConsoleOverview(input: {
     incidents,
     recentActivity: input.auditEvents.map(overviewAuditEvent)
   };
+}
+
+function recoveryIncidents(launcher: LauncherState): OperatorConsoleOverviewIncident[] {
+  return launcher.runtimes.flatMap((runtime) => {
+    if (!runtime.autoRecoverEnabled || !runtime.desiredRunning || !runtime.recovery?.incident) return [];
+    return [{
+      id: `bot-recovery:${runtime.runtimeBindingId}`,
+      severity: 'critical' as const,
+      domain: 'runtime' as const,
+      title: 'Bot recovery missed its readiness target',
+      detail: runtime.recovery.incident,
+      primaryLabel: runtime.runtimeBindingDisplayName ?? runtime.runtimeBindingId,
+      referenceId: runtime.runtimeBindingId,
+      actions: [inspectAccountsAction()]
+    }];
+  });
 }
 
 function overviewRuntime(

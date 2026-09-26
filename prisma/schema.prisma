@@ -415,6 +415,8 @@ model RuntimeBinding {
   envFile                    String?                            @unique
   appPort                    Int?
   appBaseUrl                 String?
+  autoRecoverEnabled         Boolean                            @default(false)
+  desiredRunning             Boolean                            @default(false)
   createdAt                  DateTime                           @default(now())
   updatedAt                  DateTime                           @updatedAt
   firstReadyAt               DateTime?

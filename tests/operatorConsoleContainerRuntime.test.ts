@@ -11,6 +11,7 @@ import {
   OperatorConsoleAccountRuntimeService
 } from '../src/platform/operatorConsole/accountRuntimeService';
 import { OperatorConsoleOperationsService } from '../src/platform/operatorConsole/operationsService';
+import type { LifecycleBroker } from '../src/platform/operatorConsole/lifecycleBrokerClient';
 import { TRAFFIC_PRESETS } from '../src/platform/operatorConsole/trafficPolicy';
 import { officialPluginInstallation } from './officialPluginInstallationsFixture';
 import { PluginRuntimeLoader } from '../src/platform/pluginRuntime/manager/pluginRuntimeLoader';
@@ -1100,6 +1101,38 @@ describe('operator console container runtime catalog', () => {
     await expect(accountRuntimes.startBot('.env.bot-a'))
       .rejects.toThrow('Production account lifecycle requires the host lifecycle broker');
     expect(commands).toHaveLength(0);
+  });
+
+  it('records always-on intent before broker start and stop actions', async () => {
+    const db = fakeDb();
+    db.state.runtimeBindings.push({
+      id: 'binding-a', whatsAppSessionId: 'session-a', whatsAppAccountId: 'account-a',
+      envFile: '.env.bot-a', appPort: 3210, appBaseUrl: 'http://wabp-binding-a-bot:3210',
+      autoRecoverEnabled: false, desiredRunning: false
+    });
+    const calls: Array<{ action: string; desired: boolean | undefined }> = [];
+    const broker: LifecycleBroker = {
+      request: async (action, runtimeBindingId) => {
+        calls.push({ action, desired: db.state.runtimeBindings[0]?.desiredRunning });
+        return {
+          schemaVersion: 'topomare.wabp.lifecycle-result.v1', action, runtimeBindingId,
+          requestId: 'test-request', status: 'succeeded', exitCode: 0,
+          output: action === 'status' ? JSON.stringify({ schemaVersion: 1, runtimeBindingId, health: false, ready: false }) : ''
+        };
+      }
+    };
+    const { accountRuntimes } = fixtureInstances({
+      envFile: '.env.bot-a', db, lifecycleBroker: broker,
+      envText: 'WHATSAPP_SESSION_ID=session-a\nRUNTIME_BINDING_ID=binding-a\nWHATSAPP_ACCOUNT_ID=account-a\nAPP_PORT=3210\nACCOUNT_RUNTIME_HOST_PORT=3210\nWABP_BOT_NETWORK_ALIAS=wabp-binding-a-bot\nAPP_BASE_URL=http://wabp-binding-a-bot:3210\n',
+      healthResponding: async () => false
+    });
+    await accountRuntimes.setAutoRecoverEnabled('.env.bot-a', true);
+    expect(db.state.runtimeBindings[0]).toMatchObject({ autoRecoverEnabled: true, desiredRunning: false });
+    await accountRuntimes.startBot('.env.bot-a');
+    await accountRuntimes.stopBot('.env.bot-a');
+    expect(calls.filter(({ action }) => action !== 'status')).toEqual([
+      { action: 'start', desired: true }, { action: 'stop', desired: false }
+    ]);
   });
 
   it('launches named release runtimes only from the attested immutable image', async () => {
@@ -2491,6 +2524,7 @@ function fixtureInstances(input: {
   db?: ReturnType<typeof fakeDb> | undefined;
   healthResponding?: ((input: { host?: string | undefined; port: number }) => Promise<boolean>) | undefined;
   spawnProcess?: SpawnProcess;
+  lifecycleBroker?: LifecycleBroker;
 }) {
   const repoRoot = makeTempDir();
   const envFile = input.envFile ?? '.env';
@@ -2508,7 +2542,8 @@ function fixtureInstances(input: {
     accountRuntimes: new OperatorConsoleAccountRuntimeService(config, {
       db: (input.db ?? fakeDb()) as never,
       ...(input.healthResponding ? { healthResponding: input.healthResponding as never } : {}),
-      ...(input.spawnProcess ? { spawnProcess: input.spawnProcess } : {})
+      ...(input.spawnProcess ? { spawnProcess: input.spawnProcess } : {}),
+      ...(input.lifecycleBroker ? { lifecycleBroker: input.lifecycleBroker } : {})
     }),
     repoRoot
   };
@@ -2630,6 +2665,8 @@ function fakeDb(seed: {
       envFile?: string | null | undefined;
       appPort?: number | null | undefined;
       appBaseUrl?: string | null | undefined;
+      autoRecoverEnabled?: boolean | undefined;
+      desiredRunning?: boolean | undefined;
     }>;
     deletedRuntimeBindingIds: string[];
     scopes: Array<{ id: string; whatsAppAccountId: string | null; parentScopeId?: string | null | undefined }>;
@@ -2972,6 +3009,8 @@ function fakeDb(seed: {
           envFile: binding.envFile ?? null,
           appPort: binding.appPort ?? null,
           appBaseUrl: binding.appBaseUrl ?? null,
+          autoRecoverEnabled: binding.autoRecoverEnabled ?? false,
+          desiredRunning: binding.desiredRunning ?? false,
           account: account ?? { displayName: null, wid: null, phoneNumber: null }
         } : null;
       },

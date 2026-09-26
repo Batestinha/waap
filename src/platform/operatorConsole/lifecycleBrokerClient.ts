@@ -10,7 +10,7 @@ const MAX_OUTPUT_BYTES = 16 * 1024;
 // independently without rejecting a valid maximum-sized output payload.
 const MAX_RESPONSE_BYTES = 128 * 1024;
 
-export type LifecycleBrokerAction = 'start' | 'stop' | 'restart';
+export type LifecycleBrokerAction = 'start' | 'stop' | 'restart' | 'status';
 
 export interface LifecycleBrokerResponse {
   schemaVersion: 'topomare.wabp.lifecycle-result.v1';
@@ -85,7 +85,7 @@ export class UnixLifecycleBrokerClient implements LifecycleBroker {
   }
 
   async request(action: LifecycleBrokerAction, runtimeBindingId: string): Promise<LifecycleBrokerResponse> {
-    if (!['start', 'stop', 'restart'].includes(action)) {
+    if (!['start', 'stop', 'restart', 'status'].includes(action)) {
       throw new Error('Lifecycle action is not allowlisted.');
     }
     if (!SAFE_BINDING_ID.test(runtimeBindingId)) {
@@ -111,7 +111,7 @@ export class UnixLifecycleBrokerClient implements LifecycleBroker {
       };
       const timeout = setTimeout(
         () => socket.destroy(new Error('Lifecycle broker request timed out.')),
-        this.timeoutMs
+        action === 'status' ? 3000 : this.timeoutMs
       );
       timeout.unref();
       socket.on('connect', () => socket.end(`${JSON.stringify(request)}\n`));
