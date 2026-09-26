@@ -65,7 +65,7 @@ export class CommandGuard {
   private readonly access: IdentityAccessService;
   private readonly rateLimiter: ActionRateLimiter;
   private readonly scopeResolver: PluginScopeResolver;
-  private readonly pluginManager: PluginManager;
+  private readonly pluginManager: Pick<PluginManager, 'resolveConfig'>;
   private readonly privateManagedTargets: PrivateManagedTargetResolver;
   private readonly identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'>;
 
@@ -73,7 +73,8 @@ export class CommandGuard {
     private readonly db: PrismaClient = prisma,
     private readonly whatsAppAccountId: string = resolveWhatsAppAccountId(),
     private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId),
-    identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'> = new IdentityAddressService(db)
+    identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'> = new IdentityAddressService(db),
+    pluginManager?: Pick<PluginManager, 'resolveConfig'>
   ) {
     this.identityAddresses = identityAddresses;
     this.policy = new PolicyEngine(db, whatsAppAccountId, this.runtimeBindingId);
@@ -86,7 +87,7 @@ export class CommandGuard {
       this.scopeResolver,
       this.runtimeBindingId
     );
-    this.pluginManager = new PluginManager(db, [...PLUGIN_MANIFESTS, ...OFFICIAL_PLUGIN_MANIFESTS], new PrismaAuditLogger(db), {
+    this.pluginManager = pluginManager ?? new PluginManager(db, [...PLUGIN_MANIFESTS, ...OFFICIAL_PLUGIN_MANIFESTS], new PrismaAuditLogger(db), {
       whatsAppAccountId,
       runtimeBindingId: this.runtimeBindingId
     });

@@ -2,6 +2,7 @@ import { EnrollmentStatus, KnownAccessPlane, KnownAccessSourceKind, ManagementMo
 import { describe, expect, it, vi } from 'vitest';
 import { CommandGuard } from '../src/adminBot/router/commandGuard';
 import { resolveCommandMetadata } from '../src/adminBot/router/commandMetadata';
+import { PolicyEngine } from '../src/platform/governance/authz/policyEngine';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 import { IdentityAddressTestDouble, identityAddressResolution } from './identityAddressTestDouble';
 
@@ -92,6 +93,47 @@ describe('CommandGuard principal authorization', () => {
 });
 
 describe('CommandGuard permission authorization', () => {
+  it('uses the loaded plugin manager to honor scoped member creation settings', async () => {
+    const db = privateManagedDb({
+      accessRecords: [managedAccessRecord({ id: 'member', groupId: 'group-child', scopeId: 'scope-1' })],
+      groups: [managedGroup({ id: 'group-child', chatId: 'child@g.us', displayName: 'Child', scopeId: 'scope-1' })],
+      enabledScopes: ['scope-1']
+    });
+    db.groupRegistry.findMany.mockResolvedValue([
+      managedGroup({ id: 'group-child', chatId: 'child@g.us', displayName: 'Child', scopeId: 'scope-1' })
+    ]);
+    const resolveConfig = vi.fn().mockResolvedValue({ config: { allowMemberCreation: true }, sources: [] });
+    const policy = vi.spyOn(PolicyEngine.prototype, 'explainIdentity').mockImplementation(async (input) => ({
+      allowed: input.allowCurrentManagedGroupMember === true,
+      reasons: input.allowCurrentManagedGroupMember ? [] : ['No role or override grants polls.create.']
+    }));
+    try {
+      const guard = new CommandGuard(db as never, 'test-bot', 'test-bot', undefined, { resolveConfig });
+      const metadata = resolveCommandMetadata({
+        plane: 'group_operation',
+        pluginId: 'official.poll-assistant',
+        permission: 'polls.create',
+        allowCurrentManagedGroupMemberConfigPath: 'allowMemberCreation',
+        requiresManagedGroup: true,
+        requiresCurrentManagedGroupMembership: true,
+        currentManagedGroupMembershipMode: 'effective_scope',
+        mutation: 'none'
+      });
+
+      await expect(guard.authorize(groupContext(), metadata)).resolves.toMatchObject({ allowed: true });
+      expect(resolveConfig).toHaveBeenCalledWith('official.poll-assistant', 'scope-1', 'identity-user');
+      expect(policy).toHaveBeenCalledWith(expect.objectContaining({
+        action: 'polls.create',
+        allowCurrentManagedGroupMember: true
+      }));
+
+      resolveConfig.mockResolvedValue({ config: { allowMemberCreation: false }, sources: [] });
+      await expect(guard.authorize(groupContext(), metadata)).resolves.toMatchObject({ allowed: false });
+    } finally {
+      policy.mockRestore();
+    }
+  });
+
   it('allows permission-gated bot-admin commands through an active bot-admin access record', async () => {
     const db = permissionDb({
       identity: identity({ id: 'identity-admin', wid: 'admin@lid' }),
