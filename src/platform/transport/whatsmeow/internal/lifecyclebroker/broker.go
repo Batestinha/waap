@@ -241,13 +241,13 @@ type PostgresBindings struct {
 type RecoveryBinding struct {
 	ID                 string
 	EnvFile            string
-	HostPort           int
+	AppPort            int
 	AutoRecoverEnabled bool
 	DesiredRunning     bool
 }
 
 func (p PostgresBindings) ListRecoveryBindings(ctx context.Context) ([]RecoveryBinding, error) {
-	rows, err := p.DB.QueryContext(ctx, `SELECT runtime_binding_id, env_file, host_port, auto_recover_enabled, desired_running
+	rows, err := p.DB.QueryContext(ctx, `SELECT runtime_binding_id, env_file, app_port, auto_recover_enabled, desired_running
 FROM public.wabp_lifecycle_runtime_bindings_v1 WHERE auto_recover_enabled AND desired_running`)
 	if err != nil {
 		return nil, err
@@ -256,10 +256,10 @@ FROM public.wabp_lifecycle_runtime_bindings_v1 WHERE auto_recover_enabled AND de
 	var result []RecoveryBinding
 	for rows.Next() {
 		var binding RecoveryBinding
-		if err := rows.Scan(&binding.ID, &binding.EnvFile, &binding.HostPort, &binding.AutoRecoverEnabled, &binding.DesiredRunning); err != nil {
+		if err := rows.Scan(&binding.ID, &binding.EnvFile, &binding.AppPort, &binding.AutoRecoverEnabled, &binding.DesiredRunning); err != nil {
 			return nil, err
 		}
-		if !safeBindingID.MatchString(binding.ID) || !safeEnvFile.MatchString(binding.EnvFile) || binding.HostPort < 1 || binding.HostPort > 65535 {
+		if !safeBindingID.MatchString(binding.ID) || !safeEnvFile.MatchString(binding.EnvFile) || binding.AppPort < 1 || binding.AppPort > 65535 {
 			return nil, errors.New("recovery view returned an unsafe binding")
 		}
 		result = append(result, binding)
@@ -269,9 +269,9 @@ FROM public.wabp_lifecycle_runtime_bindings_v1 WHERE auto_recover_enabled AND de
 
 func (p PostgresBindings) RecoveryEligible(ctx context.Context, expected RecoveryBinding) error {
 	var current RecoveryBinding
-	err := p.DB.QueryRowContext(ctx, `SELECT runtime_binding_id, env_file, host_port, auto_recover_enabled, desired_running
+	err := p.DB.QueryRowContext(ctx, `SELECT runtime_binding_id, env_file, app_port, auto_recover_enabled, desired_running
 FROM public.wabp_lifecycle_runtime_bindings_v1 WHERE runtime_binding_id = $1`, expected.ID).Scan(
-		&current.ID, &current.EnvFile, &current.HostPort, &current.AutoRecoverEnabled, &current.DesiredRunning)
+		&current.ID, &current.EnvFile, &current.AppPort, &current.AutoRecoverEnabled, &current.DesiredRunning)
 	if err != nil {
 		return fmt.Errorf("recheck recovery binding: %w", err)
 	}

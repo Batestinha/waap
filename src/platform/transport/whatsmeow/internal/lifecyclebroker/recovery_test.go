@@ -53,7 +53,7 @@ func (f *fakeRecoveryExecutor) ExecuteRecovery(ctx context.Context, _, _ string,
 func recoveryHarness(t *testing.T) (*RecoveryController, *fakeRecoveryBindings, *fakeRecoveryObserver, *fakeRecoveryExecutor, *time.Time) {
 	t.Helper()
 	now := time.Date(2026, 9, 26, 10, 0, 0, 0, time.UTC)
-	bindings := &fakeRecoveryBindings{binding: RecoveryBinding{ID: "binding-a", EnvFile: ".env.bot-binding-a", HostPort: 3220, AutoRecoverEnabled: true, DesiredRunning: true}, eligible: true}
+	bindings := &fakeRecoveryBindings{binding: RecoveryBinding{ID: "binding-a", EnvFile: ".env.bot-binding-a", AppPort: 3000, AutoRecoverEnabled: true, DesiredRunning: true}, eligible: true}
 	observer := &fakeRecoveryObserver{observation: RecoveryObservation{ContainerID: "old", Running: false}}
 	executor := &fakeRecoveryExecutor{}
 	stateRoot := t.TempDir()
@@ -63,6 +63,24 @@ func recoveryHarness(t *testing.T) (*RecoveryController, *fakeRecoveryBindings, 
 	controller := &RecoveryController{Bindings: bindings, Observer: observer, Executor: executor, StateRoot: stateRoot, Now: func() time.Time { return now }}
 	controller.Logf = t.Logf
 	return controller, bindings, observer, executor, &now
+}
+
+func TestPublishedLoopbackPortUsesContainerApplicationPort(t *testing.T) {
+	ports := `{"3200/tcp":[{"HostIp":"127.0.0.1","HostPort":"3220"}]}`
+	port, err := publishedLoopbackPort(ports, 3200)
+	if err != nil || port != 3220 {
+		t.Fatalf("published port = %d, %v", port, err)
+	}
+	for _, invalid := range []string{
+		`{"3200/tcp":[{"HostIp":"0.0.0.0","HostPort":"3220"}]}`,
+		`{"3200/tcp":[{"HostIp":"127.0.0.1","HostPort":"0"}]}`,
+		`{"3200/tcp":[{"HostIp":"127.0.0.1","HostPort":"3220"},{"HostIp":"127.0.0.1","HostPort":"3221"}]}`,
+		`{"3000/tcp":[{"HostIp":"127.0.0.1","HostPort":"3220"}]}`,
+	} {
+		if _, err := publishedLoopbackPort(invalid, 3200); err == nil {
+			t.Fatalf("accepted unsafe publication: %s", invalid)
+		}
+	}
 }
 
 func TestRecoveryRestartsExitedBotAndSurvivesBrokerRestart(t *testing.T) {

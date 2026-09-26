@@ -338,6 +338,14 @@ func (o DockerRecoveryObserver) Observe(ctx context.Context, binding RecoveryBin
 	if !state.Running {
 		return result, nil
 	}
+	output, err = dockerOutput(ctx, "inspect", "--format", "{{json .NetworkSettings.Ports}}", ids[0])
+	if err != nil {
+		return result, err
+	}
+	port, err := publishedLoopbackPort(output, binding.AppPort)
+	if err != nil {
+		return result, err
+	}
 	client := o.Client
 	if client == nil {
 		client = &http.Client{Timeout: 2 * time.Second}
@@ -346,7 +354,7 @@ func (o DockerRecoveryObserver) Observe(ctx context.Context, binding RecoveryBin
 		name        string
 		destination *bool
 	}{{"health", &result.Health}, {"ready", &result.Ready}} {
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/%s", binding.HostPort, endpoint.name), nil)
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/%s", port, endpoint.name), nil)
 		if err != nil {
 			return result, err
 		}
@@ -357,11 +365,35 @@ func (o DockerRecoveryObserver) Observe(ctx context.Context, binding RecoveryBin
 			response.Body.Close()
 		}
 	}
-	if result.Ready { result.Health = true }
+	if result.Ready {
+		result.Health = true
+	}
 	if state.Pid > 0 {
 		readCgroupMemory(state.Pid, &result)
 	}
 	return result, nil
+}
+
+func publishedLoopbackPort(raw string, appPort int) (int, error) {
+	var bindings map[string][]struct {
+		HostIP   string `json:"HostIp"`
+		HostPort string `json:"HostPort"`
+	}
+	if err := json.Unmarshal([]byte(raw), &bindings); err != nil {
+		return 0, fmt.Errorf("decode bot published ports: %w", err)
+	}
+	if appPort < 1 || appPort > 65535 {
+		return 0, errors.New("bot application port is invalid")
+	}
+	selected := bindings[fmt.Sprintf("%d/tcp", appPort)]
+	if len(selected) != 1 || selected[0].HostIP != "127.0.0.1" {
+		return 0, errors.New("bot application port has no unique IPv4 loopback publication")
+	}
+	port, err := strconv.Atoi(selected[0].HostPort)
+	if err != nil || port < 1 || port > 65535 {
+		return 0, errors.New("bot published loopback port is invalid")
+	}
+	return port, nil
 }
 
 func dockerOutput(ctx context.Context, args ...string) (string, error) {

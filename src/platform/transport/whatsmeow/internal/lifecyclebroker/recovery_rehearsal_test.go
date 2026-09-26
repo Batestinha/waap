@@ -66,7 +66,7 @@ func TestIsolatedImageRecoveryRehearsal(t *testing.T) {
 	if !ready() {
 		t.Fatal("isolated image did not become ready")
 	}
-	bindings := &fakeRecoveryBindings{binding: RecoveryBinding{ID: "binding-a", EnvFile: ".env.bot-binding-a", HostPort: port, AutoRecoverEnabled: true, DesiredRunning: true}, eligible: true}
+	bindings := &fakeRecoveryBindings{binding: RecoveryBinding{ID: "binding-a", EnvFile: ".env.bot-binding-a", AppPort: 3000, AutoRecoverEnabled: true, DesiredRunning: true}, eligible: true}
 	root := t.TempDir()
 	if err := os.Chmod(root, 0o700); err != nil {
 		t.Fatal(err)
