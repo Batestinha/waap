@@ -409,6 +409,9 @@ function recoveryDb() {
         return cloneGroup(group);
       })
     },
+    groupCapabilitySnapshot: {
+      findFirst: vi.fn(async () => null)
+    },
     waIdentity: {
       findUnique: vi.fn(async ({ where }: { where: { id?: string; wid?: string } }) =>
         where.id ? identities.get(where.id) ?? null : identitiesByWid.get(where.wid ?? '') ?? null

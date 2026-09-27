@@ -31,10 +31,6 @@ const groupInspectionInclude = Prisma.validator<Prisma.GroupRegistryInclude>()({
       }
     }
   },
-  capabilitySnapshots: {
-    take: 1,
-    orderBy: { checkedAt: 'desc' }
-  },
   communityMetadata: true,
   communityPolicy: true
 });
@@ -259,12 +255,15 @@ export class GroupManager {
       include: groupInspectionInclude
     });
     const suppressedChatIds = await this.suppressedDiscoveryChatIds(groups.map((group) => group.chatId));
+    const visibleGroups = groups.filter((group) => !suppressedChatIds.has(group.chatId));
+    const summaries: GroupInspectionSummary[] = [];
+    // Bound concurrent point lookups so listing many groups cannot flood Prisma.
+    for (let offset = 0; offset < visibleGroups.length; offset += 8) {
+      summaries.push(...await Promise.all(visibleGroups.slice(offset, offset + 8).map((group) => this.toGroupInspectionSummary(group))));
+    }
     return {
       ok: true,
-      groups: groups
-        .filter((group) => !suppressedChatIds.has(group.chatId))
-        .map(toGroupInspectionSummary)
-        .sort(compareGroups)
+      groups: summaries.sort(compareGroups)
     };
   }
 
@@ -344,7 +343,7 @@ export class GroupManager {
       where: this.groupChatWhere(chatId),
       include: groupInspectionInclude
     });
-    return group ? toGroupInspectionSummary(group) : null;
+    return group ? this.toGroupInspectionSummary(group) : null;
   }
 
   async listIgnoredGroups(): Promise<GroupInspectionSummary[]> {
@@ -360,7 +359,7 @@ export class GroupManager {
     if (!group) {
       return { kind: 'not-found', chatId };
     }
-    const summary = toGroupInspectionSummary(group);
+    const summary = await this.toGroupInspectionSummary(group);
     if (group.enrollmentStatus === EnrollmentStatus.DISCOVERED || group.enrollmentStatus === EnrollmentStatus.ENROLLED) {
       return {
         kind: 'noop',
@@ -399,7 +398,7 @@ export class GroupManager {
     if (!group) {
       return { kind: 'not-found', chatId };
     }
-    const summary = toGroupInspectionSummary(group);
+    const summary = await this.toGroupInspectionSummary(group);
     if (group.enrollmentStatus === EnrollmentStatus.IGNORED) {
       return {
         kind: 'noop',
@@ -437,7 +436,7 @@ export class GroupManager {
     if (!group) {
       return { kind: 'not-found', chatId };
     }
-    const summary = toGroupInspectionSummary(group);
+    const summary = await this.toGroupInspectionSummary(group);
     if (group.enrollmentStatus !== EnrollmentStatus.IGNORED) {
       return {
         kind: 'noop',
@@ -683,7 +682,7 @@ export class GroupManager {
       action: 'group.registered',
       targetJson: { chatId, displayName: effectiveDisplayName }
     });
-    return toGroupInspectionSummary(group);
+    return this.toGroupInspectionSummary(group);
   }
 
   async unenrollManagedGroup(chatId: string, actorWid: string): Promise<GroupInspectionSummary | null> {
@@ -723,7 +722,7 @@ export class GroupManager {
         detachedScopeIds: previousScopeIds
       }
     });
-    return toGroupInspectionSummary(updated);
+    return this.toGroupInspectionSummary(updated);
   }
 
   async syncGroupCommunityMetadata(
@@ -960,20 +959,23 @@ export class GroupManager {
   }
 
   async refreshCapabilitySnapshots(transport: TransportAdapter): Promise<GroupCapabilityRefreshResult> {
-    const listed = await this.listGroups();
-    if (!listed.ok) {
-      return { groupCount: 0, snapshotCount: 0, failures: [{ chatId: listed.filter, message: 'Unable to resolve group filter.' }] };
-    }
-
-    const activeGroups = listed.groups.filter((group) =>
-      group.enrollmentStatus === EnrollmentStatus.DISCOVERED ||
-      group.enrollmentStatus === EnrollmentStatus.ENROLLED
-    );
+    const activeGroups = await this.db.groupRegistry.findMany({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        enrollmentStatus: { in: [EnrollmentStatus.DISCOVERED, EnrollmentStatus.ENROLLED] }
+      },
+      select: { id: true, chatId: true }
+    });
+    const suppressedChatIds = await this.suppressedDiscoveryChatIds(activeGroups.map((group) => group.chatId));
+    const visibleGroups = activeGroups.filter((group) => !suppressedChatIds.has(group.chatId));
     const failures: GroupCapabilityRefreshResult['failures'] = [];
     let snapshotCount = 0;
-    for (const group of activeGroups) {
+    for (const group of visibleGroups) {
       try {
-        await this.recordCapabilitySnapshot(group.chatId, await transport.getGroupCapabilities(group.chatId));
+        const capabilities = await transport.getGroupCapabilities(group.chatId);
+        await this.db.groupCapabilitySnapshot.create({
+          data: { groupId: group.id, ...capabilities }
+        });
         snapshotCount += 1;
       } catch (error) {
         failures.push({
@@ -983,7 +985,7 @@ export class GroupManager {
       }
     }
 
-    return { groupCount: activeGroups.length, snapshotCount, failures };
+    return { groupCount: visibleGroups.length, snapshotCount, failures };
   }
 
   private async recordCapabilitySnapshot(chatId: string, capabilities: GroupCapabilities): Promise<void> {
@@ -1758,8 +1760,23 @@ export class GroupManager {
     return {
       kind: 'updated',
       previousStatus: input.previousStatus,
-      group: toGroupInspectionSummary(group)
+      group: await this.toGroupInspectionSummary(group)
     };
+  }
+
+  private async toGroupInspectionSummary(group: GroupInspectionRecord): Promise<GroupInspectionSummary> {
+    // (groupId, checkedAt) is indexed; fetch only one row for this group.
+    const latestCapability = await this.db.groupCapabilitySnapshot.findFirst({
+      where: { groupId: group.id },
+      orderBy: { checkedAt: 'desc' },
+      select: {
+        botIsMember: true,
+        botIsAdmin: true,
+        botIsSuperAdmin: true,
+        checkedAt: true
+      }
+    });
+    return toGroupInspectionSummary(group, latestCapability);
   }
 
   private async auditCommunityPolicyMutation(
@@ -1787,8 +1804,7 @@ export class GroupManager {
   }
 }
 
-function toGroupInspectionSummary(group: GroupInspectionRecord): GroupInspectionSummary {
-  const latestCapability = group.capabilitySnapshots[0];
+function toGroupInspectionSummary(group: GroupInspectionRecord, latestCapability: GroupCapabilitySummary | null): GroupInspectionSummary {
   return {
     id: group.id,
     chatId: group.chatId,

@@ -527,6 +527,9 @@ describe('group inspection commands', () => {
       groupRegistry: {
         findMany,
         findUnique: vi.fn()
+      },
+      groupCapabilitySnapshot: {
+        findFirst: vi.fn(async () => null)
       }
     };
     const manager = new GroupManager(db as never, undefined, 'test-bot', 'test-bot');
@@ -568,6 +571,9 @@ describe('group inspection commands', () => {
       },
       groupDiscoverySuppression: {
         findMany: vi.fn(async () => [{ chatId: suppressedChatId }])
+      },
+      groupCapabilitySnapshot: {
+        findFirst: vi.fn(async () => null)
       }
     };
     const manager = new GroupManager(db as never, undefined, 'test-bot', 'test-bot');
@@ -626,6 +632,9 @@ describe('group inspection commands', () => {
       groupRegistry: {
         findMany: vi.fn(async () => records),
         findUnique: vi.fn()
+      },
+      groupCapabilitySnapshot: {
+        findFirst: vi.fn(async () => null)
       }
     };
     const manager = new GroupManager(db as never, undefined, 'test-bot', 'test-bot');
@@ -678,6 +687,9 @@ describe('group inspection commands', () => {
       groupRegistry: {
         findMany,
         findUnique: vi.fn()
+      },
+      groupCapabilitySnapshot: {
+        findFirst: vi.fn(async () => null)
       }
     };
     const manager = new GroupManager(db as never, undefined, 'test-bot', 'test-bot');
@@ -751,17 +763,19 @@ describe('group inspection commands', () => {
     const activeChatId = '120363000000000001@g.us';
     const failingChatId = '120363000000000002@g.us';
     const ignoredChatId = '120363000000000003@g.us';
+    const suppressedChatId = '120363000000000004@g.us';
     const createSnapshot = vi.fn(async () => ({}));
+    const findMany = vi.fn(async () => [
+      { id: 'active-1', chatId: activeChatId },
+      { id: 'active-2', chatId: failingChatId },
+      { id: 'active-3', chatId: suppressedChatId }
+    ]);
     const db = {
       groupRegistry: {
-        findMany: vi.fn(async () => [
-          groupRecord({ displayName: 'Active Group', chatId: activeChatId, enrollmentStatus: EnrollmentStatus.DISCOVERED }),
-          groupRecord({ displayName: 'Failing Group', chatId: failingChatId, enrollmentStatus: EnrollmentStatus.ENROLLED }),
-          groupRecord({ displayName: 'Ignored Group', chatId: ignoredChatId, enrollmentStatus: EnrollmentStatus.IGNORED })
-        ]),
-        findUnique: vi.fn(async ({ where }: { where: { runtimeBindingId_chatId?: { chatId: string } } }) => (
-          where.runtimeBindingId_chatId ? { id: `db-${where.runtimeBindingId_chatId.chatId}` } : null
-        ))
+        findMany
+      },
+      groupDiscoverySuppression: {
+        findMany: vi.fn(async () => [{ chatId: suppressedChatId }])
       },
       groupCapabilitySnapshot: {
         create: createSnapshot
@@ -785,12 +799,55 @@ describe('group inspection commands', () => {
     expect(transport.getGroupCapabilities).toHaveBeenCalledWith(activeChatId);
     expect(transport.getGroupCapabilities).toHaveBeenCalledWith(failingChatId);
     expect(transport.getGroupCapabilities).not.toHaveBeenCalledWith(ignoredChatId);
+    expect(transport.getGroupCapabilities).not.toHaveBeenCalledWith(suppressedChatId);
+    expect(findMany).toHaveBeenCalledWith({
+      where: {
+        runtimeBindingId: 'test-bot',
+        enrollmentStatus: { in: [EnrollmentStatus.DISCOVERED, EnrollmentStatus.ENROLLED] }
+      },
+      select: { id: true, chatId: true }
+    });
+    expect(db.groupDiscoverySuppression.findMany).toHaveBeenCalledWith({
+      where: {
+        runtimeBindingId: 'test-bot',
+        chatId: { in: [activeChatId, failingChatId, suppressedChatId] }
+      },
+      select: { chatId: true }
+    });
     expect(createSnapshot).toHaveBeenCalledWith({
       data: expect.objectContaining({
-        groupId: `db-${activeChatId}`,
+        groupId: 'active-1',
         botIsMember: true,
         botIsAdmin: false
       })
+    });
+  });
+
+  it('reads the latest capability through one bounded lookup for inspection', async () => {
+    const checkedAt = new Date('2026-06-10T02:00:00.000Z');
+    const group = groupRecord({ displayName: 'Active Group', chatId: GROUP_CHAT_ID, enrollmentStatus: EnrollmentStatus.ENROLLED });
+    const findFirst = vi.fn(async () => ({
+      botIsMember: true,
+      botIsAdmin: true,
+      botIsSuperAdmin: false,
+      checkedAt
+    }));
+    const db = {
+      groupRegistry: { findUnique: vi.fn(async () => group) },
+      groupCapabilitySnapshot: { findFirst }
+    };
+    const manager = new GroupManager(db as never, undefined, 'test-bot', 'test-bot');
+
+    await expect(manager.getGroupStatus(GROUP_CHAT_ID)).resolves.toMatchObject({
+      latestCapability: { botIsMember: true, botIsAdmin: true, botIsSuperAdmin: false, checkedAt }
+    });
+    expect(db.groupRegistry.findUnique).toHaveBeenCalledWith(expect.objectContaining({
+      include: expect.not.objectContaining({ capabilitySnapshots: expect.anything() })
+    }));
+    expect(findFirst).toHaveBeenCalledWith({
+      where: { groupId: group.id },
+      orderBy: { checkedAt: 'desc' },
+      select: { botIsMember: true, botIsAdmin: true, botIsSuperAdmin: true, checkedAt: true }
     });
   });
 
