@@ -1,7 +1,10 @@
+import { ArchiveBrowser, archiveCopy, type ArchiveAdapter, type ArchiveLanguage } from '@topomare/archive-ui';
+import '@topomare/archive-ui/styles.css';
+import { z } from 'zod';
 import type { ReactElement, ReactNode } from 'react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, App, Button, Card, DatePicker, Descriptions, Drawer, Form, Input, InputNumber, Modal, Select, Space, Statistic, Switch, Tag, Tabs, Tooltip, Typography } from 'antd';
-import { CheckSquare, ChevronLeft, Download, Eye, History, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { CheckSquare, ChevronLeft, Download, Eye, History, RefreshCw, Search, Settings, Trash2, X } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
@@ -12,7 +15,7 @@ import { StringListInput, type StringListInputOption } from '../../components/Sc
 import { StatusTag } from '../../components/StatusTag';
 import { asArray, asRecord, formatCell, stringValue } from '../../components/value';
 import type { ChatArchiveMessagePage, ChatArchiveState } from '../../types';
-import { api, errorMessage, withQueryParams } from '../../api/client';
+import { api, ApiError, errorMessage, withQueryParams } from '../../api/client';
 import {
   DEFAULT_ARCHIVE_CHAT_SORT,
   archiveHistoryCandidates,
@@ -55,7 +58,63 @@ const ARCHIVE_CHAT_SORT_OPTIONS: Array<{ value: ArchiveChatSort; label: string }
   { value: 'name-desc', label: 'Name Z–A' }
 ];
 
+const archiveChatPageSchema = z.object({ schemaVersion: z.literal(1), items: z.array(z.object({
+  id: z.string(), title: z.string(), kind: z.enum(['group', 'personal']), retired: z.boolean(), messageCount: z.number(),
+  firstMessageAt: z.string().nullable(), lastMessageAt: z.string().nullable()
+})), pageInfo: z.object({ nextCursor: z.string().nullable(), hasNextPage: z.boolean() }) });
+const archiveViewPageSchema = z.object({ schemaVersion: z.literal(1), html: z.string().max(50 * 1024 * 1024),
+  pageInfo: z.object({ nextCursor: z.string().nullable(), hasNextPage: z.boolean() }) });
+
 export function ArchivePage(props: RoutedPageProps): ReactElement {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId;
+  const [language, setLanguage] = useState<ArchiveLanguage>(() => navigator.language.startsWith('pt') ? 'pt' : 'en');
+  const text = archiveCopy[language];
+  const options = asRecord(props.page.rendererOptions);
+  const chatsPath = stringValue(options.chatsApiPath, '/api/v1/chat/archive/chats');
+  const viewPath = stringValue(options.viewApiPath, '/api/v1/chat/archive/view');
+  const exportPath = normalizeArchiveExportApiPath(options.exportApiPath) ?? '/api/v1/chat/archive-export';
+  const adapter = useMemo<ArchiveAdapter>(() => ({
+    async read(body, signal) {
+      if (body.op === 'catalog') return Response.json({ scopes: [{ id: runtimeBindingId, name: 'Selected bot' }], personal: { available: false } });
+      const { op, selection: _selection, presentation: _presentation, ...criteria } = body;
+      const params = { ...criteria, runtimeBindingId } as Record<string, string | number | undefined>;
+      if (op === 'export') {
+        const response = await fetch(withQueryParams(exportPath, { ...params, maxMessages: MAX_ARCHIVE_EXPORT_MESSAGES, overflowStrategy: 'reject' }),
+          { credentials: 'same-origin', cache: 'no-store', ...(signal ? { signal } : {}) });
+        if (response.status === 401) props.onAuthLost();
+        return response;
+      }
+      try {
+        const payload = await api(op === 'chats' ? withQueryParams(chatsPath, params) : withQueryParams(viewPath, params), { ...(signal ? { signal } : {}) });
+        return Response.json((op === 'chats' ? archiveChatPageSchema : archiveViewPageSchema).parse(payload));
+      } catch (cause) {
+        if (cause instanceof ApiError) { if (cause.status === 401) props.onAuthLost(); return Response.json({ error: cause.message }, { status: cause.status }); }
+        throw cause;
+      }
+    }
+  }), [runtimeBindingId, chatsPath, viewPath, exportPath, props.onAuthLost]);
+  const onNavigate = useCallback((params: URLSearchParams, state?: Record<string, unknown>) => {
+    navigate({ pathname: location.pathname, search: `?${params}`, hash: location.hash }, { state: { ...locationStateRecord(location.state), ...state } });
+  }, [navigate, location.pathname, location.hash, location.state]);
+  if (!runtimeBindingId) return <Alert type="info" showIcon message="Select a bot in the header to browse chat archive data and retention policy." />;
+  const management = new URLSearchParams(location.search).has('manage') || new URLSearchParams(location.search).get('tab') === 'policy';
+  return <>
+    <Space className="full-width" style={{ justifyContent: 'space-between', marginBottom: 16 }}>
+      {management ? <Button icon={<ChevronLeft size={16} />} onClick={() => {
+        const params = new URLSearchParams(location.search); ['manage', 'tab', 'cursor', 'authorWid', 'pageSize'].forEach(key => params.delete(key)); onNavigate(params);
+      }}>{text.back}</Button> : <Typography.Title level={3} style={{ margin: 0 }}>{text.title}</Typography.Title>}
+      <Select aria-label="Language / Idioma" value={language} onChange={setLanguage} options={[{ value: 'pt', label: 'Português' }, { value: 'en', label: 'English' }]} />
+    </Space>
+    {management ? <ArchiveManagementPage {...props} /> : <ArchiveBrowser key={runtimeBindingId} adapter={adapter} language={language} hideContext locationSearch={location.search} pageState={locationStateRecord(location.state)} onNavigate={onNavigate}
+      actions={<Button icon={<Settings size={16} />} onClick={() => { const params = new URLSearchParams(location.search); params.set('manage', 'archive'); params.delete('tab'); onNavigate(params); }}>{text.manage}</Button>}
+      onInspect={(chat, filters) => { const params = new URLSearchParams(location.search); params.set('manage', 'inspect'); params.set('tab', 'transcript'); params.set('chatId', chat.id); for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value); params.delete('cursor'); onNavigate(params); }}
+    />}
+  </>;
+}
+
+function ArchiveManagementPage(props: RoutedPageProps): ReactElement {
   const location = useLocation();
   const navigate = useNavigate();
   const currentUrlState = useMemo(() => archiveUrlState(location.search), [location.search]);
@@ -267,7 +326,7 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
               items={[
                 {
                   key: 'conversations',
-                  label: 'Conversations',
+                  label: 'Overview & history',
                   children: (
                     <Space direction="vertical" size="large" className="full-width">
                       <ArchiveSummary data={data} />

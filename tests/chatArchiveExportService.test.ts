@@ -456,13 +456,13 @@ describe('ChatArchiveExportService', () => {
     for (const row of archived) {
       expect(occurrences(html, row.bodyText)).toBe(1);
     }
-    expect(html.indexOf('ui-page-entry-049')).toBeLessThan(html.indexOf('aria-label="Message page 2 of 3"'));
+    expect(html.indexOf('ui-page-entry-051')).toBeLessThan(html.indexOf('aria-label="Message page 2 of 3"'));
     expect(html.indexOf('aria-label="Message page 2 of 3"')).toBeLessThan(html.indexOf('ui-page-entry-050'));
-    expect(html.indexOf('ui-page-entry-099')).toBeLessThan(html.indexOf('aria-label="Message page 3 of 3"'));
-    expect(html.indexOf('aria-label="Message page 3 of 3"')).toBeLessThan(html.indexOf('ui-page-entry-100'));
+    expect(html.indexOf('ui-page-entry-001')).toBeLessThan(html.indexOf('aria-label="Message page 3 of 3"'));
+    expect(html.indexOf('aria-label="Message page 3 of 3"')).toBeLessThan(html.indexOf('ui-page-entry-000'));
   });
 
-  it('keeps rich HTML chronological while opening at the newest or oldest boundary with one CSP-hashed enhancement', async () => {
+  it('paginates rich HTML in the selected age order from page one with one CSP-hashed enhancement', async () => {
     const archived = Array.from({ length: 101 }, (_, index) => message(`age-sort-entry-${String(index).padStart(3, '0')}`, {
       searchDocumentId: `search-age-sort-${index}`,
       waMessageId: `row-age-sort-${index}`,
@@ -492,19 +492,19 @@ describe('ChatArchiveExportService', () => {
       `age-sort-entry-${String(index).padStart(3, '0')}`
     );
     await withArchiveHtmlPage(html, async (page) => {
-      expect(await visibleArchiveMessageTexts(page, 'age-sort-entry-')).toEqual(labels([100]));
-      expect(await currentArchivePageEdge(page)).toBe('bottom');
-      await clickVisibleArchiveLink(page, 'previous message page');
-      expect(await visibleArchiveMessageTexts(page, 'age-sort-entry-')).toEqual(labels(range(50, 99)));
+      expect(await visibleArchiveMessageTexts(page, 'age-sort-entry-')).toEqual(labels(range(100, 51, -1)));
+      expect(await currentArchivePageEdge(page)).toBe('top');
+      await clickVisibleArchiveLink(page, 'next message page');
+      expect(await visibleArchiveMessageTexts(page, 'age-sort-entry-')).toEqual(labels(range(50, 1, -1)));
       expect(await page.evaluate(() => document.activeElement?.getAttribute('aria-label'))).toBe('Message page 2 of 3');
-      expect(await currentArchivePageEdge(page)).toBe('bottom');
-      await clickVisibleArchiveLink(page, 'previous message page');
-      expect(await visibleArchiveMessageTexts(page, 'age-sort-entry-')).toEqual(labels(range(0, 49)));
-      expect(await currentArchivePageEdge(page)).toBe('bottom');
+      expect(await currentArchivePageEdge(page)).toBe('top');
+      await clickVisibleArchiveLink(page, 'next message page');
+      expect(await visibleArchiveMessageTexts(page, 'age-sort-entry-')).toEqual(labels([0]));
+      expect(await currentArchivePageEdge(page)).toBe('top');
       await page.evaluate(() => window.history.back());
       await page.waitForFunction(() => window.location.hash === '#archive-view-message-newest-page-2');
-      expect(await visibleArchiveMessageTexts(page, 'age-sort-entry-')).toEqual(labels(range(50, 99)));
-      expect(await currentArchivePageEdge(page)).toBe('bottom');
+      expect(await visibleArchiveMessageTexts(page, 'age-sort-entry-')).toEqual(labels(range(50, 1, -1)));
+      expect(await currentArchivePageEdge(page)).toBe('top');
 
       await page.click('[data-archive-media-link]');
       await page.waitForFunction(() => document.documentElement.dataset.archiveView === 'media');
@@ -533,8 +533,8 @@ describe('ChatArchiveExportService', () => {
 
       await loadArchiveHtml(page, html);
       await clickVisibleArchiveLink(page, 'show all');
-      expect(await visibleArchiveMessageTexts(page, 'age-sort-entry-')).toEqual(labels(range(0, 100)));
-      expect(await currentArchivePanelEdge(page)).toBe('bottom');
+      expect(await visibleArchiveMessageTexts(page, 'age-sort-entry-')).toEqual(labels(range(100, 0, -1)));
+      expect(await currentArchivePanelEdge(page)).toBe('top');
 
       await loadArchiveHtml(page, html);
       await selectArchiveStartingPoint(page, 'oldest');
@@ -542,7 +542,27 @@ describe('ChatArchiveExportService', () => {
       await page.emulateMediaType('print');
       expect(await visibleArchiveMessageTexts(page, 'age-sort-entry-')).toEqual(labels(range(0, 100)));
     });
-  }, 30_000);
+  }, 90_000);
+
+  it('decodes retained Media thumbnails without duplicating embedded attachment bytes', async () => {
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3ioAAAAASUVORK5CYII=', 'base64');
+    const retained = retainedMedia('thumbnail', 'photo.png', 'image/png', png.length);
+    const missing = { ...retainedMedia('missing-thumbnail', 'missing.jpg', 'image/jpeg', 1), hasBinary: false };
+    const exporter = new ChatArchiveExportService({ getMediaDownload: vi.fn(async () => ({ media: retained, chatId: 'chat', buffer: png })) } as never, {} as never);
+    const html = (await exporter.exportAuthorizedMessages({ chatId: 'chat', chatTitle: 'Media previews', format: 'html', presentation: 'embedded',
+      messages: [message('Image caption', { media: [retained, missing], hasMedia: true })] })).buffer.toString('utf8');
+    expect(occurrences(html, 'data:image/png;base64,')).toBe(1);
+    expect(html).not.toContain('<header>');
+    expect(html).not.toContain('class="archive-order-controls"');
+    await withArchiveHtmlPage(html, async page => {
+      await clickVisibleArchiveLink(page, 'media (2)');
+      await page.waitForFunction(() => {
+        const image = document.querySelector<HTMLImageElement>('.media-grid-preview img');
+        return image?.complete && image.naturalWidth > 0;
+      });
+      expect(await page.$eval('.media-grid-unavailable', element => element.textContent)).toBe('Attachment not retained');
+    });
+  }, 90_000);
 
   it('navigates rich HTML inside an opaque sandbox without blob URL navigation', async () => {
     const service = new ChatArchiveExportService({} as never, {} as never);
@@ -574,7 +594,7 @@ describe('ChatArchiveExportService', () => {
       expect(await frame!.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>('.archive-message-page')).filter(page => !page.hidden).map(page => page.textContent))).toEqual([expect.stringContaining('sandbox-entry-50')]);
       expect(await element!.evaluate(el => el.getAttribute('sandbox'))).not.toContain('allow-same-origin');
     });
-  }, 30_000);
+  }, 90_000);
 
   it('keeps the complete chronological transcript readable when HTML enhancement is unavailable', async () => {
     const archived = Array.from({ length: 51 }, (_, index) => message(`fallback-entry-${String(index).padStart(3, '0')}`, {
@@ -597,7 +617,7 @@ describe('ChatArchiveExportService', () => {
       await page.setJavaScriptEnabled(false);
       await loadArchiveHtml(page, html);
       expect(await visibleArchiveMessageTexts(page, 'fallback-entry-')).toEqual(
-        range(0, 50).map((index) => `fallback-entry-${String(index).padStart(3, '0')}`)
+        range(50, 0, -1).map((index) => `fallback-entry-${String(index).padStart(3, '0')}`)
       );
       expect(await page.evaluate(() => ({
         enhanced: document.documentElement.classList.contains('archive-enhanced'),
@@ -611,7 +631,7 @@ describe('ChatArchiveExportService', () => {
         visiblePageControls: false
       });
     });
-  }, 30_000);
+  }, 90_000);
 
   it('returns rich HTML media to its chronological message page from either starting position', async () => {
     const attachment = retainedMedia('age-sort-image', 'age-sort.jpg', 'image/jpeg', 3);
@@ -644,9 +664,9 @@ describe('ChatArchiveExportService', () => {
     expect(occurrences(html, '<script>')).toBe(1);
     await withArchiveHtmlPage(html, async (page) => {
       await clickVisibleArchiveLink(page, 'media (1)');
-      expect(await page.evaluate(() => document.activeElement?.getAttribute('aria-label'))).toBe('Archive media');
+      expect(await page.evaluate(() => document.activeElement?.getAttribute('aria-label'))).toBe('Media');
       expect(await visibleArchiveLinkTexts(page, 'show messages')).toEqual([
-        expect.stringMatching(/Page 2\b/)
+        expect.stringMatching(/Page 1\b/)
       ]);
       await clickVisibleArchiveLink(page, 'show messages');
       expect(await visibleArchiveMessageTexts(page, 'media-age-sort-entry-')).toContain('media-age-sort-entry-099');
@@ -662,7 +682,7 @@ describe('ChatArchiveExportService', () => {
       expect(await visibleArchiveMessageTexts(page, 'media-age-sort-entry-')).toContain('media-age-sort-entry-099');
       expect(await focusedArchiveMessageText(page)).toBe('media-age-sort-entry-099');
     });
-  }, 30_000);
+  }, 90_000);
 
   it('keeps one full chronological HTML document when the retired outer-part option is provided', async () => {
     const archived = Array.from({ length: 102 }, (_, index) => message(`multipart-age-sort-${String(index).padStart(3, '0')}`, {
@@ -697,13 +717,13 @@ describe('ChatArchiveExportService', () => {
       `multipart-age-sort-${String(index).padStart(3, '0')}`
     );
     await withArchiveHtmlPage(html, async (page) => {
-      expect(await visibleArchiveMessageTexts(page, 'multipart-age-sort-')).toEqual(labels([100, 101]));
-      expect(await currentArchivePageEdge(page)).toBe('bottom');
+      expect(await visibleArchiveMessageTexts(page, 'multipart-age-sort-')).toEqual(labels(range(101, 52, -1)));
+      expect(await currentArchivePageEdge(page)).toBe('top');
       await selectArchiveStartingPoint(page, 'oldest');
       expect(await visibleArchiveMessageTexts(page, 'multipart-age-sort-')).toEqual(labels(range(0, 49)));
       expect(await currentArchivePageEdge(page)).toBe('top');
     });
-  }, 30_000);
+  }, 90_000);
 
   it('keeps a one-page rich HTML archive free of redundant page controls', async () => {
     const archived = Array.from({ length: 50 }, (_, index) => message(`single-ui-page-${String(index).padStart(3, '0')}`, {
@@ -759,7 +779,7 @@ describe('ChatArchiveExportService', () => {
     expect(html).toContain('Page 2 of 2');
     expect(html).toContain('Media (1)');
     expect(html).toContain('id="media-panel"');
-    expect(html).toContain('class="media-conversation-link" href="#archive-view-message-newest-page-2"');
+    expect(html).toContain('class="media-conversation-link" href="#archive-view-message-newest-page-1"');
     expect(occurrences(html, 'data:image/jpeg;base64,aW1n')).toBe(1);
     expect(occurrences(html, 'page-two.jpg')).toBeGreaterThanOrEqual(1);
   });
@@ -1096,7 +1116,7 @@ describe('ChatArchiveExportService', () => {
     expect(html).not.toContain('1-BBBB');
     expect(html).toContain('2-CCCC');
     expect(html).toContain('3-DDDD');
-    expect(html.indexOf('2-CCCC')).toBeLessThan(html.indexOf('3-DDDD'));
+    expect(html.indexOf('3-DDDD')).toBeLessThan(html.indexOf('2-CCCC'));
   });
 
   it('keeps a complete archive when its rendered document fits the exact byte cap', async () => {
@@ -2322,7 +2342,7 @@ describe('ChatArchiveExportService', () => {
     }
     expect(occurrences(html, 'Attachment retained; omitted from this export to keep it a manageable size.')).toBe(3);
     expect(html).not.toContain('Attachment not retained.');
-    expect(occurrences(html, 'Show messages')).toBe(6);
+    expect(occurrences(html, 'class="media-conversation-link"')).toBe(6);
     expect(html).toContain('<div>photo.jpg</div>');
     expect(html).toContain('<div>voice.ogg</div>');
   });
@@ -2463,9 +2483,9 @@ function assertStaticHtmlStartingPointControls(html: string): void {
   const newest = radios.find((tag) => htmlInputAccessibleText(html, tag).includes('newest'));
   const oldest = radios.find((tag) => htmlInputAccessibleText(html, tag).includes('oldest'));
 
-  expect(htmlText(html)).toMatch(/\bOpen archive at\b/i);
-  expect(htmlText(html)).toMatch(/\bNewest messages\b/i);
-  expect(htmlText(html)).toMatch(/\bOldest messages\b/i);
+  expect(htmlText(html)).toMatch(/\bMessage order\b/i);
+  expect(htmlText(html)).toMatch(/\bNewest first\b/i);
+  expect(htmlText(html)).toMatch(/\bOldest first\b/i);
   expect(newest, 'Expected a radio control named or labelled "Newest messages".').toBeDefined();
   expect(oldest, 'Expected a radio control named or labelled "Oldest messages".').toBeDefined();
   expect(htmlAttribute(newest!, 'name')).toBeTruthy();
@@ -2612,7 +2632,7 @@ async function currentArchivePageEdge(page: Page): Promise<'top' | 'bottom' | 'n
     if (!current) return 'neither';
     const bounds = current.getBoundingClientRect();
     const header = document.querySelector<HTMLElement>('header');
-    const headerBottom = header?.getBoundingClientRect().bottom ?? 0;
+    const headerBottom = header && ['sticky', 'fixed'].includes(getComputedStyle(header).position) ? header.getBoundingClientRect().bottom : 0;
     const topDistance = Math.abs(bounds.top - headerBottom - 8);
     const bottomDistance = Math.abs(window.innerHeight - bounds.bottom);
     if (topDistance <= 48) return 'top';

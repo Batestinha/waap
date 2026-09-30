@@ -98,10 +98,10 @@ export class ChatArchiveWebService {
     const details: ChatArchiveSearchResult[] = [];
     // Bound parallel reads while preserving chronology; serial detail queries can
     // exceed the browser export deadline long before reaching the message limit.
-    for (let offset = 0; offset < rows.length; offset += 50) {
-      details.push(...await Promise.all(rows.slice(offset, offset + 50).map(row => this.detail(row, chat, windows, base, now, request.until))));
+    for (let offset = 0; offset < rows.length; offset += 8) {
+      details.push(...await Promise.all(rows.slice(offset, offset + 8).map(row => this.detail(row, chat, windows, base, now, request.until))));
     }
-    const document = await this.options.exporter.exportAuthorizedMessages({ chatId: chat.id, chatTitle: chatMetadata(chat, windows).title, format: request.format, messages: details.map(detail => sanitizedExportMessage(detail, chat.id, now)), maxBytes: MAX_BINARY_BYTES });
+    const document = await this.options.exporter.exportAuthorizedMessages({ chatId: chat.id, chatTitle: chatMetadata(chat, windows).title, format: request.format, locale: request.locale, messages: details.map(detail => sanitizedExportMessage(detail, chat.id, now)), maxBytes: MAX_BINARY_BYTES });
     await this.assertStillAuthorized(request, windows, authorization);
     return { kind: 'binary', buffer: document.buffer, mimeType: document.mimeType, filename: document.filename };
   }
@@ -167,7 +167,7 @@ export class ChatArchiveWebService {
 
   private async chats(request: Extract<ChatArchiveWebRequest, { op: 'chats' }>, windows: Window[], base: Prisma.WaMessageSearchDocumentWhereInput) {
     const records = await this.options.db.waChat.findMany({ where: { runtimeBindingId: this.options.runtimeBindingId, chatId: { in: [...new Set(windows.map(window => window.chatId))] }, context: 'scopeId' in request.selection ? 'GROUP' : 'PRIVATE' }, select: { id: true, chatId: true, context: true, displayName: true, group: { select: { displayName: true, enrollmentStatus: true } } } });
-    const candidates = records.map(chat => ({ chat, ...chatMetadata(chat, windows) })).filter(item => !request.status || request.status === 'all' || item.retired === (request.status === 'retired'));
+    const candidates = records.filter(chat => !request.chatId || chat.id === request.chatId).map(chat => ({ chat, ...chatMetadata(chat, windows) })).filter(item => !request.status || request.status === 'all' || item.retired === (request.status === 'retired'));
     const titleMatches = request.query ? candidates.filter(item => item.title.toLocaleLowerCase().includes(request.query!.toLocaleLowerCase())).map(item => item.chat.chatId) : [];
     const where: Prisma.WaMessageSearchDocumentWhereInput = { AND: [base, { chatId: { in: candidates.map(item => item.chat.chatId) } }, ...filterPredicates({ ...request, query: undefined }), ...(request.query ? [{ OR: [{ searchText: { contains: request.query, mode: 'insensitive' as const } }, { chatId: { in: titleMatches } }] }] : [])] };
     const grouped = await this.options.db.waMessageSearchDocument.groupBy({ by: ['chatId'], where, _count: { _all: true }, _min: { timestamp: true }, _max: { timestamp: true } });
@@ -185,18 +185,26 @@ export class ChatArchiveWebService {
 
   private async messages(request: Extract<ChatArchiveWebRequest, { op: 'messages' | 'view' }>, chat: SelectedChat, windows: Window[], where: Prisma.WaMessageSearchDocumentWhereInput, now: Date, authorization?: ChatArchiveBackendAuthorization) {
     const cursor = decodeCursor(request);
-    const total = await this.options.db.waMessageSearchDocument.count({ where });
-    const rows = await this.options.db.waMessageSearchDocument.findMany({ where: { AND: [where, ...(cursor ? [{ OR: [{ timestamp: { lt: new Date(cursor.t) } }, { timestamp: new Date(cursor.t), id: { lt: cursor.id } }] }] : [])] }, select: { id: true, timestamp: true }, orderBy: [{ timestamp: 'desc' }, { id: 'desc' }], take: (request.pageSize ?? 50) + 1 });
+    const snapshot = cursor?.asOf ? new Date(cursor.asOf) : now;
+    const order = request.order ?? 'desc';
+    const seek = order === 'desc' ? 'lt' : 'gt';
+    const selectedWhere = { AND: [where, { firstArchivedAt: { lte: snapshot } }] };
+    const total = await this.options.db.waMessageSearchDocument.count({ where: selectedWhere });
+    const rows = await this.options.db.waMessageSearchDocument.findMany({ where: { AND: [selectedWhere, ...(cursor ? [{ OR: [{ paginationTimestamp: { [seek]: new Date(cursor.t) } }, { paginationTimestamp: new Date(cursor.t), id: { [seek]: cursor.id } }] }] : [])] }, select: { id: true, timestamp: true, paginationTimestamp: true }, orderBy: [{ paginationTimestamp: order }, { id: order }], take: (request.pageSize ?? 50) + 1 });
     const page = rows.slice(0, request.pageSize ?? 50);
     const base = await this.predicate(windows, now);
-    const details = await Promise.all(page.map(row => this.detail(row, chat, windows, base, now, request.until)));
-    const metadata = { schemaVersion: 1 as const, total, pageInfo: pageInfo(request, page.at(-1)?.id, page.at(-1)?.timestamp.toISOString(), rows.length > page.length) };
+    const details: ChatArchiveSearchResult[] = [];
+    for (let offset = 0; offset < page.length; offset += 8) {
+      details.push(...await Promise.all(page.slice(offset, offset + 8).map(row => this.detail(row, chat, windows, base, now, request.until))));
+    }
+    const metadata = { schemaVersion: 1 as const, total, pageInfo: pageInfo(request, page.at(-1)?.id, (page.at(-1)?.paginationTimestamp ?? page.at(-1)?.timestamp)?.toISOString(), rows.length > page.length, snapshot) };
     if (request.op === 'view') {
       // Opening history must not export the entire conversation. Reuse the exact
       // rich renderer on this authorized page, including its safe embedded media.
       const document = await this.options.exporter.exportAuthorizedMessages({
         chatId: chat.id, chatTitle: chatMetadata(chat, windows).title, format: 'html',
         messages: details.map(detail => sanitizedExportMessage(detail, chat.id, now)), maxBytes: MAX_BINARY_BYTES,
+        order, presentation: request.presentation, locale: request.locale,
       });
       await this.assertStillAuthorized(request, windows, authorization);
       return { ...metadata, html: document.buffer.toString('utf8') };
@@ -249,13 +257,20 @@ function filterPredicates(input: object): Prisma.WaMessageSearchDocumentWhereInp
   ];
 }
 function authorName(detail: ChatArchiveSearchResult): string { return detail.authorIdentity?.displayName || (detail.fromMe ? 'Topo & Maré' : 'WhatsApp'); }
-const cursorSchema = z.object({ v: z.literal(1), hash: z.string(), id: z.string().min(1).max(160), t: z.string().datetime() }).strict();
-function filterHash(request: ChatArchiveWebRequest) { const { cursor: _cursor, pageSize: _pageSize, ...rest } = request as ChatArchiveWebRequest & { cursor?: string; pageSize?: number }; return createHash('sha256').update(JSON.stringify(rest)).digest('hex'); }
+const cursorSchema = z.object({ v: z.union([z.literal(1), z.literal(2)]), asOf: z.string().datetime().optional(), hash: z.string(), id: z.string().min(1).max(160), t: z.string().datetime() }).strict();
+function filterHash(request: ChatArchiveWebRequest, legacy = false) {
+  const { cursor: _cursor, pageSize: _pageSize, ...rest } = request as ChatArchiveWebRequest & { cursor?: string; pageSize?: number };
+  if (!legacy && (rest.op === 'view' || rest.op === 'messages')) {
+    rest.order = rest.order ?? 'desc';
+    if (rest.op === 'view') { delete rest.locale; delete rest.presentation; }
+  }
+  return createHash('sha256').update(JSON.stringify(rest)).digest('hex');
+}
 function decodeCursor(request: ChatArchiveWebRequest & { cursor?: string | undefined }) {
   if (!request.cursor) return null;
-  try { const value = cursorSchema.parse(JSON.parse(Buffer.from(request.cursor, 'base64url').toString('utf8'))); if (value.hash !== filterHash(request)) throw new Error(); return value; } catch { throw new ChatArchiveWebError(400, 'invalid_cursor', 'This page reference is invalid.'); }
+  try { const value = cursorSchema.parse(JSON.parse(Buffer.from(request.cursor, 'base64url').toString('utf8'))); if (value.hash !== filterHash(request, value.v === 1)) throw new Error(); return value; } catch { throw new ChatArchiveWebError(400, 'invalid_cursor', 'This page reference is invalid.'); }
 }
-function pageInfo(request: ChatArchiveWebRequest, id: string | undefined, t: string | undefined, hasNextPage: boolean) { return { hasNextPage, nextCursor: hasNextPage && id && t ? Buffer.from(JSON.stringify({ v: 1, hash: filterHash(request), id, t })).toString('base64url') : null }; }
+function pageInfo(request: ChatArchiveWebRequest, id: string | undefined, t: string | undefined, hasNextPage: boolean, snapshot?: Date) { return { hasNextPage, nextCursor: hasNextPage && id && t ? Buffer.from(JSON.stringify({ v: 2, ...(snapshot ? { asOf: snapshot.toISOString() } : {}), hash: filterHash(request), id, t })).toString('base64url') : null }; }
 function publicObjectView(detail: ChatArchiveSearchResult): { objectView?: ChatArchiveWebMessage['objectView'] } {
   const view = detail.objectView;
   if (!view || view.kind === 'unsupported') return {};

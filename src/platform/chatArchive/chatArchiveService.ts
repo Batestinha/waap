@@ -1481,6 +1481,16 @@ export class ChatArchiveService {
     }));
   }
 
+  /** Visible, retained message counts with the same filters as the reader. */
+  async messageCountsByChat(input: ChatArchiveListMessagesInput = {}): Promise<ChatArchiveSearchHitCount[]> {
+    const where = await this.messageListWhere(input, { excludeHidden: true });
+    if (!where) return [];
+    const rows = await this.db.waMessageSearchDocument.groupBy({
+      by: ['chatId'], where, _count: { chatId: true }, orderBy: { chatId: 'asc' }
+    });
+    return rows.map(row => ({ chatId: row.chatId, count: row._count.chatId }));
+  }
+
   private async sensitiveMessageExclusion(): Promise<Prisma.WaMessageSearchDocumentWhereInput> {
     const suppressed = await this.sensitiveMessages.suppressedProviderIds();
     if (suppressed.size === 0) return {};

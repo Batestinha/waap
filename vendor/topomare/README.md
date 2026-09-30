@@ -20,3 +20,16 @@ The WABP Piwigo callback receiver imports the request, payload, receipt, and
 action schemas from this package. Do not copy those schemas into WABP or add a
 compatibility parser. Updating the contract requires a new versioned artifact,
 provenance entry, dependency path, and contract tests.
+
+## Shared archive browser
+
+`topomare-archive-ui-0.1.0.f9271b8916a6.tgz` is built from
+`packages/archive-ui` at Topomare platform commit
+`f4db6a023fe4785601323693f02cc7284f16cee0` without source changes.
+Run `npm run build --workspace @topomare/archive-ui`, then
+`npm pack --workspace @topomare/archive-ui` in that checkout. The package's
+build script copies CSS and emits a CommonJS copy export from the same
+compiled English/Portuguese catalog. Authentication and response validation
+remain in each application's adapter.
+
+SHA-256: `f9271b8916a68dac622d912646f26663cc5365c69d67c87a9a67f515bfcedf6e`.

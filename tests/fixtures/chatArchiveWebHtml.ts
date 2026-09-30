@@ -7,7 +7,7 @@ const media = { id: 'media1', mimeType: 'image/png', filename: 'photo.png', size
   retentionClass: 'INDEFINITE', storedAt: new Date('2026-09-18T10:00:00.000Z') };
 const exporter = new ChatArchiveExportService({ getMediaDownload: async () => ({ buffer: png, media }) } as never, {} as never);
 async function main() {
-  const document = await exporter.exportAuthorizedMessages({ chatId: 'chat1', chatTitle: 'Retired expedition', format: 'html', messages: [
+  const document = await exporter.exportAuthorizedMessages({ chatId: 'chat1', chatTitle: 'Retired expedition', format: 'html', presentation: 'embedded', messages: [
     { searchDocumentId: 'message1', waMessageId: 'message1', waMsgId: 'message1', chatId: 'chat1',
       authorIdentity: { identityId: 'alex', displayName: 'Alex', wids: [], lids: [], aliases: [] },
       fromMe: false, timestamp: new Date('2026-09-18T10:00:00.000Z'), messageType: 'chat', bodyText: 'Our retained conversation',

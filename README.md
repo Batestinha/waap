@@ -448,6 +448,14 @@ Manage capture from the live `chatArchive.policy` runtime setting: turn off auto
 CHAT_ARCHIVE_RETENTION_DAYS=90
 ```
 
+The operator archive and authenticated Chat Archive use the same dark browser
+from `@topomare/archive-ui`. Opening a conversation loads a bounded 50-message
+rich page, newest first at the top. First/Previous/Next and an oldest-first
+option work in both applications; switching order starts at page one. Operator
+maintenance and raw message inspection remain secondary actions. Portable HTML
+uses the same ordering and media previews. Previews reuse retained attachment
+URLs, while unavailable attachments show a clear placeholder.
+
 ## Backups And Dependency Updates
 
 Create an on-demand backup:

@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
  * Keep this script constant and data-independent. Its exact bytes are hashed
  * into both the document and HTTP Content-Security-Policy, so archived text
  * can never become executable code. The unenhanced document remains a
- * complete chronological scroll when this script is unavailable.
+ * complete ordered scroll when this script is unavailable.
  */
 export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
   'use strict';
@@ -25,13 +25,18 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
 
   const pages = Array.from(pageRoot.querySelectorAll('.archive-message-page'));
   const pageCount = Math.max(1, pages.length);
-  let state = { start: 'newest', view: 'messages', page: pageCount, showAll: false };
+  const embedded = root.dataset.archiveEmbedded === 'true';
+  const initialStart = root.dataset.archiveInitialOrder === 'asc' ? 'oldest' : 'newest';
+  let state = { start: initialStart, view: 'messages', page: 1, showAll: false };
+  const entries = Array.from(pageRoot.querySelectorAll('.archive-timeline-entry'));
+  let renderedOrder = '';
+  const entryPages = new Map();
   let initialPositionPending = true;
 
   const messageHash = (start, page) => '#archive-view-message-' + start + '-page-' + page;
   const allHash = (start) => '#archive-view-message-' + start + '-all';
   const mediaHash = (start) => '#archive-view-media-' + start;
-  const startPage = (start) => start === 'newest' ? pageCount : 1;
+  const startPage = () => 1;
 
   const stateFromHash = (hash = window.location.hash) => {
     let match = hash.match(/^#archive-view-message-(newest|oldest)-page-([0-9]+)$/);
@@ -66,12 +71,12 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
       };
     }
     if (hash === '#archive-view-message-all') {
-      return { start: 'newest', view: 'messages', page: pageCount, showAll: true };
+      return { start: initialStart, view: 'messages', page: 1, showAll: true };
     }
     if (hash === '#archive-view-media') {
       return { ...state, start: 'newest', view: 'media', showAll: false };
     }
-    return { start: 'newest', view: 'messages', page: pageCount, showAll: false };
+    return { start: initialStart, view: 'messages', page: 1, showAll: false };
   };
 
   const updateNavigation = () => {
@@ -95,17 +100,60 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
       if (!(link instanceof HTMLAnchorElement)) continue;
       const page = startPage(state.start);
       link.href = messageHash(state.start, page);
-      link.textContent = 'Return to page ' + page;
+      link.textContent = (root.dataset.archiveReturnPage || 'Return to page') + ' ' + page;
     }
     for (const link of document.querySelectorAll('.media-conversation-link')) {
       if (!(link instanceof HTMLAnchorElement)) continue;
-      const page = Math.max(1, Number(link.dataset.archivePage) || 1);
+      const page = entryPages.get(link.dataset.archiveEntry) || 1;
       link.href = messageHash(state.start, page);
-      link.textContent = ['Show', 'messages'].join(' ') + ' · Page ' + page;
+      link.textContent = (root.dataset.archiveShowMessages || 'Show messages') + ' · ' + (root.dataset.archivePageLabel || 'Page') + ' ' + page;
     }
   };
 
+  const previewObserver = typeof IntersectionObserver === 'function' ? new IntersectionObserver(items => {
+    items.forEach(item => {
+      if (item.isIntersecting && item.target instanceof HTMLVideoElement) {
+        item.target.preload = 'metadata';
+        previewObserver.unobserve(item.target);
+      }
+    });
+  }) : null;
+  for (const preview of document.querySelectorAll('[data-archive-preview-for]')) {
+    const original = document.getElementById(preview.dataset.archivePreviewFor);
+    const asset = original && original.querySelector('img, video, audio');
+    if (asset && asset.getAttribute('src')) {
+      preview.setAttribute('src', asset.getAttribute('src'));
+      // Linked clips load on Play; only already embedded clips preload a frame.
+      if (preview instanceof HTMLVideoElement && previewObserver && asset.getAttribute('src').startsWith('data:')) previewObserver.observe(preview);
+    }
+  }
+
   const render = () => {
+    if (renderedOrder !== state.start) {
+      renderedOrder = state.start;
+      const direction = state.start === 'newest' ? -1 : 1;
+      entries.sort((a, b) => direction * (Number(a.dataset.archiveTimestamp) - Number(b.dataset.archiveTimestamp)
+        || Number(a.dataset.archiveIndex) - Number(b.dataset.archiveIndex)));
+      const size = embedded ? Math.max(1, entries.length) : Number(pageRoot.dataset.pageSize) || 50;
+      pages.forEach((page, pageIndex) => {
+        const container = page.querySelector('.archive-message-page-entries');
+        if (!container) return;
+        let previousDay = '';
+        entries.slice(pageIndex * size, (pageIndex + 1) * size).forEach(entry => {
+          container.appendChild(entry);
+          const day = entry.querySelector('.day');
+          if (day instanceof HTMLElement) day.hidden = entry.dataset.archiveDay === previousDay;
+          previousDay = entry.dataset.archiveDay;
+          entryPages.set(entry.dataset.archiveIndex, pageIndex + 1);
+        });
+      });
+    }
+    const direction = state.start === 'newest' ? -1 : 1;
+    const mediaList = mediaPanel.querySelector('.media-list');
+    if (mediaList) Array.from(mediaList.querySelectorAll('.media-item')).sort((a, b) => {
+      const ai = a.querySelector('[data-archive-entry]'); const bi = b.querySelector('[data-archive-entry]');
+      return direction * (Number(ai && ai.dataset.archiveEntry) - Number(bi && bi.dataset.archiveEntry));
+    }).forEach(item => mediaList.appendChild(item));
     pages.forEach((page, index) => {
       page.hidden = state.view !== 'messages' || (!state.showAll && index + 1 !== state.page);
     });
@@ -142,11 +190,11 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
         : pages[state.page - 1] || messagesPanel;
     if (moveFocus) target.focus({ preventScroll: true });
     target.scrollIntoView({
-      block: state.view === 'messages' && state.start === 'newest' ? 'end' : 'start'
+      block: 'start'
     });
-    if (state.view === 'messages' && state.start === 'oldest') {
+    if (state.view === 'messages') {
       const header = document.querySelector('header');
-      if (header instanceof HTMLElement) {
+      if (header instanceof HTMLElement && ['sticky', 'fixed'].includes(getComputedStyle(header).position)) {
         window.scrollBy(0, -header.getBoundingClientRect().height - 8);
       }
     }

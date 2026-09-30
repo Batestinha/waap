@@ -62,11 +62,19 @@ describe('archive web service authorization', () => {
     const result = await service.read(input);
     expect(result).toMatchObject({ kind: 'json', body: { html: '<html>rich page</html>', total: 9000, pageInfo: { hasNextPage: true } } });
     expect(archive.getMessageDetail).toHaveBeenCalledTimes(2);
-    expect(db.waMessageSearchDocument.findMany).toHaveBeenCalledWith(expect.objectContaining({ take: 3, orderBy: [{ timestamp: 'desc' }, { id: 'desc' }] }));
+    expect(db.waMessageSearchDocument.findMany).toHaveBeenCalledWith(expect.objectContaining({ take: 3, orderBy: [{ paginationTimestamp: 'desc' }, { id: 'desc' }] }));
     expect(exporter.exportAuthorizedMessages).toHaveBeenCalledWith(expect.objectContaining({ format: 'html', chatId: 'retired', messages: [expect.objectContaining({ bodyText: 'newest' }), expect.objectContaining({ bodyText: 'older' })] }));
     expect(JSON.stringify(exporter.exportAuthorizedMessages.mock.calls)).not.toMatch(/111@c.us|transport-id|payloadJson/);
     const cursor = (result as { body: { pageInfo: { nextCursor: string } } }).body.pageInfo.nextCursor;
     await expect(service.read({ ...input, cursor, query: 'different' })).rejects.toMatchObject({ publicCode: 'invalid_cursor' });
+    await expect(service.read({ ...input, cursor, order: 'asc' })).rejects.toMatchObject({ publicCode: 'invalid_cursor' });
+    await service.read({ ...input, cursor, locale: 'pt-PT', presentation: 'embedded' });
+    expect(db.waMessageSearchDocument.findMany.mock.calls.at(-1)?.[0]).toMatchObject({ where: { AND: expect.arrayContaining([
+      expect.objectContaining({ AND: expect.arrayContaining([expect.objectContaining({ firstArchivedAt: expect.anything() })]) }),
+      expect.objectContaining({ OR: expect.arrayContaining([expect.objectContaining({ paginationTimestamp: { lt: expect.any(Date) } })]) })
+    ]) } });
+    await service.read({ ...input, order: 'asc' });
+    expect(db.waMessageSearchDocument.findMany.mock.calls.at(-1)?.[0]).toMatchObject({ orderBy: [{ paginationTimestamp: 'asc' }, { id: 'asc' }] });
   });
   it('rechecks access after rendering a rich page and discards it on revocation', async () => {
     const { db, exporter, service } = harness();

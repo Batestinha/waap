@@ -101,7 +101,7 @@ export function OperatorLayout(props: {
             />
             <TopContextBar pages={props.pages} activePageId={activePageId} manifest={props.manifest} />
           </Space>
-          <Space className="operator-header-actions">
+          <Space wrap className="operator-header-actions">
             {activePage?.runtimeContext === 'single-required' ? (
               <RuntimeContextControls runtimeContext={props.runtimeContext} />
             ) : null}

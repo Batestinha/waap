@@ -11,15 +11,17 @@ export const chatArchiveWebSelectionSchema = z.union([
 const base = { schemaVersion: z.literal(1), actor };
 const selected = { ...base, selection: chatArchiveWebSelectionSchema };
 const filters = { query: z.string().trim().max(300).optional(), since: date.optional(), until: date.optional() };
+const ordering = { order: z.enum(['asc', 'desc']).optional() };
+const presentation = { presentation: z.enum(['document', 'embedded']).optional(), locale: z.enum(['en', 'pt-PT']).optional() };
 const page = { pageSize: z.number().int().min(1).max(100).optional(), cursor: z.string().min(1).max(2048).optional() };
 export const chatArchiveWebRequestSchema = z.discriminatedUnion('op', [
   z.object({ ...base, op: z.literal('catalog') }).strict(),
-  z.object({ ...selected, op: z.literal('chats'), ...filters, ...page, status: z.enum(['all', 'active', 'retired']).optional() }).strict(),
-  z.object({ ...selected, op: z.literal('messages'), chatId: chatArchiveWebIdSchema, ...filters, ...page }).strict(),
-  z.object({ ...selected, op: z.literal('view'), chatId: chatArchiveWebIdSchema, ...filters, ...page }).strict(),
+  z.object({ ...selected, op: z.literal('chats'), chatId: chatArchiveWebIdSchema.optional(), ...filters, ...page, status: z.enum(['all', 'active', 'retired']).optional() }).strict(),
+  z.object({ ...selected, op: z.literal('messages'), chatId: chatArchiveWebIdSchema, ...filters, ...page, ...ordering }).strict(),
+  z.object({ ...selected, op: z.literal('view'), chatId: chatArchiveWebIdSchema, ...filters, ...page, ...ordering, ...presentation }).strict(),
   z.object({ ...selected, op: z.literal('message'), chatId: chatArchiveWebIdSchema, messageId: chatArchiveWebIdSchema }).strict(),
   z.object({ ...selected, op: z.literal('media'), chatId: chatArchiveWebIdSchema, mediaId: chatArchiveWebIdSchema }).strict(),
-  z.object({ ...selected, op: z.literal('export'), chatId: chatArchiveWebIdSchema, ...filters, format: z.enum(['html', 'pdf']) }).strict()
+  z.object({ ...selected, op: z.literal('export'), chatId: chatArchiveWebIdSchema, ...filters, locale: z.enum(['en', 'pt-PT']).optional(), format: z.enum(['html', 'pdf']) }).strict()
 ]);
 export type ChatArchiveWebRequest = z.infer<typeof chatArchiveWebRequestSchema>;
 export type ChatArchiveWebActor = ChatArchiveWebRequest['actor'];

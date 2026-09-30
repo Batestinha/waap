@@ -116,6 +116,32 @@ database('archive scope and read isolation with PostgreSQL', () => {
     await expect(f.service.read(f.request({ op: 'view', selection: { personal: true }, chatId: f.chat.id, cursor: newest.pageInfo.nextCursor }))).rejects.toMatchObject({ statusCode: 404 });
   });
 
+  it('seeks in both directions with equal timestamps and excludes later replay from an existing snapshot', async () => {
+    const f = await fixture();
+    const rows = [];
+    for (let index = 0; index < 4; index++) {
+      const row = await f.message({ text: `Stable ordering ${index}` });
+      rows.push(await db.waMessageSearchDocument.update({ where: { id: row.id }, data: { paginationTimestamp: past, firstArchivedAt: past } }));
+    }
+    const ids = rows.map(row => row.id).sort();
+    for (const order of ['asc', 'desc'] as const) {
+      const first = await f.service.read(f.request({ op: 'messages', pageSize: 2, order }));
+      if (first.kind !== 'json') throw new Error();
+      const page = chatArchiveWebMessagesSchema.parse(first.body);
+      const expected = order === 'asc' ? ids : [...ids].reverse();
+      expect(page.items.map(item => item.id)).toEqual(expected.slice(0, 2));
+      const replay = await f.message({ text: 'Later archive replay' });
+      await db.waMessageSearchDocument.update({ where: { id: replay.id }, data: { paginationTimestamp: past, firstArchivedAt: new Date('2041-01-01') } });
+      const next = await f.service.read(f.request({ op: 'messages', pageSize: 2, order, cursor: page.pageInfo.nextCursor }));
+      if (next.kind !== 'json') throw new Error();
+      const nextPage = chatArchiveWebMessagesSchema.parse(next.body);
+      expect(nextPage.total).toBe(4);
+      expect(nextPage.items.map(item => item.id)).toEqual(expected.slice(2));
+      expect(nextPage.pageInfo.hasNextPage).toBe(false);
+      await expect(f.service.read(f.request({ op: 'messages', order: order === 'asc' ? 'desc' : 'asc', cursor: page.pageInfo.nextCursor }))).rejects.toMatchObject({ statusCode: 400 });
+    }
+  });
+
   it('keeps leave and rejoin intervals separate and never broadens them during audit backfill', async () => {
     const f = await fixture();
     await db.groupRegistry.update({ where: { id: f.group.id }, data: { enrollmentStatus: 'LEFT' } });

@@ -10,7 +10,7 @@ import {
   readdir,
   stat
 } from 'node:fs/promises';
-import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 import {
   ChatContext as PrismaChatContext,
@@ -203,6 +203,7 @@ const chatArchiveBrowseInputSchema = z.object({
   limit: optionalArchiveLimitParam
 }).strict();
 const chatArchiveMessagesInputSchema = z.object({
+  order: z.enum(['asc', 'desc']).optional(),
   runtimeBindingId: requiredRuntimeBindingIdSchema,
   chatId: optionalArchiveQueryParam,
   query: optionalArchiveQueryParam,
@@ -218,6 +219,27 @@ const chatArchiveMessagesInputSchema = z.object({
   (input) => Boolean(input.chatId || input.query),
   { message: 'Choose a conversation or enter a search query.' }
 );
+const chatArchiveViewInputSchema = z.object({
+  runtimeBindingId: requiredRuntimeBindingIdSchema,
+  chatId: requiredArchiveQueryParam,
+  query: optionalArchiveQueryParam,
+  since: optionalArchiveQueryParam,
+  until: optionalArchiveQueryParam,
+  order: z.enum(['asc', 'desc']).optional(),
+  locale: z.enum(['en', 'pt-PT']).optional(),
+  pageSize: z.coerce.number().int().min(1).max(100).optional(),
+  cursor: optionalArchiveQueryParam
+}).strict();
+const chatArchiveChatsInputSchema = z.object({
+  chatId: optionalArchiveQueryParam,
+  runtimeBindingId: requiredRuntimeBindingIdSchema,
+  query: optionalArchiveQueryParam,
+  since: optionalArchiveQueryParam,
+  until: optionalArchiveQueryParam,
+  status: z.enum(['all', 'active', 'retired']).optional(),
+  pageSize: z.coerce.number().int().min(1).max(100).optional(),
+  cursor: optionalArchiveQueryParam
+}).strict();
 const chatArchiveMessageDetailInputSchema = z.object({
   runtimeBindingId: requiredRuntimeBindingIdSchema,
   chatId: requiredArchiveQueryParam,
@@ -234,6 +256,8 @@ const chatArchiveDeleteResultSchema = z.object({
   deletedChat: z.boolean()
 }).strict();
 const chatArchiveExportInputSchema = z.object({
+  query: optionalArchiveQueryParam,
+  locale: z.enum(['en', 'pt-PT']).optional(),
   runtimeBindingId: requiredRuntimeBindingIdSchema,
   chatId: requiredArchiveQueryParam,
   format: optionalArchiveQueryParam,
@@ -2735,6 +2759,74 @@ export class OperatorConsoleOperationsService {
     return { policy, chats, historyCandidates, results, database };
   }
 
+  async chatArchiveChats(input: unknown = {}) {
+    const parsed = chatArchiveChatsInputSchema.parse(input);
+    const context = await this.resolveRuntimeContext(parsed);
+    const database = await this.databaseStatus();
+    if (!database.ok) throw httpError(503, 'Chat archive storage is unavailable.');
+    const archive = this.chatArchiveForRuntime(context);
+    const dates = {
+      ...(parsed.since ? { since: parseIsoDate(parsed.since, 'since') } : {}),
+      ...(parsed.until ? { until: parseIsoDate(parsed.until, 'until') } : {})
+    };
+    if (dates.since && dates.until && dates.since >= dates.until) throw httpError(400, 'The start date must precede the end date.');
+    const [chats, counts, matches] = await Promise.all([
+      archive.listChats({ includeExpired: false }),
+      archive.messageCountsByChat(dates),
+      parsed.query ? archive.messageCountsByChat({ ...dates, query: parsed.query }) : Promise.resolve([])
+    ]);
+    const countsByChat = new Map(counts.map(row => [row.chatId, row.count]));
+    const matchesByChat = new Map(matches.map(row => [row.chatId, row.count]));
+    const items = chats.flatMap(chat => {
+      if (parsed.chatId && parsed.chatId !== chat.chatId) return [];
+      const title = chat.chatDisplayName || chat.groupDisplayName || chat.chatId;
+      const titleMatch = !parsed.query || `${title} ${chat.chatId}`.toLocaleLowerCase().includes(parsed.query.toLocaleLowerCase());
+      const count = (titleMatch ? countsByChat : matchesByChat).get(chat.chatId) ?? 0;
+      if (!count || (parsed.status === 'active' && chat.retired) || (parsed.status === 'retired' && !chat.retired)) return [];
+      return [{ id: chat.chatId, title, kind: chat.context === 'private' ? 'personal' : 'group', retired: chat.retired,
+        messageCount: count, firstMessageAt: chat.firstMessageAt?.toISOString() ?? null, lastMessageAt: chat.lastMessageAt?.toISOString() ?? null }];
+    }).sort((a, b) => (b.lastMessageAt ?? '').localeCompare(a.lastMessageAt ?? '') || b.id.localeCompare(a.id));
+    const { cursor: _cursor, ...criteria } = parsed;
+    const fingerprint = createHash('sha256').update(JSON.stringify(criteria)).digest('hex');
+    let after: { hash: string; id: string; t: string } | undefined;
+    if (parsed.cursor) {
+      try {
+        after = z.object({ hash: z.string(), id: z.string(), t: z.string() }).strict().parse(JSON.parse(Buffer.from(parsed.cursor, 'base64url').toString('utf8')));
+        if (after.hash !== fingerprint) throw new Error();
+      } catch { throw httpError(400, 'Invalid archive page cursor.'); }
+    }
+    const remaining = after ? items.filter(item => (item.lastMessageAt ?? '') < after!.t || ((item.lastMessageAt ?? '') === after!.t && item.id < after!.id)) : items;
+    const page = remaining.slice(0, parsed.pageSize ?? 50);
+    const last = page.at(-1);
+    const hasNextPage = remaining.length > page.length;
+    return { schemaVersion: 1, items: page, pageInfo: { hasNextPage,
+      nextCursor: hasNextPage && last ? Buffer.from(JSON.stringify({ hash: fingerprint, id: last.id, t: last.lastMessageAt ?? '' })).toString('base64url') : null } };
+  }
+
+  async chatArchiveView(input: unknown = {}) {
+    const parsed = chatArchiveViewInputSchema.parse(input);
+    const context = await this.resolveRuntimeContext(parsed);
+    const archive = this.chatArchiveForRuntime(context);
+    const { locale, ...pageInput } = parsed;
+    const page = await this.chatArchiveMessages(pageInput);
+    const details = [];
+    // Bound detail/asset work while retaining the selected snapshot and order.
+    for (let offset = 0; offset < page.items.length; offset += 8) {
+      details.push(...await Promise.all(page.items.slice(offset, offset + 8).map(item => archive.getMessageDetail({
+        chatId: item.chatId, searchDocumentId: item.searchDocumentId, includeExpired: false,
+        stateAsOf: new Date(Math.min(new Date(page.pageInfo.asOf).getTime(), parsed.until ? parseIsoDate(parsed.until, 'until').getTime() - 1 : Infinity))
+      }))));
+    }
+    const exporter = new ChatArchiveExportService(archive, this.chatArchiveAccessForRuntime(context));
+    const [chat] = await archive.listChats({ chatIds: [parsed.chatId], includeExpired: false });
+    const document = await exporter.exportAuthorizedMessages({
+      chatId: parsed.chatId, chatTitle: chat?.chatDisplayName || chat?.groupDisplayName || parsed.chatId,
+      format: 'html', messages: details.filter((detail): detail is NonNullable<typeof detail> => detail !== null),
+      presentation: 'embedded', order: parsed.order ?? 'desc', locale, maxBytes: 50 * 1024 * 1024
+    });
+    return { schemaVersion: 1, html: document.buffer.toString('utf8'), pageInfo: { nextCursor: page.pageInfo.nextCursor, hasNextPage: page.pageInfo.hasNextPage } };
+  }
+
   async chatArchiveMessages(input: unknown = {}) {
     const parsed: ChatArchiveMessagesInput = chatArchiveMessagesInputSchema.parse(input ?? {});
     const context = await this.resolveRuntimeContext(parsed);
@@ -2744,6 +2836,7 @@ export class OperatorConsoleOperationsService {
     }
     return this.chatArchiveForRuntime(context).listMessagePage({
       bodyPreviewCharacters: 420,
+      order: parsed.order ?? 'desc',
       ...(parsed.chatId ? { chatId: parsed.chatId } : {}),
       ...(parsed.query ? { query: parsed.query } : {}),
       ...(parsed.authorWid ? { authorWid: parsed.authorWid } : {}),
@@ -2783,6 +2876,8 @@ export class OperatorConsoleOperationsService {
       actorWid: this.operatorConsoleActorWid,
       chatId: parsed.chatId,
       format,
+      locale: parsed.locale,
+      ...(parsed.query ? { query: parsed.query } : {}),
       ...(parsed.since ? { since: parseIsoDate(parsed.since, 'since') } : {}),
       ...(parsed.until ? { until: parseIsoDate(parsed.until, 'until') } : {}),
       ...(parsed.maxMessages ? { maxMessages: parsed.maxMessages } : {}),

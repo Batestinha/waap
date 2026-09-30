@@ -1848,6 +1848,7 @@ describe('operator console', () => {
       pageInfo: { pageSize: 75, hasNextPage: true }
     });
     expect(listMessagePage).toHaveBeenCalledWith({
+      order: 'desc',
       chatId: 'group@g.us',
       bodyPreviewCharacters: 420,
       query: 'trail plans',
@@ -1867,6 +1868,7 @@ describe('operator console', () => {
       items: [expect.objectContaining({ searchDocumentId: 'search-1' })]
     });
     expect(listMessagePage).toHaveBeenNthCalledWith(2, {
+      order: 'desc',
       bodyPreviewCharacters: 420,
       query: 'trail plans',
       authorWid: 'member@lid',
@@ -5283,7 +5285,7 @@ describe('operator console', () => {
   });
 
   it('requires confirmation for dangerous operator-console actions and forwards runtime actions', async () => {
-    const operations = new OperatorConsoleOperationsService({} as never, {} as never);
+    const operations = new OperatorConsoleOperationsService({} as never, appConfig({ WHATSAPP_ACCOUNT_ID: 'docker-local' }));
 
     await expect(operations.executeOperatorConsoleAction('group.newScope', { kind: 'TEAM', name: 'Ops' })).rejects.toMatchObject({
       statusCode: 409
