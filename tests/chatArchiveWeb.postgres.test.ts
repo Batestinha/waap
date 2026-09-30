@@ -44,7 +44,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
     const buffers = new Map<string, Buffer>();
     const archive = new ChatArchiveService(db, id, { runtimeBindingId: id, mediaStore: { read: async key => buffers.get(key) ?? null, write: async () => 'unused', delete: async () => {} } });
     const exporter = new ChatArchiveExportService(archive, new ChatArchiveAccessService(db, id, id));
-    const service = new ChatArchiveWebService({ db, archive, exporter, whatsAppAccountId: id, runtimeBindingId: id, issuer, allowedScopeIds: [scope.id], now: () => now });
+    const service = new ChatArchiveWebService({ allowLegacyV1: true, installationId: 'installation', db, archive, exporter, whatsAppAccountId: id, runtimeBindingId: id, issuer, allowedScopeIds: [scope.id], now: () => now });
     const request = (extra: object) => ({ schemaVersion: 1, actor, selection: { scopeId: scope.id }, chatId: chat.id, ...extra });
     async function message(input: { chatId?: string; text: string; timestamp?: Date; waMsgId?: string; reply?: string }) {
       const waMsgId = input.waMsgId ?? randomUUID();
@@ -53,6 +53,22 @@ database('archive scope and read isolation with PostgreSQL', () => {
     }
     return { id, actor, identity, scope, membership, group, chat, buffers, service, request, message };
   }
+
+  it('uses central membership while preserving local scope, private ownership and identity boundaries', async () => {
+    const f = await fixture();
+    const other = await fixture();
+    await f.message({ text: 'central grant history' });
+    await other.message({ text: 'FOREIGN PRIVATE DATA' });
+    await db.identityAccessRecord.update({ where: { id: f.membership.id }, data: { active: false } });
+    const authorization = { installationId: 'installation', identityIds: [f.identity.id], scopeIds: [f.scope.id], expiresAt: '2040-01-01T00:05:00Z' };
+    const read = (extra: object, grants = authorization) => f.service.read({ schemaVersion: 2, request: f.request(extra), authorization: grants });
+    expect(await read({ op: 'messages' })).toMatchObject({ body: { total: 1, items: [{ text: 'central grant history' }] } });
+    await expect(read({ op: 'messages', chatId: other.chat.id })).rejects.toMatchObject({ statusCode: 404 });
+    await expect(read({ op: 'messages' }, { ...authorization, scopeIds: [other.scope.id] })).rejects.toMatchObject({ statusCode: 404 });
+    await expect(read({ op: 'messages' }, { ...authorization, identityIds: [other.identity.id] })).rejects.toMatchObject({ statusCode: 404 });
+    await db.federatedSubjectLink.updateMany({ where: { identityId: f.identity.id }, data: { revokedAt: past } });
+    await expect(read({ op: 'messages' })).rejects.toMatchObject({ statusCode: 404 });
+  });
 
   it('preserves detached/deleted history and filters later ownership before search, counts and export', async () => {
     const f = await fixture();

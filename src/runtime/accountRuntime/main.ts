@@ -834,8 +834,12 @@ async function main(): Promise<void> {
     service: new ChatArchiveWebService({ db: prisma, archive: chatArchive, exporter: chatArchiveExporter,
       whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, runtimeBindingId: config.RUNTIME_BINDING_ID,
       issuer: chatArchiveWebConfig.issuer, allowedScopeIds: chatArchiveWebConfig.allowedScopeIds,
-      currentMemberIdentityIdsForScope: freshScopeMembers
+      installationId: config.WORKSPACE_CONNECTOR_INSTALLATION_ID,
+      allowLegacyV1: process.env.TOPOMARE_CHATARCHIVE_ALLOW_LEGACY_READS === 'true',
+      ...(process.env.TOPOMARE_CHATARCHIVE_ALLOW_LEGACY_READS === 'true'
+        ? { currentMemberIdentityIdsForScope: freshScopeMembers } : {})
     }),
+    allowLegacyV1: process.env.TOPOMARE_CHATARCHIVE_ALLOW_LEGACY_READS === 'true',
     verifier: createChatArchiveWebTokenVerifier({ issuer: chatArchiveWebConfig.issuer,
       audience: CHAT_ARCHIVE_WEB_AUDIENCE, clientId: chatArchiveWebConfig.clientId })
   } : undefined;

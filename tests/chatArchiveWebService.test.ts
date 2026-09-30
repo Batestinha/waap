@@ -15,10 +15,37 @@ function harness(currentMemberIdentityIdsForScope?: (scopeId: string) => Promise
   };
   const archive = { getMessageDetail: vi.fn(), getMediaDownload: vi.fn() };
   const exporter = { exportAuthorizedMessages: vi.fn() };
-  const service = new ChatArchiveWebService({ db: db as never, archive: archive as never, exporter: exporter as never, whatsAppAccountId: 'account', runtimeBindingId: 'runtime', issuer: actor.issuer, allowedScopeIds: ['scope'], currentMemberIdentityIdsForScope });
+  const service = new ChatArchiveWebService({ allowLegacyV1: true, installationId: 'installation', db: db as never, archive: archive as never, exporter: exporter as never, whatsAppAccountId: 'account', runtimeBindingId: 'runtime', issuer: actor.issuer, allowedScopeIds: ['scope'], currentMemberIdentityIdsForScope });
   return { db, archive, exporter, service };
 }
 describe('archive web service authorization', () => {
+  it('accepts Platform scope grants without any WhatsApp participant lookup', async () => {
+    const membership = vi.fn(async () => { throw new Error('must not contact WhatsApp'); });
+    const { db, service } = harness(membership);
+    const envelope = { schemaVersion: 2, request: request({ op: 'catalog' }), authorization: {
+      installationId: 'installation', identityIds: ['identity'], scopeIds: ['scope'], expiresAt: '2099-01-01T00:00:00Z'
+    } };
+    expect(await service.read(envelope)).toMatchObject({ body: { scopes: [{ id: 'scope' }] } });
+    expect(membership).not.toHaveBeenCalled();
+    expect(db.federatedSubjectLink.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ identityId: { in: ['identity'] } }) }));
+    expect(JSON.stringify(db.scope.findMany.mock.calls)).not.toContain('accessRecords');
+    for (const authorization of [ { ...envelope.authorization, installationId: 'other' },
+      { ...envelope.authorization, expiresAt: '2000-01-01T00:00:00Z' } ]) {
+      await expect(service.read({ ...envelope, authorization })).rejects.toMatchObject({ statusCode: 503 });
+    }
+  });
+  it('rechecks local links after rendering centrally authorized history', async () => {
+    const membership = vi.fn();
+    const { db, service, exporter } = harness(membership);
+    exporter.exportAuthorizedMessages.mockImplementation(async () => {
+      db.federatedSubjectLink.findMany.mockResolvedValue([]);
+      return { buffer: Buffer.from('secret') };
+    });
+    await expect(service.read({ schemaVersion: 2, request: request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired' }),
+      authorization: { installationId: 'installation', identityIds: ['identity'], scopeIds: ['scope'], expiresAt: '2099-01-01T00:00:00Z' }
+    })).rejects.toMatchObject({ statusCode: 404 });
+    expect(membership).not.toHaveBeenCalled();
+  });
   it('renders a bounded rich page even when the conversation is too large for a full export', async () => {
     const { db, archive, exporter, service } = harness();
     const rows = ['newest', 'older', 'next'].map((id, index) => ({ id, timestamp: new Date(Date.UTC(2026, 7, 3 - index)) }));

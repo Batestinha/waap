@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { PiwigoGalleryCallbackAuthenticationError, type PiwigoGalleryCallbackPrincipal } from '../piwigoGalleryCallback/tokenVerifier';
 import { TopomareMfaWhatsappHttpError } from '../topomareMfaWhatsapp/service';
-import { TOPOMARE_BROWSER_BODY_LIMIT_BYTES, TOPOMARE_BROWSER_MEMBERSHIP_PATH, TOPOMARE_BROWSER_OTP_PATH, type TopomareBrowserRegistrationService } from './service';
+import { TOPOMARE_BROWSER_BODY_LIMIT_BYTES, TOPOMARE_BROWSER_MEMBERSHIP_PATH, TOPOMARE_BROWSER_OTP_PATH, TOPOMARE_WHATSAPP_READINESS_PATH, type TopomareBrowserRegistrationService } from './service';
 
 export function registerTopomareBrowserRegistrationRoutes(server: FastifyInstance, service: TopomareBrowserRegistrationService): void {
   void server.register(async routes => {
@@ -21,6 +21,14 @@ export function registerTopomareBrowserRegistrationRoutes(server: FastifyInstanc
       if (statusCode === 413) return reply.code(413).send({ error: 'payload_too_large' });
       if (error instanceof z.ZodError || statusCode === 400) return reply.code(400).send({ error: 'invalid_request' });
       return reply.code(503).send({ error: 'service_unavailable' });
+    });
+    routes.get(TOPOMARE_WHATSAPP_READINESS_PATH, { onRequest: async request => {
+      principals.set(request, await service.authenticate(exactHeader(request, 'authorization')));
+    } }, async request => {
+      const principal = principals.get(request);
+      if (!principal) throw new PiwigoGalleryCallbackAuthenticationError();
+      await service.assertReady(principal);
+      return { schemaVersion: 1, ready: true };
     });
     for (const path of [TOPOMARE_BROWSER_MEMBERSHIP_PATH, TOPOMARE_BROWSER_OTP_PATH]) {
       routes.post(path, { bodyLimit: TOPOMARE_BROWSER_BODY_LIMIT_BYTES, onRequest: async request => {

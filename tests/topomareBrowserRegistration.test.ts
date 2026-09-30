@@ -23,6 +23,18 @@ function fixture(scopes = [{ installationId: 'installation', scopeId: 'scope', l
 }
 
 describe('private browser registration routes', () => {
+  it.each([true, false])('checks authenticated delivery readiness without sending or reading membership (ready=%s)', async ready => {
+    const h = fixture([], ready);
+    try {
+      const url = '/v1/internal/topomare-registration/whatsapp-readiness';
+      expect((await h.server.inject({ method: 'GET', url })).statusCode).toBe(401);
+      const result = await h.server.inject({ method: 'GET', url, headers: { authorization: 'Bearer provisioner' } });
+      expect(result.statusCode).toBe(ready ? 200 : 503);
+      expect(result.headers['cache-control']).toBe('no-store');
+      expect(h.membership).not.toHaveBeenCalled();
+      expect(h.process).not.toHaveBeenCalled();
+    } finally { await h.server.close(); }
+  });
   it('rejects readiness probes when the linked transport is unavailable without reading membership or sending', async () => {
     const h = fixture([], false);
     try {

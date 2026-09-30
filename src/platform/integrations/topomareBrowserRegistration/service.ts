@@ -6,6 +6,7 @@ import { TOPOMARE_REGISTRATION_WHATSAPP_PURPOSE, TopomareMfaWhatsappHttpError, t
 
 export const TOPOMARE_BROWSER_MEMBERSHIP_PATH = '/v1/internal/topomare-registration/membership';
 export const TOPOMARE_BROWSER_OTP_PATH = '/v1/internal/topomare-registration/otp';
+export const TOPOMARE_WHATSAPP_READINESS_PATH = '/v1/internal/topomare-registration/whatsapp-readiness';
 export const TOPOMARE_BROWSER_BODY_LIMIT_BYTES = 2_048;
 const membershipRequest = z.object({ schemaVersion: z.literal(1), whatsappNumber: z.string().regex(/^\+[1-9][0-9]{6,14}$/u) }).strict();
 const otpRequest = membershipRequest.extend({

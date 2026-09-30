@@ -25,6 +25,22 @@ export type ChatArchiveWebRequest = z.infer<typeof chatArchiveWebRequestSchema>;
 export type ChatArchiveWebActor = ChatArchiveWebRequest['actor'];
 export type ChatArchiveWebSelection = z.infer<typeof chatArchiveWebSelectionSchema>;
 
+/** Private Platform-to-WABP envelope. Evidence never enters browser requests or cursors. */
+export const chatArchiveBackendAuthorizationSchema = z.object({
+  installationId: z.string().min(1).max(255).regex(/^[A-Za-z0-9._-]+$/u),
+  identityIds: z.array(z.string().min(1).max(512)).max(128),
+  scopeIds: z.array(chatArchiveWebIdSchema).max(1024),
+  expiresAt: date,
+}).strict();
+export const chatArchiveBackendRequestSchema = z.object({
+  schemaVersion: z.literal(2),
+  request: chatArchiveWebRequestSchema,
+  authorization: chatArchiveBackendAuthorizationSchema,
+}).strict();
+export type ChatArchiveBackendAuthorization = z.infer<typeof chatArchiveBackendAuthorizationSchema>;
+export type ChatArchiveBackendRequest = z.infer<typeof chatArchiveBackendRequestSchema>;
+
+
 const pageInfo = z.object({ nextCursor: z.string().nullable(), hasNextPage: z.boolean() }).strict();
 export const chatArchiveWebMediaSchema = z.object({
   id: chatArchiveWebIdSchema, mimeType: z.string(), filename: z.string().optional(), sizeBytes: z.number().int().nonnegative().optional()

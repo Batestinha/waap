@@ -3,6 +3,7 @@
 # compiled transport binaries from this exact source commit in release-build-bin.
 ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
+ARG WABP_TYPESCRIPT_HEAP_MB=1536
 USER root
 COPY package-lock.json /tmp/candidate-package-lock.json
 RUN cmp /app/package-lock.json /tmp/candidate-package-lock.json \
@@ -20,7 +21,7 @@ COPY release-build-bin/wabp-whatsmeow-daemon release-build-bin/wabp-lifecycle-br
 RUN test "$(dpkg-query -W -f='${Version}' libjemalloc2)" = 5.3.0-1 \
   && npm run prisma:generate && npm run contracts:verify && npm run plugin-sdk:build \
   && NODE_OPTIONS=--max-old-space-size=1024 npm run operator-console:build \
-  && NODE_OPTIONS=--max-old-space-size=3072 ./node_modules/.bin/tsc -p tsconfig.build.json \
+  && NODE_OPTIONS=--max-old-space-size=${WABP_TYPESCRIPT_HEAP_MB} ./node_modules/.bin/tsc -p tsconfig.build.json \
   && rm -rf /app/.cache \
   && node scripts/check-plugin-bundle.mjs --image \
   && chown -R topomare-wabp:topomare-wabp /app

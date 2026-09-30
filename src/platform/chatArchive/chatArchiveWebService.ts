@@ -5,7 +5,8 @@ import { parseCanonicalHttpsIssuer } from '../identity/clientCredentialsTokenPro
 import { IdentityAddressService } from '../identity/identityAddressService';
 import type { ChatArchiveSearchResult, ChatArchiveService } from './chatArchiveService';
 import { normalizedArchiveMediaMimeType, type ChatArchiveExportService } from './chatArchiveExportService';
-import { chatArchiveWebRequestSchema, type ChatArchiveWebActor, type ChatArchiveWebChat, type ChatArchiveWebJsonResponse, type ChatArchiveWebMessage, type ChatArchiveWebRequest, type ChatArchiveWebSelection } from './chatArchiveWebContracts';
+import { chatArchiveBackendRequestSchema, chatArchiveWebRequestSchema, type ChatArchiveBackendAuthorization, type ChatArchiveWebActor, type ChatArchiveWebChat, type ChatArchiveWebJsonResponse, type ChatArchiveWebMessage, type ChatArchiveWebRequest, type ChatArchiveWebSelection } from './chatArchiveWebContracts';
+import { logger } from '../logging/logger';
 
 const MAX_EXPORT_MESSAGES = 5_000;
 const MAX_BINARY_BYTES = 50 * 1024 * 1024;
@@ -31,6 +32,8 @@ export class ChatArchiveWebService {
     whatsAppAccountId: string; runtimeBindingId: string; issuer: string; allowedScopeIds: readonly string[];
     now?: (() => Date) | undefined;
     currentMemberIdentityIdsForScope?: ((scopeId: string) => Promise<readonly string[]>) | undefined;
+    installationId?: string | undefined;
+    allowLegacyV1?: boolean | undefined;
   }) {
     this.issuer = parseCanonicalHttpsIssuer(options.issuer);
     this.allowedScopeIds = [...new Set(options.allowedScopeIds)];
@@ -39,17 +42,39 @@ export class ChatArchiveWebService {
   }
 
   async read(raw: unknown): Promise<ChatArchiveWebResult> {
-    const request = chatArchiveWebRequestSchema.parse(raw);
+    const started = performance.now();
+    const trace = { operation: 'invalid', stage: 'contract', status: 200 };
+    try {
+      const envelope = raw && typeof raw === 'object' && 'schemaVersion' in raw && raw.schemaVersion === 2
+        ? chatArchiveBackendRequestSchema.parse(raw) : undefined;
+      if (!envelope && !this.options.allowLegacyV1) {
+        throw new ChatArchiveWebError(400, 'invalid_request', 'Platform authorization is required.');
+      }
+      const request = envelope?.request ?? chatArchiveWebRequestSchema.parse(raw);
+      trace.operation = request.op;
+      return await this.readAuthorized(request, envelope?.authorization, trace);
+    } catch (error) {
+      trace.status = error instanceof ChatArchiveWebError ? error.statusCode : error instanceof z.ZodError ? 400 : 503;
+      throw error;
+    } finally {
+      logger.info({ ...trace, durationMs: Math.round(performance.now() - started) }, 'Archive backend read completed');
+    }
+  }
+
+  private async readAuthorized(request: ChatArchiveWebRequest,
+    authorization: ChatArchiveBackendAuthorization | undefined, trace: { stage: string }): Promise<ChatArchiveWebResult> {
     const now = this.options.now?.() ?? new Date();
-    const grants = await this.grants(request.actor, now);
+    trace.stage = 'authorization';
+    const grants = await this.grants(request.actor, now, authorization);
     if (request.op === 'catalog') return { kind: 'json', body: { schemaVersion: 1, scopes: grants.scopes, personal: { available: grants.privateAddresses.length > 0 && grants.scopes.length > 0 } } };
+    trace.stage = 'archive';
     const windows = await this.windows(request.selection, grants);
     const base = await this.predicate(windows, now);
     if (request.op === 'chats') return { kind: 'json', body: await this.chats(request, windows, base) };
     const chat = await this.options.db.waChat.findFirst({ where: { id: request.chatId, runtimeBindingId: this.options.runtimeBindingId }, select: { id: true, chatId: true, context: true, displayName: true, group: { select: { displayName: true, enrollmentStatus: true } } } });
     if (!chat || !windows.some(window => window.chatId === chat.chatId) || (('scopeId' in request.selection) !== (chat.context === 'GROUP'))) throw notFound();
     const where: Prisma.WaMessageSearchDocumentWhereInput = { AND: [base, { chatId: chat.chatId }, ...filterPredicates(request)] };
-    if (request.op === 'messages' || request.op === 'view') return { kind: 'json', body: await this.messages(request, chat, windows, where, now) };
+    if (request.op === 'messages' || request.op === 'view') return { kind: 'json', body: await this.messages(request, chat, windows, where, now, authorization) };
     if (request.op === 'message') {
       const row = await this.options.db.waMessageSearchDocument.findFirst({ where: { AND: [where, { id: request.messageId }] }, select: { id: true, timestamp: true } });
       if (!row) throw notFound();
@@ -63,7 +88,7 @@ export class ChatArchiveWebService {
       const media = await this.options.archive.getMediaDownload(row.id, now);
       if (!media || media.chatId !== chat.chatId) throw notFound();
       if (media.buffer.length > MAX_BINARY_BYTES) throw new ChatArchiveWebError(413, 'media_too_large', 'This file is too large for a browser download.');
-      await this.assertStillAuthorized(request, windows);
+      await this.assertStillAuthorized(request, windows, authorization);
       return { kind: 'binary', buffer: media.buffer, mimeType: normalizedArchiveMediaMimeType(media.media.mimeType), filename: media.media.filename || 'archive-file' };
     }
     const count = await this.options.db.waMessageSearchDocument.count({ where });
@@ -77,16 +102,22 @@ export class ChatArchiveWebService {
       details.push(...await Promise.all(rows.slice(offset, offset + 50).map(row => this.detail(row, chat, windows, base, now, request.until))));
     }
     const document = await this.options.exporter.exportAuthorizedMessages({ chatId: chat.id, chatTitle: chatMetadata(chat, windows).title, format: request.format, messages: details.map(detail => sanitizedExportMessage(detail, chat.id, now)), maxBytes: MAX_BINARY_BYTES });
-    await this.assertStillAuthorized(request, windows);
+    await this.assertStillAuthorized(request, windows, authorization);
     return { kind: 'binary', buffer: document.buffer, mimeType: document.mimeType, filename: document.filename };
   }
 
-  private async grants(actor: ChatArchiveWebActor, now: Date): Promise<Grants> {
+  private async grants(actor: ChatArchiveWebActor, now: Date,
+    authorization?: ChatArchiveBackendAuthorization): Promise<Grants> {
+    if (authorization && (authorization.installationId !== this.options.installationId
+      || new Date(authorization.expiresAt).getTime() < now.getTime())) {
+      throw new ChatArchiveWebError(503, 'authorization_unavailable', 'Archive membership evidence is unavailable.');
+    }
     if (actor.issuer !== this.issuer) return { scopes: [], privateAddresses: [] };
-    const links = await this.options.db.federatedSubjectLink.findMany({ where: { ...actor, revokedAt: null, verifiedAt: { lte: now } }, select: { identityId: true } });
+    const links = await this.options.db.federatedSubjectLink.findMany({ where: { ...actor, revokedAt: null, verifiedAt: { lte: now },
+      ...(authorization ? { identityId: { in: authorization.identityIds } } : {}) }, select: { identityId: true } });
     if (!links.length) return { scopes: [], privateAddresses: [] };
     const scopes = await this.options.db.scope.findMany({ where: {
-      id: { in: this.allowedScopeIds }, whatsAppAccountId: this.options.whatsAppAccountId, kind: { not: 'GLOBAL' },
+      id: { in: authorization ? this.allowedScopeIds.filter(id => authorization.scopeIds.includes(id)) : this.allowedScopeIds }, whatsAppAccountId: this.options.whatsAppAccountId, kind: { not: 'GLOBAL' },
       pluginInstances: { some: { pluginId: 'official.workspace-connector', enabled: true } },
       groups: {
         some: {
@@ -94,21 +125,21 @@ export class ChatArchiveWebService {
             is: {
               runtimeBindingId: this.options.runtimeBindingId,
               enrollmentStatus: 'ENROLLED',
-              accessRecords: {
+              ...(!authorization ? { accessRecords: {
                 some: {
                   runtimeBindingId: this.options.runtimeBindingId,
                   identityId: { in: links.map(link => link.identityId) },
                   active: true,
                   sourceKind: { in: ['MANAGED_GROUP_ADMIN', 'MANAGED_GROUP_MEMBER'] }
                 }
-              }
+              } } : {})
             }
           }
         }
       }
     }, select: { id: true, name: true }, orderBy: [{ name: 'asc' }, { id: 'asc' }] });
     const privateAddresses = [...new Set((await Promise.all(links.map(link => this.identityAddresses.privateArchiveChatIds(link.identityId)))).flat())];
-    if (!this.options.currentMemberIdentityIdsForScope) return { scopes, privateAddresses };
+    if (authorization || !this.options.currentMemberIdentityIdsForScope) return { scopes, privateAddresses };
     const identities = new Set(links.map(link => link.identityId));
     const current = await Promise.all(scopes.map(async scope => ({ scope, members: await this.options.currentMemberIdentityIdsForScope!(scope.id) })));
     return { scopes: current.filter(item => item.members.some(id => identities.has(id))).map(item => item.scope), privateAddresses };
@@ -152,7 +183,7 @@ export class ChatArchiveWebService {
     return { schemaVersion: 1 as const, items: page, pageInfo: pageInfo(request, page.at(-1)?.id, page.at(-1)?.lastMessageAt ?? undefined, remaining.length > page.length) };
   }
 
-  private async messages(request: Extract<ChatArchiveWebRequest, { op: 'messages' | 'view' }>, chat: SelectedChat, windows: Window[], where: Prisma.WaMessageSearchDocumentWhereInput, now: Date) {
+  private async messages(request: Extract<ChatArchiveWebRequest, { op: 'messages' | 'view' }>, chat: SelectedChat, windows: Window[], where: Prisma.WaMessageSearchDocumentWhereInput, now: Date, authorization?: ChatArchiveBackendAuthorization) {
     const cursor = decodeCursor(request);
     const total = await this.options.db.waMessageSearchDocument.count({ where });
     const rows = await this.options.db.waMessageSearchDocument.findMany({ where: { AND: [where, ...(cursor ? [{ OR: [{ timestamp: { lt: new Date(cursor.t) } }, { timestamp: new Date(cursor.t), id: { lt: cursor.id } }] }] : [])] }, select: { id: true, timestamp: true }, orderBy: [{ timestamp: 'desc' }, { id: 'desc' }], take: (request.pageSize ?? 50) + 1 });
@@ -167,7 +198,7 @@ export class ChatArchiveWebService {
         chatId: chat.id, chatTitle: chatMetadata(chat, windows).title, format: 'html',
         messages: details.map(detail => sanitizedExportMessage(detail, chat.id, now)), maxBytes: MAX_BINARY_BYTES,
       });
-      await this.assertStillAuthorized(request, windows);
+      await this.assertStillAuthorized(request, windows, authorization);
       return { ...metadata, html: document.buffer.toString('utf8') };
     }
     return { ...metadata, items: details.map(detail => this.project(detail, chat.id, PREVIEW_CHARACTERS, now)) };
@@ -196,8 +227,8 @@ export class ChatArchiveWebService {
     };
   }
 
-  private async assertStillAuthorized(request: Extract<ChatArchiveWebRequest, { selection: ChatArchiveWebSelection }>, expected: Window[]) {
-    const current = await this.windows(request.selection, await this.grants(request.actor, this.options.now?.() ?? new Date()));
+  private async assertStillAuthorized(request: Extract<ChatArchiveWebRequest, { selection: ChatArchiveWebSelection }>, expected: Window[], authorization?: ChatArchiveBackendAuthorization) {
+    const current = await this.windows(request.selection, await this.grants(request.actor, this.options.now?.() ?? new Date(), authorization));
     if (JSON.stringify(current) !== JSON.stringify(expected)) throw notFound();
   }
 }
