@@ -177,7 +177,7 @@ export function chatArchiveFlowDefinition(
           value: candidate.chatId
         }))],
         minSelections: 1,
-        maxSelectionsForState: (state) => archiveCandidatesForState(state).length + 1,
+        maxSelectionsForState: (state) => archiveCandidatesForState(state).length,
         nextStepId: ACTION_STEP_ID,
         privateOnly: true
       },
@@ -241,7 +241,7 @@ export function chatArchiveFlowDefinition(
           }))];
         },
         minSelections: 1,
-        maxSelectionsForState: (state) => (searchValue(state)?.matches.length ?? 0) + 1,
+        maxSelectionsForState: (state) => searchValue(state)?.matches.length ?? 0,
         nextStepId: FORMAT_STEP_ID,
         privateOnly: true
       },
@@ -341,7 +341,7 @@ async function completeChatArchiveFlow(
         sent += 1;
       } catch (error) {
         failures.push(`${candidate.title} (${format.toUpperCase()})`);
-        logger.warn({ error, flowSessionId: snapshot.id, chatId: candidate.chatId, format },
+        logger.warn({ err: error, flowSessionId: snapshot.id, chatId: candidate.chatId, format },
           'Chat archive flow could not export or send a selected archive');
       }
     }

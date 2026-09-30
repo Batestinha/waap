@@ -13,6 +13,41 @@ import {
 import type { FlowDefinition } from '../src/adminBot/flows/flowTypes';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 import { IdentityAddressTestDouble, identityAddressResolution, testMessageActor } from './identityAddressTestDouble';
+import { startChatArchiveFlow } from '../src/adminBot/commands/chatArchiveFlow';
+
+describe('Chat Archive prompt regression', () => {
+  it.each(['scope', 'chats', 'matches'])('delivers the %s step through the real engine and prompt validator', async step => {
+    const transport = new MockTransportAdapter();
+    const db = flowDatabaseStub();
+    const engine = new FlowEngine(transport, db, { record: vi.fn() }, undefined,
+      'runtime-1', undefined, undefined, new IdentityAddressTestDouble());
+    const candidates = Array.from({ length: 44 }, (_, index) => ({
+      chatId: `chat-${index}@g.us`, title: `Chat ${index}`, label: `Chat ${index}`
+    }));
+    const startFlowForIdentity = vi.fn(async input => engine.startFlow({
+      message: message('/chatarchive'), definition: input.definition, startStepId: step,
+      initialData: { ...input.initialData, scope: ['core.chatarchive.scope.all'],
+        query: { query: 'needle', matches: candidates.map(({ chatId }) => ({ chatId, count: 1 })) } }
+    }));
+    await expect(startChatArchiveFlow({
+      flowEngine: { startFlowForIdentity } as never,
+      archive: { searchHitCounts: vi.fn() }, exporter: {} as never,
+      runtimeConfig: {} as never, config: {} as never
+    }, {
+      context: { message: message('/chatarchive'), actor: testMessageActor('owner@c.us'), t: (key: string) => key } as never,
+      candidates,
+      scopeChoices: [
+        { scopeId: 'scope-a', label: 'A', chatIds: candidates.slice(0, 22).map(c => c.chatId) },
+        { scopeId: 'scope-b', label: 'B', chatIds: candidates.slice(22).map(c => c.chatId) }
+      ]
+    })).resolves.toMatchObject({ handled: true });
+    expect(db.flowPrompt.create).toHaveBeenCalled();
+    expect(db.flowSession.updateMany).not.toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: FlowSessionStatus.CANCELLED })
+    }));
+    expect(transport.sentMessages.length).toBeGreaterThan(0);
+  });
+});
 
 describe('PrivateManagedTargetFlow', () => {
   it('presents a deferred private help target selection as a single-answer WhatsApp poll', async () => {

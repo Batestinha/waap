@@ -248,7 +248,7 @@ export class CommandRouter {
         throw error;
       }
       logger.error({
-        error,
+        err: error,
         command: `${registration.namespace}:${registration.subcommand}`,
         messageId: context.message.id
       }, 'Command handler failed');

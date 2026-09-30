@@ -73,7 +73,7 @@ export function withFlowScopeDisambiguation(
         },
         minSelections: 1,
         maxSelectionsForState: (state) => selection === 'multiple'
-          ? Math.max(1, normalizedScopeChoices(input.choicesForState(state)).length + (allOption ? 1 : 0))
+          ? Math.max(1, normalizedScopeChoices(input.choicesForState(state)).length)
           : 1,
         ...(nextStepId ? { nextStepId } : {}),
         ...(input.privateOnly ? { privateOnly: true } : {}),

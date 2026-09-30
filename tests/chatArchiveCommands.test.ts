@@ -86,7 +86,7 @@ describe('chat archive commands', () => {
       { label: 'Main', value: 'scope-main' },
       { label: 'Operations', value: 'scope-ops' }
     ]);
-    expect(start.definition.steps.scope?.maxSelectionsForState?.(scopeState)).toBe(3);
+    expect(start.definition.steps.scope?.maxSelectionsForState?.(scopeState)).toBe(2);
 
     const allScopeState = flowState('chats', {
       ...start.initialData,
@@ -97,7 +97,7 @@ describe('chat archive commands', () => {
       { label: 'Launch Group — 12 archived messages', value: 'launch@g.us' },
       { label: 'Operations — 7 archived messages', value: 'ops@g.us' }
     ]);
-    expect(start.definition.steps.chats?.maxSelectionsForState?.(allScopeState)).toBe(3);
+    expect(start.definition.steps.chats?.maxSelectionsForState?.(allScopeState)).toBe(2);
     expect(harness.archive.searchHitCounts).not.toHaveBeenCalled();
   });
 
@@ -203,7 +203,7 @@ describe('chat archive commands', () => {
       { label: 'Launch Group — 11 hits', value: 'launch@g.us' },
       { label: 'Operations — 2 hits', value: 'ops@g.us' }
     ]);
-    expect(start.definition.steps.matches?.maxSelectionsForState?.(matchState)).toBe(3);
+    expect(start.definition.steps.matches?.maxSelectionsForState?.(matchState)).toBe(2);
   });
 
   it('keeps the query step active when no selected chat matches', async () => {
