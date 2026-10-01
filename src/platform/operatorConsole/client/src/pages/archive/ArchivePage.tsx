@@ -101,14 +101,14 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
   if (!runtimeBindingId) return <Alert type="info" showIcon message="Select a bot in the header to browse chat archive data and retention policy." />;
   const management = new URLSearchParams(location.search).has('manage') || new URLSearchParams(location.search).get('tab') === 'policy';
   return <>
-    <Space className="full-width" style={{ justifyContent: 'space-between', marginBottom: 16 }}>
-      {management ? <Button icon={<ChevronLeft size={16} />} onClick={() => {
+    {management && <Space className="full-width" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
+      <Button icon={<ChevronLeft size={16} />} onClick={() => {
         const params = new URLSearchParams(location.search); ['manage', 'tab', 'cursor', 'authorWid', 'pageSize'].forEach(key => params.delete(key)); onNavigate(params);
-      }}>{text.back}</Button> : <Typography.Title level={3} style={{ margin: 0 }}>{text.title}</Typography.Title>}
+      }}>{text.back}</Button>
       <Select aria-label="Language / Idioma" value={language} onChange={setLanguage} options={[{ value: 'pt', label: 'Português' }, { value: 'en', label: 'English' }]} />
-    </Space>
+    </Space>}
     {management ? <ArchiveManagementPage {...props} /> : <ArchiveBrowser key={runtimeBindingId} adapter={adapter} language={language} hideContext locationSearch={location.search} pageState={locationStateRecord(location.state)} onNavigate={onNavigate}
-      actions={<Button icon={<Settings size={16} />} onClick={() => { const params = new URLSearchParams(location.search); params.set('manage', 'archive'); params.delete('tab'); onNavigate(params); }}>{text.manage}</Button>}
+      actions={<><Select aria-label="Language / Idioma" value={language} onChange={setLanguage} options={[{ value: 'pt', label: 'Português' }, { value: 'en', label: 'English' }]} /><Button icon={<Settings size={16} />} onClick={() => { const params = new URLSearchParams(location.search); params.set('manage', 'archive'); params.delete('tab'); onNavigate(params); }}>{text.manage}</Button></>}
       onInspect={(chat, filters) => { const params = new URLSearchParams(location.search); params.set('manage', 'inspect'); params.set('tab', 'transcript'); params.set('chatId', chat.id); for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value); params.delete('cursor'); onNavigate(params); }}
     />}
   </>;
