@@ -2809,19 +2809,17 @@ export class OperatorConsoleOperationsService {
     const archive = this.chatArchiveForRuntime(context);
     const { locale, ...pageInput } = parsed;
     const page = await this.chatArchiveMessages(pageInput);
-    const details = [];
-    // Bound detail/asset work while retaining the selected snapshot and order.
-    for (let offset = 0; offset < page.items.length; offset += 8) {
-      details.push(...await Promise.all(page.items.slice(offset, offset + 8).map(item => archive.getMessageDetail({
-        chatId: item.chatId, searchDocumentId: item.searchDocumentId, includeExpired: false,
-        stateAsOf: new Date(Math.min(new Date(page.pageInfo.asOf).getTime(), parsed.until ? parseIsoDate(parsed.until, 'until').getTime() - 1 : Infinity))
-      }))));
-    }
+    const loaded = await archive.getMessageDetails({
+      chatId: parsed.chatId, searchDocumentIds: page.items.map(item => item.searchDocumentId), includeExpired: false,
+      stateAsOf: new Date(Math.min(new Date(page.pageInfo.asOf).getTime(), parsed.until ? parseIsoDate(parsed.until, 'until').getTime() - 1 : Infinity))
+    });
+    const byId = new Map(loaded.map(detail => [detail.searchDocumentId, detail]));
+    const details = page.items.flatMap(item => { const detail = byId.get(item.searchDocumentId); return detail ? [detail] : []; });
     const exporter = new ChatArchiveExportService(archive, this.chatArchiveAccessForRuntime(context));
     const [chat] = await archive.listChats({ chatIds: [parsed.chatId], includeExpired: false });
     const document = await exporter.exportAuthorizedMessages({
       chatId: parsed.chatId, chatTitle: chat?.chatDisplayName || chat?.groupDisplayName || parsed.chatId,
-      format: 'html', messages: details.filter((detail): detail is NonNullable<typeof detail> => detail !== null),
+      format: 'html', messages: details,
       presentation: 'embedded', order: parsed.order ?? 'desc', locale, maxBytes: 50 * 1024 * 1024
     });
     return { schemaVersion: 1, html: document.buffer.toString('utf8'), pageInfo: { nextCursor: page.pageInfo.nextCursor, hasNextPage: page.pageInfo.hasNextPage } };

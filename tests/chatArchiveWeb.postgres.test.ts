@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ChatArchiveWebService } from '../src/platform/chatArchive/chatArchiveWebService';
 import { ChatArchiveService } from '../src/platform/chatArchive/chatArchiveService';
 import { ChatArchiveExportService } from '../src/platform/chatArchive/chatArchiveExportService';
@@ -51,7 +51,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
       const stored = await db.waMessage.create({ data: { runtimeBindingId: id, chatId: input.chatId ?? chat.chatId, authorWid: identity.wid, waMsgId, timestamp: input.timestamp ?? past, messageType: 'chat', ...(input.reply ? { reply: { create: { targetWaMsgId: input.reply, targetBodyText: 'UNAUTHORIZED QUOTE SNAPSHOT' } } } : {}) } });
       return db.waMessageSearchDocument.create({ data: { waMessageId: stored.id, runtimeBindingId: id, chatId: input.chatId ?? chat.chatId, authorWid: identity.wid, timestamp: input.timestamp ?? past, messageType: 'chat', bodyText: input.text, searchText: input.text, bodyLength: input.text.length } });
     }
-    return { id, actor, identity, scope, membership, group, chat, buffers, service, request, message };
+    return { id, actor, identity, scope, membership, group, chat, buffers, archive, service, request, message };
   }
 
   it('uses central membership while preserving local scope, private ownership and identity boundaries', async () => {
@@ -114,6 +114,24 @@ database('archive scope and read isolation with PostgreSQL', () => {
     const oldest = chatArchiveWebViewSchema.parse(next.body);
     expect(oldest.pageInfo.hasNextPage).toBe(false); expect(oldest.html).toContain('Rich page message 0'); expect(oldest.html).not.toContain('Rich page message 1');
     await expect(f.service.read(f.request({ op: 'view', selection: { personal: true }, chatId: f.chat.id, cursor: newest.pageInfo.nextCursor }))).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it('projects a bounded batch once and excludes expired, hidden and foreign rows before identity work', async () => {
+    const f = await fixture();
+    const other = await fixture();
+    const visible = await f.message({ text: 'Visible batch message' });
+    const expired = await f.message({ text: 'EXPIRED BATCH SECRET' });
+    const hidden = await f.message({ text: 'HIDDEN BATCH SECRET' });
+    const foreign = await other.message({ chatId: f.chat.chatId, text: 'FOREIGN BATCH SECRET' });
+    await db.waMessageSearchDocument.update({ where: { id: expired.id }, data: { expiresAt: past } });
+    await db.waMessage.update({ where: { id: hidden.waMessageId }, data: { archiveDisposition: 'technical_hidden' } });
+    const query = vi.spyOn(db.waMessageSearchDocument, 'findMany');
+    try {
+      const details = await f.archive.getMessageDetails({ chatId: f.chat.chatId, searchDocumentIds: [visible.id, expired.id, hidden.id, foreign.id], now });
+      expect(details.map(detail => detail.bodyText)).toEqual(['Visible batch message']);
+      expect(query).toHaveBeenCalledTimes(1);
+      await expect(f.archive.getMessageDetails({ chatId: f.chat.chatId, searchDocumentIds: Array(101).fill(visible.id) })).rejects.toThrow('at most 100');
+    } finally { query.mockRestore(); }
   });
 
   it('seeks in both directions with equal timestamps and excludes later replay from an existing snapshot', async () => {

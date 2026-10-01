@@ -1653,6 +1653,21 @@ export class ChatArchiveService {
     return result ?? null;
   }
 
+  /** Project one bounded page with the same visibility rules as individual details. */
+  async getMessageDetails(input: ChatArchiveMessageDetailFilter & { searchDocumentIds: string[] }): Promise<ChatArchiveSearchResult[]> {
+    const chatId = input.chatId.trim();
+    const ids = uniqueStrings(input.searchDocumentIds);
+    if (!chatId || input.searchDocumentIds.length > 100) throw new TypeError('Archive detail pages require one chat and at most 100 message IDs.');
+    if (!ids.length) return [];
+    const where = await this.messageListWhere({ chatId, includeExpired: input.includeExpired,
+      includeCommunityRootGroups: input.includeCommunityRootGroups, now: input.now }, { excludeHidden: true });
+    if (!where) return [];
+    const rows = await this.db.waMessageSearchDocument.findMany({
+      where: { AND: [where, { id: { in: ids } }] }, include: archiveRowInclude()
+    });
+    return this.withAuthorIdentities(rows.map(toSearchResult), input.stateAsOf ?? input.now ?? new Date());
+  }
+
   private async messageListWhere(
     input: ChatArchiveListMessagesInput,
     options: { excludeHidden?: boolean | undefined } = {}
@@ -3061,10 +3076,13 @@ export class ChatArchiveService {
         }>>;
       };
     };
-    const resolved = await Promise.all(uniqueStrings(authorWids).map(async (authorWid) => ({
-      authorWid,
-      address: await this.identityAddresses.resolveStableIdentity(authorWid)
-    })));
+    const addresses = uniqueStrings(authorWids);
+    const resolved: Array<{ authorWid: string; address: Awaited<ReturnType<IdentityAddressService['resolveStableIdentity']>> }> = [];
+    for (let offset = 0; offset < addresses.length; offset += 8) {
+      resolved.push(...await Promise.all(addresses.slice(offset, offset + 8).map(async (authorWid) => ({
+        authorWid, address: await this.identityAddresses.resolveStableIdentity(authorWid)
+      }))));
+    }
     const contactWids = uniqueStrings(resolved.flatMap(({ address }) =>
       this.identityAddresses.contactLookupAddresses(address)
     ));

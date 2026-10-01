@@ -27,7 +27,7 @@ export class ChatArchiveWebService {
   private readonly identityAddresses: IdentityAddressService;
   constructor(private readonly options: {
     db: PrismaClient;
-    archive: Pick<ChatArchiveService, 'getMessageDetail' | 'getMediaDownload'>;
+    archive: Pick<ChatArchiveService, 'getMessageDetail' | 'getMessageDetails' | 'getMediaDownload'>;
     exporter: Pick<ChatArchiveExportService, 'exportAuthorizedMessages'>;
     whatsAppAccountId: string; runtimeBindingId: string; issuer: string; allowedScopeIds: readonly string[];
     now?: (() => Date) | undefined;
@@ -96,10 +96,9 @@ export class ChatArchiveWebService {
     const rows = await this.options.db.waMessageSearchDocument.findMany({ where, select: { id: true, timestamp: true }, orderBy: [{ timestamp: 'asc' }, { id: 'asc' }], take: MAX_EXPORT_MESSAGES + 1 });
     if (rows.length > MAX_EXPORT_MESSAGES) throw new ChatArchiveWebError(422, 'export_too_large', 'Choose a narrower date range for this export.');
     const details: ChatArchiveSearchResult[] = [];
-    // Bound parallel reads while preserving chronology; serial detail queries can
-    // exceed the browser export deadline long before reaching the message limit.
-    for (let offset = 0; offset < rows.length; offset += 8) {
-      details.push(...await Promise.all(rows.slice(offset, offset + 8).map(row => this.detail(row, chat, windows, base, now, request.until))));
+    // Bound each projection and resolve shared author/event data once per batch.
+    for (let offset = 0; offset < rows.length; offset += 100) {
+      details.push(...await this.details(rows.slice(offset, offset + 100), chat, windows, base, now, request.until));
     }
     const document = await this.options.exporter.exportAuthorizedMessages({ chatId: chat.id, chatTitle: chatMetadata(chat, windows).title, format: request.format, locale: request.locale, messages: details.map(detail => sanitizedExportMessage(detail, chat.id, now)), maxBytes: MAX_BINARY_BYTES });
     await this.assertStillAuthorized(request, windows, authorization);
@@ -193,10 +192,7 @@ export class ChatArchiveWebService {
     const rows = await this.options.db.waMessageSearchDocument.findMany({ where: { AND: [selectedWhere, ...(cursor ? [{ OR: [{ paginationTimestamp: { [seek]: new Date(cursor.t) } }, { paginationTimestamp: new Date(cursor.t), id: { [seek]: cursor.id } }] }] : [])] }, select: { id: true, timestamp: true, paginationTimestamp: true }, orderBy: [{ paginationTimestamp: order }, { id: order }], take: (request.pageSize ?? 50) + 1 });
     const page = rows.slice(0, request.pageSize ?? 50);
     const base = await this.predicate(windows, now);
-    const details: ChatArchiveSearchResult[] = [];
-    for (let offset = 0; offset < page.length; offset += 8) {
-      details.push(...await Promise.all(page.slice(offset, offset + 8).map(row => this.detail(row, chat, windows, base, now, request.until))));
-    }
+    const details = await this.details(page, chat, windows, base, now, request.until);
     const metadata = { schemaVersion: 1 as const, total, pageInfo: pageInfo(request, page.at(-1)?.id, (page.at(-1)?.paginationTimestamp ?? page.at(-1)?.timestamp)?.toISOString(), rows.length > page.length, snapshot) };
     if (request.op === 'view') {
       // Opening history must not export the entire conversation. Reuse the exact
@@ -212,10 +208,40 @@ export class ChatArchiveWebService {
     return { ...metadata, items: details.map(detail => this.project(detail, chat.id, PREVIEW_CHARACTERS, now)) };
   }
 
-  private async detail(row: { id: string; timestamp: Date }, chat: SelectedChat, windows: Window[], base: Prisma.WaMessageSearchDocumentWhereInput, now: Date, until?: string): Promise<ChatArchiveSearchResult> {
+  private async details(rows: { id: string; timestamp: Date }[], chat: SelectedChat, windows: Window[], base: Prisma.WaMessageSearchDocumentWhereInput, now: Date, until?: string): Promise<ChatArchiveSearchResult[]> {
+    const groups = new Map<number, { cutoff: Date; rows: typeof rows }>();
+    for (const row of rows) {
+      const cutoff = this.detailCutoff(row, chat, windows, now, until);
+      const group = groups.get(cutoff.getTime()) ?? { cutoff, rows: [] };
+      group.rows.push(row); groups.set(cutoff.getTime(), group);
+    }
+    const byId = new Map<string, ChatArchiveSearchResult>();
+    for (const group of groups.values()) {
+      for (const detail of await this.options.archive.getMessageDetails({ chatId: chat.chatId,
+        searchDocumentIds: group.rows.map(row => row.id), includeExpired: false, includeCommunityRootGroups: true, now, stateAsOf: group.cutoff })) byId.set(detail.searchDocumentId, detail);
+    }
+    const ordered = rows.map(row => { const detail = byId.get(row.id); if (!detail) throw notFound(); return detail; });
+    const targetIds = [...new Set(ordered.flatMap(detail => detail.replyTo ? [detail.replyTo.messageId] : []))];
+    const targets = targetIds.length ? await this.options.db.waMessageSearchDocument.findMany({
+      where: { AND: [base, { chatId: chat.chatId, message: { is: { waMsgId: { in: targetIds } } } }] },
+      select: { id: true, bodyText: true, messageType: true, message: { select: { waMsgId: true } } }
+    }) : [];
+    const targetsById = new Map(targets.map(target => [target.message.waMsgId, target]));
+    return ordered.map(detail => {
+      const { replyTo, ...safe } = detail;
+      const target = replyTo ? targetsById.get(replyTo.messageId) : undefined;
+      return target && replyTo ? { ...safe, replyTo: { messageId: target.id, bodyText: target.bodyText, messageType: target.messageType, authorIdentity: replyTo.authorIdentity } } : safe;
+    });
+  }
+
+  private detailCutoff(row: { timestamp: Date }, chat: SelectedChat, windows: Window[], now: Date, until?: string): Date {
     const applicable = windows.filter(window => window.chatId === chat.chatId && (!window.validFrom || row.timestamp >= window.validFrom) && (!window.validUntil || row.timestamp < window.validUntil));
     if (!applicable.length) throw notFound();
-    const stateAsOf = new Date(Math.min(now.getTime(), until ? new Date(until).getTime() - 1 : now.getTime(), Math.max(...applicable.map(window => window.validUntil ? window.validUntil.getTime() - 1 : now.getTime()))));
+    return new Date(Math.min(now.getTime(), until ? new Date(until).getTime() - 1 : now.getTime(), Math.max(...applicable.map(window => window.validUntil ? window.validUntil.getTime() - 1 : now.getTime()))));
+  }
+
+  private async detail(row: { id: string; timestamp: Date }, chat: SelectedChat, windows: Window[], base: Prisma.WaMessageSearchDocumentWhereInput, now: Date, until?: string): Promise<ChatArchiveSearchResult> {
+    const stateAsOf = this.detailCutoff(row, chat, windows, now, until);
     const detail = await this.options.archive.getMessageDetail({ chatId: chat.chatId, searchDocumentId: row.id, includeExpired: false, includeCommunityRootGroups: true, now, stateAsOf });
     if (!detail) throw notFound();
     const { replyTo, ...safe } = detail;

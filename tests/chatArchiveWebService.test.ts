@@ -16,9 +16,10 @@ function harness(currentMemberIdentityIdsForScope?: (scopeId: string) => Promise
     waMessageMedia: { findFirst: vi.fn(async () => null) }
   };
   const archive = { getMessageDetail: vi.fn(), getMediaDownload: vi.fn() };
+  const batchArchive = { ...archive, getMessageDetails: vi.fn(async (input: { searchDocumentIds: string[] }) => Promise.all(input.searchDocumentIds.map(searchDocumentId => archive.getMessageDetail({ ...input, searchDocumentId })))) };
   const exporter = { exportAuthorizedMessages: vi.fn() };
-  const service = new ChatArchiveWebService({ allowLegacyV1: true, installationId: 'installation', db: db as never, archive: archive as never, exporter: exporter as never, whatsAppAccountId: 'account', runtimeBindingId: 'runtime', issuer: actor.issuer, allowedScopeIds: ['scope'], currentMemberIdentityIdsForScope });
-  return { db, archive, exporter, service };
+  const service = new ChatArchiveWebService({ allowLegacyV1: true, installationId: 'installation', db: db as never, archive: batchArchive as never, exporter: exporter as never, whatsAppAccountId: 'account', runtimeBindingId: 'runtime', issuer: actor.issuer, allowedScopeIds: ['scope'], currentMemberIdentityIdsForScope });
+  return { db, archive: batchArchive, exporter, service };
 }
 describe('archive web service authorization', () => {
   it('preserves descending bookmarks from before the shared reader and rejects changing their direction', async () => {
@@ -72,7 +73,8 @@ describe('archive web service authorization', () => {
     const input = request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired', pageSize: 2 });
     const result = await service.read(input);
     expect(result).toMatchObject({ kind: 'json', body: { html: '<html>rich page</html>', total: 9000, pageInfo: { hasNextPage: true } } });
-    expect(archive.getMessageDetail).toHaveBeenCalledTimes(2);
+    expect(archive.getMessageDetails).toHaveBeenCalledTimes(1);
+    expect(archive.getMessageDetails).toHaveBeenCalledWith(expect.objectContaining({ searchDocumentIds: ['newest', 'older'] }));
     expect(db.waMessageSearchDocument.findMany).toHaveBeenCalledWith(expect.objectContaining({ take: 3, orderBy: [{ paginationTimestamp: 'desc' }, { id: 'desc' }] }));
     expect(exporter.exportAuthorizedMessages).toHaveBeenCalledWith(expect.objectContaining({ format: 'html', chatId: 'retired', messages: [expect.objectContaining({ bodyText: 'newest' }), expect.objectContaining({ bodyText: 'older' })] }));
     expect(JSON.stringify(exporter.exportAuthorizedMessages.mock.calls)).not.toMatch(/111@c.us|transport-id|payloadJson/);
