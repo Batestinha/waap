@@ -35,6 +35,35 @@ describe('ChatArchiveAccessService', () => {
     }));
   });
 
+  it('hides hidden community children unless exact membership is freshly synchronized', async () => {
+    const fresh = new Date();
+    const hiddenChild = {
+      chatId: 'hidden@g.us', parentChatId: 'community@g.us', isHidden: true,
+      participantsSyncedAt: fresh, participantSyncStatus: 'success'
+    };
+    const nonMember = accessService(accessDbHarness({
+      memberships: [membership('community@g.us')],
+      communityChildren: [hiddenChild]
+    }));
+    await expect(nonMember.readableChatsForActor('member@c.us')).resolves.toEqual({
+      kind: 'some', chatIds: ['community@g.us']
+    });
+
+    const member = accessService(accessDbHarness({
+      memberships: [
+        membership('community@g.us'),
+        membership('hidden@g.us', [], {
+          linkedParentChatId: 'community@g.us', isHidden: true,
+          participantsSyncedAt: fresh, participantSyncStatus: 'success'
+        })
+      ],
+      communityChildren: [hiddenChild]
+    }));
+    await expect(member.readableChatsForActor('member@c.us')).resolves.toEqual({
+      kind: 'some', chatIds: ['community@g.us', 'hidden@g.us']
+    });
+  });
+
   it('can disable community child archive access without removing direct access', async () => {
     const db = accessDbHarness({
       memberships: [membership('community@g.us')],
@@ -124,7 +153,14 @@ function accessService(db: ReturnType<typeof accessDbHarness>): ChatArchiveAcces
 
 function accessDbHarness(input: {
   memberships?: unknown[] | undefined;
-  communityChildren?: Array<{ chatId: string; parentChatId?: string }> | undefined;
+  communityChildren?: Array<{
+    chatId: string;
+    parentChatId?: string;
+    isHidden?: boolean;
+    visibilityObservedAt?: Date;
+    participantsSyncedAt?: Date;
+    participantSyncStatus?: string;
+  }> | undefined;
   scopedGroups?: Array<ReturnType<typeof scopedGroup>> | undefined;
 } = {}) {
   const identities = new Map([
@@ -175,7 +211,16 @@ function accessDbHarness(input: {
         const parentChatIds = args.where?.communityMetadata?.is?.linkedParentChatId?.in;
         return (input.communityChildren ?? [])
           .filter((child) => !parentChatIds || !child.parentChatId || parentChatIds.includes(child.parentChatId))
-          .map(({ chatId }) => ({ chatId }));
+          .map((child) => ({
+            chatId: child.chatId,
+            participantsSyncedAt: child.participantsSyncedAt ?? new Date(),
+            participantSyncStatus: child.participantSyncStatus ?? 'success',
+            communityMetadata: {
+              linkedParentChatId: child.parentChatId ?? 'community@g.us',
+              isHidden: child.isHidden ?? false,
+              visibilityObservedAt: child.visibilityObservedAt ?? new Date()
+            }
+          }));
       })
     }
   };
@@ -190,14 +235,26 @@ function scopedGroup(chatId: string, scopes: Array<[scopeId: string, scopeName: 
   };
 }
 
-function membership(chatId: string, scopeIds: string[] = []) {
+function membership(chatId: string, scopeIds: string[] = [], evidence?: {
+  linkedParentChatId?: string;
+  isHidden?: boolean;
+  visibilityObservedAt?: Date;
+  participantsSyncedAt?: Date;
+  participantSyncStatus?: string;
+}) {
   return {
     id: `access-${chatId}`,
     group: {
       id: `group-${chatId}`,
       chatId,
       whatsAppAccountId: 'bot-a',
-      communityMetadata: null,
+      participantsSyncedAt: evidence?.participantsSyncedAt ?? null,
+      participantSyncStatus: evidence?.participantSyncStatus ?? null,
+      communityMetadata: evidence ? {
+        linkedParentChatId: evidence.linkedParentChatId ?? null,
+        isHidden: evidence.isHidden ?? null,
+        visibilityObservedAt: evidence.visibilityObservedAt ?? new Date()
+      } : null,
       scopes: scopeIds.map((scopeId) => ({ scopeId }))
     }
   };

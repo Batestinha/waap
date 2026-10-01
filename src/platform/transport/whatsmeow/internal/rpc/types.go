@@ -417,10 +417,11 @@ type GroupParticipant struct {
 }
 
 type GroupParticipantSnapshot struct {
-	Participants []GroupParticipant `json:"participants"`
-	ProviderID   string             `json:"providerId"`
-	ObservedAt   string             `json:"observedAt"`
-	BotWID       string             `json:"botWid"`
+	Participants []GroupParticipant    `json:"participants"`
+	ProviderID   string                `json:"providerId"`
+	ObservedAt   string                `json:"observedAt"`
+	BotWID       string                `json:"botWid"`
+	Metadata     GroupMetadataSnapshot `json:"metadata"`
 }
 
 type GroupMetadataSnapshot struct {
@@ -429,6 +430,7 @@ type GroupMetadataSnapshot struct {
 	LinkedParent        string         `json:"linkedParent,omitempty"`
 	IsCommunity         bool           `json:"isCommunity,omitempty"`
 	IsCommunityAnnounce bool           `json:"isCommunityAnnounce,omitempty"`
+	IsHidden            bool           `json:"isHidden"`
 	MetadataKeys        []string       `json:"metadataKeys"`
 	Source              string         `json:"source"`
 	Raw                 map[string]any `json:"raw,omitempty"`

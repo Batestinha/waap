@@ -4,21 +4,29 @@ import { chatArchiveWebRequestSchema } from '../src/platform/chatArchive/chatArc
 import { ChatArchiveWebService } from '../src/platform/chatArchive/chatArchiveWebService';
 const actor = { issuer: 'https://id.example/realms/topomare', subject: 'subject', topomareUserId: '2d6f9204-3713-4f98-8b7d-4d94762bde88' };
 const request = (extra: object) => ({ schemaVersion: 1, actor, ...extra });
-function harness(currentMemberIdentityIdsForScope?: (scopeId: string) => Promise<readonly string[]>) {
+function harness(
+  currentMemberIdentityIdsForScope?: (scopeId: string) => Promise<readonly string[]>,
+  access: {
+    windows?: Array<Record<string, unknown>>;
+    groups?: Array<Record<string, unknown>>;
+    now?: Date;
+  } = {}
+) {
   const db = {
     federatedSubjectLink: { findMany: vi.fn(async () => [{ identityId: 'identity', identity: { wid: '111@c.us', aliases: [{ wid: 'own@lid' }] } }]) },
     waIdentity: { findUnique: vi.fn(async () => ({ id: 'identity', wid: '111@c.us', aliases: [{ wid: 'own@lid' }] })) },
     scope: { findMany: vi.fn(async () => [{ id: 'scope', name: 'Community' }]) },
-    waChatArchiveScopeLink: { findMany: vi.fn(async () => [{ chatId: 'retired@g.us', validFrom: null, validUntil: new Date('2026-09-01T00:00:00Z') }]) },
+    waChatArchiveScopeLink: { findMany: vi.fn(async () => access.windows ?? [{ chatId: 'retired@g.us', validFrom: null, validUntil: new Date('2026-09-01T00:00:00Z') }]) },
+    groupRegistry: { findMany: vi.fn(async () => access.groups ?? []) },
     waChat: { findFirst: vi.fn(async () => ({ id: 'retired', chatId: 'retired@g.us', context: 'GROUP', displayName: 'Old chat', group: null })) },
-    waMessageSearchDocument: { findFirst: vi.fn(async () => null), findMany: vi.fn(async () => []), count: vi.fn(async (_input: unknown) => 0), groupBy: vi.fn(async () => []) },
+    waMessageSearchDocument: { findFirst: vi.fn(async () => null), findMany: vi.fn(async (_input: unknown) => []), count: vi.fn(async (_input: unknown) => 0), groupBy: vi.fn(async () => []) },
     sensitiveMessageSuppression: { findMany: vi.fn(async () => []) },
     waMessageMedia: { findFirst: vi.fn(async () => null) }
   };
   const archive = { getMessageDetail: vi.fn(), getMediaDownload: vi.fn() };
   const batchArchive = { ...archive, getMessageDetails: vi.fn(async (input: { searchDocumentIds: string[] }) => Promise.all(input.searchDocumentIds.map(searchDocumentId => archive.getMessageDetail({ ...input, searchDocumentId })))) };
   const exporter = { exportAuthorizedMessages: vi.fn() };
-  const service = new ChatArchiveWebService({ allowLegacyV1: true, installationId: 'installation', db: db as never, archive: batchArchive as never, exporter: exporter as never, whatsAppAccountId: 'account', runtimeBindingId: 'runtime', issuer: actor.issuer, allowedScopeIds: ['scope'], currentMemberIdentityIdsForScope });
+  const service = new ChatArchiveWebService({ allowLegacyV1: true, installationId: 'installation', db: db as never, archive: batchArchive as never, exporter: exporter as never, whatsAppAccountId: 'account', runtimeBindingId: 'runtime', issuer: actor.issuer, allowedScopeIds: ['scope'], currentMemberIdentityIdsForScope, ...(access.now ? { now: () => access.now! } : {}) });
   return { db, archive: batchArchive, exporter, service };
 }
 describe('archive web service authorization', () => {
@@ -45,6 +53,41 @@ describe('archive web service authorization', () => {
       { ...envelope.authorization, expiresAt: '2000-01-01T00:00:00Z' } ]) {
       await expect(service.read({ ...envelope, authorization })).rejects.toMatchObject({ statusCode: 503 });
     }
+  });
+  it('requires fresh exact membership for hidden community subgroup windows', async () => {
+    const now = new Date('2026-10-01T12:00:00.000Z');
+    const window = {
+      chatId: 'retired@g.us', linkedParentChatId: 'community@g.us', isHidden: true,
+      visibilityObservedAt: now, validFrom: null, validUntil: null
+    };
+    const group = {
+      chatId: 'retired@g.us', participantsSyncedAt: now, participantSyncStatus: 'success',
+      communityMetadata: { linkedParentChatId: 'community@g.us', isHidden: true, visibilityObservedAt: now },
+      accessRecords: [] as Array<{ id: string }>
+    };
+    const denied = harness(undefined, { windows: [window], groups: [group], now });
+    await expect(denied.service.read(request({ op: 'messages', selection: { scopeId: 'scope' }, chatId: 'retired' })))
+      .rejects.toMatchObject({ statusCode: 404 });
+    expect(denied.db.waMessageSearchDocument.count).not.toHaveBeenCalled();
+
+    const allowed = harness(undefined, { windows: [window], groups: [{ ...group, accessRecords: [{ id: 'membership' }] }], now });
+    await expect(allowed.service.read(request({ op: 'messages', selection: { scopeId: 'scope' }, chatId: 'retired' })))
+      .resolves.toMatchObject({ body: { total: 0, items: [] } });
+  });
+
+  it('keeps recently visible subgroups shared and fails stale visibility closed', async () => {
+    const now = new Date('2026-10-01T12:00:00.000Z');
+    const visible = {
+      chatId: 'retired@g.us', linkedParentChatId: 'community@g.us', isHidden: false,
+      visibilityObservedAt: now, validFrom: null, validUntil: null
+    };
+    const current = harness(undefined, { windows: [visible], groups: [], now });
+    await expect(current.service.read(request({ op: 'messages', selection: { scopeId: 'scope' }, chatId: 'retired' })))
+      .resolves.toMatchObject({ body: { total: 0 } });
+
+    const stale = harness(undefined, { windows: [{ ...visible, visibilityObservedAt: new Date('2026-10-01T11:29:59.999Z') }], groups: [], now });
+    await expect(stale.service.read(request({ op: 'messages', selection: { scopeId: 'scope' }, chatId: 'retired' })))
+      .rejects.toMatchObject({ statusCode: 404 });
   });
   it('rechecks local links after rendering centrally authorized history', async () => {
     const membership = vi.fn();

@@ -262,6 +262,7 @@ export interface GroupParticipantSnapshot {
   providerId: TransportProviderRuntimeId;
   observedAt: Date;
   botWid: string;
+  metadata?: GroupMetadataSnapshot | undefined;
 }
 
 export type GroupParticipantSnapshotOptions = GroupControlReadOptions;
@@ -810,6 +811,7 @@ export interface GroupMetadataSnapshot {
   linkedParent?: string | undefined;
   isCommunity?: boolean | undefined;
   isCommunityAnnounce?: boolean | undefined;
+  isHidden?: boolean | undefined;
   metadataKeys: string[];
   source: 'chat.groupMetadata' | 'pupPage.WWebJS.getChatModel' | 'pupPage.groupMetadataCollection' | 'whatsmeow.GetGroupInfo' | 'baileys.groupMetadata' | 'not-found';
   raw?: JsonValue | undefined;

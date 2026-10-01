@@ -70,6 +70,75 @@ database('archive scope and read isolation with PostgreSQL', () => {
     await expect(read({ op: 'messages' })).rejects.toMatchObject({ statusCode: 404 });
   });
 
+  it('keeps hidden community archives private to freshly synchronized exact members', async () => {
+    const f = await fixture();
+    await f.message({ text: 'hidden subgroup history' });
+    await db.groupRegistry.update({
+      where: { id: f.group.id },
+      data: { participantSyncStatus: 'success', participantsSyncedAt: now }
+    });
+    await db.groupCommunityMetadata.create({
+      data: {
+        groupId: f.group.id,
+        linkedParentChatId: `${f.id}-member@g.us`,
+        isCommunity: false,
+        isCommunityAnnounce: false,
+        isHidden: true,
+        visibilityObservedAt: now,
+        metadataSource: 'whatsmeow.GetGroupInfo',
+        metadataKeysJson: ['isHidden', 'linkedParent'],
+        observedAt: now
+      }
+    });
+
+    const durableLink = await db.waChatArchiveScopeLink.findFirstOrThrow({
+      where: { runtimeBindingId: f.id, scopeId: f.scope.id, chatId: f.chat.chatId }
+    });
+    expect(durableLink).toMatchObject({
+      linkedParentChatId: `${f.id}-member@g.us`,
+      isHidden: true,
+      visibilityObservedAt: now
+    });
+
+    await expect(f.service.read(f.request({ op: 'messages' }))).rejects.toMatchObject({ statusCode: 404 });
+    const { chatId: _chatId, ...chatsRequest } = f.request({ op: 'chats' });
+    await expect(f.service.read(chatsRequest)).resolves.toMatchObject({ body: { items: [] } });
+
+    const exactMembership = await db.identityAccessRecord.create({
+      data: {
+        runtimeBindingId: f.id,
+        identityId: f.identity.id,
+        plane: 'GROUP_MEMBER',
+        sourceKind: 'MANAGED_GROUP_MEMBER',
+        groupId: f.group.id,
+        active: true
+      }
+    });
+    await expect(f.service.read(f.request({ op: 'messages' }))).resolves.toMatchObject({
+      body: { total: 1, items: [{ text: 'hidden subgroup history' }] }
+    });
+
+    await db.groupRegistry.update({
+      where: { id: f.group.id },
+      data: { participantsSyncedAt: past }
+    });
+    await expect(f.service.read(f.request({ op: 'messages' }))).rejects.toMatchObject({ statusCode: 404 });
+
+    await db.groupRegistry.update({
+      where: { id: f.group.id },
+      data: { participantsSyncedAt: now }
+    });
+    await db.identityAccessRecord.update({ where: { id: exactMembership.id }, data: { active: false } });
+    await expect(f.service.read(f.request({ op: 'messages' }))).rejects.toMatchObject({ statusCode: 404 });
+
+    await db.groupRegistry.delete({ where: { id: f.group.id } });
+    await expect(db.waChatArchiveScopeLink.findUnique({ where: { id: durableLink.id } })).resolves.toMatchObject({
+      linkedParentChatId: `${f.id}-member@g.us`,
+      isHidden: true
+    });
+    await expect(f.service.read(f.request({ op: 'messages' }))).rejects.toMatchObject({ statusCode: 404 });
+  });
+
   it('preserves detached/deleted history and filters later ownership before search, counts and export', async () => {
     const f = await fixture();
     await f.message({ text: 'old retained needle' });

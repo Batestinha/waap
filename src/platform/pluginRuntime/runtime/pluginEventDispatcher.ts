@@ -1038,7 +1038,9 @@ export class PluginEventDispatcher {
           if (!scopes.some((scope) => scope.scopeId === input.scopeId)) {
             throw new Error(`Archived chat ${input.chatId} is not in plugin scope ${input.scopeId}`);
           }
-          return exportChatArchive(input);
+          // Runtime plugins may choose the recipient, but the archive service remains
+          // authoritative for that recipient's access. Operator exports use a separate capability.
+          return exportChatArchive({ ...input, skipAuthorization: false });
         }
       } : {}),
       ...(exportChatArchiveSet ? {
@@ -1047,7 +1049,7 @@ export class PluginEventDispatcher {
           if (!scopes.some((scope) => scope.scopeId === input.scopeId)) {
             throw new Error(`Archived chat ${input.chatId} is not in plugin scope ${input.scopeId}`);
           }
-          return exportChatArchiveSet(input);
+          return exportChatArchiveSet({ ...input, skipAuthorization: false });
         }
       } : {}),
       ...(this.deps.ensureChatArchivePolicyForScope ? { ensureChatArchivePolicyForScope: this.deps.ensureChatArchivePolicyForScope } : {}),

@@ -980,7 +980,16 @@ describe('WhatsmeowRpcAdapter', () => {
       participants: [{ wid: 'member@lid', isAdmin: false, isSuperAdmin: false }],
       providerId: 'whatsmeow',
       observedAt: '2026-08-10T09:29:59.000Z',
-      botWid: 'bot@lid'
+      botWid: 'bot@lid',
+      metadata: {
+        chatId: 'group@g.us',
+        linkedParent: 'community@g.us',
+        isCommunity: false,
+        isCommunityAnnounce: false,
+        isHidden: true,
+        metadataKeys: ['linkedParent', 'isHidden'],
+        source: 'whatsmeow.GetGroupInfo'
+      }
     }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
 
@@ -990,7 +999,16 @@ describe('WhatsmeowRpcAdapter', () => {
       participants: [{ wid: 'member@lid', isAdmin: false, isSuperAdmin: false }],
       providerId: 'whatsmeow',
       observedAt: new Date('2026-08-10T09:29:59.000Z'),
-      botWid: 'bot@lid'
+      botWid: 'bot@lid',
+      metadata: {
+        chatId: 'group@g.us',
+        linkedParent: 'community@g.us',
+        isCommunity: false,
+        isCommunityAnnounce: false,
+        isHidden: true,
+        metadataKeys: ['linkedParent', 'isHidden'],
+        source: 'whatsmeow.GetGroupInfo'
+      }
     });
   });
 

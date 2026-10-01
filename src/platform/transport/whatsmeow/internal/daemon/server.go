@@ -1856,6 +1856,7 @@ func (s *Server) handleGroupParticipantSnapshot(w http.ResponseWriter, r *http.R
 		ProviderID:   providerID,
 		ObservedAt:   time.Now().UTC().Format(time.RFC3339Nano),
 		BotWID:       botWID,
+		Metadata:     groupMetadataSnapshot(info),
 	})
 }
 
@@ -6872,6 +6873,7 @@ func groupMetadataSnapshot(info *types.GroupInfo) rpc.GroupMetadataSnapshot {
 		"isAnnounce",
 		"isLocked",
 		"isParent",
+		"isHidden",
 		"linkedParent",
 		"memberAddMode",
 		"membershipApprovalMode",
@@ -6885,6 +6887,7 @@ func groupMetadataSnapshot(info *types.GroupInfo) rpc.GroupMetadataSnapshot {
 		"isLocked":             info.IsLocked,
 		"isParent":             info.IsParent,
 		"isDefaultSubGroup":    info.IsDefaultSubGroup,
+		"isHidden":             info.IsIncognito,
 		"memberAddMode":        string(info.MemberAddMode),
 		"joinApprovalRequired": info.IsJoinApprovalRequired,
 		"disappearingTimer":    info.DisappearingTimer,
@@ -6904,6 +6907,7 @@ func groupMetadataSnapshot(info *types.GroupInfo) rpc.GroupMetadataSnapshot {
 		LinkedParent:        linkedParent,
 		IsCommunity:         info.IsParent,
 		IsCommunityAnnounce: info.IsDefaultSubGroup && info.IsAnnounce,
+		IsHidden:            info.IsIncognito,
 		MetadataKeys:        metadataKeys,
 		Source:              "whatsmeow.GetGroupInfo",
 		Raw:                 raw,

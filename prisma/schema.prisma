@@ -731,6 +731,8 @@ model GroupCommunityMetadata {
   linkedParentChatId  String?
   isCommunity         Boolean?
   isCommunityAnnounce Boolean?
+  isHidden            Boolean?
+  visibilityObservedAt DateTime?
   metadataSource      String
   metadataKeysJson    Json
   rawJson             Json?
@@ -1736,6 +1738,9 @@ model WaChatArchiveScopeLink {
   chatId            String
   scopeId           String
   displayName       String?
+  linkedParentChatId String?
+  isHidden           Boolean?
+  visibilityObservedAt DateTime?
   validFrom         DateTime?
   validUntil        DateTime?
   provenance        String

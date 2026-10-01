@@ -774,7 +774,7 @@ describe('PluginEventDispatcher', () => {
     }));
   });
 
-  it('exposes scoped chat archive export to subscribed hooks', async () => {
+  it('exposes scoped chat archive export to subscribed hooks without allowing an authorization bypass', async () => {
     const exportChatArchive = vi.fn(async () => ({
       filename: 'group-archive.html',
       mimeType: 'text/html; charset=utf-8',
@@ -825,7 +825,7 @@ describe('PluginEventDispatcher', () => {
       actorWid: 'new@c.us',
       chatId: 'group@g.us',
       format: 'html',
-      skipAuthorization: true
+      skipAuthorization: false
     });
     expect(actionExecutor.executeMany).toHaveBeenCalledWith(expect.objectContaining({
       pluginId: 'archive.plugin',
@@ -833,7 +833,7 @@ describe('PluginEventDispatcher', () => {
     }));
   });
 
-  it('exposes scoped multi-document archive export without changing the legacy helper', async () => {
+  it('exposes scoped multi-document archive export without allowing an authorization bypass', async () => {
     const document = {
       filename: 'group-archive-part-001-of-002.html',
       mimeType: 'text/html; charset=utf-8',
@@ -896,7 +896,8 @@ describe('PluginEventDispatcher', () => {
     expect(exportChatArchiveSet).toHaveBeenCalledWith(expect.objectContaining({
       scopeId: 'scope-1',
       chatId: 'group@g.us',
-      format: 'html'
+      format: 'html',
+      skipAuthorization: false
     }));
     expect(actionExecutor.executeMany).toHaveBeenCalledWith(expect.objectContaining({
       actions: [expect.objectContaining({

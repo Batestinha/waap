@@ -109,8 +109,8 @@ export interface PluginChatArchiveExportInput {
   format: ChatArchiveExportFormat;
   since?: Date | undefined;
   until?: Date | undefined;
+  /** @deprecated Runtime plugin exports always enforce archive authorization. */
   skipAuthorization?: boolean | undefined;
   maxBytes?: number | undefined;
   overflowStrategy?: ChatArchiveExportOverflowStrategy | undefined;
 }
-

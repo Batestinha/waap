@@ -8,6 +8,7 @@ import { IdentityAddressService } from '../identity/identityAddressService';
 import { IdentityAccessService } from '../governance/authz/accessPlanes';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../tenancy/accountTenant';
 import type { ChatArchiveScopePolicy } from './chatArchiveService';
+import { canReadCommunityArchiveGroup } from './chatArchiveGroupAccess';
 
 export type ChatArchiveReadableChatSet =
   | { kind: 'all'; reason: 'bot-admin' }
@@ -86,10 +87,21 @@ export class ChatArchiveAccessService {
       orderBy: { id: 'asc' }
     });
 
-    const directChatIds = memberships
+    const exactMembershipChatIds = new Set(memberships
       .map((membership) => membership.group?.chatId ?? '')
-      .filter(Boolean);
-    const readable = new Set(directChatIds);
+      .filter(Boolean));
+    const now = new Date();
+    const readable = new Set(memberships.flatMap((membership) => {
+      const group = membership.group;
+      if (!group) return [];
+      return canReadCommunityArchiveGroup({
+        linkedParentChatId: group.communityMetadata?.linkedParentChatId,
+        isHidden: group.communityMetadata?.isHidden,
+        visibilityObservedAt: group.communityMetadata?.visibilityObservedAt,
+        participantsSyncedAt: group.participantsSyncedAt,
+        participantSyncStatus: group.participantSyncStatus
+      }, true, now) ? [group.chatId] : [];
+    }));
 
     const communityAccessParentChatIds = communityAccessParents(memberships, policy);
     if (communityAccessParentChatIds.length > 0) {
@@ -103,10 +115,23 @@ export class ChatArchiveAccessService {
             }
           }
         },
-        select: { chatId: true }
+        select: {
+          chatId: true,
+          participantsSyncedAt: true,
+          participantSyncStatus: true,
+          communityMetadata: {
+            select: { linkedParentChatId: true, isHidden: true, visibilityObservedAt: true }
+          }
+        }
       });
       for (const child of communityChildren) {
-        readable.add(child.chatId);
+        if (canReadCommunityArchiveGroup({
+          linkedParentChatId: child.communityMetadata?.linkedParentChatId,
+          isHidden: child.communityMetadata?.isHidden,
+          visibilityObservedAt: child.communityMetadata?.visibilityObservedAt,
+          participantsSyncedAt: child.participantsSyncedAt,
+          participantSyncStatus: child.participantSyncStatus
+        }, exactMembershipChatIds.has(child.chatId), now)) readable.add(child.chatId);
       }
     }
 

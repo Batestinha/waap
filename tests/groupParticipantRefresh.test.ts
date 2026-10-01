@@ -21,12 +21,58 @@ describe('managed group participant refresh', () => {
   });
 
   it('supplies the live identity source when syncing group membership', async () => {
-    const groups = new GroupManager({} as never, {} as never, 'account', 'binding');
+    const db = { groupRegistry: { updateMany: vi.fn(async () => ({ count: 1 })) } };
+    const groups = new GroupManager(db as never, {} as never, 'account', 'binding');
     const roster = [{ wid: 'new-member@lid' }];
     const transport = { getGroupParticipants: vi.fn(async () => roster), getContactAliases: vi.fn() };
     const sync = vi.spyOn(IdentityAccessService.prototype, 'syncManagedGroupParticipants').mockResolvedValue(1);
     await groups.syncCurrentGroupMembers('principal@g.us', transport as never);
     expect(sync).toHaveBeenCalledWith('principal@g.us', roster, transport);
+    expect(db.groupRegistry.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: { participantSyncStatus: 'syncing', participantSyncError: null }
+    }));
+  });
+
+  it('persists hidden-group visibility from the same authoritative roster snapshot', async () => {
+    const observedAt = new Date('2026-10-01T12:00:00.000Z');
+    const db = {
+      groupRegistry: {
+        updateMany: vi.fn(async () => ({ count: 1 })),
+        findUnique: vi.fn(async () => ({ id: 'group' }))
+      },
+      groupCommunityMetadata: {
+        upsert: vi.fn(async ({ create }: { create: Record<string, unknown> }) => create)
+      }
+    };
+    const groups = new GroupManager(db as never, {} as never, 'account', 'binding');
+    const roster = [{ wid: 'member@lid', isAdmin: false, isSuperAdmin: false }];
+    const transport = {
+      getGroupParticipants: vi.fn(),
+      getGroupParticipantSnapshot: vi.fn(async () => ({
+        participants: roster,
+        providerId: 'whatsmeow',
+        observedAt,
+        botWid: 'bot@lid',
+        metadata: {
+          chatId: 'hidden@g.us', linkedParent: 'community@g.us', isCommunity: false,
+          isCommunityAnnounce: false, isHidden: true, metadataKeys: ['linkedParent', 'isHidden'],
+          source: 'whatsmeow.GetGroupInfo'
+        }
+      }))
+    };
+    const sync = vi.spyOn(IdentityAccessService.prototype, 'syncManagedGroupParticipants').mockResolvedValue(1);
+
+    await groups.syncCurrentGroupMembers('hidden@g.us', transport as never);
+
+    expect(transport.getGroupParticipants).not.toHaveBeenCalled();
+    expect(db.groupCommunityMetadata.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({
+        linkedParentChatId: 'community@g.us',
+        isHidden: true,
+        visibilityObservedAt: observedAt
+      })
+    }));
+    expect(sync).toHaveBeenCalledWith('hidden@g.us', roster, transport);
   });
 
   it('binds live alias resolution and does not alter membership if any identity fails to resolve', async () => {

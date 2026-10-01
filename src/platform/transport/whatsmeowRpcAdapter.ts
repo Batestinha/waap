@@ -1169,6 +1169,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       providerId: string;
       observedAt: string;
       botWid: string;
+      metadata: GroupMetadataSnapshot;
     }>(
       'GET',
       `/v1/groups/${encodeURIComponent(chatId)}/participant-snapshot`,
@@ -1178,14 +1179,16 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       undefined,
       options?.signal
     );
-    if (snapshot.providerId !== 'whatsmeow' || !snapshot.botWid.trim()) {
+    if (snapshot.providerId !== 'whatsmeow' || !snapshot.botWid.trim()
+      || !snapshot.metadata || snapshot.metadata.source !== 'whatsmeow.GetGroupInfo') {
       throw new Error('Whatsmeow returned an invalid authoritative participant snapshot.');
     }
     return {
       participants: Array.isArray(snapshot.participants) ? snapshot.participants : [],
       providerId: snapshot.providerId,
       observedAt: parseRpcDate(snapshot.observedAt, 'group participant snapshot observedAt'),
-      botWid: snapshot.botWid
+      botWid: snapshot.botWid,
+      metadata: snapshot.metadata
     };
   }
 

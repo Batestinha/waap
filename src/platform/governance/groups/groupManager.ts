@@ -1,6 +1,6 @@
 import { EnrollmentStatus, ManagementMode, Prisma, ScopeKind, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
-import type { CommunityLinkedGroup, GroupCapabilities, GroupMetadataSnapshot, KnownGroup, TransportAdapter } from '../../transport/transportTypes';
+import type { CommunityLinkedGroup, GroupCapabilities, GroupMetadataSnapshot, GroupParticipant, KnownGroup, TransportAdapter } from '../../transport/transportTypes';
 import { IdentityAccessService } from '../authz/accessPlanes';
 import { IdentityAddressService } from '../../identity/identityAddressService';
 import type { AuditLogger } from '../../audit/auditLog';
@@ -39,6 +39,8 @@ const groupCommunityMetadataSelect = Prisma.validator<Prisma.GroupCommunityMetad
   linkedParentChatId: true,
   isCommunity: true,
   isCommunityAnnounce: true,
+  isHidden: true,
+  visibilityObservedAt: true,
   metadataSource: true,
   observedAt: true
 });
@@ -82,6 +84,8 @@ export interface GroupCommunityMetadataSummary {
   linkedParentChatId?: string | undefined;
   isCommunity?: boolean | undefined;
   isCommunityAnnounce?: boolean | undefined;
+  isHidden?: boolean | undefined;
+  visibilityObservedAt?: Date | undefined;
   metadataSource: string;
   observedAt: Date;
 }
@@ -1044,8 +1048,37 @@ export class GroupManager {
   }
 
   async syncCurrentGroupMembers(chatId: string, transport: TransportAdapter): Promise<number> {
+    await this.db.groupRegistry.updateMany({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        chatId,
+        enrollmentStatus: EnrollmentStatus.ENROLLED
+      },
+      data: {
+        participantSyncStatus: 'syncing',
+        participantSyncError: null
+      }
+    });
     try {
-      const participants = await transport.getGroupParticipants(chatId);
+      let participants: GroupParticipant[];
+      if (transport.getGroupParticipantSnapshot) {
+        const snapshot = await transport.getGroupParticipantSnapshot(chatId);
+        participants = snapshot.participants;
+        if (snapshot.metadata) {
+          if (snapshot.metadata.chatId !== chatId) {
+            throw new Error('Authoritative participant snapshot metadata belongs to another group.');
+          }
+          const group = await this.db.groupRegistry.findUnique({
+            where: this.groupChatWhere(chatId),
+            select: { id: true }
+          });
+          if (group) {
+            await this.persistGroupCommunityMetadataSnapshot(group.id, chatId, snapshot.metadata, snapshot.observedAt);
+          }
+        }
+      } else {
+        participants = await transport.getGroupParticipants(chatId);
+      }
       return await this.access.syncManagedGroupParticipants(chatId, participants, transport);
     } catch (error) {
       await this.markParticipantSyncFailed(chatId, error);
@@ -1090,13 +1123,7 @@ export class GroupManager {
   ): Promise<GroupCommunityMetadataSummary | null> {
     try {
       const snapshot = await transport.getGroupMetadataSnapshot(chatId);
-      await this.backfillGroupDisplayName(groupId, chatId, snapshot.displayName);
-      const communityMetadata = await this.db.groupCommunityMetadata.upsert({
-        where: { groupId },
-        create: groupCommunityMetadataData(groupId, snapshot),
-        update: groupCommunityMetadataData(groupId, snapshot),
-        select: groupCommunityMetadataSelect
-      });
+      const communityMetadata = await this.persistGroupCommunityMetadataSnapshot(groupId, chatId, snapshot);
       await this.ensureParentCommunityGroup(communityMetadata.linkedParentChatId ?? undefined, chatId, transport);
       await this.autoEnrollInheritedCommunityGroup(groupId, chatId, communityMetadata);
       return toGroupCommunityMetadataSummary(communityMetadata);
@@ -1104,6 +1131,21 @@ export class GroupManager {
       logger.debug({ error, chatId }, 'Unable to sync group community metadata');
       return null;
     }
+  }
+
+  private async persistGroupCommunityMetadataSnapshot(
+    groupId: string,
+    chatId: string,
+    snapshot: GroupMetadataSnapshot,
+    observedAt = new Date()
+  ): Promise<GroupCommunityMetadataRecord> {
+    await this.backfillGroupDisplayName(groupId, chatId, snapshot.displayName);
+    return this.db.groupCommunityMetadata.upsert({
+      where: { groupId },
+      create: groupCommunityMetadataData(groupId, snapshot, observedAt),
+      update: groupCommunityMetadataData(groupId, snapshot, observedAt),
+      select: groupCommunityMetadataSelect
+    });
   }
 
   private async refreshLinkedCommunityChildMetadata(
@@ -1851,16 +1893,22 @@ function toGroupInspectionSummary(group: GroupInspectionRecord, latestCapability
   };
 }
 
-function groupCommunityMetadataData(groupId: string, snapshot: GroupMetadataSnapshot): Prisma.GroupCommunityMetadataUncheckedCreateInput {
+function groupCommunityMetadataData(
+  groupId: string,
+  snapshot: GroupMetadataSnapshot,
+  observedAt = new Date()
+): Prisma.GroupCommunityMetadataUncheckedCreateInput {
   return {
     groupId,
     linkedParentChatId: snapshot.linkedParent ?? null,
     isCommunity: snapshot.isCommunity ?? null,
     isCommunityAnnounce: snapshot.isCommunityAnnounce ?? null,
+    isHidden: snapshot.isHidden ?? null,
+    visibilityObservedAt: snapshot.isHidden === undefined ? null : observedAt,
     metadataSource: snapshot.source,
     metadataKeysJson: snapshot.metadataKeys,
     rawJson: snapshot.raw === undefined || snapshot.raw === null ? Prisma.JsonNull : snapshot.raw,
-    observedAt: new Date()
+    observedAt
   };
 }
 
@@ -1959,6 +2007,8 @@ function toGroupCommunityMetadataSummary(
     linkedParentChatId: metadata.linkedParentChatId ?? undefined,
     isCommunity: metadata.isCommunity ?? undefined,
     isCommunityAnnounce: metadata.isCommunityAnnounce ?? undefined,
+    isHidden: metadata.isHidden ?? undefined,
+    visibilityObservedAt: metadata.visibilityObservedAt ?? undefined,
     metadataSource: metadata.metadataSource,
     observedAt: metadata.observedAt
   };
