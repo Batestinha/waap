@@ -23,13 +23,13 @@ provenance entry, dependency path, and contract tests.
 
 ## Shared archive browser
 
-`topomare-archive-ui-0.1.0.f9271b8916a6.tgz` is built from
+`topomare-archive-ui-0.1.0.07ce6d78fb69.tgz` is built from
 `packages/archive-ui` at Topomare platform commit
-`f4db6a023fe4785601323693f02cc7284f16cee0` without source changes.
+`fe8d5ef1c838d4ec0329143d8aaeb720bb119acc` without source changes.
 Run `npm run build --workspace @topomare/archive-ui`, then
 `npm pack --workspace @topomare/archive-ui` in that checkout. The package's
 build script copies CSS and emits a CommonJS copy export from the same
 compiled English/Portuguese catalog. Authentication and response validation
 remain in each application's adapter.
 
-SHA-256: `f9271b8916a68dac622d912646f26663cc5365c69d67c87a9a67f515bfcedf6e`.
+SHA-256: `07ce6d78fb6984c3e95d18975da2e20b54115e80eb7be51e40da6be4ca941eaf`.
