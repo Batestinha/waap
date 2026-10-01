@@ -2422,6 +2422,12 @@ func TestSendTextNativeURLPreviewPreservesQuote(t *testing.T) {
 	server := NewServer(Config{})
 	bot, _ := parseJID("351900000002@s.whatsapp.net")
 	server.client = &whatsmeow.Client{Store: &store.Device{ID: &bot}}
+	chat, _ := parseJID("351900000001@s.whatsapp.net")
+	server.messages[chat.String()] = []journalMessage{{
+		message: rpc.NormalizedMessage{ID: "true_351900000001@s.whatsapp.net_question"},
+		info:    types.MessageInfo{MessageSource: types.MessageSource{Chat: chat, Sender: bot, IsFromMe: true}},
+		raw:     &waE2E.Message{Conversation: proto.String("Where can I browse history?")},
+	}}
 	var sent *waE2E.Message
 	server.textSendMutation = func(_ context.Context, _ *whatsmeow.Client, _ types.JID, message *waE2E.Message, _ whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
 		sent = message
@@ -2436,5 +2442,8 @@ func TestSendTextNativeURLPreviewPreservesQuote(t *testing.T) {
 	extended := sent.GetExtendedTextMessage()
 	if extended.GetMatchedText() != "https://chatarchive.topomare.pt" || extended.GetTitle() != "Archive" || extended.GetDescription() != "Your conversations" || extended.GetContextInfo().GetStanzaID() != "question" {
 		t.Fatalf("native preview and quote missing: %+v", extended)
+	}
+	if extended.GetContextInfo().GetQuotedMessage().GetConversation() != "Where can I browse history?" || extended.GetContextInfo().GetParticipant() != bot.String() || extended.GetContextInfo().GetRemoteJID() != "" {
+		t.Fatalf("preview replaced original quote: %+v", extended.GetContextInfo())
 	}
 }
