@@ -571,11 +571,12 @@ describe('ChatArchiveExportService', () => {
         searchDocumentId: `sandbox-${index}`, waMsgId: `sandbox-${index}`, timestamp: new Date(Date.UTC(2026, 5, 1, 10, 0, index)),
       })) })).buffer.toString('utf8');
     await withArchiveHtmlPage('<!doctype html><body></body>', async page => {
-      await page.evaluate(document => {
+      await page.evaluate(archiveHtml => {
+        const document = window.document;
         const frame = window.document.createElement('iframe');
         frame.sandbox.add('allow-scripts', 'allow-downloads');
         frame.style.cssText = 'width: 100%; height: 700px';
-        frame.src = URL.createObjectURL(new Blob([document], { type: 'text/html' }));
+        frame.src = URL.createObjectURL(new Blob([archiveHtml], { type: 'text/html' }));
         window.document.body.append(frame);
       }, html);
       const element = await page.waitForSelector('iframe');
@@ -593,6 +594,48 @@ describe('ChatArchiveExportService', () => {
       });
       expect(await frame!.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>('.archive-message-page')).filter(page => !page.hidden).map(page => page.textContent))).toEqual([expect.stringContaining('sandbox-entry-50')]);
       expect(await element!.evaluate(el => el.getAttribute('sandbox'))).not.toContain('allow-same-origin');
+    });
+  }, 90_000);
+
+  it('hands embedded section controls to a source-checked parent bridge', async () => {
+    const attachment = retainedMedia('hosted-image', 'hosted.jpg', 'image/jpeg', 3);
+    const service = new ChatArchiveExportService({
+      getMediaDownload: vi.fn(async () => ({ media: attachment, chatId: 'chat', buffer: Buffer.from('img') }))
+    } as never, {} as never);
+    const html = (await service.exportAuthorizedMessages({
+      chatId: 'chat', chatTitle: 'Hosted history', format: 'html', presentation: 'embedded',
+      messages: [message('Hosted image', { media: [attachment], hasMedia: true })]
+    })).buffer.toString('utf8');
+
+    await withArchiveHtmlPage('<!doctype html><body></body>', async page => {
+      await page.evaluate(archiveHtml => {
+        const document = window.document;
+        const states: unknown[] = [];
+        (window as unknown as { archiveBridgeStates: unknown[] }).archiveBridgeStates = states;
+        window.addEventListener('message', event => {
+          const data = event.data as Record<string, unknown> | null;
+          if (!data || data.channel !== 'topomare.archive' || data.version !== 1) return;
+          if (data.type === 'ready') {
+            (event.source as Window | null)?.postMessage({ channel: 'topomare.archive', version: 1, type: 'host-ready' }, '*');
+          } else if (data.type === 'state') states.push(data);
+        });
+        const frame = document.createElement('iframe');
+        frame.sandbox.add('allow-scripts', 'allow-downloads');
+        frame.style.cssText = 'width: 100%; height: 700px';
+        frame.src = URL.createObjectURL(new Blob([archiveHtml], { type: 'text/html' }));
+        document.body.append(frame);
+      }, html);
+      const element = await page.waitForSelector('iframe');
+      const frame = await element!.contentFrame();
+      await frame!.waitForSelector('html.archive-hosted-controls');
+      expect(await frame!.$eval('.tabs', element => getComputedStyle(element).display)).toBe('none');
+      await page.waitForFunction(() => (window as unknown as { archiveBridgeStates: Array<{ view?: string }> }).archiveBridgeStates.some(state => state.view === 'messages'));
+
+      await element!.evaluate(frameElement => (frameElement as HTMLIFrameElement).contentWindow?.postMessage({
+        channel: 'topomare.archive', version: 1, type: 'set-section', view: 'media'
+      }, '*'));
+      await frame!.waitForFunction(() => document.documentElement.dataset.archiveView === 'media');
+      await page.waitForFunction(() => (window as unknown as { archiveBridgeStates: Array<{ view?: string; mediaCount?: number }> }).archiveBridgeStates.some(state => state.view === 'media' && state.mediaCount === 1));
     });
   }, 90_000);
 

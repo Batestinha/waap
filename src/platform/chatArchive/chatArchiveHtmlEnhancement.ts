@@ -29,9 +29,22 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
   const initialStart = root.dataset.archiveInitialOrder === 'asc' ? 'oldest' : 'newest';
   let state = { start: initialStart, view: 'messages', page: 1, showAll: false };
   const entries = Array.from(pageRoot.querySelectorAll('.archive-timeline-entry'));
+  const mediaCount = mediaPanel.querySelectorAll('.media-item').length;
   let renderedOrder = '';
   const entryPages = new Map();
   let initialPositionPending = true;
+  let hostedControls = false;
+
+  const postHostState = () => {
+    if (!hostedControls) return;
+    window.parent.postMessage({
+      channel: 'topomare.archive',
+      version: 1,
+      type: 'state',
+      view: state.view,
+      mediaCount
+    }, '*');
+  };
 
   const messageHash = (start, page) => '#archive-view-message-' + start + '-page-' + page;
   const allHash = (start) => '#archive-view-message-' + start + '-all';
@@ -180,6 +193,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
       else tab.removeAttribute('aria-current');
     }
     updateNavigation();
+    postHostState();
   };
 
   const positionCurrentView = (moveFocus) => {
@@ -255,12 +269,34 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     render();
     positionCurrentView(true);
   });
+  window.addEventListener('message', event => {
+    if (!embedded || event.source !== window.parent || !event.data || typeof event.data !== 'object') return;
+    const message = event.data;
+    if (message.channel !== 'topomare.archive' || message.version !== 1) return;
+    if (message.type === 'host-ready') {
+      hostedControls = true;
+      root.classList.add('archive-hosted-controls');
+      render();
+      return;
+    }
+    if (!hostedControls || message.type !== 'set-section'
+      || (message.view !== 'messages' && message.view !== 'media')) return;
+    initialPositionPending = false;
+    state = { ...state, view: message.view, showAll: false };
+    const hash = state.view === 'media' ? mediaHash(state.start) : messageHash(state.start, state.page);
+    try {
+      window.history.replaceState(null, '', hash);
+    } catch { /* Sandboxed blob documents cannot navigate their opaque origin. */ }
+    render();
+    positionCurrentView(true);
+  });
   window.addEventListener('beforeprint', () => root.classList.add('archive-printing'));
   window.addEventListener('afterprint', () => root.classList.remove('archive-printing'));
 
   root.classList.add('archive-enhanced');
   state = stateFromHash();
   render();
+  if (embedded) window.parent.postMessage({ channel: 'topomare.archive', version: 1, type: 'ready' }, '*');
   requestAnimationFrame(() => positionCurrentView(false));
   window.addEventListener('load', () => {
     if (initialPositionPending) positionCurrentView(false);

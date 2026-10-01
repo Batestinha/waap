@@ -1321,6 +1321,7 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .tabs .tab-messages { background: var(--accent); color: #071a14; border-color: var(--accent); }
     .archive-enhanced .tabs a { background: var(--incoming); color: var(--text); border-color: var(--line); }
     .archive-enhanced .tabs a[aria-current="page"] { background: var(--accent); color: #071a14; border-color: var(--accent); }
+    .archive-hosted-controls .tabs { display: none; }
     html:not(.archive-enhanced) main #archive-view-media:target ~ .tabs .tab-messages, html:not(.archive-enhanced) main #archive-view-media-newest:target ~ .tabs .tab-messages, html:not(.archive-enhanced) main #archive-view-media-oldest:target ~ .tabs .tab-messages { background: var(--incoming); color: var(--text); border-color: var(--line); }
     html:not(.archive-enhanced) main #archive-view-media:target ~ .tabs .tab-media, html:not(.archive-enhanced) main #archive-view-media-newest:target ~ .tabs .tab-media, html:not(.archive-enhanced) main #archive-view-media-oldest:target ~ .tabs .tab-media { background: var(--accent); color: #071a14; border-color: var(--accent); }
     #messages-panel { display: block; }

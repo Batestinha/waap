@@ -92,7 +92,7 @@
     "react-router-dom": "^7.18.0",
     "whatsapp-web.js": "^1.31.0",
     "zod": "^3.25.0",
-    "@topomare/archive-ui": "file:vendor/topomare/topomare-archive-ui-0.1.0.bca67fc8b3bd.tgz"
+    "@topomare/archive-ui": "file:vendor/topomare/topomare-archive-ui-0.1.0.71c6c4aeef06.tgz"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
