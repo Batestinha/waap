@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ChatArchiveWebService } from '../src/platform/chatArchive/chatArchiveWebService';
 import { ChatArchiveService } from '../src/platform/chatArchive/chatArchiveService';
 import { ChatArchiveExportService } from '../src/platform/chatArchive/chatArchiveExportService';
@@ -126,13 +126,16 @@ database('archive scope and read isolation with PostgreSQL', () => {
     const foreign = await other.message({ chatId: f.chat.chatId, text: 'FOREIGN BATCH SECRET' });
     await db.waMessageSearchDocument.update({ where: { id: expired.id }, data: { expiresAt: past } });
     await db.waMessage.update({ where: { id: hidden.waMessageId }, data: { archiveDisposition: 'technical_hidden' } });
-    const query = vi.spyOn(db.waMessageSearchDocument, 'findMany');
-    try {
-      const details = await f.archive.getMessageDetails({ chatId: f.chat.chatId, searchDocumentIds: [visible.id, expired.id, hidden.id, foreign.id], now });
-      expect(details.map(detail => detail.bodyText)).toEqual(['Visible batch message']);
-      expect(query).toHaveBeenCalledTimes(1);
-      await expect(f.archive.getMessageDetails({ chatId: f.chat.chatId, searchDocumentIds: Array(101).fill(visible.id) })).rejects.toThrow('at most 100');
-    } finally { query.mockRestore(); }
+    let queries = 0;
+    // Prisma delegates are proxies; use a query extension without mutating the shared client.
+    const counted = db.$extends({ query: { waMessageSearchDocument: {
+      async findMany({ args, query }) { queries++; return query(args); }
+    } } });
+    const archive = new ChatArchiveService(counted as unknown as PrismaClient, f.id, { runtimeBindingId: f.id });
+    const details = await archive.getMessageDetails({ chatId: f.chat.chatId, searchDocumentIds: [visible.id, expired.id, hidden.id, foreign.id], now });
+    expect(details.map(detail => detail.bodyText)).toEqual(['Visible batch message']);
+    expect(queries).toBe(1);
+    await expect(archive.getMessageDetails({ chatId: f.chat.chatId, searchDocumentIds: Array(101).fill(visible.id) })).rejects.toThrow('at most 100');
   });
 
   it('seeks in both directions with equal timestamps and excludes later replay from an existing snapshot', async () => {
