@@ -260,8 +260,13 @@ function authorName(detail: ChatArchiveSearchResult): string { return detail.aut
 const cursorSchema = z.object({ v: z.union([z.literal(1), z.literal(2)]), asOf: z.string().datetime().optional(), hash: z.string(), id: z.string().min(1).max(160), t: z.string().datetime() }).strict();
 function filterHash(request: ChatArchiveWebRequest, legacy = false) {
   const { cursor: _cursor, pageSize: _pageSize, ...rest } = request as ChatArchiveWebRequest & { cursor?: string; pageSize?: number };
-  if (!legacy && (rest.op === 'view' || rest.op === 'messages')) {
-    rest.order = rest.order ?? 'desc';
+  if (rest.op === 'view' || rest.op === 'messages') {
+    // Old cursors were descending and predate the presentation fields. They
+    // remain valid in the shared reader but must never be reused ascending.
+    if (legacy) {
+      if (rest.order && rest.order !== 'desc') throw new Error('Legacy cursor order differs');
+      delete rest.order;
+    } else rest.order = rest.order ?? 'desc';
     if (rest.op === 'view') { delete rest.locale; delete rest.presentation; }
   }
   return createHash('sha256').update(JSON.stringify(rest)).digest('hex');

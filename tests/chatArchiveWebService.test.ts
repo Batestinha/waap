@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
+import { chatArchiveWebRequestSchema } from '../src/platform/chatArchive/chatArchiveWebContracts';
 import { ChatArchiveWebService } from '../src/platform/chatArchive/chatArchiveWebService';
 const actor = { issuer: 'https://id.example/realms/topomare', subject: 'subject', topomareUserId: '2d6f9204-3713-4f98-8b7d-4d94762bde88' };
 const request = (extra: object) => ({ schemaVersion: 1, actor, ...extra });
@@ -19,6 +21,15 @@ function harness(currentMemberIdentityIdsForScope?: (scopeId: string) => Promise
   return { db, archive, exporter, service };
 }
 describe('archive web service authorization', () => {
+  it('preserves descending bookmarks from before the shared reader and rejects changing their direction', async () => {
+    const { service, exporter } = harness();
+    exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html>old bookmark</html>') });
+    const input = chatArchiveWebRequestSchema.parse(request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired' }));
+    const hash = createHash('sha256').update(JSON.stringify(input)).digest('hex');
+    const cursor = Buffer.from(JSON.stringify({ v: 1, hash, id: 'retained-row', t: '2026-08-01T00:00:00.000Z' })).toString('base64url');
+    await expect(service.read({ ...input, cursor, order: 'desc', locale: 'pt-PT', presentation: 'embedded' })).resolves.toMatchObject({ body: { html: '<html>old bookmark</html>' } });
+    await expect(service.read({ ...input, cursor, order: 'asc' })).rejects.toMatchObject({ publicCode: 'invalid_cursor' });
+  });
   it('accepts Platform scope grants without any WhatsApp participant lookup', async () => {
     const membership = vi.fn(async () => { throw new Error('must not contact WhatsApp'); });
     const { db, service } = harness(membership);
