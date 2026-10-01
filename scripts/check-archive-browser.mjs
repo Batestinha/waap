@@ -65,8 +65,20 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(350);
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'mobile must not overflow');
+  const mobileReader = await page.locator('.archive-layout.archive-reading').evaluate(layout => {
+    const bounds = layout.getBoundingClientRect();
+    const frame = layout.querySelector('iframe.rich-history')?.getBoundingClientRect();
+    return { position: getComputedStyle(layout).position, top: bounds.top, bottom: bounds.bottom, width: bounds.width, frameHeight: frame?.height ?? 0, viewportHeight: innerHeight, viewportWidth: innerWidth, scrollLocked: getComputedStyle(document.documentElement).overflow === 'hidden' };
+  });
+  assert.equal(mobileReader.position, 'fixed');
+  assert(mobileReader.top <= 1 && mobileReader.bottom >= mobileReader.viewportHeight - 1, 'mobile reader must fill the viewport');
+  assert(mobileReader.width <= mobileReader.viewportWidth, 'mobile reader must fit horizontally');
+  assert(mobileReader.frameHeight >= mobileReader.viewportHeight * .5, 'messages must receive at least half the mobile viewport');
+  assert.equal(mobileReader.scrollLocked, true);
+  await page.locator('.archive-back').click();
   await page.getByRole('combobox', { name: 'Language / Idioma', exact: true }).press('ArrowDown');
   await page.getByTitle('Português', { exact: true }).click();
+  await page.getByRole('button', { name: /Retired expedition/ }).click();
   await page.getByRole('button', { name: 'Descarregar', exact: true }).waitFor();
   assert.deepEqual(errors, []);
   console.log('Operator archive browser passed: bounded adapter, thumbnails, order, paging, mobile and Portuguese.');
