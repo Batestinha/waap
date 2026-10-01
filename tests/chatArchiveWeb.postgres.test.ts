@@ -122,6 +122,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
     const visible = await f.message({ text: 'Visible batch message' });
     const expired = await f.message({ text: 'EXPIRED BATCH SECRET' });
     const hidden = await f.message({ text: 'HIDDEN BATCH SECRET' });
+    await db.waChat.create({ data: { runtimeBindingId: other.id, chatId: f.chat.chatId, context: 'GROUP' } });
     const foreign = await other.message({ chatId: f.chat.chatId, text: 'FOREIGN BATCH SECRET' });
     await db.waMessageSearchDocument.update({ where: { id: expired.id }, data: { expiresAt: past } });
     await db.waMessage.update({ where: { id: hidden.waMessageId }, data: { archiveDisposition: 'technical_hidden' } });
