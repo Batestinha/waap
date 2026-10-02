@@ -75,7 +75,7 @@ describe('archive web service authorization', () => {
       .resolves.toMatchObject({ body: { total: 0, items: [] } });
   });
 
-  it('keeps recently visible subgroups shared and fails stale visibility closed', async () => {
+  it('keeps explicitly visible and unclassified subgroups shared regardless of observation age', async () => {
     const now = new Date('2026-10-01T12:00:00.000Z');
     const visible = {
       chatId: 'retired@g.us', linkedParentChatId: 'community@g.us', isHidden: false,
@@ -87,7 +87,11 @@ describe('archive web service authorization', () => {
 
     const stale = harness(undefined, { windows: [{ ...visible, visibilityObservedAt: new Date('2026-10-01T11:29:59.999Z') }], groups: [], now });
     await expect(stale.service.read(request({ op: 'messages', selection: { scopeId: 'scope' }, chatId: 'retired' })))
-      .rejects.toMatchObject({ statusCode: 404 });
+      .resolves.toMatchObject({ body: { total: 0 } });
+
+    const unclassified = harness(undefined, { windows: [{ ...visible, isHidden: null, visibilityObservedAt: null }], groups: [], now });
+    await expect(unclassified.service.read(request({ op: 'messages', selection: { scopeId: 'scope' }, chatId: 'retired' })))
+      .resolves.toMatchObject({ body: { total: 0 } });
   });
   it('rechecks local links after rendering centrally authorized history', async () => {
     const membership = vi.fn();

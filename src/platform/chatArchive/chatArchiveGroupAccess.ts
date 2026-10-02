@@ -17,9 +17,7 @@ export function canReadCommunityArchiveGroup(
   hasExactMembership: boolean,
   now: Date
 ): boolean {
-  const knownCommunityChild = Boolean(evidence.linkedParentChatId) || evidence.isHidden === true;
-  if (!knownCommunityChild) return true;
-  if (evidence.isHidden === false && fresh(evidence.visibilityObservedAt, now)) return true;
+  if (evidence.isHidden !== true) return true;
   return hasExactMembership
     && evidence.participantSyncStatus === 'success'
     && fresh(evidence.participantsSyncedAt, now);
