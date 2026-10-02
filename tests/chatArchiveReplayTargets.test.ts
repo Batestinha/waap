@@ -81,7 +81,7 @@ describe('chat archive replay targets', () => {
     expect(groups.discover).toHaveBeenCalledWith(transport);
     expect(groups.listGroups).not.toHaveBeenCalled();
     expect(transport.getKnownChats).toHaveBeenCalled();
-    expect(transport.getKnownContacts).toHaveBeenCalled();
+    expect(transport.getKnownContacts).not.toHaveBeenCalled();
   });
 
   it('preserves display names from known chats for broad replay targets', async () => {
@@ -139,6 +139,43 @@ describe('chat archive replay targets', () => {
       'alice@s.whatsapp.net',
       'bob@s.whatsapp.net'
     ]);
+    expect(transport.getKnownContacts).toHaveBeenCalledOnce();
+  });
+
+  it('bounds high-cardinality private identity resolution to four concurrent lookups', async () => {
+    const privateChats = Array.from({ length: 25 }, (_, index) => ({
+      chatId: `contact-${index}@s.whatsapp.net`,
+      context: 'private' as const
+    }));
+    const groups = {
+      discover: vi.fn(async () => []),
+      listGroups: vi.fn()
+    };
+    const transport = {
+      getKnownChats: vi.fn(async () => privateChats),
+      getKnownContacts: vi.fn()
+    };
+    let activeResolutions = 0;
+    let peakResolutions = 0;
+    const addresses = {
+      resolve: vi.fn(async (chatId: string) => {
+        activeResolutions += 1;
+        peakResolutions = Math.max(peakResolutions, activeResolutions);
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        activeResolutions -= 1;
+        return { deliveryChatId: chatId };
+      })
+    };
+
+    await expect(replayTargetChatIds(
+      groups as never,
+      transport as never,
+      addresses as never,
+      'allKnownNonEmptyChats'
+    )).resolves.toEqual(privateChats.map((chat) => chat.chatId));
+    expect(addresses.resolve).toHaveBeenCalledTimes(privateChats.length);
+    expect(peakResolutions).toBe(4);
+    expect(transport.getKnownContacts).not.toHaveBeenCalled();
   });
 
   it('uses contact-backed private aliases for private-only replay', async () => {

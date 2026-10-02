@@ -3,6 +3,8 @@ import type { IdentityAddressService } from '../../platform/identity/identityAdd
 import { logger } from '../../platform/logging/logger';
 import type { TransportAdapter } from '../../platform/transport/transportTypes';
 
+const PRIVATE_REPLAY_TARGET_RESOLUTION_CONCURRENCY = 4;
+
 export type ChatArchiveReplayMode = 'policy' | 'allKnownNonEmptyChats' | 'knownPrivateChats';
 
 export interface ChatArchiveReplayTarget {
@@ -39,13 +41,15 @@ export async function replayTargetChats(
   }
 
   if (mode === 'allKnownNonEmptyChats') {
-    const [discoveredGroups, knownChats, knownContacts] = await Promise.all([
+    const [discoveredGroups, knownChats] = await Promise.all([
       groups.discover(transport),
-      knownArchiveChats(transport),
-      knownContactChatIds(transport, identityAddresses)
+      knownArchiveChats(transport)
     ]);
     const hasPrivateKnownChats = knownChats.some((chat) => isPrivateRuntimeChatId(chat.chatId));
-    return uniqueRuntimeChatTargets(await resolvePrivateReplayTargets([
+    const knownContacts = hasPrivateKnownChats
+      ? []
+      : await knownContactChatIds(transport, identityAddresses);
+    const discoveredAndKnownChats = await resolvePrivateReplayTargets([
       ...discoveredGroups.map((group) => ({
         chatId: group.chatId,
         ...(group.displayName ? { displayName: group.displayName } : {})
@@ -53,9 +57,9 @@ export async function replayTargetChats(
       ...knownChats.map((chat) => ({
         chatId: chat.chatId,
         ...(chat.displayName ? { displayName: chat.displayName } : {})
-      })),
-      ...(hasPrivateKnownChats ? [] : knownContacts)
-    ], identityAddresses));
+      }))
+    ], identityAddresses);
+    return uniqueRuntimeChatTargets([...discoveredAndKnownChats, ...knownContacts]);
   }
 
   if (mode === 'knownPrivateChats') {
@@ -141,16 +145,21 @@ async function resolvePrivateReplayTargets(
   targets: ChatArchiveReplayTarget[],
   identityAddresses: Pick<IdentityAddressService, 'resolve'>
 ): Promise<ChatArchiveReplayTarget[]> {
-  return Promise.all(targets.map(async (target) => {
-    const chatId = target.chatId.trim();
-    if (!isPrivateRuntimeChatId(chatId)) {
-      return { ...target, chatId };
-    }
-    return {
-      ...target,
-      chatId: (await identityAddresses.resolve(chatId)).deliveryChatId
-    };
-  }));
+  const resolved: ChatArchiveReplayTarget[] = [];
+  for (let offset = 0; offset < targets.length; offset += PRIVATE_REPLAY_TARGET_RESOLUTION_CONCURRENCY) {
+    const batch = targets.slice(offset, offset + PRIVATE_REPLAY_TARGET_RESOLUTION_CONCURRENCY);
+    resolved.push(...await Promise.all(batch.map(async (target) => {
+      const chatId = target.chatId.trim();
+      if (!isPrivateRuntimeChatId(chatId)) {
+        return { ...target, chatId };
+      }
+      return {
+        ...target,
+        chatId: (await identityAddresses.resolve(chatId)).deliveryChatId
+      };
+    })));
+  }
+  return resolved;
 }
 
 function isPrivateRuntimeChatId(chatId: string): boolean {
