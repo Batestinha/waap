@@ -23,5 +23,6 @@ ARG WABP_SOURCE_COMMIT
 ARG WABP_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${WABP_SOURCE_COMMIT} de.topomare.source.tree=${WABP_SOURCE_TREE}
 COPY src src
+RUN chmod -R a+rX /app/src
 COPY --from=compiler /app/dist /app/dist
 COPY --from=compiler /app/node_modules/@topomare/archive-ui /app/node_modules/@topomare/archive-ui
