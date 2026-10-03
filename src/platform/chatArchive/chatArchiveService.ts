@@ -373,6 +373,7 @@ export interface ChatArchiveMediaSummary {
   expiresAt?: Date | null | undefined;
   storedAt: Date;
   hasBinary: boolean;
+  availability?: 'retained' | 'oversized' | 'expired' | 'unavailable' | 'capture_missing' | undefined;
 }
 
 export interface ChatArchiveMediaDownload {

@@ -3,7 +3,7 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { parseCanonicalHttpsIssuer } from '../identity/clientCredentialsTokenProvider';
 import { IdentityAddressService } from '../identity/identityAddressService';
-import type { ChatArchiveSearchResult, ChatArchiveService } from './chatArchiveService';
+import type { ChatArchiveMediaSummary, ChatArchiveSearchResult, ChatArchiveService } from './chatArchiveService';
 import { normalizedArchiveMediaMimeType, type ChatArchiveExportService } from './chatArchiveExportService';
 import { chatArchiveBackendRequestSchema, chatArchiveWebRequestSchema, type ChatArchiveBackendAuthorization, type ChatArchiveWebActor, type ChatArchiveWebChat, type ChatArchiveWebJsonResponse, type ChatArchiveWebMessage, type ChatArchiveWebRequest, type ChatArchiveWebSelection } from './chatArchiveWebContracts';
 import { logger } from '../logging/logger';
@@ -11,6 +11,8 @@ import { canReadCommunityArchiveGroup } from './chatArchiveGroupAccess';
 
 const MAX_EXPORT_MESSAGES = 5_000;
 const MAX_BINARY_BYTES = 50 * 1024 * 1024;
+const MAX_STORED_MEDIA_BYTES = 25 * 1024 * 1024;
+const DEFAULT_MEDIA_PAGE_SIZE = 24;
 const PREVIEW_CHARACTERS = 1200;
 const DETAIL_CHARACTERS = 1_000_000;
 interface Window {
@@ -84,6 +86,7 @@ export class ChatArchiveWebService {
     if (!chat || !windows.some(window => window.chatId === chat.chatId) || (('scopeId' in request.selection) !== (chat.context === 'GROUP'))) throw notFound();
     const where: Prisma.WaMessageSearchDocumentWhereInput = { AND: [base, { chatId: chat.chatId }, ...filterPredicates(request)] };
     if (request.op === 'messages' || request.op === 'view') return { kind: 'json', body: await this.messages(request, chat, windows, where, now, authorization) };
+    if (request.op === 'media-view') return { kind: 'json', body: await this.mediaView(request, chat, windows, where, now, authorization) };
     if (request.op === 'message') {
       const row = await this.options.db.waMessageSearchDocument.findFirst({ where: { AND: [where, { id: request.messageId }] }, select: { id: true, timestamp: true } });
       if (!row) throw notFound();
@@ -233,11 +236,14 @@ export class ChatArchiveWebService {
     const seek = order === 'desc' ? 'lt' : 'gt';
     const selectedWhere = { AND: [where, { firstArchivedAt: { lte: snapshot } }] };
     const total = await this.options.db.waMessageSearchDocument.count({ where: selectedWhere });
+    const mediaTotal = request.op === 'view' && request.includeMediaTotal
+      ? await this.options.db.waMessageSearchDocument.count({ where: { AND: [selectedWhere, { message: { is: { hasMedia: true } } }] } })
+      : undefined;
     const rows = await this.options.db.waMessageSearchDocument.findMany({ where: { AND: [selectedWhere, ...(cursor ? [{ OR: [{ paginationTimestamp: { [seek]: new Date(cursor.t) } }, { paginationTimestamp: new Date(cursor.t), id: { [seek]: cursor.id } }] }] : [])] }, select: { id: true, timestamp: true, paginationTimestamp: true }, orderBy: [{ paginationTimestamp: order }, { id: order }], take: (request.pageSize ?? 50) + 1 });
     const page = rows.slice(0, request.pageSize ?? 50);
     const base = await this.predicate(windows, now);
     const details = await this.details(page, chat, windows, base, now, request.until);
-    const metadata = { schemaVersion: 1 as const, total, pageInfo: pageInfo(request, page.at(-1)?.id, (page.at(-1)?.paginationTimestamp ?? page.at(-1)?.timestamp)?.toISOString(), rows.length > page.length, snapshot) };
+    const metadata = { schemaVersion: 1 as const, total, ...(mediaTotal !== undefined ? { mediaTotal } : {}), pageInfo: pageInfo(request, page.at(-1)?.id, (page.at(-1)?.paginationTimestamp ?? page.at(-1)?.timestamp)?.toISOString(), rows.length > page.length, snapshot) };
     if (request.op === 'view') {
       // Opening history must not export the entire conversation. Reuse the exact
       // rich renderer on this authorized page, including its safe embedded media.
@@ -250,6 +256,118 @@ export class ChatArchiveWebService {
       return { ...metadata, html: document.buffer.toString('utf8') };
     }
     return { ...metadata, items: details.map(detail => this.project(detail, chat.id, PREVIEW_CHARACTERS, now)) };
+  }
+
+  private async mediaView(request: Extract<ChatArchiveWebRequest, { op: 'media-view' }>, chat: SelectedChat,
+    windows: Window[], where: Prisma.WaMessageSearchDocumentWhereInput, now: Date,
+    authorization?: ChatArchiveBackendAuthorization) {
+    const cursor = decodeCursor(request);
+    const snapshot = cursor?.asOf ? new Date(cursor.asOf) : now;
+    const order = request.order ?? 'desc';
+    const seek = order === 'desc' ? 'lt' : 'gt';
+    const selectedWhere: Prisma.WaMessageSearchDocumentWhereInput = {
+      AND: [where, { firstArchivedAt: { lte: snapshot } }, { message: { is: { hasMedia: true } } }]
+    };
+    const pageSize = request.pageSize ?? DEFAULT_MEDIA_PAGE_SIZE;
+    const total = await this.options.db.waMessageSearchDocument.count({ where: selectedWhere });
+    const rows = await this.options.db.waMessageSearchDocument.findMany({
+      where: { AND: [selectedWhere, ...(cursor ? [{ OR: [
+        { paginationTimestamp: { [seek]: new Date(cursor.t) } },
+        { paginationTimestamp: new Date(cursor.t), id: { [seek]: cursor.id } }
+      ] }] : [])] },
+      select: { id: true, timestamp: true, paginationTimestamp: true },
+      orderBy: [{ paginationTimestamp: order }, { id: order }],
+      take: pageSize + 1
+    });
+    const page = rows.slice(0, pageSize);
+    const base = await this.predicate(windows, now);
+    const details = await this.details(page, chat, windows, base, now, request.until);
+    const mediaDetails = await this.withUnavailableMedia(details, now);
+    const document = await this.options.exporter.exportAuthorizedMessages({
+      chatId: chat.id,
+      chatTitle: chatMetadata(chat, windows).title,
+      format: 'html',
+      messages: mediaDetails.map(detail => sanitizedExportMessage(detail, chat.id, now, true)),
+      maxBytes: MAX_BINARY_BYTES,
+      order,
+      presentation: request.presentation,
+      locale: request.locale,
+      mediaBrowser: true
+    });
+    await this.assertStillAuthorized(request, windows, authorization);
+    return {
+      schemaVersion: 1 as const,
+      total,
+      pageInfo: pageInfo(request, page.at(-1)?.id,
+        (page.at(-1)?.paginationTimestamp ?? page.at(-1)?.timestamp)?.toISOString(),
+        rows.length > page.length, snapshot),
+      html: document.buffer.toString('utf8')
+    };
+  }
+
+  private async withUnavailableMedia(details: ChatArchiveSearchResult[], now: Date): Promise<ChatArchiveSearchResult[]> {
+    const documentIds = details.map(detail => detail.searchDocumentId);
+    if (!documentIds.length) return details;
+    const rows = await this.options.db.waMessageMedia.findMany({
+      where: {
+        runtimeBindingId: this.options.runtimeBindingId,
+        message: { is: { searchDocument: { is: { id: { in: documentIds } } } } }
+      },
+      select: {
+        id: true,
+        filename: true,
+        mimeType: true,
+        sizeBytes: true,
+        sha256: true,
+        storageKey: true,
+        retentionClass: true,
+        expiresAt: true,
+        storedAt: true,
+        redactedAt: true,
+        message: { select: { searchDocument: { select: { id: true } } } }
+      },
+      orderBy: { storedAt: 'asc' }
+    });
+    const byDocument = new Map<string, ChatArchiveMediaSummary[]>();
+    for (const row of rows) {
+      const documentId = row.message.searchDocument?.id;
+      if (!documentId) continue;
+      const expired = Boolean(row.redactedAt || (row.expiresAt && row.expiresAt <= now));
+      const availability: NonNullable<ChatArchiveMediaSummary['availability']> = expired
+        ? 'expired'
+        : row.storageKey
+          ? 'retained'
+          : row.retentionClass === 'METADATA_ONLY' && (row.sizeBytes ?? 0) > MAX_STORED_MEDIA_BYTES
+            ? 'oversized'
+            : 'unavailable';
+      const media: ChatArchiveMediaSummary = {
+        id: row.id,
+        filename: row.filename,
+        mimeType: row.mimeType,
+        sizeBytes: row.sizeBytes,
+        sha256: row.sha256,
+        retentionClass: row.retentionClass,
+        expiresAt: row.expiresAt,
+        storedAt: row.storedAt,
+        hasBinary: availability === 'retained',
+        availability
+      };
+      const list = byDocument.get(documentId) ?? [];
+      list.push(media);
+      byDocument.set(documentId, list);
+    }
+    return details.map(detail => {
+      const media = byDocument.get(detail.searchDocumentId);
+      if (media?.length) return { ...detail, media };
+      if (!detail.hasMedia) return detail;
+      return { ...detail, media: [{
+        id: `missing_${detail.searchDocumentId}`,
+        retentionClass: 'CAPTURE_MISSING',
+        storedAt: detail.timestamp,
+        hasBinary: false,
+        availability: 'capture_missing'
+      }] };
+    });
   }
 
   private async details(rows: { id: string; timestamp: Date }[], chat: SelectedChat, windows: Window[], base: Prisma.WaMessageSearchDocumentWhereInput, now: Date, until?: string): Promise<ChatArchiveSearchResult[]> {
@@ -331,14 +449,15 @@ function authorName(detail: ChatArchiveSearchResult): string { return detail.aut
 const cursorSchema = z.object({ v: z.union([z.literal(1), z.literal(2)]), asOf: z.string().datetime().optional(), hash: z.string(), id: z.string().min(1).max(160), t: z.string().datetime() }).strict();
 function filterHash(request: ChatArchiveWebRequest, legacy = false) {
   const { cursor: _cursor, pageSize: _pageSize, ...rest } = request as ChatArchiveWebRequest & { cursor?: string; pageSize?: number };
-  if (rest.op === 'view' || rest.op === 'messages') {
+  if (rest.op === 'view' || rest.op === 'messages' || rest.op === 'media-view') {
     // Old cursors were descending and predate the presentation fields. They
     // remain valid in the shared reader but must never be reused ascending.
     if (legacy) {
       if (rest.order && rest.order !== 'desc') throw new Error('Legacy cursor order differs');
       delete rest.order;
     } else rest.order = rest.order ?? 'desc';
-    if (rest.op === 'view') { delete rest.locale; delete rest.presentation; }
+    if (rest.op === 'view') { delete rest.locale; delete rest.presentation; delete rest.includeMediaTotal; }
+    if (rest.op === 'media-view') { delete rest.locale; delete rest.presentation; }
   }
   return createHash('sha256').update(JSON.stringify(rest)).digest('hex');
 }
@@ -357,10 +476,13 @@ function publicObjectView(detail: ChatArchiveSearchResult): { objectView?: ChatA
   if (view.kind === 'contacts') return { objectView: { kind: 'contacts', contacts: view.contacts.map(contact => ({ ...(contact.displayName ? { displayName: contact.displayName } : {}), phones: contact.phones })) } };
   return { objectView: { kind: 'interactive_response', label: view.selectedLabel || '' } };
 }
-function sanitizedExportMessage(detail: ChatArchiveSearchResult, chatId: string, now: Date): ChatArchiveSearchResult {
+function sanitizedExportMessage(detail: ChatArchiveSearchResult, chatId: string, now: Date,
+  includeUnavailableMedia = false): ChatArchiveSearchResult {
   const identity = { identityId: detail.authorIdentity?.identityId || detail.searchDocumentId, displayName: authorName(detail), wids: [], lids: [], aliases: [] };
   return { searchDocumentId: detail.searchDocumentId, waMessageId: detail.searchDocumentId, waMsgId: detail.searchDocumentId, chatId, authorIdentity: identity, fromMe: detail.fromMe, timestamp: detail.timestamp, messageType: detail.messageType, bodyText: detail.bodyText, mentions: [], reactions: [], hasMedia: detail.hasMedia,
-    media: (detail.media ?? []).filter(media => !media.expiresAt || media.expiresAt > now),
+    media: includeUnavailableMedia
+      ? (detail.media ?? [])
+      : (detail.media ?? []).filter(media => !media.expiresAt || media.expiresAt > now),
     ...(detail.replyTo ? { replyTo: { messageId: detail.replyTo.messageId, bodyText: detail.replyTo.bodyText, messageType: detail.replyTo.messageType, authorIdentity: { ...identity, displayName: detail.replyTo.authorIdentity?.displayName || 'WhatsApp' } } } : {}),
     ...(detail.objectView ? { objectView: detail.objectView.kind === 'poll' ? { ...detail.objectView, options: detail.objectView.options.map(option => ({ ...option, voters: [] })) } : detail.objectView.kind === 'event' && detail.objectView.rsvp ? { ...detail.objectView, rsvp: { ...detail.objectView.rsvp, responses: [] } } : detail.objectView } : {})
   };

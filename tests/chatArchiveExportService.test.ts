@@ -654,6 +654,33 @@ describe('ChatArchiveExportService', () => {
     });
   }, 90_000);
 
+  it('renders chat-wide media actions and explicit unavailable reasons', async () => {
+    const retained = { ...retainedMedia('retained-media', 'photo.jpg', 'image/jpeg', 3), availability: 'retained' as const };
+    const media = [
+      retained,
+      { ...retainedMedia('oversized-media', 'large.mp4', 'video/mp4', 30 * 1024 * 1024), hasBinary: false, availability: 'oversized' as const },
+      { ...retainedMedia('expired-media', 'old.mp4', 'video/mp4', 8), hasBinary: false, availability: 'expired' as const },
+      { ...retainedMedia('missing-media', 'media.bin', 'application/octet-stream', 0), hasBinary: false, availability: 'capture_missing' as const }
+    ];
+    const service = new ChatArchiveExportService({
+      getMediaDownload: vi.fn(async () => ({ media: retained, chatId: 'chat', buffer: Buffer.from('img') }))
+    } as never, {} as never);
+    const html = (await service.exportAuthorizedMessages({
+      chatId: 'chat', chatTitle: 'All media', format: 'html', presentation: 'embedded', mediaBrowser: true,
+      messages: media.map((entry, index) => message(`media-${index}`, {
+        searchDocumentId: `message-${index}`, waMsgId: `message-${index}`, media: [entry], hasMedia: true
+      }))
+    })).buffer.toString('utf8');
+
+    expect(html).toContain('data-archive-media-browser="true"');
+    expect(html).toContain('data-archive-message-id="message-0"');
+    expect(html).toContain('data-archive-media-id="retained-media"');
+    expect(html).toContain('Attachment too large to retain');
+    expect(html).toContain('Attachment expired under the retention policy');
+    expect(html).toContain('WhatsApp reported media, but the attachment was not captured');
+    expect(occurrences(html, 'data-archive-host-action="download-media"')).toBe(1);
+  });
+
   it('keeps the complete chronological transcript readable when HTML enhancement is unavailable', async () => {
     const archived = Array.from({ length: 51 }, (_, index) => message(`fallback-entry-${String(index).padStart(3, '0')}`, {
       searchDocumentId: `search-fallback-${index}`,

@@ -26,8 +26,9 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
   const pages = Array.from(pageRoot.querySelectorAll('.archive-message-page'));
   const pageCount = Math.max(1, pages.length);
   const embedded = root.dataset.archiveEmbedded === 'true';
+  const mediaBrowser = root.dataset.archiveMediaBrowser === 'true';
   const initialStart = root.dataset.archiveInitialOrder === 'asc' ? 'oldest' : 'newest';
-  let state = { start: initialStart, view: 'messages', page: 1, showAll: false };
+  let state = { start: initialStart, view: mediaBrowser ? 'media' : 'messages', page: 1, showAll: false };
   const entries = Array.from(pageRoot.querySelectorAll('.archive-timeline-entry'));
   const mediaCount = mediaPanel.querySelectorAll('.media-item').length;
   let renderedOrder = '';
@@ -261,6 +262,21 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
       render();
       if (link.dataset.archiveEntry !== undefined) positionEntry(link.dataset.archiveEntry);
       else positionCurrentView(true);
+    });
+  }
+  for (const control of document.querySelectorAll('[data-archive-host-action]')) {
+    if (!(control instanceof HTMLButtonElement)) continue;
+    control.addEventListener('click', () => {
+      if (!embedded || !hostedControls || !mediaBrowser) return;
+      const action = control.dataset.archiveHostAction;
+      if (action === 'show-message' && control.dataset.archiveMessageId) {
+        window.parent.postMessage({ channel: 'topomare.archive', version: 1,
+          type: 'show-message', messageId: control.dataset.archiveMessageId }, '*');
+      }
+      if (action === 'download-media' && control.dataset.archiveMediaId) {
+        window.parent.postMessage({ channel: 'topomare.archive', version: 1,
+          type: 'download-media', mediaId: control.dataset.archiveMediaId }, '*');
+      }
     });
   }
   window.addEventListener('hashchange', () => {

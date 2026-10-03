@@ -6,6 +6,8 @@ describe('archive browser boundary', () => {
   it('supports embedded views, explicit ordering, localized exports and opaque bookmarks', () => {
     const base = { schemaVersion: 1, actor, selection: { scopeId: 'scope' }, chatId: 'chat' };
     expect(chatArchiveWebRequestSchema.parse({ ...base, op: 'view', order: 'asc', presentation: 'embedded', locale: 'pt-PT' })).toMatchObject({ order: 'asc', presentation: 'embedded' });
+    expect(chatArchiveWebRequestSchema.parse({ ...base, op: 'media-view', order: 'desc', presentation: 'embedded', locale: 'pt-PT' })).toMatchObject({ op: 'media-view', order: 'desc' });
+    expect(chatArchiveWebRequestSchema.parse({ ...base, op: 'view', includeMediaTotal: true })).toMatchObject({ includeMediaTotal: true });
     expect(chatArchiveWebRequestSchema.safeParse({ ...base, op: 'view', order: 'sideways' }).success).toBe(false);
     expect(chatArchiveWebRequestSchema.safeParse({ ...base, op: 'chats' }).success).toBe(true);
     expect(chatArchiveWebRequestSchema.safeParse({ ...base, op: 'export', format: 'html', locale: 'pt-PT' }).success).toBe(true);

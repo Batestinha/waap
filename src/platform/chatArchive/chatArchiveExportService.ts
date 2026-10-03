@@ -252,6 +252,7 @@ export class ChatArchiveExportService {
     chatId: string; chatTitle: string; format: 'html' | 'pdf';
     messages: ChatArchiveSearchResult[]; maxBytes?: number | undefined;
     order?: 'asc' | 'desc' | undefined; presentation?: 'document' | 'embedded' | undefined; locale?: 'en' | 'pt-PT' | undefined;
+    mediaBrowser?: boolean | undefined;
   }): Promise<ChatArchiveExportDocument> {
     const messages = input.messages.filter(isChatArchiveRowVisible);
     const transcript = buildChatArchiveTranscript(messages).messages;
@@ -260,7 +261,8 @@ export class ChatArchiveExportService {
     const embeddedMedia = await this.embeddedMedia(messages, { imagesOnly: input.format === 'pdf', maxBytes: 16 * 1024 * 1024 });
     return this.renderPreparedDocument({
       renderInput: { format: input.format, chatTitle: input.chatTitle, chatId: input.chatId, actorWid: '',
-        order: input.order, presentation: input.presentation, locale: input.locale, generatedAt: new Date(), messageCount: messages.length, coverage, messages: transcript, embeddedMedia },
+        order: input.order, presentation: input.presentation, locale: input.locale, mediaBrowser: input.mediaBrowser,
+        generatedAt: new Date(), messageCount: messages.length, coverage, messages: transcript, embeddedMedia },
       transcriptWithoutAvatars: transcript, avatarDataUrls: new Map(), primaryMessages: messages,
       filename: `${safeFilename(input.chatTitle)}-archive.${input.format}`, maxBytes: input.maxBytes
     });
@@ -1083,6 +1085,7 @@ interface ArchiveRenderInput {
   order?: 'asc' | 'desc' | undefined;
   presentation?: 'document' | 'embedded' | undefined;
   locale?: 'en' | 'pt-PT' | undefined;
+  mediaBrowser?: boolean | undefined;
   format: ChatArchiveExportFormat;
   chatTitle: string;
   chatId: string;
@@ -1269,7 +1272,7 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
   ));
   const contentSecurityPolicy = chatArchiveHtmlContentSecurityPolicy();
   return `<!doctype html>
-<html lang="${input.locale ?? 'en'}" data-archive-embedded="${embedded}" data-archive-show-messages="${text.showMessages}" data-archive-page-label="${text.page}" data-archive-return-page="${text.returnPage}" data-archive-initial-order="${input.order ?? 'desc'}">
+<html lang="${input.locale ?? 'en'}" data-archive-embedded="${embedded}" data-archive-media-browser="${input.mediaBrowser === true}" data-archive-show-messages="${text.showMessages}" data-archive-page-label="${text.page}" data-archive-return-page="${text.returnPage}" data-archive-initial-order="${input.order ?? 'desc'}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -1362,6 +1365,8 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .media-preview audio { display: block; width: 100%; }
     .media-preview figcaption { margin-top: 6px; color: var(--muted); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
     .media-conversation-link { color: #53bdeb; cursor: pointer; }
+    button.media-conversation-link, .media-download-link { appearance: none; margin: 0; padding: 0; border: 0; background: transparent; color: #53bdeb; font: inherit; text-decoration: underline; cursor: pointer; }
+    .media-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 5px; }
     a { color: #53bdeb; }
     @media (max-width: 680px) { main { padding-inline: 10px; } header { margin-inline: -10px; padding-inline: 14px; } .message { max-width: 88%; } }
     @media print {
@@ -1419,7 +1424,8 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
         timelineIndex,
         input.embeddedMedia,
         input.linkedMediaUrlForId,
-        input.locale
+        input.locale,
+        input.mediaBrowser === true
       )).join('\n')}</div>
     </section>
   </main>
@@ -2022,7 +2028,8 @@ function renderHtmlMediaItem(
   timelineIndex: ReadonlyMap<ChatArchiveTranscriptMessage, number>,
   embeddedMedia: ReadonlyMap<string, EmbeddedArchiveMedia>,
   linkedMediaUrlForId: ((mediaId: string) => string) | undefined,
-  locale?: 'en' | 'pt-PT'
+  locale?: 'en' | 'pt-PT',
+  mediaBrowser = false
 ): string {
   const text = archiveCopy[locale === 'pt-PT' ? 'pt' : 'en'];
   const page = messagePage.get(entry.message) ?? 1;
@@ -2041,14 +2048,33 @@ function renderHtmlMediaItem(
         : mime.startsWith('audio/')
           ? `<audio data-archive-preview-for="${anchor}" controls preload="none" aria-label="${label}"></audio>`
           : ''
-    : `<div class="media-grid-unavailable">${entry.media.hasBinary ? text.previewUnavailable : text.notRetained}</div>`;
+    : `<div class="media-grid-unavailable">${escapeHtml(mediaAvailabilityText(entry.media, locale, text.previewUnavailable, text.notRetained))}</div>`;
+  const showMessage = mediaBrowser
+    ? `<button type="button" class="media-conversation-link" data-archive-host-action="show-message" data-archive-message-id="${escapeHtml(entry.message.id)}">${text.showMessages}</button>`
+    : `<a class="media-conversation-link" href="#archive-view-message-newest-page-${page}" data-archive-page="${page}" data-archive-entry="${entryIndex}">${text.showMessages} · ${text.page} ${page}</a>`;
+  const download = mediaBrowser && entry.media.hasBinary
+    ? `<button type="button" class="media-download-link" data-archive-host-action="download-media" data-archive-media-id="${escapeHtml(entry.media.id)}">${text.download}</button>`
+    : '';
   return `<article class="media-item">
     ${preview}
     <div class="message-head"><span class="author">${escapeHtml(entry.message.author.name)}</span><time>${escapeHtml(entry.message.timestamp.toISOString())}</time></div>
     <div>${escapeHtml(mediaDisplayName(entry.media))}</div>
-    <div><a class="media-conversation-link" href="#archive-view-message-newest-page-${page}" data-archive-page="${page}" data-archive-entry="${entryIndex}">${text.showMessages} · ${text.page} ${page}</a></div>
+    <div class="media-actions">${showMessage}${download}</div>
     ${entry.message.text ? `<div class="meta">${text.caption}: ${escapeHtml(entry.message.text)}</div>` : ''}
   </article>`;
+}
+
+function mediaAvailabilityText(media: ChatArchiveMediaSummary, locale: 'en' | 'pt-PT' | undefined,
+  previewUnavailable: string, notRetained: string): string {
+  if (media.hasBinary) return previewUnavailable;
+  const portuguese = locale === 'pt-PT';
+  switch (media.availability) {
+    case 'oversized': return portuguese ? 'Anexo demasiado grande para ser guardado' : 'Attachment too large to retain';
+    case 'expired': return portuguese ? 'Anexo expirado pela política de retenção' : 'Attachment expired under the retention policy';
+    case 'capture_missing': return portuguese ? 'O WhatsApp indicou multimédia, mas o anexo não foi capturado' : 'WhatsApp reported media, but the attachment was not captured';
+    case 'unavailable': return portuguese ? 'Anexo indisponível' : 'Attachment unavailable';
+    default: return notRetained;
+  }
 }
 
 function archiveMediaAnchorId(mediaId: string): string {

@@ -21,7 +21,7 @@ function harness(
     waChat: { findFirst: vi.fn(async () => ({ id: 'retired', chatId: 'retired@g.us', context: 'GROUP', displayName: 'Old chat', group: null })) },
     waMessageSearchDocument: { findFirst: vi.fn(async () => null), findMany: vi.fn(async (_input: unknown) => []), count: vi.fn(async (_input: unknown) => 0), groupBy: vi.fn(async () => []) },
     sensitiveMessageSuppression: { findMany: vi.fn(async () => []) },
-    waMessageMedia: { findFirst: vi.fn(async () => null) }
+    waMessageMedia: { findFirst: vi.fn(async () => null), findMany: vi.fn(async () => []) }
   };
   const archive = { getMessageDetail: vi.fn(), getMediaDownload: vi.fn() };
   const batchArchive = { ...archive, getMessageDetails: vi.fn(async (input: { searchDocumentIds: string[] }) => Promise.all(input.searchDocumentIds.map(searchDocumentId => archive.getMessageDetail({ ...input, searchDocumentId })))) };
@@ -120,6 +120,7 @@ describe('archive web service authorization', () => {
     const input = request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired', pageSize: 2 });
     const result = await service.read(input);
     expect(result).toMatchObject({ kind: 'json', body: { html: '<html>rich page</html>', total: 9000, pageInfo: { hasNextPage: true } } });
+    expect((result as { body: Record<string, unknown> }).body).not.toHaveProperty('mediaTotal');
     expect(archive.getMessageDetails).toHaveBeenCalledTimes(1);
     expect(archive.getMessageDetails).toHaveBeenCalledWith(expect.objectContaining({ searchDocumentIds: ['newest', 'older'] }));
     expect(db.waMessageSearchDocument.findMany).toHaveBeenCalledWith(expect.objectContaining({ take: 3, orderBy: [{ paginationTimestamp: 'desc' }, { id: 'desc' }] }));
@@ -135,6 +136,77 @@ describe('archive web service authorization', () => {
     ]) } });
     await service.read({ ...input, order: 'asc' });
     expect(db.waMessageSearchDocument.findMany.mock.calls.at(-1)?.[0]).toMatchObject({ orderBy: [{ paginationTimestamp: 'asc' }, { id: 'asc' }] });
+  });
+  it('adds the chat-wide media total only when a compatible viewer requests it', async () => {
+    const { db, exporter, service } = harness();
+    db.waMessageSearchDocument.count.mockResolvedValueOnce(10).mockResolvedValueOnce(3);
+    exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html></html>') });
+    const result = await service.read(request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired', includeMediaTotal: true }));
+    expect(result).toMatchObject({ body: { total: 10, mediaTotal: 3 } });
+    expect(db.waMessageSearchDocument.count.mock.calls[1]?.[0]).toMatchObject({
+      where: { AND: expect.arrayContaining([expect.objectContaining({ message: { is: { hasMedia: true } } })]) }
+    });
+  });
+  it('paginates all media-bearing messages independently and renders every availability state', async () => {
+    const { db, archive, exporter, service } = harness();
+    const rows = ['retained', 'oversized', 'expired', 'missing'].map((id, index) => ({
+      id, timestamp: new Date(Date.UTC(2026, 7, 4 - index)), paginationTimestamp: new Date(Date.UTC(2026, 7, 4 - index))
+    }));
+    db.waMessageSearchDocument.count.mockResolvedValue(4);
+    db.waMessageSearchDocument.findMany.mockResolvedValue(rows as never);
+    archive.getMessageDetail.mockImplementation(async ({ searchDocumentId }) => ({
+      searchDocumentId, waMessageId: `row-${searchDocumentId}`, waMsgId: `transport-${searchDocumentId}`,
+      chatId: 'retired@g.us', authorWid: '111@c.us',
+      authorIdentity: { identityId: 'identity', displayName: 'Alex', wids: ['111@c.us'] },
+      timestamp: rows.find(row => row.id === searchDocumentId)!.timestamp,
+      messageType: 'image', bodyText: searchDocumentId, fromMe: false, hasMedia: true,
+      media: [], mentions: [], reactions: []
+    }));
+    db.waMessageMedia.findMany.mockResolvedValue([
+      { id: 'media-retained', filename: 'retained.jpg', mimeType: 'image/jpeg', sizeBytes: 10, sha256: 'a',
+        storageKey: 'retained', retentionClass: 'INDEFINITE', expiresAt: null, storedAt: rows[0]!.timestamp,
+        redactedAt: null, message: { searchDocument: { id: 'retained' } } },
+      { id: 'media-oversized', filename: 'large.mp4', mimeType: 'video/mp4', sizeBytes: 30 * 1024 * 1024, sha256: 'b',
+        storageKey: null, retentionClass: 'METADATA_ONLY', expiresAt: null, storedAt: rows[1]!.timestamp,
+        redactedAt: null, message: { searchDocument: { id: 'oversized' } } },
+      { id: 'media-expired', filename: 'expired.mp4', mimeType: 'video/mp4', sizeBytes: 20, sha256: 'c',
+        storageKey: null, retentionClass: 'BULKY_90_DAYS', expiresAt: new Date('2026-01-01'), storedAt: rows[2]!.timestamp,
+        redactedAt: new Date('2026-01-01'), message: { searchDocument: { id: 'expired' } } }
+    ] as never);
+    exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html>media page</html>') });
+
+    const result = await service.read(request({ op: 'media-view', selection: { scopeId: 'scope' }, chatId: 'retired', pageSize: 4,
+      presentation: 'embedded', order: 'desc' }));
+    expect(result).toMatchObject({ body: { total: 4, html: '<html>media page</html>' } });
+    expect(db.waMessageSearchDocument.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      take: 5,
+      where: { AND: expect.arrayContaining([expect.objectContaining({ AND: expect.arrayContaining([
+        expect.objectContaining({ message: { is: { hasMedia: true } } })
+      ]) })]) }
+    }));
+    const exported = exporter.exportAuthorizedMessages.mock.calls[0]?.[0];
+    expect(exported).toMatchObject({ mediaBrowser: true, presentation: 'embedded' });
+    expect(exported.messages.map((message: { media?: Array<{ availability?: string }> }) => message.media?.[0]?.availability))
+      .toEqual(['retained', 'oversized', 'expired', 'capture_missing']);
+  });
+  it('binds media cursors to media filters and never accepts them in message history', async () => {
+    const { db, archive, exporter, service } = harness();
+    const rows = ['one', 'two', 'three'].map((id, index) => ({
+      id, timestamp: new Date(Date.UTC(2026, 7, 3 - index)), paginationTimestamp: new Date(Date.UTC(2026, 7, 3 - index))
+    }));
+    db.waMessageSearchDocument.count.mockResolvedValue(3);
+    db.waMessageSearchDocument.findMany.mockResolvedValue(rows as never);
+    archive.getMessageDetail.mockImplementation(async ({ searchDocumentId }) => ({
+      searchDocumentId, waMessageId: searchDocumentId, waMsgId: searchDocumentId, chatId: 'retired@g.us',
+      timestamp: rows.find(row => row.id === searchDocumentId)!.timestamp, messageType: 'image', bodyText: '',
+      fromMe: false, hasMedia: true, media: [], mentions: [], reactions: []
+    }));
+    exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html></html>') });
+    const first = await service.read(request({ op: 'media-view', selection: { scopeId: 'scope' }, chatId: 'retired', pageSize: 2 }));
+    if (first.kind !== 'json' || !('pageInfo' in first.body)) throw new Error('missing page');
+    expect(first.body.pageInfo.hasNextPage).toBe(true);
+    await expect(service.read(request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired', pageSize: 2,
+      cursor: first.body.pageInfo.nextCursor }))).rejects.toMatchObject({ publicCode: 'invalid_cursor' });
   });
   it('rechecks access after rendering a rich page and discards it on revocation', async () => {
     const { db, exporter, service } = harness();
