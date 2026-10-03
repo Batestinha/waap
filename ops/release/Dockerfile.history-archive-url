@@ -1,0 +1,19 @@
+# Compile the host and console over the exact deployed dependency/transport image.
+ARG WABP_BASE_IMAGE
+FROM ${WABP_BASE_IMAGE} AS compiler
+USER 0:0
+WORKDIR /app
+ENV NODE_OPTIONS=--max-old-space-size=2048
+COPY src src
+COPY packages packages
+COPY tsconfig.json tsconfig.build.json tsconfig.operator-console.json vite.operator-console.config.ts ./
+RUN npm run plugin-sdk:build && npm run operator-console:build && node node_modules/typescript/bin/tsc -p tsconfig.build.json
+
+FROM ${WABP_BASE_IMAGE} AS app
+ARG WABP_SOURCE_COMMIT
+ARG WABP_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${WABP_SOURCE_COMMIT} de.topomare.source.tree=${WABP_SOURCE_TREE}
+COPY src src
+COPY packages packages
+COPY --from=compiler /app/packages/plugin-sdk/dist /app/packages/plugin-sdk/dist
+COPY --from=compiler /app/dist /app/dist
