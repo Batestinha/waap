@@ -1,3 +1,4 @@
+import { createChatArchiveGroupUrlResolver } from '../../platform/chatArchive/chatArchiveGroupUrl';
 import { ChatArchiveNoticeService } from '../../platform/chatArchive/chatArchiveNotice';
 import { backfillLegacySensitiveMessages, SensitiveMessageSuppressionService } from '../../platform/chatArchive/sensitiveMessageSuppression';
 import { chatArchiveWebConfigFromAppConfig } from '../../platform/chatArchive/chatArchiveWebConfig';
@@ -322,7 +323,10 @@ async function main(): Promise<void> {
   );
   const i18n = new I18nService({ db: prisma, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID });
   const chatArchiveAccess = new ChatArchiveAccessService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
-  const chatArchiveExporter = new ChatArchiveExportService(chatArchive, chatArchiveAccess);
+  const chatArchiveExporter = new ChatArchiveExportService(chatArchive, chatArchiveAccess, undefined,
+    chatArchiveWebConfig ? createChatArchiveGroupUrlResolver({ db: prisma,
+      whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, runtimeBindingId: config.RUNTIME_BINDING_ID,
+      publicUrl: chatArchiveWebConfig.publicUrl, allowedScopeIds: chatArchiveWebConfig.allowedScopeIds }) : undefined);
   await migrateOfficialPluginIds(prisma, {
     pluginDatabaseDir: config.PLUGIN_DATABASE_DIR,
     whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID

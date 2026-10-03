@@ -1,0 +1,38 @@
+import type { PrismaClient } from '@prisma/client';
+
+/** A navigation link only: the archive still checks the viewer's current access. */
+export function createChatArchiveGroupUrlResolver(input: {
+  db: Pick<PrismaClient, 'waChat' | 'scope'>;
+  runtimeBindingId: string;
+  whatsAppAccountId: string;
+  publicUrl: string;
+  allowedScopeIds: readonly string[];
+}): (chatId: string) => Promise<string | undefined> {
+  const base = new URL(input.publicUrl);
+  if (base.protocol !== 'https:' || base.username || base.password || base.search || base.hash || base.pathname !== '/') {
+    throw new Error('Chat Archive requires a canonical HTTPS public origin.');
+  }
+  return async chatId => {
+    const chat = await input.db.waChat.findFirst({
+      where: { runtimeBindingId: input.runtimeBindingId, chatId, context: 'GROUP' },
+      select: { id: true, groupId: true }
+    });
+    if (!chat?.groupId) return undefined;
+    const scope = await input.db.scope.findFirst({
+      where: {
+        id: { in: [...input.allowedScopeIds] },
+        whatsAppAccountId: input.whatsAppAccountId,
+        kind: { not: 'GLOBAL' },
+        pluginInstances: { some: { pluginId: 'official.workspace-connector', enabled: true } },
+        groups: { some: { groupId: chat.groupId } }
+      },
+      orderBy: { id: 'asc' },
+      select: { id: true }
+    });
+    if (!scope) return undefined;
+    const url = new URL(base);
+    url.searchParams.set('chatId', chat.id);
+    url.searchParams.set('workspace', `scope:${scope.id}`);
+    return url.href;
+  };
+}

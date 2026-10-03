@@ -242,7 +242,8 @@ export class ChatArchiveExportService {
   constructor(
     private readonly archive: ChatArchiveService,
     private readonly access: ChatArchiveAccessService,
-    private readonly pdfRenderer: ChatArchivePdfRenderer = renderPdfWithPuppeteer
+    private readonly pdfRenderer: ChatArchivePdfRenderer = renderPdfWithPuppeteer,
+    private readonly groupArchiveUrl?: ((chatId: string) => Promise<string | undefined>) | undefined
   ) {}
 
   /** Render an already authorized, sanitized selection. This path performs no archive
@@ -271,10 +272,9 @@ export class ChatArchiveExportService {
     const prepared = await this.prepareChatExport(input, {
       enforceWholeDocumentRenderLimit: !truncateOldestToMaxBytes
     });
-    if (truncateOldestToMaxBytes) {
-      return this.renderPreparedDocumentWithinMaxBytes(prepared, input.maxBytes!);
-    }
-    return this.renderPreparedDocument({
+    const document = truncateOldestToMaxBytes
+      ? await this.renderPreparedDocumentWithinMaxBytes(prepared, input.maxBytes!)
+      : await this.renderPreparedDocument({
       renderInput: prepared.renderInput,
       transcriptWithoutAvatars: prepared.transcriptWithoutAvatars,
       avatarDataUrls: prepared.avatarDataUrls,
@@ -282,6 +282,8 @@ export class ChatArchiveExportService {
       filename: prepared.filename,
       maxBytes: input.maxBytes
     });
+    const archiveUrl = await this.groupArchiveUrl?.(input.chatId);
+    return archiveUrl ? { ...document, archiveUrl } : document;
   }
 
   private async renderPreparedDocumentWithinMaxBytes(

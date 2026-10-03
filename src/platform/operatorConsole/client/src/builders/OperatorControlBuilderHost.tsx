@@ -44,8 +44,7 @@ import {
   renderCheckedConditionalText as renderEventConditionalText,
   renderConditionalTemplate as renderEventTemplateText,
   validateConditionalTemplateIfActive as validateEventConditionalText,
-  validateConditionalTemplate as validateEventTemplateText,
-  renderOptionalNameTemplate
+  validateConditionalTemplate as validateEventTemplateText
 } from '../../../../../../packages/plugin-sdk/src/templates';
 import { eventTemplatePreviewScenario, eventTemplatePreviewValues, renderEventsTemplatePreview } from './eventsTemplatePreview';
 import {
@@ -3082,7 +3081,9 @@ function SendGroupHistoryPreparePanel(props: {
   );
   const exemptGroupOptions = useMemo(() => sendGroupHistoryGroupOptions(groups, exemptGroupChatIds), [groups, exemptGroupChatIds]);
   const historySelectionOptions = useMemo(() => sendGroupHistoryGroupOptions(groups, selectedChatIds), [groups, selectedChatIds]);
-  const introTextPreview = renderSendGroupHistoryIntroPreview(introText, groups);
+  const templateVariables = props.control.descriptor.ui.templateVariables ?? SEND_GROUP_HISTORY_DISPLAY_TEMPLATE_VARIABLES;
+  const conditionVariables = props.control.descriptor.ui.templateConditionVariables ?? SEND_GROUP_HISTORY_CONDITION_VARIABLES;
+  const introTextPreview = renderSendGroupHistoryIntroPreview(introText, groups, templateVariables, conditionVariables);
 
   useEffect(() => {
     const available = new Set(groups.map((group) => stringValue(group.chatId)).filter(Boolean));
@@ -3269,8 +3270,8 @@ function SendGroupHistoryPreparePanel(props: {
                       label="Archive caption"
                       mentionSupport
                       value={introText}
-                      variables={SEND_GROUP_HISTORY_DISPLAY_TEMPLATE_VARIABLES}
-                      conditionVariables={SEND_GROUP_HISTORY_CONDITION_VARIABLES}
+                      variables={templateVariables}
+                      conditionVariables={conditionVariables}
                       templateActivation="when-condition-used"
                       emptyResult="suppress"
                       preview={introTextPreview}
@@ -5173,7 +5174,8 @@ function formatSendGroupHistoryBytes(bytes: number): string {
   return `${rounded} ${units[unitIndex]}`;
 }
 
-function renderSendGroupHistoryIntroPreview(template: string, groups: JsonRecord[]): string {
+function renderSendGroupHistoryIntroPreview(template: string, groups: JsonRecord[],
+  variables: BuilderTemplateVariable[], conditionVariables: TemplateConditionVariable[]): string {
   if (!template.trim()) {
     return 'No preview';
   }
@@ -5181,11 +5183,12 @@ function renderSendGroupHistoryIntroPreview(template: string, groups: JsonRecord
     .map((group) => stringValue(group.displayName))
     .find(Boolean) ?? 'Group name';
   try {
-    return `Preview: ${renderOptionalNameTemplate({
-      source: template,
-      name: groups.some((group) => stringValue(group.displayName)) ? groupDisplayName : undefined,
-      referenceId: 'group@g.us', nameToken: 'groupDisplayName', presenceToken: 'hasGroupDisplayName'
-    }) || 'No output'}`;
+    const values = Object.fromEntries([...variables, ...conditionVariables].map(variable => [variable.token, variable.sampleValue ?? '']));
+    values.groupDisplayName = groupDisplayName;
+    values.hasGroupDisplayName = groups.some(group => stringValue(group.displayName)) ? 'true' : '';
+    return `Preview: ${previewTemplateFragment(renderValueTemplate(template, {
+      variables: [...variables, ...conditionVariables], activation: 'when-condition-used'
+    }, { displayValues: values, conditionValues: { ...values, hasGroupDisplayName: Boolean(values.hasGroupDisplayName) } })) || 'No output'}`;
   } catch {
     return 'Preview unavailable until the template is valid';
   }

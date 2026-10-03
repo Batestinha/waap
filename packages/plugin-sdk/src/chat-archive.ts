@@ -18,6 +18,8 @@ export interface ChatArchiveExportCoverage {
 }
 
 export interface ChatArchiveExportDocument {
+  /** Group navigation link; opening it still requires archive authorization. */
+  archiveUrl?: string | undefined;
   filename: string;
   mimeType: string;
   buffer: Buffer;

@@ -17,6 +17,21 @@ import {
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../src/platform/transport/transportFileLoader';
 
 describe('ChatArchiveExportService', () => {
+  it('includes a group link on ordinary and size-limited exports after authorization', async () => {
+    const resolveUrl = vi.fn(async () => 'https://archive.example.test/?chatId=internal&workspace=scope%3Ascope');
+    const archive = { listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Group' }]),
+      listMessages: vi.fn(async () => [message('one')]) };
+    const access = { canReadChat: vi.fn(async () => true) };
+    const service = new ChatArchiveExportService(archive as never, access as never, undefined, resolveUrl);
+    const request = { actorWid: 'member@c.us', chatId: 'group@g.us', format: 'txt' as const };
+    expect((await service.exportChat(request)).archiveUrl).toContain('chatId=internal');
+    expect((await service.exportChatSet({ ...request, maxBytes: 100_000, overflowStrategy: 'truncate_oldest' })).documents[0]?.archiveUrl).toContain('chatId=internal');
+    expect(resolveUrl).toHaveBeenCalledWith('group@g.us');
+    resolveUrl.mockClear(); access.canReadChat.mockResolvedValue(false);
+    await expect(service.exportChat(request)).rejects.toThrow();
+    expect(resolveUrl).not.toHaveBeenCalled();
+  });
+
   it('accepts exactly 100 MiB and rejects one byte more without allocating export fixtures', () => {
     const summary: ChatArchiveExportSummary = {
       filename: 'launch-group-archive.html',
