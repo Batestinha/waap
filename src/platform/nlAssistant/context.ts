@@ -1,0 +1,672 @@
+import type { RegisteredCommand } from '../../adminBot/router/commandRouter';
+import type { CommandRouteIdentity } from '../../adminBot/router/commandRoute';
+import type { CommandAssistantMetadata, CommandHelpMetadata } from '../../adminBot/router/commandMetadata';
+import { nestedConfigBoolean, type HelpPermissionInput } from '../../adminBot/router/helpAvailability';
+import type { PluginAssistantMetadata, PluginManifest } from '../pluginRuntime/manifest';
+import type { ControlDescriptor } from '../operatorConsole/controlCatalog/types';
+import { pluginConfigControls } from '../pluginRuntime/runtime/pluginConfigControls';
+import type { NormalizedMessage } from '../transport/transportTypes';
+import type { ResolvedLocale } from '../i18n/types';
+import type {
+  PluginGroupCapabilities,
+  PluginPermissionExplanation,
+  PluginRuntimeCatalog
+} from '../pluginRuntime/runtime/pluginRuntimeContext';
+import type { AssistantConfig } from './config';
+import type { AssistantToolDescriptor } from './tools';
+import type { AssistantHelpModelContext } from './helpTools';
+
+export type AssistantPlane = 'managed_group' | 'platform_admin';
+export type AssistantModelContext = AssistantContext | AssistantHelpModelContext;
+
+export interface AssistantContext {
+  plane: AssistantPlane;
+  scope: {
+    scopeId: string;
+    groupId?: string | undefined;
+    groupWid?: string | undefined;
+    managementMode: 'OBSERVE' | 'ASSIST' | 'MANAGE' | 'UNKNOWN';
+  };
+  caller: {
+    actorWid: string;
+    permission: PluginPermissionExplanation;
+  };
+  assistant: {
+    config: Pick<
+      AssistantConfig,
+      'enabled' | 'respondToMentions' | 'requireConfirmation' | 'allowCommandExecution'
+    >;
+    model: AssistantConfig['model'];
+    invocationPolicy: AssistantInvocationPolicy;
+  };
+  message?: AssistantMessageSummary | undefined;
+  conversation?: AssistantConversationContext | undefined;
+  ambientConversation?: AssistantAmbientConversationContext | undefined;
+  responseLocale?: AssistantResponseLocale | undefined;
+  botCapabilities?: PluginGroupCapabilities | undefined;
+  platform?: AssistantPlatformContext | undefined;
+  tools: AssistantToolDescriptor[];
+  plugins: AssistantPluginSummary[];
+  commands: AssistantCommandSummary[];
+}
+
+export interface AssistantConversationContext {
+  source: 'quote_thread';
+  partial: boolean;
+  messages: AssistantConversationMessage[];
+  missingQuotedMessageId?: string | undefined;
+}
+
+export interface AssistantAmbientConversationContext {
+  source: 'count_bounded_group_messages';
+  relevancePolicy: 'candidate_only';
+  window: {
+    maxMessages: number;
+    returnedMessages: number;
+    referenceTimestamp: string;
+  };
+  messages: AssistantConversationMessage[];
+}
+
+export interface AssistantConversationMessage {
+  role: 'user' | 'assistant' | 'other';
+  waMsgId: string;
+  replyToMessageId?: string | undefined;
+  chatId: string;
+  authorWid?: string | undefined;
+  authorIdentityId?: string | undefined;
+  authorDisplayName?: string | undefined;
+  fromMe: boolean;
+  timestamp: string;
+  ageMinutes?: number | undefined;
+  type: string;
+  text: string;
+  source: 'current_message' | 'transport' | 'assistant_thread_store' | 'ambient_context_store';
+}
+
+export interface AssistantResponseLocale {
+  locale: string;
+  source: ResolvedLocale['source'];
+  subjectId?: string | undefined;
+}
+
+export interface AssistantInvocationPolicy {
+  group: {
+    newThread: 'mention_required' | 'disabled';
+    continuation: 'mention_and_quote_reply_required' | 'disabled';
+    unmentionedQuoteReply: 'ignored';
+  };
+}
+
+export interface AssistantPlatformContext {
+  summaries: string[];
+}
+
+export interface AssistantPluginSummary {
+  pluginId: string;
+  description: string;
+  assistant?: PluginAssistantMetadata | undefined;
+  enabled: boolean;
+  commands: string[];
+  dangerousActions: string[];
+  requiredPermissions: string[];
+  requiredBotCapabilities: string[];
+  config: {
+    flags: Record<string, boolean | number | string>;
+    summary: string[];
+  };
+}
+
+export interface AssistantCommandSummary {
+  route: CommandRouteIdentity;
+  usage: string;
+  pluginId?: string | undefined;
+  permission?: string | undefined;
+  help?: CommandHelpSummary | undefined;
+  assistant?: CommandAssistantMetadata | undefined;
+  dangerous: boolean;
+  mutation: 'none' | 'cache' | 'durable';
+  requiredBotCapabilities: string[];
+}
+
+export interface CommandHelpSummary {
+  familyKey: string;
+  descriptionKey: string;
+  usage?: string | undefined;
+  order?: number | undefined;
+  familyOrder?: number | undefined;
+  hidden?: boolean | undefined;
+}
+
+export interface AssistantMessageSummary {
+  context: NormalizedMessage['context'];
+  chatId: string;
+  senderWid: string;
+  authorWid: string;
+  type: string;
+  hasMedia: boolean;
+  mediaMimeType?: string | undefined;
+  botIdentityId?: string | undefined;
+  mentionsBot: boolean;
+  isQuoteReplyToBot: boolean;
+  linkHostnames: string[];
+}
+
+export type AssistantPluginConfigSummary = AssistantPluginSummary['config'];
+
+export type AssistantPluginConfigSummarizer = (input: {
+  manifest: PluginManifest;
+  pluginId: string;
+  config: Record<string, unknown>;
+}) => AssistantPluginConfigSummary | Promise<AssistantPluginConfigSummary>;
+
+export async function buildAssistantContext(input: {
+  scopeId: string;
+  groupId?: string | undefined;
+  groupWid?: string | undefined;
+  managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
+  actorWid: string;
+  assistantConfig: AssistantConfig;
+  permission: PluginPermissionExplanation;
+  catalog?: PluginRuntimeCatalog | undefined;
+  botCapabilities?: PluginGroupCapabilities | undefined;
+  commandInventory?: AssistantCommandSummary[] | undefined;
+  plane?: AssistantPlane | undefined;
+  platform?: AssistantPlatformContext | undefined;
+  message?: NormalizedMessage | undefined;
+  conversation?: AssistantConversationContext | undefined;
+  ambientConversation?: AssistantAmbientConversationContext | undefined;
+  botIdentityId?: string | undefined;
+  mentionsBot?: boolean | undefined;
+  isQuoteReplyToBot?: boolean | undefined;
+  responseLocale?: Pick<ResolvedLocale, 'locale' | 'source' | 'subjectId'> | undefined;
+  tools?: AssistantToolDescriptor[] | undefined;
+  summarizePluginConfig?: AssistantPluginConfigSummarizer | undefined;
+  translatePluginMessage?: ((key: string) => string) | undefined;
+}): Promise<AssistantContext> {
+  const manifests = input.catalog?.listManifests() ?? [];
+  const plane = input.plane ?? (input.groupWid ? 'managed_group' : 'platform_admin');
+  return {
+    plane,
+    scope: {
+      scopeId: input.scopeId,
+      ...(input.groupId ? { groupId: input.groupId } : {}),
+      ...(input.groupWid ? { groupWid: input.groupWid } : {}),
+      managementMode: input.managementMode ?? 'UNKNOWN'
+    },
+    caller: {
+      actorWid: input.actorWid,
+      permission: input.permission
+    },
+    assistant: {
+      config: {
+        enabled: input.assistantConfig.enabled,
+        respondToMentions: input.assistantConfig.respondToMentions,
+        requireConfirmation: input.assistantConfig.requireConfirmation,
+        allowCommandExecution: input.assistantConfig.allowCommandExecution
+      },
+      model: input.assistantConfig.model,
+      invocationPolicy: assistantInvocationPolicy(input.assistantConfig)
+    },
+    ...(input.message ? {
+      message: summarizeMessage(
+        input.message,
+        input.botIdentityId,
+        Boolean(input.mentionsBot),
+        input.isQuoteReplyToBot
+      )
+    } : {}),
+    ...(input.conversation ? { conversation: input.conversation } : {}),
+    ...(input.ambientConversation ? { ambientConversation: input.ambientConversation } : {}),
+    ...(input.responseLocale ? { responseLocale: summarizeResponseLocale(input.responseLocale) } : {}),
+    ...(input.botCapabilities ? { botCapabilities: input.botCapabilities } : {}),
+    ...(input.platform ? { platform: input.platform } : {}),
+    tools: input.tools ?? [],
+    plugins: await Promise.all(manifests.map((manifest) =>
+      summarizePlugin(
+        manifest,
+        input.scopeId,
+        input.catalog,
+        input.summarizePluginConfig,
+        input.translatePluginMessage
+      )
+    )),
+    commands: input.commandInventory ?? []
+  };
+}
+
+function assistantInvocationPolicy(config: AssistantConfig): AssistantInvocationPolicy {
+  return {
+    group: {
+      newThread: config.enabled && config.respondToMentions ? 'mention_required' : 'disabled',
+      continuation: config.enabled && config.respondToMentions ? 'mention_and_quote_reply_required' : 'disabled',
+      unmentionedQuoteReply: 'ignored'
+    }
+  };
+}
+
+function summarizeResponseLocale(
+  responseLocale: Pick<ResolvedLocale, 'locale' | 'source' | 'subjectId'>
+): AssistantResponseLocale {
+  return {
+    locale: responseLocale.locale,
+    source: responseLocale.source,
+    ...(responseLocale.subjectId ? { subjectId: responseLocale.subjectId } : {})
+  };
+}
+
+export function commandInventoryFromRouter(commands: RegisteredCommand[]): AssistantCommandSummary[] {
+  return commands.map((command) => ({
+    route: commandRouteIdentity(command),
+    usage: formatRegisteredCommand(command),
+    ...(command.metadata.pluginId ? { pluginId: command.metadata.pluginId } : {}),
+    ...(command.metadata.permission ? { permission: command.metadata.permission } : {}),
+    ...(command.metadata.help ? { help: summarizeCommandHelp(command.metadata.help) } : {}),
+    dangerous: Boolean(command.metadata.dangerous),
+    mutation: command.metadata.mutation,
+    requiredBotCapabilities: [...(command.metadata.requiredBotCapabilities ?? [])]
+  }));
+}
+
+export async function commandInventoryForAssistant(input: {
+  commands: RegisteredCommand[];
+  plane: AssistantPlane;
+  actorIdentityId: string;
+  scopeId?: string | undefined;
+  groupId?: string | undefined;
+  groupWid?: string | undefined;
+  catalog?: PluginRuntimeCatalog | undefined;
+  botCapabilities?: PluginGroupCapabilities | undefined;
+  explainPermission?: ((input: HelpPermissionInput) => Promise<PluginPermissionExplanation>) | undefined;
+}): Promise<AssistantCommandSummary[]> {
+  const summaries: AssistantCommandSummary[] = [];
+  for (const command of input.commands) {
+    if (!commandVisibleForPlane(command, input.plane)) {
+      continue;
+    }
+    if (command.metadata.pluginId && input.scopeId && input.catalog) {
+      const enabled = await safeBoolean(() => input.catalog!.enabledFor(command.metadata.pluginId!, input.scopeId!));
+      if (!enabled) {
+        continue;
+      }
+    }
+    if (command.metadata.permission && input.scopeId && input.explainPermission) {
+      const requiresManagedGroup = command.metadata.requiresManagedGroup
+        ?? command.metadata.plane === 'group_operation';
+      const requiresCurrentManagedGroupMembership = command.metadata.requiresCurrentManagedGroupMembership
+        ?? Boolean(command.metadata.pluginId && requiresManagedGroup);
+      const allowCurrentManagedGroupMember = await assistantCommandAllowsCurrentManagedGroupMember({
+        command,
+        actorIdentityId: input.actorIdentityId,
+        scopeId: input.scopeId,
+        catalog: input.catalog
+      });
+      const permission = await input.explainPermission({
+        actorIdentityId: input.actorIdentityId,
+        action: command.metadata.permission,
+        scopeId: input.scopeId,
+        ...(command.metadata.pluginId ? { pluginId: command.metadata.pluginId } : {}),
+        ...(input.groupId ? { groupId: input.groupId } : {}),
+        ...(input.groupWid ? { groupWid: input.groupWid } : {}),
+        ...(requiresCurrentManagedGroupMembership ? { requiresCurrentManagedGroupMembership } : {}),
+        ...(command.metadata.currentManagedGroupMembershipMode
+          ? { currentManagedGroupMembershipMode: command.metadata.currentManagedGroupMembershipMode }
+          : {}),
+        ...(allowCurrentManagedGroupMember ? { allowCurrentManagedGroupMember } : {})
+      });
+      if (!permission.allowed) {
+        continue;
+      }
+    }
+    if (!botCapabilitiesSatisfy(command.metadata.requiredBotCapabilities ?? [], input.botCapabilities, input.groupWid)) {
+      continue;
+    }
+    summaries.push({
+      route: commandRouteIdentity(command),
+      usage: formatRegisteredCommand(command),
+      ...(command.metadata.pluginId ? { pluginId: command.metadata.pluginId } : {}),
+      ...(command.metadata.permission ? { permission: command.metadata.permission } : {}),
+      ...(command.metadata.help ? { help: summarizeCommandHelp(command.metadata.help) } : {}),
+      ...(command.metadata.assistant ? { assistant: command.metadata.assistant } : {}),
+      dangerous: Boolean(command.metadata.dangerous),
+      mutation: command.metadata.mutation,
+      requiredBotCapabilities: [...(command.metadata.requiredBotCapabilities ?? [])]
+    });
+  }
+  return summaries;
+}
+
+async function assistantCommandAllowsCurrentManagedGroupMember(input: {
+  command: RegisteredCommand;
+  actorIdentityId: string;
+  scopeId: string;
+  catalog?: PluginRuntimeCatalog | undefined;
+}): Promise<boolean> {
+  const metadata = input.command.metadata;
+  if (metadata.allowCurrentManagedGroupMember === true) {
+    return true;
+  }
+  const pluginId = metadata.pluginId;
+  const configPath = metadata.allowCurrentManagedGroupMemberConfigPath;
+  const catalog = input.catalog;
+  if (!pluginId || !configPath || !catalog) {
+    return false;
+  }
+  return safeBoolean(async () => nestedConfigBoolean(
+    await catalog.configFor(pluginId, input.scopeId, input.actorIdentityId),
+    configPath
+  ) === true);
+}
+
+function summarizeCommandHelp(help: CommandHelpMetadata): CommandHelpSummary {
+  return {
+    familyKey: help.familyKey,
+    descriptionKey: help.descriptionKey,
+    ...(help.usage ? { usage: help.usage } : {}),
+    ...(help.order !== undefined ? { order: help.order } : {}),
+    ...(help.familyOrder !== undefined ? { familyOrder: help.familyOrder } : {}),
+    ...(help.hidden !== undefined ? { hidden: help.hidden } : {})
+  };
+}
+
+function summarizeMessage(
+  message: NormalizedMessage,
+  botIdentityId: string | undefined,
+  mentionsBot: boolean,
+  isQuoteReplyToBot: boolean | undefined
+): AssistantMessageSummary {
+  return {
+    context: message.context,
+    chatId: message.chatId,
+    senderWid: message.senderWid,
+    authorWid: message.authorWid,
+    type: message.type,
+    hasMedia: message.hasMedia,
+    ...(message.mediaMimeType ? { mediaMimeType: message.mediaMimeType } : {}),
+    ...(botIdentityId ? { botIdentityId } : {}),
+    mentionsBot,
+    isQuoteReplyToBot: Boolean(isQuoteReplyToBot),
+    linkHostnames: message.links.map((link) => link.hostname).filter((hostname): hostname is string => Boolean(hostname))
+  };
+}
+
+function commandVisibleForPlane(command: RegisteredCommand, plane: AssistantPlane): boolean {
+  if (plane === 'managed_group') {
+    return command.metadata.plane === 'group_operation' || command.metadata.plane === 'system';
+  }
+  return command.metadata.plane === 'bot_admin' || command.metadata.plane === 'system';
+}
+
+function botCapabilitiesSatisfy(
+  required: readonly string[],
+  capabilities: PluginGroupCapabilities | undefined,
+  groupWid: string | undefined
+): boolean {
+  if (required.length === 0 || !groupWid) {
+    return true;
+  }
+  if (!capabilities) {
+    return false;
+  }
+  return required.every((capability) => capabilityIsAvailable(capability, capabilities));
+}
+
+function capabilityIsAvailable(capability: string, capabilities: PluginGroupCapabilities): boolean {
+  switch (capability) {
+    case 'botIsMember':
+      return capabilities.botIsMember;
+    case 'botIsAdmin':
+      return capabilities.botIsAdmin;
+    case 'canSend':
+      return capabilities.canSend;
+    case 'canChangeInfo':
+      return capabilities.canChangeInfo;
+    case 'canAddMembers':
+      return capabilities.canAddMembers;
+    case 'canRemoveMembers':
+      return capabilities.canRemoveMembers;
+    case 'canPromoteDemote':
+      return capabilities.canPromoteDemote;
+    case 'canDeleteMessages':
+      return capabilities.canDeleteMessages;
+    case 'canApproveMembers':
+      return capabilities.canApproveMembers;
+    case 'canManageInvite':
+      return capabilities.canManageInvite;
+    case 'canSetSubject':
+      return capabilities.canSetSubject;
+    case 'canSetDescription':
+      return capabilities.canSetDescription;
+    default:
+      return false;
+  }
+}
+
+async function summarizePlugin(
+  manifest: PluginManifest,
+  scopeId: string,
+  catalog?: PluginRuntimeCatalog | undefined,
+  summarizeConfig?: AssistantPluginConfigSummarizer | undefined,
+  translatePluginMessage?: ((key: string) => string) | undefined
+): Promise<AssistantPluginSummary> {
+  const enabled = catalog ? await safeBoolean(() => catalog.enabledFor(manifest.pluginId, scopeId)) : false;
+  const config = catalog ? await safeRecord(() => catalog.configFor(manifest.pluginId, scopeId)) : {};
+  const controls = pluginConfigControls(manifest);
+  const summary = controls.length ? summarizePluginConfigFromControls(config, controls) : summarizeConfig
+    ? await summarizeConfig({ manifest, pluginId: manifest.pluginId, config })
+    : summarizeUnknownPluginConfig(config);
+  return {
+    pluginId: manifest.pluginId,
+    description: translatedPluginMessage(
+      manifest,
+      manifest.descriptionKey,
+      manifest.descriptionKey,
+      translatePluginMessage
+    ),
+    ...(manifest.assistant ? {
+      assistant: {
+        ...manifest.assistant,
+        summary: manifest.assistant.summaryKey
+          ? translatedPluginMessage(
+              manifest,
+              manifest.assistant.summaryKey,
+              manifest.assistant.summary,
+              translatePluginMessage
+            )
+          : manifest.assistant.summary,
+        ...(manifest.assistant.workflows ? {
+          workflows: manifest.assistant.workflows.map((workflow) => ({
+            ...workflow,
+            description: workflow.descriptionKey
+              ? translatedPluginMessage(
+                  manifest,
+                  workflow.descriptionKey,
+                  workflow.description,
+                  translatePluginMessage
+                )
+              : workflow.description
+          }))
+        } : {})
+      }
+    } : {}),
+    enabled,
+    commands: [...manifest.commands],
+    dangerousActions: [...manifest.dangerousActions],
+    requiredPermissions: [...manifest.requiredPermissions],
+    requiredBotCapabilities: [...manifest.requiredBotCapabilities],
+    config: summary
+  };
+}
+
+function translatedPluginMessage(
+  manifest: PluginManifest,
+  key: string,
+  fallback: string,
+  translatePluginMessage?: ((key: string) => string) | undefined
+): string {
+  if (translatePluginMessage) {
+    return translatePluginMessage(key);
+  }
+  return manifest.defaultMessages[key] ?? fallback;
+}
+
+export function summarizeUnknownPluginConfig(
+  config: Record<string, unknown>
+): AssistantPluginConfigSummary {
+  return {
+    flags: {},
+    summary: Object.keys(redactConfig(config)).sort().map((key) => `${key}=configured`)
+  };
+}
+
+export function createControlDrivenPluginConfigSummarizer(
+  controls: readonly ControlDescriptor[],
+  fallback: (config: Record<string, unknown>) => AssistantPluginConfigSummary = summarizeUnknownPluginConfig
+): AssistantPluginConfigSummarizer {
+  return ({ pluginId, config }) => {
+    const pluginControls = controls
+      .filter((control) => control.storage.kind === 'plugin-scope-config' && control.storage.pluginId === pluginId)
+      .sort((left, right) => left.order - right.order || left.id.localeCompare(right.id));
+    if (pluginControls.length === 0) {
+      return fallback(config);
+    }
+    return summarizePluginConfigFromControls(config, pluginControls);
+  };
+}
+
+export function summarizePluginConfigFromControls(
+  config: Record<string, unknown>,
+  controls: readonly ControlDescriptor[]
+): AssistantPluginConfigSummary {
+  const flags: Record<string, boolean | number | string> = {};
+  const summary: string[] = [];
+  for (const control of controls) {
+    if (control.storage.kind !== 'plugin-scope-config') {
+      continue;
+    }
+    const value = valueAtPath(config, control.storage.path);
+    const formatted = formatControlValue(value, control);
+    summary.push(`${control.storage.path}=${formatted}`);
+    const flag = flagValue(value, control);
+    if (flag !== undefined) {
+      flags[control.storage.path] = flag;
+    }
+  }
+  return { flags, summary };
+}
+
+function formatRegisteredCommand(command: RegisteredCommand): string {
+  return command.subcommand === '*' ? `/${command.namespace}` : `/${command.namespace} ${command.subcommand}`;
+}
+
+function commandRouteIdentity(command: RegisteredCommand): CommandRouteIdentity {
+  return {
+    namespace: command.namespace,
+    subcommand: command.subcommand
+  };
+}
+
+async function safeBoolean(read: () => Promise<boolean>): Promise<boolean> {
+  try {
+    return await read();
+  } catch {
+    return false;
+  }
+}
+
+async function safeRecord(read: () => Promise<Record<string, unknown>>): Promise<Record<string, unknown>> {
+  try {
+    return await read();
+  } catch {
+    return {};
+  }
+}
+
+function redactConfig(config: Record<string, unknown>): Record<string, unknown> {
+  const redacted: Record<string, unknown> = {};
+  for (const key of Object.keys(config)) {
+    redacted[key] = isSensitiveKey(key) ? '[redacted]' : config[key];
+  }
+  return redacted;
+}
+
+function isSensitiveKey(key: string): boolean {
+  return /secret|token|key|password|credential/i.test(key);
+}
+
+function valueAtPath(config: Record<string, unknown>, path: string): unknown {
+  return path.split('.').reduce<unknown>((current, part) => {
+    if (!current || typeof current !== 'object' || Array.isArray(current)) {
+      return undefined;
+    }
+    return (current as Record<string, unknown>)[part];
+  }, config);
+}
+
+function formatControlValue(value: unknown, control: ControlDescriptor): string {
+  if (value === undefined || value === null || value === '') {
+    return 'unset';
+  }
+  if (control.sensitivity.sensitive || control.schema.type === 'secret') {
+    return configuredState(value);
+  }
+  switch (control.schema.type) {
+    case 'boolean':
+      return typeof value === 'boolean' ? String(value) : configuredState(value);
+    case 'number':
+      return typeof value === 'number' ? String(value) : configuredState(value);
+    case 'enum':
+      return typeof value === 'string' ? value : configuredState(value);
+    case 'array':
+      return Array.isArray(value) ? `${value.length} item${value.length === 1 ? '' : 's'}` : configuredState(value);
+    case 'object':
+      return value && typeof value === 'object' && !Array.isArray(value)
+        ? `${Object.keys(value).length} key${Object.keys(value).length === 1 ? '' : 's'}`
+        : configuredState(value);
+    case 'string':
+      return shouldExposeStringValue(control) && typeof value === 'string'
+        ? truncateForAssistant(value, 80)
+        : configuredState(value);
+  }
+}
+
+function flagValue(value: unknown, control: ControlDescriptor): boolean | number | string | undefined {
+  if (value === undefined || value === null || value === '') {
+    return undefined;
+  }
+  if (control.sensitivity.sensitive || control.schema.type === 'secret') {
+    return configuredState(value);
+  }
+  if (typeof value === 'boolean' || typeof value === 'number') {
+    return value;
+  }
+  if (control.schema.type === 'enum' && typeof value === 'string') {
+    return value;
+  }
+  if (control.schema.type === 'string' && shouldExposeStringValue(control) && typeof value === 'string') {
+    return truncateForAssistant(value, 80);
+  }
+  return configuredState(value);
+}
+
+function shouldExposeStringValue(control: ControlDescriptor): boolean {
+  return /(^|\.)(timezone|defaultTimezone)$/.test(control.storage.kind === 'plugin-scope-config' ? control.storage.path : '');
+}
+
+function configuredState(value: unknown): string {
+  if (Array.isArray(value)) {
+    return value.length > 0 ? 'configured' : 'empty';
+  }
+  if (value && typeof value === 'object') {
+    return Object.keys(value).length > 0 ? 'configured' : 'empty';
+  }
+  return value === undefined || value === null || value === '' ? 'unset' : 'configured';
+}
+
+function truncateForAssistant(value: string, maxCharacters: number): string {
+  const normalized = value.replace(/\s+/g, ' ').trim();
+  const characters = Array.from(normalized);
+  return characters.length <= maxCharacters
+    ? normalized
+    : `${characters.slice(0, Math.max(0, maxCharacters - 3)).join('')}...`;
+}

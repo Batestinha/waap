@@ -1,0 +1,69 @@
+name: Build WABP release candidate image
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/template-conditions-mentions]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wabp-candidate-image-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build the complete production image from pinned inputs
+        id: image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64
+          pull: true
+          push: true
+          tags: ghcr.io/batestinha/wabp:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          provenance: mode=max
+          sbom: true
+      - name: Verify runtime files in the immutable image
+        env:
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -Eeuo pipefail
+          image_reference="ghcr.io/batestinha/wabp@${IMAGE_DIGEST}"
+          docker run --rm --network=none --entrypoint=node "$image_reference" -e '
+            const fs = require("node:fs");
+            for (const path of ["dist/src/runtime/accountRuntime/main.js", "dist/src/platform/operatorConsole/server.js", "dist/src/platform/templates/resolvedMessage.js", "packages/plugin-sdk/dist/templates-v2.js", "packages/plugin-sdk/dist/template-mentions.js", "/usr/local/bin/wabp-whatsmeow-daemon"]) {
+              if (!fs.statSync(path).isFile()) throw new Error("Missing runtime file: " + path);
+            }
+            require("./scripts/check-plugin-bundle.mjs");
+          '
+          mkdir -p release-evidence
+          SOURCE_TREE="$(git rev-parse HEAD^{tree})" node --input-type=module -e '
+            import { writeFileSync } from "node:fs";
+            writeFileSync("release-evidence/image.json", JSON.stringify({sourceCommit: process.env.GITHUB_SHA, sourceTree: process.env.SOURCE_TREE, imageReference: "ghcr.io/batestinha/wabp@" + process.env.IMAGE_DIGEST, imageDigest: process.env.IMAGE_DIGEST}, null, 2) + "\n");
+          '
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: wabp-candidate-image-${{ github.sha }}
+          path: release-evidence/image.json
+          retention-days: 30

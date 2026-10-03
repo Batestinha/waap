@@ -1,0 +1,10 @@
+{
+  "schemaVersion": "topomare.runtime-configuration.v1",
+  "service": "wabp",
+  "runtimeEnvironment": "/etc/topomare/wabp/runtime.env",
+  "secretRoot": "/etc/topomare/wabp/secrets",
+  "composeFiles": ["docker-compose.yml", "docker-compose.production.yml"],
+  "composeProfiles": [],
+  "dataPolicy": "restore-authoritative",
+  "volumeBindingsFile": "ops/portability/volume-bindings.v1.json"
+}

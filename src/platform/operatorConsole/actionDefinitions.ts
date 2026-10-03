@@ -1,0 +1,817 @@
+import type { OperatorConsoleActionDescriptor } from './types';
+
+type ActionInput = Omit<OperatorConsoleActionDescriptor, 'apiPath' | 'method'> & {
+  method?: OperatorConsoleActionDescriptor['method'] | undefined;
+};
+
+function action(input: ActionInput): OperatorConsoleActionDescriptor {
+  return {
+    ...input,
+    apiPath: `/api/v1/operator-console/actions/${input.id}`,
+    method: input.method ?? 'POST'
+  };
+}
+
+export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
+  action({
+    id: 'group.list',
+    title: 'List groups',
+    description: 'Read managed group inventory.',
+    domain: 'groups',
+    commands: ['/gm list'],
+    mutation: 'none',
+    runtime: 'operator-console',
+    status: 'implemented'
+  }),
+  action({
+    id: 'group.status',
+    title: 'Inspect group',
+    description: 'Read one managed group status record.',
+    domain: 'groups',
+    commands: ['/gm status'],
+    mutation: 'none',
+    runtime: 'operator-console',
+    status: 'implemented'
+  }),
+  action({
+    id: 'group.ignored',
+    title: 'List ignored groups',
+    description: 'Read ignored group inventory.',
+    domain: 'groups',
+    commands: ['/gm ignored'],
+    mutation: 'none',
+    runtime: 'operator-console',
+    status: 'implemented'
+  }),
+  action({
+    id: 'group.discover',
+    title: 'Discover groups',
+    description: 'Discover groups visible to the live WhatsApp runtime.',
+    domain: 'groups',
+    commands: ['/gm discover'],
+    mutation: 'cache',
+    runtime: 'bot',
+    status: 'implemented'
+  }),
+  action({
+    id: 'group.addGroup',
+    title: 'Enroll group',
+    description: 'Enroll a group and sync live metadata and participants.',
+    domain: 'groups',
+    commands: ['/gm add-group'],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'bot',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'group.newScope',
+    title: 'Create scope',
+    description: 'Create a logical management scope.',
+    domain: 'groups',
+    commands: ['/gm new-scope'],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'operator-console',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'group.attach',
+    title: 'Attach group to scope',
+    description: 'Attach a group to an existing scope and sync live metadata and participants.',
+    domain: 'groups',
+    commands: ['/gm attach'],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'bot',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'group.detach',
+    title: 'Detach group from scope',
+    description: 'Detach a group from an existing scope.',
+    domain: 'groups',
+    commands: ['/gm detach'],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'operator-console',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'group.mode',
+    title: 'Set management mode',
+    description: 'Set a group management posture.',
+    domain: 'groups',
+    commands: ['/gm mode'],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'operator-console',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'group.health',
+    title: 'Snapshot group health',
+    description: 'Read live bot capability state for a group.',
+    domain: 'groups',
+    commands: ['/gm health'],
+    mutation: 'cache',
+    runtime: 'bot',
+    status: 'implemented'
+  }),
+  action({
+    id: 'group.leave',
+    title: 'Mark group left',
+    description: 'Mark a group as left in persisted management state.',
+    domain: 'groups',
+    commands: ['/gm leave'],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'operator-console',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'group.restore',
+    title: 'Restore group',
+    description: 'Restore a left group to discovered state.',
+    domain: 'groups',
+    commands: ['/gm restore'],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'operator-console',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'group.ignore',
+    title: 'Ignore group',
+    description: 'Mark a group ignored.',
+    domain: 'groups',
+    commands: ['/gm ignore'],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'operator-console',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'group.unignore',
+    title: 'Unignore group',
+    description: 'Restore an ignored group to discovered state.',
+    domain: 'groups',
+    commands: ['/gm unignore'],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'operator-console',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'group.communityPolicy',
+    title: 'Read community policy',
+    description: 'Read community inheritance policy for a group.',
+    domain: 'groups',
+    commands: ['/gm community-policy'],
+    mutation: 'none',
+    runtime: 'operator-console',
+    status: 'implemented'
+  }),
+  action({
+    id: 'group.communityInherit',
+    title: 'Set community inheritance',
+    description: 'Enable or disable community inheritance for a group.',
+    domain: 'groups',
+    commands: ['/gm community-inherit'],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'bot',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'subowner.list',
+    title: 'List subowners',
+    description: 'Read active subowners.',
+    domain: 'subowners',
+    commands: ['/so list'],
+    mutation: 'none',
+    runtime: 'operator-console',
+    status: 'implemented'
+  }),
+  action({
+    id: 'subowner.grant',
+    title: 'Grant subowner',
+    description: 'Directly grant subowner access to one or more known accounts.',
+    domain: 'subowners',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'operator-console',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'subowner.revoke',
+    title: 'Revoke subowner',
+    description: 'Revoke subowner access from one or more accounts.',
+    domain: 'subowners',
+    commands: ['/so revoke'],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'operator-console',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'subowner.audit',
+    title: 'Subowner audit',
+    description: 'Read recent subowner audit events.',
+    domain: 'subowners',
+    commands: ['/so audit'],
+    mutation: 'none',
+    runtime: 'operator-console',
+    status: 'implemented'
+  }),
+
+  ...([
+    ['account.inspect', '/am inspect', 'Read one account access profile.'],
+    ['account.sources', '/am sources', 'Read access source lines for an account.'],
+    ['account.explain', '/am explain', 'Explain an account access profile.'],
+    ['account.list', '/am list', 'Read account inventory from cached state.']
+  ] as const).map(([id, command, description]) => action({
+    id,
+    title: command.replace('/am ', ''),
+    description,
+    domain: 'accounts',
+    commands: [command],
+    mutation: 'none',
+    permission: 'permission.inspect',
+    runtime: 'operator-console',
+    status: 'implemented'
+  })),
+  action({
+    id: 'account.refreshContacts',
+    title: 'Refresh contacts',
+    description: 'Refresh contact inventory from the live WhatsApp runtime.',
+    domain: 'accounts',
+    commands: ['/am refresh-contacts'],
+    mutation: 'cache',
+    permission: 'permission.inspect',
+    runtime: 'bot',
+    status: 'implemented'
+  }),
+  action({
+    id: 'account.refreshKnownAccounts',
+    title: 'Refresh contacts and group members',
+    description: 'Refresh contacts and sync participant records for every enrolled managed group from the live WhatsApp runtime.',
+    domain: 'accounts',
+    commands: [],
+    mutation: 'cache',
+    permission: 'permission.inspect',
+    runtime: 'bot',
+    status: 'implemented'
+  }),
+  action({
+    id: 'whatsapp.transport.pairing.request',
+    title: 'Request transport pairing code',
+    description: 'Request a pairing code for a specific WhatsApp transport provider.',
+    domain: 'accounts',
+    commands: [],
+    mutation: 'cache',
+    runtime: 'bot',
+    status: 'implemented'
+  }),
+  action({
+    id: 'whatsapp.transport.qr.start',
+    title: 'Start transport QR setup',
+    description: 'Start QR setup for a specific WhatsApp transport provider through the live bot runtime.',
+    domain: 'accounts',
+    commands: [],
+    mutation: 'cache',
+    runtime: 'bot',
+    status: 'implemented'
+  }),
+  action({
+    id: 'whatsapp.transport.unpair',
+    title: 'Unlink transport provider',
+    description: 'Unlink one WhatsApp transport provider without forcing every provider off the account.',
+    domain: 'accounts',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'bot',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'whatsapp.account.displayName.set',
+    title: 'Set WhatsApp display name',
+    description: 'Update the live WhatsApp account display name through the active transport provider.',
+    domain: 'accounts',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'bot',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        displayName: { type: 'string', min: 1, required: true },
+        confirm: { type: 'boolean', required: true }
+      }
+    },
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'account.setKnownType',
+    title: 'Set known account type',
+    description: 'Replace an identity known-type source for operator-managed access.',
+    domain: 'accounts',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    permission: 'permission.grant',
+    runtime: 'operator-console',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'account.setAccessPlane',
+    title: 'Set access plane',
+    description: 'Replace an identity access-plane source for operator-managed access.',
+    domain: 'accounts',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    permission: 'permission.grant',
+    runtime: 'operator-console',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'account.setScopedRole',
+    title: 'Set scoped role',
+    description: 'Replace an identity role assignment within an attributed scope.',
+    domain: 'accounts',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    permission: 'permission.grant',
+    runtime: 'operator-console',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+
+  action({
+    id: 'scope.list',
+    title: 'List scopes',
+    description: 'Read scope inventory.',
+    domain: 'scopes',
+    commands: ['/scope list'],
+    mutation: 'none',
+    runtime: 'operator-console',
+    status: 'implemented'
+  }),
+  action({
+    id: 'scope.dump',
+    title: 'Dump scopes',
+    description: 'Read full scope state for all scopes or one scope.',
+    domain: 'scopes',
+    commands: ['/scope dump'],
+    mutation: 'none',
+    runtime: 'operator-console',
+    status: 'implemented'
+  }),
+  action({
+    id: 'scope.tree',
+    title: 'Scope tree',
+    description: 'Read scope hierarchy.',
+    domain: 'scopes',
+    commands: ['/scope tree'],
+    mutation: 'none',
+    runtime: 'operator-console',
+    status: 'implemented'
+  }),
+  action({
+    id: 'scope.duplicate',
+    title: 'Duplicate scope',
+    description: 'Create a new scope by copying selected configuration from an existing non-GLOBAL scope.',
+    domain: 'scopes',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    permission: 'group.scope.manage',
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        runtimeBindingId: { type: 'string', required: true },
+        sourceScopeId: { type: 'string', required: true },
+        name: { type: 'string', min: 1, required: true },
+        copyPlugins: { type: 'boolean', required: true },
+        copyLanguage: { type: 'boolean', required: true },
+        copyArchivePolicy: { type: 'boolean', required: true },
+        copyGroups: { type: 'boolean', required: true },
+        copyAccess: { type: 'boolean', required: true },
+        copyIdentityPluginConfig: { type: 'boolean', required: true },
+        confirm: { type: 'boolean', required: true }
+      }
+    },
+    defaultInput: {
+      copyPlugins: true,
+      copyLanguage: true,
+      copyArchivePolicy: true,
+      copyGroups: false,
+      copyAccess: false,
+      copyIdentityPluginConfig: false
+    },
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'scope.timezone',
+    title: 'Set scope timezone',
+    description: 'Set an IANA timezone, or clear it to inherit from the nearest configured ancestor and then UTC.',
+    domain: 'scopes',
+    commands: [],
+    mutation: 'durable',
+    dangerous: false,
+    permission: 'group.scope.manage',
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        runtimeBindingId: { type: 'string', required: true },
+        scopeId: { type: 'string', required: true },
+        timezone: { type: 'string', nullable: true }
+      }
+    }
+  }),
+  action({
+    id: 'scope.rename',
+    title: 'Rename scope',
+    description: 'Update the display name for a selected non-GLOBAL scope.',
+    domain: 'scopes',
+    commands: [],
+    mutation: 'durable',
+    dangerous: false,
+    permission: 'group.scope.manage',
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        runtimeBindingId: { type: 'string', required: true },
+        scopeId: { type: 'string', required: true },
+        name: { type: 'string', min: 1, required: true }
+      }
+    }
+  }),
+  action({
+    id: 'scope.delete',
+    title: 'Delete scope',
+    description: 'Delete a scope and related scope data.',
+    domain: 'scopes',
+    commands: ['/scope delete'],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'operator-console',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+
+  action({
+    id: 'permission.roles',
+    title: 'List roles',
+    description: 'Read role inventory.',
+    domain: 'permissions',
+    commands: ['/pm roles'],
+    mutation: 'cache',
+    runtime: 'operator-console',
+    status: 'implemented'
+  }),
+  action({
+    id: 'permission.grant',
+    title: 'Grant role',
+    description: 'Grant a role to an identity.',
+    domain: 'permissions',
+    commands: ['/pm grant'],
+    mutation: 'durable',
+    dangerous: true,
+    permission: 'permission.grant',
+    runtime: 'operator-console',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'permission.revoke',
+    title: 'Revoke role',
+    description: 'Revoke a role from an identity.',
+    domain: 'permissions',
+    commands: ['/pm revoke'],
+    mutation: 'durable',
+    dangerous: true,
+    permission: 'permission.revoke',
+    runtime: 'operator-console',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'permission.allow',
+    title: 'Allow permission',
+    description: 'Create or update an explicit allow override.',
+    domain: 'permissions',
+    commands: ['/pm allow'],
+    mutation: 'durable',
+    dangerous: true,
+    permission: 'permission.grant',
+    runtime: 'operator-console',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'permission.reconcileAllows',
+    title: 'Reconcile allowed identities',
+    description: 'Atomically replace the explicit allow overrides for one permission and scope.',
+    domain: 'permissions',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    permission: 'permission.grant',
+    runtime: 'operator-console',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'permission.deny',
+    title: 'Deny permission',
+    description: 'Create or update an explicit deny override.',
+    domain: 'permissions',
+    commands: ['/pm deny'],
+    mutation: 'durable',
+    dangerous: true,
+    permission: 'permission.grant',
+    runtime: 'operator-console',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'permission.clearOverride',
+    title: 'Clear permission override',
+    description: 'Remove an explicit permission override.',
+    domain: 'permissions',
+    commands: ['/pm clear-override'],
+    mutation: 'durable',
+    dangerous: true,
+    permission: 'permission.grant',
+    runtime: 'operator-console',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+  ...([
+    ['permission.assignments', '/pm assignments', 'Read role assignments.'],
+    ['permission.overrides', '/pm overrides', 'Read permission overrides.'],
+    ['permission.effective', '/pm effective', 'Read effective permissions.'],
+    ['permission.matrix', '/pm matrix', 'Read role permission matrix.'],
+    ['permission.whoCan', '/pm who-can', 'Read who can perform a permission action.'],
+    ['permission.why', '/pm why', 'Explain a permission decision.'],
+    ['permission.simulate', '/pm simulate', 'Simulate a permission decision.']
+  ] as const).map(([id, command, description]) => action({
+    id,
+    title: command.replace('/pm ', ''),
+    description,
+    domain: 'permissions',
+    commands: [command],
+    mutation: 'none',
+    runtime: 'operator-console',
+    status: 'implemented'
+  })),
+
+  ...([
+    ['audit.recent', '/audit recent', 'Read recent audit events.'],
+    ['audit.search', '/audit search', 'Search audit events.'],
+    ['audit.show', '/audit show', 'Read one audit event.']
+  ] as const).map(([id, command, description]) => action({
+    id,
+    title: command.replace('/audit ', ''),
+    description,
+    domain: 'audit',
+    commands: [command],
+    mutation: 'none',
+    runtime: 'operator-console',
+    status: 'implemented'
+  })),
+
+  action({
+    id: 'outbox.list',
+    title: 'List outbox',
+    description: 'Read persisted outbox rows.',
+    domain: 'outbox',
+    commands: ['/ops outbox'],
+    mutation: 'none',
+    runtime: 'operator-console',
+    status: 'implemented'
+  }),
+  action({
+    id: 'outbox.show',
+    title: 'Inspect outbox message',
+    description: 'Read one outbox row.',
+    domain: 'outbox',
+    commands: ['/ops outbox-show'],
+    mutation: 'none',
+    runtime: 'operator-console',
+    status: 'implemented'
+  }),
+  action({
+    id: 'outbox.retry',
+    title: 'Retry outbox message',
+    description: 'Move a failed outbox message back to pending.',
+    domain: 'outbox',
+    commands: ['/ops outbox-retry'],
+    mutation: 'durable',
+    dangerous: true,
+    permission: 'ops.retry',
+    runtime: 'operator-console',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+
+  ...([
+    ['language.list', '/language list', 'Read installed language packs.', 'none'],
+    ['language.validate', '/language validate', 'Validate a language pack directory.', 'none'],
+    ['language.install', '/language install', 'Install a language pack from a server path.', 'durable'],
+    ['language.enable', '/language enable', 'Enable a locale for a language-pack scope.', 'durable'],
+    ['language.disable', '/language disable', 'Disable a locale for a language-pack scope.', 'durable'],
+    ['language.uninstall', '/language uninstall', 'Uninstall a language pack locale.', 'durable'],
+    ['language.set', '/language set', 'Set a locale preference.', 'durable'],
+    ['language.generate', '/language generate', 'Generate or sync a local language pack.', 'durable'],
+    ['language.reload', '/language reload', 'Reload runtime language catalogs.', 'cache'],
+    ['language.status', '/language status', 'Read language-pack status.', 'none']
+  ] as const).map(([id, command, description, mutation]) => action({
+    id,
+    title: command.replace('/language ', ''),
+    description,
+    domain: 'language',
+    commands: [command],
+    mutation: mutation as OperatorConsoleActionDescriptor['mutation'],
+    dangerous: mutation === 'durable',
+    runtime: 'operator-console',
+    status: 'implemented',
+    ...(mutation === 'durable' ? { confirmation: { required: true } } : {})
+  })),
+
+  action({
+    id: 'chatArchive.replayNow',
+    title: 'Fetch history',
+    description: 'Fetch existing WhatsApp messages for selected conversations and add them to the chat archive.',
+    domain: 'chat-archive',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'bot',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+
+  action({
+    id: 'official.address-book-sync.backfill',
+    title: 'Backfill address book',
+    description: 'Save unknown current members or repair plugin-saved phone fallback names through official.address-book-sync.',
+    domain: 'official-plugin-settings',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    permission: 'plugin.configure',
+    runtime: 'bot',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        runtimeBindingId: { type: 'string', required: true },
+        scopeId: { type: 'string', required: true },
+        chatId: { type: 'string' },
+        mode: {
+          type: 'enum',
+          enum: [
+            { value: 'unknown-members', label: 'Save unknown members' },
+            { value: 'repair-phone-fallbacks', label: 'Repair phone fallback names' }
+          ]
+        },
+        dryRun: { type: 'boolean' },
+        participantWids: { type: 'array', items: { type: 'string' } },
+        confirm: { type: 'boolean', required: true }
+      }
+    },
+    defaultInput: { mode: 'unknown-members', dryRun: false },
+    confirmation: { required: true }
+  }),
+
+  action({
+    id: 'official.send-group-history.ensureArchivePolicy',
+    title: 'Ensure archive policy',
+    description: 'Include a managed scope in future chat archive capture for send-group-history preparation.',
+    domain: 'official-plugin-settings',
+    commands: [],
+    mutation: 'durable',
+    permission: 'plugin.configure',
+    runtime: 'operator-console',
+    status: 'implemented'
+  }),
+  ...([
+    ['plugin.list', '/plugin list', 'Read plugin instances.'],
+    ['plugin.registry', '/plugin registry', 'Read plugin registry metadata.'],
+    ['plugin.status', '/plugin status', 'Read plugin status.'],
+    ['plugin.test', '/plugin test', 'Validate plugin manifest and empty config.'],
+    ['plugin.explain', '/plugin explain', 'Explain plugin metadata and policy.']
+  ] as const).map(([id, command, description]) => action({
+    id,
+    title: command.replace('/plugin ', ''),
+    description,
+    domain: 'plugins',
+    commands: [command],
+    mutation: 'none',
+    runtime: 'operator-console',
+    status: 'implemented'
+  })),
+  ...([
+    ['plugin.install', '/plugin install', 'Install a plugin package.', 'plugin.install'],
+    ['plugin.installSource', '/plugin install-source', 'Install a plugin from an explicit source.', 'plugin.install'],
+    ['plugin.update', '/plugin update', 'Update a plugin package.', 'plugin.update'],
+    ['plugin.remove', '/plugin remove', 'Remove a plugin package; purge plugin data only when explicitly requested.', 'plugin.remove'],
+    ['plugin.enable', '/plugin enable', 'Enable a plugin for a scope.', 'plugin.enable'],
+    ['plugin.disable', '/plugin disable', 'Disable a plugin for a scope.', 'plugin.enable'],
+    ['plugin.config', '/plugin config', 'Configure a plugin for a scope.', 'plugin.configure'],
+    ['plugin.configUnset', '/plugin config-unset', 'Unset a plugin config key.', 'plugin.configure'],
+    ['plugin.configReset', '/plugin config-reset', 'Reset plugin scope config.', 'plugin.configure'],
+    ['plugin.verify', '/plugin verify', 'Verify a plugin package.', 'plugin.trust'],
+    ['plugin.trust', '/plugin trust', 'Set plugin trust level.', 'plugin.trust']
+  ] as const).map(([id, command, description, permission]) => action({
+    id,
+    title: command.replace('/plugin ', ''),
+    description,
+    domain: 'plugins',
+    commands: [command],
+    mutation: 'durable',
+    dangerous: true,
+    permission,
+    runtime: 'operator-console',
+    status: 'implemented',
+    confirmation: { required: true }
+  })),
+  action({
+    id: 'plugin.removalAbandon',
+    title: 'Abandon a removal consumer',
+    description: 'Explicitly abandon one exact runtime process that cannot provide its plugin-removal drain acknowledgement.',
+    domain: 'plugins',
+    commands: ['/plugin removal-abandon'],
+    mutation: 'durable',
+    dangerous: true,
+    permission: 'plugin.remove',
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        pluginId: { type: 'string', required: true },
+        consumerKey: { type: 'string', required: true },
+        processInstanceId: { type: 'string', required: true }
+      }
+    },
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'plugin.reload',
+    title: 'Recycle plugin runtimes',
+    description: 'Request a coordinated process recycle so running bots and workers load the durable plugin inventory.',
+    domain: 'plugins',
+    commands: ['/plugin reload'],
+    mutation: 'durable',
+    dangerous: true,
+    permission: 'plugin.update',
+    runtime: 'operator-console',
+    status: 'implemented',
+    confirmation: { required: true }
+  })
+];
+
+export function operatorConsoleActionsForDomain(domain: string): OperatorConsoleActionDescriptor[] {
+  return OPERATOR_CONSOLE_ACTIONS.filter((entry) => entry.domain === domain);
+}
+
+export function operatorConsoleActionsByCommand(): Map<string, OperatorConsoleActionDescriptor[]> {
+  const byCommand = new Map<string, OperatorConsoleActionDescriptor[]>();
+  for (const entry of OPERATOR_CONSOLE_ACTIONS) {
+    for (const command of entry.commands ?? []) {
+      const actions = byCommand.get(command) ?? [];
+      actions.push(entry);
+      byCommand.set(command, actions);
+    }
+  }
+  return byCommand;
+}

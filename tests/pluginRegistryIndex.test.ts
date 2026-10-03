@@ -1,0 +1,180 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { tmpdir } from 'node:os';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  loadPluginRegistryIndex,
+  registryVersions,
+  selectCompatibleRegistryVersion
+} from '../src/platform/pluginRuntime/manager/pluginRegistryIndex';
+
+const tempDirs: string[] = [];
+
+describe('plugin registry index', () => {
+  afterEach(() => {
+    for (const dir of tempDirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('loads a local registry index and selects the newest compatible version', async () => {
+    const file = registryFile(registryIndex());
+    const index = await loadPluginRegistryIndex(file);
+
+    expect(index.registryName).toBe('local');
+    expect(selectCompatibleRegistryVersion([index], 'vendor.plugin')).toMatchObject({
+      plugin: { pluginId: 'vendor.plugin' },
+      version: { version: '1.2.3', dataVersion: '7' },
+      compatible: true
+    });
+  });
+
+  it('reads unsigned archives and normalizes retired signing metadata without using a publisher key', async () => {
+    const legacy = versionEntry({ source: { kind: 'signed_bundle', uri: 'https://example.test/old.tgz' },
+      signature: { algorithm: 'retired', keyId: 'missing-publisher', signature: 'unused' } });
+    const index = await loadPluginRegistryIndex(registryFile(registryIndex({ versions: [legacy] })));
+    expect(index.plugins[0]?.versions[0]?.source.kind).toBe('archive');
+    expect(index.plugins[0]?.versions[0]).not.toHaveProperty('signature');
+    const unsigned = await loadPluginRegistryIndex(registryFile(registryIndex()));
+    expect(unsigned.plugins[0]?.versions[0]?.checksumSha256).toBe('a'.repeat(64));
+  });
+
+  it('rejects registry archives that omit their checksum', async () => {
+    const version = versionEntry({ checksumSha256: undefined });
+    await expect(loadPluginRegistryIndex(registryFile(registryIndex({ versions: [version] }))))
+      .rejects.toThrow('Archive packages require a SHA-256 checksum');
+  });
+
+  it('reports incompatible versions when no compatible version matches', async () => {
+    const file = registryFile(registryIndex({
+      versions: [
+        versionEntry({ version: '2.0.0', coreApiRange: '^2.0.0' })
+      ]
+    }));
+    const index = await loadPluginRegistryIndex(file);
+
+    expect(selectCompatibleRegistryVersion([index], 'vendor.plugin')).toMatchObject({
+      version: { version: '2.0.0' },
+      compatible: false
+    });
+    expect(registryVersions([index], 'vendor.plugin')).toEqual([
+      expect.objectContaining({ compatible: false })
+    ]);
+  });
+
+  it('supports HTTP loading through an injectable fetch implementation', async () => {
+    const fetchImpl = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      text: async () => JSON.stringify(registryIndex())
+    })) as unknown as typeof fetch;
+
+    await expect(loadPluginRegistryIndex('https://registry.example.test/index.json', { fetchImpl }))
+      .resolves.toMatchObject({ registryName: 'local' });
+    expect(fetchImpl).toHaveBeenCalledWith('https://registry.example.test/index.json');
+  });
+
+  it('accepts advisory operator-console metadata on registry versions', async () => {
+    const file = registryFile(registryIndex({
+      versions: [
+        versionEntry({
+          operatorConsole: {
+            configPaths: ['enabled'],
+            controls: [{
+              path: 'enabled',
+              label: 'Enabled',
+              description: 'Enable the plugin.',
+              order: 10,
+              schema: { type: 'boolean' },
+              ui: { widget: 'toggle', helpText: 'Enable the plugin.' }
+            }],
+            internalConfigPaths: []
+          }
+        })
+      ]
+    }));
+
+    await expect(loadPluginRegistryIndex(file)).resolves.toMatchObject({
+      plugins: [{
+        versions: [{
+          operatorConsole: {
+            configPaths: ['enabled'],
+            controls: [expect.objectContaining({ path: 'enabled' })]
+          }
+        }]
+      }]
+    });
+  });
+
+  it('accepts hierarchical help metadata and validates its command references', async () => {
+    const help = {
+      featureId: 'vendor-feature',
+      titleKey: 'vendor.plugin.help.title',
+      summaryKey: 'vendor.plugin.help.summary',
+      topics: [{
+        topicId: 'run',
+        titleKey: 'vendor.plugin.help.run.title',
+        summaryKey: 'vendor.plugin.help.run.summary',
+        commands: ['/vendor run']
+      }]
+    };
+    const valid = registryFile(registryIndex({
+      versions: [versionEntry({ commands: ['/vendor run'], help })]
+    }));
+    const invalid = registryFile(registryIndex({
+      versions: [versionEntry({ commands: [], help })]
+    }));
+
+    await expect(loadPluginRegistryIndex(valid)).resolves.toMatchObject({
+      schemaVersion: 1,
+      plugins: [{ versions: [{ help }] }]
+    });
+    await expect(loadPluginRegistryIndex(invalid)).rejects.toThrow(
+      'Help topic references undeclared command /vendor run'
+    );
+  });
+});
+
+function registryFile(value: unknown): string {
+  const dir = mkdtempSync(path.join(tmpdir(), 'wa-plugin-registry-'));
+  tempDirs.push(dir);
+  const file = path.join(dir, 'index.json');
+  writeFileSync(file, JSON.stringify(value, null, 2));
+  return file;
+}
+
+function registryIndex(overrides: Record<string, unknown> = {}) {
+  return {
+    schemaVersion: 1,
+    registryName: 'local',
+    generatedAt: '2026-06-11T00:00:00.000Z',
+    plugins: [
+      {
+        pluginId: 'vendor.plugin',
+        name: 'Vendor Plugin',
+        description: 'Safe description text',
+        author: { name: 'Author', url: 'https://example.test' },
+        trust: 'local-dev',
+        versions: [
+          versionEntry({ version: '1.0.0', coreApiRange: '^9.0.0' }),
+          versionEntry({ version: '1.2.3', coreApiRange: '>=0.1.0' })
+        ],
+        ...overrides
+      }
+    ]
+  };
+}
+
+function versionEntry(overrides: Record<string, unknown> = {}) {
+  return {
+    version: '1.2.3',
+    coreApiRange: '>=0.1.0',
+    dataVersion: '7',
+    source: { kind: 'archive', uri: 'file:///tmp/vendor-plugin.tgz' },
+    checksumSha256: 'a'.repeat(64),
+    cancellation: { workflows: [] },
+    dependencies: [],
+    ...overrides
+  };
+}

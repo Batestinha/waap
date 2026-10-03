@@ -1,0 +1,106 @@
+import type { ParsedCommand } from './command-parser';
+import type { NormalizedMessage, TransportAdapter } from './transport';
+import type { MessageActor } from './message-actor';
+import type { TranslateFn } from './i18n';
+import type { PluginAction } from './actions';
+import type { UserFacingText } from './user-text';
+import type { ResolvedCommandTargets } from './command-targets';
+import type { CommandMetadata, ResolvedCommandMetadata } from './command-metadata';
+
+export function parseBoolean(input: string | undefined): boolean | undefined {
+  if (!input) return undefined;
+  const normalized = input.toLowerCase();
+  if (['on', 'true', 'yes', '1', 'enabled'].includes(normalized)) return true;
+  if (['off', 'false', 'no', '0', 'disabled'].includes(normalized)) return false;
+  return undefined;
+}
+
+export type CommandResponse =
+  | { kind: 'none' }
+  | {
+      kind: 'text';
+      text: UserFacingText;
+      chatId?: string | undefined;
+      quotedMessageId?: string | undefined;
+      disablePrivateDeliveryFallback?: boolean | undefined;
+    }
+  | { kind: 'multi'; responses: CommandResponse[] };
+
+export interface PrivateManagedTargetChoice {
+  id: string;
+  label: string;
+  scopeId: string;
+}
+
+export interface PrivateManagedTargetSelection {
+  choices: PrivateManagedTargetChoice[];
+  question?: string | undefined;
+}
+
+export interface CommandRouteInput {
+  message: NormalizedMessage;
+  command: ParsedCommand;
+  transport: TransportAdapter;
+  actor?: MessageActor | undefined;
+  scopeId?: string | undefined;
+  privateManagedTargetId?: string | undefined;
+  signal?: AbortSignal | undefined;
+}
+
+export interface CommandContext extends CommandRouteInput {
+  locale: string;
+  t: TranslateFn;
+  groupId?: string | undefined;
+  groupWid?: string | undefined;
+  managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
+  targets?: ResolvedCommandTargets | undefined;
+  remainingArgs?: string[] | undefined;
+}
+
+export interface CommandResult {
+  handled: boolean;
+  text?: UserFacingText;
+  response?: CommandResponse | undefined;
+  pluginActions?: PluginAction[] | undefined;
+  privateManagedTargetSelection?: PrivateManagedTargetSelection | undefined;
+}
+
+export type CommandHandler = (context: CommandContext) => Promise<CommandResult>;
+
+export interface RoutedCommandResult extends CommandResult {
+  metadata: ResolvedCommandMetadata;
+  scopeId?: string | undefined;
+  groupId?: string | undefined;
+  groupWid?: string | undefined;
+  managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
+  targets?: ResolvedCommandTargets | undefined;
+  remainingArgs?: string[] | undefined;
+}
+
+export interface RegisteredCommand {
+  namespace: string;
+  subcommand: string;
+  metadata: ResolvedCommandMetadata;
+  registrationOrder: number;
+  dynamicAliasOwner?: string | undefined;
+}
+
+export interface AtomicCommandNamespaceAlias {
+  namespace: string;
+  metadata: CommandMetadata;
+  handler: CommandHandler;
+}
+
+/** Registration capabilities; routing and authorization belong to the host. */
+export interface PluginCommandRouter {
+  register(namespace: string, subcommand: string, handler: CommandHandler): void;
+  register(namespace: string, subcommand: string, metadata: CommandMetadata, handler: CommandHandler): void;
+  replaceNamespaceAliasesAtomically(owner: string, aliases: readonly AtomicCommandNamespaceAlias[]): void;
+  listCommands(): RegisteredCommand[];
+}
+
+export function requireScopeId(context: Pick<CommandContext, 'targets' | 'scopeId'>): string {
+  const scopeId = context.targets?.scope?.id ?? context.scopeId;
+  if (!scopeId) throw new Error('This plugin command requires a managed group scope.');
+  return scopeId;
+}

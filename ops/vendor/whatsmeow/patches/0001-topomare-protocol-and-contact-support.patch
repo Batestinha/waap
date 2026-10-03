@@ -1,0 +1,721 @@
+diff --git a/appstate.go b/appstate.go
+index 6dd7e90fbba602ae97e5499eef6f08b7314ee9d9..c407a8c050327b57b7c336200a5e302cf7216cd1 100644
+--- a/appstate.go
++++ b/appstate.go
+@@ -208,6 +208,7 @@ func (cli *Client) filterContacts(mutations []appstate.Mutation) ([]appstate.Mut
+ 				JID:       jid,
+ 				FirstName: act.GetFirstName(),
+ 				FullName:  act.GetFullName(),
++				Username:  act.GetUsername(),
+ 			})
+ 		} else {
+ 			filteredMutations = append(filteredMutations, mutation)
+@@ -291,6 +292,9 @@ func (cli *Client) dispatchAppState(ctx context.Context, name appstate.WAPatchNa
+ 		eventToDispatch = &events.Contact{JID: jid, Timestamp: ts, Action: act, FromFullSync: fullSync}
+ 		if cli.Store.Contacts != nil {
+ 			storeUpdateError = cli.Store.Contacts.PutContactName(ctx, jid, act.GetFirstName(), act.GetFullName())
++			if storeUpdateError == nil && act.GetUsername() != "" {
++				_, _, storeUpdateError = cli.Store.Contacts.PutUsername(ctx, jid, act.GetUsername())
++			}
+ 		}
+ 	case appstate.IndexClearChat:
+ 		act := mutation.Action.GetClearChatAction()
+diff --git a/client.go b/client.go
+index 58179caffcab39371e6522011201e893ca3d1df3..a1247f1289dadfdb9fd9f74c69768340bbbf4b39 100644
+--- a/client.go
++++ b/client.go
+@@ -224,6 +224,8 @@ type MessengerConfig struct {
+ // Size of buffer for the channel that all incoming XML nodes go through.
+ // In general it shouldn't go past a few buffered messages, but the channel is big to be safe.
+ const handlerQueueSize = 2048
++const handlerQueueLongNodeWarningInterval = 5 * time.Second
++const handlerQueueMaxLongNodeWarnings = 2
+ 
+ // NewClient initializes a new WhatsApp web client.
+ //
+@@ -876,8 +878,8 @@ Loop:
+ 					cli.Log.Warnf("Node handling took %s for %s", duration, node)
+ 				}
+ 			}()
+-			ticker.Reset(30 * time.Second)
+-			for i := 0; i < 10; i++ {
++			ticker.Reset(handlerQueueLongNodeWarningInterval)
++			for i := 0; i < handlerQueueMaxLongNodeWarnings; i++ {
+ 				select {
+ 				case <-doneChan:
+ 					ticker.Stop()
+diff --git a/errors.go b/errors.go
+index 72e94b6e6b0bed40546bbf4f69b160a709b7aaa3..62f2b06ece4c37965b650538e029021a1731b898 100644
+--- a/errors.go
++++ b/errors.go
+@@ -148,6 +148,7 @@ var (
+ 	ErrOriginalMessageSecretNotFound = errors.New("original message secret key not found")
+ 	ErrNotEncryptedReactionMessage   = errors.New("given message isn't an encrypted reaction message")
+ 	ErrNotEncryptedCommentMessage    = errors.New("given message isn't an encrypted comment message")
++	ErrNotEncryptedEventResponse     = errors.New("given message isn't an encrypted event response message")
+ 	ErrNotSecretEncryptedMessage     = errors.New("given message isn't a secret encrypted message")
+ 	ErrNotPollUpdateMessage          = errors.New("given message isn't a poll update message")
+ )
+diff --git a/group.go b/group.go
+index b742775cfc59edc5fa01e71c1e6203465362cb52..b864f5335c740a8c74b61072344ba8a9bc299837 100644
+--- a/group.go
++++ b/group.go
+@@ -56,9 +56,22 @@ type ReqCreateGroup struct {
+ func (cli *Client) CreateGroup(ctx context.Context, req ReqCreateGroup) (*types.GroupInfo, error) {
+ 	participantNodes := make([]waBinary.Node, len(req.Participants), len(req.Participants)+1)
+ 	for i, participant := range req.Participants {
++		participant = participant.ToNonAD()
++		var participantPN types.JID
++		if participant.Server == types.HiddenUserServer {
++			var err error
++			participantPN, err = cli.Store.LIDs.GetPNForLID(ctx, participant)
++			if err != nil {
++				return nil, fmt.Errorf("failed to get phone number for participant %s: %v", participant, err)
++			}
++		}
++		participantAttrs := waBinary.Attrs{"jid": participant}
++		if !participantPN.IsEmpty() {
++			participantAttrs["phone_number"] = participantPN
++		}
+ 		participantNodes[i] = waBinary.Node{
+ 			Tag:   "participant",
+-			Attrs: waBinary.Attrs{"jid": participant},
++			Attrs: participantAttrs,
+ 		}
+ 		token, err := cli.ensureTCToken(ctx, participant)
+ 		if err != nil {
+@@ -70,9 +83,6 @@ func (cli *Client) CreateGroup(ctx context.Context, req ReqCreateGroup) (*types.
+ 			}}
+ 		}
+ 	}
+-	if req.CreateKey == "" {
+-		req.CreateKey = cli.GenerateMessageID()
+-	}
+ 	if req.IsParent {
+ 		if req.DefaultMembershipApprovalMode == "" {
+ 			req.DefaultMembershipApprovalMode = "request_required"
+@@ -113,14 +123,15 @@ func (cli *Client) CreateGroup(ctx context.Context, req ReqCreateGroup) (*types.
+ 			}},
+ 		})
+ 	}
+-	// WhatsApp web doesn't seem to include the static prefix for these
+-	key := strings.TrimPrefix(req.CreateKey, "3EB0")
++	createAttrs := waBinary.Attrs{
++		"subject": req.Name,
++	}
++	if req.CreateKey != "" {
++		createAttrs["create_key"] = strings.TrimPrefix(req.CreateKey, "3EB0")
++	}
+ 	resp, err := cli.sendGroupIQ(ctx, iqSet, types.GroupServerJID, waBinary.Node{
+-		Tag: "create",
+-		Attrs: waBinary.Attrs{
+-			"subject": req.Name,
+-			"key":     key,
+-		},
++		Tag:     "create",
++		Attrs:   createAttrs,
+ 		Content: participantNodes,
+ 	})
+ 	if err != nil {
+@@ -135,22 +146,31 @@ func (cli *Client) CreateGroup(ctx context.Context, req ReqCreateGroup) (*types.
+ 
+ // UnlinkGroup removes a child group from a parent community.
+ func (cli *Client) UnlinkGroup(ctx context.Context, parent, child types.JID) error {
+-	_, err := cli.sendGroupIQ(ctx, iqSet, parent, waBinary.Node{
++	_, err := cli.sendGroupIQ(ctx, iqSet, parent, unlinkGroupNode(child))
++	return err
++}
++
++func unlinkGroupNode(child types.JID) waBinary.Node {
++	return waBinary.Node{
+ 		Tag:   "unlink",
+ 		Attrs: waBinary.Attrs{"unlink_type": string(types.GroupLinkChangeTypeSub)},
+ 		Content: []waBinary.Node{{
+ 			Tag:   "group",
+ 			Attrs: waBinary.Attrs{"jid": child},
+ 		}},
+-	})
+-	return err
++	}
+ }
+ 
+ // LinkGroup adds an existing group as a child group in a community.
+ //
+ // To create a new group within a community, set LinkedParentJID in the CreateGroup request.
+ func (cli *Client) LinkGroup(ctx context.Context, parent, child types.JID) error {
+-	_, err := cli.sendGroupIQ(ctx, iqSet, parent, waBinary.Node{
++	_, err := cli.sendGroupIQ(ctx, iqSet, parent, linkGroupNode(child))
++	return err
++}
++
++func linkGroupNode(child types.JID) waBinary.Node {
++	return waBinary.Node{
+ 		Tag: "links",
+ 		Content: []waBinary.Node{{
+ 			Tag:   "link",
+@@ -160,8 +180,7 @@ func (cli *Client) LinkGroup(ctx context.Context, parent, child types.JID) error
+ 				Attrs: waBinary.Attrs{"jid": child},
+ 			}},
+ 		}},
+-	})
+-	return err
++	}
+ }
+ 
+ // LeaveGroup leaves the specified group on WhatsApp.
+@@ -353,6 +372,17 @@ func (cli *Client) SetGroupTopic(ctx context.Context, jid types.JID, previousID,
+ 		}
+ 		previousID = oldInfo.TopicID
+ 	}
++	return cli.setGroupTopic(ctx, jid, previousID, newID, topic)
++}
++
++// SetGroupTopicWithKnownPreviousID updates the topic using an authoritative previous topic ID
++// that was already read by the caller. Unlike SetGroupTopic, an empty previousID means that the
++// group has no previous topic and does not trigger another metadata query.
++func (cli *Client) SetGroupTopicWithKnownPreviousID(ctx context.Context, jid types.JID, previousID, newID, topic string) error {
++	return cli.setGroupTopic(ctx, jid, previousID, newID, topic)
++}
++
++func (cli *Client) setGroupTopic(ctx context.Context, jid types.JID, previousID, newID, topic string) error {
+ 	if newID == "" {
+ 		newID = cli.GenerateMessageID()
+ 	}
+@@ -666,6 +696,19 @@ func (cli *Client) getGroupInfo(ctx context.Context, jid types.JID, lockParticip
+ 	if err != nil {
+ 		cli.Log.Warnf("Failed to store redacted phones for members of %s: %v", jid, err)
+ 	}
++	for _, participant := range groupInfo.Participants {
++		if participant.Username == "" {
++			continue
++		}
++		for _, participantJID := range []types.JID{participant.JID, participant.PhoneNumber, participant.LID} {
++			if participantJID.IsEmpty() {
++				continue
++			}
++			if _, _, err := cli.Store.Contacts.PutUsername(ctx, participantJID.ToNonAD(), participant.Username); err != nil {
++				cli.Log.Warnf("Failed to store username for group participant %s: %v", participantJID, err)
++			}
++		}
++	}
+ 	return groupInfo, nil
+ }
+ 
+@@ -689,7 +732,12 @@ func parseParticipant(childAG *waBinary.AttrUtility, child *waBinary.Node) types
+ 		IsSuperAdmin: pcpType == "superadmin",
+ 		JID:          childAG.JID("jid"),
+ 		DisplayName:  childAG.OptionalString("display_name"),
++		Username:     childAG.OptionalString("participant_username"),
++	}
++	if participant.Username == "" {
++		participant.Username = childAG.OptionalString("username")
+ 	}
++	participant.Username = strings.TrimSpace(participant.Username)
+ 	if participant.JID.Server == types.HiddenUserServer {
+ 		participant.LID = participant.JID
+ 		participant.PhoneNumber = childAG.OptionalJIDOrEmpty("phone_number")
+diff --git a/message.go b/message.go
+index 1fe084fbc01e38bb65f366f368fcbc66c5d222a3..8b023639937a1eaf3ffd50e77655757a98d6dd1c 100644
+--- a/message.go
++++ b/message.go
+@@ -296,6 +296,39 @@ func (cli *Client) migrateSessionStore(ctx context.Context, pn, lid types.JID) {
+ 	}
+ }
+ 
++func prioritizedEncryptedMessageNodes(node *waBinary.Node) []waBinary.Node {
++	regular, messageSecret := encryptedMessageNodes(node)
++	return append(regular, messageSecret...)
++}
++
++func encryptedMessageNodes(node *waBinary.Node) (regular []waBinary.Node, messageSecret []waBinary.Node) {
++	if node == nil {
++		return nil, nil
++	}
++	var walk func(children []waBinary.Node)
++	walk = func(children []waBinary.Node) {
++		for _, child := range children {
++			if child.Tag == "enc" {
++				if child.AttrGetter().String("type") == "msmsg" {
++					messageSecret = append(messageSecret, child)
++				} else {
++					regular = append(regular, child)
++				}
++				continue
++			}
++			if child.Tag == "bot" || child.Tag == "to" {
++				walk(child.GetChildren())
++			}
++		}
++	}
++	walk(node.GetChildren())
++	return regular, messageSecret
++}
++
++func shouldDecryptMessageSecretMessage(info *types.MessageInfo) bool {
++	return info != nil && (info.Sender.IsBot() || info.MsgMetaInfo.TargetID != "" || !info.MsgMetaInfo.TargetSender.IsEmpty())
++}
++
+ func (cli *Client) decryptMessages(ctx context.Context, info *types.MessageInfo, node *waBinary.Node) {
+ 	defer func() {
+ 		if err := recover(); err != nil {
+@@ -315,7 +348,7 @@ func (cli *Client) decryptMessages(ctx context.Context, info *types.MessageInfo,
+ 		return
+ 	}
+ 
+-	children := node.GetChildren()
++	children := prioritizedEncryptedMessageNodes(node)
+ 	cli.Log.Debugf("Decrypting message from %s", info.SourceString())
+ 	containsDirectMsg := false
+ 	senderEncryptionJID := info.Sender
+@@ -352,10 +385,16 @@ func (cli *Client) decryptMessages(ctx context.Context, info *types.MessageInfo,
+ 			containsDirectMsg = true
+ 		} else if info.IsGroup && encType == "skmsg" {
+ 			decrypted, ciphertextHash, err = cli.decryptGroupMsg(ctx, &child, senderEncryptionJID, info.Chat, info.Timestamp)
+-		} else if encType == "msmsg" && info.Sender.IsBot() {
++		} else if encType == "msmsg" && shouldDecryptMessageSecretMessage(info) {
++			targetID := info.MsgMetaInfo.TargetID
++			if targetID == "" {
++				targetID = info.ID
++			}
+ 			targetSenderJID := info.MsgMetaInfo.TargetSender
+ 			if targetSenderJID.User == "" {
+-				if info.Sender.Server == types.BotServer {
++				if !info.Sender.IsBot() {
++					targetSenderJID = info.Sender
++				} else if info.Sender.Server == types.BotServer {
+ 					targetSenderJID = cli.getOwnLID()
+ 				} else {
+ 					targetSenderJID = cli.getOwnID()
+@@ -369,10 +408,10 @@ func (cli *Client) decryptMessages(ctx context.Context, info *types.MessageInfo,
+ 			}
+ 			var msMsg waE2E.MessageSecretMessage
+ 			var messageSecret []byte
+-			if messageSecret, _, err = cli.Store.MsgSecrets.GetMessageSecret(ctx, info.Chat, targetSenderJID, info.MsgMetaInfo.TargetID); err != nil {
+-				err = fmt.Errorf("failed to get message secret for %s: %v", info.MsgMetaInfo.TargetID, err)
++			if messageSecret, _, err = cli.Store.MsgSecrets.GetMessageSecret(ctx, info.Chat, targetSenderJID, targetID); err != nil {
++				err = fmt.Errorf("failed to get message secret for %s: %v", targetID, err)
+ 			} else if messageSecret == nil {
+-				err = fmt.Errorf("message secret for %s not found", info.MsgMetaInfo.TargetID)
++				err = fmt.Errorf("message secret for %s not found", targetID)
+ 			} else if err = proto.Unmarshal(child.Content.([]byte), &msMsg); err != nil {
+ 				err = fmt.Errorf("failed to unmarshal MessageSecretMessage protobuf: %v", err)
+ 			} else {
+@@ -773,6 +812,7 @@ func (cli *Client) DownloadHistorySync(ctx context.Context, notif *waE2E.History
+ 		} else if len(historySync.GetConversations()) > 0 {
+ 			cli.storeHistoricalMessageSecrets(ctx, historySync.GetConversations())
+ 		}
++		cli.storeHistoricalUsernames(ctx, &historySync)
+ 		if historySync.GlobalSettings != nil {
+ 			cli.storeGlobalSettings(ctx, historySync.GlobalSettings)
+ 		}
+diff --git a/msgsecret.go b/msgsecret.go
+index 394e8387c768c37d6b6691d439ddea50f9fb8c93..340091980b06ee5bbad370929beaba235bce260d 100644
+--- a/msgsecret.go
++++ b/msgsecret.go
+@@ -259,6 +259,36 @@ func (cli *Client) DecryptPollVote(ctx context.Context, vote *events.Message) (*
+ 	return &msg, nil
+ }
+ 
++// DecryptEventResponse decrypts an event RSVP. The plaintext contains only the
++// response enum, its timestamp and the optional extra-guest count.
++func (cli *Client) DecryptEventResponse(ctx context.Context, response *events.Message) (*waE2E.EventResponseMessage, error) {
++	if response == nil || response.Message == nil {
++		return nil, ErrNotEncryptedEventResponse
++	}
++	encResponse := response.Message.GetEncEventResponseMessage()
++	if encResponse == nil {
++		return nil, ErrNotEncryptedEventResponse
++	}
++	if encResponse.GetEventCreationMessageKey() == nil || encResponse.GetEventCreationMessageKey().GetID() == "" {
++		return nil, fmt.Errorf("failed to decrypt event response: original event key is missing")
++	}
++	plaintext, err := cli.decryptMsgSecret(
++		ctx,
++		response,
++		EncSecretEventResponse,
++		encResponse,
++		encResponse.GetEventCreationMessageKey(),
++	)
++	if err != nil {
++		return nil, fmt.Errorf("failed to decrypt event response: %w", err)
++	}
++	var msg waE2E.EventResponseMessage
++	if err := proto.Unmarshal(plaintext, &msg); err != nil {
++		return nil, fmt.Errorf("failed to decode event response protobuf: %w", err)
++	}
++	return &msg, nil
++}
++
+ func (cli *Client) DecryptSecretEncryptedMessage(ctx context.Context, evt *events.Message) (*waE2E.Message, error) {
+ 	encMessage := evt.Message.GetSecretEncryptedMessage()
+ 	if encMessage == nil {
+diff --git a/msgsecret_event_response_test.go b/msgsecret_event_response_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..20176f9ef2c876b4e986cfd9e6966cdfb6a5404c
+--- /dev/null
++++ b/msgsecret_event_response_test.go
+@@ -0,0 +1,87 @@
++package whatsmeow
++
++import (
++	"context"
++	"testing"
++
++	"go.mau.fi/whatsmeow/proto/waCommon"
++	"go.mau.fi/whatsmeow/proto/waE2E"
++	"go.mau.fi/whatsmeow/store"
++	"go.mau.fi/whatsmeow/types"
++	"go.mau.fi/whatsmeow/types/events"
++	"go.mau.fi/whatsmeow/util/gcmutil"
++	"google.golang.org/protobuf/proto"
++)
++
++type eventResponseSecretStore struct {
++	secret []byte
++	sender types.JID
++}
++
++func (s eventResponseSecretStore) PutMessageSecrets(context.Context, []store.MessageSecretInsert) error {
++	return nil
++}
++
++func (s eventResponseSecretStore) PutMessageSecret(context.Context, types.JID, types.JID, types.MessageID, []byte) error {
++	return nil
++}
++
++func (s eventResponseSecretStore) GetMessageSecret(context.Context, types.JID, types.JID, types.MessageID) ([]byte, types.JID, error) {
++	return s.secret, s.sender, nil
++}
++
++func TestDecryptEventResponseUsesOriginalEventSecret(t *testing.T) {
++	chat := types.NewJID("120363429396203662", types.GroupServer)
++	originalSender := types.NewJID("351920121402", types.DefaultUserServer)
++	responseSender := types.NewJID("118000720031768", types.HiddenUserServer)
++	originalMessageID := types.MessageID("event-1")
++	baseSecret := []byte("0123456789abcdef0123456789abcdef")
++	plaintext, err := proto.Marshal(&waE2E.EventResponseMessage{
++		Response:        waE2E.EventResponseMessage_GOING.Enum(),
++		TimestampMS:     proto.Int64(1_775_300_700_000),
++		ExtraGuestCount: proto.Int32(2),
++	})
++	if err != nil {
++		t.Fatalf("proto.Marshal() error = %v", err)
++	}
++	secretKey, additionalData := generateMsgSecretKey(
++		EncSecretEventResponse,
++		responseSender,
++		originalMessageID,
++		originalSender,
++		baseSecret,
++	)
++	iv := []byte("0123456789ab")
++	ciphertext, err := gcmutil.Encrypt(secretKey, iv, plaintext, additionalData)
++	if err != nil {
++		t.Fatalf("gcmutil.Encrypt() error = %v", err)
++	}
++	client := &Client{Store: &store.Device{MsgSecrets: eventResponseSecretStore{
++		secret: baseSecret,
++		sender: originalSender,
++	}}}
++	event := &events.Message{
++		Info: types.MessageInfo{MessageSource: types.MessageSource{
++			Chat:    chat,
++			Sender:  responseSender,
++			IsGroup: true,
++		}},
++		Message: &waE2E.Message{EncEventResponseMessage: &waE2E.EncEventResponseMessage{
++			EventCreationMessageKey: &waCommon.MessageKey{
++				RemoteJID:   proto.String(chat.String()),
++				Participant: proto.String(originalSender.String()),
++				ID:          proto.String(string(originalMessageID)),
++			},
++			EncPayload: ciphertext,
++			EncIV:      iv,
++		}},
++	}
++
++	got, err := client.DecryptEventResponse(context.Background(), event)
++	if err != nil {
++		t.Fatalf("DecryptEventResponse() error = %v", err)
++	}
++	if got.GetResponse() != waE2E.EventResponseMessage_GOING || got.GetExtraGuestCount() != 2 || got.GetTimestampMS() != 1_775_300_700_000 {
++		t.Fatalf("DecryptEventResponse() = %#v", got)
++	}
++}
+diff --git a/store/noop.go b/store/noop.go
+index 0afbfa7855777507c916ec1a6bfc30069a1ea96a..f23e6d2a5e44fc0b6113ffacf523a1ba4abe3b39 100644
+--- a/store/noop.go
++++ b/store/noop.go
+@@ -169,6 +169,10 @@ func (n *NoopStore) PutPushName(ctx context.Context, user types.JID, pushName st
+ 	return false, "", n.Error
+ }
+ 
++func (n *NoopStore) PutUsername(ctx context.Context, user types.JID, username string) (bool, string, error) {
++	return false, "", n.Error
++}
++
+ func (n *NoopStore) PutBusinessName(ctx context.Context, user types.JID, businessName string) (bool, string, error) {
+ 	return false, "", n.Error
+ }
+diff --git a/store/sqlstore/store.go b/store/sqlstore/store.go
+index 4def82595e80e31cf3eb395df0d837fe87fc430a..79759d6bd1b053198192c5ce6e35e4f6c053161d 100644
+--- a/store/sqlstore/store.go
++++ b/store/sqlstore/store.go
+@@ -585,6 +585,13 @@ const (
+ 		INSERT INTO whatsmeow_contacts (our_jid, their_jid, first_name, full_name) VALUES ($1, $2, $3, $4)
+ 		ON CONFLICT (our_jid, their_jid) DO UPDATE SET first_name=excluded.first_name, full_name=excluded.full_name
+ 	`
++	putContactEntryQuery = `
++		INSERT INTO whatsmeow_contacts (our_jid, their_jid, first_name, full_name, username) VALUES ($1, $2, $3, $4, $5)
++		ON CONFLICT (our_jid, their_jid) DO UPDATE SET
++			first_name=excluded.first_name,
++			full_name=excluded.full_name,
++			username=COALESCE(NULLIF(excluded.username, ''), whatsmeow_contacts.username)
++	`
+ 	putRedactedPhoneQuery = `
+ 		INSERT INTO whatsmeow_contacts (our_jid, their_jid, redacted_phone)
+ 		VALUES ($1, $2, $3)
+@@ -594,20 +601,24 @@ const (
+ 		INSERT INTO whatsmeow_contacts (our_jid, their_jid, push_name) VALUES ($1, $2, $3)
+ 		ON CONFLICT (our_jid, their_jid) DO UPDATE SET push_name=excluded.push_name
+ 	`
++	putUsernameQuery = `
++		INSERT INTO whatsmeow_contacts (our_jid, their_jid, username) VALUES ($1, $2, $3)
++		ON CONFLICT (our_jid, their_jid) DO UPDATE SET username=excluded.username
++	`
+ 	putBusinessNameQuery = `
+ 		INSERT INTO whatsmeow_contacts (our_jid, their_jid, business_name) VALUES ($1, $2, $3)
+ 		ON CONFLICT (our_jid, their_jid) DO UPDATE SET business_name=excluded.business_name
+ 	`
+ 	getContactQuery = `
+-		SELECT first_name, full_name, push_name, business_name, redacted_phone FROM whatsmeow_contacts WHERE our_jid=$1 AND their_jid=$2
++		SELECT first_name, full_name, push_name, username, business_name, redacted_phone FROM whatsmeow_contacts WHERE our_jid=$1 AND their_jid=$2
+ 	`
+ 	getAllContactsQuery = `
+-		SELECT their_jid, first_name, full_name, push_name, business_name, redacted_phone FROM whatsmeow_contacts WHERE our_jid=$1
++		SELECT their_jid, first_name, full_name, push_name, username, business_name, redacted_phone FROM whatsmeow_contacts WHERE our_jid=$1
+ 	`
+ )
+ 
+ var putContactNamesMassInsertBuilder = dbutil.NewMassInsertBuilder[store.ContactEntry, [1]any](
+-	putContactNameQuery, "($1, $%d, $%d, $%d)",
++	putContactEntryQuery, "($1, $%d, $%d, $%d, $%d)",
+ )
+ 
+ var putRedactedPhonesMassInsertBuilder = dbutil.NewMassInsertBuilder[store.RedactedPhoneEntry, [1]any](
+@@ -635,6 +646,27 @@ func (s *SQLStore) PutPushName(ctx context.Context, user types.JID, pushName str
+ 	return false, "", nil
+ }
+ 
++func (s *SQLStore) PutUsername(ctx context.Context, user types.JID, username string) (bool, string, error) {
++	s.contactCacheLock.Lock()
++	defer s.contactCacheLock.Unlock()
++
++	cached, err := s.getContact(ctx, user)
++	if err != nil {
++		return false, "", err
++	}
++	if cached.Username != username {
++		_, err = s.db.Exec(ctx, putUsernameQuery, s.JID, user, username)
++		if err != nil {
++			return false, "", err
++		}
++		previousUsername := cached.Username
++		cached.Username = username
++		cached.Found = true
++		return true, previousUsername, nil
++	}
++	return false, "", nil
++}
++
+ func (s *SQLStore) PutBusinessName(ctx context.Context, user types.JID, businessName string) (bool, string, error) {
+ 	s.contactCacheLock.Lock()
+ 	defer s.contactCacheLock.Unlock()
+@@ -750,8 +782,8 @@ func (s *SQLStore) getContact(ctx context.Context, user types.JID) (*types.Conta
+ 		return cached, nil
+ 	}
+ 
+-	var first, full, push, business, redactedPhone sql.NullString
+-	err := s.db.QueryRow(ctx, getContactQuery, s.JID, user).Scan(&first, &full, &push, &business, &redactedPhone)
++	var first, full, push, username, business, redactedPhone sql.NullString
++	err := s.db.QueryRow(ctx, getContactQuery, s.JID, user).Scan(&first, &full, &push, &username, &business, &redactedPhone)
+ 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+ 		return nil, err
+ 	}
+@@ -760,6 +792,7 @@ func (s *SQLStore) getContact(ctx context.Context, user types.JID) (*types.Conta
+ 		FirstName:     first.String,
+ 		FullName:      full.String,
+ 		PushName:      push.String,
++		Username:      username.String,
+ 		BusinessName:  business.String,
+ 		RedactedPhone: redactedPhone.String,
+ 	}
+@@ -784,8 +817,8 @@ type contactTuple struct {
+ 
+ var convertContactRow = dbutil.ConvertRowFn[*contactTuple](func(rows dbutil.Scannable) (*contactTuple, error) {
+ 	var jid types.JID
+-	var first, full, push, business, redactedPhone sql.NullString
+-	err := rows.Scan(&jid, &first, &full, &push, &business, &redactedPhone)
++	var first, full, push, username, business, redactedPhone sql.NullString
++	err := rows.Scan(&jid, &first, &full, &push, &username, &business, &redactedPhone)
+ 	if err != nil {
+ 		return nil, fmt.Errorf("error scanning row: %w", err)
+ 	}
+@@ -796,6 +829,7 @@ var convertContactRow = dbutil.ConvertRowFn[*contactTuple](func(rows dbutil.Scan
+ 			FirstName:     first.String,
+ 			FullName:      full.String,
+ 			PushName:      push.String,
++			Username:      username.String,
+ 			BusinessName:  business.String,
+ 			RedactedPhone: redactedPhone.String,
+ 		},
+diff --git a/store/sqlstore/upgrades/00-latest-schema.sql b/store/sqlstore/upgrades/00-latest-schema.sql
+index 06f8346a3f7557b330a1e80435e7a24391435674..494056bfed778f113ebaa0af32739d0d57a3a8f9 100644
+--- a/store/sqlstore/upgrades/00-latest-schema.sql
++++ b/store/sqlstore/upgrades/00-latest-schema.sql
+@@ -103,6 +103,7 @@ CREATE TABLE whatsmeow_contacts (
+ 	first_name     TEXT,
+ 	full_name      TEXT,
+ 	push_name      TEXT,
++	username       TEXT,
+ 	business_name  TEXT,
+ 	redacted_phone TEXT,
+ 
+diff --git a/store/sqlstore/upgrades/15-contact-username.sql b/store/sqlstore/upgrades/15-contact-username.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..1955da2ebff243fdc06f3b33947813310523d83d
+--- /dev/null
++++ b/store/sqlstore/upgrades/15-contact-username.sql
+@@ -0,0 +1,2 @@
++-- v15: Store WhatsApp usernames independently from push and address-book names.
++ALTER TABLE whatsmeow_contacts ADD COLUMN username TEXT;
+diff --git a/store/store.go b/store/store.go
+index 4836a91b2aa9594fe982674ad1b333ec01e14d27..f4ab38c5dca0e409addd08f82d45a269806e9b26 100644
+--- a/store/store.go
++++ b/store/store.go
+@@ -84,10 +84,11 @@ type ContactEntry struct {
+ 	JID       types.JID
+ 	FirstName string
+ 	FullName  string
++	Username  string
+ }
+ 
+-func (ce ContactEntry) GetMassInsertValues() [3]any {
+-	return [...]any{ce.JID.String(), ce.FirstName, ce.FullName}
++func (ce ContactEntry) GetMassInsertValues() [4]any {
++	return [...]any{ce.JID.String(), ce.FirstName, ce.FullName, ce.Username}
+ }
+ 
+ type RedactedPhoneEntry struct {
+@@ -101,6 +102,7 @@ func (rpe RedactedPhoneEntry) GetMassInsertValues() [2]any {
+ 
+ type ContactStore interface {
+ 	PutPushName(ctx context.Context, user types.JID, pushName string) (bool, string, error)
++	PutUsername(ctx context.Context, user types.JID, username string) (bool, string, error)
+ 	PutBusinessName(ctx context.Context, user types.JID, businessName string) (bool, string, error)
+ 	PutContactName(ctx context.Context, user types.JID, fullName, firstName string) error
+ 	PutAllContactNames(ctx context.Context, contacts []ContactEntry) error
+diff --git a/types/group.go b/types/group.go
+index 7de8df6af630bce6882087c1c0649a09560e79f1..9f5e9cbe5be48638351d78ca245f7bfc9ee8bfb9 100644
+--- a/types/group.go
++++ b/types/group.go
+@@ -112,6 +112,8 @@ type GroupParticipant struct {
+ 
+ 	// This is only present for anonymous users in announcement groups, it's an obfuscated phone number
+ 	DisplayName string
++	// Username is the mutable WhatsApp username supplied in participant metadata, when available.
++	Username string
+ 
+ 	// When creating groups, adding some participants may fail.
+ 	// In such cases, the error code will be here.
+diff --git a/types/user.go b/types/user.go
+index 926e24d584173f6f1444a24f6e11d01513850693..75b343f68c8a5c367e5f688c82ad04e1de6b1200 100644
+--- a/types/user.go
++++ b/types/user.go
+@@ -31,6 +31,7 @@ type UserInfo struct {
+ 	PictureID    string
+ 	Devices      []JID
+ 	LID          JID
++	Username     string
+ }
+ 
+ type BotListInfo struct {
+@@ -74,6 +75,7 @@ type ContactInfo struct {
+ 	FirstName    string
+ 	FullName     string
+ 	PushName     string
++	Username     string
+ 	BusinessName string
+ 	// Only for LID members encountered in groups, the phone number in the form "+1∙∙∙∙∙∙∙∙80"
+ 	RedactedPhone string
+diff --git a/user.go b/user.go
+index b8f04520625444281d4e2dcb3901855ee2b858c9..e23802da03b1074a7e169bcd679dcca92dd58cac 100644
+--- a/user.go
++++ b/user.go
+@@ -239,6 +239,7 @@ func (cli *Client) GetUserInfo(ctx context.Context, jids []types.JID) (map[types
+ 		{Tag: "picture"},
+ 		{Tag: "devices", Attrs: waBinary.Attrs{"version": "2"}},
+ 		{Tag: "lid"},
++		{Tag: "username"},
+ 	}, UsyncQueryExtras{
+ 		IncludePrivacyToken: true,
+ 	})
+@@ -264,6 +265,8 @@ func (cli *Client) GetUserInfo(ctx context.Context, jids []types.JID) (map[types
+ 
+ 		lidTag := child.GetChildByTag("lid")
+ 		info.LID = lidTag.AttrGetter().OptionalJIDOrEmpty("val")
++		username, _ := child.GetChildByTag("username").Content.([]byte)
++		info.Username = strings.TrimSpace(string(username))
+ 
+ 		if !info.LID.IsEmpty() {
+ 			mappings = append(mappings, store.LIDMapping{PN: jid, LID: info.LID})
+@@ -272,6 +275,12 @@ func (cli *Client) GetUserInfo(ctx context.Context, jids []types.JID) (map[types
+ 		if verifiedName != nil {
+ 			cli.updateBusinessName(ctx, jid, info.LID, nil, verifiedName.Details.GetVerifiedName())
+ 		}
++		if info.Username != "" && cli.Store.Contacts != nil {
++			_, _, _ = cli.Store.Contacts.PutUsername(ctx, jid, info.Username)
++			if !info.LID.IsEmpty() {
++				_, _, _ = cli.Store.Contacts.PutUsername(ctx, info.LID, info.Username)
++			}
++		}
+ 		respData[jid] = info
+ 	}
+ 
+@@ -679,6 +688,36 @@ func (cli *Client) handleHistoricalPushNames(ctx context.Context, names []*waHis
+ 	}
+ }
+ 
++func (cli *Client) storeHistoricalUsernames(ctx context.Context, historySync *waHistorySync.HistorySync) {
++	if cli.Store.Contacts == nil || historySync == nil {
++		return
++	}
++	storeUsername := func(rawJID string, username string, allowEmpty bool) {
++		username = strings.TrimSpace(username)
++		jid, err := types.ParseJID(rawJID)
++		if err != nil || jid.IsEmpty() || (username == "" && !allowEmpty) {
++			return
++		}
++		if _, _, err = cli.Store.Contacts.PutUsername(ctx, jid.ToNonAD(), username); err != nil {
++			cli.Log.Warnf("Failed to store username of %s from history sync: %v", jid, err)
++		}
++	}
++	for _, contact := range historySync.GetInlineContacts() {
++		storeUsername(contact.GetPnJID(), contact.GetUsername(), false)
++		storeUsername(contact.GetLidJID(), contact.GetUsername(), false)
++	}
++	for _, account := range historySync.GetAccounts() {
++		if account.GetIsUsernameDeleted() {
++			storeUsername(account.GetLid(), "", true)
++		} else {
++			storeUsername(account.GetLid(), account.GetUsername(), false)
++		}
++	}
++	for _, conversation := range historySync.GetConversations() {
++		storeUsername(conversation.GetID(), conversation.GetUsername(), false)
++	}
++}
++
+ func (cli *Client) updatePushName(ctx context.Context, user, userAlt types.JID, messageInfo *types.MessageInfo, name string) {
+ 	if cli.Store.Contacts == nil {
+ 		return

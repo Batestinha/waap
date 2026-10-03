@@ -1,0 +1,2072 @@
+import { EnrollmentStatus, ManagementMode, Prisma, ScopeKind, type PrismaClient } from '@prisma/client';
+import { prisma } from '../../db/prisma';
+import type { CommunityLinkedGroup, GroupCapabilities, GroupMetadataSnapshot, GroupParticipant, KnownGroup, TransportAdapter } from '../../transport/transportTypes';
+import { IdentityAccessService } from '../authz/accessPlanes';
+import { IdentityAddressService } from '../../identity/identityAddressService';
+import type { AuditLogger } from '../../audit/auditLog';
+import { PrismaAuditLogger } from '../../audit/auditLog';
+import { logger } from '../../logging/logger';
+import { ensureRuntimeBinding, ensureWhatsAppAccount, resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
+
+export const GROUP_ENROLLMENT_STATUSES = Object.values(EnrollmentStatus);
+
+const groupInspectionInclude = Prisma.validator<Prisma.GroupRegistryInclude>()({
+  scopes: {
+    include: {
+      inheritedFromCommunityGroup: {
+        select: {
+          chatId: true,
+          displayName: true
+        }
+      },
+      scope: {
+        include: {
+          parent: {
+            select: {
+              id: true,
+              name: true
+            }
+          }
+        }
+      }
+    }
+  },
+  communityMetadata: true,
+  communityPolicy: true
+});
+
+const groupCommunityMetadataSelect = Prisma.validator<Prisma.GroupCommunityMetadataSelect>()({
+  linkedParentChatId: true,
+  isCommunity: true,
+  isCommunityAnnounce: true,
+  isHidden: true,
+  visibilityObservedAt: true,
+  metadataSource: true,
+  observedAt: true
+});
+
+type GroupCommunityMetadataRecord = Prisma.GroupCommunityMetadataGetPayload<{
+  select: typeof groupCommunityMetadataSelect;
+}>;
+
+const groupCommunityMetadataUpsertSelect = Prisma.validator<Prisma.GroupRegistrySelect>()({
+  id: true,
+  communityMetadata: {
+    select: groupCommunityMetadataSelect
+  }
+});
+
+type GroupInspectionRecord = Prisma.GroupRegistryGetPayload<{ include: typeof groupInspectionInclude }>;
+
+export type GroupListResult =
+  | { ok: true; groups: GroupInspectionSummary[] }
+  | { ok: false; filter: string; statuses: string[] };
+
+export interface GroupScopeSummary {
+  id: string;
+  name: string;
+  kind: ScopeKind;
+  parentScopeId?: string | undefined;
+  parentName?: string | undefined;
+  directlyAttached: boolean;
+  inheritedFromCommunityChatId?: string | undefined;
+  inheritedFromCommunityName?: string | undefined;
+}
+
+export interface GroupCapabilitySummary {
+  botIsMember: boolean;
+  botIsAdmin: boolean;
+  botIsSuperAdmin: boolean;
+  checkedAt: Date;
+}
+
+export interface GroupCommunityMetadataSummary {
+  linkedParentChatId?: string | undefined;
+  isCommunity?: boolean | undefined;
+  isCommunityAnnounce?: boolean | undefined;
+  isHidden?: boolean | undefined;
+  visibilityObservedAt?: Date | undefined;
+  metadataSource: string;
+  observedAt: Date;
+}
+
+export interface CommunityInheritancePolicySummary {
+  communityChatId: string;
+  communityName: string;
+  enabled: boolean;
+  inheritedScopes: Array<Pick<GroupScopeSummary, 'id' | 'name' | 'kind'>>;
+  createdAt?: Date | undefined;
+  updatedAt?: Date | undefined;
+}
+
+export interface GroupInspectionSummary {
+  id: string;
+  chatId: string;
+  displayName: string;
+  enrollmentStatus: EnrollmentStatus;
+  managementMode: ManagementMode;
+  participantsSyncedAt?: Date | undefined;
+  participantSyncStatus?: string | undefined;
+  participantSyncError?: string | undefined;
+  scopes: GroupScopeSummary[];
+  createdAt: Date;
+  updatedAt: Date;
+  communityMetadata?: GroupCommunityMetadataSummary | undefined;
+  communityPolicy?: {
+    enabled: boolean;
+    createdAt?: Date | undefined;
+    updatedAt?: Date | undefined;
+  } | undefined;
+  latestCapability?: GroupCapabilitySummary | undefined;
+}
+
+export interface GroupCommunityTreeNode {
+  community: GroupInspectionSummary;
+  announcementGroups: GroupInspectionSummary[];
+  childGroups: GroupInspectionSummary[];
+}
+
+export interface LinkedCommunityChildRegistrationInput {
+  childChatId: string;
+  parentCommunityChatId: string;
+  displayName?: string | undefined;
+  scopeId?: string | undefined;
+  enroll?: boolean | undefined;
+  metadataSource?: string | undefined;
+  transport?: TransportAdapter | undefined;
+}
+
+export interface GroupCapabilityRefreshResult {
+  groupCount: number;
+  snapshotCount: number;
+  failures: Array<{ chatId: string; message: string }>;
+}
+
+export type GroupCommunityTreeResult =
+  | {
+      ok: true;
+      groups: GroupInspectionSummary[];
+      communities: GroupCommunityTreeNode[];
+      standaloneGroups: GroupInspectionSummary[];
+      orphanChildGroups: GroupInspectionSummary[];
+    }
+  | { ok: false; filter: string; statuses: string[] };
+
+export interface GroupListOptions {
+  includeInactive?: boolean | undefined;
+}
+
+export type GroupStateMutationResult =
+  | { kind: 'not-found'; chatId: string }
+  | {
+      kind: 'noop';
+      reason: 'already-active' | 'already-ignored' | 'not-ignored';
+      previousStatus: EnrollmentStatus;
+      group: GroupInspectionSummary;
+    }
+  | {
+      kind: 'rejected';
+      reason: 'ignored-requires-unignore' | 'left-requires-restore';
+      previousStatus: EnrollmentStatus;
+      group: GroupInspectionSummary;
+    }
+  | {
+      kind: 'updated';
+      previousStatus: EnrollmentStatus;
+      group: GroupInspectionSummary;
+    };
+
+export type CommunityInheritancePolicyResult =
+  | { kind: 'not-found'; chatId: string }
+  | { kind: 'ok'; policy: CommunityInheritancePolicySummary };
+
+export type CommunityInheritancePolicyMutationResult =
+  | { kind: 'not-found'; chatId: string }
+  | { kind: 'updated'; policy: CommunityInheritancePolicySummary };
+
+export interface GroupScopeCoveredEvent {
+  scopeId: string;
+  groupId: string;
+  groupWid: string;
+  groupDisplayName?: string | undefined;
+  managementMode: ManagementMode;
+  source: 'community-inheritance';
+  communityGroupWid: string;
+  linkedParentChatId: string;
+  previousEnrollmentStatus: EnrollmentStatus;
+  newEnrollmentStatus: EnrollmentStatus;
+  previousManagementMode: ManagementMode;
+  newManagementMode: ManagementMode;
+}
+
+export interface GroupManagerOptions {
+  onGroupScopeCovered?: ((event: GroupScopeCoveredEvent) => Promise<void> | void) | undefined;
+}
+
+export class GroupManager {
+  private readonly identityAddresses: IdentityAddressService;
+  private readonly access: IdentityAccessService;
+
+  constructor(
+    private readonly db: PrismaClient = prisma,
+    private readonly audit: AuditLogger = new PrismaAuditLogger(db),
+    private readonly whatsAppAccountId: string = resolveWhatsAppAccountId(),
+    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId),
+    private readonly options: GroupManagerOptions = {}
+  ) {
+    this.identityAddresses = new IdentityAddressService(db);
+    this.access = new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
+  }
+
+  async setGroupSubject(chatId: string, subject: string, transport: TransportAdapter): Promise<void> {
+    const normalizedChatId = chatId.trim();
+    const displayName = subject.trim();
+    if (!normalizedChatId || !displayName) {
+      throw new Error('Group chat ID and subject are required.');
+    }
+
+    await transport.setGroupSubject(normalizedChatId, displayName);
+    await this.db.$transaction(async (tx) => {
+      await Promise.all([
+        tx.groupRegistry.updateMany({
+          where: { runtimeBindingId: this.runtimeBindingId, chatId: normalizedChatId },
+          data: { displayName }
+        }),
+        tx.waChat.updateMany({
+          where: { runtimeBindingId: this.runtimeBindingId, chatId: normalizedChatId },
+          data: { displayName }
+        })
+      ]);
+    });
+  }
+
+  async listGroups(filterInput?: string | undefined, options: GroupListOptions = { includeInactive: true }): Promise<GroupListResult> {
+    const filter = await this.resolveListFilter(filterInput);
+    if (!filter.ok) {
+      return filter;
+    }
+
+    const where: Prisma.GroupRegistryWhereInput = filter.filter?.kind === 'status'
+        ? { runtimeBindingId: this.runtimeBindingId, enrollmentStatus: filter.filter.status }
+        : filter.filter?.kind === 'scope'
+          ? { runtimeBindingId: this.runtimeBindingId, scopes: { some: { scopeId: filter.filter.scopeId } } }
+          : { runtimeBindingId: this.runtimeBindingId };
+    if (options.includeInactive !== true && filter.filter?.kind !== 'status') {
+      where.enrollmentStatus = { not: EnrollmentStatus.LEFT };
+    }
+    const groups = await this.db.groupRegistry.findMany({
+      where,
+      include: groupInspectionInclude
+    });
+    const suppressedChatIds = await this.suppressedDiscoveryChatIds(groups.map((group) => group.chatId));
+    const visibleGroups = groups.filter((group) => !suppressedChatIds.has(group.chatId));
+    const summaries: GroupInspectionSummary[] = [];
+    // Bound concurrent point lookups so listing many groups cannot flood Prisma.
+    for (let offset = 0; offset < visibleGroups.length; offset += 8) {
+      summaries.push(...await Promise.all(visibleGroups.slice(offset, offset + 8).map((group) => this.toGroupInspectionSummary(group))));
+    }
+    return {
+      ok: true,
+      groups: summaries.sort(compareGroups)
+    };
+  }
+
+  async communityTree(filterInput?: string | undefined, options: GroupListOptions = {}): Promise<GroupCommunityTreeResult> {
+    const listed = await this.listGroups(filterInput, { includeInactive: options.includeInactive === true });
+    if (!listed.ok) {
+      return listed;
+    }
+    const groups = listed.groups;
+    const byChatId = new Map(groups.map((group) => [group.chatId, group]));
+    const childrenByParent = new Map<string, GroupInspectionSummary[]>();
+    for (const group of groups) {
+      const parentChatId = group.communityMetadata?.linkedParentChatId;
+      if (!parentChatId || parentChatId === group.chatId) {
+        continue;
+      }
+      const children = childrenByParent.get(parentChatId) ?? [];
+      children.push(group);
+      childrenByParent.set(parentChatId, children);
+    }
+
+    const communityChatIds = new Set<string>();
+    for (const group of groups) {
+      if (group.communityMetadata?.isCommunity || childrenByParent.has(group.chatId)) {
+        communityChatIds.add(group.chatId);
+      }
+    }
+
+    const communities = [...communityChatIds]
+      .map((chatId) => byChatId.get(chatId))
+      .filter((group): group is GroupInspectionSummary => Boolean(group))
+      .map((community) => {
+        const children = [...(childrenByParent.get(community.chatId) ?? [])].sort(compareGroups);
+        return {
+          community,
+          announcementGroups: children.filter((group) => group.communityMetadata?.isCommunityAnnounce).sort(compareGroups),
+          childGroups: children.filter((group) => !group.communityMetadata?.isCommunityAnnounce).sort(compareGroups)
+        };
+      })
+      .sort((left, right) => compareGroups(left.community, right.community));
+
+    const communityChildChatIds = new Set(
+      communities.flatMap((node) => [...node.announcementGroups, ...node.childGroups].map((group) => group.chatId))
+    );
+    const orphanChildGroups = groups
+      .filter((group) => {
+        const parentChatId = group.communityMetadata?.linkedParentChatId;
+        if (parentChatId && parentChatId !== group.chatId) {
+          return !byChatId.has(parentChatId);
+        }
+        return group.communityMetadata?.isCommunityAnnounce === true && group.communityMetadata?.isCommunity !== true;
+      })
+      .sort(compareGroups);
+    const orphanChildChatIds = new Set(orphanChildGroups.map((group) => group.chatId));
+    const standaloneGroups = groups
+      .filter((group) => (
+        !communityChatIds.has(group.chatId) &&
+        !communityChildChatIds.has(group.chatId) &&
+        !orphanChildChatIds.has(group.chatId)
+      ))
+      .sort(compareGroups);
+
+    return {
+      ok: true,
+      groups,
+      communities,
+      standaloneGroups,
+      orphanChildGroups
+    };
+  }
+
+  async getGroupStatus(chatId: string): Promise<GroupInspectionSummary | null> {
+    if (await this.isDiscoverySuppressed(chatId)) {
+      return null;
+    }
+    const group = await this.db.groupRegistry.findUnique({
+      where: this.groupChatWhere(chatId),
+      include: groupInspectionInclude
+    });
+    return group ? this.toGroupInspectionSummary(group) : null;
+  }
+
+  async listIgnoredGroups(): Promise<GroupInspectionSummary[]> {
+    const result = await this.listGroups(EnrollmentStatus.IGNORED);
+    return result.ok ? result.groups : [];
+  }
+
+  async restoreGroup(chatId: string, actorWid: string): Promise<GroupStateMutationResult> {
+    const group = await this.db.groupRegistry.findUnique({
+      where: this.groupChatWhere(chatId),
+      include: groupInspectionInclude
+    });
+    if (!group) {
+      return { kind: 'not-found', chatId };
+    }
+    const summary = await this.toGroupInspectionSummary(group);
+    if (group.enrollmentStatus === EnrollmentStatus.DISCOVERED || group.enrollmentStatus === EnrollmentStatus.ENROLLED) {
+      return {
+        kind: 'noop',
+        reason: 'already-active',
+        previousStatus: group.enrollmentStatus,
+        group: summary
+      };
+    }
+    if (group.enrollmentStatus === EnrollmentStatus.IGNORED) {
+      return {
+        kind: 'rejected',
+        reason: 'ignored-requires-unignore',
+        previousStatus: group.enrollmentStatus,
+        group: summary
+      };
+    }
+
+    await this.clearDiscoverySuppression(chatId);
+    return this.updateGroupState({
+      actorWid,
+      groupId: group.id,
+      previousStatus: group.enrollmentStatus,
+      data: {
+        enrollmentStatus: EnrollmentStatus.DISCOVERED,
+        managementMode: ManagementMode.OBSERVE
+      },
+      auditAction: 'group.restored'
+    });
+  }
+
+  async ignoreGroup(chatId: string, actorWid: string): Promise<GroupStateMutationResult> {
+    const group = await this.db.groupRegistry.findUnique({
+      where: this.groupChatWhere(chatId),
+      include: groupInspectionInclude
+    });
+    if (!group) {
+      return { kind: 'not-found', chatId };
+    }
+    const summary = await this.toGroupInspectionSummary(group);
+    if (group.enrollmentStatus === EnrollmentStatus.IGNORED) {
+      return {
+        kind: 'noop',
+        reason: 'already-ignored',
+        previousStatus: group.enrollmentStatus,
+        group: summary
+      };
+    }
+    if (group.enrollmentStatus === EnrollmentStatus.LEFT) {
+      return {
+        kind: 'rejected',
+        reason: 'left-requires-restore',
+        previousStatus: group.enrollmentStatus,
+        group: summary
+      };
+    }
+
+    return this.updateGroupState({
+      actorWid,
+      groupId: group.id,
+      previousStatus: group.enrollmentStatus,
+      data: {
+        enrollmentStatus: EnrollmentStatus.IGNORED,
+        managementMode: ManagementMode.OBSERVE
+      },
+      auditAction: 'group.ignored'
+    });
+  }
+
+  async unignoreGroup(chatId: string, actorWid: string): Promise<GroupStateMutationResult> {
+    const group = await this.db.groupRegistry.findUnique({
+      where: this.groupChatWhere(chatId),
+      include: groupInspectionInclude
+    });
+    if (!group) {
+      return { kind: 'not-found', chatId };
+    }
+    const summary = await this.toGroupInspectionSummary(group);
+    if (group.enrollmentStatus !== EnrollmentStatus.IGNORED) {
+      return {
+        kind: 'noop',
+        reason: 'not-ignored',
+        previousStatus: group.enrollmentStatus,
+        group: summary
+      };
+    }
+
+    return this.updateGroupState({
+      actorWid,
+      groupId: group.id,
+      previousStatus: group.enrollmentStatus,
+      data: {
+        enrollmentStatus: EnrollmentStatus.DISCOVERED,
+        managementMode: ManagementMode.OBSERVE
+      },
+      auditAction: 'group.unignored'
+    });
+  }
+
+  async getCommunityInheritancePolicy(chatId: string): Promise<CommunityInheritancePolicyResult> {
+    const group = await this.db.groupRegistry.findUnique({
+      where: this.groupChatWhere(chatId),
+      include: {
+        communityPolicy: true,
+        scopes: {
+          where: {
+            directlyAttached: true,
+            scope: {
+              whatsAppAccountId: this.whatsAppAccountId,
+              kind: ScopeKind.COMMUNITY_LIKE
+            }
+          },
+          include: {
+            scope: {
+              select: {
+                id: true,
+                name: true,
+                kind: true
+              }
+            }
+          }
+        }
+      }
+    });
+    if (!group) {
+      return { kind: 'not-found', chatId };
+    }
+    return { kind: 'ok', policy: toCommunityInheritancePolicySummary(group) };
+  }
+
+  async setCommunityInheritanceEnabled(
+    chatId: string,
+    enabled: boolean,
+    actorWid: string,
+    transport?: TransportAdapter | undefined
+  ): Promise<CommunityInheritancePolicyMutationResult> {
+    const group = await this.db.groupRegistry.findUnique({ where: this.groupChatWhere(chatId) });
+    if (!group) {
+      return { kind: 'not-found', chatId };
+    }
+
+    const policy = await this.db.communityInheritancePolicy.upsert({
+      where: { communityGroupId: group.id },
+      create: {
+        communityGroupId: group.id,
+        enabled
+      },
+      update: { enabled },
+      include: { communityGroup: true }
+    });
+    await this.auditCommunityPolicyMutation(actorWid, policy.communityGroupId, 'group.community.inheritance.set', {
+      chatId,
+      enabled
+    });
+    if (policy.enabled) {
+      await this.autoEnrollKnownCommunityChildren(policy.communityGroup, transport);
+    } else {
+      await this.removeInheritedCommunityScopes(policy.communityGroupId);
+    }
+    const inheritedScopes = await this.directCommunityScopes(policy.communityGroupId);
+    return {
+      kind: 'updated',
+      policy: toCommunityInheritancePolicySummary(policy.communityGroup, policy, inheritedScopes)
+    };
+  }
+
+  async discover(transport: TransportAdapter): Promise<KnownGroup[]> {
+    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.whatsAppAccountId);
+    const groups = (await transport.getKnownGroups()).filter((group) => isGroupChatId(group.chatId));
+    const suppressedChatIds = await this.suppressedDiscoveryChatIds(groups.map((group) => group.chatId));
+    const discoverableGroups = groups.filter((group) => !suppressedChatIds.has(group.chatId));
+    for (const group of discoverableGroups) {
+      const record = await this.db.groupRegistry.upsert({
+        where: this.groupChatWhere(group.chatId),
+        create: {
+          runtimeBindingId: this.runtimeBindingId,
+          chatId: group.chatId,
+          displayName: group.displayName,
+          enrollmentStatus: EnrollmentStatus.DISCOVERED
+        },
+        update: {
+          displayName: group.displayName
+        },
+        select: { id: true }
+      });
+      await this.syncGroupCommunityMetadataByGroupId(record.id, group.chatId, transport);
+    }
+    const linkedChildren = await this.discoverKnownCommunityChildren(transport);
+    const repairedAnnouncementGroups = await this.repairOrphanCommunityAnnouncements(transport);
+    return uniqueKnownGroups([...discoverableGroups, ...linkedChildren, ...repairedAnnouncementGroups]);
+  }
+
+  async registerCommunityAnnouncementGroup(
+    parentCommunityChatId: string,
+    announcementGroupChatId: string,
+    displayName?: string | undefined
+  ): Promise<GroupCommunityMetadataSummary | null> {
+    if (!parentCommunityChatId || !announcementGroupChatId || parentCommunityChatId === announcementGroupChatId) {
+      return null;
+    }
+    if (await this.isDiscoverySuppressed(announcementGroupChatId)) {
+      return null;
+    }
+    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.whatsAppAccountId);
+    const normalizedDisplayName = cleanGroupDisplayName(announcementGroupChatId, displayName) ?? announcementGroupChatId;
+    const group = await this.db.groupRegistry.upsert({
+      where: this.groupChatWhere(announcementGroupChatId),
+      create: {
+        runtimeBindingId: this.runtimeBindingId,
+        chatId: announcementGroupChatId,
+        displayName: normalizedDisplayName,
+        enrollmentStatus: EnrollmentStatus.DISCOVERED
+      },
+      update: isPlaceholderGroupDisplayName(normalizedDisplayName, announcementGroupChatId)
+        ? {}
+        : { displayName: normalizedDisplayName },
+      select: groupCommunityMetadataUpsertSelect
+    });
+    const metadata = await this.db.groupCommunityMetadata.upsert({
+      where: { groupId: group.id },
+      create: linkedCommunityAnnouncementMetadataData(group.id, parentCommunityChatId, announcementGroupChatId, displayName, 'transport.communityCreate'),
+      update: linkedCommunityAnnouncementMetadataData(group.id, parentCommunityChatId, announcementGroupChatId, displayName, 'transport.communityCreate'),
+      select: groupCommunityMetadataSelect
+    });
+    await this.autoEnrollInheritedCommunityGroup(group.id, announcementGroupChatId, metadata);
+    return toGroupCommunityMetadataSummary(metadata);
+  }
+
+  async ensureCommunityInheritanceForGroup(
+    chatId: string,
+    transport: TransportAdapter,
+    displayName?: string | undefined
+  ): Promise<GroupCommunityMetadataSummary | null> {
+    const existing = await this.db.groupRegistry.findUnique({
+      where: this.groupChatWhere(chatId),
+      include: {
+        scopes: {
+          take: 1,
+          select: { id: true }
+        },
+        communityMetadata: {
+          select: groupCommunityMetadataSelect
+        }
+      }
+    });
+    if (existing?.enrollmentStatus === EnrollmentStatus.ENROLLED && existing.scopes.length > 0) {
+      return existing.communityMetadata
+        ? toGroupCommunityMetadataSummary(existing.communityMetadata as GroupCommunityMetadataRecord)
+        : null;
+    }
+    return this.syncGroupCommunityMetadata(chatId, transport, displayName);
+  }
+
+  async addCurrentGroup(actorWid: string, chatId: string, displayName?: string | undefined): Promise<string> {
+    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.whatsAppAccountId);
+    await this.clearDiscoverySuppression(chatId);
+    const actor = await this.identityAddresses.ensureIdentity(actorWid);
+    const existing = await this.db.groupRegistry.findUnique({ where: this.groupChatWhere(chatId) });
+    const requestedDisplayName = displayName?.trim();
+    const effectiveDisplayName = requestedDisplayName || existing?.displayName || chatId;
+    const group = await this.db.groupRegistry.upsert({
+      where: this.groupChatWhere(chatId),
+      create: {
+        runtimeBindingId: this.runtimeBindingId,
+        chatId,
+        displayName: effectiveDisplayName,
+        enrollmentStatus: EnrollmentStatus.ENROLLED
+      },
+      update: {
+        displayName: effectiveDisplayName,
+        enrollmentStatus: EnrollmentStatus.ENROLLED
+      }
+    });
+    const scope = await this.db.scope.create({
+      data: {
+        whatsAppAccountId: this.whatsAppAccountId,
+        kind: ScopeKind.SINGLE_GROUP,
+        name: effectiveDisplayName,
+        createdByIdentityId: actor.id,
+        groups: {
+          create: { groupId: group.id }
+        }
+      }
+    });
+    await this.audit.record({
+      actorIdentityId: actor.id,
+      scopeId: scope.id,
+      groupId: group.id,
+      action: 'group.enrolled',
+      targetJson: { chatId }
+    });
+    return scope.id;
+  }
+
+  async registerManagedGroup(chatId: string, actorWid: string, displayName?: string | undefined): Promise<GroupInspectionSummary> {
+    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.whatsAppAccountId);
+    await this.clearDiscoverySuppression(chatId);
+    const actor = await this.identityAddresses.ensureIdentity(actorWid);
+    const existing = await this.db.groupRegistry.findUnique({
+      where: this.groupChatWhere(chatId),
+      select: { displayName: true }
+    });
+    const effectiveDisplayName = displayName?.trim() || existing?.displayName || chatId;
+    const group = await this.db.groupRegistry.upsert({
+      where: this.groupChatWhere(chatId),
+      create: {
+        runtimeBindingId: this.runtimeBindingId,
+        chatId,
+        displayName: effectiveDisplayName,
+        enrollmentStatus: EnrollmentStatus.ENROLLED
+      },
+      update: {
+        displayName: effectiveDisplayName,
+        enrollmentStatus: EnrollmentStatus.ENROLLED
+      },
+      include: groupInspectionInclude
+    });
+    await this.audit.record({
+      actorIdentityId: actor.id,
+      groupId: group.id,
+      action: 'group.registered',
+      targetJson: { chatId, displayName: effectiveDisplayName }
+    });
+    return this.toGroupInspectionSummary(group);
+  }
+
+  async unenrollManagedGroup(chatId: string, actorWid: string): Promise<GroupInspectionSummary | null> {
+    const group = await this.db.groupRegistry.findUnique({
+      where: this.groupChatWhere(chatId),
+      include: groupInspectionInclude
+    });
+    if (!group) {
+      return null;
+    }
+
+    const actor = await this.identityAddresses.ensureIdentity(actorWid);
+    const previousStatus = group.enrollmentStatus;
+    const previousScopeIds = group.scopes.map((link) => link.scopeId);
+    await this.db.scopeGroup.deleteMany({
+      where: { groupId: group.id }
+    });
+    if (group.communityPolicy?.enabled) {
+      await this.removeInheritedCommunityScopes(group.id);
+    }
+    const updated = await this.db.groupRegistry.update({
+      where: { id: group.id },
+      data: {
+        enrollmentStatus: EnrollmentStatus.DISCOVERED,
+        managementMode: ManagementMode.OBSERVE
+      },
+      include: groupInspectionInclude
+    });
+    await this.audit.record({
+      actorIdentityId: actor.id,
+      groupId: group.id,
+      action: 'group.unenrolled',
+      targetJson: {
+        chatId,
+        previousStatus,
+        newStatus: updated.enrollmentStatus,
+        detachedScopeIds: previousScopeIds
+      }
+    });
+    return this.toGroupInspectionSummary(updated);
+  }
+
+  async syncGroupCommunityMetadata(
+    chatId: string,
+    transport: TransportAdapter,
+    displayName?: string | undefined
+  ): Promise<GroupCommunityMetadataSummary | null> {
+    if (await this.isDiscoverySuppressed(chatId)) {
+      return null;
+    }
+    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.whatsAppAccountId);
+    const requestedDisplayName = displayName?.trim();
+    const group = await this.db.groupRegistry.upsert({
+      where: this.groupChatWhere(chatId),
+      create: {
+        runtimeBindingId: this.runtimeBindingId,
+        chatId,
+        displayName: requestedDisplayName || chatId,
+        enrollmentStatus: EnrollmentStatus.DISCOVERED
+      },
+      update: requestedDisplayName ? { displayName: requestedDisplayName } : {},
+      select: groupCommunityMetadataUpsertSelect
+    });
+    return this.syncGroupCommunityMetadataByGroupId(group.id, chatId, transport);
+  }
+
+  async registerLinkedCommunityChild(input: LinkedCommunityChildRegistrationInput): Promise<GroupInspectionSummary> {
+    const childChatId = input.childChatId.trim();
+    const parentCommunityChatId = input.parentCommunityChatId.trim();
+    if (!childChatId) {
+      throw new Error('Child group chat ID is required.');
+    }
+    if (!parentCommunityChatId) {
+      throw new Error('Parent community chat ID is required.');
+    }
+    if (childChatId === parentCommunityChatId) {
+      throw new Error('Child group chat ID cannot match parent community chat ID.');
+    }
+
+    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.whatsAppAccountId);
+    await this.clearDiscoverySuppression(childChatId);
+    if (input.transport) {
+      await this.ensureParentCommunityGroup(parentCommunityChatId, childChatId, input.transport);
+    }
+
+    const displayName = cleanGroupDisplayName(childChatId, input.displayName) ?? childChatId;
+    const enrollGroup = input.enroll === true || Boolean(input.scopeId);
+    const group = await this.db.groupRegistry.upsert({
+      where: this.groupChatWhere(childChatId),
+      create: {
+        runtimeBindingId: this.runtimeBindingId,
+        chatId: childChatId,
+        displayName,
+        enrollmentStatus: enrollGroup ? EnrollmentStatus.ENROLLED : EnrollmentStatus.DISCOVERED
+      },
+      update: {
+        displayName,
+        ...(enrollGroup ? { enrollmentStatus: EnrollmentStatus.ENROLLED } : {})
+      },
+      select: groupCommunityMetadataUpsertSelect
+    });
+
+    const metadata = await this.db.groupCommunityMetadata.upsert({
+      where: { groupId: group.id },
+      create: linkedCommunityChildRegistrationMetadataData(
+        group.id,
+        parentCommunityChatId,
+        childChatId,
+        displayName,
+        input.metadataSource ?? 'platform.communityChild.create'
+      ),
+      update: linkedCommunityChildRegistrationMetadataData(
+        group.id,
+        parentCommunityChatId,
+        childChatId,
+        displayName,
+        input.metadataSource ?? 'platform.communityChild.create'
+      ),
+      select: groupCommunityMetadataSelect
+    });
+
+    await this.autoEnrollInheritedCommunityGroup(group.id, childChatId, metadata);
+    if (input.scopeId) {
+      await this.attach(input.scopeId, childChatId, displayName);
+    }
+    if (input.transport) {
+      await this.refreshLinkedCommunityChildMetadata(group.id, childChatId, parentCommunityChatId, input.transport);
+    }
+
+    const status = await this.getGroupStatus(childChatId);
+    if (!status) {
+      throw new Error(`Registered community child group ${childChatId}, but no group status was found.`);
+    }
+    return status;
+  }
+
+  async newScope(actorWid: string, kind: ScopeKind, name: string): Promise<string> {
+    await ensureWhatsAppAccount(this.db, this.whatsAppAccountId);
+    const actor = await this.identityAddresses.ensureIdentity(actorWid);
+    const scope = await this.db.scope.create({
+      data: { whatsAppAccountId: this.whatsAppAccountId, kind, name, createdByIdentityId: actor.id }
+    });
+    await this.audit.record({
+      actorIdentityId: actor.id,
+      scopeId: scope.id,
+      action: 'scope.created',
+      targetJson: { kind, name }
+    });
+    return scope.id;
+  }
+
+  async attach(scopeId: string, chatId: string, displayName?: string | undefined): Promise<void> {
+    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.whatsAppAccountId);
+    await this.clearDiscoverySuppression(chatId);
+    const scope = await this.db.scope.findFirst({
+      where: { id: scopeId, whatsAppAccountId: this.whatsAppAccountId },
+      select: { id: true }
+    });
+    if (!scope) {
+      throw new Error(`Unknown scope: ${scopeId}`);
+    }
+    const effectiveDisplayName = displayName?.trim() || chatId;
+    const group = await this.db.groupRegistry.upsert({
+      where: this.groupChatWhere(chatId),
+      create: { runtimeBindingId: this.runtimeBindingId, chatId, displayName: effectiveDisplayName, enrollmentStatus: EnrollmentStatus.ENROLLED },
+      update: {
+        enrollmentStatus: EnrollmentStatus.ENROLLED,
+        ...(displayName?.trim() ? { displayName: effectiveDisplayName } : {})
+      },
+      select: {
+        id: true,
+        chatId: true,
+        communityPolicy: {
+          select: {
+            enabled: true
+          }
+        }
+      }
+    });
+    await this.db.scopeGroup.upsert({
+      where: { scopeId_groupId: { scopeId, groupId: group.id } },
+      create: { scopeId, groupId: group.id, directlyAttached: true },
+      update: { directlyAttached: true }
+    });
+    if (group.communityPolicy?.enabled) {
+      await this.autoEnrollKnownCommunityChildren(group);
+    }
+  }
+
+  async detach(scopeId: string, chatId: string): Promise<number> {
+    const group = await this.db.groupRegistry.findUnique({
+      where: this.groupChatWhere(chatId),
+      select: {
+        id: true,
+        chatId: true,
+        communityPolicy: {
+          select: {
+            enabled: true
+          }
+        }
+      }
+    });
+    if (!group) {
+      return 0;
+    }
+    const link = await this.db.scopeGroup.findFirst({
+      where: {
+        scopeId,
+        groupId: group.id,
+        scope: { whatsAppAccountId: this.whatsAppAccountId }
+      },
+      select: {
+        id: true,
+        directlyAttached: true,
+        inheritedFromCommunityGroupId: true
+      }
+    });
+    if (!link?.directlyAttached) {
+      return 0;
+    }
+    if (link.inheritedFromCommunityGroupId) {
+      await this.db.scopeGroup.update({
+        where: { id: link.id },
+        data: { directlyAttached: false }
+      });
+    } else {
+      await this.db.scopeGroup.delete({ where: { id: link.id } });
+    }
+    if (group.communityPolicy?.enabled) {
+      await this.autoEnrollKnownCommunityChildren(group);
+    }
+    return 1;
+  }
+
+  async setMode(chatId: string, mode: ManagementMode): Promise<void> {
+    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.whatsAppAccountId);
+    const group = await this.db.groupRegistry.upsert({
+      where: this.groupChatWhere(chatId),
+      create: {
+        runtimeBindingId: this.runtimeBindingId,
+        chatId,
+        displayName: chatId,
+        enrollmentStatus: EnrollmentStatus.ENROLLED,
+        managementMode: mode
+      },
+      update: { managementMode: mode },
+      select: {
+        id: true,
+        chatId: true,
+        communityPolicy: {
+          select: {
+            enabled: true
+          }
+        }
+      }
+    });
+    if (group.communityPolicy?.enabled) {
+      await this.autoEnrollKnownCommunityChildren(group);
+    }
+  }
+
+  async health(chatId: string, transport: TransportAdapter): Promise<string> {
+    const capabilities = await this.snapshotCapabilities(chatId, transport);
+    return Object.entries(capabilities)
+      .map(([key, value]) => `${key}=${value}`)
+      .join('\n');
+  }
+
+  async snapshotCapabilities(chatId: string, transport: TransportAdapter): Promise<GroupCapabilities> {
+    const capabilities = await transport.getGroupCapabilities(chatId);
+    await this.syncCurrentGroupMembers(chatId, transport);
+    await this.recordCapabilitySnapshot(chatId, capabilities);
+    return capabilities;
+  }
+
+  async refreshCapabilitySnapshots(transport: TransportAdapter): Promise<GroupCapabilityRefreshResult> {
+    const activeGroups = await this.db.groupRegistry.findMany({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        enrollmentStatus: { in: [EnrollmentStatus.DISCOVERED, EnrollmentStatus.ENROLLED] }
+      },
+      select: { id: true, chatId: true }
+    });
+    const suppressedChatIds = await this.suppressedDiscoveryChatIds(activeGroups.map((group) => group.chatId));
+    const visibleGroups = activeGroups.filter((group) => !suppressedChatIds.has(group.chatId));
+    const failures: GroupCapabilityRefreshResult['failures'] = [];
+    let snapshotCount = 0;
+    for (const group of visibleGroups) {
+      try {
+        const capabilities = await transport.getGroupCapabilities(group.chatId);
+        await this.db.groupCapabilitySnapshot.create({
+          data: { groupId: group.id, ...capabilities }
+        });
+        snapshotCount += 1;
+      } catch (error) {
+        failures.push({
+          chatId: group.chatId,
+          message: error instanceof Error ? error.message : String(error)
+        });
+      }
+    }
+
+    return { groupCount: visibleGroups.length, snapshotCount, failures };
+  }
+
+  private async recordCapabilitySnapshot(chatId: string, capabilities: GroupCapabilities): Promise<void> {
+    const group = await this.db.groupRegistry.findUnique({ where: this.groupChatWhere(chatId) });
+    if (group) {
+      await this.db.groupCapabilitySnapshot.create({
+        data: { groupId: group.id, ...capabilities }
+      });
+    }
+  }
+
+  async markLeft(chatId: string): Promise<number> {
+    const result = await this.db.groupRegistry.updateMany({
+      where: { runtimeBindingId: this.runtimeBindingId, chatId },
+      data: { enrollmentStatus: EnrollmentStatus.LEFT }
+    });
+    return result.count;
+  }
+
+  async deleteFromManagement(chatId: string, reason: string): Promise<boolean> {
+    const group = await this.db.groupRegistry.findUnique({
+      where: this.groupChatWhere(chatId),
+      select: {
+        id: true,
+        chatId: true,
+        displayName: true,
+        enrollmentStatus: true,
+        managementMode: true,
+        scopes: {
+          select: {
+            scopeId: true
+          }
+        }
+      }
+    });
+    if (!group) {
+      return false;
+    }
+
+    await this.audit.record({
+      groupId: group.id,
+      action: 'group.deletedFromManagement',
+      targetJson: {
+        runtimeBindingId: this.runtimeBindingId,
+        chatId: group.chatId,
+        displayName: group.displayName,
+        previousStatus: group.enrollmentStatus,
+        previousManagementMode: group.managementMode,
+        previousScopeIds: group.scopes.map((scope) => scope.scopeId),
+        reason
+      }
+    });
+    await this.suppressDiscovery(group.chatId, group.displayName, reason);
+    await this.db.groupRegistry.delete({ where: { id: group.id } });
+    return true;
+  }
+
+  async syncCurrentGroupMembers(chatId: string, transport: TransportAdapter): Promise<number> {
+    await this.db.groupRegistry.updateMany({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        chatId,
+        enrollmentStatus: EnrollmentStatus.ENROLLED
+      },
+      data: {
+        participantSyncStatus: 'syncing',
+        participantSyncError: null
+      }
+    });
+    try {
+      let participants: GroupParticipant[];
+      if (transport.getGroupParticipantSnapshot) {
+        const snapshot = await transport.getGroupParticipantSnapshot(chatId);
+        participants = snapshot.participants;
+        if (snapshot.metadata) {
+          if (snapshot.metadata.chatId !== chatId) {
+            throw new Error('Authoritative participant snapshot metadata belongs to another group.');
+          }
+          const group = await this.db.groupRegistry.findUnique({
+            where: this.groupChatWhere(chatId),
+            select: { id: true }
+          });
+          if (group) {
+            await this.persistGroupCommunityMetadataSnapshot(group.id, chatId, snapshot.metadata, snapshot.observedAt);
+          }
+        }
+      } else {
+        participants = await transport.getGroupParticipants(chatId);
+      }
+      return await this.access.syncManagedGroupParticipants(chatId, participants, transport);
+    } catch (error) {
+      await this.markParticipantSyncFailed(chatId, error);
+      throw error;
+    }
+  }
+
+  async syncEnrolledGroupMembers(transport: TransportAdapter) {
+    const groups = await this.listGroups('ENROLLED');
+    if (!groups.ok) throw new Error('Unable to list enrolled groups for participant refresh.');
+    let participantCount = 0;
+    const failures: Array<{ chatId: string; displayName: string; error: string }> = [];
+    for (const group of groups.groups) {
+      try {
+        participantCount += await this.syncCurrentGroupMembers(group.chatId, transport);
+      } catch (error) {
+        failures.push({ chatId: group.chatId, displayName: group.displayName, error: error instanceof Error ? error.message : String(error) });
+      }
+    }
+    return { groupCount: groups.groups.length, participantCount, failures };
+  }
+
+  private async markParticipantSyncFailed(chatId: string, error: unknown): Promise<void> {
+    const message = error instanceof Error ? error.message : String(error);
+    await this.db.groupRegistry.updateMany({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        chatId,
+        enrollmentStatus: EnrollmentStatus.ENROLLED
+      },
+      data: {
+        participantSyncStatus: 'failed',
+        participantSyncError: message.slice(0, 500)
+      }
+    });
+  }
+
+  private async syncGroupCommunityMetadataByGroupId(
+    groupId: string,
+    chatId: string,
+    transport: TransportAdapter
+  ): Promise<GroupCommunityMetadataSummary | null> {
+    try {
+      const snapshot = await transport.getGroupMetadataSnapshot(chatId);
+      const communityMetadata = await this.persistGroupCommunityMetadataSnapshot(groupId, chatId, snapshot);
+      await this.ensureParentCommunityGroup(communityMetadata.linkedParentChatId ?? undefined, chatId, transport);
+      await this.autoEnrollInheritedCommunityGroup(groupId, chatId, communityMetadata);
+      return toGroupCommunityMetadataSummary(communityMetadata);
+    } catch (error) {
+      logger.debug({ error, chatId }, 'Unable to sync group community metadata');
+      return null;
+    }
+  }
+
+  private async persistGroupCommunityMetadataSnapshot(
+    groupId: string,
+    chatId: string,
+    snapshot: GroupMetadataSnapshot,
+    observedAt = new Date()
+  ): Promise<GroupCommunityMetadataRecord> {
+    await this.backfillGroupDisplayName(groupId, chatId, snapshot.displayName);
+    return this.db.groupCommunityMetadata.upsert({
+      where: { groupId },
+      create: groupCommunityMetadataData(groupId, snapshot, observedAt),
+      update: groupCommunityMetadataData(groupId, snapshot, observedAt),
+      select: groupCommunityMetadataSelect
+    });
+  }
+
+  private async refreshLinkedCommunityChildMetadata(
+    groupId: string,
+    childChatId: string,
+    parentCommunityChatId: string,
+    transport: TransportAdapter
+  ): Promise<void> {
+    try {
+      const snapshot = await transport.getGroupMetadataSnapshot(childChatId);
+      await this.backfillGroupDisplayName(groupId, childChatId, snapshot.displayName);
+      if (snapshot.linkedParent !== parentCommunityChatId) {
+        logger.debug(
+          { chatId: childChatId, parentCommunityChatId, linkedParent: snapshot.linkedParent },
+          'Skipping community child metadata refresh because live metadata did not confirm the expected parent'
+        );
+        return;
+      }
+      const metadata = await this.db.groupCommunityMetadata.upsert({
+        where: { groupId },
+        create: groupCommunityMetadataData(groupId, snapshot),
+        update: groupCommunityMetadataData(groupId, snapshot),
+        select: groupCommunityMetadataSelect
+      });
+      await this.autoEnrollInheritedCommunityGroup(groupId, childChatId, metadata);
+    } catch (error) {
+      logger.debug({ error, chatId: childChatId }, 'Unable to refresh registered community child metadata');
+    }
+  }
+
+  private async backfillGroupDisplayName(
+    groupId: string,
+    chatId: string,
+    displayName: string | undefined
+  ): Promise<void> {
+    const normalized = cleanGroupDisplayName(chatId, displayName);
+    if (!normalized) {
+      return;
+    }
+    const group = await this.db.groupRegistry.findUnique({
+      where: { id: groupId },
+      select: { displayName: true }
+    });
+    if (!group || !isPlaceholderGroupDisplayName(group.displayName, chatId)) {
+      return;
+    }
+    await this.db.groupRegistry.update({
+      where: { id: groupId },
+      data: { displayName: normalized }
+    });
+  }
+
+  private async ensureParentCommunityGroup(
+    parentChatId: string | undefined,
+    childChatId: string,
+    transport: TransportAdapter
+  ): Promise<void> {
+    if (!parentChatId || parentChatId === childChatId) {
+      return;
+    }
+    if (await this.isDiscoverySuppressed(parentChatId)) {
+      return;
+    }
+
+    const existing = await this.db.groupRegistry.findUnique({
+      where: this.groupChatWhere(parentChatId),
+      select: { id: true, displayName: true }
+    });
+
+    let snapshot: GroupMetadataSnapshot | undefined;
+    try {
+      snapshot = await transport.getGroupMetadataSnapshot(parentChatId);
+    } catch (error) {
+      logger.debug({ error, chatId: parentChatId }, 'Unable to sync parent community metadata');
+    }
+
+    const displayName = cleanGroupDisplayName(parentChatId, snapshot?.displayName) ?? parentChatId;
+    const parent = existing ?? await this.db.groupRegistry.upsert({
+      where: this.groupChatWhere(parentChatId),
+      create: {
+        runtimeBindingId: this.runtimeBindingId,
+        chatId: parentChatId,
+        displayName,
+        enrollmentStatus: EnrollmentStatus.DISCOVERED
+      },
+      update: {},
+      select: { id: true, displayName: true }
+    });
+
+    if (existing && isPlaceholderGroupDisplayName(existing.displayName, parentChatId) && displayName !== parentChatId) {
+      await this.db.groupRegistry.update({
+        where: { id: existing.id },
+        data: { displayName }
+      });
+    }
+
+    if (snapshot && snapshot.source !== 'not-found') {
+      await this.db.groupCommunityMetadata.upsert({
+        where: { groupId: parent.id },
+        create: groupCommunityMetadataData(parent.id, snapshot),
+        update: groupCommunityMetadataData(parent.id, snapshot),
+        select: groupCommunityMetadataSelect
+      });
+    }
+  }
+
+  private async discoverKnownCommunityChildren(transport: TransportAdapter): Promise<KnownGroup[]> {
+    const groupRegistry = this.db.groupRegistry as PrismaClient['groupRegistry'] & {
+      findMany?: PrismaClient['groupRegistry']['findMany'];
+    };
+    if (!groupRegistry.findMany) {
+      return [];
+    }
+    const communities = await groupRegistry.findMany({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        enrollmentStatus: { not: EnrollmentStatus.LEFT },
+        OR: [
+          { communityMetadata: { is: { isCommunity: true } } },
+          { communityPolicy: { isNot: null } }
+        ]
+      },
+      select: {
+        chatId: true,
+        displayName: true
+      }
+    });
+    const suppressedCommunityChatIds = await this.suppressedDiscoveryChatIds(communities.map((community) => community.chatId));
+    const discovered: KnownGroup[] = [];
+    for (const community of communities) {
+      if (suppressedCommunityChatIds.has(community.chatId)) {
+        continue;
+      }
+      discovered.push(...(await this.discoverLinkedCommunityChildren(community, transport)));
+    }
+    return discovered;
+  }
+
+  private async discoverLinkedCommunityChildren(
+    communityGroup: { chatId: string },
+    transport: TransportAdapter
+  ): Promise<KnownGroup[]> {
+    let linkedGroups: CommunityLinkedGroup[];
+    try {
+      linkedGroups = await transport.getCommunityLinkedGroups(communityGroup.chatId);
+    } catch (error) {
+      logger.debug({ error, chatId: communityGroup.chatId }, 'Unable to discover linked community child groups');
+      return [];
+    }
+
+    const suppressedChatIds = await this.suppressedDiscoveryChatIds(linkedGroups.map((group) => group.chatId));
+    const discovered: KnownGroup[] = [];
+    for (const linkedGroup of linkedGroups) {
+      if (
+        !linkedGroup.chatId ||
+        linkedGroup.chatId === communityGroup.chatId ||
+        suppressedChatIds.has(linkedGroup.chatId)
+      ) {
+        continue;
+      }
+      const displayName = linkedGroup.displayName?.trim() || linkedGroup.chatId;
+      const group = await this.db.groupRegistry.upsert({
+        where: this.groupChatWhere(linkedGroup.chatId),
+        create: {
+          runtimeBindingId: this.runtimeBindingId,
+          chatId: linkedGroup.chatId,
+          displayName,
+          enrollmentStatus: EnrollmentStatus.DISCOVERED
+        },
+        update: { displayName },
+        select: groupCommunityMetadataUpsertSelect
+      });
+      const metadata = await this.db.groupCommunityMetadata.upsert({
+        where: { groupId: group.id },
+        create: linkedCommunityMetadataData(group.id, communityGroup.chatId, linkedGroup),
+        update: linkedCommunityMetadataData(group.id, communityGroup.chatId, linkedGroup),
+        select: groupCommunityMetadataSelect
+      });
+      await this.autoEnrollInheritedCommunityGroup(group.id, linkedGroup.chatId, metadata);
+      discovered.push({ chatId: linkedGroup.chatId, displayName });
+    }
+    return discovered;
+  }
+
+  private async repairOrphanCommunityAnnouncements(transport: TransportAdapter): Promise<KnownGroup[]> {
+    const groupRegistry = this.db.groupRegistry as PrismaClient['groupRegistry'] & {
+      findMany?: PrismaClient['groupRegistry']['findMany'];
+    };
+    if (!groupRegistry.findMany) {
+      return [];
+    }
+    const [communities, orphanAnnouncements] = await Promise.all([
+      groupRegistry.findMany({
+        where: {
+          runtimeBindingId: this.runtimeBindingId,
+          enrollmentStatus: { not: EnrollmentStatus.LEFT },
+          OR: [
+            { communityMetadata: { is: { isCommunity: true } } },
+            { communityPolicy: { isNot: null } }
+          ]
+        },
+        select: {
+          id: true,
+          chatId: true,
+          displayName: true
+        }
+      }),
+      groupRegistry.findMany({
+        where: {
+          runtimeBindingId: this.runtimeBindingId,
+          enrollmentStatus: { not: EnrollmentStatus.LEFT },
+          communityMetadata: {
+            is: {
+              linkedParentChatId: null,
+              isCommunityAnnounce: true
+            }
+          }
+        },
+        select: {
+          id: true,
+          chatId: true,
+          displayName: true
+        }
+      })
+    ]);
+    if (communities.length === 0 || orphanAnnouncements.length === 0) {
+      return [];
+    }
+
+    const suppressedCommunityChatIds = await this.suppressedDiscoveryChatIds(communities.map((community) => community.chatId));
+    const suppressedOrphanChatIds = await this.suppressedDiscoveryChatIds(orphanAnnouncements.map((group) => group.chatId));
+    const orphanByChatId = new Map(
+      orphanAnnouncements
+        .filter((group) => !suppressedOrphanChatIds.has(group.chatId))
+        .map((group) => [group.chatId, group])
+    );
+    const repaired: KnownGroup[] = [];
+    for (const community of communities) {
+      if (suppressedCommunityChatIds.has(community.chatId) || orphanByChatId.size === 0) {
+        continue;
+      }
+
+      let linkedGroups: CommunityLinkedGroup[];
+      try {
+        linkedGroups = await transport.getCommunityLinkedGroups(community.chatId);
+      } catch (error) {
+        logger.debug({ error, chatId: community.chatId }, 'Unable to repair orphan community announcement links');
+        continue;
+      }
+
+      for (const linkedGroup of linkedGroups) {
+        const orphan = orphanByChatId.get(linkedGroup.chatId);
+        if (!orphan) {
+          continue;
+        }
+        const displayName = linkedGroup.displayName?.trim() || orphan.displayName || linkedGroup.chatId;
+        const metadata = await this.db.groupCommunityMetadata.upsert({
+          where: { groupId: orphan.id },
+          create: linkedCommunityAnnouncementMetadataData(orphan.id, community.chatId, linkedGroup.chatId, displayName, 'transport.communityLinkedGroups.repair', linkedGroup),
+          update: linkedCommunityAnnouncementMetadataData(orphan.id, community.chatId, linkedGroup.chatId, displayName, 'transport.communityLinkedGroups.repair', linkedGroup),
+          select: groupCommunityMetadataSelect
+        });
+        if (isPlaceholderGroupDisplayName(orphan.displayName, linkedGroup.chatId) && displayName !== linkedGroup.chatId) {
+          await this.db.groupRegistry.update({
+            where: { id: orphan.id },
+            data: { displayName }
+          });
+        }
+        await this.autoEnrollInheritedCommunityGroup(orphan.id, linkedGroup.chatId, metadata);
+        orphanByChatId.delete(linkedGroup.chatId);
+        repaired.push({ chatId: linkedGroup.chatId, displayName });
+      }
+    }
+    return repaired;
+  }
+
+  private async suppressedDiscoveryChatIds(chatIds: string[]): Promise<Set<string>> {
+    const delegate = this.discoverySuppressionDelegate();
+    const uniqueChatIds = [...new Set(chatIds.filter(Boolean))];
+    if (!delegate || uniqueChatIds.length === 0) {
+      return new Set();
+    }
+    const rows = await delegate.findMany({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        chatId: { in: uniqueChatIds }
+      },
+      select: { chatId: true }
+    });
+    return new Set(rows.map((row) => row.chatId));
+  }
+
+  private async isDiscoverySuppressed(chatId: string): Promise<boolean> {
+    return (await this.suppressedDiscoveryChatIds([chatId])).has(chatId);
+  }
+
+  private async suppressDiscovery(chatId: string, displayName: string | undefined, reason: string): Promise<void> {
+    const delegate = this.discoverySuppressionDelegate();
+    if (!delegate) {
+      return;
+    }
+    const normalizedDisplayName = displayName ?? null;
+    await delegate.upsert({
+      where: {
+        runtimeBindingId_chatId: {
+          runtimeBindingId: this.runtimeBindingId,
+          chatId
+        }
+      },
+      create: {
+        runtimeBindingId: this.runtimeBindingId,
+        chatId,
+        displayName: normalizedDisplayName,
+        reason
+      },
+      update: {
+        displayName: normalizedDisplayName,
+        reason
+      }
+    });
+  }
+
+  private async clearDiscoverySuppression(chatId: string): Promise<void> {
+    const delegate = this.discoverySuppressionDelegate();
+    if (!delegate) {
+      return;
+    }
+    await delegate.deleteMany({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        chatId
+      }
+    });
+  }
+
+  private discoverySuppressionDelegate(): PrismaClient['groupDiscoverySuppression'] | undefined {
+    return (this.db as PrismaClient & {
+      groupDiscoverySuppression?: PrismaClient['groupDiscoverySuppression'] | undefined;
+    }).groupDiscoverySuppression;
+  }
+
+  private async autoEnrollKnownCommunityChildren(communityGroup: {
+    chatId: string;
+  }, transport?: TransportAdapter | undefined): Promise<void> {
+    const children = await this.db.groupRegistry.findMany({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        communityMetadata: {
+          linkedParentChatId: communityGroup.chatId
+        }
+      },
+      include: {
+        communityMetadata: {
+          select: groupCommunityMetadataSelect
+        }
+      }
+    });
+    for (const child of children) {
+      if (!child.communityMetadata) {
+        continue;
+      }
+      await this.autoEnrollInheritedCommunityGroup(child.id, child.chatId, child.communityMetadata);
+    }
+    if (transport) {
+      await this.discoverLinkedCommunityChildren(communityGroup, transport);
+    }
+  }
+
+  private async autoEnrollInheritedCommunityGroup(
+    groupId: string,
+    chatId: string,
+    metadata: GroupCommunityMetadataRecord
+  ): Promise<void> {
+    const linkedParentChatId = metadata.linkedParentChatId;
+    if (!linkedParentChatId || linkedParentChatId === chatId) {
+      return;
+    }
+
+    const [group, communityGroup] = await Promise.all([
+      this.db.groupRegistry.findUnique({
+        where: { id: groupId },
+        select: {
+          id: true,
+          chatId: true,
+          displayName: true,
+          enrollmentStatus: true,
+          managementMode: true
+        }
+      }),
+      this.db.groupRegistry.findUnique({
+        where: this.groupChatWhere(linkedParentChatId),
+        include: {
+          communityPolicy: true,
+          scopes: {
+            where: {
+              directlyAttached: true,
+              scope: {
+                whatsAppAccountId: this.whatsAppAccountId,
+                kind: ScopeKind.COMMUNITY_LIKE
+              }
+            },
+            include: {
+              scope: {
+                select: {
+                  id: true,
+                  name: true,
+                  kind: true
+                }
+              }
+            }
+          }
+        }
+      })
+    ]);
+    const policy = communityGroup?.communityPolicy;
+    if (!group || !communityGroup) {
+      return;
+    }
+    if (!policy) {
+      return;
+    }
+    const inheritedScopes = policy.enabled ? (communityGroup.scopes ?? []).map((link) => link.scope) : [];
+    const blocked = group.enrollmentStatus === EnrollmentStatus.IGNORED || group.enrollmentStatus === EnrollmentStatus.LEFT;
+    if (blocked || inheritedScopes.length === 0) {
+      await this.reconcileInheritedScopeLinks(group.id, communityGroup.id, []);
+      return;
+    }
+
+    const existingLinks = await this.db.scopeGroup.findMany({
+      where: {
+        groupId: group.id,
+        scopeId: { in: inheritedScopes.map((scope) => scope.id) }
+      },
+      select: {
+        scopeId: true,
+        inheritedFromCommunityGroupId: true
+      }
+    });
+    const inheritedBefore = new Set(existingLinks
+      .filter((link) => link.inheritedFromCommunityGroupId === communityGroup.id)
+      .map((link) => link.scopeId));
+    const shouldEnroll = group.enrollmentStatus !== EnrollmentStatus.ENROLLED;
+    const shouldInheritMode = group.managementMode !== communityGroup.managementMode;
+    const nextEnrollmentStatus = shouldEnroll ? EnrollmentStatus.ENROLLED : group.enrollmentStatus;
+    const nextManagementMode = shouldEnroll || shouldInheritMode ? communityGroup.managementMode : group.managementMode;
+    if (shouldEnroll || shouldInheritMode) {
+      await this.db.groupRegistry.update({
+        where: { id: group.id },
+        data: {
+          enrollmentStatus: nextEnrollmentStatus,
+          managementMode: nextManagementMode
+        }
+      });
+    }
+    await this.reconcileInheritedScopeLinks(
+      group.id,
+      communityGroup.id,
+      inheritedScopes.map((scope) => scope.id)
+    );
+
+    for (const communityScope of inheritedScopes) {
+      const newlyInherited = !inheritedBefore.has(communityScope.id);
+      if (shouldEnroll || newlyInherited || shouldInheritMode) {
+        await this.audit.record({
+          scopeId: communityScope.id,
+          groupId: group.id,
+          action: shouldEnroll || newlyInherited ? 'group.community.auto_enrolled' : 'group.community.mode_inherited',
+          targetJson: {
+            chatId,
+            communityChatId: communityGroup.chatId,
+            communityScopeId: communityScope.id,
+            previousStatus: group.enrollmentStatus,
+            newStatus: nextEnrollmentStatus,
+            previousManagementMode: group.managementMode,
+            newManagementMode: nextManagementMode,
+            mode: nextManagementMode,
+            linkedParentChatId
+          }
+        });
+      }
+      if (shouldEnroll || newlyInherited) {
+        await this.options.onGroupScopeCovered?.({
+          scopeId: communityScope.id,
+          groupId: group.id,
+          groupWid: group.chatId,
+          ...(group.displayName ? { groupDisplayName: group.displayName } : {}),
+          managementMode: nextManagementMode,
+          source: 'community-inheritance',
+          communityGroupWid: communityGroup.chatId,
+          linkedParentChatId,
+          previousEnrollmentStatus: group.enrollmentStatus,
+          newEnrollmentStatus: nextEnrollmentStatus,
+          previousManagementMode: group.managementMode,
+          newManagementMode: nextManagementMode
+        });
+      }
+    }
+  }
+
+  private async directCommunityScopes(communityGroupId: string): Promise<
+    Array<Pick<GroupScopeSummary, 'id' | 'name' | 'kind'>>
+  > {
+    const links = await this.db.scopeGroup.findMany({
+      where: {
+        groupId: communityGroupId,
+        directlyAttached: true,
+        scope: {
+          whatsAppAccountId: this.whatsAppAccountId,
+          kind: ScopeKind.COMMUNITY_LIKE
+        }
+      },
+      include: {
+        scope: {
+          select: {
+            id: true,
+            name: true,
+            kind: true
+          }
+        }
+      },
+      orderBy: { id: 'asc' }
+    });
+    return links.map((link) => link.scope);
+  }
+
+  private async reconcileInheritedScopeLinks(
+    childGroupId: string,
+    communityGroupId: string,
+    inheritedScopeIds: string[]
+  ): Promise<void> {
+    const desiredScopeIds = new Set(inheritedScopeIds);
+    const existing = await this.db.scopeGroup.findMany({
+      where: {
+        groupId: childGroupId,
+        inheritedFromCommunityGroupId: { not: null }
+      },
+      select: {
+        id: true,
+        scopeId: true,
+        directlyAttached: true,
+        inheritedFromCommunityGroupId: true
+      }
+    });
+    for (const link of existing) {
+      if (
+        link.inheritedFromCommunityGroupId === communityGroupId &&
+        desiredScopeIds.has(link.scopeId)
+      ) {
+        continue;
+      }
+      if (link.directlyAttached) {
+        await this.db.scopeGroup.update({
+          where: { id: link.id },
+          data: { inheritedFromCommunityGroupId: null }
+        });
+      } else {
+        await this.db.scopeGroup.delete({ where: { id: link.id } });
+      }
+    }
+    for (const scopeId of desiredScopeIds) {
+      await this.db.scopeGroup.upsert({
+        where: {
+          scopeId_groupId: {
+            scopeId,
+            groupId: childGroupId
+          }
+        },
+        create: {
+          scopeId,
+          groupId: childGroupId,
+          directlyAttached: false,
+          inheritedFromCommunityGroupId: communityGroupId
+        },
+        update: {
+          inheritedFromCommunityGroupId: communityGroupId
+        }
+      });
+    }
+  }
+
+  private async removeInheritedCommunityScopes(communityGroupId: string): Promise<void> {
+    await this.db.scopeGroup.updateMany({
+      where: {
+        inheritedFromCommunityGroupId: communityGroupId,
+        directlyAttached: true
+      },
+      data: {
+        inheritedFromCommunityGroupId: null
+      }
+    });
+    await this.db.scopeGroup.deleteMany({
+      where: {
+        inheritedFromCommunityGroupId: communityGroupId,
+        directlyAttached: false
+      }
+    });
+  }
+
+  private async resolveListFilter(filterInput?: string | undefined): Promise<
+    | { ok: true; filter?: { kind: 'status'; status: EnrollmentStatus } | { kind: 'scope'; scopeId: string } | undefined }
+    | { ok: false; filter: string; statuses: string[] }
+  > {
+    const filter = filterInput?.trim();
+    if (!filter) {
+      return { ok: true };
+    }
+
+    const status = normalizeEnrollmentStatus(filter);
+    if (status) {
+      return { ok: true, filter: { kind: 'status', status } };
+    }
+
+    const scope = await this.db.scope.findFirst({
+      where: { id: filter, whatsAppAccountId: this.whatsAppAccountId },
+      select: { id: true }
+    });
+    if (scope) {
+      return { ok: true, filter: { kind: 'scope', scopeId: scope.id } };
+    }
+
+    return { ok: false, filter, statuses: GROUP_ENROLLMENT_STATUSES };
+  }
+
+  private async updateGroupState(input: {
+    actorWid: string;
+    groupId: string;
+    previousStatus: EnrollmentStatus;
+    data: {
+      enrollmentStatus: EnrollmentStatus;
+      managementMode: ManagementMode;
+    };
+    auditAction: string;
+  }): Promise<GroupStateMutationResult> {
+    const [actor, group] = await Promise.all([
+      this.identityAddresses.ensureIdentity(input.actorWid),
+      this.db.groupRegistry.update({
+        where: { id: input.groupId },
+        data: input.data,
+        include: groupInspectionInclude
+      })
+    ]);
+    await this.audit.record({
+      actorIdentityId: actor.id,
+      groupId: group.id,
+      action: input.auditAction,
+      targetJson: {
+        chatId: group.chatId,
+        previousStatus: input.previousStatus,
+        newStatus: group.enrollmentStatus,
+        mode: group.managementMode,
+        preservedScopeIds: group.scopes.map((link) => link.scopeId)
+      }
+    });
+    return {
+      kind: 'updated',
+      previousStatus: input.previousStatus,
+      group: await this.toGroupInspectionSummary(group)
+    };
+  }
+
+  private async toGroupInspectionSummary(group: GroupInspectionRecord): Promise<GroupInspectionSummary> {
+    // (groupId, checkedAt) is indexed; fetch only one row for this group.
+    const latestCapability = await this.db.groupCapabilitySnapshot.findFirst({
+      where: { groupId: group.id },
+      orderBy: { checkedAt: 'desc' },
+      select: {
+        botIsMember: true,
+        botIsAdmin: true,
+        botIsSuperAdmin: true,
+        checkedAt: true
+      }
+    });
+    return toGroupInspectionSummary(group, latestCapability);
+  }
+
+  private async auditCommunityPolicyMutation(
+    actorWid: string,
+    groupId: string,
+    action: string,
+    targetJson: Record<string, unknown>
+  ): Promise<void> {
+    const actor = await this.identityAddresses.ensureIdentity(actorWid);
+    await this.audit.record({
+      actorIdentityId: actor.id,
+      groupId,
+      action,
+      targetJson
+    });
+  }
+
+  private groupChatWhere(chatId: string): Prisma.GroupRegistryWhereUniqueInput {
+    return {
+      runtimeBindingId_chatId: {
+        runtimeBindingId: this.runtimeBindingId,
+        chatId
+      }
+    };
+  }
+}
+
+function toGroupInspectionSummary(group: GroupInspectionRecord, latestCapability: GroupCapabilitySummary | null): GroupInspectionSummary {
+  return {
+    id: group.id,
+    chatId: group.chatId,
+    displayName: group.displayName,
+    enrollmentStatus: group.enrollmentStatus,
+    managementMode: group.managementMode,
+    participantsSyncedAt: group.participantsSyncedAt ?? undefined,
+    participantSyncStatus: group.participantSyncStatus ?? undefined,
+    participantSyncError: group.participantSyncError ?? undefined,
+    scopes: group.scopes.map((link) => ({
+      id: link.scope.id,
+      name: link.scope.name,
+      kind: link.scope.kind,
+      parentScopeId: link.scope.parentScopeId ?? undefined,
+      parentName: link.scope.parent?.name,
+      directlyAttached: link.directlyAttached,
+      inheritedFromCommunityChatId: link.inheritedFromCommunityGroup?.chatId,
+      inheritedFromCommunityName: link.inheritedFromCommunityGroup?.displayName
+    })).sort(compareScopes),
+    createdAt: group.createdAt,
+    updatedAt: group.updatedAt,
+    ...(group.communityMetadata
+      ? { communityMetadata: toGroupCommunityMetadataSummary(group.communityMetadata) }
+      : {}),
+    ...(group.communityPolicy
+      ? {
+          communityPolicy: {
+            enabled: group.communityPolicy.enabled,
+            createdAt: group.communityPolicy.createdAt,
+            updatedAt: group.communityPolicy.updatedAt
+          }
+        }
+      : {}),
+    ...(latestCapability
+      ? {
+          latestCapability: {
+            botIsMember: latestCapability.botIsMember,
+            botIsAdmin: latestCapability.botIsAdmin,
+            botIsSuperAdmin: latestCapability.botIsSuperAdmin,
+            checkedAt: latestCapability.checkedAt
+          }
+        }
+      : {})
+  };
+}
+
+function groupCommunityMetadataData(
+  groupId: string,
+  snapshot: GroupMetadataSnapshot,
+  observedAt = new Date()
+): Prisma.GroupCommunityMetadataUncheckedCreateInput {
+  return {
+    groupId,
+    linkedParentChatId: snapshot.linkedParent ?? null,
+    isCommunity: snapshot.isCommunity ?? null,
+    isCommunityAnnounce: snapshot.isCommunityAnnounce ?? null,
+    isHidden: snapshot.isHidden ?? null,
+    visibilityObservedAt: snapshot.isHidden === undefined ? null : observedAt,
+    metadataSource: snapshot.source,
+    metadataKeysJson: snapshot.metadataKeys,
+    rawJson: snapshot.raw === undefined || snapshot.raw === null ? Prisma.JsonNull : snapshot.raw,
+    observedAt
+  };
+}
+
+function cleanGroupDisplayName(chatId: string, displayName: string | undefined): string | undefined {
+  const trimmed = displayName?.trim();
+  if (!trimmed || trimmed === chatId || trimmed === 'Unnamed group') {
+    return undefined;
+  }
+  return trimmed;
+}
+
+function isPlaceholderGroupDisplayName(displayName: string | null | undefined, chatId: string): boolean {
+  const trimmed = displayName?.trim();
+  return !trimmed || trimmed === chatId || trimmed === 'Unnamed group';
+}
+
+function linkedCommunityMetadataData(
+  groupId: string,
+  linkedParentChatId: string,
+  linkedGroup: CommunityLinkedGroup
+): Prisma.GroupCommunityMetadataUncheckedCreateInput {
+  const isCommunityAnnounce = linkedGroup.isCommunityAnnounce ?? linkedGroup.isDefaultSubgroup ?? null;
+  return {
+    groupId,
+    linkedParentChatId,
+    isCommunity: false,
+    isCommunityAnnounce,
+    metadataSource: 'transport.communityLinkedGroups',
+    metadataKeysJson: ['id', 'subject', 'size'],
+    rawJson: {
+      chatId: linkedGroup.chatId,
+      ...(linkedGroup.displayName ? { displayName: linkedGroup.displayName } : {}),
+      ...(linkedGroup.participantCount !== undefined ? { participantCount: linkedGroup.participantCount } : {}),
+      ...(linkedGroup.isCommunityAnnounce !== undefined ? { isCommunityAnnounce: linkedGroup.isCommunityAnnounce } : {}),
+      ...(linkedGroup.isDefaultSubgroup !== undefined ? { isDefaultSubgroup: linkedGroup.isDefaultSubgroup } : {}),
+      ...(linkedGroup.isGeneralSubgroup !== undefined ? { isGeneralSubgroup: linkedGroup.isGeneralSubgroup } : {})
+    },
+    observedAt: new Date()
+  };
+}
+
+function linkedCommunityChildRegistrationMetadataData(
+  groupId: string,
+  linkedParentChatId: string,
+  childChatId: string,
+  displayName: string | undefined,
+  metadataSource: string
+): Prisma.GroupCommunityMetadataUncheckedCreateInput {
+  return {
+    groupId,
+    linkedParentChatId,
+    isCommunity: false,
+    isCommunityAnnounce: false,
+    metadataSource,
+    metadataKeysJson: ['createdGroupChatId', 'parentCommunityChatId'],
+    rawJson: {
+      createdGroupChatId: childChatId,
+      parentCommunityChatId: linkedParentChatId,
+      ...(displayName ? { displayName } : {})
+    },
+    observedAt: new Date()
+  };
+}
+
+function linkedCommunityAnnouncementMetadataData(
+  groupId: string,
+  linkedParentChatId: string,
+  announcementGroupChatId: string,
+  displayName: string | undefined,
+  metadataSource: string,
+  linkedGroup?: CommunityLinkedGroup | undefined
+): Prisma.GroupCommunityMetadataUncheckedCreateInput {
+  return {
+    groupId,
+    linkedParentChatId,
+    isCommunity: false,
+    isCommunityAnnounce: true,
+    metadataSource,
+    metadataKeysJson: ['announcementGroupChatId', 'parentCommunityChatId'],
+    rawJson: {
+      announcementGroupChatId,
+      parentCommunityChatId: linkedParentChatId,
+      ...(displayName ? { displayName } : {}),
+      ...(linkedGroup?.participantCount !== undefined ? { participantCount: linkedGroup.participantCount } : {}),
+      ...(linkedGroup?.isDefaultSubgroup !== undefined ? { isDefaultSubgroup: linkedGroup.isDefaultSubgroup } : {}),
+      ...(linkedGroup?.isGeneralSubgroup !== undefined ? { isGeneralSubgroup: linkedGroup.isGeneralSubgroup } : {})
+    },
+    observedAt: new Date()
+  };
+}
+
+function toGroupCommunityMetadataSummary(
+  metadata: GroupCommunityMetadataRecord
+): GroupCommunityMetadataSummary {
+  return {
+    linkedParentChatId: metadata.linkedParentChatId ?? undefined,
+    isCommunity: metadata.isCommunity ?? undefined,
+    isCommunityAnnounce: metadata.isCommunityAnnounce ?? undefined,
+    isHidden: metadata.isHidden ?? undefined,
+    visibilityObservedAt: metadata.visibilityObservedAt ?? undefined,
+    metadataSource: metadata.metadataSource,
+    observedAt: metadata.observedAt
+  };
+}
+
+function toCommunityInheritancePolicySummary(
+  communityGroup: {
+    chatId: string;
+    displayName: string;
+    scopes?: Array<{
+      scope: Pick<GroupScopeSummary, 'id' | 'name' | 'kind'>;
+    }>;
+    communityPolicy?: {
+      enabled: boolean;
+      createdAt: Date;
+      updatedAt: Date;
+    } | null;
+  },
+  policy = communityGroup.communityPolicy,
+  inheritedScopes = communityGroup.scopes?.map((link) => link.scope) ?? []
+): CommunityInheritancePolicySummary {
+  return {
+    communityChatId: communityGroup.chatId,
+    communityName: communityGroup.displayName,
+    enabled: policy?.enabled ?? false,
+    inheritedScopes,
+    createdAt: policy?.createdAt,
+    updatedAt: policy?.updatedAt
+  };
+}
+
+function uniqueKnownGroups(groups: KnownGroup[]): KnownGroup[] {
+  const byChatId = new Map<string, KnownGroup>();
+  for (const group of groups) {
+    if (!byChatId.has(group.chatId)) {
+      byChatId.set(group.chatId, group);
+    }
+  }
+  return [...byChatId.values()];
+}
+
+function isGroupChatId(chatId: string): boolean {
+  return chatId.trim().toLowerCase().endsWith('@g.us');
+}
+
+function normalizeEnrollmentStatus(input: string): EnrollmentStatus | undefined {
+  const normalized = input.trim().toUpperCase().replace(/-/g, '_');
+  return GROUP_ENROLLMENT_STATUSES.find((status) => status === normalized);
+}
+
+function compareGroups(left: GroupInspectionSummary, right: GroupInspectionSummary): number {
+  return left.enrollmentStatus.localeCompare(right.enrollmentStatus) ||
+    left.displayName.localeCompare(right.displayName) ||
+    left.chatId.localeCompare(right.chatId);
+}
+
+function compareScopes(left: GroupScopeSummary, right: GroupScopeSummary): number {
+  return left.name.localeCompare(right.name) ||
+    left.kind.localeCompare(right.kind) ||
+    left.id.localeCompare(right.id);
+}

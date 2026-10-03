@@ -1,0 +1,40 @@
+import { describe, expect, it } from 'vitest';
+import { selectPrivateAssistantManagedTarget } from '../src/runtime/accountRuntime/privateAssistantTargetSelection';
+import type { PrivateManagedTarget } from '../src/adminBot/router/privateManagedTargetResolver';
+
+describe('private assistant target selection', () => {
+  it('lets a bot admin select a named managed target before the platform default', () => {
+    const targets = [target('family', 'Family Dinner'), target('team', 'Project Team')];
+
+    expect(selectPrivateAssistantManagedTarget({
+      targets,
+      text: 'Family Dinner: summarize this week',
+      preferPlatformDefault: true
+    })).toMatchObject({
+      kind: 'selected',
+      target: { scopeId: 'scope-family', displayName: 'Family Dinner' },
+      question: 'summarize this week'
+    });
+  });
+
+  it('uses the platform default only when no explicit managed target matches', () => {
+    expect(selectPrivateAssistantManagedTarget({
+      targets: [target('family', 'Family Dinner')],
+      text: 'summarize platform health',
+      preferPlatformDefault: true
+    })).toEqual({ kind: 'platform-default' });
+  });
+});
+
+function target(id: string, displayName: string): PrivateManagedTarget {
+  return {
+    id: `scope-${id}:${id}@g.us`,
+    scopeId: `scope-${id}`,
+    groupId: `group-${id}`,
+    groupWid: `${id}@g.us`,
+    managementMode: 'MANAGE',
+    displayName,
+    matchNames: [displayName],
+    internalMatchIds: []
+  };
+}

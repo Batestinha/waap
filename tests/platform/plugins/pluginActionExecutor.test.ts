@@ -1,0 +1,1819 @@
+import { describe, expect, it, vi } from 'vitest';
+import { IdentityAddressTestDouble, identityAddressResolution } from '../../identityAddressTestDouble';
+import { z } from 'zod';
+import { EnrollmentStatus, ManagementMode, OutboxDeliveryClass } from '@prisma/client';
+import { AssistantCancelledError } from '../../../src/platform/nlAssistant/cancellation';
+import { PluginActionExecutor } from '../../../src/platform/pluginRuntime/runtime/pluginActionExecutor';
+import type { PluginManifest } from '../../../src/platform/pluginRuntime/manifest';
+import { MockTransportAdapter, type GroupCapabilities } from '../../support/transportTypes';
+
+describe('PluginActionExecutor', () => {
+  it('rejects blank text actions without invoking transport', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+    await executor.execute({ ...baseInput([]), action: { type: 'message.sendText', chatId: 'admin@c.us', text: '  \n ' } });
+    expect(transport.sentMessages).toHaveLength(0);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.failed', metadataJson: expect.objectContaining({ reason: expect.stringContaining('non-blank') })
+    }));
+  });
+  it('routes group subject mutations through managed metadata synchronization', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const groups = groupsMock();
+    const executor = executorFor({ transport, audit, groups });
+
+    await executor.execute({
+      ...baseInput(['group.setSubject']),
+      action: {
+        type: 'group.setSubject',
+        groupWid: 'group@g.us',
+        subject: 'Updated group',
+        reason: 'event edited'
+      }
+    });
+
+    expect(groups.setGroupSubject).toHaveBeenCalledWith('group@g.us', 'Updated group', transport);
+  });
+
+  it('attributes plugin action audits to the authoritative actor identity', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.execute({
+      ...baseInput([]),
+      actorIdentityId: 'identity-actor',
+      action: { type: 'message.sendText', chatId: 'group@g.us', text: 'hello' }
+    });
+
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      actorIdentityId: 'identity-actor',
+      action: 'plugin.action.executed'
+    }));
+  });
+
+  it('rejects destructive actions in OBSERVE mode', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.execute({
+      ...baseInput(['message.delete']),
+      managementMode: 'OBSERVE',
+      action: { type: 'message.delete', messageId: 'msg-1', reason: 'spam' }
+    });
+
+    expect(transport.sentMessages).toHaveLength(0);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.rejected'
+    }));
+  });
+
+  it('allows official assistant advisory text in OBSERVE mode', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.execute({
+      ...baseInput([]),
+      pluginId: 'official.nl-assistant',
+      managementMode: 'OBSERVE',
+      action: { type: 'message.sendText', chatId: 'group@g.us', text: 'assistant answer' }
+    });
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'OBSERVE',
+      action: { type: 'message.sendText', chatId: 'group@g.us', text: 'other answer' }
+    });
+
+    expect(transport.sentMessages).toMatchObject([
+      { kind: 'text', chatId: 'group@g.us', payload: { text: 'assistant answer' } }
+    ]);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.rejected',
+      metadataJson: { reason: 'Action message.sendText is not allowed in OBSERVE mode' }
+    }));
+  });
+
+  it('allows text but rejects mutation in ASSIST mode', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.execute({
+      ...baseInput(['group.removeParticipant']),
+      managementMode: 'ASSIST',
+      action: { type: 'message.sendText', chatId: 'group@g.us', text: 'Review needed' }
+    });
+    await executor.execute({
+      ...baseInput(['group.removeParticipant']),
+      managementMode: 'ASSIST',
+      action: { type: 'group.removeParticipant', groupWid: 'group@g.us', userWid: 'user@c.us', reason: 'spam' }
+    });
+
+    expect(transport.sentMessages).toMatchObject([
+      { kind: 'text', chatId: 'group@g.us' }
+    ]);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.rejected' }));
+  });
+
+  it('executes declared contact address-book saves in MANAGE mode', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.execute({
+      ...baseInput(['contact.saveToAddressBook']),
+      action: {
+        type: 'contact.saveToAddressBook',
+        wid: 'new@c.us',
+        contactName: 'New Person (Escalada)',
+        sourceGroupWid: 'group@g.us',
+        reason: 'test.plugin'
+      }
+    });
+
+    await expect(transport.getKnownContacts()).resolves.toContainEqual({
+      wid: 'new@c.us',
+      displayName: 'New Person (Escalada)'
+    });
+    expect(transport.sentMessages).toMatchObject([
+      {
+        kind: 'saveContactToAddressBook',
+        chatId: 'new@c.us',
+        payload: {
+          wid: 'new@c.us',
+          contactName: 'New Person (Escalada)'
+        }
+      }
+    ]);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.executed'
+    }));
+  });
+
+  it('rejects undeclared contact address-book saves', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.execute({
+      ...baseInput([]),
+      action: {
+        type: 'contact.saveToAddressBook',
+        wid: 'new@c.us',
+        contactName: 'New Person (Escalada)',
+        reason: 'test.plugin'
+      }
+    });
+
+    expect(transport.sentMessages).toHaveLength(0);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.rejected',
+      metadataJson: {
+        reason: 'Dangerous action contact.saveToAddressBook is not declared in plugin manifest'
+      }
+    }));
+  });
+
+  it('passes generic private delivery fallback through text actions', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'ASSIST',
+      action: {
+        type: 'message.sendText',
+        chatId: '118000720031768@lid',
+        text: 'Started.',
+        privateDeliveryFallback: {
+          chatId: 'group@g.us',
+          mentionedWids: ['351900000001@c.us']
+        }
+      }
+    });
+
+    expect(transport.sentMessages).toMatchObject([
+      {
+        kind: 'text',
+        chatId: '118000720031768@lid',
+        payload: {
+          text: 'Started.',
+          options: {
+            privateDeliveryFallback: {
+              chatId: 'group@g.us',
+              mentionedWids: ['351900000001@c.us']
+            }
+          }
+        }
+      }
+    ]);
+  });
+
+  it('quotes command-sourced group text actions and their private fallback', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.executeMany({
+      ...baseInput([]),
+      managementMode: 'ASSIST',
+      sourceMessage: {
+        id: 'command-message-1',
+        chatId: 'group@g.us',
+        authorWid: 'user@c.us',
+        senderWid: 'user@c.us',
+        fromMe: false,
+        timestamp: new Date('2026-07-14T00:00:00.000Z'),
+        type: 'chat',
+        body: '/insights',
+        hasMedia: false,
+        links: [],
+        mentions: [],
+        context: 'group'
+      },
+      actions: [
+        {
+          type: 'message.sendText',
+          chatId: 'group@g.us',
+          text: 'Group report',
+          quotePolicy: { mode: 'none', reason: 'plugin-requested-unquoted-send' }
+        },
+        {
+          type: 'message.sendText',
+          chatId: 'user@c.us',
+          text: 'Private follow-up',
+          privateDeliveryFallback: {
+            chatId: 'group@g.us',
+            mentionedWids: ['user@c.us']
+          }
+        }
+      ]
+    });
+
+    expect(transport.sentMessages).toMatchObject([
+      {
+        kind: 'text',
+        chatId: 'group@g.us',
+        payload: {
+          text: 'Group report',
+          options: {
+            quotePolicy: {
+              mode: 'required',
+              messageId: 'command-message-1',
+              sourceChatId: 'group@g.us',
+              reason: 'same-group-plugin-action'
+            },
+            quotedMessageId: 'command-message-1'
+          }
+        }
+      },
+      {
+        kind: 'text',
+        chatId: 'user@c.us',
+        payload: {
+          text: 'Private follow-up',
+          options: {
+            privateDeliveryFallback: {
+              chatId: 'group@g.us',
+              mentionedWids: ['user@c.us'],
+              quotePolicy: {
+                mode: 'required',
+                messageId: 'command-message-1',
+                sourceChatId: 'group@g.us',
+                reason: 'same-group-plugin-fallback'
+              },
+              quotedMessageId: 'command-message-1'
+            }
+          }
+        }
+      }
+    ]);
+  });
+
+  it('allows poll and scheduled event sends in ASSIST mode', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'ASSIST',
+      action: { type: 'message.sendPoll', chatId: 'group@g.us', question: 'Lunch?', options: ['Tacos', 'Pizza'] }
+    });
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'ASSIST',
+      action: {
+        type: 'message.sendScheduledEvent',
+        chatId: 'group@g.us',
+        event: {
+          title: 'Town hall',
+          startsAt: new Date('2026-07-01T18:00:00.000Z'),
+          timezone: 'Europe/Lisbon'
+        }
+      }
+    });
+
+    expect(transport.sentMessages).toMatchObject([
+      { kind: 'poll', chatId: 'group@g.us' },
+      { kind: 'scheduledEvent', chatId: 'group@g.us' }
+    ]);
+  });
+
+  it('sends document actions directly and audits file metadata only', async () => {
+    const queue = { add: vi.fn().mockResolvedValue(undefined) };
+    const outbox = { enqueue: vi.fn().mockResolvedValue('outbox-1') };
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit, queue, outbox });
+
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'ASSIST',
+      action: {
+        type: 'message.sendDocument',
+        chatId: 'user@c.us',
+        file: {
+          filename: 'archive.html',
+          mimeType: 'text/html; charset=utf-8',
+          buffer: Buffer.from('<html>archive</html>')
+        }
+      }
+    });
+
+    expect(outbox.enqueue).not.toHaveBeenCalled();
+    expect(queue.add).not.toHaveBeenCalled();
+    expect(transport.sentMessages).toEqual([
+      {
+        chatId: 'user@c.us',
+        kind: 'document',
+        payload: { filename: 'archive.html', mimeType: 'text/html; charset=utf-8' }
+      }
+    ]);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.executed',
+      targetJson: expect.objectContaining({
+        action: {
+          type: 'message.sendDocument',
+          chatId: 'user@c.us',
+          file: {
+            filename: 'archive.html',
+            mimeType: 'text/html; charset=utf-8',
+            sizeBytes: 20,
+            hasPath: false
+          }
+        }
+      })
+    }));
+  });
+
+  it('uses the authoritative private delivery address for transport sends and audit', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const identityAddresses = {
+      resolveStableIdentity: vi.fn(async () => ({
+        originalWid: '75570285142027@lid',
+        deliveryChatId: '75570285142027@lid',
+        canonicalWid: '351962326736@c.us',
+        mentionWid: '351962326736@c.us',
+        addressBookWid: '351962326736@c.us',
+        phoneWids: ['351962326736@c.us'],
+        lidWids: ['75570285142027@lid'],
+        aliases: ['351962326736@c.us', '75570285142027@lid'],
+        dedupeKey: 'identity:ivo-id',
+        identityId: 'ivo-id'
+      }))
+    };
+    const executor = executorFor({ transport, audit, identityAddresses });
+
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'ASSIST',
+      action: {
+        type: 'message.sendDocument',
+        chatId: '75570285142027@lid',
+        requiredRemoteChatId: '75570285142027@lid',
+        file: {
+          filename: 'archive.pdf',
+          mimeType: 'application/pdf',
+          buffer: Buffer.from('%PDF')
+        }
+      }
+    });
+
+    expect(transport.sentMessages).toEqual([
+      {
+        chatId: '75570285142027@lid',
+        kind: 'document',
+        payload: {
+          filename: 'archive.pdf',
+          mimeType: 'application/pdf',
+          options: { requiredRemoteChatId: '75570285142027@lid' }
+        }
+      }
+    ]);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.executed',
+      targetJson: expect.objectContaining({
+        action: expect.objectContaining({
+          type: 'message.sendDocument',
+          chatId: '75570285142027@lid',
+          requiredRemoteChatId: '75570285142027@lid'
+        }),
+        recipientResolution: {
+          originalChatId: '75570285142027@lid',
+          resolvedChatId: '75570285142027@lid',
+          canonicalWid: '351962326736@c.us',
+          identityId: 'ivo-id'
+        }
+      })
+    }));
+  });
+
+  it('sends media actions directly and audits file metadata only', async () => {
+    const queue = { add: vi.fn().mockResolvedValue(undefined) };
+    const outbox = { enqueue: vi.fn().mockResolvedValue('outbox-1') };
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit, queue, outbox });
+
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'ASSIST',
+      action: {
+        type: 'message.sendMedia',
+        chatId: 'group@g.us',
+        caption: 'New album Praia added to topomare.de by Diogo',
+        waitUntilMsgSent: true,
+        file: {
+          filename: 'photo.jpg',
+          mimeType: 'image/jpeg',
+          buffer: Buffer.from('photo')
+        }
+      }
+    });
+
+    expect(outbox.enqueue).not.toHaveBeenCalled();
+    expect(queue.add).not.toHaveBeenCalled();
+    expect(transport.sentMessages).toEqual([
+      {
+        chatId: 'group@g.us',
+        kind: 'media',
+        payload: {
+          filename: 'photo.jpg',
+          mimeType: 'image/jpeg',
+          options: {
+            caption: 'New album Praia added to topomare.de by Diogo',
+            waitUntilMsgSent: true
+          }
+        }
+      }
+    ]);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.executed',
+      targetJson: expect.objectContaining({
+        action: {
+          type: 'message.sendMedia',
+          chatId: 'group@g.us',
+          caption: 'New album Praia added to topomare.de by Diogo',
+          file: {
+            filename: 'photo.jpg',
+            mimeType: 'image/jpeg',
+            sizeBytes: 5,
+            hasPath: false
+          }
+        }
+      })
+    }));
+  });
+
+  it('executes declared message pin actions in MANAGE mode', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.execute({
+      ...baseInput(['message.pin', 'message.unpin']),
+      managementMode: 'MANAGE',
+      action: { type: 'message.pin', messageId: 'msg-1', durationSeconds: 604800, reason: 'member requested pin' }
+    });
+    await executor.execute({
+      ...baseInput(['message.pin', 'message.unpin']),
+      managementMode: 'MANAGE',
+      action: { type: 'message.unpin', messageId: 'msg-1', reason: 'member requested unpin' }
+    });
+
+    expect(transport.sentMessages).toMatchObject([
+      { kind: 'pinMessage', payload: { messageId: 'msg-1', durationSeconds: 604800 } },
+      { kind: 'unpinMessage', payload: { messageId: 'msg-1' } }
+    ]);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.executed'
+    }));
+  });
+
+  it('rejects group message sends when the bot cannot send', async () => {
+    const transport = new MockTransportAdapter('bot@mock', [], [], {}, {}, {
+      ...capabilities(),
+      canSend: false
+    });
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'MANAGE',
+      action: { type: 'message.sendPoll', chatId: 'group@g.us', question: 'Lunch?', options: ['Tacos', 'Pizza'] }
+    });
+
+    expect(transport.sentMessages).toHaveLength(0);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.rejected',
+      metadataJson: { reason: 'Bot capability missing: canSend' }
+    }));
+  });
+
+  it('queues outbox-backed group text when live capability lookup fails', async () => {
+    class CapabilityErrorTransport extends MockTransportAdapter {
+      override async getGroupCapabilities(): Promise<GroupCapabilities> {
+        throw new Error('capability unavailable');
+      }
+    }
+    const transport = new CapabilityErrorTransport();
+    const queue = { add: vi.fn().mockResolvedValue(undefined) };
+    const outbox = { enqueue: vi.fn().mockResolvedValue('outbox-1') };
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit, queue, outbox });
+
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'MANAGE',
+      action: {
+        type: 'message.sendText',
+        chatId: 'group@g.us',
+        text: 'assistant answer',
+        idempotencyKey: 'album-announcement:announcement-1:file:0'
+      }
+    });
+
+    expect(outbox.enqueue).toHaveBeenCalledWith(expect.objectContaining({
+      dedupeKey: 'plugin:test.plugin:scope-1:album-announcement:announcement-1:file:0',
+      chatId: 'group@g.us',
+      deliveryClass: OutboxDeliveryClass.BACKGROUND,
+      payload: {
+        kind: 'text',
+        text: 'assistant answer',
+        idempotencyKey: 'album-announcement:announcement-1:file:0'
+      }
+    }));
+    expect(queue.add).not.toHaveBeenCalled();
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
+    expect(audit.record).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.failed' }));
+  });
+
+  it('tags synchronous command-triggered outbox actions as interactive', async () => {
+    class CapabilityErrorTransport extends MockTransportAdapter {
+      override async getGroupCapabilities(): Promise<GroupCapabilities> {
+        throw new Error('capability unavailable');
+      }
+    }
+    const outbox = { enqueue: vi.fn().mockResolvedValue('outbox-1') };
+    const executor = executorFor({
+      transport: new CapabilityErrorTransport(),
+      audit: auditMock(),
+      outbox
+    });
+
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'MANAGE',
+      deliveryClass: OutboxDeliveryClass.INTERACTIVE,
+      action: {
+        type: 'message.sendText',
+        chatId: 'group@g.us',
+        text: 'command action'
+      }
+    });
+
+    expect(outbox.enqueue).toHaveBeenCalledWith(expect.objectContaining({
+      deliveryClass: OutboxDeliveryClass.INTERACTIVE,
+      payload: { kind: 'text', text: 'command action' }
+    }));
+  });
+
+  it('audits direct group send capability lookup failures without failing the hook', async () => {
+    class CapabilityErrorTransport extends MockTransportAdapter {
+      override async getGroupCapabilities(): Promise<GroupCapabilities> {
+        throw new Error('capability unavailable');
+      }
+    }
+    const transport = new CapabilityErrorTransport();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await expect(executor.execute({
+      ...baseInput([]),
+      managementMode: 'MANAGE',
+      action: { type: 'message.sendText', chatId: 'group@g.us', text: 'assistant answer' }
+    })).resolves.toBeUndefined();
+
+    expect(transport.sentMessages).toHaveLength(0);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.failed',
+      metadataJson: { reason: 'capability unavailable' }
+    }));
+  });
+
+  it('sends assistant text directly when outbound message capture needs the send result', async () => {
+    const transport = new MockTransportAdapter('219606660714619:42@lid');
+    const queue = { add: vi.fn().mockResolvedValue(undefined) };
+    const outbox = { enqueue: vi.fn().mockResolvedValue('outbox-1') };
+    const audit = auditMock();
+    const afterMessageSend = vi.fn().mockResolvedValue(undefined);
+    const executor = executorFor({ transport, audit, queue, outbox, afterMessageSend });
+
+    await executor.execute({
+      ...baseInput([]),
+      pluginId: 'official.nl-assistant',
+      managementMode: 'ASSIST',
+      sourceMessage: {
+        id: 'false_group@g.us_3EB0USER_admin@c.us',
+        chatId: 'group@g.us',
+        authorWid: 'admin@c.us',
+        senderWid: 'admin@c.us',
+        fromMe: false,
+        timestamp: new Date('2026-07-29T00:44:41.000Z'),
+        type: 'chat',
+        body: '@bot help Bernardo',
+        hasMedia: false,
+        links: [],
+        mentions: [],
+        context: 'group'
+      },
+      action: {
+        type: 'message.sendText',
+        chatId: 'group@g.us',
+        quotedMessageId: 'false_group@g.us_3EB0USER_admin@c.us',
+        text: 'assistant answer'
+      }
+    });
+
+    expect(outbox.enqueue).not.toHaveBeenCalled();
+    expect(queue.add).not.toHaveBeenCalled();
+    expect(transport.sentMessages).toMatchObject([
+      { kind: 'text', chatId: 'group@g.us', payload: { text: 'assistant answer' } }
+    ]);
+    expect(afterMessageSend).toHaveBeenCalledWith(expect.objectContaining({
+      pluginId: 'official.nl-assistant',
+      scopeId: 'scope-1',
+      action: expect.objectContaining({
+        type: 'message.sendText',
+        text: 'assistant answer'
+      }),
+      result: expect.objectContaining({
+        messageId: expect.stringContaining('true_group@g.us_mock-text-1_219606660714619@lid')
+      }),
+      sourceMessage: expect.objectContaining({ id: 'false_group@g.us_3EB0USER_admin@c.us' })
+    }));
+  });
+
+  it('queues poll and scheduled event sends through the outbox when available', async () => {
+    const queue = { add: vi.fn().mockResolvedValue(undefined) };
+    const outbox = { enqueue: vi.fn().mockResolvedValue('outbox-1') };
+    const audit = auditMock();
+    const executor = executorFor({ audit, queue, outbox });
+
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'MANAGE',
+      action: {
+        type: 'message.sendPoll',
+        chatId: 'group@g.us',
+        question: 'Lunch?',
+        options: ['Tacos', 'Pizza'],
+        allowMultipleAnswers: true
+      }
+    });
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'MANAGE',
+      action: {
+        type: 'message.sendScheduledEvent',
+        chatId: 'group@g.us',
+        event: {
+          title: 'Town hall',
+          startsAt: new Date('2026-07-01T18:00:00.000Z'),
+          timezone: 'Europe/Lisbon'
+        }
+      }
+    });
+
+    expect(outbox.enqueue).toHaveBeenCalledWith(expect.objectContaining({
+      chatId: 'group@g.us',
+      deliveryClass: OutboxDeliveryClass.BACKGROUND,
+      payload: {
+        kind: 'poll',
+        question: 'Lunch?',
+        options: ['Tacos', 'Pizza'],
+        allowMultipleAnswers: true
+      }
+    }));
+    expect(outbox.enqueue).toHaveBeenCalledWith(expect.objectContaining({
+      chatId: 'group@g.us',
+      deliveryClass: OutboxDeliveryClass.BACKGROUND,
+      payload: {
+        kind: 'scheduled-event',
+        event: {
+          title: 'Town hall',
+          startsAt: '2026-07-01T18:00:00.000Z',
+          timezone: 'Europe/Lisbon'
+        }
+      }
+    }));
+    expect(queue.add).not.toHaveBeenCalled();
+  });
+
+  it('executes declared dangerous actions in MANAGE mode when capabilities permit', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.execute({
+      ...baseInput(['group.removeParticipant']),
+      managementMode: 'MANAGE',
+      action: { type: 'group.removeParticipant', groupWid: 'group@g.us', userWid: 'user@c.us', reason: 'spam' }
+    });
+
+    expect(transport.sentMessages).toMatchObject([
+      { kind: 'removeParticipant', chatId: 'group@g.us', payload: { participantWid: 'user@c.us' } }
+    ]);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
+  });
+
+  it('sets the bot member tag without requiring admin capabilities', async () => {
+    const transport = new MockTransportAdapter('bot@mock', [], [], {}, {}, {
+      ...capabilities(),
+      botIsAdmin: false,
+      botIsSuperAdmin: false
+    });
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.execute({
+      ...baseInput(['group.setMemberTag']),
+      managementMode: 'MANAGE',
+      action: { type: 'group.setMemberTag', groupWid: 'group@g.us', tag: 'Sou um bot.', reason: 'test' }
+    });
+
+    expect(transport.sentMessages).toEqual(expect.arrayContaining([
+      { chatId: 'group@g.us', kind: 'setGroupMemberTag', payload: { tag: 'Sou um bot.' } }
+    ]));
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
+  });
+
+  it('executes expanded group and community admin action mappings', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const groups = groupsMock();
+    const executor = executorFor({ transport, audit, groups });
+    const dangerousActions = [
+      'group.addParticipantsWithHistory',
+      'group.setAddMembersAdminsOnly',
+      'group.setMembershipApprovalMode',
+      'group.setDisappearingMessages',
+      'group.setReportToAdminMode',
+      'group.setPicture',
+      'group.deletePicture',
+      'group.create',
+      'community.create',
+      'community.createChildGroup',
+      'community.setGroupCreateEveryoneAllowed',
+      'chat.delete'
+    ];
+
+    await executor.executeMany({
+      ...baseInput(dangerousActions),
+      managementMode: 'MANAGE',
+      actions: [
+        {
+          type: 'group.addParticipantsWithHistory',
+          groupWid: 'group@g.us',
+          userWids: ['user@c.us'],
+          selectedMessageCount: 50,
+          autoSendInviteV4: true,
+          comment: 'welcome',
+          reason: 'history'
+        },
+        { type: 'group.setAddMembersAdminsOnly', groupWid: 'group@g.us', enabled: true, reason: 'members' },
+        { type: 'group.setMembershipApprovalMode', groupWid: 'group@g.us', enabled: true, reason: 'approval' },
+        { type: 'group.setDisappearingMessages', groupWid: 'group@g.us', durationSeconds: 604800, reason: 'retention' },
+        { type: 'group.setReportToAdminMode', groupWid: 'group@g.us', enabled: false, reason: 'review' },
+        {
+          type: 'group.setPicture',
+          groupWid: 'group@g.us',
+          file: { filename: 'group.png', mimeType: 'image/png', buffer: Buffer.from('png') },
+          reason: 'picture'
+        },
+        { type: 'group.deletePicture', groupWid: 'group@g.us', reason: 'picture' },
+        { type: 'group.create', title: 'Launch Crew', participantWids: ['user@c.us'], reason: 'create' },
+        { type: 'community.create', title: 'Launch Community', description: 'Coordination', reason: 'create' },
+        {
+          type: 'community.createChildGroup',
+          parentCommunityWid: 'community@g.us',
+          title: 'Child Crew',
+          participantWids: ['child@c.us'],
+          reason: 'child'
+        },
+        { type: 'community.setGroupCreateEveryoneAllowed', communityWid: 'community@g.us', enabled: true, reason: 'setting' },
+        { type: 'chat.delete', chatId: 'group@g.us', reason: 'cleanup' }
+      ]
+    });
+
+    expect(transport.sentMessages).toEqual(expect.arrayContaining([
+      {
+        chatId: 'group@g.us',
+        kind: 'addParticipantsWithHistory',
+        payload: {
+          participantWids: ['user@c.us'],
+          options: { selectedMessageCount: 50, autoSendInviteV4: true, comment: 'welcome' }
+        }
+      },
+      { chatId: 'group@g.us', kind: 'setGroupAddMembersAdminsOnly', payload: { enabled: true } },
+      { chatId: 'group@g.us', kind: 'setGroupMembershipApprovalMode', payload: { enabled: true } },
+      { chatId: 'group@g.us', kind: 'setGroupDisappearingMessages', payload: { durationSeconds: 604800 } },
+      { chatId: 'group@g.us', kind: 'setGroupReportToAdminMode', payload: { enabled: false } },
+      { chatId: 'group@g.us', kind: 'setGroupPicture', payload: { filename: 'group.png', mimeType: 'image/png' } },
+      { chatId: 'group@g.us', kind: 'deleteGroupPicture', payload: {} },
+      { chatId: 'community@g.us', kind: 'setCommunityGroupCreateEveryoneAllowed', payload: { enabled: true } },
+      { chatId: 'group@g.us', kind: 'deleteChat', payload: {} }
+    ]));
+    expect(transport.sentMessages).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'createGroup', payload: expect.objectContaining({ title: 'Launch Crew' }) }),
+      expect.objectContaining({ kind: 'createCommunity', payload: expect.objectContaining({ title: 'Launch Community' }) }),
+      expect.objectContaining({
+        kind: 'createCommunitySubgroupCandidate',
+        payload: expect.objectContaining({
+          title: 'Child Crew'
+        })
+      })
+    ]));
+    expect(groups.registerLinkedCommunityChild).toHaveBeenCalledWith({
+      childChatId: 'mock-created-community-subgroup-3@g.us',
+      parentCommunityChatId: 'community@g.us',
+      displayName: 'Child Crew',
+      scopeId: 'scope-1',
+      metadataSource: 'plugin.action.community.createChildGroup',
+      transport
+    });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
+  });
+
+  it('checkpoints an atomic community child before readback verification and leaves it incomplete on failure', async () => {
+    const transport = new MockTransportAdapter();
+    const link = vi.spyOn(transport, 'linkCommunityGroup').mockRejectedValue(
+      new Error('semantic community link rejection')
+    );
+    const audit = auditMock();
+    const groups = groupsMock();
+    const executor = executorFor({ transport, audit, groups });
+
+    await executor.execute({
+      ...baseInput(['community.createChildGroup']),
+      managementMode: 'MANAGE',
+      action: {
+        type: 'community.createChildGroup',
+        parentCommunityWid: 'community@g.us',
+        title: 'Candidate Crew',
+        participantWids: ['member@c.us'],
+        reason: 'checkpoint-before-link'
+      }
+    });
+
+    expect(groups.attach).toHaveBeenCalledWith(
+      'scope-1',
+      'mock-created-community-subgroup-1@g.us',
+      'Candidate Crew'
+    );
+    expect(link).toHaveBeenCalledWith(
+      'mock-created-community-subgroup-1@g.us',
+      'community@g.us',
+      [expect.objectContaining({ identityId: 'identity-actor' })],
+      [],
+      { mutationPolicy: 'verify_only' }
+    );
+    expect(groups.attach.mock.invocationCallOrder[0]).toBeLessThan(link.mock.invocationCallOrder[0]!);
+    expect(groups.registerLinkedCommunityChild).not.toHaveBeenCalled();
+    expect(transport.sentMessages).not.toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'addParticipant' })
+    ]));
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.failed',
+      metadataJson: { reason: 'semantic community link rejection' }
+    }));
+  });
+
+  it('reconciles child attendees best-effort and promotes the candidate only after a successful link', async () => {
+    const transport = new MockTransportAdapter();
+    const link = vi.spyOn(transport, 'linkCommunityGroup');
+    const addParticipant = vi.spyOn(transport, 'addParticipant')
+      .mockRejectedValueOnce(new Error('invite unavailable'))
+      .mockResolvedValueOnce({
+        participantWid: 'added@c.us',
+        status: 'added',
+        statusCode: 200,
+        message: 'The participant was added successfully',
+        isInviteV4Sent: false
+      });
+    const resolveStableIdentity = vi.fn(async (reference: string) => {
+      if (reference === 'unresolved@lid') {
+        throw new Error('identity unavailable');
+      }
+      if (reference === 'actor@c.us') {
+        return identityAddressResolution(
+          reference,
+          [reference],
+          reference,
+          undefined,
+          'identity:actor'
+        );
+      }
+      const deliveryChatId = reference === 'failed@lid' ? 'failed@c.us' : 'added@c.us';
+      return identityAddressResolution(
+        reference,
+        [reference, deliveryChatId],
+        deliveryChatId,
+        undefined,
+        `identity:${deliveryChatId}`
+      );
+    });
+    const audit = auditMock();
+    const groups = groupsMock();
+    const executor = executorFor({
+      transport,
+      audit,
+      groups,
+      identityAddresses: { resolveStableIdentity }
+    });
+
+    await executor.execute({
+      ...baseInput(['community.createChildGroup']),
+      managementMode: 'MANAGE',
+      action: {
+        type: 'community.createChildGroup',
+        parentCommunityWid: 'community@g.us',
+        title: 'Candidate Crew',
+        participantWids: ['unresolved@lid', 'failed@lid', 'added@lid'],
+        reason: 'best-effort-attendees'
+      }
+    });
+
+    expect(groups.attach.mock.invocationCallOrder[0]).toBeLessThan(link.mock.invocationCallOrder[0]!);
+    const firstAttendeeResolutionIndex = resolveStableIdentity.mock.calls.findIndex(
+      ([reference]) => ['unresolved@lid', 'failed@lid', 'added@lid'].includes(reference)
+    );
+    expect(firstAttendeeResolutionIndex).toBeGreaterThanOrEqual(0);
+    expect(link.mock.invocationCallOrder[0]).toBeLessThan(
+      resolveStableIdentity.mock.invocationCallOrder[firstAttendeeResolutionIndex]!
+    );
+    expect(link.mock.invocationCallOrder[0]).toBeLessThan(addParticipant.mock.invocationCallOrder[0]!);
+    expect(addParticipant).toHaveBeenNthCalledWith(
+      1,
+      'mock-created-community-subgroup-1@g.us',
+      'failed@c.us'
+    );
+    expect(addParticipant).toHaveBeenNthCalledWith(
+      2,
+      'mock-created-community-subgroup-1@g.us',
+      'added@c.us'
+    );
+    expect(addParticipant.mock.invocationCallOrder.at(-1)).toBeLessThan(
+      groups.registerLinkedCommunityChild.mock.invocationCallOrder[0]!
+    );
+    expect(groups.registerLinkedCommunityChild).toHaveBeenCalledWith(expect.objectContaining({
+      childChatId: 'mock-created-community-subgroup-1@g.us',
+      parentCommunityChatId: 'community@g.us',
+      displayName: 'Candidate Crew'
+    }));
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.community.createChildGroup.attendee_reconciliation',
+      metadataJson: {
+        attendeeOutcomes: {
+          'unresolved@lid': {
+            status: 'failed',
+            reason: 'Authoritative identity resolution failed: identity unavailable'
+          },
+          'failed@lid': { status: 'failed', reason: 'invite unavailable' },
+          'added@lid': expect.objectContaining({ statusCode: 200 })
+        }
+      }
+    }));
+  });
+
+  it('executes community unlink actions against the parent community capability', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.execute({
+      ...baseInput(['community.unlinkGroup']),
+      managementMode: 'MANAGE',
+      action: {
+        type: 'community.unlinkGroup',
+        groupWid: 'child@g.us',
+        parentCommunityWid: 'community@g.us',
+        reason: 'cleanup'
+      }
+    });
+
+    expect(transport.sentMessages).toContainEqual({
+      chatId: 'community@g.us',
+      kind: 'unlinkCommunityGroup',
+      payload: { childGroupJid: 'child@g.us' }
+    });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
+  });
+
+  it('executes community dismantle actions through the shared lifecycle helper', async () => {
+    const transport = new MockTransportAdapter(
+      'bot@mock',
+      [
+        { chatId: 'community@g.us', displayName: 'Community' },
+        { chatId: 'child@g.us', displayName: 'Child' }
+      ],
+      [],
+      {},
+      {
+        'community@g.us': { chatId: 'community@g.us', isCommunity: true, metadataKeys: [], source: 'chat.groupMetadata' },
+        'child@g.us': { chatId: 'child@g.us', linkedParent: 'community@g.us', metadataKeys: [], source: 'chat.groupMetadata' }
+      },
+      {
+        ...capabilities(),
+        botIsSuperAdmin: true
+      }
+    );
+    const audit = auditMock();
+    const afterGroupDismantle = vi.fn(async () => undefined);
+    const executor = executorFor({ transport, audit, afterGroupDismantle });
+
+    await executor.execute({
+      ...baseInput(['community.dismantle']),
+      managementMode: 'MANAGE',
+      action: {
+        type: 'community.dismantle',
+        groupWid: 'community@g.us',
+        reason: 'cleanup'
+      }
+    });
+
+    expect(transport.sentMessages).toEqual(expect.arrayContaining([
+      expect.objectContaining({ chatId: 'child@g.us', kind: 'leaveGroup' }),
+      expect.objectContaining({ chatId: 'child@g.us', kind: 'deleteChat' }),
+      expect.objectContaining({ chatId: 'community@g.us', kind: 'deactivateCommunity' }),
+      expect.objectContaining({ chatId: 'community@g.us', kind: 'leaveGroup' }),
+      expect.objectContaining({ chatId: 'community@g.us', kind: 'deleteChat' })
+    ]));
+    expect(afterGroupDismantle).toHaveBeenCalledWith(
+      expect.objectContaining({
+        chatId: 'community@g.us',
+        childResults: [expect.objectContaining({ chatId: 'child@g.us', chatDeleted: true })]
+      }),
+      {
+        kind: 'plugin_action',
+        pluginId: 'test.plugin',
+        actionType: 'community.dismantle',
+        reason: 'cleanup'
+      }
+    );
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
+  });
+
+  it('rejects dangerous actions not declared by the manifest', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'MANAGE',
+      action: { type: 'group.removeParticipant', groupWid: 'group@g.us', userWid: 'user@c.us', reason: 'spam' }
+    });
+
+    expect(transport.sentMessages).toHaveLength(0);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.rejected' }));
+  });
+
+  it('rejects actions when required capability is missing', async () => {
+    const transport = new MockTransportAdapter('bot@mock', [], [], {}, {}, {
+      ...capabilities(),
+      canRemoveMembers: false
+    });
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.execute({
+      ...baseInput(['group.removeParticipant']),
+      managementMode: 'MANAGE',
+      action: { type: 'group.removeParticipant', groupWid: 'group@g.us', userWid: 'user@c.us', reason: 'spam' }
+    });
+
+    expect(transport.sentMessages).toHaveLength(0);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.rejected',
+      metadataJson: { reason: 'Bot capability missing: canRemoveMembers' }
+    }));
+  });
+
+  it('records lifecycle preflight failure when dismantle is requested without group admin authority', async () => {
+    const transport = new MockTransportAdapter('bot@mock', [
+      { chatId: 'group@g.us', displayName: 'Group' }
+    ], [], {}, {}, {
+      ...capabilities(),
+      botIsAdmin: false,
+      canRemoveMembers: false
+    });
+    const audit = auditMock();
+    const afterGroupDismantle = vi.fn(async () => undefined);
+    const executor = executorFor({ transport, audit, afterGroupDismantle });
+
+    await executor.execute({
+      ...baseInput(['group.dismantle']),
+      managementMode: 'MANAGE',
+      action: { type: 'group.dismantle', groupWid: 'group@g.us', reason: 'cleanup' }
+    });
+
+    expect(transport.sentMessages).toEqual([]);
+    expect(afterGroupDismantle).not.toHaveBeenCalled();
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.failed',
+      metadataJson: { reason: 'Bot is not a group admin for group@g.us.' }
+    }));
+  });
+
+  it('uses the injected dismantle runner for plugin dismantle actions', async () => {
+    const transport = new MockTransportAdapter('bot@mock', [
+      { chatId: 'group@g.us', displayName: 'Group' }
+    ]);
+    const audit = auditMock();
+    const dismantleManagedGroup = vi.fn(async () => ({
+      chatId: 'group@g.us',
+      alreadyAbsent: false,
+      steps: [],
+      removedParticipantWids: [],
+      failedParticipantRemovals: [],
+      communityUnlinked: false,
+      left: true,
+      chatDeleted: true
+    }));
+    const executor = executorFor({ transport, audit, dismantleManagedGroup });
+
+    await executor.execute({
+      ...baseInput(['group.dismantle']),
+      scopeId: 'scope-1',
+      managementMode: 'MANAGE',
+      action: { type: 'group.dismantle', groupWid: 'group@g.us', reason: 'cleanup' }
+    });
+
+    expect(transport.sentMessages).toEqual([]);
+    expect(dismantleManagedGroup).toHaveBeenCalledWith({
+      scopeId: 'scope-1',
+      chatId: 'group@g.us',
+      source: {
+        kind: 'plugin_action',
+        pluginId: 'test.plugin',
+        actionType: 'group.dismantle',
+        reason: 'cleanup'
+      }
+    });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
+  });
+
+  it('uses the injected community dismantle runner for plugin community dismantle actions', async () => {
+    const transport = new MockTransportAdapter('bot@mock', [
+      { chatId: 'community@g.us', displayName: 'Community' }
+    ]);
+    const audit = auditMock();
+    const dismantleCommunity = vi.fn(async () => ({
+      chatId: 'community@g.us',
+      alreadyAbsent: false,
+      steps: [],
+      removedParticipantWids: [],
+      failedParticipantRemovals: [],
+      communityUnlinked: false,
+      communityDeactivated: true,
+      left: true,
+      chatDeleted: true
+    }));
+    const executor = executorFor({ transport, audit, dismantleCommunity });
+
+    await executor.execute({
+      ...baseInput(['community.dismantle']),
+      scopeId: 'scope-1',
+      managementMode: 'MANAGE',
+      action: { type: 'community.dismantle', groupWid: 'community@g.us', reason: 'cleanup' }
+    });
+
+    expect(transport.sentMessages).toEqual([]);
+    expect(dismantleCommunity).toHaveBeenCalledWith({
+      scopeId: 'scope-1',
+      chatId: 'community@g.us',
+      source: {
+        kind: 'plugin_action',
+        pluginId: 'test.plugin',
+        actionType: 'community.dismantle',
+        reason: 'cleanup'
+      }
+    });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
+  });
+
+  it('audits failed transport operations and continues later actions', async () => {
+    class FailingTransport extends MockTransportAdapter {
+      override async removeParticipant(): Promise<void> {
+        throw new Error('transport failed');
+      }
+    }
+    const transport = new FailingTransport();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.executeMany({
+      ...baseInput(['group.removeParticipant']),
+      managementMode: 'MANAGE',
+      actions: [
+        { type: 'group.removeParticipant', groupWid: 'group@g.us', userWid: 'user@c.us', reason: 'spam' },
+        { type: 'message.sendText', chatId: 'group@g.us', text: 'done' }
+      ]
+    });
+
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.failed',
+      metadataJson: { reason: 'transport failed' }
+    }));
+    expect(transport.sentMessages).toMatchObject([{ kind: 'text' }]);
+  });
+
+  it('stops a dependent action batch when a required media delivery fails', async () => {
+    class FailingMediaTransport extends MockTransportAdapter {
+      override async sendMedia(): Promise<never> {
+        throw new Error('media delivery failed');
+      }
+    }
+    const transport = new FailingMediaTransport();
+    const audit = auditMock();
+    const queue = { add: vi.fn().mockResolvedValue(undefined) };
+    const executor = executorFor({ transport, audit, queue });
+
+    await expect(executor.executeMany({
+      ...baseInput([], ['complete']),
+      managementMode: 'MANAGE',
+      actions: [
+        {
+          type: 'message.sendMedia',
+          chatId: 'group@g.us',
+          file: { filename: 'photo.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('photo') },
+          abortBatchOnFailure: true
+        },
+        {
+          type: 'plugin.enqueueJob',
+          pluginId: 'test.plugin',
+          jobName: 'complete',
+          runAt: new Date(),
+          payload: {},
+          abortBatchOnFailure: true
+        }
+      ]
+    })).rejects.toThrow('media delivery failed');
+
+    expect(queue.add).not.toHaveBeenCalled();
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.failed',
+      metadataJson: { reason: 'media delivery failed' }
+    }));
+  });
+
+  it('stops a dependent action batch when a required text delivery fails', async () => {
+    class FailingTextTransport extends MockTransportAdapter {
+      override async sendText(): Promise<never> {
+        throw new Error('text delivery failed');
+      }
+    }
+    const transport = new FailingTextTransport();
+    const audit = auditMock();
+    const queue = { add: vi.fn().mockResolvedValue(undefined) };
+    const outbox = { enqueue: vi.fn().mockResolvedValue('outbox-1') };
+    const executor = executorFor({ transport, audit, queue, outbox });
+
+    await expect(executor.executeMany({
+      ...baseInput([], ['complete']),
+      managementMode: 'MANAGE',
+      actions: [
+        {
+          type: 'message.sendText',
+          chatId: 'group@g.us',
+          text: 'complete',
+          requiredRemoteChatId: 'group@g.us',
+          abortBatchOnFailure: true
+        },
+        {
+          type: 'plugin.enqueueJob',
+          pluginId: 'test.plugin',
+          jobName: 'complete',
+          runAt: new Date(),
+          payload: {},
+          abortBatchOnFailure: true
+        }
+      ]
+    })).rejects.toThrow('text delivery failed');
+
+    expect(outbox.enqueue).not.toHaveBeenCalled();
+    expect(queue.add).not.toHaveBeenCalled();
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.failed',
+      metadataJson: { reason: 'text delivery failed' }
+    }));
+  });
+
+  it('executes verified text and document sends as one audited action', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'ASSIST',
+      action: {
+        type: 'message.sendTextAndDocument',
+        chatId: '351962326736@c.us',
+        text: 'Catch up here.',
+        file: {
+          filename: 'history.pdf',
+          mimeType: 'application/pdf',
+          buffer: Buffer.from('%PDF')
+        },
+        successAudit: {
+          action: 'send-group-history.sent',
+          metadataJson: { messageCount: 12 }
+        },
+        failureAudit: {
+          action: 'send-group-history.failed'
+        }
+      }
+    });
+
+    expect(transport.sentMessages).toMatchObject([
+      {
+        kind: 'document',
+        chatId: '351962326736@c.us',
+        payload: {
+          filename: 'history.pdf',
+          mimeType: 'application/pdf',
+          options: {
+            caption: 'Catch up here.',
+            waitForServerAck: true
+          }
+        }
+      }
+    ]);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'send-group-history.sent',
+      metadataJson: expect.objectContaining({
+        messageCount: 12,
+        documentAck: 1
+      })
+    }));
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
+  });
+
+  it('stops a text-and-document batch when an atomic multipart send fails', async () => {
+    const transport = new MockTransportAdapter();
+    const sendDocument = vi.spyOn(transport, 'sendDocument')
+      .mockRejectedValueOnce(new Error('first archive part failed'));
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+    const file = {
+      filename: 'history-part-001-of-002.html',
+      mimeType: 'text/html; charset=utf-8',
+      buffer: Buffer.from('<html>part</html>')
+    };
+
+    await expect(executor.executeMany({
+      ...baseInput([]),
+      managementMode: 'ASSIST',
+      actions: [
+        {
+          type: 'message.sendTextAndDocument',
+          chatId: '351962326736@c.us',
+          text: 'Catch up here.',
+          file,
+          idempotencyKey: 'history:event-1:html:part:1',
+          abortBatchOnFailure: true,
+          failureAudit: { action: 'send-group-history.failed' }
+        },
+        {
+          type: 'message.sendTextAndDocument',
+          chatId: '351962326736@c.us',
+          file: { ...file, filename: 'history-part-002-of-002.html' },
+          idempotencyKey: 'history:event-1:html:part:2',
+          abortBatchOnFailure: true
+        }
+      ]
+    })).rejects.toThrow('first archive part failed');
+
+    expect(sendDocument).toHaveBeenCalledTimes(1);
+    expect(sendDocument).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ filename: 'history-part-001-of-002.html' }),
+      expect.objectContaining({ idempotencyKey: 'history:event-1:html:part:1' })
+    );
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'send-group-history.failed',
+      metadataJson: { reason: 'first archive part failed' }
+    }));
+  });
+
+  it('sends once to the authoritative address and records transport delivery metadata', async () => {
+    class DeliveryMetadataTransport extends MockTransportAdapter {
+      override async sendDocument(...args: Parameters<MockTransportAdapter['sendDocument']>): ReturnType<MockTransportAdapter['sendDocument']> {
+        await super.sendDocument(...args);
+        return Promise.resolve({
+          messageId: 'true_75570285142027@lid_document',
+          remoteChatId: '75570285142027@lid',
+          ack: 1,
+          addressMode: 'lid',
+          deliveryChatId: '75570285142027@lid',
+          attempts: [
+            {
+              addressMode: 'lid',
+              chatId: '75570285142027@lid',
+              messageId: 'true_75570285142027@lid_document',
+              remoteChatId: '75570285142027@lid',
+              ack: 1
+            }
+          ]
+        });
+      }
+    }
+    const transport = new DeliveryMetadataTransport();
+    const audit = auditMock();
+    const identityAddresses = {
+      resolveStableIdentity: vi.fn(async () => ({
+        originalWid: '351962326736@c.us',
+        deliveryChatId: '75570285142027@lid',
+        canonicalWid: '351962326736@c.us',
+        mentionWid: '351962326736@c.us',
+        addressBookWid: '351962326736@c.us',
+        phoneWids: ['351962326736@c.us'],
+        lidWids: ['75570285142027@lid'],
+        aliases: ['351962326736@c.us', '75570285142027@lid'],
+        dedupeKey: 'identity:ivo-id',
+        identityId: 'ivo-id'
+      }))
+    };
+    const executor = executorFor({ transport, audit, identityAddresses });
+
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'ASSIST',
+      action: {
+        type: 'message.sendTextAndDocument',
+        chatId: '351962326736@c.us',
+        text: 'Catch up here.',
+        file: {
+          filename: 'history.pdf',
+          mimeType: 'application/pdf',
+          buffer: Buffer.from('%PDF')
+        },
+        successAudit: {
+          action: 'send-group-history.sent',
+          metadataJson: { messageCount: 12 }
+        },
+        failureAudit: {
+          action: 'send-group-history.failed'
+        }
+      }
+    });
+
+    expect(transport.sentMessages).toMatchObject([
+      {
+        kind: 'document',
+        chatId: '75570285142027@lid',
+        payload: {
+          options: {
+            caption: 'Catch up here.',
+            waitForServerAck: true
+          }
+        }
+      }
+    ]);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'send-group-history.sent',
+      metadataJson: expect.objectContaining({
+        deliveryChatId: '75570285142027@lid',
+        documentAddressMode: 'lid',
+        documentDeliveryChatId: '75570285142027@lid',
+        documentAttempts: [
+          expect.objectContaining({
+            addressMode: 'lid',
+            chatId: '75570285142027@lid',
+            ack: 1
+          })
+        ],
+        documentAck: 1
+      })
+    }));
+  });
+
+  it('never turns arbitrary private delivery failures into public group sends', async () => {
+    class PrivateRefusingTransport extends MockTransportAdapter {
+      override async sendDocument(...args: Parameters<MockTransportAdapter['sendDocument']>): ReturnType<MockTransportAdapter['sendDocument']> {
+        const [chatId] = args;
+        if (!chatId.endsWith('@g.us')) {
+          throw new Error(`private refused ${chatId}`);
+        }
+        return super.sendDocument(...args);
+      }
+    }
+    const transport = new PrivateRefusingTransport();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+    const file = {
+      filename: 'history.pdf',
+      mimeType: 'application/pdf',
+      buffer: Buffer.from('%PDF')
+    };
+
+    await executor.executeMany({
+      ...baseInput([]),
+      managementMode: 'ASSIST',
+      actions: [
+        {
+          type: 'message.sendTextAndDocument',
+          chatId: '351962326736@c.us',
+          text: 'Catch up here.',
+          file,
+          privateDeliveryFallback: {
+            chatId: 'group@g.us',
+            mentionedWids: ['351962326736@c.us']
+          },
+          successAudit: {
+            action: 'send-group-history.sent',
+            metadataJson: { recipient: 'ivo' }
+          },
+          failureAudit: {
+            action: 'send-group-history.failed'
+          }
+        },
+        {
+          type: 'message.sendTextAndDocument',
+          chatId: '351938368502@c.us',
+          text: 'Catch up here.',
+          file: {
+            ...file,
+            buffer: Buffer.from('%PDF-regenerated')
+          },
+          privateDeliveryFallback: {
+            chatId: 'group@g.us',
+            mentionedWids: ['351938368502@c.us']
+          },
+          successAudit: {
+            action: 'send-group-history.sent',
+            metadataJson: { recipient: 'cosmin' }
+          },
+          failureAudit: {
+            action: 'send-group-history.failed'
+          }
+        }
+      ]
+    });
+
+    expect(transport.sentMessages).toEqual([]);
+    const successRecords = audit.record.mock.calls
+      .map(([record]) => record)
+      .filter((record) => record.action === 'send-group-history.sent');
+    expect(successRecords).toHaveLength(0);
+    expect(audit.record.mock.calls
+      .map(([record]) => record)
+      .filter((record) => record.action === 'send-group-history.failed')).toHaveLength(2);
+    expect(transport.sentMessages.some((message) => message.chatId.endsWith('@g.us'))).toBe(false);
+  });
+
+  it('records composite send failure audit and blocks success audit when delivery fails', async () => {
+    class FailingDocumentTransport extends MockTransportAdapter {
+      override async sendDocument(): Promise<never> {
+        throw new Error('remote mismatch');
+      }
+    }
+    const transport = new FailingDocumentTransport();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'ASSIST',
+      action: {
+        type: 'message.sendTextAndDocument',
+        chatId: '351962326736@c.us',
+        text: 'Catch up here.',
+        file: {
+          filename: 'history.pdf',
+          mimeType: 'application/pdf',
+          buffer: Buffer.from('%PDF')
+        },
+        successAudit: {
+          action: 'send-group-history.sent'
+        },
+        failureAudit: {
+          action: 'send-group-history.failed',
+          metadataJson: { filename: 'history.pdf' }
+        }
+      }
+    });
+
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'send-group-history.failed',
+      metadataJson: { filename: 'history.pdf', reason: 'remote mismatch' }
+    }));
+    expect(audit.record).not.toHaveBeenCalledWith(expect.objectContaining({
+      action: 'send-group-history.sent'
+    }));
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.failed',
+      metadataJson: { reason: 'remote mismatch' }
+    }));
+  });
+
+  it('stops action batches cooperatively when the cancellation signal aborts', async () => {
+    const controller = new AbortController();
+    class AbortAfterFirstSendTransport extends MockTransportAdapter {
+      override async sendText(...args: Parameters<MockTransportAdapter['sendText']>): ReturnType<MockTransportAdapter['sendText']> {
+        const result = await super.sendText(...args);
+        controller.abort(new AssistantCancelledError());
+        return result;
+      }
+    }
+    const transport = new AbortAfterFirstSendTransport();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await expect(executor.executeMany({
+      ...baseInput([]),
+      managementMode: 'ASSIST',
+      signal: controller.signal,
+      actions: [
+        { type: 'message.sendText', chatId: 'group@g.us', text: 'first' },
+        { type: 'message.sendText', chatId: 'group@g.us', text: 'second' }
+      ]
+    })).rejects.toBeInstanceOf(AssistantCancelledError);
+
+    expect(transport.sentMessages).toMatchObject([
+      { kind: 'text', payload: { text: 'first' } }
+    ]);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
+    expect(audit.record).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.failed' }));
+  });
+
+  it('validates declared plugin job names', async () => {
+    const queue = { add: vi.fn().mockResolvedValue(undefined) };
+    const audit = auditMock();
+    const executor = executorFor({ audit, queue });
+
+    await executor.execute({
+      ...baseInput([], ['digest']),
+      managementMode: 'OBSERVE',
+      action: {
+        type: 'plugin.enqueueJob',
+        pluginId: 'test.plugin',
+        jobName: 'unknown',
+        runAt: new Date(),
+        payload: {}
+      }
+    });
+    await executor.execute({
+      ...baseInput([], ['digest']),
+      managementMode: 'OBSERVE',
+      action: {
+        type: 'plugin.enqueueJob',
+        pluginId: 'test.plugin',
+        jobName: 'digest',
+        runAt: new Date(),
+        payload: {}
+      }
+    });
+
+    expect(queue.add).toHaveBeenCalledTimes(1);
+    expect(queue.add).toHaveBeenCalledWith('plugin.job', expect.any(Object), expect.any(Object));
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.failed',
+      metadataJson: { reason: 'Plugin job is not declared in manifest: unknown' }
+    }));
+  });
+});
+
+function executorFor(input: {
+  transport?: MockTransportAdapter | undefined;
+  audit: ReturnType<typeof auditMock>;
+  queue?: { add: ReturnType<typeof vi.fn> } | undefined;
+  outbox?: { enqueue: ReturnType<typeof vi.fn> } | undefined;
+  identityAddresses?: Partial<ConstructorParameters<typeof PluginActionExecutor>[0]['identityAddresses']> | undefined;
+  afterGroupDismantle?: ReturnType<typeof vi.fn> | undefined;
+  afterMessageSend?: ConstructorParameters<typeof PluginActionExecutor>[0]['afterMessageSend'] | undefined;
+  dismantleManagedGroup?: ConstructorParameters<typeof PluginActionExecutor>[0]['dismantleManagedGroup'] | undefined;
+  dismantleCommunity?: ConstructorParameters<typeof PluginActionExecutor>[0]['dismantleCommunity'] | undefined;
+  groups?: ReturnType<typeof groupsMock> | undefined;
+}): PluginActionExecutor {
+  const identityAddresses = Object.assign(new IdentityAddressTestDouble([{
+    wid: '351900000001@c.us',
+    aliases: ['351900000001@c.us', '93467279667268@lid'],
+    deliveryChatId: '93467279667268@lid',
+    identityId: 'identity-actor'
+  }]), input.identityAddresses ?? {});
+  return new PluginActionExecutor({
+    transport: input.transport ?? new MockTransportAdapter(),
+    audit: input.audit,
+    queue: (input.queue ?? { add: vi.fn().mockResolvedValue(undefined) }) as never,
+    ...(input.outbox ? { outbox: input.outbox as never } : {}),
+    identityAddresses,
+    groups: input.groups ?? groupsMock(),
+    ...(input.dismantleManagedGroup ? { dismantleManagedGroup: input.dismantleManagedGroup } : {}),
+    ...(input.dismantleCommunity ? { dismantleCommunity: input.dismantleCommunity } : {}),
+    ...(input.afterGroupDismantle ? { afterGroupDismantle: input.afterGroupDismantle } : {}),
+    ...(input.afterMessageSend ? { afterMessageSend: input.afterMessageSend } : {})
+  });
+}
+
+function groupsMock() {
+  return {
+    attach: vi.fn(async () => undefined),
+    setGroupSubject: vi.fn(async () => undefined),
+    registerLinkedCommunityChild: vi.fn(async () => ({
+      id: 'child-group',
+      chatId: 'child@g.us',
+      displayName: 'Child Crew',
+      enrollmentStatus: EnrollmentStatus.ENROLLED,
+      managementMode: ManagementMode.MANAGE,
+      scopes: [],
+      createdAt: new Date('2026-07-10T00:00:00.000Z'),
+      updatedAt: new Date('2026-07-10T00:00:00.000Z')
+    }))
+  };
+}
+
+function baseInput(dangerousActions: string[], backgroundJobs: string[] = []) {
+  return {
+    pluginId: 'test.plugin',
+    manifest: manifest(dangerousActions, backgroundJobs),
+    scopeId: 'scope-1',
+    actorIdentityId: 'identity-actor',
+    groupId: 'group-1',
+    groupWid: 'group@g.us'
+  };
+}
+
+function manifest(dangerousActions: string[], backgroundJobs: string[]): PluginManifest {
+  return {
+    pluginId: 'test.plugin',
+    kind: 'managed_group',
+    version: '1.0.0',
+    coreApiRange: '>=0.1.0',
+    messageNamespace: 'test.plugin',
+    descriptionKey: 'test.plugin.description',
+    defaultMessages: { 'test.plugin.description': 'Test plugin.' },
+    commands: [],
+    eventSubscriptions: ['message'],
+    requiredPermissions: [],
+    requiredBotCapabilities: [],
+    configSchema: z.object({}).strict(),
+    dangerousActions,
+    backgroundJobs,
+    cancellation: { workflows: [] }
+  };
+}
+
+function capabilities(): GroupCapabilities {
+  return {
+    botIsMember: true,
+    botIsAdmin: true,
+    botIsSuperAdmin: false,
+    canSend: true,
+    canChangeInfo: true,
+    canAddMembers: true,
+    canRemoveMembers: true,
+    canPromoteDemote: true,
+    canDeleteMessages: true,
+    canApproveMembers: true,
+    canManageInvite: true,
+    canSetSubject: true,
+    canSetDescription: true
+  };
+}
+
+function auditMock() {
+  return {
+    record: vi.fn().mockResolvedValue(undefined)
+  };
+}

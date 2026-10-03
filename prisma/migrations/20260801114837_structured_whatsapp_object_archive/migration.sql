@@ -1,0 +1,5 @@
+-- RenameIndex
+ALTER INDEX "WaObjectStateEvent_runtimeBindingId_actorWid_eventKind_occurred" RENAME TO "WaObjectStateEvent_runtimeBindingId_actorWid_eventKind_occu_idx";
+
+-- RenameIndex
+ALTER INDEX "WaObjectStateEvent_runtimeBindingId_targetWaMsgId_eventKind_occ" RENAME TO "WaObjectStateEvent_runtimeBindingId_targetWaMsgId_eventKind_idx";

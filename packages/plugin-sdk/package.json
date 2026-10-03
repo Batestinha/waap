@@ -1,0 +1,564 @@
+{
+  "name": "@wabs/plugin-sdk",
+  "version": "0.3.22",
+  "description": "Portable contracts and helpers for WABP plugins.",
+  "license": "MIT",
+  "type": "commonjs",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./templates": {
+      "types": "./dist/templates.d.ts",
+      "default": "./dist/templates.js"
+    },
+    "./services": {
+      "types": "./dist/services.d.ts",
+      "default": "./dist/services.js"
+    },
+    "./owned-data": {
+      "types": "./dist/owned-data.d.ts",
+      "default": "./dist/owned-data.js"
+    },
+    "./external-actions": {
+      "types": "./dist/external-actions.d.ts",
+      "default": "./dist/external-actions.js"
+    },
+    "./workflows": {
+      "types": "./dist/workflows.d.ts",
+      "default": "./dist/workflows.js"
+    },
+    "./semver": {
+      "types": "./dist/semver.d.ts",
+      "default": "./dist/semver.js"
+    },
+    "./reserved-commands": {
+      "types": "./dist/reserved-commands.d.ts",
+      "default": "./dist/reserved-commands.js"
+    },
+    "./controls-types": {
+      "types": "./dist/controls-types.d.ts",
+      "default": "./dist/controls-types.js"
+    },
+    "./controls": {
+      "types": "./dist/controls.d.ts",
+      "default": "./dist/controls.js"
+    },
+    "./manifest": {
+      "types": "./dist/manifest.d.ts",
+      "default": "./dist/manifest.js"
+    },
+    "./clock": {
+      "types": "./dist/clock.d.ts",
+      "default": "./dist/clock.js"
+    },
+    "./i18n": {
+      "types": "./dist/i18n.d.ts",
+      "default": "./dist/i18n.js"
+    },
+    "./ephemeral-store": {
+      "types": "./dist/ephemeral-store.d.ts",
+      "default": "./dist/ephemeral-store.js"
+    },
+    "./service-plugin": {
+      "types": "./dist/service-plugin.d.ts",
+      "default": "./dist/service-plugin.js"
+    },
+    "./version": {
+      "types": "./dist/version.d.ts",
+      "default": "./dist/version.js"
+    },
+    "./participant-evidence": {
+      "types": "./dist/participant-evidence.d.ts",
+      "default": "./dist/participant-evidence.js"
+    },
+    "./transport": {
+      "types": "./dist/transport.d.ts",
+      "default": "./dist/transport.js"
+    },
+    "./actions": {
+      "types": "./dist/actions.d.ts",
+      "default": "./dist/actions.js"
+    },
+    "./identity": {
+      "types": "./dist/identity.d.ts",
+      "default": "./dist/identity.js"
+    },
+    "./message-actor": {
+      "types": "./dist/message-actor.d.ts",
+      "default": "./dist/message-actor.js"
+    },
+    "./group-lifecycle": {
+      "types": "./dist/group-lifecycle.d.ts",
+      "default": "./dist/group-lifecycle.js"
+    },
+    "./hooks": {
+      "types": "./dist/hooks.d.ts",
+      "default": "./dist/hooks.js"
+    },
+    "./hook-plugin": {
+      "types": "./dist/hook-plugin.d.ts",
+      "default": "./dist/hook-plugin.js"
+    },
+    "./access-types": {
+      "types": "./dist/access-types.d.ts",
+      "default": "./dist/access-types.js"
+    },
+    "./command-metadata": {
+      "types": "./dist/command-metadata.d.ts",
+      "default": "./dist/command-metadata.js"
+    },
+    "./command-parser": {
+      "types": "./dist/command-parser.d.ts",
+      "default": "./dist/command-parser.js"
+    },
+    "./command-targets": {
+      "types": "./dist/command-targets.d.ts",
+      "default": "./dist/command-targets.js"
+    },
+    "./user-text": {
+      "types": "./dist/user-text.d.ts",
+      "default": "./dist/user-text.js"
+    },
+    "./commands": {
+      "types": "./dist/commands.d.ts",
+      "default": "./dist/commands.js"
+    },
+    "./cancellation": {
+      "types": "./dist/cancellation.d.ts",
+      "default": "./dist/cancellation.js"
+    },
+    "./assistant-tools": {
+      "types": "./dist/assistant-tools.d.ts",
+      "default": "./dist/assistant-tools.js"
+    },
+    "./command-plugin": {
+      "types": "./dist/command-plugin.d.ts",
+      "default": "./dist/command-plugin.js"
+    },
+    "./chat-archive": {
+      "types": "./dist/chat-archive.d.ts",
+      "default": "./dist/chat-archive.js"
+    },
+    "./transport-limits": {
+      "types": "./dist/transport-limits.d.ts",
+      "default": "./dist/transport-limits.js"
+    },
+    "./archive-hook-plugin": {
+      "types": "./dist/archive-hook-plugin.d.ts",
+      "default": "./dist/archive-hook-plugin.js"
+    },
+    "./flow-types": {
+      "types": "./dist/flow-types.d.ts",
+      "default": "./dist/flow-types.js"
+    },
+    "./assistant-flow": {
+      "types": "./dist/assistant-flow.d.ts",
+      "default": "./dist/assistant-flow.js"
+    },
+    "./flow-prompts": {
+      "types": "./dist/flow-prompts.d.ts",
+      "default": "./dist/flow-prompts.js"
+    },
+    "./flow-engine": {
+      "types": "./dist/flow-engine.d.ts",
+      "default": "./dist/flow-engine.js"
+    },
+    "./data-store": {
+      "types": "./dist/data-store.d.ts",
+      "default": "./dist/data-store.js"
+    },
+    "./community-operations": {
+      "types": "./dist/community-operations.d.ts",
+      "default": "./dist/community-operations.js"
+    },
+    "./stateful-plugin": {
+      "types": "./dist/stateful-plugin.d.ts",
+      "default": "./dist/stateful-plugin.js"
+    },
+    "./client-credentials": {
+      "types": "./dist/client-credentials.d.ts",
+      "default": "./dist/client-credentials.js"
+    },
+    "./media-store": {
+      "types": "./dist/media-store.d.ts",
+      "default": "./dist/media-store.js"
+    },
+    "./jobs": {
+      "types": "./dist/jobs.d.ts",
+      "default": "./dist/jobs.js"
+    },
+    "./cancellations": {
+      "types": "./dist/cancellations.d.ts",
+      "default": "./dist/cancellations.js"
+    },
+    "./integration-plugin": {
+      "types": "./dist/integration-plugin.d.ts",
+      "default": "./dist/integration-plugin.js"
+    },
+    "./transport-errors": {
+      "types": "./dist/transport-errors.d.ts",
+      "default": "./dist/transport-errors.js"
+    },
+    "./poll-readback": {
+      "types": "./dist/poll-readback.d.ts",
+      "default": "./dist/poll-readback.js"
+    },
+    "./poll-ordering": {
+      "types": "./dist/poll-ordering.d.ts",
+      "default": "./dist/poll-ordering.js"
+    },
+    "./poll-contract": {
+      "types": "./dist/poll-contract.d.ts",
+      "default": "./dist/poll-contract.js"
+    },
+    "./message-ids": {
+      "types": "./dist/message-ids.d.ts",
+      "default": "./dist/message-ids.js"
+    },
+    "./chrono-locale": {
+      "types": "./dist/chrono-locale.d.ts",
+      "default": "./dist/chrono-locale.js"
+    },
+    "./localized-date-time": {
+      "types": "./dist/localized-date-time.d.ts",
+      "default": "./dist/localized-date-time.js"
+    },
+    "./choice-parser": {
+      "types": "./dist/choice-parser.d.ts",
+      "default": "./dist/choice-parser.js"
+    },
+    "./workflow-form": {
+      "types": "./dist/workflow-form.d.ts",
+      "default": "./dist/workflow-form.js"
+    },
+    "./error-identity": {
+      "types": "./dist/error-identity.d.ts",
+      "default": "./dist/error-identity.js"
+    },
+    "./database": {
+      "types": "./dist/database.d.ts",
+      "default": "./dist/database.js"
+    },
+    "./workflow-store": {
+      "types": "./dist/workflow-store.d.ts",
+      "default": "./dist/workflow-store.js"
+    },
+    "./flow-input": {
+      "types": "./dist/flow-input.d.ts",
+      "default": "./dist/flow-input.js"
+    },
+    "./flow-preview": {
+      "types": "./dist/flow-preview.d.ts",
+      "default": "./dist/flow-preview.js"
+    },
+    "./durable-flow": {
+      "types": "./dist/durable-flow.d.ts",
+      "default": "./dist/durable-flow.js"
+    },
+    "./durable-plugin": {
+      "types": "./dist/durable-plugin.d.ts",
+      "default": "./dist/durable-plugin.js"
+    },
+    "./archive-policy": {
+      "types": "./dist/archive-policy.d.ts",
+      "default": "./dist/archive-policy.js"
+    },
+    "./community-errors": {
+      "types": "./dist/community-errors.d.ts",
+      "default": "./dist/community-errors.js"
+    },
+    "./managed-group-operations": {
+      "types": "./dist/managed-group-operations.d.ts",
+      "default": "./dist/managed-group-operations.js"
+    },
+    "./poll-vote-identity": {
+      "types": "./dist/poll-vote-identity.d.ts",
+      "default": "./dist/poll-vote-identity.js"
+    },
+    "./plugin-lifecycle": {
+      "types": "./dist/plugin-lifecycle.d.ts",
+      "default": "./dist/plugin-lifecycle.js"
+    },
+    "./managed-group-plugin": {
+      "types": "./dist/managed-group-plugin.d.ts",
+      "default": "./dist/managed-group-plugin.js"
+    },
+    "./identity-access": {
+      "types": "./dist/identity-access.d.ts",
+      "default": "./dist/identity-access.js"
+    },
+    "./date-template": {
+      "types": "./dist/date-template.d.ts",
+      "default": "./dist/date-template.js"
+    },
+    "./operator-actions": {
+      "types": "./dist/operator-actions.d.ts",
+      "default": "./dist/operator-actions.js"
+    },
+    "./participant-identity": {
+      "types": "./dist/participant-identity.d.ts",
+      "default": "./dist/participant-identity.js"
+    },
+    "./configuration": {
+      "types": "./dist/configuration.d.ts",
+      "default": "./dist/configuration.js"
+    },
+    "./console-operations": {
+      "types": "./dist/console-operations.d.ts",
+      "default": "./dist/console-operations.js"
+    }
+  },
+  "typesVersions": {
+    "*": {
+      "templates": [
+        "dist/templates.d.ts"
+      ],
+      "services": [
+        "dist/services.d.ts"
+      ],
+      "owned-data": [
+        "dist/owned-data.d.ts"
+      ],
+      "external-actions": [
+        "dist/external-actions.d.ts"
+      ],
+      "workflows": [
+        "dist/workflows.d.ts"
+      ],
+      "semver": [
+        "dist/semver.d.ts"
+      ],
+      "reserved-commands": [
+        "dist/reserved-commands.d.ts"
+      ],
+      "controls-types": [
+        "dist/controls-types.d.ts"
+      ],
+      "controls": [
+        "dist/controls.d.ts"
+      ],
+      "manifest": [
+        "dist/manifest.d.ts"
+      ],
+      "clock": [
+        "dist/clock.d.ts"
+      ],
+      "i18n": [
+        "dist/i18n.d.ts"
+      ],
+      "ephemeral-store": [
+        "dist/ephemeral-store.d.ts"
+      ],
+      "service-plugin": [
+        "dist/service-plugin.d.ts"
+      ],
+      "version": [
+        "dist/version.d.ts"
+      ],
+      "participant-evidence": [
+        "dist/participant-evidence.d.ts"
+      ],
+      "transport": [
+        "dist/transport.d.ts"
+      ],
+      "actions": [
+        "dist/actions.d.ts"
+      ],
+      "identity": [
+        "dist/identity.d.ts"
+      ],
+      "message-actor": [
+        "dist/message-actor.d.ts"
+      ],
+      "group-lifecycle": [
+        "dist/group-lifecycle.d.ts"
+      ],
+      "hooks": [
+        "dist/hooks.d.ts"
+      ],
+      "hook-plugin": [
+        "dist/hook-plugin.d.ts"
+      ],
+      "access-types": [
+        "dist/access-types.d.ts"
+      ],
+      "command-metadata": [
+        "dist/command-metadata.d.ts"
+      ],
+      "command-parser": [
+        "dist/command-parser.d.ts"
+      ],
+      "command-targets": [
+        "dist/command-targets.d.ts"
+      ],
+      "user-text": [
+        "dist/user-text.d.ts"
+      ],
+      "commands": [
+        "dist/commands.d.ts"
+      ],
+      "cancellation": [
+        "dist/cancellation.d.ts"
+      ],
+      "assistant-tools": [
+        "dist/assistant-tools.d.ts"
+      ],
+      "command-plugin": [
+        "dist/command-plugin.d.ts"
+      ],
+      "chat-archive": [
+        "dist/chat-archive.d.ts"
+      ],
+      "transport-limits": [
+        "dist/transport-limits.d.ts"
+      ],
+      "archive-hook-plugin": [
+        "dist/archive-hook-plugin.d.ts"
+      ],
+      "flow-types": [
+        "dist/flow-types.d.ts"
+      ],
+      "assistant-flow": [
+        "dist/assistant-flow.d.ts"
+      ],
+      "flow-prompts": [
+        "dist/flow-prompts.d.ts"
+      ],
+      "flow-engine": [
+        "dist/flow-engine.d.ts"
+      ],
+      "data-store": [
+        "dist/data-store.d.ts"
+      ],
+      "community-operations": [
+        "dist/community-operations.d.ts"
+      ],
+      "stateful-plugin": [
+        "dist/stateful-plugin.d.ts"
+      ],
+      "client-credentials": [
+        "dist/client-credentials.d.ts"
+      ],
+      "media-store": [
+        "dist/media-store.d.ts"
+      ],
+      "jobs": [
+        "dist/jobs.d.ts"
+      ],
+      "cancellations": [
+        "dist/cancellations.d.ts"
+      ],
+      "integration-plugin": [
+        "dist/integration-plugin.d.ts"
+      ],
+      "transport-errors": [
+        "dist/transport-errors.d.ts"
+      ],
+      "poll-readback": [
+        "dist/poll-readback.d.ts"
+      ],
+      "poll-ordering": [
+        "dist/poll-ordering.d.ts"
+      ],
+      "poll-contract": [
+        "dist/poll-contract.d.ts"
+      ],
+      "message-ids": [
+        "dist/message-ids.d.ts"
+      ],
+      "chrono-locale": [
+        "dist/chrono-locale.d.ts"
+      ],
+      "localized-date-time": [
+        "dist/localized-date-time.d.ts"
+      ],
+      "choice-parser": [
+        "dist/choice-parser.d.ts"
+      ],
+      "workflow-form": [
+        "dist/workflow-form.d.ts"
+      ],
+      "error-identity": [
+        "dist/error-identity.d.ts"
+      ],
+      "database": [
+        "dist/database.d.ts"
+      ],
+      "workflow-store": [
+        "dist/workflow-store.d.ts"
+      ],
+      "flow-input": [
+        "dist/flow-input.d.ts"
+      ],
+      "flow-preview": [
+        "dist/flow-preview.d.ts"
+      ],
+      "durable-flow": [
+        "dist/durable-flow.d.ts"
+      ],
+      "durable-plugin": [
+        "dist/durable-plugin.d.ts"
+      ],
+      "archive-policy": [
+        "dist/archive-policy.d.ts"
+      ],
+      "community-errors": [
+        "dist/community-errors.d.ts"
+      ],
+      "managed-group-operations": [
+        "dist/managed-group-operations.d.ts"
+      ],
+      "poll-vote-identity": [
+        "dist/poll-vote-identity.d.ts"
+      ],
+      "plugin-lifecycle": [
+        "dist/plugin-lifecycle.d.ts"
+      ],
+      "managed-group-plugin": [
+        "dist/managed-group-plugin.d.ts"
+      ],
+      "identity-access": [
+        "dist/identity-access.d.ts"
+      ],
+      "configuration": [
+        "dist/configuration.d.ts"
+      ],
+      "console-operations": [
+        "dist/console-operations.d.ts"
+      ],
+      "date-template": [
+        "dist/date-template.d.ts"
+      ],
+      "operator-actions": [
+        "dist/operator-actions.d.ts"
+      ],
+      "participant-identity": [
+        "dist/participant-identity.d.ts"
+      ]
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "zod": "3.25.76",
+    "chrono-node": "2.9.1"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.20",
+    "typescript": "5.9.3"
+  }
+}

@@ -1,0 +1,787 @@
+import { TemplateMentionScopeContext } from './TemplateMentionEditor';
+import { queueControlMutation } from '../api/controlMutations';
+import type { ReactElement, ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import type { SelectProps } from 'antd';
+import { Alert, Button, Card, Form, Input, InputNumber, Select, Space, Switch, Tooltip, Typography } from 'antd';
+import { CircleHelp, Plus, Trash2 } from 'lucide-react';
+import type { ControlSchemaMetadata, ControlUiHint, ControlValueOption, ControlValueResponse } from '../types';
+import { api, errorMessage } from '../api/client';
+import { useOperatorDraftActivity } from '../app/editActivity';
+import { BuilderTokenTemplateInput } from './GuidedBuilder';
+
+export function SchemaForm(props: {
+  controls: ControlValueResponse[];
+  runtimeBindingId?: string;
+  scopeId?: string;
+  onChanged: () => void;
+  onSaved?: ((control: ControlValueResponse) => void) | undefined;
+  onMessage: (type: 'success' | 'warning' | 'error', message: string) => void;
+  showSectionTitles?: boolean | undefined;
+  sectionOrder?: 'alphabetical' | 'control' | undefined;
+  renderAfterControl?: (control: ControlValueResponse) => ReactNode;
+}): ReactElement {
+  const visible = useMemo(() => props.controls
+    .filter((control) => control.descriptor.visibility !== 'internal')
+    .sort((left, right) => props.sectionOrder === 'control'
+      ? left.descriptor.order - right.descriptor.order || left.descriptor.section.localeCompare(right.descriptor.section)
+      : left.descriptor.section.localeCompare(right.descriptor.section) || left.descriptor.order - right.descriptor.order), [props.controls, props.sectionOrder]);
+
+  if (!visible.length) {
+    return <Alert type="info" showIcon message="No configurable controls are registered for this page." />;
+  }
+
+  const sections = new Map<string, ControlValueResponse[]>();
+  for (const control of visible) {
+    const rows = sections.get(control.descriptor.section) ?? [];
+    rows.push(control);
+    sections.set(control.descriptor.section, rows);
+  }
+
+  return (
+    <Space direction="vertical" size="large" className="full-width">
+      {[...sections.entries()].map(([section, controls]) => (
+        <section key={section}>
+          {props.showSectionTitles !== false ? <h3>{section}</h3> : null}
+          <Space direction="vertical" size="middle" className="full-width">
+            {controls.map((control) => (
+              <Fragment key={control.descriptor.id}>
+                {control.descriptor.ui.widget === 'builder' && props.renderAfterControl ? null : <ControlField
+                  control={control}
+                  onChanged={props.onChanged}
+                  onSaved={props.onSaved}
+                  onMessage={props.onMessage}
+                  {...(props.runtimeBindingId ? { runtimeBindingId: props.runtimeBindingId } : {})}
+                  {...(props.scopeId ? { scopeId: props.scopeId } : {})}
+                />}
+                {props.renderAfterControl?.(control)}
+              </Fragment>
+            ))}
+          </Space>
+        </section>
+      ))}
+    </Space>
+  );
+}
+
+function ControlField(props: {
+  control: ControlValueResponse;
+  runtimeBindingId?: string;
+  scopeId?: string;
+  onChanged: () => void;
+  onSaved?: ((control: ControlValueResponse) => void) | undefined;
+  onMessage: (type: 'success' | 'warning' | 'error', message: string) => void;
+}): ReactElement {
+  const { descriptor } = props.control;
+  const [draft, setDraft] = useState<unknown>(() => controlDraft(props.control));
+  const baselineDraft = useRef<unknown>(controlDraft(props.control));
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const [saved, setSaved] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const dirty = !sameDraftValue(draft, baselineDraft.current);
+
+  useOperatorDraftActivity({ focused, dirty, saving });
+
+  useEffect(() => {
+    const nextBaseline = controlDraft(props.control);
+    const previousBaseline = baselineDraft.current;
+    baselineDraft.current = nextBaseline;
+    setDraft((current: unknown) => {
+      if (sameDraftValue(current, previousBaseline) || sameDraftValue(current, nextBaseline)) {
+        return nextBaseline;
+      }
+      return current;
+    });
+  }, [props.control]);
+
+  const save = async (value: unknown = draft) => {
+    if (!descriptor.configurable || saving) {
+      return;
+    }
+    let confirmed = false;
+    if (descriptor.dangerous) {
+      if (!window.confirm(descriptor.confirmation?.message ?? `Apply ${descriptor.label}?`)) {
+        setDraft(baselineDraft.current);
+        return;
+      }
+      confirmed = true;
+    }
+    if (props.control.redacted && typeof value === 'string' && !value.trim()) {
+      return;
+    }
+    setSaving(true);
+    setSaveError('');
+    try {
+      const savedControl = await queueControlMutation(props.runtimeBindingId, () => api<ControlValueResponse>(`/api/v1/operator-console/controls/${encodeURIComponent(descriptor.id)}`, {
+        method: 'PATCH',
+        bodyJson: {
+          value: parseControlValue(value, descriptor.schema),
+          ...(confirmed ? { confirm: true } : {}),
+          ...(props.runtimeBindingId ? { runtimeBindingId: props.runtimeBindingId } : {}),
+          ...(props.scopeId ? { scopeId: props.scopeId } : {})
+        }
+      }));
+      const savedDraft = controlDraft(savedControl);
+      baselineDraft.current = savedDraft;
+      setDraft(savedDraft);
+      setSaved(true);
+      props.onSaved?.(savedControl);
+      props.onChanged();
+    } catch (error) {
+      setSaveError(errorMessage(error));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const disabled = !descriptor.configurable || saving;
+  const help = [
+    descriptor.description,
+    descriptor.restartRequirement !== 'NO_RESTART' ? `Restart: ${descriptor.restartRequirement}` : '',
+    props.control.validationWarnings.join(' ')
+  ].filter(Boolean).join(' ');
+  const tooltip = descriptor.ui.helpText?.trim();
+
+  return (
+    <Form.Item
+      label={<ControlLabel label={descriptor.label} tooltip={tooltip} />}
+      className="schema-form-item"
+      validateStatus={saveError ? 'error' : props.control.validationWarnings.length ? 'warning' : ''}
+      help={saveError || (saving ? 'Savingâ€¦' : saved && !dirty ? 'Saved' : undefined)}
+      {...(help ? { extra: <Typography.Text type="secondary">{help}</Typography.Text> } : {})}
+    >
+      <div
+        data-operator-editor
+        onFocusCapture={() => setFocused(true)}
+        onBlurCapture={(event) => {
+          const nextTarget = event.relatedTarget;
+          if (!(nextTarget instanceof Node) || !event.currentTarget.contains(nextTarget)) {
+            setFocused(false);
+          }
+        }}
+      >
+        <TemplateMentionScopeContext.Provider value={{ runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId,
+          pluginId: descriptor.storage.kind === 'plugin-scope-config' ? descriptor.storage.pluginId : undefined }}>
+          {renderControlInput({ control: props.control, draft, disabled, setDraft, save })}
+        </TemplateMentionScopeContext.Provider>
+      </div>
+    </Form.Item>
+  );
+}
+
+function renderControlInput(input: {
+  control: ControlValueResponse;
+  draft: unknown;
+  disabled: boolean;
+  setDraft: (value: unknown) => void;
+  save: (value?: unknown) => Promise<void>;
+}): ReactElement {
+  const descriptor = input.control.descriptor;
+  if (descriptor.ui.widget === 'builder') {
+    return <Alert type="info" showIcon message="This setting is edited through a dedicated builder." />;
+  }
+  return (
+    <SchemaValueInput
+      schema={descriptor.schema}
+      ui={descriptor.ui}
+      value={input.draft}
+      disabled={Boolean(input.disabled)}
+      redacted={input.control.redacted}
+      stringOptions={input.control.dynamicOptions}
+      onChange={input.setDraft}
+      onCommit={(value) => void input.save(value)}
+    />
+  );
+}
+
+function ControlLabel(props: { label: string; tooltip?: string | undefined }): ReactElement {
+  if (!props.tooltip) {
+    return <span>{props.label}</span>;
+  }
+  return (
+    <Space size={4} className="schema-form-label">
+      <span>{props.label}</span>
+      <Tooltip title={props.tooltip}>
+        <span className="schema-form-help-icon" tabIndex={0} aria-label={`Help: ${props.tooltip}`}>
+          <CircleHelp size={14} />
+        </span>
+      </Tooltip>
+    </Space>
+  );
+}
+
+export function SchemaValueInput(props: {
+  schema: ControlSchemaMetadata;
+  ui?: ControlUiHint | undefined;
+  value: unknown;
+  disabled?: boolean | undefined;
+  redacted?: boolean | undefined;
+  autoCommitStringLists?: boolean | undefined;
+  stringOptions?: ControlValueOption[] | undefined;
+  stringOptionsByPath?: Record<string, Array<{ value: string; label: string }>> | undefined;
+  path?: string[] | undefined;
+  onChange: (value: unknown) => void;
+  onCommit: (value: unknown) => void;
+}): ReactElement {
+  const options = props.ui?.options ?? props.schema.enum ?? timezoneOptionsForSchema(props.schema);
+  const stringOptions = props.stringOptions ?? props.stringOptionsByPath?.[(props.path ?? []).join('.')];
+  if (props.schema.type === 'secret' && props.schema.format === 'json') {
+    return (
+      <StringListInput
+        value={jsonStringArray(props.value)}
+        disabled={Boolean(props.disabled)}
+        placeholder={props.redacted ? 'Configured; add replacement values' : 'Add values'}
+        options={stringOptions}
+        autoCommit={props.autoCommitStringLists}
+        onChange={(value) => props.onChange(value)}
+        onCommit={(value) => props.onCommit(value)}
+      />
+    );
+  }
+  if (props.schema.type === 'array' || props.ui?.widget === 'tags') {
+    if (props.ui?.widget === 'tags' || ((props.schema.items?.type === 'string' || !props.schema.items) && !props.ui?.multiline)) {
+      return (
+        <StringListInput
+          value={arrayDraft(props.value).map(String)}
+          disabled={Boolean(props.disabled)}
+          options={stringOptions}
+          autoCommit={props.autoCommitStringLists}
+          onChange={(value) => props.onChange(value)}
+          onCommit={(value) => props.onCommit(value)}
+        />
+      );
+    }
+    return (
+      <ArrayInput
+        schema={props.schema}
+        ui={props.ui}
+        value={arrayDraft(props.value)}
+        disabled={Boolean(props.disabled)}
+        stringOptionsByPath={props.stringOptionsByPath}
+        path={props.path ?? []}
+        autoCommitStringLists={props.autoCommitStringLists}
+        onChange={props.onChange}
+        onCommit={props.onCommit}
+      />
+    );
+  }
+  if (props.schema.type === 'object') {
+    return (
+      <ObjectInput
+        schema={props.schema}
+        value={recordDraft(props.value)}
+        disabled={Boolean(props.disabled)}
+        stringOptionsByPath={props.stringOptionsByPath}
+        path={props.path ?? []}
+        autoCommitStringLists={props.autoCommitStringLists}
+        onChange={props.onChange}
+        onCommit={props.onCommit}
+      />
+    );
+  }
+  if (props.schema.type === 'boolean' || props.ui?.widget === 'toggle') {
+    return (
+      <Switch
+        disabled={Boolean(props.disabled)}
+        checked={props.value === true || props.value === 'true'}
+        onChange={(checked) => {
+          props.onChange(checked);
+          props.onCommit(checked);
+        }}
+      />
+    );
+  }
+  if (props.ui?.widget === 'select' || props.ui?.widget === 'segmented' || props.schema.type === 'enum') {
+    return (
+      <Select
+        disabled={Boolean(props.disabled)}
+        value={props.value === '' ? undefined : String(props.value)}
+        placeholder="Unset"
+        showSearch={options.length > 8}
+        optionFilterProp="label"
+        style={{ minWidth: 260, width: '100%', maxWidth: 480 }}
+        options={options.map((option) => ({ value: option.value, label: option.label }))}
+        onChange={(value) => {
+          props.onChange(value);
+          props.onCommit(value);
+        }}
+      />
+    );
+  }
+  if (props.ui?.widget === 'entity-picker' && props.schema.type === 'string') {
+    const current = String(props.value ?? '').trim();
+    const values = current ? [current] : [];
+    return (
+      <StringListInput
+        value={values}
+        disabled={Boolean(props.disabled)}
+        mode="multiple"
+        allowClear
+        maxCount={1}
+        options={stringOptionsWithCurrent(stringOptions, current)}
+        placeholder={props.ui.placeholder ?? `Select ${props.ui.label?.toLowerCase() ?? 'item'}`}
+        onChange={(value) => props.onChange(value[0] ?? '')}
+        onCommit={(value) => props.onCommit(value[0] ?? '')}
+      />
+    );
+  }
+  if (props.schema.type === 'number' || props.ui?.widget === 'number' || props.ui?.widget === 'port' || props.ui?.widget === 'duration') {
+    return (
+      <InputNumber
+        disabled={Boolean(props.disabled)}
+        value={typeof props.value === 'number' ? props.value : Number(props.value)}
+        onChange={(value) => props.onChange(value)}
+        onBlur={() => props.onCommit(props.value)}
+        {...(props.schema.unit ? { addonAfter: unitLabel(props.schema.unit) } : {})}
+        {...(props.schema.min !== undefined ? { min: props.schema.min } : {})}
+        {...(props.schema.max !== undefined ? { max: props.schema.max } : {})}
+      />
+    );
+  }
+  if (
+    props.schema.type === 'string'
+    && (props.ui?.templateVariables?.length || props.ui?.templateDialect === 'conditional-presence-v1' || props.ui?.templateDialect === 'conditional-values-v2')
+  ) {
+    return (
+      <BuilderTokenTemplateInput
+        label={props.ui.label ?? 'Message template'}
+        value={String(props.value ?? '')}
+        variables={props.ui.templateVariables ?? []}
+        templateDialect={props.ui.templateDialect}
+        mentions={props.ui.templateMentions}
+        allowDefault={props.ui.templateDefaultFragment}
+        defaultSource={props.ui.templateDefaultFragment ? props.ui.placeholder : undefined}
+        conditionVariables={props.ui.templateDialect === 'conditional-presence-v1' || props.ui.templateDialect === 'conditional-values-v2'
+          ? props.ui.templateConditionVariables
+          : undefined}
+        templateActivation={props.ui.templateActivation}
+        emptyResult={props.ui.templateEmptyResult}
+        multiline={props.ui.multiline}
+        disabled={props.disabled}
+        maxLength={props.schema.max}
+        placeholder={props.redacted ? 'Configured; enter a new value to replace' : props.ui.placeholder}
+        onChange={props.onChange}
+        onCommit={props.onCommit}
+      />
+    );
+  }
+  return (
+    <Input
+      disabled={Boolean(props.disabled)}
+      value={String(props.value ?? '')}
+      onChange={(event) => props.onChange(event.target.value)}
+      onBlur={() => props.onCommit(props.value)}
+      {...(props.schema.type === 'secret' || props.ui?.widget === 'secret' ? { type: 'password' } : {})}
+      placeholder={props.redacted ? 'Configured; enter a new value to replace' : props.ui?.placeholder}
+    />
+  );
+}
+
+function unitLabel(unit: NonNullable<ControlSchemaMetadata['unit']>): string {
+  switch (unit) {
+    case 'milliseconds':
+      return 'ms';
+    case 'seconds':
+      return 'seconds';
+    case 'minutes':
+      return 'minutes';
+    case 'days':
+      return 'days';
+    case 'bytes':
+      return 'bytes';
+    case 'items':
+      return 'items';
+    case 'port':
+      return 'port';
+    default:
+      return unit;
+  }
+}
+
+function stringOptionsWithCurrent(
+  options: ControlValueOption[] | undefined,
+  current: string
+): ControlValueOption[] | undefined {
+  if (!current) {
+    return options;
+  }
+  if (options?.some((option) => option.value === current)) {
+    return options;
+  }
+  return [
+    ...(options ?? []),
+    {
+      value: current,
+      label: current,
+      reference: 'Current value'
+    }
+  ];
+}
+
+function timezoneOptionsForSchema(schema: ControlSchemaMetadata): Array<{ value: string; label: string }> {
+  if (schema.format !== 'timezone') {
+    return [];
+  }
+  const supportedValuesOf = (Intl as typeof Intl & {
+    supportedValuesOf?: (key: string) => string[];
+  }).supportedValuesOf;
+  const supported = supportedValuesOf ? supportedValuesOf('timeZone') : [];
+  const values = uniqueStrings(['UTC', ...supported]).sort((left, right) => {
+    if (left === 'UTC') return -1;
+    if (right === 'UTC') return 1;
+    return left.localeCompare(right);
+  });
+  return values.map((value) => ({ value, label: value }));
+}
+
+function uniqueStrings(values: string[]): string[] {
+  return [...new Set(values.filter((value) => value.trim()))];
+}
+
+export interface StringListInputOption {
+  value: string;
+  label: ReactNode;
+  reference?: string | undefined;
+  searchText?: string | undefined;
+  disabled?: boolean | undefined;
+}
+
+export function StringListInput(props: {
+  value?: string[] | undefined;
+  disabled?: boolean | undefined;
+  placeholder?: string | undefined;
+  options?: StringListInputOption[] | undefined;
+  mode?: 'multiple' | 'tags' | undefined;
+  allowClear?: boolean | undefined;
+  loading?: boolean | undefined;
+  className?: string | undefined;
+  maxCount?: number | undefined;
+  maxTagCount?: SelectProps<string[]>['maxTagCount'] | undefined;
+  optionFilterProp?: string | undefined;
+  optionLabelProp?: string | undefined;
+  popupMatchSelectWidth?: boolean | number | undefined;
+  tokenSeparators?: string[] | undefined;
+  optionRender?: SelectProps<string[]>['optionRender'] | undefined;
+  autoCommit?: boolean | undefined;
+  onChange?: ((value: string[]) => void) | undefined;
+  onCommit?: ((value: string[]) => void) | undefined;
+}): ReactElement {
+  const mode = props.mode ?? 'tags';
+  const className = ['full-width', props.className].filter(Boolean).join(' ');
+  const optionFilterProp = props.optionFilterProp ?? (props.options?.some((option) => option.searchText) ? 'searchText' : 'label');
+  const options = props.options?.map((option) => ({
+    value: option.value,
+    label: option.label,
+    ...(option.reference ? { reference: option.reference } : {}),
+    ...(option.searchText ? { searchText: option.searchText } : {}),
+    ...(option.disabled !== undefined ? { disabled: option.disabled } : {})
+  }));
+  return (
+    <Select
+      mode={mode}
+      disabled={Boolean(props.disabled)}
+      value={props.value ?? []}
+      {...(props.allowClear !== undefined ? { allowClear: props.allowClear } : {})}
+      {...(props.loading !== undefined ? { loading: props.loading } : {})}
+      {...(options ? { options } : {})}
+      {...(props.maxCount !== undefined ? { maxCount: props.maxCount } : {})}
+      {...(props.maxTagCount !== undefined ? { maxTagCount: props.maxTagCount } : {})}
+      showSearch
+      optionFilterProp={optionFilterProp}
+      optionLabelProp={props.optionLabelProp ?? 'label'}
+      {...(props.popupMatchSelectWidth !== undefined ? { popupMatchSelectWidth: props.popupMatchSelectWidth } : {})}
+      {...(mode === 'tags' ? { tokenSeparators: props.tokenSeparators ?? [',', '\n'] } : {})}
+      placeholder={props.placeholder ?? 'Add values'}
+      className={className}
+      optionRender={props.optionRender ?? defaultStringListOptionRender}
+      onChange={(value) => {
+        const next = value.map((item) => item.trim()).filter(Boolean);
+        props.onChange?.(next);
+        if (props.autoCommit !== false) {
+          props.onCommit?.(next);
+        }
+      }}
+    />
+  );
+}
+
+const defaultStringListOptionRender: NonNullable<SelectProps<string[]>['optionRender']> = (option) => {
+  const data = option.data as Partial<StringListInputOption> | undefined;
+  const label = data?.label ?? option.label;
+  const reference = data?.reference?.trim();
+  if (!reference || reference === label) {
+    return label;
+  }
+  return (
+    <Space direction="vertical" size={0} className="string-list-option">
+      <Typography.Text>{label}</Typography.Text>
+      <Typography.Text type="secondary">{reference}</Typography.Text>
+    </Space>
+  );
+};
+
+function ArrayInput(props: {
+  schema: ControlSchemaMetadata;
+  ui?: ControlUiHint | undefined;
+  value: unknown[];
+  disabled?: boolean | undefined;
+  stringOptionsByPath?: Record<string, Array<{ value: string; label: string }>> | undefined;
+  path: string[];
+  autoCommitStringLists?: boolean | undefined;
+  onChange: (value: unknown[]) => void;
+  onCommit: (value: unknown[]) => void;
+}): ReactElement {
+  const itemSchema = props.schema.items ?? { type: 'string' as const };
+  const update = (index: number, value: unknown, commit = false) => {
+    const next = props.value.map((entry, entryIndex) => entryIndex === index ? value : entry);
+    props.onChange(next);
+    if (commit) props.onCommit(next);
+  };
+  const add = () => {
+    const next = [...props.value, defaultForSchema(itemSchema)];
+    props.onChange(next);
+    props.onCommit(next);
+  };
+  const remove = (index: number) => {
+    const next = props.value.filter((_, entryIndex) => entryIndex !== index);
+    props.onChange(next);
+    props.onCommit(next);
+  };
+  return (
+    <Space direction="vertical" size="small" className="full-width">
+      {props.value.map((entry, index) => (
+        <Card
+          size="small"
+          key={index}
+          className="schema-array-item"
+          extra={<Button aria-label="Remove entry" disabled={Boolean(props.disabled)} danger type="text" icon={<Trash2 size={15} />} onClick={() => remove(index)} />}
+        >
+          <SchemaValueInput
+            schema={itemSchema}
+            ui={props.ui}
+            value={entry}
+            disabled={Boolean(props.disabled)}
+            stringOptionsByPath={props.stringOptionsByPath}
+            path={[...props.path, String(index)]}
+            autoCommitStringLists={props.autoCommitStringLists}
+            onChange={(value) => update(index, value)}
+            onCommit={(value) => update(index, value, true)}
+          />
+        </Card>
+      ))}
+      {!props.value.length ? <Typography.Text type="secondary">No entries.</Typography.Text> : null}
+      <Button disabled={Boolean(props.disabled) || (props.schema.max !== undefined && props.value.length >= props.schema.max)} icon={<Plus size={15} />} onClick={add}>Add entry</Button>
+    </Space>
+  );
+}
+
+function ObjectInput(props: {
+  schema: ControlSchemaMetadata;
+  value: Record<string, unknown>;
+  disabled?: boolean | undefined;
+  stringOptionsByPath?: Record<string, Array<{ value: string; label: string }>> | undefined;
+  path: string[];
+  autoCommitStringLists?: boolean | undefined;
+  onChange: (value: Record<string, unknown>) => void;
+  onCommit: (value: Record<string, unknown>) => void;
+}): ReactElement {
+  const properties = props.schema.properties ?? {};
+  const propertyEntries = Object.entries(properties);
+  if (!propertyEntries.length) {
+    return <KeyValueObjectInput value={props.value} disabled={Boolean(props.disabled)} onChange={props.onChange} onCommit={props.onCommit} />;
+  }
+  const update = (key: string, value: unknown, commit = false) => {
+    const next = { ...props.value, [key]: value };
+    props.onChange(next);
+    if (commit) props.onCommit(next);
+  };
+  return (
+    <div className="schema-object-grid">
+      {propertyEntries.map(([key, schema]) => (
+        <label className="events-field" key={key}>
+          <span>{key}</span>
+          <SchemaValueInput
+            schema={schema}
+            value={props.value[key] ?? defaultForSchema(schema)}
+            disabled={Boolean(props.disabled)}
+            stringOptions={props.stringOptionsByPath?.[[...props.path, key].join('.')]}
+            stringOptionsByPath={props.stringOptionsByPath}
+            path={[...props.path, key]}
+            autoCommitStringLists={props.autoCommitStringLists}
+            onChange={(value) => update(key, value)}
+            onCommit={(value) => update(key, value, true)}
+          />
+        </label>
+      ))}
+    </div>
+  );
+}
+
+function KeyValueObjectInput(props: {
+  value: Record<string, unknown>;
+  disabled?: boolean | undefined;
+  onChange: (value: Record<string, unknown>) => void;
+  onCommit: (value: Record<string, unknown>) => void;
+}): ReactElement {
+  const rows = Object.entries(props.value).map(([key, value]) => ({ key, value: scalarText(value) }));
+  const update = (index: number, patch: Partial<{ key: string; value: string }>, commit = false) => {
+    const nextRows = rows.map((row, rowIndex) => rowIndex === index ? { ...row, ...patch } : row);
+    const next = objectFromRows(nextRows);
+    props.onChange(next);
+    if (commit) props.onCommit(next);
+  };
+  const add = () => {
+    const next = { ...props.value, [`key${rows.length + 1}`]: '' };
+    props.onChange(next);
+    props.onCommit(next);
+  };
+  const remove = (index: number) => {
+    const next = objectFromRows(rows.filter((_, rowIndex) => rowIndex !== index));
+    props.onChange(next);
+    props.onCommit(next);
+  };
+  return (
+    <Space direction="vertical" size="small" className="full-width">
+      {rows.map((row, index) => (
+        <div className="schema-key-value-row" key={`${row.key}-${index}`}>
+          <Input
+            disabled={Boolean(props.disabled)}
+            value={row.key}
+            placeholder="Key"
+            onChange={(event) => update(index, { key: event.target.value })}
+            onBlur={() => update(index, {}, true)}
+          />
+          <Input
+            disabled={Boolean(props.disabled)}
+            value={row.value}
+            placeholder="Value"
+            onChange={(event) => update(index, { value: event.target.value })}
+            onBlur={() => update(index, {}, true)}
+          />
+          <Button aria-label="Remove field" disabled={Boolean(props.disabled)} danger type="text" icon={<Trash2 size={15} />} onClick={() => remove(index)} />
+        </div>
+      ))}
+      {!rows.length ? <Typography.Text type="secondary">No fields.</Typography.Text> : null}
+      <Button disabled={Boolean(props.disabled)} icon={<Plus size={15} />} onClick={add}>Add field</Button>
+    </Space>
+  );
+}
+
+function controlDraft(control: ControlValueResponse): unknown {
+  if (control.redacted) {
+    return control.descriptor.schema.type === 'array' || control.descriptor.schema.format === 'json' ? [] : '';
+  }
+  return normalizeForSchema(control.effectiveValue ?? control.defaultValue ?? defaultForSchema(control.descriptor.schema), control.descriptor.schema);
+}
+
+function parseControlValue(value: unknown, schema: ControlSchemaMetadata): unknown {
+  if (schema.type === 'number') {
+    return Number(value);
+  }
+  if (schema.type === 'boolean') {
+    return value === true || value === 'true';
+  }
+  if (schema.type === 'array') {
+    return normalizeForSchema(value, schema);
+  }
+  if (schema.type === 'object') {
+    return normalizeForSchema(value, schema);
+  }
+  if (schema.type === 'secret' && schema.format === 'json' && Array.isArray(value)) {
+    return JSON.stringify(value);
+  }
+  return value;
+}
+
+function normalizeForSchema(value: unknown, schema: ControlSchemaMetadata): unknown {
+  if (schema.type === 'array') {
+    const itemSchema = schema.items ?? { type: 'string' as const };
+    return arrayDraft(value).map((entry) => normalizeForSchema(entry, itemSchema));
+  }
+  if (schema.type === 'object') {
+    const record = recordDraft(value);
+    const properties = schema.properties ?? {};
+    if (!Object.keys(properties).length) {
+      return record;
+    }
+    return Object.fromEntries(Object.entries(properties).map(([key, propertySchema]) => [
+      key,
+      normalizeForSchema(record[key] ?? defaultForSchema(propertySchema), propertySchema)
+    ]));
+  }
+  if (schema.type === 'number') {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  if (schema.type === 'boolean') {
+    return value === true || value === 'true';
+  }
+  if (schema.type === 'enum') {
+    return String(value ?? '');
+  }
+  return value ?? '';
+}
+
+function defaultForSchema(schema: ControlSchemaMetadata): unknown {
+  if (schema.type === 'array') return [];
+  if (schema.type === 'object') {
+    return Object.fromEntries(Object.entries(schema.properties ?? {}).map(([key, propertySchema]) => [key, defaultForSchema(propertySchema)]));
+  }
+  if (schema.type === 'boolean') return false;
+  if (schema.type === 'number') return schema.min ?? 0;
+  if (schema.type === 'enum') return schema.enum?.[0]?.value ?? '';
+  return '';
+}
+
+function arrayDraft(value: unknown): unknown[] {
+  if (Array.isArray(value)) {
+    return value;
+  }
+  if (typeof value === 'string' && value.trim()) {
+    return value.split(/\r?\n|,/).map((entry) => entry.trim()).filter(Boolean);
+  }
+  return [];
+}
+
+function recordDraft(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function scalarText(value: unknown): string {
+  if (value === undefined || value === null) return '';
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  return '';
+}
+
+function sameDraftValue(left: unknown, right: unknown): boolean {
+  return stableDraftValue(left) === stableDraftValue(right);
+}
+
+function stableDraftValue(value: unknown): string {
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
+function objectFromRows(rows: Array<{ key: string; value: string }>): Record<string, unknown> {
+  return Object.fromEntries(rows.map((row) => [row.key.trim(), row.value]).filter(([key]) => key));
+}
+
+function jsonStringArray(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.map(String);
+  }
+  if (typeof value !== 'string' || !value.trim()) {
+    return [];
+  }
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return [];
+  }
+}

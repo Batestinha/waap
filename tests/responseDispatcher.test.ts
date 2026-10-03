@@ -1,0 +1,311 @@
+import { OutboxDeliveryClass } from '@prisma/client';
+import { describe, expect, it, vi } from 'vitest';
+import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
+import { dispatchCommandResponse, type CommandResponse } from '../src/adminBot/router/responseDispatcher';
+import { resolveCommandMetadata } from '../src/adminBot/router/commandMetadata';
+import type { OutboxService } from '../src/platform/outbox/outboxService';
+import type { BotJobQueue } from '../src/platform/jobs/queue';
+import { testMessageActor } from './identityAddressTestDouble';
+
+describe('dispatchCommandResponse', () => {
+  it('enqueues text replies through the outbox when provided', async () => {
+    const transport = new MockTransportAdapter();
+    const enqueue = vi.fn<OutboxService['enqueue']>(async () => 'outbox-1');
+    const add = vi.fn(async () => undefined);
+    const response: CommandResponse = { kind: 'text', text: 'Queued reply' };
+
+    await dispatchCommandResponse({
+      message: normalizedMessage(),
+      metadata: resolveCommandMetadata({ plane: 'system', interaction: 'private_same_chat', mutation: 'none' }),
+      response,
+      transport,
+      outbox: { enqueue } as unknown as OutboxService,
+      queue: { add } as unknown as BotJobQueue
+    });
+
+    expect(enqueue).toHaveBeenCalledWith({
+      dedupeKey: 'command-response:message-1:user@c.us:0:text',
+      chatId: 'user@c.us',
+      deliveryClass: OutboxDeliveryClass.INTERACTIVE,
+      payload: { kind: 'text', text: 'Queued reply' }
+    });
+    expect(add).not.toHaveBeenCalled();
+    expect(transport.sentMessages).toHaveLength(0);
+  });
+
+  it('keeps direct transport sends when no outbox is supplied', async () => {
+    const transport = new MockTransportAdapter();
+
+    await dispatchCommandResponse({
+      message: normalizedMessage(),
+      metadata: resolveCommandMetadata({ plane: 'system', interaction: 'private_same_chat', mutation: 'none' }),
+      response: { kind: 'text', text: 'Direct reply' },
+      transport
+    });
+
+    expect(transport.sentMessages).toMatchObject([
+      {
+        chatId: 'user@c.us',
+        kind: 'text',
+        payload: { text: 'Direct reply' }
+      }
+    ]);
+  });
+
+  it('enqueues multi-part command output in declared order within the interactive class', async () => {
+    const enqueue = vi.fn<OutboxService['enqueue']>(async () => 'outbox-1');
+
+    await dispatchCommandResponse({
+      message: normalizedMessage(),
+      metadata: resolveCommandMetadata({ plane: 'system', interaction: 'private_same_chat', mutation: 'none' }),
+      response: {
+        kind: 'multi',
+        responses: [
+          { kind: 'text', text: 'first' },
+          { kind: 'text', text: 'second' }
+        ]
+      },
+      transport: new MockTransportAdapter(),
+      outbox: { enqueue } as unknown as OutboxService
+    });
+
+    expect(enqueue.mock.calls.map(([input]) => ({
+      dedupeKey: input.dedupeKey,
+      text: input.payload.kind === 'text' ? input.payload.text : '',
+      deliveryClass: input.deliveryClass
+    }))).toEqual([
+      {
+        dedupeKey: 'command-response:message-1:user@c.us:0:text',
+        text: 'first',
+        deliveryClass: OutboxDeliveryClass.INTERACTIVE
+      },
+      {
+        dedupeKey: 'command-response:message-1:user@c.us:1:text',
+        text: 'second',
+        deliveryClass: OutboxDeliveryClass.INTERACTIVE
+      }
+    ]);
+  });
+
+  it('preserves quoted message ids for queued and direct replies', async () => {
+    const transport = new MockTransportAdapter();
+    const enqueue = vi.fn<OutboxService['enqueue']>(async () => 'outbox-1');
+
+    await dispatchCommandResponse({
+      message: normalizedMessage(),
+      metadata: resolveCommandMetadata({ plane: 'system', interaction: 'private_same_chat', mutation: 'none' }),
+      response: { kind: 'text', text: 'Queued quote', quotedMessageId: 'quoted-1' },
+      transport,
+      outbox: { enqueue } as unknown as OutboxService
+    });
+
+    expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({
+      payload: {
+        kind: 'text',
+        text: 'Queued quote',
+        quotePolicy: { mode: 'optional', messageId: 'quoted-1', reason: 'explicit-command-response' },
+        quotedMessageId: 'quoted-1'
+      }
+    }));
+
+    await dispatchCommandResponse({
+      message: normalizedMessage(),
+      metadata: resolveCommandMetadata({ plane: 'system', interaction: 'private_same_chat', mutation: 'none' }),
+      response: { kind: 'text', text: 'Direct quote', quotedMessageId: 'quoted-2' },
+      transport
+    });
+
+    expect(transport.sentMessages.at(-1)).toMatchObject({
+      chatId: 'user@c.us',
+      kind: 'text',
+      payload: {
+        text: 'Direct quote',
+        options: {
+          quotePolicy: { mode: 'optional', messageId: 'quoted-2', reason: 'explicit-command-response' },
+          quotedMessageId: 'quoted-2'
+        }
+      }
+    });
+  });
+
+  it('quotes group command responses sent back to the same group', async () => {
+    const transport = new MockTransportAdapter();
+    const enqueue = vi.fn<OutboxService['enqueue']>(async () => 'outbox-1');
+    const groupMessage = normalizedMessage({
+      chatId: 'group@g.us',
+      senderWid: 'user@c.us',
+      authorWid: 'user@c.us',
+      context: 'group'
+    });
+
+    await dispatchCommandResponse({
+      message: groupMessage,
+      metadata: resolveCommandMetadata({ plane: 'group_operation', interaction: 'group_same_chat', mutation: 'none' }),
+      response: { kind: 'text', text: 'Queued group reply' },
+      transport,
+      outbox: { enqueue } as unknown as OutboxService
+    });
+
+    expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({
+      chatId: 'group@g.us',
+      payload: {
+        kind: 'text',
+        text: 'Queued group reply',
+        quotePolicy: {
+          mode: 'required',
+          messageId: 'message-1',
+          sourceChatId: 'group@g.us',
+          reason: 'same-group-command-response'
+        },
+        quotedMessageId: 'message-1'
+      }
+    }));
+
+    await dispatchCommandResponse({
+      message: groupMessage,
+      metadata: resolveCommandMetadata({ plane: 'group_operation', interaction: 'group_same_chat', mutation: 'none' }),
+      response: { kind: 'text', text: 'Direct group reply' },
+      transport
+    });
+
+    expect(transport.sentMessages.at(-1)).toMatchObject({
+      chatId: 'group@g.us',
+      kind: 'text',
+      payload: {
+        text: 'Direct group reply',
+        options: {
+          quotePolicy: {
+            mode: 'required',
+            messageId: 'message-1',
+            sourceChatId: 'group@g.us',
+            reason: 'same-group-command-response'
+          },
+          quotedMessageId: 'message-1'
+        }
+      }
+    });
+  });
+
+  it('does not default a quote for private or cross-chat group responses', async () => {
+    const transport = new MockTransportAdapter();
+
+    await dispatchCommandResponse({
+      message: normalizedMessage({
+        chatId: 'source@g.us',
+        senderWid: 'user@c.us',
+        authorWid: 'user@c.us',
+        context: 'group'
+      }),
+      metadata: resolveCommandMetadata({ plane: 'group_operation', interaction: 'group_same_chat', mutation: 'none' }),
+      response: { kind: 'text', text: 'Different group', chatId: 'target@g.us' },
+      transport
+    });
+
+    expect(transport.sentMessages.at(-1)).toMatchObject({
+      chatId: 'target@g.us',
+      kind: 'text',
+      payload: {
+        text: 'Different group'
+      }
+    });
+    expect(transport.sentMessages.at(-1)?.payload).not.toHaveProperty('options.quotedMessageId');
+  });
+
+  it('adds private delivery fallback metadata for group-to-private replies', async () => {
+    const transport = new MockTransportAdapter();
+    const enqueue = vi.fn<OutboxService['enqueue']>(async () => 'outbox-1');
+
+    await dispatchCommandResponse({
+      message: normalizedMessage({
+        chatId: 'group@g.us',
+        senderWid: '118000720031768@lid',
+        authorWid: '118000720031768@lid',
+        context: 'group'
+      }),
+      actor: testMessageActor(
+        '118000720031768@lid',
+        ['118000720031768@lid', '351900000001@c.us'],
+        { deliveryChatId: '118000720031768@lid' }
+      ),
+      metadata: resolveCommandMetadata({ plane: 'group_operation', interaction: 'group_private_continuation', mutation: 'none' }),
+      response: { kind: 'text', text: 'Started.' },
+      transport,
+      outbox: { enqueue } as unknown as OutboxService
+    });
+
+    expect(enqueue).toHaveBeenCalledWith({
+      dedupeKey: 'command-response:message-1:118000720031768@lid:0:text',
+      chatId: '118000720031768@lid',
+      deliveryClass: OutboxDeliveryClass.INTERACTIVE,
+      payload: {
+        kind: 'text',
+        text: 'Started.',
+        privateDeliveryFallback: {
+          chatId: 'group@g.us',
+          mentionedWids: ['351900000001@c.us'],
+          quotePolicy: {
+            mode: 'required',
+            messageId: 'message-1',
+            sourceChatId: 'group@g.us',
+            reason: 'group-private-delivery-fallback'
+          },
+          quotedMessageId: 'message-1'
+        }
+      }
+    });
+  });
+
+  it('can suppress group fallback for caller-specific private content', async () => {
+    const enqueue = vi.fn<OutboxService['enqueue']>(async () => 'outbox-1');
+
+    await dispatchCommandResponse({
+      message: normalizedMessage({
+        chatId: 'group@g.us',
+        senderWid: 'user@c.us',
+        authorWid: 'user@c.us',
+        context: 'group'
+      }),
+      actor: testMessageActor('user@c.us'),
+      metadata: resolveCommandMetadata({
+        plane: 'group_operation',
+        interaction: 'group_private_continuation',
+        mutation: 'none'
+      }),
+      response: {
+        kind: 'text',
+        text: 'Caller-specific help.',
+        disablePrivateDeliveryFallback: true
+      },
+      transport: new MockTransportAdapter(),
+      outbox: { enqueue } as unknown as OutboxService
+    });
+
+    expect(enqueue).toHaveBeenCalledWith({
+      dedupeKey: 'command-response:message-1:user@c.us:0:text',
+      chatId: 'user@c.us',
+      deliveryClass: OutboxDeliveryClass.INTERACTIVE,
+      payload: {
+        kind: 'text',
+        text: 'Caller-specific help.'
+      }
+    });
+  });
+});
+
+function normalizedMessage(overrides: Partial<NormalizedMessage> = {}): NormalizedMessage {
+  return {
+    id: 'message-1',
+    chatId: 'user@c.us',
+    authorWid: 'user@c.us',
+    senderWid: 'user@c.us',
+    fromMe: false,
+    timestamp: new Date('2026-06-10T00:00:00.000Z'),
+    type: 'chat',
+    body: '/help',
+    hasMedia: false,
+    links: [],
+    mentions: [],
+    context: 'private',
+    ...overrides
+  };
+}

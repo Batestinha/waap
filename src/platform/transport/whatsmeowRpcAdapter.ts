@@ -1,0 +1,2933 @@
+import { splitTemplateTransportText } from '../templates/resolvedMessage';
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { createWriteStream } from 'node:fs';
+import { rm } from 'node:fs/promises';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { setTimeout as delay } from 'node:timers/promises';
+import type { AppConfig } from '../config/runtimeConfig';
+import {
+  groupParticipantIdentityEvidenceSchema,
+  type GroupParticipantIdentityEvidence
+} from '../identity/groupParticipantIdentityEvidence';
+import { logger } from '../logging/logger';
+import { normalizePairingPhoneNumber } from './clientFactory';
+import { acceptedPairingCode } from './pairingCode';
+import { whatsappOutboundMimeType } from './mediaMimeType';
+import {
+  formatPrivateDeliveryFallbackText,
+  normalizePrivateDeliveryFallback
+} from './privateDeliveryFallback';
+import { qrCodeMatrix } from './qrCodeMatrix';
+import { preparePollContent } from './pollContract';
+import type {
+  AddParticipantsWithHistoryOptions,
+  AddParticipantsWithHistoryResult,
+  AddParticipantResult,
+  RequiredGroupCreatorAddResult,
+  RequiredGroupCreatorAddClaim,
+  RequiredGroupCreatorAddClaimMode,
+  ArchiveShadowDeleteInput,
+  ArchiveShadowMutationResult,
+  ChatMessageFetchOptions,
+  ChatHistoryArchiveReadback,
+  ChatHistoryPreparationOptions,
+  ChatHistoryPreparationResult,
+  ChatHistorySyncSeedMessage,
+  CommunityLinkedGroup,
+  CommunityPendingInviteV4ClearResult,
+  CommunityGroupSuggestion,
+  CommunityGroupSuggestionRejectionResult,
+  CommunitySubgroupLinkProbe,
+  CommunitySubgroupLinkRearmResult,
+  CreateCommunityOptions,
+  CreatedCommunity,
+  CreatedCommunitySubgroupCandidate,
+  CreatedGroup,
+  CreateGroupOptions,
+  DownloadMediaToFileOptions,
+  DownloadMediaToFileResult,
+  DownloadedMedia,
+  GroupCapabilities,
+  GroupControlReadOptions,
+  GroupMetadataSnapshot,
+  GroupParticipant,
+  GroupParticipantSnapshot,
+  GroupParticipantSnapshotOptions,
+  GroupSettingsPatch,
+  GroupSettingsReconciliationResult,
+  KnownContact,
+  KnownGroup,
+  NormalizedMessage,
+  NormalizedParticipantChangeEvent,
+  ObjectStateUpdate,
+  ObjectStateEventMutationResult,
+  ObjectStateEventReadback,
+  OutboundAddressMode,
+  OutboundSendAttempt,
+  OutboundSendResult,
+  PendingInviteV4ProviderEvidence,
+  PollSendReceipt,
+  PollSendReceiptOptions,
+  PollVoteEvent,
+  PollVoteReadback,
+  PollVoteReadbackOptions,
+  PollVoteSnapshot,
+  PrivateDeliveryFallback,
+  QuotedMessageChainOptions,
+  ScheduledEventInput,
+  SendDocumentOptions,
+  SendMediaOptions,
+  SendPollConfig,
+  SendTextOptions,
+  TransportAdapter,
+  TransportEventHandlers,
+  TransportFile,
+  TransportMessageObservation,
+  TransportMessageObservationKind,
+  TransportPairingCode,
+  TransportPrivateProbeHealthReport,
+  TransportStatusSnapshot,
+  WhatsAppUserProfileNames
+} from './transportTypes';
+import { comparePollVoteRevisions } from './pollVoteOrdering';
+import {
+  normalizedMessageArchiveMetadataSchema,
+  parseNormalizedMessagePayload,
+  parseObjectStateUpdate,
+  quotedMessageIdFromQuotePolicy,
+  quotePolicyFromQuotedMessageId
+} from './transportTypes';
+import {
+  isDefinitelyNotSentTransportError,
+  isPrivateAddressUnavailableTransportError,
+  isTransportProviderUnavailableError,
+  TransportDeliveryError,
+  TransportGroupNotFoundError,
+  TransportProviderUnavailableError,
+  TransportRateLimitError,
+  TransportIngressClosedError,
+  TransportSendConstraintExpiredError
+} from './transportErrors';
+import { transportIdempotencyKeyForPart } from './textChunking';
+import {
+  loadTransportFileBuffer,
+  NODE_BASE64_MAX_INPUT_BYTES,
+  OUTBOUND_DOCUMENT_MAX_BYTES
+} from './transportFileLoader';
+import {
+  defaultNativeGroupMutationPacingPolicy,
+  type NativeGroupMutationPacingPolicy,
+  type NativeGroupMutationPacingPolicyProvider
+} from './nativeGroupMutationPacer';
+import {
+  observeCreatedGroupParticipantRateLimit,
+  observeTransportRateLimit
+} from './transportRateLimitObservation';
+
+interface WhatsmeowRpcAdapterOptions {
+  baseUrl?: string | undefined;
+  command?: string | undefined;
+  spawnDaemon?: boolean | undefined;
+  fetchImpl?: typeof fetch | undefined;
+  nativeGroupMutationPolicy?: NativeGroupMutationPacingPolicyProvider | undefined;
+  isIngressOpen?: (() => boolean) | undefined;
+  restartRuntime?: (() => void) | undefined;
+}
+
+const EVENT_STREAM_RECONNECT_BASE_DELAY_MS = 250;
+const EVENT_STREAM_RECONNECT_MAX_DELAY_MS = 30_000;
+const EVENT_STREAM_STALL_MS = 75_000;
+const MESSAGE_HANDLER_DEADLINE_MS = 180_000;
+const MAX_ARCHIVE_SHADOW_MUTATION_BATCH = 1000;
+const MEDIA_FILE_DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
+const WHATSMEOW_HEALTH_REQUEST_TIMEOUT_MS = 2_000;
+export const WHATSMEOW_GROUP_READ_REQUEST_TIMEOUT_MS = 5_000;
+
+interface HealthResponse {
+  providerId: string;
+  ready: boolean;
+  connected: boolean;
+  ingestionHealthy?: boolean | undefined;
+  ingestionFailureCount?: number | undefined;
+  lastIngestionFailureAt?: string | undefined;
+  lastConnectedAt?: string | undefined;
+  lastCallbackAt?: string | undefined;
+  userJid?: string | undefined;
+  lid?: string | undefined;
+  displayName?: string | undefined;
+}
+
+interface PairingCodeResponse {
+  code: string;
+}
+
+interface KnownContactResponse {
+  wid: string;
+  displayName?: string | undefined;
+}
+
+interface UserProfileNamesResponse {
+  wid: string;
+  pushName?: string | undefined;
+  username?: string | undefined;
+}
+
+interface IsKnownContactResponse {
+  known: boolean;
+}
+
+interface InviteCodeResponse {
+  code: string | null;
+}
+
+interface RpcErrorResponse {
+  message?: string | undefined;
+  code?: string | undefined;
+  outcome?: string | undefined;
+  retryAfterMs?: number | undefined;
+  retryAt?: string | undefined;
+}
+
+interface RpcRateLimitObservation {
+  code: 'rate_overlimit';
+  outcome: 'rejected' | 'unknown';
+  message?: string | undefined;
+}
+
+type RpcCreatedGroupResponse = CreatedGroup & {
+  rateLimitObservation?: RpcRateLimitObservation | undefined;
+};
+
+type RpcCreatedCommunityResponse = CreatedCommunity & {
+  rateLimitObservation?: RpcRateLimitObservation | undefined;
+};
+
+interface RpcEvent {
+  type: string;
+  at: string;
+  qr?: string | undefined;
+  code?: string | undefined;
+  botWid?: string | undefined;
+  displayName?: string | undefined;
+  reason?: string | undefined;
+  message?: string | undefined;
+  sourceEventId?: string | undefined;
+  deliveryId?: string | undefined;
+  fallbackDeliveryId?: string | undefined;
+  messageKind?: string | undefined;
+  normalizedMessage?: RpcNormalizedMessage | undefined;
+  pollVote?: RpcPollVoteEvent | undefined;
+  objectStateUpdate?: unknown;
+  participantChange?: RpcParticipantChangeEvent | undefined;
+}
+
+interface PendingRpcMessage {
+  event: RpcEvent;
+  receivedAt: string;
+}
+
+interface PendingRpcMessagesResponse {
+  messages: PendingRpcMessage[];
+  pendingCount: number;
+  reviewCount: number;
+}
+
+interface RpcNormalizedMessage extends Omit<NormalizedMessage, 'timestamp' | 'reaction'> {
+  timestamp: string;
+  reaction?: Omit<NonNullable<NormalizedMessage['reaction']>, 'senderTimestamp'> & {
+    senderTimestamp?: string | undefined;
+  };
+}
+
+interface RpcPollVoteSnapshot extends Omit<PollVoteSnapshot, 'interactedAt' | 'receivedAt'> {
+  interactedAt?: string | undefined;
+  receivedAt?: string | undefined;
+}
+
+interface RpcPollVoteEvent extends RpcPollVoteSnapshot {
+  sourceWaMsgId: string;
+}
+
+interface RpcPollVoteReadback extends Omit<PollVoteReadback, 'votes' | 'completeThrough'> {
+  votes: RpcPollVoteSnapshot[];
+  completeThrough?: string | undefined;
+}
+
+interface RpcParticipantChangeEvent extends Omit<NormalizedParticipantChangeEvent, 'timestamp'> {
+  timestamp: string;
+}
+
+interface ChatMessagesResponse {
+  messages: RpcNormalizedMessage[];
+  pollVotes?: RpcPollVoteEvent[] | undefined;
+  objectStateUpdates?: unknown[] | undefined;
+}
+
+interface ObjectStateEventsResponse {
+  pollVotes?: RpcPollVoteEvent[] | undefined;
+  objectStateUpdates?: unknown[] | undefined;
+}
+
+interface SyncChatHistoryResponse {
+  requested: boolean;
+  started: boolean;
+  error?: string | undefined;
+}
+
+interface DownloadedMediaResponse {
+  found: boolean;
+  filename?: string | undefined;
+  mimeType?: string | undefined;
+  dataBase64?: string | undefined;
+}
+
+interface RpcSendContext {
+  mentionAll?: boolean | undefined;
+  groupMentions?: Array<{ groupJid: string; groupSubject: string }> | undefined;
+  idempotencyKey?: string | undefined;
+  quotedMessageId?: string | undefined;
+  quoteRequired?: boolean | undefined;
+  mentionedWids?: string[] | undefined;
+}
+
+interface WhatsmeowMediaSendOptions extends SendMediaOptions {
+  forceDocument?: boolean | undefined;
+}
+
+interface PrivateOutboundCandidate {
+  addressMode: OutboundAddressMode;
+  chatId: string;
+}
+
+interface SendWithPrivateDeliveryFallbackInput {
+  operation: string;
+  requestedChatId: string;
+  options?: SendTextOptions | undefined;
+  send(targetChatId: string, options: SendTextOptions | undefined): Promise<OutboundSendResult>;
+  fallbackSend(fallback: PrivateDeliveryFallback, options: SendTextOptions | undefined): Promise<OutboundSendResult>;
+  fallbackNotice?(fallback: PrivateDeliveryFallback, options: SendTextOptions | undefined): Promise<OutboundSendResult>;
+}
+
+export class WhatsmeowRpcAdapter implements TransportAdapter {
+  private readonly baseUrl: string;
+  private readonly command: string;
+  private readonly spawnDaemon: boolean;
+  private readonly fetchImpl: typeof fetch;
+  private readonly nativeGroupMutationPolicy: NativeGroupMutationPacingPolicyProvider;
+  private readonly isIngressOpen: () => boolean;
+  private readonly restartRuntime: () => void;
+  private daemonProcess: ChildProcessWithoutNullStreams | undefined;
+  private eventAbortController: AbortController | undefined;
+  private eventStreamTask: Promise<void> | undefined;
+  private readonly eventHandlerContext = new AsyncLocalStorage<boolean>();
+  private readonly activeHandlers = new Set<Promise<unknown>>();
+  private messageSequence: Promise<void> = Promise.resolve();
+  private pendingDrainTask: Promise<void> | undefined;
+  private pendingPollTimer: ReturnType<typeof setInterval> | undefined;
+  private streamHealthy = false;
+  private streamHalted = false;
+  private lastHeartbeatAt: string | undefined;
+  private lastEventAt: string | undefined;
+  private lastEventId: string | undefined;
+  private activeDeliveryId: string | undefined;
+  private activeStage: string | undefined;
+  private readonly completedMessageIds = new Set<string>();
+  private handlers: TransportEventHandlers = {};
+  private emittedReadyWid: string | undefined;
+  private emittedPairingCode: string | undefined;
+  private ready = false;
+  private readinessKnown = false;
+
+  constructor(
+    private readonly config: AppConfig,
+    options: WhatsmeowRpcAdapterOptions = {}
+  ) {
+    this.baseUrl = trimTrailingSlash(options.baseUrl ?? config.WA_WHATSMEOW_DAEMON_URL);
+    this.command = options.command ?? config.WA_WHATSMEOW_DAEMON_COMMAND;
+    this.spawnDaemon = options.spawnDaemon ?? true;
+    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.nativeGroupMutationPolicy = options.nativeGroupMutationPolicy
+      ?? defaultNativeGroupMutationPacingPolicy;
+    this.isIngressOpen = options.isIngressOpen ?? (() => true);
+    this.restartRuntime = options.restartRuntime ?? (() => process.exit(75));
+  }
+
+  async start(handlers: TransportEventHandlers): Promise<void> {
+    this.handlers = handlers;
+    await this.ensureDaemon();
+    await this.startEventStream();
+    const health = await this.request<HealthResponse>('POST', '/v1/start', {
+      emitQr: true,
+      ...(this.config.WA_WHATSMEOW_RESET_AUTH_ON_START ? {
+        resetAuth: true,
+        ...(this.config.WA_PAIRING_PHONE_NUMBER ? { resetPhoneNumber: this.config.WA_PAIRING_PHONE_NUMBER } : {})
+      } : {})
+    });
+    this.readinessKnown = true;
+    const botWid = platformBotWidFromUserJid(health.userJid);
+    this.ready = health.ready && Boolean(botWid);
+    if (health.ready && botWid) {
+      await this.emitReady(botWid, health.displayName);
+    }
+    this.pendingPollTimer = setInterval(() => this.wakePendingDrain(), 2000);
+    this.wakePendingDrain();
+  }
+
+  async stop(): Promise<void> {
+    const eventStreamTask = this.eventStreamTask;
+    this.eventAbortController?.abort();
+    this.eventAbortController = undefined;
+    if (this.pendingPollTimer) clearInterval(this.pendingPollTimer);
+    this.pendingPollTimer = undefined;
+    this.streamHealthy = false;
+    this.ready = false;
+    this.readinessKnown = false;
+    if (eventStreamTask && this.eventHandlerContext.getStore() !== true) {
+      await eventStreamTask;
+      if (this.eventStreamTask === eventStreamTask) {
+        this.eventStreamTask = undefined;
+      }
+    }
+    if (this.eventHandlerContext.getStore() !== true) {
+      await Promise.allSettled([...this.activeHandlers]);
+      if (this.pendingDrainTask) await Promise.allSettled([this.pendingDrainTask]);
+      await this.messageSequence;
+    }
+    try {
+      await this.request<HealthResponse>('POST', '/v1/stop');
+    } catch (error) {
+      logger.warn({ error }, 'Whatsmeow daemon stop request failed');
+    }
+    if (this.daemonProcess) {
+      this.daemonProcess.kill('SIGTERM');
+      this.daemonProcess = undefined;
+    }
+  }
+
+  async requestPairingCode(phoneNumber?: string, showNotification?: boolean): Promise<TransportPairingCode> {
+    if (this.spawnDaemon) {
+      await this.ensureDaemon();
+    }
+    const code = await this.request<PairingCodeResponse>('POST', '/v1/pairing-code', {
+      phoneNumber: normalizePairingPhoneNumber(phoneNumber || this.config.WA_PAIRING_PHONE_NUMBER),
+      showNotification: showNotification ?? this.config.WA_PAIRING_CODE_SHOW_NOTIFICATION
+    });
+    await this.emitPairingCode(code.code);
+    return acceptedPairingCode(code.code, 'whatsmeow-rpc:/v1/pairing-code');
+  }
+
+  async unpair(): Promise<void> {
+    const health = await this.request<HealthResponse>(
+      'GET',
+      '/v1/health',
+      undefined,
+      WHATSMEOW_HEALTH_REQUEST_TIMEOUT_MS
+    );
+    const botWid = platformBotWidFromUserJid(health.userJid);
+    if (!health.ready || !botWid) {
+      this.ready = false;
+      this.readinessKnown = true;
+      return;
+    }
+    await this.request<HealthResponse>('POST', '/v1/unpair');
+    this.ready = false;
+    this.readinessKnown = true;
+  }
+
+  async getTransportStatus(): Promise<TransportStatusSnapshot> {
+    try {
+      const health = await this.request<HealthResponse>(
+        'GET',
+        '/v1/health',
+        undefined,
+        WHATSMEOW_HEALTH_REQUEST_TIMEOUT_MS
+      );
+      const userWid = platformBotWidFromUserJid(health.userJid);
+      const ready = health.ready && Boolean(userWid) && (!this.eventAbortController || this.streamHealthy) && !this.streamHalted;
+      this.readinessKnown = true;
+      this.ready = ready;
+      const message = ready
+        ? undefined
+        : health.connected
+          ? this.streamHalted || (this.eventAbortController && !this.streamHealthy)
+            ? 'Whatsmeow event stream is stalled or disconnected.'
+            : 'Whatsmeow daemon is connected but not paired yet.'
+          : 'Whatsmeow daemon is not connected.';
+      return {
+        mode: 'hybrid',
+        ...(ready ? { activeProviderId: 'whatsmeow' as const } : {}),
+        fallbackActive: false,
+        ...(message ? { fallbackReason: message } : {}),
+        components: [
+          {
+            providerId: 'whatsmeow',
+            role: 'primary',
+            ready,
+            connected: health.connected,
+            state: ready ? 'ready' : health.connected ? 'starting' : 'disconnected',
+            ...(health.ingestionHealthy !== undefined ? { ingestion: {
+              healthy: health.ingestionHealthy,
+              failureCount: health.ingestionFailureCount ?? 0,
+              ...(health.lastIngestionFailureAt ? { lastFailureAt: health.lastIngestionFailureAt } : {})
+            } } : {}),
+            ...((health.lastConnectedAt || health.lastCallbackAt) ? { connectionEvidence: {
+              ...(health.lastConnectedAt ? { lastConnectedAt: health.lastConnectedAt } : {}),
+              ...(health.lastCallbackAt ? { lastCallbackAt: health.lastCallbackAt } : {})
+            } } : {}),
+            ...(userWid ? { userWid } : {}),
+            ...(message ? { message } : {})
+          }
+        ]
+      };
+    } catch (error) {
+      this.ready = false;
+      this.readinessKnown = true;
+      const message = error instanceof Error ? error.message : String(error);
+      return {
+        mode: 'hybrid',
+        fallbackActive: false,
+        fallbackReason: message,
+        components: [
+          {
+            providerId: 'whatsmeow',
+            role: 'primary',
+            ready: false,
+            connected: false,
+            state: 'unavailable',
+            message
+          }
+        ]
+      };
+    }
+  }
+
+  async getCurrentBotWid(): Promise<string> {
+    const health = await this.request<HealthResponse>(
+      'GET',
+      '/v1/health',
+      undefined,
+      WHATSMEOW_HEALTH_REQUEST_TIMEOUT_MS
+    );
+    const botWid = platformBotWidFromUserJid(health.userJid);
+    if (!botWid) {
+      throw new Error('Whatsmeow daemon is not paired yet.');
+    }
+    return botWid;
+  }
+
+  async sendText(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult> {
+    let result: OutboundSendResult | undefined;
+    const chunks = splitTemplateTransportText(text, options);
+    for (const [index, chunk] of chunks.entries()) {
+      const chunkKey = chunks.length > 1
+        ? transportIdempotencyKeyForPart(options?.idempotencyKey, `chunk:${index}`)
+        : options?.idempotencyKey;
+      const chunkOptions = chunkKey && chunkKey !== options?.idempotencyKey
+        ? { ...chunk.options, idempotencyKey: chunkKey }
+        : chunk.options;
+      result = await this.sendWithPrivateDeliveryFallback({
+        operation: 'sendText',
+        requestedChatId: chatId,
+        options: chunkOptions,
+        send: (targetChatId, sendOptions) => this.sendTextOnce(targetChatId, chunk.text, sendOptions),
+        fallbackSend: (fallback, sendOptions) => this.sendTextOnce(
+          fallback.chatId,
+          formatPrivateDeliveryFallbackText(chunk.text, fallback.mentionedWids),
+          {
+            ...sendOptions,
+            mentionedWids: [...new Set([...(sendOptions?.mentionedWids ?? []), ...fallback.mentionedWids])],
+            quotePolicy: fallback.quotePolicy,
+            quotedMessageId: fallback.quotedMessageId,
+            waitForServerAck: sendOptions?.waitForServerAck ?? true,
+            privateDeliveryFallback: undefined
+          }
+        )
+      });
+    }
+    return result ?? {};
+  }
+
+  sendPoll(chatId: string, question: string, options: string[], config?: SendPollConfig): Promise<OutboundSendResult> {
+    const content = preparePollContent(question, options);
+    const addressingOptions = config?.requiredRemoteChatId
+      ? { requiredRemoteChatId: config.requiredRemoteChatId }
+      : undefined;
+    return this.sendWithPrivateAddressing('sendPoll', chatId, addressingOptions, (targetChatId) =>
+      this.request<OutboundSendResult>('POST', '/v1/send/poll', {
+        chatId: targetChatId,
+        question: content.question,
+        options: content.options,
+        ...(config?.idempotencyKey ? { idempotencyKey: config.idempotencyKey } : {}),
+        ...(config?.historyHoldOwner !== undefined ? { historyHoldOwner: config.historyHoldOwner } : {}),
+        ...(config?.notAfter ? { notAfter: config.notAfter.toISOString() } : {}),
+        allowMultipleAnswers: Boolean(config?.allowMultipleAnswers)
+      }, 30000, true)
+    );
+  }
+
+  async getPollSendReceipt(
+    chatId: string,
+    idempotencyKey: string,
+    _options?: PollSendReceiptOptions
+  ): Promise<PollSendReceipt> {
+    const params = new URLSearchParams({ chatId, idempotencyKey });
+    const receipt = await this.request<PollSendReceipt>(
+      'GET',
+      `/v1/send/poll/receipt?${params.toString()}`
+    );
+    if (!['found', 'absent', 'unknown'].includes(receipt.status) || receipt.providerId !== 'whatsmeow') {
+      throw new Error('Whatsmeow returned an invalid outbound poll receipt.');
+    }
+    if (receipt.status === 'found' && (!receipt.messageId || !receipt.acceptedAt)) {
+      throw new Error('Whatsmeow returned an incomplete accepted poll receipt.');
+    }
+    return receipt;
+  }
+
+  async releasePollSendReceipt(
+    chatId: string,
+    idempotencyKey: string,
+    historyHoldOwner: string,
+    _options?: PollSendReceiptOptions
+  ): Promise<boolean> {
+    await this.ensureDaemon();
+    const params = new URLSearchParams({ chatId, idempotencyKey, historyHoldOwner });
+    const response = await this.request<{ released?: unknown }>(
+      'DELETE',
+      `/v1/send/poll/receipt?${params.toString()}`
+    );
+    if (typeof response.released !== 'boolean') {
+      throw new Error('Whatsmeow returned an invalid outbound poll receipt release result.');
+    }
+    return response.released;
+  }
+
+  async releasePollSendReceiptsByOwner(
+    historyHoldOwner: string,
+    _options?: PollSendReceiptOptions
+  ): Promise<number> {
+    await this.ensureDaemon();
+    const params = new URLSearchParams({ historyHoldOwner });
+    const response = await this.request<{ released?: unknown }>(
+      'DELETE',
+      `/v1/send/poll/receipts?${params.toString()}`
+    );
+    if (!Number.isSafeInteger(response.released) || Number(response.released) < 0) {
+      throw new Error('Whatsmeow returned an invalid owner-wide poll receipt release result.');
+    }
+    return Number(response.released);
+  }
+
+  async reactivatePollSendHistoryOwner(
+    historyHoldOwner: string,
+    _options?: PollSendReceiptOptions
+  ): Promise<boolean> {
+    await this.ensureDaemon();
+    const response = await this.request<{ reactivated?: unknown }>(
+      'POST',
+      '/v1/send/poll/history-owner/reactivate',
+      { historyHoldOwner }
+    );
+    if (typeof response.reactivated !== 'boolean') {
+      throw new Error('Whatsmeow returned an invalid poll history owner reactivation result.');
+    }
+    return response.reactivated;
+  }
+
+  getPrivateProbeStatuses(): Promise<TransportPrivateProbeHealthReport> {
+    return this.unsupported('getPrivateProbeStatuses');
+  }
+
+  async getPollVotes(
+    pollWaMsgId: string,
+    options?: PollVoteReadbackOptions
+  ): Promise<PollVoteReadback> {
+    const asOfQuery = options?.asOf
+      ? `?asOf=${encodeURIComponent(options.asOf.toISOString())}`
+      : '';
+    const readback = await this.request<RpcPollVoteReadback>(
+      'GET',
+      `/v1/polls/${encodeURIComponent(pollWaMsgId)}/votes${asOfQuery}`
+    );
+    return {
+      pollWaMsgId: readback.pollWaMsgId,
+      coverage: readback.coverage,
+      source: readback.source,
+      ...(readback.reason ? { reason: readback.reason } : {}),
+      ...(readback.completeThrough
+        ? { completeThrough: parseRpcDate(readback.completeThrough, 'poll readback completeThrough') }
+        : {}),
+      votes: Array.isArray(readback.votes) ? readback.votes.map(normalizeRpcPollVoteSnapshot) : []
+    };
+  }
+
+  async deleteArchiveShadows(input: ArchiveShadowDeleteInput): Promise<ArchiveShadowMutationResult> {
+    const messageIds = uniqueStrings(input.messageIds ?? []);
+    const chatIds = uniqueStrings(input.chatIds ?? []);
+    if (messageIds.length + chatIds.length > MAX_ARCHIVE_SHADOW_MUTATION_BATCH) {
+      throw new Error(
+        `Archive shadow deletion is limited to ${MAX_ARCHIVE_SHADOW_MUTATION_BATCH} selectors per request.`
+      );
+    }
+    if (messageIds.length === 0 && chatIds.length === 0) {
+      return { deleted: 0, pollCreations: 0, objectStateEvents: 0 };
+    }
+    return this.request<ArchiveShadowMutationResult>('POST', '/v1/archive-shadows/delete', {
+      messageIds,
+      chatIds
+    });
+  }
+
+  pruneArchiveShadows(
+    before: Date,
+    limit = MAX_ARCHIVE_SHADOW_MUTATION_BATCH
+  ): Promise<ArchiveShadowMutationResult> {
+    if (!Number.isFinite(before.getTime())) {
+      return Promise.reject(new Error('Archive shadow prune cutoff must be a valid date.'));
+    }
+    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_ARCHIVE_SHADOW_MUTATION_BATCH) {
+      return Promise.reject(new Error(
+        `Archive shadow prune limit must be between 1 and ${MAX_ARCHIVE_SHADOW_MUTATION_BATCH}.`
+      ));
+    }
+    return this.request<ArchiveShadowMutationResult>('POST', '/v1/archive-shadows/prune', {
+      before: before.toISOString(),
+      limit
+    });
+  }
+
+  async syncChatHistory(chatId: string): Promise<boolean> {
+    const response = await this.requestChatHistorySync(chatId);
+    return response.started;
+  }
+
+  async prepareChatHistoryForArchive(chatId: string, options: ChatHistoryPreparationOptions = {}): Promise<ChatHistoryPreparationResult> {
+    let historySync: ChatHistoryPreparationResult['historySync'];
+    if (options.syncHistory !== false) {
+      try {
+        const response = await this.requestChatHistorySync(chatId, options.syncMessageCount, options.oldestMessage);
+        historySync = {
+          requested: response.requested,
+          started: response.started,
+          ...(response.error ? { error: response.error } : {})
+        };
+        if (response.started) {
+          await delay(normalizeHistoryPreparationWaitMs(options.syncWaitMs));
+        }
+      } catch (error) {
+        historySync = {
+          requested: true,
+          started: false,
+          error: errorMessage(error)
+        };
+      }
+    }
+    return {
+      chatId,
+      ...(historySync ? { historySync } : {})
+    };
+  }
+
+  async getChatMessages(chatId: string, options: ChatMessageFetchOptions = {}): Promise<NormalizedMessage[]> {
+    const response = await this.requestChatHistoryArchiveReadback(chatId, options, false);
+    return response.messages;
+  }
+
+  async getChatHistoryForArchive(
+    chatId: string,
+    options: ChatMessageFetchOptions = {}
+  ): Promise<ChatHistoryArchiveReadback> {
+    return this.requestChatHistoryArchiveReadback(chatId, options, true);
+  }
+
+  async getPendingObjectStateUpdates(limit = MAX_ARCHIVE_SHADOW_MUTATION_BATCH): Promise<ObjectStateEventReadback> {
+    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_ARCHIVE_SHADOW_MUTATION_BATCH) {
+      throw new Error(
+        `Object state recovery limit must be between 1 and ${MAX_ARCHIVE_SHADOW_MUTATION_BATCH}.`
+      );
+    }
+    const response = await this.request<ObjectStateEventsResponse>(
+      'GET',
+      `/v1/object-state/pending?limit=${limit}`
+    );
+    return normalizeObjectStateEventReadback(response);
+  }
+
+  async acknowledgeObjectStateUpdates(sourceWaMsgIds: string[]): Promise<ObjectStateEventMutationResult> {
+    const normalized = [...new Set(sourceWaMsgIds.map((value) => value.trim()).filter(Boolean))];
+    if (normalized.length > MAX_ARCHIVE_SHADOW_MUTATION_BATCH) {
+      throw new Error(
+        `Object state acknowledgement is limited to ${MAX_ARCHIVE_SHADOW_MUTATION_BATCH} messages per request.`
+      );
+    }
+    if (normalized.length === 0) {
+      return { deleted: 0 };
+    }
+    return this.request<ObjectStateEventMutationResult>('POST', '/v1/object-state/ack', {
+      sourceWaMsgIds: normalized
+    });
+  }
+
+  private async requestChatHistoryArchiveReadback(
+    chatId: string,
+    options: ChatMessageFetchOptions,
+    includeObjectState: boolean
+  ): Promise<ChatHistoryArchiveReadback> {
+    const params = new URLSearchParams();
+    if (options.limit !== undefined) {
+      params.set('limit', String(Math.max(0, Math.floor(options.limit))));
+    }
+    if (options.fromMe !== undefined) {
+      params.set('fromMe', String(options.fromMe));
+    }
+    const encodedParams = params.toString();
+    const query = encodedParams ? `?${encodedParams}` : '';
+    const resource = includeObjectState ? 'archive-history' : 'messages';
+    const response = await this.request<ChatMessagesResponse>(
+      'GET',
+      `/v1/chats/${encodeURIComponent(chatId)}/${resource}${query}`
+    );
+    const messages = response.messages
+      .map((message) => normalizeRpcMessage(message, chatId))
+      .sort((left, right) => left.timestamp.getTime() - right.timestamp.getTime());
+    return { messages, ...normalizeObjectStateEventReadback(response) };
+  }
+
+  async getQuotedMessageChain(message: NormalizedMessage, options: QuotedMessageChainOptions = {}): Promise<NormalizedMessage[]> {
+    const maxDepth = Math.max(0, Math.floor(options.maxDepth ?? 6));
+    if (!message.replyTo?.messageId || maxDepth === 0) {
+      return [];
+    }
+    let messages = await this.getChatMessages(message.chatId, {
+      limit: options.fetchLimit ?? 80
+    });
+    let chain = quotedMessageChainFromMessages(message, messages, maxDepth);
+    if (chain.length === 0 && options.syncIfMissing) {
+      await this.syncChatHistory(message.chatId).catch((error) => {
+        logger.debug({ error, chatId: message.chatId }, 'Unable to sync chat history before whatsmeow quoted chain fallback');
+        return false;
+      });
+      messages = await this.getChatMessages(message.chatId, {
+        limit: options.fetchLimit ?? 80
+      });
+      chain = quotedMessageChainFromMessages(message, messages, maxDepth);
+    }
+    return chain;
+  }
+
+  async sendMedia(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult> {
+    const dataBase64 = (await loadTransportFileBuffer(file, {
+      operation: 'sendMedia',
+      maxBytes: NODE_BASE64_MAX_INPUT_BYTES
+    })).toString('base64');
+    return this.sendWithPrivateDeliveryFallback({
+      operation: 'sendMedia',
+      requestedChatId: chatId,
+      options,
+      send: (targetChatId, sendOptions) => this.sendMediaOnce('/v1/send/media', targetChatId, file, dataBase64, sendOptions),
+      ...(!options?.caption ? { fallbackNotice: (fallback, sendOptions) => this.sendTextOnce(
+        fallback.chatId,
+        formatPrivateDeliveryFallbackText('', fallback.mentionedWids),
+        {
+          ...sendOptions,
+          mentionedWids: fallback.mentionedWids,
+          quotePolicy: fallback.quotePolicy,
+          quotedMessageId: fallback.quotedMessageId,
+          waitForServerAck: sendOptions?.waitForServerAck ?? true,
+          privateDeliveryFallback: undefined
+        }
+      ) } : {}),
+      fallbackSend: (fallback, sendOptions) => this.sendMediaOnce('/v1/send/media', fallback.chatId, file, dataBase64, {
+        ...sendOptions,
+        caption: options?.caption ? formatPrivateDeliveryFallbackText(options.caption, fallback.mentionedWids) : undefined,
+        mentionedWids: fallback.mentionedWids,
+        quotePolicy: fallback.quotePolicy,
+        quotedMessageId: fallback.quotedMessageId,
+        waitForServerAck: sendOptions?.waitForServerAck ?? true,
+        privateDeliveryFallback: undefined
+      })
+    });
+  }
+
+  async sendDocument(chatId: string, file: TransportFile, options?: SendDocumentOptions): Promise<OutboundSendResult> {
+    const dataBase64 = (await loadTransportFileBuffer(file, {
+      operation: 'sendDocument',
+      maxBytes: Math.min(OUTBOUND_DOCUMENT_MAX_BYTES, NODE_BASE64_MAX_INPUT_BYTES)
+    })).toString('base64');
+    return this.sendWithPrivateDeliveryFallback({
+      operation: 'sendDocument',
+      requestedChatId: chatId,
+      options,
+      send: (targetChatId, sendOptions) => this.sendMediaOnce('/v1/send/document', targetChatId, file, dataBase64, {
+        ...sendOptions,
+        forceDocument: true
+      }),
+      ...(!options?.caption ? { fallbackNotice: (fallback, sendOptions) => this.sendTextOnce(
+        fallback.chatId,
+        formatPrivateDeliveryFallbackText('', fallback.mentionedWids),
+        {
+          ...sendOptions,
+          mentionedWids: fallback.mentionedWids,
+          quotePolicy: fallback.quotePolicy,
+          quotedMessageId: fallback.quotedMessageId,
+          waitForServerAck: sendOptions?.waitForServerAck ?? true,
+          privateDeliveryFallback: undefined
+        }
+      ) } : {}),
+      fallbackSend: (fallback, sendOptions) => this.sendMediaOnce('/v1/send/document', fallback.chatId, file, dataBase64, {
+        ...sendOptions,
+        caption: options?.caption ? formatPrivateDeliveryFallbackText(options.caption, fallback.mentionedWids) : undefined,
+        mentionedWids: fallback.mentionedWids,
+        quotePolicy: fallback.quotePolicy,
+        quotedMessageId: fallback.quotedMessageId,
+        waitForServerAck: sendOptions?.waitForServerAck ?? true,
+        privateDeliveryFallback: undefined,
+        forceDocument: true
+      })
+    });
+  }
+
+  async downloadMedia(messageId: string): Promise<DownloadedMedia | null> {
+    const response = await this.request<DownloadedMediaResponse>('GET', `/v1/messages/${encodeURIComponent(messageId)}/media`);
+    if (!response.found || !response.dataBase64 || !response.mimeType) {
+      return null;
+    }
+    return {
+      ...(response.filename ? { filename: response.filename } : {}),
+      mimeType: response.mimeType,
+      buffer: Buffer.from(response.dataBase64, 'base64')
+    };
+  }
+
+  async downloadMediaToFile(
+    messageId: string,
+    destinationPath: string,
+    options: DownloadMediaToFileOptions = {}
+  ): Promise<DownloadMediaToFileResult> {
+    if (this.readinessKnown && !this.ready) {
+      throw new TransportProviderUnavailableError('whatsmeow', 'Whatsmeow daemon is connected but not paired yet.');
+    }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), MEDIA_FILE_DOWNLOAD_TIMEOUT_MS);
+    try {
+      const response = await this.fetchImpl(
+        `${this.baseUrl}/v1/messages/${encodeURIComponent(messageId)}/media-file`,
+        { method: 'GET', signal: controller.signal }
+      );
+      if (response.status === 404) {
+        return { ok: false, reason: 'not-found' };
+      }
+      if (!response.ok || !response.body) {
+        const detail = await response.text().catch(() => '');
+        throw new Error(
+          detail.trim() || `Whatsmeow media-file request failed with HTTP ${response.status}.`
+        );
+      }
+
+      const declaredSize = positiveIntegerHeader(response.headers.get('content-length'));
+      if (options.maxBytes !== undefined && declaredSize !== undefined && declaredSize > options.maxBytes) {
+        return { ok: false, reason: 'too-large', sizeBytes: declaredSize };
+      }
+
+      let sizeBytes = 0;
+      const limiter = new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+          sizeBytes += chunk.length;
+          if (options.maxBytes !== undefined && sizeBytes > options.maxBytes) {
+            callback(new MediaDownloadTooLargeError(sizeBytes));
+            return;
+          }
+          callback(null, chunk);
+        }
+      });
+      try {
+        await pipeline(
+          Readable.fromWeb(response.body as unknown as import('node:stream/web').ReadableStream),
+          limiter,
+          createWriteStream(destinationPath, { flags: 'wx' })
+        );
+      } catch (error) {
+        await rm(destinationPath, { force: true }).catch(() => undefined);
+        if (error instanceof MediaDownloadTooLargeError) {
+          return { ok: false, reason: 'too-large', sizeBytes: declaredSize ?? error.sizeBytes };
+        }
+        throw error;
+      }
+      return {
+        ok: true,
+        ...decodedMediaFilename(response.headers),
+        mimeType: response.headers.get('content-type')?.trim() || 'application/octet-stream',
+        sizeBytes
+      };
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  async downloadProfilePicture(wid: string): Promise<DownloadedMedia | null> {
+    const response = await this.request<DownloadedMediaResponse>(
+      'GET',
+      `/v1/contacts/${encodeURIComponent(wid)}/picture`
+    );
+    if (!response.found || !response.dataBase64 || !response.mimeType) {
+      return null;
+    }
+    return {
+      mimeType: response.mimeType,
+      buffer: Buffer.from(response.dataBase64, 'base64')
+    };
+  }
+
+  async deleteMessage(messageId: string): Promise<import('./transportTypes').MessageDeletionResult> {
+    await this.request<Record<string, unknown>>('POST', '/v1/messages/delete', { messageId });
+    return { status: 'submitted', provider: 'whatsmeow' };
+  }
+
+  async editMessage(messageId: string, text: string, options?: SendTextOptions): Promise<void> {
+    await this.postOk('/v1/messages/edit', { messageId, text,
+      mentionedWids: options?.mentionedWids, mentionAll: options?.mentionAll,
+      groupMentions: options?.groupMentions });
+  }
+
+  async pinMessage(messageId: string, durationSeconds: number): Promise<void> {
+    await this.postOk('/v1/messages/pin', { messageId, durationSeconds });
+  }
+
+  async unpinMessage(messageId: string): Promise<void> {
+    await this.postOk('/v1/messages/unpin', { messageId });
+  }
+
+  getContactAliases(wid: string): Promise<string[]> {
+    return this.request<string[]>('GET', `/v1/contact-aliases?wid=${encodeURIComponent(wid)}`);
+  }
+
+  getKnownGroups(): Promise<KnownGroup[]> {
+    return this.request<KnownGroup[]>('GET', '/v1/groups');
+  }
+
+  getCommunityLinkedGroups(parentCommunityJid: string): Promise<CommunityLinkedGroup[]> {
+    return this.request<CommunityLinkedGroup[]>('GET', `/v1/communities/${encodeURIComponent(parentCommunityJid)}/linked-groups`);
+  }
+
+  listCommunityGroupSuggestions(
+    _communityJid: string,
+    _joinedSubgroupHintJid: string
+  ): Promise<CommunityGroupSuggestion[]> {
+    return this.unsupported('listCommunityGroupSuggestions (owned by baileys)');
+  }
+
+  rejectCommunityGroupSuggestion(
+    _suggestion: CommunityGroupSuggestion,
+    _joinedSubgroupHintJid: string
+  ): Promise<CommunityGroupSuggestionRejectionResult> {
+    return this.unsupported('rejectCommunityGroupSuggestion (owned by baileys)');
+  }
+
+  async getKnownContacts(): Promise<KnownContact[]> {
+    const contacts = await this.request<KnownContactResponse[]>('GET', '/v1/contacts');
+    return contacts.map((contact) => ({
+      wid: contact.wid,
+      ...(contact.displayName ? { displayName: contact.displayName } : {})
+    }));
+  }
+
+  async getUserProfileNames(wids: string[]): Promise<WhatsAppUserProfileNames[]> {
+    const requestedWids = [...new Set(wids.map((wid) => wid.trim()).filter(Boolean))];
+    const profiles: UserProfileNamesResponse[] = [];
+    for (let offset = 0; offset < requestedWids.length; offset += 512) {
+      profiles.push(...await this.request<UserProfileNamesResponse[]>(
+        'POST',
+        '/v1/contacts/profile-names',
+        { wids: requestedWids.slice(offset, offset + 512) }
+      ));
+    }
+    return profiles.map((profile) => ({
+      wid: profile.wid,
+      ...(profile.pushName?.trim() ? { pushName: profile.pushName.trim() } : {}),
+      ...(profile.username?.trim() ? { username: profile.username.trim() } : {})
+    }));
+  }
+
+  async isKnownContact(wid: string): Promise<boolean> {
+    const response = await this.request<IsKnownContactResponse>('GET', `/v1/is-known-contact?wid=${encodeURIComponent(wid)}`);
+    return response.known;
+  }
+
+  async saveContactToAddressBook(wid: string, contactName: string): Promise<void> {
+    await this.postOk('/v1/contacts/save', { wid, contactName });
+  }
+
+  async setAccountDisplayName(displayName: string): Promise<void> {
+    await this.postOk('/v1/account/display-name', { displayName });
+  }
+
+  async createGroup(title: string, participantWids: string[], options?: CreateGroupOptions): Promise<CreatedGroup> {
+    const nativeMutationPacing = await this.nativeGroupMutationPolicy();
+    const response = await this.request<RpcCreatedGroupResponse>(
+      'POST',
+      '/v1/groups/create',
+      {
+        title,
+        participantWids,
+        messageTimer: options?.messageTimer,
+        autoSendInviteV4: options?.autoSendInviteV4,
+        memberAddMode: options?.memberAddMode,
+        membershipApprovalMode: options?.membershipApprovalMode,
+        isRestrict: options?.isRestrict,
+        isAnnounce: options?.isAnnounce,
+        nativeMutationPacing
+      },
+      nativeGroupMutationRequestTimeoutMs(
+        nativeMutationPacing,
+        1
+          + (options?.memberAddMode !== undefined ? 1 : 0)
+          + (options?.autoSendInviteV4 === false ? 0 : participantWids.length)
+      ),
+      false,
+      'createGroup'
+    );
+    const hasExplicitRateLimitObservation = response.rateLimitObservation !== undefined;
+    const created = normalizeSuccessfulRpcRateLimitObservation(
+      response,
+      'createGroup'
+    );
+    return hasExplicitRateLimitObservation
+      ? created
+      : observeCreatedGroupParticipantRateLimit(created, 'whatsmeow', 'createGroup');
+  }
+
+  createCommunitySubgroupCandidate(
+    _title: string,
+    _parentCommunityJid: string,
+    _creatorEvidence: GroupParticipantIdentityEvidence
+  ): Promise<CreatedCommunitySubgroupCandidate> {
+    return this.unsupported('createCommunitySubgroupCandidate (owned by baileys)');
+  }
+
+  async createCommunity(title: string, options?: CreateCommunityOptions): Promise<CreatedCommunity> {
+    const nativeMutationPacing = await this.nativeGroupMutationPolicy();
+    const response = await this.request<RpcCreatedCommunityResponse>(
+      'POST',
+      '/v1/communities/create',
+      {
+        title,
+        description: options?.description,
+        nativeMutationPacing
+      },
+      nativeGroupMutationRequestTimeoutMs(nativeMutationPacing, 2),
+      false,
+      'createCommunity'
+    );
+    return normalizeSuccessfulRpcRateLimitObservation(response, 'createCommunity');
+  }
+
+  deactivateCommunity(_chatId: string): Promise<void> {
+    // A w:g2 community-leave IQ can leave a membership, but it does not perform
+    // the owner-only deactivation workflow. Keep that feature gap in the Web
+    // private-probe adapter instead of advertising a misleading native method.
+    return this.unsupported('deactivateCommunity');
+  }
+
+  getGroupMetadataSnapshot(
+    chatId: string,
+    options: GroupControlReadOptions = {}
+  ): Promise<GroupMetadataSnapshot> {
+    return this.request<GroupMetadataSnapshot>(
+      'GET',
+      `/v1/groups/${encodeURIComponent(chatId)}/metadata`,
+      undefined,
+      WHATSMEOW_GROUP_READ_REQUEST_TIMEOUT_MS,
+      false,
+      undefined,
+      options.signal
+    );
+  }
+
+  getGroupParticipants(
+    chatId: string,
+    options: GroupControlReadOptions = {}
+  ): Promise<GroupParticipant[]> {
+    return this.request<GroupParticipant[]>(
+      'GET',
+      `/v1/groups/${encodeURIComponent(chatId)}/participants`,
+      undefined,
+      WHATSMEOW_GROUP_READ_REQUEST_TIMEOUT_MS,
+      false,
+      undefined,
+      options.signal
+    );
+  }
+
+  async getGroupParticipantSnapshot(
+    chatId: string,
+    options?: GroupParticipantSnapshotOptions
+  ): Promise<GroupParticipantSnapshot> {
+    const snapshot = await this.request<{
+      participants: GroupParticipant[];
+      providerId: string;
+      observedAt: string;
+      botWid: string;
+      metadata: GroupMetadataSnapshot;
+    }>(
+      'GET',
+      `/v1/groups/${encodeURIComponent(chatId)}/participant-snapshot`,
+      undefined,
+      WHATSMEOW_GROUP_READ_REQUEST_TIMEOUT_MS,
+      false,
+      undefined,
+      options?.signal
+    );
+    if (snapshot.providerId !== 'whatsmeow' || !snapshot.botWid.trim()
+      || !snapshot.metadata || snapshot.metadata.source !== 'whatsmeow.GetGroupInfo') {
+      throw new Error('Whatsmeow returned an invalid authoritative participant snapshot.');
+    }
+    return {
+      participants: Array.isArray(snapshot.participants) ? snapshot.participants : [],
+      providerId: snapshot.providerId,
+      observedAt: parseRpcDate(snapshot.observedAt, 'group participant snapshot observedAt'),
+      botWid: snapshot.botWid,
+      metadata: snapshot.metadata
+    };
+  }
+
+  getGroupCapabilities(
+    chatId: string,
+    options: GroupControlReadOptions = {}
+  ): Promise<GroupCapabilities> {
+    return this.request<GroupCapabilities>(
+      'GET',
+      `/v1/groups/${encodeURIComponent(chatId)}/capabilities`,
+      undefined,
+      WHATSMEOW_GROUP_READ_REQUEST_TIMEOUT_MS,
+      false,
+      undefined,
+      options.signal
+    );
+  }
+
+  canSendGroupHistoryBundle(_chatId: string): Promise<boolean> {
+    return this.unsupported('canSendGroupHistoryBundle');
+  }
+
+  async addParticipant(chatId: string, participantWid: string): Promise<AddParticipantResult> {
+    const nativeMutationPacing = await this.nativeGroupMutationPolicy();
+    const result = await this.request<{
+      participantWid?: string | undefined;
+      statusCode?: number | undefined;
+      message?: string | undefined;
+      isInviteV4Sent?: boolean | undefined;
+    }>(
+      'POST',
+      '/v1/groups/participants/add',
+      {
+        chatId,
+        participantWid,
+        autoSendInviteV4: true,
+        nativeMutationPacing
+      },
+      nativeGroupMutationRequestTimeoutMs(nativeMutationPacing, 2),
+      false,
+      'addParticipant'
+    );
+    const statusCode = result.statusCode ?? 200;
+    const isInviteV4Sent = result.isInviteV4Sent === true;
+    if (statusCode === 429) {
+      throw new TransportRateLimitError({
+        providerId: 'whatsmeow',
+        method: 'addParticipant',
+        source: 'provider',
+        outcome: 'rejected',
+        message: result.message || `WhatsApp rate-limited participant ${participantWid}.`
+      });
+    }
+    if (statusCode !== 200 && !isInviteV4Sent) {
+      throw new Error(result.message || `WhatsApp rejected participant ${participantWid} with status ${statusCode}.`);
+    }
+    return {
+      participantWid: result.participantWid || participantWid,
+      status: isInviteV4Sent ? 'invited' : 'added',
+      ...(result.statusCode !== undefined ? { statusCode: result.statusCode } : {}),
+      ...(result.message ? { message: result.message } : {}),
+      isInviteV4Sent
+    };
+  }
+
+  async claimRequiredGroupCreatorAdd(
+    chatId: string,
+    creatorEvidenceInput: GroupParticipantIdentityEvidence,
+    idempotencyKey: string,
+    mode: RequiredGroupCreatorAddClaimMode
+  ): Promise<RequiredGroupCreatorAddClaim> {
+    const creatorEvidence = groupParticipantIdentityEvidenceSchema.parse(creatorEvidenceInput);
+    const creatorIdentityId = creatorEvidence.identityId;
+    const providerWid = creatorEvidence.providerTargets.whatsmeow;
+    const claim = await this.request<unknown>(
+      'POST',
+      '/v1/groups/required-creator/claim',
+      { chatId, creatorIdentityId, providerWid, idempotencyKey, mode }
+    );
+    if (!isObjectRecord(claim) || typeof claim.status !== 'string') {
+      throw new Error('Whatsmeow returned an invalid required-creator claim result.');
+    }
+    const claimedIdentityId = optionalNonEmptyString(claim.creatorIdentityId);
+    const frozenProviderWid = optionalNonEmptyString(claim.providerWid);
+    if (claimedIdentityId && claimedIdentityId !== creatorIdentityId.trim()) {
+      throw new Error('Whatsmeow returned a required-creator claim for a mismatched identity principal.');
+    }
+    if (
+      claim.status === 'absent'
+      && claim.creatorIdentityId === undefined
+      && claim.providerWid === undefined
+      && claim.claimToken === undefined
+      && claim.result === undefined
+    ) {
+      return { status: 'absent' };
+    }
+    if (
+      claim.status === 'claimed_pre_execute'
+      && claimedIdentityId
+      && frozenProviderWid
+      && typeof claim.claimToken === 'string'
+      && claim.claimToken.trim()
+    ) {
+      return {
+        status: 'claimed_pre_execute',
+        creatorIdentityId: claimedIdentityId,
+        providerWid: frozenProviderWid,
+        claimToken: claim.claimToken
+      };
+    }
+    if (claim.status === 'completed' && frozenProviderWid) {
+      const result = normalizeRequiredGroupCreatorAddResult(claim.result);
+      if (
+        result.providerWid !== frozenProviderWid
+        || (claimedIdentityId && result.creatorIdentityId !== claimedIdentityId)
+        || (!claimedIdentityId && result.creatorIdentityId)
+      ) {
+        throw new Error('Whatsmeow returned a completed required-creator receipt with a mismatched principal.');
+      }
+      return {
+        status: 'completed',
+        ...(claimedIdentityId ? { creatorIdentityId: claimedIdentityId } : {}),
+        providerWid: frozenProviderWid,
+        result
+      };
+    }
+    if (
+      claim.status === 'executing_ambiguous'
+      && frozenProviderWid
+      && typeof claim.message === 'string'
+      && claim.message.trim()
+    ) {
+      return {
+        status: 'executing_ambiguous',
+        ...(claimedIdentityId ? { creatorIdentityId: claimedIdentityId } : {}),
+        providerWid: frozenProviderWid,
+        message: claim.message
+      };
+    }
+    throw new Error('Whatsmeow returned an invalid required-creator claim result.');
+  }
+
+  async addRequiredGroupCreatorOnce(
+    chatId: string,
+    creatorIdentityId: string,
+    providerWid: string,
+    idempotencyKey: string,
+    claimToken: string
+  ): Promise<RequiredGroupCreatorAddResult> {
+    const nativeMutationPacing = await this.nativeGroupMutationPolicy();
+    const result = await this.request<unknown>(
+      'POST',
+      '/v1/groups/required-creator/add-once',
+      {
+        chatId,
+        creatorIdentityId,
+        providerWid,
+        idempotencyKey,
+        claimToken,
+        nativeMutationPacing
+      },
+      nativeGroupMutationRequestTimeoutMs(nativeMutationPacing, 2),
+      false,
+      'addRequiredGroupCreatorOnce'
+    );
+    const normalized = normalizeRequiredGroupCreatorAddResult(result);
+    if (
+      normalized.creatorIdentityId !== creatorIdentityId.trim()
+      || normalized.providerWid !== providerWid.trim()
+    ) {
+      throw new Error('Whatsmeow returned a required-creator result for a mismatched principal.');
+    }
+    return normalized;
+  }
+
+  addParticipantsWithHistory(_chatId: string, _participantWids: string[], _options: AddParticipantsWithHistoryOptions): Promise<AddParticipantsWithHistoryResult> {
+    return this.unsupported('addParticipantsWithHistory');
+  }
+
+  async removeParticipant(chatId: string, participantWid: string): Promise<void> {
+    await this.postOk(
+      '/v1/groups/participants/remove',
+      { chatId, participantWid },
+      'removeParticipant'
+    );
+  }
+
+  async promoteParticipant(chatId: string, participantWid: string): Promise<void> {
+    await this.postOk(
+      '/v1/groups/participants/promote',
+      { chatId, participantWid },
+      'promoteParticipant'
+    );
+  }
+
+  async demoteParticipant(chatId: string, participantWid: string): Promise<void> {
+    await this.postOk(
+      '/v1/groups/participants/demote',
+      { chatId, participantWid },
+      'demoteParticipant'
+    );
+  }
+
+  setGroupMemberTag(_chatId: string, _tag: string): Promise<void> {
+    return this.unsupported('setGroupMemberTag');
+  }
+
+  async approveMembershipRequest(chatId: string, participantWid: string): Promise<void> {
+    await this.postOk(
+      '/v1/groups/membership/approve',
+      { chatId, participantWid },
+      'approveMembershipRequest'
+    );
+  }
+
+  async rejectMembershipRequest(chatId: string, participantWid: string): Promise<void> {
+    await this.postOk(
+      '/v1/groups/membership/reject',
+      { chatId, participantWid },
+      'rejectMembershipRequest'
+    );
+  }
+
+  async setGroupMessagesAdminsOnly(chatId: string, enabled: boolean): Promise<void> {
+    await this.postOk('/v1/groups/messages-admins-only', { chatId, enabled }, 'setGroupMessagesAdminsOnly');
+  }
+
+  async setGroupInfoAdminsOnly(chatId: string, enabled: boolean): Promise<void> {
+    await this.postOk('/v1/groups/info-admins-only', { chatId, enabled }, 'setGroupInfoAdminsOnly');
+  }
+
+  async setGroupAddMembersAdminsOnly(chatId: string, enabled: boolean): Promise<void> {
+    await this.postOk('/v1/groups/add-members-admins-only', { chatId, enabled }, 'setGroupAddMembersAdminsOnly');
+  }
+
+  async setGroupMembershipApprovalMode(chatId: string, enabled: boolean): Promise<void> {
+    await this.postOk('/v1/groups/membership-approval', { chatId, enabled }, 'setGroupMembershipApprovalMode');
+  }
+
+  async setGroupDisappearingMessages(chatId: string, durationSeconds: number): Promise<void> {
+    await this.postOk('/v1/groups/disappearing-messages', { chatId, durationSeconds }, 'setGroupDisappearingMessages');
+  }
+
+  async reconcileGroupSettings(
+    chatId: string,
+    settings: GroupSettingsPatch
+  ): Promise<GroupSettingsReconciliationResult> {
+    const nativeMutationPacing = await this.nativeGroupMutationPolicy();
+    return this.request<GroupSettingsReconciliationResult>(
+      'POST',
+      '/v1/groups/settings/reconcile',
+      { chatId, settings, nativeMutationPacing },
+      nativeGroupMutationRequestTimeoutMs(
+        nativeMutationPacing,
+        Object.values(settings).filter((value) => value !== undefined).length
+      ),
+      false,
+      'reconcileGroupSettings'
+    );
+  }
+
+  setGroupReportToAdminMode(_chatId: string, _enabled: boolean): Promise<void> {
+    return this.unsupported('setGroupReportToAdminMode');
+  }
+
+  setCommunityMemberAddEveryoneAllowed(_chatId: string, _enabled: boolean): Promise<void> {
+    return this.unsupported('setCommunityMemberAddEveryoneAllowed');
+  }
+
+  setCommunityGroupCreateEveryoneAllowed(_chatId: string, _enabled: boolean): Promise<void> {
+    return this.unsupported('setCommunityGroupCreateEveryoneAllowed');
+  }
+
+  async setGroupSubject(chatId: string, subject: string): Promise<void> {
+    await this.postOk('/v1/groups/subject', { chatId, text: subject }, 'setGroupSubject');
+  }
+
+  async setGroupDescription(chatId: string, description: string): Promise<void> {
+    await this.postOk('/v1/groups/description', { chatId, text: description }, 'setGroupDescription');
+  }
+
+  async setGroupPicture(chatId: string, file: TransportFile): Promise<void> {
+    const buffer = await loadTransportFileBuffer(file, {
+      operation: 'setGroupPicture',
+      maxBytes: NODE_BASE64_MAX_INPUT_BYTES
+    });
+    await this.postOk('/v1/groups/picture', {
+      chatId,
+      filename: file.filename,
+      mimeType: whatsappOutboundMimeType(file.mimeType),
+      dataBase64: buffer.toString('base64')
+    }, 'setGroupPicture');
+  }
+
+  async deleteGroupPicture(chatId: string): Promise<void> {
+    await this.postOk('/v1/groups/delete-picture', { chatId }, 'deleteGroupPicture');
+  }
+
+  async getGroupInviteCode(chatId: string): Promise<string | null> {
+    const response = await this.request<InviteCodeResponse>(
+      'POST',
+      '/v1/groups/invite-code',
+      { chatId },
+      30000,
+      false,
+      'getGroupInviteCode'
+    );
+    return response.code;
+  }
+
+  async revokeGroupInvite(chatId: string): Promise<string | null> {
+    const response = await this.request<InviteCodeResponse>(
+      'POST',
+      '/v1/groups/revoke-invite',
+      { chatId },
+      30000,
+      false,
+      'revokeGroupInvite'
+    );
+    return response.code;
+  }
+
+  linkCommunityGroup(
+    _childGroupJid: string,
+    _parentCommunityJid: string,
+    _expectedParticipantEvidence?: readonly GroupParticipantIdentityEvidence[],
+    _pendingInviteV4ProviderEvidence?: readonly PendingInviteV4ProviderEvidence[]
+  ): Promise<void> {
+    return this.unsupported('linkCommunityGroup (owned by baileys)');
+  }
+
+  probeCommunitySubgroupLink(
+    _childGroupJid: string,
+    _parentCommunityJid: string,
+    _expectedParticipantEvidence?: readonly GroupParticipantIdentityEvidence[]
+  ): Promise<CommunitySubgroupLinkProbe> {
+    return this.unsupported('probeCommunitySubgroupLink (owned by baileys)');
+  }
+
+  rearmNeverAttemptedCommunitySubgroupLink(
+    _childGroupJid: string,
+    _parentCommunityJid: string
+  ): Promise<CommunitySubgroupLinkRearmResult> {
+    return this.unsupported('rearmNeverAttemptedCommunitySubgroupLink (owned by baileys)');
+  }
+
+  clearCommunityPendingInviteV4Participants(
+    _childGroupJid: string,
+    _participantEvidence: readonly GroupParticipantIdentityEvidence[]
+  ): Promise<CommunityPendingInviteV4ClearResult> {
+    return this.unsupported('clearCommunityPendingInviteV4Participants (owned by baileys)');
+  }
+
+  unlinkCommunityGroup(_childGroupJid: string, _parentCommunityJid: string): Promise<void> {
+    return this.unsupported('unlinkCommunityGroup (owned by baileys)');
+  }
+
+  async leaveGroup(chatId: string): Promise<void> {
+    await this.postOk('/v1/groups/leave', { chatId }, 'leaveGroup');
+  }
+
+  deleteChat(_chatId: string): Promise<boolean> {
+    return this.unsupported('deleteChat');
+  }
+
+  sendScheduledEvent(_chatId: string, _event: ScheduledEventInput): Promise<OutboundSendResult | null> {
+    return this.unsupported('sendScheduledEvent');
+  }
+
+  private sendTextOnce(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult> {
+    return this.request<OutboundSendResult>('POST', '/v1/send/text', {
+      chatId,
+      text,
+      ...rpcSendContext(options),
+      ...(options?.urlPreview && text.includes(options.urlPreview.url) ? { urlPreview: options.urlPreview } : {}),
+      ...(options?.sensitiveContent ? { sensitiveContent: options.sensitiveContent } : {}),
+      ...(options?.quotedMessageText ? { quotedMessageText: options.quotedMessageText } : {}),
+      ...(options?.notAfter ? { notAfter: options.notAfter.toISOString() } : {})
+    }, normalizeOutboundRequestTimeout(options?.requestTimeoutMs), true);
+  }
+
+  private sendMediaOnce(
+    path: '/v1/send/media' | '/v1/send/document',
+    chatId: string,
+    file: TransportFile,
+    dataBase64: string,
+    options?: WhatsmeowMediaSendOptions
+  ): Promise<OutboundSendResult> {
+    return this.request<OutboundSendResult>('POST', path, {
+      chatId,
+      filename: file.filename,
+      mimeType: whatsappOutboundMimeType(file.mimeType),
+      dataBase64,
+      caption: options?.caption,
+      forceDocument: options?.forceDocument,
+      ...rpcSendContext(options)
+    }, 30000, true);
+  }
+
+  private async sendWithPrivateDeliveryFallback(input: SendWithPrivateDeliveryFallbackInput): Promise<OutboundSendResult> {
+    try {
+      return await this.sendWithPrivateAddressing(input.operation, input.requestedChatId, input.options, input.send);
+    } catch (error) {
+      if (isTransportProviderUnavailableError(error)) {
+        throw error;
+      }
+      if (!isPrivateAddressUnavailableTransportError(error)) {
+        throw error;
+      }
+      const fallback = normalizePrivateDeliveryFallback(input.options?.privateDeliveryFallback);
+      if (!fallback || !isPrivateWid(input.requestedChatId)) {
+        throw error;
+      }
+      const fallbackOptions = fallbackVerifyOptions(input.options);
+      if (input.fallbackNotice) {
+        await this.sendWithPrivateAddressing(`${input.operation}.fallbackNotice`, fallback.chatId, fallbackOptions, (targetChatId, sendOptions) =>
+          input.fallbackNotice?.({ ...fallback, chatId: targetChatId }, sendOptions) ?? Promise.resolve({})
+        );
+      }
+      const fallbackResult = await this.sendWithPrivateAddressing(input.operation, fallback.chatId, fallbackOptions, (targetChatId, sendOptions) =>
+        input.fallbackSend({ ...fallback, chatId: targetChatId }, sendOptions)
+      );
+      return {
+        ...fallbackResult,
+        privateDeliveryFallback: {
+          ...fallback,
+          reason: errorMessage(error)
+        }
+      };
+    }
+  }
+
+  private async sendWithPrivateAddressing(
+    operation: string,
+    requestedChatId: string,
+    options: SendTextOptions | undefined,
+    send: (targetChatId: string, options: SendTextOptions | undefined) => Promise<OutboundSendResult>
+  ): Promise<OutboundSendResult> {
+    if (options?.requiredRemoteChatId && options.requiredRemoteChatId !== requestedChatId) {
+      throw new TransportDeliveryError(
+        `Pinned outbound address ${options.requiredRemoteChatId} does not match requested address ${requestedChatId}.`,
+        'not_sent',
+        'private_address_unavailable'
+      );
+    }
+    const candidate: PrivateOutboundCandidate = {
+      addressMode: addressModeForWid(requestedChatId),
+      chatId: requestedChatId
+    };
+    const attempts: OutboundSendAttempt[] = [];
+    let lastError: unknown;
+    let result: OutboundSendResult | undefined;
+    try {
+      result = await send(candidate.chatId, options);
+      const verified = verifyOutboundSendResult(operation, candidate.chatId, result, options);
+      attempts.push({ ...outboundAttemptFieldsFromResult(verified), ...candidate });
+      return withPrivateSendMetadata(verified, candidate, attempts, requestedChatId);
+    } catch (error) {
+      if (isTransportProviderUnavailableError(error)) throw error;
+      lastError = error;
+      attempts.push({ ...candidate, ...outboundAttemptFieldsFromResult(result), error: errorMessage(error) });
+      if (error instanceof TransportDeliveryError && error.code === 'poll_content_invalid') throw error;
+      if (!isDefinitelyNotSentTransportError(error)) {
+        if (error instanceof TransportDeliveryError) throw error;
+        throw deliveryUnknownError(privateDeliveryFailureMessage(operation, requestedChatId, attempts, error), error);
+      }
+    }
+
+    const message = privateDeliveryFailureMessage(operation, requestedChatId, attempts, lastError);
+    if (isPrivateWid(requestedChatId)) {
+      throw new TransportDeliveryError(message, 'not_sent', 'private_address_unavailable', { cause: lastError });
+    }
+    if (lastError instanceof TransportDeliveryError) {
+      throw lastError;
+    }
+    throw new TransportDeliveryError(message, 'not_sent', 'http_client_rejected', { cause: lastError });
+  }
+
+  private async ensureDaemon(): Promise<void> {
+    if (await this.isDaemonHealthy()) {
+      return;
+    }
+    if (!this.spawnDaemon) {
+      throw new Error(`Whatsmeow daemon is not reachable at ${this.baseUrl}.`);
+    }
+    this.daemonProcess = spawn(this.command, [], {
+      env: {
+        ...process.env,
+        DATABASE_URL: this.config.DATABASE_URL,
+        WABP_WHATSMEOW_ADDR: listenAddressFromBaseUrl(this.baseUrl),
+        WABP_WHATSMEOW_STORE_DSN: whatsmeowStoreDsn(this.config)
+      },
+      stdio: 'pipe'
+    });
+    this.daemonProcess.stdout.on('data', (chunk) => {
+      logger.info({ message: chunk.toString('utf8').trim() }, 'Whatsmeow daemon stdout');
+    });
+    this.daemonProcess.stderr.on('data', (chunk) => {
+      logger.warn({ message: chunk.toString('utf8').trim() }, 'Whatsmeow daemon stderr');
+    });
+    this.daemonProcess.once('exit', (code, signal) => {
+      logger.warn({ code, signal }, 'Whatsmeow daemon exited');
+      this.daemonProcess = undefined;
+    });
+    await this.waitForDaemon();
+  }
+
+  private async isDaemonHealthy(): Promise<boolean> {
+    try {
+      const health = await this.request<HealthResponse>('GET', '/v1/health', undefined, 500);
+      return health.providerId === 'whatsmeow';
+    } catch {
+      return false;
+    }
+  }
+
+  private async waitForDaemon(): Promise<void> {
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      if (await this.isDaemonHealthy()) {
+        return;
+      }
+      await delay(100);
+    }
+    throw new Error(`Whatsmeow daemon did not become ready at ${this.baseUrl}.`);
+  }
+
+  private async startEventStream(): Promise<void> {
+    this.eventAbortController?.abort();
+    if (this.eventStreamTask) {
+      await this.eventStreamTask;
+      this.eventStreamTask = undefined;
+    }
+    const controller = new AbortController();
+    this.eventAbortController = controller;
+    let connected = false;
+    let resolveConnected: (() => void) | undefined;
+    const firstConnection = new Promise<void>((resolve) => {
+      resolveConnected = resolve;
+    });
+    const eventStreamTask = this.consumeEventStreamLoop(controller, () => {
+      if (connected) {
+        return;
+      }
+      connected = true;
+      resolveConnected?.();
+    });
+    this.eventStreamTask = eventStreamTask;
+    void eventStreamTask.then(
+      () => {
+        if (this.eventStreamTask === eventStreamTask) {
+          this.eventStreamTask = undefined;
+        }
+      },
+      () => {
+        if (this.eventStreamTask === eventStreamTask) {
+          this.eventStreamTask = undefined;
+        }
+      }
+    );
+    await Promise.race([
+      firstConnection,
+      eventStreamTask.then(() => { throw new Error('Whatsmeow event stream stopped before connecting.'); })
+    ]);
+  }
+
+  private async consumeEventStreamLoop(
+    controller: AbortController,
+    onConnected: () => void
+  ): Promise<void> {
+    let reconnects = 0;
+    while (!controller.signal.aborted) {
+      let receivedHeartbeatOrEvent = false;
+      let recoveryRecorded = false;
+      try {
+        await this.consumeEventStream(controller, onConnected, () => {
+          receivedHeartbeatOrEvent = true;
+          if (reconnects > 0 && !recoveryRecorded) {
+            recoveryRecorded = true;
+            void this.recordWatchdogIncident('stream_recovered', 'reconnected');
+          }
+        });
+        if (controller.signal.aborted) {
+          return;
+        }
+      } catch (error) {
+        if (controller.signal.aborted) {
+          return;
+        }
+        logger.warn({ error }, 'Whatsmeow daemon event stream failed');
+      }
+      this.streamHealthy = false;
+      // A connected comment alone does not prove that a reconnect restored the
+      // stream. Count successive attempts that never deliver a heartbeat/event.
+      reconnects = receivedHeartbeatOrEvent ? 1 : reconnects + 1;
+      if (reconnects >= 3) {
+        await this.requestRuntimeRestart('stream_reconnect_exhausted');
+        return;
+      }
+      void this.recordWatchdogIncident('stream_reconnect', 'retrying');
+      const retryInMs = eventStreamReconnectDelayMs(reconnects);
+      logger.warn({ retryInMs, reconnects }, 'Whatsmeow daemon event stream ended; reconnecting');
+      await delayWithAbort(retryInMs, controller.signal);
+    }
+  }
+
+  private async consumeEventStream(
+    controller: AbortController,
+    onConnected: () => void,
+    onHeartbeatOrEvent: () => void = () => undefined
+  ): Promise<void> {
+    const streamController = new AbortController();
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    let rejectStall: ((reason: Error) => void) | undefined;
+    const stalled = new Promise<never>((_resolve, reject) => { rejectStall = reject; });
+    const abortStream = () => {
+      streamController.abort();
+      void reader?.cancel().catch(() => undefined);
+    };
+    controller.signal.addEventListener('abort', abortStream, { once: true });
+    const pet = (chunk: string) => {
+      if (timeout) clearTimeout(timeout);
+      if (chunk.startsWith(': heartbeat')) {
+        this.lastHeartbeatAt = new Date().toISOString();
+        onHeartbeatOrEvent();
+      } else if (chunk.includes('data:')) {
+        this.lastEventAt = new Date().toISOString();
+        onHeartbeatOrEvent();
+      }
+      if (chunk) this.streamHealthy = true;
+      timeout = setTimeout(() => {
+        this.streamHealthy = false;
+        void this.recordWatchdogIncident('stream_stalled', 'reconnecting');
+        rejectStall?.(new Error('Whatsmeow event stream had no complete frame for 75 seconds.'));
+        abortStream();
+      }, EVENT_STREAM_STALL_MS);
+    };
+    pet('');
+    try {
+      const response = await Promise.race([
+        this.fetchImpl(`${this.baseUrl}/v1/events`, { method: 'GET', signal: streamController.signal }),
+        stalled
+      ]);
+      if (!response.ok || !response.body) {
+        throw new Error(`Whatsmeow event stream failed with HTTP ${response.status}.`);
+      }
+      onConnected();
+      reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      while (!controller.signal.aborted) {
+        const result = await Promise.race([reader.read(), stalled]);
+        if (result.done) return;
+        buffer += decoder.decode(result.value, { stream: true });
+        const chunks = buffer.split('\n\n');
+        buffer = chunks.pop() ?? '';
+        for (const chunk of chunks) {
+          if (chunk.startsWith(': heartbeat') || chunk.startsWith(': connected') || chunk.split('\n').some((line) => line.startsWith('data:'))) {
+            pet(chunk);
+          }
+          this.handleSseChunk(chunk);
+        }
+      }
+    } finally {
+      if (timeout) clearTimeout(timeout);
+      controller.signal.removeEventListener('abort', abortStream);
+      abortStream();
+    }
+  }
+
+  private handleSseChunk(chunk: string): void {
+    const data = chunk
+      .split('\n')
+      .filter((line) => line.startsWith('data:'))
+      .map((line) => line.slice('data:'.length).trimStart())
+      .join('\n');
+    if (!data) {
+      return;
+    }
+    let event: RpcEvent;
+    try { event = JSON.parse(data) as RpcEvent; }
+    catch (error) { logger.warn({ error }, 'Invalid whatsmeow SSE frame'); return; }
+    this.lastEventId = event.deliveryId ?? event.sourceEventId ?? event.type;
+    if (event.type === 'message' && event.deliveryId) {
+      this.wakePendingDrain();
+      return;
+    }
+    if (event.type === 'message') {
+      void this.enqueueMessage(() => this.handleVolatileMessage(event)).catch((error) => {
+        logger.error({ error, sourceEventId: event.sourceEventId }, 'Volatile whatsmeow message handler failed');
+      });
+      return;
+    }
+    const task = this.eventHandlerContext.run(true, () => this.handleEvent(event));
+    this.activeHandlers.add(task);
+    void task.catch((error) => logger.error({ error, eventType: event.type }, 'Whatsmeow event handler failed')).finally(() => this.activeHandlers.delete(task));
+  }
+
+  private enqueueMessage<T>(work: () => Promise<T>): Promise<T | undefined> {
+    const task = this.messageSequence.then(async () => {
+      if (!this.streamHalted) return await work();
+      return undefined;
+    });
+    this.messageSequence = task.then(() => undefined, (error) => logger.error({ error }, 'Whatsmeow message sequence failed'));
+    return task;
+  }
+
+  private async handleMessageWithDeadline(event: RpcEvent): Promise<{ status: 'completed' | 'suppressed'; reason?: string | undefined } | void> {
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const handler = this.eventHandlerContext.run(true, () => this.handleEvent(event));
+      const deadline = new Promise<never>((_resolve, reject) => {
+        timeout = setTimeout(() => reject(new Error('Inbound message handler exceeded 180 seconds.')), MESSAGE_HANDLER_DEADLINE_MS);
+      });
+      return await Promise.race([handler, deadline]);
+    } finally {
+      if (timeout) clearTimeout(timeout);
+    }
+  }
+
+  private async handleVolatileMessage(event: RpcEvent): Promise<void> {
+    if (event.fallbackDeliveryId && this.completedMessageIds.has(event.fallbackDeliveryId)) return;
+    this.activeDeliveryId = event.sourceEventId;
+    this.activeStage = 'handler';
+    try {
+      await this.handleMessageWithDeadline(event);
+      if (event.fallbackDeliveryId) {
+        this.rememberCompletedMessage(event.fallbackDeliveryId);
+        await this.request('POST', '/v1/messages/fallback-complete', { deliveryId: event.fallbackDeliveryId }, 10_000)
+          .catch((error) => logger.warn({ error, deliveryId: event.fallbackDeliveryId }, 'Unable to reconcile live fallback with durable inbox'));
+      }
+    } catch (error) {
+      if (error instanceof TransportIngressClosedError) return;
+      this.streamHalted = true;
+      await this.requestRuntimeRestart('handler_failed');
+    } finally {
+      this.activeDeliveryId = undefined;
+      this.activeStage = undefined;
+    }
+  }
+
+  private wakePendingDrain(): void {
+    if (this.pendingDrainTask || this.streamHalted || !this.isIngressOpen() || !this.eventAbortController || this.eventAbortController.signal.aborted) return;
+    const task = this.enqueueMessage(() => this.drainPendingMessages());
+    this.pendingDrainTask = task;
+    void task.catch((error) => logger.warn({ error }, 'Unable to drain durable whatsmeow messages')).finally(() => {
+      if (this.pendingDrainTask === task) this.pendingDrainTask = undefined;
+    });
+  }
+
+  private async drainPendingMessages(): Promise<void> {
+    if (!this.streamHalted && this.isIngressOpen() && !this.eventAbortController?.signal.aborted) {
+      const pending = await this.request<PendingRpcMessagesResponse>('GET', '/v1/messages/pending', undefined, 10_000);
+      if (!Array.isArray(pending.messages)) throw new Error('Whatsmeow pending message response is invalid.');
+      if (!pending.messages.length) return;
+      for (const item of pending.messages) {
+        if (!this.isIngressOpen() || this.streamHalted || this.eventAbortController?.signal.aborted) return;
+        const deliveryId = item.event.deliveryId;
+        if (!deliveryId) continue;
+        const continued = await this.processDurableMessage(item.event, deliveryId);
+        if (!continued) return;
+      }
+    }
+  }
+
+  private async processDurableMessage(event: RpcEvent, deliveryId: string): Promise<boolean> {
+    if (!this.isIngressOpen() || this.streamHalted || this.eventAbortController?.signal.aborted) return false;
+    this.activeDeliveryId = deliveryId;
+    this.activeStage = 'claim';
+    let started = false;
+    try {
+      const receipt = await this.request<{ updated: boolean }>('POST', '/v1/messages/start', { deliveryId }, 10_000);
+      if (!receipt.updated) return true;
+      started = true;
+      if (this.completedMessageIds.has(deliveryId)) {
+        await this.request('POST', '/v1/messages/ack', { deliveryId, status: 'completed', reason: 'completed through live fallback' }, 10_000);
+        return true;
+      }
+      this.activeStage = 'handler';
+      const outcome = await this.handleMessageWithDeadline(event);
+      this.activeStage = 'acknowledge';
+      await this.request('POST', '/v1/messages/ack', { deliveryId, status: outcome?.status ?? 'completed', reason: outcome?.reason }, 10_000);
+      this.rememberCompletedMessage(deliveryId);
+      return true;
+    } catch (error) {
+      if (error instanceof TransportIngressClosedError) {
+        if (started) await this.request('POST', '/v1/messages/requeue', { deliveryId }, 10_000).catch((requeueError) => {
+          logger.error({ requeueError, deliveryId }, 'Unable to requeue message refused by closed runtime ingress');
+        });
+        return false;
+      }
+      if (!started) throw error;
+      this.streamHalted = true;
+      await this.request('POST', '/v1/messages/review', {
+        deliveryId,
+        reason: error instanceof Error ? error.message : String(error)
+      }, 10_000).catch((reviewError) => logger.error({ reviewError, deliveryId }, 'Unable to flag uncertain message for review'));
+      await this.requestRuntimeRestart('handler_failed');
+      return false;
+    } finally {
+      this.activeDeliveryId = undefined;
+      this.activeStage = undefined;
+    }
+  }
+
+  private rememberCompletedMessage(deliveryId: string): void {
+    this.completedMessageIds.add(deliveryId);
+    if (this.completedMessageIds.size > 1000) {
+      const oldest = this.completedMessageIds.values().next().value;
+      if (oldest) this.completedMessageIds.delete(oldest);
+    }
+  }
+
+  private async requestRuntimeRestart(kind: string): Promise<void> {
+    this.streamHalted = true;
+    const evidence = {
+      kind,
+      ...(this.lastHeartbeatAt ? { lastHeartbeatAt: this.lastHeartbeatAt } : {}),
+      ...(this.lastEventAt ? { lastEventAt: this.lastEventAt } : {}),
+      ...(this.lastEventId ? { lastEventId: this.lastEventId } : {}),
+      ...(this.activeDeliveryId ? { activeDeliveryId: this.activeDeliveryId } : {}),
+      ...(this.activeStage ? { activeStage: this.activeStage } : {})
+    };
+    try {
+      const result = await this.request<{ allowed: boolean; restartCount: number }>('POST', '/v1/watchdog/restart', evidence, 10_000);
+      if (result.allowed) this.restartRuntime();
+      else logger.error({ kind, restartCount: result.restartCount }, 'Whatsmeow watchdog restart limit reached');
+    } catch (error) {
+      logger.error({ error, kind }, 'Unable to persist watchdog restart decision');
+    }
+  }
+
+  private async recordWatchdogIncident(kind: string, outcome: string): Promise<void> {
+    await this.request('POST', '/v1/watchdog/incidents', {
+      kind,
+      outcome,
+      ...(this.lastHeartbeatAt ? { lastHeartbeatAt: this.lastHeartbeatAt } : {}),
+      ...(this.lastEventAt ? { lastEventAt: this.lastEventAt } : {}),
+      ...(this.lastEventId ? { lastEventId: this.lastEventId } : {}),
+      ...(this.activeDeliveryId ? { activeDeliveryId: this.activeDeliveryId } : {}),
+      ...(this.activeStage ? { activeStage: this.activeStage } : {})
+    }, 10_000).catch((error) => logger.error({ error, kind }, 'Unable to persist whatsmeow watchdog incident'));
+  }
+
+  private async handleEvent(event: RpcEvent): Promise<{ status: 'completed' | 'suppressed'; reason?: string | undefined } | void> {
+    if (event.type === 'qr' && event.qr) {
+      await this.handlers.onQrCode?.({
+        value: event.qr,
+        receivedAt: event.at,
+        matrix: qrCodeMatrix(event.qr)
+      });
+      return;
+    }
+    if (event.type === 'pairing_code' && event.code) {
+      await this.emitPairingCode(event.code);
+      return;
+    }
+    if (event.type === 'ready') {
+      const botWid = platformBotWidFromUserJid(event.botWid);
+      if (!botWid) {
+        return;
+      }
+      this.readinessKnown = true;
+      this.ready = true;
+      await this.emitReady(botWid, event.displayName);
+      return;
+    }
+    if (event.type === 'message') {
+      const observation = normalizeRpcMessageObservation(event);
+      await this.handlers.onMessage?.(observation);
+      return { status: observation.processingReceiptStatus ?? 'completed', reason: observation.processingReceiptReason };
+    }
+    if (event.type === 'poll_vote' && event.pollVote) {
+      const vote = normalizeRpcPollVoteEvent(event.pollVote);
+      await this.handlers.onPollVote?.(vote);
+      return;
+    }
+    if (event.type === 'object_state_update' && event.objectStateUpdate) {
+      await this.handlers.onObjectStateUpdate?.(parseObjectStateUpdate(event.objectStateUpdate));
+      return;
+    }
+    if (event.type === 'participant_change' && event.participantChange) {
+      await this.handlers.onParticipantChange?.(normalizeRpcParticipantChange(event.participantChange));
+      return;
+    }
+    if (event.type === 'disconnected') {
+      this.readinessKnown = true;
+      this.ready = false;
+      await this.handlers.onDisconnected?.(event.reason || event.message || 'disconnected');
+    }
+  }
+
+  private async emitReady(botWid: string, displayName?: string | undefined): Promise<void> {
+    if (!botWid || this.emittedReadyWid === botWid) {
+      return;
+    }
+    this.emittedReadyWid = botWid;
+    const cleanDisplayName = displayName?.trim();
+    if (cleanDisplayName) {
+      await this.handlers.onReady?.(botWid, { displayName: cleanDisplayName });
+    } else {
+      await this.handlers.onReady?.(botWid);
+    }
+  }
+
+  private async emitPairingCode(code: string): Promise<void> {
+    if (!code || this.emittedPairingCode === code) {
+      return;
+    }
+    this.emittedPairingCode = code;
+    await this.handlers.onPairingCode?.(code);
+  }
+
+  private async request<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    timeoutMs = 30000,
+    deliveryOperation = false,
+    transportMethod?: string | undefined,
+    callerSignal?: AbortSignal | undefined
+  ): Promise<T> {
+    if (this.readinessKnown && !this.ready && !isWhatsmeowLifecyclePath(path)) {
+      throw new TransportProviderUnavailableError('whatsmeow', 'Whatsmeow daemon is connected but not paired yet.');
+    }
+    const controller = new AbortController();
+    const abortFromCaller = () => controller.abort(callerSignal?.reason);
+    if (callerSignal?.aborted) {
+      abortFromCaller();
+    } else {
+      callerSignal?.addEventListener('abort', abortFromCaller, { once: true });
+    }
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const init: RequestInit = {
+        method,
+        signal: controller.signal
+      };
+      if (body !== undefined) {
+        init.headers = { 'content-type': 'application/json' };
+        init.body = JSON.stringify(body);
+      }
+      const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
+        ...init
+      });
+      let parsed: unknown;
+      try {
+        parsed = await readJsonResponse(response);
+      } catch (error) {
+        if (deliveryOperation) {
+          const certainty = response.status >= 400 && response.status < 500 ? 'not_sent' : 'unknown';
+          const code = certainty === 'not_sent' ? 'http_client_rejected' : 'delivery_unknown';
+          throw new TransportDeliveryError(
+            `Whatsmeow daemon returned an unreadable HTTP ${response.status} response for ${method} ${path}.`,
+            certainty,
+            code,
+            { cause: error }
+          );
+        }
+        throw error;
+      }
+      if (!response.ok) {
+        const message = isRpcErrorResponse(parsed) && parsed.message
+          ? parsed.message
+          : `Whatsmeow daemon request ${method} ${path} failed with HTTP ${response.status}.`;
+        if (isRpcErrorResponse(parsed) && parsed.code === 'group_not_found') {
+          throw new TransportGroupNotFoundError(message);
+        }
+        if (isRpcErrorResponse(parsed) && parsed.code === 'rate_overlimit') {
+          throw new TransportRateLimitError({
+            providerId: 'whatsmeow',
+            method: transportMethod ?? `${method} ${path}`,
+            source: 'provider',
+            outcome: rpcRateLimitOutcome(parsed.outcome),
+            ...rpcRateLimitRetryDetails(parsed, response.headers),
+            message,
+            cause: parsed
+          });
+        }
+        if (deliveryOperation && isRpcErrorResponse(parsed) && parsed.code === 'poll_content_invalid') {
+          throw new TransportDeliveryError(message, 'not_sent', 'poll_content_invalid');
+        }
+        if (deliveryOperation && isRpcErrorResponse(parsed) && parsed.code === 'send_constraint_expired') {
+          throw new TransportSendConstraintExpiredError(message);
+        }
+        if (deliveryOperation && isRpcErrorResponse(parsed) && parsed.code === 'history_hold_owner_fenced') {
+          throw new TransportDeliveryError(message, 'not_sent', 'history_hold_owner_fenced');
+        }
+        if (deliveryOperation && isRpcErrorResponse(parsed) && parsed.code === 'poll_receipt_released') {
+          throw new TransportDeliveryError(message, 'not_sent', 'poll_receipt_released');
+        }
+        if (deliveryOperation && isRpcErrorResponse(parsed) && parsed.code === 'delivery_outcome_unknown') {
+          throw new TransportDeliveryError(message, 'unknown', 'delivery_unknown');
+        }
+        if (deliveryOperation) {
+          const certainty = response.status >= 400 && response.status < 500 ? 'not_sent' : 'unknown';
+          throw new TransportDeliveryError(
+            message,
+            certainty,
+            certainty === 'not_sent' ? 'http_client_rejected' : 'delivery_unknown'
+          );
+        }
+        throw new Error(message);
+      }
+      return parsed as T;
+    } catch (error) {
+      if (
+        !deliveryOperation
+        || error instanceof TransportDeliveryError
+        || error instanceof TransportRateLimitError
+        || isTransportProviderUnavailableError(error)
+      ) {
+        throw error;
+      }
+      throw deliveryUnknownError(
+        `Whatsmeow daemon request ${method} ${path} failed with unknown delivery state: ${errorMessage(error)}`,
+        error
+      );
+    } finally {
+      clearTimeout(timeout);
+      callerSignal?.removeEventListener('abort', abortFromCaller);
+    }
+  }
+
+  private unsupported(method: string): Promise<never> {
+    return Promise.reject(new Error(`Whatsmeow RPC transport does not support ${method} yet.`));
+  }
+
+  private async postOk(
+    path: string,
+    body: unknown,
+    transportMethod?: string | undefined
+  ): Promise<void> {
+    await this.request<Record<string, unknown>>(
+      'POST',
+      path,
+      body,
+      30000,
+      false,
+      transportMethod
+    );
+  }
+
+  private requestChatHistorySync(
+    chatId: string,
+    count: number = 50,
+    oldestMessage?: ChatHistorySyncSeedMessage | undefined
+  ): Promise<SyncChatHistoryResponse> {
+    const body: {
+      chatId: string;
+      count: number;
+      oldestMessage?: {
+        chatId: string;
+        messageId: string;
+        fromMe: boolean;
+        timestamp: string;
+        senderWid?: string | undefined;
+      } | undefined;
+    } = {
+      chatId,
+      count: normalizeHistorySyncMessageCount(count)
+    };
+    if (oldestMessage) {
+      body.oldestMessage = {
+        chatId: oldestMessage.chatId,
+        messageId: oldestMessage.messageId,
+        fromMe: oldestMessage.fromMe,
+        timestamp: oldestMessage.timestamp.toISOString(),
+        ...(oldestMessage.senderWid ? { senderWid: oldestMessage.senderWid } : {})
+      };
+    }
+    return this.request<SyncChatHistoryResponse>('POST', '/v1/chats/history-sync', body);
+  }
+}
+
+function isWhatsmeowLifecyclePath(path: string): boolean {
+  return path === '/v1/health' ||
+    path === '/v1/start' ||
+    path === '/v1/stop' ||
+    path === '/v1/pairing-code' ||
+    path === '/v1/unpair' ||
+    path.startsWith('/v1/messages/') ||
+    path.startsWith('/v1/watchdog/') ||
+    // Owner-wide poll history maintenance only touches the daemon's durable
+    // registry. Verified account startup must be able to reconcile it while
+    // the provider readiness signal is still settling.
+    path.startsWith('/v1/send/poll/receipts?') ||
+    path === '/v1/send/poll/history-owner/reactivate';
+}
+
+function platformBotWidFromUserJid(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  return trimmed.replace(/^([^:@]+):\d+@(lid|c\.us|s\.whatsapp\.net)$/i, '$1@$2');
+}
+
+async function readJsonResponse(response: Response): Promise<unknown> {
+  const text = await response.text();
+  if (!text) {
+    return {};
+  }
+  return JSON.parse(text) as unknown;
+}
+
+function isRpcErrorResponse(value: unknown): value is RpcErrorResponse {
+  return !!value && typeof value === 'object' && 'message' in value;
+}
+
+function rpcRateLimitOutcome(value: unknown): 'not_attempted' | 'rejected' | 'unknown' {
+  return value === 'not_attempted' || value === 'rejected' || value === 'unknown'
+    ? value
+    : 'unknown';
+}
+
+const BASE_WHATSMEOW_MUTATION_TIMEOUT_MS = 30_000;
+const MAX_WHATSMEOW_REQUEST_TIMEOUT_MS = 2_147_000_000;
+
+export function nativeGroupMutationRequestTimeoutMs(
+  policy: NativeGroupMutationPacingPolicy,
+  plannedPrimitiveMutations: number
+): number {
+  if (
+    !Number.isSafeInteger(policy.quietPeriodMs)
+    || policy.quietPeriodMs < 0
+    || !Number.isSafeInteger(policy.jitterMs)
+    || policy.jitterMs < 0
+    || !Number.isSafeInteger(plannedPrimitiveMutations)
+    || plannedPrimitiveMutations < 0
+  ) {
+    throw new Error('Invalid native group mutation pacing timeout inputs.');
+  }
+  const maximumPacingDelay = plannedPrimitiveMutations
+    * (policy.quietPeriodMs + policy.jitterMs);
+  const timeoutMs = BASE_WHATSMEOW_MUTATION_TIMEOUT_MS + maximumPacingDelay;
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs > MAX_WHATSMEOW_REQUEST_TIMEOUT_MS) {
+    throw new Error('Native group mutation request timeout exceeds the supported bound.');
+  }
+  return timeoutMs;
+}
+
+function normalizeSuccessfulRpcRateLimitObservation<
+  T extends CreatedGroup | CreatedCommunity
+>(
+  response: T & { rateLimitObservation?: RpcRateLimitObservation | undefined },
+  method: 'createGroup' | 'createCommunity'
+): T {
+  if (!isObjectRecord(response)) {
+    throw new Error(`Whatsmeow returned an invalid ${method} result.`);
+  }
+  const observation = response.rateLimitObservation;
+  const result = { ...response };
+  delete result.rateLimitObservation;
+  if (observation === undefined) {
+    return result;
+  }
+  if (
+    !isObjectRecord(observation)
+    || observation.code !== 'rate_overlimit'
+    || (observation.outcome !== 'rejected' && observation.outcome !== 'unknown')
+    || (observation.message !== undefined && typeof observation.message !== 'string')
+  ) {
+    throw new Error(`Whatsmeow returned an invalid ${method} rate-limit observation.`);
+  }
+  return observeTransportRateLimit(result, new TransportRateLimitError({
+    providerId: 'whatsmeow',
+    method,
+    source: 'provider',
+    outcome: observation.outcome,
+    ...(observation.message ? { message: observation.message } : {}),
+    cause: observation
+  }));
+}
+
+function rpcRateLimitRetryDetails(
+  response: RpcErrorResponse,
+  headers: Headers
+): { retryAfterMs?: number | undefined; retryAt?: Date | undefined } {
+  const retryAfterMs = finiteNonNegativeNumber(response.retryAfterMs);
+  const retryAt = parseOptionalRpcDate(response.retryAt);
+  if (retryAfterMs !== undefined || retryAt !== undefined) {
+    return {
+      ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+      ...(retryAt !== undefined ? { retryAt } : {})
+    };
+  }
+
+  const retryAfter = headers.get('retry-after')?.trim();
+  if (!retryAfter) {
+    return {};
+  }
+  if (/^\d+$/.test(retryAfter)) {
+    const seconds = Number(retryAfter);
+    const milliseconds = seconds * 1000;
+    return Number.isSafeInteger(milliseconds) ? { retryAfterMs: milliseconds } : {};
+  }
+  const headerDateMs = Date.parse(retryAfter);
+  if (!Number.isFinite(headerDateMs)) {
+    return {};
+  }
+  const retryAtFromHeader = new Date(headerDateMs);
+  return {
+    retryAfterMs: Math.max(0, headerDateMs - Date.now()),
+    retryAt: retryAtFromHeader
+  };
+}
+
+function finiteNonNegativeNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : undefined;
+}
+
+function parseOptionalRpcDate(value: unknown): Date | undefined {
+  if (typeof value !== 'string' || !value.trim()) {
+    return undefined;
+  }
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) ? new Date(timestamp) : undefined;
+}
+
+class MediaDownloadTooLargeError extends Error {
+  constructor(readonly sizeBytes: number) {
+    super('WhatsApp media exceeded the bounded file download limit.');
+    this.name = 'MediaDownloadTooLargeError';
+  }
+}
+
+function positiveIntegerHeader(value: string | null): number | undefined {
+  if (!value || !/^\d+$/.test(value)) {
+    return undefined;
+  }
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined;
+}
+
+function decodedMediaFilename(headers: Headers): { filename?: string | undefined } {
+  const encoded = headers.get('x-wabp-filename-base64')?.trim();
+  if (!encoded) {
+    return {};
+  }
+  try {
+    const filename = Buffer.from(encoded, 'base64').toString('utf8').trim();
+    return filename ? { filename } : {};
+  } catch {
+    return {};
+  }
+}
+
+function trimTrailingSlash(value: string): string {
+  return value.replace(/\/+$/, '');
+}
+
+export function whatsmeowStoreDsn(config: Pick<AppConfig, 'DATABASE_URL' | 'WA_WHATSMEOW_STORE_DSN'>): string {
+  const configured = config.WA_WHATSMEOW_STORE_DSN.trim();
+  if (configured) {
+    return configured;
+  }
+  return postgresUrlWithSchema(config.DATABASE_URL, 'whatsmeow');
+}
+
+function listenAddressFromBaseUrl(baseUrl: string): string {
+  const parsed = new URL(baseUrl);
+  const port = parsed.port || (parsed.protocol === 'https:' ? '443' : '80');
+  return `${parsed.hostname}:${port}`;
+}
+
+function postgresUrlWithSchema(raw: string, schema: string): string {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'postgres:' && parsed.protocol !== 'postgresql:') {
+      return raw;
+    }
+    parsed.searchParams.set('schema', schema);
+    return parsed.toString();
+  } catch {
+    return raw;
+  }
+}
+
+function eventStreamReconnectDelayMs(reconnects: number): number {
+  const exponent = Math.min(Math.max(reconnects - 1, 0), 7);
+  return Math.min(
+    EVENT_STREAM_RECONNECT_MAX_DELAY_MS,
+    EVENT_STREAM_RECONNECT_BASE_DELAY_MS * (2 ** exponent)
+  );
+}
+
+async function delayWithAbort(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) {
+    return;
+  }
+  try {
+    await delay(ms, undefined, { signal });
+  } catch (error) {
+    if ((error as { name?: string }).name !== 'AbortError') {
+      throw error;
+    }
+  }
+}
+
+function normalizeRpcMessage(message: RpcNormalizedMessage, fallbackChatId: string): NormalizedMessage {
+  const chatId = message.chatId || fallbackChatId;
+  const { reaction, payload, archive, ...rpcFields } = message;
+  const messageWithoutReaction = rpcFields as Omit<
+    NormalizedMessage,
+    'timestamp' | 'reaction' | 'payload' | 'archive'
+  >;
+  const normalizedArchive = archive === undefined
+    ? undefined
+    : {
+        ...normalizedMessageArchiveMetadataSchema.parse(archive),
+        providerId: 'whatsmeow'
+      };
+  const normalized: NormalizedMessage = {
+    ...messageWithoutReaction,
+    chatId,
+    timestamp: new Date(message.timestamp),
+    context: message.context === 'group' || chatId.endsWith('@g.us') ? 'group' : 'private',
+    links: Array.isArray(message.links) ? message.links : [],
+    mentions: Array.isArray(message.mentions) ? message.mentions : [],
+    hasMedia: Boolean(message.hasMedia),
+    ...(payload !== undefined ? { payload: parseNormalizedMessagePayload(payload) } : {}),
+    ...(normalizedArchive ? { archive: normalizedArchive } : {}),
+    ...(reaction
+      ? {
+          reaction: {
+            targetMessageId: reaction.targetMessageId,
+            emoji: reaction.emoji,
+            removed: reaction.removed,
+            ...(reaction.senderTimestamp
+              ? { senderTimestamp: new Date(reaction.senderTimestamp) }
+              : {})
+          }
+        }
+      : {}),
+    transportProviderId: 'whatsmeow'
+  };
+  return normalized;
+}
+
+function normalizeRpcMessageObservation(event: RpcEvent): TransportMessageObservation {
+  const sourceEventId = event.sourceEventId?.trim();
+  if (!sourceEventId) {
+    throw new Error('Whatsmeow message event is missing sourceEventId.');
+  }
+  if (!isTransportMessageObservationKind(event.messageKind)) {
+    throw new Error('Whatsmeow message event has an invalid messageKind.');
+  }
+  if (!event.normalizedMessage) {
+    throw new Error('Whatsmeow message event is missing normalizedMessage.');
+  }
+  const message = normalizeRpcMessage(event.normalizedMessage, event.normalizedMessage.chatId);
+  return {
+    sourceEventId,
+    kind: event.messageKind,
+    message: message.archive
+      ? {
+          ...message,
+          archive: normalizedMessageArchiveMetadataSchema.parse({
+            ...message.archive,
+            providerId: 'whatsmeow',
+            observationKind: event.messageKind,
+            sourceEventId
+          })
+        }
+      : message
+  };
+}
+
+function isTransportMessageObservationKind(value: unknown): value is TransportMessageObservationKind {
+  return value === 'content' || value === 'update' || value === 'system';
+}
+
+function normalizeRpcPollVoteSnapshot(vote: RpcPollVoteSnapshot): PollVoteSnapshot {
+  const { interactedAt, receivedAt, ...rest } = vote;
+  return {
+    ...rest,
+    selectedOptions: Array.isArray(vote.selectedOptions) ? vote.selectedOptions : [],
+    selectedOptionIds: Array.isArray(vote.selectedOptionIds) ? vote.selectedOptionIds : [],
+    selectedOptionNames: Array.isArray(vote.selectedOptionNames) ? vote.selectedOptionNames : [],
+    selectedOptionNumbers: Array.isArray(vote.selectedOptionNumbers) ? vote.selectedOptionNumbers : [],
+    ...(interactedAt ? { interactedAt: parseRpcDate(interactedAt, 'poll vote interactedAt') } : {}),
+    ...(receivedAt ? { receivedAt: parseRpcDate(receivedAt, 'poll vote receivedAt') } : {})
+  };
+}
+
+function parseRpcDate(value: string, field: string): Date {
+  const parsed = new Date(value);
+  if (!Number.isFinite(parsed.getTime())) {
+    throw new Error(`Whatsmeow returned an invalid ${field}.`);
+  }
+  return parsed;
+}
+
+function normalizeRpcPollVoteEvent(vote: RpcPollVoteEvent): PollVoteEvent {
+  const sourceWaMsgId = typeof vote.sourceWaMsgId === 'string' ? vote.sourceWaMsgId.trim() : '';
+  if (!sourceWaMsgId) {
+    throw new Error('Whatsmeow poll vote event is missing sourceWaMsgId.');
+  }
+  return {
+    ...normalizeRpcPollVoteSnapshot(vote),
+    sourceWaMsgId
+  };
+}
+
+function normalizeObjectStateEventReadback(response: ObjectStateEventsResponse): ObjectStateEventReadback {
+  const pollVotes = Array.isArray(response.pollVotes)
+    ? response.pollVotes.map(normalizeRpcPollVoteEvent).sort(comparePollVoteEvents)
+    : [];
+  const objectStateUpdates: ObjectStateUpdate[] = Array.isArray(response.objectStateUpdates)
+    ? response.objectStateUpdates.map(parseObjectStateUpdate).sort(compareObjectStateUpdates)
+    : [];
+  return { pollVotes, objectStateUpdates };
+}
+
+function comparePollVoteEvents(left: PollVoteEvent, right: PollVoteEvent): number {
+  return comparePollVoteRevisions(left, right);
+}
+
+function compareObjectStateUpdates(left: ObjectStateUpdate, right: ObjectStateUpdate): number {
+  return compareHistoryStateUpdates(
+    left.occurredAt,
+    left.sourceWaMsgId,
+    right.occurredAt,
+    right.sourceWaMsgId
+  );
+}
+
+function compareHistoryStateUpdates(
+  leftAt: Date | undefined,
+  leftId: string | undefined,
+  rightAt: Date | undefined,
+  rightId: string | undefined
+): number {
+  const leftTime = leftAt?.getTime();
+  const rightTime = rightAt?.getTime();
+  if (leftTime !== undefined && rightTime !== undefined && leftTime !== rightTime) {
+    return leftTime - rightTime;
+  }
+  return (leftId ?? '').localeCompare(rightId ?? '');
+}
+
+function normalizeRpcParticipantChange(event: RpcParticipantChangeEvent): NormalizedParticipantChangeEvent {
+  return {
+    ...event,
+    affectedWids: Array.isArray(event.affectedWids) ? event.affectedWids : [],
+    timestamp: new Date(event.timestamp)
+  };
+}
+
+function quotedMessageChainFromMessages(
+  message: NormalizedMessage,
+  messages: NormalizedMessage[],
+  maxDepth: number
+): NormalizedMessage[] {
+  const byId = new Map<string, NormalizedMessage>();
+  for (const candidate of messages) {
+    byId.set(candidate.id, candidate);
+  }
+  const chain: NormalizedMessage[] = [];
+  const seen = new Set<string>([message.id]);
+  let nextId: string | undefined = message.replyTo?.messageId;
+  for (let depth = 0; nextId && depth < maxDepth; depth += 1) {
+    if (seen.has(nextId)) {
+      break;
+    }
+    seen.add(nextId);
+    const quoted = byId.get(nextId);
+    if (!quoted || quoted.chatId !== message.chatId) {
+      break;
+    }
+    chain.push(quoted);
+    nextId = quoted.replyTo?.messageId;
+  }
+  return chain.reverse();
+}
+
+function normalizeHistoryPreparationWaitMs(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return 1500;
+  }
+  return Math.max(0, Math.floor(value));
+}
+
+function normalizeHistorySyncMessageCount(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return 50;
+  }
+  return Math.max(1, Math.floor(value));
+}
+
+function rpcSendContext(options?: SendTextOptions | undefined): RpcSendContext {
+  const policy = options?.quotePolicy ?? quotePolicyFromQuotedMessageId(options?.quotedMessageId);
+  const quotedMessageId = quotedMessageIdFromQuotePolicy(policy);
+  return {
+    ...(options?.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : {}),
+    ...(quotedMessageId ? { quotedMessageId } : {}),
+    ...(policy?.mode === 'required' ? { quoteRequired: true } : {}),
+    ...(options?.mentionedWids?.length ? { mentionedWids: uniqueStrings(options.mentionedWids) } : {}),
+    ...(options?.mentionAll ? { mentionAll: true } : {}),
+    ...(options?.groupMentions?.length ? { groupMentions: options.groupMentions } : {})
+  };
+}
+
+function normalizeOutboundRequestTimeout(value: number | undefined): number {
+  if (value === undefined) return 30_000;
+  if (!Number.isSafeInteger(value) || value < 1 || value > 30_000) {
+    throw new Error('Outbound transport request timeout must be an integer between 1 and 30000 ms.');
+  }
+  return value;
+}
+
+function fallbackVerifyOptions(options?: SendTextOptions | undefined): SendTextOptions {
+  return {
+    waitForServerAck: options?.waitForServerAck ?? true,
+    ...(options?.deliveryAckTimeoutMs ? { deliveryAckTimeoutMs: options.deliveryAckTimeoutMs } : {})
+  };
+}
+
+function verifyOutboundSendResult(
+  operation: string,
+  requestedChatId: string,
+  result: OutboundSendResult,
+  options?: SendTextOptions | undefined
+): OutboundSendResult {
+  const requiredRemoteChatId = options?.requiredRemoteChatId;
+  if (requiredRemoteChatId) {
+    if (!result.messageId) {
+      throw remoteVerificationError(`${operation} did not return a WhatsApp message id for ${requestedChatId}.`);
+    }
+    if (!result.remoteChatId) {
+      throw remoteVerificationError(
+        `${operation} could not verify the WhatsApp remote for ${result.messageId}; expected ${requiredRemoteChatId}.`
+      );
+    }
+    if (result.remoteChatId !== requiredRemoteChatId) {
+      throw remoteVerificationError(
+        `${operation} returned remote ${result.remoteChatId} for ${requestedChatId}; expected ${requiredRemoteChatId}.`
+      );
+    }
+  }
+  return options?.waitForServerAck
+    ? { ...result, ack: result.ack ?? 1 }
+    : result;
+}
+
+function withPrivateSendMetadata(
+  result: OutboundSendResult,
+  candidate: PrivateOutboundCandidate,
+  attempts: OutboundSendAttempt[],
+  requestedChatId: string
+): OutboundSendResult {
+  if (!isPrivateWid(requestedChatId)) {
+    return result;
+  }
+  return {
+    ...result,
+    addressMode: candidate.addressMode,
+    deliveryChatId: candidate.chatId,
+    attempts: [...attempts]
+  };
+}
+
+function outboundAttemptFieldsFromResult(result: OutboundSendResult | undefined): Partial<OutboundSendAttempt> {
+  return {
+    ...(result?.messageId ? { messageId: result.messageId } : {}),
+    ...(result?.remoteChatId ? { remoteChatId: result.remoteChatId } : {}),
+    ...(result?.ack !== undefined ? { ack: result.ack } : {})
+  };
+}
+
+function privateDeliveryFailureMessage(
+  operation: string,
+  requestedChatId: string,
+  attempts: OutboundSendAttempt[],
+  lastError: unknown
+): string {
+  if (attempts.length === 0) {
+    return errorMessage(lastError);
+  }
+  const details = attempts
+    .map((attempt) => {
+      const id = attempt.messageId ? ` message=${attempt.messageId}` : '';
+      const remote = attempt.remoteChatId ? ` remote=${attempt.remoteChatId}` : '';
+      const ack = attempt.ack !== undefined ? ` ack=${attempt.ack}` : '';
+      const error = attempt.error ? ` error=${attempt.error}` : '';
+      return `${attempt.addressMode}:${attempt.chatId}${id}${remote}${ack}${error}`;
+    })
+    .join('; ');
+  return `${operation} failed for ${requestedChatId}; attempts: ${details}`;
+}
+
+function uniqueStrings(values: string[]): string[] {
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
+}
+
+function normalizeRequiredGroupCreatorAddResult(value: unknown): RequiredGroupCreatorAddResult {
+  if (!isObjectRecord(value)) {
+    throw new Error('Whatsmeow returned an invalid required-creator receipt result.');
+  }
+  const status = value.status;
+  const creatorIdentityId = optionalNonEmptyString(value.creatorIdentityId);
+  const providerWid = optionalNonEmptyString(value.providerWid);
+  const providerObservation = normalizeRequiredGroupCreatorProviderObservation(value.providerObservation);
+  const actionReason = value.actionReason;
+  const inviteDeliveryStatus = value.inviteDeliveryStatus;
+  if (
+    !['added', 'invited', 'action_required', 'outcome_ambiguous'].includes(String(status))
+    || !providerWid
+    || (value.creatorIdentityId !== undefined && !creatorIdentityId)
+    || (value.providerObservation !== undefined && !providerObservation)
+    || ((status === 'invited' || status === 'action_required') && !providerObservation)
+    || typeof value.isInviteV4Sent !== 'boolean'
+    || typeof value.replayed !== 'boolean'
+    || (value.statusCode !== undefined && !Number.isInteger(value.statusCode))
+    || (value.message !== undefined && typeof value.message !== 'string')
+    || (actionReason !== undefined && !['privacy_restriction', 'provider_rejection'].includes(String(actionReason)))
+    || (inviteDeliveryStatus !== undefined && ![
+      'sent',
+      'failed_before_send',
+      'outcome_uncertain'
+    ].includes(String(inviteDeliveryStatus)))
+    || (status === 'invited') !== value.isInviteV4Sent
+    || (status === 'invited' && (
+      actionReason !== 'privacy_restriction'
+      || inviteDeliveryStatus !== 'sent'
+    ))
+    || (status === 'action_required' && !(
+      (actionReason === 'provider_rejection' && inviteDeliveryStatus === undefined)
+      || (
+        actionReason === 'privacy_restriction'
+        && (inviteDeliveryStatus === 'failed_before_send' || inviteDeliveryStatus === 'outcome_uncertain')
+      )
+    ))
+    || ((status === 'added' || status === 'outcome_ambiguous') && (
+      actionReason !== undefined || inviteDeliveryStatus !== undefined
+    ))
+  ) {
+    throw new Error('Whatsmeow returned an invalid required-creator receipt result.');
+  }
+  const typedStatus = status as RequiredGroupCreatorAddResult['status'];
+  return {
+    ...(creatorIdentityId ? { creatorIdentityId } : {}),
+    providerWid,
+    ...(providerObservation ? { providerObservation } : {}),
+    status: typedStatus,
+    ...(typeof value.statusCode === 'number' ? { statusCode: value.statusCode } : {}),
+    ...(typeof value.message === 'string' && value.message ? { message: value.message } : {}),
+    ...(actionReason === 'privacy_restriction' || actionReason === 'provider_rejection'
+      ? { actionReason }
+      : {}),
+    ...(inviteDeliveryStatus === 'sent'
+      || inviteDeliveryStatus === 'failed_before_send'
+      || inviteDeliveryStatus === 'outcome_uncertain'
+      ? { inviteDeliveryStatus }
+      : {}),
+    isInviteV4Sent: value.isInviteV4Sent,
+    replayed: value.replayed
+  };
+}
+
+function normalizeRequiredGroupCreatorProviderObservation(
+  value: unknown
+): RequiredGroupCreatorAddResult['providerObservation'] {
+  if (!isObjectRecord(value)) {
+    return undefined;
+  }
+  const allowedKeys = new Set(['jid', 'phoneNumber', 'lid']);
+  if (Object.keys(value).some((key) => !allowedKeys.has(key))) {
+    return undefined;
+  }
+  const jid = exactProviderAlias(value.jid, /^(?:\d+:\d+|\d+)@(?:s\.whatsapp\.net|lid)$/);
+  const phoneNumber = value.phoneNumber === undefined
+    ? undefined
+    : exactProviderAlias(value.phoneNumber, /^(?:\d+:\d+|\d+)@s\.whatsapp\.net$/);
+  const lid = value.lid === undefined
+    ? undefined
+    : exactProviderAlias(value.lid, /^(?:\d+:\d+|\d+)@lid$/);
+  if (
+    !jid
+    || (value.phoneNumber !== undefined && !phoneNumber)
+    || (value.lid !== undefined && !lid)
+  ) {
+    return undefined;
+  }
+  return {
+    jid,
+    ...(phoneNumber ? { phoneNumber } : {}),
+    ...(lid ? { lid } : {})
+  };
+}
+
+function exactProviderAlias(value: unknown, pattern: RegExp): string | undefined {
+  return typeof value === 'string' && value === value.trim() && pattern.test(value)
+    ? value
+    : undefined;
+}
+
+function optionalNonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function addressModeForWid(wid: string): OutboundAddressMode {
+  if (isPhoneWid(wid)) {
+    return 'pn';
+  }
+  if (isLidWid(wid)) {
+    return 'lid';
+  }
+  return 'direct';
+}
+
+function isPrivateWid(wid: string): boolean {
+  return isPhoneWid(wid) || isLidWid(wid);
+}
+
+function isPhoneWid(wid: string): boolean {
+  return wid.endsWith('@s.whatsapp.net');
+}
+
+function isLidWid(wid: string): boolean {
+  return wid.endsWith('@lid');
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function deliveryUnknownError(message: string, cause: unknown): TransportDeliveryError {
+  return new TransportDeliveryError(message, 'unknown', 'delivery_unknown', { cause });
+}
+
+function remoteVerificationError(message: string): TransportDeliveryError {
+  return new TransportDeliveryError(message, 'unknown', 'remote_verification_failed');
+}

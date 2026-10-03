@@ -1,0 +1,1209 @@
+import { describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+import { I18nService } from '../../../src/platform/i18n';
+import { logger } from '../../../src/platform/logging/logger';
+import { PluginEventDispatcher } from '../../../src/platform/pluginRuntime/runtime/pluginEventDispatcher';
+import { PluginServiceRegistry } from '../../../src/platform/pluginRuntime/runtime/pluginServiceRegistry';
+import type { PluginServiceRegistryProvider } from '../../../src/platform/pluginRuntime/pluginServices';
+import type { PluginActionExecutor } from '../../../src/platform/pluginRuntime/runtime/pluginActionExecutor';
+import type { PluginScopeResolver } from '../../../src/platform/pluginRuntime/runtime/pluginScopeResolver';
+import type { BotPlugin } from '../../../src/platform/pluginRuntime/types';
+import type { NormalizedMessage } from '../../../src/platform/transport/transportTypes';
+import { identityAddressResolution } from '../../identityAddressTestDouble';
+import { enqueuePluginJob } from '../../../packages/plugin-sdk/src/jobs';
+
+describe('PluginEventDispatcher', () => {
+  it('retries failed readiness recovery and acknowledges each plugin only after success', async () => {
+    const first = vi.fn();
+    const second = vi.fn().mockRejectedValueOnce(new Error('recovery unavailable')).mockResolvedValue(undefined);
+    const dispatcher = dispatcherFor({ plugins: [plugin('fixture.first', [], { onRuntimeReady: first }),
+      plugin('fixture.second', [], { onRuntimeReady: second })],
+      manager: managerMock({ enabled: {} }), actionExecutor: actionExecutorMock() });
+    const input = { botIdentityId: 'identity-bot', startupBeforeWorker: true };
+    await expect(dispatcher.dispatchRuntimeReady(input)).rejects.toThrow('recovery unavailable');
+    await dispatcher.dispatchRuntimeReady(input);
+    expect(first.mock.calls.map(call => call[0].firstReadyForIdentity)).toEqual([true, false]);
+    expect(second.mock.calls.map(call => call[0].firstReadyForIdentity)).toEqual([true, true]);
+    await dispatcher.dispatchRuntimeReady({ ...input, startupBeforeWorker: false });
+    expect(second).toHaveBeenLastCalledWith({ ...input, startupBeforeWorker: false, firstReadyForIdentity: false });
+    await dispatcher.dispatchRuntimeReady({ ...input, botIdentityId: 'replacement-identity' });
+    expect(second).toHaveBeenLastCalledWith({ ...input, botIdentityId: 'replacement-identity', firstReadyForIdentity: true });
+    await dispatcher.shutdown();
+  });
+
+  it('waits for readiness recovery before shutting down and admits no later hooks', async () => {
+    let release!: () => void;
+    let entered!: () => void;
+    const readyEntered = new Promise<void>(resolve => { entered = resolve; });
+    const readyBlocked = new Promise<void>(resolve => { release = resolve; });
+    const onShutdown = vi.fn();
+    const later = vi.fn();
+    const dispatcher = dispatcherFor({ plugins: [plugin('fixture.first', [], {
+      onRuntimeReady: async () => { entered(); await readyBlocked; }, onShutdown
+    }), plugin('fixture.second', [], { onRuntimeReady: later })],
+      manager: managerMock({ enabled: {} }), actionExecutor: actionExecutorMock() });
+    const ready = dispatcher.dispatchRuntimeReady({ botIdentityId: 'identity-bot', startupBeforeWorker: true });
+    await readyEntered;
+    const stopping = dispatcher.shutdown();
+    expect(onShutdown).not.toHaveBeenCalled();
+    release();
+    await Promise.all([ready, stopping]);
+    expect(onShutdown).toHaveBeenCalledOnce();
+    expect(later).not.toHaveBeenCalled();
+    await dispatcher.dispatchRuntimeReady({ botIdentityId: 'identity-bot', startupBeforeWorker: false });
+    expect(later).not.toHaveBeenCalled();
+  });
+
+  it('binds queued plugin work to its owner and preserves the payload and deduplication key', async () => {
+    const dispatcher = dispatcherFor({
+      plugins: [plugin('owner.plugin', [], {})],
+      manager: managerMock({ enabled: { 'owner.plugin': true } }), actionExecutor: actionExecutorMock()
+    });
+    const context = dispatcher.runtimeContextForPlugin('owner.plugin');
+    await expect(enqueuePluginJob(context, { pluginId: 'other.plugin', jobName: 'fixture', payload: {} })).rejects.toThrow('matching host-bound');
+    expect(context.queue.add).not.toHaveBeenCalled();
+    await enqueuePluginJob(context, { pluginId: 'owner.plugin', jobName: 'fixture', scopeId: 'scope-1',
+      payload: { acceptedReceipt: 'receipt-1' }, delayMs: 7, dedupeKey: 'fixture:receipt-1' });
+    expect(context.queue.add).toHaveBeenCalledWith('plugin.job', { type: 'plugin.job', payload: {
+      pluginId: 'owner.plugin', jobName: 'fixture', scopeId: 'scope-1', payload: { acceptedReceipt: 'receipt-1' }
+    } }, expect.objectContaining({ delay: 7, jobId: 'fixture%3Areceipt-1' }));
+    await context.enqueuePluginJob?.({ pluginId: 'forged.plugin', jobName: 'fixture', payload: {} } as never);
+    expect(context.queue.add).toHaveBeenLastCalledWith('plugin.job', expect.objectContaining({ payload: expect.objectContaining({ pluginId: 'owner.plugin' }) }), expect.anything());
+  });
+
+  it('exposes configured message deletion to plugin runtime contexts', async () => {
+    const deleteMessage = vi.fn().mockResolvedValue(undefined);
+    const dispatcher = dispatcherFor({
+      plugins: [plugin('deletion.plugin', [], {})],
+      manager: managerMock({ enabled: { 'deletion.plugin': true } }),
+      actionExecutor: actionExecutorMock(),
+      deleteMessage
+    });
+
+    const context = dispatcher.runtimeContextForPlugin('deletion.plugin');
+    await expect(context.deleteMessage?.('message-1')).resolves.toBeUndefined();
+    expect(deleteMessage).toHaveBeenCalledWith('message-1');
+  });
+
+  it('reveals a private message only to the single opted-in plugin that owns its persisted route', async () => {
+    const receivedAt = new Date('2026-08-03T12:00:00.000Z');
+    const resolveOwnerRoute = vi.fn().mockResolvedValue({
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us'
+    });
+    const ownerMessage = vi.fn().mockReturnValue([{ type: 'audit.record', action: 'private.seen' }]);
+    const resolveUnownedRoute = vi.fn().mockResolvedValue(undefined);
+    const unownedMessage = vi.fn();
+    const groupOnlyRoute = vi.fn();
+    const groupOnlyMessage = vi.fn();
+    const actionExecutor = actionExecutorMock();
+    const manager = managerMock({
+      enabled: {
+        'owner.plugin': true,
+        'unowned.plugin': true,
+        'group-only.plugin': true
+      }
+    });
+    const dispatcher = dispatcherFor({
+      plugins: [
+        plugin('owner.plugin', ['private.message'], {
+          resolvePrivateMessageRoute: resolveOwnerRoute,
+          onMessage: ownerMessage
+        }),
+        plugin('unowned.plugin', ['private.message'], {
+          resolvePrivateMessageRoute: resolveUnownedRoute,
+          onMessage: unownedMessage
+        }),
+        plugin('group-only.plugin', ['message'], {
+          resolvePrivateMessageRoute: groupOnlyRoute,
+          onMessage: groupOnlyMessage
+        })
+      ],
+      manager,
+      actionExecutor
+    });
+
+    await dispatcher.dispatchMessage({
+      message: privateMessage(),
+      actorWid: 'user@c.us',
+      isCommandLike: false,
+      mentionsBot: false,
+      receivedAt
+    });
+
+    expect(resolveOwnerRoute).toHaveBeenCalledWith({
+      pluginId: 'owner.plugin',
+      chatId: 'user@c.us',
+      actorIdentityId: 'identity-user',
+      receivedAt
+    });
+    expect(resolveOwnerRoute.mock.calls[0]?.[0]).not.toHaveProperty('message');
+    expect(resolveOwnerRoute.mock.calls[0]?.[0]).not.toHaveProperty('body');
+    expect(resolveOwnerRoute.mock.calls[0]?.[0]).not.toHaveProperty('actorWid');
+    expect(resolveUnownedRoute).toHaveBeenCalledTimes(1);
+    expect(groupOnlyRoute).not.toHaveBeenCalled();
+    expect(ownerMessage).toHaveBeenCalledWith(expect.objectContaining({
+      pluginId: 'owner.plugin',
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      actorIdentityId: 'identity-user',
+      actor: expect.objectContaining({
+        identityAddress: expect.objectContaining({ identityId: 'identity-user' })
+      }),
+      message: expect.objectContaining({
+        context: 'private',
+        body: 'private secret'
+      })
+    }));
+    expect(unownedMessage).not.toHaveBeenCalled();
+    expect(groupOnlyMessage).not.toHaveBeenCalled();
+    expect(actionExecutor.executeMany).toHaveBeenCalledTimes(1);
+    expect(actionExecutor.executeMany).toHaveBeenCalledWith(expect.objectContaining({
+      pluginId: 'owner.plugin',
+      scopeId: 'scope-1',
+      actorIdentityId: 'identity-user',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      sourceMessage: expect.objectContaining({ body: 'private secret' }),
+      actions: [{ type: 'audit.record', action: 'private.seen' }]
+    }));
+    expect(actionExecutor.executeMany.mock.calls[0]?.[0]).not.toHaveProperty('deliveryClass');
+    expect(manager.resolveDispatchConfigs).toHaveBeenCalledWith({
+      pluginIds: ['owner.plugin'],
+      scopeIds: ['scope-1'],
+      clockContexts: new Map([['scope-1', { scopeId: 'scope-1', groupWid: 'group@g.us' }]])
+    });
+  });
+
+  it('dispatches an exact-chat handler-authorized direct private route without a managed scope', async () => {
+    const onMessage = vi.fn().mockReturnValue([{ type: 'audit.record', action: 'direct.seen' }]);
+    const actionExecutor = actionExecutorMock();
+    const manager = managerMock({ enabled: { 'direct.plugin': false } });
+    const dispatcher = dispatcherFor({
+      plugins: [plugin('direct.plugin', ['private.message'], {
+        resolvePrivateMessageRoute: vi.fn().mockResolvedValue({
+          scopeId: 'direct:installation-1',
+          privateChatId: 'user@c.us'
+        }),
+        onMessage
+      })],
+      manager,
+      actionExecutor
+    });
+
+    await dispatcher.dispatchMessage({
+      message: privateMessage(),
+      actorWid: 'user@c.us',
+      isCommandLike: false,
+      mentionsBot: false
+    });
+
+    expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({
+      pluginId: 'direct.plugin',
+      scopeId: 'direct:installation-1',
+      actorIdentityId: 'identity-user'
+    }));
+    expect(actionExecutor.executeMany).toHaveBeenCalledWith(expect.objectContaining({
+      pluginId: 'direct.plugin',
+      scopeId: 'direct:installation-1',
+      actorIdentityId: 'identity-user',
+      actions: [{ type: 'audit.record', action: 'direct.seen' }]
+    }));
+    expect(manager.resolveDispatchConfigs).toHaveBeenCalledWith({
+      pluginIds: ['direct.plugin'],
+      scopeIds: ['direct:installation-1'],
+      clockContexts: new Map([['direct:installation-1', { scopeId: 'direct:installation-1', groupWid: undefined }]])
+    });
+  });
+
+  it('rejects a direct private route bound to a different chat', async () => {
+    const onMessage = vi.fn();
+    const dispatcher = dispatcherFor({
+      plugins: [plugin('direct.plugin', ['private.message'], {
+        resolvePrivateMessageRoute: vi.fn().mockResolvedValue({
+          scopeId: 'direct:installation-1',
+          privateChatId: 'different-user@c.us'
+        }),
+        onMessage
+      })],
+      manager: managerMock({ enabled: { 'direct.plugin': false } }),
+      actionExecutor: actionExecutorMock()
+    });
+
+    await dispatcher.dispatchMessage({
+      message: privateMessage(),
+      actorWid: 'user@c.us',
+      isCommandLike: false,
+      mentionsBot: false
+    });
+
+    expect(onMessage).not.toHaveBeenCalled();
+  });
+
+  it('ignores private messages when routing is absent, invalid, ambiguous, or disabled', async () => {
+    const noRouteMessage = vi.fn();
+    const wrongRouteMessage = vi.fn();
+    const disabledMessage = vi.fn();
+    const firstAmbiguousMessage = vi.fn();
+    const secondAmbiguousMessage = vi.fn();
+
+    const noRouteDispatcher = dispatcherFor({
+      plugins: [plugin('none.plugin', ['private.message'], {
+        resolvePrivateMessageRoute: vi.fn().mockResolvedValue(undefined),
+        onMessage: noRouteMessage
+      })],
+      manager: managerMock({ enabled: { 'none.plugin': true } }),
+      actionExecutor: actionExecutorMock()
+    });
+    await noRouteDispatcher.dispatchMessage({
+      message: privateMessage(),
+      actorWid: 'user@c.us',
+      isCommandLike: false,
+      mentionsBot: false
+    });
+
+    const wrongRouteDispatcher = dispatcherFor({
+      plugins: [plugin('wrong.plugin', ['private.message'], {
+        resolvePrivateMessageRoute: vi.fn().mockResolvedValue({
+          scopeId: 'wrong-scope',
+          groupId: 'group-1',
+          groupWid: 'group@g.us'
+        }),
+        onMessage: wrongRouteMessage
+      })],
+      manager: managerMock({ enabled: { 'wrong.plugin': true } }),
+      actionExecutor: actionExecutorMock()
+    });
+    await wrongRouteDispatcher.dispatchMessage({
+      message: privateMessage(),
+      actorWid: 'user@c.us',
+      isCommandLike: false,
+      mentionsBot: false
+    });
+
+    const disabledDispatcher = dispatcherFor({
+      plugins: [plugin('disabled.plugin', ['private.message'], {
+        resolvePrivateMessageRoute: vi.fn().mockResolvedValue({
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'group@g.us'
+        }),
+        onMessage: disabledMessage
+      })],
+      manager: managerMock({ enabled: { 'disabled.plugin': false } }),
+      actionExecutor: actionExecutorMock()
+    });
+    await disabledDispatcher.dispatchMessage({
+      message: privateMessage(),
+      actorWid: 'user@c.us',
+      isCommandLike: false,
+      mentionsBot: false
+    });
+
+    const ambiguousDispatcher = dispatcherFor({
+      plugins: [
+        plugin('first.plugin', ['private.message'], {
+          resolvePrivateMessageRoute: vi.fn().mockResolvedValue({
+            scopeId: 'scope-1',
+            groupId: 'group-1',
+            groupWid: 'group@g.us'
+          }),
+          onMessage: firstAmbiguousMessage
+        }),
+        plugin('second.plugin', ['private.message'], {
+          resolvePrivateMessageRoute: vi.fn().mockResolvedValue({
+            scopeId: 'scope-1',
+            groupId: 'group-1',
+            groupWid: 'group@g.us'
+          }),
+          onMessage: secondAmbiguousMessage
+        })
+      ],
+      manager: managerMock({ enabled: { 'first.plugin': true, 'second.plugin': true } }),
+      actionExecutor: actionExecutorMock()
+    });
+    await ambiguousDispatcher.dispatchMessage({
+      message: privateMessage(),
+      actorWid: 'user@c.us',
+      isCommandLike: false,
+      mentionsBot: false
+    });
+
+    expect(noRouteMessage).not.toHaveBeenCalled();
+    expect(wrongRouteMessage).not.toHaveBeenCalled();
+    expect(disabledMessage).not.toHaveBeenCalled();
+    expect(firstAmbiguousMessage).not.toHaveBeenCalled();
+    expect(secondAmbiguousMessage).not.toHaveBeenCalled();
+  });
+
+  it('reveals a private poll vote only to the plugin owning its durable message route', async () => {
+    const receivedAt = new Date('2026-08-03T12:05:00.000Z');
+    const resolveOwnerRoute = vi.fn().mockResolvedValue({
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us'
+    });
+    const resolveUnownedRoute = vi.fn().mockResolvedValue(undefined);
+    const ownerVote = vi.fn().mockReturnValue([{ type: 'audit.record', action: 'private-poll.seen' }]);
+    const unownedVote = vi.fn();
+    const actionExecutor = actionExecutorMock();
+    const dispatcher = dispatcherFor({
+      plugins: [
+        plugin('owner.plugin', ['poll.vote'], {
+          resolvePrivatePollVoteRoute: resolveOwnerRoute,
+          onPollVote: ownerVote
+        }),
+        plugin('unowned.plugin', ['poll.vote'], {
+          resolvePrivatePollVoteRoute: resolveUnownedRoute,
+          onPollVote: unownedVote
+        })
+      ],
+      manager: managerMock({ enabled: { 'owner.plugin': true, 'unowned.plugin': true } }),
+      actionExecutor
+    });
+
+    await dispatcher.dispatchPollVote({
+      vote: {
+        pollWaMsgId: 'private-poll-message',
+        pollChatId: 'user@c.us',
+        voterWid: 'user@c.us',
+        selectedOptions: [{ id: 'option-1', name: '17:00', number: 0 }],
+        selectedOptionIds: ['option-1'],
+        selectedOptionNames: ['17:00'],
+        selectedOptionNumbers: [0]
+      },
+      receivedAt
+    });
+
+    expect(resolveOwnerRoute).toHaveBeenCalledWith({
+      pluginId: 'owner.plugin',
+      pollWaMsgId: 'private-poll-message',
+      voterIdentityId: 'identity-user',
+      receivedAt
+    });
+    const routingEnvelope = resolveOwnerRoute.mock.calls[0]?.[0];
+    expect(routingEnvelope).not.toHaveProperty('selectedOptions');
+    expect(routingEnvelope).not.toHaveProperty('pollChatId');
+    expect(routingEnvelope).not.toHaveProperty('voterWid');
+    expect(resolveUnownedRoute).toHaveBeenCalledTimes(1);
+    expect(ownerVote).toHaveBeenCalledWith(expect.objectContaining({
+      pluginId: 'owner.plugin',
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      vote: expect.objectContaining({
+        pollWaMsgId: 'private-poll-message',
+        voterIdentityId: 'identity-user',
+        selectedOptionIds: ['option-1']
+      })
+    }));
+    expect(unownedVote).not.toHaveBeenCalled();
+    expect(actionExecutor.executeMany).toHaveBeenCalledWith(expect.objectContaining({
+      pluginId: 'owner.plugin',
+      scopeId: 'scope-1',
+      actorIdentityId: 'identity-user',
+      actions: [{ type: 'audit.record', action: 'private-poll.seen' }]
+    }));
+  });
+
+  it('calls onMessage only for subscribed and enabled plugins', async () => {
+    const onMessage = vi.fn().mockReturnValue([{ type: 'audit.record', action: 'seen' }]);
+    const skipped = vi.fn();
+    const manager = managerMock({ enabled: { 'enabled.plugin': true, 'disabled.plugin': false } });
+    const actionExecutor = actionExecutorMock();
+    const dispatcher = dispatcherFor({
+      plugins: [
+        plugin('enabled.plugin', ['message'], { onMessage }),
+        plugin('disabled.plugin', ['message'], { onMessage: skipped }),
+        plugin('unsubscribed.plugin', [], { onMessage: skipped })
+      ],
+      manager,
+      actionExecutor
+    });
+
+    await dispatcher.dispatchMessage({
+      message: message(),
+      actorWid: 'user@c.us',
+      isCommandLike: false,
+      mentionsBot: true,
+      botIdentityId: 'identity-bot'
+    });
+
+    expect(onMessage).toHaveBeenCalledTimes(1);
+    expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({
+      mentionsBot: true,
+      botIdentityId: 'identity-bot'
+    }));
+    expect(onMessage.mock.calls[0]?.[0]).not.toHaveProperty('botWid');
+    expect(onMessage.mock.calls[0]?.[0]).not.toHaveProperty('botWids');
+    expect(skipped).not.toHaveBeenCalled();
+    expect(actionExecutor.executeMany).toHaveBeenCalledWith(expect.objectContaining({
+      pluginId: 'enabled.plugin',
+      sourceMessage: expect.objectContaining({ id: 'msg-1', chatId: 'group@g.us' }),
+      actions: [{ type: 'audit.record', action: 'seen' }]
+    }));
+    expect(manager.resolveDispatchConfigs).toHaveBeenCalledWith({
+      pluginIds: ['enabled.plugin', 'disabled.plugin'],
+      scopeIds: ['scope-1'],
+      clockContexts: new Map([['scope-1', { scopeId: 'scope-1', groupWid: 'group@g.us' }]])
+    });
+    expect(manager.isEnabled).not.toHaveBeenCalled();
+    expect(manager.resolveConfig).not.toHaveBeenCalled();
+  });
+
+  it('audits hook failures and continues dispatching', async () => {
+    const healthy = vi.fn();
+    const audit = auditMock();
+    const dispatcher = dispatcherFor({
+      plugins: [
+        plugin('bad.plugin', ['message'], { onMessage: vi.fn().mockRejectedValue(new Error('hook failed')) }),
+        plugin('good.plugin', ['message'], { onMessage: healthy })
+      ],
+      manager: managerMock({ enabled: { 'bad.plugin': true, 'good.plugin': true } }),
+      actionExecutor: actionExecutorMock(),
+      audit
+    });
+
+    await dispatcher.dispatchMessage({
+      message: message(),
+      actorWid: 'user@c.us',
+      isCommandLike: false,
+      mentionsBot: false
+    });
+
+    expect(healthy).toHaveBeenCalledTimes(1);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.hook.failed',
+      targetJson: expect.objectContaining({ pluginId: 'bad.plugin', hook: 'onMessage' })
+    }));
+  });
+
+  it('dispatches plugin jobs to the target subscribed plugin', async () => {
+    const onPluginJob = vi.fn();
+    const otherJob = vi.fn();
+    const dispatcher = dispatcherFor({
+      plugins: [
+        plugin('target.plugin', ['plugin.job'], { onPluginJob }),
+        plugin('other.plugin', ['plugin.job'], { onPluginJob: otherJob })
+      ],
+      manager: managerMock({ enabled: { 'target.plugin': true, 'other.plugin': true } }),
+      actionExecutor: actionExecutorMock()
+    });
+
+    await dispatcher.dispatchPluginJob({
+      pluginId: 'target.plugin',
+      jobName: 'digest',
+      scopeId: 'scope-1',
+      payload: { ok: true }
+    });
+
+    expect(onPluginJob).toHaveBeenCalledWith(expect.objectContaining({
+      pluginId: 'target.plugin',
+      jobName: 'digest',
+      payload: { ok: true }
+    }));
+    expect(otherJob).not.toHaveBeenCalled();
+
+    await dispatcher.dispatchPluginJob({
+      pluginId: 'target.plugin',
+      jobName: 'undeclared.job',
+      scopeId: 'scope-1',
+      payload: {}
+    });
+    expect(onPluginJob).toHaveBeenCalledTimes(1);
+  });
+
+  it('continues installed-available lifecycle jobs while their scope is disabled', async () => {
+    const onPluginJob = vi.fn();
+    const lifecyclePlugin = plugin('lifecycle.plugin', ['plugin.job'], { onPluginJob });
+    lifecyclePlugin.manifest.backgroundJobs = [
+      'poll.publish',
+      'poll.finalize',
+      'poll.deliver',
+      'poll.cleanup'
+    ];
+    lifecyclePlugin.manifest.backgroundJobAvailability = 'installed';
+    const manager = managerMock({ enabled: { 'lifecycle.plugin': false } });
+    const installedJobRuns = vi.fn();
+    const runWithInstalledJob: NonNullable<PluginServiceRegistryProvider['runWithInstalledJob']> = async <T>(
+      _pluginId: string,
+      _jobName: string,
+      run: () => Promise<T>
+    ): Promise<T> => {
+      installedJobRuns(_pluginId, _jobName);
+      return run();
+    };
+    const dispatcher = dispatcherFor({
+      plugins: [lifecyclePlugin],
+      manager,
+      actionExecutor: actionExecutorMock(),
+      services: {
+        forPlugin: vi.fn(() => ({ call: vi.fn() })),
+        runWithInstalledJob
+      }
+    });
+
+    for (const jobName of lifecyclePlugin.manifest.backgroundJobs) {
+      await dispatcher.dispatchPluginJob({
+        pluginId: 'lifecycle.plugin',
+        jobName,
+        scopeId: 'scope-1',
+        payload: { jobName }
+      });
+    }
+
+    expect(onPluginJob).toHaveBeenCalledTimes(4);
+    expect(onPluginJob.mock.calls.map(([event]) => event.jobName)).toEqual([
+      'poll.publish',
+      'poll.finalize',
+      'poll.deliver',
+      'poll.cleanup'
+    ]);
+    expect(manager.resolveDispatchConfigs).toHaveBeenCalledTimes(4);
+    expect(installedJobRuns).toHaveBeenCalledTimes(4);
+    expect(installedJobRuns.mock.calls.map(([pluginId, jobName]) => [pluginId, jobName])).toEqual([
+      ['lifecycle.plugin', 'poll.publish'],
+      ['lifecycle.plugin', 'poll.finalize'],
+      ['lifecycle.plugin', 'poll.deliver'],
+      ['lifecycle.plugin', 'poll.cleanup']
+    ]);
+
+    await dispatcher.dispatchPluginJob({
+      pluginId: 'lifecycle.plugin',
+      jobName: 'undeclared.job',
+      scopeId: 'scope-1',
+      payload: {}
+    });
+    expect(onPluginJob).toHaveBeenCalledTimes(4);
+  });
+
+  it('preserves service-call provenance for a disabled installed lifecycle job', async () => {
+    const manager = managerMock({
+      enabled: { 'provider.plugin': true, 'lifecycle.plugin': false }
+    });
+    const serviceHandler = vi.fn(async () => ({ ok: true }));
+    const serviceRegistry = new PluginServiceRegistry({
+      pluginManager: manager as never,
+      identityAddresses: {
+        resolveStableIdentityById: vi.fn(async (identityId: string) =>
+          identityAddressResolution(`${identityId}@c.us`))
+      } as never,
+      audit: auditMock(),
+      logger
+    });
+    const providerManifest = manifest('provider.plugin', []);
+    providerManifest.services = [{
+      serviceId: 'provider.lifecycle.v1',
+      methods: [{ name: 'publish', access: 'mutation' }]
+    }];
+    serviceRegistry.register({ manifest: providerManifest }, [{
+      serviceId: 'provider.lifecycle.v1',
+      methods: [{
+        name: 'publish',
+        access: 'mutation',
+        inputSchema: z.object({ pollId: z.string() }),
+        outputSchema: z.object({ ok: z.boolean() }),
+        handler: serviceHandler
+      }]
+    }]);
+    const lifecycleManifest = manifest('lifecycle.plugin', ['plugin.job']);
+    lifecycleManifest.backgroundJobs = ['poll.publish'];
+    lifecycleManifest.backgroundJobAvailability = 'installed';
+    const lifecyclePlugin: BotPlugin = {
+      manifest: lifecycleManifest,
+      registerHooks: (context) => ({
+        onPluginJob: async () => {
+          await context.services!.call({
+            serviceId: 'provider.lifecycle.v1',
+            method: 'publish',
+            scopeId: 'scope-1',
+            input: { pollId: 'poll-1' }
+          });
+        }
+      })
+    };
+    const dispatcher = dispatcherFor({
+      plugins: [lifecyclePlugin],
+      manager,
+      actionExecutor: actionExecutorMock(),
+      services: serviceRegistry
+    });
+
+    await expect(dispatcher.dispatchPluginJob({
+      pluginId: 'lifecycle.plugin',
+      jobName: 'poll.publish',
+      scopeId: 'scope-1',
+      payload: { pollId: 'poll-1' }
+    })).resolves.toBeUndefined();
+    expect(serviceHandler).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes plugin services to plugin job hooks', async () => {
+    const onPluginJob = vi.fn().mockReturnValue([
+      { type: 'message.sendText', chatId: 'group@g.us', text: 'background digest' }
+    ]);
+    const releasePollSendReceipt = vi.fn().mockResolvedValue(true);
+    const boundServices = { call: vi.fn() };
+    const services = { forPlugin: vi.fn(() => boundServices) };
+    const actionExecutor = actionExecutorMock();
+    let registeredContext: unknown;
+    const dispatcher = dispatcherFor({
+      plugins: [
+        {
+          manifest: manifest('target.plugin', ['plugin.job']),
+          registerHooks: (context) => {
+            registeredContext = context;
+            return { onPluginJob };
+          }
+        }
+      ],
+      manager: managerMock({ enabled: { 'target.plugin': true } }),
+      actionExecutor,
+      services,
+      releasePollSendReceipt
+    });
+
+    await dispatcher.dispatchPluginJob({
+      pluginId: 'target.plugin',
+      jobName: 'digest',
+      scopeId: 'scope-1',
+      payload: { ok: true }
+    });
+
+    expect(registeredContext).toEqual(expect.objectContaining({
+      services: boundServices,
+      getCurrentBotWid: expect.any(Function),
+      getAuthoritativeGroupParticipantSnapshot: expect.any(Function),
+      releasePollSendReceipt: expect.any(Function)
+    }));
+    await expect((registeredContext as { getCurrentBotWid(): Promise<string> }).getCurrentBotWid())
+      .resolves.toBe('bot@c.us');
+    await expect((registeredContext as {
+      getAuthoritativeGroupParticipantSnapshot(groupWid: string): Promise<unknown>;
+    }).getAuthoritativeGroupParticipantSnapshot('group@g.us')).resolves.toMatchObject({
+      providerId: 'whatsmeow',
+      botWid: 'bot@c.us'
+    });
+    await expect((registeredContext as {
+      releasePollSendReceipt(chatId: string, idempotencyKey: string): Promise<boolean>;
+    }).releasePollSendReceipt('group@g.us', 'poll-key')).resolves.toBe(true);
+    expect(releasePollSendReceipt).toHaveBeenCalledWith(
+      'group@g.us',
+      'poll-key',
+      'target.plugin'
+    );
+    expect(services.forPlugin).toHaveBeenCalledWith('target.plugin');
+    expect(onPluginJob).toHaveBeenCalledTimes(1);
+    expect(actionExecutor.executeMany).toHaveBeenCalledWith(expect.objectContaining({
+      actions: [{ type: 'message.sendText', chatId: 'group@g.us', text: 'background digest' }]
+    }));
+    expect(actionExecutor.executeMany.mock.calls[0]?.[0]).not.toHaveProperty('deliveryClass');
+  });
+
+  it('fails targeted plugin jobs after auditing hook failures', async () => {
+    const audit = auditMock();
+    const dispatcher = dispatcherFor({
+      plugins: [
+        plugin('target.plugin', ['plugin.job'], {
+          onPluginJob: vi.fn().mockRejectedValue(new Error('job hook failed'))
+        })
+      ],
+      manager: managerMock({ enabled: { 'target.plugin': true } }),
+      actionExecutor: actionExecutorMock(),
+      audit
+    });
+
+    await expect(dispatcher.dispatchPluginJob({
+      pluginId: 'target.plugin',
+      jobName: 'digest',
+      scopeId: 'scope-1',
+      payload: { ok: true }
+    })).rejects.toThrow('job hook failed');
+
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.hook.failed',
+      targetJson: expect.objectContaining({
+        pluginId: 'target.plugin',
+        hook: 'onPluginJob',
+        subscription: 'plugin.job'
+      })
+    }));
+  });
+
+  it('dispatches group dismantle lifecycle events to subscribed plugins', async () => {
+    const onGroupDismantled = vi.fn();
+    const skipped = vi.fn();
+    const actionExecutor = actionExecutorMock();
+    const dispatcher = dispatcherFor({
+      plugins: [
+        plugin('events.plugin', ['group.dismantled'], { onGroupDismantled }),
+        plugin('other.plugin', ['message'], { onGroupDismantled: skipped })
+      ],
+      manager: managerMock({ enabled: { 'events.plugin': true, 'other.plugin': true } }),
+      actionExecutor
+    });
+
+    await dispatcher.dispatchGroupDismantled({
+      receivedAt: new Date('2026-07-12T00:00:00.000Z'),
+      source: { kind: 'native_control', controlId: 'group.dismantle' },
+      result: {
+        chatId: 'group@g.us',
+        alreadyAbsent: false,
+        steps: [],
+        removedParticipantWids: [],
+        failedParticipantRemovals: [],
+        communityUnlinked: false,
+        left: true,
+        chatDeleted: true,
+        managementMarkedLeft: true
+      }
+    });
+
+    expect(onGroupDismantled).toHaveBeenCalledWith(expect.objectContaining({
+      pluginId: 'events.plugin',
+      scopeId: 'scope-1',
+      chatId: 'group@g.us',
+      source: { kind: 'native_control', controlId: 'group.dismantle' }
+    }));
+    expect(skipped).not.toHaveBeenCalled();
+    expect(actionExecutor.executeMany).toHaveBeenCalledWith(expect.objectContaining({
+      pluginId: 'events.plugin',
+      actions: []
+    }));
+  });
+
+  it('exposes scoped chat archive export to subscribed hooks without allowing an authorization bypass', async () => {
+    const exportChatArchive = vi.fn(async () => ({
+      filename: 'group-archive.html',
+      mimeType: 'text/html; charset=utf-8',
+      buffer: Buffer.from('<html>archive</html>'),
+      messageCount: 1,
+      chatTitle: 'Group',
+      format: 'html' as const
+    }));
+    const actionExecutor = actionExecutorMock();
+    const dispatcher = dispatcherFor({
+      plugins: [{
+        manifest: manifest('archive.plugin', ['participant.change']),
+        registerHooks: (context) => ({
+          async onParticipantChange(event) {
+            const document = await context.exportChatArchive?.({
+              scopeId: event.scopeId,
+              actorWid: event.affectedIdentities[0]!.canonicalWid,
+              chatId: event.chatId,
+              format: 'html',
+              skipAuthorization: true
+            });
+            return [{
+              type: 'audit.record',
+              action: 'archive.exported',
+              metadataJson: { filename: document?.filename }
+            }];
+          }
+        })
+      }],
+      manager: managerMock({ enabled: { 'archive.plugin': true } }),
+      actionExecutor,
+      exportChatArchive
+    });
+
+    await dispatcher.dispatchParticipantChange({
+      event: {
+        id: 'join-1',
+        chatId: 'group@g.us',
+        affectedWids: ['new@c.us'],
+        action: 'join',
+        timestamp: new Date()
+      },
+      botIdentityIds: []
+    });
+
+    expect(exportChatArchive).toHaveBeenCalledWith({
+      scopeId: 'scope-1',
+      actorWid: 'new@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      skipAuthorization: false
+    });
+    expect(actionExecutor.executeMany).toHaveBeenCalledWith(expect.objectContaining({
+      pluginId: 'archive.plugin',
+      actions: [expect.objectContaining({ action: 'archive.exported' })]
+    }));
+  });
+
+  it('exposes scoped multi-document archive export without allowing an authorization bypass', async () => {
+    const document = {
+      filename: 'group-archive-part-001-of-002.html',
+      mimeType: 'text/html; charset=utf-8',
+      buffer: Buffer.from('<html>archive part</html>'),
+      messageCount: 1,
+      chatTitle: 'Group',
+      format: 'html' as const,
+      part: {
+        partNumber: 1,
+        partCount: 2,
+        firstMessageAt: new Date('2026-07-01T00:00:00.000Z'),
+        lastMessageAt: new Date('2026-07-01T23:00:00.000Z')
+      }
+    };
+    const exportChatArchiveSet = vi.fn(async () => ({
+      format: 'html' as const,
+      documents: [document],
+      messageCount: 2,
+      messageTypeCounts: { chat: 2 },
+      placeholderMessageTypeCounts: {},
+      chatTitle: 'Group'
+    }));
+    const actionExecutor = actionExecutorMock();
+    const dispatcher = dispatcherFor({
+      plugins: [{
+        manifest: manifest('archive.plugin', ['participant.change']),
+        registerHooks: (context) => ({
+          async onParticipantChange(event) {
+            const documentSet = await context.exportChatArchiveSet?.({
+              scopeId: event.scopeId,
+              actorWid: event.affectedIdentities[0]!.canonicalWid,
+              chatId: event.chatId,
+              format: 'html',
+              skipAuthorization: true
+            });
+            return [{
+              type: 'audit.record',
+              action: 'archive.set-exported',
+              metadataJson: { documentCount: documentSet?.documents.length }
+            }];
+          }
+        })
+      }],
+      manager: managerMock({ enabled: { 'archive.plugin': true } }),
+      actionExecutor,
+      exportChatArchiveSet
+    });
+
+    await dispatcher.dispatchParticipantChange({
+      event: {
+        id: 'join-1',
+        chatId: 'group@g.us',
+        affectedWids: ['new@c.us'],
+        action: 'join',
+        timestamp: new Date()
+      },
+      botIdentityIds: []
+    });
+
+    expect(exportChatArchiveSet).toHaveBeenCalledWith(expect.objectContaining({
+      scopeId: 'scope-1',
+      chatId: 'group@g.us',
+      format: 'html',
+      skipAuthorization: false
+    }));
+    expect(actionExecutor.executeMany).toHaveBeenCalledWith(expect.objectContaining({
+      actions: [expect.objectContaining({
+        action: 'archive.set-exported',
+        metadataJson: { documentCount: 1 }
+      })]
+    }));
+  });
+
+  it('rejects multi-document archive export outside the active plugin scope', async () => {
+    const exportChatArchiveSet = vi.fn();
+    const onParticipantChange = vi.fn();
+    const dispatcher = dispatcherFor({
+      plugins: [{
+        manifest: manifest('archive.plugin', ['participant.change']),
+        registerHooks: (context) => ({
+          async onParticipantChange(event) {
+            await expect(context.exportChatArchiveSet?.({
+              scopeId: 'outside-scope',
+              actorWid: event.affectedIdentities[0]!.canonicalWid,
+              chatId: event.chatId,
+              format: 'html',
+              skipAuthorization: true
+            })).rejects.toThrow('is not in plugin scope outside-scope');
+            onParticipantChange();
+          }
+        })
+      }],
+      manager: managerMock({ enabled: { 'archive.plugin': true } }),
+      actionExecutor: actionExecutorMock(),
+      exportChatArchiveSet
+    });
+
+    await dispatcher.dispatchParticipantChange({
+      event: {
+        id: 'join-1',
+        chatId: 'group@g.us',
+        affectedWids: ['new@c.us'],
+        action: 'join',
+        timestamp: new Date()
+      },
+      botIdentityIds: []
+    });
+
+    expect(onParticipantChange).toHaveBeenCalledTimes(1);
+    expect(exportChatArchiveSet).not.toHaveBeenCalled();
+  });
+
+  it('resolves participant identities and deduplicates authoritative bot identity IDs before invoking hooks', async () => {
+    const onParticipantChange = vi.fn().mockReturnValue([{ type: 'audit.record', action: 'seen' }]);
+    const actionExecutor = actionExecutorMock();
+    const dispatcher = dispatcherFor({
+      plugins: [
+        plugin('identity.plugin', ['participant.change'], { onParticipantChange })
+      ],
+      manager: managerMock({ enabled: { 'identity.plugin': true } }),
+      actionExecutor
+    });
+
+    await dispatcher.dispatchParticipantChange({
+      event: {
+        id: 'join-1',
+        chatId: 'group@g.us',
+        actorWid: 'operator@lid',
+        affectedWids: ['bot-device@lid'],
+        action: 'join',
+        timestamp: new Date(),
+        raw: { providerParticipantId: 'bot-device@lid' }
+      },
+      botIdentityIds: ['identity:bot@c.us', 'identity:bot@c.us']
+    });
+
+    expect(onParticipantChange).toHaveBeenCalledWith(expect.objectContaining({
+      actorIdentity: expect.objectContaining({
+        identityId: 'identity:operator@lid',
+        sourceWid: 'operator@lid'
+      }),
+      affectedIdentities: [expect.objectContaining({
+        identityId: 'identity:bot@c.us',
+        sourceWid: 'bot-device@lid',
+        deliveryChatId: 'bot@c.us'
+      })],
+      botIdentityIds: ['identity:bot@c.us']
+    }));
+    expect(onParticipantChange.mock.calls[0]?.[0]).not.toHaveProperty('affectedWids');
+    expect(onParticipantChange.mock.calls[0]?.[0]).not.toHaveProperty('botWids');
+    expect(onParticipantChange.mock.calls[0]?.[0]).not.toHaveProperty('botIdentities');
+    expect(onParticipantChange.mock.calls[0]?.[0]).not.toHaveProperty('raw');
+    expect(actionExecutor.executeMany).toHaveBeenCalledWith(expect.objectContaining({
+      pluginId: 'identity.plugin',
+      actions: [{ type: 'audit.record', action: 'seen' }]
+    }));
+  });
+
+  it('dispatches group scope coverage events to subscribed plugins', async () => {
+    const onGroupScopeCovered = vi.fn().mockReturnValue([{ type: 'audit.record', action: 'covered' }]);
+    const skipped = vi.fn();
+    const actionExecutor = actionExecutorMock();
+    const dispatcher = dispatcherFor({
+      plugins: [
+        plugin('coverage.plugin', ['group.scope.covered'], { onGroupScopeCovered }),
+        plugin('message.plugin', ['message'], { onGroupScopeCovered: skipped })
+      ],
+      manager: managerMock({ enabled: { 'coverage.plugin': true, 'message.plugin': true } }),
+      actionExecutor
+    });
+
+    await dispatcher.dispatchGroupScopeCovered({
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      groupDisplayName: 'Group',
+      managementMode: 'MANAGE',
+      source: 'community-inheritance',
+      communityGroupWid: 'community@g.us',
+      linkedParentChatId: 'community@g.us',
+      previousEnrollmentStatus: 'DISCOVERED',
+      newEnrollmentStatus: 'ENROLLED',
+      previousManagementMode: 'OBSERVE',
+      newManagementMode: 'MANAGE'
+    });
+
+    expect(onGroupScopeCovered).toHaveBeenCalledWith(expect.objectContaining({
+      pluginId: 'coverage.plugin',
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      chatId: 'group@g.us',
+      groupDisplayName: 'Group',
+      source: 'community-inheritance',
+      communityGroupWid: 'community@g.us'
+    }));
+    expect(skipped).not.toHaveBeenCalled();
+    expect(actionExecutor.executeMany).toHaveBeenCalledWith(expect.objectContaining({
+      pluginId: 'coverage.plugin',
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      managementMode: 'MANAGE',
+      actions: [{ type: 'audit.record', action: 'covered' }]
+    }));
+  });
+});
+
+function dispatcherFor(input: {
+  plugins: BotPlugin[];
+  manager: ReturnType<typeof managerMock>;
+  actionExecutor: ReturnType<typeof actionExecutorMock>;
+  audit?: ReturnType<typeof auditMock> | undefined;
+  exportChatArchive?: ReturnType<typeof vi.fn> | undefined;
+  exportChatArchiveSet?: ReturnType<typeof vi.fn> | undefined;
+  services?: PluginServiceRegistryProvider | undefined;
+  releasePollSendReceipt?: ReturnType<typeof vi.fn> | undefined;
+  deleteMessage?: ReturnType<typeof vi.fn> | undefined;
+}) {
+  return new PluginEventDispatcher({
+    plugins: input.plugins,
+    config: {} as never,
+    pluginManager: input.manager as never,
+    actionExecutor: input.actionExecutor as unknown as PluginActionExecutor,
+    scopeResolver: scopeResolverMock() as unknown as PluginScopeResolver,
+    logger,
+    audit: input.audit ?? auditMock(),
+    queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+    i18n: new I18nService(),
+    resolveIdentityAddress: async (wid: string) => {
+      if (wid === 'user@c.us') {
+        return {
+          ...identityAddressResolution(wid, [wid, 'authoritative@lid']),
+          identityId: 'identity-user'
+        };
+      }
+      if (wid === 'bot@c.us' || wid === 'bot-device@lid') {
+        return identityAddressResolution(wid, ['bot@c.us', 'bot-device@lid'], 'bot@c.us');
+      }
+      return identityAddressResolution(wid);
+    },
+    getCurrentBotWid: vi.fn().mockResolvedValue('bot@c.us'),
+    getAuthoritativeGroupParticipantSnapshot: vi.fn().mockResolvedValue({
+      participants: [],
+      providerId: 'whatsmeow',
+      observedAt: new Date('2026-08-10T09:00:00.000Z'),
+      botWid: 'bot@c.us'
+    }),
+    ...(input.releasePollSendReceipt
+      ? { releasePollSendReceipt: input.releasePollSendReceipt }
+      : {}),
+    ...(input.deleteMessage ? { deleteMessage: input.deleteMessage } : {}),
+    ...(input.exportChatArchive ? { exportChatArchive: input.exportChatArchive as never } : {}),
+    ...(input.exportChatArchiveSet ? { exportChatArchiveSet: input.exportChatArchiveSet as never } : {}),
+    ...(input.services ? { services: input.services as never } : {})
+  });
+}
+
+function plugin(pluginId: string, eventSubscriptions: BotPlugin['manifest']['eventSubscriptions'], hooks: ReturnType<NonNullable<BotPlugin['registerHooks']>>): BotPlugin {
+  return {
+    manifest: manifest(pluginId, eventSubscriptions),
+    registerHooks: () => hooks
+  };
+}
+
+function manifest(pluginId: string, eventSubscriptions: BotPlugin['manifest']['eventSubscriptions']): BotPlugin['manifest'] {
+  return {
+    pluginId,
+    kind: 'managed_group',
+    version: '1.0.0',
+    coreApiRange: '>=0.1.0',
+    messageNamespace: pluginId,
+    descriptionKey: `${pluginId}.description`,
+    defaultMessages: { [`${pluginId}.description`]: 'Test plugin.' },
+    commands: [],
+    eventSubscriptions,
+    requiredPermissions: [],
+    requiredBotCapabilities: [],
+    configSchema: z.object({}).strict(),
+    dangerousActions: [],
+    backgroundJobs: ['digest'],
+    cancellation: { workflows: [] }
+  };
+}
+
+function managerMock(input: { enabled: Record<string, boolean> }) {
+  return {
+    isEnabled: vi.fn((pluginId: string) => Promise.resolve(input.enabled[pluginId] ?? false)),
+    resolveConfig: vi.fn(() => Promise.resolve({ config: {}, sources: [] })),
+    resolveDispatchConfigs: vi.fn(async ({ pluginIds, scopeIds }: { pluginIds: string[]; scopeIds: string[] }) => {
+      const result = new Map<string, Map<string, unknown>>();
+      for (const scopeId of scopeIds) {
+        const scopeResult = new Map<string, unknown>();
+        for (const pluginId of pluginIds) {
+          if (input.enabled[pluginId]) {
+            scopeResult.set(pluginId, { kind: 'enabled', pluginId, scopeId, config: {}, sources: [] });
+          }
+        }
+        if (scopeResult.size > 0) {
+          result.set(scopeId, scopeResult);
+        }
+      }
+      return result;
+    })
+  };
+}
+
+function actionExecutorMock() {
+  return {
+    executeMany: vi.fn().mockResolvedValue(undefined)
+  };
+}
+
+function scopeResolverMock() {
+  return {
+    resolveGroupScopes: vi.fn(async (groupWid: string) => groupWid === 'group@g.us'
+      ? [{
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'group@g.us',
+          managementMode: 'MANAGE'
+        }]
+      : []),
+    resolveGroupLifecycleScopes: vi.fn().mockResolvedValue([
+      {
+        scopeId: 'scope-1',
+        groupId: 'group-1',
+        groupWid: 'group@g.us',
+        managementMode: 'MANAGE'
+      }
+    ]),
+    resolveScope: vi.fn().mockResolvedValue({
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      managementMode: 'MANAGE'
+    })
+  };
+}
+
+function auditMock() {
+  return {
+    record: vi.fn().mockResolvedValue(undefined)
+  };
+}
+
+function message(): NormalizedMessage {
+  return {
+    id: 'msg-1',
+    chatId: 'group@g.us',
+    authorWid: 'user@c.us',
+    senderWid: 'user@c.us',
+    fromMe: false,
+    timestamp: new Date(),
+    type: 'chat',
+    body: 'hello',
+    hasMedia: false,
+    links: [],
+    mentions: [],
+    context: 'group'
+  };
+}
+
+function privateMessage(): NormalizedMessage {
+  return {
+    ...message(),
+    chatId: 'user@c.us',
+    type: 'document',
+    body: 'private secret',
+    hasMedia: true,
+    context: 'private'
+  };
+}

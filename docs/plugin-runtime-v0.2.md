@@ -1,0 +1,69 @@
+# Plugin Runtime v0.2
+
+The plugin runtime platform lives under `src/platform/pluginRuntime`. Bundled first-party plugins live under `src/plugins/official`; installed plugin packages are loaded through the runtime manager. Plugins export a `BotPlugin` with a manifest plus optional `registerCommands`, `registerHooks`, and `registerServices` functions. Lifecycle install/update/remove hooks use the `lifecycle` property.
+
+## Manifest
+
+Use `eventSubscriptions` to opt into runtime hooks:
+
+- `message`
+- `participant.change`
+- `poll.vote`
+- `plugin.job`
+
+`commands` can be empty when at least one event subscription or service is declared. `services` declares versioned plugin-to-plugin APIs such as `official.weather.v2`; every runtime registration must match the manifest declaration. `backgroundJobs` lists plugin-local job names, and `dangerousActions` must list every mutating controlled action the plugin may request.
+
+Third-party package manifests must include safe operator-console config metadata under `operatorConsole` when the plugin has config defaults. `configPaths` lists every leaf config path, `controls` lists plugin-scope config controls the console may render, `pages` lists optional plugin-contributed console pages, and `internalConfigPaths` classifies paths that intentionally have no console control. Plugin pages are limited to safe generic renderer IDs such as `controls`, `resource`, and `workbench`; packages cannot inject arbitrary JavaScript or React into the operator console. Package parsing rejects uncovered or unknown paths without importing plugin code; trusted runtime loading also verifies that declared paths match `manifest.configSchema.parse({})`.
+
+Plugins that need relational local state declare SQLite databases in `manifest.databases` and package `databases`. Each declaration names a database, uses `engine: "sqlite"`, uses `scope: "account"`, and points `migrations` at a package-local directory of ordered `.sql` files. Install/update applies those migrations into `PLUGIN_DATABASE_DIR/<whatsAppAccountId>/<pluginId>/<name>.sqlite`; command and hook contexts expose only declared databases through `context.databases.open(name)`. Plugin status and operator-console plugin detail report declared database file sizes. Plugin removal preserves these files by default; pass `purge-data` to `/plugin remove` or `purgeData=true` through the operator-console operation only when plugin-owned database files should be deleted. Plugins should use this API for serious plugin-owned state instead of overloading `PluginDataRecord`.
+
+Lifecycle data migrations use an account-scoped `PluginDataMigration` ledger. Only an `APPLIED` row for the current WhatsApp account and target data version suppresses execution; absent and failed targets are retried even when package installation metadata already names that version. The plugin manager is the sole startup migration owner and serializes schema preparation plus lifecycle work with one PostgreSQL advisory lock per account and plugin, including across different deployed data versions. Source-backed installation metadata advances its `dataVersion` only after the runtime owner completes the lifecycle migration. Read-only catalog and operator-console definition syncs refresh safe metadata without executing lifecycle code or claiming a data version.
+
+## Hooks
+
+`registerHooks(context)` returns hook handlers. The context exposes logger, audit, scoped config lookup, persistent plugin data, ephemeral plugin data, queue, i18n, and scoped platform helpers such as `exportChatArchive`. Archive exports require a `scopeId`, and the runtime verifies that the requested chat belongs to that plugin scope before rendering the document. The context does not expose raw WhatsApp transport.
+
+Hooks receive scoped group events:
+
+- `onMessage(event)` for normalized group messages.
+- `onParticipantChange(event)` for joins, leaves, admin changes, removals, and membership requests.
+- `onPollVote(event)` after FlowPrompt handling.
+- `onPluginJob(event)` for queued plugin jobs.
+
+Hooks return `PluginAction[] | void`. They cannot consume messages or cancel command routing.
+
+## Commands
+
+Plugin command handlers may continue returning ordinary command text. The command context also exposes plugin-scoped config/data/ephemeral-store helpers, declared plugin databases, and `enqueuePluginJob` for bundled and installed runtime plugins that need stateful commands.
+
+When a plugin command returns `pluginActions`, the reply router passes those actions through `PluginActionExecutor` with the resolved scope, group, and management mode. Command handlers should not call transport directly.
+
+## Services
+
+`registerServices(context)` exposes versioned methods declared in `manifest.services`. Callers use `context.services.call({ serviceId, method, scopeId, input })`; the registry verifies that the provider and caller plugins are enabled for the scope, validates method input and output with Zod, applies method permissions when declared, times out slow calls, and audits mutation calls. Services are the supported cross-plugin API boundary; plugins should not add provider-specific callbacks directly to command or hook contexts.
+
+Service-only plugins may omit commands, event subscriptions, hooks, jobs, and assistant metadata. `official.geocoder` is distributed through WABS as a service-only example: consumers call `official.geocoder.v1.geocode`, `reverseGeocode`, or `mapLinks` and render the structured response themselves. Expected misses are represented as empty results or `null`; provider, validation, timeout, and cancellation failures reject the service call.
+
+The ephemeral store also exposes an atomic expiring set-if-absent operation for distributed provider request leases. Provider plugins should use it when calls may originate from both the account runtime and worker, then recheck their response cache after acquiring the lease.
+
+## Controlled Actions
+
+Plugins request side effects by returning controlled actions such as `message.sendText`, `message.sendDocument`, `message.delete`, participant add/remove/promote/demote, group locks, invite revoke, subject/description updates, membership approval/rejection, `plugin.enqueueJob`, and `audit.record`.
+
+The executor audits every action as `plugin.action.executed`, `plugin.action.rejected`, or `plugin.action.failed`. Document-send audits summarize filename, MIME type, and size instead of storing document buffers. Dangerous actions must be declared in `manifest.dangerousActions` and pass bot capability checks before transport mutation.
+
+## Management Modes
+
+- `OBSERVE`: only `audit.record` and `plugin.enqueueJob`.
+- `ASSIST`: also allows `message.sendText`, `message.sendPoll`, `message.sendScheduledEvent`, and `message.sendDocument`.
+- `MANAGE`: allows declared dangerous actions when capabilities permit.
+
+This lets future moderation or onboarding plugins run in observation mode first, then assist an admin, then manage the group only when explicitly configured.
+
+## Jobs
+
+Use the `plugin.enqueueJob` action for delayed or scheduled work. The job name must appear in `manifest.backgroundJobs`; the worker dispatches `plugin.job` to the target plugin's `onPluginJob` hook.
+
+## Future Moderation Plugin Shape
+
+A basic moderation plugin should subscribe to `message` and optionally `participant.change`, keep flood/link counters in the ephemeral store, record observations through audit actions, send warnings in `ASSIST`, and request deletion/removal only in `MANAGE` with corresponding `dangerousActions` declared.

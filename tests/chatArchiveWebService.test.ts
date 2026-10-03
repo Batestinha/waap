@@ -1,0 +1,185 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
+import { chatArchiveWebRequestSchema } from '../src/platform/chatArchive/chatArchiveWebContracts';
+import { ChatArchiveWebService } from '../src/platform/chatArchive/chatArchiveWebService';
+const actor = { issuer: 'https://id.example/realms/topomare', subject: 'subject', topomareUserId: '2d6f9204-3713-4f98-8b7d-4d94762bde88' };
+const request = (extra: object) => ({ schemaVersion: 1, actor, ...extra });
+function harness(
+  currentMemberIdentityIdsForScope?: (scopeId: string) => Promise<readonly string[]>,
+  access: {
+    windows?: Array<Record<string, unknown>>;
+    groups?: Array<Record<string, unknown>>;
+    now?: Date;
+  } = {}
+) {
+  const db = {
+    federatedSubjectLink: { findMany: vi.fn(async () => [{ identityId: 'identity', identity: { wid: '111@c.us', aliases: [{ wid: 'own@lid' }] } }]) },
+    waIdentity: { findUnique: vi.fn(async () => ({ id: 'identity', wid: '111@c.us', aliases: [{ wid: 'own@lid' }] })) },
+    scope: { findMany: vi.fn(async () => [{ id: 'scope', name: 'Community' }]) },
+    waChatArchiveScopeLink: { findMany: vi.fn(async () => access.windows ?? [{ chatId: 'retired@g.us', validFrom: null, validUntil: new Date('2026-09-01T00:00:00Z') }]) },
+    groupRegistry: { findMany: vi.fn(async () => access.groups ?? []) },
+    waChat: { findFirst: vi.fn(async () => ({ id: 'retired', chatId: 'retired@g.us', context: 'GROUP', displayName: 'Old chat', group: null })) },
+    waMessageSearchDocument: { findFirst: vi.fn(async () => null), findMany: vi.fn(async (_input: unknown) => []), count: vi.fn(async (_input: unknown) => 0), groupBy: vi.fn(async () => []) },
+    sensitiveMessageSuppression: { findMany: vi.fn(async () => []) },
+    waMessageMedia: { findFirst: vi.fn(async () => null) }
+  };
+  const archive = { getMessageDetail: vi.fn(), getMediaDownload: vi.fn() };
+  const batchArchive = { ...archive, getMessageDetails: vi.fn(async (input: { searchDocumentIds: string[] }) => Promise.all(input.searchDocumentIds.map(searchDocumentId => archive.getMessageDetail({ ...input, searchDocumentId })))) };
+  const exporter = { exportAuthorizedMessages: vi.fn() };
+  const service = new ChatArchiveWebService({ allowLegacyV1: true, installationId: 'installation', db: db as never, archive: batchArchive as never, exporter: exporter as never, whatsAppAccountId: 'account', runtimeBindingId: 'runtime', issuer: actor.issuer, allowedScopeIds: ['scope'], currentMemberIdentityIdsForScope, ...(access.now ? { now: () => access.now! } : {}) });
+  return { db, archive: batchArchive, exporter, service };
+}
+describe('archive web service authorization', () => {
+  it('preserves descending bookmarks from before the shared reader and rejects changing their direction', async () => {
+    const { service, exporter } = harness();
+    exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html>old bookmark</html>') });
+    const input = chatArchiveWebRequestSchema.parse(request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired' }));
+    const hash = createHash('sha256').update(JSON.stringify(input)).digest('hex');
+    const cursor = Buffer.from(JSON.stringify({ v: 1, hash, id: 'retained-row', t: '2026-08-01T00:00:00.000Z' })).toString('base64url');
+    await expect(service.read({ ...input, cursor, order: 'desc', locale: 'pt-PT', presentation: 'embedded' })).resolves.toMatchObject({ body: { html: '<html>old bookmark</html>' } });
+    await expect(service.read({ ...input, cursor, order: 'asc' })).rejects.toMatchObject({ publicCode: 'invalid_cursor' });
+  });
+  it('accepts Platform scope grants without any WhatsApp participant lookup', async () => {
+    const membership = vi.fn(async () => { throw new Error('must not contact WhatsApp'); });
+    const { db, service } = harness(membership);
+    const envelope = { schemaVersion: 2, request: request({ op: 'catalog' }), authorization: {
+      installationId: 'installation', identityIds: ['identity'], scopeIds: ['scope'], expiresAt: '2099-01-01T00:00:00Z'
+    } };
+    expect(await service.read(envelope)).toMatchObject({ body: { scopes: [{ id: 'scope' }] } });
+    expect(membership).not.toHaveBeenCalled();
+    expect(db.federatedSubjectLink.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ identityId: { in: ['identity'] } }) }));
+    expect(JSON.stringify(db.scope.findMany.mock.calls)).not.toContain('accessRecords');
+    for (const authorization of [ { ...envelope.authorization, installationId: 'other' },
+      { ...envelope.authorization, expiresAt: '2000-01-01T00:00:00Z' } ]) {
+      await expect(service.read({ ...envelope, authorization })).rejects.toMatchObject({ statusCode: 503 });
+    }
+  });
+  it('requires fresh exact membership for hidden community subgroup windows', async () => {
+    const now = new Date('2026-10-01T12:00:00.000Z');
+    const window = {
+      chatId: 'retired@g.us', linkedParentChatId: 'community@g.us', isHidden: true,
+      visibilityObservedAt: now, validFrom: null, validUntil: null
+    };
+    const group = {
+      chatId: 'retired@g.us', participantsSyncedAt: now, participantSyncStatus: 'success',
+      communityMetadata: { linkedParentChatId: 'community@g.us', isHidden: true, visibilityObservedAt: now },
+      accessRecords: [] as Array<{ id: string }>
+    };
+    const denied = harness(undefined, { windows: [window], groups: [group], now });
+    await expect(denied.service.read(request({ op: 'messages', selection: { scopeId: 'scope' }, chatId: 'retired' })))
+      .rejects.toMatchObject({ statusCode: 404 });
+    expect(denied.db.waMessageSearchDocument.count).not.toHaveBeenCalled();
+
+    const allowed = harness(undefined, { windows: [window], groups: [{ ...group, accessRecords: [{ id: 'membership' }] }], now });
+    await expect(allowed.service.read(request({ op: 'messages', selection: { scopeId: 'scope' }, chatId: 'retired' })))
+      .resolves.toMatchObject({ body: { total: 0, items: [] } });
+  });
+
+  it('keeps explicitly visible and unclassified subgroups shared regardless of observation age', async () => {
+    const now = new Date('2026-10-01T12:00:00.000Z');
+    const visible = {
+      chatId: 'retired@g.us', linkedParentChatId: 'community@g.us', isHidden: false,
+      visibilityObservedAt: now, validFrom: null, validUntil: null
+    };
+    const current = harness(undefined, { windows: [visible], groups: [], now });
+    await expect(current.service.read(request({ op: 'messages', selection: { scopeId: 'scope' }, chatId: 'retired' })))
+      .resolves.toMatchObject({ body: { total: 0 } });
+
+    const stale = harness(undefined, { windows: [{ ...visible, visibilityObservedAt: new Date('2026-10-01T11:29:59.999Z') }], groups: [], now });
+    await expect(stale.service.read(request({ op: 'messages', selection: { scopeId: 'scope' }, chatId: 'retired' })))
+      .resolves.toMatchObject({ body: { total: 0 } });
+
+    const unclassified = harness(undefined, { windows: [{ ...visible, isHidden: null, visibilityObservedAt: null }], groups: [], now });
+    await expect(unclassified.service.read(request({ op: 'messages', selection: { scopeId: 'scope' }, chatId: 'retired' })))
+      .resolves.toMatchObject({ body: { total: 0 } });
+  });
+  it('rechecks local links after rendering centrally authorized history', async () => {
+    const membership = vi.fn();
+    const { db, service, exporter } = harness(membership);
+    exporter.exportAuthorizedMessages.mockImplementation(async () => {
+      db.federatedSubjectLink.findMany.mockResolvedValue([]);
+      return { buffer: Buffer.from('secret') };
+    });
+    await expect(service.read({ schemaVersion: 2, request: request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired' }),
+      authorization: { installationId: 'installation', identityIds: ['identity'], scopeIds: ['scope'], expiresAt: '2099-01-01T00:00:00Z' }
+    })).rejects.toMatchObject({ statusCode: 404 });
+    expect(membership).not.toHaveBeenCalled();
+  });
+  it('renders a bounded rich page even when the conversation is too large for a full export', async () => {
+    const { db, archive, exporter, service } = harness();
+    const rows = ['newest', 'older', 'next'].map((id, index) => ({ id, timestamp: new Date(Date.UTC(2026, 7, 3 - index)) }));
+    db.waMessageSearchDocument.count.mockResolvedValue(9000);
+    db.waMessageSearchDocument.findMany.mockResolvedValue(rows as never);
+    archive.getMessageDetail.mockImplementation(async ({ searchDocumentId }) => ({
+      searchDocumentId, waMessageId: 'transport-row', waMsgId: 'transport-id', chatId: 'retired@g.us',
+      authorWid: '111@c.us', authorIdentity: { identityId: 'identity', displayName: 'Alex', wids: ['111@c.us'] },
+      timestamp: rows.find(row => row.id === searchDocumentId)!.timestamp, messageType: 'chat', bodyText: searchDocumentId,
+      fromMe: false, hasMedia: false, media: [], mentions: [], reactions: [], payloadJson: { secret: true },
+    }));
+    exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html>rich page</html>') });
+    const input = request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired', pageSize: 2 });
+    const result = await service.read(input);
+    expect(result).toMatchObject({ kind: 'json', body: { html: '<html>rich page</html>', total: 9000, pageInfo: { hasNextPage: true } } });
+    expect(archive.getMessageDetails).toHaveBeenCalledTimes(1);
+    expect(archive.getMessageDetails).toHaveBeenCalledWith(expect.objectContaining({ searchDocumentIds: ['newest', 'older'] }));
+    expect(db.waMessageSearchDocument.findMany).toHaveBeenCalledWith(expect.objectContaining({ take: 3, orderBy: [{ paginationTimestamp: 'desc' }, { id: 'desc' }] }));
+    expect(exporter.exportAuthorizedMessages).toHaveBeenCalledWith(expect.objectContaining({ format: 'html', chatId: 'retired', messages: [expect.objectContaining({ bodyText: 'newest' }), expect.objectContaining({ bodyText: 'older' })] }));
+    expect(JSON.stringify(exporter.exportAuthorizedMessages.mock.calls)).not.toMatch(/111@c.us|transport-id|payloadJson/);
+    const cursor = (result as { body: { pageInfo: { nextCursor: string } } }).body.pageInfo.nextCursor;
+    await expect(service.read({ ...input, cursor, query: 'different' })).rejects.toMatchObject({ publicCode: 'invalid_cursor' });
+    await expect(service.read({ ...input, cursor, order: 'asc' })).rejects.toMatchObject({ publicCode: 'invalid_cursor' });
+    await service.read({ ...input, cursor, locale: 'pt-PT', presentation: 'embedded' });
+    expect(db.waMessageSearchDocument.findMany.mock.calls.at(-1)?.[0]).toMatchObject({ where: { AND: expect.arrayContaining([
+      expect.objectContaining({ AND: expect.arrayContaining([expect.objectContaining({ firstArchivedAt: expect.anything() })]) }),
+      expect.objectContaining({ OR: expect.arrayContaining([expect.objectContaining({ paginationTimestamp: { lt: expect.any(Date) } })]) })
+    ]) } });
+    await service.read({ ...input, order: 'asc' });
+    expect(db.waMessageSearchDocument.findMany.mock.calls.at(-1)?.[0]).toMatchObject({ orderBy: [{ paginationTimestamp: 'asc' }, { id: 'asc' }] });
+  });
+  it('rechecks access after rendering a rich page and discards it on revocation', async () => {
+    const { db, exporter, service } = harness();
+    exporter.exportAuthorizedMessages.mockImplementation(async () => {
+      db.federatedSubjectLink.findMany.mockResolvedValue([]);
+      return { buffer: Buffer.from('<html>must not escape</html>') };
+    });
+    await expect(service.read(request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired' }))).rejects.toMatchObject({ statusCode: 404 });
+  });
+  it('uses exact verified central subject and exact enabled deployment scopes, with no bot administrator override', async () => {
+    const { db, service } = harness();
+    const response = await service.read(request({ op: 'catalog' }));
+    expect(response).toMatchObject({ kind: 'json', body: { schemaVersion: 1, scopes: [{ id: 'scope' }], personal: { available: true } } });
+    expect(db.federatedSubjectLink.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ ...actor, revokedAt: null, verifiedAt: expect.any(Object) }) }));
+    expect(db.scope.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: { in: ['scope'] }, whatsAppAccountId: 'account', kind: { not: 'GLOBAL' }, pluginInstances: { some: { pluginId: 'official.workspace-connector', enabled: true } } }) }));
+  });
+  it('rejects stale persisted membership when the current participant snapshot removes the actor', async () => {
+    const { service } = harness(async () => ['different-identity']);
+    await expect(service.read(request({ op: 'messages', selection: { scopeId: 'scope' }, chatId: 'retired' }))).rejects.toMatchObject({ statusCode: 404 });
+  });
+  it('rechecks revoked central links on the next request', async () => {
+    const { db, service } = harness();
+    await service.read(request({ op: 'catalog' }));
+    db.federatedSubjectLink.findMany.mockResolvedValueOnce([]);
+    await expect(service.read(request({ op: 'messages', selection: { scopeId: 'scope' }, chatId: 'retired' }))).rejects.toMatchObject({ statusCode: 404 });
+    expect(db.waMessageSearchDocument.findMany).not.toHaveBeenCalled();
+  });
+  it('denies a private chat substituted into an authorized group selection before any archive read', async () => {
+    const { db, service, archive } = harness();
+    db.waChat.findFirst.mockResolvedValueOnce({ id: 'private', chatId: 'victim@c.us', context: 'PRIVATE', displayName: 'Victim', group: null });
+    await expect(service.read(request({ op: 'message', selection: { scopeId: 'scope' }, chatId: 'private', messageId: 'secret' }))).rejects.toMatchObject({ statusCode: 404 });
+    expect(archive.getMessageDetail).not.toHaveBeenCalled();
+  });
+  it('uses a cutoff in the database predicate before search, counts and paging for retired history', async () => {
+    const { db, service } = harness();
+    await service.read(request({ op: 'messages', selection: { scopeId: 'scope' }, chatId: 'retired', query: 'needle' }));
+    const where = db.waMessageSearchDocument.count.mock.calls[0]?.[0];
+    expect(JSON.stringify(where)).toContain('2026-09-01T00:00:00.000Z');
+    expect(JSON.stringify(where)).toContain('retired@g.us');
+    expect(JSON.stringify(where)).toContain('runtime');
+    expect(JSON.stringify(where)).toContain('needle');
+  });
+  it('denies media without reading its binary when its parent row is unavailable', async () => {
+    const { service, archive } = harness();
+    await expect(service.read(request({ op: 'media', selection: { scopeId: 'scope' }, chatId: 'retired', mediaId: 'foreign-media' }))).rejects.toMatchObject({ statusCode: 404 });
+    expect(archive.getMediaDownload).not.toHaveBeenCalled();
+  });
+});

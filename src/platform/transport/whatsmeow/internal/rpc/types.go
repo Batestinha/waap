@@ -1,0 +1,718 @@
+package rpc
+
+type MessageKind string
+
+const (
+	MessageKindContent MessageKind = "content"
+	MessageKindUpdate  MessageKind = "update"
+	MessageKindSystem  MessageKind = "system"
+)
+
+type CapabilityResponse struct {
+	ProviderID string   `json:"providerId"`
+	Methods    []string `json:"methods"`
+}
+
+type HealthResponse struct {
+	ProviderID             string `json:"providerId"`
+	Ready                  bool   `json:"ready"`
+	Connected              bool   `json:"connected"`
+	IngestionHealthy       bool   `json:"ingestionHealthy"`
+	IngestionFailureCount  uint64 `json:"ingestionFailureCount"`
+	LastIngestionFailureAt string `json:"lastIngestionFailureAt,omitempty"`
+	LastConnectedAt        string `json:"lastConnectedAt,omitempty"`
+	LastCallbackAt         string `json:"lastCallbackAt,omitempty"`
+	UserJID                string `json:"userJid,omitempty"`
+	LID                    string `json:"lid,omitempty"`
+	DisplayName            string `json:"displayName,omitempty"`
+}
+
+type Event struct {
+	Type               string                            `json:"type"`
+	At                 string                            `json:"at"`
+	DeliveryID         string                            `json:"deliveryId,omitempty"`
+	FallbackDeliveryID string                            `json:"fallbackDeliveryId,omitempty"`
+	QR                 string                            `json:"qr,omitempty"`
+	Code               string                            `json:"code,omitempty"`
+	BotWid             string                            `json:"botWid,omitempty"`
+	DisplayName        string                            `json:"displayName,omitempty"`
+	Reason             string                            `json:"reason,omitempty"`
+	Message            string                            `json:"message,omitempty"`
+	RawType            string                            `json:"rawType,omitempty"`
+	ChatID             string                            `json:"chatId,omitempty"`
+	MessageID          string                            `json:"messageId,omitempty"`
+	SourceEventID      string                            `json:"sourceEventId,omitempty"`
+	MessageKind        MessageKind                       `json:"messageKind,omitempty"`
+	NormalizedMessage  *NormalizedMessage                `json:"normalizedMessage,omitempty"`
+	PollVote           *PollVoteUpdate                   `json:"pollVote,omitempty"`
+	ObjectStateUpdate  *ObjectStateUpdate                `json:"objectStateUpdate,omitempty"`
+	ParticipantChange  *NormalizedParticipantChangeEvent `json:"participantChange,omitempty"`
+}
+
+type PendingMessage struct {
+	Event      Event  `json:"event"`
+	ReceivedAt string `json:"receivedAt"`
+}
+
+type PendingMessagesResponse struct {
+	Messages     []PendingMessage `json:"messages"`
+	PendingCount int              `json:"pendingCount"`
+	ReviewCount  int              `json:"reviewCount"`
+}
+
+type MessageReceiptRequest struct {
+	DeliveryID string `json:"deliveryId"`
+	Status     string `json:"status,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+}
+
+type WatchdogIncidentRequest struct {
+	Kind             string `json:"kind"`
+	LastHeartbeatAt  string `json:"lastHeartbeatAt,omitempty"`
+	LastEventAt      string `json:"lastEventAt,omitempty"`
+	LastEventID      string `json:"lastEventId,omitempty"`
+	ActiveDeliveryID string `json:"activeDeliveryId,omitempty"`
+	ActiveStage      string `json:"activeStage,omitempty"`
+	Outcome          string `json:"outcome"`
+}
+
+type StartRequest struct {
+	EmitQR           bool   `json:"emitQr"`
+	ResetAuth        bool   `json:"resetAuth"`
+	ResetPhoneNumber string `json:"resetPhoneNumber,omitempty"`
+}
+
+type PairingCodeRequest struct {
+	PhoneNumber      string `json:"phoneNumber"`
+	ShowNotification bool   `json:"showNotification"`
+}
+
+type PairingCodeResponse struct {
+	Code string `json:"code"`
+}
+
+type ErrorResponse struct {
+	Message      string `json:"message"`
+	Code         string `json:"code,omitempty"`
+	Outcome      string `json:"outcome,omitempty"`
+	RetryAfterMS int64  `json:"retryAfterMs,omitempty"`
+}
+
+type GroupMention struct {
+	GroupJID     string `json:"groupJid"`
+	GroupSubject string `json:"groupSubject"`
+}
+
+type URLPreview struct {
+	URL         string `json:"url"`
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+}
+
+type SendTextRequest struct {
+	SensitiveContent  string         `json:"sensitiveContent,omitempty"`
+	URLPreview        *URLPreview    `json:"urlPreview,omitempty"`
+	ChatID            string         `json:"chatId"`
+	Text              string         `json:"text"`
+	IdempotencyKey    string         `json:"idempotencyKey,omitempty"`
+	NotAfter          string         `json:"notAfter,omitempty"`
+	QuotedMessageID   string         `json:"quotedMessageId,omitempty"`
+	QuotedMessageText string         `json:"quotedMessageText,omitempty"`
+	QuoteRequired     bool           `json:"quoteRequired,omitempty"`
+	MentionedWIDs     []string       `json:"mentionedWids,omitempty"`
+	MentionAll        bool           `json:"mentionAll,omitempty"`
+	GroupMentions     []GroupMention `json:"groupMentions,omitempty"`
+}
+
+type SendPollRequest struct {
+	ChatID               string   `json:"chatId"`
+	Question             string   `json:"question"`
+	Options              []string `json:"options"`
+	IdempotencyKey       string   `json:"idempotencyKey,omitempty"`
+	HistoryHoldOwner     *string  `json:"historyHoldOwner,omitempty"`
+	NotAfter             string   `json:"notAfter,omitempty"`
+	AllowMultipleAnswers bool     `json:"allowMultipleAnswers,omitempty"`
+}
+
+type SendMediaRequest struct {
+	ChatID          string         `json:"chatId"`
+	IdempotencyKey  string         `json:"idempotencyKey,omitempty"`
+	Filename        string         `json:"filename"`
+	MimeType        string         `json:"mimeType"`
+	DataBase64      string         `json:"dataBase64"`
+	Caption         string         `json:"caption,omitempty"`
+	ForceDocument   bool           `json:"forceDocument,omitempty"`
+	QuotedMessageID string         `json:"quotedMessageId,omitempty"`
+	QuoteRequired   bool           `json:"quoteRequired,omitempty"`
+	MentionedWIDs   []string       `json:"mentionedWids,omitempty"`
+	MentionAll      bool           `json:"mentionAll,omitempty"`
+	GroupMentions   []GroupMention `json:"groupMentions,omitempty"`
+}
+
+type ChatRequest struct {
+	ChatID string `json:"chatId"`
+}
+
+type DeleteMessageRequest struct {
+	MessageID string `json:"messageId"`
+}
+
+type PinMessageRequest struct {
+	MessageID       string `json:"messageId"`
+	DurationSeconds int    `json:"durationSeconds"`
+}
+
+type DownloadedMediaResponse struct {
+	Found      bool   `json:"found"`
+	Filename   string `json:"filename,omitempty"`
+	MimeType   string `json:"mimeType,omitempty"`
+	DataBase64 string `json:"dataBase64,omitempty"`
+}
+
+type ChatParticipantRequest struct {
+	ChatID               string                     `json:"chatId"`
+	ParticipantWID       string                     `json:"participantWid"`
+	AutoSendInviteV4     bool                       `json:"autoSendInviteV4,omitempty"`
+	NativeMutationPacing *NativeGroupMutationPacing `json:"nativeMutationPacing,omitempty"`
+}
+
+type RequiredGroupCreatorAddClaimMode string
+
+const (
+	RequiredGroupCreatorAddCreateOrRearm     RequiredGroupCreatorAddClaimMode = "create_or_rearm"
+	RequiredGroupCreatorAddRearmExistingOnly RequiredGroupCreatorAddClaimMode = "rearm_existing_only"
+)
+
+type RequiredGroupCreatorAddRequest struct {
+	ChatID               string                           `json:"chatId"`
+	CreatorIdentityID    string                           `json:"creatorIdentityId"`
+	ProviderWID          string                           `json:"providerWid"`
+	IdempotencyKey       string                           `json:"idempotencyKey"`
+	Mode                 RequiredGroupCreatorAddClaimMode `json:"mode"`
+	ClaimToken           string                           `json:"claimToken,omitempty"`
+	NativeMutationPacing *NativeGroupMutationPacing       `json:"nativeMutationPacing,omitempty"`
+}
+
+type ChatBooleanRequest struct {
+	ChatID  string `json:"chatId"`
+	Enabled bool   `json:"enabled"`
+}
+
+type ChatDurationRequest struct {
+	ChatID          string `json:"chatId"`
+	DurationSeconds int    `json:"durationSeconds"`
+}
+
+type ChatTextRequest struct {
+	ChatID string `json:"chatId"`
+	Text   string `json:"text"`
+}
+
+type GroupSettingsPatch struct {
+	Description                 *string `json:"description,omitempty"`
+	DisappearingMessagesSeconds *int    `json:"disappearingMessagesSeconds,omitempty"`
+	InfoAdminsOnly              *bool   `json:"infoAdminsOnly,omitempty"`
+	MessagesAdminsOnly          *bool   `json:"messagesAdminsOnly,omitempty"`
+	AddMembersAdminsOnly        *bool   `json:"addMembersAdminsOnly,omitempty"`
+	MembershipApproval          *bool   `json:"membershipApproval,omitempty"`
+}
+
+type NativeGroupMutationPacing struct {
+	QuietPeriodMS int `json:"quietPeriodMs"`
+	JitterMS      int `json:"jitterMs"`
+}
+
+type GroupSettingsReconcileRequest struct {
+	ChatID               string                     `json:"chatId"`
+	Settings             GroupSettingsPatch         `json:"settings"`
+	NativeMutationPacing *NativeGroupMutationPacing `json:"nativeMutationPacing,omitempty"`
+}
+
+type GroupSettingsReconcileResponse struct {
+	ChangedFields   []string `json:"changedFields"`
+	UnchangedFields []string `json:"unchangedFields"`
+}
+
+type ChatPictureRequest struct {
+	ChatID     string `json:"chatId"`
+	Filename   string `json:"filename,omitempty"`
+	MimeType   string `json:"mimeType,omitempty"`
+	DataBase64 string `json:"dataBase64"`
+}
+
+type CreateGroupRequest struct {
+	Title                string                     `json:"title"`
+	ParticipantWIDs      []string                   `json:"participantWids"`
+	MessageTimer         int                        `json:"messageTimer,omitempty"`
+	AutoSendInviteV4     bool                       `json:"autoSendInviteV4,omitempty"`
+	MemberAddMode        *bool                      `json:"memberAddMode,omitempty"`
+	ApprovalMode         *bool                      `json:"membershipApprovalMode,omitempty"`
+	IsRestrict           *bool                      `json:"isRestrict,omitempty"`
+	IsAnnounce           *bool                      `json:"isAnnounce,omitempty"`
+	NativeMutationPacing *NativeGroupMutationPacing `json:"nativeMutationPacing,omitempty"`
+}
+
+type CreateCommunityRequest struct {
+	Title                string                     `json:"title"`
+	Description          string                     `json:"description,omitempty"`
+	NativeMutationPacing *NativeGroupMutationPacing `json:"nativeMutationPacing,omitempty"`
+}
+
+type OutboundSendResponse struct {
+	MessageID    string `json:"messageId,omitempty"`
+	RemoteChatID string `json:"remoteChatId,omitempty"`
+	AddressMode  string `json:"addressMode,omitempty"`
+	AcceptedAt   string `json:"acceptedAt,omitempty"`
+}
+
+type OutboundSendReceiptResponse struct {
+	Status       string `json:"status"`
+	ProviderID   string `json:"providerId"`
+	MessageID    string `json:"messageId,omitempty"`
+	RemoteChatID string `json:"remoteChatId,omitempty"`
+	AcceptedAt   string `json:"acceptedAt,omitempty"`
+}
+
+type OutboundSendReceiptReleaseResponse struct {
+	Released bool `json:"released"`
+}
+
+type OutboundSendReceiptsReleaseResponse struct {
+	Released int64 `json:"released"`
+}
+
+type PollHistoryOwnerRequest struct {
+	HistoryHoldOwner string `json:"historyHoldOwner"`
+}
+
+type PollHistoryOwnerReactivationResponse struct {
+	Reactivated bool `json:"reactivated"`
+}
+
+type CreatedGroupParticipantResult struct {
+	StatusCode     int    `json:"statusCode,omitempty"`
+	Message        string `json:"message,omitempty"`
+	IsGroupCreator bool   `json:"isGroupCreator"`
+	IsInviteV4Sent bool   `json:"isInviteV4Sent"`
+}
+
+type AddParticipantResult struct {
+	ParticipantWID string `json:"participantWid"`
+	StatusCode     int    `json:"statusCode,omitempty"`
+	Message        string `json:"message,omitempty"`
+	IsInviteV4Sent bool   `json:"isInviteV4Sent"`
+}
+
+type RequiredGroupCreatorActionReason string
+
+const (
+	RequiredGroupCreatorActionPrivacyRestriction RequiredGroupCreatorActionReason = "privacy_restriction"
+	RequiredGroupCreatorActionProviderRejection  RequiredGroupCreatorActionReason = "provider_rejection"
+)
+
+type RequiredGroupCreatorInviteDeliveryStatus string
+
+const (
+	RequiredGroupCreatorInviteDeliverySent             RequiredGroupCreatorInviteDeliveryStatus = "sent"
+	RequiredGroupCreatorInviteDeliveryFailedBeforeSend RequiredGroupCreatorInviteDeliveryStatus = "failed_before_send"
+	RequiredGroupCreatorInviteDeliveryOutcomeUncertain RequiredGroupCreatorInviteDeliveryStatus = "outcome_uncertain"
+)
+
+type RequiredGroupCreatorProviderObservation struct {
+	JID         string `json:"jid"`
+	PhoneNumber string `json:"phoneNumber,omitempty"`
+	LID         string `json:"lid,omitempty"`
+}
+
+type RequiredGroupCreatorAddResult struct {
+	CreatorIdentityID    string                                   `json:"creatorIdentityId,omitempty"`
+	ProviderWID          string                                   `json:"providerWid"`
+	ProviderObservation  *RequiredGroupCreatorProviderObservation `json:"providerObservation,omitempty"`
+	Status               string                                   `json:"status"`
+	StatusCode           int                                      `json:"statusCode,omitempty"`
+	Message              string                                   `json:"message,omitempty"`
+	ActionReason         RequiredGroupCreatorActionReason         `json:"actionReason,omitempty"`
+	InviteDeliveryStatus RequiredGroupCreatorInviteDeliveryStatus `json:"inviteDeliveryStatus,omitempty"`
+	IsInviteV4Sent       bool                                     `json:"isInviteV4Sent"`
+	Replayed             bool                                     `json:"replayed"`
+}
+
+type RequiredGroupCreatorAddClaimResult struct {
+	Status            string                         `json:"status"`
+	CreatorIdentityID string                         `json:"creatorIdentityId,omitempty"`
+	ProviderWID       string                         `json:"providerWid,omitempty"`
+	ClaimToken        string                         `json:"claimToken,omitempty"`
+	Message           string                         `json:"message,omitempty"`
+	Result            *RequiredGroupCreatorAddResult `json:"result,omitempty"`
+}
+
+type TransportRateLimitObservation struct {
+	Code    string `json:"code"`
+	Outcome string `json:"outcome"`
+	Message string `json:"message,omitempty"`
+}
+
+type CreatedGroup struct {
+	ChatID               string                                   `json:"chatId"`
+	Title                string                                   `json:"title"`
+	Participants         map[string]CreatedGroupParticipantResult `json:"participants"`
+	RateLimitObservation *TransportRateLimitObservation           `json:"rateLimitObservation,omitempty"`
+}
+
+type CreatedCommunity struct {
+	ChatID                  string                         `json:"chatId"`
+	Title                   string                         `json:"title"`
+	Description             string                         `json:"description,omitempty"`
+	AnnouncementGroupChatID string                         `json:"announcementGroupChatId,omitempty"`
+	RateLimitObservation    *TransportRateLimitObservation `json:"rateLimitObservation,omitempty"`
+}
+
+type InviteCodeResponse struct {
+	Code *string `json:"code"`
+}
+
+type KnownGroup struct {
+	ChatID      string `json:"chatId"`
+	DisplayName string `json:"displayName"`
+}
+
+type CommunityLinkedGroup struct {
+	ChatID              string `json:"chatId"`
+	DisplayName         string `json:"displayName"`
+	ParticipantCount    int    `json:"participantCount,omitempty"`
+	IsCommunityAnnounce bool   `json:"isCommunityAnnounce,omitempty"`
+	IsDefaultSubgroup   bool   `json:"isDefaultSubgroup,omitempty"`
+	IsGeneralSubgroup   bool   `json:"isGeneralSubgroup,omitempty"`
+}
+
+type KnownContact struct {
+	WID         string `json:"wid"`
+	DisplayName string `json:"displayName,omitempty"`
+}
+
+type UserProfileNamesRequest struct {
+	WIDs []string `json:"wids"`
+}
+
+type UserProfileNamesResponse struct {
+	WID      string `json:"wid"`
+	PushName string `json:"pushName,omitempty"`
+	Username string `json:"username,omitempty"`
+}
+
+type SaveContactRequest struct {
+	WID         string `json:"wid"`
+	ContactName string `json:"contactName"`
+}
+
+type AccountDisplayNameRequest struct {
+	DisplayName string `json:"displayName"`
+}
+
+type GroupParticipant struct {
+	WID          string `json:"wid"`
+	DisplayName  string `json:"displayName,omitempty"`
+	IsAdmin      bool   `json:"isAdmin"`
+	IsSuperAdmin bool   `json:"isSuperAdmin"`
+}
+
+type GroupParticipantSnapshot struct {
+	Participants []GroupParticipant    `json:"participants"`
+	ProviderID   string                `json:"providerId"`
+	ObservedAt   string                `json:"observedAt"`
+	BotWID       string                `json:"botWid"`
+	Metadata     GroupMetadataSnapshot `json:"metadata"`
+}
+
+type GroupMetadataSnapshot struct {
+	ChatID              string         `json:"chatId"`
+	DisplayName         string         `json:"displayName,omitempty"`
+	LinkedParent        string         `json:"linkedParent,omitempty"`
+	IsCommunity         bool           `json:"isCommunity,omitempty"`
+	IsCommunityAnnounce bool           `json:"isCommunityAnnounce,omitempty"`
+	IsHidden            bool           `json:"isHidden"`
+	MetadataKeys        []string       `json:"metadataKeys"`
+	Source              string         `json:"source"`
+	Raw                 map[string]any `json:"raw,omitempty"`
+}
+
+type GroupCapabilities struct {
+	BotIsMember       bool `json:"botIsMember"`
+	BotIsAdmin        bool `json:"botIsAdmin"`
+	BotIsSuperAdmin   bool `json:"botIsSuperAdmin"`
+	CanSend           bool `json:"canSend"`
+	CanChangeInfo     bool `json:"canChangeInfo"`
+	CanAddMembers     bool `json:"canAddMembers"`
+	CanRemoveMembers  bool `json:"canRemoveMembers"`
+	CanPromoteDemote  bool `json:"canPromoteDemote"`
+	CanDeleteMessages bool `json:"canDeleteMessages"`
+	CanApproveMembers bool `json:"canApproveMembers"`
+	CanManageInvite   bool `json:"canManageInvite"`
+	CanSetSubject     bool `json:"canSetSubject"`
+	CanSetDescription bool `json:"canSetDescription"`
+}
+
+type NormalizedMessageLink struct {
+	Raw      string `json:"raw"`
+	URL      string `json:"url"`
+	Hostname string `json:"hostname,omitempty"`
+}
+
+type NormalizedMessageMediaMetadata struct {
+	Filename        string `json:"filename,omitempty"`
+	MimeType        string `json:"mimeType,omitempty"`
+	SizeBytes       uint64 `json:"sizeBytes,omitempty"`
+	Width           uint32 `json:"width,omitempty"`
+	Height          uint32 `json:"height,omitempty"`
+	DurationSeconds uint32 `json:"durationSeconds,omitempty"`
+}
+
+type NormalizedLocation struct {
+	Latitude             *float64 `json:"latitude,omitempty"`
+	Longitude            *float64 `json:"longitude,omitempty"`
+	Name                 string   `json:"name,omitempty"`
+	Address              string   `json:"address,omitempty"`
+	Description          string   `json:"description,omitempty"`
+	URL                  string   `json:"url,omitempty"`
+	AccuracyMeters       *float64 `json:"accuracyMeters,omitempty"`
+	SpeedMetersPerSecond *float64 `json:"speedMetersPerSecond,omitempty"`
+	HeadingDegrees       *float64 `json:"headingDegrees,omitempty"`
+}
+
+type NormalizedPollOption struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Ordinal int    `json:"ordinal"`
+}
+
+type NormalizedPollPayload struct {
+	Question               string                 `json:"question"`
+	Options                []NormalizedPollOption `json:"options"`
+	SelectableOptionsCount int                    `json:"selectableOptionsCount"`
+	EndsAt                 string                 `json:"endsAt,omitempty"`
+	PollType               string                 `json:"pollType,omitempty"`
+	AllowAddOption         bool                   `json:"allowAddOption"`
+	HideParticipantName    bool                   `json:"hideParticipantName"`
+}
+
+type NormalizedEventPayload struct {
+	Title                 string              `json:"title"`
+	Description           string              `json:"description,omitempty"`
+	StartsAt              string              `json:"startsAt,omitempty"`
+	EndsAt                string              `json:"endsAt,omitempty"`
+	Location              *NormalizedLocation `json:"location,omitempty"`
+	JoinLink              string              `json:"joinLink,omitempty"`
+	Cancelled             bool                `json:"cancelled"`
+	ExtraGuestsAllowed    bool                `json:"extraGuestsAllowed"`
+	ReminderOffsetSeconds *int64              `json:"reminderOffsetSeconds,omitempty"`
+}
+
+type NormalizedLocationPayload struct {
+	NormalizedLocation
+	Live           bool   `json:"live"`
+	SequenceNumber *int64 `json:"sequenceNumber,omitempty"`
+}
+
+type NormalizedContactPayload struct {
+	DisplayName string   `json:"displayName,omitempty"`
+	Phones      []string `json:"phones"`
+	VCard       string   `json:"vcard,omitempty"`
+	SelfContact bool     `json:"selfContact"`
+}
+
+type NormalizedInteractiveResponsePayload struct {
+	ControlType   string `json:"controlType"`
+	SelectedID    string `json:"selectedId,omitempty"`
+	SelectedLabel string `json:"selectedLabel,omitempty"`
+	SelectedIndex *int   `json:"selectedIndex,omitempty"`
+}
+
+type NormalizedMessagePayload struct {
+	Version  int                                   `json:"version"`
+	Kind     string                                `json:"kind"`
+	Poll     *NormalizedPollPayload                `json:"poll,omitempty"`
+	Event    *NormalizedEventPayload               `json:"event,omitempty"`
+	Location *NormalizedLocationPayload            `json:"location,omitempty"`
+	Contacts []NormalizedContactPayload            `json:"contacts,omitempty"`
+	Response *NormalizedInteractiveResponsePayload `json:"response,omitempty"`
+}
+
+type NormalizedMessageSnapshot struct {
+	AuthorWID string                          `json:"authorWid,omitempty"`
+	Type      string                          `json:"type"`
+	Body      string                          `json:"body"`
+	HasMedia  bool                            `json:"hasMedia"`
+	Media     *NormalizedMessageMediaMetadata `json:"media,omitempty"`
+}
+
+type NormalizedMessageReply struct {
+	MessageID string                     `json:"messageId"`
+	Snapshot  *NormalizedMessageSnapshot `json:"snapshot,omitempty"`
+}
+
+type NormalizedMessageMention struct {
+	WID    string `json:"wid"`
+	Token  string `json:"token"`
+	Start  *int   `json:"start,omitempty"`
+	Length *int   `json:"length,omitempty"`
+}
+
+type NormalizedMessageReaction struct {
+	TargetMessageID string `json:"targetMessageId"`
+	Emoji           string `json:"emoji"`
+	Removed         bool   `json:"removed"`
+	SenderTimestamp string `json:"senderTimestamp,omitempty"`
+}
+
+type NormalizedMessageArchiveMetadata struct {
+	Version             int         `json:"version"`
+	Disposition         string      `json:"disposition"`
+	Reason              string      `json:"reason,omitempty"`
+	ProviderID          string      `json:"providerId,omitempty"`
+	ObservationKind     MessageKind `json:"observationKind,omitempty"`
+	SourceEventID       string      `json:"sourceEventId,omitempty"`
+	DetectedObjectTypes []string    `json:"detectedObjectTypes,omitempty"`
+}
+
+type NormalizedMessage struct {
+	ID                string                            `json:"id"`
+	ChatID            string                            `json:"chatId"`
+	AuthorWID         string                            `json:"authorWid"`
+	SenderWID         string                            `json:"senderWid"`
+	SenderDisplayName string                            `json:"senderDisplayName,omitempty"`
+	FromMe            bool                              `json:"fromMe"`
+	Timestamp         string                            `json:"timestamp"`
+	Type              string                            `json:"type"`
+	Body              string                            `json:"body"`
+	Payload           *NormalizedMessagePayload         `json:"payload,omitempty"`
+	HasMedia          bool                              `json:"hasMedia"`
+	Media             *NormalizedMessageMediaMetadata   `json:"media,omitempty"`
+	Links             []NormalizedMessageLink           `json:"links"`
+	IsHistoryMessage  bool                              `json:"isHistoryMessage,omitempty"`
+	MediaMimeType     string                            `json:"mediaMimeType,omitempty"`
+	ReplyTo           *NormalizedMessageReply           `json:"replyTo,omitempty"`
+	Mentions          []NormalizedMessageMention        `json:"mentions"`
+	Reaction          *NormalizedMessageReaction        `json:"reaction,omitempty"`
+	Context           string                            `json:"context"`
+	Archive           *NormalizedMessageArchiveMetadata `json:"archive,omitempty"`
+}
+
+type PollVoteSelection struct {
+	ID     string `json:"id,omitempty"`
+	Name   string `json:"name,omitempty"`
+	Number int    `json:"number,omitempty"`
+}
+
+type PollVoteUpdate struct {
+	SourceWaMsgID         string              `json:"sourceWaMsgId,omitempty"`
+	PollWaMsgID           string              `json:"pollWaMsgId"`
+	PollChatID            string              `json:"pollChatId,omitempty"`
+	VoterWid              string              `json:"voterWid"`
+	FromMe                *bool               `json:"fromMe,omitempty"`
+	SelectedOptions       []PollVoteSelection `json:"selectedOptions"`
+	SelectedOptionIDs     []string            `json:"selectedOptionIds"`
+	SelectedOptionNames   []string            `json:"selectedOptionNames"`
+	SelectedOptionNumbers []int               `json:"selectedOptionNumbers"`
+	InteractedAt          string              `json:"interactedAt,omitempty"`
+	ReceivedAt            string              `json:"receivedAt,omitempty"`
+}
+
+type PollVoteReadback struct {
+	PollWaMsgID     string           `json:"pollWaMsgId"`
+	Coverage        string           `json:"coverage"`
+	Source          string           `json:"source"`
+	Votes           []PollVoteUpdate `json:"votes"`
+	CompleteThrough string           `json:"completeThrough,omitempty"`
+	Reason          string           `json:"reason,omitempty"`
+}
+
+type DeleteArchiveShadowsRequest struct {
+	MessageIDs []string `json:"messageIds"`
+	ChatIDs    []string `json:"chatIds"`
+}
+
+type PruneArchiveShadowsRequest struct {
+	Before string `json:"before"`
+	Limit  int    `json:"limit,omitempty"`
+}
+
+type ArchiveShadowMutationResponse struct {
+	Deleted           int64 `json:"deleted"`
+	PollCreations     int64 `json:"pollCreations"`
+	ObjectStateEvents int64 `json:"objectStateEvents"`
+}
+
+type AcknowledgeObjectStateEventsRequest struct {
+	SourceWaMsgIDs []string `json:"sourceWaMsgIds"`
+}
+
+type ObjectStateEventMutationResponse struct {
+	Deleted int64 `json:"deleted"`
+}
+
+type ObjectStateLiveLocation struct {
+	Latitude             float64  `json:"latitude"`
+	Longitude            float64  `json:"longitude"`
+	AccuracyMeters       *float64 `json:"accuracyMeters,omitempty"`
+	SpeedMetersPerSecond *float64 `json:"speedMetersPerSecond,omitempty"`
+	HeadingDegrees       *float64 `json:"headingDegrees,omitempty"`
+	SequenceNumber       *int64   `json:"sequenceNumber,omitempty"`
+}
+
+type ObjectStateUpdatePayload struct {
+	Version    int                      `json:"version"`
+	Kind       string                   `json:"kind"`
+	Response   string                   `json:"response,omitempty"`
+	GuestCount *int32                   `json:"guestCount,omitempty"`
+	Location   *ObjectStateLiveLocation `json:"location,omitempty"`
+}
+
+type ObjectStateUpdate struct {
+	SourceWaMsgID string                   `json:"sourceWaMsgId"`
+	TargetWaMsgID string                   `json:"targetWaMsgId"`
+	ChatID        string                   `json:"chatId"`
+	ActorWid      string                   `json:"actorWid,omitempty"`
+	OccurredAt    string                   `json:"occurredAt"`
+	Removed       bool                     `json:"removed"`
+	Payload       ObjectStateUpdatePayload `json:"payload"`
+}
+
+type NormalizedParticipantChangeEvent struct {
+	ID           string   `json:"id"`
+	ChatID       string   `json:"chatId"`
+	ActorWid     string   `json:"actorWid,omitempty"`
+	AffectedWIDs []string `json:"affectedWids"`
+	Action       string   `json:"action"`
+	Timestamp    string   `json:"timestamp"`
+}
+
+type ChatMessagesResponse struct {
+	Messages           []NormalizedMessage `json:"messages"`
+	PollVotes          []PollVoteUpdate    `json:"pollVotes"`
+	ObjectStateUpdates []ObjectStateUpdate `json:"objectStateUpdates"`
+}
+
+type ObjectStateEventsResponse struct {
+	PollVotes          []PollVoteUpdate    `json:"pollVotes"`
+	ObjectStateUpdates []ObjectStateUpdate `json:"objectStateUpdates"`
+}
+
+type SyncChatHistoryRequest struct {
+	ChatID        string                  `json:"chatId"`
+	Count         int                     `json:"count,omitempty"`
+	OldestMessage *ChatHistorySyncMessage `json:"oldestMessage,omitempty"`
+}
+
+type ChatHistorySyncMessage struct {
+	ChatID    string `json:"chatId,omitempty"`
+	MessageID string `json:"messageId"`
+	FromMe    bool   `json:"fromMe"`
+	Timestamp string `json:"timestamp"`
+	SenderWid string `json:"senderWid,omitempty"`
+}
+
+type SyncChatHistoryResponse struct {
+	Requested bool   `json:"requested"`
+	Started   bool   `json:"started"`
+	Error     string `json:"error,omitempty"`
+}

@@ -1,0 +1,37 @@
+export const JOB_TYPES = [
+  'flowSession.expire',
+  'flowPrompt.expire',
+  'flowPrompt.reconcile',
+  'workflow.reconcile',
+  'outbox.send',
+  'group.capabilityCheck',
+  'contacts.refresh',
+  'plugin.job'
+] as const;
+
+export type JobType = (typeof JOB_TYPES)[number];
+
+export interface BotJobPayloads {
+  'flowSession.expire': { flowSessionId: string };
+  'flowPrompt.expire': { flowPromptId: string };
+  'flowPrompt.reconcile': { flowPromptId: string };
+  'workflow.reconcile': { runId: string };
+  'outbox.send': { limit?: number };
+  'group.capabilityCheck': { chatId: string };
+  'contacts.refresh': Record<string, never>;
+  'plugin.job': {
+    pluginId: string;
+    jobName: string;
+    scopeId?: string | undefined;
+    groupId?: string | undefined;
+    groupWid?: string | undefined;
+    payload: unknown;
+  };
+}
+
+export type BotJob<T extends JobType = JobType> = T extends JobType
+  ? {
+      type: T;
+      payload: BotJobPayloads[T];
+    }
+  : never;

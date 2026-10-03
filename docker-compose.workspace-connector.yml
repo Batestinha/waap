@@ -1,0 +1,17 @@
+services:
+  bot:
+    volumes:
+      - type: bind
+        source: ${WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_HOST_FILE:?set Workspace connector OIDC client secret host file}
+        target: /run/secrets/workspace-connector-oidc-client-secret
+        read_only: true
+        bind:
+          create_host_path: false
+  worker:
+    volumes:
+      - type: bind
+        source: ${WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_HOST_FILE:?set Workspace connector OIDC client secret host file}
+        target: /run/secrets/workspace-connector-oidc-client-secret
+        read_only: true
+        bind:
+          create_host_path: false

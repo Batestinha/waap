@@ -1,0 +1,34 @@
+import type { ServicePluginContext } from './service-plugin';
+import type { PluginManifest } from './manifest';
+import type { PluginRuntimeHooks } from './hooks';
+import type { StableIdentityAddressResolution } from './identity';
+import type { WhatsAppUserProfileNames } from './transport';
+import type { PluginJobInput } from './jobs';
+import type { PluginOperatorActionContext } from './operator-actions';
+import type { PluginExternalActionRegistration } from './external-actions';
+
+export interface PluginCoveredGroup {
+  scopeId: string;
+  groupId: string;
+  groupWid: string;
+  groupDisplayName?: string | undefined;
+  managementMode: 'OBSERVE' | 'ASSIST' | 'MANAGE';
+}
+
+/** Capabilities supplied by the host; no host configuration or account database is imported. */
+export interface PluginHookContext extends ServicePluginContext {
+  listEnabledScopes?: (() => Promise<Array<{ scopeId: string }>>) | undefined;
+  enqueuePluginJob?: ((input: PluginJobInput) => Promise<unknown>) | undefined;
+  coveredGroupsForScope?: ((scopeId: string) => Promise<PluginCoveredGroup[]>) | undefined;
+  getUserProfileNames?: ((wids: string[]) => Promise<WhatsAppUserProfileNames[]>) | undefined;
+  isKnownContact?: ((wid: string) => Promise<boolean>) | undefined;
+  resolveIdentityAddress?: ((wid: string) => Promise<StableIdentityAddressResolution>) | undefined;
+  resolveStableIdentityById?: ((identityId: string) => Promise<StableIdentityAddressResolution>) | undefined;
+}
+
+export interface HookPlugin<C extends PluginHookContext = PluginHookContext> {
+  registerConsoleOperations?: import('./console-operations').ConsolePlugin['registerConsoleOperations'];
+  manifest: PluginManifest;
+  registerHooks(context: C): PluginRuntimeHooks | void;
+  registerExternalActions?(context: PluginOperatorActionContext): PluginExternalActionRegistration<any, any>[] | void;
+}

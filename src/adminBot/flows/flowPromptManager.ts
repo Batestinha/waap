@@ -1,0 +1,2316 @@
+import { paginateInlineMentionMessage } from '../../platform/templates/resolvedMessage';
+import type { TemplateMessageMentions } from '../../../packages/plugin-sdk/src/templates';
+import type { FlowPromptOptionInput, FlowPromptOption, FlowPromptFreeTextOptionInput, FlowPromptPromptInput, FlowPromptPromptResult, FlowPromptExpirationResult, FlowPromptLock, FlowPromptObservationResult } from '../../../packages/plugin-sdk/src/flow-prompts';
+export type { FlowPromptOptionInput, FlowPromptOption, FlowPromptFreeTextOptionInput, FlowPromptPromptInput, FlowPromptPromptResult, FlowPromptExpirationResult, FlowPromptLock, FlowPromptObservationResult } from '../../../packages/plugin-sdk/src/flow-prompts';
+import { randomUUID } from 'node:crypto';
+import { workflowDigest } from '../../platform/workflows/contracts';
+import { ASSISTANT_FLOW_OWNER, assistantFlowOwner, sameAssistantFlowOwner, type AssistantFlowInput, type AssistantFlowOwner } from './assistantFlow';
+import {
+  FlowPromptStatus,
+  FlowSessionStatus,
+  PollSelectionRule,
+  Prisma,
+  type FlowPrompt,
+  type FlowPromptMessage,
+  type PrismaClient
+} from '@prisma/client';
+import { prisma } from '../../platform/db/prisma';
+import type { AuditLogger } from '../../platform/audit/auditLog';
+import { PrismaAuditLogger } from '../../platform/audit/auditLog';
+import type { PollVoteUpdate, PrivateDeliveryFallback, PrivateDeliveryFallbackResult, SendTextOptions, TransportAdapter } from '../../platform/transport/transportTypes';
+import {
+  isDefinitelyNotSentTransportError,
+  isPrivateAddressUnavailableTransportError,
+  TransportDeliveryError
+} from '../../platform/transport/transportErrors';
+import { formatPrivateDeliveryFallbackText } from '../../platform/transport/privateDeliveryFallback';
+import {
+  validatePollContent,
+  WHATSAPP_POLL_MAX_OPTIONS
+} from '../../platform/transport/pollContract';
+import { enqueueJob, type BotJobQueue } from '../../platform/jobs/queue';
+import { UserLabelService } from '../../platform/identity/userLabel';
+import { IdentityAddressService } from '../../platform/identity/identityAddressService';
+import { CORE_EN_MESSAGES } from '../../platform/i18n/defaultCatalog';
+import type { TranslateFn } from '../../platform/i18n/types';
+import { requireCompletePollVotes } from '../../platform/transport/pollVoteReadback';
+import { splitTransportText, transportIdempotencyKeyForPart } from '../../platform/transport/textChunking';
+import { logger } from '../../platform/logging/logger';
+import { coreFlowControlCommand } from '../../platform/commands/reservedCommands';
+import { FLOW_NAVIGATION_OPTION_IDS, isSymbolOnlyFlowInput } from '../../../packages/plugin-sdk/src/flow-input';
+import {
+  resolveFlowPromptPresentation,
+  type FlowPromptPresentationDecision
+} from './flowPromptPresentation';
+import {
+  parseChoiceReply,
+  renderChoiceReplyError,
+  type ChoiceReplyError
+} from './choiceParser';
+import {
+  parseRuntimeBoundPromptSubjectType,
+  promptSubjectBelongsToRuntime,
+  runtimeBoundPromptSubjectType
+} from './runtimeBoundPrompt';
+import {
+  activeFlowPromptDeliveryParts,
+  flowPromptDeliveryPlanJson,
+  hasFlowPromptDeliveryFallback,
+  parseFlowPromptDeliveryPlan,
+  privateDeliveryFallbackResultForPlan,
+  sendTextOptionsForDeliveryPart,
+  type FlowPromptDeliveryPart,
+  type FlowPromptDeliveryPlan,
+  type FlowPromptDeliveryRoute,
+  type FlowPromptTextDeliveryPart
+} from './flowPromptDeliveryPlan';
+
+export const FLOW_PROMPT_MAX_OPTIONS_PER_POLL = WHATSAPP_POLL_MAX_OPTIONS;
+export const FLOW_PROMPT_BACK_OPTION_ID = 'core-flow-control-back';
+const CONTINUATION_POLL_TITLE = '⬇️';
+export const FLOW_PROMPT_RECONCILE_DELAYS_MS = [5_000, 15_000, 30_000, 60_000, 120_000, 240_000];
+const FLOW_PROMPT_MESSAGE_KIND_POLL = 'poll';
+const FLOW_PROMPT_MESSAGE_KIND_TEXT = 'text';
+
+export type FlowPromptTranslatorResolver = (
+  flowSessionId: string
+) => Promise<TranslateFn | undefined>;
+
+type FlowPromptWithMessages = FlowPrompt & {
+  messages: FlowPromptMessage[];
+};
+
+type FlowPromptMessageWithPoll = FlowPromptMessage & {
+  flowPrompt: FlowPrompt;
+};
+
+interface NormalizedFlowPromptPromptInput {
+  purpose: string;
+  flowSessionId?: string | undefined;
+  stepId?: string | undefined;
+  subjectType?: string | undefined;
+  subjectId?: string | undefined;
+  question: string;
+  prefaceText?: string | undefined;
+  prefaceMentions?: TemplateMessageMentions | undefined;
+  options: FlowPromptOption[];
+  visibleOptions: FlowPromptOption[];
+  recipientWids: string[];
+  mentionedWids: string[];
+  questionSendOptions?: SendTextOptions | undefined;
+  privateDeliveryFallback?: PrivateDeliveryFallback | undefined;
+  eligibleVoterIdentityIds: string[];
+  selectionRule: PollSelectionRule;
+  minSelections: number;
+  maxSelections: number;
+  maxOptionsPerPoll: number;
+  presentation: 'auto' | 'text';
+  combineTextEntries: boolean;
+  scheduleReconciliation: boolean;
+  expiresAt?: Date | undefined;
+  expirationNoticeText?: string | false | undefined;
+  t: TranslateFn;
+}
+
+interface FlowPromptDeliveryDispatchResult {
+  messageIds: string[];
+  pollMessageIds: string[];
+  route: FlowPromptDeliveryRoute;
+  privateDeliveryFallback?: PrivateDeliveryFallbackResult | undefined;
+  completedNow: boolean;
+}
+
+export class FlowPromptManager {
+  private readonly userLabels: UserLabelService;
+  private readonly promptTranslators = new Map<string, TranslateFn>();
+
+  constructor(
+    private readonly db: PrismaClient = prisma,
+    private readonly audit: AuditLogger = new PrismaAuditLogger(db),
+    private readonly queue?: BotJobQueue | undefined,
+    private readonly fallbackT: TranslateFn = defaultCoreT,
+    private readonly runtimeBindingId?: string | undefined,
+    private readonly identityAddresses: Pick<
+      IdentityAddressService,
+      'contactLookupAddresses' | 'findByWid' | 'resolve' | 'resolveStableIdentity' | 'resolveStableIdentityById'
+    > = new IdentityAddressService(db),
+    private readonly resolveFlowSessionTranslator?: FlowPromptTranslatorResolver | undefined
+  ) {
+    this.userLabels = new UserLabelService(db, identityAddresses);
+  }
+
+  async promptForAssistant(input: FlowPromptPromptInput, owner: AssistantFlowOwner): Promise<FlowPromptPromptResult> {
+    const normalized = normalizePromptInput({ ...input, announceLock: false, expirationNoticeText: false }, this.fallbackT, this.runtimeBindingId);
+    if (owner.runtimeBindingId !== this.runtimeBindingId
+      || normalized.eligibleVoterIdentityIds.length !== 1
+      || normalized.eligibleVoterIdentityIds[0] !== owner.actorIdentityId) {
+      throw new Error('Assistant prompts must belong exclusively to the workflow requester');
+    }
+    const deliveryKey = input.questionSendOptions?.idempotencyKey ?? `assistant-prompt-${workflowDigest([
+      owner, input.purpose, input.subjectId ?? null, input.stepId ?? null, normalized.question, normalized.options
+    ])}`;
+    const prompt = await this.db.flowPrompt.upsert({
+      where: { deliveryKey }, update: {}, create: {
+        purpose: normalized.purpose, question: normalized.question,
+        flowSessionId: normalized.flowSessionId ?? null, stepId: normalized.stepId ?? null,
+        subjectType: normalized.subjectType ?? null, subjectId: normalized.subjectId ?? null,
+        optionsJson: normalized.options as unknown as Prisma.InputJsonValue,
+        eligibleVoterIdentityIdsJson: [owner.actorIdentityId],
+        selectionRule: normalized.selectionRule, minSelections: normalized.minSelections, maxSelections: normalized.maxSelections,
+        status: FlowPromptStatus.OPEN, expiresAt: normalized.expiresAt ?? null,
+        deliveryKey, deliveryRoute: 'assistant', deliveryCompletedAt: new Date(),
+        deliveryPlanJson: { [ASSISTANT_FLOW_OWNER]: owner }
+      }
+    });
+    if (!sameAssistantFlowOwner(assistantFlowOwner(prompt.deliveryPlanJson), owner)) throw new Error('Prompt ownership conflict');
+    return { flowPromptId: prompt.id, messageIds: [], hasPollMessages: false, deliveryCompletedNow: true };
+  }
+
+  async assistantInputs(owner: AssistantFlowOwner): Promise<AssistantFlowInput[]> {
+    const prompts = await this.db.flowPrompt.findMany({ where: {
+      deliveryRoute: 'assistant', status: FlowPromptStatus.OPEN,
+      deliveryPlanJson: { path: [ASSISTANT_FLOW_OWNER, 'runId'], equals: owner.runId },
+      OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
+    }, orderBy: { createdAt: 'asc' }, take: 100 });
+    return prompts.filter((prompt) => sameAssistantFlowOwner(assistantFlowOwner(prompt.deliveryPlanJson), owner)).map(assistantPromptInput);
+  }
+
+  async answerForAssistant(input: {
+    owner: AssistantFlowOwner; promptId: string; revision: string; actorWid: string; optionIds?: string[] | undefined; text?: string | undefined;
+  }): Promise<FlowPromptObservationResult> {
+    const prompt = await this.db.flowPrompt.findUnique({ where: { id: input.promptId } });
+    if (!prompt || !sameAssistantFlowOwner(assistantFlowOwner(prompt.deliveryPlanJson), input.owner)) throw new Error('Prompt is outside this workflow');
+    if (assistantPromptInput(prompt).revision !== input.revision) throw new Error('Prompt changed; inspect it again');
+    const options = readOptions(prompt);
+    let selected: FlowPromptOption[];
+    if (input.text !== undefined) {
+      if (input.optionIds?.length) throw new Error('Supply option IDs or text, not both');
+      const freeText = options.find((option) => option.isFreeText);
+      if (!freeText || !input.text.trim()) throw new Error('This prompt does not accept free text');
+      selected = [{ ...freeText, label: input.text.trim() }];
+    } else {
+      const ids = input.optionIds ?? [];
+      if (new Set(ids).size !== ids.length) throw new Error('Duplicate option IDs');
+      selected = ids.map((id) => {
+        const option = options.find((candidate) => candidate.id === id && !candidate.isFreeText);
+        if (!option) throw new Error('Unknown option ID');
+        return option;
+      });
+    }
+    return this.consumeSelection({ flowPrompt: prompt, voterIdentityId: input.owner.actorIdentityId,
+      voterWid: input.actorWid, selectedOptions: selected,
+      rawSelection: { ids: selected.map((option) => option.id), names: selected.map((option) => option.label), numbers: selected.map((option) => option.number) },
+      source: 'assistant_workflow'
+    });
+  }
+
+  async prompt(input: FlowPromptPromptInput, transport: TransportAdapter): Promise<FlowPromptPromptResult> {
+    const normalized = normalizePromptInput(input, this.fallbackT, this.runtimeBindingId);
+    const expirationNoticeText = resolvedExpirationNoticeText(normalized, this.fallbackT);
+    const deliveryKey = normalized.questionSendOptions?.idempotencyKey?.trim() || `flow-prompt:${randomUUID()}`;
+    let flowPrompt: FlowPromptWithMessages;
+    if (normalized.flowSessionId) {
+      const backControlSubject = normalized.visibleOptions.some((option) => option.control)
+        ? parseRuntimeBoundPromptSubjectType(normalized.subjectType)
+        : undefined;
+      const deliveryPlan = await buildFlowPromptDeliveryPlan(
+        normalized,
+        deliveryKey,
+        transport,
+        this.identityAddresses
+      );
+      flowPrompt = await this.db.$transaction(async (tx) => {
+        const sessions = await tx.$queryRaw<Array<{
+          id: string;
+          status: FlowSessionStatus;
+          runtimeBindingId: string;
+        }>>(Prisma.sql`
+          SELECT "id", "status", "runtimeBindingId"
+          FROM "FlowSession"
+          WHERE "id" = ${normalized.flowSessionId}
+          FOR UPDATE
+        `);
+        const session = sessions[0];
+        if (
+          sessions.length !== 1
+          || !session
+          || session.id !== normalized.flowSessionId
+          || session.status !== FlowSessionStatus.ACTIVE
+          || (this.runtimeBindingId !== undefined && session.runtimeBindingId !== this.runtimeBindingId)
+          || (backControlSubject !== undefined && session.runtimeBindingId !== backControlSubject.runtimeBindingId)
+        ) {
+          throw new Error(`FlowSession ${normalized.flowSessionId} is not active for prompt creation.`);
+        }
+        const existing = await tx.flowPrompt.findUnique({
+          where: { deliveryKey },
+          include: { messages: true }
+        });
+        if (existing) {
+          return existing;
+        }
+        return tx.flowPrompt.create({
+          data: pendingFlowPromptData(normalized, deliveryKey, deliveryPlan, expirationNoticeText),
+          include: { messages: true }
+        });
+      });
+    } else {
+      const existing = await this.db.flowPrompt.findUnique({
+        where: { deliveryKey },
+        include: { messages: true }
+      });
+      if (existing) {
+        flowPrompt = existing;
+      } else {
+        const deliveryPlan = await buildFlowPromptDeliveryPlan(
+          normalized,
+          deliveryKey,
+          transport,
+          this.identityAddresses
+        );
+        try {
+          flowPrompt = await this.db.flowPrompt.create({
+            data: pendingFlowPromptData(normalized, deliveryKey, deliveryPlan, expirationNoticeText),
+            include: { messages: true }
+          });
+        } catch (error) {
+          const raced = await this.db.flowPrompt.findUnique({
+            where: { deliveryKey },
+            include: { messages: true }
+          });
+          if (!raced) {
+            throw error;
+          }
+          flowPrompt = raced;
+        }
+      }
+    }
+    assertMatchingFlowPromptDelivery(flowPrompt, normalized, deliveryKey, expirationNoticeText);
+    if (!flowPrompt.flowSessionId && flowPrompt.expiresAt) {
+      await scheduleFlowPromptExpirationJob(this.queue, flowPrompt.id, flowPrompt.expiresAt);
+    }
+    const plan = parseFlowPromptDeliveryPlan(flowPrompt.deliveryPlanJson);
+    if (!plan) {
+      throw new Error(`FlowPrompt ${flowPrompt.id} is missing a valid durable delivery plan.`);
+    }
+    this.promptTranslators.set(flowPrompt.id, normalized.t);
+    const delivery = await this.dispatchDeliveryPlan(flowPrompt, plan, transport);
+    if (delivery.completedNow) {
+      await this.recordCompletedPromptDelivery(flowPrompt, plan, delivery).catch((error) => {
+        logger.warn({ error, flowPromptId: flowPrompt.id }, 'FlowPrompt delivery completed but post-delivery bookkeeping failed');
+      });
+    }
+
+    return {
+      flowPromptId: flowPrompt.id,
+      messageIds: delivery.messageIds,
+      hasPollMessages: delivery.pollMessageIds.length > 0,
+      deliveryCompletedNow: delivery.completedNow,
+      ...(delivery.privateDeliveryFallback ? { privateDeliveryFallback: delivery.privateDeliveryFallback } : {})
+    };
+  }
+
+  private async dispatchDeliveryPlan(
+    flowPrompt: FlowPrompt,
+    plan: FlowPromptDeliveryPlan,
+    transport: TransportAdapter,
+    allowRouteSwitch = true
+  ): Promise<FlowPromptDeliveryDispatchResult> {
+    if (flowPrompt.status === FlowPromptStatus.CANCELLED || flowPrompt.status === FlowPromptStatus.EXPIRED) {
+      throw new Error(`FlowPrompt ${flowPrompt.id} is no longer deliverable.`);
+    }
+    const route = flowPromptDeliveryRoute(flowPrompt.deliveryRoute);
+    const parts = activeFlowPromptDeliveryParts(plan, route);
+    if (parts.length === 0) {
+      throw new Error(`FlowPrompt ${flowPrompt.id} has no ${route} delivery parts.`);
+    }
+
+    let messages = await this.db.flowPromptMessage.findMany({
+      where: { flowPromptId: flowPrompt.id }
+    });
+    const messagesByPart = new Map(messages.flatMap((message) =>
+      message.deliveryPartKey ? [[message.deliveryPartKey, message] as const] : []
+    ));
+    try {
+      for (const part of parts) {
+        if (messagesByPart.has(part.key)) {
+          continue;
+        }
+        const sent = await sendFlowPromptDeliveryPart(transport, part);
+        if (!sent.messageId) {
+          throw new TransportDeliveryError(
+            `FlowPrompt delivery part ${part.key} did not return a WhatsApp message id.`,
+            'unknown',
+            'delivery_unknown'
+          );
+        }
+        const persisted = await this.persistDeliveryReceipt(flowPrompt.id, part, {
+          messageId: sent.messageId,
+          deliveryChatId: sent.deliveryChatId ?? part.chatId
+        });
+        messagesByPart.set(part.key, persisted);
+      }
+    } catch (error) {
+      await this.recordPromptDeliveryFailure(flowPrompt.id, error).catch(() => undefined);
+      const primaryReceiptExists = plan.primaryParts.some((part) => messagesByPart.has(part.key));
+      if (
+        allowRouteSwitch &&
+        route === 'primary' &&
+        !primaryReceiptExists &&
+        hasFlowPromptDeliveryFallback(plan) &&
+        isDefinitelyNotSentTransportError(error) &&
+        isPrivateAddressUnavailableTransportError(error)
+      ) {
+        const switched = await this.db.flowPrompt.updateMany({
+          where: {
+            id: flowPrompt.id,
+            status: FlowPromptStatus.PENDING_DELIVERY,
+            deliveryRoute: 'primary',
+            deliveryCompletedAt: null,
+            messages: {
+              none: { deliveryPartKey: { in: plan.primaryParts.map((part) => part.key) } }
+            }
+          },
+          data: {
+            deliveryRoute: 'fallback',
+            deliveryLastOutcome: 'not_sent',
+            deliveryLastError: errorMessage(error)
+          }
+        });
+        if (switched.count === 1) {
+          return this.dispatchDeliveryPlan({
+            ...flowPrompt,
+            deliveryRoute: 'fallback',
+            deliveryLastError: errorMessage(error)
+          }, plan, transport, false);
+        }
+        const current = await this.db.flowPrompt.findUnique({
+          where: { id: flowPrompt.id },
+          include: { messages: true }
+        });
+        if (current?.deliveryRoute === 'fallback') {
+          return this.dispatchDeliveryPlan(current, plan, transport, false);
+        }
+      }
+      throw error;
+    }
+
+    messages = await this.db.flowPromptMessage.findMany({
+      where: {
+        flowPromptId: flowPrompt.id,
+        deliveryPartKey: { in: parts.map((part) => part.key) }
+      }
+    });
+    const persistedByPart = new Map(messages.flatMap((message) =>
+      message.deliveryPartKey ? [[message.deliveryPartKey, message] as const] : []
+    ));
+    if (parts.some((part) => !persistedByPart.has(part.key))) {
+      throw new TransportDeliveryError(
+        `FlowPrompt ${flowPrompt.id} is missing a durable receipt for a delivered part.`,
+        'unknown',
+        'delivery_unknown'
+      );
+    }
+
+    const completed = await this.db.flowPrompt.updateMany({
+      where: {
+        id: flowPrompt.id,
+        status: FlowPromptStatus.PENDING_DELIVERY,
+        deliveryRoute: route,
+        deliveryCompletedAt: null,
+        ...(flowPrompt.flowSessionId ? {
+          flowSession: {
+            is: {
+              status: FlowSessionStatus.ACTIVE,
+              ...(this.runtimeBindingId !== undefined
+                ? { runtimeBindingId: this.runtimeBindingId }
+                : {})
+            }
+          }
+        } : {})
+      },
+      data: {
+        status: FlowPromptStatus.OPEN,
+        deliveryCompletedAt: new Date(),
+        deliveryLastOutcome: 'accepted',
+        deliveryLastError: null,
+        deliveryFailedAt: null
+      }
+    });
+    const orderedMessages = parts.map((part) => persistedByPart.get(part.key)).filter(isDefined);
+    const messageIds = orderedMessages.map((message) => message.pollWaMsgId);
+    const pollMessageIds = orderedMessages
+      .filter((message) => message.messageKind === FLOW_PROMPT_MESSAGE_KIND_POLL)
+      .map((message) => message.pollWaMsgId);
+    return {
+      messageIds,
+      pollMessageIds,
+      route,
+      privateDeliveryFallback: privateDeliveryFallbackResultForPlan(
+        plan,
+        route,
+        route === 'fallback' ? flowPrompt.deliveryLastError ?? undefined : undefined
+      ),
+      completedNow: completed.count === 1
+    };
+  }
+
+  private async persistDeliveryReceipt(
+    flowPromptId: string,
+    part: FlowPromptDeliveryPart,
+    sent: { messageId: string; deliveryChatId: string }
+  ): Promise<FlowPromptMessage> {
+    const existing = await this.db.flowPromptMessage.findUnique({
+      where: { deliveryPartKey: part.key }
+    });
+    if (existing) {
+      assertMatchingDeliveryReceipt(existing, flowPromptId, part, sent.messageId);
+      return existing;
+    }
+    try {
+      return await this.db.flowPromptMessage.create({
+        data: {
+          flowPromptId,
+          chatId: sent.deliveryChatId,
+          pollWaMsgId: sent.messageId,
+          messageKind: part.messageKind,
+          deliveryPartKey: part.key
+        }
+      });
+    } catch (error) {
+      const raced = await this.db.flowPromptMessage.findUnique({
+        where: { deliveryPartKey: part.key }
+      });
+      if (!raced) {
+        throw error;
+      }
+      assertMatchingDeliveryReceipt(raced, flowPromptId, part, sent.messageId);
+      return raced;
+    }
+  }
+
+  private recordPromptDeliveryFailure(flowPromptId: string, error: unknown): Promise<unknown> {
+    return this.db.flowPrompt.update({
+      where: { id: flowPromptId },
+      data: {
+        deliveryLastOutcome: error instanceof TransportDeliveryError ? error.certainty : 'unknown',
+        deliveryLastError: errorMessage(error),
+        deliveryFailedAt: new Date()
+      }
+    });
+  }
+
+  private async recordCompletedPromptDelivery(
+    flowPrompt: FlowPrompt,
+    plan: FlowPromptDeliveryPlan,
+    delivery: FlowPromptDeliveryDispatchResult
+  ): Promise<void> {
+    if (delivery.pollMessageIds.length > 0 && plan.scheduleReconciliation) {
+      await scheduleFlowPromptReconciliationJobs(this.queue, flowPrompt.id, flowPrompt.expiresAt ?? undefined);
+    }
+    await this.audit.record({
+      action: 'flow_prompt.created',
+      targetJson: {
+        flowPromptId: flowPrompt.id,
+        purpose: flowPrompt.purpose,
+        subjectId: flowPrompt.subjectId ?? undefined
+      },
+      metadataJson: {
+        selectionRule: flowPrompt.selectionRule,
+        minSelections: flowPrompt.minSelections,
+        maxSelections: flowPrompt.maxSelections,
+        maxOptionsPerPoll: plan.maxOptionsPerPoll,
+        presentationDecisions: plan.presentationDecisions,
+        deliveryRoute: delivery.route,
+        messageIds: delivery.messageIds
+      }
+    });
+  }
+
+  async observeVote(
+    vote: PollVoteUpdate,
+    transport?: TransportAdapter,
+    source = 'event'
+  ): Promise<FlowPromptObservationResult> {
+    const message = await this.db.flowPromptMessage.findUnique({
+      where: { pollWaMsgId: vote.pollWaMsgId },
+      include: { flowPrompt: true }
+    }) as FlowPromptMessageWithPoll | null;
+    if (!message || !promptSubjectBelongsToRuntime(message.flowPrompt.subjectType, this.runtimeBindingId)) {
+      return { handled: false };
+    }
+    if (message.flowPrompt.selectionRule === PollSelectionRule.MULTIPLE) {
+      return { handled: true, locked: false, reason: 'unsupported_multiple_poll' };
+    }
+    const voter = await this.identityAddresses.resolveStableIdentity(vote.voterWid);
+    return this.consumeSelection({
+      flowPrompt: message.flowPrompt,
+      message,
+      voterIdentityId: voter.identityId,
+      voterWid: voter.canonicalWid,
+      selectedOptions: resolveSelectedOptions(message.flowPrompt, vote),
+      rawSelection: {
+        ids: vote.selectedOptionIds,
+        names: vote.selectedOptionNames,
+        numbers: vote.selectedOptionNumbers
+      },
+      source,
+      transport
+    });
+  }
+
+  async lockBySubject(input: {
+    purpose: string;
+    subjectId: string;
+    voterWid: string;
+    optionIds: string[];
+    transport?: TransportAdapter | undefined;
+    source?: string | undefined;
+    t?: TranslateFn | undefined;
+  }): Promise<FlowPromptObservationResult> {
+    const flowPrompt = await this.db.flowPrompt.findFirst({
+      where: {
+        purpose: input.purpose,
+        subjectId: input.subjectId,
+        status: FlowPromptStatus.OPEN
+      },
+      orderBy: { createdAt: 'asc' },
+      include: { messages: true }
+    }) as FlowPromptWithMessages | null;
+    if (!flowPrompt || !promptSubjectBelongsToRuntime(flowPrompt.subjectType, this.runtimeBindingId)) {
+      return { handled: false };
+    }
+
+    const options = readOptions(flowPrompt);
+    const selectedOptions = input.optionIds.flatMap((optionId) => {
+      const option = options.find((row) => row.id === optionId);
+      return option ? [option] : [];
+    });
+    const message = flowPrompt.messages[0];
+    const voter = await this.identityAddresses.resolveStableIdentity(input.voterWid);
+    return this.consumeSelection({
+      flowPrompt,
+      message,
+      voterIdentityId: voter.identityId,
+      voterWid: voter.canonicalWid,
+      selectedOptions,
+      rawSelection: {
+        ids: selectedOptions.map((option) => option.id),
+        names: selectedOptions.map((option) => option.label),
+        numbers: selectedOptions.map((option) => option.number)
+      },
+      source: input.source ?? 'command',
+      transport: input.transport,
+      t: input.t
+    });
+  }
+
+  async cancelBySubject(input: {
+    purpose: string;
+    subjectId: string;
+    includeLocked?: boolean | undefined;
+  }): Promise<number> {
+    const result = await this.db.flowPrompt.updateMany({
+      where: {
+        purpose: input.purpose,
+        subjectId: input.subjectId,
+        status: input.includeLocked
+          ? { in: [FlowPromptStatus.PENDING_DELIVERY, FlowPromptStatus.OPEN, FlowPromptStatus.LOCKED] }
+          : { in: [FlowPromptStatus.PENDING_DELIVERY, FlowPromptStatus.OPEN] }
+      },
+      data: { status: FlowPromptStatus.CANCELLED }
+    });
+    return result.count;
+  }
+
+  async cancelByFlowSessionId(flowSessionId: string): Promise<number> {
+    const result = await this.db.flowPrompt.updateMany({
+      where: {
+        flowSessionId,
+        status: { in: [FlowPromptStatus.PENDING_DELIVERY, FlowPromptStatus.OPEN, FlowPromptStatus.LOCKED] }
+      },
+      data: { status: FlowPromptStatus.CANCELLED }
+    });
+    return result.count;
+  }
+
+  async expireIfDue(
+    flowPromptId: string,
+    transport: TransportAdapter,
+    now = new Date()
+  ): Promise<FlowPromptExpirationResult> {
+    let flowPrompt = await this.db.flowPrompt.findUnique({
+      where: { id: flowPromptId }
+    });
+    if (!flowPrompt) {
+      return { status: 'missing', flowPromptId };
+    }
+    if (!promptSubjectBelongsToRuntime(flowPrompt.subjectType, this.runtimeBindingId)) {
+      return { status: 'inactive', flowPromptId };
+    }
+    if (flowPrompt.flowSessionId) {
+      return { status: 'session-owned', flowPromptId };
+    }
+    if (!flowPrompt.expiresAt) {
+      return { status: 'inactive', flowPromptId };
+    }
+    if (flowPrompt.expiresAt > now) {
+      await scheduleFlowPromptExpirationJob(this.queue, flowPrompt.id, flowPrompt.expiresAt);
+      return { status: 'deferred', flowPromptId, expiresAt: flowPrompt.expiresAt };
+    }
+    if (
+      flowPrompt.status === FlowPromptStatus.PENDING_DELIVERY
+      || flowPrompt.status === FlowPromptStatus.OPEN
+    ) {
+      const expired = await this.db.flowPrompt.updateMany({
+        where: {
+          id: flowPrompt.id,
+          status: { in: [FlowPromptStatus.PENDING_DELIVERY, FlowPromptStatus.OPEN] },
+          expiresAt: { lte: now }
+        },
+        data: { status: FlowPromptStatus.EXPIRED }
+      });
+      if (expired.count === 1) {
+        flowPrompt = { ...flowPrompt, status: FlowPromptStatus.EXPIRED };
+      } else {
+        const raced = await this.db.flowPrompt.findUnique({ where: { id: flowPrompt.id } });
+        if (!raced) {
+          return { status: 'missing', flowPromptId };
+        }
+        flowPrompt = raced;
+      }
+    }
+    if (flowPrompt.status !== FlowPromptStatus.EXPIRED) {
+      return { status: 'inactive', flowPromptId };
+    }
+    if (flowPrompt.expirationNoticeSentAt || !flowPrompt.expirationNoticeText) {
+      return {
+        status: 'expired',
+        flowPromptId,
+        noticeSent: Boolean(flowPrompt.expirationNoticeSentAt)
+      };
+    }
+    if (!flowPrompt.deliveryCompletedAt) {
+      await this.db.flowPrompt.updateMany({
+        where: {
+          id: flowPrompt.id,
+          status: FlowPromptStatus.EXPIRED,
+          expirationNoticeSentAt: null
+        },
+        data: {
+          expirationNoticeSentAt: now,
+          expirationNoticeLastError: null
+        }
+      });
+      return { status: 'expired', flowPromptId, noticeSent: false };
+    }
+
+    try {
+      const plan = parseFlowPromptDeliveryPlan(flowPrompt.deliveryPlanJson);
+      if (!plan) {
+        throw new Error(`FlowPrompt ${flowPrompt.id} is missing a valid durable delivery plan.`);
+      }
+      const route = flowPromptDeliveryRoute(flowPrompt.deliveryRoute);
+      const chatIds = unique(activeFlowPromptDeliveryParts(plan, route).map((part) => part.chatId));
+      if (chatIds.length === 0) {
+        throw new Error(`FlowPrompt ${flowPrompt.id} has no active expiry-notice destination.`);
+      }
+      for (const [index, chatId] of chatIds.entries()) {
+        await transport.sendText(chatId, flowPrompt.expirationNoticeText, {
+          idempotencyKey: `flow-prompt:${flowPrompt.id}:expired:${index}`,
+          requiredRemoteChatId: chatId
+        });
+      }
+      await this.db.flowPrompt.updateMany({
+        where: {
+          id: flowPrompt.id,
+          status: FlowPromptStatus.EXPIRED,
+          expirationNoticeSentAt: null
+        },
+        data: {
+          expirationNoticeSentAt: now,
+          expirationNoticeLastError: null
+        }
+      });
+      return { status: 'expired', flowPromptId, noticeSent: true };
+    } catch (error) {
+      await this.db.flowPrompt.updateMany({
+        where: {
+          id: flowPrompt.id,
+          status: FlowPromptStatus.EXPIRED,
+          expirationNoticeSentAt: null
+        },
+        data: { expirationNoticeLastError: errorMessage(error) }
+      });
+      throw error;
+    }
+  }
+
+  async reconcile(flowPromptId: string, transport: TransportAdapter): Promise<FlowPromptObservationResult[]> {
+    const flowPrompt = await this.db.flowPrompt.findUnique({
+      where: { id: flowPromptId },
+      select: { subjectType: true }
+    });
+    if (!flowPrompt || !promptSubjectBelongsToRuntime(flowPrompt.subjectType, this.runtimeBindingId)) {
+      return [];
+    }
+    const messages = await this.db.flowPromptMessage.findMany({
+      where: {
+        flowPromptId,
+        messageKind: FLOW_PROMPT_MESSAGE_KIND_POLL
+      },
+      orderBy: { createdAt: 'asc' }
+    });
+    const results: FlowPromptObservationResult[] = [];
+    for (const message of messages) {
+      const votes = requireCompletePollVotes(await transport.getPollVotes(message.pollWaMsgId));
+      for (const vote of votes) {
+        results.push(await this.observeVote(vote, transport, 'reconcile'));
+      }
+    }
+    return results;
+  }
+
+  async listOpenPromptIds(input: {
+    purpose: string;
+    subjectType?: string | undefined;
+    messageKind?: string | undefined;
+    limit?: number | undefined;
+  }): Promise<string[]> {
+    const prompts = await this.db.flowPrompt.findMany({
+      where: {
+        purpose: input.purpose,
+        status: FlowPromptStatus.OPEN,
+        OR: [
+          { expiresAt: null },
+          { expiresAt: { gt: new Date() } }
+        ],
+        ...(input.subjectType ? { subjectType: input.subjectType } : {}),
+        ...(input.messageKind ? {
+          messages: { some: { messageKind: input.messageKind } }
+        } : {})
+      },
+      select: {
+        id: true,
+        subjectType: true
+      },
+      orderBy: { createdAt: 'asc' },
+      ...(input.limit ? { take: input.limit } : {})
+    });
+    return prompts
+      .filter((prompt) => promptSubjectBelongsToRuntime(prompt.subjectType, this.runtimeBindingId))
+      .map((prompt) => prompt.id);
+  }
+
+  async getLockedPromptLock(flowPromptId: string): Promise<FlowPromptLock | undefined> {
+    const flowPrompt = await this.db.flowPrompt.findUnique({
+      where: { id: flowPromptId }
+    });
+    if (
+      !flowPrompt ||
+      flowPrompt.status !== FlowPromptStatus.LOCKED ||
+      !promptSubjectBelongsToRuntime(flowPrompt.subjectType, this.runtimeBindingId)
+    ) {
+      return undefined;
+    }
+    return lockFromPersistedPrompt(flowPrompt);
+  }
+
+  async listLockedPromptLocks(input: {
+    purpose: string;
+    subjectType?: string | undefined;
+    limit?: number | undefined;
+  }): Promise<FlowPromptLock[]> {
+    const prompts = await this.db.flowPrompt.findMany({
+      where: {
+        purpose: input.purpose,
+        status: FlowPromptStatus.LOCKED,
+        ...(input.subjectType ? { subjectType: input.subjectType } : {})
+      },
+      orderBy: { lockedAt: 'asc' },
+      ...(input.limit ? { take: input.limit } : {})
+    });
+    return prompts.flatMap((prompt) => {
+      if (!promptSubjectBelongsToRuntime(prompt.subjectType, this.runtimeBindingId)) {
+        return [];
+      }
+      const lock = lockFromPersistedPrompt(prompt);
+      return lock ? [lock] : [];
+    });
+  }
+
+  async acknowledgePromptLock(flowPromptId: string): Promise<boolean> {
+    const result = await this.db.flowPrompt.updateMany({
+      where: {
+        id: flowPromptId,
+        status: FlowPromptStatus.LOCKED
+      },
+      data: { status: FlowPromptStatus.CANCELLED }
+    });
+    return result.count === 1;
+  }
+
+  async observeQuotedReply(input: {
+    quotedMessageId: string;
+    voterWid: string;
+    body: string;
+    fromMe?: boolean | undefined;
+    transport?: TransportAdapter | undefined;
+    t?: TranslateFn | undefined;
+  }): Promise<FlowPromptObservationResult> {
+    if (coreFlowControlCommand(input.body)) {
+      return { handled: false };
+    }
+    const message = await this.db.flowPromptMessage.findUnique({
+      where: { pollWaMsgId: input.quotedMessageId },
+      include: { flowPrompt: true }
+    }) as FlowPromptMessageWithPoll | null;
+    if (!message || !promptSubjectBelongsToRuntime(message.flowPrompt.subjectType, this.runtimeBindingId)) {
+      return { handled: false };
+    }
+    const options = readOptions(message.flowPrompt);
+    if (isSlashPrefixedReply(input.body) && hasFreeTextOption(options)) {
+      return { handled: false };
+    }
+    const parsed = parseFlowPromptReply(input.body, options, message.flowPrompt);
+    const voter = await this.identityAddresses.resolveStableIdentity(input.voterWid);
+    if (!parsed.ok) {
+      if (message.flowPrompt.purpose === 'official.nl-assistant.task.confirm.v1'
+        && message.flowPrompt.status === FlowPromptStatus.OPEN
+        && isEligibleVoterIdentity(message.flowPrompt, voter.identityId)) {
+        // A quoted free-form reply from the requester revises the proposal.
+        return { handled: false };
+      }
+      return this.rejectInvalidReply({
+        flowPrompt: message.flowPrompt,
+        message,
+        voterIdentityId: voter.identityId,
+        error: parsed.error,
+        transport: input.transport,
+        t: input.t
+      });
+    }
+    return this.consumeSelection({
+      flowPrompt: message.flowPrompt,
+      message,
+      voterIdentityId: voter.identityId,
+      voterWid: voter.canonicalWid,
+      selectedOptions: parsed.selectedOptions,
+      rawSelection: {
+        ids: parsed.selectedOptions.map((option) => option.id),
+        names: parsed.selectedOptions.map((option) => option.label),
+        numbers: parsed.selectedOptions.map((option) => option.number)
+      },
+      source: 'quoted_reply',
+      transport: input.transport,
+      t: input.t
+    });
+  }
+
+  async observePlainReply(input: {
+    chatId: string;
+    voterWid: string;
+    body: string;
+    fromMe?: boolean | undefined;
+    transport?: TransportAdapter | undefined;
+    t?: TranslateFn | undefined;
+    /** Only the engine may route named navigation to its exact active session. */
+    navigationSessionId?: string | undefined;
+  }): Promise<FlowPromptObservationResult> {
+    if (coreFlowControlCommand(input.body) && !input.navigationSessionId) {
+      return { handled: false };
+    }
+    const flowPromptMessage = (this.db as unknown as {
+      flowPromptMessage?: Pick<PrismaClient['flowPromptMessage'], 'findMany'> | undefined;
+    }).flowPromptMessage;
+    if (!flowPromptMessage) {
+      return { handled: false };
+    }
+    const chatIds = await this.resolvePlainReplyChatIds(input);
+    const messages = await flowPromptMessage.findMany({
+      where: {
+        chatId: { in: chatIds },
+        flowPrompt: {
+          status: FlowPromptStatus.OPEN,
+          ...(input.navigationSessionId ? { flowSessionId: input.navigationSessionId } : {}),
+          OR: [
+            { expiresAt: null },
+            { expiresAt: { gt: new Date() } }
+          ]
+        }
+      },
+      include: { flowPrompt: true },
+      orderBy: { createdAt: 'desc' },
+      take: 20
+    }) as FlowPromptMessageWithPoll[];
+    const seenFlowPromptIds = new Set<string>();
+    for (const message of messages) {
+      if (input.navigationSessionId && message.flowPrompt.flowSessionId !== input.navigationSessionId) continue;
+      if (!promptSubjectBelongsToRuntime(message.flowPrompt.subjectType, this.runtimeBindingId)) {
+        continue;
+      }
+      if (seenFlowPromptIds.has(message.flowPrompt.id)) {
+        continue;
+      }
+      seenFlowPromptIds.add(message.flowPrompt.id);
+      const options = readOptions(message.flowPrompt);
+      if (isSlashPrefixedReply(input.body) && hasFreeTextOption(options)) {
+        return { handled: false };
+      }
+      const parsed = parseFlowPromptReply(input.body, options, message.flowPrompt);
+      const voter = await this.identityAddresses.resolveStableIdentity(input.voterWid);
+      if (!parsed.ok) {
+        return this.rejectInvalidReply({
+          flowPrompt: message.flowPrompt,
+          message,
+          voterIdentityId: voter.identityId,
+          error: parsed.error,
+          transport: input.transport,
+          t: input.t
+        });
+      }
+      return this.consumeSelection({
+        flowPrompt: message.flowPrompt,
+        message,
+        voterIdentityId: voter.identityId,
+        voterWid: voter.canonicalWid,
+        selectedOptions: parsed.selectedOptions,
+        rawSelection: {
+          ids: parsed.selectedOptions.map((option) => option.id),
+          names: parsed.selectedOptions.map((option) => option.label),
+          numbers: parsed.selectedOptions.map((option) => option.number)
+        },
+        source: 'plain_reply',
+        transport: input.transport,
+        t: input.t
+      });
+    }
+
+    return { handled: false };
+  }
+
+  /** A recoverable human decision owns its private replies until its handler acknowledges it. */
+  async observePendingPlainReply(input: {
+    chatId: string;
+    voterWid: string;
+    body: string;
+    fromMe?: boolean | undefined;
+    transport?: TransportAdapter | undefined;
+  }, recoverablePurposes: readonly string[]): Promise<FlowPromptObservationResult> {
+    if (!recoverablePurposes.length || isSlashPrefixedReply(input.body) || coreFlowControlCommand(input.body)) {
+      return { handled: false };
+    }
+    const chatIds = await this.resolvePlainReplyChatIds(input);
+    const messages = await this.db.flowPromptMessage.findMany({
+      where: {
+        chatId: { in: chatIds },
+        flowPrompt: {
+          status: FlowPromptStatus.LOCKED,
+          purpose: { in: [...recoverablePurposes] },
+          OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
+        }
+      },
+      include: { flowPrompt: true }, orderBy: { createdAt: 'desc' }, take: 20
+    });
+    const voter = await this.identityAddresses.resolveStableIdentity(input.voterWid);
+    return messages.some(message => promptSubjectBelongsToRuntime(message.flowPrompt.subjectType, this.runtimeBindingId)
+      && isEligibleVoterIdentity(message.flowPrompt, voter.identityId))
+      ? { handled: true, locked: false, reason: 'already_closed' }
+      : { handled: false };
+  }
+
+  private async resolvePlainReplyChatIds(input: {
+    chatId: string;
+    voterWid: string;
+    fromMe?: boolean | undefined;
+    transport?: TransportAdapter | undefined;
+  }): Promise<string[]> {
+    const voter = await this.identityAddresses.resolveStableIdentity(input.voterWid);
+    return unique([input.chatId, voter.deliveryChatId]);
+  }
+
+  private async rejectInvalidReply(input: {
+    flowPrompt: FlowPrompt;
+    message: FlowPromptMessage;
+    voterIdentityId: string;
+    error: ChoiceReplyError;
+    transport?: TransportAdapter | undefined;
+    t?: TranslateFn | undefined;
+  }): Promise<FlowPromptObservationResult> {
+    if (input.flowPrompt.status !== FlowPromptStatus.OPEN) {
+      return { handled: true, locked: false, reason: 'already_closed' };
+    }
+    if (input.flowPrompt.expiresAt && input.flowPrompt.expiresAt < new Date()) {
+      await this.db.flowPrompt.updateMany({
+        where: { id: input.flowPrompt.id, status: FlowPromptStatus.OPEN },
+        data: { status: FlowPromptStatus.EXPIRED }
+      });
+      return { handled: true, locked: false, reason: 'expired' };
+    }
+    if (!isEligibleVoterIdentity(input.flowPrompt, input.voterIdentityId)) {
+      return { handled: true, locked: false, reason: 'ineligible_voter' };
+    }
+    if (input.transport) {
+      const sessionT = !input.t && input.flowPrompt.flowSessionId
+        ? await this.translatorForFlowSession(input.flowPrompt.flowSessionId)
+        : undefined;
+      const t = input.t
+        ?? sessionT
+        ?? this.promptTranslators.get(input.flowPrompt.id)
+        ?? this.fallbackT;
+      const feedback = [
+        renderChoiceReplyError(input.error, t),
+        renderFlowPromptChoiceInstruction(input.flowPrompt, input.message, t)
+      ].join('\n\n');
+      const sent = await input.transport.sendText(input.message.chatId, feedback, {
+        quotedMessageId: input.message.pollWaMsgId,
+        requiredRemoteChatId: input.message.chatId
+      });
+      if (sent.messageId) {
+        await this.db.flowPromptMessage.create({
+          data: {
+            flowPromptId: input.flowPrompt.id,
+            chatId: input.message.chatId,
+            pollWaMsgId: sent.messageId,
+            messageKind: FLOW_PROMPT_MESSAGE_KIND_TEXT
+          }
+        }).catch((error) => {
+          logger.warn({ error, flowPromptId: input.flowPrompt.id }, 'Unable to persist FlowPrompt retry reply anchor');
+        });
+      }
+    }
+    return { handled: true, locked: false, reason: 'invalid_selection' };
+  }
+
+  private async consumeSelection(input: {
+    flowPrompt: FlowPrompt;
+    message?: FlowPromptMessage | undefined;
+    voterIdentityId: string;
+    voterWid: string;
+    selectedOptions: FlowPromptOption[];
+    rawSelection: {
+      ids: string[];
+      names: string[];
+      numbers: number[];
+    };
+    source: string;
+    transport?: TransportAdapter | undefined;
+    t?: TranslateFn | undefined;
+  }): Promise<FlowPromptObservationResult> {
+    if (input.flowPrompt.status !== FlowPromptStatus.OPEN) {
+      return { handled: true, locked: false, reason: 'already_closed' };
+    }
+    if (input.flowPrompt.expiresAt && input.flowPrompt.expiresAt < new Date()) {
+      await this.db.flowPrompt.updateMany({
+        where: { id: input.flowPrompt.id, status: FlowPromptStatus.OPEN },
+        data: { status: FlowPromptStatus.EXPIRED }
+      });
+      return { handled: true, locked: false, reason: 'expired' };
+    }
+    if (!isEligibleVoterIdentity(input.flowPrompt, input.voterIdentityId)) {
+      return { handled: true, locked: false, reason: 'ineligible_voter' };
+    }
+
+    const selectedOptions = input.selectedOptions;
+    if (!isSelectionValid(input.flowPrompt, selectedOptions)) {
+      return { handled: true, locked: false, reason: 'invalid_selection' };
+    }
+    await this.recordVote(input);
+
+    const selectedOptionIds = selectedOptions.map((option) => option.id);
+    const selectedOptionLabels = selectedOptions.map((option) => option.label);
+    const locked = await this.db.flowPrompt.updateMany({
+      where: { id: input.flowPrompt.id, status: FlowPromptStatus.OPEN },
+      data: {
+        status: FlowPromptStatus.LOCKED,
+        lockedByIdentityId: input.voterIdentityId,
+        lockedByWid: input.voterWid,
+        lockedAt: new Date(),
+        lockedOptionIdsJson: selectedOptionIds as unknown as Prisma.InputJsonValue,
+        lockedOptionLabelsJson: selectedOptionLabels as unknown as Prisma.InputJsonValue
+      }
+    });
+    if (locked.count !== 1) {
+      return { handled: true, locked: false, reason: 'lost_race' };
+    }
+
+    const persisted = await this.db.flowPrompt.findUnique({
+      where: { id: input.flowPrompt.id },
+      include: { messages: true }
+    }) as FlowPromptWithMessages | null;
+    const lock = buildLock(
+      persisted ?? { ...input.flowPrompt, messages: input.message ? [input.message] : [] },
+      input.voterIdentityId,
+      input.voterWid,
+      selectedOptions
+    );
+    const sessionT = !input.t && lock.flowSessionId
+      ? await this.translatorForFlowSession(lock.flowSessionId)
+      : undefined;
+    await this.announceLock(
+      persisted ?? input.flowPrompt,
+      persisted?.messages ?? (input.message ? [input.message] : []),
+      lock,
+      input.transport,
+      input.t ?? sessionT ?? this.promptTranslators.get(lock.flowPromptId)
+    );
+    this.promptTranslators.delete(lock.flowPromptId);
+    await this.audit.record({
+      action: 'flow_prompt.locked',
+      targetJson: {
+        flowPromptId: lock.flowPromptId,
+        purpose: lock.purpose,
+        subjectId: lock.subjectId
+      },
+      metadataJson: {
+        voterIdentityId: lock.voterIdentityId,
+        voterWid: lock.voterWid,
+        selectedOptionIds,
+        selectedOptionLabels,
+        selectionRule: lock.selectionRule
+      }
+    });
+    return { handled: true, locked: true, lock };
+  }
+
+  private async translatorForFlowSession(flowSessionId: string): Promise<TranslateFn | undefined> {
+    try {
+      return await this.resolveFlowSessionTranslator?.(flowSessionId);
+    } catch (error) {
+      logger.warn({ error, flowSessionId }, 'Unable to resolve the persisted flow-session translator');
+      return undefined;
+    }
+  }
+
+  private async recordVote(input: {
+    flowPrompt: FlowPrompt;
+    message?: FlowPromptMessage | undefined;
+    voterIdentityId: string;
+    voterWid: string;
+    selectedOptions: FlowPromptOption[];
+    rawSelection: {
+      ids: string[];
+      names: string[];
+      numbers: number[];
+    };
+    source: string;
+  }): Promise<void> {
+    const data = {
+      flowPromptId: input.flowPrompt.id,
+      ...(input.message ? { flowPromptMessageId: input.message.id } : {}),
+      voterIdentityId: input.voterIdentityId,
+      voterWid: input.voterWid,
+      selectedOptionIdsJson: input.selectedOptions.map((option) => option.id) as unknown as Prisma.InputJsonValue,
+      selectedOptionNamesJson: input.selectedOptions.map((option) => option.label) as unknown as Prisma.InputJsonValue,
+      selectedOptionNumbersJson: input.selectedOptions.map((option) => option.number) as unknown as Prisma.InputJsonValue,
+      source: input.source
+    };
+
+    if (!input.message) {
+      await this.db.flowPromptVote.create({ data });
+      return;
+    }
+
+    await this.db.flowPromptVote.upsert({
+      where: {
+        flowPromptMessageId_voterIdentityId: {
+          flowPromptMessageId: input.message.id,
+          voterIdentityId: input.voterIdentityId
+        }
+      },
+      create: data,
+      update: {
+        selectedOptionIdsJson: data.selectedOptionIdsJson,
+        selectedOptionNamesJson: data.selectedOptionNamesJson,
+        selectedOptionNumbersJson: data.selectedOptionNumbersJson,
+        source: input.source,
+        observedAt: new Date()
+      }
+    });
+  }
+
+  private async announceLock(
+    flowPrompt: FlowPrompt,
+    messages: FlowPromptMessage[],
+    lock: FlowPromptLock,
+    transport?: TransportAdapter | undefined,
+    t?: TranslateFn | undefined
+  ): Promise<void> {
+    if (!transport || (
+      lock.selectedOptions.length > 0 &&
+      lock.selectedOptions.every((option) => option.suppressLockNotice === true)
+    )) {
+      return;
+    }
+    const text = await renderLockNotice(lock, transport, this.userLabels, t ?? this.fallbackT);
+    for (const message of questionMessageByChat(flowPrompt, messages)) {
+      await transport.sendText(message.chatId, text, { quotedMessageId: message.pollWaMsgId });
+    }
+  }
+}
+
+function assistantPromptInput(prompt: FlowPrompt): AssistantFlowInput {
+  const metadata = {
+    id: prompt.id, type: 'prompt' as const, purpose: prompt.purpose,
+    ...(prompt.stepId ? { stepId: prompt.stepId } : {}), kind: 'choice', question: prompt.question,
+    options: readOptions(prompt).map((option) => ({ id: option.id, label: option.label, ...(option.isFreeText ? { freeText: true } : {}) })),
+    minSelections: prompt.minSelections, maxSelections: prompt.maxSelections ?? 1
+  };
+  return { ...metadata, revision: workflowDigest([metadata, prompt.status]) };
+}
+
+function normalizePromptInput(
+  input: FlowPromptPromptInput,
+  fallbackT: TranslateFn,
+  runtimeBindingId?: string | undefined
+): NormalizedFlowPromptPromptInput {
+  const purpose = input.purpose.trim();
+  const question = input.question.trim();
+  const prefaceText = nonBlankExactText(input.prefaceText);
+  const recipientWids = unique(input.recipientWids);
+  const eligibleVoterIdentityIds = unique(input.eligibleVoterIdentityIds);
+  if (!purpose) {
+    throw new Error('FlowPrompt purpose is required.');
+  }
+  if (!question) {
+    throw new Error('FlowPrompt question is required.');
+  }
+  if (recipientWids.length === 0) {
+    throw new Error('FlowPrompt requires at least one recipient.');
+  }
+  if (eligibleVoterIdentityIds.length === 0) {
+    throw new Error('FlowPrompt requires at least one eligible voter identity.');
+  }
+
+  const suppressLockNotice = input.announceLock === false;
+  const visibleOptions = normalizeOptions(input.options, { allowEmpty: Boolean(input.freeTextOption) })
+    .map((option) => suppressLockNotice ? { ...option, suppressLockNotice: true as const } : option);
+  validateBackControlOwnership(input, visibleOptions, runtimeBindingId);
+  const rawFreeTextOption = normalizeFreeTextOption(input.freeTextOption, visibleOptions);
+  const freeTextOption = rawFreeTextOption && suppressLockNotice
+    ? { ...rawFreeTextOption, suppressLockNotice: true as const }
+    : rawFreeTextOption;
+  const options = freeTextOption ? [...visibleOptions, freeTextOption] : visibleOptions;
+  const selectionRule = input.selectionRule ?? PollSelectionRule.SINGLE;
+  const businessOptionCount = visibleOptions.filter((option) => option.exclusive !== true).length;
+  const { minSelections, maxSelections } = normalizeSelectionConstraints({
+    selectionRule,
+    optionCount: businessOptionCount,
+    minSelections: input.minSelections,
+    maxSelections: input.maxSelections
+  });
+  const maxOptionsPerPoll = normalizeMaxOptionsPerPoll(input.maxOptionsPerPoll, visibleOptions.length);
+
+  return {
+    purpose,
+    question,
+    ...(prefaceText ? { prefaceText, prefaceMentions: input.prefaceMentions } : {}),
+    options,
+    visibleOptions,
+    recipientWids,
+    mentionedWids: unique(input.mentionedWids ?? []),
+    ...(input.questionSendOptions ? { questionSendOptions: input.questionSendOptions } : {}),
+    ...(input.privateDeliveryFallback ? { privateDeliveryFallback: input.privateDeliveryFallback } : {}),
+    eligibleVoterIdentityIds,
+    selectionRule,
+    minSelections,
+    maxSelections,
+    maxOptionsPerPoll,
+    presentation: input.presentation ?? 'auto',
+    combineTextEntries: input.combineTextEntries === true,
+    scheduleReconciliation: input.scheduleReconciliation !== false,
+    t: input.t ?? fallbackT,
+    ...(input.flowSessionId ? { flowSessionId: input.flowSessionId } : {}),
+    ...(input.stepId ? { stepId: input.stepId } : {}),
+    ...(input.subjectType ? { subjectType: input.subjectType } : {}),
+    ...(input.subjectId ? { subjectId: input.subjectId } : {}),
+    ...(input.expiresAt ? { expiresAt: input.expiresAt } : {}),
+    ...(input.expirationNoticeText !== undefined
+      ? { expirationNoticeText: input.expirationNoticeText }
+      : {})
+  };
+}
+
+function resolvedExpirationNoticeText(
+  input: NormalizedFlowPromptPromptInput,
+  fallbackT: TranslateFn
+): string | undefined {
+  if (!input.expiresAt || input.flowSessionId || input.expirationNoticeText === false) {
+    return undefined;
+  }
+  return nonBlankExactText(
+    typeof input.expirationNoticeText === 'string'
+      ? input.expirationNoticeText
+      : (input.t ?? fallbackT)('core.flow.expired')
+  );
+}
+
+function pendingFlowPromptData(
+  input: NormalizedFlowPromptPromptInput,
+  deliveryKey: string,
+  deliveryPlan: FlowPromptDeliveryPlan,
+  expirationNoticeText: string | undefined
+): Prisma.FlowPromptUncheckedCreateInput {
+  return {
+    purpose: input.purpose,
+    ...(input.flowSessionId ? { flowSessionId: input.flowSessionId } : {}),
+    ...(input.stepId ? { stepId: input.stepId } : {}),
+    question: input.question,
+    optionsJson: input.options as unknown as Prisma.InputJsonValue,
+    eligibleVoterIdentityIdsJson: input.eligibleVoterIdentityIds as unknown as Prisma.InputJsonValue,
+    selectionRule: input.selectionRule,
+    minSelections: input.minSelections,
+    maxSelections: input.maxSelections,
+    status: FlowPromptStatus.PENDING_DELIVERY,
+    deliveryKey,
+    deliveryPlanJson: flowPromptDeliveryPlanJson(deliveryPlan),
+    deliveryRoute: 'primary',
+    ...(input.subjectType ? { subjectType: input.subjectType } : {}),
+    ...(input.subjectId ? { subjectId: input.subjectId } : {}),
+    ...(input.expiresAt ? { expiresAt: input.expiresAt } : {}),
+    ...(expirationNoticeText ? { expirationNoticeText } : {})
+  };
+}
+
+function normalizeOptions(
+  options: FlowPromptOptionInput[],
+  input: { allowEmpty?: boolean | undefined } = {}
+): FlowPromptOption[] {
+  if (options.length === 0) {
+    if (input.allowEmpty) {
+      return [];
+    }
+    throw new Error('FlowPrompt requires at least one option.');
+  }
+  const seen = new Set<string>();
+  return options.map((option, index) => {
+    const rawId = typeof option === 'string' ? `option-${index + 1}` : option.id;
+    const rawLabel = typeof option === 'string' ? option : option.label;
+    const id = rawId.trim();
+    const label = rawLabel.trim();
+    if (!id || !label) {
+      throw new Error('FlowPrompt options require non-empty ids and labels.');
+    }
+    if (seen.has(id)) {
+      throw new Error(`Duplicate FlowPrompt option id: ${id}`);
+    }
+    const control = typeof option === 'string' ? undefined : option.control;
+    const exclusive = typeof option === 'string' ? undefined : option.exclusive;
+    const suppressLockNotice = typeof option === 'string' ? undefined : option.suppressLockNotice;
+    const replyAliases = typeof option === 'string' ? [] : (option.replyAliases ?? []).map((alias) => alias.trim()).filter(Boolean);
+    const reservedControl = Object.entries(FLOW_NAVIGATION_OPTION_IDS).find(([, reserved]) => reserved === id)?.[0];
+    if (reservedControl && control !== reservedControl) {
+      throw new Error(`FlowPrompt option id ${id} is reserved for the ${reservedControl === 'back' ? 'Back' : reservedControl} control.`);
+    }
+    if (control && control !== 'back' && (id !== FLOW_NAVIGATION_OPTION_IDS[control] || exclusive !== true || suppressLockNotice !== true)) {
+      throw new Error('FlowPrompt navigation controls require their reserved id, exclusive selection and suppressed lock notice.');
+    }
+    if (control === 'back') {
+      if (id !== FLOW_PROMPT_BACK_OPTION_ID) {
+        throw new Error(`FlowPrompt Back controls must use option id ${FLOW_PROMPT_BACK_OPTION_ID}.`);
+      }
+      if (index !== 0 && index !== options.length - 1) {
+        throw new Error('FlowPrompt Back controls must be the first or last option.');
+      }
+      if (exclusive !== true || suppressLockNotice !== true) {
+        throw new Error('FlowPrompt Back controls must be exclusive and suppress lock notices.');
+      }
+    }
+    seen.add(id);
+    return {
+      id,
+      label,
+      number: index + 1,
+      ...(replyAliases.length ? { replyAliases } : {}),
+      ...(control ? { control } : {}),
+      ...(exclusive === true ? { exclusive: true as const } : {}),
+      ...(suppressLockNotice === true
+        ? { suppressLockNotice: true as const }
+        : {})
+    };
+  });
+}
+
+function normalizeFreeTextOption(
+  input: FlowPromptFreeTextOptionInput | undefined,
+  existingOptions: FlowPromptOption[]
+): FlowPromptOption | undefined {
+  if (!input) {
+    return undefined;
+  }
+  const id = input.id.trim();
+  if (!id) {
+    throw new Error('FlowPrompt free text option id is required.');
+  }
+  if (Object.values(FLOW_NAVIGATION_OPTION_IDS).some(reserved => reserved === id)) {
+    throw new Error(`FlowPrompt option id ${id} is reserved for ${id === FLOW_PROMPT_BACK_OPTION_ID ? 'the Back control' : 'navigation'}.`);
+  }
+  if (existingOptions.some((option) => option.id === id)) {
+    throw new Error(`Duplicate FlowPrompt option id: ${id}`);
+  }
+  return {
+    id,
+    label: input.label?.trim() || id,
+    number: 0,
+    isFreeText: true
+  };
+}
+
+function validateBackControlOwnership(
+  input: Pick<FlowPromptPromptInput, 'flowSessionId' | 'stepId' | 'subjectType' | 'subjectId'>,
+  options: FlowPromptOption[],
+  runtimeBindingId: string | undefined
+): void {
+  if (!options.some((option) => option.control)) {
+    return;
+  }
+  const flowSessionId = input.flowSessionId?.trim();
+  const stepId = input.stepId?.trim();
+  if (
+    !flowSessionId
+    || input.flowSessionId !== flowSessionId
+    || !stepId
+    || input.stepId !== stepId
+    || input.subjectId !== flowSessionId
+  ) {
+    throw new Error('FlowPrompt Back controls require an exact session-owned prompt identity.');
+  }
+  const subject = parseRuntimeBoundPromptSubjectType(input.subjectType);
+  const expectedSubjectType = runtimeBindingId
+    ? runtimeBoundPromptSubjectType({ runtimeBindingId, subjectType: 'FlowSession' })
+    : undefined;
+  if (
+    !subject
+    || subject.subjectType !== 'FlowSession'
+    || subject.reconciliation !== 'generic'
+    || (expectedSubjectType !== undefined && input.subjectType !== expectedSubjectType)
+  ) {
+    throw new Error('FlowPrompt Back controls require the runtime-bound FlowSession subject.');
+  }
+}
+
+function normalizeSelectionConstraints(input: {
+  selectionRule: PollSelectionRule;
+  optionCount: number;
+  minSelections?: number | undefined;
+  maxSelections?: number | undefined;
+}): { minSelections: number; maxSelections: number } {
+  if (input.selectionRule === PollSelectionRule.SINGLE) {
+    if (input.minSelections !== undefined && input.minSelections !== 1) {
+      throw new Error('Single-choice FlowPrompt prompts require minSelections=1.');
+    }
+    if (input.maxSelections !== undefined && input.maxSelections !== 1) {
+      throw new Error('Single-choice FlowPrompt prompts require maxSelections=1.');
+    }
+    return { minSelections: 1, maxSelections: 1 };
+  }
+
+  const minSelections = input.minSelections ?? 1;
+  const maxSelections = input.maxSelections ?? input.optionCount;
+  if (!Number.isSafeInteger(minSelections) || minSelections < 1) {
+    throw new Error('FlowPrompt minSelections must be a positive integer.');
+  }
+  if (!Number.isSafeInteger(maxSelections) || maxSelections < minSelections || maxSelections > input.optionCount) {
+    throw new Error('FlowPrompt maxSelections must be between minSelections and the number of options.');
+  }
+  return { minSelections, maxSelections };
+}
+
+function normalizeMaxOptionsPerPoll(value: number | undefined, optionCount: number): number {
+  const requested = value ?? FLOW_PROMPT_MAX_OPTIONS_PER_POLL;
+  if (!Number.isSafeInteger(requested) || requested < 1) {
+    throw new Error('FlowPrompt maxOptionsPerPoll must be a positive integer.');
+  }
+  if (optionCount >= 2 && requested < 2) {
+    throw new Error('FlowPrompt native polls require at least two options per poll.');
+  }
+  return Math.max(1, Math.min(requested, FLOW_PROMPT_MAX_OPTIONS_PER_POLL, Math.max(optionCount, 1)));
+}
+
+function resolveSelectedOptions(flowPrompt: FlowPrompt, vote: PollVoteUpdate): FlowPromptOption[] {
+  const options = readOptions(flowPrompt);
+  return resolveSelectedOptionsFromRaw(options, {
+    ids: vote.selectedOptionIds,
+    names: vote.selectedOptionNames,
+    numbers: vote.selectedOptionNumbers
+  });
+}
+
+function isSelectionValid(flowPrompt: FlowPrompt, selectedOptions: FlowPromptOption[]): boolean {
+  if (selectedOptions.some((option) => option.exclusive === true)) {
+    return selectedOptions.length === 1;
+  }
+  const selectionCount = selectedOptions.length;
+  if (flowPrompt.selectionRule === PollSelectionRule.SINGLE) {
+    return selectionCount === 1;
+  }
+  return selectionCount >= flowPrompt.minSelections && selectionCount <= (flowPrompt.maxSelections ?? selectionCount);
+}
+
+function isEligibleVoterIdentity(flowPrompt: FlowPrompt, voterIdentityId: string): boolean {
+  const eligible = flowPrompt.eligibleVoterIdentityIdsJson;
+  return Array.isArray(eligible) && eligible.some((identityId) => identityId === voterIdentityId);
+}
+
+function readOptions(flowPrompt: Pick<FlowPrompt, 'optionsJson'>): FlowPromptOption[] {
+  const raw = flowPrompt.optionsJson;
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  return raw.flatMap((option, index) => {
+    if (!option || typeof option !== 'object') {
+      return [];
+    }
+    const row = option as {
+      id?: unknown;
+      label?: unknown;
+      number?: unknown;
+      replyAliases?: unknown;
+      isFreeText?: unknown;
+      control?: unknown;
+      exclusive?: unknown;
+      suppressLockNotice?: unknown;
+    };
+    if (typeof row.id !== 'string' || typeof row.label !== 'string') {
+      return [];
+    }
+    const number = typeof row.number === 'number' ? row.number : index + 1;
+    const replyAliases = Array.isArray(row.replyAliases)
+      ? row.replyAliases.filter((alias): alias is string => typeof alias === 'string' && alias.trim().length > 0)
+      : [];
+    return [{
+      id: row.id,
+      label: row.label,
+      number,
+      ...(replyAliases.length ? { replyAliases } : {}),
+      ...(row.isFreeText === true ? { isFreeText: true } : {}),
+      ...(row.control === 'back' || row.control === 'skip' || row.control === 'keep' ? { control: row.control } : {}),
+      ...(row.exclusive === true ? { exclusive: true } : {}),
+      ...(row.suppressLockNotice === true ? { suppressLockNotice: true } : {})
+    }];
+  });
+}
+
+function resolveSelectedOptionsFromRaw(
+  options: FlowPromptOption[],
+  selection: {
+    ids: string[];
+    names: string[];
+    numbers: number[];
+  }
+): FlowPromptOption[] {
+  const selected = new Map<string, FlowPromptOption>();
+  for (const optionNumber of selection.numbers) {
+    const option = options[optionNumber - 1];
+    if (option) {
+      selected.set(option.id, option);
+    }
+  }
+  for (const optionName of selection.names) {
+    const submittedName = optionName.trim().toLowerCase();
+    const exactRenderedOption = options.find((option) => (
+      renderPollOption(option).toLowerCase() === submittedName
+    ));
+    if (exactRenderedOption) {
+      selected.set(exactRenderedOption.id, exactRenderedOption);
+      continue;
+    }
+    const normalizedLabel = stripPollOptionNumber(optionName).toLowerCase();
+    const labelMatches = options.filter((option) => option.label.toLowerCase() === normalizedLabel);
+    if (labelMatches.length === 1) {
+      const option = labelMatches[0]!;
+      selected.set(option.id, option);
+    }
+  }
+  for (const optionId of selection.ids) {
+    const option = options.find((row) => row.id === optionId);
+    if (option) {
+      selected.set(option.id, option.isFreeText ? {
+        ...option,
+        label: selection.names.find((name) => name.trim())?.trim() || option.label
+      } : option);
+    }
+  }
+  return [...selected.values()].sort((left, right) => left.number - right.number);
+}
+
+function parseFlowPromptReply(
+  body: string,
+  options: FlowPromptOption[],
+  flowPrompt: Pick<FlowPrompt, 'minSelections' | 'maxSelections'>
+): ({ ok: true; selectedOptions: FlowPromptOption[] } | { ok: false; error: ChoiceReplyError }) {
+  const freeTextOption = options.find((option) => option.isFreeText);
+  const visibleOptions = options.filter((option) => !option.isFreeText);
+  const label = body.trim();
+  const requestedControl = label === '=' || label.toLowerCase() === '/keep' ? 'keep'
+    : label.toLowerCase() === '/skip' ? 'skip' : undefined;
+  const controlOption = requestedControl && visibleOptions.find(option => option.control === requestedControl);
+  if (controlOption) return { ok: true, selectedOptions: [controlOption] };
+  const parsed = parseChoiceReply(body, {
+    options: visibleOptions,
+    minSelections: flowPrompt.minSelections,
+    maxSelections: flowPrompt.maxSelections ?? undefined
+  });
+  if (parsed.ok) {
+    return {
+      ok: true,
+      selectedOptions: parsed.selections.flatMap((number) => {
+        const option = visibleOptions.find((candidate) => candidate.number === number);
+        return option ? [option] : [];
+      })
+    };
+  }
+  if (parsed.error.code === 'unrecognized' && label !== '=' && isSymbolOnlyFlowInput(label)) {
+    const skip = visibleOptions.find(option => option.control === 'skip');
+    if (skip) return { ok: true, selectedOptions: [skip] };
+  }
+  if (freeTextOption && label && parsed.error.code === 'unrecognized') {
+    return { ok: true, selectedOptions: [{ ...freeTextOption, label }] };
+  }
+  return parsed;
+}
+
+function isSlashPrefixedReply(body: string): boolean {
+  return body.trim().startsWith('/');
+}
+
+function hasFreeTextOption(options: FlowPromptOption[]): boolean {
+  return options.some((option) => option.isFreeText);
+}
+
+function readStringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.flatMap((row) => (typeof row === 'string' ? [row] : [])) : [];
+}
+
+function readNumberArray(value: unknown): number[] {
+  return Array.isArray(value) ? value.flatMap((row) => (typeof row === 'number' ? [row] : [])) : [];
+}
+
+function buildLock(
+  flowPrompt: Pick<FlowPrompt, 'id' | 'purpose' | 'flowSessionId' | 'stepId' | 'subjectType' | 'subjectId' | 'selectionRule'> & { deliveryPlanJson?: unknown },
+  voterIdentityId: string,
+  voterWid: string,
+  selectedOptions: FlowPromptOption[]
+): FlowPromptLock {
+  return {
+    flowPromptId: flowPrompt.id,
+    ...(assistantFlowOwner(flowPrompt.deliveryPlanJson) ? { assistantWorkflow: assistantFlowOwner(flowPrompt.deliveryPlanJson) } : {}),
+    purpose: flowPrompt.purpose,
+    voterIdentityId,
+    voterWid,
+    selectedOptions,
+    selectionRule: flowPrompt.selectionRule,
+    ...(flowPrompt.flowSessionId ? { flowSessionId: flowPrompt.flowSessionId } : {}),
+    ...(flowPrompt.stepId ? { stepId: flowPrompt.stepId } : {}),
+    ...(flowPrompt.subjectType ? { subjectType: flowPrompt.subjectType } : {}),
+    ...(flowPrompt.subjectId ? { subjectId: flowPrompt.subjectId } : {})
+  };
+}
+
+function lockFromPersistedPrompt(flowPrompt: FlowPrompt): FlowPromptLock | undefined {
+  const voterIdentityId = flowPrompt.lockedByIdentityId?.trim();
+  const voterWid = flowPrompt.lockedByWid?.trim();
+  if (!voterIdentityId || !voterWid) {
+    return undefined;
+  }
+  const options = readOptions(flowPrompt);
+  const selectedOptionIds = readStringArray(flowPrompt.lockedOptionIdsJson);
+  const selectedOptionLabels = readStringArray(flowPrompt.lockedOptionLabelsJson);
+  const selectedOptions = selectedOptionIds.flatMap((id, index) => {
+    const option = options.find((candidate) => candidate.id === id);
+    if (!option) {
+      return [];
+    }
+    const persistedLabel = selectedOptionLabels[index]?.trim();
+    return [{
+      ...option,
+      ...(option.isFreeText && persistedLabel ? { label: persistedLabel } : {})
+    }];
+  });
+  if (selectedOptions.length === 0) {
+    return undefined;
+  }
+  return buildLock(flowPrompt, voterIdentityId, voterWid, selectedOptions);
+}
+
+async function buildFlowPromptDeliveryPlan(
+  input: NormalizedFlowPromptPromptInput,
+  deliveryKey: string,
+  transport: TransportAdapter,
+  identityAddresses: Pick<IdentityAddressService, 'resolve'>
+): Promise<FlowPromptDeliveryPlan> {
+  if (input.privateDeliveryFallback && input.recipientWids.length !== 1) {
+    throw new Error('FlowPrompt private delivery fallback requires exactly one recipient.');
+  }
+  const renderedOptions = input.visibleOptions.map(renderPollOption);
+  const pollContent = input.presentation === 'text'
+    ? { titleFits: false, optionsFit: false }
+    : validatePollContent(input.question, renderedOptions);
+  const optionChunks = chunkOptions(input.visibleOptions, input.maxOptionsPerPoll);
+  const primaryParts: FlowPromptDeliveryPart[] = [];
+  const presentationDecisions: FlowPromptPresentationDecision[] = [];
+
+  for (const [recipientIndex, recipientWid] of input.recipientWids.entries()) {
+    const targetChatId = (await identityAddresses.resolve(recipientWid)).deliveryChatId;
+    const requestedDecision: FlowPromptPresentationDecision = input.presentation === 'text'
+      ? { recipientWid, mode: 'text', reason: 'requested_text' }
+      : resolveFlowPromptPresentation({
+          recipientWid: targetChatId,
+          optionCount: input.visibleOptions.length,
+          titleFits: pollContent.titleFits,
+          optionsFit: pollContent.optionsFit,
+          requiresSubmission: input.selectionRule === PollSelectionRule.MULTIPLE
+        });
+    const decision: FlowPromptPresentationDecision = {
+      ...requestedDecision,
+      recipientWid,
+      ...(input.combineTextEntries && requestedDecision.mode !== 'poll' ? { mode: 'text' as const } : {})
+    };
+    presentationDecisions.push(decision);
+    const instruction = renderChoiceInstruction({
+      chatId: targetChatId,
+      messageKind: decision.mode === 'text' ? 'text' : 'poll',
+      splitPoll: optionChunks.length > 1,
+      visibleOptions: input.visibleOptions,
+      hasFreeText: input.options.some((option) => option.isFreeText),
+      selectionRule: input.selectionRule,
+      minSelections: input.minSelections,
+      maxSelections: input.maxSelections
+    }, input.t);
+    const partPrefix = input.recipientWids.length === 1 ? '' : `recipient:${recipientIndex}:`;
+    const primaryTextOptions = persistedTextSendOptions(input.questionSendOptions, {
+      targetChatId,
+      mentionedWids: input.mentionedWids
+    });
+
+    if (input.prefaceText) {
+      primaryParts.push(...plannedTextParts({
+        deliveryKey,
+        route: 'primary',
+        recipientIndex,
+        targetChatId,
+        part: `${partPrefix}preface`,
+        text: input.prefaceText,
+        inlineMentions: Boolean(input.prefaceMentions),
+        options: { ...input.prefaceMentions, requiredRemoteChatId: targetChatId },
+        questionAnchor: false
+      }));
+    }
+
+    if (input.combineTextEntries && decision.mode === 'text') {
+      primaryParts.push(...plannedTextParts({
+        deliveryKey,
+        route: 'primary',
+        recipientIndex,
+        targetChatId,
+        part: `${partPrefix}combined`,
+        text: renderCombinedTextPrompt(input.question, input.visibleOptions, instruction),
+        options: primaryTextOptions,
+        preserveBaseKey: input.recipientWids.length === 1 && !input.prefaceText,
+        questionAnchor: true
+      }));
+      continue;
+    }
+
+    const promptRequiresText = decision.mode !== 'poll';
+    const useTextEntries = decision.mode === 'text';
+    if (promptRequiresText) {
+      primaryParts.push(...plannedTextParts({
+        deliveryKey,
+        route: 'primary',
+        recipientIndex,
+        targetChatId,
+        part: `${partPrefix}question`,
+        text: useTextEntries && input.visibleOptions.length === 0
+          ? [input.question, instruction].join('\n\n')
+          : input.question,
+        options: primaryTextOptions,
+        preserveBaseKey: input.recipientWids.length === 1 && !input.prefaceText,
+        questionAnchor: true
+      }));
+    }
+    if (useTextEntries) {
+      if (input.visibleOptions.length > 0) {
+        primaryParts.push(...plannedTextParts({
+          deliveryKey,
+          route: 'primary',
+          recipientIndex,
+          targetChatId,
+          part: `${partPrefix}entries`,
+          text: renderTextEntriesWithInstruction(input.visibleOptions, instruction),
+          options: { requiredRemoteChatId: targetChatId },
+          questionAnchor: false
+        }));
+      }
+      continue;
+    }
+    for (const [index, options] of optionChunks.entries()) {
+      const idempotencyPart = `${partPrefix}poll:${index}`;
+      primaryParts.push({
+        key: deliveryPartKey(deliveryKey, 'primary', recipientIndex, `poll:${index}`),
+        chatId: targetChatId,
+        idempotencyKey: requirePartIdempotencyKey(deliveryKey, idempotencyPart),
+        messageKind: 'poll',
+        question: index === 0 && !promptRequiresText ? input.question : CONTINUATION_POLL_TITLE,
+        options: options.map(renderPollOption),
+        allowMultipleAnswers: false,
+        questionAnchor: index === 0 && !promptRequiresText
+      });
+    }
+    primaryParts.push(...plannedTextParts({
+      deliveryKey,
+      route: 'primary',
+      recipientIndex,
+      targetChatId,
+      part: `${partPrefix}instruction`,
+      text: instruction,
+      options: { requiredRemoteChatId: targetChatId },
+      questionAnchor: false
+    }));
+  }
+
+  if (
+    input.selectionRule === PollSelectionRule.MULTIPLE &&
+    primaryParts.some((part) => part.messageKind === 'poll')
+  ) {
+    throw new Error('Multiple-choice FlowPrompt prompts require submitted text delivery.');
+  }
+
+  const fallback = input.privateDeliveryFallback;
+  const fallbackParts = fallback
+    ? [
+        ...(input.prefaceText ? plannedTextParts({
+          deliveryKey,
+          route: 'fallback',
+          recipientIndex: 0,
+          targetChatId: fallback.chatId,
+          part: 'preface',
+          text: formatPrivateDeliveryFallbackText(input.prefaceText, fallback.mentionedWids),
+          inlineMentions: Boolean(input.prefaceMentions),
+          options: {
+            ...input.prefaceMentions,
+            mentionedWids: unique([...(input.prefaceMentions?.mentionedWids ?? []), ...fallback.mentionedWids]),
+            ...(fallback.quotePolicy ? { quotePolicy: fallback.quotePolicy } : {}),
+            ...(fallback.quotedMessageId ? { quotedMessageId: fallback.quotedMessageId } : {}),
+            requiredRemoteChatId: fallback.chatId,
+            waitForServerAck: true
+          },
+          questionAnchor: false
+        }) : []),
+        ...plannedTextParts({
+          deliveryKey,
+          route: 'fallback',
+          recipientIndex: 0,
+          targetChatId: fallback.chatId,
+          part: 'combined',
+          text: formatPrivateDeliveryFallbackText(
+            renderCombinedTextPrompt(
+              input.question,
+              input.visibleOptions,
+              renderChoiceInstruction({
+                chatId: fallback.chatId,
+                messageKind: 'text',
+                splitPoll: false,
+                visibleOptions: input.visibleOptions,
+                hasFreeText: input.options.some((option) => option.isFreeText),
+                selectionRule: input.selectionRule,
+                minSelections: input.minSelections,
+                maxSelections: input.maxSelections
+              }, input.t)
+            ),
+            fallback.mentionedWids
+          ),
+          options: {
+            mentionedWids: fallback.mentionedWids,
+            ...(fallback.quotePolicy ? { quotePolicy: fallback.quotePolicy } : {}),
+            ...(fallback.quotedMessageId ? { quotedMessageId: fallback.quotedMessageId } : {}),
+            requiredRemoteChatId: fallback.chatId,
+            waitForServerAck: true
+          },
+          questionAnchor: true
+        })
+      ]
+    : undefined;
+  return {
+    version: 1,
+    presentationDecisions,
+    maxOptionsPerPoll: input.maxOptionsPerPoll,
+    scheduleReconciliation: input.scheduleReconciliation,
+    primaryParts,
+    ...(fallback ? { fallback, fallbackParts } : {})
+  };
+}
+
+function plannedTextParts(input: {
+  deliveryKey: string;
+  route: FlowPromptDeliveryRoute;
+  recipientIndex: number;
+  targetChatId: string;
+  part: string;
+  text: string;
+  inlineMentions?: boolean | undefined;
+  options?: FlowPromptTextDeliveryPart['options'] | undefined;
+  preserveBaseKey?: boolean | undefined;
+  questionAnchor: boolean;
+}): FlowPromptTextDeliveryPart[] {
+  const pages = input.inlineMentions ? paginateInlineMentionMessage({ text: input.text, ...input.options }) : undefined;
+  const chunks = pages?.map(page => page.text) ?? splitTransportText(input.text);
+  return chunks.map((text, chunkIndex) => {
+    const { mentionedWids: _people, mentionAll: _all, groupMentions: _groups, ...otherOptions } = input.options ?? {};
+    const { text: _text, ...pageMentions } = pages?.[chunkIndex] ?? { text };
+    const options = pages ? { ...otherOptions, ...pageMentions } : input.options;
+    const part = chunks.length === 1 ? input.part : `${input.part}:chunk:${chunkIndex}`;
+    const idempotencyKey = input.preserveBaseKey && chunks.length === 1
+      ? input.deliveryKey
+      : requirePartIdempotencyKey(input.deliveryKey, `${input.route}:${part}`);
+    return {
+      key: deliveryPartKey(input.deliveryKey, input.route, input.recipientIndex, part),
+      chatId: input.targetChatId,
+      idempotencyKey,
+      messageKind: 'text',
+      text,
+      questionAnchor: input.questionAnchor && chunkIndex === 0,
+      ...(options ? { options } : {})
+    };
+  });
+}
+
+function persistedTextSendOptions(
+  options: SendTextOptions | undefined,
+  input: { targetChatId: string; mentionedWids: string[] }
+): FlowPromptTextDeliveryPart['options'] {
+  return {
+    ...((input.mentionedWids.length || options?.mentionedWids?.length) ? { mentionedWids: unique([...input.mentionedWids, ...(options?.mentionedWids ?? [])]) } : {}),
+    ...(options?.urlPreview ? { urlPreview: options.urlPreview } : {}),
+    ...(options?.inlineMentions ? { inlineMentions: true } : {}),
+    ...(options?.mentionAll ? { mentionAll: true } : {}),
+    ...(options?.groupMentions?.length ? { groupMentions: options.groupMentions } : {}),
+    ...(options?.quotePolicy ? { quotePolicy: options.quotePolicy } : {}),
+    ...(options?.quotedMessageId ? { quotedMessageId: options.quotedMessageId } : {}),
+    requiredRemoteChatId: input.targetChatId,
+    ...(options?.waitForServerAck !== undefined ? { waitForServerAck: options.waitForServerAck } : {}),
+    ...(options?.deliveryAckTimeoutMs ? { deliveryAckTimeoutMs: options.deliveryAckTimeoutMs } : {})
+  };
+}
+
+async function sendFlowPromptDeliveryPart(
+  transport: TransportAdapter,
+  part: FlowPromptDeliveryPart
+) {
+  if (part.messageKind === 'text') {
+    return transport.sendText(part.chatId, part.text, sendTextOptionsForDeliveryPart(part));
+  }
+  return transport.sendPoll(part.chatId, part.question, part.options, {
+    idempotencyKey: part.idempotencyKey,
+    allowMultipleAnswers: part.allowMultipleAnswers,
+    requiredRemoteChatId: part.chatId
+  });
+}
+
+function assertMatchingFlowPromptDelivery(
+  flowPrompt: FlowPrompt,
+  input: NormalizedFlowPromptPromptInput,
+  deliveryKey: string,
+  expirationNoticeText: string | undefined
+): void {
+  if (
+    flowPrompt.deliveryKey !== deliveryKey ||
+    flowPrompt.purpose !== input.purpose ||
+    (flowPrompt.flowSessionId ?? undefined) !== input.flowSessionId ||
+    (flowPrompt.stepId ?? undefined) !== input.stepId ||
+    (flowPrompt.subjectType ?? undefined) !== input.subjectType ||
+    (flowPrompt.subjectId ?? undefined) !== input.subjectId ||
+    (flowPrompt.expiresAt?.getTime() ?? undefined) !== input.expiresAt?.getTime() ||
+    (flowPrompt.expirationNoticeText ?? undefined) !== expirationNoticeText
+  ) {
+    throw new Error(`FlowPrompt delivery key ${deliveryKey} is already bound to a different prompt.`);
+  }
+}
+
+function assertMatchingDeliveryReceipt(
+  message: FlowPromptMessage,
+  flowPromptId: string,
+  part: FlowPromptDeliveryPart,
+  messageId: string
+): void {
+  if (
+    message.flowPromptId !== flowPromptId ||
+    message.deliveryPartKey !== part.key ||
+    message.pollWaMsgId !== messageId ||
+    message.chatId !== part.chatId ||
+    message.messageKind !== part.messageKind
+  ) {
+    throw new Error(`FlowPrompt delivery receipt ${part.key} conflicts with its immutable delivery plan.`);
+  }
+}
+
+function flowPromptDeliveryRoute(value: string | null | undefined): FlowPromptDeliveryRoute {
+  if (value === 'primary' || value === 'fallback') {
+    return value;
+  }
+  throw new Error(`Unsupported FlowPrompt delivery route: ${String(value)}`);
+}
+
+function deliveryPartKey(
+  deliveryKey: string,
+  route: FlowPromptDeliveryRoute,
+  recipientIndex: number,
+  part: string
+): string {
+  return `${deliveryKey}|${route}|${recipientIndex}|${part}`;
+}
+
+function requirePartIdempotencyKey(deliveryKey: string, part: string): string {
+  const key = transportIdempotencyKeyForPart(deliveryKey, part);
+  if (!key) {
+    throw new Error('FlowPrompt delivery key is required.');
+  }
+  return key;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function isDefined<T>(value: T | undefined): value is T {
+  return value !== undefined;
+}
+
+async function renderLockNotice(
+  lock: FlowPromptLock,
+  transport: TransportAdapter,
+  userLabels: UserLabelService,
+  t: TranslateFn
+): Promise<string> {
+  const voter = userLabelWithoutReference(await userLabels.label({ wid: lock.voterWid, transport }), lock.voterWid);
+  const labels = lock.selectedOptions.map((option) => option.label).join(', ');
+  return t('core.flow.choiceLocked', { voter, choices: labels });
+}
+
+function userLabelWithoutReference(label: string, wid: string): string {
+  const suffix = ` (${wid})`;
+  return label.endsWith(suffix) ? label.slice(0, -suffix.length) : label;
+}
+
+function renderPollOption(option: FlowPromptOption): string {
+  return `${option.number}) ${option.label}`;
+}
+
+function renderNumberedEntries(options: FlowPromptOption[]): string {
+  return options.map((option) => `*${option.number}*) ${option.label}`).join('\n');
+}
+
+function renderCombinedTextPrompt(
+  question: string,
+  options: FlowPromptOption[],
+  instruction: string
+): string {
+  return [question, renderNumberedEntries(options), instruction].filter(Boolean).join('\n\n');
+}
+
+function renderTextEntriesWithInstruction(
+  options: FlowPromptOption[],
+  instruction: string
+): string {
+  return [renderNumberedEntries(options), instruction].filter(Boolean).join('\n\n');
+}
+
+function renderFlowPromptChoiceInstruction(
+  flowPrompt: Pick<FlowPrompt, 'deliveryPlanJson' | 'deliveryRoute' | 'selectionRule' | 'minSelections' | 'maxSelections' | 'optionsJson'>,
+  message: Pick<FlowPromptMessage, 'chatId' | 'messageKind'>,
+  t: TranslateFn
+): string {
+  const options = readOptions(flowPrompt);
+  return renderChoiceInstruction({
+    chatId: message.chatId,
+    messageKind: message.messageKind === FLOW_PROMPT_MESSAGE_KIND_POLL ? 'poll' : 'text',
+    splitPoll: hasSplitPollDelivery(flowPrompt, message.chatId),
+    visibleOptions: options.filter((option) => !option.isFreeText),
+    hasFreeText: options.some((option) => option.isFreeText),
+    selectionRule: flowPrompt.selectionRule,
+    minSelections: flowPrompt.minSelections,
+    maxSelections: flowPrompt.maxSelections ?? options.length
+  }, t);
+}
+
+function renderChoiceInstruction(input: {
+  chatId: string;
+  messageKind: 'poll' | 'text';
+  splitPoll: boolean;
+  visibleOptions: FlowPromptOption[];
+  hasFreeText: boolean;
+  selectionRule: PollSelectionRule;
+  minSelections: number;
+  maxSelections: number;
+}, t: TranslateFn): string {
+  const instruction = renderBaseChoiceInstruction(input, t);
+  const backControl = input.visibleOptions.find((option) => option.control === 'back');
+  if (!backControl) {
+    return instruction;
+  }
+  const backInstructionKey = input.selectionRule === PollSelectionRule.MULTIPLE
+    ? 'core.flow.choice.instruction.backAlone'
+    : 'core.flow.choice.instruction.back';
+  return [instruction, t(backInstructionKey, { choice: backControl.label })].join('\n\n');
+}
+
+function renderBaseChoiceInstruction(input: {
+  chatId: string;
+  messageKind: 'poll' | 'text';
+  splitPoll: boolean;
+  visibleOptions: FlowPromptOption[];
+  hasFreeText: boolean;
+  selectionRule: PollSelectionRule;
+  minSelections: number;
+  maxSelections: number;
+}, t: TranslateFn): string {
+  if (input.messageKind === 'poll') {
+    if (input.hasFreeText) {
+      return t(input.splitPoll
+        ? 'core.flow.choice.instruction.splitPollFreeText'
+        : 'core.flow.choice.instruction.pollFreeText');
+    }
+    return t(input.splitPoll
+      ? 'core.flow.choice.instruction.splitPoll'
+      : 'core.flow.choice.instruction.poll');
+  }
+
+  const context = input.chatId.endsWith('@g.us') ? 'group' : 'private';
+  if (input.visibleOptions.length === 0 && input.hasFreeText) {
+    return t(`core.flow.choice.instruction.freeTextOnly.${context}`);
+  }
+  if (input.hasFreeText) {
+    return t(`core.flow.choice.instruction.freeText.${context}`);
+  }
+  if (input.selectionRule === PollSelectionRule.SINGLE) {
+    return t(`core.flow.choice.instruction.single.${context}`, {
+      example: String(Math.min(2, Math.max(1, input.visibleOptions.length)))
+    });
+  }
+
+  const exampleCount = Math.min(input.maxSelections, Math.max(input.minSelections, 2));
+  const businessOptions = input.visibleOptions.filter((option) => option.exclusive !== true);
+  return t(`core.flow.choice.instruction.multiple.${context}`, {
+    min: String(input.minSelections),
+    max: String(input.maxSelections),
+    example: businessOptions.slice(0, exampleCount).map((option) => String(option.number)).join(' ')
+  });
+}
+
+function hasSplitPollDelivery(
+  flowPrompt: Pick<FlowPrompt, 'deliveryPlanJson' | 'deliveryRoute'>,
+  chatId: string
+): boolean {
+  const plan = parseFlowPromptDeliveryPlan(flowPrompt.deliveryPlanJson);
+  if (!plan) {
+    return false;
+  }
+  return activeFlowPromptDeliveryParts(plan, flowPromptDeliveryRoute(flowPrompt.deliveryRoute))
+    .filter((part) => part.chatId === chatId && part.messageKind === FLOW_PROMPT_MESSAGE_KIND_POLL)
+    .length > 1;
+}
+
+function stripPollOptionNumber(name: string): string {
+  return name.trim().replace(/^\d+[).:-]\s+/, '');
+}
+
+function chunkOptions(options: FlowPromptOption[], maxOptionsPerPoll: number): FlowPromptOption[][] {
+  const chunks: FlowPromptOption[][] = [];
+  let index = 0;
+  while (index < options.length) {
+    const remaining = options.length - index;
+    let chunkSize = Math.min(maxOptionsPerPoll, remaining);
+    if (remaining - chunkSize === 1 && chunkSize > 2) {
+      chunkSize -= 1;
+    }
+    chunks.push(options.slice(index, index + chunkSize));
+    index += chunkSize;
+  }
+  return chunks;
+}
+
+function questionMessageByChat(
+  flowPrompt: Pick<FlowPrompt, 'deliveryPlanJson' | 'deliveryRoute'>,
+  messages: FlowPromptMessage[]
+): FlowPromptMessage[] {
+  const plan = parseFlowPromptDeliveryPlan(flowPrompt.deliveryPlanJson);
+  if (plan) {
+    const parts = activeFlowPromptDeliveryParts(
+      plan,
+      flowPromptDeliveryRoute(flowPrompt.deliveryRoute)
+    );
+    if (parts.some((part) => part.questionAnchor !== undefined)) {
+      const anchorKeys = new Set(parts
+        .filter((part) => part.questionAnchor)
+        .map((part) => part.key));
+      return messages
+        .filter((message) => Boolean(
+          message.deliveryPartKey && anchorKeys.has(message.deliveryPartKey)
+        ))
+        .sort(compareFlowPromptMessages);
+    }
+  }
+  const byChat = new Map<string, FlowPromptMessage>();
+  for (const message of [...messages].sort(compareFlowPromptMessages)) {
+    if (!byChat.has(message.chatId)) {
+      byChat.set(message.chatId, message);
+    }
+  }
+  return [...byChat.values()];
+}
+
+function nonBlankExactText(value: string | undefined): string | undefined {
+  return value && value.trim() ? value : undefined;
+}
+
+function compareFlowPromptMessages(left: FlowPromptMessage, right: FlowPromptMessage): number {
+  return left.createdAt.getTime() - right.createdAt.getTime();
+}
+
+export async function scheduleFlowPromptReconciliationJobs(
+  queue: BotJobQueue | undefined,
+  flowPromptId: string,
+  expiresAt?: Date | undefined
+): Promise<void> {
+  if (!queue) {
+    return;
+  }
+  const now = Date.now();
+  for (const [index, delay] of FLOW_PROMPT_RECONCILE_DELAYS_MS.entries()) {
+    if (expiresAt && now + delay >= expiresAt.getTime()) {
+      continue;
+    }
+    await enqueueJob(
+      queue,
+      'flowPrompt.reconcile',
+      { flowPromptId },
+      {
+        delay,
+        jobId: `flowPrompt.reconcile:${flowPromptId}:${index}`
+      }
+    );
+  }
+}
+
+export async function scheduleFlowPromptExpirationJob(
+  queue: BotJobQueue | undefined,
+  flowPromptId: string,
+  expiresAt: Date
+): Promise<void> {
+  if (!queue) {
+    return;
+  }
+  await enqueueJob(queue, 'flowPrompt.expire', { flowPromptId }, {
+    delay: Math.max(0, expiresAt.getTime() - Date.now()),
+    jobId: `flowPrompt.expire:${flowPromptId}:${expiresAt.getTime()}`
+  });
+}
+
+function unique(values: string[]): string[] {
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
+}
+
+function defaultCoreT(key: string, params?: Record<string, unknown>): string {
+  const coreKey = key.startsWith('core.') ? key.slice('core.'.length) : key;
+  const template = CORE_EN_MESSAGES[coreKey] ?? key;
+  return template.replace(/\{([A-Za-z][A-Za-z0-9_-]*)\}/g, (_match, name: string) => String(params?.[name] ?? ''));
+}

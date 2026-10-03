@@ -1,0 +1,31 @@
+{
+  "schemaVersion": "topomare.go-vendor.v1",
+  "module": "go.mau.fi/whatsmeow",
+  "version": "v0.0.0-20260713112832-d8960d9575d2",
+  "repository": "https://github.com/tulir/whatsmeow",
+  "sourceDirectory": "src/platform/transport/whatsmeow/internal/third_party/whatsmeow",
+  "upstream": {
+    "url": "https://proxy.golang.org/go.mau.fi/whatsmeow/@v/v0.0.0-20260713112832-d8960d9575d2.zip",
+    "sha256": "42d71e2e2d6e8caf80c611094916bc636726f5b761594ffec5ee7066ef59ffaf",
+    "sum": "h1:2J3waQ2Br8Mh3SW5tVuuChLysXKeprGcTonORU51CIo=",
+    "goModSum": "h1:9dmNTYZ/1pHjPw/bz+azBsGjAkcrZbqzMrKcvG5bJ8U=",
+    "treeSha256": "5b587ce3420836c9ff520ead34e5f96c377d642bf068320a7aa1d1e2e75f470d"
+  },
+  "patches": [
+    {
+      "path": "patches/0001-topomare-protocol-and-contact-support.patch",
+      "sha256": "32a6279e13f494d46ea51c325af033b9536f3dbe6fdca72c19f632ea7c54757b",
+      "reason": "Retain the existing Topomare protocol, event-response, community and contact-username support, including migration 15."
+    },
+    {
+      "path": "patches/0002-complete-module-archive-checksums.patch",
+      "sha256": "e63940719dda07631f104d588fcabb7045ed7ffbddef913c0f3d809df225f6d0",
+      "reason": "Add only the 18 verified checksum lines for nine already-selected indirect modules; preserve versions and requirements."
+    }
+  ],
+  "vendoredTreeSha256": "426efffcd1b41df0d2dcad6104257a13f9a183e5da7f2495d610a1ed3fdc6474",
+  "license": {
+    "path": "LICENSE",
+    "sha256": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85"
+  }
+}

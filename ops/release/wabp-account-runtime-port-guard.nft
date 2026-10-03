@@ -1,0 +1,14 @@
+add table inet topomare_wabp_port_guard
+delete table inet topomare_wabp_port_guard
+
+table inet topomare_wabp_port_guard {
+	chain input_guard {
+		type filter hook input priority -1; policy accept;
+		iifname != "lo" tcp dport 3200 counter drop
+	}
+
+	chain forward_guard {
+		type filter hook forward priority -1; policy accept;
+		ct status dnat meta l4proto tcp ct original proto-dst 3200 counter drop
+	}
+}

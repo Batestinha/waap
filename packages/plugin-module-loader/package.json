@@ -1,0 +1,9 @@
+{
+  "name": "@wabp/plugin-module-loader",
+  "version": "0.1.0",
+  "private": true,
+  "type": "commonjs",
+  "main": "index.cjs",
+  "license": "MIT",
+  "files": ["index.cjs"]
+}

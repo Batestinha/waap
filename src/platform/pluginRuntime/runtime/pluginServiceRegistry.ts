@@ -1,0 +1,451 @@
+import { currentScopeClockContext, withScopeClockContext } from '../../governance/scopes/scopeClockContext';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import type { Logger } from 'pino';
+import type { AuditLogger } from '../../audit/auditLog';
+import type { PluginManifest } from '../manifest';
+import {
+  PluginServiceNotInvokedError,
+  pluginServiceMethodKey,
+  type PluginServiceCallContext,
+  type PluginServiceCallInput,
+  type PluginServiceCaller,
+  type PluginServiceMethodRegistration,
+  type PluginServiceRegistration,
+  type PluginServiceRegistryProvider
+} from '../pluginServices';
+import type { PluginPermissionExplanation } from './pluginRuntimeContext';
+import type { IdentityAddressService } from '../../identity/identityAddressService';
+
+type PluginManagerForServices = {
+  isEnabled(pluginId: string, scopeId: string): Promise<boolean>;
+};
+
+interface RegisteredPluginServiceMethod {
+  providerPluginId: string;
+  serviceId: string;
+  availability: 'enabled' | 'installed';
+  method: PluginServiceMethodRegistration;
+}
+
+type PluginServiceOutcome<T> =
+  | { status: 'fulfilled'; value: T }
+  | { status: 'rejected'; reason: unknown };
+
+interface PluginServiceCallCancellation {
+  signal: AbortSignal;
+  cancelled: Promise<{ kind: 'cancelled'; error: Error }>;
+  dispose(): void;
+}
+
+export interface PluginServiceRegistryDeps {
+  pluginManager: PluginManagerForServices;
+  identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentityById'>;
+  audit: AuditLogger;
+  logger: Logger;
+  defaultTimeoutMs?: number | undefined;
+  explainPermission?: ((input: {
+    actorIdentityId: string;
+    action: string;
+    scopeId: string;
+    pluginId?: string | undefined;
+    groupId?: string | undefined;
+    groupWid?: string | undefined;
+  }) => Promise<PluginPermissionExplanation>) | undefined;
+}
+
+export class PluginServiceRegistry implements PluginServiceRegistryProvider {
+  private readonly methods = new Map<string, RegisteredPluginServiceMethod>();
+  private readonly serviceOwners = new Map<string, string>();
+  private readonly pluginOwnedData = new Map<string, Readonly<NonNullable<PluginManifest['ownedData']>>>();
+  private readonly installedJobInvocation = new AsyncLocalStorage<{
+    pluginId: string;
+    jobName: string;
+    active: boolean;
+  }>();
+
+  constructor(private readonly deps: PluginServiceRegistryDeps) {}
+
+  register(plugin: { manifest: PluginManifest }, registrations: PluginServiceRegistration[] | void): void {
+    this.pluginOwnedData.set(plugin.manifest.pluginId, plugin.manifest.ownedData ?? []);
+    const declaredServices = plugin.manifest.services ?? [];
+    const declaredById = new Map(declaredServices.map((service) => [service.serviceId, service]));
+    const runtimeServices = registrations ?? [];
+
+    if (declaredServices.length > 0 && runtimeServices.length === 0) {
+      throw new Error(`Plugin ${plugin.manifest.pluginId} declares services but did not register them.`);
+    }
+
+    const registeredServiceIds = new Set<string>();
+    for (const registration of runtimeServices) {
+      const declared = declaredById.get(registration.serviceId);
+      if (!declared) {
+        throw new Error(`Plugin ${plugin.manifest.pluginId} registered undeclared service ${registration.serviceId}.`);
+      }
+      if (registeredServiceIds.has(registration.serviceId)) {
+        throw new Error(`Plugin ${plugin.manifest.pluginId} registered duplicate service ${registration.serviceId}.`);
+      }
+      registeredServiceIds.add(registration.serviceId);
+
+      const existingOwner = this.serviceOwners.get(registration.serviceId);
+      if (existingOwner && existingOwner !== plugin.manifest.pluginId) {
+        throw new Error(`Service ${registration.serviceId} is already registered by ${existingOwner}.`);
+      }
+      this.serviceOwners.set(registration.serviceId, plugin.manifest.pluginId);
+
+      const declaredMethods = new Map(declared.methods.map((method) => [method.name, method]));
+      const registeredMethodNames = new Set<string>();
+      for (const method of registration.methods) {
+        const declaredMethod = declaredMethods.get(method.name);
+        if (!declaredMethod) {
+          throw new Error(`Plugin ${plugin.manifest.pluginId} registered undeclared service method ${registration.serviceId}.${method.name}.`);
+        }
+        if (declaredMethod.access !== method.access) {
+          throw new Error(`Service method access mismatch for ${registration.serviceId}.${method.name}.`);
+        }
+        if (registeredMethodNames.has(method.name)) {
+          throw new Error(`Plugin ${plugin.manifest.pluginId} registered duplicate service method ${registration.serviceId}.${method.name}.`);
+        }
+        registeredMethodNames.add(method.name);
+        const key = pluginServiceMethodKey(registration.serviceId, method.name);
+        if (this.methods.has(key)) {
+          throw new Error(`Service method ${registration.serviceId}.${method.name} is already registered.`);
+        }
+        this.methods.set(key, {
+          providerPluginId: plugin.manifest.pluginId,
+          serviceId: registration.serviceId,
+          availability: declaredMethod.availability ?? 'enabled',
+          method: {
+            ...method,
+            requiredPermissions: method.requiredPermissions ?? declaredMethod.requiredPermissions ?? [],
+            timeoutMs: method.timeoutMs ?? declaredMethod.timeoutMs
+          }
+        });
+      }
+    }
+
+    for (const declared of declaredServices) {
+      if (!registeredServiceIds.has(declared.serviceId)) {
+        throw new Error(`Plugin ${plugin.manifest.pluginId} declared service ${declared.serviceId} but did not register it.`);
+      }
+    }
+  }
+
+  forPlugin(pluginId: string): PluginServiceCaller {
+    return {
+      call: (input) => this.call(pluginId, input)
+    };
+  }
+
+  async runWithInstalledJob<T>(
+    pluginId: string,
+    jobName: string,
+    run: () => Promise<T>
+  ): Promise<T> {
+    const invocation = { pluginId, jobName, active: true };
+    return this.installedJobInvocation.run(invocation, async () => {
+      try {
+        return await run();
+      } finally {
+        invocation.active = false;
+      }
+    });
+  }
+
+  async call<Output = unknown>(callerPluginId: string, input: PluginServiceCallInput): Promise<Output> {
+    const record = this.resolveCallRecord(input);
+    const label = `${input.serviceId}.${input.method}`;
+    const cancellation = this.createCallCancellation(
+      record.method.timeoutMs ?? this.deps.defaultTimeoutMs ?? 10000,
+      input.signal,
+      label
+    );
+    let handlerEntered = false;
+    try {
+      if (cancellation.signal.aborted) {
+        throw this.cancelledBeforeInvocation(cancellation.signal, label);
+      }
+      const preparation = settlePluginService(
+        this.prepareCall(callerPluginId, input, record)
+      );
+      const preparedFirst = await Promise.race([preparation, cancellation.cancelled]);
+      if ('kind' in preparedFirst) {
+        // Preparation may own database/client work even though it cannot invoke
+        // the provider handler. Let it finish, then report the call as
+        // definitely not invoked.
+        await preparation;
+        throw new PluginServiceNotInvokedError(preparedFirst.error.message, preparedFirst.error);
+      }
+      if (preparedFirst.status === 'rejected') {
+        throw preparedFirst.reason;
+      }
+      if (cancellation.signal.aborted) {
+        throw this.cancelledBeforeInvocation(cancellation.signal, label);
+      }
+      const { context, parsedInput } = preparedFirst.value;
+      const output = await this.withCancellation(
+        () => {
+          handlerEntered = true;
+          return withScopeClockContext({
+            ...(context.groupWid ? { groupWid: context.groupWid } : currentScopeClockContext(context.scopeId)),
+            scopeId: context.scopeId
+          }, () => record.method.handler(parsedInput, {
+            ...context,
+            signal: cancellation.signal
+          }));
+        },
+        cancellation
+      );
+      const parsedOutput = record.method.outputSchema.parse(output) as Output;
+      await this.audit(record, callerPluginId, input, 'called');
+      return parsedOutput;
+    } catch (error) {
+      if (handlerEntered) {
+        await this.audit(record, callerPluginId, input, 'failed', error);
+      }
+      throw error;
+    } finally {
+      cancellation.dispose();
+    }
+  }
+
+  private resolveCallRecord(input: PluginServiceCallInput): RegisteredPluginServiceMethod {
+    try {
+      if ('actorWid' in input) {
+        throw new Error('Plugin service callers must supply only actorIdentityId; actor addresses are platform-owned.');
+      }
+      const record = this.methods.get(pluginServiceMethodKey(input.serviceId, input.method));
+      if (!record) {
+        throw new Error(`Unknown plugin service method: ${input.serviceId}.${input.method}`);
+      }
+      return record;
+    } catch (error) {
+      if (error instanceof PluginServiceNotInvokedError) {
+        throw error;
+      }
+      throw new PluginServiceNotInvokedError(
+        error instanceof Error ? error.message : String(error),
+        error
+      );
+    }
+  }
+
+  private async prepareCall(
+    callerPluginId: string,
+    input: PluginServiceCallInput,
+    record: RegisteredPluginServiceMethod
+  ): Promise<{
+    context: PluginServiceCallContext;
+    parsedInput: unknown;
+  }> {
+    try {
+      if (
+        record.availability !== 'installed'
+        && !(await this.deps.pluginManager.isEnabled(record.providerPluginId, input.scopeId))
+      ) {
+        throw new Error(`Plugin service provider ${record.providerPluginId} is not enabled for scope ${input.scopeId}.`);
+      }
+      const installedJobInvocation = this.installedJobInvocation.getStore();
+      const installedJobCaller = installedJobInvocation?.active === true
+        && installedJobInvocation.pluginId === callerPluginId;
+      if (
+        !installedJobCaller
+        && !(await this.deps.pluginManager.isEnabled(callerPluginId, input.scopeId))
+      ) {
+        throw new Error(`Plugin service caller ${callerPluginId} is not enabled for scope ${input.scopeId}.`);
+      }
+
+      const actorAddress = input.actorIdentityId
+        ? await this.deps.identityAddresses.resolveStableIdentityById(input.actorIdentityId)
+        : undefined;
+      await this.authorize(record, input);
+      const context: PluginServiceCallContext = {
+        callerPluginId,
+        callerOwnedData: this.pluginOwnedData.get(callerPluginId) ?? [],
+        providerPluginId: record.providerPluginId,
+        serviceId: record.serviceId,
+        method: record.method.name,
+        scopeId: input.scopeId,
+        ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
+        ...(actorAddress ? { actorWid: actorAddress.canonicalWid } : {}),
+        ...(input.groupId ? { groupId: input.groupId } : {}),
+        ...(input.groupWid ? { groupWid: input.groupWid } : {}),
+        ...(input.managementMode ? { managementMode: input.managementMode } : {})
+      };
+      return {
+        context,
+        parsedInput: record.method.inputSchema.parse(input.input)
+      };
+    } catch (error) {
+      if (error instanceof PluginServiceNotInvokedError) {
+        throw error;
+      }
+      throw new PluginServiceNotInvokedError(
+        error instanceof Error ? error.message : String(error),
+        error
+      );
+    }
+  }
+
+  private async authorize(record: RegisteredPluginServiceMethod, input: PluginServiceCallInput): Promise<void> {
+    const requiredPermissions = record.method.requiredPermissions ?? [];
+    if (requiredPermissions.length === 0) {
+      return;
+    }
+    if (!this.deps.explainPermission) {
+      throw new Error(`Service method ${input.serviceId}.${input.method} requires permissions but no permission engine is available.`);
+    }
+    if (!input.actorIdentityId) {
+      throw new Error(`Service method ${input.serviceId}.${input.method} requires an actor.`);
+    }
+    for (const action of requiredPermissions) {
+      const explanation = await this.deps.explainPermission({
+        actorIdentityId: input.actorIdentityId,
+        action,
+        scopeId: input.scopeId,
+        pluginId: record.providerPluginId,
+        ...(input.groupId ? { groupId: input.groupId } : {}),
+        ...(input.groupWid ? { groupWid: input.groupWid } : {})
+      });
+      if (!explanation.allowed) {
+        throw new Error(`Permission denied for service method ${input.serviceId}.${input.method}: ${action}`);
+      }
+    }
+  }
+
+  private async audit(
+    record: RegisteredPluginServiceMethod,
+    callerPluginId: string,
+    input: PluginServiceCallInput,
+    status: 'called' | 'failed',
+    error?: unknown
+  ): Promise<void> {
+    if (record.method.access !== 'mutation' && status === 'called') {
+      return;
+    }
+    const action = status === 'called' ? 'plugin.service.called' : 'plugin.service.failed';
+    const installedJobInvocation = this.installedJobInvocation.getStore();
+    const installedJobCaller = installedJobInvocation?.active === true
+      && installedJobInvocation.pluginId === callerPluginId;
+    try {
+      await this.deps.audit.record({
+        ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
+        scopeId: input.scopeId,
+        ...(input.groupId ? { groupId: input.groupId } : {}),
+        action,
+        targetJson: {
+          callerPluginId,
+          providerPluginId: record.providerPluginId,
+          serviceId: input.serviceId,
+          method: input.method
+        },
+        metadataJson: {
+          access: record.method.access,
+          status,
+          ...(installedJobCaller
+            ? { callerAvailability: 'installed-job', jobName: installedJobInvocation?.jobName }
+            : {}),
+          ...(error ? { reason: error instanceof Error ? error.message : String(error) } : {})
+        }
+      });
+    } catch (auditError) {
+      this.deps.logger.warn({ error: auditError, serviceId: input.serviceId, method: input.method }, 'Plugin service audit failed');
+    }
+  }
+
+  private createCallCancellation(
+    timeoutMs: number,
+    signal: AbortSignal | undefined,
+    label: string
+  ): PluginServiceCallCancellation {
+    const controller = new AbortController();
+    let resolveCancellation!: (cancellation: { kind: 'cancelled'; error: Error }) => void;
+    const cancelled = new Promise<{ kind: 'cancelled'; error: Error }>((resolve) => {
+      resolveCancellation = resolve;
+    });
+    const requestCancellation = (error: Error) => {
+      if (controller.signal.aborted) {
+        return;
+      }
+      controller.abort(error);
+      resolveCancellation({ kind: 'cancelled', error });
+    };
+    const timeout = setTimeout(() => {
+      const memory = process.memoryUsage();
+      this.deps.logger.warn({
+        serviceMethod: label,
+        timeoutMs,
+        rssBytes: memory.rss,
+        heapUsedBytes: memory.heapUsed
+      }, 'Plugin service deadline reached');
+      requestCancellation(new Error(`Plugin service call timed out after ${timeoutMs}ms: ${label}`));
+    }, timeoutMs);
+    let abortHandler: (() => void) | undefined;
+    if (signal) {
+      abortHandler = () => requestCancellation(new Error(`Plugin service call aborted: ${label}`));
+      if (signal.aborted) {
+        abortHandler();
+      } else {
+        signal.addEventListener('abort', abortHandler, { once: true });
+      }
+    }
+    return {
+      signal: controller.signal,
+      cancelled,
+      dispose: () => {
+        clearTimeout(timeout);
+        if (signal && abortHandler) {
+          signal.removeEventListener('abort', abortHandler);
+        }
+      }
+    };
+  }
+
+  private cancelledBeforeInvocation(signal: AbortSignal, label: string): PluginServiceNotInvokedError {
+    const error = signal.reason instanceof Error
+      ? signal.reason
+      : new Error(`Plugin service call aborted: ${label}`);
+    return new PluginServiceNotInvokedError(error.message, error);
+  }
+
+  private async withCancellation<T>(
+    run: () => Promise<T> | T,
+    cancellation: PluginServiceCallCancellation
+  ): Promise<T> {
+    if (cancellation.signal.aborted) {
+      throw this.cancelledBeforeInvocation(cancellation.signal, 'provider handler');
+    }
+    let result: Promise<T> | T;
+    try {
+      // Invoke synchronously after the abort fence. JavaScript cannot dispatch
+      // the deadline timer between this check and entering the handler.
+      result = run();
+    } catch (reason) {
+      throw reason;
+    }
+    const handler = settlePluginService(Promise.resolve(result));
+    const first = await Promise.race([handler, cancellation.cancelled]);
+    if ('status' in first) {
+      if (first.status === 'rejected') {
+        throw first.reason;
+      }
+      return first.value;
+    }
+
+    // A timeout requests cancellation; the handler must still quiesce before
+    // the caller can safely retry. If it finished successfully while we were
+    // waiting, its successful result is authoritative. Reporting a timeout in
+    // that case strands callers after a completed external mutation.
+    const settled = await handler;
+    if (settled.status === 'rejected') {
+      throw settled.reason;
+    }
+    return settled.value;
+  }
+}
+
+function settlePluginService<T>(promise: Promise<T>): Promise<PluginServiceOutcome<T>> {
+  return promise.then(
+    (value): PluginServiceOutcome<T> => ({ status: 'fulfilled', value }),
+    (reason: unknown): PluginServiceOutcome<T> => ({ status: 'rejected', reason })
+  );
+}

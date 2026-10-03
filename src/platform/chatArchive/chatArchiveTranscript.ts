@@ -1,0 +1,483 @@
+import { createHash } from 'node:crypto';
+import {
+  chatArchiveMessageTypeLabel,
+  formatChatArchiveAuthor,
+  type ChatArchiveAuthorIdentity,
+  type ChatArchiveMediaSummary,
+  type ChatArchiveSearchResult
+} from './chatArchiveService';
+import {
+  archiveObjectStateActorKey,
+  type ChatArchiveObjectStateEvent,
+  type ChatArchivePollState,
+  type PollVoteStateEventPayload
+} from './chatArchiveObjectState';
+import { comparePollVoteRevisions } from '../transport/pollVoteOrdering';
+import type { ChatArchiveObjectView } from './chatArchiveObjectView';
+import {
+  classifyChatArchiveRow,
+  isChatArchiveRowVisible,
+  normalizeChatArchiveMessageType
+} from './chatArchiveVisibility';
+
+export interface ChatArchiveTranscript {
+  messages: ChatArchiveTranscriptMessage[];
+}
+
+export interface ChatArchiveTranscriptMessage {
+  id: string;
+  timestamp: Date;
+  kind: 'message' | 'reaction-event' | 'object-state-event';
+  direction: 'incoming' | 'outgoing' | 'system';
+  author: ChatArchiveTranscriptIdentity;
+  type: string;
+  typeLabel: string;
+  text: string;
+  reply?: {
+    messageId: string;
+    author?: ChatArchiveTranscriptIdentity | undefined;
+    text: string;
+    typeLabel?: string | undefined;
+    hasMedia: boolean;
+    unavailable: boolean;
+  } | undefined;
+  reactions: Array<{
+    emoji: string;
+    reactors: ChatArchiveTranscriptIdentity[];
+  }>;
+  reactionEvent?: {
+    reactor: ChatArchiveTranscriptIdentity;
+    target: {
+      messageId: string;
+      author: ChatArchiveTranscriptIdentity;
+      text: string;
+      typeLabel: string;
+      hasMedia: boolean;
+    };
+    emoji: string;
+  } | undefined;
+  objectStateEvent?: {
+    event: ChatArchiveObjectStateEvent;
+    actor: ChatArchiveTranscriptIdentity;
+    pollTransition?: 'voted' | 'changed' | 'cleared' | undefined;
+    target: {
+      messageId: string;
+      author: ChatArchiveTranscriptIdentity;
+      text: string;
+      typeLabel: string;
+      hasMedia: boolean;
+    };
+  } | undefined;
+  media: ChatArchiveMediaSummary[];
+  payload?: ChatArchiveSearchResult['payload'];
+  pollState?: ChatArchivePollState | undefined;
+  objectView?: ChatArchiveObjectView | undefined;
+}
+
+export interface ChatArchiveTranscriptIdentity {
+  name: string;
+  reference?: string | undefined;
+  avatarDataUrl?: string | undefined;
+}
+
+export function buildChatArchiveTranscript(
+  messages: ChatArchiveSearchResult[],
+  options: {
+    avatarDataUrls?: Map<string, string> | undefined;
+    since?: Date | undefined;
+    until?: Date | undefined;
+  } = {}
+): ChatArchiveTranscript {
+  const transcriptMessages = messages.flatMap((message) => {
+    if (!isChatArchiveRowVisible(message)) {
+      return [];
+    }
+    const archivedMessage = transcriptMessage(message, options.avatarDataUrls);
+    const reactionEvents = message.reactions
+      .filter((reaction) => !reaction.removed && Boolean(reaction.emoji))
+      .filter((reaction) => timestampInTranscriptWindow(reaction.timestamp, options))
+      .map((reaction): ChatArchiveTranscriptMessage => {
+        const reactor = transcriptIdentity(
+          reaction.reactorWid,
+          reaction.reactorIdentity,
+          false,
+          options.avatarDataUrls
+        );
+        return {
+          id: reaction.sourceMessageId,
+          timestamp: reaction.timestamp,
+          kind: 'reaction-event',
+          direction: 'system',
+          author: reactor,
+          type: 'reaction',
+          typeLabel: 'reaction',
+          text: reaction.emoji,
+          reactions: [],
+          reactionEvent: {
+            reactor,
+            target: {
+              messageId: message.waMsgId,
+              author: archivedMessage.author,
+              text: archivedMessage.text,
+              typeLabel: archivedMessage.typeLabel,
+              hasMedia: message.hasMedia
+            },
+            emoji: reaction.emoji
+          },
+          media: []
+        };
+      });
+    const hidePollVoters = archivedMessage.objectView?.kind === 'poll'
+      && archivedMessage.objectView.hideParticipantName;
+    const latestPollVoteByActor = new Map<string, ChatArchiveObjectStateEvent>();
+    const objectStateEvents = [...(message.objectStateEvents ?? [])]
+      .sort(compareArchivedStateEvents)
+      .flatMap((event): ChatArchiveTranscriptMessage[] => {
+        const pollTransition = pollVoteTransition(event, latestPollVoteByActor);
+        if (event.eventKind === 'POLL_VOTE' && event.actorWid) {
+          latestPollVoteByActor.set(archiveObjectStateActorKey(event), event);
+        }
+        if (!timestampInTranscriptWindow(event.occurredAt, options)) {
+          return [];
+        }
+        const visibleEvent = event.eventKind === 'POLL_VOTE' && hidePollVoters
+          ? anonymizedPollEvent(event)
+          : event;
+        const actor = event.eventKind === 'POLL_VOTE' && hidePollVoters
+          ? { name: 'Anonymous voter' }
+          : transcriptIdentity(event.actorWid, event.actorIdentity, false, options.avatarDataUrls);
+        return [{
+          id: visibleEvent.sourceWaMsgId,
+          timestamp: event.occurredAt,
+          kind: 'object-state-event',
+          direction: 'system',
+          author: actor,
+          type: objectStateEventType(event),
+          typeLabel: objectStateEventType(event),
+          text: objectStateEventText(event),
+          reactions: [],
+          objectStateEvent: {
+            event: visibleEvent,
+            actor,
+            ...(pollTransition ? { pollTransition } : {}),
+            target: {
+              messageId: message.waMsgId,
+              author: archivedMessage.author,
+              text: archivedMessage.text,
+              typeLabel: archivedMessage.typeLabel,
+              hasMedia: message.hasMedia
+            }
+          },
+          media: []
+        }];
+      });
+    return [
+      ...(timestampInTranscriptWindow(message.timestamp, options) ? [archivedMessage] : []),
+      ...reactionEvents,
+      ...objectStateEvents
+    ];
+  });
+  return {
+    messages: transcriptMessages.sort((left, right) =>
+      left.timestamp.getTime() - right.timestamp.getTime()
+      || transcriptKindOrder(left.kind) - transcriptKindOrder(right.kind)
+      || compareTranscriptObjectStateEvents(left, right)
+      || left.id.localeCompare(right.id)
+    )
+  };
+}
+
+function timestampInTranscriptWindow(
+  timestamp: Date,
+  window: { since?: Date | undefined; until?: Date | undefined }
+): boolean {
+  return (!window.since || timestamp >= window.since)
+    && (!window.until || timestamp < window.until);
+}
+
+function transcriptMessage(
+  message: ChatArchiveSearchResult,
+  avatarDataUrls: Map<string, string> | undefined
+): ChatArchiveTranscriptMessage {
+  const hidePollVoters = message.payload?.kind === 'poll' && message.payload.poll.hideParticipantName;
+  const archiveDisposition = classifyChatArchiveRow(message).disposition;
+  return {
+    id: message.waMsgId,
+    timestamp: message.timestamp,
+    kind: 'message',
+    direction: archiveDisposition === 'semantic_system'
+      ? 'system'
+      : message.fromMe ? 'outgoing' : 'incoming',
+    author: transcriptIdentity(message.authorWid, message.authorIdentity, message.fromMe, avatarDataUrls),
+    type: message.messageType,
+    typeLabel: chatArchiveMessageTypeLabel(message.messageType),
+    text: displayMentions(message.bodyText, message.mentions),
+    ...(message.replyTo
+      ? {
+          reply: {
+            messageId: message.replyTo.messageId,
+            ...(message.replyTo.authorWid || message.replyTo.authorIdentity
+              ? {
+                  author: transcriptIdentity(
+                    message.replyTo.authorWid ?? undefined,
+                    message.replyTo.authorIdentity,
+                    false,
+                    avatarDataUrls
+                  )
+                }
+              : {}),
+            text: displayMentions(archiveReplyText(message.replyTo), []),
+            ...(message.replyTo.messageType
+              ? { typeLabel: chatArchiveMessageTypeLabel(message.replyTo.messageType) }
+              : {}),
+            hasMedia: message.replyTo.hasMedia === true,
+            unavailable: message.replyTo.bodyText === null
+              && message.replyTo.messageType === null
+              && message.replyTo.hasMedia === null
+          }
+        }
+      : {}),
+    reactions: groupReactions(message),
+    media: message.media ?? [],
+    ...(message.payload !== undefined ? { payload: message.payload } : {}),
+    ...(message.pollState
+      ? { pollState: hidePollVoters ? anonymizedPollState(message.pollState) : message.pollState }
+      : {}),
+    ...(message.objectView && message.objectView.kind !== 'unsupported'
+      ? { objectView: message.objectView }
+      : {})
+  };
+}
+
+function archiveReplyText(reply: NonNullable<ChatArchiveSearchResult['replyTo']>): string {
+  const bodyText = reply.bodyText ?? '';
+  if (!reply.messageType || !/^\[[^\]\r\n]+\]$/.test(bodyText.trim())) {
+    return bodyText;
+  }
+  const bodyToken = normalizeChatArchiveMessageType(bodyText.slice(1, -1));
+  const messageType = normalizeChatArchiveMessageType(reply.messageType);
+  if (reply.hasMedia && (bodyToken === messageType || bodyToken === 'media')) {
+    return '';
+  }
+  const disposition = classifyChatArchiveRow({
+    messageType: reply.messageType,
+    bodyText,
+    hasMedia: false
+  }).disposition;
+  return disposition === 'technical_hidden' || disposition === 'unsupported_diagnostic'
+    ? ''
+    : bodyText;
+}
+
+function anonymizedPollState(state: ChatArchivePollState): ChatArchivePollState {
+  return {
+    ...state,
+    votes: [],
+    options: state.options.map((option) => ({ ...option, voterWids: [] }))
+  };
+}
+
+function anonymizedPollEvent(event: ChatArchiveObjectStateEvent): ChatArchiveObjectStateEvent {
+  const publicEventId = `anonymous:${createHash('sha256')
+    .update(`${event.id}\0${event.sourceWaMsgId}`)
+    .digest('hex')}`;
+  return {
+    id: publicEventId,
+    sourceWaMsgId: publicEventId,
+    targetWaMsgId: event.targetWaMsgId,
+    eventKind: event.eventKind,
+    actorWid: null,
+    payload: event.payload,
+    occurredAt: event.occurredAt,
+    receivedAt: event.receivedAt,
+    receiptOrderingReviewRequired: event.receiptOrderingReviewRequired,
+    removed: event.removed
+  };
+}
+
+function compareArchivedStateEvents(
+  left: ChatArchiveObjectStateEvent,
+  right: ChatArchiveObjectStateEvent
+): number {
+  if (left.eventKind !== 'POLL_VOTE' || right.eventKind !== 'POLL_VOTE') {
+    return left.occurredAt.getTime() - right.occurredAt.getTime()
+      || left.sourceWaMsgId.localeCompare(right.sourceWaMsgId);
+  }
+  return comparePollVoteRevisions({
+    interactedAt: left.occurredAt,
+    receivedAt: left.receivedAt ?? undefined,
+    sourceWaMsgId: left.sourceWaMsgId
+  }, {
+    interactedAt: right.occurredAt,
+    receivedAt: right.receivedAt ?? undefined,
+    sourceWaMsgId: right.sourceWaMsgId
+  });
+}
+
+function compareTranscriptObjectStateEvents(
+  left: ChatArchiveTranscriptMessage,
+  right: ChatArchiveTranscriptMessage
+): number {
+  const leftEvent = left.objectStateEvent?.event;
+  const rightEvent = right.objectStateEvent?.event;
+  return leftEvent && rightEvent ? compareArchivedStateEvents(leftEvent, rightEvent) : 0;
+}
+
+function transcriptKindOrder(kind: ChatArchiveTranscriptMessage['kind']): number {
+  return kind === 'message' ? 0 : kind === 'reaction-event' ? 1 : 2;
+}
+
+function objectStateEventType(event: ChatArchiveObjectStateEvent): string {
+  switch (event.eventKind) {
+    case 'POLL_VOTE':
+      return 'poll vote';
+    case 'EVENT_RESPONSE':
+      return 'event response';
+    case 'LIVE_LOCATION':
+      return 'live location update';
+  }
+}
+
+function objectStateEventText(event: ChatArchiveObjectStateEvent): string {
+  switch (event.payload.kind) {
+    case 'poll_vote':
+      return pollVoteEventText(event.payload, event.removed);
+    case 'event_response':
+      return event.payload.guestCount === undefined
+        ? event.payload.response
+        : `${event.payload.response} (+${event.payload.guestCount})`;
+    case 'live_location':
+      return `${event.payload.location.latitude}, ${event.payload.location.longitude}`;
+  }
+}
+
+function pollVoteEventText(payload: PollVoteStateEventPayload, removed: boolean): string {
+  if (removed || payload.selectedOptions.length === 0) {
+    return 'cleared vote';
+  }
+  return payload.selectedOptions
+    .map((option) => option.name ?? option.id ?? String(option.ordinal))
+    .join(', ');
+}
+
+function pollVoteTransition(
+  event: ChatArchiveObjectStateEvent,
+  latestByActor: ReadonlyMap<string, ChatArchiveObjectStateEvent>
+): 'voted' | 'changed' | 'cleared' | undefined {
+  if (event.eventKind !== 'POLL_VOTE' || event.payload.kind !== 'poll_vote') {
+    return undefined;
+  }
+  if (event.removed || event.payload.selectedOptions.length === 0) {
+    return 'cleared';
+  }
+  const previous = event.actorWid ? latestByActor.get(archiveObjectStateActorKey(event)) : undefined;
+  if (
+    !previous
+    || previous.eventKind !== 'POLL_VOTE'
+    || previous.payload.kind !== 'poll_vote'
+    || previous.removed
+    || previous.payload.selectedOptions.length === 0
+  ) {
+    return 'voted';
+  }
+  return samePollSelections(previous.payload, event.payload) ? 'voted' : 'changed';
+}
+
+function samePollSelections(
+  left: PollVoteStateEventPayload,
+  right: PollVoteStateEventPayload
+): boolean {
+  const selectionKey = (selection: PollVoteStateEventPayload['selectedOptions'][number]): string =>
+    `${selection.id ?? ''}\0${selection.name ?? ''}\0${selection.ordinal ?? ''}`;
+  const leftKeys = left.selectedOptions.map(selectionKey).sort();
+  const rightKeys = right.selectedOptions.map(selectionKey).sort();
+  return leftKeys.length === rightKeys.length
+    && leftKeys.every((key, index) => key === rightKeys[index]);
+}
+
+export function transcriptIdentity(
+  wid: string | null | undefined,
+  identity: ChatArchiveAuthorIdentity | undefined,
+  fromMe: boolean,
+  avatarDataUrls?: Map<string, string> | undefined
+): ChatArchiveTranscriptIdentity {
+  const name = formatChatArchiveAuthor({ authorWid: wid, authorIdentity: identity, fromMe });
+  const reference = stableIdentityReference(wid, identity);
+  const avatar = avatarDataUrl(wid, identity, avatarDataUrls);
+  return {
+    name,
+    ...(reference && reference !== name ? { reference } : {}),
+    ...(avatar ? { avatarDataUrl: avatar } : {})
+  };
+}
+
+function displayMentions(
+  body: string,
+  mentions: ChatArchiveSearchResult['mentions']
+): string {
+  const characters = Array.from(body);
+  const ordered = [...mentions].sort((left, right) => (right.start ?? -1) - (left.start ?? -1));
+  const unresolved: typeof ordered = [];
+  for (const mention of ordered) {
+    const label = `@${formatChatArchiveAuthor({
+      authorWid: mention.wid,
+      authorIdentity: mention.identity,
+      fromMe: false
+    })}`;
+    if (
+      mention.start !== null
+      && mention.start !== undefined
+      && mention.length !== null
+      && mention.length !== undefined
+      && mention.start >= 0
+      && mention.start + mention.length <= characters.length
+    ) {
+      characters.splice(mention.start, mention.length, ...Array.from(label));
+      continue;
+    }
+    unresolved.push(mention);
+  }
+  let rendered = characters.join('');
+  for (const mention of unresolved) {
+    if (!mention.token) continue;
+    const label = `@${formatChatArchiveAuthor({
+      authorWid: mention.wid,
+      authorIdentity: mention.identity,
+      fromMe: false
+    })}`;
+    rendered = rendered.split(mention.token).join(label);
+  }
+  return rendered;
+}
+
+function groupReactions(message: ChatArchiveSearchResult): ChatArchiveTranscriptMessage['reactions'] {
+  const grouped = new Map<string, ChatArchiveTranscriptIdentity[]>();
+  for (const reaction of message.reactions) {
+    if (reaction.removed || !reaction.emoji) {
+      continue;
+    }
+    grouped.set(reaction.emoji, [
+      ...(grouped.get(reaction.emoji) ?? []),
+      transcriptIdentity(reaction.reactorWid, reaction.reactorIdentity, false)
+    ]);
+  }
+  return [...grouped].map(([emoji, reactors]) => ({ emoji, reactors }));
+}
+
+function avatarDataUrl(
+  _wid: string | null | undefined,
+  identity: ChatArchiveAuthorIdentity | undefined,
+  avatarDataUrls: Map<string, string> | undefined
+): string | undefined {
+  if (!avatarDataUrls || !identity?.identityId) {
+    return undefined;
+  }
+  return avatarDataUrls.get(identity.identityId);
+}
+
+function stableIdentityReference(
+  wid: string | null | undefined,
+  identity: ChatArchiveAuthorIdentity | undefined
+): string | undefined {
+  return identity?.referenceWid ?? wid ?? undefined;
+}

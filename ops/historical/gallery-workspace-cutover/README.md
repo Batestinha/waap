@@ -1,0 +1,1 @@
+These files preserve the earlier Gallery-to-Workspace cutover unchanged. They are excluded from the current build and container. Run a historical cutover only with its matching prior WABP image and original source tree; do not run these archived TypeScript files against the new plugin architecture. New installations use WABS packages through the regular plugin manager.

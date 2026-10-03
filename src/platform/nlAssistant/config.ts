@@ -1,0 +1,92 @@
+import { z } from 'zod';
+import { validateValueTemplate, type ValueTemplateDefinition } from '../templates/conditionalTemplate';
+export const ASSISTANT_MODEL_PROVIDERS = ['deterministic', 'openai', 'anthropic', 'google', 'openrouter', 'ollama'] as const;
+export type AssistantModelProvider = typeof ASSISTANT_MODEL_PROVIDERS[number];
+
+export const ASSISTANT_MESSAGE_TEMPLATE_TOKENS = [
+  'senderDisplayName',
+  'isGroup',
+  'isPrivate',
+  'isMention',
+  'isDirect',
+  'isQuote'
+] as const;
+
+export const ASSISTANT_MESSAGE_TEMPLATE_DEFINITION: ValueTemplateDefinition = {
+  variables: ASSISTANT_MESSAGE_TEMPLATE_TOKENS.map(token => ({ token, label: token, ...(token === 'senderDisplayName'
+    ? { valueType: 'text' as const, optional: true } : { valueType: 'boolean' as const, conditionSampleValue: true }) })),
+  activation: 'when-used',
+  mentions: { people: true, groups: true, all: true, targets: [{ id: 'sender', label: 'Sender' }, { id: 'currentGroup', label: 'Current group' }] }
+};
+
+function assistantMessageTemplateSchema(maxLength: number) {
+  return z.string().max(maxLength).superRefine((template, ctx) => {
+    for (const issue of validateValueTemplate(template, ASSISTANT_MESSAGE_TEMPLATE_DEFINITION)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: issue.message });
+    }
+  });
+}
+
+export const ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGES = 200;
+export const ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGE_CHARACTERS = 1000;
+
+export const assistantQuotaConfigSchema = z.object({
+  enabled: z.boolean().default(true),
+  mode: z.enum(['enforce', 'audit']).default('enforce'),
+  accountDailyLimit: z.number().int().min(0).max(1_000_000).default(20),
+  accountMonthlyLimit: z.number().int().min(0).max(10_000_000).default(500),
+  scopeDailyLimit: z.number().int().min(0).max(1_000_000).nullable().default(200)
+}).strict();
+
+export const assistantConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  respondToMentions: z.boolean().default(true),
+  requireConfirmation: z.boolean().default(true),
+  allowCommandExecution: z.boolean().default(true),
+  access: z.object({
+    allowScopeMemberMentions: z.boolean().default(false)
+  }).default({}),
+  acknowledgement: z.object({
+    enabled: z.boolean().default(true),
+    delaySeconds: z.number().int().min(0).max(120).default(10),
+    text: assistantMessageTemplateSchema(500).default(''),
+    texts: z.array(assistantMessageTemplateSchema(500).refine((text) => text.trim().length > 0, 'Acknowledgement text cannot be empty.'))
+      .max(19)
+      .superRefine((texts, ctx) => {
+        const seen = new Set<string>();
+        texts.forEach((text, index) => {
+          const normalized = text.trim();
+          if (seen.has(normalized)) {
+            ctx.addIssue({ code: z.ZodIssueCode.custom, path: [index], message: 'Acknowledgement texts must be distinct.' });
+          }
+          seen.add(normalized);
+        });
+      }).default([])
+  }).default({}),
+  failure: z.object({
+    text: assistantMessageTemplateSchema(1000).default('')
+  }).default({}),
+  model: z.object({
+    provider: z.enum(ASSISTANT_MODEL_PROVIDERS).default('deterministic'),
+    reasoningEffort: z.enum(['minimal', 'low', 'medium', 'high']).default('medium'),
+    endpoint: z.string().url().or(z.literal('')).default('')
+  }).default({}),
+  maxQuestionLength: z.number().int().positive().max(4000).default(800),
+  maxWorkflowTurns: z.number().int().min(1).max(128).default(32),
+  ambientContext: z.object({
+    enabled: z.boolean().default(false),
+    maxMessages: z.number().int().min(0).max(ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGES).default(12),
+    maxMessageCharacters: z.number().int().min(1).max(ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGE_CHARACTERS).default(500)
+  }).default({}),
+  quota: assistantQuotaConfigSchema.default({}),
+  audit: z.object({
+    storeQuestionText: z.boolean().default(false)
+  }).default({})
+}).strip();
+
+export type AssistantConfig = z.infer<typeof assistantConfigSchema>;
+export type AssistantQuotaConfig = z.infer<typeof assistantQuotaConfigSchema>;
+
+export function parseAssistantConfig(input: unknown): AssistantConfig {
+  return assistantConfigSchema.parse(input);
+}

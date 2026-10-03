@@ -1,0 +1,30 @@
+# Recompile archive authorization and the operator archive UI over the immutable
+# production image without rebuilding unchanged native or operating-system layers.
+ARG WABP_ARCHIVE_BASE_IMAGE
+FROM ${WABP_ARCHIVE_BASE_IMAGE} AS compiler
+ARG WABP_SOURCE_COMMIT
+USER 0:0
+WORKDIR /app
+ENV NODE_OPTIONS=--max-old-space-size=1280
+COPY vendor/topomare/topomare-archive-ui-0.1.0.ec235abf4f4f.tgz /tmp/archive-ui.tgz
+RUN echo "ec235abf4f4f0be6f43556298999e9b46398296662f10789d90411ad9cd50ca1  /tmp/archive-ui.tgz" | sha256sum --check \
+    && rm -rf node_modules/@topomare/archive-ui \
+    && mkdir -p node_modules/@topomare/archive-ui \
+    && tar -xzf /tmp/archive-ui.tgz --strip-components=1 -C node_modules/@topomare/archive-ui
+COPY src src
+COPY packages packages
+COPY tsconfig.json tsconfig.build.json tsconfig.operator-console.json vite.operator-console.config.ts ./
+RUN node node_modules/typescript/bin/tsc -p tsconfig.build.json \
+    && OPERATOR_CONSOLE_BUILD_ID=${WABP_SOURCE_COMMIT:-archive-listing} \
+      node node_modules/vite/bin/vite.js build --config vite.operator-console.config.ts
+
+FROM ${WABP_ARCHIVE_BASE_IMAGE} AS app
+ARG WABP_SOURCE_COMMIT
+ARG WABP_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${WABP_SOURCE_COMMIT} de.topomare.source.tree=${WABP_SOURCE_TREE}
+USER 0:0
+COPY src src
+RUN chmod -R a+rX /app/src
+COPY --from=compiler /app/dist /app/dist
+COPY --from=compiler /app/node_modules/@topomare/archive-ui /app/node_modules/@topomare/archive-ui
+USER topomare-wabp

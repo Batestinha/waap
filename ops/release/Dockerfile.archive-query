@@ -1,0 +1,17 @@
+# Recompile archive queries over the immutable, validated UI/transport release.
+ARG WABP_ARCHIVE_BASE_IMAGE
+FROM ${WABP_ARCHIVE_BASE_IMAGE} AS compiler
+USER 0:0
+WORKDIR /app
+ENV NODE_OPTIONS=--max-old-space-size=1280
+COPY src src
+COPY packages packages
+COPY tsconfig.json tsconfig.build.json ./
+RUN node node_modules/typescript/bin/tsc -p tsconfig.build.json
+
+FROM ${WABP_ARCHIVE_BASE_IMAGE} AS app
+ARG WABP_SOURCE_COMMIT
+ARG WABP_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${WABP_SOURCE_COMMIT} de.topomare.source.tree=${WABP_SOURCE_TREE}
+COPY src src
+COPY --from=compiler /app/dist /app/dist

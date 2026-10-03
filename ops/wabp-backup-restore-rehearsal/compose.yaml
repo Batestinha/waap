@@ -1,0 +1,195 @@
+name: ${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME is required}
+
+x-rehearsal-labels: &rehearsal-labels
+  com.topomare.rehearsal.kind: wabp-backup-restore-v1
+  com.topomare.rehearsal.project: ${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME is required}
+  de.topomare.rehearsal.cutover: ${WABP_REHEARSAL_CUTOVER_ID:-fixture}
+
+x-app-tool: &app-tool
+  image: ${WABP_REHEARSAL_APP_IMAGE:?WABP_REHEARSAL_APP_IMAGE is required}
+  build:
+    context: ../..
+    labels:
+      com.topomare.rehearsal.kind: wabp-backup-restore-v1
+      com.topomare.rehearsal.project: ${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME is required}
+      de.topomare.rehearsal.cutover: ${WABP_REHEARSAL_CUTOVER_ID:-fixture}
+  user: "62003:62003"
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  environment:
+    COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME is required}
+    WABP_SHARED_VOLUME_PREFIX: ${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME is required}
+    DATABASE_URL: postgresql://wa_bot:wa_bot@postgres:5432/wa_bot?schema=public
+    WA_WHATSMEOW_STORE_DSN: postgresql://wa_bot:wa_bot@postgres:5432/wa_bot?schema=whatsmeow
+    REDIS_URL: redis://redis:6379/0
+    PLUGIN_DATABASE_DIR: /app/data/plugin-databases
+    BACKUP_DIR: /rehearsal-output
+    BACKUP_RETENTION_COUNT: "2"
+    BACKUP_INCLUDE_POSTGRES: "true"
+    BACKUP_INCLUDE_WHATSMEOW_POSTGRES: "true"
+    BACKUP_INCLUDE_REDIS: "true"
+    BACKUP_INCLUDE_PLUGIN_SQLITE: "true"
+    BACKUP_INCLUDE_FILESYSTEM_PATHS: "true"
+    BACKUP_INCLUDE_PATHS: /app/data/wwebjs_auth,/app/data/baileys_auth,/app/data/operator-console-whatsapp-web,/app/data/media-storage,/app/data/plugin-installations,/runtime-bindings
+    WABP_REHEARSAL_EXPECTATIONS_PATH: /rehearsal-output/source-expectations.json
+    WABP_REHEARSAL_GIT_COMMIT: ${WABP_REHEARSAL_GIT_COMMIT:?WABP_REHEARSAL_GIT_COMMIT is required}
+    WABP_REHEARSAL_HOST_UID: ${WABP_REHEARSAL_HOST_UID:?WABP_REHEARSAL_HOST_UID is required}
+    WABP_REHEARSAL_HOST_GID: ${WABP_REHEARSAL_HOST_GID:?WABP_REHEARSAL_HOST_GID is required}
+    WABP_REHEARSAL_MODE: ${WABP_REHEARSAL_MODE:-fixture}
+  volumes:
+    - ../../ops/wabp-backup-restore-rehearsal/scripts:/rehearsal:ro,Z
+    - ${WABP_REHEARSAL_ARTIFACT_DIR:?WABP_REHEARSAL_ARTIFACT_DIR is required}:/rehearsal-output:Z
+    - wwebjs-auth:/app/data/wwebjs_auth
+    - baileys-auth:/app/data/baileys_auth
+    - operator-console-whatsapp-web:/app/data/operator-console-whatsapp-web
+    - media-storage:/app/data/media-storage
+    - plugin-installations:/app/data/plugin-installations
+    - plugin-databases:/app/data/plugin-databases
+    - runtime-config:/runtime-bindings
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  networks:
+    - rehearsal
+  labels: *rehearsal-labels
+  profiles:
+    - rehearsal
+  restart: "no"
+
+services:
+  postgres:
+    image: docker.io/library/postgres@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
+    environment:
+      POSTGRES_DB: wa_bot
+      POSTGRES_USER: wa_bot
+      POSTGRES_PASSWORD: wa_bot
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - rehearsal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wa_bot -d wa_bot"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    stop_grace_period: 20s
+    labels: *rehearsal-labels
+
+  redis:
+    image: docker.io/library/redis@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2
+    # The fixture writer issues an explicit SAVE. Disabling periodic/final-save
+    # policy keeps a verified-empty replacement volume physically empty while
+    # Redis is stopped for the restore.
+    command: ["redis-server", "--appendonly", "no", "--save", ""]
+    volumes:
+      - redis-data:/data
+    networks:
+      - rehearsal
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    stop_grace_period: 20s
+    labels: *rehearsal-labels
+
+  migrate:
+    <<: *app-tool
+    command: ["npm", "run", "prisma:migrate"]
+
+  fixture-writer:
+    <<: *app-tool
+    user: root
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+    command: ["node", "/rehearsal/seed.mjs"]
+
+  backup:
+    <<: *app-tool
+    user: root
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - DAC_READ_SEARCH
+    command: ["node", "/rehearsal/backup-and-handoff.mjs"]
+
+  restore-postgres:
+    <<: *app-tool
+    user: root
+    cap_add:
+      - DAC_READ_SEARCH
+    command: ["sh", "/rehearsal/restore-postgres.sh"]
+
+  restore-files:
+    <<: *app-tool
+    user: root
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - DAC_READ_SEARCH
+      - FOWNER
+    command: ["sh", "/rehearsal/restore-files.sh"]
+
+  restore-redis:
+    image: docker.io/library/redis@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2
+    user: root
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+    environment:
+      WABP_REHEARSAL_BACKUP_ROOT: /rehearsal-output/extracted
+    volumes:
+      - ../../ops/wabp-backup-restore-rehearsal/scripts:/rehearsal:ro,Z
+      - ${WABP_REHEARSAL_ARTIFACT_DIR:?WABP_REHEARSAL_ARTIFACT_DIR is required}:/rehearsal-output:ro,Z
+      - redis-data:/data
+    network_mode: none
+    command: ["sh", "/rehearsal/restore-redis.sh"]
+    labels: *rehearsal-labels
+    profiles:
+      - rehearsal
+    restart: "no"
+
+  verifier:
+    <<: *app-tool
+    user: root
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - DAC_READ_SEARCH
+    command: ["node", "/rehearsal/verify.mjs"]
+
+volumes:
+  postgres-data:
+    labels: *rehearsal-labels
+  redis-data:
+    labels: *rehearsal-labels
+  wwebjs-auth:
+    labels: *rehearsal-labels
+  baileys-auth:
+    labels: *rehearsal-labels
+  operator-console-whatsapp-web:
+    labels: *rehearsal-labels
+  media-storage:
+    labels: *rehearsal-labels
+  plugin-installations:
+    labels: *rehearsal-labels
+  plugin-databases:
+    labels: *rehearsal-labels
+  runtime-config:
+    labels: *rehearsal-labels
+
+networks:
+  rehearsal:
+    internal: true
+    labels: *rehearsal-labels

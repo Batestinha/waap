@@ -1,0 +1,31 @@
+[Unit]
+Description=Topo & Maré release-bound WABP operator console
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=topomare-wabp-console-runtime.service
+After=topomare-wabp-console-runtime.service
+
+[Service]
+Type=simple
+User=10001
+Group=10001
+ExecStart=/opt/topomare/operator-console/current/topomare-operator-runtime
+Restart=on-failure
+RestartSec=2s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+# Node/V8 maps executable code pages during isolate startup. The remaining
+# sandbox controls stay enabled, but MemoryDenyWriteExecute would make this
+# reviewed JavaScript runtime trap before it can bind its loopback listener.
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

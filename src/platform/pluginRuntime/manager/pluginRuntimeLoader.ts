@@ -1,0 +1,189 @@
+import { importPluginModule } from './pluginModule';
+import { isDeepStrictEqual } from 'node:util';
+import { verifyImmutablePluginDirectory } from './pluginPackageSource';
+import { registerPluginConfigControls } from '../runtime/pluginConfigControls';
+import { pluginPackageControlDescriptors } from '../../operatorConsole/controlCatalog/pluginPackageControls';
+import { PluginInstallationStatus, type PluginInstallation, type PrismaClient } from '@prisma/client';
+import { prisma } from '../../db/prisma';
+import { logger } from '../../logging/logger';
+import type { BotPlugin } from '../types';
+import { validatePluginManifest } from '../manifest';
+import { satisfiesSemverRange } from '../semver';
+import { PLUGIN_CORE_API_VERSION } from '../coreApiVersion';
+import {
+  assertRuntimeManifestMatchesPackage,
+  extractBotPlugin,
+  isPackageCompatibleWithCore,
+  pluginPackageManifestSchema,
+  readPluginPackageManifest,
+  resolvePluginEntrypoint
+} from './pluginPackageManifest';
+import { isTrustLevelLoadable, type PluginLoadPolicy } from './pluginTrust';
+
+export interface PluginRuntimeLoaderOptions {
+  db?: PrismaClient | undefined;
+  bundledPlugins?: PluginRuntimeSource[] | undefined;
+  policy: PluginLoadPolicy;
+}
+
+export interface PluginRuntimeSource {
+  plugin: BotPlugin;
+  packageDir: string;
+  /**
+   * Grants access to platform-only lifecycle services for code compiled into
+   * this repository. Installed packages never receive this marker from their
+   * manifest, trust label, install path, or a previous installation.
+   */
+  lifecycleAuthority?: 'platform' | undefined;
+}
+
+export interface LoadedPluginRecord extends PluginRuntimeSource {}
+
+export interface LoadedPluginRuntime {
+  plugins: BotPlugin[];
+  pluginRecords: LoadedPluginRecord[];
+  skipped: Array<{ pluginId: string; reason: string }>;
+}
+
+type InstallationRecord = Pick<
+  PluginInstallation,
+  'pluginId' | 'version' | 'status' | 'installedPath' | 'trustLevel' | 'packageManifestJson' |
+  'sourceKind' | 'checksumSha256'
+>;
+
+export class PluginRuntimeLoader {
+  private readonly db: PrismaClient;
+  private readonly bundledPlugins: PluginRuntimeSource[];
+
+  constructor(private readonly options: PluginRuntimeLoaderOptions) {
+    this.db = options.db ?? prisma;
+    this.bundledPlugins = options.bundledPlugins ?? [];
+  }
+
+  async loadPlugins(): Promise<LoadedPluginRuntime> {
+    const skipped: LoadedPluginRuntime['skipped'] = [];
+    const lifecycleInstallations = await this.db.pluginInstallation.findMany({
+      where: {
+        status: {
+          in: [PluginInstallationStatus.INSTALLED, PluginInstallationStatus.REMOVING]
+        }
+      },
+      orderBy: [{ pluginId: 'asc' }, { installedAt: 'desc' }]
+    });
+    const removingPluginIds = new Set(
+      lifecycleInstallations
+        .filter((installation) => installation.status === PluginInstallationStatus.REMOVING)
+        .map((installation) => installation.pluginId)
+    );
+    const loaded: LoadedPluginRecord[] = this.bundledPlugins.filter(
+      (record) => !removingPluginIds.has(record.plugin.manifest.pluginId)
+    );
+    const installations = lifecycleInstallations.filter(
+      (installation) => installation.status === PluginInstallationStatus.INSTALLED
+    );
+    const seen = new Set(loaded.map((record) => record.plugin.manifest.pluginId));
+    for (const installation of installations) {
+      if (seen.has(installation.pluginId)) {
+        continue;
+      }
+      try {
+        const record = await this.loadInstallation(installation);
+        if (!record) {
+          skipped.push({ pluginId: installation.pluginId, reason: 'not loadable by trust or compatibility policy' });
+          continue;
+        }
+        loaded.push(record);
+        seen.add(record.plugin.manifest.pluginId);
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        logger.warn({ error, pluginId: installation.pluginId }, 'Plugin runtime load failed');
+        skipped.push({ pluginId: installation.pluginId, reason });
+      }
+    }
+
+    const pluginRecords = orderPluginRecordsByDependencies(loaded);
+    return {
+      plugins: pluginRecords.map((record) => record.plugin),
+      pluginRecords,
+      skipped
+    };
+  }
+
+  async loadInstallation(installation: InstallationRecord): Promise<LoadedPluginRecord | undefined> {
+    if (!isTrustLevelLoadable(installation.trustLevel, this.options.policy)) {
+      return undefined;
+    }
+    if (!installation.installedPath) {
+      return undefined;
+    }
+    const packageManifest = pluginPackageManifestSchema.parse(installation.packageManifestJson);
+    if (!isPackageCompatibleWithCore(packageManifest)) {
+      return undefined;
+    }
+    if (packageManifest.pluginId !== installation.pluginId || packageManifest.version !== installation.version) {
+      throw new Error('Installed plugin identity differs from its package metadata');
+    }
+    if (installation.installedPath.split(/[\\/]/).includes('.artifacts')) {
+      if (!installation.checksumSha256) throw new Error('Installed plugin artifact has no recorded checksum');
+      await verifyImmutablePluginDirectory({ packageDir: installation.installedPath, pluginId: installation.pluginId,
+        version: installation.version, checksumSha256: installation.checksumSha256 });
+      const storedPackage = await readPluginPackageManifest(installation.installedPath);
+      if (!isDeepStrictEqual(storedPackage, packageManifest)) throw new Error('Installed plugin package metadata changed');
+    }
+    const entrypoint = await resolvePluginEntrypoint(installation.installedPath, packageManifest.entrypoint);
+    const moduleValue = await importPluginModule(entrypoint);
+    const plugin = extractBotPlugin(moduleValue);
+    validatePluginManifest(plugin.manifest);
+    assertRuntimeManifestMatchesPackage(plugin.manifest, packageManifest);
+    registerPluginConfigControls(plugin.manifest, pluginPackageControlDescriptors({
+      pluginId: packageManifest.pluginId,
+      pluginName: packageManifest.name,
+      operatorConsole: packageManifest.operatorConsole,
+      scopeClock: packageManifest.scopeClock
+    }));
+    return {
+      plugin,
+      packageDir: installation.installedPath
+    };
+  }
+}
+
+export function orderPluginsByDependencies(plugins: BotPlugin[]): BotPlugin[] {
+  return orderPluginRecordsByDependencies(plugins.map((plugin) => ({ plugin, packageDir: '' }))).map((record) => record.plugin);
+}
+
+export function orderPluginRecordsByDependencies<T extends { plugin: BotPlugin }>(records: T[]): T[] {
+  const byId = new Map(records.map((record) => [record.plugin.manifest.pluginId, record]));
+  const ordered: T[] = [];
+  const visiting = new Set<string>();
+  const visited = new Set<string>();
+
+  const visit = (record: T) => {
+    const pluginId = record.plugin.manifest.pluginId;
+    if (visited.has(pluginId)) {
+      return;
+    }
+    if (visiting.has(pluginId)) {
+      throw new Error(`Plugin dependency cycle detected at ${pluginId}.`);
+    }
+    visiting.add(pluginId);
+    for (const dependency of record.plugin.manifest.dependencies ?? []) {
+      const dependencyRecord = byId.get(dependency.pluginId);
+      if (dependencyRecord && satisfiesSemverRange(dependencyRecord.plugin.manifest.version, dependency.versionRange)) {
+        visit(dependencyRecord);
+      }
+    }
+    visiting.delete(pluginId);
+    visited.add(pluginId);
+    ordered.push(record);
+  };
+
+  for (const record of records) {
+    visit(record);
+  }
+  return ordered;
+}
+
+export function compatibleWithCurrentCore(coreApiRange: string): boolean {
+  return satisfiesSemverRange(PLUGIN_CORE_API_VERSION, coreApiRange);
+}

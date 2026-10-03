@@ -1,0 +1,4663 @@
+import { ChatArchiveSkipReason, ChatArchiveScopePolicy, ChatArchivePolicy, ChatArchiveReplayResult } from '../../../packages/plugin-sdk/src/archive-policy';
+export { type ChatArchiveSkipReason, type ChatArchiveScopePolicy, type ChatArchivePolicy, type ChatArchiveReplayResult } from '../../../packages/plugin-sdk/src/archive-policy';
+import { createHash, randomUUID } from 'node:crypto';
+import { SensitiveMessageSuppressionService } from './sensitiveMessageSuppression';
+import { ChatContext as PrismaChatContext, EnrollmentStatus, Prisma, ScopeKind, type PrismaClient, type Scope } from '@prisma/client';
+import { prisma } from '../db/prisma';
+import {
+  isPollVoteEvent,
+  normalizedMessagePayloadSchema,
+  type ChatContext,
+  type ChatHistoryArchiveReadback,
+  type ChatHistoryPreparationResult,
+  type ChatHistorySyncResult,
+  type ChatHistorySyncSeedMessage,
+  type DownloadedMedia,
+  type NormalizedMessage,
+  type NormalizedLocation,
+  type NormalizedMessageMention,
+  type NormalizedMessagePayload,
+  type ObjectStateUpdate,
+  type PollVoteEvent,
+  type PollVoteUpdate,
+  type TransportAdapter
+} from '../transport/transportTypes';
+import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../tenancy/accountTenant';
+import { comparePollVoteRevisions } from '../transport/pollVoteOrdering';
+import { LocalChatArchiveMediaStore, type ChatArchiveMediaStore } from './chatArchiveMediaStore';
+import {
+  eventResponseStateAt,
+  liveLocationStateAt,
+  parseChatArchiveObjectStatePayload,
+  pollStateAt,
+  type ChatArchiveEventResponseState,
+  type ChatArchiveLiveLocationState,
+  type ChatArchiveObjectStateEvent,
+  type ChatArchiveObjectStateEventKind,
+  type ChatArchiveObjectStatePayload,
+  type ChatArchivePollState
+} from './chatArchiveObjectState';
+import { buildChatArchiveObjectView, type ChatArchiveObjectView } from './chatArchiveObjectView';
+import {
+  classifyChatArchiveRow,
+  type ChatArchiveDisposition,
+  type ChatArchiveRowDisposition
+} from './chatArchiveVisibility';
+import {
+  IdentityAddressService,
+  type StableIdentityAddressResolution
+} from '../identity/identityAddressService';
+
+export type ChatArchiveSearchMode = 'literal' | 'tokens';
+
+
+
+
+
+
+
+export interface ChatArchiveMessageOptions {
+  chatDisplayName?: string | undefined;
+  groupId?: string | undefined;
+  expiresAt?: Date | undefined;
+  retentionDays?: number | undefined;
+  language?: string | undefined;
+  allowUnmanagedGroupChats?: boolean | undefined;
+  downloadMedia?: ((messageId: string) => Promise<DownloadedMedia | null>) | undefined;
+  downloadProfilePicture?: ((wid: string) => Promise<DownloadedMedia | null>) | undefined;
+}
+
+export interface ChatArchiveServiceOptions {
+  mediaStore?: ChatArchiveMediaStore | undefined;
+  runtimeBindingId?: string | undefined;
+  archiveShadowStore?: Pick<TransportAdapter, 'deleteArchiveShadows'> | undefined;
+  identityAddresses?: Pick<IdentityAddressService, 'contactLookupAddresses' | 'resolveStableIdentity'> | undefined;
+}
+
+export type ChatArchiveWriteResult =
+  | {
+      archived: true;
+      waMessageId: string;
+      searchDocumentId?: string | undefined;
+      chatId: string;
+      archiveDisposition?: ChatArchiveDisposition | undefined;
+      expiresAt?: Date | undefined;
+    }
+  | {
+      archived: false;
+      reason: ChatArchiveSkipReason;
+      chatId: string;
+    };
+
+export type ChatArchiveEligibleWriteResult =
+  | (Extract<ChatArchiveWriteResult, { archived: true }> & {
+      groupId?: string | undefined;
+      scopeIds: string[];
+    })
+  | Extract<ChatArchiveWriteResult, { archived: false }>;
+
+export type ChatArchiveObjectStateWriteResult =
+  | {
+      archived: true;
+      eventId: string;
+      sourceWaMsgId: string;
+      targetWaMsgId: string;
+    }
+  | {
+      archived: false;
+      reason: 'invalid-event' | 'target-not-archived' | 'target-redacted' | 'target-expired';
+      sourceWaMsgId: string;
+      targetWaMsgId: string;
+    };
+
+export interface ChatArchiveObjectStateRecoveryResult {
+  supported: boolean;
+  fetched: number;
+  archived: number;
+  acknowledged: number;
+  deferred: number;
+}
+
+interface ChatArchiveObjectStateCandidate {
+  occurredAt?: Date | undefined;
+  receivedAt?: Date | undefined;
+  sourceWaMsgId: string;
+  targetWaMsgId: string;
+  archive: () => Promise<ChatArchiveObjectStateWriteResult>;
+}
+
+export interface ArchiveObjectStateEventInput {
+  sourceWaMsgId: string;
+  targetWaMsgId: string;
+  chatId?: string | undefined;
+  eventKind: ChatArchiveObjectStateEventKind;
+  actorWid?: string | undefined;
+  payload: ChatArchiveObjectStatePayload;
+  occurredAt: Date;
+  receivedAt?: Date | undefined;
+  removed?: boolean | undefined;
+}
+
+export interface ChatArchiveSearchInput {
+  query: string;
+  mode?: ChatArchiveSearchMode | undefined;
+  scopeId?: string | undefined;
+  scopeIds?: string[] | undefined;
+  chatIds?: string[] | undefined;
+  authorWid?: string | undefined;
+  mentionedWid?: string | undefined;
+  since?: Date | undefined;
+  until?: Date | undefined;
+  includeExpired?: boolean | undefined;
+  includeCommunityRootGroups?: boolean | undefined;
+  limit?: number | undefined;
+  now?: Date | undefined;
+}
+
+export interface ChatArchiveSearchHitCount {
+  chatId: string;
+  count: number;
+}
+
+export interface ChatArchiveListMessagesInput {
+  query?: string | undefined;
+  mode?: ChatArchiveSearchMode | undefined;
+  chatId?: string | undefined;
+  chatIds?: string[] | undefined;
+  authorWid?: string | undefined;
+  mentionedWid?: string | undefined;
+  fromMe?: boolean | undefined;
+  hasText?: boolean | undefined;
+  excludeCommandLike?: boolean | undefined;
+  includeTimelineEventTargets?: boolean | undefined;
+  since?: Date | undefined;
+  until?: Date | undefined;
+  includeExpired?: boolean | undefined;
+  includeCommunityRootGroups?: boolean | undefined;
+  excludeHidden?: boolean | undefined;
+  limit?: number | undefined;
+  order?: 'asc' | 'desc' | undefined;
+  now?: Date | undefined;
+}
+
+export interface ChatArchiveMessagePageInput extends Omit<
+  ChatArchiveListMessagesInput,
+  'includeTimelineEventTargets' | 'limit'
+> {
+  pageSize?: number | undefined;
+  cursor?: string | undefined;
+  bodyPreviewCharacters?: number | undefined;
+  maxResponseBytes?: number | undefined;
+}
+
+export interface ChatArchiveMessagePageItem {
+  searchDocumentId: string;
+  waMessageId: string;
+  waMsgId: string;
+  chatId: string;
+  chatDisplayName?: string | null | undefined;
+  groupId?: string | null | undefined;
+  authorWid?: string | null | undefined;
+  authorIdentity?: ChatArchiveAuthorIdentity | undefined;
+  fromMe: boolean;
+  timestamp: Date;
+  messageType: string;
+  archiveDisposition?: ChatArchiveDisposition | undefined;
+  archiveDiagnosticType?: string | undefined;
+  transportProviderId?: string | null | undefined;
+  archiveObservationKind?: string | null | undefined;
+  archiveSourceEventId?: string | null | undefined;
+  archiveDetectedObjectTypes?: string[] | undefined;
+  bodyPreview: string;
+  bodyLength: number;
+  bodyTruncated: boolean;
+  hasMedia: boolean;
+  media?: ChatArchiveMediaSummary[] | undefined;
+}
+
+export interface ChatArchiveMessagePage {
+  items: ChatArchiveMessagePageItem[];
+  pageInfo: {
+    pageSize: number;
+    returnedCount: number;
+    asOf: Date;
+    hasNextPage: boolean;
+    nextCursor: string | null;
+    hasPreviousPage: boolean;
+    previousCursor: string | null;
+    byteLimitReached: boolean;
+  };
+}
+
+export interface ChatArchiveMessageSelectionMetrics {
+  messageCount: number;
+  bodyCharacterCount: number;
+}
+
+interface ChatArchiveMessageDetailFilter {
+  chatId: string;
+  /** Maximum event-state time for a separately authorized historical selection. */
+  stateAsOf?: Date | undefined;
+  includeExpired?: boolean | undefined;
+  includeCommunityRootGroups?: boolean | undefined;
+  now?: Date | undefined;
+}
+
+export type ChatArchiveMessageDetailInput = ChatArchiveMessageDetailFilter & (
+  | {
+      searchDocumentId: string;
+      waMsgId?: never;
+    }
+  | {
+      searchDocumentId?: never;
+      waMsgId: string;
+    }
+);
+
+export class ChatArchiveMessagePageCursorError extends Error {
+  readonly code = 'INVALID_CHAT_ARCHIVE_MESSAGE_PAGE_CURSOR';
+
+  constructor(message = 'Invalid or incompatible chat archive message page cursor.') {
+    super(message);
+    this.name = 'ChatArchiveMessagePageCursorError';
+  }
+}
+
+export interface ChatArchiveChatSummary {
+  chatId: string;
+  chatDisplayName?: string | null | undefined;
+  context: ChatContext;
+  groupId?: string | null | undefined;
+  groupDisplayName?: string | null | undefined;
+  enrollmentStatus?: string | null | undefined;
+  communityChatId?: string | null | undefined;
+  communityDisplayName?: string | null | undefined;
+  archivedMessageCount: number;
+  firstMessageAt?: Date | null | undefined;
+  lastMessageAt?: Date | null | undefined;
+  retired: boolean;
+}
+
+export interface ChatArchiveGroupContext {
+  chatId: string;
+  groupId: string;
+  displayName?: string | null | undefined;
+  enrollmentStatus?: string | null | undefined;
+  scopeIds: string[];
+}
+
+export interface ChatArchiveSearchResult {
+  searchDocumentId: string;
+  waMessageId: string;
+  waMsgId: string;
+  chatId: string;
+  chatDisplayName?: string | null | undefined;
+  groupId?: string | null | undefined;
+  authorWid?: string | null | undefined;
+  authorIdentity?: ChatArchiveAuthorIdentity | undefined;
+  fromMe: boolean;
+  timestamp: Date;
+  messageType: string;
+  archiveDisposition?: ChatArchiveDisposition | undefined;
+  archiveDiagnosticType?: string | undefined;
+  transportProviderId?: string | null | undefined;
+  archiveObservationKind?: string | null | undefined;
+  archiveSourceEventId?: string | null | undefined;
+  archiveDetectedObjectTypes?: string[] | undefined;
+  bodyText: string;
+  payload?: NormalizedMessagePayload | undefined;
+  mentions: ChatArchiveMention[];
+  replyTo?: ChatArchiveReply | undefined;
+  reactions: ChatArchiveReaction[];
+  objectStateEvents?: ChatArchiveObjectStateEvent[] | undefined;
+  pollState?: ChatArchivePollState | undefined;
+  eventResponseState?: ChatArchiveEventResponseState | undefined;
+  liveLocationState?: ChatArchiveLiveLocationState | undefined;
+  objectView?: ChatArchiveObjectView | undefined;
+  hasMedia: boolean;
+  media?: ChatArchiveMediaSummary[] | undefined;
+}
+
+export interface ChatArchiveMention {
+  wid: string;
+  token: string;
+  start?: number | null | undefined;
+  length?: number | null | undefined;
+  identity?: ChatArchiveAuthorIdentity | undefined;
+}
+
+export interface ChatArchiveReply {
+  messageId: string;
+  authorWid?: string | null | undefined;
+  authorIdentity?: ChatArchiveAuthorIdentity | undefined;
+  messageType?: string | null | undefined;
+  bodyText?: string | null | undefined;
+  hasMedia?: boolean | null | undefined;
+}
+
+export interface ChatArchiveReaction {
+  sourceMessageId: string;
+  reactorWid: string;
+  reactorIdentity?: ChatArchiveAuthorIdentity | undefined;
+  emoji: string;
+  removed: boolean;
+  timestamp: Date;
+}
+
+export interface ChatArchiveAuthorIdentity {
+  /** Stable platform principal. All identity comparisons must use this field. */
+  identityId: string;
+  displayName?: string | undefined;
+  canonicalWid?: string | undefined;
+  referenceWid?: string | undefined;
+  phoneNumber?: string | undefined;
+  wids: string[];
+  lids: string[];
+  /** Authoritative raw address metadata. Never use these values to rederive identity. */
+  aliases: string[];
+}
+
+export type ChatArchiveAvatarDataUrls = Map<string, string>;
+export interface ChatArchiveAvatarLoadOptions {
+  maxDataUrlCharacters?: number | undefined;
+  prioritizeMessageOrder?: boolean | undefined;
+}
+
+export interface ChatArchiveMediaSummary {
+  id: string;
+  filename?: string | null | undefined;
+  mimeType?: string | null | undefined;
+  sizeBytes?: number | null | undefined;
+  sha256?: string | null | undefined;
+  retentionClass: string;
+  expiresAt?: Date | null | undefined;
+  storedAt: Date;
+  hasBinary: boolean;
+}
+
+export interface ChatArchiveMediaDownload {
+  media: ChatArchiveMediaSummary;
+  chatId: string;
+  buffer: Buffer;
+}
+
+export interface ChatArchiveMessageTypeSummary {
+  messageCount: number;
+  messageTypeCounts: Record<string, number>;
+  placeholderMessageTypeCounts: Record<string, number>;
+}
+
+export interface ChatArchiveDiagnosticSummary {
+  total: number;
+  byDisposition: Record<string, number>;
+  byReason: Record<string, number>;
+  byMessageType: Record<string, number>;
+  firstSeenAt?: Date | undefined;
+  lastSeenAt?: Date | undefined;
+  recent: ChatArchiveDiagnosticRecord[];
+}
+
+export interface ChatArchiveDiagnosticRecord {
+  waMsgId: string;
+  chatId: string;
+  chatDisplayName?: string | null | undefined;
+  timestamp: Date;
+  messageType: string;
+  disposition: Extract<ChatArchiveDisposition, 'technical_hidden' | 'unsupported_diagnostic'>;
+  reason?: string | null | undefined;
+  providerId?: string | null | undefined;
+  observationKind?: string | null | undefined;
+  sourceEventId?: string | null | undefined;
+  detectedObjectTypes: string[];
+}
+
+export interface ChatArchiveRedactResult {
+  redacted: boolean;
+  waMsgId: string;
+}
+
+export interface ChatArchiveDeleteResult {
+  chatId: string;
+  deletedMessages: number;
+  deletedMedia: number;
+  deletedChat: boolean;
+}
+
+export interface ChatArchiveReplayOptions {
+  since?: Date | undefined;
+  until?: Date | undefined;
+  limit?: number | undefined;
+  fromMe?: boolean | undefined;
+  chatDisplayName?: string | undefined;
+  syncHistory?: boolean | undefined;
+  syncWaitMs?: number | undefined;
+  allowUnmanagedGroupChats?: boolean | undefined;
+}
+
+
+
+const DEFAULT_SEARCH_LIMIT = 20;
+const MAX_SEARCH_LIMIT = 100;
+const DEFAULT_MESSAGE_PAGE_LIMIT = 50;
+const MAX_MESSAGE_PAGE_LIMIT = 100;
+const DEFAULT_MESSAGE_PAGE_BODY_PREVIEW_CHARACTERS = 2_000;
+const MAX_MESSAGE_PAGE_BODY_PREVIEW_CHARACTERS = 10_000;
+const DEFAULT_MESSAGE_PAGE_MAX_RESPONSE_BYTES = 512 * 1024;
+const MIN_MESSAGE_PAGE_MAX_RESPONSE_BYTES = 32 * 1024;
+const MAX_MESSAGE_PAGE_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+const MESSAGE_PAGE_RESPONSE_ENVELOPE_BYTES = 4 * 1024;
+const DEFAULT_REPLAY_LIMIT = 500;
+const MAX_REPLAY_LIMIT = 5_000;
+const HISTORY_SYNC_PAGE_SIZE = 50;
+const DEFAULT_REPLAY_SYNC_WAIT_MS = 3_000;
+const MAX_MESSAGE_LIST_LIMIT = 25_000;
+const MEDIA_BULKY_THRESHOLD_BYTES = 5 * 1024 * 1024;
+const MAX_ARCHIVE_AVATAR_BYTES = 2 * 1024 * 1024;
+const ARCHIVE_AVATAR_REFRESH_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
+const ARCHIVE_AVATAR_DOWNLOAD_CONCURRENCY = 4;
+const MAX_STORED_MEDIA_BYTES = 25 * 1024 * 1024;
+const BULKY_MEDIA_RETENTION_DAYS = 90;
+const MAX_OBJECT_STATE_RECOVERY_BATCH = 1_000;
+const MISSING_OBJECT_STATE_TARGET_RETRY_MS = 24 * 60 * 60 * 1_000;
+
+export class ChatArchiveService {
+  private readonly mediaStore: ChatArchiveMediaStore;
+  private readonly sensitiveMessages: SensitiveMessageSuppressionService;
+  private readonly runtimeBindingId: string;
+  private readonly archiveShadowStore: Pick<TransportAdapter, 'deleteArchiveShadows'> | undefined;
+  private readonly identityAddresses: Pick<IdentityAddressService, 'contactLookupAddresses' | 'resolveStableIdentity'>;
+
+  constructor(
+    private readonly db: PrismaClient = prisma,
+    private readonly whatsAppAccountId: string = resolveWhatsAppAccountId(),
+    options: ChatArchiveServiceOptions = {}
+  ) {
+    this.mediaStore = options.mediaStore ?? new LocalChatArchiveMediaStore();
+    this.runtimeBindingId = resolveRuntimeBindingId(options.runtimeBindingId, whatsAppAccountId);
+    this.archiveShadowStore = options.archiveShadowStore;
+    this.sensitiveMessages = new SensitiveMessageSuppressionService(db, this.runtimeBindingId, this.whatsAppAccountId);
+    this.identityAddresses = options.identityAddresses ?? new IdentityAddressService(db);
+  }
+
+  async archiveMessageIfEligible(
+    message: NormalizedMessage,
+    policy: ChatArchivePolicy = {},
+    options: ChatArchiveMessageOptions = {}
+  ): Promise<ChatArchiveEligibleWriteResult> {
+    if (!await this.sensitiveMessages.sanitize(message)) return skipped(message, 'redacted-message');
+    const archiveAllManagedGroups = policy.archiveAllManagedGroups !== false;
+    const boundScopeIds = uniqueStrings(policy.scopeIds ?? []);
+    if (message.context === 'group' && boundScopeIds.length === 0 && !archiveAllManagedGroups) {
+      return skipped(message, 'unbound-scope');
+    }
+
+    let groupContext: EligibleGroupContext | null = null;
+    let matchedScopeIds: string[] = [];
+    if (message.context === 'group') {
+      const groupResolution = await this.resolveEligibleGroup(message.chatId, {
+        requireManagedGroup: options.allowUnmanagedGroupChats !== true,
+        allowUnknownGroup: options.allowUnmanagedGroupChats === true,
+        requireScope: !archiveAllManagedGroups,
+        boundScopeIds,
+        archiveAllManagedGroups
+      });
+      if (!groupResolution.eligible) {
+        return skipped(message, groupResolution.reason);
+      }
+      groupContext = groupResolution;
+      matchedScopeIds = groupResolution.matchedScopeIds;
+    } else {
+      matchedScopeIds = boundScopeIds.length > 0
+        ? await this.privateChatMatchedScopeIds(boundScopeIds)
+        : [];
+      if (policy.archivePrivateChats === false) {
+        return skipped(message, 'private-chat');
+      }
+    }
+
+    if (
+      message.context === 'group'
+      && message.fromMe
+      && !scopePolicyAllows(policy, matchedScopeIds, 'includeBotMessages')
+    ) {
+      return skipped(message, 'bot-message');
+    }
+    if (!scopePolicyAllows(policy, matchedScopeIds, 'includeCommands') && isCommandBody(message.body)) {
+      return skipped(message, 'command-message');
+    }
+
+    const result = await this.archiveMessage(message, {
+      ...options,
+      groupId: groupContext?.groupId,
+      chatDisplayName: options.chatDisplayName ?? groupContext?.displayName ?? privateChatDisplayName(message),
+      retentionDays: policy.retentionDays
+    });
+    return result.archived
+      ? {
+          ...result,
+          ...(groupContext?.groupId ? { groupId: groupContext.groupId } : {}),
+          scopeIds: groupContext?.scopeIds ?? []
+        }
+      : result;
+  }
+
+  async replayChatHistoryIfEligible(
+    transport: TransportAdapter,
+    chatId: string,
+    policy: ChatArchivePolicy = {},
+    options: ChatArchiveReplayOptions = {}
+  ): Promise<ChatArchiveReplayResult> {
+    const replayLimit = normalizeReplayLimit(options.limit);
+    const fetchOptions = {
+      limit: replayLimit,
+      ...(options.fromMe !== undefined ? { fromMe: options.fromMe } : {})
+    };
+    const oldestMessage = options.syncHistory === false
+      ? undefined
+      : await this.oldestArchivedMessageForHistorySync(chatId);
+    let historyPreparation = await this.prepareChatHistoryBeforeReplay(transport, chatId, {
+      ...options,
+      oldestMessage,
+      syncMessageCount: replayHistorySyncPageSize(replayLimit),
+      syncWaitMs: options.syncWaitMs ?? DEFAULT_REPLAY_SYNC_WAIT_MS
+    });
+    let historyReadback = await this.readChatHistoryForReplay(transport, chatId, fetchOptions);
+    let messages = historyReadback.messages;
+    let progress = replayHistoryProgress(messages);
+    const syncRounds = options.syncHistory === false ? 1 : replayHistorySyncRoundLimit(replayLimit);
+    for (let round = 1; round < syncRounds; round += 1) {
+      if (messages.length >= replayLimit || historyPreparation.historySync?.started !== true) {
+        break;
+      }
+      historyPreparation = await this.prepareChatHistoryBeforeReplay(transport, chatId, {
+        ...options,
+        oldestMessage,
+        syncMessageCount: replayHistorySyncPageSize(replayLimit - messages.length),
+        syncWaitMs: options.syncWaitMs ?? DEFAULT_REPLAY_SYNC_WAIT_MS
+      });
+      const nextReadback = await this.readChatHistoryForReplay(transport, chatId, fetchOptions);
+      const nextMessages = nextReadback.messages;
+      const nextProgress = replayHistoryProgress(nextMessages);
+      messages = nextMessages;
+      historyReadback = nextReadback;
+      if (!replayHistoryProgressed(progress, nextProgress)) {
+        break;
+      }
+      progress = nextProgress;
+    }
+    let considered = 0;
+    let archived = 0;
+    const skippedReasons: Partial<Record<ChatArchiveSkipReason, number>> = {};
+
+    for (const message of messages) {
+      if (message.chatId !== chatId) {
+        continue;
+      }
+      if (options.since && message.timestamp < options.since) {
+        continue;
+      }
+      if (options.until && message.timestamp >= options.until) {
+        continue;
+      }
+      considered += 1;
+      const result = await this.archiveMessageIfEligible(message, policy, {
+        chatDisplayName: options.chatDisplayName,
+        allowUnmanagedGroupChats: options.allowUnmanagedGroupChats,
+        downloadMedia: (messageId) => transport.downloadMedia(messageId),
+        ...(transport.downloadProfilePicture
+          ? { downloadProfilePicture: (wid) => transport.downloadProfilePicture?.(wid) ?? Promise.resolve(null) }
+          : {})
+      });
+      if (result.archived) {
+        archived += 1;
+      } else {
+        skippedReasons[result.reason] = (skippedReasons[result.reason] ?? 0) + 1;
+      }
+    }
+
+    await this.reconcileReplayedObjectStateUpdates(transport, historyReadback, {
+      chatId,
+      since: options.since,
+      until: options.until
+    });
+
+    await this.reconcileReplayedPollVotes(transport, messages, {
+      chatId,
+      since: options.since,
+      until: options.until
+    });
+
+    if (transport.downloadProfilePicture) {
+      await this.refreshArchivedChatAvatars(
+        chatId,
+        (wid) => transport.downloadProfilePicture?.(wid) ?? Promise.resolve(null)
+      ).catch(() => undefined);
+    }
+
+    return {
+      chatId,
+      historyPreparation,
+      ...(historyPreparation.historySync ? { historySync: historyPreparation.historySync } : {}),
+      fetched: messages.length,
+      considered,
+      archived,
+      skipped: considered - archived,
+      skippedReasons,
+      ...(options.since ? { since: options.since } : {}),
+      ...(options.until ? { until: options.until } : {})
+    };
+  }
+
+  private async readChatHistoryForReplay(
+    transport: TransportAdapter,
+    chatId: string,
+    options: { limit: number; fromMe?: boolean | undefined }
+  ): Promise<ChatHistoryArchiveReadback> {
+    if (typeof transport.getChatHistoryForArchive === 'function') {
+      return transport.getChatHistoryForArchive(chatId, options);
+    }
+    return {
+      messages: await transport.getChatMessages(chatId, options),
+      pollVotes: [],
+      objectStateUpdates: []
+    };
+  }
+
+  private async reconcileReplayedObjectStateUpdates(
+    transport: TransportAdapter,
+    readback: ChatHistoryArchiveReadback,
+    input: { chatId: string; since?: Date | undefined; until?: Date | undefined }
+  ): Promise<void> {
+    const updates = [
+      ...readback.pollVotes
+        .filter((vote) => !vote.pollChatId || vote.pollChatId === input.chatId)
+        .map((vote) => ({
+          occurredAt: vote.interactedAt,
+          receivedAt: vote.receivedAt,
+          sourceWaMsgId: vote.sourceWaMsgId,
+          targetWaMsgId: vote.pollWaMsgId,
+          archive: () => this.archivePollVote(vote)
+        })),
+      ...readback.objectStateUpdates
+        .filter((update) => update.chatId === input.chatId)
+        .map((update) => ({
+          occurredAt: update.occurredAt,
+          sourceWaMsgId: update.sourceWaMsgId,
+          targetWaMsgId: update.targetWaMsgId,
+          archive: () => this.archiveTransportObjectStateUpdate(update)
+        }))
+    ].filter((update) =>
+      update.sourceWaMsgId.trim()
+      && update.occurredAt instanceof Date
+      && Number.isFinite(update.occurredAt.getTime())
+      && (!input.since || update.occurredAt >= input.since)
+      && (!input.until || update.occurredAt < input.until)
+    ).sort(compareObjectStateCandidates);
+    await this.archiveAndResolveObjectStateCandidates(transport, updates).catch(() => undefined);
+  }
+
+  async recoverPendingObjectStateUpdates(
+    transport: TransportAdapter,
+    limit = 250,
+    now: Date = new Date()
+  ): Promise<ChatArchiveObjectStateRecoveryResult> {
+    if (!transport.getPendingObjectStateUpdates || !transport.acknowledgeObjectStateUpdates) {
+      return { supported: false, fetched: 0, archived: 0, acknowledged: 0, deferred: 0 };
+    }
+    const boundedLimit = Math.min(MAX_OBJECT_STATE_RECOVERY_BATCH, Math.max(1, Math.floor(limit)));
+    const readback = await transport.getPendingObjectStateUpdates(boundedLimit);
+    const rawCandidates: ChatArchiveObjectStateCandidate[] = [
+      ...readback.pollVotes.map((vote) => ({
+        occurredAt: vote.interactedAt,
+        receivedAt: vote.receivedAt,
+        sourceWaMsgId: vote.sourceWaMsgId,
+        targetWaMsgId: vote.pollWaMsgId,
+        archive: () => this.archivePollVote(vote)
+      })),
+      ...readback.objectStateUpdates.map((update) => ({
+        occurredAt: update.occurredAt,
+        sourceWaMsgId: update.sourceWaMsgId,
+        targetWaMsgId: update.targetWaMsgId,
+        archive: () => this.archiveTransportObjectStateUpdate(update)
+      }))
+    ];
+    const candidates = rawCandidates
+      .filter((candidate) => candidate.sourceWaMsgId.trim())
+      .sort(compareObjectStateCandidates);
+    const resolved = await this.archiveAndResolveObjectStateCandidates(transport, candidates, now);
+    return {
+      supported: true,
+      fetched: rawCandidates.length,
+      archived: resolved.archived,
+      acknowledged: resolved.acknowledged,
+      deferred: resolved.deferred + rawCandidates.length - candidates.length
+    };
+  }
+
+  private async archiveAndResolveObjectStateCandidates(
+    transport: Pick<
+      TransportAdapter,
+      'acknowledgeObjectStateUpdates' | 'deleteArchiveShadows'
+    >,
+    candidates: readonly ChatArchiveObjectStateCandidate[],
+    now: Date = new Date()
+  ): Promise<{ archived: number; acknowledged: number; deferred: number }> {
+    const sourcesToAcknowledge: string[] = [];
+    const privacyTerminalCandidates: ChatArchiveObjectStateCandidate[] = [];
+    const missingTargetRetryCutoff = now.getTime() - MISSING_OBJECT_STATE_TARGET_RETRY_MS;
+    let archived = 0;
+    let deferred = 0;
+
+    for (const candidate of candidates) {
+      try {
+        const result = await candidate.archive();
+        if (result.archived) {
+          archived += 1;
+          sourcesToAcknowledge.push(candidate.sourceWaMsgId);
+          continue;
+        }
+        if (result.reason === 'invalid-event') {
+          sourcesToAcknowledge.push(candidate.sourceWaMsgId);
+          continue;
+        }
+        if (result.reason === 'target-redacted' || result.reason === 'target-expired') {
+          privacyTerminalCandidates.push(candidate);
+          continue;
+        }
+        if (objectStateCandidateTime(candidate) <= missingTargetRetryCutoff) {
+          privacyTerminalCandidates.push(candidate);
+          continue;
+        }
+        deferred += 1;
+      } catch {
+        deferred += 1;
+      }
+    }
+
+    if (privacyTerminalCandidates.length > 0) {
+      try {
+        await this.deleteTerminalObjectStateShadows(transport, privacyTerminalCandidates);
+        sourcesToAcknowledge.push(...privacyTerminalCandidates.map((candidate) => candidate.sourceWaMsgId));
+      } catch {
+        deferred += privacyTerminalCandidates.length;
+      }
+    }
+
+    const uniqueSourceWaMsgIds = uniqueStrings(sourcesToAcknowledge);
+    if (uniqueSourceWaMsgIds.length > 0) {
+      await transport.acknowledgeObjectStateUpdates?.(uniqueSourceWaMsgIds);
+    }
+    return {
+      archived,
+      acknowledged: uniqueSourceWaMsgIds.length,
+      deferred
+    };
+  }
+
+  private async deleteTerminalObjectStateShadows(
+    transport: Pick<TransportAdapter, 'deleteArchiveShadows'>,
+    candidates: readonly ChatArchiveObjectStateCandidate[]
+  ): Promise<void> {
+    const shadowStore = transport.deleteArchiveShadows ? transport : this.archiveShadowStore;
+    if (!shadowStore?.deleteArchiveShadows) {
+      throw new Error('Archive shadow deletion is unavailable for terminal object state cleanup.');
+    }
+    const targetWaMsgIds = uniqueStrings(candidates.map((candidate) => candidate.targetWaMsgId));
+    for (let offset = 0; offset < targetWaMsgIds.length; offset += MAX_OBJECT_STATE_RECOVERY_BATCH) {
+      await shadowStore.deleteArchiveShadows({
+        messageIds: targetWaMsgIds.slice(offset, offset + MAX_OBJECT_STATE_RECOVERY_BATCH)
+      });
+    }
+  }
+
+  private async reconcileReplayedPollVotes(
+    transport: TransportAdapter,
+    messages: readonly NormalizedMessage[],
+    input: { chatId: string; since?: Date | undefined; until?: Date | undefined }
+  ): Promise<void> {
+    const pollIds = [...new Set(messages
+      .filter((message) => message.chatId === input.chatId)
+      .filter((message) => !input.since || message.timestamp >= input.since)
+      .filter((message) => !input.until || message.timestamp < input.until)
+      .filter((message) => message.payload?.kind === 'poll')
+      .map((message) => message.id))];
+    for (const pollWaMsgId of pollIds) {
+      const readback = await transport.getPollVotes(pollWaMsgId).catch(() => undefined);
+      if (!readback || readback.coverage !== 'complete') {
+        continue;
+      }
+      for (const vote of readback.votes.filter(isPollVoteEvent)) {
+        if (
+          (input.since && (!vote.interactedAt || vote.interactedAt < input.since))
+          || (input.until && (!vote.interactedAt || vote.interactedAt >= input.until))
+        ) {
+          continue;
+        }
+        await this.archivePollVote(vote).catch(() => undefined);
+      }
+    }
+  }
+
+  private async prepareChatHistoryBeforeReplay(
+    transport: TransportAdapter,
+    chatId: string,
+    options: ChatArchiveReplayOptions & { syncMessageCount?: number | undefined; oldestMessage?: ChatHistorySyncSeedMessage | undefined }
+  ): Promise<ChatHistoryPreparationResult> {
+    return transport.prepareChatHistoryForArchive(chatId, {
+      syncHistory: options.syncHistory,
+      syncWaitMs: options.syncWaitMs,
+      syncMessageCount: options.syncMessageCount,
+      ...(options.oldestMessage ? { oldestMessage: options.oldestMessage } : {})
+    });
+  }
+
+  private async oldestArchivedMessageForHistorySync(chatId: string): Promise<ChatHistorySyncSeedMessage | undefined> {
+    const waMessage = (this.db as unknown as {
+      waMessage?: {
+        findFirst?: (args: {
+          where: { runtimeBindingId: string; chatId: string };
+          orderBy: { timestamp: 'asc' };
+          select: { chatId: true; waMsgId: true; authorWid: true; fromMe: true; timestamp: true };
+        }) => Promise<{
+          chatId: string;
+          waMsgId: string;
+          authorWid: string | null;
+          fromMe: boolean;
+          timestamp: Date;
+        } | null>;
+      };
+    }).waMessage;
+    if (typeof waMessage?.findFirst !== 'function') {
+      return undefined;
+    }
+    const row = await waMessage.findFirst({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        chatId
+      },
+      orderBy: { timestamp: 'asc' },
+      select: {
+        chatId: true,
+        waMsgId: true,
+        authorWid: true,
+        fromMe: true,
+        timestamp: true
+      }
+    });
+    if (!row) {
+      return undefined;
+    }
+    return {
+      chatId: row.chatId,
+      messageId: row.waMsgId,
+      fromMe: row.fromMe,
+      timestamp: row.timestamp,
+      ...(row.authorWid ? { senderWid: row.authorWid } : {})
+    };
+  }
+
+  async archiveMessage(
+    message: NormalizedMessage,
+    options: ChatArchiveMessageOptions = {}
+  ): Promise<ChatArchiveWriteResult> {
+    if (!await this.sensitiveMessages.sanitize(message)) return skipped(message, 'redacted-message');
+    const bodyText = archiveBodyText(message);
+    const searchText = archiveSearchText(message, bodyText);
+
+    const expiresAt = options.expiresAt ?? resolveExpiresAt(message.timestamp, options.retentionDays);
+    const groupId = options.groupId ?? (message.context === 'group' ? await this.resolveGroupId(message.chatId) : undefined);
+    const context = toPrismaChatContext(message.context);
+    const mentions = normalizedArchiveMentions(message.mentions);
+    const incomingArchive = archiveMetadataForMessage(message, bodyText);
+    const mediaPlan = message.reaction || !isVisibleArchiveDisposition(incomingArchive.disposition)
+      ? null
+      : await this.prepareMediaArchive(message, options.downloadMedia);
+    const shouldReconcileMedia = Boolean(mediaPlan);
+    let writtenStorageKey: string | undefined;
+    const oldStorageKeys: string[] = [];
+
+    try {
+      if (mediaPlan?.buffer) {
+        writtenStorageKey = await this.mediaStore.write({
+          whatsAppAccountId: this.whatsAppAccountId,
+          mediaId: mediaPlan.id,
+          buffer: mediaPlan.buffer
+        });
+      }
+      const result = await runSerializableArchiveTransaction(this.db, async (tx) => {
+        const existingMessage = await tx.waMessage.findUnique({
+          where: {
+            runtimeBindingId_waMsgId: {
+              runtimeBindingId: this.runtimeBindingId,
+              waMsgId: message.id
+            }
+          },
+          select: {
+            chatId: true,
+            authorWid: true,
+            fromMe: true,
+            timestamp: true,
+            messageType: true,
+            archiveDisposition: true,
+            archiveDiagnosticType: true,
+            transportProviderId: true,
+            archiveObservationKind: true,
+            archiveSourceEventId: true,
+            archiveDetectedObjectTypes: true,
+            payloadJson: true,
+            hasMedia: true,
+            searchDocument: {
+              select: {
+                bodyText: true,
+                searchText: true,
+                language: true,
+                expiresAt: true,
+                redactedAt: true
+              }
+            },
+            reply: {
+              select: {
+                targetWaMsgId: true,
+                targetAuthorWid: true,
+                targetMessageType: true,
+                targetBodyText: true,
+                targetHasMedia: true
+              }
+            }
+          }
+        });
+        if (existingMessage?.searchDocument?.redactedAt) {
+          return {
+            archived: false as const,
+            reason: 'redacted-message' as const,
+            chatId: message.chatId
+          };
+        }
+        const existingBodyText = existingMessage?.searchDocument?.bodyText ?? '';
+        const existingSearchText = existingMessage?.searchDocument?.searchText ?? existingBodyText;
+        const acceptsIncomingBody = Boolean(bodyText) || !existingBodyText;
+        const mergedBodyText = bodyText || existingBodyText;
+        const mergedSearchText = richerSearchText(existingSearchText, searchText || mergedBodyText);
+        const mergedMessageType = selectArchiveMessageType({
+          existingType: existingMessage?.messageType,
+          incomingType: message.type,
+          existingBodyText,
+          incomingBodyText: bodyText,
+          existingHasMedia: existingMessage?.hasMedia ?? false,
+          incomingHasMedia: message.hasMedia,
+          incomingReaction: Boolean(message.reaction)
+        });
+        const mergedTimestamp = earlierDate(existingMessage?.timestamp, message.timestamp);
+        const mergedAuthorWid = existingMessage?.authorWid?.trim() || message.authorWid;
+        const mergedHasMedia = Boolean(existingMessage?.hasMedia || message.hasMedia);
+        const mergedPayloadJson = selectArchivePayloadJson(
+          existingMessage?.payloadJson,
+          message.payload
+        );
+        const parsedMergedPayload = normalizedMessagePayloadSchema.safeParse(mergedPayloadJson);
+        const archiveMetadata = mergeArchiveMetadata({
+          incoming: incomingArchive,
+          existing: existingMessage
+            ? {
+                disposition: parseArchiveDisposition(existingMessage.archiveDisposition),
+                diagnosticType: existingMessage.archiveDiagnosticType,
+                providerId: existingMessage.transportProviderId,
+                observationKind: existingMessage.archiveObservationKind,
+                sourceEventId: existingMessage.archiveSourceEventId,
+                detectedObjectTypes: parseArchiveDetectedObjectTypes(existingMessage.archiveDetectedObjectTypes),
+                hasVisibleProjection: Boolean(existingMessage.searchDocument)
+              }
+            : undefined,
+          merged: classifyChatArchiveRow({
+            messageType: mergedMessageType,
+            bodyText: mergedBodyText,
+            hasMedia: mergedHasMedia,
+            ...(parsedMergedPayload.success ? { payload: parsedMergedPayload.data } : {})
+          })
+        });
+
+        await rememberChat(tx, {
+          runtimeBindingId: this.runtimeBindingId,
+          chatId: message.chatId,
+          context,
+          timestamp: mergedTimestamp,
+          groupId,
+          displayName: options.chatDisplayName
+        });
+
+        const waMessage = await tx.waMessage.upsert({
+          where: {
+            runtimeBindingId_waMsgId: {
+              runtimeBindingId: this.runtimeBindingId,
+              waMsgId: message.id
+            }
+          },
+          create: {
+            runtimeBindingId: this.runtimeBindingId,
+            waMsgId: message.id,
+            chatId: message.chatId,
+            authorWid: mergedAuthorWid,
+            fromMe: message.fromMe,
+            timestamp: mergedTimestamp,
+            messageType: mergedMessageType,
+            archiveDisposition: archiveMetadata.disposition,
+            archiveDiagnosticType: archiveMetadata.diagnosticType ?? null,
+            transportProviderId: archiveMetadata.providerId ?? null,
+            archiveObservationKind: archiveMetadata.observationKind ?? null,
+            archiveSourceEventId: archiveMetadata.sourceEventId ?? null,
+            archiveDetectedObjectTypes: archiveDetectedObjectTypesJson(archiveMetadata.detectedObjectTypes),
+            payloadJson: mergedPayloadJson,
+            bodyHash: mergedBodyText ? hashBody(mergedBodyText) : null,
+            hasMedia: mergedHasMedia,
+            processedAt: new Date()
+          },
+          update: {
+            chatId: existingMessage?.chatId || message.chatId,
+            authorWid: mergedAuthorWid,
+            fromMe: existingMessage?.fromMe ?? message.fromMe,
+            timestamp: mergedTimestamp,
+            messageType: mergedMessageType,
+            archiveDisposition: archiveMetadata.disposition,
+            archiveDiagnosticType: archiveMetadata.diagnosticType ?? null,
+            transportProviderId: archiveMetadata.providerId ?? null,
+            archiveObservationKind: archiveMetadata.observationKind ?? null,
+            archiveSourceEventId: archiveMetadata.sourceEventId ?? null,
+            archiveDetectedObjectTypes: archiveDetectedObjectTypesJson(archiveMetadata.detectedObjectTypes),
+            payloadJson: mergedPayloadJson,
+            bodyHash: mergedBodyText ? hashBody(mergedBodyText) : null,
+            hasMedia: mergedHasMedia,
+            processedAt: new Date()
+          },
+          select: { id: true }
+        });
+
+        if (message.reaction) {
+          await tx.waMessageSearchDocument.deleteMany({ where: { waMessageId: waMessage.id } });
+          await tx.waMessageReply.deleteMany({ where: { waMessageId: waMessage.id } });
+          await tx.waMessageReaction.deleteMany({
+            where: {
+              OR: [
+                { sourceWaMessageId: waMessage.id },
+                {
+                  runtimeBindingId: this.runtimeBindingId,
+                  targetWaMsgId: message.reaction.targetMessageId,
+                  reactorWid: message.senderWid
+                }
+              ]
+            }
+          });
+          await tx.waMessageReaction.create({
+            data: {
+              runtimeBindingId: this.runtimeBindingId,
+              sourceWaMessageId: waMessage.id,
+              targetWaMsgId: message.reaction.targetMessageId,
+              reactorWid: message.senderWid,
+              emoji: message.reaction.emoji,
+              removed: message.reaction.removed,
+              reactedAt: message.reaction.senderTimestamp ?? message.timestamp
+            }
+          });
+          return {
+            archived: true as const,
+            waMessageId: waMessage.id,
+            chatId: message.chatId,
+            archiveDisposition: archiveMetadata.disposition,
+            ...(expiresAt ? { expiresAt } : {})
+          };
+        }
+
+        await tx.waMessageReaction.deleteMany({ where: { sourceWaMessageId: waMessage.id } });
+
+        if (message.replyTo) {
+          const snapshot = message.replyTo.snapshot;
+          await tx.waMessageReply.upsert({
+            where: { waMessageId: waMessage.id },
+            create: {
+              waMessageId: waMessage.id,
+              targetWaMsgId: message.replyTo.messageId,
+              targetAuthorWid: snapshot?.authorWid ?? existingMessage?.reply?.targetAuthorWid ?? null,
+              targetMessageType: snapshot?.type ?? existingMessage?.reply?.targetMessageType ?? null,
+              targetBodyText: snapshot ? archiveBodyText(snapshot) : existingMessage?.reply?.targetBodyText ?? null,
+              targetHasMedia: snapshot?.hasMedia ?? existingMessage?.reply?.targetHasMedia ?? null
+            },
+            update: {
+              targetWaMsgId: message.replyTo.messageId,
+              targetAuthorWid: snapshot?.authorWid ?? existingMessage?.reply?.targetAuthorWid ?? null,
+              targetMessageType: snapshot?.type ?? existingMessage?.reply?.targetMessageType ?? null,
+              targetBodyText: snapshot ? archiveBodyText(snapshot) : existingMessage?.reply?.targetBodyText ?? null,
+              targetHasMedia: snapshot?.hasMedia ?? existingMessage?.reply?.targetHasMedia ?? null
+            }
+          });
+        }
+
+        if (!isVisibleArchiveDisposition(archiveMetadata.disposition)) {
+          await tx.waMessageSearchDocument.deleteMany({
+            where: {
+              waMessageId: waMessage.id,
+              redactedAt: null
+            }
+          });
+          return {
+            archived: true as const,
+            waMessageId: waMessage.id,
+            chatId: message.chatId,
+            archiveDisposition: archiveMetadata.disposition,
+            ...(expiresAt ? { expiresAt } : {})
+          };
+        }
+
+        const document = await tx.waMessageSearchDocument.upsert({
+          where: { waMessageId: waMessage.id },
+          create: {
+            waMessageId: waMessage.id,
+            runtimeBindingId: this.runtimeBindingId,
+            chatId: message.chatId,
+            authorWid: mergedAuthorWid,
+            fromMe: message.fromMe,
+            timestamp: mergedTimestamp,
+            paginationTimestamp: mergedTimestamp,
+            messageType: mergedMessageType,
+            bodyText: mergedBodyText,
+            searchText: mergedSearchText,
+            bodyLength: Array.from(mergedBodyText).length,
+            ...(options.language ? { language: options.language } : {}),
+            ...(expiresAt ? { expiresAt } : {})
+          },
+          update: {
+            runtimeBindingId: this.runtimeBindingId,
+            chatId: existingMessage?.chatId || message.chatId,
+            authorWid: mergedAuthorWid,
+            fromMe: existingMessage?.fromMe ?? message.fromMe,
+            timestamp: mergedTimestamp,
+            messageType: mergedMessageType,
+            bodyText: mergedBodyText,
+            searchText: mergedSearchText,
+            bodyLength: Array.from(mergedBodyText).length,
+            language: options.language ?? existingMessage?.searchDocument?.language ?? null,
+            expiresAt: expiresAt ?? existingMessage?.searchDocument?.expiresAt ?? null,
+            redactedAt: null,
+            storedAt: new Date()
+          },
+          select: { id: true }
+        });
+
+        if (!existingMessage || mentions.length > 0 || (acceptsIncomingBody && Boolean(bodyText))) {
+          await tx.waMessageMention.deleteMany({
+            where: { searchDocumentId: document.id }
+          });
+          if (mentions.length > 0) {
+            await tx.waMessageMention.createMany({
+              data: mentions.map((mention, ordinal) => ({
+                searchDocumentId: document.id,
+                mentionedWid: mention.wid,
+                token: mention.token,
+                startOffset: mention.start ?? null,
+                length: mention.length ?? null,
+                ordinal
+              })),
+              skipDuplicates: false
+            });
+          }
+        }
+
+        if (shouldReconcileMedia) {
+          const existingMedia = await tx.waMessageMedia.findMany({
+            where: { waMessageId: waMessage.id },
+            select: { storageKey: true }
+          });
+          const retainedBinary = existingMedia.some((row) => Boolean(row.storageKey));
+          if (!retainedBinary || writtenStorageKey) {
+            oldStorageKeys.push(...existingMedia.flatMap((row) => row.storageKey ? [row.storageKey] : []));
+            await tx.waMessageMedia.deleteMany({ where: { waMessageId: waMessage.id } });
+            if (mediaPlan) {
+              await tx.waMessageMedia.create({
+                data: {
+                  id: mediaPlan.id,
+                  runtimeBindingId: this.runtimeBindingId,
+                  waMessageId: waMessage.id,
+                  filename: mediaPlan.filename ?? null,
+                  mimeType: mediaPlan.mimeType ?? null,
+                  sizeBytes: mediaPlan.sizeBytes ?? null,
+                  sha256: mediaPlan.sha256 ?? null,
+                  storageKey: writtenStorageKey ?? null,
+                  retentionClass: mediaPlan.retentionClass,
+                  expiresAt: mediaPlan.expiresAt ?? null
+                }
+              });
+            }
+          }
+        }
+
+        return {
+          archived: true as const,
+          waMessageId: waMessage.id,
+          searchDocumentId: document.id,
+          chatId: message.chatId,
+          archiveDisposition: archiveMetadata.disposition,
+          ...(expiresAt ? { expiresAt } : {})
+        };
+      });
+      await Promise.all(oldStorageKeys
+        .filter((key) => key !== writtenStorageKey)
+        .map((key) => this.mediaStore.delete(key).catch(() => undefined)));
+      if (!result.archived && writtenStorageKey) {
+        await this.mediaStore.delete(writtenStorageKey).catch(() => undefined);
+      }
+      if (result.archived && options.downloadProfilePicture) {
+        await this.refreshAuthorAvatar(message.authorWid, options.downloadProfilePicture).catch(() => undefined);
+      }
+      return result;
+    } catch (error) {
+      if (writtenStorageKey) {
+        await this.mediaStore.delete(writtenStorageKey).catch(() => undefined);
+      }
+      throw error;
+    }
+  }
+
+  async archivePollVote(vote: PollVoteEvent, receivedAt?: Date): Promise<ChatArchiveObjectStateWriteResult> {
+    const sourceWaMsgId = vote.sourceWaMsgId.trim();
+    const targetWaMsgId = vote.pollWaMsgId.trim();
+    const actorWid = vote.voterWid.trim();
+    const selectedOptions = normalizePollVoteSelections(vote);
+    const observedAt = receivedAt ?? new Date();
+    return this.archiveObjectStateEvent({
+      sourceWaMsgId,
+      targetWaMsgId,
+      ...(vote.pollChatId ? { chatId: vote.pollChatId } : {}),
+      eventKind: 'POLL_VOTE',
+      ...(actorWid ? { actorWid } : {}),
+      payload: {
+        version: 1,
+        kind: 'poll_vote',
+        selectedOptions
+      },
+      occurredAt: vote.interactedAt ?? observedAt,
+      ...(vote.receivedAt || receivedAt ? { receivedAt: vote.receivedAt ?? receivedAt } : {}),
+      removed: selectedOptions.length === 0
+    });
+  }
+
+  async archiveTransportObjectStateUpdate(update: ObjectStateUpdate): Promise<ChatArchiveObjectStateWriteResult> {
+    return this.archiveObjectStateEvent({
+      sourceWaMsgId: update.sourceWaMsgId,
+      targetWaMsgId: update.targetWaMsgId,
+      chatId: update.chatId,
+      eventKind: update.payload.kind === 'event_response' ? 'EVENT_RESPONSE' : 'LIVE_LOCATION',
+      ...(update.actorWid ? { actorWid: update.actorWid } : {}),
+      payload: update.payload,
+      occurredAt: update.occurredAt,
+      removed: update.removed
+    });
+  }
+
+  async archiveObjectStateEvent(input: ArchiveObjectStateEventInput): Promise<ChatArchiveObjectStateWriteResult> {
+    const sourceWaMsgId = input.sourceWaMsgId.trim();
+    const targetWaMsgId = input.targetWaMsgId.trim();
+    const actorWid = input.actorWid?.trim();
+    let payload: ChatArchiveObjectStatePayload;
+    try {
+      payload = parseChatArchiveObjectStatePayload(input.payload);
+    } catch {
+      return { archived: false, reason: 'invalid-event', sourceWaMsgId, targetWaMsgId };
+    }
+    if (
+      !sourceWaMsgId
+      || !targetWaMsgId
+      || !objectStateKindMatchesPayload(input.eventKind, payload)
+      || !Number.isFinite(input.occurredAt.getTime())
+    ) {
+      return { archived: false, reason: 'invalid-event', sourceWaMsgId, targetWaMsgId };
+    }
+
+    return runSerializableArchiveTransaction(this.db, async (tx) => {
+      const target = await tx.waMessage.findUnique({
+        where: {
+          runtimeBindingId_waMsgId: {
+            runtimeBindingId: this.runtimeBindingId,
+            waMsgId: targetWaMsgId
+          }
+        },
+        select: {
+          id: true,
+          chatId: true,
+          messageType: true,
+          payloadJson: true,
+          searchDocument: {
+            select: { expiresAt: true, redactedAt: true }
+          }
+        }
+      });
+      if (!target) {
+        return { archived: false as const, reason: 'target-not-archived' as const, sourceWaMsgId, targetWaMsgId };
+      }
+      if (!target.searchDocument || target.searchDocument.redactedAt) {
+        return { archived: false as const, reason: 'target-redacted' as const, sourceWaMsgId, targetWaMsgId };
+      }
+      if (target.searchDocument.expiresAt && target.searchDocument.expiresAt.getTime() <= Date.now()) {
+        return { archived: false as const, reason: 'target-expired' as const, sourceWaMsgId, targetWaMsgId };
+      }
+      if (
+        (input.chatId?.trim() && target.chatId !== input.chatId.trim())
+        || !archiveTargetSupportsStateKind(target, input.eventKind)
+      ) {
+        return { archived: false as const, reason: 'invalid-event' as const, sourceWaMsgId, targetWaMsgId };
+      }
+
+      const existing = await tx.waObjectStateEvent.findUnique({
+        where: {
+          runtimeBindingId_sourceWaMsgId: {
+            runtimeBindingId: this.runtimeBindingId,
+            sourceWaMsgId
+          }
+        },
+        select: {
+          targetWaMsgId: true,
+          eventKind: true,
+          actorWid: true,
+          payloadJson: true,
+          occurredAt: true,
+          receivedAt: true,
+          receiptOrderingReviewRequired: true,
+          removed: true
+        }
+      });
+      if (
+        existing
+        && (existing.targetWaMsgId !== targetWaMsgId || existing.eventKind !== input.eventKind)
+      ) {
+        return { archived: false as const, reason: 'invalid-event' as const, sourceWaMsgId, targetWaMsgId };
+      }
+      const existingPayload = existing
+        ? safeParseChatArchiveObjectStatePayload(existing.payloadJson)
+        : undefined;
+      const retainExistingObservation = existingPayload !== undefined
+        && normalizedPayloadCompleteness(existingPayload) > normalizedPayloadCompleteness(payload);
+      const payloadJson = retainExistingObservation
+        ? existingPayload as Prisma.InputJsonValue
+        : payload as Prisma.InputJsonValue;
+      const competingPollRevisions = input.eventKind === 'POLL_VOTE' && actorWid
+        ? await tx.waObjectStateEvent.findMany({
+            where: {
+              runtimeBindingId: this.runtimeBindingId,
+              targetWaMsgId,
+              eventKind: 'POLL_VOTE',
+              actorWid,
+              occurredAt: input.occurredAt,
+              NOT: { sourceWaMsgId }
+            },
+            select: { id: true, receivedAt: true }
+          })
+        : [];
+      const receiptOrderingReviewRequired = Boolean(
+        existing?.receiptOrderingReviewRequired
+        || (
+          competingPollRevisions.length > 0
+          && (
+            !input.receivedAt
+            || competingPollRevisions.some((revision) => revision.receivedAt === null)
+          )
+        )
+      );
+      if (receiptOrderingReviewRequired && competingPollRevisions.length > 0) {
+        await tx.waObjectStateEvent.updateMany({
+          where: { id: { in: competingPollRevisions.map((revision) => revision.id) } },
+          data: { receiptOrderingReviewRequired: true }
+        });
+      }
+      const event = await tx.waObjectStateEvent.upsert({
+        where: {
+          runtimeBindingId_sourceWaMsgId: {
+            runtimeBindingId: this.runtimeBindingId,
+            sourceWaMsgId
+          }
+        },
+        create: {
+          runtimeBindingId: this.runtimeBindingId,
+          sourceWaMsgId,
+          targetWaMessageId: target.id,
+          targetWaMsgId,
+          eventKind: input.eventKind,
+          actorWid: actorWid || null,
+          payloadJson,
+          occurredAt: input.occurredAt,
+          receivedAt: input.receivedAt ?? null,
+          receiptOrderingReviewRequired,
+          removed: input.removed === true
+        },
+        update: {
+          actorWid: existing?.actorWid || actorWid || null,
+          payloadJson,
+          occurredAt: existing && existing.occurredAt.getTime() < input.occurredAt.getTime()
+            ? existing.occurredAt
+            : input.occurredAt,
+          receivedAt: existing?.receivedAt ?? input.receivedAt ?? null,
+          receiptOrderingReviewRequired,
+          removed: retainExistingObservation && existing ? existing.removed : input.removed === true
+        },
+        select: { id: true }
+      });
+      return {
+        archived: true as const,
+        eventId: event.id,
+        sourceWaMsgId,
+        targetWaMsgId
+      };
+    });
+  }
+
+  async search(input: ChatArchiveSearchInput): Promise<ChatArchiveSearchResult[]> {
+    const where = await this.searchWhere(input);
+    if (!where) {
+      return [];
+    }
+
+    const rows = await this.db.waMessageSearchDocument.findMany({
+      where,
+      include: archiveRowInclude(),
+      orderBy: {
+        timestamp: 'desc'
+      },
+      take: clampLimit(input.limit)
+    });
+
+    return this.withAuthorIdentities(rows.map(toSearchResult), stateAsOf(input.until, input.now));
+  }
+
+  async searchHitCounts(input: ChatArchiveSearchInput): Promise<ChatArchiveSearchHitCount[]> {
+    const where = await this.searchWhere(input);
+    if (!where) {
+      return [];
+    }
+    const rows = await this.db.waMessageSearchDocument.groupBy({
+      by: ['chatId'],
+      where,
+      _count: { chatId: true },
+      orderBy: { chatId: 'asc' }
+    });
+    return rows.map((row) => ({
+      chatId: row.chatId,
+      count: row._count.chatId
+    }));
+  }
+
+  /** Visible, retained message counts with the same filters as the reader. */
+  async messageCountsByChat(input: ChatArchiveListMessagesInput = {}): Promise<ChatArchiveSearchHitCount[]> {
+    const where = await this.messageListWhere(input, { excludeHidden: true });
+    if (!where) return [];
+    const rows = await this.db.waMessageSearchDocument.groupBy({
+      by: ['chatId'], where, _count: { chatId: true }, orderBy: { chatId: 'asc' }
+    });
+    return rows.map(row => ({ chatId: row.chatId, count: row._count.chatId }));
+  }
+
+  private async sensitiveMessageExclusion(): Promise<Prisma.WaMessageSearchDocumentWhereInput> {
+    const suppressed = await this.sensitiveMessages.suppressedProviderIds();
+    if (suppressed.size === 0) return {};
+    return { message: { is: { NOT: { OR: [...suppressed].flatMap(providerMessageId => [
+      { waMsgId: { contains: providerMessageId } },
+      { reply: { is: { targetWaMsgId: { contains: providerMessageId } } } }
+    ]) } } } };
+  }
+
+  private async searchWhere(
+    input: ChatArchiveSearchInput
+  ): Promise<Prisma.WaMessageSearchDocumentWhereInput | null> {
+    const query = normalizeBodyText(input.query);
+    if (!query) {
+      return null;
+    }
+    const chatIdFilter = await this.resolveSearchChatIds(input);
+    if (chatIdFilter.kind === 'none') {
+      return null;
+    }
+    const communityRootExclusion = await this.communityRootGroupSearchPredicate(input);
+    return {
+      runtimeBindingId: this.runtimeBindingId,
+      redactedAt: null,
+      AND: [
+        searchPredicate(query, input.mode ?? 'literal'),
+        communityRootExclusion,
+        expirationPredicate(input),
+        await this.sensitiveMessageExclusion(),
+        ...(chatIdFilter.kind === 'some' ? [{ chatId: { in: chatIdFilter.chatIds } }] : []),
+        ...(input.authorWid ? [{ authorWid: input.authorWid }] : []),
+        ...(input.mentionedWid ? [{ mentions: { some: { mentionedWid: input.mentionedWid } } }] : []),
+        ...(input.since ? [{ timestamp: { gte: input.since } }] : []),
+        ...(input.until ? [{ timestamp: { lt: input.until } }] : [])
+      ]
+    };
+  }
+
+  async listMessages(input: ChatArchiveListMessagesInput = {}): Promise<ChatArchiveSearchResult[]> {
+    const where = await this.messageListWhere(input);
+    if (!where) {
+      return [];
+    }
+
+    const rows = await this.db.waMessageSearchDocument.findMany({
+      where,
+      include: archiveRowInclude(),
+      orderBy: [
+        { timestamp: input.order ?? 'asc' },
+        { id: input.order ?? 'asc' }
+      ],
+      ...(input.limit !== undefined ? { take: clampMessageListLimit(input.limit) } : {})
+    });
+
+    return this.withAuthorIdentities(rows.map(toSearchResult), stateAsOf(input.until, input.now));
+  }
+
+  async listMessagePage(input: ChatArchiveMessagePageInput = {}): Promise<ChatArchiveMessagePage> {
+    const order = input.order ?? 'desc';
+    const filterHash = messagePageFilterHash(this.runtimeBindingId, input, order);
+    const cursor = input.cursor ? decodeMessagePageCursor(input.cursor) : undefined;
+    if (cursor && (cursor.filterHash !== filterHash || cursor.order !== order)) {
+      throw new ChatArchiveMessagePageCursorError();
+    }
+    const snapshotAt = cursor?.snapshotAt ?? validPageDate(input.now ?? new Date(), 'snapshot');
+    const where = await this.messageListWhere({
+      ...input,
+      includeTimelineEventTargets: false,
+      now: snapshotAt
+    }, { excludeHidden: true });
+    const pageSize = normalizeMessagePageLimit(input.pageSize);
+    if (!where) {
+      return emptyMessagePage(snapshotAt, pageSize);
+    }
+
+    const bodyPreviewCharacters = normalizeMessagePageBodyPreviewCharacters(input.bodyPreviewCharacters);
+    const maxResponseBytes = normalizeMessagePageMaxResponseBytes(input.maxResponseBytes);
+    const direction = cursor?.direction ?? 'forward';
+    const queryOrder = direction === 'backward' ? reversePageOrder(order) : order;
+    const rows = await this.db.waMessageSearchDocument.findMany({
+      where: {
+        AND: [
+          where,
+          { firstArchivedAt: { lte: snapshotAt } },
+          ...(cursor ? [messagePageSeekPredicate(cursor, order)] : [])
+        ]
+      },
+      select: archiveMessagePageRowSelect(),
+      orderBy: [
+        { paginationTimestamp: queryOrder },
+        { id: queryOrder }
+      ],
+      take: pageSize + 1
+    });
+    const candidateRows = rows.slice(0, pageSize);
+    const candidateItems = await this.withPageAuthorIdentities(
+      candidateRows.map((row) => toMessagePageItem(row, bodyPreviewCharacters))
+    );
+    const boundedItems = boundMessagePageItems(candidateItems, maxResponseBytes);
+    const includedCount = boundedItems.length;
+    const byteLimitReached = includedCount < candidateItems.length;
+    const hasMoreInQueryDirection = rows.length > includedCount;
+    const outputRows = candidateRows.slice(0, includedCount);
+    const messages = direction === 'backward' ? [...boundedItems].reverse() : boundedItems;
+    const orderedRows = direction === 'backward' ? [...outputRows].reverse() : outputRows;
+    const hasPrevious = direction === 'backward' ? hasMoreInQueryDirection : Boolean(cursor);
+    const hasNext = direction === 'backward' ? Boolean(cursor) : hasMoreInQueryDirection;
+    const firstRow = orderedRows[0];
+    const lastRow = orderedRows.at(-1);
+
+    return {
+      items: messages,
+      pageInfo: {
+        pageSize,
+        returnedCount: messages.length,
+        asOf: snapshotAt,
+        hasNextPage: hasNext,
+        nextCursor: hasNext && lastRow
+          ? encodeMessagePageCursor(lastRow, snapshotAt, filterHash, order, 'forward')
+          : null,
+        hasPreviousPage: hasPrevious,
+        previousCursor: hasPrevious && firstRow
+          ? encodeMessagePageCursor(firstRow, snapshotAt, filterHash, order, 'backward')
+          : null,
+        byteLimitReached
+      }
+    };
+  }
+
+  async getMessageDetail(input: ChatArchiveMessageDetailInput): Promise<ChatArchiveSearchResult | null> {
+    const chatId = input.chatId.trim();
+    const searchDocumentId = input.searchDocumentId?.trim();
+    const waMsgId = input.waMsgId?.trim();
+    if (!chatId || Boolean(searchDocumentId) === Boolean(waMsgId)) {
+      throw new TypeError('Chat archive message detail requires a chat ID and exactly one message identifier.');
+    }
+    const where = await this.messageListWhere({
+      chatId,
+      includeExpired: input.includeExpired,
+      includeCommunityRootGroups: input.includeCommunityRootGroups,
+      now: input.now
+    }, { excludeHidden: true });
+    if (!where) {
+      return null;
+    }
+    const row = await this.db.waMessageSearchDocument.findFirst({
+      where: {
+        AND: [
+          where,
+          ...(searchDocumentId ? [{ id: searchDocumentId }] : []),
+          ...(waMsgId ? [{ message: { is: { waMsgId } } }] : [])
+        ]
+      },
+      include: archiveRowInclude()
+    });
+    if (!row) {
+      return null;
+    }
+    const [result] = await this.withAuthorIdentities([toSearchResult(row)], input.stateAsOf ?? input.now ?? new Date());
+    return result ?? null;
+  }
+
+  /** Project one bounded page with the same visibility rules as individual details. */
+  async getMessageDetails(input: ChatArchiveMessageDetailFilter & { searchDocumentIds: string[] }): Promise<ChatArchiveSearchResult[]> {
+    const chatId = input.chatId.trim();
+    const ids = uniqueStrings(input.searchDocumentIds);
+    if (!chatId || input.searchDocumentIds.length > 100) throw new TypeError('Archive detail pages require one chat and at most 100 message IDs.');
+    if (!ids.length) return [];
+    const where = await this.messageListWhere({ chatId, includeExpired: input.includeExpired,
+      includeCommunityRootGroups: input.includeCommunityRootGroups, now: input.now }, { excludeHidden: true });
+    if (!where) return [];
+    const rows = await this.db.waMessageSearchDocument.findMany({
+      where: { AND: [where, { id: { in: ids } }] }, include: archiveRowInclude()
+    });
+    return this.withAuthorIdentities(rows.map(toSearchResult), input.stateAsOf ?? input.now ?? new Date());
+  }
+
+  private async messageListWhere(
+    input: ChatArchiveListMessagesInput,
+    options: { excludeHidden?: boolean | undefined } = {}
+  ): Promise<Prisma.WaMessageSearchDocumentWhereInput | null> {
+    const requestedChatIds = [
+      ...(input.chatId ? [input.chatId] : []),
+      ...(input.chatIds ?? [])
+    ];
+    const chatIdFilter = await this.resolveSearchChatIds({
+      query: '*',
+      ...(input.chatId !== undefined || input.chatIds !== undefined
+        ? { chatIds: requestedChatIds }
+        : {}),
+      includeCommunityRootGroups: input.includeCommunityRootGroups
+    });
+    if (chatIdFilter.kind === 'none') {
+      return null;
+    }
+    const communityRootExclusion = await this.communityRootGroupSearchPredicate(input);
+    const timelineTargetWaMsgIds = input.includeTimelineEventTargets
+      ? await this.timelineEventTargetWaMsgIds(input)
+      : [];
+    const timestampWindow = {
+      ...(input.since ? { gte: input.since } : {}),
+      ...(input.until ? { lt: input.until } : {})
+    };
+    const query = normalizeBodyText(input.query ?? '');
+    const authorWid = input.authorWid?.trim();
+    const mentionedWid = input.mentionedWid?.trim();
+
+    return {
+      runtimeBindingId: this.runtimeBindingId,
+      redactedAt: null,
+      AND: [
+        communityRootExclusion,
+        expirationPredicate(input),
+        await this.sensitiveMessageExclusion(),
+        ...(options.excludeHidden === true || input.excludeHidden === true
+          ? [{
+              message: {
+                is: {
+                  archiveDisposition: {
+                    notIn: ['technical_hidden', 'unsupported_diagnostic']
+                  }
+                }
+              }
+            }]
+          : []),
+        ...(query ? [searchPredicate(query, input.mode ?? 'literal')] : []),
+        ...(chatIdFilter.kind === 'some' ? [{ chatId: { in: chatIdFilter.chatIds } }] : []),
+        ...(authorWid ? [{ authorWid }] : []),
+        ...(mentionedWid ? [{ mentions: { some: { mentionedWid } } }] : []),
+        ...(input.fromMe !== undefined ? [{ fromMe: input.fromMe }] : []),
+        ...(input.hasText === true ? [{ bodyText: { not: '' } }] : []),
+        ...(input.excludeCommandLike === true ? [{ NOT: { bodyText: { startsWith: '/' } } }] : []),
+        ...(Object.keys(timestampWindow).length > 0
+          ? timelineTargetWaMsgIds.length > 0
+            ? [{
+                OR: [
+                  { timestamp: timestampWindow },
+                  { message: { waMsgId: { in: timelineTargetWaMsgIds } } }
+                ]
+              }]
+            : [{ timestamp: timestampWindow }]
+          : [])
+      ]
+    };
+  }
+
+  private async timelineEventTargetWaMsgIds(input: ChatArchiveListMessagesInput): Promise<string[]> {
+    if (!input.since && !input.until) {
+      return [];
+    }
+    const eventWindow = {
+      ...(input.since ? { gte: input.since } : {}),
+      ...(input.until ? { lt: input.until } : {})
+    };
+    const db = this.db as unknown as {
+      waObjectStateEvent?: {
+        findMany(args: unknown): Promise<Array<{ targetWaMsgId: string }>>;
+      };
+      waMessageReaction?: {
+        findMany(args: unknown): Promise<Array<{ targetWaMsgId: string }>>;
+      };
+    };
+    const [stateEvents, reactions] = await Promise.all([
+      db.waObjectStateEvent?.findMany
+        ? db.waObjectStateEvent.findMany({
+            where: {
+              runtimeBindingId: this.runtimeBindingId,
+              occurredAt: eventWindow
+            },
+            select: { targetWaMsgId: true },
+            distinct: ['targetWaMsgId']
+          }).catch(() => [])
+        : Promise.resolve([]),
+      db.waMessageReaction?.findMany
+        ? db.waMessageReaction.findMany({
+            where: {
+              runtimeBindingId: this.runtimeBindingId,
+              reactedAt: eventWindow
+            },
+            select: { targetWaMsgId: true },
+            distinct: ['targetWaMsgId']
+          }).catch(() => [])
+        : Promise.resolve([])
+    ]);
+    return uniqueStrings([
+      ...stateEvents.map((event) => event.targetWaMsgId),
+      ...reactions.map((reaction) => reaction.targetWaMsgId)
+    ]);
+  }
+
+  async countMessages(input: ChatArchiveListMessagesInput = {}): Promise<number> {
+    const where = await this.messageListWhere(input, { excludeHidden: true });
+    if (!where) {
+      return 0;
+    }
+
+    return this.db.waMessageSearchDocument.count({ where });
+  }
+
+  async measureMessages(
+    input: ChatArchiveListMessagesInput = {}
+  ): Promise<ChatArchiveMessageSelectionMetrics> {
+    const where = await this.messageListWhere(input, { excludeHidden: true });
+    if (!where) {
+      return { messageCount: 0, bodyCharacterCount: 0 };
+    }
+    const aggregate = await this.db.waMessageSearchDocument.aggregate({
+      where,
+      _count: { _all: true },
+      _sum: { bodyLength: true }
+    });
+    return {
+      messageCount: aggregate._count._all,
+      bodyCharacterCount: aggregate._sum.bodyLength ?? 0
+    };
+  }
+
+  async summarizeMessageTypes(input: ChatArchiveListMessagesInput = {}): Promise<ChatArchiveMessageTypeSummary> {
+    const where = await this.messageListWhere(input);
+    if (!where) {
+      return {
+        messageCount: 0,
+        messageTypeCounts: {},
+        placeholderMessageTypeCounts: {}
+      };
+    }
+
+    const [rows, placeholderRows] = await Promise.all([
+      this.db.waMessageSearchDocument.groupBy({
+        by: ['messageType'],
+        where,
+        _count: { _all: true }
+      }),
+      this.db.waMessageSearchDocument.groupBy({
+        by: ['messageType'],
+        where: {
+          AND: [
+            where,
+            {
+              message: {
+                is: {
+                  archiveDisposition: {
+                    in: ['technical_hidden', 'unsupported_diagnostic']
+                  }
+                }
+              }
+            }
+          ]
+        },
+        _count: { _all: true }
+      })
+    ]);
+    const messageTypeCounts = Object.fromEntries(rows.map((row) => [row.messageType, row._count._all]));
+    return {
+      messageCount: Object.values(messageTypeCounts).reduce((sum, count) => sum + count, 0),
+      messageTypeCounts,
+      placeholderMessageTypeCounts: Object.fromEntries(
+        placeholderRows.map((row) => [row.messageType, row._count._all])
+      )
+    };
+  }
+
+  async summarizeDiagnostics(limit = 20): Promise<ChatArchiveDiagnosticSummary> {
+    const where: Prisma.WaMessageWhereInput = {
+      runtimeBindingId: this.runtimeBindingId,
+      archiveDisposition: { in: ['technical_hidden', 'unsupported_diagnostic'] }
+    };
+    const recentLimit = Math.min(Math.max(Math.trunc(limit) || 20, 1), 100);
+    const [total, dispositionRows, reasonRows, typeRows, window, recentRows] = await Promise.all([
+      this.db.waMessage.count({ where }),
+      this.db.waMessage.groupBy({
+        by: ['archiveDisposition'],
+        where,
+        _count: { _all: true }
+      }),
+      this.db.waMessage.groupBy({
+        by: ['archiveDiagnosticType'],
+        where,
+        _count: { _all: true }
+      }),
+      this.db.waMessage.groupBy({
+        by: ['messageType'],
+        where,
+        _count: { _all: true }
+      }),
+      this.db.waMessage.aggregate({
+        where,
+        _min: { timestamp: true },
+        _max: { timestamp: true }
+      }),
+      this.db.waMessage.findMany({
+        where,
+        orderBy: { timestamp: 'desc' },
+        take: recentLimit,
+        select: {
+          waMsgId: true,
+          chatId: true,
+          timestamp: true,
+          messageType: true,
+          archiveDisposition: true,
+          archiveDiagnosticType: true,
+          transportProviderId: true,
+          archiveObservationKind: true,
+          archiveSourceEventId: true,
+          archiveDetectedObjectTypes: true
+        }
+      })
+    ]);
+    const chatIds = uniqueStrings(recentRows.map((row) => row.chatId));
+    const chats = chatIds.length > 0
+      ? await this.db.waChat.findMany({
+          where: {
+            runtimeBindingId: this.runtimeBindingId,
+            chatId: { in: chatIds }
+          },
+          select: { chatId: true, displayName: true }
+        })
+      : [];
+    const chatNames = new Map(chats.map((chat) => [chat.chatId, chat.displayName]));
+    return {
+      total,
+      byDisposition: Object.fromEntries(
+        dispositionRows.map((row) => [row.archiveDisposition, row._count._all])
+      ),
+      byReason: Object.fromEntries(
+        reasonRows.map((row) => [row.archiveDiagnosticType ?? 'unspecified', row._count._all])
+      ),
+      byMessageType: Object.fromEntries(
+        typeRows.map((row) => [row.messageType, row._count._all])
+      ),
+      ...(window._min.timestamp ? { firstSeenAt: window._min.timestamp } : {}),
+      ...(window._max.timestamp ? { lastSeenAt: window._max.timestamp } : {}),
+      recent: recentRows.map((row) => ({
+        waMsgId: row.waMsgId,
+        chatId: row.chatId,
+        chatDisplayName: chatNames.get(row.chatId),
+        timestamp: row.timestamp,
+        messageType: row.messageType,
+        disposition: parseArchiveDisposition(row.archiveDisposition) as ChatArchiveDiagnosticRecord['disposition'],
+        reason: row.archiveDiagnosticType,
+        providerId: row.transportProviderId,
+        observationKind: row.archiveObservationKind,
+        sourceEventId: row.archiveSourceEventId,
+        detectedObjectTypes: parseArchiveDetectedObjectTypes(row.archiveDetectedObjectTypes)
+      }))
+    };
+  }
+
+  async listChats(input: {
+    chatIds?: string[] | undefined;
+    includeExpired?: boolean | undefined;
+    includeCommunityRootGroups?: boolean | undefined;
+    now?: Date | undefined;
+  } = {}): Promise<ChatArchiveChatSummary[]> {
+    const requestedChatIds = uniqueStrings(input.chatIds ?? []);
+    if (input.chatIds !== undefined && requestedChatIds.length === 0) {
+      return [];
+    }
+    const where: Prisma.WaMessageSearchDocumentWhereInput = {
+      runtimeBindingId: this.runtimeBindingId,
+      redactedAt: null,
+      AND: [
+        expirationPredicate(input),
+        await this.sensitiveMessageExclusion(),
+        ...(requestedChatIds.length > 0 ? [{ chatId: { in: requestedChatIds } }] : [])
+      ]
+    };
+    const grouped = await this.db.waMessageSearchDocument.groupBy({
+      by: ['chatId'],
+      where,
+      _count: { _all: true },
+      _min: { timestamp: true },
+      _max: { timestamp: true }
+    });
+    const counts = new Map(grouped.map((row) => [row.chatId, row]));
+    const chatIds = grouped.map((row) => row.chatId);
+    if (chatIds.length === 0) {
+      return [];
+    }
+    const chats = await this.db.waChat.findMany({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        chatId: { in: chatIds }
+      },
+      include: {
+        group: {
+          include: {
+            communityMetadata: true
+          }
+        }
+      }
+    });
+    const visibleChats = input.includeCommunityRootGroups === true
+      ? chats
+      : await this.excludeCommunityRootGroupChats(chats);
+    const communityChatIds = uniqueStrings(visibleChats
+      .map((chat) => chat.group?.communityMetadata?.linkedParentChatId ?? '')
+      .filter(Boolean));
+    const communities = communityChatIds.length > 0
+      ? await this.db.groupRegistry.findMany({
+        where: {
+          runtimeBindingId: this.runtimeBindingId,
+          chatId: { in: communityChatIds }
+        },
+        select: { chatId: true, displayName: true }
+      })
+      : [];
+    const communitiesByChatId = new Map(communities.map((group) => [group.chatId, group.displayName]));
+    const privateDisplayNames = await this.privateChatDisplayNames(visibleChats
+      .filter((chat) => chat.context === PrismaChatContext.PRIVATE)
+      .map((chat) => chat.chatId));
+    return visibleChats.map((chat) => {
+      const count = counts.get(chat.chatId);
+      const communityChatId = chat.group?.communityMetadata?.linkedParentChatId ?? null;
+      const chatDisplayName = archiveChatDisplayName(chat.displayName, chat.chatId)
+        ?? archiveChatDisplayName(chat.group?.displayName, chat.chatId)
+        ?? privateDisplayNames.get(chat.chatId);
+      const context = (chat.context === PrismaChatContext.GROUP ? 'group' : 'private') as ChatContext;
+      return {
+        chatId: chat.chatId,
+        ...(chatDisplayName ? { chatDisplayName } : {}),
+        ...(context === 'group' && chatDisplayName ? { groupDisplayName: chatDisplayName } : {}),
+        context,
+        groupId: chat.groupId,
+        enrollmentStatus: chat.group?.enrollmentStatus ?? null,
+        communityChatId,
+        communityDisplayName: communityChatId ? communitiesByChatId.get(communityChatId) ?? null : null,
+        archivedMessageCount: count?._count._all ?? 0,
+        firstMessageAt: count?._min.timestamp ?? null,
+        lastMessageAt: count?._max.timestamp ?? null,
+        retired: chat.group?.enrollmentStatus === EnrollmentStatus.LEFT
+      };
+    }).sort((left, right) =>
+      (left.communityDisplayName ?? '').localeCompare(right.communityDisplayName ?? '') ||
+      (left.chatDisplayName ?? left.groupDisplayName ?? left.chatId).localeCompare(right.chatDisplayName ?? right.groupDisplayName ?? right.chatId) ||
+      left.chatId.localeCompare(right.chatId)
+    );
+  }
+
+  async listGroupContexts(): Promise<ChatArchiveGroupContext[]> {
+    const groups = await this.db.groupRegistry.findMany({
+      where: {
+        runtimeBindingId: this.runtimeBindingId
+      },
+      select: {
+        id: true,
+        chatId: true,
+        displayName: true,
+        enrollmentStatus: true,
+        communityMetadata: {
+          select: {
+            linkedParentChatId: true,
+            isCommunity: true
+          }
+        },
+        scopes: {
+          select: {
+            scopeId: true
+          }
+        }
+      },
+      orderBy: [
+        { displayName: 'asc' },
+        { chatId: 'asc' }
+      ]
+    });
+    return Promise.all(groups.map((group) => this.groupContextFromRecord(group)));
+  }
+
+  async resolveGroupContext(chatIdOrGroupId: string): Promise<ChatArchiveGroupContext | null> {
+    const selector = chatIdOrGroupId.trim();
+    if (!selector) {
+      return null;
+    }
+    const group = await this.db.groupRegistry.findFirst({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        OR: [
+          { chatId: selector },
+          { id: selector }
+        ]
+      },
+      select: {
+        id: true,
+        chatId: true,
+        displayName: true,
+        enrollmentStatus: true,
+        communityMetadata: {
+          select: {
+            linkedParentChatId: true,
+            isCommunity: true
+          }
+        },
+        scopes: {
+          select: {
+            scopeId: true
+          }
+        }
+      }
+    });
+    return group ? this.groupContextFromRecord(group) : null;
+  }
+
+  async redactMessageByWaMsgId(waMsgId: string, redactedAt: Date = new Date()): Promise<ChatArchiveRedactResult> {
+    const message = await this.db.waMessage.findFirst({
+      where: { runtimeBindingId: this.runtimeBindingId, waMsgId },
+      select: {
+        id: true,
+        media: {
+          select: { storageKey: true }
+        },
+        searchDocument: {
+          select: { id: true }
+        }
+      }
+    });
+    if (!message) {
+      return { redacted: false, waMsgId };
+    }
+
+    await this.deleteArchiveShadows({ messageIds: [waMsgId] });
+
+    const storageKeys = (message.media ?? []).flatMap((row) => row.storageKey ? [row.storageKey] : []);
+    const operations: Prisma.PrismaPromise<unknown>[] = [
+      this.db.waMessage.update({
+        where: { id: message.id },
+        data: {
+          payloadJson: Prisma.DbNull
+        }
+      }),
+      this.db.waMessageReply.deleteMany({
+        where: { waMessageId: message.id }
+      }),
+      this.db.waMessageReaction.deleteMany({
+        where: {
+          OR: [
+            { sourceWaMessageId: message.id },
+            { runtimeBindingId: this.runtimeBindingId, targetWaMsgId: waMsgId }
+          ]
+        }
+      }),
+      this.db.waObjectStateEvent.deleteMany({
+        where: {
+          runtimeBindingId: this.runtimeBindingId,
+          targetWaMessageId: message.id
+        }
+      }),
+      this.db.waMessageMedia.updateMany({
+        where: { waMessageId: message.id },
+        data: {
+          storageKey: null,
+          redactedAt
+        }
+      })
+    ];
+
+    if (message.searchDocument) {
+      operations.push(
+        this.db.waMessageMention.deleteMany({
+          where: { searchDocumentId: message.searchDocument.id }
+        }),
+        this.db.waMessageSearchDocument.update({
+          where: { waMessageId: message.id },
+          data: {
+            bodyText: '',
+            searchText: '',
+            bodyLength: 0,
+            redactedAt
+          }
+        })
+      );
+    }
+
+    await this.db.$transaction(operations);
+    await Promise.all(storageKeys.map((key) => this.mediaStore.delete(key)));
+
+    return { redacted: true, waMsgId };
+  }
+
+  async deleteChat(chatId: string): Promise<ChatArchiveDeleteResult> {
+    await this.deleteArchiveShadows({ chatIds: [chatId] });
+    const media = await this.db.waMessageMedia.findMany({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        message: {
+          chatId
+        }
+      },
+      select: {
+        id: true,
+        storageKey: true
+      }
+    });
+    const storageKeys = uniqueStrings(media.flatMap((row) => row.storageKey ? [row.storageKey] : []));
+    const deleted = await this.db.$transaction(async (tx) => {
+      const messages = await tx.waMessage.deleteMany({
+        where: {
+          runtimeBindingId: this.runtimeBindingId,
+          chatId
+        }
+      });
+      const chat = await tx.waChat.deleteMany({
+        where: {
+          runtimeBindingId: this.runtimeBindingId,
+          chatId
+        }
+      });
+      return {
+        messages: messages.count,
+        chat: chat.count
+      };
+    });
+    await Promise.all(storageKeys.map((key) => this.mediaStore.delete(key)));
+    return {
+      chatId,
+      deletedMessages: deleted.messages,
+      deletedMedia: media.length,
+      deletedChat: deleted.chat > 0
+    };
+  }
+
+  async pruneExpired(now: Date = new Date(), limit: number = 1000): Promise<number> {
+    const expired = await this.db.waMessageSearchDocument.findMany({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        expiresAt: {
+          lte: now
+        }
+      },
+      select: {
+        id: true,
+        waMessageId: true,
+        message: { select: { waMsgId: true } }
+      },
+      take: clampPositiveInt(limit, 1000, 5000)
+    });
+    let deletedSearchDocuments = 0;
+    if (expired.length > 0) {
+      const expiredMessageIds = expired.map((row) => row.waMessageId);
+      const expiredWaMsgIds = expired.map((row) => row.message.waMsgId);
+      await this.deleteArchiveShadowsInMessageBatches(expiredWaMsgIds);
+      const redacted = await this.db.$transaction(async (tx) => {
+        await tx.waObjectStateEvent.deleteMany({
+          where: {
+            runtimeBindingId: this.runtimeBindingId,
+            targetWaMessageId: { in: expiredMessageIds }
+          }
+        });
+        await tx.waMessage.updateMany({
+          where: {
+            runtimeBindingId: this.runtimeBindingId,
+            id: { in: expiredMessageIds }
+          },
+          data: { payloadJson: Prisma.DbNull }
+        });
+        await tx.waMessageMention.deleteMany({
+          where: {
+            searchDocumentId: { in: expired.map((row) => row.id) }
+          }
+        });
+        await tx.waMessageReply.deleteMany({
+          where: { waMessageId: { in: expiredMessageIds } }
+        });
+        await tx.waMessageReaction.deleteMany({
+          where: {
+            OR: [
+              { sourceWaMessageId: { in: expiredMessageIds } },
+              {
+                runtimeBindingId: this.runtimeBindingId,
+                targetWaMsgId: { in: expiredWaMsgIds }
+              }
+            ]
+          }
+        });
+        return tx.waMessageSearchDocument.updateMany({
+          where: {
+            id: { in: expired.map((row) => row.id) }
+          },
+          data: {
+            bodyText: '',
+            searchText: '',
+            bodyLength: 0,
+            redactedAt: now
+          }
+        });
+      });
+      deletedSearchDocuments = redacted.count;
+    }
+    const mediaPruned = await this.pruneExpiredMedia(now, limit);
+    return deletedSearchDocuments + mediaPruned;
+  }
+
+  private async deleteArchiveShadowsInMessageBatches(messageIds: string[]): Promise<void> {
+    for (let offset = 0; offset < messageIds.length; offset += 1000) {
+      await this.deleteArchiveShadows({ messageIds: messageIds.slice(offset, offset + 1000) });
+    }
+  }
+
+  private async deleteArchiveShadows(
+    input: { messageIds?: string[] | undefined; chatIds?: string[] | undefined }
+  ): Promise<void> {
+    await this.archiveShadowStore?.deleteArchiveShadows?.(input);
+  }
+
+  async getMediaDownload(mediaId: string, now: Date = new Date()): Promise<ChatArchiveMediaDownload | null> {
+    const row = await this.db.waMessageMedia.findFirst({
+      where: {
+        id: mediaId,
+        runtimeBindingId: this.runtimeBindingId,
+        redactedAt: null,
+        storageKey: { not: null },
+        message: { is: { searchDocument: { is: await this.sensitiveMessageExclusion() } } },
+        OR: [
+          { expiresAt: null },
+          { expiresAt: { gt: now } }
+        ]
+      },
+      include: {
+        message: {
+          select: { chatId: true }
+        }
+      }
+    });
+    if (!row?.storageKey) {
+      return null;
+    }
+    const buffer = await this.mediaStore.read(row.storageKey);
+    if (!buffer) {
+      return null;
+    }
+    return {
+      media: toMediaSummary(row),
+      chatId: row.message.chatId,
+      buffer
+    };
+  }
+
+  async avatarDataUrlsForMessages(
+    messages: ChatArchiveSearchResult[],
+    options: ChatArchiveAvatarLoadOptions = {}
+  ): Promise<ChatArchiveAvatarDataUrls> {
+    const avatarRefs = archiveIdentityAvatarRefs(messages);
+    if (avatarRefs.length === 0) {
+      return new Map();
+    }
+    const maxDataUrlCharacters = options.maxDataUrlCharacters ?? Number.MAX_SAFE_INTEGER;
+    if (!Number.isSafeInteger(maxDataUrlCharacters) || maxDataUrlCharacters < 0) {
+      throw new RangeError('Archive avatar maximum size must be a non-negative safe integer.');
+    }
+    const identityIdByWid = new Map(avatarRefs.map((ref) => [ref.wid, ref.identityId]));
+    const rows = await this.db.waArchiveAvatar.findMany({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        wid: { in: avatarRefs.map((ref) => ref.wid) },
+        storageKey: { not: null },
+        mimeType: { not: null }
+      },
+      select: {
+        wid: true,
+        mimeType: true,
+        storageKey: true
+      },
+      orderBy: { wid: 'asc' }
+    });
+    const rowByWid = new Map(rows.map((row) => [row.wid, row] as const));
+    const candidates = options.prioritizeMessageOrder
+      ? avatarRefs.flatMap(({ identityId, wid }) => {
+          const row = rowByWid.get(wid);
+          return row ? [{ identityId, row }] : [];
+        })
+      : rows.flatMap((row) => {
+          const identityId = identityIdByWid.get(row.wid);
+          return identityId ? [{ identityId, row }] : [];
+        });
+    const avatars = new Map<string, string>();
+    let dataUrlCharacters = 0;
+    for (const { identityId, row } of candidates) {
+      if (dataUrlCharacters >= maxDataUrlCharacters) {
+        break;
+      }
+      if (!row.storageKey || !row.mimeType) {
+        continue;
+      }
+      const buffer = await this.mediaStore.read(row.storageKey);
+      if (buffer) {
+        const dataUrl = `data:${row.mimeType};base64,${buffer.toString('base64')}`;
+        if (dataUrlCharacters + dataUrl.length > maxDataUrlCharacters) {
+          continue;
+        }
+        avatars.set(identityId, dataUrl);
+        dataUrlCharacters += dataUrl.length;
+      }
+    }
+    return avatars;
+  }
+
+  private async refreshArchivedChatAvatars(
+    chatId: string,
+    downloadProfilePicture: (wid: string) => Promise<DownloadedMedia | null>
+  ): Promise<void> {
+    const rows = await this.db.waMessage.findMany({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        chatId
+      },
+      select: {
+        authorWid: true,
+        reply: {
+          select: { targetAuthorWid: true }
+        },
+        reaction: {
+          select: { reactorWid: true }
+        },
+        objectStateEvents: {
+          select: { actorWid: true }
+        },
+        searchDocument: {
+          select: {
+            mentions: {
+              select: { mentionedWid: true }
+            }
+          }
+        }
+      }
+    });
+    const observedWids = uniqueStrings(rows.flatMap((row) => [
+      row.authorWid ?? '',
+      row.reply?.targetAuthorWid ?? '',
+      row.reaction?.reactorWid ?? '',
+      ...(row.objectStateEvents ?? []).map((event) => event.actorWid ?? ''),
+      ...(row.searchDocument?.mentions ?? []).map((mention) => mention.mentionedWid)
+    ]));
+    const identities = observedWids.length > 0
+      ? await this.authorIdentities(observedWids)
+      : new Map<string, ChatArchiveAuthorIdentity>();
+    const identitiesById = new Map(
+      [...identities.values()].map((identity) => [identity.identityId, identity])
+    );
+    const wids = uniqueStrings(
+      [...identitiesById.values()].map((identity) => identity.referenceWid ?? '')
+    );
+    for (let offset = 0; offset < wids.length; offset += ARCHIVE_AVATAR_DOWNLOAD_CONCURRENCY) {
+      await Promise.all(
+        wids
+          .slice(offset, offset + ARCHIVE_AVATAR_DOWNLOAD_CONCURRENCY)
+          .map((wid) => this.refreshAuthorAvatar(wid, downloadProfilePicture))
+      );
+    }
+  }
+
+  private async refreshAuthorAvatar(
+    wid: string,
+    downloadProfilePicture: (wid: string) => Promise<DownloadedMedia | null>,
+    now: Date = new Date()
+  ): Promise<void> {
+    const normalizedWid = wid.trim();
+    if (!normalizedWid) {
+      return;
+    }
+    const existing = await this.db.waArchiveAvatar.findUnique({
+      where: {
+        runtimeBindingId_wid: {
+          runtimeBindingId: this.runtimeBindingId,
+          wid: normalizedWid
+        }
+      },
+      select: {
+        id: true,
+        mimeType: true,
+        sha256: true,
+        storageKey: true,
+        refreshedAt: true
+      }
+    });
+    if (existing && now.getTime() - existing.refreshedAt.getTime() < ARCHIVE_AVATAR_REFRESH_INTERVAL_MS) {
+      return;
+    }
+    const downloaded = await downloadProfilePicture(normalizedWid).catch(() => null);
+    const usable = downloaded
+      && downloaded.buffer.length > 0
+      && downloaded.buffer.length <= MAX_ARCHIVE_AVATAR_BYTES
+      && downloaded.mimeType.startsWith('image/')
+      ? downloaded
+      : null;
+    const avatarId = existing?.id ?? randomUUID();
+    const storageKey = usable
+      ? await this.mediaStore.write({
+          whatsAppAccountId: this.whatsAppAccountId,
+          mediaId: `avatar-${avatarId}`,
+          buffer: usable.buffer
+        })
+      : existing?.storageKey ?? null;
+    const mimeType = usable?.mimeType ?? existing?.mimeType ?? null;
+    const sha256 = usable
+      ? createHash('sha256').update(usable.buffer).digest('hex')
+      : existing?.sha256 ?? null;
+    await this.db.waArchiveAvatar.upsert({
+      where: {
+        runtimeBindingId_wid: {
+          runtimeBindingId: this.runtimeBindingId,
+          wid: normalizedWid
+        }
+      },
+      create: {
+        id: avatarId,
+        runtimeBindingId: this.runtimeBindingId,
+        wid: normalizedWid,
+        mimeType,
+        sha256,
+        storageKey,
+        refreshedAt: now
+      },
+      update: {
+        mimeType,
+        sha256,
+        storageKey,
+        refreshedAt: now
+      }
+    });
+    if (existing?.storageKey && existing.storageKey !== storageKey) {
+      await this.mediaStore.delete(existing.storageKey).catch(() => undefined);
+    }
+  }
+
+  private async prepareMediaArchive(
+    message: NormalizedMessage,
+    downloadMedia: ((messageId: string) => Promise<DownloadedMedia | null>) | undefined
+  ): Promise<ArchiveMediaPlan | null> {
+    const metadata = message.media ?? (message.mediaMimeType ? { mimeType: message.mediaMimeType } : undefined);
+    if (!message.hasMedia && !metadata) {
+      return null;
+    }
+
+    if (metadata?.sizeBytes !== undefined && metadata.sizeBytes > MAX_STORED_MEDIA_BYTES) {
+      return metadataOnlyMediaPlan(metadata);
+    }
+
+    const downloaded = downloadMedia ? await downloadMedia(message.id).catch(() => null) : null;
+    if (!downloaded) {
+      return metadata ? metadataOnlyMediaPlan(metadata) : null;
+    }
+
+    const sizeBytes = downloaded.buffer.length;
+    const sha256 = createHash('sha256').update(downloaded.buffer).digest('hex');
+    const media = {
+      filename: sanitizeFilename(downloaded.filename ?? metadata?.filename ?? `${message.id}.bin`),
+      mimeType: downloaded.mimeType ?? metadata?.mimeType,
+      sizeBytes,
+      sha256
+    };
+
+    if (sizeBytes > MAX_STORED_MEDIA_BYTES) {
+      return {
+        id: randomUUID(),
+        ...media,
+        retentionClass: 'METADATA_ONLY'
+      };
+    }
+
+    const expiresAt = resolveMediaExpiresAt(message.timestamp, sizeBytes);
+    return {
+      id: randomUUID(),
+      ...media,
+      retentionClass: expiresAt ? 'BULKY_90_DAYS' : 'INDEFINITE',
+      ...(expiresAt ? { expiresAt } : {}),
+      buffer: downloaded.buffer
+    };
+  }
+
+  private async pruneExpiredMedia(now: Date, limit: number): Promise<number> {
+    const expired = await this.db.waMessageMedia.findMany({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        redactedAt: null,
+        storageKey: { not: null },
+        expiresAt: { lte: now }
+      },
+      select: {
+        id: true,
+        storageKey: true
+      },
+      take: clampPositiveInt(limit, 1000, 5000)
+    });
+    if (expired.length === 0) {
+      return 0;
+    }
+    await this.db.waMessageMedia.updateMany({
+      where: {
+        id: { in: expired.map((row) => row.id) }
+      },
+      data: {
+        storageKey: null,
+        redactedAt: now
+      }
+    });
+    await Promise.all(expired.flatMap((row) => row.storageKey ? [this.mediaStore.delete(row.storageKey)] : []));
+    return expired.length;
+  }
+
+  private async resolveEligibleGroup(
+    chatId: string,
+    options: {
+      requireManagedGroup: boolean;
+      allowUnknownGroup?: boolean | undefined;
+      requireScope: boolean;
+      boundScopeIds: string[];
+      archiveAllManagedGroups?: boolean | undefined;
+    }
+  ): Promise<EligibleGroupResolution> {
+    const group = await this.db.groupRegistry.findUnique({
+      where: this.groupChatWhere(chatId),
+      select: {
+        id: true,
+        chatId: true,
+        displayName: true,
+        enrollmentStatus: true,
+        communityMetadata: {
+          select: {
+            linkedParentChatId: true,
+            isCommunity: true
+          }
+        },
+        scopes: {
+          select: {
+            scopeId: true
+          }
+        }
+      }
+    });
+    if (options.requireManagedGroup && (!group || group.enrollmentStatus !== EnrollmentStatus.ENROLLED)) {
+      return { eligible: false, reason: 'unmanaged-group' };
+    }
+    if (!group) {
+      if (options.allowUnknownGroup === true) {
+        return {
+          eligible: true,
+          scopeIds: [],
+          matchedScopeIds: []
+        };
+      }
+      return { eligible: false, reason: 'unbound-scope' };
+    }
+    if (await this.isCommunityRootGroup(group.chatId, group.communityMetadata)) {
+      return { eligible: false, reason: 'community-root-group' };
+    }
+    const groupScopeIds = uniqueStrings(group.scopes.map((scope) => scope.scopeId));
+    if (options.requireScope && groupScopeIds.length === 0) {
+      return { eligible: false, reason: 'unmanaged-group' };
+    }
+    const directlyMatchedScopeIds = orderedIntersection(groupScopeIds, options.boundScopeIds);
+    if (directlyMatchedScopeIds.length > 0) {
+      const displayName = archiveChatDisplayName(group.displayName, group.chatId);
+      return {
+        eligible: true,
+        groupId: group.id,
+        ...(displayName ? { displayName } : {}),
+        scopeIds: groupScopeIds,
+        matchedScopeIds: directlyMatchedScopeIds
+      };
+    }
+    const effectiveScopeIds = groupScopeIds.length > 0 ? await this.resolveEffectiveScopeIds(groupScopeIds) : [];
+    const matchedScopeIds = orderedIntersection(effectiveScopeIds, options.boundScopeIds);
+    if (matchedScopeIds.length === 0) {
+      if (options.archiveAllManagedGroups) {
+        const displayName = archiveChatDisplayName(group.displayName, group.chatId);
+        return {
+          eligible: true,
+          groupId: group.id,
+          ...(displayName ? { displayName } : {}),
+          scopeIds: effectiveScopeIds,
+          matchedScopeIds: effectiveScopeIds
+        };
+      }
+      return { eligible: false, reason: 'unbound-scope' };
+    }
+    const displayName = archiveChatDisplayName(group.displayName, group.chatId);
+    return {
+      eligible: true,
+      groupId: group.id,
+      ...(displayName ? { displayName } : {}),
+      scopeIds: effectiveScopeIds,
+      matchedScopeIds
+    };
+  }
+
+  private async privateChatMatchedScopeIds(boundScopeIds: string[]): Promise<string[]> {
+    const globalScopes = await this.db.scope.findMany({
+      where: {
+        id: { in: boundScopeIds },
+        whatsAppAccountId: this.whatsAppAccountId,
+        kind: ScopeKind.GLOBAL
+      },
+      select: { id: true }
+    });
+    return orderedIntersection(globalScopes.map((scope) => scope.id), boundScopeIds);
+  }
+
+  private async resolveEffectiveScopeIds(scopeIds: string[]): Promise<string[]> {
+    const effectiveScopeIds: string[] = [];
+    for (const scopeId of scopeIds) {
+      effectiveScopeIds.push(...(await this.resolveScopeLineage(scopeId)));
+    }
+    return uniqueStrings(effectiveScopeIds);
+  }
+
+  private async resolveScopeLineage(scopeId: string): Promise<string[]> {
+    const lineage: string[] = [];
+    const visited = new Set<string>();
+    let currentScopeId: string | null = scopeId;
+
+    while (currentScopeId) {
+      if (visited.has(currentScopeId)) {
+        throw new Error(`Scope tree cycle detected at ${currentScopeId}`);
+      }
+      visited.add(currentScopeId);
+      const scope: Pick<Scope, 'id' | 'parentScopeId'> | null = await this.db.scope.findFirst({
+        where: { id: currentScopeId, whatsAppAccountId: this.whatsAppAccountId },
+        select: { id: true, parentScopeId: true }
+      });
+      if (!scope) {
+        break;
+      }
+      lineage.unshift(scope.id);
+      currentScopeId = scope.parentScopeId;
+    }
+
+    return lineage;
+  }
+
+  private async resolveGroupId(chatId: string): Promise<string | undefined> {
+    const group = await this.db.groupRegistry.findUnique({
+      where: this.groupChatWhere(chatId),
+      select: { id: true }
+    });
+    return group?.id;
+  }
+
+  private async resolveSearchChatIds(input: ChatArchiveSearchInput): Promise<SearchChatIdFilter> {
+    const requestedChatIds = uniqueStrings(input.chatIds ?? []);
+    const scopeIds = uniqueStrings([
+      ...(input.scopeId ? [input.scopeId] : []),
+      ...(input.scopeIds ?? [])
+    ]);
+    if (scopeIds.length === 0) {
+      if (requestedChatIds.length === 0) {
+        return input.chatIds === undefined ? { kind: 'all' } : { kind: 'none' };
+      }
+      const chatIds = input.includeCommunityRootGroups === true
+        ? requestedChatIds
+        : await this.excludeCommunityRootGroupChatIds(requestedChatIds);
+      return chatIds.length > 0 ? { kind: 'some', chatIds } : { kind: 'none' };
+    }
+
+    const scopeGroups = await this.db.scopeGroup.findMany({
+      where: {
+        scopeId: {
+          in: scopeIds
+        },
+        scope: {
+          whatsAppAccountId: this.whatsAppAccountId
+        },
+        group: {
+          runtimeBindingId: this.runtimeBindingId
+        }
+      },
+      select: {
+        group: {
+          select: {
+            chatId: true
+          }
+        }
+      }
+    });
+    const scopedChatIds = uniqueStrings(scopeGroups.map((scopeGroup) => scopeGroup.group.chatId));
+    const chatIds = requestedChatIds.length > 0
+      ? scopedChatIds.filter((chatId) => requestedChatIds.includes(chatId))
+      : scopedChatIds;
+    const visibleChatIds = input.includeCommunityRootGroups === true
+      ? chatIds
+      : await this.excludeCommunityRootGroupChatIds(chatIds);
+    return visibleChatIds.length > 0 ? { kind: 'some', chatIds: visibleChatIds } : { kind: 'none' };
+  }
+
+  private async communityRootGroupSearchPredicate(input: { includeCommunityRootGroups?: boolean | undefined }): Promise<Prisma.WaMessageSearchDocumentWhereInput> {
+    if (input.includeCommunityRootGroups === true) {
+      return {};
+    }
+    const chatIds = await this.communityRootGroupChatIds();
+    return chatIds.length > 0 ? { chatId: { notIn: chatIds } } : {};
+  }
+
+  private async excludeCommunityRootGroupChats<Chat extends { chatId: string; group?: { communityMetadata?: GroupCommunityMetadataShape | null } | null }>(
+    chats: Chat[]
+  ): Promise<Chat[]> {
+    if (chats.length === 0) {
+      return chats;
+    }
+    const rootChatIds = new Set(await this.communityRootGroupChatIds(chats.map((chat) => chat.chatId)));
+    return chats.filter((chat) => !isCommunityRootMetadata(chat.group?.communityMetadata) && !rootChatIds.has(chat.chatId));
+  }
+
+  private async excludeCommunityRootGroupChatIds(chatIds: string[]): Promise<string[]> {
+    if (chatIds.length === 0) {
+      return [];
+    }
+    const rootChatIds = new Set(await this.communityRootGroupChatIds(chatIds));
+    return chatIds.filter((chatId) => !rootChatIds.has(chatId));
+  }
+
+  private async isCommunityRootGroup(chatId: string, metadata?: GroupCommunityMetadataShape | null | undefined): Promise<boolean> {
+    if (isCommunityRootMetadata(metadata)) {
+      return true;
+    }
+    const rootChatIds = await this.communityRootGroupChatIds([chatId]);
+    return rootChatIds.includes(chatId);
+  }
+
+  private async communityRootGroupChatIds(candidateChatIds?: string[] | undefined): Promise<string[]> {
+    const candidates = candidateChatIds ? uniqueStrings(candidateChatIds) : [];
+    if (candidateChatIds && candidates.length === 0) {
+      return [];
+    }
+    const db = this.db as unknown as {
+      groupRegistry?: {
+        findMany(args: Prisma.GroupRegistryFindManyArgs): Promise<Array<{ chatId: string }>>;
+      };
+      groupCommunityMetadata?: {
+        findMany(args: Prisma.GroupCommunityMetadataFindManyArgs): Promise<Array<{ linkedParentChatId: string | null }>>;
+      };
+    };
+    const [explicitRoots, referencedParents] = await Promise.all([
+      db.groupRegistry?.findMany
+        ? db.groupRegistry.findMany({
+            where: {
+              runtimeBindingId: this.runtimeBindingId,
+              ...(candidates.length > 0 ? { chatId: { in: candidates } } : {}),
+              communityMetadata: {
+                is: {
+                  isCommunity: true
+                }
+              }
+            },
+            select: { chatId: true }
+          }).catch(() => [])
+        : Promise.resolve([]),
+      db.groupCommunityMetadata?.findMany
+        ? db.groupCommunityMetadata.findMany({
+            where: {
+              ...(candidates.length > 0
+                ? { linkedParentChatId: { in: candidates } }
+                : { linkedParentChatId: { not: null } }),
+              group: {
+                runtimeBindingId: this.runtimeBindingId
+              }
+            },
+            select: { linkedParentChatId: true }
+          }).catch(() => [])
+        : Promise.resolve([])
+    ]);
+    const candidateSet = candidates.length > 0 ? new Set(candidates) : null;
+    return uniqueStrings([
+      ...explicitRoots.map((group) => group.chatId),
+      ...referencedParents.flatMap((row) => row.linkedParentChatId ? [row.linkedParentChatId] : [])
+    ]).filter((chatId) => !candidateSet || candidateSet.has(chatId));
+  }
+
+  private async privateChatDisplayNames(chatIds: string[]): Promise<Map<string, string>> {
+    const names = new Map<string, string>();
+    const identities = await this.authorIdentities(uniqueStrings(chatIds));
+    for (const chatId of chatIds) {
+      const displayName = identities.get(chatId)?.displayName;
+      if (displayName) {
+        names.set(chatId, displayName);
+      }
+    }
+    return names;
+  }
+
+  private async withPageAuthorIdentities(
+    items: ChatArchiveMessagePageItem[]
+  ): Promise<ChatArchiveMessagePageItem[]> {
+    const authorWids = uniqueStrings(items.flatMap((item) => item.authorWid ? [item.authorWid] : []));
+    const identitiesByWid = authorWids.length > 0
+      ? await this.authorIdentities(authorWids)
+      : new Map<string, ChatArchiveAuthorIdentity>();
+    return items.map((item) => ({
+      ...item,
+      ...(item.authorWid
+        ? { authorIdentity: requiredAuthorIdentity(identitiesByWid, item.authorWid) }
+        : {})
+    }));
+  }
+
+  private groupChatWhere(chatId: string): Prisma.GroupRegistryWhereUniqueInput {
+    return {
+      runtimeBindingId_chatId: {
+        runtimeBindingId: this.runtimeBindingId,
+        chatId
+      }
+    };
+  }
+
+  private async withAuthorIdentities(
+    results: ChatArchiveSearchResult[],
+    objectStateAsOf: Date = new Date()
+  ): Promise<ChatArchiveSearchResult[]> {
+    const targetMessageIds = uniqueStrings(results.map((result) => result.waMsgId));
+    const [reactions, objectStateRows] = targetMessageIds.length > 0
+      ? await Promise.all([
+        this.db.waMessageReaction.findMany({
+          where: {
+            runtimeBindingId: this.runtimeBindingId,
+            targetWaMsgId: { in: targetMessageIds },
+            removed: false,
+            emoji: { not: '' },
+            reactedAt: { lte: objectStateAsOf }
+          },
+          select: {
+            targetWaMsgId: true,
+            reactorWid: true,
+            emoji: true,
+            removed: true,
+            reactedAt: true,
+            message: {
+              select: { waMsgId: true }
+            }
+          },
+          orderBy: [
+            { reactedAt: 'asc' },
+            { id: 'asc' }
+          ]
+        }),
+        (typeof (this.db as unknown as { waObjectStateEvent?: { findMany?: unknown } }).waObjectStateEvent?.findMany === 'function'
+          ? this.db.waObjectStateEvent.findMany({
+          where: {
+            runtimeBindingId: this.runtimeBindingId,
+            targetWaMsgId: { in: targetMessageIds },
+            occurredAt: { lte: objectStateAsOf }
+          },
+          select: {
+            id: true,
+            sourceWaMsgId: true,
+            targetWaMsgId: true,
+            eventKind: true,
+            actorWid: true,
+            payloadJson: true,
+            occurredAt: true,
+            receivedAt: true,
+            receiptOrderingReviewRequired: true,
+            removed: true
+          },
+          orderBy: [
+            { occurredAt: 'asc' },
+            { id: 'asc' }
+          ]
+          })
+          : Promise.resolve([]))
+      ])
+      : [[], []];
+    const anonymousPollTargets = new Set(results.flatMap((result) =>
+      result.payload?.kind === 'poll' && result.payload.poll.hideParticipantName
+        ? [result.waMsgId]
+        : []
+    ));
+    const reactionWids = reactions.map((reaction) => reaction.reactorWid);
+    const objectStateWids = objectStateRows.flatMap((event) =>
+      event.actorWid && !anonymousPollTargets.has(event.targetWaMsgId) ? [event.actorWid] : []
+    );
+    const identityWids = uniqueStrings(results.flatMap((result) => [
+      result.authorWid ?? '',
+      result.replyTo?.authorWid ?? '',
+      ...result.mentions.map((mention) => mention.wid)
+    ]).concat(reactionWids, objectStateWids));
+    const identitiesByWid = identityWids.length > 0
+      ? await this.authorIdentities(identityWids)
+      : new Map<string, ChatArchiveAuthorIdentity>();
+    const reactionsByTarget = new Map<string, ChatArchiveReaction[]>();
+    for (const reaction of reactions) {
+      const item: ChatArchiveReaction = {
+        sourceMessageId: reaction.message.waMsgId,
+        reactorWid: reaction.reactorWid,
+        reactorIdentity: requiredAuthorIdentity(identitiesByWid, reaction.reactorWid),
+        emoji: reaction.emoji,
+        removed: reaction.removed,
+        timestamp: reaction.reactedAt
+      };
+      reactionsByTarget.set(reaction.targetWaMsgId, [
+        ...(reactionsByTarget.get(reaction.targetWaMsgId) ?? []),
+        item
+      ]);
+    }
+    const objectStateByTarget = new Map<string, ChatArchiveObjectStateEvent[]>();
+    for (const row of objectStateRows) {
+      if (!isObjectStateEventKind(row.eventKind)) {
+        continue;
+      }
+      let payload: ChatArchiveObjectStatePayload;
+      try {
+        payload = parseChatArchiveObjectStatePayload(row.payloadJson);
+      } catch {
+        continue;
+      }
+      const event: ChatArchiveObjectStateEvent = {
+        id: row.id,
+        sourceWaMsgId: row.sourceWaMsgId,
+        targetWaMsgId: row.targetWaMsgId,
+        eventKind: row.eventKind,
+        actorWid: row.actorWid,
+        ...(row.actorWid && !anonymousPollTargets.has(row.targetWaMsgId)
+          ? {
+              actorIdentity: requiredAuthorIdentity(identitiesByWid, row.actorWid)
+            }
+          : {}),
+        payload,
+        occurredAt: row.occurredAt,
+        receivedAt: row.receivedAt,
+        receiptOrderingReviewRequired: row.receiptOrderingReviewRequired,
+        removed: row.removed
+      };
+      objectStateByTarget.set(row.targetWaMsgId, [
+        ...(objectStateByTarget.get(row.targetWaMsgId) ?? []),
+        event
+      ]);
+    }
+    return results.map((result) => {
+      const storedObjectStateEvents = objectStateByTarget.get(result.waMsgId) ?? [];
+      const hidePollParticipants = result.payload?.kind === 'poll' && result.payload.poll.hideParticipantName;
+      const objectStateEvents = hidePollParticipants
+        ? anonymizedPollObjectStateEvents(storedObjectStateEvents)
+        : storedObjectStateEvents;
+      const resolvedPollState = result.payload?.kind === 'poll'
+        ? pollStateAt(storedObjectStateEvents, objectStateAsOf, result.payload.poll.options)
+        : undefined;
+      const pollState = hidePollParticipants && resolvedPollState
+        ? anonymizedPollState(resolvedPollState)
+        : resolvedPollState;
+      const eventResponseState = result.payload?.kind === 'event'
+        ? eventResponseStateAt(objectStateEvents, objectStateAsOf)
+        : undefined;
+      const liveLocationState = result.payload?.kind === 'location' && result.payload.location.live
+        ? liveLocationStateAt(objectStateEvents, objectStateAsOf)
+        : undefined;
+      const objectView = buildChatArchiveObjectView({
+        messageType: result.messageType,
+        ...(result.payload ? { payload: result.payload } : {}),
+        ...(pollState ? { pollState } : {}),
+        ...(eventResponseState ? { eventResponseState } : {}),
+        ...(liveLocationState ? { liveLocationState } : {})
+      });
+      return {
+        ...result,
+        ...(result.authorWid
+          ? { authorIdentity: requiredAuthorIdentity(identitiesByWid, result.authorWid) }
+          : {}),
+        ...(result.replyTo?.authorWid
+          ? {
+              replyTo: {
+                ...result.replyTo,
+                authorIdentity: requiredAuthorIdentity(identitiesByWid, result.replyTo.authorWid)
+              }
+            }
+          : {}),
+        mentions: result.mentions.map((mention) => ({
+          ...mention,
+          identity: requiredAuthorIdentity(identitiesByWid, mention.wid)
+        })),
+        reactions: reactionsByTarget.get(result.waMsgId) ?? [],
+        ...(objectStateEvents.length > 0 || result.payload?.kind === 'poll' ? { objectStateEvents } : {}),
+        ...(pollState ? { pollState } : {}),
+        ...(eventResponseState ? { eventResponseState } : {}),
+        ...(liveLocationState ? { liveLocationState } : {}),
+        ...(objectView ? { objectView } : {})
+      };
+    });
+  }
+
+  private async authorIdentities(authorWids: string[]): Promise<Map<string, ChatArchiveAuthorIdentity>> {
+    const db = this.db as unknown as {
+      waContactSnapshot?: {
+        findMany(args: Prisma.WaContactSnapshotFindManyArgs): Promise<Array<{
+          wid: string;
+          displayName: string | null;
+        }>>;
+      };
+    };
+    const addresses = uniqueStrings(authorWids);
+    const resolved: Array<{ authorWid: string; address: Awaited<ReturnType<IdentityAddressService['resolveStableIdentity']>> }> = [];
+    for (let offset = 0; offset < addresses.length; offset += 8) {
+      resolved.push(...await Promise.all(addresses.slice(offset, offset + 8).map(async (authorWid) => ({
+        authorWid, address: await this.identityAddresses.resolveStableIdentity(authorWid)
+      }))));
+    }
+    const contactWids = uniqueStrings(resolved.flatMap(({ address }) =>
+      this.identityAddresses.contactLookupAddresses(address)
+    ));
+    const contacts = db.waContactSnapshot?.findMany
+      ? await db.waContactSnapshot.findMany({
+          where: {
+            wid: { in: contactWids },
+            active: true
+          },
+          select: {
+            wid: true,
+            displayName: true
+          }
+        }).catch(() => [])
+      : [];
+    const names = new Map<string, string>();
+    for (const contact of contacts) {
+      const displayName = cleanDisplayName(contact.displayName);
+      if (displayName) {
+        names.set(contact.wid, displayName);
+      }
+    }
+    const identitiesByWid = new Map<string, ChatArchiveAuthorIdentity>();
+    const resolutionsByIdentityId = new Map<string, typeof resolved>();
+    for (const entry of resolved) {
+      resolutionsByIdentityId.set(entry.address.identityId, [
+        ...(resolutionsByIdentityId.get(entry.address.identityId) ?? []),
+        entry
+      ]);
+    }
+    for (const entries of resolutionsByIdentityId.values()) {
+      const primary = entries[0];
+      if (!primary) continue;
+      const displayName = entries
+        .map(({ address }) => cleanDisplayName(address.displayName))
+        .find(Boolean)
+        ?? firstDisplayName(this.identityAddresses.contactLookupAddresses(primary.address), names);
+      const identity = authorIdentityFromAddress(primary.address, displayName);
+      for (const entry of entries) {
+        identitiesByWid.set(entry.authorWid, identity);
+      }
+    }
+    return identitiesByWid;
+  }
+
+  private async groupContextFromRecord(group: GroupContextRecord): Promise<ChatArchiveGroupContext> {
+    const groupScopeIds = uniqueStrings(group.scopes.map((scope) => scope.scopeId));
+    const scopeIds = groupScopeIds.length > 0 ? await this.resolveEffectiveScopeIds(groupScopeIds) : [];
+    const displayName = archiveChatDisplayName(group.displayName, group.chatId);
+    return {
+      chatId: group.chatId,
+      groupId: group.id,
+      ...(displayName ? { displayName } : {}),
+      enrollmentStatus: group.enrollmentStatus,
+      scopeIds
+    };
+  }
+}
+
+interface GroupContextRecord {
+  id: string;
+  chatId: string;
+  displayName: string | null;
+  enrollmentStatus: EnrollmentStatus;
+  communityMetadata?: {
+    linkedParentChatId: string | null;
+    isCommunity?: boolean | null | undefined;
+  } | null | undefined;
+  scopes: Array<{ scopeId: string }>;
+}
+
+interface GroupCommunityMetadataShape {
+  isCommunity?: boolean | null | undefined;
+}
+
+interface EligibleGroupContext {
+  eligible: true;
+  groupId?: string | undefined;
+  displayName?: string | undefined;
+  scopeIds: string[];
+  matchedScopeIds: string[];
+}
+
+type EligibleGroupResolution =
+  | EligibleGroupContext
+  | {
+      eligible: false;
+      reason: Extract<ChatArchiveSkipReason, 'community-root-group' | 'unmanaged-group' | 'unbound-scope'>;
+    };
+
+type SearchChatIdFilter =
+  | { kind: 'all' }
+  | { kind: 'some'; chatIds: string[] }
+  | { kind: 'none' };
+
+type ArchiveRow = Prisma.WaMessageSearchDocumentGetPayload<{
+  include: ReturnType<typeof archiveRowInclude>;
+}>;
+
+type ArchiveMessagePageRow = Prisma.WaMessageSearchDocumentGetPayload<{
+  select: ReturnType<typeof archiveMessagePageRowSelect>;
+}>;
+
+type ChatArchiveMessagePageOrder = 'asc' | 'desc';
+type ChatArchiveMessagePageDirection = 'forward' | 'backward';
+
+interface DecodedChatArchiveMessagePageCursor {
+  snapshotAt: Date;
+  filterHash: string;
+  order: ChatArchiveMessagePageOrder;
+  direction: ChatArchiveMessagePageDirection;
+  paginationTimestamp: Date;
+  id: string;
+}
+
+interface ArchiveMediaPlan {
+  id: string;
+  filename?: string | undefined;
+  mimeType?: string | undefined;
+  sizeBytes?: number | undefined;
+  sha256?: string | undefined;
+  retentionClass: 'INDEFINITE' | 'BULKY_90_DAYS' | 'METADATA_ONLY';
+  expiresAt?: Date | undefined;
+  buffer?: Buffer | undefined;
+}
+
+async function rememberChat(
+  tx: Prisma.TransactionClient,
+  input: {
+    runtimeBindingId: string;
+    chatId: string;
+    context: PrismaChatContext;
+    timestamp: Date;
+    groupId?: string | undefined;
+    displayName?: string | undefined;
+  }
+): Promise<void> {
+  const displayName = archiveChatDisplayName(input.displayName, input.chatId);
+  await tx.waChat.upsert({
+    where: {
+      runtimeBindingId_chatId: {
+        runtimeBindingId: input.runtimeBindingId,
+        chatId: input.chatId
+      }
+    },
+    create: {
+      runtimeBindingId: input.runtimeBindingId,
+      chatId: input.chatId,
+      context: input.context,
+      firstSeenAt: input.timestamp,
+      lastMessageAt: input.timestamp,
+      ...(input.groupId ? { groupId: input.groupId } : {}),
+      ...(displayName ? { displayName } : {})
+    },
+    update: {
+      context: input.context,
+      lastMessageAt: input.timestamp,
+      ...(input.groupId ? { groupId: input.groupId } : {}),
+      ...(displayName ? { displayName } : {})
+    }
+  });
+}
+
+function archiveChatDisplayName(displayName: string | null | undefined, chatId: string): string | undefined {
+  const normalized = displayName?.trim();
+  if (!normalized || normalized === chatId || normalized.toLowerCase() === chatId.toLowerCase()) {
+    return undefined;
+  }
+  return normalized;
+}
+
+function privateChatDisplayName(message: NormalizedMessage): string | undefined {
+  if (message.context !== 'private' || message.fromMe) {
+    return undefined;
+  }
+  return archiveChatDisplayName(message.senderDisplayName, message.chatId);
+}
+
+function isCommunityRootMetadata(metadata?: GroupCommunityMetadataShape | null | undefined): boolean {
+  return metadata?.isCommunity === true;
+}
+
+function searchPredicate(query: string, mode: ChatArchiveSearchMode): Prisma.WaMessageSearchDocumentWhereInput {
+  if (mode === 'tokens') {
+    const tokens = uniqueStrings(query.split(/\s+/).filter(Boolean));
+    return {
+      AND: tokens.map((token) => ({
+        searchText: {
+          contains: token,
+          mode: 'insensitive'
+        }
+      }))
+    };
+  }
+  return {
+    searchText: {
+      contains: query,
+      mode: 'insensitive'
+    }
+  };
+}
+
+function archiveRowInclude() {
+  return {
+    chat: {
+      select: {
+        displayName: true,
+        groupId: true
+      }
+    },
+    message: {
+      select: {
+        waMsgId: true,
+        messageType: true,
+        archiveDisposition: true,
+        archiveDiagnosticType: true,
+        transportProviderId: true,
+        archiveObservationKind: true,
+        archiveSourceEventId: true,
+        archiveDetectedObjectTypes: true,
+        hasMedia: true,
+        payloadJson: true,
+        reply: {
+          select: {
+            targetWaMsgId: true,
+            targetAuthorWid: true,
+            targetMessageType: true,
+            targetBodyText: true,
+            targetHasMedia: true
+          }
+        },
+        media: {
+          select: {
+            id: true,
+            filename: true,
+            mimeType: true,
+            sizeBytes: true,
+            sha256: true,
+            storageKey: true,
+            retentionClass: true,
+            expiresAt: true,
+            storedAt: true,
+            redactedAt: true
+          },
+          where: {
+            redactedAt: null
+          },
+          orderBy: {
+            storedAt: 'asc'
+          }
+        }
+      }
+    },
+    mentions: {
+      select: {
+        mentionedWid: true,
+        token: true,
+        startOffset: true,
+        length: true,
+        ordinal: true
+      },
+      orderBy: {
+        ordinal: 'asc'
+      }
+    }
+  } satisfies Prisma.WaMessageSearchDocumentInclude;
+}
+
+function archiveMessagePageRowSelect() {
+  return {
+    id: true,
+    waMessageId: true,
+    chatId: true,
+    authorWid: true,
+    fromMe: true,
+    timestamp: true,
+    paginationTimestamp: true,
+    messageType: true,
+    bodyText: true,
+    bodyLength: true,
+    chat: {
+      select: {
+        displayName: true,
+        groupId: true
+      }
+    },
+    message: {
+      select: {
+        waMsgId: true,
+        messageType: true,
+        archiveDisposition: true,
+        archiveDiagnosticType: true,
+        transportProviderId: true,
+        archiveObservationKind: true,
+        archiveSourceEventId: true,
+        archiveDetectedObjectTypes: true,
+        hasMedia: true,
+        media: {
+          select: {
+            id: true,
+            filename: true,
+            mimeType: true,
+            sizeBytes: true,
+            sha256: true,
+            storageKey: true,
+            retentionClass: true,
+            expiresAt: true,
+            storedAt: true
+          },
+          where: {
+            redactedAt: null
+          },
+          orderBy: {
+            storedAt: 'asc'
+          }
+        }
+      }
+    }
+  } satisfies Prisma.WaMessageSearchDocumentSelect;
+}
+
+function toSearchResult(row: ArchiveRow): ChatArchiveSearchResult {
+  const parsedPayload = normalizedMessagePayloadSchema.safeParse(row.message.payloadJson);
+  const payload = parsedPayload.success ? parsedPayload.data as NormalizedMessagePayload : undefined;
+  const media = (row.message.media ?? []).map(toMediaSummary);
+  const archiveDisposition = parseArchiveDisposition(row.message.archiveDisposition);
+  const archiveDetectedObjectTypes = parseArchiveDetectedObjectTypes(row.message.archiveDetectedObjectTypes);
+  return {
+    searchDocumentId: row.id,
+    waMessageId: row.waMessageId,
+    waMsgId: row.message.waMsgId,
+    chatId: row.chatId,
+    chatDisplayName: row.chat.displayName,
+    groupId: row.chat.groupId,
+    authorWid: row.authorWid,
+    fromMe: row.fromMe,
+    timestamp: row.timestamp,
+    messageType: row.message.messageType || row.messageType,
+    ...(archiveDisposition !== 'user_content' ? { archiveDisposition } : {}),
+    ...(row.message.archiveDiagnosticType
+      ? { archiveDiagnosticType: row.message.archiveDiagnosticType }
+      : {}),
+    ...(row.message.transportProviderId ? { transportProviderId: row.message.transportProviderId } : {}),
+    ...(row.message.archiveObservationKind ? { archiveObservationKind: row.message.archiveObservationKind } : {}),
+    ...(row.message.archiveSourceEventId ? { archiveSourceEventId: row.message.archiveSourceEventId } : {}),
+    ...(archiveDetectedObjectTypes.length > 0 ? { archiveDetectedObjectTypes } : {}),
+    bodyText: row.bodyText,
+    mentions: row.mentions.map((mention) => ({
+      wid: mention.mentionedWid,
+      token: mention.token,
+      start: mention.startOffset,
+      length: mention.length
+    })),
+    ...(row.message.reply
+      ? {
+          replyTo: {
+            messageId: row.message.reply.targetWaMsgId,
+            authorWid: row.message.reply.targetAuthorWid,
+            messageType: row.message.reply.targetMessageType,
+            bodyText: row.message.reply.targetBodyText,
+            hasMedia: row.message.reply.targetHasMedia
+          }
+        }
+      : {}),
+    reactions: [],
+    hasMedia: row.message.hasMedia,
+    ...(payload ? { payload } : {}),
+    ...(media.length > 0 ? { media } : {})
+  };
+}
+
+function toMessagePageItem(
+  row: ArchiveMessagePageRow,
+  bodyPreviewCharacters: number
+): ChatArchiveMessagePageItem {
+  const bodyCharacters = Array.from(row.bodyText);
+  const previewCharacters = bodyCharacters.slice(0, bodyPreviewCharacters);
+  const bodyPreview = previewCharacters.join('');
+  const media = (row.message.media ?? []).map(toMediaSummary);
+  const archiveDisposition = parseArchiveDisposition(row.message.archiveDisposition);
+  const archiveDetectedObjectTypes = parseArchiveDetectedObjectTypes(row.message.archiveDetectedObjectTypes);
+  return {
+    searchDocumentId: row.id,
+    waMessageId: row.waMessageId,
+    waMsgId: row.message.waMsgId,
+    chatId: row.chatId,
+    chatDisplayName: row.chat.displayName,
+    groupId: row.chat.groupId,
+    authorWid: row.authorWid,
+    fromMe: row.fromMe,
+    timestamp: row.timestamp,
+    messageType: row.message.messageType || row.messageType,
+    ...(archiveDisposition !== 'user_content' ? { archiveDisposition } : {}),
+    ...(row.message.archiveDiagnosticType
+      ? { archiveDiagnosticType: row.message.archiveDiagnosticType }
+      : {}),
+    ...(row.message.transportProviderId ? { transportProviderId: row.message.transportProviderId } : {}),
+    ...(row.message.archiveObservationKind ? { archiveObservationKind: row.message.archiveObservationKind } : {}),
+    ...(row.message.archiveSourceEventId ? { archiveSourceEventId: row.message.archiveSourceEventId } : {}),
+    ...(archiveDetectedObjectTypes.length > 0 ? { archiveDetectedObjectTypes } : {}),
+    bodyPreview,
+    bodyLength: row.bodyLength,
+    bodyTruncated: row.bodyLength > previewCharacters.length,
+    hasMedia: row.message.hasMedia,
+    ...(media.length > 0 ? { media } : {})
+  };
+}
+
+function toMediaSummary(row: {
+  id: string;
+  filename: string | null;
+  mimeType: string | null;
+  sizeBytes: number | null;
+  sha256: string | null;
+  storageKey: string | null;
+  retentionClass: string;
+  expiresAt: Date | null;
+  storedAt: Date;
+}): ChatArchiveMediaSummary {
+  return {
+    id: row.id,
+    filename: row.filename,
+    mimeType: row.mimeType,
+    sizeBytes: row.sizeBytes,
+    sha256: row.sha256,
+    retentionClass: row.retentionClass,
+    expiresAt: row.expiresAt,
+    storedAt: row.storedAt,
+    hasBinary: Boolean(row.storageKey)
+  };
+}
+
+function expirationPredicate(input: { includeExpired?: boolean | undefined; now?: Date | undefined }): Prisma.WaMessageSearchDocumentWhereInput {
+  if (input.includeExpired) {
+    return {};
+  }
+  return {
+    OR: [
+      { expiresAt: null },
+      {
+        expiresAt: {
+          gt: input.now ?? new Date()
+        }
+      }
+    ]
+  };
+}
+
+function archiveBodyText(message: Pick<NormalizedMessage, 'body'>): string {
+  return message.body;
+}
+
+interface ResolvedArchiveMetadata {
+  disposition: ChatArchiveDisposition;
+  diagnosticType?: string | null | undefined;
+  providerId?: string | null | undefined;
+  observationKind?: string | null | undefined;
+  sourceEventId?: string | null | undefined;
+  detectedObjectTypes: string[];
+  providerDeclared: boolean;
+}
+
+function archiveMetadataForMessage(
+  message: NormalizedMessage,
+  bodyText: string
+): ResolvedArchiveMetadata {
+  const providerArchive = message.archive;
+  const classification = message.reaction
+    ? { disposition: 'semantic_system' as const }
+    : classifyChatArchiveRow({
+        messageType: message.type,
+        bodyText,
+        hasMedia: message.hasMedia,
+        ...(message.media ? { media: message.media } : {}),
+        ...(message.payload ? { payload: message.payload } : {}),
+        ...(providerArchive
+          ? {
+              archiveDisposition: providerArchive.disposition,
+              archiveDiagnosticType: providerArchive.reason
+            }
+          : {})
+      });
+  return {
+    disposition: classification.disposition,
+    diagnosticType: providerArchive?.reason ?? fallbackArchiveDiagnosticType(classification, message.type),
+    providerId: providerArchive?.providerId ?? null,
+    observationKind: providerArchive?.observationKind ?? null,
+    sourceEventId: providerArchive?.sourceEventId ?? null,
+    detectedObjectTypes: normalizeArchiveDetectedObjectTypes(providerArchive?.detectedObjectTypes),
+    providerDeclared: providerArchive !== undefined
+  };
+}
+
+function mergeArchiveMetadata(input: {
+  incoming: ResolvedArchiveMetadata;
+  existing?: Omit<ResolvedArchiveMetadata, 'providerDeclared'> & { hasVisibleProjection: boolean } | undefined;
+  merged: ChatArchiveRowDisposition;
+}): ResolvedArchiveMetadata {
+  if (
+    input.existing?.hasVisibleProjection
+    && isVisibleArchiveDisposition(input.existing.disposition)
+    && !isVisibleArchiveDisposition(input.incoming.disposition)
+    && isVisibleArchiveDisposition(input.merged.disposition)
+  ) {
+    return {
+      disposition: input.existing.disposition,
+      diagnosticType: input.existing.diagnosticType,
+      providerId: input.existing.providerId,
+      observationKind: input.existing.observationKind,
+      sourceEventId: input.existing.sourceEventId,
+      detectedObjectTypes: input.existing.detectedObjectTypes,
+      providerDeclared: false
+    };
+  }
+  if (!input.incoming.providerDeclared && input.merged.disposition !== input.incoming.disposition) {
+    return {
+      ...input.incoming,
+      disposition: input.merged.disposition,
+      diagnosticType: fallbackArchiveDiagnosticType(input.merged)
+    };
+  }
+  return input.incoming;
+}
+
+function fallbackArchiveDiagnosticType(
+  classification: ChatArchiveRowDisposition,
+  messageType?: string
+): string | null {
+  if (!classification.reason) {
+    return null;
+  }
+  const normalizedType = messageType?.trim().toLocaleLowerCase();
+  if (
+    normalizedType
+    && ['technical_message_type', 'missing_media', 'incomplete_structured_object'].includes(classification.reason)
+  ) {
+    return `${classification.reason}:${normalizedType}`;
+  }
+  return classification.reason;
+}
+
+function isVisibleArchiveDisposition(disposition: ChatArchiveDisposition): boolean {
+  return disposition === 'user_content' || disposition === 'semantic_system';
+}
+
+function parseArchiveDisposition(value: unknown): ChatArchiveDisposition {
+  switch (value) {
+    case 'semantic_system':
+    case 'technical_hidden':
+    case 'unsupported_diagnostic':
+      return value;
+    default:
+      return 'user_content';
+  }
+}
+
+function normalizeArchiveDetectedObjectTypes(value: readonly string[] | undefined): string[] {
+  return uniqueStrings((value ?? [])
+    .map((entry) => entry.trim())
+    .filter(Boolean))
+    .slice(0, 32);
+}
+
+function parseArchiveDetectedObjectTypes(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return normalizeArchiveDetectedObjectTypes(value.filter((entry): entry is string => typeof entry === 'string'));
+}
+
+function archiveDetectedObjectTypesJson(
+  value: readonly string[]
+): Prisma.InputJsonValue | typeof Prisma.DbNull {
+  return value.length > 0 ? [...value] : Prisma.DbNull;
+}
+
+function archiveSearchText(message: Pick<NormalizedMessage, 'body' | 'payload'>, bodyText: string): string {
+  const payload = message.payload;
+  if (!payload) {
+    return bodyText;
+  }
+  switch (payload.kind) {
+    case 'poll':
+      return joinSearchText([bodyText, payload.poll.question, ...payload.poll.options.map((option) => option.name)]);
+    case 'event':
+      return joinSearchText([
+        bodyText,
+        payload.event.title,
+        payload.event.description,
+        payload.event.startsAt,
+        payload.event.endsAt,
+        ...locationSearchParts(payload.event.location)
+      ]);
+    case 'location':
+      return joinSearchText([bodyText, ...locationSearchParts(payload.location)]);
+    case 'contacts':
+      return joinSearchText([
+        bodyText,
+        ...payload.contacts.flatMap((contact) => [contact.displayName, ...contact.phones])
+      ]);
+    case 'interactive_response':
+      return joinSearchText([
+        bodyText,
+        payload.response.selectedLabel,
+        payload.response.selectedId
+      ]);
+  }
+}
+
+function locationSearchParts(location: {
+  latitude?: number | undefined;
+  longitude?: number | undefined;
+  name?: string | undefined;
+  address?: string | undefined;
+  description?: string | undefined;
+} | undefined): Array<string | number | undefined> {
+  if (!location) {
+    return [];
+  }
+  return [
+    location.name,
+    location.address,
+    location.description,
+    location.latitude,
+    location.longitude
+  ];
+}
+
+function joinSearchText(parts: Array<string | number | undefined>): string {
+  return [...new Set(parts
+    .map((part) => part === undefined ? '' : String(part).trim())
+    .filter(Boolean))].join('\n');
+}
+
+function richerSearchText(existing: string, incoming: string): string {
+  const left = existing.trim();
+  const right = incoming.trim();
+  if (!left) return right;
+  if (!right || left.includes(right)) return left;
+  if (right.includes(left)) return right;
+  return `${left}\n${right}`;
+}
+
+function stateAsOf(until: Date | undefined, now: Date | undefined): Date {
+  if (until) {
+    return new Date(until.getTime() - 1);
+  }
+  return now ?? new Date();
+}
+
+function objectStateCandidateTime(candidate: Pick<ChatArchiveObjectStateCandidate, 'occurredAt'>): number {
+  const timestamp = candidate.occurredAt instanceof Date ? candidate.occurredAt.getTime() : Number.NaN;
+  return Number.isFinite(timestamp) ? timestamp : Number.NEGATIVE_INFINITY;
+}
+
+function compareObjectStateCandidates(
+  left: ChatArchiveObjectStateCandidate,
+  right: ChatArchiveObjectStateCandidate
+): number {
+  return comparePollVoteRevisions({
+    interactedAt: left.occurredAt,
+    receivedAt: left.receivedAt,
+    sourceWaMsgId: left.sourceWaMsgId
+  }, {
+    interactedAt: right.occurredAt,
+    receivedAt: right.receivedAt,
+    sourceWaMsgId: right.sourceWaMsgId
+  });
+}
+
+function normalizePollVoteSelections(vote: PollVoteUpdate): Array<{
+  id?: string | undefined;
+  name?: string | undefined;
+  ordinal?: number | undefined;
+}> {
+  const maximum = Math.max(
+    vote.selectedOptions.length,
+    vote.selectedOptionIds.length,
+    vote.selectedOptionNames.length,
+    vote.selectedOptionNumbers.length
+  );
+  const selections = Array.from({ length: maximum }, (_, index) => {
+    const source = vote.selectedOptions[index];
+    const id = source?.id?.trim() || vote.selectedOptionIds[index]?.trim();
+    const name = source?.name?.trim() || vote.selectedOptionNames[index]?.trim();
+    const ordinal = source?.number ?? vote.selectedOptionNumbers[index];
+    return {
+      ...(id ? { id } : {}),
+      ...(name ? { name } : {}),
+      ...(ordinal !== undefined && Number.isInteger(ordinal) && ordinal >= 0 ? { ordinal } : {})
+    };
+  }).filter((selection) => selection.id || selection.name || selection.ordinal !== undefined);
+  const uniqueSelections = new Map<string, typeof selections[number]>();
+  for (const selection of selections) {
+    uniqueSelections.set(
+      selection.id ? `id:${selection.id}` : selection.ordinal !== undefined ? `ordinal:${selection.ordinal}` : `name:${selection.name}`,
+      selection
+    );
+  }
+  return [...uniqueSelections.values()];
+}
+
+function objectStateKindMatchesPayload(
+  eventKind: ChatArchiveObjectStateEventKind,
+  payload: ChatArchiveObjectStatePayload
+): boolean {
+  return (eventKind === 'POLL_VOTE' && payload.kind === 'poll_vote')
+    || (eventKind === 'EVENT_RESPONSE' && payload.kind === 'event_response')
+    || (eventKind === 'LIVE_LOCATION' && payload.kind === 'live_location');
+}
+
+function archiveTargetSupportsStateKind(
+  target: { messageType?: string | null | undefined; payloadJson?: unknown },
+  eventKind: ChatArchiveObjectStateEventKind
+): boolean {
+  const parsed = normalizedMessagePayloadSchema.safeParse(target.payloadJson);
+  if (parsed.success) {
+    return (eventKind === 'POLL_VOTE' && parsed.data.kind === 'poll')
+      || (eventKind === 'EVENT_RESPONSE' && parsed.data.kind === 'event')
+      || (
+        eventKind === 'LIVE_LOCATION'
+        && parsed.data.kind === 'location'
+        && parsed.data.location.live
+      );
+  }
+  const messageType = target.messageType?.trim().toLowerCase();
+  if (!messageType) {
+    return true;
+  }
+  return (eventKind === 'POLL_VOTE' && messageType.includes('poll'))
+    || (eventKind === 'EVENT_RESPONSE' && messageType.includes('event'))
+    || (eventKind === 'LIVE_LOCATION' && messageType.includes('location'));
+}
+
+function isObjectStateEventKind(value: string): value is ChatArchiveObjectStateEventKind {
+  return value === 'POLL_VOTE' || value === 'EVENT_RESPONSE' || value === 'LIVE_LOCATION';
+}
+
+function safeParseChatArchiveObjectStatePayload(
+  value: unknown
+): ChatArchiveObjectStatePayload | undefined {
+  try {
+    return parseChatArchiveObjectStatePayload(value);
+  } catch {
+    return undefined;
+  }
+}
+
+function normalizedPayloadCompleteness(value: unknown): number {
+  if (value === null || value === undefined) {
+    return 0;
+  }
+  if (typeof value === 'string') {
+    return value.trim().length > 0 ? 2 + value.trim().length : 0;
+  }
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    return 2;
+  }
+  if (Array.isArray(value)) {
+    return value.reduce((score, item) => score + normalizedPayloadCompleteness(item), value.length);
+  }
+  if (typeof value === 'object') {
+    return Object.values(value as Record<string, unknown>)
+      .reduce<number>((score, item) => score + 1 + normalizedPayloadCompleteness(item), 0);
+  }
+  return 0;
+}
+
+const LOW_INFORMATION_ARCHIVE_MESSAGE_TYPES = new Set([
+  'chat',
+  'conversation',
+  'extended_text',
+  'extendedtextmessage',
+  'media',
+  'protocol',
+  'sticker',
+  'text',
+  'unknown'
+]);
+
+function archiveIdentityAvatarRefs(
+  messages: ChatArchiveSearchResult[]
+): Array<{ identityId: string; wid: string }> {
+  const identities = messages.flatMap((message) => [
+    message.authorIdentity,
+    message.replyTo?.authorIdentity,
+    ...message.mentions.map((mention) => mention.identity),
+    ...message.reactions.map((reaction) => reaction.reactorIdentity),
+    ...(message.objectStateEvents ?? []).map((event) => event.actorIdentity)
+  ]).filter((identity): identity is ChatArchiveAuthorIdentity => Boolean(identity));
+  const refsByIdentityId = new Map<string, { identityId: string; wid: string }>();
+  for (const identity of identities) {
+    if (identity.referenceWid) {
+      refsByIdentityId.set(identity.identityId, {
+        identityId: identity.identityId,
+        wid: identity.referenceWid
+      });
+    }
+  }
+  return [...refsByIdentityId.values()];
+}
+
+function earlierDate(existing: Date | null | undefined, incoming: Date): Date {
+  return existing && existing.getTime() <= incoming.getTime() ? existing : incoming;
+}
+
+function selectArchiveMessageType(input: {
+  existingType?: string | null | undefined;
+  incomingType: string;
+  existingBodyText: string;
+  incomingBodyText: string;
+  existingHasMedia: boolean;
+  incomingHasMedia: boolean;
+  incomingReaction: boolean;
+}): string {
+  if (!input.existingType) {
+    return input.incomingType;
+  }
+  if (input.incomingBodyText) {
+    return input.incomingType;
+  }
+  if (input.existingBodyText) {
+    return input.existingType;
+  }
+  if (input.incomingReaction || (input.incomingHasMedia && !input.existingHasMedia)) {
+    return input.incomingType;
+  }
+  return archiveMessageTypeRank(input.incomingType) > archiveMessageTypeRank(input.existingType)
+    ? input.incomingType
+    : input.existingType;
+}
+
+function archiveMessageTypeRank(type: string): number {
+  const normalized = type.trim().toLowerCase();
+  if (LOW_INFORMATION_ARCHIVE_MESSAGE_TYPES.has(normalized)) {
+    return 0;
+  }
+  if (normalized === 'protocol' || normalized === 'e2e_notification') {
+    return 1;
+  }
+  if (normalized === 'reaction') {
+    return 3;
+  }
+  return 2;
+}
+
+function selectArchivePayloadJson(
+  existing: unknown,
+  incoming: NormalizedMessagePayload | undefined
+): Prisma.InputJsonValue | typeof Prisma.DbNull {
+  const parsedExisting = normalizedMessagePayloadSchema.safeParse(existing);
+  const parsedIncoming = normalizedMessagePayloadSchema.safeParse(incoming);
+  if (parsedExisting.success && parsedIncoming.success) {
+    return mergeNormalizedMessagePayload(parsedExisting.data, parsedIncoming.data) as Prisma.InputJsonValue;
+  }
+  if (parsedIncoming.success) {
+    return parsedIncoming.data as Prisma.InputJsonValue;
+  }
+  if (parsedExisting.success) {
+    return parsedExisting.data as Prisma.InputJsonValue;
+  }
+  return Prisma.DbNull;
+}
+
+export function mergeNormalizedMessagePayload(
+  existing: NormalizedMessagePayload,
+  incoming: NormalizedMessagePayload
+): NormalizedMessagePayload {
+  if (existing.kind !== incoming.kind) {
+    return normalizedPayloadCompleteness(incoming) > normalizedPayloadCompleteness(existing)
+      ? incoming
+      : existing;
+  }
+  switch (existing.kind) {
+    case 'poll': {
+      const next = incoming as Extract<NormalizedMessagePayload, { kind: 'poll' }>;
+      const incomingReplacesLegacyOptions = existing.poll.options.some((option) => option.id.startsWith('legacy:'))
+        && next.poll.options.some((option) => !option.id.startsWith('legacy:'));
+      const incomingIsRicher = incomingReplacesLegacyOptions
+        || normalizedPayloadCompleteness(next.poll) > normalizedPayloadCompleteness(existing.poll);
+      const preferred = incomingIsRicher ? next.poll : existing.poll;
+      const fallback = incomingIsRicher ? existing.poll : next.poll;
+      return {
+        version: 1,
+        kind: 'poll',
+        poll: {
+          question: richerArchiveString(existing.poll.question, next.poll.question),
+          options: mergeCanonicalPollOptions(existing.poll.options, next.poll.options),
+          selectableOptionsCount: preferred.selectableOptionsCount,
+          ...(preferred.endsAt || fallback.endsAt ? { endsAt: preferred.endsAt ?? fallback.endsAt } : {}),
+          ...(preferred.pollType || fallback.pollType ? { pollType: preferred.pollType ?? fallback.pollType } : {}),
+          allowAddOption: existing.poll.allowAddOption || next.poll.allowAddOption,
+          hideParticipantName: existing.poll.hideParticipantName || next.poll.hideParticipantName
+        }
+      };
+    }
+    case 'event': {
+      const next = incoming as Extract<NormalizedMessagePayload, { kind: 'event' }>;
+      const incomingIsRicher = normalizedPayloadCompleteness(next.event) > normalizedPayloadCompleteness(existing.event);
+      const preferred = incomingIsRicher ? next.event : existing.event;
+      const fallback = incomingIsRicher ? existing.event : next.event;
+      return {
+        version: 1,
+        kind: 'event',
+        event: {
+          title: richerArchiveString(existing.event.title, next.event.title),
+          ...(existing.event.description || next.event.description
+            ? { description: richerArchiveString(existing.event.description ?? '', next.event.description ?? '') }
+            : {}),
+          ...(preferred.startsAt || fallback.startsAt ? { startsAt: preferred.startsAt ?? fallback.startsAt } : {}),
+          ...(preferred.endsAt || fallback.endsAt ? { endsAt: preferred.endsAt ?? fallback.endsAt } : {}),
+          ...(existing.event.location || next.event.location
+            ? { location: mergeArchiveLocation(existing.event.location, next.event.location) }
+            : {}),
+          ...(preferred.joinLink || fallback.joinLink ? { joinLink: preferred.joinLink ?? fallback.joinLink } : {}),
+          cancelled: existing.event.cancelled || next.event.cancelled,
+          extraGuestsAllowed: existing.event.extraGuestsAllowed || next.event.extraGuestsAllowed,
+          ...(preferred.reminderOffsetSeconds !== undefined || fallback.reminderOffsetSeconds !== undefined
+            ? { reminderOffsetSeconds: preferred.reminderOffsetSeconds ?? fallback.reminderOffsetSeconds }
+            : {})
+        }
+      };
+    }
+    case 'location': {
+      const next = incoming as Extract<NormalizedMessagePayload, { kind: 'location' }>;
+      return {
+        version: 1,
+        kind: 'location',
+        location: {
+          ...mergeArchiveLocation(existing.location, next.location),
+          live: existing.location.live || next.location.live,
+          ...(existing.location.sequenceNumber !== undefined || next.location.sequenceNumber !== undefined
+            ? { sequenceNumber: Math.max(existing.location.sequenceNumber ?? -1, next.location.sequenceNumber ?? -1) }
+            : {})
+        }
+      };
+    }
+    case 'contacts': {
+      const next = incoming as Extract<NormalizedMessagePayload, { kind: 'contacts' }>;
+      return {
+        version: 1,
+        kind: 'contacts',
+        contacts: mergeCanonicalContacts(existing.contacts, next.contacts)
+      };
+    }
+    case 'interactive_response': {
+      const next = incoming as Extract<NormalizedMessagePayload, { kind: 'interactive_response' }>;
+      const incomingIsRicher = normalizedPayloadCompleteness(next.response) > normalizedPayloadCompleteness(existing.response);
+      const preferred = incomingIsRicher ? next.response : existing.response;
+      const fallback = incomingIsRicher ? existing.response : next.response;
+      return {
+        version: 1,
+        kind: 'interactive_response',
+        response: {
+          controlType: preferred.controlType,
+          ...(preferred.selectedId || fallback.selectedId
+            ? { selectedId: preferred.selectedId ?? fallback.selectedId }
+            : {}),
+          ...(existing.response.selectedLabel || next.response.selectedLabel
+            ? { selectedLabel: richerArchiveString(existing.response.selectedLabel ?? '', next.response.selectedLabel ?? '') }
+            : {}),
+          ...(preferred.selectedIndex !== undefined || fallback.selectedIndex !== undefined
+            ? { selectedIndex: preferred.selectedIndex ?? fallback.selectedIndex }
+            : {})
+        }
+      };
+    }
+  }
+}
+
+function mergeCanonicalPollOptions(
+  existing: Extract<NormalizedMessagePayload, { kind: 'poll' }>['poll']['options'],
+  incoming: Extract<NormalizedMessagePayload, { kind: 'poll' }>['poll']['options']
+): Extract<NormalizedMessagePayload, { kind: 'poll' }>['poll']['options'] {
+  const merged = [...existing];
+  for (const option of incoming) {
+    const index = merged.findIndex((candidate) =>
+      candidate.id === option.id
+      || candidate.ordinal === option.ordinal
+      || candidate.name.trim().toLocaleLowerCase() === option.name.trim().toLocaleLowerCase()
+    );
+    if (index < 0) {
+      merged.push(option);
+    } else {
+      const current = merged[index]!;
+      merged[index] = {
+        id: current.id.startsWith('legacy:') && !option.id.startsWith('legacy:')
+          ? option.id
+          : current.id || option.id,
+        name: richerArchiveString(current.name, option.name),
+        ordinal: current.ordinal || option.ordinal
+      };
+    }
+  }
+  return merged.sort((left, right) => left.ordinal - right.ordinal);
+}
+
+function mergeCanonicalContacts(
+  existing: Extract<NormalizedMessagePayload, { kind: 'contacts' }>['contacts'],
+  incoming: Extract<NormalizedMessagePayload, { kind: 'contacts' }>['contacts']
+): Extract<NormalizedMessagePayload, { kind: 'contacts' }>['contacts'] {
+  const merged = [...existing];
+  for (const contact of incoming) {
+    const index = merged.findIndex((candidate) =>
+      candidate.phones.some((phone) => contact.phones.includes(phone))
+      || Boolean(
+        candidate.vcard?.trim()
+        && contact.vcard?.trim()
+        && candidate.vcard.trim() === contact.vcard.trim()
+      )
+    );
+    if (index < 0) {
+      merged.push(contact);
+      continue;
+    }
+    const current = merged[index]!;
+    merged[index] = {
+      ...(current.displayName || contact.displayName
+        ? { displayName: richerArchiveString(current.displayName ?? '', contact.displayName ?? '') }
+        : {}),
+      phones: uniqueStrings([...current.phones, ...contact.phones]),
+      ...(current.vcard || contact.vcard
+        ? { vcard: richerArchiveString(current.vcard ?? '', contact.vcard ?? '') }
+        : {}),
+      selfContact: current.selfContact || contact.selfContact
+    };
+  }
+  return merged;
+}
+
+function mergeArchiveLocation(
+  existing: NormalizedLocation | undefined,
+  incoming: NormalizedLocation | undefined
+): NormalizedLocation {
+  const left = existing ?? {};
+  const right = incoming ?? {};
+  const incomingIsRicher = normalizedPayloadCompleteness(right) > normalizedPayloadCompleteness(left);
+  const preferred = incomingIsRicher ? right : left;
+  const fallback = incomingIsRicher ? left : right;
+  return {
+    ...fallback,
+    ...preferred,
+    ...(left.name || right.name ? { name: richerArchiveString(left.name ?? '', right.name ?? '') } : {}),
+    ...(left.address || right.address ? { address: richerArchiveString(left.address ?? '', right.address ?? '') } : {}),
+    ...(left.description || right.description
+      ? { description: richerArchiveString(left.description ?? '', right.description ?? '') }
+      : {})
+  };
+}
+
+function richerArchiveString(existing: string, incoming: string): string {
+  const left = existing.trim();
+  const right = incoming.trim();
+  if (!left) return right;
+  if (!right) return left;
+  return right.length > left.length ? right : left;
+}
+
+async function runSerializableArchiveTransaction<T>(
+  db: PrismaClient,
+  operation: (tx: Prisma.TransactionClient) => Promise<T>
+): Promise<T> {
+  const maxAttempts = 3;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      return await db.$transaction(operation, {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable
+      });
+    } catch (error) {
+      if (!isArchiveTransactionConflict(error) || attempt === maxAttempts) {
+        throw error;
+      }
+    }
+  }
+  throw new Error('Chat archive transaction retry exhausted.');
+}
+
+function isArchiveTransactionConflict(error: unknown): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034';
+}
+
+function normalizedArchiveMentions(mentions: readonly NormalizedMessageMention[]): NormalizedMessageMention[] {
+  const normalized: NormalizedMessageMention[] = [];
+  const seen = new Set<string>();
+  for (const mention of mentions) {
+    const wid = mention.wid.trim();
+    const token = mention.token.trim();
+    const occurrenceKey = `${wid}\u0000${token}\u0000${mention.start ?? ''}\u0000${mention.length ?? ''}`;
+    if (!wid || !token || seen.has(occurrenceKey)) {
+      continue;
+    }
+    seen.add(occurrenceKey);
+    normalized.push({
+      wid,
+      token,
+      ...(mention.start !== undefined ? { start: mention.start } : {}),
+      ...(mention.length !== undefined ? { length: mention.length } : {})
+    });
+  }
+  return normalized;
+}
+
+function metadataOnlyMediaPlan(metadata: NonNullable<NormalizedMessage['media']>): ArchiveMediaPlan {
+  return {
+    id: randomUUID(),
+    ...(metadata.filename ? { filename: sanitizeFilename(metadata.filename) } : {}),
+    ...(metadata.mimeType ? { mimeType: metadata.mimeType } : {}),
+    ...(metadata.sizeBytes !== undefined ? { sizeBytes: metadata.sizeBytes } : {}),
+    retentionClass: 'METADATA_ONLY'
+  };
+}
+
+function resolveMediaExpiresAt(timestamp: Date, sizeBytes: number): Date | undefined {
+  if (sizeBytes < MEDIA_BULKY_THRESHOLD_BYTES) {
+    return undefined;
+  }
+  const expiresAt = new Date(timestamp);
+  expiresAt.setUTCDate(expiresAt.getUTCDate() + BULKY_MEDIA_RETENTION_DAYS);
+  return expiresAt;
+}
+
+function sanitizeFilename(value: string): string {
+  return value.trim().replace(/[/\\\0]+/g, '_').replace(/^\.+/, '') || 'media.bin';
+}
+
+export function chatArchiveMessageTypeLabel(type: string): string {
+  switch (type) {
+    case 'ptt': return 'voice';
+    case 'vcard': return 'contact';
+    case 'multi_vcard': return 'contacts';
+    case 'groups_v4_invite': return 'group invite';
+    case 'poll_creation': return 'poll';
+    case 'scheduled_event_creation': return 'event';
+    case 'call_log': return 'call log';
+    case 'group_notification': return 'group update';
+    case 'buttons_response': return 'button response';
+    case 'list_response': return 'list response';
+    case 'template_button_reply': return 'template button response';
+    default: return type.replace(/_/g, ' ');
+  }
+}
+
+function normalizeBodyText(value: string): string {
+  return value.replace(/\s+/g, ' ').trim();
+}
+
+function cleanDisplayName(value: unknown): string | undefined {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed.replace(/"/g, "'") : undefined;
+}
+
+function firstDisplayName(wids: string[], names: Map<string, string>): string | undefined {
+  for (const wid of wids) {
+    const displayName = names.get(wid);
+    if (displayName) {
+      return displayName;
+    }
+  }
+  return undefined;
+}
+
+function authorIdentityFromAddress(
+  address: StableIdentityAddressResolution,
+  displayName?: string | undefined
+): ChatArchiveAuthorIdentity {
+  return {
+    identityId: address.identityId,
+    ...(displayName ? { displayName } : {}),
+    canonicalWid: address.canonicalWid,
+    referenceWid: address.addressBookWid,
+    ...(address.phoneNumber ? { phoneNumber: address.phoneNumber } : {}),
+    wids: address.phoneWids,
+    lids: address.lidWids,
+    aliases: address.aliases
+  };
+}
+
+function requiredAuthorIdentity(
+  identitiesByWid: Map<string, ChatArchiveAuthorIdentity>,
+  wid: string
+): ChatArchiveAuthorIdentity {
+  const identity = identitiesByWid.get(wid);
+  if (!identity) {
+    throw new Error(`Authoritative identity address was not resolved for archived author ${wid}.`);
+  }
+  return identity;
+}
+
+export function formatChatArchiveAuthor(message: Pick<ChatArchiveSearchResult, 'authorWid' | 'fromMe' | 'authorIdentity'>): string {
+  const identity = message.authorIdentity;
+  const displayName = cleanDisplayName(identity?.displayName);
+  if (displayName) {
+    return displayName;
+  }
+  if (identity?.phoneNumber) {
+    return `+${identity.phoneNumber}`;
+  }
+  if (message.fromMe) {
+    return 'You';
+  }
+  return 'Unknown participant';
+}
+
+function anonymizedPollObjectStateEvents(
+  events: readonly ChatArchiveObjectStateEvent[]
+): ChatArchiveObjectStateEvent[] {
+  return events.map((event) => {
+    const publicEventId = `anonymous:${hashBody(`${event.id}\0${event.sourceWaMsgId}`)}`;
+    return {
+      id: publicEventId,
+      sourceWaMsgId: publicEventId,
+      targetWaMsgId: event.targetWaMsgId,
+      eventKind: event.eventKind,
+      actorWid: null,
+      payload: event.payload,
+      occurredAt: event.occurredAt,
+      receivedAt: event.receivedAt,
+      receiptOrderingReviewRequired: event.receiptOrderingReviewRequired,
+      removed: event.removed
+    };
+  });
+}
+
+function anonymizedPollState(state: ChatArchivePollState): ChatArchivePollState {
+  return {
+    ...state,
+    votes: [],
+    options: state.options.map((option) => ({
+      ...option,
+      voterWids: []
+    }))
+  };
+}
+
+function isCommandBody(value: string): boolean {
+  return value.trim().startsWith('/');
+}
+
+function resolveExpiresAt(timestamp: Date, retentionDays: number | undefined): Date | undefined {
+  if (!Number.isInteger(retentionDays) || retentionDays === undefined || retentionDays <= 0) {
+    return undefined;
+  }
+  const expiresAt = new Date(timestamp);
+  expiresAt.setUTCDate(expiresAt.getUTCDate() + retentionDays);
+  return expiresAt;
+}
+
+function toPrismaChatContext(context: ChatContext): PrismaChatContext {
+  return context === 'group' ? PrismaChatContext.GROUP : PrismaChatContext.PRIVATE;
+}
+
+function clampLimit(limit: number | undefined): number {
+  return clampPositiveInt(limit, DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT);
+}
+
+function normalizeMessagePageLimit(pageSize: number | undefined): number {
+  return clampPositiveInt(pageSize, DEFAULT_MESSAGE_PAGE_LIMIT, MAX_MESSAGE_PAGE_LIMIT);
+}
+
+function normalizeMessagePageBodyPreviewCharacters(value: number | undefined): number {
+  return Number.isInteger(value) && value !== undefined && value >= 0
+    ? Math.min(value, MAX_MESSAGE_PAGE_BODY_PREVIEW_CHARACTERS)
+    : DEFAULT_MESSAGE_PAGE_BODY_PREVIEW_CHARACTERS;
+}
+
+function normalizeMessagePageMaxResponseBytes(value: number | undefined): number {
+  return Number.isInteger(value) && value !== undefined && value > 0
+    ? Math.max(MIN_MESSAGE_PAGE_MAX_RESPONSE_BYTES, Math.min(value, MAX_MESSAGE_PAGE_MAX_RESPONSE_BYTES))
+    : DEFAULT_MESSAGE_PAGE_MAX_RESPONSE_BYTES;
+}
+
+function reversePageOrder(order: ChatArchiveMessagePageOrder): ChatArchiveMessagePageOrder {
+  return order === 'asc' ? 'desc' : 'asc';
+}
+
+function messagePageSeekPredicate(
+  cursor: DecodedChatArchiveMessagePageCursor,
+  order: ChatArchiveMessagePageOrder
+): Prisma.WaMessageSearchDocumentWhereInput {
+  const forward = cursor.direction === 'forward';
+  const greaterThan = (order === 'asc') === forward;
+  return greaterThan
+    ? {
+        OR: [
+          { paginationTimestamp: { gt: cursor.paginationTimestamp } },
+          { paginationTimestamp: cursor.paginationTimestamp, id: { gt: cursor.id } }
+        ]
+      }
+    : {
+        OR: [
+          { paginationTimestamp: { lt: cursor.paginationTimestamp } },
+          { paginationTimestamp: cursor.paginationTimestamp, id: { lt: cursor.id } }
+        ]
+      };
+}
+
+function messagePageFilterHash(
+  runtimeBindingId: string,
+  input: ChatArchiveMessagePageInput,
+  order: ChatArchiveMessagePageOrder
+): string {
+  const query = normalizeBodyText(input.query ?? '');
+  const chatIds = uniqueStrings([
+    ...(input.chatId ? [input.chatId] : []),
+    ...(input.chatIds ?? [])
+  ]).sort();
+  return createHash('sha256').update(JSON.stringify({
+    version: 2,
+    runtimeBindingId,
+    chatIds,
+    query,
+    mode: query ? input.mode ?? 'literal' : null,
+    authorWid: input.authorWid?.trim() || null,
+    mentionedWid: input.mentionedWid?.trim() || null,
+    fromMe: input.fromMe ?? null,
+    hasText: input.hasText === true,
+    excludeCommandLike: input.excludeCommandLike === true,
+    since: input.since ? validPageDate(input.since, 'since').toISOString() : null,
+    until: input.until ? validPageDate(input.until, 'until').toISOString() : null,
+    includeExpired: input.includeExpired === true,
+    includeCommunityRootGroups: input.includeCommunityRootGroups === true,
+    order
+  })).digest('hex');
+}
+
+function encodeMessagePageCursor(
+  row: Pick<ArchiveMessagePageRow, 'id' | 'paginationTimestamp'>,
+  snapshotAt: Date,
+  filterHash: string,
+  order: ChatArchiveMessagePageOrder,
+  direction: ChatArchiveMessagePageDirection
+): string {
+  const core = {
+    v: 2,
+    s: snapshotAt.toISOString(),
+    f: filterHash,
+    o: order,
+    d: direction,
+    t: row.paginationTimestamp.toISOString(),
+    i: row.id
+  } as const;
+  const payload = {
+    ...core,
+    c: messagePageCursorChecksum(core)
+  };
+  return Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+}
+
+function decodeMessagePageCursor(value: string): DecodedChatArchiveMessagePageCursor {
+  try {
+    if (!value || value.length > 2_048 || !/^[A-Za-z0-9_-]+$/.test(value)) {
+      throw new Error('invalid encoding');
+    }
+    const decoded = Buffer.from(value, 'base64url');
+    if (decoded.toString('base64url') !== value) {
+      throw new Error('non-canonical encoding');
+    }
+    const parsed = JSON.parse(decoded.toString('utf8')) as unknown;
+    if (!isMessagePageCursorRecord(parsed)) {
+      throw new Error('invalid payload');
+    }
+    const keys = Object.keys(parsed).sort();
+    if (keys.join(',') !== 'c,d,f,i,o,s,t,v') {
+      throw new Error('unexpected payload fields');
+    }
+    if (
+      parsed.v !== 2
+      || typeof parsed.f !== 'string'
+      || !/^[a-f0-9]{64}$/.test(parsed.f)
+      || (parsed.o !== 'asc' && parsed.o !== 'desc')
+      || (parsed.d !== 'forward' && parsed.d !== 'backward')
+      || typeof parsed.i !== 'string'
+      || !parsed.i.trim()
+      || parsed.i !== parsed.i.trim()
+      || parsed.i.length > 256
+      || typeof parsed.c !== 'string'
+    ) {
+      throw new Error('invalid payload values');
+    }
+    const snapshotAt = parseCanonicalPageDate(parsed.s, 'snapshot');
+    const paginationTimestamp = parseCanonicalPageDate(parsed.t, 'position');
+    const core = {
+      v: 2,
+      s: snapshotAt.toISOString(),
+      f: parsed.f,
+      o: parsed.o,
+      d: parsed.d,
+      t: paginationTimestamp.toISOString(),
+      i: parsed.i
+    } as const;
+    if (parsed.c !== messagePageCursorChecksum(core)) {
+      throw new Error('checksum mismatch');
+    }
+    return {
+      snapshotAt,
+      filterHash: parsed.f,
+      order: parsed.o,
+      direction: parsed.d,
+      paginationTimestamp,
+      id: parsed.i
+    };
+  } catch (error) {
+    if (error instanceof ChatArchiveMessagePageCursorError) {
+      throw error;
+    }
+    throw new ChatArchiveMessagePageCursorError();
+  }
+}
+
+function messagePageCursorChecksum(input: {
+  v: 2;
+  s: string;
+  f: string;
+  o: ChatArchiveMessagePageOrder;
+  d: ChatArchiveMessagePageDirection;
+  t: string;
+  i: string;
+}): string {
+  return createHash('sha256').update(JSON.stringify(input)).digest('base64url').slice(0, 24);
+}
+
+function isMessagePageCursorRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parseCanonicalPageDate(value: unknown, label: string): Date {
+  if (typeof value !== 'string') {
+    throw new ChatArchiveMessagePageCursorError(`Invalid chat archive cursor ${label}.`);
+  }
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.valueOf()) || parsed.toISOString() !== value) {
+    throw new ChatArchiveMessagePageCursorError(`Invalid chat archive cursor ${label}.`);
+  }
+  return parsed;
+}
+
+function validPageDate(value: Date, label: string): Date {
+  if (!(value instanceof Date) || Number.isNaN(value.valueOf())) {
+    throw new RangeError(`Chat archive message page ${label} must be a valid date.`);
+  }
+  return value;
+}
+
+function boundMessagePageItems(
+  items: ChatArchiveMessagePageItem[],
+  maxResponseBytes: number
+): ChatArchiveMessagePageItem[] {
+  const bounded: ChatArchiveMessagePageItem[] = [];
+  let estimatedBytes = MESSAGE_PAGE_RESPONSE_ENVELOPE_BYTES;
+  for (const original of items) {
+    let item = original;
+    let itemBytes = Buffer.byteLength(JSON.stringify(item), 'utf8') + 1;
+    if (bounded.length === 0 && estimatedBytes + itemBytes > maxResponseBytes && item.bodyPreview) {
+      item = {
+        ...item,
+        bodyPreview: '',
+        bodyTruncated: item.bodyLength > 0
+      };
+      itemBytes = Buffer.byteLength(JSON.stringify(item), 'utf8') + 1;
+    }
+    if (bounded.length > 0 && estimatedBytes + itemBytes > maxResponseBytes) {
+      break;
+    }
+    bounded.push(item);
+    estimatedBytes += itemBytes;
+  }
+  return bounded;
+}
+
+function emptyMessagePage(snapshotAt: Date, pageSize: number): ChatArchiveMessagePage {
+  return {
+    items: [],
+    pageInfo: {
+      pageSize,
+      returnedCount: 0,
+      asOf: snapshotAt,
+      hasNextPage: false,
+      nextCursor: null,
+      hasPreviousPage: false,
+      previousCursor: null,
+      byteLimitReached: false
+    }
+  };
+}
+
+function clampMessageListLimit(limit: number | undefined): number {
+  return clampPositiveInt(limit, MAX_MESSAGE_LIST_LIMIT, MAX_MESSAGE_LIST_LIMIT);
+}
+
+function normalizeReplayLimit(limit: number | undefined): number {
+  return clampPositiveInt(limit, DEFAULT_REPLAY_LIMIT, MAX_REPLAY_LIMIT);
+}
+
+function replayHistorySyncPageSize(remaining: number): number {
+  return Math.max(1, Math.min(HISTORY_SYNC_PAGE_SIZE, Math.floor(remaining)));
+}
+
+function replayHistorySyncRoundLimit(limit: number): number {
+  return Math.max(1, Math.min(MAX_REPLAY_LIMIT / HISTORY_SYNC_PAGE_SIZE, Math.ceil(limit / HISTORY_SYNC_PAGE_SIZE) + 1));
+}
+
+function replayHistoryProgress(messages: NormalizedMessage[]): { count: number; oldestMs?: number | undefined; oldestId?: string | undefined } {
+  let oldest: NormalizedMessage | undefined;
+  for (const message of messages) {
+    if (!oldest || message.timestamp.getTime() < oldest.timestamp.getTime()) {
+      oldest = message;
+    }
+  }
+  return {
+    count: messages.length,
+    ...(oldest ? { oldestMs: oldest.timestamp.getTime(), oldestId: oldest.id } : {})
+  };
+}
+
+function replayHistoryProgressed(
+  previous: ReturnType<typeof replayHistoryProgress>,
+  next: ReturnType<typeof replayHistoryProgress>
+): boolean {
+  if (next.count > previous.count) {
+    return true;
+  }
+  if (previous.oldestMs === undefined) {
+    return next.oldestMs !== undefined;
+  }
+  if (next.oldestMs === undefined) {
+    return false;
+  }
+  return next.oldestMs < previous.oldestMs ||
+    (next.oldestMs === previous.oldestMs && next.oldestId !== previous.oldestId);
+}
+
+function clampPositiveInt(value: number | undefined, fallback: number, max: number): number {
+  return Number.isInteger(value) && value !== undefined && value > 0
+    ? Math.min(value, max)
+    : fallback;
+}
+
+function uniqueStrings(values: unknown[]): string[] {
+  return [...new Set(values.flatMap((value) => {
+    if (typeof value !== 'string') {
+      return [];
+    }
+    const trimmed = value.trim();
+    return trimmed ? [trimmed] : [];
+  }))];
+}
+
+function orderedIntersection(values: string[], selectedValues: string[]): string[] {
+  const selected = new Set(selectedValues);
+  return uniqueStrings(values.filter((value) => selected.has(value)));
+}
+
+function scopePolicyAllows(
+  policy: ChatArchivePolicy,
+  scopeIds: string[],
+  key: keyof ChatArchiveScopePolicy
+): boolean {
+  const scopePolicies = policy.scopePolicies ?? {};
+  return scopeIds.some((scopeId) => scopePolicies[scopeId]?.[key] === true);
+}
+
+function hashBody(body: string): string {
+  return createHash('sha256').update(body).digest('hex');
+}
+
+function skipped(
+  message: NormalizedMessage,
+  reason: ChatArchiveSkipReason
+): Extract<ChatArchiveWriteResult, { archived: false }> {
+  return {
+    archived: false,
+    reason,
+    chatId: message.chatId
+  };
+}

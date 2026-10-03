@@ -1,0 +1,97 @@
+name: Validate WABS plugin migration
+
+on:
+  push:
+    branches: [codex/wabs-plugin-clock-polls]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wabs-migration-validation-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PUPPETEER_SKIP_DOWNLOAD: 'true'
+  DATABASE_URL: postgresql://fixture:fixture@127.0.0.1:1/fixture
+  REDIS_URL: redis://127.0.0.1:1
+  SECRET_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+  BOT_ENV_FILE: /dev/null
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: docker.io/library/postgres@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
+        env:
+          POSTGRES_DB: wabp_plugin_adoption_test
+          POSTGRES_USER: fixture
+          POSTGRES_PASSWORD: fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fixture -d wabp_plugin_adoption_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      WABP_PLUGIN_ADOPTION_POSTGRES_TEST_DATABASE_URL: postgresql://fixture:fixture@127.0.0.1:5432/wabp_plugin_adoption_test
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.23.2
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run prisma:generate
+      - run: npm run test:fixtures
+      - run: npm run contracts:verify
+      - run: npm run lint
+      - run: npm run language-pack:completeness
+      - name: Build runtime and console
+        run: npm run build
+      - name: Run offline regression suites
+        run: |
+          set -Eeuo pipefail
+          chromium_path="$(command -v google-chrome || command -v chromium || true)"
+          if [ -n "$chromium_path" ]; then export PUPPETEER_EXECUTABLE_PATH="$chromium_path"; fi
+          mkdir -p validation-results
+          ./node_modules/.bin/vitest run --maxWorkers=2 --reporter=default --reporter=json --outputFile=validation-results/vitest.json
+      - name: Retain results for the exact source commit
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: wabp-regressions-${{ github.sha }}
+          path: validation-results/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  container:
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build the production image from pinned inputs
+        run: docker build --pull --progress=plain --iidfile candidate-image.id --tag "wabp-ci:${GITHUB_SHA}" .
+      - name: Check runtime files inside the rebuilt image
+        run: |
+          docker run --rm --network=none --entrypoint=node "wabp-ci:${GITHUB_SHA}" -e '
+            const fs = require("node:fs");
+            for (const file of ["dist/src/runtime/accountRuntime/main.js", "dist/src/platform/operatorConsole/server.js", "packages/plugin-sdk/dist/clock.js", "packages/plugin-module-loader/index.cjs", "dist/src/platform/integrations/piwigoGalleryCallback/contracts/upload-only-boundary.v1.json"]) {
+              if (!fs.statSync(file).isFile()) throw new Error("Missing runtime file: " + file);
+            }
+            const loader = require("@wabp/plugin-module-loader");
+            if (typeof loader.importPluginModule !== "function") throw new Error("Missing native plugin module loader");
+            console.log("Compiled runtime, console and plugin SDK assets are present");
+          '
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: wabp-image-identity-${{ github.sha }}
+          path: candidate-image.id
+          retention-days: 14

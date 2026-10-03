@@ -1,0 +1,534 @@
+import { OperatorConsoleNotificationCenterService } from './notificationCenterService';
+import { TRAFFIC_PRESET_ACTION } from './trafficPolicy';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import type { OperatorConsoleConfig, OperatorConsoleFrontendStatus } from './types';
+import {
+  OperatorConsoleAuth,
+  OperatorConsoleAuthenticationError,
+  type OperatorConsoleAuthBrokerKind,
+  type OperatorConsoleAuthBrokerResponse,
+  type OperatorConsolePrincipal
+} from './auth';
+import { OperatorConsoleAccountRuntimeService } from './accountRuntimeService';
+import { OperatorConsoleOperationsService } from './operationsService';
+import { OperatorConsoleModuleRegistry } from './moduleRegistry';
+import { ControlCatalogService } from './controlCatalog';
+import type { ControlDescriptor } from './controlCatalog';
+import { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
+import { OperatorConsoleWhatsAppWebSessionService } from './whatsappWebSessionService';
+import { OperatorConsolePluginPageService, type OperatorConsolePluginPageProvider } from './pluginPageService';
+import type { OperatorConsoleNotificationCenterProvider } from './notificationCenterService';
+
+const operatorConsoleActionParamsSchema = z.object({
+  actionId: z.string().min(1)
+});
+
+const operatorConsoleActionBodySchema = z.object({
+  envFile: z.string().trim().min(1).optional()
+}).passthrough();
+
+const operatorConsoleControlParamsSchema = z.object({
+  id: z.string().min(1)
+});
+
+const operatorConsoleControlQuerySchema = z.object({
+  runtimeBindingId: z.string().min(1).optional(),
+  scopeId: z.string().min(1).optional(),
+  pluginId: z.string().trim().min(1).max(160).optional()
+});
+
+const FRONTEND_BUILD_METADATA_FILE = 'operator-console-build.json';
+const FRONTEND_BUILD_REQUEST_HEADER = 'x-operator-console-frontend-build-id';
+const FRONTEND_BUILD_RESPONSE_HEADER = 'x-operator-console-served-frontend-build-id';
+const FRONTEND_STALE_RESPONSE_HEADER = 'x-operator-console-frontend-stale';
+const CONTROL_READ_BATCH_SIZE = 4;
+const CONTROL_READ_CONCURRENCY = 2;
+const CONTROL_READ_SUCCESS_TTL_MS = 30_000;
+const CONTROL_READ_CACHE_MAX_ENTRIES = 16;
+
+type OperatorConsoleControlQuery = z.infer<typeof operatorConsoleControlQuerySchema>;
+type OperatorConsoleControlValue = Awaited<ReturnType<ControlCatalogService['controlValue']>>;
+
+export interface OperatorConsoleServerDeps {
+  config: OperatorConsoleConfig;
+  auth: OperatorConsoleAuth;
+  accountRuntimes: OperatorConsoleAccountRuntimeService;
+  operations: OperatorConsoleOperationsService;
+  registry: OperatorConsoleModuleRegistry;
+  whatsappLinks?: OperatorConsoleWhatsAppLinkService | undefined;
+  whatsappWeb?: OperatorConsoleWhatsAppWebSessionService | undefined;
+  controlCatalog?: ControlCatalogService | undefined;
+  pluginPages?: OperatorConsolePluginPageProvider | undefined;
+  notifications?: OperatorConsoleNotificationCenterProvider | undefined;
+}
+
+export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): FastifyInstance {
+  const server = fastify({
+    logger: false,
+    bodyLimit: deps.config.maxBodyBytes
+  });
+  const staticRoot = path.join(deps.config.repoRoot, 'dist', 'operator-console-client');
+  const frontendBuild = readFrontendBuildMetadata(staticRoot);
+  const catalog = deps.controlCatalog ?? new ControlCatalogService(
+    deps.config,
+    undefined,
+    undefined,
+    { operations: deps.operations }
+  );
+  const controlReads = createControlReadCoordinator(catalog);
+  const whatsappLinks = deps.whatsappLinks ?? new OperatorConsoleWhatsAppLinkService(deps.config, deps.accountRuntimes);
+  const whatsappWeb = deps.whatsappWeb ?? new OperatorConsoleWhatsAppWebSessionService(deps.config);
+  const pluginPages = deps.pluginPages ?? new OperatorConsolePluginPageService();
+  const notifications = deps.notifications ?? new OperatorConsoleNotificationCenterService({ accountRuntimes: deps.accountRuntimes, operations: deps.operations });
+  server.addHook('onReady', async () => { deps.notifications?.start?.(); });
+  server.addHook('onClose', async () => { await deps.notifications?.stop?.(); });
+  const authenticatedPrincipals = new WeakMap<FastifyRequest, OperatorConsolePrincipal>();
+
+  server.addHook('onRequest', async (request, reply) => {
+    const requestOrigin = deps.auth.originForHost(request.headers.host);
+    if (!requestOrigin) {
+      return reply.code(400).send({ error: 'Untrusted request host.' });
+    }
+    const brokerRoute = browserAuthBrokerRoute(request);
+    assertTrustedOrigin(request, requestOrigin, {
+      allowCrossSiteNavigation:
+        brokerRoute?.kind === 'callback' || !request.url.startsWith('/api/')
+    });
+    if (brokerRoute) {
+      if ((brokerRoute.kind === 'logout' || brokerRoute.kind === 'workspace-logout')) {
+        deps.auth.requireCsrf(request);
+      }
+      return;
+    }
+    if (!request.url.startsWith('/api/')) {
+      return;
+    }
+    try {
+      const principal = await deps.auth.authenticateRequest(request);
+      if (isMutationRequest(request)) {
+        deps.auth.requireCsrf(request);
+      }
+      authenticatedPrincipals.set(request, principal);
+    } catch (error) {
+      if (error instanceof OperatorConsoleAuthenticationError) {
+        return reply.code(error.statusCode).send({ error: error.message, ...('code' in error && error.code ? { code: error.code } : {}) });
+      }
+      throw error;
+    }
+  });
+  server.get('/api/v1/operator-console/template-mentions', async request => deps.operations.templateMentions(request.query));
+
+  server.addHook('onSend', async (request, reply, payload) => {
+    if (request.url.startsWith('/api/')) {
+      reply.header('Cache-Control', 'no-store');
+      const frontend = frontendStatusForRequest(frontendBuild, request);
+      if (frontend.buildId) {
+        reply.header(FRONTEND_BUILD_RESPONSE_HEADER, frontend.buildId);
+      }
+      if (frontend.stale) {
+        reply.header(FRONTEND_STALE_RESPONSE_HEADER, 'true');
+      }
+    }
+    return payload;
+  });
+
+  server.setErrorHandler((error: FastifyError, _request, reply) => {
+    const statusCode = error.statusCode && error.statusCode >= 400 ? error.statusCode : 400;
+    reply.code(statusCode).send({ error: error.message, ...('code' in error && error.code ? { code: error.code } : {}) });
+  });
+
+  server.get('/health', async () => ({ ok: true, service: 'operator-console' }));
+  server.get('/api/v1/auth/login', async (request, reply) =>
+    sendBrowserAuthBrokerResponse(reply, await deps.auth.brokerBrowserAuthRequest(request, {
+      kind: 'login',
+      centralPath: '/v1/auth/login'
+    })));
+  server.get('/api/v1/auth/callback', async (request, reply) =>
+    sendBrowserAuthBrokerResponse(reply, await deps.auth.brokerBrowserAuthRequest(request, {
+      kind: 'callback',
+      centralPath: '/v1/auth/callback'
+    })));
+  server.post('/api/v1/auth/logout', async (request, reply) =>
+    sendBrowserAuthBrokerResponse(reply, await deps.auth.brokerBrowserAuthRequest(request, {
+      kind: 'logout',
+      centralPath: '/v1/auth/logout'
+    })));
+  server.get('/api/v1/auth/hub', async (request, reply) =>
+    sendBrowserAuthBrokerResponse(reply, await deps.auth.brokerBrowserAuthRequest(request, {
+      kind: 'hub', centralPath: '/v1/auth/hub'
+    })));
+  server.post('/api/v1/auth/logout/workspace', async (request, reply) =>
+    sendBrowserAuthBrokerResponse(reply, await deps.auth.brokerBrowserAuthRequest(request, {
+      kind: 'workspace-logout', centralPath: '/v1/auth/logout/workspace'
+    })));
+  server.get('/api/v1/health', async () => ({ ok: true, service: 'operator-console' }));
+  server.get('/api/settings', async () => deps.accountRuntimes.launcherState());
+  server.get('/api/v1/operator-console/session', async (request) =>
+    requireAuthenticatedPrincipal(authenticatedPrincipals, request));
+  server.get('/api/v1/operator-console/manifest', async (request) =>
+    deps.registry.manifest(deps.config, await pluginPages.moduleManifests(), frontendStatusForRequest(frontendBuild, request)));
+  server.get('/api/v1/operator-console/catalog', async () => catalog.catalog());
+  server.get('/api/v1/operator-console/workflow-actions', async (request) => deps.operations.workflowActionMetadata(request.query));
+  server.get('/api/v1/operator-console/catalog/search', async (request) => {
+    const query = request.query as { q?: string | undefined };
+    return catalog.search(query.q ?? '');
+  });
+  server.get('/api/v1/operator-console/controls', async (request) => {
+    const query = operatorConsoleControlQuerySchema.parse(request.query ?? {});
+    return controlReads.read(query);
+  });
+  server.get('/api/v1/operator-console/controls/:id', async (request) => {
+    const { id } = operatorConsoleControlParamsSchema.parse(request.params);
+    const query = operatorConsoleControlQuerySchema.parse(request.query ?? {});
+    return catalog.controlValue(id, query);
+  });
+  server.patch('/api/v1/operator-console/controls/:id', async (request) => {
+    const { id } = operatorConsoleControlParamsSchema.parse(request.params);
+    const mutation = await catalog.patchControlWithResult(id, request.body ?? {});
+    controlReads.invalidate();
+    const descriptor = mutation.control.descriptor;
+    if (mutation.changed && descriptor.auditAction) {
+      await deps.operations.auditOperatorConsoleControlChange({
+        auditAction: descriptor.auditAction,
+        controlId: descriptor.id,
+        plane: descriptor.plane,
+        storageKind: descriptor.storage.kind,
+        clear: mutation.auditContext.clear,
+        sensitive: descriptor.sensitivity.sensitive,
+        ...(mutation.auditContext.runtimeBindingId
+          ? { runtimeBindingId: mutation.auditContext.runtimeBindingId }
+          : {}),
+        ...(mutation.auditContext.scopeId ? { scopeId: mutation.auditContext.scopeId } : {})
+      });
+    }
+    return mutation.control;
+  });
+
+  server.post('/api/v1/operator-console/actions/:actionId', async (request) => {
+    const { actionId } = operatorConsoleActionParamsSchema.parse(request.params);
+    const action = catalog.getActionDescriptor(actionId);
+    if (actionId === TRAFFIC_PRESET_ACTION) {
+      const result = await catalog.applyTrafficPreset(request.body ?? {});
+      controlReads.invalidate();
+      await deps.operations.auditOperatorConsoleControlChange({ auditAction: 'operator_console.traffic.preset', controlId: actionId, plane: 'db-runtime-setting', storageKind: 'runtime-setting', runtimeBindingId: (request.body as { runtimeBindingId: string }).runtimeBindingId, clear: false, sensitive: false });
+      return result;
+    }
+    if (action?.plane === 'docker-lifecycle-action') {
+      catalog.executeDockerLifecycleAction(actionId, request.body ?? {});
+      if (actionId === 'compose.bot.start' || actionId === 'compose.bot.stop' || actionId === 'compose.bot.restart') {
+        const envFile = await selectedLifecycleEnvFile(deps.accountRuntimes, request.body);
+        if (actionId === 'compose.bot.start') {
+          await deps.accountRuntimes.startBot(envFile);
+        } else if (actionId === 'compose.bot.stop') {
+          await deps.accountRuntimes.stopBot(envFile);
+        } else {
+          await deps.accountRuntimes.restartBot(envFile);
+        }
+        return deps.accountRuntimes.runtimeState(envFile);
+      }
+      return catalog.executeDockerLifecycleAction(actionId, request.body ?? {});
+    }
+    return deps.operations.executeOperatorConsoleAction(actionId, request.body ?? {});
+  });
+
+  deps.registry.registerRoutes(server, {
+    config: deps.config,
+    accountRuntimes: deps.accountRuntimes,
+    operations: deps.operations,
+    whatsappLinks,
+    whatsappWeb,
+    notifications
+  });
+
+  server.get('/', (_request, reply) => sendStatic(reply, staticRoot, 'index.html', { spaFallback: false }));
+  server.get('/*', (request, reply) => {
+    if (request.url.startsWith('/api/')) return reply.code(404).send({ error: 'Not found.' });
+    const params = request.params as { '*': string | undefined };
+    return sendStatic(reply, staticRoot, params['*'] || 'index.html', { spaFallback: true });
+  });
+
+  return server;
+}
+
+function createControlReadCoordinator(catalog: ControlCatalogService) {
+  const inFlight = new Map<string, Promise<{ controls: OperatorConsoleControlValue[] }>>();
+  const successful = new Map<string, {
+    expiresAt: number;
+    value: { controls: OperatorConsoleControlValue[] };
+  }>();
+  let running = 0;
+  const waiting: Array<() => void> = [];
+  const schedule = <T>(run: () => Promise<T>): Promise<T> => new Promise((resolve, reject) => {
+    const start = () => {
+      running += 1;
+      void run().then(resolve, reject).finally(() => {
+        running -= 1;
+        waiting.shift()?.();
+      });
+    };
+    if (running < CONTROL_READ_CONCURRENCY) start();
+    else waiting.push(start);
+  });
+  let generation = 0;
+
+  const read = (query: OperatorConsoleControlQuery): Promise<{ controls: OperatorConsoleControlValue[] }> => {
+    const key = JSON.stringify([query.runtimeBindingId ?? null, query.scopeId ?? null, query.pluginId ?? null]);
+    const now = Date.now();
+    for (const [cachedKey, cached] of successful) {
+      if (cached.expiresAt <= now) successful.delete(cachedKey);
+    }
+    const cached = successful.get(key);
+    if (cached) {
+      return Promise.resolve(cached.value);
+    }
+    const existing = inFlight.get(key);
+    if (existing) {
+      return existing;
+    }
+
+    const scheduledGeneration = generation;
+    const scheduled = schedule(async () => {
+      const descriptors = (await catalog.listControls())
+        .filter((control) => query.runtimeBindingId || !controlRequiresRuntime(control))
+        .filter((control) => !query.pluginId || (
+          control.plane === 'plugin-scope-config' && (
+            control.storage.kind === 'plugin-scope-config'
+              ? control.storage.pluginId === query.pluginId
+              : control.id.startsWith(`plugin.${query.pluginId}.`)
+          )
+        ));
+      const readControl = catalog.createReadSession(query);
+      const controls: OperatorConsoleControlValue[] = [];
+      for (let offset = 0; offset < descriptors.length; offset += CONTROL_READ_BATCH_SIZE) {
+        controls.push(...await Promise.all(
+          descriptors.slice(offset, offset + CONTROL_READ_BATCH_SIZE)
+            .map(readControl)
+        ));
+      }
+      const value = { controls };
+      if (scheduledGeneration === generation) {
+        if (successful.size >= CONTROL_READ_CACHE_MAX_ENTRIES) {
+          const oldestKey = successful.keys().next().value as string | undefined;
+          if (oldestKey !== undefined) successful.delete(oldestKey);
+        }
+        successful.set(key, {
+          expiresAt: Date.now() + CONTROL_READ_SUCCESS_TTL_MS,
+          value
+        });
+      }
+      return value;
+    });
+    inFlight.set(key, scheduled);
+    const clear = () => {
+      if (inFlight.get(key) === scheduled) {
+        inFlight.delete(key);
+      }
+    };
+    scheduled.then(clear, clear);
+    return scheduled;
+  };
+
+  return {
+    read,
+    invalidate(): void {
+      generation += 1;
+      successful.clear();
+    }
+  };
+}
+
+interface OperatorConsoleFrontendBuildMetadata {
+  buildId: string | null;
+}
+
+function readFrontendBuildMetadata(root: string): OperatorConsoleFrontendBuildMetadata {
+  const filePath = path.join(root, FRONTEND_BUILD_METADATA_FILE);
+  if (!existsSync(filePath)) {
+    return { buildId: null };
+  }
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as { buildId?: unknown };
+    const buildId = typeof parsed.buildId === 'string' ? parsed.buildId.trim() : '';
+    return { buildId: buildId || null };
+  } catch {
+    return { buildId: null };
+  }
+}
+
+function frontendStatusForRequest(metadata: OperatorConsoleFrontendBuildMetadata, request: FastifyRequest): OperatorConsoleFrontendStatus {
+  const requestedBuildId = requestHeaderValue(request, FRONTEND_BUILD_REQUEST_HEADER);
+  return {
+    buildId: metadata.buildId,
+    stale: Boolean(metadata.buildId && requestedBuildId && requestedBuildId !== metadata.buildId)
+  };
+}
+
+function requestHeaderValue(request: FastifyRequest, name: string): string {
+  const value = request.headers[name];
+  if (Array.isArray(value)) {
+    return value[0]?.trim() ?? '';
+  }
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function controlRequiresRuntime(control: ControlDescriptor): boolean {
+  return control.storage.kind === 'runtime-binding-config' ||
+    control.storage.kind === 'runtime-setting' ||
+    control.storage.kind === 'plugin-scope-config';
+}
+
+async function selectedLifecycleEnvFile(accountRuntimes: OperatorConsoleAccountRuntimeService, body: unknown): Promise<string> {
+  const requested = operatorConsoleActionBodySchema.parse(body ?? {}).envFile;
+  if (requested) {
+    return requested;
+  }
+  const state = await accountRuntimes.launcherState();
+  const envFile = state.selectedEnvFile || state.selectedRuntime?.envFile || state.runtimes[0]?.envFile;
+  if (!envFile) {
+    throw Object.assign(new Error('No bot runtime config is available.'), { statusCode: 404 });
+  }
+  return envFile;
+}
+
+function sendStatic(reply: FastifyReply, root: string, asset: string, options: { spaFallback: boolean }): FastifyReply {
+  const filePath = resolveStaticAsset(root, asset, options.spaFallback);
+  if (!filePath) {
+    return reply.code(404).send('Not found');
+  }
+  const body = readFileSync(filePath);
+  reply.header('Cache-Control', 'no-store');
+  reply.header('Content-Length', body.length);
+  reply.type(contentType(filePath));
+  return reply.send(body);
+}
+
+function resolveStaticAsset(root: string, asset: string, spaFallback: boolean): string | null {
+  const normalizedRoot = path.resolve(root);
+  const requested = path.resolve(normalizedRoot, asset);
+  const insideRoot = requested === normalizedRoot || requested.startsWith(`${normalizedRoot}${path.sep}`);
+  if (!insideRoot) {
+    return null;
+  }
+  if (existsSync(requested) && statSync(requested).isFile()) {
+    return requested;
+  }
+  const indexPath = path.join(normalizedRoot, 'index.html');
+  if (spaFallback && existsSync(indexPath)) {
+    return indexPath;
+  }
+  return null;
+}
+
+function contentType(asset: string): string {
+  if (asset.endsWith('.html')) {
+    return 'text/html; charset=utf-8';
+  }
+  if (asset.endsWith('.css')) {
+    return 'text/css; charset=utf-8';
+  }
+  if (asset.endsWith('.js')) {
+    return 'text/javascript; charset=utf-8';
+  }
+  if (asset.endsWith('.svg')) {
+    return 'image/svg+xml';
+  }
+  if (asset.endsWith('.png')) {
+    return 'image/png';
+  }
+  if (asset.endsWith('.ico')) {
+    return 'image/x-icon';
+  }
+  if (asset.endsWith('.webp')) {
+    return 'image/webp';
+  }
+  if (asset.endsWith('.map')) {
+    return 'application/json; charset=utf-8';
+  }
+  if (asset.endsWith('.json')) {
+    return 'application/json; charset=utf-8';
+  }
+  return 'application/octet-stream';
+}
+
+function assertTrustedOrigin(
+  request: FastifyRequest,
+  expectedOrigin: string,
+  options: { allowCrossSiteNavigation?: boolean | undefined } = {}
+): void {
+  const origin = request.headers.origin;
+  if (origin !== undefined && origin !== expectedOrigin) {
+    throw Object.assign(new Error('Request origin validation failed.'), { statusCode: 403 });
+  }
+  if (isMutationRequest(request) && origin !== expectedOrigin) {
+    throw Object.assign(new Error('Request origin validation failed.'), { statusCode: 403 });
+  }
+  const fetchSite = request.headers['sec-fetch-site'];
+  const callbackNavigation = options.allowCrossSiteNavigation &&
+    request.method === 'GET' &&
+    (fetchSite === 'same-site' || fetchSite === 'cross-site') &&
+    request.headers['sec-fetch-mode'] === 'navigate' &&
+    request.headers['sec-fetch-dest'] === 'document';
+  if (
+    fetchSite !== undefined &&
+    fetchSite !== 'same-origin' &&
+    fetchSite !== 'none' &&
+    !callbackNavigation
+  ) {
+    throw Object.assign(new Error('Cross-site requests are not allowed.'), { statusCode: 403 });
+  }
+}
+
+function isMutationRequest(request: FastifyRequest): boolean {
+  return !['GET', 'HEAD', 'OPTIONS'].includes(request.method.toUpperCase());
+}
+
+function requireAuthenticatedPrincipal(
+  principals: WeakMap<FastifyRequest, OperatorConsolePrincipal>,
+  request: FastifyRequest
+): OperatorConsolePrincipal {
+  const principal = principals.get(request);
+  if (!principal) {
+    throw Object.assign(new Error('Authentication required.'), { statusCode: 401 });
+  }
+  return principal;
+}
+
+interface BrowserAuthBrokerRoute {
+  kind: OperatorConsoleAuthBrokerKind;
+}
+
+function browserAuthBrokerRoute(request: FastifyRequest): BrowserAuthBrokerRoute | null {
+  const pathname = request.url.split('?', 1)[0];
+  if (request.method === 'GET' && pathname === '/api/v1/auth/hub') return { kind: 'hub' };
+  if (request.method === 'POST' && pathname === '/api/v1/auth/logout/workspace') return { kind: 'workspace-logout' };
+  if (request.method === 'GET' && pathname === '/api/v1/auth/login') {
+    return { kind: 'login' };
+  }
+  if (request.method === 'GET' && pathname === '/api/v1/auth/callback') {
+    return { kind: 'callback' };
+  }
+  if (request.method === 'POST' && pathname === '/api/v1/auth/logout') {
+    return { kind: 'logout' };
+  }
+  return null;
+}
+
+function sendBrowserAuthBrokerResponse(
+  reply: FastifyReply,
+  response: OperatorConsoleAuthBrokerResponse
+): FastifyReply {
+  reply.code(response.statusCode);
+  if (response.contentType) {
+    reply.header('Content-Type', response.contentType);
+  }
+  if (response.location) {
+    reply.header('Location', response.location);
+  }
+  if (response.setCookies.length > 0) {
+    reply.header('Set-Cookie', response.setCookies);
+  }
+  return response.body.length > 0 ? reply.send(response.body) : reply.send();
+}

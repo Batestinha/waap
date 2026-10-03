@@ -1,0 +1,3111 @@
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import type { AppConfig } from '../../src/platform/config/runtimeConfig';
+import { buildGroupParticipantIdentityEvidence } from '../../src/platform/identity/groupParticipantIdentityEvidence';
+import { createWhatsmeowTransportProvider } from '../../src/platform/transport/factory';
+import {
+  findTransportRateLimitError,
+  isPrivateAddressUnavailableTransportError,
+  TransportDeliveryError,
+  TransportGroupNotFoundError,
+  TransportProviderUnavailableError,
+  TransportRateLimitError
+} from '../../src/platform/transport/transportErrors';
+import {
+  MockTransportAdapter,
+  requiredQuotePolicy,
+  type NormalizedMessage,
+  type TransportMessageObservation
+} from '../support/transportTypes';
+import {
+  nativeGroupMutationRequestTimeoutMs,
+  WHATSMEOW_GROUP_READ_REQUEST_TIMEOUT_MS,
+  WhatsmeowRpcAdapter,
+  whatsmeowStoreDsn
+} from '../../src/platform/transport/whatsmeowRpcAdapter';
+import { TRANSPORT_TEXT_CHUNK_CHARACTER_LIMIT } from '../../src/platform/transport/textChunking';
+import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../../src/platform/transport/transportFileLoader';
+import { consumeTransportRateLimitObservation } from '../../src/platform/transport/transportRateLimitObservation';
+
+const REQUIRED_CREATOR_EVIDENCE = buildGroupParticipantIdentityEvidence({
+  identityId: 'identity-123',
+  canonicalWid: '351900000001@c.us',
+  providerTargets: {
+    baileys: '351900000001@s.whatsapp.net',
+    whatsmeow: '118000720031768@lid'
+  },
+  correlationWids: [
+    '351900000001@s.whatsapp.net',
+    '118000720031768@lid'
+  ]
+});
+
+const REQUIRED_CREATOR_PROVIDER_OBSERVATION = {
+  jid: '118000720031768@lid',
+  phoneNumber: '351900000001@s.whatsapp.net',
+  lid: '118000720031768@lid'
+} as const;
+
+describe('WhatsmeowRpcAdapter', () => {
+  it('defaults the daemon store DSN to a dedicated whatsmeow schema', () => {
+    expect(whatsmeowStoreDsn({
+      DATABASE_URL: 'postgresql://user:pass@postgres:5432/wa_bot?schema=public',
+      WA_WHATSMEOW_STORE_DSN: ''
+    })).toBe('postgresql://user:pass@postgres:5432/wa_bot?schema=whatsmeow');
+  });
+
+  it('uses an explicit daemon store DSN when configured', () => {
+    expect(whatsmeowStoreDsn({
+      DATABASE_URL: 'postgresql://user:pass@postgres:5432/wa_bot?schema=public',
+      WA_WHATSMEOW_STORE_DSN: 'postgresql://user:pass@postgres:5432/wa_bot?schema=custom_whatsmeow'
+    })).toBe('postgresql://user:pass@postgres:5432/wa_bot?schema=custom_whatsmeow');
+  });
+
+  it('reads known groups from the daemon RPC API', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse([
+      { chatId: 'group@g.us', displayName: 'Group Name' }
+    ]));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.getKnownGroups()).resolves.toEqual([
+      { chatId: 'group@g.us', displayName: 'Group Name' }
+    ]);
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/groups', expect.objectContaining({
+      method: 'GET'
+    }));
+  });
+
+  it('converts the structured group_not_found RPC code into a typed transport error', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(
+      JSON.stringify({ code: 'group_not_found', message: 'opaque daemon detail' }),
+      { status: 404, headers: { 'content-type': 'application/json' } }
+    ));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.getGroupMetadataSnapshot('missing@g.us')).rejects.toBeInstanceOf(
+      TransportGroupNotFoundError
+    );
+  });
+
+  it('bounds whatsmeow health requests to two seconds', async () => {
+    vi.useFakeTimers();
+    let requestSignal: AbortSignal | undefined;
+    const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => {
+      requestSignal = init?.signal ?? undefined;
+      return new Promise<Response>((_resolve, reject) => {
+        requestSignal?.addEventListener('abort', () => reject(new Error('health request aborted')), { once: true });
+      });
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    try {
+      const health = adapter.getCurrentBotWid();
+      const rejection = expect(health).rejects.toThrow('health request aborted');
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(requestSignal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await rejection;
+      expect(requestSignal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('bounds native group reads and forwards caller cancellation', async () => {
+    vi.useFakeTimers();
+    const requestSignals: AbortSignal[] = [];
+    const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => {
+      const signal = init?.signal;
+      if (!signal) {
+        throw new Error('missing request signal');
+      }
+      requestSignals.push(signal);
+      return new Promise<Response>((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('group read aborted')), { once: true });
+      });
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    try {
+      const timedRead = adapter.getGroupCapabilities('group@g.us');
+      const timedRejection = expect(timedRead).rejects.toThrow('group read aborted');
+      await vi.advanceTimersByTimeAsync(WHATSMEOW_GROUP_READ_REQUEST_TIMEOUT_MS - 1);
+      expect(requestSignals[0]?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await timedRejection;
+      expect(requestSignals[0]?.aborted).toBe(true);
+
+      const controller = new AbortController();
+      const canceledRead = adapter.getGroupMetadataSnapshot('group@g.us', {
+        signal: controller.signal
+      });
+      const canceledRejection = expect(canceledRead).rejects.toThrow('group read aborted');
+      await Promise.resolve();
+      controller.abort(new Error('operator deadline elapsed'));
+      await canceledRejection;
+      expect(requestSignals[1]?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('saves contacts through the daemon RPC API', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.saveContactToAddressBook('new@c.us', 'New Person (Escalada)')).resolves.toBeUndefined();
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/contacts/save', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ wid: 'new@c.us', contactName: 'New Person (Escalada)' })
+    }));
+  });
+
+  it('loads push names and usernames through the batched daemon profile API', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse([
+      { wid: '351900000001@c.us', pushName: 'Ana', username: 'ana' },
+      { wid: '351900000002@c.us', pushName: '   ', username: '' }
+    ]));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.getUserProfileNames([
+      '351900000001@c.us',
+      '351900000002@c.us'
+    ])).resolves.toEqual([
+      { wid: '351900000001@c.us', pushName: 'Ana', username: 'ana' },
+      { wid: '351900000002@c.us' }
+    ]);
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'http://127.0.0.1:32145/v1/contacts/profile-names',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ wids: ['351900000001@c.us', '351900000002@c.us'] })
+      })
+    );
+  });
+
+  it('chunks large profile-name lookups at the daemon request limit', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as { wids: string[] };
+      return jsonResponse(body.wids.map((wid) => ({ wid })));
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const wids = Array.from({ length: 513 }, (_, index) => `3519${String(index).padStart(8, '0')}@c.us`);
+
+    await expect(adapter.getUserProfileNames(wids)).resolves.toHaveLength(513);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body)).wids).toHaveLength(512);
+    expect(JSON.parse(String(fetchImpl.mock.calls[1]?.[1]?.body)).wids).toHaveLength(1);
+  });
+
+  it('sets the account display name through the daemon RPC API', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.setAccountDisplayName('Bot Platform')).resolves.toBeUndefined();
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/account/display-name', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ displayName: 'Bot Platform' })
+    }));
+  });
+
+  it('sends plain text through the daemon RPC API', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      messageId: 'msg-1',
+      remoteChatId: 'user@c.us',
+      addressMode: 'pn'
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.sendText('user@c.us', 'hello')).resolves.toMatchObject({
+      messageId: 'msg-1',
+      remoteChatId: 'user@c.us',
+      addressMode: 'pn'
+    });
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/send/text', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ chatId: 'user@c.us', text: 'hello' })
+    }));
+  });
+
+  it('uses a distinct stable provider key for every direct RPC text chunk', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      messageId: 'msg-1',
+      remoteChatId: 'user@c.us',
+      addressMode: 'direct'
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const first = 'A'.repeat(TRANSPORT_TEXT_CHUNK_CHARACTER_LIMIT - 10);
+
+    await adapter.sendText('user@c.us', `${first}\n\nSecond chunk`, {
+      idempotencyKey: 'flow-step:session-1:step-1'
+    });
+
+    const sends = fetchImpl.mock.calls.filter(([url]) => String(url).endsWith('/v1/send/text'));
+    expect(sends).toEqual([
+      [
+        'http://127.0.0.1:32145/v1/send/text',
+        expect.objectContaining({
+          body: JSON.stringify({
+            chatId: 'user@c.us',
+            text: first,
+            idempotencyKey: 'flow-step:session-1:step-1:chunk:0'
+          })
+        })
+      ],
+      [
+        'http://127.0.0.1:32145/v1/send/text',
+        expect.objectContaining({
+          body: JSON.stringify({
+            chatId: 'user@c.us',
+            text: 'Second chunk',
+            idempotencyKey: 'flow-step:session-1:step-1:chunk:1'
+          })
+        })
+      ]
+    ]);
+  });
+
+  it('sends long template bodies with only each page’s native mention recipients and stable retry keys', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ messageId: 'message-1', remoteChatId: '123@g.us', addressMode: 'direct' }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const text = `${'A'.repeat(3498)} @123456789 ${'B'.repeat(3500)} @all @456789@g.us`;
+    await adapter.sendText('123@g.us', text, { inlineMentions: true, mentionedWids: ['123456789@c.us'],
+      mentionAll: true, groupMentions: [{ groupJid: '456789@g.us', groupSubject: 'Walks' }], idempotencyKey: 'template-job' });
+    const pages = fetchImpl.mock.calls.filter(([url]) => String(url).endsWith('/v1/send/text'))
+      .map(([, init]) => JSON.parse(String(init?.body)));
+    expect(pages.length).toBeGreaterThan(1);
+    expect(pages.map(page => page.text).join('')).toBe(text);
+    pages.forEach((page, index) => {
+      expect(page.idempotencyKey).toBe(`template-job:chunk:${index}`);
+      expect(Boolean(page.mentionedWids?.length)).toBe(page.text.includes('@123456789'));
+      expect(Boolean(page.mentionAll)).toBe(page.text.includes('@all'));
+      expect(Boolean(page.groupMentions?.length)).toBe(page.text.includes('@456789@g.us'));
+    });
+  });
+
+  it('marks normal RPCs unavailable after health reports an unpaired daemon', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (url) => {
+      if (String(url).endsWith('/v1/health')) {
+        return jsonResponse({
+          providerId: 'whatsmeow',
+          ready: false,
+          connected: true
+        });
+      }
+      return jsonResponse({
+        messageId: 'msg-1',
+        remoteChatId: 'user@c.us',
+        addressMode: 'pn'
+      });
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.getTransportStatus()).resolves.toMatchObject({
+      mode: 'hybrid',
+      fallbackReason: 'Whatsmeow daemon is connected but not paired yet.',
+      components: [
+        {
+          providerId: 'whatsmeow',
+          ready: false,
+          connected: true,
+          state: 'starting'
+        }
+      ]
+    });
+    await expect(adapter.sendText('user@c.us', 'hello')).rejects.toBeInstanceOf(TransportProviderUnavailableError);
+  });
+
+  it('preserves the provider-native whatsmeow account JID after removing its device suffix', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      providerId: 'whatsmeow',
+      ready: true,
+      connected: true,
+      userJid: '351920121402:25@s.whatsapp.net'
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.getCurrentBotWid()).resolves.toBe('351920121402@s.whatsapp.net');
+    await expect(adapter.getTransportStatus()).resolves.toMatchObject({
+      components: [
+        {
+          providerId: 'whatsmeow',
+          ready: true,
+          userWid: '351920121402@s.whatsapp.net'
+        }
+      ]
+    });
+  });
+
+  it('reports the stored whatsmeow display name from the start health response', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      providerId: 'whatsmeow',
+      ready: true,
+      connected: true,
+      userJid: '351920121402:25@s.whatsapp.net',
+      displayName: 'Magnelson'
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const onReady = vi.fn();
+
+    await adapter.start({ onReady });
+
+    expect(onReady).toHaveBeenCalledWith('351920121402@s.whatsapp.net', { displayName: 'Magnelson' });
+  });
+
+  it('requests one fresh auth reset when a primary relinker starts', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      providerId: 'whatsmeow',
+      ready: false,
+      connected: true
+    }));
+    const adapter = new WhatsmeowRpcAdapter({
+      ...config(),
+      WA_PAIRING_PHONE_NUMBER: '351920121402',
+      WA_WHATSMEOW_RESET_AUTH_ON_START: true
+    }, { spawnDaemon: false, fetchImpl });
+
+    await adapter.start({});
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/start', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        emitQr: true,
+        resetAuth: true,
+        resetPhoneNumber: '351920121402'
+      })
+    }));
+  });
+
+  it('connects the event stream before starting the Whatsmeow client', async () => {
+    const calls: string[] = [];
+    let resolveEventStream: ((response: Response) => void) | undefined;
+    const eventStream = new Promise<Response>((resolve) => {
+      resolveEventStream = resolve;
+    });
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const path = String(input);
+      if (path.endsWith('/v1/events')) {
+        calls.push('events');
+        return eventStream;
+      }
+      if (path.endsWith('/v1/start')) {
+        calls.push('start');
+      }
+      return jsonResponse({
+        providerId: 'whatsmeow',
+        ready: true,
+        connected: true,
+        userJid: '351920121402@s.whatsapp.net'
+      });
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    const started = adapter.start({});
+    await vi.waitFor(() => expect(calls).toContain('events'));
+    expect(calls).not.toContain('start');
+
+    resolveEventStream?.(sseResponse([]));
+    await started;
+    expect(calls.indexOf('events')).toBeLessThan(calls.indexOf('start'));
+    await adapter.stop();
+  });
+
+  it('waits for an active event handler before stopping the daemon', async () => {
+    let releaseHandler: (() => void) | undefined;
+    const handlerBlocked = new Promise<void>((resolve) => {
+      releaseHandler = resolve;
+    });
+    const calls: string[] = [];
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const requestPath = String(input);
+      if (requestPath.endsWith('/v1/events')) {
+        return sseResponse([{
+          type: 'message',
+          at: '2026-07-15T12:00:00.000Z',
+          sourceEventId: 'false_group@g.us_msg-drain_member@lid',
+          messageKind: 'content',
+          normalizedMessage: rpcMessage({ id: 'false_group@g.us_msg-drain_member@lid' })
+        }]);
+      }
+      if (requestPath.endsWith('/v1/stop')) {
+        calls.push('stop');
+      }
+      return jsonResponse({
+        providerId: 'whatsmeow',
+        ready: true,
+        connected: true,
+        userJid: 'bot@s.whatsapp.net'
+      });
+    });
+    const onMessage = vi.fn(async () => {
+      calls.push('handler-started');
+      await handlerBlocked;
+      calls.push('handler-finished');
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    await adapter.start({ onMessage });
+    await vi.waitFor(() => expect(onMessage).toHaveBeenCalledTimes(1));
+
+    let stopped = false;
+    const stopping = adapter.stop().then(() => {
+      stopped = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(stopped).toBe(false);
+    expect(calls).not.toContain('stop');
+
+    releaseHandler?.();
+    await stopping;
+    expect(calls).toEqual(['handler-started', 'handler-finished', 'stop']);
+  });
+
+  it('allows an event handler to stop the adapter without awaiting itself', async () => {
+    const encoder = new TextEncoder();
+    let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
+    const eventStream = new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        streamController = controller;
+      }
+    }), {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' }
+    });
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => String(input).endsWith('/v1/events')
+      ? eventStream
+      : jsonResponse({ providerId: 'whatsmeow', ready: false, connected: true }));
+    let adapter: WhatsmeowRpcAdapter;
+    let resolveHandler: (() => void) | undefined;
+    const handlerCompleted = new Promise<void>((resolve) => {
+      resolveHandler = resolve;
+    });
+    const onReady = vi.fn(async () => {
+      await adapter.stop();
+      resolveHandler?.();
+    });
+    adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    await adapter.start({ onReady });
+
+    streamController?.enqueue(encoder.encode(`data: ${JSON.stringify({
+      type: 'ready',
+      at: '2026-07-15T12:00:00.000Z',
+      botWid: 'bot@s.whatsapp.net'
+    })}\n\n`));
+    await withTimeout(handlerCompleted, 2_000, 'Event handler deadlocked while stopping the adapter.');
+
+    expect(onReady).toHaveBeenCalledTimes(1);
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'http://127.0.0.1:32145/v1/stop',
+      expect.objectContaining({ method: 'POST' })
+    );
+  });
+
+  it('reports the stored whatsmeow display name from ready events', async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const onReady = vi.fn();
+
+    (adapter as unknown as { handlers: { onReady: typeof onReady } }).handlers = { onReady };
+    await (adapter as unknown as {
+      handleEvent(event: unknown): Promise<void>;
+    }).handleEvent({
+      type: 'ready',
+      at: '2026-07-15T12:00:00.000Z',
+      botWid: '351920121402:25@s.whatsapp.net',
+      displayName: 'Magnelson'
+    });
+
+    expect(onReady).toHaveBeenCalledWith('351920121402@s.whatsapp.net', { displayName: 'Magnelson' });
+  });
+
+  it('returns pairing codes from the daemon RPC API', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ code: 'ABCD1234' }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.requestPairingCode('+351 999 000 111', true)).resolves.toMatchObject({
+      code: 'ABCD1234',
+      upstreamAccepted: true,
+      acceptanceSource: 'whatsmeow-rpc:/v1/pairing-code'
+    });
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/pairing-code', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        phoneNumber: '351999000111',
+        showNotification: true
+      })
+    }));
+  });
+
+  it('treats unpair on an unpaired daemon as a no-op', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (url) => {
+      if (String(url).endsWith('/v1/health')) {
+        return jsonResponse({
+          providerId: 'whatsmeow',
+          ready: false,
+          connected: true
+        });
+      }
+      return jsonResponse({});
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.unpair()).resolves.toBeUndefined();
+
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/health', expect.objectContaining({
+      method: 'GET'
+    }));
+  });
+
+  it('reports inbox ingestion failure independently of transport readiness', async () => {
+    const adapter = new WhatsmeowRpcAdapter(config(), {
+      spawnDaemon: false,
+      fetchImpl: vi.fn<typeof fetch>(async () => jsonResponse({
+        providerId: 'whatsmeow', ready: true, connected: true,
+        userJid: 'bot@s.whatsapp.net', ingestionHealthy: false,
+        ingestionFailureCount: 1, lastIngestionFailureAt: '2026-09-24T20:25:00Z'
+      }))
+    });
+    const status = await adapter.getTransportStatus();
+    expect(status.components[0]).toMatchObject({
+      ready: true,
+      ingestion: { healthy: false, failureCount: 1, lastFailureAt: '2026-09-24T20:25:00Z' }
+    });
+  });
+
+  it('sends text with quote and mention context through the daemon RPC API', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      messageId: 'true_group@g.us_reply_bot@lid',
+      remoteChatId: 'group@g.us',
+      addressMode: 'direct'
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.sendText('group@g.us', 'hello', {
+      idempotencyKey: 'flow:session-1:step-2',
+      quotePolicy: requiredQuotePolicy('false_group@g.us_quoted_member@lid'),
+      mentionedWids: ['member@lid'],
+      mentionAll: true,
+      groupMentions: [{ groupJid: '789@g.us', groupSubject: 'Walks' }],
+      waitForServerAck: true,
+      notAfter: new Date('2026-08-10T10:00:00.000Z'),
+      requestTimeoutMs: 2_500
+    })).resolves.toMatchObject({
+      messageId: 'true_group@g.us_reply_bot@lid',
+      ack: 1
+    });
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/send/text', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        chatId: 'group@g.us',
+        text: 'hello',
+        idempotencyKey: 'flow:session-1:step-2',
+        quotedMessageId: 'false_group@g.us_quoted_member@lid',
+        quoteRequired: true,
+        mentionedWids: ['member@lid'],
+      mentionAll: true,
+      groupMentions: [{ groupJid: '789@g.us', groupSubject: 'Walks' }],
+        notAfter: '2026-08-10T10:00:00.000Z'
+      })
+    }));
+  });
+
+  it('passes the native URL preview only on its text chunk while preserving quotes and stable keys', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ messageId: 'true_123@lid_reply', remoteChatId: '123@lid', addressMode: 'direct' }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const url = 'https://chatarchive.topomare.pt';
+    await adapter.sendText('123@lid', `${'A'.repeat(3490)}\n\n${url}`, {
+      idempotencyKey: 'notice', quotePolicy: requiredQuotePolicy('true_123@lid_question'),
+      urlPreview: { url, title: 'Archive', description: 'Your history' }
+    });
+    const sends = fetchImpl.mock.calls.filter(([url]) => String(url).endsWith('/v1/send/text')).map(([, init]) => JSON.parse(String(init?.body)));
+    expect(sends).toHaveLength(2);
+    expect(sends[0].urlPreview).toBeUndefined();
+    expect(sends[1]).toMatchObject({ urlPreview: { url, title: 'Archive', description: 'Your history' }, quotedMessageId: 'true_123@lid_question', quoteRequired: true });
+    expect(sends[0].idempotencyKey).not.toBe(sends[1].idempotencyKey);
+  });
+
+  it('passes an OTP quote body to the daemon with its required message id', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      messageId: 'true_123@lid_reply', remoteChatId: '123@lid', addressMode: 'direct'
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await adapter.sendText('123@lid', 'Explanation', {
+      quotePolicy: requiredQuotePolicy('true_123@lid_code-id'), quotedMessageText: '56612617'
+    });
+
+    const body = JSON.parse(String((fetchImpl.mock.calls[0]?.[1] as RequestInit)?.body));
+    expect(body).toMatchObject({
+      quotedMessageId: 'true_123@lid_code-id', quoteRequired: true, quotedMessageText: '56612617'
+    });
+  });
+
+  it('sends numbered polls through the daemon RPC API', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      messageId: 'true_group@g.us_poll_bot@lid',
+      remoteChatId: 'group@g.us',
+      addressMode: 'direct',
+      acceptedAt: '2026-08-10T09:30:00.000Z'
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.sendPoll('group@g.us', 'Pick one', ['Alpha', '2) Beta'], {
+      idempotencyKey: 'flow-step:session-1:choice-1:poll:0',
+      historyHoldOwner: 'official.poll-assistant',
+      notAfter: new Date('2026-08-10T10:00:00.000Z'),
+      allowMultipleAnswers: true
+    })).resolves.toMatchObject({
+      messageId: 'true_group@g.us_poll_bot@lid',
+      acceptedAt: '2026-08-10T09:30:00.000Z'
+    });
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/send/poll', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        chatId: 'group@g.us',
+        question: 'Pick one',
+        options: ['1) Alpha', '2) Beta'],
+        idempotencyKey: 'flow-step:session-1:choice-1:poll:0',
+        historyHoldOwner: 'official.poll-assistant',
+        notAfter: '2026-08-10T10:00:00.000Z',
+        allowMultipleAnswers: true
+      })
+    }));
+  });
+
+  it('sends device-qualified private poll recipients exactly as supplied', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/v1/send/poll')) {
+        return jsonResponse({
+          messageId: 'true_118000720031768:12@lid_poll_bot@lid',
+          remoteChatId: '118000720031768:12@lid',
+          addressMode: 'lid'
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.sendPoll(
+      '118000720031768:12@lid',
+      'Choose a location',
+      ['Merlin, Budapest', 'Merlin, Ontario']
+    )).resolves.toMatchObject({
+      messageId: 'true_118000720031768:12@lid_poll_bot@lid',
+      remoteChatId: '118000720031768:12@lid',
+      addressMode: 'lid',
+      deliveryChatId: '118000720031768:12@lid',
+      attempts: [expect.objectContaining({
+        addressMode: 'lid',
+        chatId: '118000720031768:12@lid'
+      })]
+    });
+
+    expect(fetchImpl).not.toHaveBeenCalledWith(
+      expect.stringContaining('/v1/contact-aliases?'),
+      expect.anything()
+    );
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/send/poll', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        chatId: '118000720031768:12@lid',
+        question: 'Choose a location',
+        options: ['1) Merlin, Budapest', '2) Merlin, Ontario'],
+        allowMultipleAnswers: false
+      })
+    }));
+  });
+
+  it('pins poll delivery to the authoritative remote and verifies the daemon response', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/v1/send/poll')) {
+        return jsonResponse({
+          messageId: 'true_118000720031768@lid_poll_bot@lid',
+          remoteChatId: '118000720031768@lid'
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.sendPoll('118000720031768@lid', 'Choose', ['Yes', 'No'], {
+      requiredRemoteChatId: '118000720031768@lid'
+    })).resolves.toMatchObject({
+      remoteChatId: '118000720031768@lid',
+      deliveryChatId: '118000720031768@lid'
+    });
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/send/poll', expect.objectContaining({
+      body: JSON.stringify({
+        chatId: '118000720031768@lid',
+        question: 'Choose',
+        options: ['1) Yes', '2) No'],
+        allowMultipleAnswers: false
+      })
+    }));
+  });
+
+  it('does not try an alternate private address after an unknown send outcome', async () => {
+    let sendAttempts = 0;
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.includes('/v1/contact-aliases?')) {
+        return jsonResponse(['351900000001@c.us', '118000720031768@lid']);
+      }
+      if (url.endsWith('/v1/send/poll')) {
+        sendAttempts += 1;
+        throw new TypeError('connection reset after request write');
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.sendPoll('118000720031768@lid', 'Choose', ['Yes', 'No'])).rejects.toMatchObject({
+      name: 'TransportDeliveryError',
+      certainty: 'unknown',
+      code: 'delivery_unknown'
+    } satisfies Partial<TransportDeliveryError>);
+    expect(sendAttempts).toBe(1);
+  });
+
+  it('classifies exhausted pre-send private-address rejections for safe fallback', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.includes('/v1/contact-aliases?')) {
+        return jsonResponse(['351900000001@c.us', '118000720031768@lid']);
+      }
+      return jsonResponse({ message: 'recipient address rejected' }, 400);
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    try {
+      await adapter.sendPoll('118000720031768@lid', 'Choose', ['Yes', 'No']);
+      throw new Error('expected sendPoll to reject');
+    } catch (error) {
+      expect(isPrivateAddressUnavailableTransportError(error)).toBe(true);
+    }
+  });
+
+  it('never reclassifies daemon poll validation as a private-address failure', async () => {
+    let sendAttempts = 0;
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.includes('/v1/contact-aliases?')) {
+        return jsonResponse(['351900000001@c.us', '118000720031768@lid']);
+      }
+      sendAttempts += 1;
+      return jsonResponse({
+        code: 'poll_content_invalid',
+        message: 'poll option exceeds the canonical limit'
+      }, 400);
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.sendPoll('118000720031768@lid', 'Choose', ['Yes', 'No'])).rejects.toMatchObject({
+      certainty: 'not_sent',
+      code: 'poll_content_invalid'
+    });
+    expect(sendAttempts).toBe(1);
+  });
+
+  it('preserves provider send-constraint and unresolved-receipt certainty', async () => {
+    const expired = new WhatsmeowRpcAdapter(config(), {
+      spawnDaemon: false,
+      fetchImpl: vi.fn<typeof fetch>(async () => jsonResponse({
+        code: 'send_constraint_expired',
+        message: 'poll send deadline expired'
+      }, 409))
+    });
+    await expect(expired.sendPoll('group@g.us', 'Choose', ['Yes', 'No']))
+      .rejects.toMatchObject({ certainty: 'not_sent', code: 'send_constraint_expired' });
+
+    const unresolved = new WhatsmeowRpcAdapter(config(), {
+      spawnDaemon: false,
+      fetchImpl: vi.fn<typeof fetch>(async () => jsonResponse({
+        code: 'delivery_outcome_unknown',
+        message: 'receipt remains unresolved'
+      }, 409))
+    });
+    await expect(unresolved.sendPoll('group@g.us', 'Choose', ['Yes', 'No']))
+      .rejects.toMatchObject({ certainty: 'unknown', code: 'delivery_unknown' });
+
+    const fenced = new WhatsmeowRpcAdapter(config(), {
+      spawnDaemon: false,
+      fetchImpl: vi.fn<typeof fetch>(async () => jsonResponse({
+        code: 'history_hold_owner_fenced',
+        message: 'poll history owner is inactive'
+      }, 409))
+    });
+    await expect(fenced.sendPoll('group@g.us', 'Choose', ['Yes', 'No'], {
+      idempotencyKey: 'poll-key',
+      historyHoldOwner: 'official.poll-assistant'
+    })).rejects.toMatchObject({
+      certainty: 'not_sent',
+      code: 'history_hold_owner_fenced'
+    });
+
+    const released = new WhatsmeowRpcAdapter(config(), {
+      spawnDaemon: false,
+      fetchImpl: vi.fn<typeof fetch>(async () => jsonResponse({
+        code: 'poll_receipt_released',
+        message: 'poll receipt was durably released'
+      }, 409))
+    });
+    await expect(released.sendPoll('group@g.us', 'Choose', ['Yes', 'No'], {
+      idempotencyKey: 'poll-key',
+      historyHoldOwner: 'official.poll-assistant'
+    })).rejects.toMatchObject({
+      certainty: 'not_sent',
+      code: 'poll_receipt_released'
+    });
+  });
+
+  it('reads authoritative idempotent poll receipts without sending', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      status: 'found',
+      providerId: 'whatsmeow',
+      messageId: 'true_group@g.us_poll_bot@lid',
+      remoteChatId: 'group@g.us',
+      acceptedAt: '2026-08-10T09:30:00.000Z'
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.getPollSendReceipt?.('group@g.us', 'poll-key', {
+      requiredProviderId: 'whatsmeow'
+    })).resolves.toMatchObject({
+      status: 'found',
+      providerId: 'whatsmeow',
+      acceptedAt: '2026-08-10T09:30:00.000Z'
+    });
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'http://127.0.0.1:32145/v1/send/poll/receipt?chatId=group%40g.us&idempotencyKey=poll-key',
+      expect.objectContaining({ method: 'GET' })
+    );
+  });
+
+  it('releases an owned authoritative poll receipt without sending', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => String(input).endsWith('/v1/health')
+      ? jsonResponse({ providerId: 'whatsmeow', ready: false, connected: false })
+      : jsonResponse({ released: true }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.releasePollSendReceipt?.(
+      'group@g.us',
+      'poll-key',
+      'official.poll-assistant',
+      { requiredProviderId: 'whatsmeow' }
+    )).resolves.toBe(true);
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'http://127.0.0.1:32145/v1/send/poll/receipt?chatId=group%40g.us&idempotencyKey=poll-key&historyHoldOwner=official.poll-assistant',
+      expect.objectContaining({ method: 'DELETE' })
+    );
+  });
+
+  it('releases all authoritative poll receipts owned by one plugin', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => String(input).endsWith('/v1/health')
+      ? jsonResponse({ providerId: 'whatsmeow', ready: false, connected: false })
+      : jsonResponse({ released: 3 }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.releasePollSendReceiptsByOwner?.(
+      'official.poll-assistant',
+      { requiredProviderId: 'whatsmeow' }
+    )).resolves.toBe(3);
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'http://127.0.0.1:32145/v1/send/poll/receipts?historyHoldOwner=official.poll-assistant',
+      expect.objectContaining({ method: 'DELETE' })
+    );
+  });
+
+  it('reactivates an explicitly installed poll history owner', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => String(input).endsWith('/v1/health')
+      ? jsonResponse({ providerId: 'whatsmeow', ready: false, connected: false })
+      : jsonResponse({ reactivated: true }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.reactivatePollSendHistoryOwner?.(
+      'official.poll-assistant',
+      { requiredProviderId: 'whatsmeow' }
+    )).resolves.toBe(true);
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'http://127.0.0.1:32145/v1/send/poll/history-owner/reactivate',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ historyHoldOwner: 'official.poll-assistant' })
+      })
+    );
+  });
+
+  it('allows owner-wide poll store maintenance while the daemon is not paired', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/v1/health')) {
+        return jsonResponse({ providerId: 'whatsmeow', ready: false, connected: true });
+      }
+      if (url.includes('/v1/send/poll/receipts?')) {
+        return jsonResponse({ released: 2 });
+      }
+      if (url.endsWith('/v1/send/poll/history-owner/reactivate')) {
+        return jsonResponse({ reactivated: true });
+      }
+      return jsonResponse({});
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await adapter.getTransportStatus();
+
+    await expect(adapter.releasePollSendReceiptsByOwner?.(
+      'official.poll-assistant',
+      { requiredProviderId: 'whatsmeow' }
+    )).resolves.toBe(2);
+    await expect(adapter.reactivatePollSendHistoryOwner?.(
+      'official.poll-assistant',
+      { requiredProviderId: 'whatsmeow' }
+    )).resolves.toBe(true);
+    await expect(adapter.sendText('user@c.us', 'still gated'))
+      .rejects.toBeInstanceOf(TransportProviderUnavailableError);
+  });
+
+  it('reads a provider-stamped participant snapshot for electorate capture', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      participants: [{ wid: 'member@lid', isAdmin: false, isSuperAdmin: false }],
+      providerId: 'whatsmeow',
+      observedAt: '2026-08-10T09:29:59.000Z',
+      botWid: 'bot@lid',
+      metadata: {
+        chatId: 'group@g.us',
+        linkedParent: 'community@g.us',
+        isCommunity: false,
+        isCommunityAnnounce: false,
+        isHidden: true,
+        metadataKeys: ['linkedParent', 'isHidden'],
+        source: 'whatsmeow.GetGroupInfo'
+      }
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.getGroupParticipantSnapshot?.('group@g.us', {
+      requiredProviderId: 'whatsmeow'
+    })).resolves.toEqual({
+      participants: [{ wid: 'member@lid', isAdmin: false, isSuperAdmin: false }],
+      providerId: 'whatsmeow',
+      observedAt: new Date('2026-08-10T09:29:59.000Z'),
+      botWid: 'bot@lid',
+      metadata: {
+        chatId: 'group@g.us',
+        linkedParent: 'community@g.us',
+        isCommunity: false,
+        isCommunityAnnounce: false,
+        isHidden: true,
+        metadataKeys: ['linkedParent', 'isHidden'],
+        source: 'whatsmeow.GetGroupInfo'
+      }
+    });
+  });
+
+  it('routes direct group admin mutations through the daemon RPC API', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.promoteParticipant('group@g.us', 'member@lid')).resolves.toBeUndefined();
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/groups/participants/promote', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ chatId: 'group@g.us', participantWid: 'member@lid' })
+    }));
+  });
+
+  it('reconciles group settings in one daemon-owned desired-state operation', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      changedFields: ['description', 'membership_approval'],
+      unchangedFields: [
+        'disappearing_messages',
+        'info_admins_only',
+        'messages_admins_only',
+        'add_members_admins_only'
+      ]
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), {
+      spawnDaemon: false,
+      fetchImpl,
+      nativeGroupMutationPolicy: () => ({ quietPeriodMs: 3_100, jitterMs: 700 })
+    });
+    const settings = {
+      description: '',
+      disappearingMessagesSeconds: 0,
+      infoAdminsOnly: false,
+      messagesAdminsOnly: false,
+      addMembersAdminsOnly: false,
+      membershipApproval: false
+    };
+
+    await expect(adapter.reconcileGroupSettings('group@g.us', settings)).resolves.toEqual({
+      changedFields: ['description', 'membership_approval'],
+      unchangedFields: [
+        'disappearing_messages',
+        'info_admins_only',
+        'messages_admins_only',
+        'add_members_admins_only'
+      ]
+    });
+
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'http://127.0.0.1:32145/v1/groups/settings/reconcile',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          chatId: 'group@g.us',
+          settings,
+          nativeMutationPacing: { quietPeriodMs: 3_100, jitterMs: 700 }
+        })
+      })
+    );
+  });
+
+  it('preserves the direct group-setting RPC endpoint contracts', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.setGroupDescription('group@g.us', '')).resolves.toBeUndefined();
+    await expect(adapter.setGroupDisappearingMessages('group@g.us', 0)).resolves.toBeUndefined();
+    await expect(adapter.setGroupInfoAdminsOnly('group@g.us', false)).resolves.toBeUndefined();
+    await expect(adapter.setGroupMessagesAdminsOnly('group@g.us', false)).resolves.toBeUndefined();
+    await expect(adapter.setGroupAddMembersAdminsOnly('group@g.us', false)).resolves.toBeUndefined();
+    await expect(adapter.setGroupMembershipApprovalMode('group@g.us', false)).resolves.toBeUndefined();
+
+    expect(fetchImpl.mock.calls.map(([url, init]) => [String(url), init?.body])).toEqual([
+      ['http://127.0.0.1:32145/v1/groups/description', JSON.stringify({ chatId: 'group@g.us', text: '' })],
+      [
+        'http://127.0.0.1:32145/v1/groups/disappearing-messages',
+        JSON.stringify({ chatId: 'group@g.us', durationSeconds: 0 })
+      ],
+      [
+        'http://127.0.0.1:32145/v1/groups/info-admins-only',
+        JSON.stringify({ chatId: 'group@g.us', enabled: false })
+      ],
+      [
+        'http://127.0.0.1:32145/v1/groups/messages-admins-only',
+        JSON.stringify({ chatId: 'group@g.us', enabled: false })
+      ],
+      [
+        'http://127.0.0.1:32145/v1/groups/add-members-admins-only',
+        JSON.stringify({ chatId: 'group@g.us', enabled: false })
+      ],
+      [
+        'http://127.0.0.1:32145/v1/groups/membership-approval',
+        JSON.stringify({ chatId: 'group@g.us', enabled: false })
+      ]
+    ]);
+  });
+
+  it('reports a privacy-blocked participant as invited instead of added', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      participantWid: 'member@lid',
+      statusCode: 403,
+      message: 'Participant privacy settings require a private group invitation.',
+      isInviteV4Sent: true
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.addParticipant('group@g.us', 'member@lid')).resolves.toEqual({
+      participantWid: 'member@lid',
+      status: 'invited',
+      statusCode: 403,
+      message: 'Participant privacy settings require a private group invitation.',
+      isInviteV4Sent: true
+    });
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/groups/participants/add', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        chatId: 'group@g.us',
+        participantWid: 'member@lid',
+        autoSendInviteV4: true,
+        nativeMutationPacing: { quietPeriodMs: 2_000, jitterMs: 500 }
+      })
+    }));
+  });
+
+  it('rejects a participant error when no invitation was sent', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      participantWid: 'member@lid',
+      statusCode: 404,
+      message: 'Participant is not registered on WhatsApp.',
+      isInviteV4Sent: false
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.addParticipant('group@g.us', 'member@lid')).rejects.toThrow(
+      'Participant is not registered on WhatsApp.'
+    );
+  });
+
+  it('normalizes a participant result-row 429 without parsing its message', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      participantWid: 'member@lid',
+      statusCode: 429,
+      message: 'opaque provider rejection',
+      isInviteV4Sent: false
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.addParticipant('group@g.us', 'member@lid')).rejects.toMatchObject({
+      name: 'TransportRateLimitError',
+      code: 'rate_overlimit',
+      statusCode: 429,
+      providerId: 'whatsmeow',
+      method: 'addParticipant',
+      source: 'provider',
+      outcome: 'rejected'
+    } satisfies Partial<TransportRateLimitError>);
+  });
+
+  it.each([
+    ['addParticipant', (adapter: WhatsmeowRpcAdapter) => adapter.addParticipant('group@g.us', 'member@lid')],
+    ['removeParticipant', (adapter: WhatsmeowRpcAdapter) => adapter.removeParticipant('group@g.us', 'member@lid')],
+    ['promoteParticipant', (adapter: WhatsmeowRpcAdapter) => adapter.promoteParticipant('group@g.us', 'member@lid')],
+    ['demoteParticipant', (adapter: WhatsmeowRpcAdapter) => adapter.demoteParticipant('group@g.us', 'member@lid')],
+    ['approveMembershipRequest', (adapter: WhatsmeowRpcAdapter) => adapter.approveMembershipRequest('group@g.us', 'member@lid')],
+    ['rejectMembershipRequest', (adapter: WhatsmeowRpcAdapter) => adapter.rejectMembershipRequest('group@g.us', 'member@lid')]
+  ] as const)('normalizes structured HTTP 429 for %s', async (method, invoke) => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      code: 'rate_overlimit',
+      message: 'opaque provider rejection',
+      outcome: 'rejected',
+      retryAfterMs: 1250
+    }, 429));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(invoke(adapter)).rejects.toMatchObject({
+      name: 'TransportRateLimitError',
+      code: 'rate_overlimit',
+      statusCode: 429,
+      providerId: 'whatsmeow',
+      method,
+      source: 'provider',
+      outcome: 'rejected',
+      retryAfterMs: 1250
+    } satisfies Partial<TransportRateLimitError>);
+  });
+
+  it('keeps a typed create-group throttle discoverable through an Error cause chain', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      code: 'rate_overlimit',
+      message: 'opaque provider rejection',
+      outcome: 'not-a-valid-outcome'
+    }, 429));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const error = await adapter.createGroup('Group', []).catch((cause: unknown) => (
+      new Error('domain wrapper', { cause })
+    ));
+
+    expect(findTransportRateLimitError(error)).toMatchObject({
+      providerId: 'whatsmeow',
+      method: 'createGroup',
+      outcome: 'unknown'
+    });
+  });
+
+  it.each(['unknown', 'rejected'] as const)(
+    'normalizes required-creator rate limits with durable %s outcome truth',
+    async (outcome) => {
+      const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+        code: 'rate_overlimit',
+        message: 'opaque provider rejection',
+        outcome
+      }, 429));
+      const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+      await expect(adapter.addRequiredGroupCreatorOnce(
+        'child@g.us',
+        'identity-123',
+        '118000720031768@lid',
+        'community-subgroup-required-creator:v1:key',
+        'one-use token'
+      )).rejects.toMatchObject({
+        name: 'TransportRateLimitError',
+        providerId: 'whatsmeow',
+        method: 'addRequiredGroupCreatorOnce',
+        outcome
+      } satisfies Partial<TransportRateLimitError>);
+    }
+  );
+
+  it('claims and executes the durable required-creator operation with exact credentials', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/v1/groups/required-creator/claim')) {
+        return jsonResponse({
+          status: 'claimed_pre_execute',
+          creatorIdentityId: 'identity-123',
+          providerWid: '118000720031768@lid',
+          claimToken: 'one-use token'
+        });
+      }
+      return jsonResponse({
+        creatorIdentityId: 'identity-123',
+        providerWid: '118000720031768@lid',
+        providerObservation: REQUIRED_CREATOR_PROVIDER_OBSERVATION,
+        status: 'invited',
+        statusCode: 403,
+        message: 'private invitation sent',
+        actionReason: 'privacy_restriction',
+        inviteDeliveryStatus: 'sent',
+        isInviteV4Sent: true,
+        replayed: false
+      });
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const idempotencyKey = 'community-subgroup-required-creator:v1:exact key';
+
+    await expect(adapter.claimRequiredGroupCreatorAdd(
+      'child@g.us',
+      REQUIRED_CREATOR_EVIDENCE,
+      idempotencyKey,
+      'create_or_rearm'
+    )).resolves.toEqual({
+      status: 'claimed_pre_execute',
+      creatorIdentityId: 'identity-123',
+      providerWid: '118000720031768@lid',
+      claimToken: 'one-use token'
+    });
+    await expect(adapter.addRequiredGroupCreatorOnce(
+      'child@g.us',
+      'identity-123',
+      '118000720031768@lid',
+      idempotencyKey,
+      'one-use token'
+    )).resolves.toEqual({
+      creatorIdentityId: 'identity-123',
+      providerWid: '118000720031768@lid',
+      providerObservation: REQUIRED_CREATOR_PROVIDER_OBSERVATION,
+      status: 'invited',
+      statusCode: 403,
+      message: 'private invitation sent',
+      actionReason: 'privacy_restriction',
+      inviteDeliveryStatus: 'sent',
+      isInviteV4Sent: true,
+      replayed: false
+    });
+
+    expect(fetchImpl).toHaveBeenNthCalledWith(
+      1,
+      'http://127.0.0.1:32145/v1/groups/required-creator/claim',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          chatId: 'child@g.us',
+          creatorIdentityId: 'identity-123',
+          providerWid: '118000720031768@lid',
+          idempotencyKey,
+          mode: 'create_or_rearm'
+        })
+      })
+    );
+    expect(fetchImpl).toHaveBeenNthCalledWith(
+      2,
+      'http://127.0.0.1:32145/v1/groups/required-creator/add-once',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          chatId: 'child@g.us',
+          creatorIdentityId: 'identity-123',
+          providerWid: '118000720031768@lid',
+          idempotencyKey,
+          claimToken: 'one-use token',
+          nativeMutationPacing: { quietPeriodMs: 2_000, jitterMs: 500 }
+        })
+      })
+    );
+  });
+
+  it('rejects mutated creator evidence before issuing a receipt claim', async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const mutatedEvidence = {
+      ...REQUIRED_CREATOR_EVIDENCE,
+      providerTargets: {
+        ...REQUIRED_CREATOR_EVIDENCE.providerTargets,
+        whatsmeow: '118000720031769@lid'
+      }
+    };
+
+    await expect(adapter.claimRequiredGroupCreatorAdd(
+      'child@g.us',
+      mutatedEvidence,
+      'community-subgroup-required-creator:v1:key',
+      'rearm_existing_only'
+    )).rejects.toThrow();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('preserves tokenless executing ambiguity and its frozen provider principal', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      status: 'executing_ambiguous',
+      creatorIdentityId: 'identity-123',
+      providerWid: '118000720031768@lid',
+      message: 'execution fence crossed'
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.claimRequiredGroupCreatorAdd(
+      'child@g.us',
+      REQUIRED_CREATOR_EVIDENCE,
+      'community-subgroup-required-creator:v1:key',
+      'rearm_existing_only'
+    )).resolves.toEqual({
+      status: 'executing_ambiguous',
+      creatorIdentityId: 'identity-123',
+      providerWid: '118000720031768@lid',
+      message: 'execution fence crossed'
+    });
+  });
+
+  it('returns an absent recovery-only receipt without inventing a provider principal', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ status: 'absent' }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.claimRequiredGroupCreatorAdd(
+      'child@g.us',
+      REQUIRED_CREATOR_EVIDENCE,
+      'community-subgroup-required-creator:v1:key',
+      'rearm_existing_only'
+    )).resolves.toEqual({ status: 'absent' });
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'http://127.0.0.1:32145/v1/groups/required-creator/claim',
+      expect.objectContaining({
+        body: JSON.stringify({
+          chatId: 'child@g.us',
+          creatorIdentityId: 'identity-123',
+          providerWid: '118000720031768@lid',
+          idempotencyKey: 'community-subgroup-required-creator:v1:key',
+          mode: 'rearm_existing_only'
+        })
+      })
+    );
+  });
+
+  it.each([
+    {
+      actionReason: 'privacy_restriction' as const,
+      inviteDeliveryStatus: 'failed_before_send' as const,
+      message: 'privacy restriction was explicit; invitation failed before send'
+    },
+    {
+      actionReason: 'privacy_restriction' as const,
+      inviteDeliveryStatus: 'outcome_uncertain' as const,
+      message: 'privacy restriction was explicit; invitation delivery is unconfirmed'
+    },
+    {
+      actionReason: 'provider_rejection' as const,
+      inviteDeliveryStatus: undefined,
+      message: 'provider rejected the row without invite-v4 evidence'
+    }
+  ])('normalizes structured required-creator action truth: $actionReason', async (outcome) => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      creatorIdentityId: 'identity-123',
+      providerWid: '118000720031768@lid',
+      providerObservation: REQUIRED_CREATOR_PROVIDER_OBSERVATION,
+      status: 'action_required',
+      statusCode: 403,
+      message: outcome.message,
+      actionReason: outcome.actionReason,
+      ...(outcome.inviteDeliveryStatus
+        ? { inviteDeliveryStatus: outcome.inviteDeliveryStatus }
+        : {}),
+      isInviteV4Sent: false,
+      replayed: false
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.addRequiredGroupCreatorOnce(
+      'child@g.us',
+      'identity-123',
+      '118000720031768@lid',
+      'community-subgroup-required-creator:v1:key',
+      'one-use token'
+    )).resolves.toMatchObject({
+      status: 'action_required',
+      actionReason: outcome.actionReason,
+      ...(outcome.inviteDeliveryStatus
+        ? { inviteDeliveryStatus: outcome.inviteDeliveryStatus }
+        : {})
+    });
+  });
+
+  it('rejects the obsolete generic invite-delivery failure instead of guessing its certainty', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      creatorIdentityId: 'identity-123',
+      providerWid: '118000720031768@lid',
+      providerObservation: REQUIRED_CREATOR_PROVIDER_OBSERVATION,
+      status: 'action_required',
+      statusCode: 403,
+      actionReason: 'privacy_restriction',
+      inviteDeliveryStatus: 'failed',
+      isInviteV4Sent: false,
+      replayed: false
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.addRequiredGroupCreatorOnce(
+      'child@g.us',
+      'identity-123',
+      '118000720031768@lid',
+      'community-subgroup-required-creator:v1:key',
+      'one-use token'
+    )).rejects.toThrow('invalid required-creator receipt result');
+  });
+
+  it('preserves an unexpected single provider row without inferring identity aliases', async () => {
+    const providerObservation = {
+      jid: '94467279667268@lid',
+      phoneNumber: '351900000001@s.whatsapp.net',
+      lid: '94467279667268@lid'
+    };
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      creatorIdentityId: 'identity-123',
+      providerWid: '118000720031768@lid',
+      providerObservation,
+      status: 'invited',
+      statusCode: 403,
+      actionReason: 'privacy_restriction',
+      inviteDeliveryStatus: 'sent',
+      isInviteV4Sent: true,
+      replayed: true
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.addRequiredGroupCreatorOnce(
+      'child@g.us',
+      'identity-123',
+      '118000720031768@lid',
+      'community-subgroup-required-creator:v1:key',
+      'one-use token'
+    )).resolves.toMatchObject({ providerObservation });
+  });
+
+  it.each(['invited', 'action_required'] as const)(
+    'rejects %s receipt truth without its mandatory provider row',
+    async (status) => {
+      const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+        creatorIdentityId: 'identity-123',
+        providerWid: '118000720031768@lid',
+        status,
+        statusCode: 403,
+        actionReason: 'privacy_restriction',
+        inviteDeliveryStatus: status === 'invited' ? 'sent' : 'failed_before_send',
+        isInviteV4Sent: status === 'invited',
+        replayed: true
+      }));
+      const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+      await expect(adapter.addRequiredGroupCreatorOnce(
+        'child@g.us',
+        'identity-123',
+        '118000720031768@lid',
+        'community-subgroup-required-creator:v1:key',
+        'one-use token'
+      )).rejects.toThrow('invalid required-creator receipt result');
+    }
+  );
+
+  it('rejects a completed receipt whose result does not match its frozen principal', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      status: 'completed',
+      creatorIdentityId: 'identity-123',
+      providerWid: '118000720031768@lid',
+      result: {
+        creatorIdentityId: 'identity-123',
+        providerWid: 'creator@s.whatsapp.net',
+        status: 'added',
+        isInviteV4Sent: false,
+        replayed: true
+      }
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.claimRequiredGroupCreatorAdd(
+      'child@g.us',
+      REQUIRED_CREATOR_EVIDENCE,
+      'community-subgroup-required-creator:v1:key',
+      'rearm_existing_only'
+    )).rejects.toThrow('mismatched principal');
+  });
+
+  it('deletes messages through the daemon RPC API', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.deleteMessage('false_group@g.us_msg-1_member@lid')).resolves.toEqual({
+      status: 'submitted',
+      provider: 'whatsmeow'
+    });
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/messages/delete', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ messageId: 'false_group@g.us_msg-1_member@lid' })
+    }));
+  });
+
+  it('edits an existing message through whatsmeow with the rendered mention metadata', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const messageId = 'true_group@g.us_original';
+    await adapter.editMessage(messageId, 'Closed: @351900000001', { mentionedWids: ['351900000001@s.whatsapp.net'] });
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/messages/edit', expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ messageId, text: 'Closed: @351900000001', mentionedWids: ['351900000001@s.whatsapp.net'] })
+    }));
+  });
+
+  it('pins and unpins messages through the daemon RPC API', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const messageId = 'false_group@g.us_AC2B0224262DC714EF515FEBBE786FEE_351900000001@s.whatsapp.net';
+
+    await expect(adapter.pinMessage(messageId, 86_400)).resolves.toBeUndefined();
+    await expect(adapter.unpinMessage(messageId)).resolves.toBeUndefined();
+
+    expect(fetchImpl).toHaveBeenNthCalledWith(1, 'http://127.0.0.1:32145/v1/messages/pin', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ messageId, durationSeconds: 86_400 })
+    }));
+    expect(fetchImpl).toHaveBeenNthCalledWith(2, 'http://127.0.0.1:32145/v1/messages/unpin', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ messageId })
+    }));
+  });
+
+  it('creates only standalone groups through the daemon RPC API', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      chatId: 'child@g.us',
+      title: 'Child',
+      participants: {
+        'member@lid': {
+          statusCode: 429,
+          message: 'opaque provider rejection',
+          isGroupCreator: false,
+          isInviteV4Sent: false
+        }
+      }
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), {
+      spawnDaemon: false,
+      fetchImpl,
+      nativeGroupMutationPolicy: () => ({ quietPeriodMs: 3_100, jitterMs: 700 })
+    });
+
+    const created = await adapter.createGroup('Child', ['member@lid'], {
+      autoSendInviteV4: true,
+      memberAddMode: true
+    });
+    expect(created).toMatchObject({ chatId: 'child@g.us' });
+    expect(consumeTransportRateLimitObservation(created)).toMatchObject({
+      providerId: 'whatsmeow',
+      method: 'createGroup',
+      outcome: 'rejected'
+    });
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/groups/create', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        title: 'Child',
+        participantWids: ['member@lid'],
+        autoSendInviteV4: true,
+        memberAddMode: true,
+        nativeMutationPacing: { quietPeriodMs: 3_100, jitterMs: 700 }
+      })
+    }));
+  });
+
+  it('preserves an explicit invite-send throttle as outcome unknown on a created group', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      chatId: 'child@g.us',
+      title: 'Child',
+      participants: {
+        'member@lid': {
+          statusCode: 429,
+          isGroupCreator: false,
+          isInviteV4Sent: false
+        }
+      },
+      rateLimitObservation: {
+        code: 'rate_overlimit',
+        outcome: 'unknown',
+        message: 'opaque provider rejection'
+      }
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    const created = await adapter.createGroup('Child', ['member@lid'], {
+      autoSendInviteV4: true
+    });
+
+    expect(created).not.toHaveProperty('rateLimitObservation');
+    expect(consumeTransportRateLimitObservation(created)).toMatchObject({
+      providerId: 'whatsmeow',
+      method: 'createGroup',
+      outcome: 'unknown'
+    });
+  });
+
+  it('preserves a created community when its secondary description mutation is throttled', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      chatId: 'community@g.us',
+      title: 'Community',
+      rateLimitObservation: {
+        code: 'rate_overlimit',
+        outcome: 'rejected',
+        message: 'opaque provider rejection'
+      }
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    const created = await adapter.createCommunity('Community', { description: 'Description' });
+
+    expect(created).toEqual({ chatId: 'community@g.us', title: 'Community' });
+    expect(consumeTransportRateLimitObservation(created)).toMatchObject({
+      providerId: 'whatsmeow',
+      method: 'createCommunity',
+      outcome: 'rejected'
+    });
+  });
+
+  it('does not advertise the unsupported owner-only community deactivation IQ', async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.deactivateCommunity('community@g.us'))
+      .rejects.toThrow('does not support deactivateCommunity');
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('derives bounded compound RPC timeouts from every planned primitive mutation', () => {
+    expect(nativeGroupMutationRequestTimeoutMs(
+      { quietPeriodMs: 60_000, jitterMs: 10_000 },
+      6
+    )).toBe(450_000);
+    expect(() => nativeGroupMutationRequestTimeoutMs(
+      { quietPeriodMs: Number.MAX_SAFE_INTEGER, jitterMs: 10_000 },
+      6
+    )).toThrow('exceeds the supported bound');
+  });
+
+  it.each(['linkCommunityGroup', 'unlinkCommunityGroup'] as const)(
+    'refuses Baileys-owned %s mutations',
+    async (methodName) => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter[methodName]('child@g.us', 'community@g.us')).rejects.toThrow(
+      `${methodName} (owned by baileys)`
+    );
+
+    expect(fetchImpl).not.toHaveBeenCalled();
+    }
+  );
+
+  it('refuses Baileys-owned community suggestion reads and mutations without daemon fallback', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const suggestion = {
+      communityJid: 'community@g.us',
+      childGroupJid: 'child@g.us',
+      creatorJid: 'creator@lid'
+    };
+
+    await expect(adapter.listCommunityGroupSuggestions(suggestion.communityJid, 'joined@g.us')).rejects.toThrow(
+      'listCommunityGroupSuggestions (owned by baileys)'
+    );
+    await expect(adapter.rejectCommunityGroupSuggestion(suggestion, 'joined@g.us')).rejects.toThrow(
+      'rejectCommunityGroupSuggestion (owned by baileys)'
+    );
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('sends documents with base64 file data and WhatsApp-safe MIME type through the daemon RPC API', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      messageId: 'doc-1',
+      remoteChatId: 'group@g.us',
+      addressMode: 'direct'
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.sendDocument('group@g.us', {
+      filename: 'archive.html',
+      mimeType: 'text/html; charset=utf-8',
+      buffer: Buffer.from('<!doctype html>')
+    }, { caption: 'latest' })).resolves.toMatchObject({ messageId: 'doc-1' });
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/send/document', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        chatId: 'group@g.us',
+        filename: 'archive.html',
+        mimeType: 'text/html',
+        dataBase64: Buffer.from('<!doctype html>').toString('base64'),
+        caption: 'latest',
+        forceDocument: true
+      })
+    }));
+  });
+
+  it('rejects oversized documents before RPC addressing or private fallback', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ messageId: 'must-not-send' }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.sendDocument('member@lid', {
+      filename: 'oversized.html',
+      mimeType: 'text/html',
+      buffer: { length: OUTBOUND_DOCUMENT_MAX_BYTES + 1 } as unknown as Buffer
+    }, {
+      privateDeliveryFallback: {
+        chatId: 'group@g.us',
+        mentionedWids: ['member@lid']
+      }
+    })).rejects.toMatchObject({
+      certainty: 'not_sent',
+      code: 'file_too_large',
+      sizeBytes: OUTBOUND_DOCUMENT_MAX_BYTES + 1,
+      maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES
+    });
+
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('reads chat messages through the daemon RPC API', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      messages: [
+        {
+          id: 'false_group@g.us_newer_member@lid',
+          chatId: 'group@g.us',
+          authorWid: 'member@lid',
+          senderWid: 'member@lid',
+          fromMe: false,
+          timestamp: '2026-07-15T11:00:00.000Z',
+          type: 'chat',
+          body: 'newer',
+          hasMedia: false,
+          links: [],
+          mentions: [],
+          context: 'group'
+        },
+        {
+          id: 'false_group@g.us_older_member@lid',
+          chatId: 'group@g.us',
+          authorWid: 'member@lid',
+          senderWid: 'member@lid',
+          fromMe: false,
+          timestamp: '2026-07-15T10:00:00.000Z',
+          type: 'chat',
+          body: 'older',
+          hasMedia: false,
+          links: [],
+          mentions: [],
+          context: 'group'
+        }
+      ]
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.getChatMessages('group@g.us', { limit: 2, fromMe: false })).resolves.toMatchObject([
+      { id: 'false_group@g.us_older_member@lid', timestamp: new Date('2026-07-15T10:00:00.000Z') },
+      { id: 'false_group@g.us_newer_member@lid', timestamp: new Date('2026-07-15T11:00:00.000Z') }
+    ]);
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/chats/group%40g.us/messages?limit=2&fromMe=false', expect.objectContaining({
+      method: 'GET'
+    }));
+  });
+
+  it('strictly parses canonical archive metadata from daemon chat history', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      messages: [rpcMessage({
+        id: 'false_group@g.us_unknown_member@lid',
+        type: 'unknown',
+        body: '',
+        archive: {
+          version: 1,
+          disposition: 'unsupported_diagnostic',
+          reason: 'unsupported_provider_object',
+          providerId: 'whatsmeow',
+          observationKind: 'content',
+          sourceEventId: 'false_group@g.us_unknown_member@lid',
+          detectedObjectTypes: ['requestPhoneNumberMessage']
+        }
+      })]
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.getChatMessages('group@g.us')).resolves.toMatchObject([{
+      id: 'false_group@g.us_unknown_member@lid',
+      transportProviderId: 'whatsmeow',
+      archive: {
+        version: 1,
+        disposition: 'unsupported_diagnostic',
+        reason: 'unsupported_provider_object',
+        providerId: 'whatsmeow',
+        observationKind: 'content',
+        sourceEventId: 'false_group@g.us_unknown_member@lid',
+        detectedObjectTypes: ['requestPhoneNumberMessage']
+      }
+    }]);
+  });
+
+  it.each([
+    { version: 2, disposition: 'user_content' },
+    { version: 1, disposition: 'visible' },
+    { version: 1, disposition: 'user_content', providerId: '' },
+    { version: 1, disposition: 'unsupported_diagnostic', rawProtobuf: { field: 'must-not-cross-rpc' } },
+    { version: 1, disposition: 'unsupported_diagnostic', payload: { secret: 'must-not-cross-rpc' } }
+  ])('rejects unsafe or non-canonical archive metadata from chat history: %j', async (archive) => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      messages: [{
+        ...rpcMessage({ id: 'false_group@g.us_unsafe-archive_member@lid' }),
+        archive
+      }]
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.getChatMessages('group@g.us')).rejects.toThrow();
+  });
+
+  it('reads and acknowledges bounded durable object state updates', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (url, init) => {
+      if (String(url).includes('/v1/object-state/pending')) {
+        return jsonResponse({
+          pollVotes: [{
+            sourceWaMsgId: 'vote-update-1',
+            pollWaMsgId: 'poll-origin-1',
+            pollChatId: 'group@g.us',
+            voterWid: 'member@lid',
+            selectedOptions: [{ id: 'alpha', name: 'Alpha', number: 1 }],
+            selectedOptionIds: ['alpha'],
+            selectedOptionNames: ['Alpha'],
+            selectedOptionNumbers: [1],
+            interactedAt: '2026-08-04T10:06:00.000Z',
+            receivedAt: '2026-08-04T10:06:00.250Z'
+          }],
+          objectStateUpdates: [{
+            sourceWaMsgId: 'response-update-1',
+            targetWaMsgId: 'event-origin-1',
+            chatId: 'group@g.us',
+            actorWid: 'member@lid',
+            occurredAt: '2026-08-04T10:05:00.000Z',
+            removed: false,
+            payload: { version: 1, kind: 'event_response', response: 'going', guestCount: 1 }
+          }]
+        });
+      }
+      expect(init?.body).toBe(JSON.stringify({
+        sourceWaMsgIds: ['vote-update-1', 'response-update-1']
+      }));
+      return jsonResponse({ deleted: 2 });
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.getPendingObjectStateUpdates?.(250)).resolves.toEqual({
+      pollVotes: [expect.objectContaining({
+        sourceWaMsgId: 'vote-update-1',
+        interactedAt: new Date('2026-08-04T10:06:00.000Z'),
+        receivedAt: new Date('2026-08-04T10:06:00.250Z')
+      })],
+      objectStateUpdates: [expect.objectContaining({
+        sourceWaMsgId: 'response-update-1',
+        occurredAt: new Date('2026-08-04T10:05:00.000Z'),
+        payload: { version: 1, kind: 'event_response', response: 'going', guestCount: 1 }
+      })]
+    });
+    expect(fetchImpl).toHaveBeenNthCalledWith(
+      1,
+      'http://127.0.0.1:32145/v1/object-state/pending?limit=250',
+      expect.objectContaining({ method: 'GET' })
+    );
+
+    await expect(adapter.acknowledgeObjectStateUpdates?.([
+      'vote-update-1',
+      ' response-update-1 ',
+      'vote-update-1'
+    ])).resolves.toEqual({ deleted: 2 });
+    expect(fetchImpl).toHaveBeenNthCalledWith(
+      2,
+      'http://127.0.0.1:32145/v1/object-state/ack',
+      expect.objectContaining({ method: 'POST' })
+    );
+    await expect(adapter.getPendingObjectStateUpdates?.(1_001)).rejects.toThrow(/between 1 and 1000/);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects durable poll history rows without an update-message ID', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      pollVotes: [{
+        pollWaMsgId: 'poll-origin-1',
+        pollChatId: 'group@g.us',
+        voterWid: 'member@lid',
+        selectedOptions: [],
+        selectedOptionIds: [],
+        selectedOptionNames: [],
+        selectedOptionNumbers: [],
+        interactedAt: '2026-08-04T10:06:00.000Z'
+      }],
+      objectStateUpdates: []
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.getPendingObjectStateUpdates?.(250)).rejects.toThrow(/missing sourceWaMsgId/);
+  });
+
+  it('rejects unsafe fields in pending object state payloads', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      pollVotes: [],
+      objectStateUpdates: [{
+        sourceWaMsgId: 'response-update-1',
+        targetWaMsgId: 'event-origin-1',
+        chatId: 'group@g.us',
+        actorWid: 'member@lid',
+        occurredAt: '2026-08-04T10:05:00.000Z',
+        removed: false,
+        payload: {
+          version: 1,
+          kind: 'event_response',
+          response: 'going',
+          messageSecret: 'must-not-cross-rpc'
+        }
+      }]
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.getPendingObjectStateUpdates?.(10)).rejects.toThrow();
+  });
+
+  it('builds quoted message chains from daemon chat messages', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      messages: [
+        rpcMessage({
+          id: 'false_group@g.us_parent_member@lid',
+          body: 'parent',
+          timestamp: '2026-07-15T09:00:00.000Z'
+        }),
+        rpcMessage({
+          id: 'false_group@g.us_quoted_member@lid',
+          body: 'quoted',
+          replyTo: { messageId: 'false_group@g.us_parent_member@lid' },
+          timestamp: '2026-07-15T10:00:00.000Z'
+        })
+      ]
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const message = normalizedMessage({
+      id: 'false_group@g.us_reply_member@lid',
+      body: 'reply',
+      replyTo: { messageId: 'false_group@g.us_quoted_member@lid' },
+      timestamp: new Date('2026-07-15T11:00:00.000Z')
+    });
+
+    await expect(adapter.getQuotedMessageChain(message)).resolves.toMatchObject([
+      { id: 'false_group@g.us_parent_member@lid', body: 'parent' },
+      { id: 'false_group@g.us_quoted_member@lid', body: 'quoted' }
+    ]);
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/chats/group%40g.us/messages?limit=80', expect.objectContaining({
+      method: 'GET'
+    }));
+  });
+
+  it('downloads media through the daemon RPC API', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      found: true,
+      filename: 'photo.jpg',
+      mimeType: 'image/jpeg',
+      dataBase64: Buffer.from('media-bytes').toString('base64')
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.downloadMedia('false_group@g.us_msg-1_member@lid')).resolves.toEqual({
+      filename: 'photo.jpg',
+      mimeType: 'image/jpeg',
+      buffer: Buffer.from('media-bytes')
+    });
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/messages/false_group%40g.us_msg-1_member%40lid/media', expect.objectContaining({
+      method: 'GET'
+    }));
+  });
+
+  it('returns null when daemon media is unavailable', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ found: false }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.downloadMedia('false_group@g.us_missing_member@lid')).resolves.toBeNull();
+  });
+
+  it('streams daemon media to a bounded file without base64 JSON', async () => {
+    const bytes = Buffer.from('streamed-media-bytes');
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(bytes, {
+      status: 200,
+      headers: {
+        'content-type': 'video/mp4',
+        'content-length': String(bytes.length),
+        'x-wabp-filename-base64': Buffer.from('vídeo original.mp4').toString('base64')
+      }
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const root = await mkdtemp(path.join(os.tmpdir(), 'whatsmeow-media-file-'));
+    const destination = path.join(root, 'media.bin');
+    try {
+      await expect(adapter.downloadMediaToFile('message-1', destination, { maxBytes: 1000 })).resolves.toEqual({
+        ok: true,
+        filename: 'vídeo original.mp4',
+        mimeType: 'video/mp4',
+        sizeBytes: bytes.length
+      });
+      await expect(readFile(destination)).resolves.toEqual(bytes);
+      expect(fetchImpl).toHaveBeenCalledWith(
+        'http://127.0.0.1:32145/v1/messages/message-1/media-file',
+        expect.objectContaining({ method: 'GET' })
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects a declared oversized media file before writing it', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response('oversized', {
+      status: 200,
+      headers: { 'content-type': 'video/mp4', 'content-length': '5000' }
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const root = await mkdtemp(path.join(os.tmpdir(), 'whatsmeow-media-limit-'));
+    const destination = path.join(root, 'media.bin');
+    try {
+      await expect(adapter.downloadMediaToFile('message-2', destination, { maxBytes: 1000 })).resolves.toEqual({
+        ok: false,
+        reason: 'too-large',
+        sizeBytes: 5000
+      });
+      await expect(stat(destination)).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('prepares chat history through the daemon sync endpoint', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      requested: true,
+      started: true
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.prepareChatHistoryForArchive('group@g.us', { syncWaitMs: 0 })).resolves.toEqual({
+      chatId: 'group@g.us',
+      historySync: {
+        requested: true,
+        started: true
+      }
+    });
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/chats/history-sync', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ chatId: 'group@g.us', count: 50 })
+    }));
+  });
+
+  it('passes archived oldest message seed to the daemon sync endpoint', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      requested: true,
+      started: true
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.prepareChatHistoryForArchive('53901889921234@lid', {
+      syncWaitMs: 0,
+      syncMessageCount: 25,
+      oldestMessage: {
+        chatId: '53901889921234@lid',
+        messageId: 'false_53901889921234@lid_stanza-1',
+        fromMe: false,
+        timestamp: new Date('2026-06-10T09:00:00.000Z'),
+        senderWid: '53901889921234@lid'
+      }
+    })).resolves.toEqual({
+      chatId: '53901889921234@lid',
+      historySync: {
+        requested: true,
+        started: true
+      }
+    });
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/chats/history-sync', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        chatId: '53901889921234@lid',
+        count: 25,
+        oldestMessage: {
+          chatId: '53901889921234@lid',
+          messageId: 'false_53901889921234@lid_stanza-1',
+          fromMe: false,
+          timestamp: '2026-06-10T09:00:00.000Z',
+          senderWid: '53901889921234@lid'
+        }
+      })
+    }));
+  });
+
+  it.each(['content', 'update', 'system'] as const)('emits %s daemon message observations to handlers', async (kind) => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const onMessage = vi.fn();
+
+    (adapter as unknown as { handlers: { onMessage: typeof onMessage } }).handlers = { onMessage };
+    await (adapter as unknown as {
+      handleEvent(event: unknown): Promise<void>;
+    }).handleEvent({
+      type: 'message',
+      at: '2026-07-15T12:00:00.000Z',
+      sourceEventId: 'source-event-1',
+      messageKind: kind,
+      normalizedMessage: {
+        id: 'false_group@g.us_msg-1_member@lid',
+        chatId: 'group@g.us',
+        authorWid: 'member@lid',
+        senderWid: 'member@lid',
+        fromMe: false,
+        timestamp: '2026-07-15T12:00:00.000Z',
+        type: 'chat',
+        body: 'hello',
+        hasMedia: false,
+        links: [],
+        mentions: [],
+        context: 'group'
+      }
+    });
+
+    expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({
+      sourceEventId: 'source-event-1',
+      kind,
+      message: expect.objectContaining({
+        id: 'false_group@g.us_msg-1_member@lid',
+        timestamp: new Date('2026-07-15T12:00:00.000Z')
+      })
+    }));
+  });
+
+  it('overlays authoritative live-event provenance onto validated archive metadata', async () => {
+    const adapter = new WhatsmeowRpcAdapter(config(), {
+      spawnDaemon: false,
+      fetchImpl: vi.fn<typeof fetch>()
+    });
+    const onMessage = vi.fn();
+    (adapter as unknown as { handlers: { onMessage: typeof onMessage } }).handlers = { onMessage };
+
+    await (adapter as unknown as { handleEvent(event: unknown): Promise<void> }).handleEvent({
+      type: 'message',
+      at: '2026-07-15T12:00:00.000Z',
+      sourceEventId: 'authoritative-source-event',
+      messageKind: 'system',
+      normalizedMessage: rpcMessage({
+        id: 'false_group@g.us_pin_member@lid',
+        type: 'pin_in_chat',
+        body: 'Pinned a message',
+        archive: {
+          version: 1,
+          disposition: 'semantic_system',
+          reason: 'pin_event',
+          providerId: 'untrusted-provider-claim',
+          observationKind: 'content',
+          sourceEventId: 'stale-inner-source-event',
+          detectedObjectTypes: ['pinInChatMessage']
+        }
+      })
+    });
+
+    expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({
+      sourceEventId: 'authoritative-source-event',
+      kind: 'system',
+      message: expect.objectContaining({
+        transportProviderId: 'whatsmeow',
+        archive: {
+          version: 1,
+          disposition: 'semantic_system',
+          reason: 'pin_event',
+          providerId: 'whatsmeow',
+          observationKind: 'system',
+          sourceEventId: 'authoritative-source-event',
+          detectedObjectTypes: ['pinInChatMessage']
+        }
+      })
+    }));
+  });
+
+  it('validates and preserves canonical payloads from the Go RPC boundary', async () => {
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl: vi.fn<typeof fetch>() });
+    const onMessage = vi.fn();
+    (adapter as unknown as { handlers: { onMessage: typeof onMessage } }).handlers = { onMessage };
+
+    await (adapter as unknown as { handleEvent(event: unknown): Promise<void> }).handleEvent({
+      type: 'message',
+      at: '2026-07-15T12:00:00.000Z',
+      sourceEventId: 'source-event-poll',
+      messageKind: 'content',
+      normalizedMessage: rpcMessage({
+        id: 'false_group@g.us_poll-1_member@lid',
+        type: 'poll_creation',
+        body: 'Dinner?',
+        payload: {
+          version: 1,
+          kind: 'poll',
+          poll: {
+            question: 'Dinner?',
+            options: [{ id: 'abc123', name: '1) Yes', ordinal: 1 }],
+            selectableOptionsCount: 1,
+            allowAddOption: false,
+            hideParticipantName: false
+          }
+        }
+      })
+    });
+
+    expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({
+      message: expect.objectContaining({
+        payload: expect.objectContaining({ version: 1, kind: 'poll' })
+      })
+    }));
+  });
+
+  it('rejects unsafe or non-canonical payloads at the Go RPC boundary', async () => {
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl: vi.fn<typeof fetch>() });
+    const onMessage = vi.fn();
+    (adapter as unknown as { handlers: { onMessage: typeof onMessage } }).handlers = { onMessage };
+
+    await expect((adapter as unknown as { handleEvent(event: unknown): Promise<void> }).handleEvent({
+      type: 'message',
+      at: '2026-07-15T12:00:00.000Z',
+      sourceEventId: 'source-event-unsafe',
+      messageKind: 'content',
+      normalizedMessage: {
+        ...rpcMessage({ id: 'false_group@g.us_poll-unsafe_member@lid' }),
+        payload: {
+          version: 1,
+          kind: 'poll',
+          poll: {
+            question: 'Unsafe?',
+            options: [],
+            selectableOptionsCount: 1,
+            allowAddOption: false,
+            hideParticipantName: false,
+            encKey: 'must-not-cross-rpc'
+          }
+        }
+      }
+    })).rejects.toThrow();
+    expect(onMessage).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ messageKind: 'content' }, 'sourceEventId'],
+    [{ sourceEventId: 'source-event-1' }, 'messageKind'],
+    [{ sourceEventId: 'source-event-1', messageKind: 'legacy' }, 'messageKind']
+  ])('rejects daemon message events without a valid required envelope field: %s', async (fields, expectedField) => {
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl: vi.fn<typeof fetch>() });
+
+    await expect((adapter as unknown as {
+      handleEvent(event: unknown): Promise<void>;
+    }).handleEvent({
+      type: 'message',
+      at: '2026-07-15T12:00:00.000Z',
+      ...fields,
+      normalizedMessage: rpcMessage({ id: 'false_group@g.us_msg-1_member@lid' })
+    })).rejects.toThrow(expectedField);
+  });
+
+  it('reconnects daemon event streams after an unexpected close', async () => {
+    let eventRequests = 0;
+    let resolveSecondMessage: () => void = () => undefined;
+    const secondMessage = new Promise<void>((resolve) => {
+      resolveSecondMessage = resolve;
+    });
+    const fetchImpl = vi.fn<typeof fetch>(async (url) => {
+      const path = String(url);
+      if (path.endsWith('/v1/events')) {
+        eventRequests += 1;
+        const messageId = eventRequests === 1
+          ? 'false_group@g.us_msg-1_member@lid'
+          : 'false_group@g.us_msg-2_member@lid';
+        return sseResponse([{
+          type: 'message',
+          at: '2026-07-15T12:00:00.000Z',
+          sourceEventId: messageId,
+          messageKind: 'content',
+          normalizedMessage: rpcMessage({ id: messageId })
+        }]);
+      }
+      if (path.endsWith('/v1/start') || path.endsWith('/v1/stop')) {
+        return jsonResponse({
+          providerId: 'whatsmeow',
+          ready: true,
+          connected: true,
+          userJid: 'bot@s.whatsapp.net'
+        });
+      }
+      return jsonResponse({ providerId: 'whatsmeow', ready: true, connected: true });
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const onMessage = vi.fn((observation: TransportMessageObservation) => {
+      if (observation.message.id === 'false_group@g.us_msg-2_member@lid') {
+        resolveSecondMessage();
+      }
+    });
+
+    await adapter.start({ onMessage });
+    await withTimeout(secondMessage, 2_000, 'Timed out waiting for reconnected whatsmeow event stream.');
+    await adapter.stop();
+
+    expect(eventRequests).toBeGreaterThanOrEqual(2);
+    expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({
+      sourceEventId: 'false_group@g.us_msg-1_member@lid',
+      kind: 'content',
+      message: expect.objectContaining({ id: 'false_group@g.us_msg-1_member@lid' })
+    }));
+    expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({
+      sourceEventId: 'false_group@g.us_msg-2_member@lid',
+      kind: 'content',
+      message: expect.objectContaining({ id: 'false_group@g.us_msg-2_member@lid' })
+    }));
+  });
+
+  it('emits daemon poll vote events to handlers', async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const onPollVote = vi.fn();
+
+    (adapter as unknown as { handlers: { onPollVote: typeof onPollVote } }).handlers = { onPollVote };
+    await (adapter as unknown as {
+      handleEvent(event: unknown): Promise<void>;
+    }).handleEvent({
+      type: 'poll_vote',
+      at: '2026-07-15T12:00:00.000Z',
+      pollVote: {
+        sourceWaMsgId: 'false_group@g.us_vote-1_member@lid',
+        pollWaMsgId: 'true_group@g.us_poll_bot@lid',
+        pollChatId: 'group@g.us',
+        voterWid: 'member@lid',
+        fromMe: false,
+        selectedOptions: [{ id: 'abc123', name: '1) Alpha', number: 1 }],
+        selectedOptionIds: ['abc123'],
+        selectedOptionNames: ['1) Alpha'],
+        selectedOptionNumbers: [1],
+        interactedAt: '2026-07-15T12:00:00.000Z',
+        receivedAt: '2026-07-15T12:00:00.250Z'
+      }
+    });
+
+    expect(onPollVote).toHaveBeenCalledWith(expect.objectContaining({
+      sourceWaMsgId: 'false_group@g.us_vote-1_member@lid',
+      pollWaMsgId: 'true_group@g.us_poll_bot@lid',
+      voterWid: 'member@lid',
+      interactedAt: new Date('2026-07-15T12:00:00.000Z'),
+      receivedAt: new Date('2026-07-15T12:00:00.250Z'),
+      selectedOptionIds: ['abc123'],
+      selectedOptionNumbers: [1]
+    }));
+  });
+
+  it('rejects daemon poll vote events without a real update-message ID', async () => {
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl: vi.fn<typeof fetch>() });
+    const onPollVote = vi.fn();
+    (adapter as unknown as { handlers: { onPollVote: typeof onPollVote } }).handlers = { onPollVote };
+
+    await expect((adapter as unknown as {
+      handleEvent(event: unknown): Promise<void>;
+    }).handleEvent({
+      type: 'poll_vote',
+      at: '2026-07-15T12:00:00.000Z',
+      pollVote: {
+        pollWaMsgId: 'true_group@g.us_poll_bot@lid',
+        pollChatId: 'group@g.us',
+        voterWid: 'member@lid',
+        selectedOptions: [],
+        selectedOptionIds: [],
+        selectedOptionNames: [],
+        selectedOptionNumbers: []
+      }
+    })).rejects.toThrow(/missing sourceWaMsgId/);
+    expect(onPollVote).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      sourceWaMsgId: 'false_group@g.us_event-response-1_member@lid',
+      targetWaMsgId: 'true_group@g.us_event-1_bot@lid',
+      chatId: 'group@g.us',
+      actorWid: 'member@lid',
+      occurredAt: '2026-08-04T10:05:00.000Z',
+      removed: false,
+      payload: { version: 1, kind: 'event_response', response: 'going', guestCount: 1 }
+    },
+    {
+      sourceWaMsgId: 'false_group@g.us_location-2_member@lid',
+      targetWaMsgId: 'false_group@g.us_location-1_member@lid',
+      chatId: 'group@g.us',
+      actorWid: 'member@lid',
+      occurredAt: '2026-08-04T11:00:00.000Z',
+      removed: false,
+      payload: {
+        version: 1,
+        kind: 'live_location',
+        location: { latitude: 38.7223, longitude: -9.1393, sequenceNumber: 4 }
+      }
+    }
+  ])('validates and emits daemon $payload.kind state updates', async (objectStateUpdate) => {
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl: vi.fn<typeof fetch>() });
+    const onObjectStateUpdate = vi.fn();
+    (adapter as unknown as {
+      handlers: { onObjectStateUpdate: typeof onObjectStateUpdate };
+    }).handlers = { onObjectStateUpdate };
+
+    await (adapter as unknown as { handleEvent(event: unknown): Promise<void> }).handleEvent({
+      type: 'object_state_update',
+      at: objectStateUpdate.occurredAt,
+      objectStateUpdate
+    });
+
+    expect(onObjectStateUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      sourceWaMsgId: objectStateUpdate.sourceWaMsgId,
+      targetWaMsgId: objectStateUpdate.targetWaMsgId,
+      occurredAt: new Date(objectStateUpdate.occurredAt),
+      payload: objectStateUpdate.payload
+    }));
+  });
+
+  it('rejects encrypted fields in object state RPC events', async () => {
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl: vi.fn<typeof fetch>() });
+    const onObjectStateUpdate = vi.fn();
+    (adapter as unknown as {
+      handlers: { onObjectStateUpdate: typeof onObjectStateUpdate };
+    }).handlers = { onObjectStateUpdate };
+
+    await expect((adapter as unknown as { handleEvent(event: unknown): Promise<void> }).handleEvent({
+      type: 'object_state_update',
+      at: '2026-08-04T10:05:00.000Z',
+      objectStateUpdate: {
+        sourceWaMsgId: 'response-1',
+        targetWaMsgId: 'event-1',
+        chatId: 'group@g.us',
+        actorWid: 'member@lid',
+        occurredAt: '2026-08-04T10:05:00.000Z',
+        removed: false,
+        payload: {
+          version: 1,
+          kind: 'event_response',
+          response: 'going',
+          encIV: 'must-not-cross-rpc'
+        }
+      }
+    })).rejects.toThrow();
+    expect(onObjectStateUpdate).not.toHaveBeenCalled();
+  });
+
+  it('reads durable poll vote snapshots from the daemon', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      pollWaMsgId: 'true_group@g.us_poll_bot@lid',
+      coverage: 'complete',
+      source: 'whatsmeow',
+      votes: [{
+        sourceWaMsgId: 'false_group@g.us_vote-1_member@lid',
+        pollWaMsgId: 'true_group@g.us_poll_bot@lid',
+        pollChatId: 'group@g.us',
+        voterWid: 'member@lid',
+        selectedOptions: [{ id: 'abc123', name: '1) Alpha', number: 1 }],
+        selectedOptionIds: ['abc123'],
+        selectedOptionNames: ['1) Alpha'],
+        selectedOptionNumbers: [1],
+        interactedAt: '2026-07-15T12:00:00.000Z',
+        receivedAt: '2026-07-15T12:00:00.250Z'
+      }]
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.getPollVotes('true_group@g.us_poll_bot@lid')).resolves.toEqual({
+      pollWaMsgId: 'true_group@g.us_poll_bot@lid',
+      coverage: 'complete',
+      source: 'whatsmeow',
+      votes: [
+        expect.objectContaining({
+          sourceWaMsgId: 'false_group@g.us_vote-1_member@lid',
+          pollWaMsgId: 'true_group@g.us_poll_bot@lid',
+          voterWid: 'member@lid',
+          selectedOptionNames: ['1) Alpha'],
+          interactedAt: new Date('2026-07-15T12:00:00.000Z'),
+          receivedAt: new Date('2026-07-15T12:00:00.250Z')
+        })
+      ]
+    });
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'http://127.0.0.1:32145/v1/polls/true_group%40g.us_poll_bot%40lid/votes',
+      expect.objectContaining({ method: 'GET' })
+    );
+  });
+
+  it('requests an authoritative poll snapshot at the supplied cutoff', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      pollWaMsgId: 'true_group@g.us_poll_bot@lid',
+      coverage: 'complete',
+      source: 'whatsmeow',
+      completeThrough: '2026-08-01T12:35:00.000Z',
+      votes: []
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const asOf = new Date('2026-08-01T12:34:56.789Z');
+
+    await expect(adapter.getPollVotes('true_group@g.us_poll_bot@lid', { asOf })).resolves.toMatchObject({
+      coverage: 'complete',
+      source: 'whatsmeow',
+      completeThrough: new Date('2026-08-01T12:35:00.000Z')
+    });
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'http://127.0.0.1:32145/v1/polls/true_group%40g.us_poll_bot%40lid/votes?asOf=2026-08-01T12%3A34%3A56.789Z',
+      expect.objectContaining({ method: 'GET' })
+    );
+  });
+
+  it('accepts a current poll snapshot without an update-message ID', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      pollWaMsgId: 'true_group@g.us_poll_bot@lid',
+      coverage: 'complete',
+      source: 'whatsmeow',
+      votes: [{
+        pollWaMsgId: 'true_group@g.us_poll_bot@lid',
+        pollChatId: 'group@g.us',
+        voterWid: 'member@lid',
+        selectedOptions: [],
+        selectedOptionIds: [],
+        selectedOptionNames: [],
+        selectedOptionNumbers: []
+      }]
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    const readback = await adapter.getPollVotes('true_group@g.us_poll_bot@lid');
+    expect(readback.votes).toEqual([
+      expect.objectContaining({ pollWaMsgId: 'true_group@g.us_poll_bot@lid', voterWid: 'member@lid' })
+    ]);
+    expect(readback.votes[0]?.sourceWaMsgId).toBeUndefined();
+  });
+
+  it('deletes and prunes generic archive shadows through bounded daemon requests', async () => {
+    const mutationResult = { deleted: 3, pollCreations: 1, objectStateEvents: 2 };
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse(mutationResult));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.deleteArchiveShadows?.({
+      messageIds: [
+        'true_group@g.us_poll-1_bot@lid',
+        'true_group@g.us_poll-1_bot@lid',
+        'true_group@g.us_poll-2_bot@lid'
+      ],
+      chatIds: ['group@g.us', 'group@g.us']
+    })).resolves.toEqual(mutationResult);
+    expect(fetchImpl).toHaveBeenNthCalledWith(
+      1,
+      'http://127.0.0.1:32145/v1/archive-shadows/delete',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          messageIds: [
+            'true_group@g.us_poll-1_bot@lid',
+            'true_group@g.us_poll-2_bot@lid'
+          ],
+          chatIds: ['group@g.us']
+        })
+      })
+    );
+
+    const before = new Date('2026-07-01T00:00:00.000Z');
+    await expect(adapter.pruneArchiveShadows?.(before, 250)).resolves.toEqual(mutationResult);
+    expect(fetchImpl).toHaveBeenNthCalledWith(
+      2,
+      'http://127.0.0.1:32145/v1/archive-shadows/prune',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ before: before.toISOString(), limit: 250 })
+      })
+    );
+
+    await expect(adapter.pruneArchiveShadows?.(before, 1001)).rejects.toThrow(/between 1 and 1000/);
+    await expect(adapter.deleteArchiveShadows?.({
+      messageIds: Array.from({ length: 1000 }, (_, index) => `message-${index}`),
+      chatIds: ['one-too-many@g.us']
+    })).rejects.toThrow(/limited to 1000/);
+    await expect(adapter.deleteArchiveShadows?.({})).resolves.toEqual({
+      deleted: 0,
+      pollCreations: 0,
+      objectStateEvents: 0
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('normalizes ready event bot JIDs before notifying handlers', async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const onReady = vi.fn();
+
+    (adapter as unknown as { handlers: { onReady: typeof onReady } }).handlers = { onReady };
+    await (adapter as unknown as {
+      handleEvent(event: unknown): Promise<void>;
+    }).handleEvent({
+      type: 'ready',
+      at: '2026-07-15T12:00:00.000Z',
+      botWid: '351920121402:25@s.whatsapp.net'
+    });
+
+    expect(onReady).toHaveBeenCalledWith('351920121402@s.whatsapp.net');
+  });
+
+  it('emits daemon participant lifecycle events to handlers', async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const onParticipantChange = vi.fn();
+
+    (adapter as unknown as { handlers: { onParticipantChange: typeof onParticipantChange } }).handlers = { onParticipantChange };
+    await (adapter as unknown as {
+      handleEvent(event: unknown): Promise<void>;
+    }).handleEvent({
+      type: 'participant_change',
+      at: '2026-07-15T12:00:00.000Z',
+      participantChange: {
+        id: 'group@g.us:join:member@lid:1784116800',
+        chatId: 'group@g.us',
+        actorWid: 'admin@lid',
+        affectedWids: ['member@lid'],
+        action: 'join',
+        timestamp: '2026-07-15T12:00:00.000Z'
+      }
+    });
+
+    expect(onParticipantChange).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'group@g.us:join:member@lid:1784116800',
+      chatId: 'group@g.us',
+      actorWid: 'admin@lid',
+      affectedWids: ['member@lid'],
+      action: 'join',
+      timestamp: new Date('2026-07-15T12:00:00.000Z')
+    }));
+  });
+
+  it('advertises contextual sends for hybrid routing', () => {
+    const provider = createWhatsmeowTransportProvider(new MockTransportAdapter(), 'full', 'hybrid');
+
+    expect(provider.capabilities.has('getGroupParticipants')).toBe(true);
+    expect(provider.capabilities.has('getChatMessages')).toBe(true);
+    expect(provider.capabilities.has('sendText')).toBe(true);
+    expect(provider.capabilities.has('sendPoll')).toBe(true);
+    expect(provider.capabilities.has('getPollSendReceipt')).toBe(true);
+    expect(provider.capabilities.has('releasePollSendReceipt')).toBe(true);
+    expect(provider.capabilities.has('releasePollSendReceiptsByOwner')).toBe(true);
+    expect(provider.capabilities.has('reactivatePollSendHistoryOwner')).toBe(true);
+    expect(provider.capabilities.has('getGroupParticipantSnapshot')).toBe(true);
+    expect(provider.capabilities.has('sendMedia')).toBe(true);
+    expect(provider.capabilities.has('sendDocument')).toBe(true);
+    expect(provider.capabilities.has('downloadMedia')).toBe(true);
+    expect(provider.capabilities.has('saveContactToAddressBook')).toBe(true);
+    expect(provider.capabilities.has('setAccountDisplayName')).toBe(true);
+    expect(provider.capabilities.has('getQuotedMessageChain')).toBe(true);
+    expect(provider.capabilities.has('deleteMessage')).toBe(true);
+    expect(provider.capabilities.has('pinMessage')).toBe(true);
+    expect(provider.capabilities.has('unpinMessage')).toBe(true);
+    expect(provider.capabilities.has('getCurrentBotWid')).toBe(true);
+    expect(provider.capabilities.has('deleteArchiveShadows')).toBe(true);
+    expect(provider.capabilities.has('pruneArchiveShadows')).toBe(true);
+    expect(provider.capabilities.has('getPendingObjectStateUpdates')).toBe(true);
+    expect(provider.capabilities.has('acknowledgeObjectStateUpdates')).toBe(true);
+  });
+
+  it('drains durable messages in order only after ingress opens and acknowledges suppression', async () => {
+    let ingressOpen = false;
+    const states = new Map([['first', 'pending'], ['second', 'pending']]);
+    const delivered: string[] = [];
+    const events = ['first', 'second'].map((deliveryId) => ({
+      type: 'message', at: '2026-07-15T12:00:00.000Z', deliveryId,
+      sourceEventId: `false_group@g.us_${deliveryId}_member@lid`,
+      messageKind: 'content', normalizedMessage: rpcMessage({ id: `false_group@g.us_${deliveryId}_member@lid` })
+    }));
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const path = String(input);
+      if (path.endsWith('/v1/events')) return openSseResponse();
+      if (path.endsWith('/v1/messages/pending')) return jsonResponse({
+        messages: events.filter((event) => states.get(event.deliveryId) === 'pending').map((event) => ({ event, receivedAt: event.at })),
+        reviewCount: 0
+      });
+      if (path.endsWith('/v1/messages/start')) {
+        const { deliveryId } = JSON.parse(String(init?.body)) as { deliveryId: string };
+        const updated = states.get(deliveryId) === 'pending';
+        if (updated) states.set(deliveryId, 'started');
+        return jsonResponse({ updated });
+      }
+      if (path.endsWith('/v1/messages/ack')) {
+        const { deliveryId, status } = JSON.parse(String(init?.body)) as { deliveryId: string; status: string };
+        states.set(deliveryId, status);
+        return jsonResponse({ updated: true });
+      }
+      return jsonResponse({ providerId: 'whatsmeow', ready: true, connected: true, userJid: 'bot@s.whatsapp.net' });
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl, isIngressOpen: () => ingressOpen });
+    await adapter.start({ onMessage: async (observation) => {
+      delivered.push(observation.message.id);
+      if (observation.message.id.includes('second')) observation.processingReceiptStatus = 'suppressed';
+    } });
+    expect(delivered).toEqual([]);
+    ingressOpen = true;
+    (adapter as unknown as { wakePendingDrain(): void }).wakePendingDrain();
+    await vi.waitFor(() => expect(states.get('second')).toBe('suppressed'));
+    expect(delivered).toEqual(events.map((event) => event.normalizedMessage.id));
+    (adapter as unknown as { wakePendingDrain(): void }).wakePendingDrain();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(delivered).toHaveLength(2);
+    await adapter.stop();
+  });
+
+  it('delivers a live ingestion fallback with its mention once even if the durable row also appears', async () => {
+    const delivered: TransportMessageObservation[] = [];
+    const receipts: string[] = [];
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const path = String(input);
+      if (path.endsWith('/v1/messages/start')) return jsonResponse({ updated: true });
+      if (path.endsWith('/v1/messages/ack') || path.endsWith('/v1/messages/fallback-complete')) {
+        receipts.push(path.split('/').pop() ?? '');
+        return jsonResponse({ updated: true });
+      }
+      return jsonResponse({});
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    (adapter as unknown as { handlers: { onMessage: (observation: TransportMessageObservation) => Promise<void> } }).handlers = {
+      onMessage: async (observation) => { delivered.push(observation); }
+    };
+    const event = {
+      type: 'message', at: '2026-09-24T19:25:00.000Z', sourceEventId: 'source-1',
+      fallbackDeliveryId: 'source-1:revision', messageKind: 'content',
+      normalizedMessage: rpcMessage({
+        body: '@bot make a location poll',
+        mentions: [{ wid: 'bot@lid', token: '@bot', start: 0, length: 4 }]
+      })
+    };
+    const internals = adapter as unknown as {
+      handleVolatileMessage(event: unknown): Promise<void>;
+      processDurableMessage(event: unknown, deliveryId: string): Promise<boolean>;
+    };
+    await internals.handleVolatileMessage(event);
+    await internals.handleVolatileMessage(event);
+    await internals.processDurableMessage({ ...event, deliveryId: event.fallbackDeliveryId }, event.fallbackDeliveryId);
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0]?.message.mentions).toEqual([{ wid: 'bot@lid', token: '@bot', start: 0, length: 4 }]);
+    expect(receipts).toEqual(['fallback-complete', 'ack']);
+  });
+
+  it('halts later durable messages and requests a restart when a handler exceeds its deadline', async () => {
+    vi.useFakeTimers();
+    try {
+      const deliveries: string[] = [];
+      const reviewed: string[] = [];
+      const restartRuntime = vi.fn();
+      const events = ['hung', 'later'].map((deliveryId) => ({
+        type: 'message', at: '2026-07-15T12:00:00.000Z', deliveryId,
+        sourceEventId: `false_group@g.us_${deliveryId}_member@lid`,
+        messageKind: 'content', normalizedMessage: rpcMessage({ id: `false_group@g.us_${deliveryId}_member@lid` })
+      }));
+      const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+        const path = String(input);
+        if (path.endsWith('/v1/messages/pending')) return jsonResponse({ messages: events.map((event) => ({ event, receivedAt: event.at })), reviewCount: 0 });
+        if (path.endsWith('/v1/messages/start')) return jsonResponse({ updated: true });
+        if (path.endsWith('/v1/messages/review')) {
+          reviewed.push((JSON.parse(String(init?.body)) as { deliveryId: string }).deliveryId);
+          return jsonResponse({ updated: true });
+        }
+        if (path.endsWith('/v1/watchdog/restart')) return jsonResponse({ allowed: true, restartCount: 1 });
+        return jsonResponse({ updated: true });
+      });
+      const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl, restartRuntime });
+      (adapter as unknown as { handlers: { onMessage: (observation: TransportMessageObservation) => Promise<void> } }).handlers = {
+        onMessage: async (observation) => {
+          deliveries.push(observation.message.id);
+          await new Promise<void>(() => undefined);
+        }
+      };
+      const draining = (adapter as unknown as { drainPendingMessages(): Promise<void> }).drainPendingMessages();
+      for (let index = 0; index < 20; index += 1) await Promise.resolve();
+      expect(deliveries).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(180_000);
+      await draining;
+      expect(reviewed).toEqual(['hung']);
+      expect(restartRuntime).toHaveBeenCalledTimes(1);
+      expect(deliveries).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('detects a blocked SSE read after 75 seconds and records the incident', async () => {
+    vi.useFakeTimers();
+    try {
+      const incidents: unknown[] = [];
+      const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+        if (String(input).endsWith('/v1/events')) return openSseResponse();
+        if (String(input).endsWith('/v1/watchdog/incidents')) {
+          incidents.push(JSON.parse(String(init?.body)));
+          return jsonResponse({ recorded: true });
+        }
+        return jsonResponse({});
+      });
+      const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+      const controller = new AbortController();
+      const reading = (adapter as unknown as { consumeEventStream(controller: AbortController, onConnected: () => void): Promise<void> })
+        .consumeEventStream(controller, () => undefined);
+      const rejected = expect(reading).rejects.toThrow(/no complete frame/);
+      for (let index = 0; index < 10; index += 1) await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(75_000);
+      await rejected;
+      expect(incidents).toEqual([expect.objectContaining({ kind: 'stream_stalled', outcome: 'reconnecting' })]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('continues reading heartbeats while a separate message handler is blocked', async () => {
+    vi.useFakeTimers();
+    try {
+      let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
+      const encoder = new TextEncoder();
+      const incidents: unknown[] = [];
+      const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+        if (String(input).endsWith('/v1/events')) return new Response(new ReadableStream<Uint8Array>({
+          start(controller) {
+            stream = controller;
+            controller.enqueue(encoder.encode(': connected\n\n'));
+          }
+        }), { headers: { 'content-type': 'text/event-stream' } });
+        if (String(input).endsWith('/v1/watchdog/incidents')) incidents.push(JSON.parse(String(init?.body)));
+        return jsonResponse({ recorded: true });
+      });
+      const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+      (adapter as unknown as { handlers: { onMessage: () => Promise<void> } }).handlers = {
+        onMessage: () => new Promise<void>(() => undefined)
+      };
+      const controller = new AbortController();
+      const reading = (adapter as unknown as { consumeEventStream(controller: AbortController, onConnected: () => void): Promise<void> })
+        .consumeEventStream(controller, () => undefined);
+      for (let index = 0; index < 10; index += 1) await Promise.resolve();
+      stream?.enqueue(encoder.encode(`data: ${JSON.stringify({
+        type: 'message', at: '2026-07-15T12:00:00.000Z',
+        sourceEventId: 'false_group@g.us_blocked_member@lid', messageKind: 'content',
+        normalizedMessage: rpcMessage({ id: 'false_group@g.us_blocked_member@lid' })
+      })}\n\n`));
+      await vi.advanceTimersByTimeAsync(70_000);
+      stream?.enqueue(encoder.encode(': heartbeat\n\n'));
+      await vi.advanceTimersByTimeAsync(70_000);
+      expect(incidents).toEqual([]);
+      controller.abort();
+      await reading;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([true, false])('limits runtime restart after three stream failures (allowed=%s)', async (allowed) => {
+    vi.useFakeTimers();
+    try {
+      const restartRuntime = vi.fn();
+      const fetchImpl = vi.fn<typeof fetch>(async (input) => String(input).endsWith('/v1/events')
+        ? sseResponse([])
+        : jsonResponse({ allowed, restartCount: allowed ? 1 : 4 }));
+      const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl, restartRuntime });
+      const controller = new AbortController();
+      const loop = (adapter as unknown as { consumeEventStreamLoop(controller: AbortController, onConnected: () => void): Promise<void> })
+        .consumeEventStreamLoop(controller, () => undefined);
+      await vi.advanceTimersByTimeAsync(2_000);
+      await loop;
+      expect(fetchImpl.mock.calls.filter(([input]) => String(input).endsWith('/v1/events'))).toHaveLength(3);
+      expect(restartRuntime).toHaveBeenCalledTimes(allowed ? 1 : 0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('restarts after three reconnects that open but never deliver a heartbeat', async () => {
+    const restartRuntime = vi.fn();
+    const incidents: Array<{ kind: string; outcome: string }> = [];
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const path = String(input);
+      if (path.endsWith('/v1/watchdog/incidents')) {
+        incidents.push(JSON.parse(String(init?.body)));
+        return jsonResponse({ recorded: true });
+      }
+      if (path.endsWith('/v1/watchdog/restart')) return jsonResponse({ allowed: true, restartCount: 1 });
+      return jsonResponse({});
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl, restartRuntime });
+    let attempts = 0;
+    (adapter as unknown as { consumeEventStream: (_controller: AbortController, connected: () => void) => Promise<void> })
+      .consumeEventStream = async (_controller, connected) => {
+        attempts += 1;
+        connected();
+        throw new Error('blocked read');
+      };
+    await (adapter as unknown as { consumeEventStreamLoop: (controller: AbortController, connected: () => void) => Promise<void> })
+      .consumeEventStreamLoop(new AbortController(), () => undefined);
+    expect(attempts).toBe(3);
+    expect(incidents.filter((item) => item.kind === 'stream_reconnect')).toHaveLength(2);
+    expect(restartRuntime).toHaveBeenCalledTimes(1);
+  });
+});
+
+function openSseResponse(): Response {
+  const encoder = new TextEncoder();
+  return new Response(new ReadableStream<Uint8Array>({
+    start(controller) { controller.enqueue(encoder.encode(': connected\n\n')); }
+  }), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' }
+  });
+}
+
+function sseResponse(events: unknown[]): Response {
+  const encoder = new TextEncoder();
+  return new Response(new ReadableStream({
+    start(controller) {
+      for (const event of events) {
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+      }
+      controller.close();
+    }
+  }), {
+    status: 200,
+    headers: { 'content-type': 'text/event-stream' }
+  });
+}
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    timeout = setTimeout(() => reject(new Error(message)), timeoutMs);
+  });
+  try {
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    if (timeout) {
+      clearTimeout(timeout);
+    }
+  }
+}
+
+function rpcMessage(overrides: Omit<Partial<NormalizedMessage>, 'timestamp'> & { timestamp?: string | Date }): Record<string, unknown> {
+  const message = normalizedMessage({
+    ...overrides,
+    timestamp: normalizeTestTimestamp(overrides.timestamp)
+  });
+  return {
+    ...message,
+    timestamp: message.timestamp.toISOString()
+  };
+}
+
+function normalizedMessage(overrides: Partial<NormalizedMessage>): NormalizedMessage {
+  return {
+    id: 'false_group@g.us_msg_member@lid',
+    chatId: 'group@g.us',
+    authorWid: 'member@lid',
+    senderWid: 'member@lid',
+    fromMe: false,
+    timestamp: new Date('2026-07-15T12:00:00.000Z'),
+    type: 'chat',
+    body: 'message',
+    hasMedia: false,
+    links: [],
+    mentions: [],
+    context: 'group',
+    ...overrides
+  };
+}
+
+function normalizeTestTimestamp(value: string | Date | undefined): Date {
+  if (value instanceof Date) {
+    return value;
+  }
+  if (typeof value === 'string') {
+    return new Date(value);
+  }
+  return new Date('2026-07-15T12:00:00.000Z');
+}
+
+function config(): AppConfig {
+  return {
+    NODE_ENV: 'test',
+    DATABASE_URL: 'postgresql://user:pass@localhost:5432/test',
+    REDIS_URL: 'redis://localhost:6379',
+    WHATSAPP_SESSION_ID: 'test-account',
+    RUNTIME_BINDING_ID: 'test-binding',
+    WHATSAPP_ACCOUNT_ID: 'test-bot',
+    WA_AUTH_STRATEGY: 'local',
+    WA_LOCAL_AUTH_PATH: '/app/data/wwebjs_auth',
+    WA_LINK_METHOD: 'pairing_code',
+    WA_PAIRING_PHONE_NUMBER: '',
+    WA_PAIRING_CODE_SHOW_NOTIFICATION: true,
+    WA_PAIRING_CODE_INTERVAL_MS: 180000,
+    WA_PRIMARY_TRANSPORT_PROVIDER: 'whatsmeow',
+    WA_WHATSMEOW_DAEMON_URL: 'http://127.0.0.1:32145',
+    WA_WHATSMEOW_DAEMON_COMMAND: '/usr/local/bin/wabp-whatsmeow-daemon',
+    WA_WHATSMEOW_STORE_DSN: '',
+    WA_WHATSMEOW_RESET_AUTH_ON_START: false,
+    WA_WEB_FEATURE_IDLE_TIMEOUT_MS: 300000,
+    WA_WEB_FEATURE_START_TIMEOUT_MS: 120000,
+    WA_TRANSPORT_RAW_ERROR_LOG: 'off',
+    WA_TRANSPORT_RAW_ERROR_LOG_MAX_BYTES: 20000,
+    WA_REMOTE_AUTH_STORE_MODULE: '',
+    WA_REMOTE_AUTH_BACKUP_INTERVAL_MS: 300000,
+    APP_HOST: '127.0.0.1',
+    APP_PORT: 3000,
+    APP_BASE_URL: 'http://localhost:3000',
+    PIWIGO_GALLERY_DEFAULT_BASE_URL: '',
+    TOPOMARE_OIDC_ISSUER: '',
+    TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: '',
+    TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE: '',
+    TOPOMARE_WABP_PROVIDER_NAMESPACE: '',
+    TOPOMARE_PIWIGO_PROVIDER_NAMESPACE: '',
+    PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE: '',
+    TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE: '',
+    TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE: '',
+    TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE: '',
+    TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT: 5,
+    TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT: 60,
+    TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS: 600,
+    TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS: 2500,
+    topomareWabpGalleryServiceOidcClientSecret: '',
+    piwigoCalendarPublicationSecret: '',
+    topomareMfaWhatsappBearerToken: '',
+    topomareMfaWhatsappFingerprintKey: '',
+    BOT_INTERNAL_ADMIN_TOKEN: '',
+    BOT_INTERNAL_ADMIN_TOKEN_FILE: '',
+    SECRET_ENCRYPTION_KEY: 'test-secret-key-material',
+    MEDIA_STORAGE_DIR: '/app/data/media-storage',
+    PLUGIN_INSTALL_DIR: '/app/data/plugin-installations',
+    PLUGIN_DATABASE_DIR: '/app/data/plugin-databases',
+    PLUGIN_OFFICIAL_REGISTRY_URL: 'file:///app/.cache/official-plugin-tests/index.json',
+    PLUGIN_DISABLE_OFFICIAL_REGISTRY: false,
+    PLUGIN_REGISTRY_INDEX_PATHS: [],
+    PLUGIN_ALLOW_SIDELOAD: false,
+    PLUGIN_ALLOW_LOCAL_DEV: false,
+    PLUGIN_ALLOW_UNVERIFIED_LOAD: false,
+    PLUGIN_MAX_PACKAGE_BYTES: 52428800,
+    CHAT_ARCHIVE_RETENTION_DAYS: 90,
+    LOG_LEVEL: 'silent'
+  };
+}

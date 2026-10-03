@@ -1,0 +1,20 @@
+{
+  "sourceCommit": "17b5bfdc023fff85e1c2b788180971ea6bfc53cf",
+  "files": [
+    {
+      "originalPath": "src/tools/cutoverLegacyPiwigoGallery.ts",
+      "file": "cutoverLegacyPiwigoGallery.ts",
+      "sha256": "56308880f0a8d27f795f69dc26acec140446979de8661f146217c7efde0222d7"
+    },
+    {
+      "originalPath": "src/tools/installWorkspaceConnectorForGalleryCutover.ts",
+      "file": "installWorkspaceConnectorForGalleryCutover.ts",
+      "sha256": "6bcaf858a56487925d63523d5a0c6380f22185ebf3e85093a85413ca88e39b29"
+    },
+    {
+      "originalPath": "docker-compose.gallery-cutover.yml",
+      "file": "docker-compose.gallery-cutover.yml",
+      "sha256": "b7c639b9ac112a2c96c14d43bcfd7fc686b3e5fb6f64103543f7b0f5df2932f4"
+    }
+  ]
+}

@@ -1,0 +1,219 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createChatArchiveTransport } from '../src/platform/chatArchive';
+import { TRANSPORT_TEXT_CHUNK_CHARACTER_LIMIT } from '../src/platform/transport/textChunking';
+import type { OutboundSendResult, TransportAdapter } from '../src/platform/transport/transportTypes';
+
+describe('chat archive transport capture', () => {
+  it('never captures explicitly sensitive authentication messages or their explanations', async () => {
+    const archiveMessageIfEligible = vi.fn();
+    const base = transportMock();
+    const transport = createChatArchiveTransport(base, { archive: { archiveMessageIfEligible } as never, policy: async () => ({}) });
+    await transport.sendText('recipient@c.us', '01234567', { sensitiveContent: 'authentication-code' } as never);
+    expect(base.sendText).toHaveBeenCalledOnce();
+    expect(archiveMessageIfEligible).not.toHaveBeenCalled();
+  });
+
+  it('archives the successful outbound text payload under the returned WhatsApp message id', async () => {
+    const archiveMessageIfEligible = vi.fn(async () => ({
+      archived: true as const,
+      waMessageId: 'row-1',
+      chatId: 'group@g.us',
+      scopeIds: []
+    }));
+    const base = transportMock();
+    const transport = createChatArchiveTransport(base, {
+      archive: { archiveMessageIfEligible } as never,
+      policy: async () => ({ scopeIds: ['scope-1'] }),
+      now: () => new Date('2026-07-27T10:41:16.000Z')
+    });
+
+    await expect(transport.sendText('group@g.us', 'weather report', {
+      mentionedWids: ['alice@c.us'],
+      quotedMessageId: 'question-1'
+    })).resolves.toEqual({
+      messageId: 'true_group@g.us_OUTBOUND_bot@c.us',
+      remoteChatId: 'group@g.us'
+    });
+
+    expect(archiveMessageIfEligible).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'true_group@g.us_OUTBOUND_bot@c.us',
+      chatId: 'group@g.us',
+      authorWid: 'bot@c.us',
+      senderWid: 'bot@c.us',
+      fromMe: true,
+      timestamp: new Date('2026-07-27T10:41:16.000Z'),
+      type: 'chat',
+      body: 'weather report',
+      hasMedia: false,
+      mentions: [{
+        wid: 'alice@c.us',
+        token: '@alice'
+      }],
+      replyTo: {
+        messageId: 'question-1'
+      },
+      context: 'group'
+    }), { scopeIds: ['scope-1'] }, {});
+  });
+
+  it('archives the actual private fallback destination and formatted payload', async () => {
+    const archiveMessageIfEligible = vi.fn(async () => ({
+      archived: true as const,
+      waMessageId: 'row-1',
+      chatId: 'group@g.us',
+      scopeIds: []
+    }));
+    const base = transportMock({
+      messageId: 'true_group@g.us_FALLBACK_bot@c.us',
+      remoteChatId: 'group@g.us',
+      privateDeliveryFallback: {
+        chatId: 'group@g.us',
+        mentionedWids: ['alice@c.us'],
+        reason: 'private delivery unavailable'
+      }
+    });
+    const transport = createChatArchiveTransport(base, {
+      archive: { archiveMessageIfEligible } as never,
+      policy: async () => ({})
+    });
+
+    await transport.sendText('alice@c.us', 'hello');
+
+    expect(archiveMessageIfEligible).toHaveBeenCalledWith(expect.objectContaining({
+      chatId: 'group@g.us',
+      body: expect.stringContaining('hello'),
+      mentions: [expect.objectContaining({ wid: 'alice@c.us' })],
+      context: 'group'
+    }), {}, {});
+  });
+
+  it('does not turn an archive failure into a duplicate outbound send retry', async () => {
+    const base = transportMock();
+    const transport = createChatArchiveTransport(base, {
+      archive: {
+        archiveMessageIfEligible: vi.fn(async () => {
+          throw new Error('archive unavailable');
+        })
+      } as never,
+      policy: async () => ({})
+    });
+
+    await expect(transport.sendText('group@g.us', 'sent once')).resolves.toMatchObject({
+      messageId: 'true_group@g.us_OUTBOUND_bot@c.us'
+    });
+    expect(base.sendText).toHaveBeenCalledOnce();
+  });
+
+  it('derives a distinct stable provider key for every archived text chunk', async () => {
+    const base = transportMock();
+    const transport = createChatArchiveTransport(base, {
+      archive: {
+        archiveMessageIfEligible: vi.fn(async () => ({
+          archived: true as const,
+          waMessageId: 'row-chunk',
+          chatId: 'group@g.us',
+          scopeIds: []
+        }))
+      } as never,
+      policy: async () => ({})
+    });
+    const first = 'A'.repeat(TRANSPORT_TEXT_CHUNK_CHARACTER_LIMIT - 10);
+
+    await transport.sendText('group@g.us', `${first}\n\nSecond chunk`, {
+      idempotencyKey: 'flow-step:session-1:step-1'
+    });
+
+    expect(base.sendText).toHaveBeenNthCalledWith(1, 'group@g.us', first, {
+      idempotencyKey: 'flow-step:session-1:step-1:chunk:0'
+    });
+    expect(base.sendText).toHaveBeenNthCalledWith(2, 'group@g.us', 'Second chunk', {
+      idempotencyKey: 'flow-step:session-1:step-1:chunk:1'
+    });
+  });
+
+  it('archives outbound polls with the canonical provider-neutral payload', async () => {
+    const archiveMessageIfEligible = vi.fn(async () => ({
+      archived: true as const,
+      waMessageId: 'row-poll',
+      chatId: 'group@g.us',
+      scopeIds: []
+    }));
+    const transport = createChatArchiveTransport(transportMock(), {
+      archive: { archiveMessageIfEligible } as never,
+      policy: async () => ({})
+    });
+
+    await transport.sendPoll('group@g.us', 'Dinner?', ['Yes', 'No'], { allowMultipleAnswers: true });
+
+    expect(archiveMessageIfEligible).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'poll_creation',
+      body: 'Dinner?',
+      payload: {
+        version: 1,
+        kind: 'poll',
+        poll: {
+          question: 'Dinner?',
+          options: [
+            expect.objectContaining({ name: '1) Yes', ordinal: 1, id: expect.stringMatching(/^[a-f0-9]{64}$/) }),
+            expect.objectContaining({ name: '2) No', ordinal: 2, id: expect.stringMatching(/^[a-f0-9]{64}$/) })
+          ],
+          selectableOptionsCount: 0,
+          allowAddOption: false,
+          hideParticipantName: false
+        }
+      }
+    }), {}, {});
+  });
+
+  it('archives outbound events with the canonical event payload', async () => {
+    const archiveMessageIfEligible = vi.fn(async () => ({
+      archived: true as const,
+      waMessageId: 'row-event',
+      chatId: 'group@g.us',
+      scopeIds: []
+    }));
+    const transport = createChatArchiveTransport(transportMock(), {
+      archive: { archiveMessageIfEligible } as never,
+      policy: async () => ({})
+    });
+
+    await transport.sendScheduledEvent('group@g.us', {
+      title: 'Morning walk',
+      description: 'Meet by the river',
+      location: 'Riverside',
+      startsAt: new Date('2026-08-03T09:30:00.000Z'),
+      endsAt: new Date('2026-08-03T10:30:00.000Z'),
+      timezone: 'Europe/Lisbon'
+    });
+
+    expect(archiveMessageIfEligible).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'scheduled_event_creation',
+      body: 'Morning walk',
+      payload: {
+        version: 1,
+        kind: 'event',
+        event: {
+          title: 'Morning walk',
+          description: 'Meet by the river',
+          location: { name: 'Riverside' },
+          startsAt: '2026-08-03T09:30:00.000Z',
+          endsAt: '2026-08-03T10:30:00.000Z',
+          cancelled: false,
+          extraGuestsAllowed: false
+        }
+      }
+    }), {}, {});
+  });
+});
+
+function transportMock(result: OutboundSendResult = {
+  messageId: 'true_group@g.us_OUTBOUND_bot@c.us',
+  remoteChatId: 'group@g.us'
+}): TransportAdapter {
+  return {
+    sendText: vi.fn(async () => result),
+    sendPoll: vi.fn(async () => result),
+    sendScheduledEvent: vi.fn(async () => result),
+    getCurrentBotWid: vi.fn(async () => 'bot@c.us')
+  } as unknown as TransportAdapter;
+}

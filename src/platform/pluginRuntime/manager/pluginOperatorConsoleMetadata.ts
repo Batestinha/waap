@@ -1,0 +1,333 @@
+import { z } from 'zod';
+
+const metadataPluginIdSchema = z
+  .string()
+  .regex(/^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/, 'Invalid plugin id');
+
+export const pluginConfigPathSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/, 'Invalid plugin config path');
+
+const schemaEnumOptionSchema = z.object({
+  value: z.string(),
+  label: z.string().min(1)
+}).strict();
+
+type OperatorConsoleSchemaType = 'string' | 'number' | 'boolean' | 'array' | 'object' | 'enum' | 'secret';
+type OperatorConsoleSchemaFormat = 'url' | 'path' | 'phone' | 'json' | 'token' | 'timezone';
+type OperatorConsoleSchemaUnit = 'port' | 'milliseconds' | 'seconds' | 'minutes' | 'days' | 'bytes' | 'items';
+
+export interface OperatorConsoleSchemaMetadata {
+  type: OperatorConsoleSchemaType;
+  enum?: Array<z.infer<typeof schemaEnumOptionSchema>> | undefined;
+  format?: OperatorConsoleSchemaFormat | undefined;
+  unit?: OperatorConsoleSchemaUnit | undefined;
+  min?: number | undefined;
+  max?: number | undefined;
+  required?: boolean | undefined;
+  properties?: Record<string, OperatorConsoleSchemaMetadata> | undefined;
+  items?: OperatorConsoleSchemaMetadata | undefined;
+}
+
+export interface OperatorConsoleDynamicOptionsHint {
+  source: 'command-inventory' | 'command-families';
+  filter?: {
+    newcomerGuideEligible?: boolean | undefined;
+    includeDangerous?: boolean | undefined;
+  } | undefined;
+}
+
+export const operatorConsoleSchemaMetadataSchema: z.ZodType<OperatorConsoleSchemaMetadata> = z.lazy(() =>
+  z.object({
+    type: z.enum(['string', 'number', 'boolean', 'array', 'object', 'enum', 'secret']),
+    enum: z.array(schemaEnumOptionSchema).optional(),
+    format: z.enum(['url', 'path', 'phone', 'json', 'token', 'timezone']).optional(),
+    unit: z.enum(['port', 'milliseconds', 'seconds', 'minutes', 'days', 'bytes', 'items']).optional(),
+    min: z.number().optional(),
+    max: z.number().optional(),
+    required: z.boolean().optional(),
+    properties: z.record(z.string(), operatorConsoleSchemaMetadataSchema).optional(),
+    items: operatorConsoleSchemaMetadataSchema.optional()
+  }).strict().superRefine((schema, ctx) => {
+    if (schema.type === 'enum' && !schema.enum?.length) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Enum controls must declare options', path: ['enum'] });
+    }
+    if (
+      ['port', 'milliseconds', 'seconds', 'minutes', 'days', 'bytes'].includes(String(schema.unit)) &&
+      (schema.min === undefined || schema.max === undefined)
+    ) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Numeric unit controls must declare min and max' });
+    }
+  })
+);
+
+const operatorConsoleDynamicOptionsHintSchema: z.ZodType<OperatorConsoleDynamicOptionsHint> = z.object({
+  source: z.enum(['command-inventory', 'command-families']),
+  filter: z.object({
+    newcomerGuideEligible: z.boolean().optional(),
+    includeDangerous: z.boolean().optional()
+  }).strict().optional()
+}).strict();
+
+const templateVariableSchema = z.object({
+  token: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]*$/),
+  label: z.string().min(1),
+  sampleValue: z.string().optional(),
+  description: z.string().optional(),
+  valueType: z.enum(['text', 'number', 'boolean', 'enum']).optional(),
+  optional: z.boolean().optional(),
+  options: z.array(schemaEnumOptionSchema).optional(),
+  unit: z.string().optional(),
+  conditionSampleValue: z.union([z.string(), z.number().finite(), z.boolean()]).optional()
+}).strict();
+
+const operatorConsoleUiHintSchema = z.object({
+  widget: z.enum([
+    'toggle',
+    'text',
+    'secret',
+    'url',
+    'port',
+    'path',
+    'tags',
+    'select',
+    'segmented',
+    'number',
+    'duration',
+    'json',
+    'builder',
+    'entity-picker',
+    'action'
+  ]),
+  label: z.string().min(1).optional(),
+  helpText: z.string().min(1),
+  placeholder: z.string().min(1).optional(),
+  affectedService: z.string().min(1).optional(),
+  options: z.array(schemaEnumOptionSchema).optional(),
+  builderId: z.string().regex(/^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+\.v[0-9]+$/).optional(),
+  builderEndpoints: z.record(z.string().min(1), z.string().min(1)).optional(),
+  hideWhenBuilderMounted: z.boolean().optional(),
+  dynamicOptions: operatorConsoleDynamicOptionsHintSchema.optional(),
+  defaultSource: z.literal('community-announcement-group').optional(),
+  templateVariables: z.array(templateVariableSchema).min(1).optional(),
+  templateDialect: z.enum(['token-substitution-v1', 'conditional-presence-v1', 'conditional-values-v2']).optional(),
+  templateActivation: z.enum(['always', 'when-used', 'when-condition-used']).optional(),
+  templateConditionVariables: z.array(templateVariableSchema).min(1).optional(),
+  templateDefaultFragment: z.boolean().optional(),
+  builderTemplateDialect: z.literal('conditional-values-v2').optional(),
+  builderTemplateMentions: z.object({
+    people: z.boolean().optional(), groups: z.boolean().optional(), all: z.boolean().optional(),
+    targets: z.array(z.object({ id: z.string().min(1), label: z.string().min(1), description: z.string().optional() }).strict()).optional()
+  }).strict().optional(),
+  templateMentions: z.object({
+    people: z.boolean().optional(), groups: z.boolean().optional(), all: z.boolean().optional(),
+    targets: z.array(z.object({ id: z.string().min(1), label: z.string().min(1), description: z.string().optional() }).strict()).optional()
+  }).strict().optional(),
+  templateEmptyResult: z.enum(['reject', 'suppress']).optional(),
+  multiline: z.boolean().optional()
+}).strict();
+
+const operatorConsoleNavIconSchema = z.enum(['home', 'runtime', 'whatsapp', 'bot', 'database', 'plugins', 'developer']);
+
+const operatorConsoleNavGroupSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1).max(80),
+  order: z.number(),
+  icon: operatorConsoleNavIconSchema.optional()
+}).strict();
+
+const operatorConsoleControlFilterSchema = z.object({
+  domains: z.array(z.string().min(1)).optional(),
+  sections: z.array(z.string().min(1)).optional(),
+  ids: z.array(z.string().min(1)).optional()
+}).strict();
+
+const operatorConsolePluginPageSchema = z.object({
+  id: z.string().regex(/^[A-Za-z0-9_.-]+$/, 'Invalid operator-console page id').optional(),
+  title: z.string().min(1).max(120),
+  navLabel: z.string().min(1).max(80).optional(),
+  description: z.string().min(1).max(1000),
+  path: z.string().regex(/^\/(?!\/)[A-Za-z0-9/_:.-]+$/, 'Path must be an absolute operator-console route').optional(),
+  apiPath: z.string().regex(/^\/api\/v1\/[A-Za-z0-9/_:.-]+$/, 'API path must stay under /api/v1').optional(),
+  renderer: z.enum(['controls', 'resource', 'workbench']),
+  rendererOptions: z.record(z.unknown()).optional(),
+  controlFilter: operatorConsoleControlFilterSchema.optional(),
+  order: z.number().int(),
+  navGroup: operatorConsoleNavGroupSchema.optional(),
+  navSection: operatorConsoleNavGroupSchema.optional(),
+  refreshIntervalMs: z.number().int().min(1000).max(300000).optional(),
+  mutation: z.enum(['none', 'cache', 'durable']).optional(),
+  dangerous: z.boolean().optional(),
+  permission: z.string().min(1).optional(),
+  runtimeContext: z.enum(['hidden', 'single-required']).optional()
+}).strict().superRefine((page, ctx) => {
+  if ((page.renderer === 'resource' || page.renderer === 'workbench') && !page.apiPath) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${page.renderer} pages must declare apiPath`, path: ['apiPath'] });
+  }
+});
+
+const operatorConsoleConfirmationSchema = z.object({
+  required: z.boolean(),
+  phrase: z.string().min(1).optional(),
+  message: z.string().min(1).optional()
+}).strict();
+
+const operatorConsoleSensitivitySchema = z.object({
+  sensitive: z.boolean(),
+  redact: z.enum(['none', 'configured-state', 'partial', 'full'])
+}).strict();
+
+export const operatorConsolePluginControlSchema = z.object({
+  id: z.string().min(1).optional(),
+  pluginId: metadataPluginIdSchema.optional(),
+  path: pluginConfigPathSchema,
+  label: z.string().min(1).max(120),
+  description: z.string().min(1).max(1000),
+  section: z.string().min(1).max(120).optional(),
+  order: z.number().int(),
+  schema: operatorConsoleSchemaMetadataSchema,
+  ui: operatorConsoleUiHintSchema,
+  dangerous: z.boolean().default(false),
+  confirmation: operatorConsoleConfirmationSchema.optional(),
+  sensitivity: operatorConsoleSensitivitySchema.default({ sensitive: false, redact: 'none' }),
+  relatedCommandIds: z.array(z.string().min(1)).default([]),
+  relatedActionIds: z.array(z.string().min(1)).default([])
+}).strict().superRefine((control, ctx) => {
+  if (control.dangerous && !control.confirmation?.required) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Dangerous controls must require confirmation', path: ['confirmation'] });
+  }
+  if (looksSensitive(control.id ?? control.path) && !control.sensitivity.sensitive) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Secret-like controls must be marked sensitive', path: ['sensitivity'] });
+  }
+  if (control.ui.templateDialect && control.schema.type !== 'string') {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Template controls must use a string schema', path: ['schema', 'type'] });
+  }
+  if (control.ui.templateActivation && !['conditional-presence-v1', 'conditional-values-v2'].includes(control.ui.templateDialect ?? '')) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'Template activation mode requires the conditional template dialect',
+      path: ['ui', 'templateActivation']
+    });
+  }
+  if ((control.ui.templateDialect === 'conditional-presence-v1' || control.ui.templateDialect === 'conditional-values-v2')) {
+    if (!control.ui.templateConditionVariables?.length) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Conditional template controls must declare condition variables',
+        path: ['ui', 'templateConditionVariables']
+      });
+    }
+    if (!control.ui.templateEmptyResult) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Conditional template controls must declare an empty-result policy',
+        path: ['ui', 'templateEmptyResult']
+      });
+    }
+  }
+  for (const [field, variables] of [
+    ['templateVariables', control.ui.templateVariables],
+    ['templateConditionVariables', control.ui.templateConditionVariables]
+  ] as const) {
+    if (variables && new Set(variables.map((variable) => variable.token)).size !== variables.length) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Template variable tokens must be unique',
+        path: ['ui', field]
+      });
+    }
+  }
+});
+
+export const operatorConsoleInternalConfigPathSchema = z.object({
+  path: pluginConfigPathSchema,
+  reason: z.string().min(1).max(1000)
+}).strict();
+
+export const pluginOperatorConsoleMetadataSchema = z.object({
+  configPaths: z.array(pluginConfigPathSchema).default([]),
+  controls: z.array(operatorConsolePluginControlSchema).default([]),
+  pages: z.array(operatorConsolePluginPageSchema).default([]),
+  internalConfigPaths: z.array(operatorConsoleInternalConfigPathSchema).default([])
+}).strict().superRefine((metadata, ctx) => {
+  addDuplicateIssues('configPaths', metadata.configPaths, ctx);
+  addDuplicateIssues('controls', metadata.controls.map((control) => control.path), ctx);
+  addDuplicateIssues('pages', metadata.pages.map((page) => page.id ?? page.path ?? page.title), ctx);
+  addDuplicateIssues('internalConfigPaths', metadata.internalConfigPaths.map((entry) => entry.path), ctx);
+
+  const configPaths = new Set(metadata.configPaths);
+  const coveredPaths = new Set([
+    ...metadata.controls.map((control) => control.path),
+    ...metadata.internalConfigPaths.map((entry) => entry.path)
+  ]);
+  for (const path of metadata.configPaths) {
+    if (!coveredPaths.has(path)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `Missing operator-console coverage for config path ${path}` });
+    }
+  }
+  for (const path of coveredPaths) {
+    if (!configPaths.has(path)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `Operator-console metadata references unknown config path ${path}` });
+    }
+  }
+});
+
+export type OperatorConsolePluginControl = z.infer<typeof operatorConsolePluginControlSchema>;
+export type OperatorConsolePluginPage = z.infer<typeof operatorConsolePluginPageSchema>;
+export type OperatorConsoleInternalConfigPath = z.infer<typeof operatorConsoleInternalConfigPathSchema>;
+export type PluginOperatorConsoleMetadata = z.infer<typeof pluginOperatorConsoleMetadataSchema>;
+
+export function flattenConfigPaths(value: unknown, prefix = ''): string[] {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return [];
+  }
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (!entries.length && prefix) {
+    return [prefix];
+  }
+  return entries.flatMap(([key, child]) => {
+    const path = prefix ? `${prefix}.${key}` : key;
+    return child && typeof child === 'object' && !Array.isArray(child)
+      ? flattenConfigPaths(child, path)
+      : [path];
+  });
+}
+
+export function assertPluginOperatorConsoleRuntimeCoverage(input: {
+  pluginId: string;
+  actualConfigDefaults: unknown;
+  metadata: PluginOperatorConsoleMetadata;
+}): void {
+  const actualPaths = flattenConfigPaths(input.actualConfigDefaults);
+  const declaredPaths = input.metadata.configPaths;
+  const missing = actualPaths.filter((path) => !declaredPaths.includes(path));
+  const stale = declaredPaths.filter((path) => !actualPaths.includes(path));
+  if (missing.length || stale.length) {
+    throw new Error([
+      `Plugin ${input.pluginId} operator-console metadata does not match runtime config schema.`,
+      missing.length ? `missing=${missing.join(',')}` : '',
+      stale.length ? `stale=${stale.join(',')}` : ''
+    ].filter(Boolean).join(' '));
+  }
+}
+
+export function assertControlsBelongToPlugin(pluginId: string, metadata: PluginOperatorConsoleMetadata): void {
+  const foreign = metadata.controls.find((control) => control.pluginId && control.pluginId !== pluginId);
+  if (foreign) {
+    throw new Error(`Operator-console control ${foreign.id ?? foreign.path} belongs to ${foreign.pluginId}, not ${pluginId}.`);
+  }
+}
+
+function addDuplicateIssues(label: string, values: string[], ctx: z.RefinementCtx): void {
+  const seen = new Set<string>();
+  for (const value of values) {
+    if (seen.has(value)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `Duplicate ${label} entry ${value}` });
+    }
+    seen.add(value);
+  }
+}
+
+function looksSensitive(id: string): boolean {
+  return /TOKEN|SECRET|PASSWORD|KEY|DATABASE_URL|REDIS_URL|VAULT_TOKEN/i.test(id);
+}

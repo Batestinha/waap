@@ -1,0 +1,705 @@
+import { z } from 'zod';
+import type { PluginCommandContext } from '../../../platform/pluginRuntime/types';
+import { groupPluginCommand, parseBoolean, parseUserReference, requireOfficialCommandRuntime, requireScopeId } from '../shared';
+import type { PluginAction } from '../../../platform/pluginRuntime/runtime/pluginActionTypes';
+import { requireStableIdentityAddress } from '../../../platform/identity/messageActor';
+import {
+  assistantQuotaConfigSchema,
+  ASSISTANT_MODEL_PROVIDERS,
+  buildAssistantContext,
+  commandInventoryForAssistant,
+  createCoreAssistantTools,
+  createAssistantModelFromSettings,
+  parseAssistantConfig,
+  StaticAssistantToolRegistry,
+  type AssistantConfig,
+  type AssistantModel,
+  type AssistantQuotaConfig,
+  type AssistantQuotaStore,
+  type AssistantToolContext
+} from '../../../platform/nlAssistant';
+import {
+  registerAssistantToolApprovalPromptHandler,
+  type PendingAssistantToolExecution
+} from './execution';
+import { summarizeOfficialPluginConfig } from './contextSummaries';
+import { ASSISTANT_TASK_APPROVAL_PURPOSE, recordAssistantTaskReply, registerAssistantTaskApproval, runConfirmedAssistant, taskContinuation } from './taskWorkflow';
+import { executeAssistantToolCall } from './execution';
+import { assistantMessages } from './messages';
+import { renderAssistantAcknowledgement } from './service';
+import type { TemplateMessageMentions } from '../../../platform/templates/conditionalTemplate';
+import { logger } from '../../../platform/logging/logger';
+
+const pluginId = 'official.nl-assistant';
+
+export interface AssistantCommandOptions {
+  model?: AssistantModel | undefined;
+  quotaStore?: AssistantQuotaStore | undefined;
+  now?: (() => Date) | undefined;
+}
+
+export function registerAssistantCommands(
+  context: PluginCommandContext,
+  options: AssistantCommandOptions = {}
+): void {
+  const runtime = requireOfficialCommandRuntime(context);
+  const router = context.router;
+  registerAssistantTaskApproval(context.flowEngine, async (run, sender) => {
+    const pending = taskContinuation(run).pending;
+    pending.message.timestamp = new Date(pending.message.timestamp);
+    const toolContext = await toolContextFromPending(context, runtime, pending);
+    const stopProgress = scheduleAssistantPreparationProgress(context.flowEngine, run, sender,
+      () => renderAssistantAcknowledgement(toolContext.assistantConfig, toolContext.translate, {
+        message: pending.message, actor: toolContext.actor, scopeId: pending.scopeId,
+        chatSurface: pending.chatSurface, invocation: pending.invocation,
+        runtime: { templateMentions: context }
+      }),
+      toolContext.assistantConfig.acknowledgement.enabled
+        ? toolContext.assistantConfig.acknowledgement.delaySeconds : -1);
+    const registry = new StaticAssistantToolRegistry([...createCoreAssistantTools(), ...(context.assistantTools ?? [])]);
+    const execute = async (call: import('../../../platform/nlAssistant').AssistantToolCall, activeContext = toolContext, approvedWorkflow = false) => {
+      const execution = await executeAssistantToolCall({ call, approvedWorkflow,
+        config: toolContext.assistantConfig, plane: pending.plane, invocation: pending.invocation,
+        chatSurface: pending.chatSurface, threadRole: pending.threadRole, message: pending.message,
+        actor: toolContext.actor, scopeId: pending.scopeId, groupId: pending.groupId, groupWid: pending.groupWid,
+        managementMode: pending.managementMode, toolContext: activeContext,
+        runtime: { flowEngine: context.flowEngine, ephemeralStore: runtime.ephemeralStore, toolRegistry: registry }
+      });
+      const tool = registry.get(call.name);
+      if (tool && execution.pluginActions.length) {
+        if (!context.executeAssistantToolPluginActions) throw new Error('Task plugin action executor is unavailable');
+        await context.executeAssistantToolPluginActions({ tool, actorIdentityId: pending.actorIdentityId,
+          scopeId: pending.scopeId, groupId: pending.groupId, groupWid: pending.groupWid, managementMode: pending.managementMode,
+          sourceMessage: pending.message, actions: execution.pluginActions });
+      }
+      return execution.result;
+    };
+    let result: Awaited<ReturnType<typeof runConfirmedAssistant>>;
+    try {
+      result = await runConfirmedAssistant({ run, workerPass: true, question: run.state.request,
+        context: toolContext.context, config: toolContext.assistantConfig, toolContext, registry,
+        tools: registry.list().map((tool) => tool.descriptor),
+        model: options.model ?? await createAssistantModelFromSettings(toolContext.assistantConfig, context.config),
+        executeTool: (call) => execute(call), executeApproved: (call, activeContext) => execute(call, activeContext, true)
+      });
+    } catch (error) {
+      const engine = context.flowEngine;
+      if (!engine) throw error;
+      const store = engine.workflowRuns;
+      const claimed = await store.claim(run.id);
+      if (!claimed) throw error;
+      try {
+        const continuation = taskContinuation(claimed);
+        continuation.failureCount = (continuation.failureCount ?? 0) + 1;
+        claimed.state.continuation = JSON.parse(JSON.stringify(continuation));
+        if (!await store.save(claimed)) throw error;
+        if (continuation.failureCount < 3) {
+          await engine.enqueueWorkflowRun?.(run.id, 5000 * 2 ** (continuation.failureCount - 1));
+        } else {
+          await engine.cancelPromptBySubject({ purpose: ASSISTANT_TASK_APPROVAL_PURPOSE, subjectId: run.id, includeLocked: true });
+          const failureText = toolContext.translate?.('official.nl-assistant.failed') ?? assistantMessages['official.nl-assistant.failed']!;
+          await sender.sendText(pending.chatId, failureText, { idempotencyKey: `${run.id}:failure` });
+          claimed.status = 'awaiting_input';
+          if (!await store.save(claimed)) throw error;
+        }
+      } finally {
+        await store.release(claimed);
+      }
+      return;
+    } finally {
+      await stopProgress();
+    }
+    if (result.text) {
+      const sent = await sender.sendText(pending.chatId, result.text, { idempotencyKey: `${run.id}:response:${run.revision}` });
+      if (sent.messageId) await recordAssistantTaskReply(context.flowEngine, run.id, sent.messageId);
+    }
+  });
+  registerAssistantToolApprovalPromptHandler({
+    flowEngine: context.flowEngine,
+    ephemeralStore: runtime.ephemeralStore,
+    toolRegistry: () => new StaticAssistantToolRegistry([
+      ...createCoreAssistantTools(),
+      ...(context.assistantTools ?? [])
+    ]),
+    createToolContext: (pending) => toolContextFromPending(context, runtime, pending),
+    ...(context.executeAssistantToolPluginActions
+      ? {
+          executePluginActions: async ({ tool, pending, actions, signal }) =>
+            context.executeAssistantToolPluginActions?.({
+              tool,
+              actorIdentityId: pending.actorIdentityId,
+              scopeId: pending.scopeId,
+              ...(pending.groupId ? { groupId: pending.groupId } : {}),
+              ...(pending.groupWid ? { groupWid: pending.groupWid } : {}),
+              ...(pending.managementMode ? { managementMode: pending.managementMode } : {}),
+              sourceMessage: pending.message,
+              actions,
+              ...(signal ? { signal } : {})
+            })
+        }
+      : {})
+  });
+
+  router.register('assistant', 'status', groupPluginCommand(pluginId, {
+    mutation: 'none',
+    auditAction: 'assistant.status',
+    help: assistantCommandHelp('status', '/assistant status')
+  }), async (ctx) => {
+    const config = parseAssistantConfig(await runtime.configFor(requireScopeId(ctx)));
+    return {
+      handled: true,
+      text: ctx.t('official.nl-assistant.status', statusPlaceholders(config))
+    };
+  });
+
+  router.register('assistant', 'on', groupPluginCommand(pluginId, {
+    auditAction: 'assistant.enabled',
+    help: assistantCommandHelp('on', '/assistant on')
+  }), async (ctx) => {
+    await runtime.setConfig(requireScopeId(ctx), { enabled: true });
+    return { handled: true, text: ctx.t('official.nl-assistant.enabled') };
+  });
+
+  router.register('assistant', 'off', groupPluginCommand(pluginId, {
+    auditAction: 'assistant.disabled',
+    help: assistantCommandHelp('off', '/assistant off')
+  }), async (ctx) => {
+    await runtime.setConfig(requireScopeId(ctx), { enabled: false });
+    return { handled: true, text: ctx.t('official.nl-assistant.disabled') };
+  });
+
+  router.register('assistant', 'config', groupPluginCommand(pluginId, {
+    auditAction: 'assistant.config',
+    help: assistantCommandHelp('config', '/assistant config [key=value ...]')
+  }), async (ctx) => {
+    const scopeId = requireScopeId(ctx);
+    if (ctx.command.args.length === 0) {
+      const config = parseAssistantConfig(await runtime.configFor(scopeId));
+      return { handled: true, text: formatAssistantConfig(config) };
+    }
+    const current = parseAssistantConfig(await runtime.configFor(scopeId));
+    const patch = configPatch(ctx.command.args, current);
+    if (!patch) {
+      return { handled: true, text: ctx.t('official.nl-assistant.usageConfig') };
+    }
+    await runtime.setConfig(scopeId, patch);
+    return { handled: true, text: ctx.t('official.nl-assistant.updated') };
+  });
+
+  router.register('assistant', 'quota', groupPluginCommand(pluginId, {
+    auditAction: 'assistant.quota',
+    help: assistantCommandHelp('quota', '/assistant quota @person daily=20 monthly=500 | /assistant quota @person clear')
+  }), async (ctx) => {
+    const scopeId = requireScopeId(ctx);
+    if (!ctx.actor) {
+      throw new Error('Assistant quota commands require an authoritative message actor.');
+    }
+    const actorIdentityId = requireStableIdentityAddress(ctx.actor).identityId;
+    const target = parseUserReference(ctx);
+    if (!target.userWid) {
+      const config = parseAssistantConfig(await runtime.configFor(scopeId, actorIdentityId));
+      return { handled: true, text: formatAssistantQuota(config.quota) };
+    }
+    const targetIdentityId = await resolveTargetIdentityId(context, target.userWid);
+
+    const args = ctx.command.args.slice(target.consumedArgs);
+    if (args.length === 0) {
+      return { handled: true, text: ctx.t('official.nl-assistant.usageQuota') };
+    }
+
+    if (args.length === 1 && args[0] === 'clear') {
+      if (!runtime.unsetIdentityConfig) {
+        throw new Error('Official plugin identity config mutation is unavailable.');
+      }
+      const result = await runtime.unsetIdentityConfig(scopeId, targetIdentityId, 'quota', actorIdentityId);
+      if (result.kind === 'invalid-config') {
+        return { handled: true, text: ctx.t('official.nl-assistant.invalidQuotaConfig', { reason: result.reason }) };
+      }
+      const changed = result.kind === 'updated';
+      return {
+        handled: true,
+        text: changed
+          ? ctx.t('official.nl-assistant.quotaCleared')
+          : ctx.t('official.nl-assistant.quotaNoOverride'),
+        pluginActions: changed ? [quotaConfigAudit('clear', target.userWid)] : []
+      };
+    }
+
+    if (!runtime.configureIdentity) {
+      throw new Error('Official plugin identity config mutation is unavailable.');
+    }
+    const current = parseAssistantConfig(await runtime.configFor(scopeId, targetIdentityId));
+    const quota = quotaPatch(args, current.quota);
+    if (!quota) {
+      return { handled: true, text: ctx.t('official.nl-assistant.usageQuota') };
+    }
+    const result = await runtime.configureIdentity(scopeId, targetIdentityId, { quota }, actorIdentityId);
+    if (result.kind === 'invalid-config') {
+      return { handled: true, text: ctx.t('official.nl-assistant.invalidQuotaConfig', { reason: result.reason }) };
+    }
+    return {
+      handled: true,
+      text: ctx.t('official.nl-assistant.quotaUpdated'),
+      pluginActions: [quotaConfigAudit('set', target.userWid, quota)]
+    };
+  });
+
+}
+
+export function scheduleAssistantPreparationProgress(
+  engine: NonNullable<PluginCommandContext['flowEngine']>,
+  run: Parameters<Parameters<typeof registerAssistantTaskApproval>[1]>[0],
+  sender: Parameters<Parameters<typeof registerAssistantTaskApproval>[1]>[1],
+  text: string | (() => Promise<{ text: string; mentions?: TemplateMessageMentions | undefined }>),
+  delaySeconds = 10,
+  mentions?: TemplateMessageMentions | undefined
+): () => Promise<void> {
+  if (run.status !== 'preparing' || delaySeconds < 0) return async () => undefined;
+  const continuation = taskContinuation(run);
+  const startedAt = Date.parse(continuation.preparationStartedAt ?? '');
+  const elapsed = Number.isFinite(startedAt) ? Date.now() - startedAt : 0;
+  let progressTask: Promise<void> | undefined;
+  const timer = setTimeout(() => {
+    progressTask = (async () => {
+      const current = await engine.workflowRuns.get(run.id);
+      if (current?.status !== 'preparing') return;
+      const rendered = typeof text === 'string' ? { text, mentions } : await text();
+      if (!rendered.text) return;
+      await sender.sendText(continuation.pending.chatId, rendered.text, {
+        idempotencyKey: `${run.id}:acknowledgement`, quotedMessageId: continuation.pending.message.id,
+        ...rendered.mentions
+      });
+    })().catch((error) => logger.warn({ error, workflowId: run.id, messageId: run.state.sourceKey }, 'Unable to send assistant preparation update'));
+  }, Math.max(0, delaySeconds * 1000 - elapsed));
+  return async () => { clearTimeout(timer); await progressTask; };
+}
+
+function assistantCommandHelp(
+  command: 'status' | 'on' | 'off' | 'config' | 'quota',
+  usage: string
+) {
+  return {
+    familyKey: 'official.nl-assistant.help.family',
+    featureId: 'assistant',
+    topicId: 'manage-assistant',
+    titleKey: `official.nl-assistant.help.command.${command}.title`,
+    descriptionKey: `official.nl-assistant.help.command.${command}.description`,
+    usage,
+    exampleKeys: [`official.nl-assistant.help.command.${command}.example`],
+    aliases: command === 'on'
+      ? ['enable']
+      : command === 'off'
+        ? ['disable']
+        : [],
+    keywords: ['assistant', command]
+  };
+}
+
+function statusPlaceholders(config: AssistantConfig): Record<string, string> {
+  return {
+    enabled: String(config.enabled),
+    respondToMentions: String(config.respondToMentions),
+    requireConfirmation: String(config.requireConfirmation),
+    allowCommandExecution: String(config.allowCommandExecution),
+    provider: config.model.provider,
+    endpoint: config.model.endpoint || 'provider default'
+  };
+}
+
+async function toolContextFromPending(
+  context: PluginCommandContext,
+  runtime: ReturnType<typeof requireOfficialCommandRuntime>,
+  pending: PendingAssistantToolExecution
+): Promise<AssistantToolContext> {
+  if (!context.resolveStableIdentityById) {
+    throw new Error('Authoritative identity resolution is unavailable for assistant approval recovery.');
+  }
+  const actorIdentityAddress = await context.resolveStableIdentityById(pending.actorIdentityId);
+  const config = parseAssistantConfig(await runtime.configFor(pending.scopeId, pending.actorIdentityId));
+  const permissionAction = pending.plane === 'platform_admin' ? 'ops.read' : 'assistant.allowed';
+  const permission = await context.explainPermission?.({
+    actorIdentityId: pending.actorIdentityId,
+    action: permissionAction,
+    scopeId: pending.scopeId,
+    ...(pending.plane === 'managed_group' ? { pluginId } : {}),
+    ...(pending.groupId ? { groupId: pending.groupId } : {}),
+    ...(pending.groupWid ? { groupWid: pending.groupWid } : {}),
+    ...(pending.plane === 'managed_group' ? {
+      requiresCurrentManagedGroupMembership: true,
+      currentManagedGroupMembershipMode: 'effective_scope' as const
+    } : {}),
+    ...(pending.plane === 'managed_group' && config.access.allowScopeMemberMentions ? { allowCurrentManagedGroupMember: true } : {})
+  }) ?? {
+    allowed: false,
+    reasons: [`Permission explanation is unavailable for ${permissionAction}.`]
+  };
+  const groupWid = pending.groupWid ?? (pending.plane === 'managed_group' ? pending.message.chatId : undefined);
+  const botCapabilities = pending.plane === 'managed_group' && groupWid && context.botCapabilitiesFor
+    ? await context.botCapabilitiesFor(groupWid).catch(() => undefined)
+    : undefined;
+  const commandInventory = await commandInventoryForAssistant({
+    commands: context.commandInventory?.() ?? context.router.listCommands(),
+    plane: pending.plane,
+    actorIdentityId: pending.actorIdentityId,
+    scopeId: pending.scopeId,
+    ...(pending.groupId ? { groupId: pending.groupId } : {}),
+    ...(pending.plane === 'managed_group' && groupWid ? { groupWid } : {}),
+    ...(context.catalog ? { catalog: context.catalog } : {}),
+    botCapabilities,
+    ...(context.explainPermission ? { explainPermission: context.explainPermission } : {})
+  });
+  const registry = new StaticAssistantToolRegistry([
+    ...createCoreAssistantTools(),
+    ...(context.assistantTools ?? [])
+  ]);
+  const responseLocale = await context.i18n.resolveScopeLocale(pending.scopeId).catch(() => undefined);
+  const translate = responseLocale
+    ? context.i18n.translator(responseLocale.locale, responseLocale.languagePackScopes)
+    : undefined;
+  const assistantContext = await buildAssistantContext({
+    plane: pending.plane,
+    scopeId: pending.scopeId,
+    ...(pending.groupId ? { groupId: pending.groupId } : {}),
+    ...(pending.plane === 'managed_group' && groupWid ? { groupWid } : {}),
+    ...(pending.managementMode ? { managementMode: pending.managementMode } : {}),
+    actorWid: actorIdentityAddress.canonicalWid,
+    assistantConfig: config,
+    permission,
+    ...(context.catalog ? { catalog: context.catalog } : {}),
+    botCapabilities,
+    commandInventory,
+    message: pending.message,
+    ...(responseLocale ? { responseLocale } : {}),
+    tools: registry.list().map((tool) => tool.descriptor),
+    ...(pending.plane === 'platform_admin' && context.assistantPlatformContext
+      ? { platform: await context.assistantPlatformContext() }
+      : {}),
+    ...(translate ? { translatePluginMessage: (key) => translate(key) } : {}),
+    summarizePluginConfig: summarizeOfficialPluginConfig
+  });
+
+  return {
+    appConfig: context.config,
+    assistantConfig: config,
+    plane: pending.plane,
+    invocation: pending.invocation,
+    chatSurface: pending.chatSurface,
+    threadRole: pending.threadRole,
+    message: pending.message,
+    actor: {
+      wid: actorIdentityAddress.canonicalWid,
+      identityAddress: actorIdentityAddress,
+      fromMe: false
+    },
+    scopeId: pending.scopeId,
+    ...(pending.groupId ? { groupId: pending.groupId } : {}),
+    ...(groupWid ? { groupWid } : {}),
+    ...(pending.managementMode ? { managementMode: pending.managementMode } : {}),
+    context: assistantContext,
+    ...(translate ? { translate } : {}),
+    ...(context.catalog ? { catalog: context.catalog } : {}),
+    commandInventory: context.commandInventory,
+    ...(botCapabilities ? { botCapabilities } : {}),
+    ...(runtime.mediaStore ? { mediaStore: runtime.mediaStore } : {}),
+    flowEngine: context.flowEngine,
+    ephemeralStore: runtime.ephemeralStore,
+    ...(permission.allowed && context.executeCommand ? { executeCommand: context.executeCommand } : {}),
+    ...(context.explainPermission ? { explainPermission: context.explainPermission } : {}),
+    ...(context.assistantPlatformContext ? { assistantPlatformContext: context.assistantPlatformContext } : {})
+  };
+}
+
+async function resolveTargetIdentityId(context: PluginCommandContext, targetWid: string): Promise<string> {
+  if (!context.resolveIdentityAddress) {
+    throw new Error('Authoritative identity resolution is unavailable for assistant quota configuration.');
+  }
+  const target = await context.resolveIdentityAddress(targetWid);
+  const identityId = target.identityId?.trim();
+  if (!identityId) {
+    throw new Error(`Authoritative identity is unavailable for ${targetWid}.`);
+  }
+  return identityId;
+}
+
+function formatAssistantConfig(config: AssistantConfig): string {
+  return [
+    `enabled=${config.enabled}`,
+    `respondToMentions=${config.respondToMentions}`,
+    `requireConfirmation=${config.requireConfirmation}`,
+    `allowCommandExecution=${config.allowCommandExecution}`,
+    `access.allowScopeMemberMentions=${config.access.allowScopeMemberMentions}`,
+    `model.provider=${config.model.provider}`,
+    `model.reasoningEffort=${config.model.reasoningEffort}`,
+    `model.endpoint=${config.model.endpoint || 'provider default'}`,
+    `acknowledgement.enabled=${config.acknowledgement.enabled}`,
+    `acknowledgement.delaySeconds=${config.acknowledgement.delaySeconds}`,
+    `acknowledgement.text=${config.acknowledgement.text || 'localized default'}`,
+    `acknowledgement.additionalTexts=${config.acknowledgement.texts.length}`,
+    `failure.text=${config.failure.text || 'localized default'}`,
+    `maxQuestionLength=${config.maxQuestionLength}`,
+    `quota.enabled=${config.quota.enabled}`,
+    `quota.mode=${config.quota.mode}`,
+    `quota.accountDailyLimit=${config.quota.accountDailyLimit}`,
+    `quota.accountMonthlyLimit=${config.quota.accountMonthlyLimit}`,
+    `quota.scopeDailyLimit=${config.quota.scopeDailyLimit ?? 'disabled'}`,
+    `audit.storeQuestionText=${config.audit.storeQuestionText}`
+  ].join('\n');
+}
+
+function configPatch(args: string[], current: AssistantConfig): Record<string, unknown> | undefined {
+  const patch: Record<string, unknown> = {};
+  let modelPatch: Record<string, unknown> | undefined;
+  let acknowledgementPatch: Record<string, unknown> | undefined;
+  let failurePatch: Record<string, unknown> | undefined;
+  let accessPatch: Record<string, unknown> | undefined;
+  let auditPatch: Record<string, unknown> | undefined;
+  let quotaConfigPatch: Record<string, unknown> | undefined;
+
+  for (const arg of args) {
+    const separator = arg.indexOf('=');
+    if (separator <= 0) {
+      return undefined;
+    }
+    const key = arg.slice(0, separator);
+    const value = arg.slice(separator + 1);
+    switch (key) {
+      case 'enabled':
+      case 'respondToMentions':
+      case 'requireConfirmation':
+      case 'allowCommandExecution': {
+        const parsed = parseBoolean(value);
+        if (parsed === undefined) {
+          return undefined;
+        }
+        patch[key] = parsed;
+        break;
+      }
+      case 'model.provider':
+        if (!ASSISTANT_MODEL_PROVIDERS.includes(value as typeof ASSISTANT_MODEL_PROVIDERS[number])) {
+          return undefined;
+        }
+        modelPatch = { ...(modelPatch ?? {}), provider: value };
+        break;
+      case 'model.reasoningEffort':
+        if (!['minimal', 'low', 'medium', 'high'].includes(value)) {
+          return undefined;
+        }
+        modelPatch = { ...(modelPatch ?? {}), reasoningEffort: value };
+        break;
+      case 'model.endpoint':
+        modelPatch = { ...(modelPatch ?? {}), endpoint: value };
+        break;
+      case 'acknowledgement.enabled': {
+        const parsed = parseBoolean(value);
+        if (parsed === undefined) {
+          return undefined;
+        }
+        acknowledgementPatch = { ...(acknowledgementPatch ?? {}), enabled: parsed };
+        break;
+      }
+      case 'acknowledgement.text':
+        acknowledgementPatch = { ...(acknowledgementPatch ?? {}), text: value, texts: [] };
+        break;
+      case 'acknowledgement.delaySeconds': {
+        const seconds = Number(value);
+        if (!Number.isInteger(seconds) || seconds < 0 || seconds > 120) return undefined;
+        acknowledgementPatch = { ...(acknowledgementPatch ?? {}), delaySeconds: seconds };
+        break;
+      }
+      case 'failure.text':
+        failurePatch = { ...(failurePatch ?? {}), text: value };
+        break;
+      case 'access.allowScopeMemberMentions': {
+        const parsed = parseBoolean(value);
+        if (parsed === undefined) {
+          return undefined;
+        }
+        accessPatch = { ...(accessPatch ?? {}), allowScopeMemberMentions: parsed };
+        break;
+      }
+      case 'maxQuestionLength': {
+        const parsed = Number(value);
+        if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+          return undefined;
+        }
+        patch.maxQuestionLength = parsed;
+        break;
+      }
+      case 'maxWorkflowTurns': {
+        const parsed = Number(value);
+        if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 128) return undefined;
+        patch.maxWorkflowTurns = parsed;
+        break;
+      }
+      case 'quota.enabled': {
+        const parsed = parseBoolean(value);
+        if (parsed === undefined) {
+          return undefined;
+        }
+        quotaConfigPatch = { ...(quotaConfigPatch ?? {}), enabled: parsed };
+        break;
+      }
+      case 'quota.mode':
+        if (!['enforce', 'audit'].includes(value)) {
+          return undefined;
+        }
+        quotaConfigPatch = { ...(quotaConfigPatch ?? {}), mode: value };
+        break;
+      case 'quota.accountDailyLimit': {
+        const parsed = parseNonNegativeInteger(value);
+        if (parsed === undefined) {
+          return undefined;
+        }
+        quotaConfigPatch = { ...(quotaConfigPatch ?? {}), accountDailyLimit: parsed };
+        break;
+      }
+      case 'quota.accountMonthlyLimit': {
+        const parsed = parseNonNegativeInteger(value);
+        if (parsed === undefined) {
+          return undefined;
+        }
+        quotaConfigPatch = { ...(quotaConfigPatch ?? {}), accountMonthlyLimit: parsed };
+        break;
+      }
+      case 'quota.scopeDailyLimit': {
+        const parsed = value === 'none' || value === 'disabled'
+          ? null
+          : parseNonNegativeInteger(value);
+        if (parsed === undefined) {
+          return undefined;
+        }
+        quotaConfigPatch = { ...(quotaConfigPatch ?? {}), scopeDailyLimit: parsed };
+        break;
+      }
+      case 'audit.storeQuestionText': {
+        const parsed = parseBoolean(value);
+        if (parsed === undefined) {
+          return undefined;
+        }
+        auditPatch = { ...(auditPatch ?? {}), storeQuestionText: parsed };
+        break;
+      }
+      default:
+        return undefined;
+    }
+  }
+
+  if (modelPatch) {
+    patch.model = { ...current.model, ...modelPatch };
+  }
+  if (acknowledgementPatch) {
+    patch.acknowledgement = { ...current.acknowledgement, ...acknowledgementPatch };
+  }
+  if (failurePatch) {
+    patch.failure = { ...current.failure, ...failurePatch };
+  }
+  if (accessPatch) {
+    patch.access = { ...current.access, ...accessPatch };
+  }
+  if (auditPatch) {
+    patch.audit = { ...current.audit, ...auditPatch };
+  }
+  if (quotaConfigPatch) {
+    patch.quota = assistantQuotaConfigSchema.parse({ ...current.quota, ...quotaConfigPatch });
+  }
+  return patch;
+}
+
+const quotaCommandPatchSchema = z.object({
+  enabled: z.boolean().optional(),
+  mode: z.enum(['enforce', 'audit']).optional(),
+  accountDailyLimit: z.number().int().min(0).max(1_000_000).optional(),
+  accountMonthlyLimit: z.number().int().min(0).max(10_000_000).optional(),
+  scopeDailyLimit: z.number().int().min(0).max(1_000_000).nullable().optional()
+}).strict().refine((value) => Object.keys(value).length > 0);
+
+function quotaPatch(args: string[], current: AssistantQuotaConfig): AssistantQuotaConfig | undefined {
+  const patch: Record<string, unknown> = {};
+  for (const arg of args) {
+    const separator = arg.indexOf('=');
+    if (separator <= 0) {
+      return undefined;
+    }
+    const key = arg.slice(0, separator);
+    const value = arg.slice(separator + 1);
+    switch (key) {
+      case 'enabled': {
+        const parsed = parseBoolean(value);
+        if (parsed === undefined) {
+          return undefined;
+        }
+        patch.enabled = parsed;
+        break;
+      }
+      case 'mode':
+        patch.mode = value;
+        break;
+      case 'daily':
+      case 'accountDaily': {
+        const parsed = parseNonNegativeInteger(value);
+        if (parsed === undefined) {
+          return undefined;
+        }
+        patch.accountDailyLimit = parsed;
+        break;
+      }
+      case 'monthly':
+      case 'accountMonthly': {
+        const parsed = parseNonNegativeInteger(value);
+        if (parsed === undefined) {
+          return undefined;
+        }
+        patch.accountMonthlyLimit = parsed;
+        break;
+      }
+      case 'scopeDaily': {
+        const parsed = value === 'none' || value === 'disabled'
+          ? null
+          : parseNonNegativeInteger(value);
+        if (parsed === undefined) {
+          return undefined;
+        }
+        patch.scopeDailyLimit = parsed;
+        break;
+      }
+      default:
+        return undefined;
+    }
+  }
+
+  const parsed = quotaCommandPatchSchema.safeParse(patch);
+  if (!parsed.success) {
+    return undefined;
+  }
+  return assistantQuotaConfigSchema.parse({ ...current, ...parsed.data });
+}
+
+function parseNonNegativeInteger(input: string): number | undefined {
+  const value = Number(input);
+  return Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+function formatAssistantQuota(quota: AssistantQuotaConfig): string {
+  return [
+    `quota.enabled=${quota.enabled}`,
+    `quota.mode=${quota.mode}`,
+    `quota.accountDailyLimit=${quota.accountDailyLimit}`,
+    `quota.accountMonthlyLimit=${quota.accountMonthlyLimit}`,
+    `quota.scopeDailyLimit=${quota.scopeDailyLimit ?? 'disabled'}`
+  ].join('\n');
+}
+
+function quotaConfigAudit(operation: 'set' | 'clear', targetWid: string, quota?: AssistantQuotaConfig | undefined): PluginAction {
+  return {
+    type: 'audit.record',
+    action: 'assistant.quota.config.changed',
+    targetJson: {
+      pluginId,
+      targetWid
+    },
+    metadataJson: {
+      operation,
+      ...(quota ? { quota } : {})
+    }
+  };
+}

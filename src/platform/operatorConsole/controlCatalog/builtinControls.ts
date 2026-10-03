@@ -1,0 +1,452 @@
+import { CHAT_ARCHIVE_NOTICE_TEMPLATE_UI } from '../../chatArchive/chatArchiveNoticeTemplate';
+import { WABS_OFFICIAL_REGISTRY_URL } from '../../pluginRuntime/manager/wabsOfficialRegistry';
+import { defineControl } from './define';
+import type { ControlDescriptor, ControlSchemaMetadata, ControlUiHint } from './types';
+import { DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID, primaryEligibleTransportProviders } from '../../transport/providerRegistry';
+import { GROUP_CONTROL_GOVERNOR_SETTING_KEY } from '../../config/configModel';
+import { DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY } from '../../transport/groupControlGovernor';
+
+const enumOptions = (values: readonly string[]) => values.map((value) => ({
+  value,
+  label: value.split(/[-_]/).map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase()).join(' ')
+}));
+
+const common = {
+  visibility: 'host' as const,
+  configurable: true,
+  dangerous: false,
+  sensitivity: { sensitive: false, redact: 'none' as const },
+  relatedCommandIds: [] as string[],
+  relatedActionIds: [] as string[]
+};
+
+function bootstrap(input: {
+  key: string;
+  label?: string | undefined;
+  description: string;
+  order: number;
+  schema: ControlSchemaMetadata;
+  ui: ControlUiHint;
+  defaultValue?: unknown;
+  sensitive?: boolean | undefined;
+}): ControlDescriptor {
+  return defineControl({
+    ...common,
+    id: `bootstrap.${input.key}`,
+    label: input.label ?? input.key,
+    description: input.description,
+    plane: 'compose-bootstrap',
+    domain: 'bootstrap',
+    section: bootstrapSection(input.key),
+    order: input.order,
+    storage: { kind: 'compose-env', key: input.key },
+    schema: input.schema,
+    ui: { affectedService: bootstrapAffectedService(input.key), ...input.ui },
+    defaultValue: input.defaultValue,
+    restartRequirement: 'PLATFORM_RESTART',
+    sensitivity: input.sensitive ? { sensitive: true, redact: 'configured-state' } : common.sensitivity,
+    auditAction: 'operator_console.bootstrap.update'
+  });
+}
+
+function runtimeBindingConfigControl(input: {
+  key: string;
+  label?: string | undefined;
+  description: string;
+  order: number;
+  schema: ControlSchemaMetadata;
+  ui: ControlUiHint;
+  defaultValue?: unknown;
+  sensitive?: boolean | undefined;
+  domain?: string | undefined;
+  section?: string | undefined;
+}): ControlDescriptor {
+  return defineControl({
+    ...common,
+    id: `runtimeBinding.${input.key}`,
+    label: input.label ?? input.key,
+    description: input.description,
+    plane: 'db-runtime-binding-config',
+    domain: input.domain ?? 'whatsapp-accounts-providers',
+    section: input.section ?? 'WhatsApp Sessions',
+    order: input.order,
+    storage: { kind: 'runtime-binding-config', key: input.key },
+    schema: input.schema,
+    ui: { affectedService: 'bot', ...input.ui },
+    defaultValue: input.defaultValue,
+    restartRequirement: 'NO_RESTART',
+    sensitivity: input.sensitive ? { sensitive: true, redact: 'configured-state' } : common.sensitivity,
+    auditAction: 'operator_console.bot_instance_config.update'
+  });
+}
+
+function runtimeSetting(input: {
+  id: string;
+  key: string;
+  path: string;
+  domain: string;
+  section: string;
+  label: string;
+  description: string;
+  order: number;
+  schema: ControlSchemaMetadata;
+  ui: ControlUiHint;
+  defaultValue?: unknown;
+  dangerous?: boolean | undefined;
+  confirmationMessage?: string | undefined;
+}): ControlDescriptor {
+  return defineControl({
+    ...common,
+    id: input.id,
+    label: input.label,
+    description: input.description,
+    plane: 'db-runtime-setting',
+    domain: input.domain,
+    section: input.section,
+    order: input.order,
+    storage: { kind: 'runtime-setting', key: input.key, path: input.path },
+    schema: input.schema,
+    ui: input.ui,
+    defaultValue: input.defaultValue,
+    restartRequirement: 'NO_RESTART',
+    dangerous: input.dangerous ?? false,
+    confirmation: input.dangerous ? {
+      required: true,
+      message: input.confirmationMessage ?? 'This changes live runtime policy for this account.'
+    } : undefined,
+    auditAction: 'operator_console.runtime_setting.update'
+  });
+}
+
+function botSetting(input: {
+  key: string;
+  label?: string | undefined;
+  description: string;
+  order: number;
+  schema: ControlSchemaMetadata;
+  ui: ControlUiHint;
+  defaultValue?: unknown;
+  sensitive?: boolean | undefined;
+  domain?: string | undefined;
+  section?: string | undefined;
+}): ControlDescriptor {
+  return defineControl({
+    ...common,
+    id: `botSetting.${input.key}`,
+    label: input.label ?? input.key,
+    description: input.description,
+    plane: 'db-bot-setting',
+    domain: input.domain ?? 'integrations',
+    section: input.section ?? 'Global Settings',
+    order: input.order,
+    storage: { kind: 'bot-setting', key: input.key },
+    schema: input.schema,
+    ui: input.ui,
+    defaultValue: input.defaultValue,
+    restartRequirement: 'NO_RESTART',
+    sensitivity: input.sensitive ? { sensitive: true, redact: 'configured-state' } : common.sensitivity,
+    auditAction: 'operator_console.bot_setting.update'
+  });
+}
+
+function internalAppConfig(key: string, reason: string, order: number): ControlDescriptor {
+  return defineControl({
+    id: `internal.${key}`,
+    label: key,
+    description: reason,
+    plane: 'internal',
+    domain: 'internal',
+    section: 'Internal Runtime',
+    order,
+    visibility: 'internal',
+    configurable: false,
+    storage: { kind: 'internal', reason },
+    schema: { type: 'string' },
+    ui: { widget: 'text' },
+    restartRequirement: 'PLATFORM_RESTART',
+    dangerous: false,
+    sensitivity: /TOKEN|SECRET|KEY|DATABASE_URL|REDIS_URL/i.test(key)
+      ? { sensitive: true, redact: 'configured-state' }
+      : { sensitive: false, redact: 'none' },
+    auditExemptReason: 'Internal classification only; not user-editable.',
+    relatedCommandIds: [],
+    relatedActionIds: [],
+    internalReason: reason
+  });
+}
+
+function internalBootstrapEnv(input: {
+  key: string;
+  reason: string;
+  order: number;
+  schema?: ControlSchemaMetadata | undefined;
+  defaultValue?: unknown;
+}): ControlDescriptor {
+  return defineControl({
+    id: `internal.${input.key}`,
+    label: input.key,
+    description: input.reason,
+    plane: 'compose-bootstrap',
+    domain: 'bootstrap',
+    section: 'Internal Bootstrap',
+    order: input.order,
+    visibility: 'internal',
+    configurable: false,
+    storage: { kind: 'compose-env', key: input.key },
+    schema: input.schema ?? { type: 'string' },
+    ui: { widget: input.schema?.unit === 'port' ? 'port' : 'text' },
+    defaultValue: input.defaultValue,
+    restartRequirement: 'PLATFORM_RESTART',
+    dangerous: false,
+    sensitivity: /TOKEN|SECRET|KEY|DATABASE_URL|REDIS_URL/i.test(input.key)
+      ? { sensitive: true, redact: 'configured-state' }
+      : { sensitive: false, redact: 'none' },
+    auditExemptReason: 'Internal classification only; lifecycle screens own this setting.',
+    relatedCommandIds: [],
+    relatedActionIds: [],
+    internalReason: input.reason
+  });
+}
+
+function internalRuntimeBindingConfig(input: {
+  key: string;
+  reason: string;
+  order: number;
+  schema?: ControlSchemaMetadata | undefined;
+  defaultValue?: unknown;
+}): ControlDescriptor {
+  return defineControl({
+    id: `internal.${input.key}`,
+    label: input.key,
+    description: input.reason,
+    plane: 'db-runtime-binding-config',
+    domain: 'internal',
+    section: 'Internal Account Runtime',
+    order: input.order,
+    visibility: 'internal',
+    configurable: false,
+    storage: { kind: 'runtime-binding-config', key: input.key },
+    schema: input.schema ?? { type: 'string' },
+    ui: { widget: input.schema?.type === 'number' ? 'number' : 'text' },
+    defaultValue: input.defaultValue,
+    restartRequirement: 'RUNTIME_RESTART',
+    dangerous: false,
+    sensitivity: /TOKEN|SECRET|KEY/i.test(input.key)
+      ? { sensitive: true, redact: 'configured-state' }
+      : { sensitive: false, redact: 'none' },
+    auditExemptReason: 'Internal classification only; the reviewed account-release workflow owns this setting.',
+    relatedCommandIds: [],
+    relatedActionIds: [],
+    internalReason: input.reason
+  });
+}
+
+export const BOOTSTRAP_ENV_KEYS = [
+  'NODE_ENV',
+  'DATABASE_URL',
+  'REDIS_URL',
+  'COMPOSE_INFRA_MODE',
+  'BOT_INTERNAL_ADMIN_TOKEN',
+  'BOT_INTERNAL_ADMIN_TOKEN_FILE',
+  'PIWIGO_WABP_NETWORK',
+  'WABP_BOT_NETWORK_ALIAS',
+  'WABP_POSTGRES_NETWORK_ALIAS',
+  'WABP_REDIS_NETWORK_ALIAS',
+  'PIWIGO_WABP_CONFIG_DIR',
+  'PIWIGO_WABP_CONFIG_GID',
+  'SECRET_ENCRYPTION_KEY',
+  'OPERATOR_CONSOLE_HOST',
+  'OPERATOR_CONSOLE_PORT',
+  'TOPOMARE_OPERATOR_CONSOLE_ORIGIN',
+  'TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID',
+  'TOPOMARE_OPERATOR_CONSOLE_SESSION_URL',
+  'TOPOMARE_OPERATOR_CONSOLE_SESSION_TIMEOUT_MS',
+  'TOPOMARE_OPERATOR_CONSOLE_AUTH_BROKER_TIMEOUT_MS',
+  'OPERATOR_CONSOLE_ALLOW_BROAD_BIND',
+  'LOG_LEVEL'
+] as const;
+
+export const RUNTIME_BINDING_CONFIG_CONTROL_KEYS = [
+  'WA_AUTH_STRATEGY',
+  'WA_LOCAL_AUTH_PATH',
+  'WA_LINK_METHOD',
+  'WA_PAIRING_PHONE_NUMBER',
+  'WA_PAIRING_CODE_SHOW_NOTIFICATION',
+  'WA_PAIRING_CODE_INTERVAL_MS',
+  'WA_PRIMARY_TRANSPORT_PROVIDER',
+  'WA_WHATSMEOW_DAEMON_URL',
+  'WA_WHATSMEOW_DAEMON_COMMAND',
+  'WA_WHATSMEOW_STORE_DSN',
+  'WA_BAILEYS_AUTH_PATH',
+  'WA_WEB_FEATURE_IDLE_TIMEOUT_MS',
+  'WA_WEB_FEATURE_START_TIMEOUT_MS',
+  'WA_REMOTE_AUTH_STORE_MODULE',
+  'WA_REMOTE_AUTH_BACKUP_INTERVAL_MS',
+  'WA_BAILEYS_PASSKEY_SIGNER_MODULE',
+  'PUPPETEER_EXECUTABLE_PATH',
+  'PUPPETEER_ARGS',
+  'MEDIA_STORAGE_DIR',
+  'PLUGIN_INSTALL_DIR',
+  'PLUGIN_DATABASE_DIR',
+  'PLUGIN_OFFICIAL_REGISTRY_URL',
+  'PLUGIN_DISABLE_OFFICIAL_REGISTRY',
+  'PLUGIN_REGISTRY_INDEX_PATHS',
+  'PLUGIN_ALLOW_LOCAL_DEV',
+  'PLUGIN_MAX_PACKAGE_BYTES',
+  'START_ON_OPERATOR_CONSOLE_BOOT'
+] as const;
+
+export const CHAT_ARCHIVE_CONTROL_PATHS = [
+  'noticeTemplate',
+  'archiveAllManagedGroups',
+  'archivePrivateChats',
+  'communityMemberAccess',
+  'scopeIds',
+  'retentionDays'
+] as const;
+
+export const GROUP_CONTROL_GOVERNOR_CONTROL_PATHS = [
+  'mutationSpacingMs',
+  'readSpacingMs',
+  'spacingJitterMs',
+  'baseCooldownMs',
+  'maxCooldownMs',
+  'cooldownJitterMs',
+  'strikeResetAfterMs',
+  'maxEligibilityWaitMs'
+] as const;
+
+export const builtinControls: ControlDescriptor[] = [
+  bootstrap({ key: 'NODE_ENV', description: 'Node runtime mode used during container bootstrap.', order: 10, schema: { type: 'enum', enum: enumOptions(['development', 'test', 'production']) }, ui: { widget: 'segmented' }, defaultValue: 'development' }),
+  bootstrap({ key: 'DATABASE_URL', label: 'POSTGRES_URL', description: 'Postgres connection URL required before the DB config model can load.', order: 20, schema: { type: 'secret', format: 'url', required: true }, ui: { widget: 'secret' }, sensitive: true }),
+  bootstrap({ key: 'REDIS_URL', description: 'Redis connection URL for queues, plugin ephemeral state, and account group-control cooldowns.', order: 30, schema: { type: 'secret', format: 'url', required: true }, ui: { widget: 'secret' }, sensitive: true }),
+  bootstrap({ key: 'COMPOSE_INFRA_MODE', label: 'Compose infrastructure mode', description: 'Use local Compose Postgres/Redis services, or external DATABASE_URL and REDIS_URL services.', order: 40, schema: { type: 'enum', enum: enumOptions(['local', 'external']) }, ui: { widget: 'segmented' }, defaultValue: 'local' }),
+  internalBootstrapEnv({ key: 'BOT_INTERNAL_ADMIN_TOKEN', reason: 'Internal runtime bridge token. In local Piwigo deployments it is read from BOT_INTERNAL_ADMIN_TOKEN_FILE.', order: 80 }),
+  internalBootstrapEnv({ key: 'BOT_INTERNAL_ADMIN_TOKEN_FILE', reason: 'Internal runtime bridge token file shared with Piwigo.', order: 81 }),
+  internalBootstrapEnv({ key: 'PIWIGO_WABP_NETWORK', reason: 'External Docker network shared with the Piwigo stack.', order: 82 }),
+  internalBootstrapEnv({ key: 'WABP_BOT_NETWORK_ALIAS', reason: 'Docker network alias used by Piwigo to reach this bot runtime.', order: 83 }),
+  internalBootstrapEnv({ key: 'WABP_POSTGRES_NETWORK_ALIAS', reason: 'Project-scoped Docker network alias used by managed runtime containers to reach this project Postgres.', order: 84 }),
+  internalBootstrapEnv({ key: 'WABP_REDIS_NETWORK_ALIAS', reason: 'Project-scoped Docker network alias used by managed runtime containers to reach this project Redis.', order: 85 }),
+  internalBootstrapEnv({ key: 'PIWIGO_WABP_CONFIG_DIR', reason: 'Host directory containing the Piwigo-generated WABP config and shared secret files.', order: 86 }),
+  internalBootstrapEnv({ key: 'PIWIGO_WABP_CONFIG_GID', reason: 'Numeric group ID allowed to read the group-restricted Piwigo integration secrets.', order: 87, schema: { type: 'number', min: 1 } }),
+  internalBootstrapEnv({ key: 'SECRET_ENCRYPTION_KEY', reason: 'Deployment-owned key used for local credential encryption. Preserve it across releases.', order: 100, schema: { type: 'secret', min: 16 } }),
+  bootstrap({ key: 'OPERATOR_CONSOLE_HOST', description: 'Bind address inside the operator-console container.', order: 140, schema: { type: 'string' }, ui: { widget: 'text' }, defaultValue: '0.0.0.0' }),
+  bootstrap({ key: 'OPERATOR_CONSOLE_PORT', description: 'Operator console container port and host-published localhost port.', order: 150, schema: { type: 'number', unit: 'port', min: 1, max: 65535 }, ui: { widget: 'port' }, defaultValue: 3100 }),
+  internalBootstrapEnv({ key: 'TOPOMARE_OPERATOR_CONSOLE_ORIGIN', reason: 'Exact canonical origin pinned by the central Topomare authorization contract.', order: 160 }),
+  internalBootstrapEnv({ key: 'TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID', reason: 'Sole Topomare owner UUID pinned by the central authorization contract.', order: 180 }),
+  internalBootstrapEnv({ key: 'TOPOMARE_OPERATOR_CONSOLE_SESSION_URL', reason: 'Central no-store operator-console session projection endpoint.', order: 190 }),
+  internalBootstrapEnv({ key: 'TOPOMARE_OPERATOR_CONSOLE_SESSION_TIMEOUT_MS', reason: 'Central session projection fail-closed timeout.', order: 200, schema: { type: 'number', unit: 'milliseconds', min: 1, max: 600000 } }),
+  internalBootstrapEnv({ key: 'TOPOMARE_OPERATOR_CONSOLE_AUTH_BROKER_TIMEOUT_MS', reason: 'Central browser-auth broker fail-closed timeout.', order: 210, schema: { type: 'number', unit: 'milliseconds', min: 1, max: 600000 } }),
+  internalBootstrapEnv({ key: 'WORKSPACE_CONNECTOR_BASE_URL', reason: 'Canonical Workspace connector API base URL pinned by deployment.', order: 211, schema: { type: 'string', format: 'url' } }),
+  internalBootstrapEnv({ key: 'WORKSPACE_CONNECTOR_OIDC_ISSUER', reason: 'OIDC issuer for the deployment-scoped Workspace service identity.', order: 212, schema: { type: 'string', format: 'url' } }),
+  internalBootstrapEnv({ key: 'WORKSPACE_CONNECTOR_OIDC_AUDIENCE', reason: 'Exact audience of Workspace connector service tokens.', order: 213 }),
+  internalBootstrapEnv({ key: 'WORKSPACE_CONNECTOR_OIDC_CLIENT_ID', reason: 'Deployment-scoped OIDC client id for the Workspace connector.', order: 214 }),
+  internalBootstrapEnv({ key: 'WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_FILE', reason: 'Absolute file containing the Workspace connector OIDC client secret.', order: 215, schema: { type: 'string', format: 'path' } }),
+  internalBootstrapEnv({ key: 'WORKSPACE_CONNECTOR_INSTALLATION_ID', reason: 'Stable installation id bound to this WABP deployment.', order: 216 }),
+  internalBootstrapEnv({ key: 'EVENT_CALENDAR_PUBLICATION_MODE', reason: 'Deployment-attested calendar authority mode; active Calendar-to-Workspace releases use workspace-only publication.', order: 217, schema: { type: 'enum', enum: enumOptions(['legacy', 'dual', 'workspace']) }, defaultValue: 'legacy' }),
+  internalBootstrapEnv({ key: 'WORKSPACE_CONNECTOR_DELIVERY_POLL_ENABLED', reason: 'Deployment-owned generic Workspace delivery polling switch; calendar-only releases keep it disabled.', order: 218, schema: { type: 'boolean' }, defaultValue: false }),
+  bootstrap({ key: 'OPERATOR_CONSOLE_ALLOW_BROAD_BIND', description: 'Permit 0.0.0.0 container binding. Host published port should still remain private.', order: 220, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
+  bootstrap({ key: 'LOG_LEVEL', description: 'Platform log level.', order: 270, schema: { type: 'enum', enum: enumOptions(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent']) }, ui: { widget: 'select' }, defaultValue: 'info' }),
+
+  runtimeBindingConfigControl({ key: 'WA_AUTH_STRATEGY', description: 'WhatsApp Web feature-provider auth persistence strategy. Whatsmeow device state uses its SQL store.', order: 20, schema: { type: 'enum', enum: enumOptions(['local', 'remote']) }, ui: { widget: 'segmented' }, defaultValue: 'local' }),
+  runtimeBindingConfigControl({ key: 'WA_LOCAL_AUTH_PATH', description: 'WhatsApp Web feature-provider LocalAuth path inside the bot container volume. Blank uses the session-owned path; whatsmeow device state is not stored here.', order: 30, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '' }),
+  runtimeBindingConfigControl({ key: 'WA_LINK_METHOD', description: 'Link the WhatsApp session by pairing code or QR.', order: 40, schema: { type: 'enum', enum: enumOptions(['pairing_code', 'qr']) }, ui: { widget: 'segmented' }, defaultValue: 'pairing_code' }),
+  runtimeBindingConfigControl({ key: 'WA_PAIRING_PHONE_NUMBER', description: 'Phone number used when requesting a pairing code.', order: 50, schema: { type: 'string', format: 'phone' }, ui: { widget: 'text' } }),
+  runtimeBindingConfigControl({ key: 'WA_PAIRING_CODE_SHOW_NOTIFICATION', description: 'Show pairing code notification through the runtime.', order: 60, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
+  runtimeBindingConfigControl({ key: 'WA_PAIRING_CODE_INTERVAL_MS', description: 'Pairing code refresh interval.', order: 70, schema: { type: 'number', unit: 'milliseconds', min: 1000, max: 3600000 }, ui: { widget: 'duration' }, defaultValue: 180000 }),
+  runtimeBindingConfigControl({ key: 'WA_PRIMARY_TRANSPORT_PROVIDER', label: 'Primary socket provider', description: 'Socket provider that owns runtime events, readiness, and stable WhatsApp operations. Preference order is primary provider, secondary socket providers, then WhatsApp Web providers.', order: 75, schema: { type: 'enum', enum: primaryEligibleTransportProviders().map((provider) => ({ value: provider.id, label: provider.label })) }, ui: { widget: 'segmented' }, defaultValue: DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID }),
+  runtimeBindingConfigControl({ key: 'WA_WHATSMEOW_DAEMON_URL', label: 'Whatsmeow daemon URL', description: 'Local HTTP endpoint used by the TypeScript transport adapter to reach the Go daemon.', order: 76, schema: { type: 'string', format: 'url' }, ui: { widget: 'url' }, defaultValue: 'http://127.0.0.1:32145' }),
+  runtimeBindingConfigControl({ key: 'WA_WHATSMEOW_DAEMON_COMMAND', label: 'Whatsmeow daemon command', description: 'Executable used to launch the local Go WhatsApp transport daemon.', order: 77, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '/usr/local/bin/wabp-whatsmeow-daemon' }),
+  runtimeBindingConfigControl({ key: 'WA_WHATSMEOW_STORE_DSN', label: 'Whatsmeow store DSN', description: 'Optional SQL store DSN for whatsmeow state. Blank uses DATABASE_URL with the dedicated whatsmeow schema.', order: 78, schema: { type: 'secret', format: 'url' }, ui: { widget: 'secret' }, sensitive: true }),
+  runtimeBindingConfigControl({ key: 'WA_BAILEYS_AUTH_PATH', label: 'Baileys auth path', description: 'Baileys feature-provider multi-file auth path inside the bot container volume. Blank uses the session-owned path.', order: 78.5, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '' }),
+  runtimeBindingConfigControl({ key: 'WA_WEB_FEATURE_IDLE_TIMEOUT_MS', label: 'Web feature idle timeout', description: 'How long a lazily-started WhatsApp Web feature provider stays running after its last Web-only operation. Set 0 to keep it warm until bot shutdown.', order: 79, schema: { type: 'number', unit: 'milliseconds', min: 0, max: 3600000 }, ui: { widget: 'duration' }, defaultValue: 300000 }),
+  runtimeBindingConfigControl({ key: 'WA_WEB_FEATURE_START_TIMEOUT_MS', label: 'Web feature start timeout', description: 'Maximum time allowed for the on-demand WhatsApp Web feature provider to start before its client and browser are cleaned up for a later retry.', order: 79.5, schema: { type: 'number', unit: 'milliseconds', min: 10000, max: 600000 }, ui: { widget: 'duration' }, defaultValue: 120000 }),
+  runtimeBindingConfigControl({ key: 'WA_TRANSPORT_RAW_ERROR_LOG', label: 'Transport raw error log', description: 'Emit additional WhatsApp transport error diagnostics. Redacted mode scrubs identifiers; raw mode may expose sensitive WhatsApp/runtime data.', order: 80, schema: { type: 'enum', enum: enumOptions(['off', 'redacted', 'raw']) }, ui: { widget: 'select' }, defaultValue: 'off' }),
+  runtimeBindingConfigControl({ key: 'WA_TRANSPORT_RAW_ERROR_LOG_MAX_BYTES', label: 'Transport raw error log limit', description: 'Maximum serialized diagnostic payload size for one WhatsApp transport error.', order: 85, schema: { type: 'number', unit: 'bytes', min: 1024, max: 262144 }, ui: { widget: 'number' }, defaultValue: 20000 }),
+  runtimeBindingConfigControl({ key: 'WA_REMOTE_AUTH_STORE_MODULE', description: 'WhatsApp Web feature-provider RemoteAuth store module name.', order: 90, schema: { type: 'string' }, ui: { widget: 'text' } }),
+  runtimeBindingConfigControl({ key: 'WA_REMOTE_AUTH_BACKUP_INTERVAL_MS', description: 'WhatsApp Web feature-provider RemoteAuth backup interval.', order: 100, schema: { type: 'number', unit: 'milliseconds', min: 1000, max: 86400000 }, ui: { widget: 'duration' }, defaultValue: 300000 }),
+  runtimeBindingConfigControl({ key: 'WA_BAILEYS_PASSKEY_SIGNER_MODULE', label: 'Baileys passkey signer module', description: 'Optional module exporting a Baileys WebAuthn assertion signer for passkey-enforced linking.', order: 105, schema: { type: 'string' }, ui: { widget: 'text' }, sensitive: true }),
+  runtimeBindingConfigControl({ key: 'PUPPETEER_EXECUTABLE_PATH', description: 'Chromium executable path inside the app image.', order: 110, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '/usr/bin/chromium' }),
+  runtimeBindingConfigControl({ key: 'PUPPETEER_ARGS', description: 'Chromium launch arguments inside the app image.', order: 120, schema: { type: 'array', items: { type: 'string' } }, ui: { widget: 'tags' }, defaultValue: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'] }),
+  runtimeBindingConfigControl({ key: 'MEDIA_STORAGE_DIR', description: 'Media storage directory inside the named volume.', order: 130, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '/app/data/media-storage', domain: 'container-runtime', section: 'Storage' }),
+  runtimeBindingConfigControl({ key: 'PLUGIN_INSTALL_DIR', description: 'Trusted plugin installation directory inside the named volume.', order: 140, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '/app/data/plugin-installations', domain: 'plugins', section: 'Plugin Runtime' }),
+  runtimeBindingConfigControl({ key: 'PLUGIN_DATABASE_DIR', description: 'Plugin-owned SQLite database directory inside the named volume.', order: 150, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '/app/data/plugin-databases', domain: 'plugins', section: 'Plugin Runtime' }),
+  runtimeBindingConfigControl({ key: 'PLUGIN_OFFICIAL_REGISTRY_URL', description: 'Default official plugin registry index URL shown in Plugin Catalog.', order: 160, schema: { type: 'string', format: 'url' }, ui: { widget: 'url' }, defaultValue: WABS_OFFICIAL_REGISTRY_URL, domain: 'plugins', section: 'Plugin Runtime' }),
+  runtimeBindingConfigControl({ key: 'PLUGIN_DISABLE_OFFICIAL_REGISTRY', description: 'Disable loading the configured official plugin registry.', order: 170, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'plugins', section: 'Plugin Runtime' }),
+  runtimeBindingConfigControl({ key: 'PLUGIN_REGISTRY_INDEX_PATHS', description: 'Bootstrap registry index paths used by plugin discovery.', order: 180, schema: { type: 'array', items: { type: 'string', format: 'path' } }, ui: { widget: 'tags' }, domain: 'plugins', section: 'Plugin Runtime' }),
+  runtimeBindingConfigControl({ key: 'PLUGIN_ALLOW_LOCAL_DEV', description: 'Allow local development plugin directories to load.', order: 190, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'plugins', section: 'Plugin Runtime' }),
+  runtimeBindingConfigControl({ key: 'PLUGIN_MAX_PACKAGE_BYTES', description: 'Maximum accepted plugin package size.', order: 210, schema: { type: 'number', unit: 'bytes', min: 1, max: 1073741824 }, ui: { widget: 'number' }, defaultValue: 52428800, domain: 'plugins', section: 'Plugin Runtime' }),
+  runtimeBindingConfigControl({ key: 'START_ON_OPERATOR_CONSOLE_BOOT', label: 'Start on console boot', description: 'Start this account when the operator console starts.', order: 230, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'container-runtime', section: 'Container Runtime' }),
+
+  runtimeSetting({ id: 'runtime.chatArchive.noticeUrl', key: 'chatArchive.notice', path: 'archiveUrl', domain: 'chat-archive', section: 'Private archive notice', label: 'Archive application URL', description: 'Canonical HTTPS address included in the private /chatarchive notice.', order: 1, schema: { type: 'string', format: 'url' }, ui: { widget: 'text' }, defaultValue: '' }),
+  runtimeSetting({ id: 'runtime.chatArchive.noticeTemplate', key: 'chatArchive.policy', path: 'noticeTemplate', domain: 'chat-archive', section: 'Private archive notice', label: 'Private archive notice', description: 'Account default. Leave blank for localized text. Scope overrides use the same template variables; the archive URL is always included.', order: 2, schema: { type: 'string', max: 4000 }, ui: CHAT_ARCHIVE_NOTICE_TEMPLATE_UI, defaultValue: '' }),
+  runtimeSetting({ id: 'runtime.chatArchive.archiveAllManagedGroups', key: 'chatArchive.policy', path: 'archiveAllManagedGroups', domain: 'chat-archive', section: 'Chat Archive Policy', label: 'Turn on chat archiving for all group scopes', description: 'Automatically archive every enrolled managed group. When enabled, this overrides scope-level archive toggles that are turned off.', order: 10, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
+  runtimeSetting({ id: 'runtime.chatArchive.archivePrivateChats', key: 'chatArchive.policy', path: 'archivePrivateChats', domain: 'chat-archive', section: 'Chat Archive Policy', label: 'Turn on chat archiving for private chats', description: 'Automatically archive eligible private chats with the bot. Bot messages and commands still follow their separate include flags.', order: 12, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
+  runtimeSetting({ id: 'runtime.chatArchive.communityMemberAccess', key: 'chatArchive.policy', path: 'communityMemberAccess', domain: 'chat-archive', section: 'Chat Archive Policy', label: 'Turn on community member access for all managed community scopes', description: 'Allow current community members to view and export child-group archives. When enabled, this overrides scope-level member-access toggles that are turned off.', order: 15, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
+  runtimeSetting({ id: 'runtime.chatArchive.scopeIds', key: 'chatArchive.policy', path: 'scopeIds', domain: 'chat-archive', section: 'Chat Archive Policy', label: 'Included scopes', description: 'Manual archive capture scope list used when automatic managed-group capture is off.', order: 20, schema: { type: 'array', items: { type: 'string' } }, ui: { widget: 'entity-picker', label: 'Scopes' }, defaultValue: [] }),
+  runtimeSetting({ id: 'runtime.chatArchive.retentionDays', key: 'chatArchive.policy', path: 'retentionDays', domain: 'chat-archive', section: 'Chat Archive Policy', label: 'Retention', description: 'Retain archived chat documents for this many days. Leave blank for indefinite message/search retention; bulky media still follows its separate large-media retention rule.', order: 80, schema: { type: 'number', unit: 'days', min: 1, max: 3650 }, ui: { widget: 'number' }, defaultValue: 90 }),
+
+  runtimeSetting({ id: 'runtime.transport.groupControlGovernor.mutationSpacingMs', key: GROUP_CONTROL_GOVERNOR_SETTING_KEY, path: 'mutationSpacingMs', domain: 'whatsapp-accounts-providers', section: 'Group Control Traffic', label: 'Delay between group/community changes', description: 'Wait after each group or community change before another operation starts. Longer delays reduce bursts and make changes slower. Default: 2 seconds.', order: 300, schema: { type: 'number', unit: 'milliseconds', min: 250, max: 60000 }, ui: { widget: 'duration' }, defaultValue: DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.mutationSpacingMs }),
+  runtimeSetting({ id: 'runtime.transport.groupControlGovernor.readSpacingMs', key: GROUP_CONTROL_GOVERNOR_SETTING_KEY, path: 'readSpacingMs', domain: 'whatsapp-accounts-providers', section: 'Group Control Traffic', label: 'Delay between group/community reads', description: 'Wait after reading group or community information. Longer delays reduce read traffic and make lookups slower. Default: 250 milliseconds.', order: 310, schema: { type: 'number', unit: 'milliseconds', min: 50, max: 10000 }, ui: { widget: 'duration' }, defaultValue: DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.readSpacingMs }),
+  runtimeSetting({ id: 'runtime.transport.groupControlGovernor.spacingJitterMs', key: GROUP_CONTROL_GOVERNOR_SETTING_KEY, path: 'spacingJitterMs', domain: 'whatsapp-accounts-providers', section: 'Group Control Traffic', label: 'Extra random delay between changes', description: 'Add up to this much random delay between changes to avoid a fixed cadence. Default: 500 milliseconds.', order: 320, schema: { type: 'number', unit: 'milliseconds', min: 0, max: 10000 }, ui: { widget: 'duration' }, defaultValue: DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.spacingJitterMs }),
+  runtimeSetting({ id: 'runtime.transport.groupControlGovernor.baseCooldownMs', key: GROUP_CONTROL_GOVERNOR_SETTING_KEY, path: 'baseCooldownMs', domain: 'whatsapp-accounts-providers', section: 'Group Control Traffic', label: 'Initial pause after rate limiting', description: 'Pause this account after WhatsApp reports a rate limit. Repeated limits increase the pause. Default: 60 seconds.', order: 330, schema: { type: 'number', unit: 'milliseconds', min: 1000, max: 3600000 }, ui: { widget: 'duration' }, defaultValue: DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.baseCooldownMs }),
+  runtimeSetting({ id: 'runtime.transport.groupControlGovernor.maxCooldownMs', key: GROUP_CONTROL_GOVERNOR_SETTING_KEY, path: 'maxCooldownMs', domain: 'whatsapp-accounts-providers', section: 'Group Control Traffic', label: 'Maximum rate-limit pause', description: 'Cap the increasing pause after repeated rate limits. A longer pause requested by WhatsApp still takes precedence. Default: 15 minutes.', order: 340, schema: { type: 'number', unit: 'milliseconds', min: 1000, max: 86400000 }, ui: { widget: 'duration' }, defaultValue: DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.maxCooldownMs }),
+  runtimeSetting({ id: 'runtime.transport.groupControlGovernor.cooldownJitterMs', key: GROUP_CONTROL_GOVERNOR_SETTING_KEY, path: 'cooldownJitterMs', domain: 'whatsapp-accounts-providers', section: 'Group Control Traffic', label: 'Extra random delay during pauses', description: 'Add up to this much random delay to a rate-limit pause. Default: 5 seconds.', order: 350, schema: { type: 'number', unit: 'milliseconds', min: 0, max: 60000 }, ui: { widget: 'duration' }, defaultValue: DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.cooldownJitterMs }),
+  runtimeSetting({ id: 'runtime.transport.groupControlGovernor.strikeResetAfterMs', key: GROUP_CONTROL_GOVERNOR_SETTING_KEY, path: 'strikeResetAfterMs', domain: 'whatsapp-accounts-providers', section: 'Group Control Traffic', label: 'Time before rate-limit history resets', description: 'After this long without a rate limit, return the next rate-limit pause to its initial duration. Default: 30 minutes.', order: 360, schema: { type: 'number', unit: 'milliseconds', min: 60000, max: 86400000 }, ui: { widget: 'duration' }, defaultValue: DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.strikeResetAfterMs }),
+  runtimeSetting({ id: 'runtime.transport.groupControlGovernor.maxEligibilityWaitMs', key: GROUP_CONTROL_GOVERNOR_SETTING_KEY, path: 'maxEligibilityWaitMs', domain: 'whatsapp-accounts-providers', section: 'Group Control Traffic', label: 'Maximum wait before deferring an operation', description: 'Once an operation reaches the front of the queue, wait at most this long for pacing or cooldown. Longer waits are deferred without sending; queue backlog time is additional. Default: 10 seconds.', order: 370, schema: { type: 'number', unit: 'milliseconds', min: 0, max: 60000 }, ui: { widget: 'duration' }, defaultValue: DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.maxEligibilityWaitMs }),
+
+  botSetting({ key: 'openai.apiKey', label: 'OpenAI API key', description: 'Encrypted OpenAI API key used by DB-backed OpenAI integrations.', order: 10, schema: { type: 'secret', min: 1 }, ui: { widget: 'secret' }, sensitive: true, domain: 'integrations', section: 'OpenAI' }),
+  botSetting({ key: 'modelCredentials.openai.apiKey', label: 'OpenAI assistant API key', description: 'Encrypted OpenAI API key used by official.nl-assistant.', order: 20, schema: { type: 'secret', min: 1 }, ui: { widget: 'secret' }, sensitive: true, domain: 'model-providers', section: 'Model Provider Credentials' }),
+  botSetting({ key: 'modelCredentials.anthropic.apiKey', label: 'Anthropic assistant API key', description: 'Encrypted Anthropic API key used by official.nl-assistant.', order: 30, schema: { type: 'secret', min: 1 }, ui: { widget: 'secret' }, sensitive: true, domain: 'model-providers', section: 'Model Provider Credentials' }),
+  botSetting({ key: 'modelCredentials.google.apiKey', label: 'Google Gemini assistant API key', description: 'Encrypted Google Gemini API key used by official.nl-assistant.', order: 40, schema: { type: 'secret', min: 1 }, ui: { widget: 'secret' }, sensitive: true, domain: 'model-providers', section: 'Model Provider Credentials' }),
+  botSetting({ key: 'modelCredentials.openrouter.apiKey', label: 'OpenRouter assistant API key', description: 'Encrypted OpenRouter API key used by official.nl-assistant.', order: 50, schema: { type: 'secret', min: 1 }, ui: { widget: 'secret' }, sensitive: true, domain: 'model-providers', section: 'Model Provider Credentials' }),
+  botSetting({ key: 'modelCredentials.ollama.apiKey', label: 'Ollama assistant API key', description: 'Encrypted Ollama API key used by official.nl-assistant.', order: 60, schema: { type: 'secret', min: 1 }, ui: { widget: 'secret' }, sensitive: true, domain: 'model-providers', section: 'Model Provider Credentials' }),
+  botSetting({ key: 'languagePack.translateOnSync', label: 'Translate on sync', description: 'Enable machine translation during language-pack generation by default.', order: 20, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'language', section: 'Language Pack Generation' }),
+  internalBootstrapEnv({ key: 'WHATSAPP_SESSION_ID', reason: 'WhatsApp session identity is managed through the session/profile lifecycle UI, not generic bootstrap editing.', order: 900 }),
+  internalBootstrapEnv({ key: 'RUNTIME_BINDING_ID', reason: 'Runtime binding identity is managed through the session/profile lifecycle UI, not generic bootstrap editing.', order: 910 }),
+  internalBootstrapEnv({ key: 'WHATSAPP_ACCOUNT_ID', reason: 'WhatsApp account identity is managed through the account/runtime lifecycle UI, not generic bootstrap editing.', order: 920, defaultValue: 'operator-console' }),
+  internalBootstrapEnv({ key: 'WA_WHATSMEOW_RESET_AUTH_ON_START', reason: 'Fresh whatsmeow auth reset is scoped to the session relink workflow, not generic environment editing.', order: 925, schema: { type: 'boolean' }, defaultValue: false }),
+  internalBootstrapEnv({ key: 'APP_HOST', reason: 'Internal runtime HTTP bind address used by container wiring.', order: 930, defaultValue: '0.0.0.0' }),
+  internalBootstrapEnv({ key: 'APP_PORT', reason: 'Internal runtime HTTP port used by container wiring.', order: 940, schema: { type: 'number', unit: 'port', min: 1, max: 65535 }, defaultValue: 3000 }),
+  internalBootstrapEnv({ key: 'ACCOUNT_RUNTIME_HOST_PORT', reason: 'Loopback host port assigned by the account-runtime lifecycle and reviewed release topology.', order: 945, schema: { type: 'number', unit: 'port', min: 1, max: 65535 } }),
+  internalBootstrapEnv({ key: 'APP_BASE_URL', reason: 'Internal runtime base URL used by runtime bridge wiring.', order: 950, schema: { type: 'string', format: 'url' }, defaultValue: 'http://localhost:3000' }),
+  internalBootstrapEnv({ key: 'PIWIGO_GALLERY_DEFAULT_BASE_URL', reason: 'Internal deployment URL used by official.piwigo-gallery.', order: 960, schema: { type: 'string', format: 'url' } }),
+  internalBootstrapEnv({ key: 'TOPOMARE_OIDC_ISSUER', reason: 'Canonical Topomare OIDC issuer used by the Gallery service client.', order: 961, schema: { type: 'string', format: 'url' } }),
+  internalBootstrapEnv({ key: 'TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID', reason: 'Topomare OIDC client id used by the WABP Gallery service identity.', order: 962 }),
+  internalBootstrapEnv({ key: 'TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE', reason: 'Absolute file containing the Topomare WABP Gallery service OIDC client secret.', order: 963 }),
+  internalBootstrapEnv({ key: 'TOPOMARE_WABP_GALLERY_CALLBACK_OIDC_AUDIENCE', reason: 'Exact audience accepted only by the Piwigo Gallery callback receiver.', order: 964 }),
+  internalBootstrapEnv({ key: 'TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_ID', reason: 'Exact Piwigo service client accepted only by the Gallery callback receiver.', order: 965 }),
+  internalBootstrapEnv({ key: 'TOPOMARE_REGISTRATION_PROVISIONER_OIDC_AUDIENCE', reason: 'Exact Topomare API audience accepted only for registration federated-link provisioning.', order: 965.1 }),
+  internalBootstrapEnv({ key: 'TOPOMARE_CHATARCHIVE_MODE', reason: 'Deployment gate for the authenticated archive application and private command notice.', order: 965.3, schema: { type: 'enum', enum: enumOptions(['off', 'active']) }, defaultValue: 'off' }),
+  internalBootstrapEnv({ key: 'TOPOMARE_CHATARCHIVE_PUBLIC_URL', reason: 'Canonical HTTPS origin of the archive application, required when active.', order: 965.4, schema: { type: 'string', format: 'url' } }),
+  internalBootstrapEnv({ key: 'TOPOMARE_CHATARCHIVE_SERVICE_OIDC_CLIENT_ID', reason: 'Dedicated archive BFF service client with the wabp-chatarchive audience.', order: 965.5 }),
+  internalBootstrapEnv({ key: 'TOPOMARE_CHATARCHIVE_SCOPE_IDS', reason: 'Explicit account scope allowlist for the archive application.', order: 965.6, schema: { type: 'array', items: { type: 'string' } } }),
+  internalBootstrapEnv({ key: 'TOPOMARE_REGISTRATION_PROVISIONER_OIDC_CLIENT_ID', reason: 'Dedicated Topomare registration provisioner client accepted by the federated-link boundary.', order: 965.2 }),
+  internalBootstrapEnv({ key: 'TOPOMARE_WABP_PROVIDER_NAMESPACE', reason: 'Stable Topomare provider namespace assigned to this WABP deployment.', order: 966 }),
+  internalBootstrapEnv({ key: 'TOPOMARE_PIWIGO_PROVIDER_NAMESPACE', reason: 'Stable Topomare provider namespace expected from the target Piwigo deployment.', order: 967 }),
+  internalBootstrapEnv({ key: 'PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE', reason: 'Absolute file containing the dedicated hosted-calendar publication secret.', order: 968 }),
+  internalRuntimeBindingConfig({ key: 'TOPOMARE_MFA_WHATSAPP_CONFIG_GID', reason: 'Dedicated supplemental group selected and attested by the WABP MFA sender release workflow.', order: 969, schema: { type: 'number', min: 1 } }),
+  internalRuntimeBindingConfig({ key: 'TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE', reason: 'Exact receiver-only container bearer path selected and attested as one paired release setting.', order: 970, schema: { type: 'string', format: 'path' } }),
+  internalRuntimeBindingConfig({ key: 'TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE', reason: 'Exact receiver-only stable fingerprint-key path selected and attested as one paired release setting.', order: 971, schema: { type: 'string', format: 'path' } }),
+  internalRuntimeBindingConfig({ key: 'TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE', reason: 'Exact receiver-only artifact receipt path selected and attested as one paired release setting.', order: 972, schema: { type: 'string', format: 'path' } }),
+  internalRuntimeBindingConfig({ key: 'TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT', reason: 'Recipient OTP admission limit bound into the reviewed sender release receipt.', order: 973, schema: { type: 'number', min: 1, max: 1000 }, defaultValue: 5 }),
+  internalRuntimeBindingConfig({ key: 'TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT', reason: 'Account OTP admission limit bound into the reviewed sender release receipt.', order: 974, schema: { type: 'number', min: 1, max: 10000 }, defaultValue: 60 }),
+  internalRuntimeBindingConfig({ key: 'TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS', reason: 'OTP admission window bound into the reviewed sender release receipt.', order: 975, schema: { type: 'number', unit: 'seconds', min: 60, max: 3600 }, defaultValue: 600 }),
+  internalRuntimeBindingConfig({ key: 'TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS', reason: 'Provider sub-deadline bound into the reviewed sender release receipt.', order: 976, schema: { type: 'number', unit: 'milliseconds', min: 500, max: 3000 }, defaultValue: 2500 }),
+  internalAppConfig('PLUGIN_ALLOW_SIDELOAD', 'Compatibility key only. Sideloading is always available to the operator console and is guarded by per-action warnings.', 980),
+  internalAppConfig('PLUGIN_ALLOW_UNVERIFIED_LOAD', 'Compatibility key only. Unverified plugin code is warned at install or sideload time instead of being blocked by runtime policy.', 990),
+  internalAppConfig('CHAT_ARCHIVE_RETENTION_DAYS', 'Bootstrap default for chatArchive.policy retention; normal edits use RuntimeSetting.', 1010)
+];
+
+function bootstrapSection(key: string): string {
+  if (key.startsWith('OPERATOR_CONSOLE_')) return 'Operator Console Settings';
+  if (key.startsWith('VAULT_') || key.startsWith('SECRET_')) return 'Bootstrap Secrets';
+  if (key === 'DATABASE_URL' || key === 'REDIS_URL' || key === 'COMPOSE_INFRA_MODE') return 'Database Settings';
+  return 'App Bootstrap';
+}
+
+function bootstrapAffectedService(key: string): string {
+  if (key.startsWith('OPERATOR_CONSOLE_')) return 'operator-console';
+  if (key === 'DATABASE_URL' || key === 'REDIS_URL' || key === 'COMPOSE_INFRA_MODE') return 'bot, operator-console, migrate, worker';
+  return 'bot';
+}

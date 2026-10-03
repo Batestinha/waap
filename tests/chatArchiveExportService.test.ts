@@ -1,0 +1,2746 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { Page } from 'puppeteer';
+import { createHash } from 'node:crypto';
+import {
+  assertChatArchiveExportRenderCharacters,
+  assertChatArchiveExportSize,
+  assertChatArchiveHtmlSetBufferSize,
+  ChatArchiveExportMessageLimitError,
+  ChatArchiveExportRenderLimitError,
+  ChatArchiveExportService,
+  ChatArchiveExportTooLargeError,
+  MAX_CHAT_ARCHIVE_EXPORT_ESTIMATED_RENDER_CHARACTERS,
+  MAX_CHAT_ARCHIVE_HTML_SET_BUFFER_BYTES,
+  type ChatArchiveExportSummary,
+  type ChatArchiveSearchResult
+} from '../src/platform/chatArchive';
+import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../src/platform/transport/transportFileLoader';
+
+describe('ChatArchiveExportService', () => {
+  it('includes a group link on ordinary and size-limited exports after authorization', async () => {
+    const resolveUrl = vi.fn(async () => 'https://archive.example.test/?chatId=internal&workspace=scope%3Ascope');
+    const archive = { listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Group' }]),
+      listMessages: vi.fn(async () => [message('one')]) };
+    const access = { canReadChat: vi.fn(async () => true) };
+    const service = new ChatArchiveExportService(archive as never, access as never, undefined, resolveUrl);
+    const request = { actorWid: 'member@c.us', chatId: 'group@g.us', format: 'txt' as const };
+    expect((await service.exportChat(request)).archiveUrl).toContain('chatId=internal');
+    expect((await service.exportChatSet({ ...request, maxBytes: 100_000, overflowStrategy: 'truncate_oldest' })).documents[0]?.archiveUrl).toContain('chatId=internal');
+    expect(resolveUrl).toHaveBeenCalledWith('group@g.us');
+    resolveUrl.mockClear(); access.canReadChat.mockResolvedValue(false);
+    await expect(service.exportChat(request)).rejects.toThrow();
+    expect(resolveUrl).not.toHaveBeenCalled();
+  });
+
+  it('accepts exactly 100 MiB and rejects one byte more without allocating export fixtures', () => {
+    const summary: ChatArchiveExportSummary = {
+      filename: 'launch-group-archive.html',
+      mimeType: 'text/html; charset=utf-8',
+      sizeBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
+      messageCount: 42,
+      chatTitle: 'Launch Group',
+      format: 'html'
+    };
+
+    expect(() => assertChatArchiveExportSize(summary, OUTBOUND_DOCUMENT_MAX_BYTES)).not.toThrow();
+    expect(() => assertChatArchiveExportSize({
+      ...summary,
+      sizeBytes: OUTBOUND_DOCUMENT_MAX_BYTES + 1
+    }, OUTBOUND_DOCUMENT_MAX_BYTES)).toThrow(ChatArchiveExportTooLargeError);
+  });
+
+  it('enforces the aggregate HTML document-set byte ceiling without allocating large buffers', () => {
+    const summary: ChatArchiveExportSummary = {
+      filename: 'launch-group-archive.html',
+      mimeType: 'text/html; charset=utf-8',
+      sizeBytes: MAX_CHAT_ARCHIVE_HTML_SET_BUFFER_BYTES,
+      messageCount: 42,
+      chatTitle: 'Launch Group',
+      format: 'html'
+    };
+
+    expect(() => assertChatArchiveHtmlSetBufferSize(summary)).not.toThrow();
+    expect(() => assertChatArchiveHtmlSetBufferSize({
+      ...summary,
+      sizeBytes: MAX_CHAT_ARCHIVE_HTML_SET_BUFFER_BYTES + 1
+    })).toThrow(ChatArchiveExportTooLargeError);
+  });
+
+  it('reports rendered export metadata on typed oversized failures', async () => {
+    const archive = {
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => [message('one'), message('two')])
+    };
+    const service = new ChatArchiveExportService(
+      archive as never,
+      { canReadChat: vi.fn(async () => true) } as never,
+      vi.fn(async () => Buffer.from('12345'))
+    );
+
+    await expect(service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'pdf',
+      maxBytes: 4
+    })).rejects.toMatchObject({
+      code: 'archive_export_too_large',
+      filename: 'launch-group-archive.pdf',
+      mimeType: 'application/pdf',
+      sizeBytes: 5,
+      maxBytes: 4,
+      messageCount: 2,
+      chatTitle: 'Launch Group',
+      format: 'pdf'
+    });
+  });
+
+  it('rejects the default complete export before loading rows when the synchronous message limit is exceeded', async () => {
+    const listMessages = vi.fn();
+    const archive = {
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      measureMessages: vi.fn(async () => ({ messageCount: 20_001, bodyCharacterCount: 500_000 })),
+      listMessages
+    };
+    const service = new ChatArchiveExportService(
+      archive as never,
+      { canReadChat: vi.fn(async () => true) } as never
+    );
+
+    const exportPromise = service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html'
+    });
+    await expect(exportPromise).rejects.toBeInstanceOf(ChatArchiveExportMessageLimitError);
+    await expect(exportPromise).rejects.toMatchObject({
+      code: 'archive_export_message_limit_exceeded',
+      statusCode: 422,
+      filename: 'launch-group-archive.html',
+      totalMessageCount: 20_001,
+      maxMessages: 20_000
+    });
+    expect(listMessages).not.toHaveBeenCalled();
+  });
+
+  it('loads the complete retained transcript when explicitly requested without truncation', async () => {
+    const listMessages = vi.fn(async () => [message('complete retained row')]);
+    const archive = {
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      measureMessages: vi.fn(async () => ({ messageCount: 20_001, bodyCharacterCount: 500_000 })),
+      listMessages
+    };
+    const service = new ChatArchiveExportService(
+      archive as never,
+      { canReadChat: vi.fn(async () => true) } as never
+    );
+
+    await expect(service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'json',
+      fullTranscript: true
+    })).resolves.toMatchObject({
+      filename: 'launch-group-archive.json',
+      coverage: { completeness: 'complete' }
+    });
+    expect(listMessages).toHaveBeenCalledWith(expect.objectContaining({
+      chatId: 'group@g.us',
+      order: 'asc'
+    }));
+  });
+
+  it('rejects conflicting full-transcript and bounded-message options', async () => {
+    const service = new ChatArchiveExportService(
+      {} as never,
+      { canReadChat: vi.fn(async () => true) } as never
+    );
+    await expect(service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      fullTranscript: true,
+      maxMessages: 100
+    })).rejects.toThrow('cannot also set maxMessages');
+  });
+
+  it('keeps the newest bounded rows and records exact partial coverage when truncating oldest messages', async () => {
+    const archived = ['zero', 'one', 'two', 'three'].map((bodyText, index) => message(bodyText, {
+      searchDocumentId: `search-${index}`,
+      waMessageId: `row-${index}`,
+      waMsgId: `msg-${index}`,
+      timestamp: messageAt(index)
+    }));
+    const listMessages = vi.fn(async (input: { order?: 'asc' | 'desc'; limit?: number }) => {
+      const ordered = input.order === 'desc' ? [...archived].reverse() : archived;
+      return input.limit === undefined ? ordered : ordered.slice(0, input.limit);
+    });
+    const archive = {
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      measureMessages: vi.fn(async () => ({ messageCount: 4, bodyCharacterCount: 15 })),
+      listMessages
+    };
+    const service = new ChatArchiveExportService(
+      archive as never,
+      { canReadChat: vi.fn(async () => true) } as never
+    );
+
+    const document = await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'json',
+      maxMessages: 2,
+      overflowStrategy: 'truncate_oldest'
+    });
+
+    expect(document).toMatchObject({
+      filename: 'launch-group-archive-partial.json',
+      messageCount: 2,
+      coverage: {
+        completeness: 'partial',
+        totalMessageCount: 4,
+        includedMessageCount: 2,
+        omittedMessageCount: 2,
+        includedRange: {
+          firstMessageAt: messageAt(2),
+          lastMessageAt: messageAt(3)
+        },
+        omittedRange: {
+          firstMessageAt: messageAt(0),
+          lastMessageAt: messageAt(1)
+        },
+        overflowStrategy: 'truncate_oldest'
+      }
+    });
+    const exported = JSON.parse(document.buffer.toString('utf8')) as {
+      coverage: Record<string, unknown>;
+      messages: Array<{ id: string }>;
+    };
+    expect(exported.coverage).toMatchObject({
+      completeness: 'partial',
+      totalMessageCount: 4,
+      includedMessageCount: 2,
+      omittedMessageCount: 2,
+      includedRange: {
+        firstMessageAt: messageAt(2).toISOString(),
+        lastMessageAt: messageAt(3).toISOString()
+      },
+      omittedRange: {
+        firstMessageAt: messageAt(0).toISOString(),
+        lastMessageAt: messageAt(1).toISOString()
+      },
+      overflowStrategy: 'truncate_oldest'
+    });
+    expect(exported.messages.map((entry) => entry.id)).toEqual(['msg-2', 'msg-3']);
+    expect(listMessages).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      excludeHidden: true,
+      includeTimelineEventTargets: false,
+      limit: 3,
+      order: 'desc'
+    }));
+    expect(listMessages).toHaveBeenNthCalledWith(2, expect.objectContaining({ limit: 1, order: 'asc' }));
+  });
+
+  it.each(['html', 'txt', 'json', 'pdf'] as const)(
+    'labels newest-message truncation and coverage inside %s documents',
+    async (format) => {
+      const archived = ['zero', 'one', 'two', 'three'].map((bodyText, index) => message(bodyText, {
+        searchDocumentId: `search-${index}`,
+        waMessageId: `row-${index}`,
+        waMsgId: `msg-${index}`,
+        timestamp: messageAt(index)
+      }));
+      const archive = {
+        listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+        measureMessages: vi.fn(async () => ({ messageCount: 4, bodyCharacterCount: 15 })),
+        listMessages: vi.fn(async (input: { order?: 'asc' | 'desc'; limit?: number }) => {
+          const ordered = input.order === 'desc' ? [...archived].reverse() : archived;
+          return input.limit === undefined ? ordered : ordered.slice(0, input.limit);
+        })
+      };
+      const service = new ChatArchiveExportService(
+        archive as never,
+        { canReadChat: vi.fn(async () => true) } as never,
+        async (html) => Buffer.from(html)
+      );
+
+      const document = await service.exportChat({
+        actorWid: 'member@c.us',
+        chatId: 'group@g.us',
+        format,
+        maxMessages: 2,
+        overflowStrategy: 'truncate_newest'
+      });
+
+      expect(document.filename).toBe(`launch-group-archive-partial.${format}`);
+      expect(document.coverage).toMatchObject({
+        completeness: 'partial',
+        totalMessageCount: 4,
+        includedMessageCount: 2,
+        omittedMessageCount: 2,
+        includedRange: {
+          firstMessageAt: messageAt(0),
+          lastMessageAt: messageAt(1)
+        },
+        omittedRange: {
+          firstMessageAt: messageAt(2),
+          lastMessageAt: messageAt(3)
+        },
+        overflowStrategy: 'truncate_newest'
+      });
+      const rendered = document.buffer.toString('utf8');
+      if (format === 'json') {
+        const exported = JSON.parse(rendered) as { coverage: Record<string, unknown> };
+        expect(exported.coverage).toMatchObject({
+          completeness: 'partial',
+          includedMessageCount: 2,
+          omittedMessageCount: 2,
+          overflowStrategy: 'truncate_newest'
+        });
+      } else {
+        expect(rendered).toContain('Partial archive');
+        expect(rendered).toContain('Included messages: 2 of 4');
+        expect(rendered).toContain('Omitted messages: 2');
+        expect(rendered).toContain(`${messageAt(0).toISOString()} to ${messageAt(1).toISOString()}`);
+        expect(rendered).toContain(`${messageAt(2).toISOString()} to ${messageAt(3).toISOString()}`);
+        expect(rendered).toContain('Newest messages omitted; oldest messages included');
+      }
+    }
+  );
+
+  it.each(['html', 'txt', 'json', 'pdf'] as const)(
+    'records complete coverage inside %s documents',
+    async (format) => {
+      const archive = {
+        listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+        listMessages: vi.fn(async () => [message('one'), message('two')])
+      };
+      const service = new ChatArchiveExportService(
+        archive as never,
+        { canReadChat: vi.fn(async () => true) } as never,
+        async (html) => Buffer.from(html)
+      );
+
+      const document = await service.exportChat({
+        actorWid: 'member@c.us',
+        chatId: 'group@g.us',
+        format
+      });
+
+      expect(document.coverage).toMatchObject({
+        completeness: 'complete',
+        totalMessageCount: 2,
+        includedMessageCount: 2,
+        omittedMessageCount: 0,
+        omittedRange: null,
+        overflowStrategy: null
+      });
+      const rendered = document.buffer.toString('utf8');
+      if (format === 'json') {
+        expect(JSON.parse(rendered)).toMatchObject({
+          coverage: {
+            completeness: 'complete',
+            totalMessageCount: 2,
+            includedMessageCount: 2,
+            omittedMessageCount: 0
+          }
+        });
+      } else {
+        expect(rendered).toContain('Completeness: Complete');
+        expect(rendered).toContain('Included messages: 2 of 2');
+        expect(rendered).toContain('Omitted messages: 0');
+        expect(rendered).toContain('Omitted range: None');
+      }
+    }
+  );
+
+  it('exports a rich HTML archive as one self-contained internally paginated document', async () => {
+    const archived = Array.from({ length: 5 }, (_, index) => message(`page-message-${index}`, {
+      searchDocumentId: `search-page-${index}`,
+      waMessageId: `row-page-${index}`,
+      waMsgId: `msg-page-${index}`,
+      timestamp: messageAt(index)
+    }));
+    const archive = {
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => archived)
+    };
+    const service = new ChatArchiveExportService(
+      archive as never,
+      { canReadChat: vi.fn(async () => true) } as never
+    );
+
+    const set = await service.exportChatSet({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      maxTimelineEntriesPerPart: 2
+    });
+
+    expect(set).toMatchObject({
+      format: 'html',
+      messageCount: 5,
+      messageTypeCounts: { chat: 5 },
+      placeholderMessageTypeCounts: {},
+      chatTitle: 'Launch Group',
+      coverage: {
+        completeness: 'complete',
+        totalMessageCount: 5,
+        includedMessageCount: 5
+      }
+    });
+    expect(set.documents).toHaveLength(1);
+    expect(set.documents[0]).toMatchObject({
+      filename: 'launch-group-archive.html',
+      messageCount: 5
+    });
+    expect(set.documents[0]).not.toHaveProperty('part');
+
+    const rendered = set.documents[0]!.buffer.toString('utf8');
+    expect(rendered).toContain('Media (0)');
+    for (const row of archived) {
+      expect(occurrences(rendered, row.bodyText)).toBe(1);
+    }
+    expect(rendered).not.toContain('Part 1 of');
+  });
+
+  it('keeps the legacy filename for a one-document HTML set without multipart metadata', async () => {
+    const archive = {
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => [message('one')])
+    };
+    const service = new ChatArchiveExportService(
+      archive as never,
+      { canReadChat: vi.fn(async () => true) } as never
+    );
+
+    const set = await service.exportChatSet({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html'
+    });
+
+    expect(set.documents).toHaveLength(1);
+    expect(set.documents[0]).toMatchObject({
+      filename: 'launch-group-archive.html',
+      messageCount: 1
+    });
+    expect(set.documents[0]).not.toHaveProperty('part');
+    const html = set.documents[0]!.buffer.toString('utf8');
+    expect(html).not.toContain('Part 1 of 1');
+  });
+
+  it('paginates a rich HTML document after 50 timeline entries without duplicating or dropping messages', async () => {
+    const archived = Array.from({ length: 101 }, (_, index) => message(`ui-page-entry-${String(index).padStart(3, '0')}`, {
+      searchDocumentId: `search-ui-page-${index}`,
+      waMessageId: `row-ui-page-${index}`,
+      waMsgId: `msg-ui-page-${index}`,
+      timestamp: new Date(Date.UTC(2026, 5, 1, 10, 0, index))
+    }));
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => archived)
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+
+    const html = (await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html'
+    })).buffer.toString('utf8');
+
+    expect(html).toContain('aria-label="Message page navigation"');
+    expect(html).toContain('aria-label="Message page 1 of 3"');
+    expect(html).toContain('aria-label="Message page 2 of 3"');
+    expect(html).toContain('aria-label="Message page 3 of 3"');
+    expect(html).toContain('Page 1 of 3');
+    expect(html).toContain('Page 2 of 3');
+    expect(html).toContain('Page 3 of 3');
+    expect(html).toContain('id="archive-view-message-page-1"');
+    expect(html).toContain('id="archive-view-message-newest-page-2" aria-hidden="true"');
+    expect(html).toContain('href="#archive-view-message-newest-page-2" aria-label="Next message page"');
+    expect(html).toContain('href="#archive-view-message-newest-page-3" aria-label="Next message page"');
+    expect(html).toContain('href="#archive-view-message-newest-all">Show all</a>');
+    expect(html).toContain('Previous message page');
+    expect(html).toContain('Next message page');
+    expect(html).toContain('@media print');
+    expect(html).toContain('#messages-panel, .archive-message-page, .archive-message-page[hidden] { display: block !important; }');
+    expect(html).toContain('.message-pagination, .message-pagination-all { display: none !important; }');
+    expect(html).toContain('.archive-media-view #media-panel { display: block !important; }');
+    expect(html).toContain('<meta http-equiv="Content-Security-Policy"');
+    expect(html).toMatch(/script-src 'sha256-[A-Za-z0-9+/]+=*'/);
+    expect(html).toContain("script-src-attr 'none'");
+    expect(occurrences(html, '<script>')).toBe(1);
+    for (const row of archived) {
+      expect(occurrences(html, row.bodyText)).toBe(1);
+    }
+    expect(html.indexOf('ui-page-entry-051')).toBeLessThan(html.indexOf('aria-label="Message page 2 of 3"'));
+    expect(html.indexOf('aria-label="Message page 2 of 3"')).toBeLessThan(html.indexOf('ui-page-entry-050'));
+    expect(html.indexOf('ui-page-entry-001')).toBeLessThan(html.indexOf('aria-label="Message page 3 of 3"'));
+    expect(html.indexOf('aria-label="Message page 3 of 3"')).toBeLessThan(html.indexOf('ui-page-entry-000'));
+  });
+
+  it('paginates rich HTML in the selected age order from page one with one CSP-hashed enhancement', async () => {
+    const archived = Array.from({ length: 101 }, (_, index) => message(`age-sort-entry-${String(index).padStart(3, '0')}`, {
+      searchDocumentId: `search-age-sort-${index}`,
+      waMessageId: `row-age-sort-${index}`,
+      waMsgId: `msg-age-sort-${index}`,
+      timestamp: new Date(Date.UTC(2026, 5, 1, 10, 0, index))
+    }));
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => archived)
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+
+    const html = (await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html'
+    })).buffer.toString('utf8');
+
+    assertStaticHtmlStartingPointControls(html);
+    expect(html).toMatch(/script-src 'sha256-[A-Za-z0-9+/]+=*'/);
+    expect(html).toContain("script-src-attr 'none'");
+    expect(occurrences(html, '<script>')).toBe(1);
+    for (const row of archived) {
+      expect(occurrences(html, row.bodyText)).toBe(1);
+    }
+
+    const labels = (indices: number[]) => indices.map((index) =>
+      `age-sort-entry-${String(index).padStart(3, '0')}`
+    );
+    await withArchiveHtmlPage(html, async (page) => {
+      expect(await visibleArchiveMessageTexts(page, 'age-sort-entry-')).toEqual(labels(range(100, 51, -1)));
+      expect(await currentArchivePageEdge(page)).toBe('top');
+      await clickVisibleArchiveLink(page, 'next message page');
+      expect(await visibleArchiveMessageTexts(page, 'age-sort-entry-')).toEqual(labels(range(50, 1, -1)));
+      expect(await page.evaluate(() => document.activeElement?.getAttribute('aria-label'))).toBe('Message page 2 of 3');
+      expect(await currentArchivePageEdge(page)).toBe('top');
+      await clickVisibleArchiveLink(page, 'next message page');
+      expect(await visibleArchiveMessageTexts(page, 'age-sort-entry-')).toEqual(labels([0]));
+      expect(await currentArchivePageEdge(page)).toBe('top');
+      await page.evaluate(() => window.history.back());
+      await page.waitForFunction(() => window.location.hash === '#archive-view-message-newest-page-2');
+      expect(await visibleArchiveMessageTexts(page, 'age-sort-entry-')).toEqual(labels(range(50, 1, -1)));
+      expect(await currentArchivePageEdge(page)).toBe('top');
+
+      await page.click('[data-archive-media-link]');
+      await page.waitForFunction(() => document.documentElement.dataset.archiveView === 'media');
+      await page.click('[data-archive-messages-link]');
+      await page.waitForFunction(() => document.documentElement.dataset.archiveView === 'messages');
+      await page.evaluate(() => window.history.back());
+      await page.waitForFunction(() => document.documentElement.dataset.archiveView === 'media');
+      await page.click('[data-archive-messages-link]');
+      await page.waitForFunction(() => document.documentElement.dataset.archiveView === 'messages');
+      expect(await page.evaluate(() => ({
+        messages: getComputedStyle(document.getElementById('messages-panel')!).display,
+        media: getComputedStyle(document.getElementById('media-panel')!).display
+      }))).toEqual({ messages: 'block', media: 'none' });
+
+      await loadArchiveHtml(page, html);
+      await selectArchiveStartingPoint(page, 'oldest');
+      expect(await page.evaluate(() => window.location.hash)).toBe('#archive-view-message-oldest-page-1');
+      expect(await visibleArchiveMessageTexts(page, 'age-sort-entry-')).toEqual(labels(range(0, 49)));
+      expect(await currentArchivePageEdge(page)).toBe('top');
+      await clickVisibleArchiveLink(page, 'next message page');
+      expect(await visibleArchiveMessageTexts(page, 'age-sort-entry-')).toEqual(labels(range(50, 99)));
+      expect(await currentArchivePageEdge(page)).toBe('top');
+      await clickVisibleArchiveLink(page, 'next message page');
+      expect(await visibleArchiveMessageTexts(page, 'age-sort-entry-')).toEqual(labels([100]));
+      expect(await currentArchivePageEdge(page)).toBe('top');
+
+      await loadArchiveHtml(page, html);
+      await clickVisibleArchiveLink(page, 'show all');
+      expect(await visibleArchiveMessageTexts(page, 'age-sort-entry-')).toEqual(labels(range(100, 0, -1)));
+      expect(await currentArchivePanelEdge(page)).toBe('top');
+
+      await loadArchiveHtml(page, html);
+      await selectArchiveStartingPoint(page, 'oldest');
+      await clickVisibleArchiveLink(page, 'next message page');
+      await page.emulateMediaType('print');
+      expect(await visibleArchiveMessageTexts(page, 'age-sort-entry-')).toEqual(labels(range(0, 100)));
+    });
+  }, 90_000);
+
+  it('decodes retained Media thumbnails without duplicating embedded attachment bytes', async () => {
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3ioAAAAASUVORK5CYII=', 'base64');
+    const retained = retainedMedia('thumbnail', 'photo.png', 'image/png', png.length);
+    const missing = { ...retainedMedia('missing-thumbnail', 'missing.jpg', 'image/jpeg', 1), hasBinary: false };
+    const exporter = new ChatArchiveExportService({ getMediaDownload: vi.fn(async () => ({ media: retained, chatId: 'chat', buffer: png })) } as never, {} as never);
+    const html = (await exporter.exportAuthorizedMessages({ chatId: 'chat', chatTitle: 'Media previews', format: 'html', presentation: 'embedded',
+      messages: [message('Image caption', { media: [retained, missing], hasMedia: true })] })).buffer.toString('utf8');
+    expect(occurrences(html, 'data:image/png;base64,')).toBe(1);
+    expect(html).not.toContain('<header>');
+    expect(html).not.toContain('class="archive-order-controls"');
+    await withArchiveHtmlPage(html, async page => {
+      await clickVisibleArchiveLink(page, 'media (2)');
+      await page.waitForFunction(() => {
+        const image = document.querySelector<HTMLImageElement>('.media-grid-preview img');
+        return image?.complete && image.naturalWidth > 0;
+      });
+      expect(await page.$eval('.media-grid-unavailable', element => element.textContent)).toBe('Attachment not retained');
+    });
+  }, 90_000);
+
+  it('navigates rich HTML inside an opaque sandbox without blob URL navigation', async () => {
+    const service = new ChatArchiveExportService({} as never, {} as never);
+    const html = (await service.exportAuthorizedMessages({ chatId: 'chat', chatTitle: 'Rich history', format: 'html',
+      messages: Array.from({ length: 51 }, (_, index) => message(`sandbox-entry-${index}`, {
+        searchDocumentId: `sandbox-${index}`, waMsgId: `sandbox-${index}`, timestamp: new Date(Date.UTC(2026, 5, 1, 10, 0, index)),
+      })) })).buffer.toString('utf8');
+    await withArchiveHtmlPage('<!doctype html><body></body>', async page => {
+      await page.evaluate(archiveHtml => {
+        const document = window.document;
+        const frame = window.document.createElement('iframe');
+        frame.sandbox.add('allow-scripts', 'allow-downloads');
+        frame.style.cssText = 'width: 100%; height: 700px';
+        frame.src = URL.createObjectURL(new Blob([archiveHtml], { type: 'text/html' }));
+        window.document.body.append(frame);
+      }, html);
+      const element = await page.waitForSelector('iframe');
+      const frame = await element!.contentFrame();
+      await frame!.waitForSelector('html.archive-enhanced');
+      await frame!.click('[data-archive-media-link]');
+      await frame!.waitForFunction(() => document.documentElement.dataset.archiveView === 'media');
+      await frame!.click('[data-archive-messages-link]');
+      await frame!.waitForFunction(() => document.documentElement.dataset.archiveView === 'messages');
+      await frame!.evaluate(() => document.querySelector<HTMLInputElement>('#archive-order-oldest')!.click());
+      await frame!.waitForFunction(() => document.documentElement.dataset.archiveStart === 'oldest');
+      await frame!.evaluate(() => {
+        const link = Array.from(document.querySelectorAll<HTMLAnchorElement>('a[aria-label="Next message page"]')).find(candidate => candidate.getClientRects().length);
+        link!.click();
+      });
+      expect(await frame!.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>('.archive-message-page')).filter(page => !page.hidden).map(page => page.textContent))).toEqual([expect.stringContaining('sandbox-entry-50')]);
+      expect(await element!.evaluate(el => el.getAttribute('sandbox'))).not.toContain('allow-same-origin');
+    });
+  }, 90_000);
+
+  it('hands embedded section controls to a source-checked parent bridge', async () => {
+    const attachment = retainedMedia('hosted-image', 'hosted.jpg', 'image/jpeg', 3);
+    const service = new ChatArchiveExportService({
+      getMediaDownload: vi.fn(async () => ({ media: attachment, chatId: 'chat', buffer: Buffer.from('img') }))
+    } as never, {} as never);
+    const html = (await service.exportAuthorizedMessages({
+      chatId: 'chat', chatTitle: 'Hosted history', format: 'html', presentation: 'embedded',
+      messages: [message('Hosted image', { media: [attachment], hasMedia: true })]
+    })).buffer.toString('utf8');
+
+    await withArchiveHtmlPage('<!doctype html><body></body>', async page => {
+      await page.evaluate(archiveHtml => {
+        const document = window.document;
+        const states: unknown[] = [];
+        (window as unknown as { archiveBridgeStates: unknown[] }).archiveBridgeStates = states;
+        window.addEventListener('message', event => {
+          const data = event.data as Record<string, unknown> | null;
+          if (!data || data.channel !== 'topomare.archive' || data.version !== 1) return;
+          if (data.type === 'ready') {
+            (event.source as Window | null)?.postMessage({ channel: 'topomare.archive', version: 1, type: 'host-ready' }, '*');
+          } else if (data.type === 'state') states.push(data);
+        });
+        const frame = document.createElement('iframe');
+        frame.sandbox.add('allow-scripts', 'allow-downloads');
+        frame.style.cssText = 'width: 100%; height: 700px';
+        frame.src = URL.createObjectURL(new Blob([archiveHtml], { type: 'text/html' }));
+        document.body.append(frame);
+      }, html);
+      const element = await page.waitForSelector('iframe');
+      const frame = await element!.contentFrame();
+      await frame!.waitForSelector('html.archive-hosted-controls');
+      expect(await frame!.$eval('.tabs', element => getComputedStyle(element).display)).toBe('none');
+      await page.waitForFunction(() => (window as unknown as { archiveBridgeStates: Array<{ view?: string }> }).archiveBridgeStates.some(state => state.view === 'messages'));
+
+      await element!.evaluate(frameElement => (frameElement as HTMLIFrameElement).contentWindow?.postMessage({
+        channel: 'topomare.archive', version: 1, type: 'set-section', view: 'media'
+      }, '*'));
+      await frame!.waitForFunction(() => document.documentElement.dataset.archiveView === 'media');
+      await page.waitForFunction(() => (window as unknown as { archiveBridgeStates: Array<{ view?: string; mediaCount?: number }> }).archiveBridgeStates.some(state => state.view === 'media' && state.mediaCount === 1));
+    });
+  }, 90_000);
+
+  it('keeps the complete chronological transcript readable when HTML enhancement is unavailable', async () => {
+    const archived = Array.from({ length: 51 }, (_, index) => message(`fallback-entry-${String(index).padStart(3, '0')}`, {
+      searchDocumentId: `search-fallback-${index}`,
+      waMessageId: `row-fallback-${index}`,
+      waMsgId: `msg-fallback-${index}`,
+      timestamp: new Date(Date.UTC(2026, 5, 1, 10, 0, index))
+    }));
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => archived)
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+    const html = (await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html'
+    })).buffer.toString('utf8');
+
+    await withArchiveHtmlPage(html, async (page) => {
+      await page.setJavaScriptEnabled(false);
+      await loadArchiveHtml(page, html);
+      expect(await visibleArchiveMessageTexts(page, 'fallback-entry-')).toEqual(
+        range(50, 0, -1).map((index) => `fallback-entry-${String(index).padStart(3, '0')}`)
+      );
+      expect(await page.evaluate(() => ({
+        enhanced: document.documentElement.classList.contains('archive-enhanced'),
+        visibleStartingControls: Array.from(document.querySelectorAll('.archive-order-controls'))
+          .some((element) => element.getClientRects().length > 0),
+        visiblePageControls: Array.from(document.querySelectorAll('.message-pagination'))
+          .some((element) => element.getClientRects().length > 0)
+      }))).toEqual({
+        enhanced: false,
+        visibleStartingControls: false,
+        visiblePageControls: false
+      });
+    });
+  }, 90_000);
+
+  it('returns rich HTML media to its chronological message page from either starting position', async () => {
+    const attachment = retainedMedia('age-sort-image', 'age-sort.jpg', 'image/jpeg', 3);
+    const archived = Array.from({ length: 101 }, (_, index) => message(`media-age-sort-entry-${String(index).padStart(3, '0')}`, {
+      searchDocumentId: `search-media-age-sort-${index}`,
+      waMessageId: `row-media-age-sort-${index}`,
+      waMsgId: `msg-media-age-sort-${index}`,
+      timestamp: new Date(Date.UTC(2026, 5, 1, 10, 0, index)),
+      ...(index === 99
+        ? { messageType: 'image', hasMedia: true, media: [attachment] }
+        : {})
+    }));
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => archived),
+      getMediaDownload: vi.fn(async () => ({
+        media: attachment,
+        chatId: 'group@g.us',
+        buffer: Buffer.from('img')
+      }))
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+
+    const html = (await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html'
+    })).buffer.toString('utf8');
+
+    assertStaticHtmlStartingPointControls(html);
+    expect(occurrences(html, '<script>')).toBe(1);
+    await withArchiveHtmlPage(html, async (page) => {
+      await clickVisibleArchiveLink(page, 'media (1)');
+      expect(await page.evaluate(() => document.activeElement?.getAttribute('aria-label'))).toBe('Media');
+      expect(await visibleArchiveLinkTexts(page, 'show messages')).toEqual([
+        expect.stringMatching(/Page 1\b/)
+      ]);
+      await clickVisibleArchiveLink(page, 'show messages');
+      expect(await visibleArchiveMessageTexts(page, 'media-age-sort-entry-')).toContain('media-age-sort-entry-099');
+      expect(await focusedArchiveMessageText(page)).toBe('media-age-sort-entry-099');
+
+      await loadArchiveHtml(page, html);
+      await selectArchiveStartingPoint(page, 'oldest');
+      await clickVisibleArchiveLink(page, 'media (1)');
+      expect(await visibleArchiveLinkTexts(page, 'show messages')).toEqual([
+        expect.stringMatching(/Page 2\b/)
+      ]);
+      await clickVisibleArchiveLink(page, 'show messages');
+      expect(await visibleArchiveMessageTexts(page, 'media-age-sort-entry-')).toContain('media-age-sort-entry-099');
+      expect(await focusedArchiveMessageText(page)).toBe('media-age-sort-entry-099');
+    });
+  }, 90_000);
+
+  it('keeps one full chronological HTML document when the retired outer-part option is provided', async () => {
+    const archived = Array.from({ length: 102 }, (_, index) => message(`multipart-age-sort-${String(index).padStart(3, '0')}`, {
+      searchDocumentId: `search-multipart-age-sort-${index}`,
+      waMessageId: `row-multipart-age-sort-${index}`,
+      waMsgId: `msg-multipart-age-sort-${index}`,
+      timestamp: new Date(Date.UTC(2026, 5, 1, 10, 0, index))
+    }));
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => archived)
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+
+    const set = await service.exportChatSet({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      maxTimelineEntriesPerPart: 51
+    });
+
+    expect(set.documents).toHaveLength(1);
+    const html = set.documents[0]!.buffer.toString('utf8');
+    assertStaticHtmlStartingPointControls(html);
+    expect(html).toContain('Page 1 of 3');
+    expect(html).toContain('Page 3 of 3');
+    expect(occurrences(html, '<script>')).toBe(1);
+    for (const row of archived) {
+      expect(occurrences(html, row.bodyText)).toBe(1);
+    }
+
+    const labels = (indices: number[]) => indices.map((index) =>
+      `multipart-age-sort-${String(index).padStart(3, '0')}`
+    );
+    await withArchiveHtmlPage(html, async (page) => {
+      expect(await visibleArchiveMessageTexts(page, 'multipart-age-sort-')).toEqual(labels(range(101, 52, -1)));
+      expect(await currentArchivePageEdge(page)).toBe('top');
+      await selectArchiveStartingPoint(page, 'oldest');
+      expect(await visibleArchiveMessageTexts(page, 'multipart-age-sort-')).toEqual(labels(range(0, 49)));
+      expect(await currentArchivePageEdge(page)).toBe('top');
+    });
+  }, 90_000);
+
+  it('keeps a one-page rich HTML archive free of redundant page controls', async () => {
+    const archived = Array.from({ length: 50 }, (_, index) => message(`single-ui-page-${String(index).padStart(3, '0')}`, {
+      searchDocumentId: `search-single-ui-page-${index}`,
+      waMessageId: `row-single-ui-page-${index}`,
+      waMsgId: `msg-single-ui-page-${index}`,
+      timestamp: new Date(Date.UTC(2026, 5, 1, 10, 0, index))
+    }));
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => archived)
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+
+    const html = (await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html'
+    })).buffer.toString('utf8');
+
+    expect(html).toContain('single-ui-page-000');
+    expect(html).toContain('single-ui-page-049');
+    expect(html).not.toContain('aria-label="Message page navigation"');
+    expect(html).not.toContain('Page 1 of 1');
+  });
+
+  it('retains the media tab and its conversation switch when the message view is paginated', async () => {
+    const attachment = retainedMedia('page-two-image', 'page-two.jpg', 'image/jpeg', 3);
+    const archived = Array.from({ length: 51 }, (_, index) => message(`media-page-entry-${String(index).padStart(3, '0')}`, {
+      searchDocumentId: `search-media-page-${index}`,
+      waMessageId: `row-media-page-${index}`,
+      waMsgId: `msg-media-page-${index}`,
+      timestamp: new Date(Date.UTC(2026, 5, 1, 10, 0, index)),
+      ...(index === 50
+        ? { messageType: 'image', hasMedia: true, media: [attachment] }
+        : {})
+    }));
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => archived),
+      getMediaDownload: vi.fn(async () => ({
+        media: attachment,
+        chatId: 'group@g.us',
+        buffer: Buffer.from('img')
+      }))
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+
+    const html = (await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html'
+    })).buffer.toString('utf8');
+
+    expect(html).toContain('Page 2 of 2');
+    expect(html).toContain('Media (1)');
+    expect(html).toContain('id="media-panel"');
+    expect(html).toContain('class="media-conversation-link" href="#archive-view-message-newest-page-1"');
+    expect(occurrences(html, 'data:image/jpeg;base64,aW1n')).toBe(1);
+    expect(occurrences(html, 'page-two.jpg')).toBeGreaterThanOrEqual(1);
+  });
+
+  it('ignores the retired outer-part boundary and keeps one internally paginated HTML document', async () => {
+    const archived = Array.from({ length: 102 }, (_, index) => message(`multipart-ui-page-${String(index).padStart(3, '0')}`, {
+      searchDocumentId: `search-multipart-ui-${index}`,
+      waMessageId: `row-multipart-ui-${index}`,
+      waMsgId: `msg-multipart-ui-${index}`,
+      timestamp: new Date(Date.UTC(2026, 5, 1, 10, 0, index))
+    }));
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => archived)
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+
+    const set = await service.exportChatSet({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      maxTimelineEntriesPerPart: 51
+    });
+
+    expect(set.documents).toHaveLength(1);
+    const html = set.documents[0]!.buffer.toString('utf8');
+    expect(html).toContain('Page 1 of 3');
+    expect(html).toContain('Page 2 of 3');
+    expect(html).toContain('Page 3 of 3');
+    expect(html).toContain('multipart-ui-page-000');
+    expect(html).toContain('multipart-ui-page-101');
+    expect(set.documents[0]).not.toHaveProperty('part');
+  });
+
+  it('keeps more than the former 500-entry boundary in one HTML document', async () => {
+    const archived = Array.from({ length: 501 }, (_, index) => message(`default-boundary-${index}`, {
+      searchDocumentId: `search-default-${index}`,
+      waMessageId: `row-default-${index}`,
+      waMsgId: `msg-default-${index}`,
+      timestamp: new Date(Date.UTC(2026, 5, 1, 10, 0, index))
+    }));
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => archived)
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+
+    const set = await service.exportChatSet({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html'
+    });
+
+    expect(set.documents).toHaveLength(1);
+    expect(set.documents[0]).toMatchObject({ messageCount: 501, filename: 'launch-group-archive.html' });
+    expect(set.documents[0]!.buffer.toString('utf8')).toContain('Page 11 of 11');
+  });
+
+  it('exports an empty archive as one self-contained HTML document', async () => {
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      measureMessages: vi.fn(async () => ({ messageCount: 0, bodyCharacterCount: 0 })),
+      listMessages: vi.fn(async () => [])
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+
+    const set = await service.exportChatSet({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html'
+    });
+
+    expect(set).toMatchObject({ messageCount: 0 });
+    expect(set.documents).toHaveLength(1);
+    expect(set.documents[0]).toMatchObject({
+      filename: 'launch-group-archive.html',
+      messageCount: 0
+    });
+    expect(set.documents[0]).not.toHaveProperty('part');
+    const html = set.documents[0]!.buffer.toString('utf8');
+    expect(html).toContain('Messages: 0');
+    expect(html).toContain('<div class="archive-message-page-entries">');
+  });
+
+  it('rejects an unsafe single-document HTML render estimate before loading rows', async () => {
+    const listMessages = vi.fn();
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      measureMessages: vi.fn(async () => ({
+        messageCount: 1,
+        bodyCharacterCount: MAX_CHAT_ARCHIVE_EXPORT_ESTIMATED_RENDER_CHARACTERS
+      })),
+      listMessages
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+
+    await expect(service.exportChatSet({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html'
+    })).rejects.toMatchObject({
+      code: 'archive_export_render_limit_exceeded',
+      maxEstimatedCharacters: MAX_CHAT_ARCHIVE_EXPORT_ESTIMATED_RENDER_CHARACTERS
+    });
+    expect(listMessages).not.toHaveBeenCalled();
+  });
+
+  it('wraps a non-HTML export as one compatible document set', async () => {
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => [message('one'), message('two')])
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+
+    const set = await service.exportChatSet({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'txt'
+    });
+
+    expect(set).toMatchObject({
+      format: 'txt',
+      messageCount: 2,
+      documents: [{
+        filename: 'launch-group-archive.txt',
+        format: 'txt',
+        messageCount: 2
+      }]
+    });
+    expect(set.documents[0]).not.toHaveProperty('part');
+  });
+
+  it('keeps the globally ordered rich timeline in one file without losing target context or poll transitions', async () => {
+    const poll = message('Where should we meet?', {
+      waMsgId: 'poll-paginated',
+      timestamp: messageAt(0),
+      messageType: 'poll_creation',
+      payload: {
+        version: 1,
+        kind: 'poll',
+        poll: {
+          question: 'Where should we meet?',
+          options: [{ id: 'beach', name: 'Beach', ordinal: 1 }],
+          selectableOptionsCount: 1,
+          allowAddOption: false,
+          hideParticipantName: false
+        }
+      },
+      reactions: [{
+        sourceMessageId: 'reaction-paginated',
+        reactorWid: 'bob@c.us',
+        reactorIdentity: {
+          identityId: 'identity-bob',
+          displayName: 'Bob',
+          wids: ['bob@c.us'],
+          lids: [],
+          aliases: ['bob@c.us']
+        },
+        emoji: '👍',
+        removed: false,
+        timestamp: messageAt(1)
+      }],
+      objectStateEvents: [{
+        id: 'vote-row-paginated',
+        sourceWaMsgId: 'vote-paginated',
+        targetWaMsgId: 'poll-paginated',
+        eventKind: 'POLL_VOTE',
+        actorWid: 'bob@c.us',
+        actorIdentity: {
+          identityId: 'identity-bob',
+          displayName: 'Bob',
+          wids: ['bob@c.us'],
+          lids: [],
+          aliases: ['bob@c.us']
+        },
+        payload: {
+          version: 1,
+          kind: 'poll_vote',
+          selectedOptions: [{ id: 'beach', name: 'Beach', ordinal: 1 }]
+        },
+        occurredAt: messageAt(2),
+        removed: false
+      }]
+    });
+    const later = message('Later primary message', {
+      searchDocumentId: 'search-later',
+      waMessageId: 'row-later',
+      waMsgId: 'msg-later',
+      timestamp: messageAt(3)
+    });
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => [poll, later])
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+
+    const set = await service.exportChatSet({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      maxTimelineEntriesPerPart: 1
+    });
+
+    expect(set.messageCount).toBe(2);
+    expect(set.documents).toHaveLength(1);
+    const html = set.documents[0]!.buffer.toString('utf8');
+    expect(html).toContain('Bob reacted to:');
+    expect(html).toContain('Where should we meet?');
+    expect(html).toContain('Bob voted on:');
+    expect(html).toContain('Beach');
+    expect(html).toContain('Later primary message');
+  });
+
+  it('downloads portable media once globally and emits all referenced assets in the one HTML file', async () => {
+    const aliceMedia = retainedMedia('part-alice-image', 'alice.jpg', 'image/jpeg', 3);
+    const bobMedia = retainedMedia('part-bob-image', 'bob.jpg', 'image/jpeg', 3);
+    const bobIdentity = {
+      identityId: 'identity-bob',
+      displayName: 'Bob',
+      wids: ['bob@c.us'],
+      lids: [],
+      aliases: ['bob@c.us']
+    };
+    const rows = [
+      message('Alice image', {
+        waMsgId: 'alice-image-message',
+        timestamp: messageAt(0),
+        messageType: 'image',
+        hasMedia: true,
+        media: [aliceMedia]
+      }),
+      message('Bob image', {
+        searchDocumentId: 'search-bob-image',
+        waMessageId: 'row-bob-image',
+        waMsgId: 'bob-image-message',
+        timestamp: messageAt(1),
+        authorWid: 'bob@c.us',
+        authorIdentity: bobIdentity,
+        messageType: 'image',
+        hasMedia: true,
+        media: [bobMedia]
+      })
+    ];
+    const mediaBuffers = new Map([
+      [aliceMedia.id, Buffer.from('ali')],
+      [bobMedia.id, Buffer.from('bob')]
+    ]);
+    const getMediaDownload = vi.fn(async (mediaId: string) => ({
+      media: rows.flatMap((row) => row.media ?? []).find((media) => media.id === mediaId),
+      chatId: 'group@g.us',
+      buffer: mediaBuffers.get(mediaId)
+    }));
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => rows),
+      getMediaDownload,
+      avatarDataUrlsForMessages: vi.fn(async () => new Map([
+        ['identity-alice', 'data:image/jpeg;base64,YWxpY2UtYXZhdGFy'],
+        ['identity-bob', 'data:image/jpeg;base64,Ym9iLWF2YXRhcg==']
+      ]))
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+
+    const set = await service.exportChatSet({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      maxTimelineEntriesPerPart: 1,
+      maxEmbeddedMediaBytes: 6
+    });
+
+    expect(getMediaDownload.mock.calls.map(([mediaId]) => mediaId)).toEqual([
+      'part-alice-image',
+      'part-bob-image'
+    ]);
+    expect(set.documents).toHaveLength(1);
+    const html = set.documents[0]!.buffer.toString('utf8');
+    expect(html).toContain('data:image/jpeg;base64,Ym9i');
+    expect(html).toContain('data:image/jpeg;base64,Ym9iLWF2YXRhcg==');
+    expect(html).toContain('data:image/jpeg;base64,YWxp');
+    expect(html).toContain('data:image/jpeg;base64,YWxpY2UtYXZhdGFy');
+  });
+
+  it('truncates the oldest messages until one HTML file fits the byte limit', async () => {
+    const archived = Array.from({ length: 4 }, (_, index) => message(
+      `${index}-${String.fromCharCode(65 + index).repeat(2_000)}`,
+      {
+        searchDocumentId: `search-sized-${index}`,
+        waMessageId: `row-sized-${index}`,
+        waMsgId: `sized-${index}`,
+        timestamp: messageAt(index)
+      }
+    ));
+    const archive = {
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => archived)
+    };
+    const service = new ChatArchiveExportService(
+      archive as never,
+      { canReadChat: vi.fn(async () => true) } as never
+    );
+    const newestTwo = await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      maxMessages: 2,
+      overflowStrategy: 'truncate_oldest'
+    });
+
+    const document = await service.exportChatSet({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      maxBytes: newestTwo.buffer.length,
+      overflowStrategy: 'truncate_oldest'
+    });
+
+    expect(document.documents).toHaveLength(1);
+    expect(document.documents[0]!.buffer.length).toBeLessThanOrEqual(newestTwo.buffer.length);
+    expect(document.documents[0]).toMatchObject({
+      filename: 'launch-group-archive-partial.html',
+      messageCount: 2,
+      coverage: {
+        completeness: 'partial',
+        totalMessageCount: 4,
+        includedMessageCount: 2,
+        omittedMessageCount: 2,
+        includedRange: {
+          firstMessageAt: messageAt(2),
+          lastMessageAt: messageAt(3)
+        },
+        omittedRange: {
+          firstMessageAt: messageAt(0),
+          lastMessageAt: messageAt(1)
+        },
+        overflowStrategy: 'truncate_oldest'
+      }
+    });
+    const html = document.documents[0]!.buffer.toString('utf8');
+    expect(html).not.toContain('0-AAAA');
+    expect(html).not.toContain('1-BBBB');
+    expect(html).toContain('2-CCCC');
+    expect(html).toContain('3-DDDD');
+    expect(html.indexOf('3-DDDD')).toBeLessThan(html.indexOf('2-CCCC'));
+  });
+
+  it('keeps a complete archive when its rendered document fits the exact byte cap', async () => {
+    const archived = [
+      message('exact-old', { waMsgId: 'exact-old', timestamp: messageAt(0) }),
+      message('exact-new', { waMsgId: 'exact-new', timestamp: messageAt(1) })
+    ];
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => archived)
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+    const complete = await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      overflowStrategy: 'truncate_oldest'
+    });
+
+    const exact = await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      maxBytes: complete.buffer.length,
+      overflowStrategy: 'truncate_oldest'
+    });
+
+    expect(exact.buffer.length).toBe(complete.buffer.length);
+    expect(exact).toMatchObject({
+      filename: 'launch-group-archive.html',
+      messageCount: 2,
+      coverage: {
+        completeness: 'complete',
+        totalMessageCount: 2,
+        includedMessageCount: 2,
+        omittedMessageCount: 0,
+        omittedRange: null,
+        overflowStrategy: null
+      }
+    });
+  });
+
+  it('prioritizes embedded media belonging to the newest retained suffix', async () => {
+    const oldImage = retainedMedia('old-image', 'old.jpg', 'image/jpeg', 4);
+    const newAudio = retainedMedia('new-audio', 'new.ogg', 'audio/ogg', 4);
+    const archived = [
+      message('old image', {
+        waMsgId: 'old-image-message',
+        timestamp: messageAt(0),
+        messageType: 'image',
+        hasMedia: true,
+        media: [oldImage]
+      }),
+      message('new audio', {
+        waMsgId: 'new-audio-message',
+        timestamp: messageAt(1),
+        messageType: 'audio',
+        hasMedia: true,
+        media: [newAudio]
+      })
+    ];
+    const getMediaDownload = vi.fn(async (mediaId: string) => ({
+      media: mediaId === oldImage.id ? oldImage : newAudio,
+      chatId: 'group@g.us',
+      buffer: Buffer.from(mediaId === oldImage.id ? 'old!' : 'new!')
+    }));
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => archived),
+      getMediaDownload
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+    const newestOnly = await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      maxMessages: 1,
+      maxEmbeddedMediaBytes: 4,
+      overflowStrategy: 'truncate_oldest'
+    });
+    getMediaDownload.mockClear();
+
+    const document = await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      maxBytes: newestOnly.buffer.length,
+      maxEmbeddedMediaBytes: 4,
+      overflowStrategy: 'truncate_oldest'
+    });
+
+    expect(document.messageCount).toBe(1);
+    expect(getMediaDownload.mock.calls.map(([mediaId]) => mediaId)).toEqual(['new-audio']);
+    expect(document.buffer.toString('utf8')).toContain('data:audio/ogg;base64,bmV3IQ==');
+  });
+
+  it('prioritizes and retains avatars belonging to the newest byte-fitted suffix', async () => {
+    const oldIdentity = {
+      identityId: 'identity-old-avatar',
+      displayName: 'Old Avatar',
+      referenceWid: 'old-avatar@c.us',
+      wids: ['old-avatar@c.us'],
+      lids: [],
+      aliases: ['old-avatar@c.us']
+    };
+    const newIdentity = {
+      identityId: 'identity-new-avatar',
+      displayName: 'New Avatar',
+      referenceWid: 'new-avatar@c.us',
+      wids: ['new-avatar@c.us'],
+      lids: [],
+      aliases: ['new-avatar@c.us']
+    };
+    const archived = [
+      message(`old-avatar-${'A'.repeat(2_000)}`, {
+        waMsgId: 'old-avatar-message',
+        timestamp: messageAt(0),
+        authorWid: 'old-avatar@c.us',
+        authorIdentity: oldIdentity
+      }),
+      message(`new-avatar-${'B'.repeat(2_000)}`, {
+        waMsgId: 'new-avatar-message',
+        timestamp: messageAt(1),
+        authorWid: 'new-avatar@c.us',
+        authorIdentity: newIdentity
+      })
+    ];
+    const avatarDataUrlsForMessages = vi.fn(async () => new Map([
+      ['identity-old-avatar', 'data:image/jpeg;base64,b2xk'],
+      ['identity-new-avatar', 'data:image/jpeg;base64,bmV3']
+    ]));
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => archived),
+      avatarDataUrlsForMessages
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+    const newestOnly = await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      maxMessages: 1,
+      overflowStrategy: 'truncate_oldest'
+    });
+    avatarDataUrlsForMessages.mockClear();
+
+    const document = await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      maxBytes: newestOnly.buffer.length,
+      overflowStrategy: 'truncate_oldest'
+    });
+
+    expect(document.messageCount).toBe(1);
+    expect(avatarDataUrlsForMessages).toHaveBeenCalledWith(
+      [archived[1], archived[0]],
+      {
+        maxDataUrlCharacters: 2 * 1024 * 1024,
+        prioritizeMessageOrder: true
+      }
+    );
+    const html = document.buffer.toString('utf8');
+    expect(html).toContain('data:image/jpeg;base64,bmV3');
+    expect(html).not.toContain('data:image/jpeg;base64,b2xk');
+  });
+
+  it('shrinks to a render-safe newest suffix before enforcing its byte cap', async () => {
+    const archived = [
+      message('A'.repeat(8_500_000), { waMsgId: 'render-old', timestamp: messageAt(0) }),
+      message('B'.repeat(8_500_000), { waMsgId: 'render-new', timestamp: messageAt(1) })
+    ];
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      measureMessages: vi.fn(async () => ({
+        messageCount: 2,
+        bodyCharacterCount: 17_000_000
+      })),
+      listMessages: vi.fn(async () => archived)
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+
+    const document = await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      maxBytes: 12 * 1024 * 1024,
+      overflowStrategy: 'truncate_oldest'
+    });
+
+    expect(document.buffer.length).toBeLessThanOrEqual(12 * 1024 * 1024);
+    expect(document).toMatchObject({
+      messageCount: 1,
+      coverage: {
+        completeness: 'partial',
+        totalMessageCount: 2,
+        includedMessageCount: 1,
+        omittedMessageCount: 1,
+        overflowStrategy: 'truncate_oldest'
+      }
+    });
+    const html = document.buffer.toString('utf8');
+    expect(html).not.toContain('AAAA');
+    expect(html).toContain('BBBB');
+  }, 15_000);
+
+  it('rejects a full HTML file that exceeds the byte limit when truncation was not requested', async () => {
+    const archived = [
+      message('A'.repeat(2_000), { waMsgId: 'sized-a', timestamp: messageAt(0) }),
+      message('B'.repeat(2_000), {
+        searchDocumentId: 'search-sized-b',
+        waMessageId: 'row-sized-b',
+        waMsgId: 'sized-b',
+        timestamp: messageAt(1)
+      })
+    ];
+    const oneMessageService = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => archived.slice(0, 1))
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+    const single = await oneMessageService.exportChatSet({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html'
+    });
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => archived)
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+
+    await expect(service.exportChatSet({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      maxTimelineEntriesPerPart: 2,
+      maxBytes: single.documents[0]!.buffer.length
+    })).rejects.toMatchObject({
+      code: 'archive_export_too_large',
+      filename: 'launch-group-archive.html',
+      messageCount: 2,
+      maxBytes: single.documents[0]!.buffer.length
+    });
+  });
+
+  it('returns the typed size error when a single timeline entry cannot fit one document', async () => {
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => [message('one')])
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+
+    await expect(service.exportChatSet({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      maxBytes: 1
+    })).rejects.toMatchObject({
+      code: 'archive_export_too_large',
+      filename: 'launch-group-archive.html',
+      messageCount: 1,
+      maxBytes: 1
+    });
+  });
+
+  it('does not truncate away the newest message when that message alone exceeds the byte cap', async () => {
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => [message('old'), message('new')])
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+
+    await expect(service.exportChatSet({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      maxBytes: 1,
+      overflowStrategy: 'truncate_oldest'
+    })).rejects.toMatchObject({
+      code: 'archive_export_too_large',
+      filename: 'launch-group-archive-partial.html',
+      messageCount: 1,
+      maxBytes: 1,
+      coverage: {
+        completeness: 'partial',
+        totalMessageCount: 2,
+        includedMessageCount: 1,
+        omittedMessageCount: 1,
+        overflowStrategy: 'truncate_oldest'
+      }
+    });
+  });
+
+  it('rejects an oversized full HTML file instead of silently dropping embedded media', async () => {
+    const attachment = retainedMedia('large-inline-image', 'large.jpg', 'image/jpeg', 2_000);
+    const row = message('Image caption', {
+      waMsgId: 'large-inline-image-message',
+      messageType: 'image',
+      hasMedia: true,
+      media: [attachment]
+    });
+    const getMediaDownload = vi.fn(async () => ({
+      media: attachment,
+      chatId: 'group@g.us',
+      buffer: Buffer.alloc(2_000, 1)
+    }));
+    const serviceWithoutMedia = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => [row])
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+    const withoutMedia = await serviceWithoutMedia.exportChatSet({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      maxEmbeddedMediaBytes: 0
+    });
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => [row]),
+      getMediaDownload
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+
+    await expect(service.exportChatSet({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      maxBytes: withoutMedia.documents[0]!.buffer.length + 32,
+      maxEmbeddedMediaBytes: 2_000
+    })).rejects.toMatchObject({
+      code: 'archive_export_too_large',
+      filename: 'launch-group-archive.html',
+      messageCount: 1,
+      maxBytes: withoutMedia.documents[0]!.buffer.length + 32
+    });
+
+    expect(getMediaDownload).toHaveBeenCalledOnce();
+  });
+
+  it.each([0, 2_001, 1.5])('rejects invalid HTML timeline part size %s before loading rows', async (maxTimelineEntriesPerPart) => {
+    const listMessages = vi.fn();
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(),
+      listMessages
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+
+    await expect(service.exportChatSet({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      maxTimelineEntriesPerPart
+    })).rejects.toThrow('Archive HTML entries per part must be a positive safe integer no greater than 2000.');
+    expect(listMessages).not.toHaveBeenCalled();
+  });
+
+  it('retains the explicit 20,000-primary-message synchronous ceiling for HTML sets', async () => {
+    const listMessages = vi.fn();
+    const service = new ChatArchiveExportService({
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      measureMessages: vi.fn(async () => ({ messageCount: 20_001, bodyCharacterCount: 1 })),
+      listMessages
+    } as never, { canReadChat: vi.fn(async () => true) } as never);
+
+    await expect(service.exportChatSet({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html'
+    })).rejects.toMatchObject({
+      code: 'archive_export_message_limit_exceeded',
+      totalMessageCount: 20_001,
+      maxMessages: 20_000
+    });
+    expect(listMessages).not.toHaveBeenCalled();
+  });
+
+  it('rejects unsafe render estimates before loading message rows', async () => {
+    const listMessages = vi.fn();
+    const archive = {
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      measureMessages: vi.fn(async () => ({
+        messageCount: 1,
+        bodyCharacterCount: MAX_CHAT_ARCHIVE_EXPORT_ESTIMATED_RENDER_CHARACTERS
+      })),
+      listMessages
+    };
+    const service = new ChatArchiveExportService(
+      archive as never,
+      { canReadChat: vi.fn(async () => true) } as never
+    );
+
+    await expect(service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html'
+    })).rejects.toMatchObject({
+      code: 'archive_export_render_limit_exceeded',
+      statusCode: 413,
+      messageCount: 1,
+      maxEstimatedCharacters: MAX_CHAT_ARCHIVE_EXPORT_ESTIMATED_RENDER_CHARACTERS
+    });
+    expect(listMessages).not.toHaveBeenCalled();
+  });
+
+  it('converts native string-length failures into a typed export error', async () => {
+    const archive = {
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => [message('one')])
+    };
+    const service = new ChatArchiveExportService(
+      archive as never,
+      { canReadChat: vi.fn(async () => true) } as never,
+      vi.fn(async () => {
+        throw new RangeError('Invalid string length');
+      })
+    );
+
+    await expect(service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'pdf'
+    })).rejects.toBeInstanceOf(ChatArchiveExportRenderLimitError);
+  });
+
+  it('validates explicit render limits', () => {
+    expect(() => assertChatArchiveExportRenderCharacters({
+      filename: 'archive.html',
+      mimeType: 'text/html',
+      chatTitle: 'Archive',
+      format: 'html',
+      messageCount: 1,
+      estimatedCharacters: 11,
+      maxEstimatedCharacters: 10
+    })).toThrow(ChatArchiveExportRenderLimitError);
+  });
+
+  it('exports the full retained chat as readable PDF by default', async () => {
+    const archive = {
+      listChats: vi.fn(async (_input: unknown) => [{
+        chatId: 'group@g.us',
+        chatDisplayName: 'Launch Group',
+        context: 'group',
+        archivedMessageCount: 2,
+        firstMessageAt: messageAt(0),
+        lastMessageAt: messageAt(1),
+        retired: true,
+        communityDisplayName: 'Main Community'
+      }]),
+      listMessages: vi.fn(async (_input: unknown) => [message('one'), message('two')])
+    };
+    const access = { canReadChat: vi.fn(async () => true) };
+    const pdfRenderer = vi.fn(async (html: string) => Buffer.from(`%PDF-FAKE\n${html}`));
+    const service = new ChatArchiveExportService(archive as never, access as never, pdfRenderer);
+
+    const document = await service.exportChat({ actorWid: 'member@c.us', chatId: 'group@g.us' });
+
+    expect(document).toMatchObject({
+      filename: 'launch-group-archive.pdf',
+      mimeType: 'application/pdf',
+      messageCount: 2,
+      messageTypeCounts: { chat: 2 },
+      placeholderMessageTypeCounts: {},
+      chatTitle: 'Launch Group',
+      format: 'pdf'
+    });
+    expect(document.buffer.toString('utf8')).toContain('%PDF-FAKE');
+    expect(pdfRenderer).toHaveBeenCalledWith(expect.stringContaining('<h1>Launch Group</h1>'));
+    expect(pdfRenderer).toHaveBeenCalledWith(expect.stringContaining('Alice Display'));
+    expect(pdfRenderer).toHaveBeenCalledWith(expect.stringContaining('background: #0b141a'));
+    expect(pdfRenderer).toHaveBeenCalledWith(expect.stringContaining('one'));
+    expect(pdfRenderer).toHaveBeenCalledWith(expect.stringContaining('two'));
+    expect(access.canReadChat).toHaveBeenCalledWith('member@c.us', 'group@g.us', undefined);
+    expect(archive.listMessages.mock.calls[0]?.[0]).not.toHaveProperty('limit');
+  });
+
+  it('omits technical and incomplete rows from mixed exports and aligns summary counts', async () => {
+    const structuredPoll = message('[poll]', {
+      waMsgId: 'structured-poll',
+      messageType: 'poll_creation',
+      payload: {
+        version: 1,
+        kind: 'poll',
+        poll: {
+          question: 'Lunch?',
+          options: [{ id: 'yes', name: 'Yes', ordinal: 1 }],
+          selectableOptionsCount: 1,
+          allowAddOption: false,
+          hideParticipantName: false
+        }
+      },
+      objectView: {
+        kind: 'poll',
+        question: 'Lunch?',
+        selectableOptionsCount: 1,
+        allowAddOption: false,
+        hideParticipantName: false,
+        totalVoters: 0,
+        options: [{ id: 'yes', name: 'Yes', ordinal: 1, voteCount: 0, voters: [] }]
+      }
+    });
+    const archive = {
+      listChats: vi.fn(async (_input: unknown) => []),
+      listMessages: vi.fn(async (_input: unknown) => [
+        message('hello', { waMsgId: 'visible-chat' }),
+        message('[protocol]', { waMsgId: 'hidden-protocol', messageType: 'protocol' }),
+        message('[message history bundle]', {
+          waMsgId: 'hidden-history-bundle',
+          messageType: 'message_history_bundle'
+        }),
+        message('[unknown]', { waMsgId: 'hidden-unknown', messageType: 'unknown' }),
+        message('[album]', { waMsgId: 'hidden-album', messageType: 'album' }),
+        message('[poll]', { waMsgId: 'hidden-poll', messageType: 'poll' }),
+        message('[poll update]', { waMsgId: 'hidden-poll-update', messageType: 'poll_update' }),
+        message('', { waMsgId: 'hidden-text', messageType: 'text' }),
+        message('[location]', { waMsgId: 'hidden-location', messageType: 'location' }),
+        message('This message was deleted', {
+          waMsgId: 'visible-deletion',
+          messageType: 'message_deleted'
+        }),
+        message('Disappearing messages were set to 7 days', {
+          waMsgId: 'visible-disappearing',
+          messageType: 'disappearing_messages'
+        }),
+        message('[pin]', { waMsgId: 'visible-pin', messageType: 'pin_in_chat' }),
+        message('Where should we meet?', {
+          waMsgId: 'visible-incomplete-poll',
+          messageType: 'poll_creation',
+          objectView: { kind: 'unsupported', detectedType: 'poll_creation' }
+        }),
+        structuredPoll
+      ])
+    };
+    const service = new ChatArchiveExportService(
+      archive as never,
+      { canReadChat: vi.fn(async () => true) } as never,
+      async (html) => Buffer.from(html)
+    );
+
+    const document = await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'json'
+    });
+
+    expect(document.messageCount).toBe(6);
+    expect(document.messageTypeCounts).toEqual({
+      chat: 1,
+      message_deleted: 1,
+      disappearing_messages: 1,
+      pin_in_chat: 1,
+      poll_creation: 2
+    });
+    expect(document.placeholderMessageTypeCounts).toEqual({});
+    const exported = JSON.parse(document.buffer.toString('utf8')) as {
+      messageCount: number;
+      timelineEntryCount: number;
+      messages: Array<{ id: string; direction: string }>;
+    };
+    expect(exported.messageCount).toBe(6);
+    expect(exported.timelineEntryCount).toBe(6);
+    expect(exported.messages.map((entry) => entry.id)).toHaveLength(6);
+    expect(exported.messages.map((entry) => entry.id)).toEqual(expect.arrayContaining([
+      'visible-chat',
+      'visible-deletion',
+      'visible-disappearing',
+      'visible-pin',
+      'visible-incomplete-poll',
+      'structured-poll'
+    ]));
+    expect(exported.messages
+      .filter((entry) => ['visible-deletion', 'visible-disappearing', 'visible-pin'].includes(entry.id))
+      .map((entry) => entry.direction)).toEqual(['system', 'system', 'system']);
+    expect(document.buffer.toString('utf8')).not.toContain('Unsupported WhatsApp object');
+    expect(document.buffer.toString('utf8')).not.toContain('hidden-');
+  });
+
+  it('preserves literal bracketed user text instead of treating it as transport metadata', async () => {
+    const archive = {
+      listChats: vi.fn(async (_input: unknown) => []),
+      listMessages: vi.fn(async (_input: unknown) => [
+        message('[text]', { waMsgId: 'literal-bracket-text', messageType: 'text' })
+      ])
+    };
+    const service = new ChatArchiveExportService(
+      archive as never,
+      { canReadChat: vi.fn(async () => true) } as never
+    );
+
+    const document = await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'json'
+    });
+
+    expect(document.messageCount).toBe(1);
+    expect(document.placeholderMessageTypeCounts).toEqual({});
+    expect(document.buffer.toString('utf8')).toContain('[text]');
+  });
+
+  it('exports the full retained chat as readable HTML when requested', async () => {
+    const archive = {
+      listChats: vi.fn(async (_input: unknown) => [{
+        chatId: 'group@g.us',
+        chatDisplayName: 'Launch Group',
+        context: 'group',
+        archivedMessageCount: 2,
+        firstMessageAt: messageAt(0),
+        lastMessageAt: messageAt(1),
+        retired: true,
+        communityDisplayName: 'Main Community'
+      }]),
+      listMessages: vi.fn(async (_input: unknown) => [message('one'), message('two')])
+    };
+    const access = { canReadChat: vi.fn(async () => true) };
+    const service = new ChatArchiveExportService(archive as never, access as never);
+
+    const document = await service.exportChat({ actorWid: 'member@c.us', chatId: 'group@g.us', format: 'html' });
+
+    expect(document).toMatchObject({
+      filename: 'launch-group-archive.html',
+      mimeType: 'text/html; charset=utf-8',
+      messageCount: 2,
+      chatTitle: 'Launch Group',
+      format: 'html'
+    });
+    expect(document.buffer.toString('utf8')).toContain('<h1>Launch Group</h1>');
+    expect(document.buffer.toString('utf8')).toContain('Alice Display');
+    expect(document.buffer.toString('utf8')).toContain('--incoming: #202c33');
+    expect(document.buffer.toString('utf8')).not.toContain('alice-device@lid');
+    expect(document.buffer.toString('utf8')).toContain('one');
+    expect(document.buffer.toString('utf8')).toContain('two');
+    expect(access.canReadChat).toHaveBeenCalledWith('member@c.us', 'group@g.us', undefined);
+    expect(archive.listMessages.mock.calls[0]?.[0]).not.toHaveProperty('limit');
+  });
+
+  it('applies excerpt dates and format without adding stricter export authorization', async () => {
+    const since = new Date('2026-06-01T00:00:00.000Z');
+    const until = new Date('2026-06-02T00:00:00.000Z');
+    const archive = {
+      listChats: vi.fn(async (_input: unknown) => []),
+      listMessages: vi.fn(async (_input: unknown) => [message('excerpt')])
+    };
+    const access = { canReadChat: vi.fn(async () => true) };
+    const service = new ChatArchiveExportService(archive as never, access as never);
+
+    const document = await service.exportChat({ actorWid: 'member@c.us', chatId: 'group@g.us', format: 'txt', since, until });
+
+    expect(document.filename).toBe('group-g.us-archive.txt');
+    expect(document.buffer.toString('utf8')).toContain('Since: 2026-06-01T00:00:00.000Z');
+    expect(document.buffer.toString('utf8')).toContain('Alice Display: excerpt');
+    expect(archive.listMessages).toHaveBeenCalledWith(expect.objectContaining({ chatId: 'group@g.us', since, until }));
+  });
+
+  it('renders WhatsApp-style replies, readable mentions, reactions, and image captions', async () => {
+    const archived = message('@87217984778477 porque a rocha tem este aspeto', {
+      waMsgId: 'image-message',
+      authorWid: 'sender@c.us',
+      authorIdentity: {
+        identityId: 'identity-sender',
+        displayName: 'Diogo Batista',
+        wids: ['sender@c.us'],
+        lids: ['118000720031768@lid'],
+        aliases: ['sender@c.us', '118000720031768@lid']
+      },
+      mentions: [{
+        wid: 'david@c.us',
+        token: '@87217984778477',
+        start: 0,
+        length: 15,
+        identity: {
+          identityId: 'identity-david',
+          displayName: 'David Vieira',
+          wids: ['david@c.us'],
+          lids: ['87217984778477@lid'],
+          aliases: ['david@c.us', '87217984778477@lid']
+        }
+      }],
+      replyTo: {
+        messageId: 'question-message',
+        authorWid: 'diogo@c.us',
+        authorIdentity: {
+          identityId: 'identity-diogo',
+          displayName: 'Diogo Felicíssimo',
+          wids: ['diogo@c.us'],
+          lids: [],
+          aliases: ['diogo@c.us']
+        },
+        messageType: 'chat',
+        bodyText: 'Como é que é a rocha?',
+        hasMedia: false
+      },
+      reactions: [{
+        sourceMessageId: 'reaction-message',
+        reactorWid: 'david@c.us',
+        reactorIdentity: {
+          identityId: 'identity-david',
+          displayName: 'David Vieira',
+          wids: ['david@c.us'],
+          lids: ['87217984778477@lid'],
+          aliases: ['david@c.us', '87217984778477@lid']
+        },
+        emoji: '👍',
+        removed: false,
+        timestamp: messageAt(1)
+      }],
+      messageType: 'image',
+      hasMedia: true,
+      media: [{
+        id: 'media-image',
+        filename: 'rocha.jpg',
+        mimeType: 'image/jpeg',
+        sizeBytes: 4,
+        sha256: 'abcd',
+        retentionClass: 'INDEFINITE',
+        storedAt: messageAt(1),
+        hasBinary: true
+      }]
+    });
+    const legacyStickerReply = message('Isso explica tudo', {
+      waMsgId: 'legacy-sticker-reply',
+      replyTo: {
+        messageId: 'sticker-message',
+        authorWid: 'david@c.us',
+        messageType: 'sticker',
+        bodyText: '[sticker]',
+        hasMedia: true
+      }
+    });
+    const archive = {
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Topo & Maré' }]),
+      listMessages: vi.fn(async () => [archived, legacyStickerReply]),
+      avatarDataUrlsForMessages: vi.fn(async () => new Map([
+        ['identity-sender', 'data:image/jpeg;base64,c2VuZGVy'],
+        ['identity-david', 'data:image/jpeg;base64,ZGF2aWQ=']
+      ])),
+      getMediaDownload: vi.fn(async () => ({
+        media: archived.media?.[0],
+        chatId: 'group@g.us',
+        buffer: Buffer.from('rock')
+      }))
+    };
+    const service = new ChatArchiveExportService(
+      archive as never,
+      { canReadChat: vi.fn(async () => true) } as never
+    );
+
+    const html = (await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html'
+    })).buffer.toString('utf8');
+
+    expect(html).toContain('Diogo Felicíssimo');
+    expect(html).toContain('Como é que é a rocha?');
+    expect(html).toContain('title="David Vieira"');
+    expect(html).toContain('David Vieira reacted to:');
+    expect(html).toContain('class="reaction-event-lead"');
+    expect(html).toContain('class="reaction-event-emoji">👍');
+    expect(html).toContain('aria-label="Diogo Batista profile picture"');
+    expect(html).toContain('aria-label="David Vieira profile picture"');
+    expect(html).toContain('data:image/jpeg;base64,');
+    expect(html).toContain('porque a rocha tem este aspeto');
+    expect(html).not.toContain('[reaction]');
+    expect(html).not.toContain('[image] porque a rocha tem este aspeto image/jpeg');
+    expect(html).not.toContain('87217984778477@lid');
+    expect(html).not.toContain('118000720031768@lid');
+    expect(html).toContain('Attachment · Sticker');
+    expect(html).not.toContain('[sticker]');
+    expect(html).not.toContain('sha256:abcd');
+    expect(html).not.toContain('retention:INDEFINITE');
+  });
+
+  it('renders a poll snapshot on the original message and every vote change as a timeline event', async () => {
+    const poll = message('Where should we meet?', {
+      waMsgId: 'poll-1',
+      messageType: 'poll_creation',
+      payload: {
+        version: 1,
+        kind: 'poll',
+        poll: {
+          question: 'Where should we meet?',
+          options: [
+            { id: 'beach', name: 'Beach', ordinal: 1 },
+            { id: 'park', name: 'Park', ordinal: 2 }
+          ],
+          selectableOptionsCount: 1,
+          allowAddOption: false,
+          hideParticipantName: false
+        }
+      },
+      objectStateEvents: [
+        {
+          id: 'vote-row-1',
+          sourceWaMsgId: 'vote-1',
+          targetWaMsgId: 'poll-1',
+          eventKind: 'POLL_VOTE',
+          actorWid: 'bob@c.us',
+          actorIdentity: {
+            identityId: 'identity-bob',
+            displayName: 'Bob',
+            wids: ['bob@c.us'],
+            lids: [],
+            aliases: ['bob@c.us']
+          },
+          payload: { version: 1, kind: 'poll_vote', selectedOptions: [{ id: 'beach', name: 'Beach', ordinal: 1 }] },
+          occurredAt: new Date('2026-06-01T10:01:00.000Z'),
+          removed: false
+        },
+        {
+          id: 'vote-row-2',
+          sourceWaMsgId: 'vote-2',
+          targetWaMsgId: 'poll-1',
+          eventKind: 'POLL_VOTE',
+          actorWid: 'bob@c.us',
+          actorIdentity: {
+            identityId: 'identity-bob',
+            displayName: 'Bob',
+            wids: ['bob@c.us'],
+            lids: [],
+            aliases: ['bob@c.us']
+          },
+          payload: { version: 1, kind: 'poll_vote', selectedOptions: [{ id: 'park', name: 'Park', ordinal: 2 }] },
+          occurredAt: new Date('2026-06-01T10:02:00.000Z'),
+          removed: false
+        },
+        {
+          id: 'vote-row-3',
+          sourceWaMsgId: 'vote-3',
+          targetWaMsgId: 'poll-1',
+          eventKind: 'POLL_VOTE',
+          actorWid: 'bob@c.us',
+          actorIdentity: {
+            identityId: 'identity-bob',
+            displayName: 'Bob',
+            wids: ['bob@c.us'],
+            lids: [],
+            aliases: ['bob@c.us']
+          },
+          payload: { version: 1, kind: 'poll_vote', selectedOptions: [] },
+          occurredAt: new Date('2026-06-01T10:03:00.000Z'),
+          removed: true
+        }
+      ],
+      pollState: {
+        votes: [],
+        options: [
+          { id: 'beach', name: 'Beach', ordinal: 1, voteCount: 0, voterWids: [] },
+          { id: 'park', name: 'Park', ordinal: 2, voteCount: 0, voterWids: [] }
+        ],
+        totalVoters: 0,
+        asOf: new Date('2026-06-01T10:04:00.000Z')
+      },
+      objectView: {
+        kind: 'poll',
+        question: 'Where should we meet?',
+        selectableOptionsCount: 1,
+        allowAddOption: false,
+        hideParticipantName: false,
+        totalVoters: 0,
+        asOf: '2026-06-01T10:04:00.000Z',
+        options: [
+          { id: 'beach', name: 'Beach', ordinal: 1, voteCount: 0, voters: [] },
+          { id: 'park', name: 'Park', ordinal: 2, voteCount: 0, voters: [] }
+        ]
+      }
+    });
+    const archive = {
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => [poll])
+    };
+    const service = new ChatArchiveExportService(
+      archive as never,
+      { canReadChat: vi.fn(async () => true) } as never
+    );
+
+    const html = (await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html'
+    })).buffer.toString('utf8');
+    const json = (await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'json'
+    })).buffer.toString('utf8');
+    const text = (await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'txt'
+    })).buffer.toString('utf8');
+
+    expect(html).toContain('Poll · Where should we meet?');
+    expect(html).toContain('Beach</span><strong>0</strong>');
+    expect(html).toContain('Bob voted on:');
+    expect(html).toContain('Bob changed their vote on:');
+    expect(html).toContain('Bob cleared a vote on:');
+    expect(html).toContain('cleared vote');
+    expect(text).toContain('Poll snapshot: 0 voters');
+    expect(text).toContain('*Bob voted on:*\n  > Alice Display: Where should we meet?\n  Beach');
+    expect(text).toContain('*Bob changed their vote on:*\n  > Alice Display: Where should we meet?\n  Park');
+    expect(text).toContain('*Bob cleared a vote on:*\n  > Alice Display: Where should we meet?\n  cleared vote');
+    expect(json).toContain('"kind": "poll"');
+    expect(json).toContain('"sourceWaMsgId": "vote-1"');
+  });
+
+  it('pseudonymizes hidden poll event identifiers in JSON exports', async () => {
+    const serializedSource = 'false_group@g.us_vote_alice@c.us';
+    const poll = message('Private vote', {
+      waMsgId: 'poll-private',
+      authorWid: 'bot@c.us',
+      authorIdentity: {
+        identityId: 'identity-bot',
+        displayName: 'Bot',
+        wids: ['bot@c.us'],
+        lids: [],
+        aliases: ['bot@c.us']
+      },
+      fromMe: true,
+      messageType: 'poll_creation',
+      payload: {
+        version: 1,
+        kind: 'poll',
+        poll: {
+          question: 'Private vote',
+          options: [{ id: 'yes', name: 'Yes', ordinal: 1 }],
+          selectableOptionsCount: 1,
+          allowAddOption: false,
+          hideParticipantName: true
+        }
+      },
+      objectStateEvents: [{
+        id: 'vote-row-alice',
+        sourceWaMsgId: serializedSource,
+        targetWaMsgId: 'poll-private',
+        eventKind: 'POLL_VOTE',
+        actorWid: 'alice@c.us',
+        actorIdentity: {
+          identityId: 'identity-alice',
+          displayName: 'Alice',
+          wids: ['alice@c.us'],
+          lids: [],
+          aliases: ['alice@c.us']
+        },
+        payload: { version: 1, kind: 'poll_vote', selectedOptions: [{ id: 'yes', name: 'Yes', ordinal: 1 }] },
+        occurredAt: new Date('2026-06-01T10:01:00.000Z'),
+        removed: false
+      }],
+      objectView: {
+        kind: 'poll',
+        question: 'Private vote',
+        selectableOptionsCount: 1,
+        allowAddOption: false,
+        hideParticipantName: true,
+        totalVoters: 1,
+        options: [{ id: 'yes', name: 'Yes', ordinal: 1, voteCount: 1, voters: [] }]
+      }
+    });
+    const archive = {
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => [poll])
+    };
+    const service = new ChatArchiveExportService(
+      archive as never,
+      { canReadChat: vi.fn(async () => true) } as never
+    );
+
+    const json = (await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'json'
+    })).buffer.toString('utf8');
+
+    expect(json).toMatch(/"id": "anonymous:[a-f0-9]{64}"/);
+    expect(json).toMatch(/"sourceWaMsgId": "anonymous:[a-f0-9]{64}"/);
+    expect(json.toLowerCase()).not.toContain('alice');
+    expect(json).not.toContain(serializedSource);
+  });
+
+  it('embeds retained media without exposing storage metadata in the visual archive', async () => {
+    const archive = {
+      listChats: vi.fn(async (_input: unknown) => [{
+        chatId: 'group@g.us',
+        chatDisplayName: 'Launch Group',
+        context: 'group',
+        archivedMessageCount: 1,
+        firstMessageAt: messageAt(0),
+        lastMessageAt: messageAt(0),
+        retired: false
+      }]),
+      listMessages: vi.fn(async (_input: unknown) => [message('photo', {
+        messageType: 'image',
+        hasMedia: true,
+        media: [{
+          id: 'media-1',
+          filename: 'false_group@g.us_message.bin',
+          mimeType: 'image/jpeg',
+          sizeBytes: 1024,
+          sha256: 'abc123',
+          retentionClass: 'INDEFINITE',
+          storedAt: messageAt(0),
+          hasBinary: true
+        }, {
+          id: 'media-2',
+          filename: 'voice.ogg',
+          mimeType: 'audio/ogg',
+          sizeBytes: 8,
+          sha256: 'def456',
+          retentionClass: 'INDEFINITE',
+          storedAt: messageAt(0),
+          hasBinary: true
+        }, {
+          id: 'media-3',
+          filename: 'missing.jpg',
+          mimeType: 'image/jpeg',
+          sizeBytes: 2048,
+          sha256: 'ghi789',
+          retentionClass: 'METADATA_ONLY',
+          storedAt: messageAt(0),
+          hasBinary: false
+        }]
+      })]),
+      getMediaDownload: vi.fn(async (mediaId: string) => {
+        if (mediaId === 'media-1') {
+          return {
+            media: {
+              id: 'media-1',
+              filename: 'false_group@g.us_message.bin',
+              mimeType: 'image/jpeg',
+              sizeBytes: 1024,
+              sha256: 'abc123',
+              retentionClass: 'INDEFINITE',
+              storedAt: messageAt(0),
+              hasBinary: true
+            },
+            chatId: 'group@g.us',
+            buffer: Buffer.from('photo')
+          };
+        }
+        if (mediaId === 'media-2') {
+          return {
+            media: {
+              id: 'media-2',
+              filename: 'voice.ogg',
+              mimeType: 'audio/ogg',
+              sizeBytes: 8,
+              sha256: 'def456',
+              retentionClass: 'INDEFINITE',
+              storedAt: messageAt(0),
+              hasBinary: true
+            },
+            chatId: 'group@g.us',
+            buffer: Buffer.from('voice')
+          };
+        }
+        return null;
+      })
+    };
+    const access = { canReadChat: vi.fn(async () => true) };
+    const service = new ChatArchiveExportService(archive as never, access as never);
+
+    const document = await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html'
+    });
+
+    const html = document.buffer.toString('utf8');
+    expect(document.filename).toBe('launch-group-archive.html');
+    expect(document.mimeType).toBe('text/html; charset=utf-8');
+    expect(html).toContain('Media (3)');
+    expect(html).toContain('src="data:image/jpeg;base64,cGhvdG8="');
+    expect(html).toContain('alt="Image"');
+    expect(html).toContain('<audio controls preload="none" src="data:audio/ogg;base64,dm9pY2U=">');
+    expect(html).toContain('Attachment not retained');
+    expect(html).not.toContain('false_group@g.us_message.bin');
+    expect(html).not.toContain('image/jpeg, 1.0 KiB');
+    expect(html).not.toContain('sha256:');
+    expect(html).not.toContain('retention:');
+    expect(html).not.toContain('metadata only');
+    expect(html).not.toContain('/api/v1/chat/archive/media/media-1/download');
+  });
+
+  it('links retained HTML media without reading binaries and escapes every lazy media URL', async () => {
+    const retainedMedia = [{
+      id: 'linked-image',
+      filename: 'picture.jpg',
+      mimeType: 'image/jpeg',
+      sizeBytes: 5,
+      sha256: 'image-hash',
+      retentionClass: 'INDEFINITE',
+      storedAt: messageAt(0),
+      hasBinary: true
+    }, {
+      id: 'linked-video',
+      filename: 'movie.mp4',
+      mimeType: 'video/mp4',
+      sizeBytes: 5,
+      sha256: 'video-hash',
+      retentionClass: 'INDEFINITE',
+      storedAt: messageAt(0),
+      hasBinary: true
+    }, {
+      id: 'linked-audio',
+      filename: 'voice.ogg',
+      mimeType: 'audio/ogg',
+      sizeBytes: 5,
+      sha256: 'audio-hash',
+      retentionClass: 'INDEFINITE',
+      storedAt: messageAt(0),
+      hasBinary: true
+    }, {
+      id: 'linked-document',
+      filename: 'notes.pdf',
+      mimeType: 'application/pdf',
+      sizeBytes: 5,
+      sha256: 'document-hash',
+      retentionClass: 'INDEFINITE',
+      storedAt: messageAt(0),
+      hasBinary: true
+    }, {
+      id: 'linked-svg',
+      filename: 'vector.svg',
+      mimeType: 'image/svg+xml',
+      sizeBytes: 5,
+      sha256: 'svg-hash',
+      retentionClass: 'INDEFINITE',
+      storedAt: messageAt(0),
+      hasBinary: true
+    }];
+    const getMediaDownload = vi.fn();
+    const archive = {
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => [message('linked attachments', {
+        messageType: 'document',
+        hasMedia: true,
+        media: retainedMedia
+      })]),
+      getMediaDownload
+    };
+    const linkedMediaUrlForId = vi.fn((mediaId: string) =>
+      `/archive-media/${mediaId}?runtime=a&note="<linked>"`
+    );
+    const service = new ChatArchiveExportService(
+      archive as never,
+      { canReadChat: vi.fn(async () => true) } as never
+    );
+
+    const html = (await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      linkedMediaUrlForId
+    })).buffer.toString('utf8');
+
+    expect(getMediaDownload).not.toHaveBeenCalled();
+    expect(linkedMediaUrlForId.mock.calls.map((call) => call[0])).toEqual([
+      'linked-image',
+      'linked-video',
+      'linked-audio',
+      'linked-document',
+      'linked-svg'
+    ]);
+    const linkedUrls = retainedMedia.map((media) =>
+      `/archive-media/${media.id}?runtime=a&amp;note=&quot;&lt;linked&gt;&quot;`
+    );
+    expect(html).toContain(`<img loading="lazy" decoding="async" src="${linkedUrls[0]}" alt="picture.jpg">`);
+    expect(html).toContain(`<video controls preload="none" src="${linkedUrls[1]}"></video>`);
+    expect(html).toContain(`<audio controls preload="none" src="${linkedUrls[2]}"></audio>`);
+    expect(html).toContain(`<a href="${linkedUrls[3]}" download="notes.pdf">Download notes.pdf</a>`);
+    expect(html).toContain(`<a href="${linkedUrls[4]}" download="vector.svg">Download vector.svg</a>`);
+    expect(html).not.toContain(`<img loading="lazy" decoding="async" src="${linkedUrls[4]}"`);
+    for (const linkedUrl of linkedUrls) {
+      expect(occurrences(html, linkedUrl)).toBe(1);
+    }
+  });
+
+  it('budgets portable HTML media before reads, favors non-video media, and embeds accepted payloads once', async () => {
+    const video = retainedMedia('budget-video', 'clip.mp4', 'video/mp4', 4);
+    const document = retainedMedia('budget-document', 'notes.pdf', 'application/pdf', 2);
+    const audio = retainedMedia('budget-audio', 'voice.ogg', 'audio/ogg', 2);
+    const image = retainedMedia('budget-image', 'photo.jpg', 'image/jpeg', 3);
+    const oversizedImage = retainedMedia('known-oversized', 'huge.jpg', 'image/jpeg', 20);
+    const unknownSizeImage = { ...retainedMedia('unknown-size', 'unknown.jpg', 'image/jpeg', 1), sizeBytes: null };
+    const downloads = new Map([
+      [image.id, Buffer.from('img')],
+      [audio.id, Buffer.from('au')],
+      [document.id, Buffer.from('do')],
+      [video.id, Buffer.from('vid!')],
+      [oversizedImage.id, Buffer.from('an oversized image')],
+      [unknownSizeImage.id, Buffer.from('unknown size image')]
+    ]);
+    const mediaById = new Map([video, document, audio, image, oversizedImage, unknownSizeImage].map((media) => [media.id, media]));
+    const getMediaDownload = vi.fn(async (mediaId: string) => ({
+      media: mediaById.get(mediaId),
+      chatId: 'group@g.us',
+      buffer: downloads.get(mediaId)
+    }));
+    const archive = {
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => [message('portable attachments', {
+        messageType: 'document',
+        hasMedia: true,
+        // Video comes first to prove selection is based on media priority, not transcript order.
+        media: [video, document, audio, image, oversizedImage, unknownSizeImage]
+      })]),
+      getMediaDownload
+    };
+    const service = new ChatArchiveExportService(
+      archive as never,
+      { canReadChat: vi.fn(async () => true) } as never
+    );
+
+    const html = (await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      maxEmbeddedMediaBytes: 7
+    })).buffer.toString('utf8');
+
+    expect(getMediaDownload.mock.calls.map((call) => call[0])).toEqual([
+      'budget-image',
+      'budget-audio',
+      'budget-document'
+    ]);
+    const acceptedDataUrls = [
+      'data:image/jpeg;base64,aW1n',
+      'data:audio/ogg;base64,YXU=',
+      'data:application/pdf;base64,ZG8='
+    ];
+    for (const dataUrl of acceptedDataUrls) {
+      expect(occurrences(html, dataUrl)).toBe(1);
+    }
+    expect(occurrences(html, 'Attachment retained; omitted from this export to keep it a manageable size.')).toBe(3);
+    expect(html).not.toContain('Attachment not retained.');
+    expect(occurrences(html, 'class="media-conversation-link"')).toBe(6);
+    expect(html).toContain('<div>photo.jpg</div>');
+    expect(html).toContain('<div>voice.ogg</div>');
+  });
+
+  it('deduplicates repeated avatar payloads while retaining accessible profile-picture labels', async () => {
+    const repeatedAvatar = 'data:image/jpeg;base64,c2FtZS1hdmF0YXI=';
+    const archive = {
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => [
+        message('one'),
+        message('two', {
+          authorWid: 'bob@c.us',
+          authorIdentity: {
+            identityId: 'identity-bob',
+            displayName: 'Bob & Co',
+            wids: ['bob@c.us'],
+            lids: [],
+            aliases: ['bob@c.us']
+          }
+        })
+      ]),
+      avatarDataUrlsForMessages: vi.fn(async () => new Map([
+        ['identity-alice', repeatedAvatar],
+        ['identity-bob', repeatedAvatar]
+      ]))
+    };
+    const service = new ChatArchiveExportService(
+      archive as never,
+      { canReadChat: vi.fn(async () => true) } as never
+    );
+
+    const html = (await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html'
+    })).buffer.toString('utf8');
+
+    expect(occurrences(html, repeatedAvatar)).toBe(1);
+    expect(html).toContain('role="img" aria-label="Alice Display profile picture"');
+    expect(html).toContain('role="img" aria-label="Bob &amp; Co profile picture"');
+  });
+
+  it.each([-1, 1.5, Number.MAX_SAFE_INTEGER + 1])(
+    'rejects invalid embedded-media budget %s',
+    async (maxEmbeddedMediaBytes) => {
+      const archive = {
+        listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+        listMessages: vi.fn(async () => [message('one')]),
+        getMediaDownload: vi.fn()
+      };
+      const service = new ChatArchiveExportService(
+        archive as never,
+        { canReadChat: vi.fn(async () => true) } as never
+      );
+
+      await expect(service.exportChat({
+        actorWid: 'member@c.us',
+        chatId: 'group@g.us',
+        format: 'html',
+        maxEmbeddedMediaBytes
+      })).rejects.toThrow('Archive embedded-media maximum size must be a non-negative safe integer.');
+      expect(archive.getMediaDownload).not.toHaveBeenCalled();
+    }
+  );
+
+  it('rejects unreadable chats before rendering export content', async () => {
+    const archive = {
+      listChats: vi.fn(),
+      listMessages: vi.fn()
+    };
+    const access = { canReadChat: vi.fn(async () => false) };
+    const service = new ChatArchiveExportService(archive as never, access as never);
+
+    await expect(service.exportChat({ actorWid: 'member@c.us', chatId: 'secret@g.us' }))
+      .rejects.toThrow('You do not have access to that archived chat.');
+    expect(archive.listMessages).not.toHaveBeenCalled();
+  });
+});
+
+function message(bodyText: string, overrides: Partial<ChatArchiveSearchResult> = {}): ChatArchiveSearchResult {
+  return {
+    searchDocumentId: `search-${bodyText}`,
+    waMessageId: `row-${bodyText}`,
+    waMsgId: `msg-${bodyText}`,
+    chatId: 'group@g.us',
+    chatDisplayName: 'Launch Group',
+    groupId: 'group-1',
+    authorWid: 'alice@c.us',
+    authorIdentity: {
+      identityId: 'identity-alice',
+      displayName: 'Alice Display',
+      wids: ['alice@c.us'],
+      lids: ['alice-device@lid'],
+      aliases: ['alice@c.us', 'alice-device@lid']
+    },
+    fromMe: false,
+    timestamp: messageAt(bodyText === 'one' ? 0 : 1),
+    messageType: 'chat',
+    bodyText,
+    mentions: [],
+    reactions: [],
+    objectStateEvents: [],
+    hasMedia: false,
+    ...overrides
+  };
+}
+
+function messageAt(index: number): Date {
+  return new Date(`2026-06-01T10:0${index}:00.000Z`);
+}
+
+function retainedMedia(
+  id: string,
+  filename: string,
+  mimeType: string,
+  sizeBytes: number
+): NonNullable<ChatArchiveSearchResult['media']>[number] {
+  return {
+    id,
+    filename,
+    mimeType,
+    sizeBytes,
+    sha256: `${id}-hash`,
+    retentionClass: 'INDEFINITE',
+    storedAt: messageAt(0),
+    hasBinary: true
+  };
+}
+
+function occurrences(value: string, needle: string): number {
+  return value.split(needle).length - 1;
+}
+
+function assertStaticHtmlStartingPointControls(html: string): void {
+  assertHashedArchiveEnhancement(html);
+  const inputTags = html.match(/<input\b[^>]*>/gi) ?? [];
+  const radios = inputTags.filter((tag) => htmlAttribute(tag, 'type')?.toLowerCase() === 'radio');
+  const newest = radios.find((tag) => htmlInputAccessibleText(html, tag).includes('newest'));
+  const oldest = radios.find((tag) => htmlInputAccessibleText(html, tag).includes('oldest'));
+
+  expect(htmlText(html)).toMatch(/\bMessage order\b/i);
+  expect(htmlText(html)).toMatch(/\bNewest first\b/i);
+  expect(htmlText(html)).toMatch(/\bOldest first\b/i);
+  expect(newest, 'Expected a radio control named or labelled "Newest messages".').toBeDefined();
+  expect(oldest, 'Expected a radio control named or labelled "Oldest messages".').toBeDefined();
+  expect(htmlAttribute(newest!, 'name')).toBeTruthy();
+  expect(htmlAttribute(oldest!, 'name')).toBe(htmlAttribute(newest!, 'name'));
+  expect(newest).toMatch(/\schecked(?:\s*=\s*(?:"checked"|'checked'|checked))?(?=[\s>])/i);
+  expect(oldest).not.toMatch(/\schecked(?:\s*=\s*(?:"checked"|'checked'|checked))?(?=[\s>])/i);
+}
+
+function assertHashedArchiveEnhancement(html: string): void {
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  expect(scriptMatch, 'Expected one static archive enhancement script.').not.toBeNull();
+  expect(occurrences(html, '<script>')).toBe(1);
+  const script = scriptMatch![1]!;
+  const digest = createHash('sha256').update(script, 'utf8').digest('base64');
+  expect(html).toContain(`script-src 'sha256-${digest}'`);
+  expect(html).toContain("script-src-attr 'none'");
+  expect(html).toContain("connect-src 'none'");
+  expect(script).not.toMatch(/\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|eval|Function|innerHTML|outerHTML|localStorage|sessionStorage)\b/);
+}
+
+function htmlInputAccessibleText(html: string, inputTag: string): string {
+  const parts = [
+    htmlAttribute(inputTag, 'id'),
+    htmlAttribute(inputTag, 'name'),
+    htmlAttribute(inputTag, 'value'),
+    htmlAttribute(inputTag, 'aria-label')
+  ];
+  const inputId = htmlAttribute(inputTag, 'id');
+  if (inputId) {
+    const escapedId = escapeRegExp(inputId);
+    const explicitLabel = html.match(new RegExp(
+      `<label\\b[^>]*\\bfor=(?:"${escapedId}"|'${escapedId}')[^>]*>([\\s\\S]*?)<\\/label>`,
+      'i'
+    ));
+    parts.push(explicitLabel?.[1]);
+  }
+  for (const label of html.matchAll(/<label\b[^>]*>([\s\S]*?)<\/label>/gi)) {
+    if (label[1]?.includes(inputTag)) {
+      parts.push(label[1]);
+    }
+  }
+  return htmlText(parts.filter(Boolean).join(' ')).toLowerCase();
+}
+
+function htmlAttribute(tag: string, name: string): string | undefined {
+  const match = tag.match(new RegExp(
+    `\\b${escapeRegExp(name)}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`,
+    'i'
+  ));
+  return match?.[1] ?? match?.[2] ?? match?.[3];
+}
+
+function htmlText(html: string): string {
+  return html.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function range(start: number, end: number, step = 1): number[] {
+  const values: number[] = [];
+  if (step === 0 || (start < end && step < 0) || (start > end && step > 0)) {
+    throw new Error('Invalid numeric range.');
+  }
+  for (let value = start; step > 0 ? value <= end : value >= end; value += step) {
+    values.push(value);
+  }
+  return values;
+}
+
+async function withArchiveHtmlPage<T>(html: string, run: (page: Page) => Promise<T>): Promise<T> {
+  const { default: puppeteer } = await import('puppeteer');
+  const browser = await puppeteer.launch({
+    headless: true,
+    args: ['--no-sandbox', '--disable-setuid-sandbox'],
+    ...(process.env.PUPPETEER_EXECUTABLE_PATH
+      ? { executablePath: process.env.PUPPETEER_EXECUTABLE_PATH }
+      : {})
+  });
+  try {
+    const page = await browser.newPage();
+    await loadArchiveHtml(page, html);
+    return await run(page);
+  } finally {
+    await browser.close();
+  }
+}
+
+async function loadArchiveHtml(page: Page, html: string): Promise<void> {
+  await page.goto('about:blank');
+  await page.setContent(html, { waitUntil: 'domcontentloaded' });
+}
+
+async function selectArchiveStartingPoint(page: Page, start: 'newest' | 'oldest'): Promise<void> {
+  const selected = await page.evaluate((requestedStart) => {
+    const inputs = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="radio"]'));
+    const input = inputs.find((candidate) => {
+      const labels = Array.from(candidate.labels ?? []).map((label) => label.textContent ?? '').join(' ');
+      const text = [
+        candidate.id,
+        candidate.name,
+        candidate.value,
+        candidate.getAttribute('aria-label') ?? '',
+        labels
+      ].join(' ').toLowerCase();
+      return text.includes(requestedStart);
+    });
+    if (!input) {
+      return false;
+    }
+    input.click();
+    return input.checked;
+  }, start);
+  expect(selected, `Expected to select the archive's ${start} starting point.`).toBe(true);
+}
+
+async function clickVisibleArchiveLink(page: Page, accessibleName: string): Promise<void> {
+  const clicked = await page.evaluate((requestedName) => {
+    const isVisible = (element: Element) => element.getClientRects().length > 0
+      && getComputedStyle(element).visibility !== 'hidden';
+    const needle = requestedName.toLowerCase();
+    const link = Array.from(document.querySelectorAll<HTMLAnchorElement>('a')).find((candidate) => {
+      const text = `${candidate.getAttribute('aria-label') ?? ''} ${candidate.textContent ?? ''}`.toLowerCase();
+      return isVisible(candidate) && text.includes(needle);
+    });
+    if (!link) {
+      return false;
+    }
+    link.click();
+    return true;
+  }, accessibleName);
+  expect(clicked, `Expected a visible archive link matching "${accessibleName}".`).toBe(true);
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+}
+
+async function currentArchivePageEdge(page: Page): Promise<'top' | 'bottom' | 'neither'> {
+  return page.evaluate(() => {
+    const current = Array.from(document.querySelectorAll<HTMLElement>('.archive-message-page'))
+      .find((candidate) => candidate.getClientRects().length > 0);
+    if (!current) return 'neither';
+    const bounds = current.getBoundingClientRect();
+    const header = document.querySelector<HTMLElement>('header');
+    const headerBottom = header && ['sticky', 'fixed'].includes(getComputedStyle(header).position) ? header.getBoundingClientRect().bottom : 0;
+    const topDistance = Math.abs(bounds.top - headerBottom - 8);
+    const bottomDistance = Math.abs(window.innerHeight - bounds.bottom);
+    if (topDistance <= 48) return 'top';
+    if (bottomDistance <= 48) return 'bottom';
+    return 'neither';
+  });
+}
+
+async function currentArchivePanelEdge(page: Page): Promise<'top' | 'bottom' | 'neither'> {
+  return page.evaluate(() => {
+    const panel = document.querySelector<HTMLElement>('#messages-panel');
+    if (!panel) return 'neither';
+    const bounds = panel.getBoundingClientRect();
+    const topDistance = Math.abs(bounds.top);
+    const bottomDistance = Math.abs(window.innerHeight - bounds.bottom);
+    if (topDistance <= 48) return 'top';
+    if (bottomDistance <= 48) return 'bottom';
+    return 'neither';
+  });
+}
+
+async function focusedArchiveMessageText(page: Page): Promise<string | null> {
+  return page.evaluate(() => {
+    const entry = document.activeElement?.closest<HTMLElement>('.archive-timeline-entry');
+    return entry?.querySelector<HTMLElement>('.body')?.textContent?.trim() ?? null;
+  });
+}
+
+async function visibleArchiveMessageTexts(page: Page, prefix: string): Promise<string[]> {
+  return page.evaluate((messagePrefix) => Array.from(document.querySelectorAll<HTMLElement>('.body'))
+    .filter((element) => element.textContent?.trim().startsWith(messagePrefix) && element.getClientRects().length > 0)
+    .map((element) => {
+      const row = element.closest<HTMLElement>('.message-row') ?? element;
+      const bounds = row.getBoundingClientRect();
+      return {
+        text: element.textContent?.trim() ?? '',
+        top: bounds.top,
+        left: bounds.left
+      };
+    })
+    .sort((left, right) => left.top - right.top || left.left - right.left)
+    .map((entry) => entry.text), prefix);
+}
+
+async function visibleArchiveLinkTexts(page: Page, accessibleName: string): Promise<string[]> {
+  return page.evaluate((requestedName) => {
+    const needle = requestedName.toLowerCase();
+    return Array.from(document.querySelectorAll<HTMLAnchorElement>('a'))
+      .filter((link) => link.getClientRects().length > 0)
+      .filter((link) => `${link.getAttribute('aria-label') ?? ''} ${link.textContent ?? ''}`.toLowerCase().includes(needle))
+      .map((link) => link.textContent?.trim() ?? '');
+  }, accessibleName);
+}

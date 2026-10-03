@@ -1,0 +1,3615 @@
+import { EnrollmentStatus } from '@prisma/client';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  ChatArchiveService,
+  mergeNormalizedMessagePayload,
+  type ChatArchiveMediaStore,
+  type ChatArchiveSearchResult
+} from '../src/platform/chatArchive';
+import type { NormalizedMessage, NormalizedMessagePayload, ObjectStateUpdate, PollVoteUpdate } from '../src/platform/transport/transportTypes';
+import { IdentityAddressTestDouble } from './identityAddressTestDouble';
+
+describe('ChatArchiveService', () => {
+  it('skips bot, command, and unmanaged group messages by default', async () => {
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          chatId: 'group@g.us',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          communityMetadata: null,
+          scopes: [{ scopeId: 'scope-1' }]
+        }))
+      }
+    } as never);
+
+    await expect(service.archiveMessageIfEligible(
+      message({ fromMe: true, body: 'hello' }),
+      { scopeIds: ['scope-1'], scopePolicies: { 'scope-1': {} } }
+    ))
+      .resolves.toMatchObject({ archived: false, reason: 'bot-message' });
+    await expect(service.archiveMessageIfEligible(
+      message({ body: '/help' }),
+      { scopeIds: ['scope-1'], scopePolicies: { 'scope-1': {} } }
+    ))
+      .resolves.toMatchObject({ archived: false, reason: 'command-message' });
+    const unmanagedService = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      groupRegistry: {
+        findUnique: vi.fn(async () => null)
+      }
+    } as never);
+    await expect(unmanagedService.archiveMessageIfEligible(message({ body: 'hello' }), { scopeIds: ['scope-1'] }))
+      .resolves.toMatchObject({ archived: false, reason: 'unmanaged-group' });
+  });
+
+  it('retains technical rows in the ledger while projecting semantic system activity', async () => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          chatId: 'group@g.us',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          communityMetadata: null,
+          scopes: [{ scopeId: 'scope-1' }]
+        }))
+      },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot');
+    const policy = {
+      scopeIds: ['scope-1'],
+      scopePolicies: {
+        'scope-1': {
+          includeBotMessages: true
+        }
+      }
+    };
+
+    await expect(service.archiveMessageIfEligible(message({
+      id: 'e2e-msg',
+      type: 'e2e_notification',
+      body: ''
+    }), policy)).resolves.toMatchObject({ archived: true });
+    await expect(service.archiveMessageIfEligible(message({
+      id: 'disappearing-msg',
+      type: 'disappearing_messages',
+      body: 'Disappearing messages were turned off'
+    }), policy)).resolves.toMatchObject({ archived: true });
+    await expect(service.archiveMessageIfEligible(message({
+      id: 'protocol-msg',
+      type: 'protocol',
+      fromMe: true,
+      body: ''
+    }), policy)).resolves.toMatchObject({ archived: true });
+
+    expect(tx.waMessage.upsert).toHaveBeenCalledTimes(3);
+    expect(tx.waMessageSearchDocument.upsert).toHaveBeenCalledTimes(1);
+    expect(tx.waMessageSearchDocument.deleteMany).toHaveBeenCalledTimes(2);
+    expect(tx.waMessage.upsert).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      create: expect.objectContaining({ archiveDisposition: 'technical_hidden' })
+    }));
+    expect(tx.waMessage.upsert).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      create: expect.objectContaining({ archiveDisposition: 'semantic_system' })
+    }));
+    expect(tx.waMessage.upsert).toHaveBeenNthCalledWith(3, expect.objectContaining({
+      create: expect.objectContaining({ archiveDisposition: 'technical_hidden' })
+    }));
+  });
+
+  it('quarantines an opaque provider object without downloading media or losing provenance', async () => {
+    const tx = transactionHarness();
+    const downloadMedia = vi.fn(async () => ({
+      buffer: Buffer.from('private-provider-bytes'),
+      mimeType: 'application/octet-stream'
+    }));
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+
+    await expect(service.archiveMessage(message({
+      id: 'opaque-object',
+      type: 'unknown',
+      body: '',
+      hasMedia: true,
+      archive: {
+        version: 1,
+        disposition: 'unsupported_diagnostic',
+        reason: 'opaque_provider_object',
+        providerId: 'whatsmeow',
+        observationKind: 'content',
+        sourceEventId: 'event:opaque-object',
+        detectedObjectTypes: ['requestPhoneNumberMessage']
+      }
+    }), { groupId: 'group-1', downloadMedia })).resolves.toMatchObject({
+      archived: true,
+      archiveDisposition: 'unsupported_diagnostic'
+    });
+
+    expect(downloadMedia).not.toHaveBeenCalled();
+    expect(tx.waMessageSearchDocument.upsert).not.toHaveBeenCalled();
+    expect(tx.waMessageSearchDocument.deleteMany).toHaveBeenCalledWith({
+      where: { waMessageId: 'wa-message-row-1', redactedAt: null }
+    });
+    expect(tx.waMessage.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({
+        archiveDisposition: 'unsupported_diagnostic',
+        archiveDiagnosticType: 'opaque_provider_object',
+        transportProviderId: 'whatsmeow',
+        archiveObservationKind: 'content',
+        archiveSourceEventId: 'event:opaque-object',
+        archiveDetectedObjectTypes: ['requestPhoneNumberMessage']
+      })
+    }));
+  });
+
+  it('archives a literal declared [text] body without rewriting it', async () => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+
+    await expect(service.archiveMessage(message({
+      id: 'literal-token',
+      body: '[text]'
+    }), { groupId: 'group-1' })).resolves.toMatchObject({ archived: true });
+
+    expect(tx.waMessageSearchDocument.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ bodyText: '[text]', bodyLength: 6 }),
+      update: expect.objectContaining({ bodyText: '[text]', bodyLength: 6 })
+    }));
+  });
+
+  it('enriches an empty archived observation when decoded content arrives later', async () => {
+    const tx = transactionHarness();
+    tx.waMessage.findUnique.mockResolvedValue({
+      chatId: 'group@g.us',
+      authorWid: 'alice@c.us',
+      fromMe: false,
+      timestamp: new Date('2026-06-12T10:00:00.000Z'),
+      messageType: 'chat',
+      payloadJson: null,
+      hasMedia: false,
+      searchDocument: {
+        bodyText: '',
+        language: null,
+        expiresAt: null
+      },
+      reply: null
+    });
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+
+    await expect(service.archiveMessage(message({
+      id: 'duplicate-1',
+      body: 'decoded message'
+    }), { groupId: 'group-1' })).resolves.toMatchObject({ archived: true });
+
+    expect(tx.waMessage.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      update: expect.objectContaining({
+        messageType: 'chat',
+        bodyHash: expect.any(String)
+      })
+    }));
+    expect(tx.waMessageSearchDocument.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      update: expect.objectContaining({
+        bodyText: 'decoded message',
+        bodyLength: 15,
+        messageType: 'chat'
+      })
+    }));
+    const searchDocumentUpsertCalls = tx.waMessageSearchDocument.upsert.mock.calls as unknown as Array<[
+      { create?: Record<string, unknown>; update?: Record<string, unknown> }
+    ]>;
+    const searchDocumentUpsert = searchDocumentUpsertCalls[0]?.[0];
+    expect(searchDocumentUpsert?.create).toMatchObject({
+      paginationTimestamp: new Date('2026-06-12T10:00:00.000Z')
+    });
+    expect(searchDocumentUpsert?.update).not.toHaveProperty('firstArchivedAt');
+    expect(searchDocumentUpsert?.update).not.toHaveProperty('paginationTimestamp');
+  });
+
+  it('does not let history replay restore explicitly redacted archive content', async () => {
+    const tx = transactionHarness();
+    tx.waMessage.findUnique.mockResolvedValue({
+      chatId: 'group@g.us',
+      authorWid: 'alice@c.us',
+      fromMe: false,
+      timestamp: new Date('2026-06-12T10:00:00.000Z'),
+      messageType: 'poll',
+      payloadJson: null,
+      hasMedia: false,
+      searchDocument: {
+        bodyText: '',
+        searchText: '',
+        language: null,
+        expiresAt: new Date('2026-06-12T11:00:00.000Z'),
+        redactedAt: new Date('2026-06-12T11:00:00.000Z')
+      },
+      reply: null
+    });
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+
+    await expect(service.archiveMessage(message({
+      id: 'redacted-poll',
+      type: 'poll',
+      body: 'Sensitive poll recovered from history'
+    }), { groupId: 'group-1' })).resolves.toEqual({
+      archived: false,
+      reason: 'redacted-message',
+      chatId: 'group@g.us'
+    });
+
+    expect(tx.waMessage.upsert).not.toHaveBeenCalled();
+    expect(tx.waMessageSearchDocument.upsert).not.toHaveBeenCalled();
+  });
+
+  it('merges complementary canonical payload fields and semantic search text', async () => {
+    const tx = transactionHarness();
+    tx.waMessage.findUnique.mockResolvedValue({
+      chatId: 'group@g.us',
+      authorWid: 'alice@c.us',
+      fromMe: false,
+      timestamp: new Date('2026-06-12T10:00:00.000Z'),
+      messageType: 'event',
+      payloadJson: {
+        version: 1,
+        kind: 'event',
+        event: {
+          title: 'Community walk',
+          startsAt: '2026-06-13T09:00:00.000Z',
+          cancelled: false,
+          extraGuestsAllowed: false
+        }
+      },
+      hasMedia: false,
+      searchDocument: {
+        bodyText: 'Community walk',
+        searchText: 'Community walk 2026-06-13T09:00:00.000Z',
+        language: null,
+        expiresAt: null,
+        redactedAt: null
+      },
+      reply: null
+    });
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+
+    await service.archiveMessage(message({
+      id: 'event-complementary',
+      type: 'event',
+      body: 'Community walk',
+      payload: {
+        version: 1,
+        kind: 'event',
+        event: {
+          title: 'Community walk',
+          description: 'Meet by the river',
+          location: { name: 'Riverside' },
+          cancelled: false,
+          extraGuestsAllowed: true
+        }
+      }
+    }), { groupId: 'group-1' });
+
+    expect(tx.waMessage.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      update: expect.objectContaining({
+        payloadJson: expect.objectContaining({
+          event: expect.objectContaining({
+            startsAt: '2026-06-13T09:00:00.000Z',
+            description: 'Meet by the river',
+            location: { name: 'Riverside' },
+            extraGuestsAllowed: true
+          })
+        })
+      })
+    }));
+    expect(tx.waMessageSearchDocument.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      update: expect.objectContaining({
+        searchText: expect.stringContaining('Meet by the river')
+      })
+    }));
+  });
+
+  it('converges on the richer canonical payload regardless of observation order', () => {
+    const cases: Array<{
+      partial: NormalizedMessagePayload;
+      rich: NormalizedMessagePayload;
+    }> = [{
+      partial: {
+        version: 1,
+        kind: 'poll',
+        poll: {
+          question: 'Lunch?',
+          options: [{ id: 'soup', name: 'Soup', ordinal: 1 }],
+          selectableOptionsCount: 1,
+          allowAddOption: false,
+          hideParticipantName: false
+        }
+      },
+      rich: {
+        version: 1,
+        kind: 'poll',
+        poll: {
+          question: 'Where should we have lunch?',
+          options: [
+            { id: 'soup', name: 'Soup', ordinal: 1 },
+            { id: 'salad', name: 'Salad', ordinal: 2 }
+          ],
+          selectableOptionsCount: 2,
+          endsAt: '2026-06-13T12:00:00.000Z',
+          pollType: 'multiple_choice',
+          allowAddOption: true,
+          hideParticipantName: true
+        }
+      }
+    }, {
+      partial: {
+        version: 1,
+        kind: 'event',
+        event: {
+          title: 'Walk',
+          cancelled: false,
+          extraGuestsAllowed: false
+        }
+      },
+      rich: {
+        version: 1,
+        kind: 'event',
+        event: {
+          title: 'Community walk',
+          description: 'Meet beside the river',
+          startsAt: '2026-06-13T09:00:00.000Z',
+          endsAt: '2026-06-13T11:00:00.000Z',
+          location: { latitude: 38.7, longitude: -9.1, name: 'Riverside' },
+          joinLink: 'https://example.test/walk',
+          cancelled: true,
+          extraGuestsAllowed: true,
+          reminderOffsetSeconds: 900
+        }
+      }
+    }, {
+      partial: {
+        version: 1,
+        kind: 'location',
+        location: { latitude: 38.7, longitude: -9.1, live: true }
+      },
+      rich: {
+        version: 1,
+        kind: 'location',
+        location: {
+          latitude: 38.7,
+          longitude: -9.1,
+          name: 'Riverside meeting point',
+          address: '1 River Road',
+          accuracyMeters: 4,
+          speedMetersPerSecond: 1.5,
+          live: true,
+          sequenceNumber: 8
+        }
+      }
+    }, {
+      partial: {
+        version: 1,
+        kind: 'contacts',
+        contacts: [{
+          displayName: 'Support',
+          phones: ['+351111111111'],
+          vcard: 'BEGIN:VCARD\nEND:VCARD',
+          selfContact: false
+        }]
+      },
+      rich: {
+        version: 1,
+        kind: 'contacts',
+        contacts: [{
+          displayName: 'Community Support',
+          phones: ['+351111111111', '+351222222222'],
+          vcard: 'BEGIN:VCARD\nFN:Community Support\nTEL:+351111111111\nEND:VCARD',
+          selfContact: true
+        }]
+      }
+    }, {
+      partial: {
+        version: 1,
+        kind: 'interactive_response',
+        response: { controlType: 'button', selectedLabel: 'Yes' }
+      },
+      rich: {
+        version: 1,
+        kind: 'interactive_response',
+        response: {
+          controlType: 'button',
+          selectedId: 'confirm-yes',
+          selectedLabel: 'Yes, confirm',
+          selectedIndex: 1
+        }
+      }
+    }];
+
+    for (const { partial, rich } of cases) {
+      expect(mergeNormalizedMessagePayload(partial, rich)).toEqual(rich);
+      expect(mergeNormalizedMessagePayload(rich, partial)).toEqual(rich);
+    }
+  });
+
+  it('replaces synthetic migrated poll option ids when replay supplies canonical ids', async () => {
+    const tx = transactionHarness();
+    tx.waMessage.findUnique.mockResolvedValue({
+      chatId: 'group@g.us',
+      authorWid: 'alice@c.us',
+      fromMe: false,
+      timestamp: new Date('2026-06-12T10:00:00.000Z'),
+      messageType: 'poll',
+      payloadJson: {
+        version: 1,
+        kind: 'poll',
+        poll: {
+          question: 'Lunch?',
+          options: [{ id: 'legacy:1', name: 'Soup', ordinal: 1 }],
+          selectableOptionsCount: 1,
+          allowAddOption: false,
+          hideParticipantName: false
+        }
+      },
+      hasMedia: false,
+      searchDocument: {
+        bodyText: 'Lunch?',
+        searchText: 'Lunch?\nSoup',
+        language: null,
+        expiresAt: null,
+        redactedAt: null
+      },
+      reply: null
+    });
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+
+    await service.archiveMessage(message({
+      id: 'poll-replay',
+      type: 'poll',
+      body: 'Lunch?',
+      payload: {
+        version: 1,
+        kind: 'poll',
+        poll: {
+          question: 'Lunch?',
+          options: [{ id: 'sha256:soup', name: 'Soup', ordinal: 1 }],
+          selectableOptionsCount: 0,
+          allowAddOption: false,
+          hideParticipantName: false
+        }
+      }
+    }), { groupId: 'group-1' });
+
+    expect(tx.waMessage.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      update: expect.objectContaining({
+        payloadJson: expect.objectContaining({
+          poll: expect.objectContaining({
+            options: [{ id: 'sha256:soup', name: 'Soup', ordinal: 1 }],
+            selectableOptionsCount: 0
+          })
+        })
+      })
+    }));
+  });
+
+  it('preserves distinct same-name contacts unless a phone or vCard identity overlaps', async () => {
+    const tx = transactionHarness();
+    tx.waMessage.findUnique.mockResolvedValue({
+      chatId: 'group@g.us',
+      authorWid: 'alice@c.us',
+      fromMe: false,
+      timestamp: new Date('2026-06-12T10:00:00.000Z'),
+      messageType: 'multi_vcard',
+      payloadJson: {
+        version: 1,
+        kind: 'contacts',
+        contacts: [{
+          displayName: 'Support',
+          phones: ['+351111111111'],
+          vcard: 'BEGIN:VCARD\nUID:first\nEND:VCARD',
+          selfContact: false
+        }]
+      },
+      hasMedia: false,
+      searchDocument: {
+        bodyText: 'Support',
+        searchText: 'Support +351111111111',
+        language: null,
+        expiresAt: null,
+        redactedAt: null
+      },
+      reply: null
+    });
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+
+    await service.archiveMessage(message({
+      id: 'contacts-replay',
+      type: 'multi_vcard',
+      body: 'Support',
+      payload: {
+        version: 1,
+        kind: 'contacts',
+        contacts: [{
+          displayName: 'Support',
+          phones: ['+351222222222'],
+          vcard: 'BEGIN:VCARD\nUID:second\nEND:VCARD',
+          selfContact: false
+        }]
+      }
+    }), { groupId: 'group-1' });
+
+    expect(tx.waMessage.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      update: expect.objectContaining({
+        payloadJson: expect.objectContaining({
+          contacts: [
+            expect.objectContaining({ phones: ['+351111111111'] }),
+            expect.objectContaining({ phones: ['+351222222222'] })
+          ]
+        })
+      })
+    }));
+  });
+
+  it('archives an empty protocol observation without degrading decoded archive content', async () => {
+    const tx = transactionHarness();
+    tx.waMessage.findUnique.mockResolvedValue({
+      chatId: 'group@g.us',
+      authorWid: 'bot@c.us',
+      fromMe: true,
+      timestamp: new Date('2026-06-12T10:00:00.000Z'),
+      messageType: 'chat',
+      payloadJson: { source: 'outbound' },
+      hasMedia: false,
+      searchDocument: {
+        bodyText: 'weather report',
+        language: 'pt-PT',
+        expiresAt: null
+      },
+      reply: {
+        targetWaMsgId: 'question-1',
+        targetAuthorWid: 'alice@c.us',
+        targetMessageType: 'chat',
+        targetBodyText: 'weather?',
+        targetHasMedia: false
+      }
+    });
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+
+    await expect(service.archiveMessage(message({
+      id: 'duplicate-2',
+      authorWid: 'bot@c.us',
+      senderWid: 'bot@c.us',
+      fromMe: true,
+      type: 'protocol',
+      body: ''
+    }), { groupId: 'group-1' })).resolves.toMatchObject({ archived: true });
+
+    expect(tx.waMessage.upsert).toHaveBeenCalledOnce();
+    expect(tx.waMessageSearchDocument.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      update: expect.objectContaining({ bodyText: 'weather report' })
+    }));
+    expect(tx.waMessageReply.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('archives private chats by default without manual scope bindings', async () => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+
+    await expect(service.archiveMessageIfEligible(message({
+      context: 'private',
+      chatId: 'alice@c.us',
+      senderDisplayName: 'Alice Example',
+      body: 'hello from dm'
+    }))).resolves.toMatchObject({
+      archived: true,
+      chatId: 'alice@c.us',
+      scopeIds: []
+    });
+    expect(tx.waChat.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { runtimeBindingId_chatId: { runtimeBindingId: 'test-bot', chatId: 'alice@c.us' } },
+      create: expect.objectContaining({
+        context: 'PRIVATE',
+        displayName: 'Alice Example'
+      })
+    }));
+  });
+
+  it('always archives the bot side of enabled private conversations', async () => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+
+    await expect(service.archiveMessageIfEligible(message({
+      context: 'private',
+      chatId: 'alice@c.us',
+      authorWid: 'bot@c.us',
+      senderWid: 'bot@c.us',
+      fromMe: true,
+      body: 'hello from the bot'
+    }), {
+      archivePrivateChats: true,
+      scopePolicies: {}
+    })).resolves.toMatchObject({
+      archived: true,
+      chatId: 'alice@c.us'
+    });
+  });
+
+  it('skips private chats when private capture is explicitly disabled', async () => {
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },} as never);
+
+    await expect(service.archiveMessageIfEligible(
+      message({ context: 'private', chatId: 'user@c.us', body: 'hello' }),
+      { archivePrivateChats: false }
+    ))
+      .resolves.toMatchObject({ archived: false, reason: 'private-chat' });
+  });
+
+  it('requires chat archive policy to be bound to a matching scope', async () => {
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          chatId: 'group@g.us',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          communityMetadata: null,
+          scopes: [{ scopeId: 'scope-1' }]
+        }))
+      },
+      scope: {
+        findFirst: vi.fn(async () => null)
+      }
+    } as never);
+
+    await expect(service.archiveMessageIfEligible(message({ body: 'hello' }), { archiveAllManagedGroups: false }))
+      .resolves.toMatchObject({ archived: false, reason: 'unbound-scope' });
+    await expect(service.archiveMessageIfEligible(message({ body: 'hello' }), { archiveAllManagedGroups: false, scopeIds: ['scope-2'] }))
+      .resolves.toMatchObject({ archived: false, reason: 'unbound-scope' });
+  });
+
+  it('skips CommunityRootGroup archive capture', async () => {
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'community-root',
+          chatId: 'community@g.us',
+          displayName: 'Launch Community',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          communityMetadata: {
+            linkedParentChatId: null,
+            isCommunity: true
+          },
+          scopes: [{ scopeId: 'scope-1' }]
+        }))
+      }
+    } as never);
+
+    await expect(service.archiveMessageIfEligible(message({
+      chatId: 'community@g.us',
+      body: 'root container message'
+    }), { scopeIds: ['scope-1'] }))
+      .resolves.toMatchObject({ archived: false, reason: 'community-root-group' });
+  });
+
+  it('archives enrolled managed group messages by default without manual scope bindings', async () => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          chatId: 'group@g.us',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          communityMetadata: null,
+          scopes: []
+        }))
+      },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+
+    await expect(service.archiveMessageIfEligible(message({ body: 'hello automatic archive' })))
+      .resolves.toMatchObject({ archived: true, groupId: 'group-1', scopeIds: [] });
+    expect(tx.waMessage.upsert).toHaveBeenCalledTimes(1);
+  });
+
+  it('remembers managed group display names when archiving', async () => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          chatId: 'group@g.us',
+          displayName: 'Launch Group',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          communityMetadata: null,
+          scopes: []
+        }))
+      },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+
+    await expect(service.archiveMessageIfEligible(message({ body: 'hello automatic archive' })))
+      .resolves.toMatchObject({ archived: true, groupId: 'group-1' });
+    expect(tx.waChat.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ displayName: 'Launch Group' }),
+      update: expect.objectContaining({ displayName: 'Launch Group' })
+    }));
+  });
+
+  it('requires enrolled managed groups and scopes as invariants', async () => {
+    const unmanagedService = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          chatId: 'group@g.us',
+          enrollmentStatus: EnrollmentStatus.DISCOVERED,
+          communityMetadata: null,
+          scopes: [{ scopeId: 'scope-1' }]
+        }))
+      }
+    } as never);
+
+    await expect(unmanagedService.archiveMessageIfEligible(message({ body: 'hello' }), {
+      scopeIds: ['scope-1']
+    })).resolves.toMatchObject({ archived: false, reason: 'unmanaged-group' });
+
+    const unscopedService = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          chatId: 'group@g.us',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          communityMetadata: null,
+          scopes: []
+        }))
+      }
+    } as never);
+
+    await expect(unscopedService.archiveMessageIfEligible(message({ body: 'hello' }), {
+      archiveAllManagedGroups: false,
+      scopeIds: ['scope-1']
+    })).resolves.toMatchObject({ archived: false, reason: 'unmanaged-group' });
+  });
+
+  it('archives eligible group messages with searchable text, retention, and mentions', async () => {
+    const tx = transactionHarness();
+    const groupRegistryFindUnique = vi.fn(async () => ({
+      id: 'group-1',
+      chatId: 'group@g.us',
+      enrollmentStatus: EnrollmentStatus.ENROLLED,
+      communityMetadata: null,
+      scopes: [{ scopeId: 'scope-1' }]
+    }));
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      groupRegistry: { findUnique: groupRegistryFindUnique },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+
+    const result = await service.archiveMessageIfEligible(
+      message({
+        body: '  hello   archive  ',
+        mentions: [
+          { wid: 'alice@c.us', token: '@alice' },
+          { wid: 'alice@c.us', token: '@alice' },
+          { wid: 'bob@c.us', token: '@bob' }
+        ]
+      }),
+      { scopeIds: ['scope-1'], retentionDays: 7 }
+    );
+
+    expect(result).toMatchObject({
+      archived: true,
+      waMessageId: 'wa-message-row-1',
+      searchDocumentId: 'search-doc-1',
+      chatId: 'group@g.us',
+      groupId: 'group-1',
+      scopeIds: ['scope-1']
+    });
+    expect(tx.waChat.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { runtimeBindingId_chatId: { runtimeBindingId: 'test-bot', chatId: 'group@g.us' } },
+      create: expect.objectContaining({
+        runtimeBindingId: 'test-bot',
+        chatId: 'group@g.us',
+        groupId: 'group-1',
+        lastMessageAt: new Date('2026-06-12T10:00:00.000Z')
+      })
+    }));
+    expect(tx.waMessage.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({
+        runtimeBindingId: 'test-bot',
+        waMsgId: 'msg-1',
+        bodyHash: expect.stringMatching(/^[a-f0-9]{64}$/)
+      })
+    }));
+    expect(tx.waMessageSearchDocument.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({
+        waMessageId: 'wa-message-row-1',
+        runtimeBindingId: 'test-bot',
+        bodyText: '  hello   archive  ',
+        bodyLength: 19,
+        expiresAt: new Date('2026-06-19T10:00:00.000Z')
+      })
+    }));
+    expect(tx.waMessageMention.createMany).toHaveBeenCalledWith({
+      data: [
+        {
+          searchDocumentId: 'search-doc-1',
+          mentionedWid: 'alice@c.us',
+          token: '@alice',
+          startOffset: null,
+          length: null,
+          ordinal: 0
+        },
+        {
+          searchDocumentId: 'search-doc-1',
+          mentionedWid: 'bob@c.us',
+          token: '@bob',
+          startOffset: null,
+          length: null,
+          ordinal: 1
+        }
+      ],
+      skipDuplicates: false
+    });
+    expect(tx.waMessageMedia.findMany).not.toHaveBeenCalled();
+    expect(tx.waMessageMedia.deleteMany).not.toHaveBeenCalled();
+    expect(tx.waMessageMedia.create).not.toHaveBeenCalled();
+  });
+
+  it('keeps display text concise while indexing structured object semantics', async () => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+
+    await service.archiveMessage(message({
+      type: 'poll_creation',
+      body: 'Dinner?',
+      payload: {
+        version: 1,
+        kind: 'poll',
+        poll: {
+          question: 'Dinner?',
+          options: [
+            { id: 'ramen', name: 'Ramen', ordinal: 1 },
+            { id: 'sushi', name: 'Sushi', ordinal: 2 }
+          ],
+          selectableOptionsCount: 1,
+          allowAddOption: false,
+          hideParticipantName: false
+        }
+      }
+    }), { groupId: 'group-1' });
+
+    expect(tx.waMessageSearchDocument.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({
+        bodyText: 'Dinner?',
+        searchText: 'Dinner?\nRamen\nSushi'
+      }),
+      update: expect.objectContaining({
+        bodyText: 'Dinner?',
+        searchText: 'Dinner?\nRamen\nSushi'
+      })
+    }));
+  });
+
+  it('stores replies and reactions as transcript semantics instead of pseudo-message text', async () => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          chatId: 'group@g.us',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          communityMetadata: null,
+          scopes: [{ scopeId: 'scope-1' }]
+        }))
+      },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+
+    await service.archiveMessageIfEligible(message({
+      id: 'reply-1',
+      body: 'Praia da Califórnia em Sesimbra',
+      replyTo: {
+        messageId: 'question-1',
+        snapshot: {
+          authorWid: 'diogo@c.us',
+          type: 'chat',
+          body: 'Isso é em que praia mesmo?',
+          hasMedia: false
+        }
+      }
+    }), { scopeIds: ['scope-1'] });
+
+    expect(tx.waMessageReply.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({
+        targetWaMsgId: 'question-1',
+        targetAuthorWid: 'diogo@c.us',
+        targetBodyText: 'Isso é em que praia mesmo?'
+      })
+    }));
+
+    const reaction = await service.archiveMessageIfEligible(message({
+      id: 'reaction-1',
+      type: 'reaction',
+      body: '',
+      reaction: {
+        targetMessageId: 'reply-1',
+        emoji: '👍',
+        removed: false
+      }
+    }), { scopeIds: ['scope-1'] });
+
+    expect(reaction).toMatchObject({ archived: true, waMessageId: 'wa-message-row-1' });
+    expect(reaction).not.toHaveProperty('searchDocumentId');
+    expect(tx.waMessageReaction.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        targetWaMsgId: 'reply-1',
+        reactorWid: 'alice@c.us',
+        emoji: '👍'
+      })
+    }));
+    expect(tx.waMessageSearchDocument.deleteMany).toHaveBeenCalledWith({
+      where: { waMessageId: 'wa-message-row-1' }
+    });
+  });
+
+  it('does not downgrade retained media when replay can recover only metadata', async () => {
+    const tx = transactionHarness();
+    tx.waMessageMedia.findMany.mockResolvedValueOnce([{ storageKey: 'test-bot/existing.bin' }] as never);
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          chatId: 'group@g.us',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          communityMetadata: null,
+          scopes: [{ scopeId: 'scope-1' }]
+        }))
+      },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', {
+      runtimeBindingId: 'test-bot',
+      mediaStore: {
+        write: vi.fn(),
+        read: vi.fn(),
+        delete: vi.fn()
+      }
+    });
+
+    await service.archiveMessageIfEligible(message({
+      id: 'image-1',
+      type: 'image',
+      body: 'porque a rocha tem este aspeto',
+      hasMedia: true,
+      media: { mimeType: 'image/jpeg' }
+    }), { scopeIds: ['scope-1'] }, {
+      downloadMedia: vi.fn(async () => null)
+    });
+
+    expect(tx.waMessageMedia.deleteMany).not.toHaveBeenCalled();
+    expect(tx.waMessageMedia.create).not.toHaveBeenCalled();
+  });
+
+  it('archives media-only messages with conservative binary retention defaults', async () => {
+    const tx = transactionHarness();
+    const mediaStore = {
+      write: vi.fn(async ({ mediaId }: { mediaId: string }) => `test-bot/${mediaId}.bin`),
+      read: vi.fn(),
+      delete: vi.fn()
+    };
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          chatId: 'group@g.us',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          communityMetadata: null,
+          scopes: [{ scopeId: 'scope-1' }]
+        }))
+      },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { mediaStore, runtimeBindingId: 'test-bot' });
+
+    const smallDownload = vi.fn(async () => ({
+      filename: 'photo.jpg',
+      mimeType: 'image/jpeg',
+      buffer: Buffer.alloc(1024)
+    }));
+    await expect(service.archiveMessageIfEligible(message({
+      id: 'small-media',
+      type: 'image',
+      body: '',
+      hasMedia: true,
+      media: { filename: 'photo.jpg', mimeType: 'image/jpeg' }
+    }), { scopeIds: ['scope-1'] }, { downloadMedia: smallDownload }))
+      .resolves.toMatchObject({ archived: true });
+
+    const smallCreate = lastMediaCreate(tx);
+    expect(smallCreate).toMatchObject({
+      filename: 'photo.jpg',
+      mimeType: 'image/jpeg',
+      sizeBytes: 1024,
+      retentionClass: 'INDEFINITE'
+    });
+    expect(smallCreate.expiresAt).toBeNull();
+    expect(smallCreate.storageKey).toMatch(/^test-bot\//);
+
+    const bulkyDownload = vi.fn(async () => ({
+      filename: 'clip.mp4',
+      mimeType: 'video/mp4',
+      buffer: Buffer.alloc(6 * 1024 * 1024)
+    }));
+    await expect(service.archiveMessageIfEligible(message({
+      id: 'bulky-media',
+      type: 'video',
+      body: '',
+      hasMedia: true,
+      media: { filename: 'clip.mp4', mimeType: 'video/mp4' }
+    }), { scopeIds: ['scope-1'] }, { downloadMedia: bulkyDownload }))
+      .resolves.toMatchObject({ archived: true });
+    expect(lastMediaCreate(tx)).toMatchObject({
+      filename: 'clip.mp4',
+      mimeType: 'video/mp4',
+      sizeBytes: 6 * 1024 * 1024,
+      retentionClass: 'BULKY_90_DAYS',
+      expiresAt: new Date('2026-09-10T10:00:00.000Z')
+    });
+
+    const oversizedDownload = vi.fn();
+    await expect(service.archiveMessageIfEligible(message({
+      id: 'oversized-media',
+      type: 'document',
+      body: '',
+      hasMedia: true,
+      media: { filename: 'backup.zip', mimeType: 'application/zip', sizeBytes: 26 * 1024 * 1024 }
+    }), { scopeIds: ['scope-1'] }, { downloadMedia: oversizedDownload }))
+      .resolves.toMatchObject({ archived: true });
+    expect(oversizedDownload).not.toHaveBeenCalled();
+    expect(lastMediaCreate(tx)).toMatchObject({
+      filename: 'backup.zip',
+      mimeType: 'application/zip',
+      sizeBytes: 26 * 1024 * 1024,
+      retentionClass: 'METADATA_ONLY',
+      storageKey: null,
+      expiresAt: null
+    });
+  });
+
+  it('applies include flags only from the matched scope policy', async () => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          chatId: 'group@g.us',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          communityMetadata: null,
+          scopes: [{ scopeId: 'scope-1' }]
+        }))
+      },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot');
+
+    await expect(service.archiveMessageIfEligible(message({ body: '/deploy' }), {
+      scopeIds: ['scope-1'],
+      scopePolicies: {
+        'scope-2': { includeCommands: true }
+      }
+    })).resolves.toMatchObject({ archived: false, reason: 'command-message' });
+
+    await expect(service.archiveMessageIfEligible(message({ body: '/deploy' }), {
+      scopeIds: ['scope-1'],
+      scopePolicies: {
+        'scope-1': { includeCommands: true }
+      }
+    })).resolves.toMatchObject({ archived: true, scopeIds: ['scope-1'] });
+  });
+
+  it('archives group messages when policy is bound to an inherited parent scope', async () => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          chatId: 'group@g.us',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          communityMetadata: null,
+          scopes: [{ scopeId: 'scope-child' }]
+        }))
+      },
+      scope: {
+        findFirst: vi.fn(async ({ where }: { where: { id: string } }) => {
+          if (where.id === 'scope-child') {
+            return { id: 'scope-child', parentScopeId: 'scope-global' };
+          }
+          if (where.id === 'scope-global') {
+            return { id: 'scope-global', parentScopeId: null };
+          }
+          return null;
+        })
+      },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never);
+
+    await expect(service.archiveMessageIfEligible(message({ body: 'hello' }), {
+      scopeIds: ['scope-global']
+    })).resolves.toMatchObject({
+      archived: true,
+      groupId: 'group-1',
+      scopeIds: ['scope-global', 'scope-child']
+    });
+  });
+
+  it('replays recent eligible chat history from the transport archive window', async () => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          chatId: 'group@g.us',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          communityMetadata: null,
+          scopes: [{ scopeId: 'scope-1' }]
+        }))
+      },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot');
+    const getChatMessages = vi.fn(async () => [
+      message({ id: 'old-msg', body: 'old', timestamp: new Date('2026-06-11T09:00:00.000Z') }),
+      message({ id: 'recent-msg', body: 'recent archive', timestamp: new Date('2026-06-12T09:30:00.000Z') }),
+      message({ id: 'command-msg', body: '/skip', timestamp: new Date('2026-06-12T09:45:00.000Z') }),
+      message({ id: 'e2e-msg', type: 'e2e_notification', body: '', timestamp: new Date('2026-06-12T09:45:30.000Z') }),
+      message({ id: 'placeholder-msg', body: '[text]', timestamp: new Date('2026-06-12T09:46:00.000Z') }),
+      message({ id: 'other-chat-msg', chatId: 'other@g.us', body: 'other', timestamp: new Date('2026-06-12T09:50:00.000Z') })
+    ]);
+    const prepareChatHistoryForArchive = vi.fn(async () => ({ chatId: 'group@g.us' }));
+
+    await expect(service.replayChatHistoryIfEligible(
+      { prepareChatHistoryForArchive, getChatMessages } as never,
+      'group@g.us',
+      { scopeIds: ['scope-1'] },
+      {
+        since: new Date('2026-06-12T09:15:00.000Z'),
+        until: new Date('2026-06-12T10:00:00.000Z'),
+        limit: 25
+      }
+    )).resolves.toMatchObject({
+      chatId: 'group@g.us',
+      fetched: 6,
+      considered: 4,
+      archived: 3,
+      skipped: 1,
+      skippedReasons: { 'command-message': 1 }
+    });
+    expect(prepareChatHistoryForArchive).toHaveBeenCalledWith('group@g.us', {
+      syncHistory: undefined,
+      syncWaitMs: 3000,
+      syncMessageCount: 25
+    });
+    expect(getChatMessages).toHaveBeenCalledWith('group@g.us', { limit: 25 });
+    expect(tx.waMessage.upsert).toHaveBeenCalledTimes(3);
+  });
+
+  it('reconciles complete poll readback during replay so exports have a current vote snapshot', async () => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          chatId: 'group@g.us',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          communityMetadata: null,
+          scopes: [{ scopeId: 'scope-1' }]
+        }))
+      },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot');
+    const poll = message({
+      id: 'poll-1',
+      type: 'poll',
+      body: 'Choose one',
+      payload: {
+        version: 1,
+        kind: 'poll',
+        poll: {
+          question: 'Choose one',
+          options: [{ id: 'option-a', name: 'Alpha', ordinal: 1 }],
+          selectableOptionsCount: 1,
+          allowAddOption: false,
+          hideParticipantName: false
+        }
+      }
+    });
+    const vote = {
+      sourceWaMsgId: 'poll-update-1',
+      pollWaMsgId: 'poll-1',
+      pollChatId: 'group@g.us',
+      voterWid: 'alice@c.us',
+      selectedOptions: [{ id: 'option-a', name: 'Alpha', number: 1 }],
+      selectedOptionIds: ['option-a'],
+      selectedOptionNames: ['Alpha'],
+      selectedOptionNumbers: [1],
+      interactedAt: new Date('2026-06-12T09:40:00.000Z')
+    } satisfies PollVoteUpdate;
+    const getPollVotes = vi.fn(async () => ({
+      pollWaMsgId: 'poll-1',
+      coverage: 'complete' as const,
+      source: 'whatsmeow',
+      votes: [vote]
+    }));
+    const archivePollVote = vi.spyOn(service, 'archivePollVote').mockResolvedValue({
+      archived: true,
+      eventId: 'state-1',
+      sourceWaMsgId: 'poll-update-1',
+      targetWaMsgId: 'poll-1'
+    });
+
+    await service.replayChatHistoryIfEligible(
+      {
+        prepareChatHistoryForArchive: vi.fn(async () => ({ chatId: 'group@g.us' })),
+        getChatMessages: vi.fn(async () => [poll]),
+        getPollVotes
+      } as never,
+      'group@g.us',
+      { scopeIds: ['scope-1'] },
+      { limit: 25 }
+    );
+
+    expect(getPollVotes).toHaveBeenCalledWith('poll-1');
+    expect(archivePollVote).toHaveBeenCalledWith(vote);
+  });
+
+  it('does not turn a source-less current poll snapshot into a timeline event', async () => {
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },} as never, 'test-bot');
+    vi.spyOn(service, 'archiveMessageIfEligible').mockResolvedValue({
+      archived: true,
+      waMessageId: 'poll-1',
+      chatId: 'group@g.us',
+      scopeIds: ['scope-1']
+    });
+    const poll = message({
+      id: 'poll-1',
+      type: 'poll',
+      payload: {
+        version: 1,
+        kind: 'poll',
+        poll: {
+          question: 'Choose one',
+          options: [{ id: 'option-a', name: 'Alpha', ordinal: 1 }],
+          selectableOptionsCount: 1,
+          allowAddOption: false,
+          hideParticipantName: false
+        }
+      }
+    });
+    const archivePollVote = vi.spyOn(service, 'archivePollVote');
+
+    await service.replayChatHistoryIfEligible(
+      {
+        prepareChatHistoryForArchive: vi.fn(async () => ({ chatId: 'group@g.us' })),
+        getChatMessages: vi.fn(async () => [poll]),
+        getPollVotes: vi.fn(async () => ({
+          pollWaMsgId: poll.id,
+          coverage: 'complete' as const,
+          source: 'whatsapp-web.js-private-probe',
+          votes: [{
+            pollWaMsgId: poll.id,
+            pollChatId: 'group@g.us',
+            voterWid: 'alice@c.us',
+            selectedOptions: [{ id: 'option-a', name: 'Alpha', number: 1 }],
+            selectedOptionIds: ['option-a'],
+            selectedOptionNames: ['Alpha'],
+            selectedOptionNumbers: [1]
+          }]
+        }))
+      } as never,
+      'group@g.us',
+      { scopeIds: ['scope-1'] },
+      { limit: 25 }
+    );
+
+    expect(archivePollVote).not.toHaveBeenCalled();
+  });
+
+  it('archives typed history state only after target messages and acknowledges successful sources', async () => {
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },} as never, 'test-bot');
+    const sequence: string[] = [];
+    vi.spyOn(service, 'archiveMessageIfEligible').mockImplementation(async (candidate) => {
+      sequence.push(`message:${candidate.id}`);
+      return {
+        archived: true,
+        waMessageId: candidate.id,
+        chatId: candidate.chatId,
+        scopeIds: ['scope-1']
+      };
+    });
+    const vote = {
+      sourceWaMsgId: 'vote-update-1',
+      pollWaMsgId: 'poll-origin-1',
+      pollChatId: 'group@g.us',
+      voterWid: 'member@lid',
+      selectedOptions: [],
+      selectedOptionIds: [],
+      selectedOptionNames: [],
+      selectedOptionNumbers: [],
+      interactedAt: new Date('2026-08-04T10:03:00.000Z')
+    } satisfies PollVoteUpdate;
+    const response = {
+      sourceWaMsgId: 'response-update-1',
+      targetWaMsgId: 'event-origin-1',
+      chatId: 'group@g.us',
+      actorWid: 'member@lid',
+      occurredAt: new Date('2026-08-04T10:02:00.000Z'),
+      removed: false,
+      payload: { version: 1 as const, kind: 'event_response' as const, response: 'going' as const }
+    } satisfies ObjectStateUpdate;
+    const outsideWindow = {
+      ...response,
+      sourceWaMsgId: 'response-before-window',
+      occurredAt: new Date('2026-08-04T09:00:00.000Z')
+    } satisfies ObjectStateUpdate;
+    vi.spyOn(service, 'archiveTransportObjectStateUpdate').mockImplementation(async (update) => {
+      sequence.push(`state:${update.sourceWaMsgId}`);
+      return {
+        archived: true,
+        eventId: update.sourceWaMsgId,
+        sourceWaMsgId: update.sourceWaMsgId,
+        targetWaMsgId: update.targetWaMsgId
+      };
+    });
+    vi.spyOn(service, 'archivePollVote').mockImplementation(async (update) => {
+      sequence.push(`state:${update.sourceWaMsgId}`);
+      return {
+        archived: true,
+        eventId: update.sourceWaMsgId ?? '',
+        sourceWaMsgId: update.sourceWaMsgId ?? '',
+        targetWaMsgId: update.pollWaMsgId
+      };
+    });
+    const acknowledgeObjectStateUpdates = vi.fn(async (sourceWaMsgIds: string[]) => ({
+      deleted: sourceWaMsgIds.length
+    }));
+
+    await service.replayChatHistoryIfEligible({
+      prepareChatHistoryForArchive: vi.fn(async () => ({ chatId: 'group@g.us' })),
+      getChatHistoryForArchive: vi.fn(async () => ({
+        messages: [
+          message({ id: 'poll-origin-1', timestamp: new Date('2026-08-04T10:00:00.000Z') }),
+          message({ id: 'event-origin-1', timestamp: new Date('2026-08-04T10:01:00.000Z') })
+        ],
+        pollVotes: [vote],
+        objectStateUpdates: [response, outsideWindow]
+      })),
+      acknowledgeObjectStateUpdates,
+      downloadMedia: vi.fn(async () => null)
+    } as never, 'group@g.us', { scopeIds: ['scope-1'] }, {
+      since: new Date('2026-08-04T10:00:00.000Z'),
+      limit: 25
+    });
+
+    expect(sequence).toEqual([
+      'message:poll-origin-1',
+      'message:event-origin-1',
+      'state:response-update-1',
+      'state:vote-update-1'
+    ]);
+    expect(acknowledgeObjectStateUpdates).toHaveBeenCalledWith([
+      'response-update-1',
+      'vote-update-1'
+    ]);
+  });
+
+  it('keeps failed pending state staged and acknowledges it after a later bounded recovery', async () => {
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },} as never, 'test-bot');
+    const vote = {
+      sourceWaMsgId: 'vote-update-retry',
+      pollWaMsgId: 'poll-origin-1',
+      pollChatId: 'group@g.us',
+      voterWid: 'member@lid',
+      selectedOptions: [],
+      selectedOptionIds: [],
+      selectedOptionNames: [],
+      selectedOptionNumbers: [],
+      interactedAt: new Date('2026-08-04T10:03:00.000Z')
+    } satisfies PollVoteUpdate;
+    const archivePollVote = vi.spyOn(service, 'archivePollVote')
+      .mockRejectedValueOnce(new Error('database unavailable'))
+      .mockResolvedValueOnce({
+        archived: true,
+        eventId: 'state-1',
+        sourceWaMsgId: vote.sourceWaMsgId,
+        targetWaMsgId: vote.pollWaMsgId
+      });
+    const getPendingObjectStateUpdates = vi.fn(async () => ({
+      pollVotes: [vote],
+      objectStateUpdates: []
+    }));
+    const acknowledgeObjectStateUpdates = vi.fn(async () => ({ deleted: 1 }));
+    const transport = { getPendingObjectStateUpdates, acknowledgeObjectStateUpdates } as never;
+
+    await expect(service.recoverPendingObjectStateUpdates(transport, 10)).resolves.toEqual({
+      supported: true,
+      fetched: 1,
+      archived: 0,
+      acknowledged: 0,
+      deferred: 1
+    });
+    expect(acknowledgeObjectStateUpdates).not.toHaveBeenCalled();
+
+    await expect(service.recoverPendingObjectStateUpdates(transport, 10)).resolves.toEqual({
+      supported: true,
+      fetched: 1,
+      archived: 1,
+      acknowledged: 1,
+      deferred: 0
+    });
+    expect(archivePollVote).toHaveBeenCalledTimes(2);
+    expect(getPendingObjectStateUpdates).toHaveBeenNthCalledWith(1, 10);
+    expect(getPendingObjectStateUpdates).toHaveBeenNthCalledWith(2, 10);
+    expect(acknowledgeObjectStateUpdates).toHaveBeenCalledWith(['vote-update-retry']);
+  });
+
+  it('acknowledges a terminal poison row so a bounded oldest-first queue keeps progressing', async () => {
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },} as never, 'test-bot');
+    const poison = {
+      sourceWaMsgId: 'false_group@g.us_vote-poison_member@lid',
+      pollWaMsgId: 'false_group@g.us_poll-origin_owner@lid',
+      pollChatId: 'group@g.us',
+      voterWid: 'member@lid',
+      selectedOptions: [],
+      selectedOptionIds: [],
+      selectedOptionNames: [],
+      selectedOptionNumbers: [],
+      interactedAt: new Date('2026-08-04T10:00:00.000Z')
+    } satisfies PollVoteUpdate;
+    const valid = {
+      ...poison,
+      sourceWaMsgId: 'false_group@g.us_vote-valid_member@lid',
+      interactedAt: new Date('2026-08-04T10:01:00.000Z')
+    } satisfies PollVoteUpdate;
+    const pending = [poison, valid];
+    const getPendingObjectStateUpdates = vi.fn(async (limit: number) => ({
+      pollVotes: pending.slice(0, limit),
+      objectStateUpdates: []
+    }));
+    const acknowledgeObjectStateUpdates = vi.fn(async (sourceWaMsgIds: string[]) => {
+      for (const sourceWaMsgId of sourceWaMsgIds) {
+        const index = pending.findIndex((vote) => vote.sourceWaMsgId === sourceWaMsgId);
+        if (index >= 0) {
+          pending.splice(index, 1);
+        }
+      }
+      return { deleted: sourceWaMsgIds.length };
+    });
+    vi.spyOn(service, 'archivePollVote').mockImplementation(async (vote) => vote === poison
+      ? {
+          archived: false,
+          reason: 'invalid-event',
+          sourceWaMsgId: vote.sourceWaMsgId ?? '',
+          targetWaMsgId: vote.pollWaMsgId
+        }
+      : {
+          archived: true,
+          eventId: 'state-valid',
+          sourceWaMsgId: vote.sourceWaMsgId ?? '',
+          targetWaMsgId: vote.pollWaMsgId
+        });
+    const transport = { getPendingObjectStateUpdates, acknowledgeObjectStateUpdates } as never;
+
+    await expect(service.recoverPendingObjectStateUpdates(transport, 1)).resolves.toMatchObject({
+      fetched: 1,
+      archived: 0,
+      acknowledged: 1,
+      deferred: 0
+    });
+    await expect(service.recoverPendingObjectStateUpdates(transport, 1)).resolves.toMatchObject({
+      fetched: 1,
+      archived: 1,
+      acknowledged: 1,
+      deferred: 0
+    });
+    expect(acknowledgeObjectStateUpdates).toHaveBeenNthCalledWith(1, [
+      'false_group@g.us_vote-poison_member@lid'
+    ]);
+    expect(acknowledgeObjectStateUpdates).toHaveBeenNthCalledWith(2, [
+      'false_group@g.us_vote-valid_member@lid'
+    ]);
+    expect(pending).toEqual([]);
+  });
+
+  it('bounds missing-target retries and removes terminal privacy shadows', async () => {
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },} as never, 'test-bot');
+    const now = new Date('2026-08-04T12:00:00.000Z');
+    const vote = (
+      sourceWaMsgId: string,
+      pollWaMsgId: string,
+      interactedAt: string
+    ): PollVoteUpdate => ({
+      sourceWaMsgId,
+      pollWaMsgId,
+      pollChatId: 'group@g.us',
+      voterWid: 'member@lid',
+      selectedOptions: [],
+      selectedOptionIds: [],
+      selectedOptionNames: [],
+      selectedOptionNumbers: [],
+      interactedAt: new Date(interactedAt)
+    });
+    const staleMissing = vote(
+      'false_group@g.us_vote-stale_member@lid',
+      'false_group@g.us_poll-missing_owner@lid',
+      '2026-08-03T11:59:59.999Z'
+    );
+    const recentMissing = vote(
+      'false_group@g.us_vote-recent_member@lid',
+      'false_group@g.us_poll-recent_owner@lid',
+      '2026-08-04T11:59:00.000Z'
+    );
+    const redacted = vote(
+      'false_group@g.us_vote-redacted_member@lid',
+      'false_group@g.us_poll-redacted_owner@lid',
+      '2026-08-04T11:59:30.000Z'
+    );
+    const expired = vote(
+      'false_group@g.us_vote-expired_member@lid',
+      'false_group@g.us_poll-expired_owner@lid',
+      '2026-08-04T11:59:45.000Z'
+    );
+    vi.spyOn(service, 'archivePollVote').mockImplementation(async (candidate) => ({
+      archived: false,
+      reason: candidate === redacted
+        ? 'target-redacted'
+        : candidate === expired
+          ? 'target-expired'
+          : 'target-not-archived',
+      sourceWaMsgId: candidate.sourceWaMsgId ?? '',
+      targetWaMsgId: candidate.pollWaMsgId
+    }));
+    const deleteArchiveShadows = vi.fn(async () => ({
+      deleted: 3,
+      pollCreations: 3,
+      objectStateEvents: 3
+    }));
+    const acknowledgeObjectStateUpdates = vi.fn(async (sourceWaMsgIds: string[]) => ({
+      deleted: sourceWaMsgIds.length
+    }));
+    const transport = {
+      getPendingObjectStateUpdates: vi.fn(async () => ({
+        pollVotes: [staleMissing, recentMissing, redacted, expired],
+        objectStateUpdates: []
+      })),
+      deleteArchiveShadows,
+      acknowledgeObjectStateUpdates
+    } as never;
+
+    await expect(service.recoverPendingObjectStateUpdates(transport, 10, now)).resolves.toEqual({
+      supported: true,
+      fetched: 4,
+      archived: 0,
+      acknowledged: 3,
+      deferred: 1
+    });
+    expect(deleteArchiveShadows).toHaveBeenCalledWith({
+      messageIds: [
+        'false_group@g.us_poll-missing_owner@lid',
+        'false_group@g.us_poll-redacted_owner@lid',
+        'false_group@g.us_poll-expired_owner@lid'
+      ]
+    });
+    expect(acknowledgeObjectStateUpdates).toHaveBeenCalledWith([
+      'false_group@g.us_vote-stale_member@lid',
+      'false_group@g.us_vote-redacted_member@lid',
+      'false_group@g.us_vote-expired_member@lid'
+    ]);
+  });
+
+  it('keeps a terminal privacy event pending until provider shadow cleanup succeeds', async () => {
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },} as never, 'test-bot');
+    const redacted = {
+      sourceWaMsgId: 'false_group@g.us_vote-redacted_member@lid',
+      pollWaMsgId: 'false_group@g.us_poll-redacted_owner@lid',
+      pollChatId: 'group@g.us',
+      voterWid: 'member@lid',
+      selectedOptions: [],
+      selectedOptionIds: [],
+      selectedOptionNames: [],
+      selectedOptionNumbers: [],
+      interactedAt: new Date('2026-08-04T11:59:30.000Z')
+    } satisfies PollVoteUpdate;
+    vi.spyOn(service, 'archivePollVote').mockResolvedValue({
+      archived: false,
+      reason: 'target-redacted',
+      sourceWaMsgId: redacted.sourceWaMsgId,
+      targetWaMsgId: redacted.pollWaMsgId
+    });
+    const acknowledgeObjectStateUpdates = vi.fn(async () => ({ deleted: 1 }));
+
+    await expect(service.recoverPendingObjectStateUpdates({
+      getPendingObjectStateUpdates: vi.fn(async () => ({ pollVotes: [redacted], objectStateUpdates: [] })),
+      deleteArchiveShadows: vi.fn(async () => {
+        throw new Error('provider shadow store unavailable');
+      }),
+      acknowledgeObjectStateUpdates
+    } as never, 10, new Date('2026-08-04T12:00:00.000Z'))).resolves.toEqual({
+      supported: true,
+      fetched: 1,
+      archived: 0,
+      acknowledged: 0,
+      deferred: 1
+    });
+    expect(acknowledgeObjectStateUpdates).not.toHaveBeenCalled();
+  });
+
+  it('treats replay until as an exclusive boundary for messages and object state', async () => {
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },} as never, 'test-bot');
+    const until = new Date('2026-08-04T10:02:00.000Z');
+    const sequence: string[] = [];
+    vi.spyOn(service, 'archiveMessageIfEligible').mockImplementation(async (candidate) => {
+      sequence.push(`message:${candidate.id}`);
+      return {
+        archived: true,
+        waMessageId: candidate.id,
+        chatId: candidate.chatId,
+        scopeIds: ['scope-1']
+      };
+    });
+    vi.spyOn(service, 'archiveTransportObjectStateUpdate').mockImplementation(async (update) => {
+      sequence.push(`state:${update.sourceWaMsgId}`);
+      return {
+        archived: true,
+        eventId: update.sourceWaMsgId,
+        sourceWaMsgId: update.sourceWaMsgId,
+        targetWaMsgId: update.targetWaMsgId
+      };
+    });
+    const stateUpdate = (sourceWaMsgId: string, occurredAt: Date): ObjectStateUpdate => ({
+      sourceWaMsgId,
+      targetWaMsgId: 'event-origin-1',
+      chatId: 'group@g.us',
+      actorWid: 'member@lid',
+      occurredAt,
+      removed: false,
+      payload: { version: 1, kind: 'event_response', response: 'going' }
+    });
+    const acknowledgeObjectStateUpdates = vi.fn(async (sourceWaMsgIds: string[]) => ({
+      deleted: sourceWaMsgIds.length
+    }));
+
+    await service.replayChatHistoryIfEligible({
+      prepareChatHistoryForArchive: vi.fn(async () => ({ chatId: 'group@g.us' })),
+      getChatHistoryForArchive: vi.fn(async () => ({
+        messages: [
+          message({ id: 'event-origin-1', timestamp: new Date('2026-08-04T10:01:00.000Z') }),
+          message({ id: 'message-at-until', timestamp: until })
+        ],
+        pollVotes: [],
+        objectStateUpdates: [
+          stateUpdate('response-before-until', new Date('2026-08-04T10:01:59.999Z')),
+          stateUpdate('response-at-until', until)
+        ]
+      })),
+      acknowledgeObjectStateUpdates,
+      downloadMedia: vi.fn(async () => null)
+    } as never, 'group@g.us', { scopeIds: ['scope-1'] }, { until, limit: 25 });
+
+    expect(sequence).toEqual([
+      'message:event-origin-1',
+      'state:response-before-until'
+    ]);
+    expect(acknowledgeObjectStateUpdates).toHaveBeenCalledWith(['response-before-until']);
+  });
+
+  it('uses replay chat display name when archiving private chat history', async () => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+    const prepareChatHistoryForArchive = vi.fn(async () => ({ chatId: '153176149872686@lid' }));
+    const getChatMessages = vi.fn(async () => [
+      message({
+        id: 'private-history-msg',
+        context: 'private',
+        chatId: '153176149872686@lid',
+        authorWid: '153176149872686@lid',
+        senderWid: '153176149872686@lid',
+        body: 'hello from history'
+      })
+    ]);
+
+    await expect(service.replayChatHistoryIfEligible(
+      { prepareChatHistoryForArchive, getChatMessages } as never,
+      '153176149872686@lid',
+      {},
+      { limit: 25, chatDisplayName: 'Readable Contact' }
+    )).resolves.toMatchObject({
+      chatId: '153176149872686@lid',
+      fetched: 1,
+      considered: 1,
+      archived: 1,
+      skipped: 0
+    });
+    expect(tx.waChat.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { runtimeBindingId_chatId: { runtimeBindingId: 'test-bot', chatId: '153176149872686@lid' } },
+      create: expect.objectContaining({
+        context: 'PRIVATE',
+        displayName: 'Readable Contact'
+      }),
+      update: expect.objectContaining({
+        displayName: 'Readable Contact'
+      })
+    }));
+  });
+
+  it('refreshes profile pictures for identities in retained chat history even when replay fetches nothing', async () => {
+    const downloadProfilePicture = vi.fn(async (wid: string) => ({
+      buffer: Buffer.from(`avatar:${wid}`),
+      mimeType: 'image/jpeg'
+    }));
+    const avatarUpsert = vi.fn(async () => ({ id: 'avatar-row' }));
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      waMessage: {
+        findMany: vi.fn(async () => [{
+          authorWid: 'alice@lid',
+          reply: { targetAuthorWid: 'bob@c.us' },
+          reaction: { reactorWid: 'carol@lid' },
+          searchDocument: {
+            mentions: [{ mentionedWid: 'david@c.us' }]
+          }
+        }])
+      },
+      waContactSnapshot: {
+        findMany: vi.fn(async () => [])
+      },
+      waArchiveAvatar: {
+        findUnique: vi.fn(async () => null),
+        upsert: avatarUpsert
+      }
+    } as never, 'test-bot', {
+      runtimeBindingId: 'test-bot',
+      mediaStore: {
+        write: vi.fn(async ({ mediaId }) => `test-bot/${mediaId}.bin`),
+        read: vi.fn(async () => null),
+        delete: vi.fn(async () => undefined)
+      },
+      identityAddresses: new IdentityAddressTestDouble([
+        {
+          wid: 'alice@lid',
+          aliases: ['alice@lid', 'alice@c.us'],
+          deliveryChatId: 'alice@lid',
+          displayName: 'Alice'
+        }
+      ])
+    });
+    const prepareChatHistoryForArchive = vi.fn(async () => ({ chatId: 'group@g.us' }));
+    const getChatMessages = vi.fn(async () => []);
+
+    await expect(service.replayChatHistoryIfEligible(
+      {
+        prepareChatHistoryForArchive,
+        getChatMessages,
+        downloadProfilePicture
+      } as never,
+      'group@g.us',
+      {},
+      { limit: 25, syncHistory: false }
+    )).resolves.toMatchObject({
+      fetched: 0,
+      considered: 0,
+      archived: 0
+    });
+
+    expect(downloadProfilePicture.mock.calls.map(([wid]) => wid)).toEqual([
+      'alice@c.us',
+      'bob@c.us',
+      'carol@lid',
+      'david@c.us'
+    ]);
+    expect(avatarUpsert).toHaveBeenCalledTimes(4);
+  });
+
+  it('indexes retained avatars by stable identity id without probing sibling addresses', async () => {
+    const avatarFindMany = vi.fn(async () => [{
+      wid: 'alice@c.us',
+      mimeType: 'image/jpeg',
+      storageKey: 'test-bot/avatar-alice.bin'
+    }]);
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      waArchiveAvatar: { findMany: avatarFindMany }
+    } as never, 'test-bot', {
+      runtimeBindingId: 'test-bot',
+      mediaStore: {
+        write: vi.fn(async () => 'unused'),
+        read: vi.fn(async () => Buffer.from('alice-avatar')),
+        delete: vi.fn(async () => undefined)
+      }
+    });
+    const messages: ChatArchiveSearchResult[] = [{
+      searchDocumentId: 'search-1',
+      waMessageId: 'row-1',
+      waMsgId: 'message-1',
+      chatId: 'group@g.us',
+      authorWid: 'alice-device@lid',
+      authorIdentity: {
+        identityId: 'identity-alice',
+        canonicalWid: 'alice@c.us',
+        referenceWid: 'alice@c.us',
+        wids: ['alice@c.us'],
+        lids: ['alice-device@lid'],
+        aliases: ['alice-device@lid', 'alice@c.us', 'alice-alt@c.us']
+      },
+      fromMe: false,
+      timestamp: new Date('2026-06-12T10:00:00.000Z'),
+      messageType: 'chat',
+      bodyText: 'hello',
+      mentions: [],
+      reactions: [],
+      hasMedia: false
+    }];
+
+    await expect(service.avatarDataUrlsForMessages(messages)).resolves.toEqual(new Map([
+      ['identity-alice', `data:image/jpeg;base64,${Buffer.from('alice-avatar').toString('base64')}`]
+    ]));
+    expect(avatarFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ wid: { in: ['alice@c.us'] } })
+    }));
+  });
+
+  it('loads archive avatars sequentially and stops once the export character budget is full', async () => {
+    const firstAvatar = Buffer.from('first-avatar');
+    const firstDataUrl = `data:image/jpeg;base64,${firstAvatar.toString('base64')}`;
+    const read = vi.fn(async (storageKey: string) =>
+      storageKey.includes('alice') ? firstAvatar : Buffer.from('other-avatar')
+    );
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      waArchiveAvatar: {
+        findMany: vi.fn(async () => [{
+          wid: 'alice@c.us',
+          mimeType: 'image/jpeg',
+          storageKey: 'test-bot/avatar-alice.bin'
+        }, {
+          wid: 'bob@c.us',
+          mimeType: 'image/jpeg',
+          storageKey: 'test-bot/avatar-bob.bin'
+        }])
+      }
+    } as never, 'test-bot', {
+      runtimeBindingId: 'test-bot',
+      mediaStore: {
+        write: vi.fn(async () => 'unused'),
+        read,
+        delete: vi.fn(async () => undefined)
+      }
+    });
+    const baseMessage: ChatArchiveSearchResult = {
+      searchDocumentId: 'search-1',
+      waMessageId: 'row-1',
+      waMsgId: 'message-1',
+      chatId: 'group@g.us',
+      authorWid: 'alice@c.us',
+      authorIdentity: {
+        identityId: 'identity-alice',
+        canonicalWid: 'alice@c.us',
+        referenceWid: 'alice@c.us',
+        wids: ['alice@c.us'],
+        lids: [],
+        aliases: ['alice@c.us']
+      },
+      fromMe: false,
+      timestamp: new Date('2026-06-12T10:00:00.000Z'),
+      messageType: 'chat',
+      bodyText: 'hello',
+      mentions: [],
+      reactions: [],
+      hasMedia: false
+    };
+    const bobMessage: ChatArchiveSearchResult = {
+      ...baseMessage,
+      searchDocumentId: 'search-2',
+      waMessageId: 'row-2',
+      waMsgId: 'message-2',
+      authorWid: 'bob@c.us',
+      authorIdentity: {
+        identityId: 'identity-bob',
+        canonicalWid: 'bob@c.us',
+        referenceWid: 'bob@c.us',
+        wids: ['bob@c.us'],
+        lids: [],
+        aliases: ['bob@c.us']
+      }
+    };
+
+    await expect(service.avatarDataUrlsForMessages(
+      [baseMessage, bobMessage],
+      { maxDataUrlCharacters: firstDataUrl.length }
+    )).resolves.toEqual(new Map([['identity-alice', firstDataUrl]]));
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledWith('test-bot/avatar-alice.bin');
+
+    read.mockClear();
+    const otherDataUrl = `data:image/jpeg;base64,${Buffer.from('other-avatar').toString('base64')}`;
+    await expect(service.avatarDataUrlsForMessages(
+      [bobMessage, baseMessage],
+      {
+        maxDataUrlCharacters: otherDataUrl.length,
+        prioritizeMessageOrder: true
+      }
+    )).resolves.toEqual(new Map([['identity-bob', otherDataUrl]]));
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledWith('test-bot/avatar-bob.bin');
+  });
+
+  it('seeds WhatsApp history sync from the oldest archived message for the chat', async () => {
+    const tx = transactionHarness();
+    const oldestTimestamp = new Date('2026-06-10T09:00:00.000Z');
+    const waMessageFindFirst = vi.fn(async () => ({
+      chatId: '53901889921234@lid',
+      waMsgId: 'false_53901889921234@lid_stanza-1',
+      authorWid: '53901889921234@lid',
+      fromMe: false,
+      timestamp: oldestTimestamp
+    }));
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      waMessage: {
+        findFirst: waMessageFindFirst
+      },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+    const prepareChatHistoryForArchive = vi.fn(async () => ({
+      chatId: '53901889921234@lid',
+      historySync: { requested: true, started: false }
+    }));
+    const getChatMessages = vi.fn(async () => []);
+
+    await expect(service.replayChatHistoryIfEligible(
+      { prepareChatHistoryForArchive, getChatMessages } as never,
+      '53901889921234@lid',
+      { archivePrivateChats: true },
+      { limit: 25 }
+    )).resolves.toMatchObject({
+      chatId: '53901889921234@lid',
+      fetched: 0,
+      considered: 0,
+      archived: 0
+    });
+
+    expect(waMessageFindFirst).toHaveBeenCalledWith({
+      where: {
+        runtimeBindingId: 'test-bot',
+        chatId: '53901889921234@lid'
+      },
+      orderBy: { timestamp: 'asc' },
+      select: {
+        chatId: true,
+        waMsgId: true,
+        authorWid: true,
+        fromMe: true,
+        timestamp: true
+      }
+    });
+    expect(prepareChatHistoryForArchive).toHaveBeenCalledWith('53901889921234@lid', {
+      syncHistory: undefined,
+      syncWaitMs: 3000,
+      syncMessageCount: 25,
+      oldestMessage: {
+        chatId: '53901889921234@lid',
+        messageId: 'false_53901889921234@lid_stanza-1',
+        fromMe: false,
+        timestamp: oldestTimestamp,
+        senderWid: '53901889921234@lid'
+      }
+    });
+  });
+
+  it('archives unmanaged group chat history when manual replay allows all known chats', async () => {
+    const tx = transactionHarness();
+    const groupRegistryFindUnique = vi.fn(async () => null);
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      groupRegistry: {
+        findUnique: groupRegistryFindUnique
+      },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+    const prepareChatHistoryForArchive = vi.fn(async () => ({ chatId: 'unmanaged@g.us' }));
+    const getChatMessages = vi.fn(async () => [
+      message({ id: 'unmanaged-msg', chatId: 'unmanaged@g.us', body: 'unmanaged group history' })
+    ]);
+
+    await expect(service.replayChatHistoryIfEligible(
+      { prepareChatHistoryForArchive, getChatMessages } as never,
+      'unmanaged@g.us',
+      { archiveAllManagedGroups: true },
+      { limit: 25, allowUnmanagedGroupChats: true }
+    )).resolves.toMatchObject({
+      chatId: 'unmanaged@g.us',
+      fetched: 1,
+      considered: 1,
+      archived: 1,
+      skipped: 0
+    });
+    expect(tx.waChat.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { runtimeBindingId_chatId: { runtimeBindingId: 'test-bot', chatId: 'unmanaged@g.us' } },
+      create: expect.objectContaining({
+        context: 'GROUP'
+      })
+    }));
+    expect(groupRegistryFindUnique).toHaveBeenCalled();
+  });
+
+  it('prepares WhatsApp history before replaying fetched messages', async () => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          chatId: 'group@g.us',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          communityMetadata: null,
+          scopes: [{ scopeId: 'scope-1' }]
+        }))
+      },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot');
+    const calls: string[] = [];
+    const prepareChatHistoryForArchive = vi.fn(async () => {
+      calls.push('prepare');
+      return {
+        chatId: 'group@g.us',
+        historySync: { requested: true, started: true },
+        historyBundles: {
+          chatId: 'group@g.us',
+          scanned: 2,
+          validBundleMessages: 1,
+          invalidBundleMessages: 0,
+          importedHistoryMessages: 1,
+          processedBundleMessages: 1,
+          failedBundleMessages: 0,
+          errors: []
+        }
+      };
+    });
+    const getChatMessages = vi.fn(async () => {
+      calls.push('fetch');
+      return [
+        message({ id: 'synced-history-msg', body: 'message from shared history' })
+      ];
+    });
+
+    await expect(service.replayChatHistoryIfEligible(
+      { prepareChatHistoryForArchive, getChatMessages } as never,
+      'group@g.us',
+      { scopeIds: ['scope-1'] },
+      { limit: 25, syncWaitMs: 1 }
+    )).resolves.toMatchObject({
+      chatId: 'group@g.us',
+      historySync: { requested: true, started: true },
+      fetched: 1,
+      considered: 1,
+      archived: 1
+    });
+    expect(calls).toEqual(['prepare', 'fetch', 'prepare', 'fetch']);
+    expect(prepareChatHistoryForArchive).toHaveBeenCalledWith('group@g.us', {
+      syncHistory: undefined,
+      syncWaitMs: 1,
+      syncMessageCount: 25
+    });
+    expect(getChatMessages).toHaveBeenCalledWith('group@g.us', { limit: 25 });
+  });
+
+  it('continues requesting older history pages until the replay limit is filled', async () => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          chatId: 'group@g.us',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          communityMetadata: null,
+          scopes: [{ scopeId: 'scope-1' }]
+        }))
+      },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot');
+    const prepareChatHistoryForArchive = vi.fn(async () => ({
+      chatId: 'group@g.us',
+      historySync: { requested: true, started: true }
+    }));
+    const getChatMessages = vi.fn(async () => {
+      const fetchCount = getChatMessages.mock.calls.length;
+      const messageCount = fetchCount === 1 ? 1 : fetchCount === 2 ? 51 : 60;
+      return Array.from({ length: messageCount }, (_unused, index) => message({
+        id: `history-msg-${index}`,
+        body: `history ${index}`,
+        timestamp: new Date(Date.UTC(2026, 5, 12, 9, 0, index))
+      }));
+    });
+
+    await expect(service.replayChatHistoryIfEligible(
+      { prepareChatHistoryForArchive, getChatMessages } as never,
+      'group@g.us',
+      { scopeIds: ['scope-1'] },
+      { limit: 60, syncWaitMs: 1 }
+    )).resolves.toMatchObject({
+      chatId: 'group@g.us',
+      fetched: 60,
+      considered: 60,
+      archived: 60,
+      skipped: 0
+    });
+    expect(prepareChatHistoryForArchive).toHaveBeenCalledTimes(3);
+    expect(prepareChatHistoryForArchive).toHaveBeenNthCalledWith(1, 'group@g.us', {
+      syncHistory: undefined,
+      syncWaitMs: 1,
+      syncMessageCount: 50
+    });
+    expect(prepareChatHistoryForArchive).toHaveBeenNthCalledWith(3, 'group@g.us', {
+      syncHistory: undefined,
+      syncWaitMs: 1,
+      syncMessageCount: 9
+    });
+    expect(getChatMessages).toHaveBeenCalledTimes(3);
+  });
+
+  it('still replays available fetched messages when WhatsApp preparation reports sync failure', async () => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          chatId: 'group@g.us',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          communityMetadata: null,
+          scopes: [{ scopeId: 'scope-1' }]
+        }))
+      },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot');
+    const prepareChatHistoryForArchive = vi.fn(async () => ({
+      chatId: 'group@g.us',
+      historySync: { requested: true, started: false, error: 'sync unavailable' }
+    }));
+    const getChatMessages = vi.fn(async () => [
+      message({ id: 'available-msg', body: 'available archive message' })
+    ]);
+
+    await expect(service.replayChatHistoryIfEligible(
+      { prepareChatHistoryForArchive, getChatMessages } as never,
+      'group@g.us',
+      { scopeIds: ['scope-1'] },
+      { limit: 25 }
+    )).resolves.toMatchObject({
+      historySync: { requested: true, started: false, error: 'sync unavailable' },
+      fetched: 1,
+      archived: 1
+    });
+    expect(getChatMessages).toHaveBeenCalledWith('group@g.us', { limit: 25 });
+  });
+
+  it('searches within scope group chat ids and maps archive rows', async () => {
+    const findMany = vi.fn(async () => [
+      {
+        id: 'search-doc-1',
+        waMessageId: 'wa-message-row-1',
+        chatId: 'group@g.us',
+        authorWid: 'alice@c.us',
+        fromMe: false,
+        timestamp: new Date('2026-06-12T10:00:00.000Z'),
+        messageType: 'chat',
+        bodyText: 'needle in haystack',
+        chat: {
+          displayName: 'Group',
+          groupId: 'group-1'
+        },
+        message: {
+          waMsgId: 'msg-1',
+          reply: null,
+          hasMedia: false,
+          payloadJson: null,
+          media: []
+        },
+        mentions: [{
+          mentionedWid: 'bob@c.us',
+          token: '@bob',
+          startOffset: null,
+          length: null,
+          ordinal: 0
+        }]
+      }
+    ]);
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      scopeGroup: {
+        findMany: vi.fn(async () => [{ group: { chatId: 'group@g.us' } }])
+      },
+      waMessageSearchDocument: { findMany },
+      waMessageReaction: { findMany: vi.fn(async () => []) }
+    } as never, undefined, {
+      identityAddresses: new IdentityAddressTestDouble()
+    });
+
+    await expect(service.search({
+      query: 'needle haystack',
+      mode: 'tokens',
+      scopeId: 'scope-1',
+      authorWid: 'alice@c.us',
+      mentionedWid: 'bob@c.us',
+      since: new Date('2026-06-01T00:00:00.000Z'),
+      limit: 5,
+      now: new Date('2026-06-12T10:00:00.000Z')
+    })).resolves.toEqual([
+      {
+        searchDocumentId: 'search-doc-1',
+        waMessageId: 'wa-message-row-1',
+        waMsgId: 'msg-1',
+        chatId: 'group@g.us',
+        chatDisplayName: 'Group',
+        groupId: 'group-1',
+        authorWid: 'alice@c.us',
+        authorIdentity: {
+          identityId: 'identity:alice@c.us',
+          canonicalWid: 'alice@c.us',
+          referenceWid: 'alice@c.us',
+          wids: ['alice@c.us'],
+          lids: [],
+          aliases: ['alice@c.us']
+        },
+        fromMe: false,
+        timestamp: new Date('2026-06-12T10:00:00.000Z'),
+        messageType: 'chat',
+        bodyText: 'needle in haystack',
+        mentions: [{
+          wid: 'bob@c.us',
+          token: '@bob',
+          start: null,
+          length: null,
+          identity: {
+            identityId: 'identity:bob@c.us',
+            canonicalWid: 'bob@c.us',
+            referenceWid: 'bob@c.us',
+            wids: ['bob@c.us'],
+            lids: [],
+            aliases: ['bob@c.us']
+          }
+        }],
+        reactions: [],
+        hasMedia: false
+      }
+    ]);
+
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        redactedAt: null,
+        AND: expect.arrayContaining([
+          {
+            AND: [
+              { searchText: { contains: 'needle', mode: 'insensitive' } },
+              { searchText: { contains: 'haystack', mode: 'insensitive' } }
+            ]
+          },
+          { chatId: { in: ['group@g.us'] } },
+          { authorWid: 'alice@c.us' },
+          { mentions: { some: { mentionedWid: 'bob@c.us' } } }
+        ])
+      }),
+      take: 5
+    }));
+  });
+
+  it('counts every matching row per selected chat without a result limit', async () => {
+    const groupBy = vi.fn(async () => [
+      { chatId: 'launch@g.us', _count: { chatId: 137 } },
+      { chatId: 'ops@g.us', _count: { chatId: 4 } }
+    ]);
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      waMessageSearchDocument: { groupBy }
+    } as never, 'test-bot', { runtimeBindingId: 'runtime-1' });
+
+    await expect(service.searchHitCounts({
+      query: 'incident report',
+      chatIds: ['launch@g.us', 'ops@g.us']
+    })).resolves.toEqual([
+      { chatId: 'launch@g.us', count: 137 },
+      { chatId: 'ops@g.us', count: 4 }
+    ]);
+
+    expect(groupBy).toHaveBeenCalledWith(expect.objectContaining({
+      by: ['chatId'],
+      _count: { chatId: true },
+      orderBy: { chatId: 'asc' },
+      where: expect.objectContaining({
+        runtimeBindingId: 'runtime-1',
+        redactedAt: null,
+        AND: expect.arrayContaining([
+          { searchText: { contains: 'incident report', mode: 'insensitive' } },
+          { chatId: { in: ['launch@g.us', 'ops@g.us'] } }
+        ])
+      })
+    }));
+  });
+
+  it('pages newest archive messages with a snapshot-bound immutable key and id cursor', async () => {
+    const asOf = new Date('2026-06-12T12:00:00.000Z');
+    const sameTimestamp = new Date('2026-06-12T10:00:00.000Z');
+    const findMany = vi.fn()
+      .mockResolvedValueOnce([
+        pageArchiveRow({ id: 'doc-c', waMsgId: 'msg-c', timestamp: sameTimestamp }),
+        pageArchiveRow({ id: 'doc-b', waMsgId: 'msg-b', timestamp: sameTimestamp }),
+        pageArchiveRow({ id: 'doc-a', waMsgId: 'msg-a', timestamp: sameTimestamp })
+      ])
+      .mockResolvedValueOnce([
+        pageArchiveRow({ id: 'doc-a', waMsgId: 'msg-a', timestamp: sameTimestamp })
+      ]);
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      waMessageSearchDocument: { findMany }
+    } as never, 'test-bot', {
+      runtimeBindingId: 'test-bot',
+      identityAddresses: new IdentityAddressTestDouble()
+    });
+
+    const first = await service.listMessagePage({
+      chatId: 'group@g.us',
+      query: '  archive   needle ',
+      pageSize: 2,
+      now: asOf
+    });
+
+    expect(first.items.map((item) => item.searchDocumentId)).toEqual(['doc-c', 'doc-b']);
+    expect(first.pageInfo).toMatchObject({
+      pageSize: 2,
+      returnedCount: 2,
+      asOf,
+      hasNextPage: true,
+      hasPreviousPage: false,
+      byteLimitReached: false
+    });
+    expect(first.pageInfo.nextCursor).toEqual(expect.any(String));
+    expect(findMany).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      take: 3,
+      orderBy: [{ paginationTimestamp: 'desc' }, { id: 'desc' }],
+      where: {
+        AND: expect.arrayContaining([
+          expect.objectContaining({
+            runtimeBindingId: 'test-bot',
+            redactedAt: null,
+            AND: expect.arrayContaining([
+              { searchText: { contains: 'archive needle', mode: 'insensitive' } },
+              { chatId: { in: ['group@g.us'] } },
+              {
+                message: {
+                  is: {
+                    archiveDisposition: {
+                      notIn: ['technical_hidden', 'unsupported_diagnostic']
+                    }
+                  }
+                }
+              }
+            ])
+          }),
+          { firstArchivedAt: { lte: asOf } }
+        ])
+      }
+    }));
+
+    const second = await service.listMessagePage({
+      chatId: 'group@g.us',
+      query: 'archive needle',
+      pageSize: 2,
+      cursor: first.pageInfo.nextCursor ?? undefined,
+      now: new Date('2026-06-13T12:00:00.000Z')
+    });
+
+    expect(second.pageInfo.asOf).toEqual(asOf);
+    expect(second.items.map((item) => item.searchDocumentId)).toEqual(['doc-a']);
+    expect(second.pageInfo).toMatchObject({
+      hasNextPage: false,
+      hasPreviousPage: true
+    });
+    expect(second.pageInfo.previousCursor).toEqual(expect.any(String));
+    expect(findMany).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      orderBy: [{ paginationTimestamp: 'desc' }, { id: 'desc' }],
+      where: {
+        AND: expect.arrayContaining([
+          { firstArchivedAt: { lte: asOf } },
+          {
+            OR: [
+              { paginationTimestamp: { lt: sameTimestamp } },
+              { paginationTimestamp: sameTimestamp, id: { lt: 'doc-b' } }
+            ]
+          }
+        ])
+      }
+    }));
+  });
+
+  it('pages a query across chats without adding a chat filter', async () => {
+    const asOf = new Date('2026-06-12T12:00:00.000Z');
+    const findMany = vi.fn(async (_input: unknown) => [
+      pageArchiveRow({
+        id: 'doc-group',
+        waMsgId: 'msg-group',
+        chatId: 'group@g.us',
+        chatDisplayName: 'Launch Group',
+        timestamp: new Date('2026-06-12T11:00:00.000Z')
+      }),
+      pageArchiveRow({
+        id: 'doc-private',
+        waMsgId: 'msg-private',
+        chatId: 'member@c.us',
+        chatDisplayName: 'Alice Example',
+        timestamp: new Date('2026-06-12T10:00:00.000Z')
+      })
+    ]);
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      waMessageSearchDocument: { findMany }
+    } as never, 'test-bot', {
+      runtimeBindingId: 'test-bot',
+      identityAddresses: new IdentityAddressTestDouble()
+    });
+
+    const page = await service.listMessagePage({
+      query: 'incident report',
+      pageSize: 25,
+      now: asOf
+    });
+
+    expect(page.items).toEqual([
+      expect.objectContaining({ searchDocumentId: 'doc-group', chatId: 'group@g.us', chatDisplayName: 'Launch Group' }),
+      expect.objectContaining({ searchDocumentId: 'doc-private', chatId: 'member@c.us', chatDisplayName: 'Alice Example' })
+    ]);
+    const call = findMany.mock.calls[0]?.[0] as { where?: unknown } | undefined;
+    expect(call).toEqual(expect.objectContaining({
+      take: 26,
+      orderBy: [{ paginationTimestamp: 'desc' }, { id: 'desc' }],
+      where: {
+        AND: expect.arrayContaining([
+          expect.objectContaining({
+            runtimeBindingId: 'test-bot',
+            redactedAt: null,
+            AND: expect.arrayContaining([
+              { searchText: { contains: 'incident report', mode: 'insensitive' } }
+            ])
+          }),
+          { firstArchivedAt: { lte: asOf } }
+        ])
+      }
+    }));
+    expect(JSON.stringify(call?.where)).not.toContain('"chatId":{"in"');
+  });
+
+  it('keeps page membership stable when replay changes a message timestamp and body', async () => {
+    const asOf = new Date('2026-06-12T14:00:00.000Z');
+    const since = new Date('2026-06-12T09:00:00.000Z');
+    const pageKey4 = new Date('2026-06-12T10:04:00.000Z');
+    const pageKey3 = new Date('2026-06-12T10:03:00.000Z');
+    const pageKey2 = new Date('2026-06-12T10:02:00.000Z');
+    const correctedTimestamp = new Date('2026-06-12T13:30:00.000Z');
+    const findMany = vi.fn()
+      .mockResolvedValueOnce([
+        pageArchiveRow({
+          id: 'doc-4',
+          waMsgId: 'msg-4',
+          timestamp: new Date('2026-06-12T12:04:00.000Z'),
+          paginationTimestamp: pageKey4
+        }),
+        pageArchiveRow({
+          id: 'doc-3',
+          waMsgId: 'msg-3',
+          timestamp: new Date('2026-06-12T12:03:00.000Z'),
+          paginationTimestamp: pageKey3
+        }),
+        pageArchiveRow({
+          id: 'doc-2',
+          waMsgId: 'msg-2',
+          timestamp: new Date('2026-06-12T10:02:00.000Z'),
+          paginationTimestamp: pageKey2,
+          bodyText: 'placeholder before replay'
+        })
+      ])
+      .mockResolvedValueOnce([
+        pageArchiveRow({
+          id: 'doc-2',
+          waMsgId: 'msg-2',
+          timestamp: correctedTimestamp,
+          paginationTimestamp: pageKey2,
+          bodyText: 'decoded body after replay'
+        })
+      ]);
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      waMessageSearchDocument: { findMany }
+    } as never, 'test-bot', {
+      runtimeBindingId: 'test-bot',
+      identityAddresses: new IdentityAddressTestDouble()
+    });
+
+    const first = await service.listMessagePage({
+      chatId: 'group@g.us',
+      since,
+      pageSize: 2,
+      now: asOf
+    });
+    const second = await service.listMessagePage({
+      chatId: 'group@g.us',
+      since,
+      pageSize: 2,
+      cursor: first.pageInfo.nextCursor ?? undefined
+    });
+
+    expect([
+      ...first.items.map((item) => item.searchDocumentId),
+      ...second.items.map((item) => item.searchDocumentId)
+    ]).toEqual(['doc-4', 'doc-3', 'doc-2']);
+    expect(second.items[0]).toMatchObject({
+      timestamp: correctedTimestamp,
+      bodyPreview: 'decoded body after replay'
+    });
+    expect(findMany).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      orderBy: [{ paginationTimestamp: 'desc' }, { id: 'desc' }],
+      where: {
+        AND: expect.arrayContaining([
+          expect.objectContaining({
+            AND: expect.arrayContaining([
+              { timestamp: { gte: since } }
+            ])
+          }),
+          {
+            OR: [
+              { paginationTimestamp: { lt: pageKey3 } },
+              { paginationTimestamp: pageKey3, id: { lt: 'doc-3' } }
+            ]
+          }
+        ])
+      }
+    }));
+  });
+
+  it('supports a backward page cursor and rejects tampered or filter-mismatched cursors', async () => {
+    const asOf = new Date('2026-06-12T12:00:00.000Z');
+    const findMany = vi.fn()
+      .mockResolvedValueOnce([
+        pageArchiveRow({ id: 'doc-4', waMsgId: 'msg-4', timestamp: new Date('2026-06-12T10:04:00.000Z') }),
+        pageArchiveRow({ id: 'doc-3', waMsgId: 'msg-3', timestamp: new Date('2026-06-12T10:03:00.000Z') }),
+        pageArchiveRow({ id: 'doc-2', waMsgId: 'msg-2', timestamp: new Date('2026-06-12T10:02:00.000Z') })
+      ])
+      .mockResolvedValueOnce([
+        pageArchiveRow({ id: 'doc-2', waMsgId: 'msg-2', timestamp: new Date('2026-06-12T10:02:00.000Z') }),
+        pageArchiveRow({ id: 'doc-1', waMsgId: 'msg-1', timestamp: new Date('2026-06-12T10:01:00.000Z') })
+      ])
+      .mockResolvedValueOnce([
+        pageArchiveRow({ id: 'doc-3', waMsgId: 'msg-3', timestamp: new Date('2026-06-12T10:03:00.000Z') }),
+        pageArchiveRow({ id: 'doc-4', waMsgId: 'msg-4', timestamp: new Date('2026-06-12T10:04:00.000Z') })
+      ]);
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      waMessageSearchDocument: { findMany }
+    } as never, 'test-bot', {
+      runtimeBindingId: 'test-bot',
+      identityAddresses: new IdentityAddressTestDouble()
+    });
+    const first = await service.listMessagePage({ chatId: 'group@g.us', pageSize: 2, now: asOf });
+    const second = await service.listMessagePage({
+      chatId: 'group@g.us',
+      pageSize: 2,
+      cursor: first.pageInfo.nextCursor ?? undefined
+    });
+    const backward = await service.listMessagePage({
+      chatId: 'group@g.us',
+      pageSize: 2,
+      cursor: second.pageInfo.previousCursor ?? undefined
+    });
+
+    expect(backward.items.map((item) => item.searchDocumentId)).toEqual(['doc-4', 'doc-3']);
+    expect(findMany).toHaveBeenNthCalledWith(3, expect.objectContaining({
+      orderBy: [{ paginationTimestamp: 'asc' }, { id: 'asc' }]
+    }));
+
+    const cursor = first.pageInfo.nextCursor ?? '';
+    const tampered = `${cursor.slice(0, -1)}${cursor.endsWith('a') ? 'b' : 'a'}`;
+    await expect(service.listMessagePage({
+      chatId: 'group@g.us',
+      pageSize: 2,
+      cursor: tampered
+    })).rejects.toMatchObject({ code: 'INVALID_CHAT_ARCHIVE_MESSAGE_PAGE_CURSOR' });
+    await expect(service.listMessagePage({
+      chatId: 'different@g.us',
+      pageSize: 2,
+      cursor
+    })).rejects.toMatchObject({ code: 'INVALID_CHAT_ARCHIVE_MESSAGE_PAGE_CURSOR' });
+    expect(findMany).toHaveBeenCalledTimes(3);
+  });
+
+  it('bounds page body previews and stops before exceeding the response budget', async () => {
+    const bodyText = 'x'.repeat(12_000);
+    const rows = Array.from({ length: 6 }, (_, index) => pageArchiveRow({
+      id: `doc-${index}`,
+      waMsgId: `msg-${index}`,
+      timestamp: new Date(`2026-06-12T10:0${index}:00.000Z`),
+      bodyText
+    }));
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      waMessageSearchDocument: { findMany: vi.fn(async () => rows) }
+    } as never, 'test-bot', {
+      runtimeBindingId: 'test-bot',
+      identityAddresses: new IdentityAddressTestDouble()
+    });
+
+    const page = await service.listMessagePage({
+      chatId: 'group@g.us',
+      pageSize: 5,
+      bodyPreviewCharacters: 10_000,
+      maxResponseBytes: 32 * 1024,
+      now: new Date('2026-06-12T12:00:00.000Z')
+    });
+
+    expect(page.items.length).toBeGreaterThan(0);
+    expect(page.items.length).toBeLessThan(5);
+    expect(page.items[0]).toMatchObject({
+      bodyLength: 12_000,
+      bodyTruncated: true
+    });
+    expect(page.items[0]?.bodyPreview).toHaveLength(10_000);
+    expect(page.pageInfo).toMatchObject({
+      byteLimitReached: true,
+      hasNextPage: true
+    });
+  });
+
+  it('defaults archive pages to 50 messages and caps requested pages at 100', async () => {
+    const findMany = vi.fn(async () => []);
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      waMessageSearchDocument: { findMany }
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+
+    const defaultPage = await service.listMessagePage({
+      chatId: 'group@g.us',
+      now: new Date('2026-06-12T12:00:00.000Z')
+    });
+    const cappedPage = await service.listMessagePage({
+      chatId: 'group@g.us',
+      pageSize: 999,
+      now: new Date('2026-06-12T12:00:00.000Z')
+    });
+
+    expect(defaultPage.pageInfo.pageSize).toBe(50);
+    expect(cappedPage.pageInfo.pageSize).toBe(100);
+    expect(findMany).toHaveBeenNthCalledWith(1, expect.objectContaining({ take: 51 }));
+    expect(findMany).toHaveBeenNthCalledWith(2, expect.objectContaining({ take: 101 }));
+  });
+
+  it('lists only the requested chat and consumes the authoritative stable identity resolution', async () => {
+    const findMany = vi.fn(async () => [
+      {
+        id: 'search-doc-1',
+        waMessageId: 'wa-message-row-1',
+        chatId: 'group@g.us',
+        authorWid: 'alice-device@lid',
+        fromMe: false,
+        timestamp: new Date('2026-06-12T10:00:00.000Z'),
+        messageType: 'chat',
+        bodyText: 'hello from a linked identity',
+        chat: {
+          displayName: 'Group',
+          groupId: 'group-1'
+        },
+        message: {
+          waMsgId: 'msg-1',
+          reply: null,
+          hasMedia: false,
+          payloadJson: null,
+          media: []
+        },
+        mentions: []
+      }
+    ]);
+    const directIdentityFindMany = vi.fn(async () => {
+      throw new Error('chat archive must not query identity aliases directly');
+    });
+    const identityAddresses = new IdentityAddressTestDouble([
+      {
+        wid: 'alice-device@lid',
+        aliases: ['alice-device@lid', 'alice@c.us', 'alice-alt@c.us'],
+        deliveryChatId: 'alice-device@lid',
+        displayName: 'Alice Display'
+      }
+    ]);
+    const resolveStableIdentity = vi.spyOn(identityAddresses, 'resolveStableIdentity');
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      waMessageSearchDocument: { findMany },
+      waMessageReaction: { findMany: vi.fn(async () => []) },
+      waIdentity: { findMany: directIdentityFindMany },
+      waContactSnapshot: { findMany: vi.fn(async () => []) }
+    } as never, undefined, {
+      identityAddresses
+    });
+
+    await expect(service.listMessages({
+      chatId: 'group@g.us',
+      fromMe: false,
+      hasText: true,
+      excludeCommandLike: true
+    })).resolves.toEqual([
+      {
+        searchDocumentId: 'search-doc-1',
+        waMessageId: 'wa-message-row-1',
+        waMsgId: 'msg-1',
+        chatId: 'group@g.us',
+        chatDisplayName: 'Group',
+        groupId: 'group-1',
+        authorWid: 'alice-device@lid',
+        authorIdentity: {
+          identityId: 'identity:alice@c.us',
+          displayName: 'Alice Display',
+          canonicalWid: 'alice@c.us',
+          referenceWid: 'alice@c.us',
+          wids: ['alice@c.us', 'alice-alt@c.us'],
+          lids: ['alice-device@lid'],
+          aliases: ['alice-device@lid', 'alice@c.us', 'alice-alt@c.us']
+        },
+        fromMe: false,
+        timestamp: new Date('2026-06-12T10:00:00.000Z'),
+        messageType: 'chat',
+        bodyText: 'hello from a linked identity',
+        mentions: [],
+        reactions: [],
+        hasMedia: false
+      }
+    ]);
+
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
+      orderBy: [{ timestamp: 'asc' }, { id: 'asc' }],
+      where: expect.objectContaining({
+        AND: expect.arrayContaining([
+          { chatId: { in: ['group@g.us'] } },
+          { fromMe: false },
+          { bodyText: { not: '' } },
+          { NOT: { bodyText: { startsWith: '/' } } }
+        ])
+      })
+    }));
+    expect(resolveStableIdentity).toHaveBeenCalledOnce();
+    expect(resolveStableIdentity).toHaveBeenCalledWith('alice-device@lid');
+    expect(directIdentityFindMany).not.toHaveBeenCalled();
+  });
+
+  it('removes poll voter identities and serialized source WIDs from hidden-participant results', async () => {
+    const occurredAt = new Date('2026-06-12T10:05:00.000Z');
+    const serializedSource = 'false_group@g.us_vote_alice@c.us';
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      waMessageSearchDocument: {
+        findMany: vi.fn(async () => [{
+          id: 'search-doc-poll',
+          waMessageId: 'wa-message-poll',
+          chatId: 'group@g.us',
+          authorWid: 'bot@c.us',
+          fromMe: true,
+          timestamp: new Date('2026-06-12T10:00:00.000Z'),
+          messageType: 'poll',
+          bodyText: 'Private vote',
+          chat: { displayName: 'Group', groupId: 'group-1' },
+          message: {
+            waMsgId: 'poll-1',
+            reply: null,
+            hasMedia: false,
+            payloadJson: {
+              version: 1,
+              kind: 'poll',
+              poll: {
+                question: 'Private vote',
+                options: [{ id: 'option-a', name: 'Alpha', ordinal: 1 }],
+                selectableOptionsCount: 1,
+                allowAddOption: false,
+                hideParticipantName: true
+              }
+            },
+            media: []
+          },
+          mentions: []
+        }])
+      },
+      waMessageReaction: { findMany: vi.fn(async () => []) },
+      waObjectStateEvent: {
+        findMany: vi.fn(async () => [{
+          id: 'state-event-1',
+          sourceWaMsgId: serializedSource,
+          targetWaMsgId: 'poll-1',
+          eventKind: 'POLL_VOTE',
+          actorWid: 'alice@c.us',
+          payloadJson: {
+            version: 1,
+            kind: 'poll_vote',
+            selectedOptions: [{ id: 'option-a', name: 'Alpha', ordinal: 1 }]
+          },
+          occurredAt,
+          removed: false
+        }])
+      },
+      waContactSnapshot: { findMany: vi.fn(async () => []) }
+    } as never, 'test-bot', {
+      runtimeBindingId: 'test-bot',
+      identityAddresses: new IdentityAddressTestDouble()
+    });
+
+    const [result] = await service.listMessages({ chatId: 'group@g.us' });
+    const event = result?.objectStateEvents?.[0];
+    expect(event).toMatchObject({
+      id: expect.stringMatching(/^anonymous:[a-f0-9]{64}$/),
+      sourceWaMsgId: expect.stringMatching(/^anonymous:[a-f0-9]{64}$/),
+      actorWid: null
+    });
+    expect(event).not.toHaveProperty('actorIdentity');
+    expect(result?.pollState).toMatchObject({
+      votes: [],
+      totalVoters: 1,
+      options: [{ id: 'option-a', voteCount: 1, voterWids: [] }]
+    });
+    expect(result?.objectView).toMatchObject({
+      kind: 'poll',
+      totalVoters: 1,
+      options: [{ id: 'option-a', voteCount: 1, voters: [] }]
+    });
+    const serialized = JSON.stringify(result);
+    expect(serialized).not.toContain('alice');
+    expect(serialized).not.toContain(serializedSource);
+  });
+
+  it('includes original targets when timeline events fall inside an export window', async () => {
+    const findDocuments = vi.fn(async () => []);
+    const findStateEvents = vi.fn(async () => [{ targetWaMsgId: 'poll-before-window' }]);
+    const findReactions = vi.fn(async () => [{ targetWaMsgId: 'message-before-window' }]);
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      waMessageSearchDocument: { findMany: findDocuments },
+      waObjectStateEvent: { findMany: findStateEvents },
+      waMessageReaction: { findMany: findReactions }
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+    const since = new Date('2026-06-12T10:00:00.000Z');
+    const until = new Date('2026-06-12T11:00:00.000Z');
+
+    await service.listMessages({
+      chatId: 'group@g.us',
+      since,
+      until,
+      includeTimelineEventTargets: true
+    });
+
+    expect(findStateEvents).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ occurredAt: { gte: since, lt: until } })
+    }));
+    expect(findReactions).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ reactedAt: { gte: since, lt: until } })
+    }));
+    expect(findDocuments).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        AND: expect.arrayContaining([{
+          OR: [
+            { timestamp: { gte: since, lt: until } },
+            { message: { waMsgId: { in: ['poll-before-window', 'message-before-window'] } } }
+          ]
+        }])
+      })
+    }));
+  });
+
+  it('counts archived messages without loading rows or identities', async () => {
+    const count = vi.fn(async (_args: unknown) => 7);
+    const findMany = vi.fn();
+    const identityFindMany = vi.fn();
+    const since = new Date('2026-06-12T00:00:00.000Z');
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      waMessageSearchDocument: { count, findMany },
+      waIdentity: { findMany: identityFindMany }
+    } as never, undefined, {
+      identityAddresses: new IdentityAddressTestDouble([{ wid: 'alice@c.us' }])
+    });
+
+    await expect(service.countMessages({ chatId: 'group@g.us', since })).resolves.toBe(7);
+
+    expect(count).toHaveBeenCalledTimes(1);
+    const countInput = count.mock.calls[0]?.[0] as { where?: Record<string, unknown> } | undefined;
+    const where = countInput?.where ?? {};
+    expect(where).toMatchObject({ redactedAt: null });
+    expect(where.AND).toEqual(expect.arrayContaining([
+      { chatId: { in: ['group@g.us'] } },
+      { timestamp: { gte: since } }
+    ]));
+    expect(findMany).not.toHaveBeenCalled();
+    expect(identityFindMany).not.toHaveBeenCalled();
+  });
+
+  it('measures the same visible filtered messages without loading their bodies', async () => {
+    const aggregate = vi.fn(async () => ({
+      _count: { _all: 4 },
+      _sum: { bodyLength: 1234 }
+    }));
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      waMessageSearchDocument: { aggregate }
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+    const since = new Date('2026-06-12T09:00:00.000Z');
+
+    await expect(service.measureMessages({
+      chatId: 'group@g.us',
+      query: '  exact   phrase ',
+      authorWid: 'alice@c.us',
+      hasText: true,
+      since
+    })).resolves.toEqual({
+      messageCount: 4,
+      bodyCharacterCount: 1234
+    });
+
+    expect(aggregate).toHaveBeenCalledWith({
+      where: expect.objectContaining({
+        runtimeBindingId: 'test-bot',
+        redactedAt: null,
+        AND: expect.arrayContaining([
+          { searchText: { contains: 'exact phrase', mode: 'insensitive' } },
+          { chatId: { in: ['group@g.us'] } },
+          { authorWid: 'alice@c.us' },
+          { bodyText: { not: '' } },
+          { timestamp: { gte: since } },
+          {
+            message: {
+              is: {
+                archiveDisposition: {
+                  notIn: ['technical_hidden', 'unsupported_diagnostic']
+                }
+              }
+            }
+          }
+        ])
+      }),
+      _count: { _all: true },
+      _sum: { bodyLength: true }
+    });
+  });
+
+  it('loads one full message detail only within its runtime and chat', async () => {
+    const timestamp = new Date('2026-06-12T10:00:00.000Z');
+    const findFirst = vi.fn(async () => ({
+      ...pageArchiveRow({
+        id: 'search-doc-1',
+        waMsgId: 'msg-1',
+        timestamp,
+        bodyText: 'complete archived body'
+      }),
+      message: {
+        ...pageArchiveRow({ waMsgId: 'msg-1' }).message,
+        reply: null,
+        payloadJson: null
+      },
+      mentions: []
+    }));
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      waMessageSearchDocument: { findFirst },
+      waMessageReaction: { findMany: vi.fn(async () => []) }
+    } as never, 'test-bot', {
+      runtimeBindingId: 'test-bot',
+      identityAddresses: new IdentityAddressTestDouble()
+    });
+
+    await expect(service.getMessageDetail({
+      chatId: 'group@g.us',
+      searchDocumentId: 'search-doc-1',
+      now: new Date('2026-06-12T12:00:00.000Z')
+    })).resolves.toMatchObject({
+      searchDocumentId: 'search-doc-1',
+      waMsgId: 'msg-1',
+      chatId: 'group@g.us',
+      bodyText: 'complete archived body'
+    });
+
+    expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        AND: expect.arrayContaining([
+          expect.objectContaining({
+            runtimeBindingId: 'test-bot',
+            AND: expect.arrayContaining([
+              { chatId: { in: ['group@g.us'] } },
+              {
+                message: {
+                  is: {
+                    archiveDisposition: {
+                      notIn: ['technical_hidden', 'unsupported_diagnostic']
+                    }
+                  }
+                }
+              }
+            ])
+          }),
+          { id: 'search-doc-1' }
+        ])
+      }
+    }));
+    await expect(service.getMessageDetail({
+      chatId: 'group@g.us',
+      searchDocumentId: 'search-doc-1',
+      waMsgId: 'msg-1'
+    } as never)).rejects.toThrow(/exactly one message identifier/i);
+  });
+
+  it('summarizes visible archive types without treating literal bracket text as a placeholder', async () => {
+    const groupBy = vi.fn()
+      .mockResolvedValueOnce([
+        { messageType: 'chat', _count: { _all: 2 } },
+        { messageType: 'text', _count: { _all: 1 } },
+        { messageType: 'protocol', _count: { _all: 3 } },
+        { messageType: 'e2e_notification', _count: { _all: 1 } }
+      ])
+      .mockResolvedValueOnce([]);
+    const since = new Date('2026-06-12T00:00:00.000Z');
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      waMessageSearchDocument: { groupBy }
+    } as never);
+
+    await expect(service.summarizeMessageTypes({
+      chatId: 'group@g.us',
+      since
+    })).resolves.toEqual({
+      messageCount: 7,
+      messageTypeCounts: {
+        chat: 2,
+        text: 1,
+        protocol: 3,
+        e2e_notification: 1
+      },
+      placeholderMessageTypeCounts: {}
+    });
+
+    expect(groupBy).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      by: ['messageType'],
+      where: expect.objectContaining({
+        redactedAt: null,
+        AND: expect.arrayContaining([
+          { chatId: { in: ['group@g.us'] } },
+          { timestamp: { gte: since } }
+        ])
+      }),
+      _count: { _all: true }
+    }));
+    expect(groupBy).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      by: ['messageType'],
+      where: {
+        AND: expect.arrayContaining([
+          expect.objectContaining({
+            redactedAt: null,
+            AND: expect.arrayContaining([
+              { chatId: { in: ['group@g.us'] } },
+              { timestamp: { gte: since } }
+            ])
+          }),
+          {
+            message: {
+              is: {
+                archiveDisposition: {
+                  in: ['technical_hidden', 'unsupported_diagnostic']
+                }
+              }
+            }
+          }
+        ])
+      },
+      _count: { _all: true }
+    }));
+  });
+
+  it('summarizes hidden diagnostics without exposing message bodies or authors', async () => {
+    const timestamp = new Date('2026-08-07T18:13:29.000Z');
+    const groupBy = vi.fn()
+      .mockResolvedValueOnce([{ archiveDisposition: 'unsupported_diagnostic', _count: { _all: 2 } }])
+      .mockResolvedValueOnce([{ archiveDiagnosticType: 'opaque_provider_object', _count: { _all: 2 } }])
+      .mockResolvedValueOnce([{ messageType: 'unknown', _count: { _all: 2 } }]);
+    const findMany = vi.fn(async () => [{
+      waMsgId: 'opaque-1',
+      chatId: 'group@g.us',
+      timestamp,
+      messageType: 'unknown',
+      archiveDisposition: 'unsupported_diagnostic',
+      archiveDiagnosticType: 'opaque_provider_object',
+      transportProviderId: 'whatsmeow',
+      archiveObservationKind: 'content',
+      archiveSourceEventId: 'event:opaque-1',
+      archiveDetectedObjectTypes: ['requestPhoneNumberMessage']
+    }]);
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      waMessage: {
+        count: vi.fn(async () => 2),
+        groupBy,
+        aggregate: vi.fn(async () => ({ _min: { timestamp }, _max: { timestamp } })),
+        findMany
+      },
+      waChat: {
+        findMany: vi.fn(async () => [{ chatId: 'group@g.us', displayName: 'Test Group' }])
+      }
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+
+    const result = await service.summarizeDiagnostics();
+
+    expect(result).toEqual({
+      total: 2,
+      byDisposition: { unsupported_diagnostic: 2 },
+      byReason: { opaque_provider_object: 2 },
+      byMessageType: { unknown: 2 },
+      firstSeenAt: timestamp,
+      lastSeenAt: timestamp,
+      recent: [{
+        waMsgId: 'opaque-1',
+        chatId: 'group@g.us',
+        chatDisplayName: 'Test Group',
+        timestamp,
+        messageType: 'unknown',
+        disposition: 'unsupported_diagnostic',
+        reason: 'opaque_provider_object',
+        providerId: 'whatsmeow',
+        observationKind: 'content',
+        sourceEventId: 'event:opaque-1',
+        detectedObjectTypes: ['requestPhoneNumberMessage']
+      }]
+    });
+    const query = (findMany.mock.calls as unknown as Array<[{ select?: Record<string, boolean> }]>)[0]?.[0];
+    expect(query?.select).not.toHaveProperty('bodyHash');
+    expect(query?.select).not.toHaveProperty('authorWid');
+  });
+
+  it('lists retired archived chats with the remembered display name', async () => {
+    const firstMessageAt = new Date('2026-06-12T09:00:00.000Z');
+    const lastMessageAt = new Date('2026-06-12T10:00:00.000Z');
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      waMessageSearchDocument: {
+        groupBy: vi.fn(async () => [
+          {
+            chatId: 'left-group@g.us',
+            _count: { _all: 3 },
+            _min: { timestamp: firstMessageAt },
+            _max: { timestamp: lastMessageAt }
+          }
+        ])
+      },
+      waChat: {
+        findMany: vi.fn(async () => [
+          {
+            chatId: 'left-group@g.us',
+            displayName: 'Launch Group',
+            context: 'GROUP',
+            groupId: 'group-1',
+            group: {
+              displayName: 'left-group@g.us',
+              enrollmentStatus: EnrollmentStatus.LEFT,
+              communityMetadata: null
+            }
+          }
+        ])
+      }
+    } as never);
+
+    await expect(service.listChats()).resolves.toEqual([
+      {
+        chatId: 'left-group@g.us',
+        chatDisplayName: 'Launch Group',
+        groupDisplayName: 'Launch Group',
+        context: 'group',
+        groupId: 'group-1',
+        enrollmentStatus: EnrollmentStatus.LEFT,
+        communityChatId: null,
+        communityDisplayName: null,
+        archivedMessageCount: 3,
+        firstMessageAt,
+        lastMessageAt,
+        retired: true
+      }
+    ]);
+  });
+
+  it('treats explicit empty chat filters as no readable chats', async () => {
+    const groupBy = vi.fn(async () => []);
+    const findMany = vi.fn(async () => []);
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      waMessageSearchDocument: { groupBy, findMany }
+    } as never);
+
+    await expect(service.listChats({ chatIds: [] })).resolves.toEqual([]);
+    await expect(service.search({ query: 'private notes', chatIds: [] })).resolves.toEqual([]);
+    await expect(service.listMessages({ chatIds: [] })).resolves.toEqual([]);
+
+    expect(groupBy).not.toHaveBeenCalled();
+    expect(findMany).not.toHaveBeenCalled();
+  });
+
+  it('lists private chats with contact names and omits CommunityRootGroup rows by default', async () => {
+    const firstMessageAt = new Date('2026-06-12T09:00:00.000Z');
+    const lastMessageAt = new Date('2026-06-12T10:00:00.000Z');
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      waMessageSearchDocument: {
+        groupBy: vi.fn(async () => [
+          {
+            chatId: 'community@g.us',
+            _count: { _all: 2 },
+            _min: { timestamp: firstMessageAt },
+            _max: { timestamp: lastMessageAt }
+          },
+          {
+            chatId: 'child@g.us',
+            _count: { _all: 3 },
+            _min: { timestamp: firstMessageAt },
+            _max: { timestamp: lastMessageAt }
+          },
+          {
+            chatId: 'alice@c.us',
+            _count: { _all: 4 },
+            _min: { timestamp: firstMessageAt },
+            _max: { timestamp: lastMessageAt }
+          }
+        ])
+      },
+      waChat: {
+        findMany: vi.fn(async () => [
+          {
+            chatId: 'community@g.us',
+            displayName: 'Launch Community',
+            context: 'GROUP',
+            groupId: 'community-root',
+            group: {
+              displayName: 'Launch Community',
+              enrollmentStatus: EnrollmentStatus.ENROLLED,
+              communityMetadata: {
+                linkedParentChatId: null,
+                isCommunity: true
+              }
+            }
+          },
+          {
+            chatId: 'child@g.us',
+            displayName: 'Ops Group',
+            context: 'GROUP',
+            groupId: 'child-group',
+            group: {
+              displayName: 'Ops Group',
+              enrollmentStatus: EnrollmentStatus.ENROLLED,
+              communityMetadata: {
+                linkedParentChatId: 'community@g.us',
+                isCommunity: false
+              }
+            }
+          },
+          {
+            chatId: 'alice@c.us',
+            displayName: null,
+            context: 'PRIVATE',
+            groupId: null,
+            group: null
+          }
+        ])
+      },
+      groupRegistry: {
+        findMany: vi.fn(async (args: { select?: { displayName?: boolean } }) => args.select?.displayName
+          ? [{ chatId: 'community@g.us', displayName: 'Launch Community' }]
+          : [])
+      },
+      groupCommunityMetadata: {
+        findMany: vi.fn(async () => [{ linkedParentChatId: 'community@g.us' }])
+      },
+      waContactSnapshot: {
+        findMany: vi.fn(async () => [{ wid: 'alice@c.us', displayName: 'Alice Example' }])
+      }
+    } as never, undefined, {
+      identityAddresses: new IdentityAddressTestDouble([{ wid: 'alice@c.us' }])
+    });
+
+    await expect(service.listChats()).resolves.toEqual([
+      {
+        chatId: 'alice@c.us',
+        chatDisplayName: 'Alice Example',
+        context: 'private',
+        groupId: null,
+        enrollmentStatus: null,
+        communityChatId: null,
+        communityDisplayName: null,
+        archivedMessageCount: 4,
+        firstMessageAt,
+        lastMessageAt,
+        retired: false
+      },
+      {
+        chatId: 'child@g.us',
+        chatDisplayName: 'Ops Group',
+        groupDisplayName: 'Ops Group',
+        context: 'group',
+        groupId: 'child-group',
+        enrollmentStatus: EnrollmentStatus.ENROLLED,
+        communityChatId: 'community@g.us',
+        communityDisplayName: 'Launch Community',
+        archivedMessageCount: 3,
+        firstMessageAt,
+        lastMessageAt,
+        retired: false
+      }
+    ]);
+  });
+
+  it('excludes requested CommunityRootGroup message lists unless explicitly included', async () => {
+    const findMany = vi.fn(async () => []);
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      groupRegistry: {
+        findMany: vi.fn(async () => [{ chatId: 'community@g.us' }])
+      },
+      waMessageSearchDocument: { findMany }
+    } as never);
+
+    await expect(service.listMessages({ chatId: 'community@g.us' })).resolves.toEqual([]);
+    expect(findMany).not.toHaveBeenCalled();
+
+    await expect(service.listMessages({ chatId: 'community@g.us', includeCommunityRootGroups: true })).resolves.toEqual([]);
+    expect(findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('deletes archived chat rows and stored media for one chat', async () => {
+    const deleteMedia = vi.fn(async () => undefined);
+    const deleteArchiveShadows = vi.fn(async () => ({
+      deleted: 2,
+      pollCreations: 1,
+      objectStateEvents: 1
+    }));
+    const mediaStore: ChatArchiveMediaStore = {
+      write: vi.fn(async () => 'unused'),
+      read: vi.fn(async () => null),
+      delete: deleteMedia
+    };
+    const tx = {
+      waMessage: {
+        deleteMany: vi.fn(async () => ({ count: 2 }))
+      },
+      waChat: {
+        deleteMany: vi.fn(async () => ({ count: 1 }))
+      }
+    };
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      waMessageMedia: {
+        findMany: vi.fn(async () => [
+          { id: 'media-1', storageKey: 'test-bot/media-1.bin' },
+          { id: 'media-2', storageKey: 'test-bot/media-2.bin' }
+        ])
+      },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', {
+      runtimeBindingId: 'test-bot',
+      mediaStore,
+      archiveShadowStore: { deleteArchiveShadows }
+    });
+
+    await expect(service.deleteChat('group@g.us')).resolves.toEqual({
+      chatId: 'group@g.us',
+      deletedMessages: 2,
+      deletedMedia: 2,
+      deletedChat: true
+    });
+    expect(tx.waMessage.deleteMany).toHaveBeenCalledWith({
+      where: {
+        runtimeBindingId: 'test-bot',
+        chatId: 'group@g.us'
+      }
+    });
+    expect(tx.waChat.deleteMany).toHaveBeenCalledWith({
+      where: {
+        runtimeBindingId: 'test-bot',
+        chatId: 'group@g.us'
+      }
+    });
+    expect(deleteMedia).toHaveBeenCalledWith('test-bot/media-1.bin');
+    expect(deleteMedia).toHaveBeenCalledWith('test-bot/media-2.bin');
+    expect(deleteArchiveShadows).toHaveBeenCalledWith({ chatIds: ['group@g.us'] });
+  });
+
+  it('redacts and prunes searchable documents without deleting the metadata ledger', async () => {
+    const deleteManyMentions = vi.fn(async () => ({ count: 2 }));
+    const updateDocument = vi.fn(async () => ({ id: 'search-doc-1' }));
+    const updateManyDocuments = vi.fn(async () => ({ count: 2 }));
+    const deleteObjectStateEvents = vi.fn(async () => ({ count: 2 }));
+    const deleteArchiveShadows = vi.fn(async () => ({
+      deleted: 1,
+      pollCreations: 1,
+      objectStateEvents: 0
+    }));
+    const db = {
+      waMessage: {
+        update: vi.fn(async () => ({ id: 'wa-message-row-1' })),
+        updateMany: vi.fn(async () => ({ count: 2 })),
+        findFirst: vi.fn(async () => ({
+          id: 'wa-message-row-1',
+          media: [],
+          searchDocument: { id: 'search-doc-1' }
+        }))
+      },
+      waMessageMedia: {
+        updateMany: vi.fn(async () => ({ count: 0 })),
+        findMany: vi.fn(async () => [])
+      },
+      waMessageMention: {
+        deleteMany: deleteManyMentions
+      },
+      waMessageReply: {
+        deleteMany: vi.fn(async () => ({ count: 0 }))
+      },
+      waMessageReaction: {
+        deleteMany: vi.fn(async () => ({ count: 0 }))
+      },
+      waObjectStateEvent: {
+        deleteMany: deleteObjectStateEvents
+      },
+      waMessageSearchDocument: {
+        update: updateDocument,
+        findMany: vi.fn(async () => [
+          { id: 'search-doc-1', waMessageId: 'wa-message-row-1', message: { waMsgId: 'msg-1' } },
+          { id: 'search-doc-2', waMessageId: 'wa-message-row-2', message: { waMsgId: 'msg-2' } }
+        ]),
+        updateMany: updateManyDocuments
+      }
+    };
+    const transaction = vi.fn(async (operation: unknown) => typeof operation === 'function'
+      ? (operation as (tx: typeof db) => Promise<unknown>)(db)
+      : Promise.all(operation as Promise<unknown>[]));
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) }, ...db, $transaction: transaction } as never, 'test-bot', {
+      runtimeBindingId: 'test-bot',
+      archiveShadowStore: { deleteArchiveShadows }
+    });
+
+    await expect(service.redactMessageByWaMsgId('msg-1', new Date('2026-06-12T11:00:00.000Z')))
+      .resolves.toEqual({ redacted: true, waMsgId: 'msg-1' });
+    expect(updateDocument).toHaveBeenCalledWith({
+      where: { waMessageId: 'wa-message-row-1' },
+      data: {
+        bodyText: '',
+        searchText: '',
+        bodyLength: 0,
+        redactedAt: new Date('2026-06-12T11:00:00.000Z')
+      }
+    });
+    expect(deleteArchiveShadows).toHaveBeenNthCalledWith(1, { messageIds: ['msg-1'] });
+
+    await expect(service.pruneExpired(new Date('2026-06-12T12:00:00.000Z'), 10)).resolves.toBe(2);
+    expect(updateManyDocuments).toHaveBeenCalledWith({
+      where: {
+        id: {
+          in: ['search-doc-1', 'search-doc-2']
+        }
+      },
+      data: {
+        bodyText: '',
+        searchText: '',
+        bodyLength: 0,
+        redactedAt: new Date('2026-06-12T12:00:00.000Z')
+      }
+    });
+    expect(deleteObjectStateEvents).toHaveBeenCalledTimes(2);
+    expect(deleteArchiveShadows).toHaveBeenNthCalledWith(2, { messageIds: ['msg-1', 'msg-2'] });
+  });
+
+  it('does not redact the archive ledger when provider shadow deletion fails', async () => {
+    const transaction = vi.fn();
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      waMessage: {
+        findFirst: vi.fn(async () => ({
+          id: 'wa-message-row-1',
+          media: [],
+          searchDocument: { id: 'search-doc-1' }
+        }))
+      },
+      $transaction: transaction
+    } as never, 'test-bot', {
+      runtimeBindingId: 'test-bot',
+      archiveShadowStore: {
+        deleteArchiveShadows: vi.fn(async () => {
+          throw new Error('provider shadow store unavailable');
+        })
+      }
+    });
+
+    await expect(service.redactMessageByWaMsgId('msg-1')).rejects.toThrow(/shadow store unavailable/);
+    expect(transaction).not.toHaveBeenCalled();
+  });
+});
+
+function transactionHarness() {
+  return {
+    waChat: {
+      upsert: vi.fn(async () => ({ id: 'chat-row-1' }))
+    },
+    waMessage: {
+      findUnique: vi.fn(async (): Promise<unknown> => null),
+      upsert: vi.fn(async () => ({ id: 'wa-message-row-1' }))
+    },
+    waMessageSearchDocument: {
+      upsert: vi.fn(async () => ({ id: 'search-doc-1' })),
+      deleteMany: vi.fn(async () => ({ count: 0 }))
+    },
+    waMessageMedia: {
+      findMany: vi.fn(async () => []),
+      deleteMany: vi.fn(async () => ({ count: 0 })),
+      create: vi.fn(async () => ({ id: 'media-row-1' }))
+    },
+    waMessageMention: {
+      deleteMany: vi.fn(async () => ({ count: 0 })),
+      createMany: vi.fn(async () => ({ count: 2 }))
+    },
+    waMessageReply: {
+      deleteMany: vi.fn(async () => ({ count: 0 })),
+      upsert: vi.fn(async () => ({ id: 'reply-row-1' }))
+    },
+    waMessageReaction: {
+      deleteMany: vi.fn(async () => ({ count: 0 })),
+      create: vi.fn(async () => ({ id: 'reaction-row-1' }))
+    }
+  };
+}
+
+function lastMediaCreate(tx: ReturnType<typeof transactionHarness>): Record<string, unknown> {
+  const calls = tx.waMessageMedia.create.mock.calls as unknown as Array<[{ data?: Record<string, unknown> }]>;
+  const call = calls.at(-1)?.[0];
+  return call?.data ?? {};
+}
+
+function pageArchiveRow(overrides: {
+  id?: string;
+  waMsgId?: string;
+  chatId?: string;
+  chatDisplayName?: string;
+  timestamp?: Date;
+  paginationTimestamp?: Date;
+  bodyText?: string;
+} = {}) {
+  const bodyText = overrides.bodyText ?? 'archived page body';
+  const timestamp = overrides.timestamp ?? new Date('2026-06-12T10:00:00.000Z');
+  return {
+    id: overrides.id ?? 'search-doc-1',
+    waMessageId: `wa-message-${overrides.id ?? '1'}`,
+    chatId: overrides.chatId ?? 'group@g.us',
+    authorWid: null,
+    fromMe: false,
+    timestamp,
+    paginationTimestamp: overrides.paginationTimestamp ?? timestamp,
+    messageType: 'chat',
+    bodyText,
+    bodyLength: Array.from(bodyText).length,
+    chat: {
+      displayName: overrides.chatDisplayName ?? 'Group',
+      groupId: 'group-1'
+    },
+    message: {
+      waMsgId: overrides.waMsgId ?? 'msg-1',
+      messageType: 'chat',
+      archiveDisposition: 'user_content',
+      archiveDiagnosticType: null,
+      transportProviderId: null,
+      archiveObservationKind: null,
+      archiveSourceEventId: null,
+      archiveDetectedObjectTypes: null,
+      hasMedia: false,
+      media: []
+    }
+  };
+}
+
+function message(overrides: Partial<NormalizedMessage> = {}): NormalizedMessage {
+  return {
+    id: 'msg-1',
+    chatId: 'group@g.us',
+    authorWid: 'alice@c.us',
+    senderWid: 'alice@c.us',
+    fromMe: false,
+    timestamp: new Date('2026-06-12T10:00:00.000Z'),
+    type: 'chat',
+    body: 'hello',
+    hasMedia: false,
+    links: [],
+    mentions: [],
+    context: 'group',
+    ...overrides
+  };
+}

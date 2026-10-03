@@ -1,0 +1,14 @@
+[Unit]
+Description=Topomare WABP account-runtime host-port guard
+After=local-fs.target
+Before=network-pre.target docker.service
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/topomare-wabp/wabp-account-runtime-port-guard.sh apply
+ExecReload=/usr/local/libexec/topomare-wabp/wabp-account-runtime-port-guard.sh apply
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

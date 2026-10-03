@@ -1,0 +1,512 @@
+import { AccountPluginIdentityAccess } from '../pluginRuntime/runtime/pluginIdentityAccess';
+import { workflowAuthorizer } from '../workflows/authorization';
+import { PluginRuntimeActivationState, PluginRuntimeConsumerKind } from '@prisma/client';
+import { loadConfigWithDbOverrides, RuntimeConfigService } from '../config/configModel';
+import { ensureRuntimeBinding } from '../tenancy/accountTenant';
+import { logger } from '../logging/logger';
+import { OutboxService } from '../outbox/outboxService';
+import {
+  createOutboxDeliveryQueue,
+  createOutboxDeliveryWorker,
+  createOutboxWakeCallback,
+  getOutboxQueueName
+} from '../outbox/outboxDeliveryQueue';
+import { createRuntimeTransport } from '../transport/factory';
+import type { TransportAdapter } from '../transport/transportTypes';
+import { OWNER_ONBOARDING_DECISION_PURPOSE, OwnerManager } from '../governance/owners/ownerManager';
+import { PermissionManager } from '../governance/permissions/permissionManager';
+import { PluginManager } from '../pluginRuntime/manager/pluginManager';
+import { createDurablePluginRemovalCoordinator } from '../pluginRuntime/manager/pluginRemovalState';
+import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../pluginRuntime/manager/pluginConfig';
+import { PluginRuntimeLoader } from '../pluginRuntime/manager/pluginRuntimeLoader';
+import { migrateOfficialPluginIds } from '../pluginRuntime/manager/officialPluginIdMigration';
+import { BUNDLED_PLUGIN_SOURCES } from '../pluginRuntime/registry';
+import { PluginActionExecutor } from '../pluginRuntime/runtime/pluginActionExecutor';
+import { createPluginCommunityOperations } from '../pluginRuntime/runtime/pluginCommunityOperations';
+import { createPluginDatabaseRegistry } from '../pluginRuntime/runtime/pluginDatabase';
+import { PluginEventDispatcher } from '../pluginRuntime/runtime/pluginEventDispatcher';
+import { PluginServiceRegistry } from '../pluginRuntime/runtime/pluginServiceRegistry';
+import {
+  PluginRuntimeActivationSession,
+  createPluginRuntimeActivationRequester
+} from '../pluginRuntime/runtime/pluginRuntimeActivationSession';
+import { reconcilePluginOwnedDataAtRuntimeStartup } from '../pluginRuntime/runtime/pluginOwnedDataStartupReconciler';
+import { RuntimeIngressDrain } from '../pluginRuntime/runtime/runtimeIngressDrain';
+import { standaloneWorkerPluginConsumerKey } from '../pluginRuntime/runtime/pluginRuntimeRevisionService';
+import { createRedisPluginEphemeralStoreFactory } from '../pluginRuntime/runtime/pluginEphemeralStore';
+import { LocalPluginMediaStore } from '../pluginRuntime/runtime/pluginMediaStore';
+import { PluginScopeResolver } from '../pluginRuntime/runtime/pluginScopeResolver';
+import { FlowEngine } from '../../adminBot/flows/flowEngine';
+import { GroupManager } from '../governance/groups/groupManager';
+import { ContactCacheService } from '../governance/authz/contactCache';
+import { PolicyEngine } from '../governance/authz/policyEngine';
+import { IdentityAddressService } from '../identity/identityAddressService';
+import { createBotJobWorker } from './botJobProcessor';
+import { createJobQueue, createAssistantContinuationQueue, enqueuePluginJob } from './queue';
+import { recoverStartupJobs } from './startupRecovery';
+import { scheduleContactRefresh } from './contactRefresh';
+import { PrismaAuditLogger } from '../audit/auditLog';
+import { prisma } from '../db/prisma';
+import { I18nService } from '../i18n';
+import { assertContainerRuntime } from '../runtime/containerRuntime';
+import { ChatArchiveService, createChatArchiveTransport, LocalChatArchiveMediaStore } from '../chatArchive';
+import { PrismaPluginDataStore } from '../pluginRuntime/manager/pluginDataStore';
+import type { PluginServiceRegistrationContext } from '../pluginRuntime/types';
+
+let startupPluginRuntimeActivation: PluginRuntimeActivationSession | undefined;
+
+async function main(): Promise<void> {
+  assertContainerRuntime('Standalone worker', 'docker compose --profile worker up worker');
+  const config = await loadConfigWithDbOverrides();
+  await ensureRuntimeBinding(prisma, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID, config.WHATSAPP_ACCOUNT_ID);
+  const runtimeConfig = new RuntimeConfigService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
+  const identityAddresses = new IdentityAddressService(prisma, config.WA_PRIMARY_TRANSPORT_PROVIDER, logger);
+  const chatArchive = new ChatArchiveService(prisma, config.WHATSAPP_ACCOUNT_ID, {
+    mediaStore: new LocalChatArchiveMediaStore(config.MEDIA_STORAGE_DIR),
+    runtimeBindingId: config.RUNTIME_BINDING_ID,
+    identityAddresses
+  });
+  const runtimeTransport = createRuntimeTransport(config, {
+    identityAddresses,
+    groupControlPolicy: () => runtimeConfig.cachedGroupControlGovernorPolicy()
+  });
+  identityAddresses.bindSource(runtimeTransport);
+  const transport: TransportAdapter = createChatArchiveTransport(
+    runtimeTransport,
+    {
+      archive: chatArchive,
+      policy: () => runtimeConfig.cachedChatArchivePolicy(config)
+    }
+  );
+
+  const i18n = new I18nService({ db: prisma, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID });
+  const ownerManager = new OwnerManager(
+    config,
+    prisma,
+    new PrismaAuditLogger(prisma),
+    i18n,
+    identityAddresses
+  );
+  const permissionManager = new PermissionManager(prisma, new PrismaAuditLogger(prisma), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
+  await migrateOfficialPluginIds(prisma, {
+    pluginDatabaseDir: config.PLUGIN_DATABASE_DIR,
+    whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID
+  });
+  await i18n.refreshSourceBackedLanguagePacks({ allAccounts: true });
+  await i18n.loadInstalledLanguagePacks();
+  const activePluginRuntime = await PluginRuntimeActivationSession.begin({
+    db: prisma,
+    consumerKey: standaloneWorkerPluginConsumerKey(config.RUNTIME_BINDING_ID),
+    consumerKind: PluginRuntimeConsumerKind.STANDALONE_WORKER,
+    runtimeBindingId: config.RUNTIME_BINDING_ID,
+    whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
+    logger
+  });
+  startupPluginRuntimeActivation = activePluginRuntime;
+
+  const pluginRuntime = await new PluginRuntimeLoader({
+    db: prisma,
+    bundledPlugins: BUNDLED_PLUGIN_SOURCES,
+    policy: pluginLoadPolicyFromConfig(config)
+  }).loadPlugins();
+  for (const plugin of pluginRuntime.plugins) {
+    i18n.registerDefaultCatalog(i18n.getDefaultLocale(), plugin.manifest.messageNamespace, plugin.manifest.defaultMessages);
+  }
+  const pluginManager = new PluginManager(
+    prisma,
+    pluginRuntime.plugins.map((plugin) => plugin.manifest),
+    new PrismaAuditLogger(prisma),
+    {
+      ...pluginManagerOptionsFromConfig(config),
+      runtimeBindingId: config.RUNTIME_BINDING_ID,
+      runtimePluginSources: pluginRuntime.pluginRecords,
+      runSourceBackedDataMigrations: true,
+      coordinatePluginRemoval: createDurablePluginRemovalCoordinator(prisma),
+      requestRuntimeActivation: createPluginRuntimeActivationRequester({ db: prisma })
+    }
+  );
+  await pluginManager.prepareSourceBackedDatabases();
+  const pluginPolicy = new PolicyEngine(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
+  const explainPluginPermission = async (
+    input: Parameters<NonNullable<PluginServiceRegistrationContext['explainPermission']>>[0]
+  ) => {
+    const { actorIdentityId, targetIdentityId, ...permissionInput } = input;
+    const targetAddress = targetIdentityId
+      ? await identityAddresses.resolveStableIdentityById(targetIdentityId)
+      : undefined;
+    return pluginPolicy.explainIdentity({
+      actorIdentityId,
+      ...permissionInput,
+      ...(targetAddress ? { targetWid: targetAddress.canonicalWid } : {})
+    });
+  };
+  const pluginMediaStore = new LocalPluginMediaStore({
+    rootDir: config.MEDIA_STORAGE_DIR,
+    transport,
+    logger
+  });
+  const queue = createJobQueue(config);
+  const assistantContinuationQueue = createAssistantContinuationQueue(config);
+  const outboxQueue = createOutboxDeliveryQueue(config);
+  const outbox = new OutboxService(
+    prisma,
+    new PrismaAuditLogger(prisma),
+    config.RUNTIME_BINDING_ID,
+    { wake: createOutboxWakeCallback(outboxQueue) }
+  );
+  const flowEngine = new FlowEngine(
+    transport,
+    prisma,
+    undefined,
+    queue,
+    config.RUNTIME_BINDING_ID,
+    undefined,
+    async ({ session }) => i18n.translatorForIdentity(session.identityId, session.scopeId),
+    identityAddresses
+  );
+  const groupManager = new GroupManager(prisma, new PrismaAuditLogger(prisma), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
+  const pluginCommunityOperations = createPluginCommunityOperations({
+    db: prisma,
+    whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
+    runtimeBindingId: config.RUNTIME_BINDING_ID,
+    config,
+    runtimeConfig,
+    groups: groupManager,
+    transport,
+    identityAddresses,
+    chatArchive
+  });
+  const pluginEphemeralStores = createRedisPluginEphemeralStoreFactory(config.REDIS_URL);
+  const pluginDatabaseRegistries = new Set<ReturnType<typeof createPluginDatabaseRegistry>>();
+  const databaseRegistryFor = (plugin: (typeof pluginRuntime.plugins)[number]) => {
+    if ((plugin.manifest.databases ?? []).length === 0) {
+      return undefined;
+    }
+    const registry = createPluginDatabaseRegistry({
+        rootDir: config.PLUGIN_DATABASE_DIR,
+        whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
+        pluginId: plugin.manifest.pluginId,
+        declarations: plugin.manifest.databases ?? [],
+        logger
+      });
+    pluginDatabaseRegistries.add(registry);
+    return registry;
+  };
+  const pluginServiceRegistry = new PluginServiceRegistry({
+    pluginManager,
+    identityAddresses,
+    audit: new PrismaAuditLogger(prisma),
+    logger,
+    explainPermission: explainPluginPermission
+  });
+  flowEngine.configureWorkflowActions({
+    manifests: () => pluginRuntime.plugins.map((plugin) => plugin.manifest),
+    enabled: (pluginId, scopeId) => pluginManager.isEnabled(pluginId, scopeId),
+    services: pluginServiceRegistry,
+    authorize: workflowAuthorizer({ explainPermission: explainPluginPermission, capabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid) })
+  });
+  flowEngine.assistantContinuationQueue = assistantContinuationQueue;
+  const pluginScopeResolver = new PluginScopeResolver(
+    prisma,
+    config.WHATSAPP_ACCOUNT_ID,
+    config.RUNTIME_BINDING_ID
+  );
+  const pluginServiceRegistrationContextFor = (plugin: (typeof pluginRuntime.plugins)[number]): PluginServiceRegistrationContext => {
+    const pluginId = plugin.manifest.pluginId;
+    const databases = databaseRegistryFor(plugin);
+    return {
+      pluginId,
+      manifest: plugin.manifest,
+      config,
+      flowEngine,
+      logger: logger.child({ pluginId }),
+      audit: new PrismaAuditLogger(prisma),
+      dataStore: new PrismaPluginDataStore(pluginId, prisma, {
+        whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID
+      }),
+      ephemeralStore: pluginEphemeralStores.create(pluginId),
+      mediaStore: pluginMediaStore.forPlugin(pluginId),
+      ...(databases ? { databases } : {}),
+      services: pluginServiceRegistry.forPlugin(pluginId),
+      identityAccess: new AccountPluginIdentityAccess(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, pluginId, config.TOPOMARE_OIDC_ISSUER),
+      queue,
+      enqueuePluginJob: (input) => enqueuePluginJob(queue, { ...input, pluginId }),
+      i18n,
+      clockFor: (scopeId, context) => pluginManager.clockFor(scopeId, context),
+      configFor: async (scopeId: string, actorIdentityId?: string | undefined) =>
+        (await pluginManager.resolveConfig(pluginId, scopeId, actorIdentityId)).config,
+      enabledFor: (scopeId: string) => pluginManager.isEnabled(pluginId, scopeId),
+      setConfig: async (scopeId: string, patch: Record<string, unknown>) => {
+        const current = (await pluginManager.resolveConfig(pluginId, scopeId)).config;
+        await pluginManager.configure(pluginId, scopeId, { ...current, ...patch });
+      },
+      catalog: {
+        listManifests: () => pluginRuntime.plugins.map((candidate) => candidate.manifest),
+        enabledFor: (candidatePluginId: string, scopeId: string) => pluginManager.isEnabled(candidatePluginId, scopeId),
+        configFor: async (candidatePluginId: string, scopeId: string, actorIdentityId?: string | undefined) =>
+          (await pluginManager.resolveConfig(candidatePluginId, scopeId, actorIdentityId)).config
+      },
+      botCapabilitiesFor: (groupWid: string) => transport.getGroupCapabilities(groupWid),
+      getGroupParticipants: (groupWid: string) => transport.getGroupParticipants(groupWid),
+      getUserProfileNames: (wids: string[]) => transport.getUserProfileNames(wids),
+      isKnownContact: (wid: string) => transport.isKnownContact(wid),
+      getCurrentBotWid: async () => transport.getCurrentBotWid().catch(() => undefined),
+      resolveIdentityAddress: (wid: string) => identityAddresses.resolveStableIdentity(wid),
+      resolveIdentityReference: (reference: string) => identityAddresses.resolveStableIdentityReference(reference),
+      resolveStableIdentityById: (identityId: string) => identityAddresses.resolveStableIdentityById(identityId),
+      pollVoteReadbackFor: (pollWaMsgId, options) => transport.getPollVotes(pollWaMsgId, options),
+      communityGroupWidForScope: pluginCommunityOperations.communityGroupWidForScope,
+      communityAnnouncementGroupWidForScope: pluginCommunityOperations.communityAnnouncementGroupWidForScope,
+      communityParentGroupWidForGroup: pluginCommunityOperations.communityParentGroupWidForGroup,
+      isCommunityChildGroup: pluginCommunityOperations.isCommunityChildGroup,
+      coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
+      ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
+      createGroup: pluginCommunityOperations.createGroup,
+      registerManagedGroup: pluginCommunityOperations.registerManagedGroup,
+      detachManagedGroup: pluginCommunityOperations.detachManagedGroup,
+      removeParticipant: pluginCommunityOperations.removeParticipant,
+      leaveGroup: pluginCommunityOperations.leaveGroup,
+      dismantleManagedGroup: pluginCommunityOperations.dismantleManagedGroup,
+      getGroupInviteCode: (groupWid: string) => transport.getGroupInviteCode(groupWid),
+      explainPermission: explainPluginPermission,
+      platform: {
+        transport,
+        workflowTransport: transport,
+        communityOperations: pluginCommunityOperations
+      }
+    };
+  };
+  for (const plugin of pluginRuntime.plugins) {
+    pluginServiceRegistry.register(plugin, plugin.registerServices?.(pluginServiceRegistrationContextFor(plugin)));
+  }
+  const pluginEvents = new PluginEventDispatcher({
+    identityAccessFactory: (pluginId) => new AccountPluginIdentityAccess(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, pluginId, config.TOPOMARE_OIDC_ISSUER),
+    plugins: pluginRuntime.plugins,
+    config,
+    pluginManager,
+    actionExecutor: new PluginActionExecutor({
+      transport,
+      queue,
+      audit: new PrismaAuditLogger(prisma),
+      outbox,
+      groups: groupManager,
+      identityAddresses
+    }),
+    scopeResolver: pluginScopeResolver,
+    logger,
+    audit: new PrismaAuditLogger(prisma),
+    queue,
+    i18n,
+    flowEngine,
+    dataStoreFactory: (pluginId) => new PrismaPluginDataStore(pluginId, prisma, {
+      whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID
+    }),
+    ephemeralStoreFactory: pluginEphemeralStores.create,
+    mediaStoreFactory: (pluginId) => pluginMediaStore.forPlugin(pluginId),
+    databaseRegistryFactory: databaseRegistryFor,
+    services: pluginServiceRegistry,
+    botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
+    getGroupParticipants: (groupWid) => transport.getGroupParticipants(groupWid),
+    getUserProfileNames: (wids) => transport.getUserProfileNames(wids),
+    getAuthoritativeGroupParticipantSnapshot: (groupWid) => {
+      if (!transport.getGroupParticipantSnapshot) {
+        throw new Error('Authoritative whatsmeow group participant snapshots are unavailable.');
+      }
+      return transport.getGroupParticipantSnapshot(groupWid, { requiredProviderId: 'whatsmeow' });
+    },
+    getCurrentBotWid: async () => transport.getCurrentBotWid().catch(() => undefined),
+    isKnownContact: (wid) => transport.isKnownContact(wid),
+    sendText: (chatId, text, options) => transport.sendText(chatId, text, options),
+    deleteMessage: (messageId) => transport.deleteMessage(messageId),
+    setGroupSubject: (chatId, subject) => groupManager.setGroupSubject(chatId, subject, transport),
+    resolveIdentityAddress: (wid) => identityAddresses.resolveStableIdentity(wid),
+    resolveStableIdentityById: (identityId) => identityAddresses.resolveStableIdentityById(identityId),
+    pollVoteReadbackFor: (pollWaMsgId, options) => transport.getPollVotes(pollWaMsgId, options),
+    releasePollSendReceipt: (chatId, idempotencyKey, historyHoldOwner) => {
+      if (!transport.releasePollSendReceipt) {
+        throw new Error('Authoritative whatsmeow poll history release is unavailable.');
+      }
+      return transport.releasePollSendReceipt(chatId, idempotencyKey, historyHoldOwner, {
+        requiredProviderId: 'whatsmeow'
+      });
+    },
+    communityGroupWidForScope: pluginCommunityOperations.communityGroupWidForScope,
+    communityAnnouncementGroupWidForScope: pluginCommunityOperations.communityAnnouncementGroupWidForScope,
+    resolveCommunitySuggestionTarget:
+      pluginCommunityOperations.resolveCommunitySuggestionTarget,
+    listCommunityGroupSuggestions: (communityJid, joinedSubgroupHintJid) =>
+      transport.listCommunityGroupSuggestions(communityJid, joinedSubgroupHintJid),
+    rejectCommunityGroupSuggestion: (suggestion, joinedSubgroupHintJid) =>
+      transport.rejectCommunityGroupSuggestion(suggestion, joinedSubgroupHintJid),
+    communityParentGroupWidForGroup: pluginCommunityOperations.communityParentGroupWidForGroup,
+    isCommunityChildGroup: pluginCommunityOperations.isCommunityChildGroup,
+    ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
+    createGroup: pluginCommunityOperations.createGroup,
+    registerManagedGroup: pluginCommunityOperations.registerManagedGroup,
+    detachManagedGroup: pluginCommunityOperations.detachManagedGroup,
+    removeParticipant: pluginCommunityOperations.removeParticipant,
+    leaveGroup: pluginCommunityOperations.leaveGroup,
+    dismantleManagedGroup: pluginCommunityOperations.dismantleManagedGroup,
+    explainPermission: explainPluginPermission
+  });
+  flowEngine.registerPromptHandler(OWNER_ONBOARDING_DECISION_PURPOSE, (lock, activeTransport) =>
+    ownerManager.handleFlowPromptLock(lock, activeTransport)
+  );
+
+  const handleTransportReady = async (botWid: string): Promise<void> => {
+    flowEngine.markTransportReady();
+    await ownerManager.handleBotReady(botWid);
+    await permissionManager.seedDefaults();
+    await pluginManager.syncDefinitions();
+    await scheduleContactRefresh(queue);
+  };
+  const inboundIngress = new RuntimeIngressDrain(false);
+  await transport.start(inboundIngress.wrap({ onReady: handleTransportReady }));
+  const refuseUnverifiedRuntime = async (message: string): Promise<never> => {
+    await activePluginRuntime.markDraining();
+    await inboundIngress.beginDrain();
+    await transport.stop();
+    await activePluginRuntime.markStopped();
+    throw new Error(message);
+  };
+  const botWid = await transport.getCurrentBotWid().catch(() => undefined);
+  if (!botWid) {
+    return refuseUnverifiedRuntime(
+      'Standalone worker cannot reconcile plugin-owned data before WhatsApp account identity is ready.'
+    );
+  }
+  const configuredAccount = await prisma.whatsAppAccount.findUnique({
+    where: { id: config.WHATSAPP_ACCOUNT_ID },
+    select: {
+      id: true,
+      identityId: true,
+      wid: true,
+      phoneNumber: true,
+      displayName: true
+    }
+  });
+  if (!configuredAccount) {
+    return refuseUnverifiedRuntime(
+      `Standalone worker WhatsApp account ${config.WHATSAPP_ACCOUNT_ID} is unavailable.`
+    );
+  }
+  const accountMatch = await identityAddresses.matchConfiguredAccount(configuredAccount, botWid);
+  if (!accountMatch.ok) {
+    return refuseUnverifiedRuntime(
+      `Standalone worker linked as ${accountMatch.actual}, but configured account ${configuredAccount.id} expects ${accountMatch.expected}; plugin-owned data reconciliation was refused.`
+    );
+  }
+  const ownedDataReconciliation = await reconcilePluginOwnedDataAtRuntimeStartup({
+    db: prisma,
+    transport,
+    whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
+    consumerKey: activePluginRuntime.snapshot().consumerKey,
+    processInstanceId: activePluginRuntime.snapshot().processInstanceId
+  });
+  logger.info(ownedDataReconciliation, 'Plugin-owned data startup reconciliation completed');
+  await pluginEvents.initialize();
+  const recoveredInteractiveBurst = await outbox.recoverDeliveryFairness();
+  const startupRecovery = await recoverStartupJobs(
+    queue,
+    outboxQueue,
+    outbox,
+    prisma,
+    config.RUNTIME_BINDING_ID,
+    assistantContinuationQueue
+  );
+  logger.info({ recoveredInteractiveBurst }, 'Outbox delivery fairness state recovered');
+  logger.info(startupRecovery, 'Startup job recovery completed');
+  await handleTransportReady(accountMatch.accountWid);
+
+  const outboxWorker = createOutboxDeliveryWorker(config, {
+    transport,
+    outbox,
+    queue: outboxQueue,
+    logger
+  });
+  let worker: ReturnType<typeof createBotJobWorker>;
+  try {
+    worker = createBotJobWorker(config, {
+      transport,
+      outboxQueue,
+      flowEngine,
+      groups: groupManager,
+      contacts: new ContactCacheService(),
+      pluginEvents
+    });
+  } catch (error) {
+    await outboxWorker.close().catch(() => undefined);
+    throw error;
+  }
+  const [generalJobCounts, outboxJobCounts] = await Promise.all([
+    queue.getJobCounts('waiting', 'active', 'delayed', 'failed', 'completed', 'paused'),
+    outboxQueue.getJobCounts('waiting', 'active', 'delayed', 'failed', 'completed', 'paused')
+  ]);
+  logger.info({
+    generalQueueName: queue.name,
+    outboxQueueName: getOutboxQueueName(config),
+    generalJobCounts,
+    outboxJobCounts,
+    generalConcurrency: 1,
+    outboxConcurrency: 1
+  }, 'Standalone general and outbox workers started');
+  await activePluginRuntime.markActive(
+    pluginRuntime.plugins.map((plugin) => plugin.manifest),
+    pluginRuntime.skipped
+  );
+  inboundIngress.open();
+
+  let shuttingDown = false;
+  const shutdown = () => {
+    if (shuttingDown) {
+      return;
+    }
+    shuttingDown = true;
+    void (async () => {
+      let drainAcknowledged = false;
+      try {
+        await activePluginRuntime.markDraining();
+        drainAcknowledged = true;
+      } catch (error) {
+        logger.warn({ error }, 'Failed to mark standalone worker plugin runtime draining');
+      }
+      try {
+        const inboundDrained = inboundIngress.beginDrain();
+        await inboundDrained;
+        await worker.close();
+        await outboxWorker.close();
+        await transport.stop();
+        await pluginEvents.shutdown();
+        await queue.close();
+        await assistantContinuationQueue.close();
+        await outboxQueue.close();
+        await pluginEphemeralStores.close();
+        for (const registry of pluginDatabaseRegistries) {
+          registry.closeAll();
+        }
+        if (drainAcknowledged) {
+          await activePluginRuntime.markStopped();
+        }
+      } catch (error) {
+        logger.warn({ error }, 'Standalone worker shutdown did not reach a durable stopped acknowledgement');
+      } finally {
+        process.exit(0);
+      }
+    })();
+  };
+
+  activePluginRuntime.startMonitor(() => shutdown());
+
+  process.once('SIGINT', shutdown);
+  process.once('SIGTERM', shutdown);
+}
+
+void main().catch(async (error) => {
+  if (startupPluginRuntimeActivation?.snapshot().state === PluginRuntimeActivationState.LOADING) {
+    await startupPluginRuntimeActivation.markFailed(error).catch((activationError) => {
+      logger.warn({ error: activationError }, 'Failed to record standalone worker plugin activation failure');
+    });
+  }
+  logger.error({ error }, 'Worker failed');
+  process.exitCode = 1;
+});

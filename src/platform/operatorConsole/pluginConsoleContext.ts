@@ -1,0 +1,114 @@
+import type { PrismaClient, Prisma } from '@prisma/client';
+import type { PluginManifest } from '../pluginRuntime/manifest';
+import type { PluginManager } from '../pluginRuntime/manager/pluginManager';
+import type { PluginConsoleContext, PluginConsoleOperationDeclaration } from '../../../packages/plugin-sdk/src/console-operations';
+import type { PluginDatabaseRegistry } from '../../../packages/plugin-sdk/src/database';
+import { createPluginDatabaseRegistry, pluginDatabaseDirectory } from '../pluginRuntime/runtime/pluginDatabase';
+import { ScopeClockService, bindScopeClockDefaults, preserveStoredScopeClockDefaults } from '../governance/scopes/scopeClock';
+import { PluginConsoleGroupDirectory } from './pluginConsoleGroupDirectory';
+import { PluginConsoleScopeDirectory } from './pluginConsoleScopeDirectory';
+import { createPluginConsoleArchive, type PluginConsoleArchiveDependencies } from './pluginConsoleArchive';
+
+export function createPluginConsoleContext(input: {
+  db: PrismaClient;
+  manifest: PluginManifest;
+  declaration: PluginConsoleOperationDeclaration;
+  runtime: { runtimeBindingId: string; whatsAppAccountId: string };
+  databaseRoot: string;
+  publicOrigin: string;
+  manager: Pick<PluginManager, 'resolveConfig' | 'configure' | 'isEnabled'>;
+  archive?: PluginConsoleArchiveDependencies | undefined;
+  localeFor(scopeId: string): Promise<string>;
+  executeRuntimeAction: PluginConsoleContext['executeRuntimeAction'];
+  actorWid(): string;
+  actorIdentityId(): Promise<string>;
+  audit: PluginConsoleContext['audit'];
+}): { context: PluginConsoleContext; close(): void } {
+  const registries: PluginDatabaseRegistry[] = [];
+  const scopes = new PluginConsoleScopeDirectory(input.db, input.runtime.whatsAppAccountId);
+  const groups = new PluginConsoleGroupDirectory(input.db, input.runtime);
+  const clock = new ScopeClockService(input.db, input.runtime.whatsAppAccountId);
+  const assertScope = async (scopeId: string) => {
+    const scope = await input.db.scope.findFirst({ where: { id: scopeId, whatsAppAccountId: input.runtime.whatsAppAccountId }, select: { id: true } });
+    if (!scope) throw forbidden('Unknown plugin console scope.', 404);
+  };
+  const assertOperator = () => {
+    if (input.declaration.authorization !== 'operator') throw forbidden('This operation has no operator authority.');
+  };
+  const assertMutation = () => {
+    assertOperator();
+    if (input.declaration.access !== 'mutation') throw forbidden('This console operation is read-only.');
+  };
+  const read = async (scopeId: string) => {
+    await assertScope(scopeId);
+    return input.db.pluginInstance.findUnique({ where: { pluginId_scopeId: { pluginId: input.manifest.pluginId, scopeId } },
+      select: { id: true, configJson: true, updatedAt: true } });
+  };
+  const context: PluginConsoleContext = {
+    pluginId: input.manifest.pluginId,
+    runtimeBindingId: input.runtime.runtimeBindingId,
+    whatsAppAccountId: input.runtime.whatsAppAccountId,
+    publicOrigin: input.publicOrigin,
+    dataDirectory: pluginDatabaseDirectory(input.databaseRoot, input.runtime.whatsAppAccountId, input.manifest.pluginId),
+    scopes,
+    ...(input.archive ? { archive: createPluginConsoleArchive({ ...input.archive,
+      assertOperator, assertMutation, actorWid: input.actorWid, scopes, groups }) } : {}),
+    assertScope,
+    localeFor: async scopeId => { await assertScope(scopeId); return input.localeFor(scopeId); },
+    clockFor: async scopeId => { await assertScope(scopeId); return clock.clockFor(scopeId); },
+    openDatabases() {
+      const registry = createPluginDatabaseRegistry({ rootDir: input.databaseRoot,
+        whatsAppAccountId: input.runtime.whatsAppAccountId, pluginId: input.manifest.pluginId,
+        declarations: input.manifest.databases ?? [], readOnly: input.declaration.access === 'read' });
+      registries.push(registry);
+      return registry;
+    },
+    configuration: {
+      enabled: async scopeId => { await assertScope(scopeId); return input.manager.isEnabled(input.manifest.pluginId, scopeId); },
+      read,
+      resolve: async scopeId => {
+        await assertScope(scopeId);
+        return (await input.manager.resolveConfig(input.manifest.pluginId, scopeId)).config as Record<string, unknown>;
+      },
+      configure: async (scopeId, config) => {
+        assertMutation(); await assertScope(scopeId);
+        await input.manager.configure(input.manifest.pluginId, scopeId, config);
+      },
+      compareAndSet: async (scopeId, expected, config) => {
+        assertMutation();
+        if (!config || typeof config !== 'object' || Array.isArray(config)) throw forbidden('Plugin configuration must be an object.', 400);
+        const current = await read(scopeId);
+        if (!current || current.id !== expected.id || current.updatedAt.getTime() !== expected.updatedAt.getTime()) return { count: 0 };
+        const bound = input.manifest.scopeClock?.timezoneConfigPaths.length
+          ? bindScopeClockDefaults(record(config), input.manifest.scopeClock, (await clock.clockFor(scopeId)).timezone) : config;
+        const parsed = input.manifest.configSchema.parse(bound);
+        const preserved = preserveStoredScopeClockDefaults(parsed, input.manifest.scopeClock, record(current.configJson));
+        return input.db.pluginInstance.updateMany({ where: { id: current.id, pluginId: input.manifest.pluginId, scopeId,
+          updatedAt: expected.updatedAt, scope: { whatsAppAccountId: input.runtime.whatsAppAccountId } },
+          data: { configJson: preserved as Prisma.InputJsonObject } });
+      }
+    },
+    groups,
+    async executeRuntimeAction(actionId, payload, options) {
+      assertOperator();
+      const action = input.manifest.externalActions?.find(candidate => candidate.actionId === actionId);
+      if (!action || !actionId.startsWith(`${input.manifest.pluginId}.`)) throw forbidden('Console operation requested an undeclared runtime action.');
+      if (action.access === 'mutation') assertMutation();
+      return input.executeRuntimeAction(actionId, payload, options);
+    },
+    actorWid() { assertOperator(); return input.actorWid(); },
+    async actorIdentityId() { assertMutation(); return input.actorIdentityId(); },
+    async audit(action, body, target) {
+      assertOperator();
+      if (!action.startsWith(`${input.manifest.pluginId}.`)) throw forbidden('Console audit action owner mismatch.');
+      await input.audit(action, body, target);
+    }
+  };
+  return { context, close() { for (const registry of registries.splice(0)) registry.closeAll(); } };
+}
+
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function forbidden(message: string, statusCode = 403): Error { return Object.assign(new Error(message), { statusCode }); }

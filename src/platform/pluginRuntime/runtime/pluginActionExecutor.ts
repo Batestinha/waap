@@ -1,0 +1,1216 @@
+import { combineResolvedTemplate, type TemplateMessageMentions } from '../../../../packages/plugin-sdk/src/templates';
+import { randomUUID } from 'node:crypto';
+import { OutboxDeliveryClass, type ManagementMode } from '@prisma/client';
+import type { AuditLogger } from '../../audit/auditLog';
+import type { BotJobQueue } from '../../jobs/queue';
+import { enqueuePluginJob } from '../../jobs/queue';
+import { serializeScheduledEvent, type OutboxService } from '../../outbox/outboxService';
+import {
+  requiredQuotePolicy,
+  type GroupCapabilities,
+  type NormalizedMessage,
+  type OutboundSendResult,
+  type PrivateDeliveryFallback,
+  type QuotePolicy,
+  type TransportAdapter
+} from '../../transport/transportTypes';
+import { dismantleCommunity, dismantleManagedGroup, type DismantleManagedGroupResult } from '../../governance/groups/groupLifecycle';
+import type { GroupManager } from '../../governance/groups/groupManager';
+import type {
+  IdentityAddressService,
+  StableIdentityAddressResolution
+} from '../../identity/identityAddressService';
+import {
+  isPrivateAddressUnavailableTransportError,
+  isTransportCommunitySubgroupCandidateCreationError
+} from '../../transport/transportErrors';
+import type { PluginManifest } from '../manifest';
+import type { PluginGroupDismantleSource } from '../types';
+import { isAssistantCancellation, throwIfAborted } from '../../nlAssistant/cancellation';
+import {
+  isDangerousPluginActionType,
+  isKnownPluginAction,
+  type PluginAction
+} from './pluginActionTypes';
+import {
+  formatGroupFallbackMentionText,
+  normalizeGroupFallbackMentionWids,
+  textDocumentGroupFallbackKey
+} from './groupFallbackFormatting';
+import { reconcileAndLinkRequiredCommunitySubgroupCreator } from './requiredCommunitySubgroupCreator';
+
+const ASSISTANT_PLUGIN_ID = 'official.nl-assistant';
+
+type MessageSendAction = Extract<
+  PluginAction,
+  { type: 'message.sendText' | 'message.sendPoll' | 'message.sendScheduledEvent' | 'message.sendDocument' | 'message.sendMedia' | 'message.sendTextAndDocument' }
+>;
+
+export interface PluginActionExecutorDeps {
+  transport: TransportAdapter;
+  queue: BotJobQueue;
+  audit: AuditLogger;
+  outbox?: OutboxService | undefined;
+  groups: Pick<GroupManager, 'attach' | 'registerLinkedCommunityChild' | 'setGroupSubject'>;
+  identityAddresses: Pick<
+    IdentityAddressService,
+    | 'resolveStableIdentity'
+    | 'resolveStableIdentityById'
+    | 'resolveGroupParticipantEvidenceByIdentityId'
+    | 'correlateGroupParticipantEvidence'
+  >;
+  dismantleManagedGroup?: ((input: {
+    scopeId: string;
+    chatId: string;
+    source: PluginGroupDismantleSource;
+  }) => Promise<DismantleManagedGroupResult>) | undefined;
+  dismantleCommunity?: ((input: {
+    scopeId: string;
+    chatId: string;
+    source: PluginGroupDismantleSource;
+  }) => Promise<DismantleManagedGroupResult>) | undefined;
+  afterGroupDismantle?: ((result: DismantleManagedGroupResult, source: PluginGroupDismantleSource) => Promise<void>) | undefined;
+  afterMessageSend?: ((input: {
+    pluginId: string;
+    scopeId: string;
+    groupId?: string | undefined;
+    groupWid?: string | undefined;
+    managementMode?: ManagementMode | undefined;
+    action: MessageSendAction;
+    result: OutboundSendResult;
+    sourceMessage?: NormalizedMessage | undefined;
+  }) => Promise<void>) | undefined;
+}
+
+export interface ExecutePluginActionInput {
+  pluginId: string;
+  manifest: PluginManifest;
+  scopeId: string;
+  actorIdentityId?: string | undefined;
+  groupId?: string | undefined;
+  groupWid?: string | undefined;
+  managementMode?: ManagementMode | undefined;
+  deliveryClass?: OutboxDeliveryClass | undefined;
+  action: PluginAction;
+  sourceMessage?: NormalizedMessage | undefined;
+  signal?: AbortSignal | undefined;
+}
+
+type ActionAuditStatus = 'executed' | 'rejected' | 'failed';
+type IdentityAddressedExecutePluginActionInput = ExecutePluginActionInput & {
+  recipientResolution?: PluginActionRecipientResolutionAudit | undefined;
+};
+
+interface PluginActionRecipientResolutionAudit {
+  originalChatId: string;
+  resolvedChatId: string;
+  canonicalWid: string;
+  identityId: string;
+}
+
+interface TextAndDocumentSendResult {
+  deliveryChatId: string;
+  documentSent: OutboundSendResult;
+}
+
+interface PendingTextAndDocumentGroupFallback {
+  input: IdentityAddressedExecutePluginActionInput;
+  action: Extract<PluginAction, { type: 'message.sendTextAndDocument' }>;
+  privateFailureReason: string;
+}
+
+interface TextAndDocumentGroupFallbackBucket extends TemplateMessageMentions {
+  key: string;
+  chatId: string;
+  text?: string | undefined;
+  file: Extract<PluginAction, { type: 'message.sendTextAndDocument' }>['file'];
+  quotePolicy?: QuotePolicy | undefined;
+  quotedMessageId?: string | undefined;
+  mentionedWids: string[];
+  items: PendingTextAndDocumentGroupFallback[];
+}
+
+interface ExecuteKnownActionResult {
+  deferredGroupFallback?: boolean | undefined;
+}
+
+export class PluginActionExecutor {
+  constructor(private readonly deps: PluginActionExecutorDeps) {}
+
+  async execute(input: ExecutePluginActionInput): Promise<void> {
+    const fallbackBatch: PendingTextAndDocumentGroupFallback[] = [];
+    await this.executeOne(input, fallbackBatch);
+    await this.flushTextAndDocumentGroupFallbacks(fallbackBatch, input.signal);
+  }
+
+  async executeMany(input: Omit<ExecutePluginActionInput, 'action'> & { actions: PluginAction[] }): Promise<void> {
+    const fallbackBatch: PendingTextAndDocumentGroupFallback[] = [];
+    for (const action of input.actions) {
+      throwIfAborted(input.signal);
+      await this.executeOne({ ...input, action }, fallbackBatch);
+    }
+    await this.flushTextAndDocumentGroupFallbacks(fallbackBatch, input.signal);
+  }
+
+  private async executeOne(
+    input: ExecutePluginActionInput,
+    fallbackBatch: PendingTextAndDocumentGroupFallback[]
+  ): Promise<void> {
+    throwIfAborted(input.signal);
+    if (!isKnownPluginAction(input.action)) {
+      await this.audit(input, 'rejected', 'Unknown plugin action type');
+      return;
+    }
+
+    const mode = input.managementMode ?? 'MANAGE';
+    if (!this.allowedByMode(input, mode)) {
+      const reason = `Action ${input.action.type} is not allowed in ${mode} mode`;
+      await this.audit(input, 'rejected', reason);
+      abortActionBatch(input.action, reason);
+      return;
+    }
+
+    const quotedInput = this.withSourceMessageQuote(input);
+
+    if (isDangerousPluginActionType(quotedInput.action.type)) {
+      if (!quotedInput.manifest.dangerousActions.includes(quotedInput.action.type)) {
+        const reason = `Dangerous action ${quotedInput.action.type} is not declared in plugin manifest`;
+        await this.audit(quotedInput, 'rejected', reason);
+        abortActionBatch(quotedInput.action, reason);
+        return;
+      }
+
+      const capabilityCheck = await this.checkCapabilities(quotedInput);
+      throwIfAborted(input.signal);
+      if (!capabilityCheck.ok) {
+        await this.audit(quotedInput, 'rejected', capabilityCheck.reason);
+        abortActionBatch(quotedInput.action, capabilityCheck.reason);
+        return;
+      }
+    }
+
+    try {
+      if (this.isGroupMessageSend(quotedInput.action) && !this.isOutboxBackedMessageSend(quotedInput)) {
+        const capabilityCheck = await this.checkMessageSendCapabilities(quotedInput.action.chatId);
+        throwIfAborted(input.signal);
+        if (!capabilityCheck.ok) {
+          await this.audit(quotedInput, 'rejected', capabilityCheck.reason);
+          abortActionBatch(quotedInput.action, capabilityCheck.reason);
+          return;
+        }
+      }
+
+      throwIfAborted(input.signal);
+      const resolvedInput = await this.withAuthoritativeIdentityAddress(quotedInput);
+      throwIfAborted(input.signal);
+      const result = await this.executeKnownAction(resolvedInput, fallbackBatch);
+      if (result.deferredGroupFallback) {
+        return;
+      }
+      await this.audit(resolvedInput, 'executed');
+      throwIfAborted(input.signal);
+    } catch (error) {
+      if (isAssistantCancellation(error)) {
+        throw error;
+      }
+      if (error instanceof PluginActionBatchAbortError) {
+        throw error;
+      }
+      await this.audit(quotedInput, 'failed', error instanceof Error ? error.message : String(error));
+      if (abortsActionBatch(quotedInput.action)) {
+        throw error;
+      }
+    }
+  }
+
+  private withSourceMessageQuote(input: ExecutePluginActionInput): ExecutePluginActionInput {
+    const source = input.sourceMessage;
+    if (!source || source.context !== 'group') {
+      return input;
+    }
+    const action = input.action;
+    if (!this.isQuoteCapableMessageSendAction(action)) {
+      return input;
+    }
+
+    let quotedAction = action;
+    if (quotedAction.chatId === source.chatId) {
+      const quotePolicy = requiredActionQuotePolicy(quotedAction.quotePolicy, quotedAction.quotedMessageId, source);
+      quotedAction = {
+        ...quotedAction,
+        quotePolicy,
+        quotedMessageId: quotePolicy.messageId
+      };
+    }
+    if (
+      quotedAction.privateDeliveryFallback &&
+      quotedAction.privateDeliveryFallback.chatId === source.chatId
+    ) {
+      const fallbackQuotePolicy = requiredFallbackQuotePolicy(quotedAction.privateDeliveryFallback, source);
+      quotedAction = {
+        ...quotedAction,
+        privateDeliveryFallback: {
+          ...quotedAction.privateDeliveryFallback,
+          quotePolicy: fallbackQuotePolicy,
+          quotedMessageId: fallbackQuotePolicy.messageId
+        }
+      };
+    }
+    return quotedAction === action ? input : { ...input, action: quotedAction };
+  }
+
+  private allowedByMode(input: ExecutePluginActionInput, mode: ManagementMode): boolean {
+    const actionType = input.action.type;
+    if (mode === 'OBSERVE') {
+      if (input.pluginId === 'official.nl-assistant' && actionType === 'message.sendText') {
+        return true;
+      }
+      return actionType === 'audit.record' || actionType === 'plugin.enqueueJob';
+    }
+    if (mode === 'ASSIST') {
+      return actionType === 'audit.record' ||
+        actionType === 'plugin.enqueueJob' ||
+        actionType === 'message.sendText' ||
+        actionType === 'message.sendPoll' ||
+        actionType === 'message.sendScheduledEvent' ||
+        actionType === 'message.sendDocument' ||
+        actionType === 'message.sendMedia' ||
+        actionType === 'message.sendTextAndDocument';
+    }
+    return true;
+  }
+
+  private async checkMessageSendCapabilities(chatId: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+    if (!chatId.endsWith('@g.us')) {
+      return { ok: true };
+    }
+    const capabilities = await this.deps.transport.getGroupCapabilities(chatId);
+    if (!capabilities.botIsMember) {
+      return { ok: false, reason: 'Bot is not a group member' };
+    }
+    if (!capabilities.canSend) {
+      return { ok: false, reason: 'Bot capability missing: canSend' };
+    }
+    return { ok: true };
+  }
+
+  private async checkCapabilities(input: ExecutePluginActionInput): Promise<{ ok: true } | { ok: false; reason: string }> {
+    if (input.action.type === 'community.unlinkGroup') {
+      const capabilities = await this.deps.transport.getGroupCapabilities(input.action.parentCommunityWid);
+      if (!capabilities.botIsAdmin) {
+        return { ok: false, reason: 'Bot is not a community admin' };
+      }
+      return { ok: true };
+    }
+
+    if (input.action.type === 'community.setGroupCreateEveryoneAllowed') {
+      const capabilities = await this.deps.transport.getGroupCapabilities(input.action.communityWid);
+      if (!capabilities.botIsAdmin) {
+        return { ok: false, reason: 'Bot is not a community admin' };
+      }
+      return { ok: true };
+    }
+
+    if (input.action.type === 'group.create') {
+      return { ok: true };
+    }
+
+    if (input.action.type === 'community.create') {
+      return { ok: true };
+    }
+
+    if (input.action.type === 'community.createChildGroup') {
+      return { ok: true };
+    }
+
+    if (input.action.type === 'chat.delete') {
+      return input.action.chatId.endsWith('@g.us')
+        ? { ok: true }
+        : { ok: false, reason: 'Chat deletion through plugin actions is limited to group chats' };
+    }
+
+    if (input.action.type === 'contact.saveToAddressBook') {
+      return { ok: true };
+    }
+
+    if (input.action.type === 'group.setMemberTag') {
+      const capabilities = await this.deps.transport.getGroupCapabilities(input.action.groupWid);
+      return capabilities.botIsMember
+        ? { ok: true }
+        : { ok: false, reason: 'Bot is not a group member' };
+    }
+
+    const groupWid = this.actionGroupWid(input.action) ?? input.groupWid;
+    if (!groupWid) {
+      return { ok: false, reason: `Action ${input.action.type} requires group context` };
+    }
+    if (this.isGroupDismantleAction(input.action.type)) {
+      return { ok: true };
+    }
+    const capabilities = await this.deps.transport.getGroupCapabilities(groupWid);
+    if (!capabilities.botIsAdmin) {
+      return { ok: false, reason: 'Bot is not a group admin' };
+    }
+    const missingCapability = this.missingCapability(input.action.type, capabilities);
+    return missingCapability
+      ? { ok: false, reason: `Bot capability missing: ${missingCapability}` }
+      : { ok: true };
+  }
+
+  private missingCapability(actionType: PluginAction['type'], capabilities: GroupCapabilities): string | undefined {
+    switch (actionType) {
+      case 'message.delete':
+      case 'message.pin':
+      case 'message.unpin':
+        return capabilities.canDeleteMessages ? undefined : 'canDeleteMessages';
+      case 'group.addParticipant':
+      case 'group.addParticipantsWithHistory':
+        return capabilities.canAddMembers ? undefined : 'canAddMembers';
+      case 'group.removeParticipant':
+        return capabilities.canRemoveMembers ? undefined : 'canRemoveMembers';
+      case 'group.promoteParticipant':
+      case 'group.demoteParticipant':
+        return capabilities.canPromoteDemote ? undefined : 'canPromoteDemote';
+      case 'group.lockInfo':
+      case 'group.unlockInfo':
+        return capabilities.canChangeInfo ? undefined : 'canChangeInfo';
+      case 'group.setSubject':
+        return capabilities.canChangeInfo && capabilities.canSetSubject ? undefined : 'canSetSubject';
+      case 'group.setDescription':
+        return capabilities.canChangeInfo && capabilities.canSetDescription ? undefined : 'canSetDescription';
+      case 'group.setAddMembersAdminsOnly':
+        return capabilities.canAddMembers ? undefined : 'canAddMembers';
+      case 'group.setMembershipApprovalMode':
+        return capabilities.canApproveMembers ? undefined : 'canApproveMembers';
+      case 'group.setPicture':
+      case 'group.deletePicture':
+        return capabilities.canChangeInfo ? undefined : 'canChangeInfo';
+      case 'group.revokeInvite':
+        return capabilities.canManageInvite ? undefined : 'canManageInvite';
+      case 'group.approveMembershipRequest':
+      case 'group.rejectMembershipRequest':
+        return capabilities.canApproveMembers ? undefined : 'canApproveMembers';
+      default:
+        return undefined;
+    }
+  }
+
+  private isGroupDismantleAction(actionType: PluginAction['type']): boolean {
+    return actionType === 'group.dismantle' ||
+      actionType === 'community.dismantle';
+  }
+
+  private async withAuthoritativeIdentityAddress(
+    input: ExecutePluginActionInput
+  ): Promise<IdentityAddressedExecutePluginActionInput> {
+    const action = input.action;
+    if (!this.isPrivateMessageSendAction(action)) {
+      return input;
+    }
+    if (action.chatId.endsWith('@g.us')) {
+      return input;
+    }
+
+    const recipient = await this.deps.identityAddresses.resolveStableIdentity(action.chatId);
+    const requiredRemoteChatId = 'requiredRemoteChatId' in action
+      && action.requiredRemoteChatId === action.chatId
+      ? recipient.deliveryChatId
+      : undefined;
+    const resolvedAction = recipient.deliveryChatId === action.chatId
+      ? action
+      : {
+          ...action,
+          chatId: recipient.deliveryChatId,
+          ...(requiredRemoteChatId ? { requiredRemoteChatId } : {})
+        } as PluginAction;
+    const recipientResolution = {
+      originalChatId: recipient.originalWid,
+      resolvedChatId: recipient.deliveryChatId,
+      canonicalWid: recipient.canonicalWid,
+      identityId: recipient.identityId
+    };
+
+    return {
+      ...input,
+      action: resolvedAction,
+      ...(recipientResolution ? { recipientResolution } : {})
+    };
+  }
+
+  private isPrivateMessageSendAction(action: PluginAction): action is Extract<
+    PluginAction,
+    { type: 'message.sendText' | 'message.sendPoll' | 'message.sendScheduledEvent' | 'message.sendDocument' | 'message.sendMedia' | 'message.sendTextAndDocument' }
+  > {
+    return action.type === 'message.sendText' ||
+      action.type === 'message.sendPoll' ||
+      action.type === 'message.sendScheduledEvent' ||
+      action.type === 'message.sendDocument' ||
+      action.type === 'message.sendMedia' ||
+      action.type === 'message.sendTextAndDocument';
+  }
+
+  private isQuoteCapableMessageSendAction(action: PluginAction): action is Extract<
+    PluginAction,
+    { type: 'message.sendText' | 'message.sendDocument' | 'message.sendMedia' | 'message.sendTextAndDocument' }
+  > {
+    return action.type === 'message.sendText' ||
+      action.type === 'message.sendDocument' ||
+      action.type === 'message.sendMedia' ||
+      action.type === 'message.sendTextAndDocument';
+  }
+
+  private async executeKnownAction(
+    input: IdentityAddressedExecutePluginActionInput,
+    fallbackBatch: PendingTextAndDocumentGroupFallback[]
+  ): Promise<ExecuteKnownActionResult> {
+    const action = input.action;
+    switch (action.type) {
+      case 'message.sendText':
+        if (!action.text.trim()) {
+          throw new Error('message.sendText requires non-blank text.');
+        }
+        if (this.isOutboxBackedMessageSend(input)) {
+          const outbox = this.deps.outbox;
+          if (!outbox) {
+            throw new Error('Outbox-backed message send requested without an outbox service.');
+          }
+          await outbox.enqueue({
+            dedupeKey: action.idempotencyKey
+              ? `plugin:${input.pluginId}:${input.scopeId}:${action.idempotencyKey}`
+              : `plugin:${input.pluginId}:${input.scopeId}:${randomUUID()}`,
+            chatId: action.chatId,
+            deliveryClass: input.deliveryClass ?? OutboxDeliveryClass.BACKGROUND,
+            payload: {
+              kind: 'text',
+              text: action.text,
+              ...(action.idempotencyKey ? { idempotencyKey: action.idempotencyKey } : {}),
+              ...(action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
+              ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
+            ...(action.mentionedWids?.length ? { mentionedWids: action.mentionedWids } : {}),
+            ...(action.inlineMentions ? { inlineMentions: true } : {}),
+            ...(action.mentionAll ? { mentionAll: true } : {}),
+            ...(action.groupMentions?.length ? { groupMentions: action.groupMentions } : {}),
+              ...(action.privateDeliveryFallback ? { privateDeliveryFallback: action.privateDeliveryFallback } : {})
+            }
+          });
+        } else {
+          const result = await this.deps.transport.sendText(action.chatId, action.text, {
+            ...(action.idempotencyKey ? { idempotencyKey: action.idempotencyKey } : {}),
+            ...(action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
+            ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
+            ...(action.mentionedWids?.length ? { mentionedWids: action.mentionedWids } : {}),
+            ...(action.inlineMentions ? { inlineMentions: true } : {}),
+            ...(action.mentionAll ? { mentionAll: true } : {}),
+            ...(action.groupMentions?.length ? { groupMentions: action.groupMentions } : {}),
+            ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {}),
+            ...(action.privateDeliveryFallback ? { privateDeliveryFallback: action.privateDeliveryFallback } : {})
+          });
+          await this.afterMessageSend(input, action, result);
+        }
+        return {};
+      case 'message.sendPoll':
+        if (this.deps.outbox) {
+          await this.deps.outbox.enqueue({
+            dedupeKey: `plugin:${input.pluginId}:${input.scopeId}:${randomUUID()}`,
+            chatId: action.chatId,
+            deliveryClass: input.deliveryClass ?? OutboxDeliveryClass.BACKGROUND,
+            payload: {
+              kind: 'poll',
+              question: action.question,
+              options: action.options,
+              ...(action.allowMultipleAnswers !== undefined ? { allowMultipleAnswers: action.allowMultipleAnswers } : {})
+            }
+          });
+        } else {
+          const result = await this.deps.transport.sendPoll(action.chatId, action.question, action.options, {
+            ...(action.allowMultipleAnswers !== undefined ? { allowMultipleAnswers: action.allowMultipleAnswers } : {})
+          });
+          await this.afterMessageSend(input, action, result);
+        }
+        return {};
+      case 'message.sendScheduledEvent':
+        if (this.deps.outbox) {
+          await this.deps.outbox.enqueue({
+            dedupeKey: `plugin:${input.pluginId}:${input.scopeId}:${randomUUID()}`,
+            chatId: action.chatId,
+            deliveryClass: input.deliveryClass ?? OutboxDeliveryClass.BACKGROUND,
+            payload: { kind: 'scheduled-event', event: serializeScheduledEvent(action.event) }
+          });
+        } else {
+          const result = await this.deps.transport.sendScheduledEvent(action.chatId, action.event);
+          if (result) {
+            await this.afterMessageSend(input, action, result);
+          }
+        }
+        return {};
+      case 'message.sendDocument':
+        await this.afterMessageSend(input, action, await this.deps.transport.sendDocument(action.chatId, action.file, {
+          ...(action.idempotencyKey ? { idempotencyKey: action.idempotencyKey } : {}),
+          ...(action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
+          ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
+            ...(action.mentionedWids?.length ? { mentionedWids: action.mentionedWids } : {}),
+            ...(action.inlineMentions ? { inlineMentions: true } : {}),
+            ...(action.mentionAll ? { mentionAll: true } : {}),
+            ...(action.groupMentions?.length ? { groupMentions: action.groupMentions } : {}),
+          ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {}),
+          ...(action.privateDeliveryFallback ? { privateDeliveryFallback: action.privateDeliveryFallback } : {})
+        }));
+        return {};
+      case 'message.sendMedia':
+        await this.afterMessageSend(input, action, await this.deps.transport.sendMedia(action.chatId, action.file, {
+          ...(action.idempotencyKey ? { idempotencyKey: action.idempotencyKey } : {}),
+          ...(action.caption ? { caption: action.caption } : {}),
+          ...(action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
+          ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
+            ...(action.mentionedWids?.length ? { mentionedWids: action.mentionedWids } : {}),
+            ...(action.inlineMentions ? { inlineMentions: true } : {}),
+            ...(action.mentionAll ? { mentionAll: true } : {}),
+            ...(action.groupMentions?.length ? { groupMentions: action.groupMentions } : {}),
+          ...(action.waitUntilMsgSent !== undefined ? { waitUntilMsgSent: action.waitUntilMsgSent } : {}),
+          ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {}),
+          ...(action.privateDeliveryFallback ? { privateDeliveryFallback: action.privateDeliveryFallback } : {})
+        }));
+        return {};
+      case 'message.sendTextAndDocument':
+        try {
+          const sent = await this.sendTextAndDocument(action);
+          await this.auditTextAndDocumentSuccess(input, action, sent);
+        } catch (error) {
+          if (this.canUseTextAndDocumentGroupFallback(action) && isPrivateAddressUnavailableTransportError(error)) {
+            fallbackBatch.push({
+              input,
+              action,
+              privateFailureReason: errorMessage(error)
+            });
+            return { deferredGroupFallback: true };
+          }
+          if (action.failureAudit) {
+            await this.deps.audit.record({
+              scopeId: input.scopeId,
+              ...(input.groupId ? { groupId: input.groupId } : {}),
+              action: action.failureAudit.action,
+              ...(action.failureAudit.targetJson ? { targetJson: action.failureAudit.targetJson } : {}),
+              metadataJson: {
+                ...(action.failureAudit.metadataJson ?? {}),
+                reason: error instanceof Error ? error.message : String(error)
+              }
+            });
+          }
+          throw error;
+        }
+        return {};
+      case 'message.delete':
+        await this.deps.transport.deleteMessage(action.messageId);
+        return {};
+      case 'message.pin':
+        await this.deps.transport.pinMessage(action.messageId, action.durationSeconds);
+        return {};
+      case 'message.unpin':
+        await this.deps.transport.unpinMessage(action.messageId);
+        return {};
+      case 'group.addParticipant':
+        await this.deps.transport.addParticipant(action.groupWid, action.userWid);
+        return {};
+      case 'group.addParticipantsWithHistory':
+        await this.deps.transport.addParticipantsWithHistory(action.groupWid, action.userWids, {
+          selectedMessageCount: action.selectedMessageCount,
+          ...(action.autoSendInviteV4 !== undefined ? { autoSendInviteV4: action.autoSendInviteV4 } : {}),
+          ...(action.comment ? { comment: action.comment } : {})
+        });
+        return {};
+      case 'group.removeParticipant':
+        await this.deps.transport.removeParticipant(action.groupWid, action.userWid);
+        return {};
+      case 'group.promoteParticipant':
+        await this.deps.transport.promoteParticipant(action.groupWid, action.userWid);
+        return {};
+      case 'group.demoteParticipant':
+        await this.deps.transport.demoteParticipant(action.groupWid, action.userWid);
+        return {};
+      case 'group.setMemberTag':
+        await this.deps.transport.setGroupMemberTag(action.groupWid, action.tag);
+        return {};
+      case 'group.lockMessages':
+        await this.deps.transport.setGroupMessagesAdminsOnly(action.groupWid, true);
+        return {};
+      case 'group.unlockMessages':
+        await this.deps.transport.setGroupMessagesAdminsOnly(action.groupWid, false);
+        return {};
+      case 'group.lockInfo':
+        await this.deps.transport.setGroupInfoAdminsOnly(action.groupWid, true);
+        return {};
+      case 'group.unlockInfo':
+        await this.deps.transport.setGroupInfoAdminsOnly(action.groupWid, false);
+        return {};
+      case 'group.revokeInvite':
+        await this.deps.transport.revokeGroupInvite(action.groupWid);
+        return {};
+      case 'group.setSubject':
+        await this.deps.groups.setGroupSubject(action.groupWid, action.subject, this.deps.transport);
+        return {};
+      case 'group.setDescription':
+        await this.deps.transport.setGroupDescription(action.groupWid, action.description);
+        return {};
+      case 'group.setAddMembersAdminsOnly':
+        await this.deps.transport.setGroupAddMembersAdminsOnly(action.groupWid, action.enabled);
+        return {};
+      case 'group.setMembershipApprovalMode':
+        await this.deps.transport.setGroupMembershipApprovalMode(action.groupWid, action.enabled);
+        return {};
+      case 'group.setDisappearingMessages':
+        await this.deps.transport.setGroupDisappearingMessages(action.groupWid, action.durationSeconds);
+        return {};
+      case 'group.setReportToAdminMode':
+        await this.deps.transport.setGroupReportToAdminMode(action.groupWid, action.enabled);
+        return {};
+      case 'group.setPicture':
+        await this.deps.transport.setGroupPicture(action.groupWid, action.file);
+        return {};
+      case 'group.deletePicture':
+        await this.deps.transport.deleteGroupPicture(action.groupWid);
+        return {};
+      case 'group.approveMembershipRequest':
+        await this.deps.transport.approveMembershipRequest(action.groupWid, action.userWid);
+        return {};
+      case 'group.rejectMembershipRequest':
+        await this.deps.transport.rejectMembershipRequest(action.groupWid, action.userWid);
+        return {};
+      case 'community.unlinkGroup':
+        await this.deps.transport.unlinkCommunityGroup(action.groupWid, action.parentCommunityWid);
+        return {};
+      case 'group.leave':
+        await this.deps.transport.leaveGroup(action.groupWid);
+        return {};
+      case 'group.create': {
+        const created = await this.deps.transport.createGroup(action.title, action.participantWids, {
+          ...(action.autoSendInviteV4 !== undefined ? { autoSendInviteV4: action.autoSendInviteV4 } : {}),
+          isRestrict: true
+        });
+        return {};
+      }
+      case 'community.create':
+        await this.deps.transport.createCommunity(action.title, {
+          ...(action.description ? { description: action.description } : {})
+        });
+        return {};
+      case 'community.createChildGroup': {
+        if (!input.actorIdentityId) {
+          throw new Error('Community child group creation requires an initiating actor identity.');
+        }
+        const creatorEvidence = await this.deps.identityAddresses
+          .resolveGroupParticipantEvidenceByIdentityId(input.actorIdentityId);
+        let candidate: Awaited<ReturnType<TransportAdapter['createCommunitySubgroupCandidate']>>;
+        try {
+          candidate = await this.deps.transport.createCommunitySubgroupCandidate(
+            action.title,
+            action.parentCommunityWid,
+            creatorEvidence
+          );
+        } catch (error) {
+          if (isTransportCommunitySubgroupCandidateCreationError(error)) {
+            await this.deps.groups.attach(
+              input.scopeId,
+              error.created.chatId,
+              error.created.title
+            );
+          }
+          throw error;
+        }
+        await this.deps.groups.attach(input.scopeId, candidate.chatId, candidate.title);
+        const linked = await reconcileAndLinkRequiredCommunitySubgroupCreator({
+          transport: this.deps.transport,
+          identityAddresses: this.deps.identityAddresses,
+          created: candidate,
+          parentCommunityWid: action.parentCommunityWid,
+          checkpoint: async (created) => {
+            await this.deps.groups.attach(input.scopeId, created.chatId, created.title);
+          }
+        });
+        candidate = { ...candidate, ...linked.created };
+        const attendeeOutcomes: Record<string, unknown> = {};
+        const reconciledIdentityIds = new Set<string>([linked.created.requiredCreator.identityId]);
+        for (const participantReference of uniqueNonEmptyStrings(action.participantWids)) {
+          let participantWid: string;
+          try {
+            const identity = await this.deps.identityAddresses.resolveStableIdentity(participantReference);
+            if (reconciledIdentityIds.has(identity.identityId)) {
+              attendeeOutcomes[participantReference] = {
+                status: 'skipped',
+                reason: `Identity ${identity.identityId} was already reconciled.`
+              };
+              continue;
+            }
+            reconciledIdentityIds.add(identity.identityId);
+            participantWid = identity.deliveryChatId;
+          } catch (error) {
+            attendeeOutcomes[participantReference] = {
+              status: 'failed',
+              reason: `Authoritative identity resolution failed: ${errorMessage(error)}`
+            };
+            continue;
+          }
+          try {
+            attendeeOutcomes[participantReference] = await this.deps.transport.addParticipant(
+              candidate.chatId,
+              participantWid
+            ) ?? { status: 'added' };
+          } catch (error) {
+            attendeeOutcomes[participantReference] = {
+              status: 'failed',
+              reason: errorMessage(error)
+            };
+          }
+        }
+        await this.deps.groups.registerLinkedCommunityChild({
+          childChatId: candidate.chatId,
+          parentCommunityChatId: action.parentCommunityWid,
+          displayName: candidate.title,
+          scopeId: input.scopeId,
+          metadataSource: 'plugin.action.community.createChildGroup',
+          transport: this.deps.transport
+        });
+        await this.deps.audit.record({
+          ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
+          scopeId: input.scopeId,
+          ...(input.groupId ? { groupId: input.groupId } : {}),
+          action: 'plugin.community.createChildGroup.attendee_reconciliation',
+          targetJson: {
+            childChatId: candidate.chatId,
+            parentCommunityWid: action.parentCommunityWid
+          },
+          metadataJson: { attendeeOutcomes }
+        });
+        return {};
+      }
+      case 'community.setGroupCreateEveryoneAllowed':
+        await this.deps.transport.setCommunityGroupCreateEveryoneAllowed(action.communityWid, action.enabled);
+        return {};
+      case 'group.dismantle':
+        await this.executeGroupDismantle({
+          scopeId: input.scopeId,
+          chatId: action.groupWid,
+          source: {
+            kind: 'plugin_action',
+            pluginId: input.pluginId,
+            actionType: action.type,
+            reason: action.reason
+          }
+        });
+        return {};
+      case 'community.dismantle':
+        await this.executeCommunityDismantle({
+          scopeId: input.scopeId,
+          chatId: action.groupWid,
+          source: {
+            kind: 'plugin_action',
+            pluginId: input.pluginId,
+            actionType: action.type,
+            reason: action.reason
+          }
+        });
+        return {};
+      case 'chat.delete':
+        await this.deps.transport.deleteChat(action.chatId);
+        return {};
+      case 'contact.saveToAddressBook':
+        await this.deps.transport.saveContactToAddressBook(action.wid, action.contactName);
+        return {};
+      case 'plugin.enqueueJob':
+        if (action.pluginId !== input.pluginId) {
+          throw new Error('Plugins cannot enqueue jobs for other plugins');
+        }
+        if (!input.manifest.backgroundJobs.includes(action.jobName)) {
+          throw new Error(`Plugin job is not declared in manifest: ${action.jobName}`);
+        }
+        await enqueuePluginJob(this.deps.queue, {
+          pluginId: action.pluginId,
+          jobName: action.jobName,
+          ...(action.executionClass ? { executionClass: action.executionClass } : {}),
+          scopeId: action.scopeId ?? input.scopeId,
+          groupId: input.groupId,
+          groupWid: input.groupWid,
+          runAt: action.runAt,
+          payload: action.payload,
+          ...(action.dedupeKey ? { dedupeKey: action.dedupeKey } : {})
+        });
+        return {};
+      case 'audit.record':
+        await this.deps.audit.record({
+          scopeId: input.scopeId,
+          ...(input.groupId ? { groupId: input.groupId } : {}),
+          action: action.action,
+          ...(action.targetJson !== undefined ? { targetJson: action.targetJson } : {}),
+          ...(action.metadataJson !== undefined ? { metadataJson: action.metadataJson } : {})
+        });
+        return {};
+    }
+  }
+
+  private async sendTextAndDocument(
+    action: Extract<PluginAction, { type: 'message.sendTextAndDocument' }>
+  ): Promise<TextAndDocumentSendResult> {
+    const caption = action.text?.trim() ? action.text : undefined;
+    const documentSent = await this.deps.transport.sendDocument(action.chatId, action.file, {
+      ...(action.idempotencyKey ? { idempotencyKey: action.idempotencyKey } : {}),
+      ...(action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
+      ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
+            ...(action.mentionedWids?.length ? { mentionedWids: action.mentionedWids } : {}),
+            ...(action.inlineMentions ? { inlineMentions: true } : {}),
+            ...(action.mentionAll ? { mentionAll: true } : {}),
+            ...(action.groupMentions?.length ? { groupMentions: action.groupMentions } : {}),
+      waitForServerAck: true,
+      ...(caption ? { caption } : {}),
+      ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {})
+    });
+
+    return {
+      deliveryChatId: documentSent.deliveryChatId ?? action.chatId,
+      documentSent
+    };
+  }
+
+  private async flushTextAndDocumentGroupFallbacks(
+    fallbackBatch: PendingTextAndDocumentGroupFallback[],
+    signal?: AbortSignal | undefined
+  ): Promise<void> {
+    if (fallbackBatch.length === 0) {
+      return;
+    }
+
+    for (const bucket of this.groupTextAndDocumentFallbacks(fallbackBatch)) {
+      throwIfAborted(signal);
+      try {
+        const capabilityCheck = await this.checkMessageSendCapabilities(bucket.chatId);
+        if (!capabilityCheck.ok) {
+          throw new Error(capabilityCheck.reason);
+        }
+        const caption = formatGroupFallbackMentionText(bucket.text, bucket.mentionedWids).trim();
+        const documentSent = await this.deps.transport.sendDocument(bucket.chatId, bucket.file, {
+          waitForServerAck: true,
+          ...(caption ? { caption } : {}),
+          ...(bucket.quotePolicy ? { quotePolicy: bucket.quotePolicy } : {}),
+          ...(bucket.quotedMessageId ? { quotedMessageId: bucket.quotedMessageId } : {}),
+          mentionedWids: bucket.mentionedWids,
+          ...(bucket.inlineMentions ? { inlineMentions: true } : {}),
+          ...(bucket.mentionAll ? { mentionAll: true } : {}),
+          ...(bucket.groupMentions?.length ? { groupMentions: bucket.groupMentions } : {})
+        });
+        const sent: TextAndDocumentSendResult = {
+          deliveryChatId: documentSent.deliveryChatId ?? bucket.chatId,
+          documentSent
+        };
+        for (const item of bucket.items) {
+          await this.auditTextAndDocumentSuccess(item.input, item.action, sent, {
+            deliveryMode: 'group-fallback',
+            privateDeliveryFailed: true,
+            privateFailureReason: item.privateFailureReason,
+            fallbackChatId: bucket.chatId,
+            fallbackMentionedWids: bucket.mentionedWids
+          });
+          await this.audit(item.input, 'executed');
+        }
+      } catch (error) {
+        const reason = errorMessage(error);
+        for (const item of bucket.items) {
+          if (item.action.failureAudit) {
+            await this.deps.audit.record({
+              scopeId: item.input.scopeId,
+              ...(item.input.groupId ? { groupId: item.input.groupId } : {}),
+              action: item.action.failureAudit.action,
+              ...(item.action.failureAudit.targetJson ? { targetJson: item.action.failureAudit.targetJson } : {}),
+              metadataJson: {
+                ...(item.action.failureAudit.metadataJson ?? {}),
+                reason,
+                privateFailureReason: item.privateFailureReason,
+                fallbackChatId: bucket.chatId,
+                fallbackMentionedWids: bucket.mentionedWids
+              }
+            });
+          }
+          await this.audit(item.input, 'failed', reason);
+        }
+      }
+    }
+  }
+
+  private groupTextAndDocumentFallbacks(
+    fallbackBatch: PendingTextAndDocumentGroupFallback[]
+  ): TextAndDocumentGroupFallbackBucket[] {
+    const buckets = new Map<string, TextAndDocumentGroupFallbackBucket>();
+    for (const item of fallbackBatch) {
+      const fallback = item.action.privateDeliveryFallback;
+      if (!fallback) {
+        continue;
+      }
+      const quotedMessageId = fallback.quotePolicy?.mode !== 'none'
+        ? fallback.quotePolicy?.messageId
+        : fallback.quotedMessageId;
+      const key = textDocumentGroupFallbackKey({
+        chatId: fallback.chatId,
+        text: item.action.text,
+        file: item.action.file,
+        ...(quotedMessageId ? { quotedMessageId } : {})
+      });
+      const existing = buckets.get(key);
+      if (existing) {
+        existing.mentionedWids = normalizeGroupFallbackMentionWids([
+          ...existing.mentionedWids,
+          ...fallback.mentionedWids,
+          ...(item.action.mentionedWids ?? [])
+        ]);
+        const combined = combineResolvedTemplate([{ ...existing, text: '' }, { ...item.action, text: '' }]);
+        existing.inlineMentions = combined.inlineMentions;
+        existing.mentionAll = combined.mentionAll;
+        existing.groupMentions = combined.groupMentions;
+        existing.items.push(item);
+        continue;
+      }
+      buckets.set(key, {
+        key,
+        chatId: fallback.chatId,
+        text: item.action.text,
+        file: item.action.file,
+        ...(fallback.quotePolicy ? { quotePolicy: fallback.quotePolicy } : {}),
+        ...(quotedMessageId ? { quotedMessageId } : {}),
+        mentionedWids: normalizeGroupFallbackMentionWids([...fallback.mentionedWids, ...(item.action.mentionedWids ?? [])]),
+        ...(item.action.inlineMentions ? { inlineMentions: true } : {}),
+        ...(item.action.mentionAll ? { mentionAll: true } : {}),
+        ...(item.action.groupMentions ? { groupMentions: item.action.groupMentions } : {}),
+        items: [item]
+      });
+    }
+    return [...buckets.values()];
+  }
+
+  private async auditTextAndDocumentSuccess(
+    input: IdentityAddressedExecutePluginActionInput,
+    action: Extract<PluginAction, { type: 'message.sendTextAndDocument' }>,
+    sent: TextAndDocumentSendResult,
+    metadata: Record<string, unknown> = {}
+  ): Promise<void> {
+    if (!action.successAudit) {
+      return;
+    }
+    await this.deps.audit.record({
+      ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
+      scopeId: input.scopeId,
+      ...(input.groupId ? { groupId: input.groupId } : {}),
+      action: action.successAudit.action,
+      ...(action.successAudit.targetJson ? { targetJson: action.successAudit.targetJson } : {}),
+      metadataJson: {
+        ...(action.successAudit.metadataJson ?? {}),
+        ...metadata,
+        deliveryChatId: sent.deliveryChatId,
+        ...(sent.documentSent.messageId ? { documentMessageId: sent.documentSent.messageId } : {}),
+        ...(sent.documentSent.remoteChatId ? { documentRemoteChatId: sent.documentSent.remoteChatId } : {}),
+        ...(sent.documentSent.ack !== undefined ? { documentAck: sent.documentSent.ack } : {}),
+        ...(sent.documentSent.addressMode ? { documentAddressMode: sent.documentSent.addressMode } : {}),
+        ...(sent.documentSent.deliveryChatId ? { documentDeliveryChatId: sent.documentSent.deliveryChatId } : {}),
+        ...(sent.documentSent.attempts ? { documentAttempts: sent.documentSent.attempts } : {})
+      }
+    });
+  }
+
+  private canUseTextAndDocumentGroupFallback(
+    action: Extract<PluginAction, { type: 'message.sendTextAndDocument' }>
+  ): boolean {
+    return Boolean(
+      action.privateDeliveryFallback?.chatId.endsWith('@g.us') &&
+      action.privateDeliveryFallback.mentionedWids.length > 0 &&
+      !action.chatId.endsWith('@g.us')
+    );
+  }
+
+  private async executeGroupDismantle(input: {
+    scopeId: string;
+    chatId: string;
+    source: PluginGroupDismantleSource;
+  }): Promise<void> {
+    if (this.deps.dismantleManagedGroup) {
+      await this.deps.dismantleManagedGroup(input);
+      return;
+    }
+    const result = await dismantleManagedGroup({
+      transport: this.deps.transport,
+      identityAddresses: this.deps.identityAddresses,
+      chatId: input.chatId
+    });
+    await this.deps.afterGroupDismantle?.(result, input.source);
+  }
+
+  private async executeCommunityDismantle(input: {
+    scopeId: string;
+    chatId: string;
+    source: PluginGroupDismantleSource;
+  }): Promise<void> {
+    if (this.deps.dismantleCommunity) {
+      await this.deps.dismantleCommunity(input);
+      return;
+    }
+    const result = await dismantleCommunity({
+      transport: this.deps.transport,
+      identityAddresses: this.deps.identityAddresses,
+      chatId: input.chatId
+    });
+    await this.deps.afterGroupDismantle?.(result, input.source);
+  }
+
+  private actionGroupWid(action: PluginAction): string | undefined {
+    return 'groupWid' in action ? action.groupWid : undefined;
+  }
+
+  private isGroupMessageSend(action: PluginAction): action is Extract<
+    PluginAction,
+    { type: 'message.sendText' | 'message.sendPoll' | 'message.sendScheduledEvent' | 'message.sendDocument' | 'message.sendMedia' | 'message.sendTextAndDocument' }
+  > {
+    return (
+      action.type === 'message.sendText' ||
+      action.type === 'message.sendPoll' ||
+      action.type === 'message.sendScheduledEvent' ||
+      action.type === 'message.sendDocument' ||
+      action.type === 'message.sendMedia' ||
+      action.type === 'message.sendTextAndDocument'
+    ) && action.chatId.endsWith('@g.us');
+  }
+
+  private isOutboxBackedMessageSend(input: IdentityAddressedExecutePluginActionInput): boolean {
+    if (!this.deps.outbox) {
+      return false;
+    }
+    const action = input.action;
+    if (action.type === 'message.sendText') {
+      return !action.requiredRemoteChatId && !this.requiresPostSendResult(input);
+    }
+    return action.type === 'message.sendPoll' || action.type === 'message.sendScheduledEvent';
+  }
+
+  private requiresPostSendResult(input: IdentityAddressedExecutePluginActionInput): boolean {
+    return Boolean(
+      this.deps.afterMessageSend &&
+      input.pluginId === ASSISTANT_PLUGIN_ID &&
+      input.action.type === 'message.sendText'
+    );
+  }
+
+  private async afterMessageSend(
+    input: IdentityAddressedExecutePluginActionInput,
+    action: MessageSendAction,
+    result: OutboundSendResult
+  ): Promise<void> {
+    await this.deps.afterMessageSend?.({
+      pluginId: input.pluginId,
+      scopeId: input.scopeId,
+      ...(input.groupId ? { groupId: input.groupId } : {}),
+      ...(input.groupWid ? { groupWid: input.groupWid } : {}),
+      ...(input.managementMode ? { managementMode: input.managementMode } : {}),
+      action,
+      result,
+      ...(input.sourceMessage ? { sourceMessage: input.sourceMessage } : {})
+    });
+  }
+
+  private async audit(
+    input: IdentityAddressedExecutePluginActionInput,
+    status: ActionAuditStatus,
+    reason?: string | undefined
+  ): Promise<void> {
+    await this.deps.audit.record({
+      ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
+      scopeId: input.scopeId,
+      ...(input.groupId ? { groupId: input.groupId } : {}),
+      action: `plugin.action.${status}`,
+      targetJson: {
+        pluginId: input.pluginId,
+        actionType: isKnownPluginAction(input.action) ? input.action.type : 'unknown',
+        action: this.auditAction(input.action),
+        ...(input.recipientResolution ? { recipientResolution: input.recipientResolution } : {})
+      },
+      ...(reason ? { metadataJson: { reason } } : {})
+    });
+  }
+
+  private auditAction(action: PluginAction): unknown {
+    if (
+      action.type !== 'message.sendDocument' &&
+      action.type !== 'message.sendMedia' &&
+      action.type !== 'message.sendTextAndDocument' &&
+      action.type !== 'group.setPicture'
+    ) {
+      return action;
+    }
+    if (action.type === 'group.setPicture') {
+      return {
+        type: action.type,
+        groupWid: action.groupWid,
+        reason: action.reason,
+        file: {
+          filename: action.file.filename,
+          mimeType: action.file.mimeType,
+          ...(action.file.buffer ? { sizeBytes: action.file.buffer.length } : {}),
+          hasPath: Boolean(action.file.path)
+        }
+      };
+    }
+    return {
+      type: action.type,
+      chatId: action.chatId,
+      ...(action.type === 'message.sendMedia' && action.caption ? { caption: action.caption } : {}),
+      ...('quotePolicy' in action && action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
+      ...('quotedMessageId' in action && action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
+      ...('text' in action && action.text ? { hasText: true } : {}),
+      ...('requiredRemoteChatId' in action && action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {}),
+      ...('privateDeliveryFallback' in action && action.privateDeliveryFallback ? {
+        privateDeliveryFallback: action.privateDeliveryFallback
+      } : {}),
+      ...('successAudit' in action && action.successAudit ? { successAuditAction: action.successAudit.action } : {}),
+      ...('failureAudit' in action && action.failureAudit ? { failureAuditAction: action.failureAudit.action } : {}),
+      file: {
+        filename: action.file.filename,
+        mimeType: action.file.mimeType,
+        ...(action.file.buffer ? { sizeBytes: action.file.buffer.length } : {}),
+        hasPath: Boolean(action.file.path)
+      }
+    };
+  }
+}
+
+function abortsActionBatch(action: PluginAction): boolean {
+  return 'abortBatchOnFailure' in action && action.abortBatchOnFailure === true;
+}
+
+function abortActionBatch(action: PluginAction, reason: string): void {
+  if (abortsActionBatch(action)) {
+    throw new PluginActionBatchAbortError(reason);
+  }
+}
+
+class PluginActionBatchAbortError extends Error {}
+
+function uniqueNonEmptyStrings(values: string[]): string[] {
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function requiredActionQuotePolicy(
+  policy: QuotePolicy | undefined,
+  quotedMessageId: string | undefined,
+  source: NormalizedMessage
+): Extract<QuotePolicy, { mode: 'required' }> {
+  const messageId = policy?.mode !== 'none' && policy?.messageId
+    ? policy.messageId
+    : quotedMessageId ?? source.id;
+  return requiredQuotePolicy(messageId, source.chatId, 'same-group-plugin-action') as Extract<QuotePolicy, { mode: 'required' }>;
+}
+
+function requiredFallbackQuotePolicy(
+  fallback: PrivateDeliveryFallback,
+  source: NormalizedMessage
+): Extract<QuotePolicy, { mode: 'required' }> {
+  const messageId = fallback.quotePolicy?.mode !== 'none' && fallback.quotePolicy?.messageId
+    ? fallback.quotePolicy.messageId
+    : fallback.quotedMessageId ?? source.id;
+  return requiredQuotePolicy(messageId, source.chatId, 'same-group-plugin-fallback') as Extract<QuotePolicy, { mode: 'required' }>;
+}

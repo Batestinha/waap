@@ -1,0 +1,2082 @@
+{
+  "core.access.noAccessPlane": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "3321761a2a43228a6bf3520c161dcdb712e465040670fdbd05836accd08d08d9",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.145Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.access.noKnownType": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "d137167c85d2ca3dd9b80e7398f3268fe446b656ad067feba23ee8d8660c523c",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.229Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.access.noSources": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "040ea7da613ab4328bfabac150ecf3afc23385b5261fadb7ad54026f8579caf7",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.229Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.access.observedContacts": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "73d734a2af836c7edcfc3ea410647fe6b433ff1aee41ad2cca46e45395f890e9",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.145Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.access.syncedGroupParticipants": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "ec41e731a2849f5a26021366d441099d1e47122b80c87c767e4c0df9d6a40d71",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.145Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.access.usageExplain": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "48e3529c4317e8375359d6aa8693d55f89c5ce886e600a1dd0541cbce7dc308d",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.228Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.access.usageInspect": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "9dbdb7ccdfc146a0876275464b3a1aadd0128130eba21f6b4699d0fe930f9203",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.228Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.access.usageList": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "af77c08ed82736551cfa2f201e973d75e4f878536653a5ef5d8b51ab995855fe",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.229Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.access.usageListAccessPlane": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "5b4f67c4f8f78b9a3045b7e6b1c010e6cbeca5bea0f6a92d707b38f281fcfc7a",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.229Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.access.usageListKnownType": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "4f9eba41bef5530d020f068693ea228dbdc438c4ca77d9a0e82657f2cdaad507",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.228Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.access.usageRefresh": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "144e6f238fad7a289e48e9c2aace611a221b52be24ce0157dd0495b2640ec1fd",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.229Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.access.usageSources": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "813be76f89716fa7b28fb5e316dea303863de75f624322341aa87f84a9439269",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.228Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.group.addFromGroup": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "be1fb70f9cbfd70cb6eb500e121d04aa8a3fddda040a60e587d032e7e3fe88db",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.145Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.group.attached": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "4d4a0d7ee265c4836a18e5e9e3bae1de030b1ad502a8de5fe964db5f6a454ab7",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.145Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.group.communityPolicyUpdated": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "6171de6148be90b01ad2037088f774a08ff08727a6503072b3379178a27a3e6b",
+    "provider": "openai",
+    "translatedAt": "2026-06-12T00:07:34.482Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.group.detached": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "577e7b29063dea38872998f73404d78c73aaaf144d446811f6803029455da14a",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.145Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.group.enrolled": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "e409a53516c10d334f94e179beb6517b4db0ffb7cdf9ceb5946130cb1d31d8ed",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.145Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.group.markedLeft": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "e30a25a2c1b74d808605c9caff9421c01889edb96e1744b21a55189ebd5d54bf",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.145Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.group.modeSet": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "d9c16605f0baf3aba1e6d3783844814f37908d530b8b302036234c6dceaf17cc",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.145Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.group.noDiscovered": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "1e0b612b4d9ecd600e316e8c7cb3131154d3422e7b1ea67be2bb513b45d87b24",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.145Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.group.scopeCreated": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "70cc02e7391edc712d737a9f598d5f7443656264290d4c9f63b73f43ae41dc95",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.145Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.group.usageAttach": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "8bdc5894cf023be36dbe5cab634c44164c712a7eb7e484ca53049def63edde84",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.145Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.group.usageCommunityInherit": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "c3e7f1e20e7ebcc8ce3516152c540db237d3a5ed659fef38f3f689f143279b73",
+    "provider": "openai",
+    "translatedAt": "2026-06-12T00:07:34.482Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.group.usageCommunityPolicy": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "efd12fd6e006eb9bae08565c7b3f3690032a325942a49041cd089adaf7df55b6",
+    "provider": "openai",
+    "translatedAt": "2026-06-12T00:07:34.482Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.group.usageDetach": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "f40a8a890b1392a3333c653c60f9d384ef87d823dc0b2f64506334f1b9f27b9f",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.145Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.group.usageHealth": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "9735246c929f42aa5c504cecfde8f8c8e0c7636b66f1d1d8c37eb215a099b6d2",
+    "provider": "openai",
+    "translatedAt": "2026-06-15T16:42:00.000Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.group.usageMode": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "efd309d8a37e173b3d07e0d28c04cbddac237e78d9476f1e4bdd48d5a3d66379",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.145Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.group.usageNewScope": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "30242d4c917d265f2c1ef3f1df6bf80676eac2a1f8161f7a51ca8c5e72250462",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.145Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.guard.botCapabilityMissing": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "da05e02b02608fa4aa9c347cfb203c9646fe0bcef3a63c601b8fd9ade7a0d65d",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.634Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.guard.commandPlaneUnauthorized": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "09f56ede96fa49dbd07edabcc000f06c4cc9ec99a7d2e0450d84b22d8d803b55",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.634Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.guard.currentManagedGroupMembershipRequired": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "bbcdbcdc2f39241e802d7c636e6520baab8645886eb725810b694eed600dedf3",
+    "provider": "openai",
+    "translatedAt": "2026-07-08T00:00:00.000Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.guard.groupOnly": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "24945da97f31ae2dcf6a68197e6b066fe2cc36068ab1bdcbf8f6208ae3ee3d28",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.634Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.guard.managedGroupOnly": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "619297bfcc082396ef390a6e9a60f39f28968bef56b512b2e0cdc69f62048177",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.634Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.guard.missingRequiredTarget": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "4262b1d7b814eb942a89463de54057337d0090eb333fb60341056a7f7824b90b",
+    "provider": "openai",
+    "translatedAt": "2026-07-15T00:00:00.000Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.guard.missingRequiredTargetWithFlag": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "d539752d9fadf39f5f2cae98e128cd9c2bdb65404eaaea3cd1c21d2b51a49f05",
+    "provider": "openai",
+    "translatedAt": "2026-07-15T00:00:00.000Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.guard.pluginDisabled": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "70387119b0ad9207bd581d25118392cba468e8e11927aadbfe56cd7f51fc5ffb",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.634Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.guard.policyNoGrant": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "124ebda18b90ebee1d12158fa76fa69afb5ef7f9915dfbf342e9d5ec87c79584",
+    "provider": "openai",
+    "translatedAt": "2026-07-15T00:00:00.000Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.guard.policyPermissionOverrideDenied": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "68217cd02b173f376cf6893e8e77caa3a207bd71e87a68aca64ca1f504a8528e",
+    "provider": "openai",
+    "translatedAt": "2026-07-15T00:00:00.000Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.guard.policyRoleHierarchyDenied": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "0967585290db071e8d7b532e6b4d9c19b5e3982d51260d0971109662469ebaab",
+    "provider": "openai",
+    "translatedAt": "2026-07-15T00:00:00.000Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.guard.privateOnly": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "0f5ed7fd48c3f8387f2a6639e3484c8a1923aa79e7c53b196790112d363a987c",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.634Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.guard.rateLimitExceeded": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "4c61a210b1009cc09c43a71f506316c396cd43778a7615502e84a161b0e61c4e",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.634Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.guard.senderIdentityUnknown": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "963ac2f32b7bdbede3a8bc1ca60d9a61fce0ac69ebb156cd2bdfcd8dcf19527a",
+    "provider": "openai",
+    "translatedAt": "2026-07-15T00:00:00.000Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.guard.unknownPermissionAction": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "204e765025d5ed6031ae4e70f193ce2372ff45c25aa368d1705ce76d9e5f8b64",
+    "provider": "openai",
+    "translatedAt": "2026-07-15T00:00:00.000Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.dangerousSuffix": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "9e81f36054ee2ef019156242185e79bd16eda256d8d91a652ad982188c743b39",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.635Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.accessExplain": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "541572f8c0f4b16049db4982dded254966374f64b40865aa760b600881802702",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.635Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.accessInspect": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "d7751b791c67eea9a23d1ec62cd23e90fc38f4ae36fec029fffdf9cbea978f62",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.635Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.accessList": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "81bc6ebd2315c4bba09a9653486a81515fccc49aebb574c70c731c5d2a442ebe",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.635Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.accessMe": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "95a6dfcd1deb620c038612447f8519d0dd7e3caf00c1faabb4c4489ec08521f9",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.635Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.accessRefresh": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "549f8b5f21c021b0ed966ccf0e43292f100661ce52bc579e140d5adc6d4cec78",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.227Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.accessRefreshContacts": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "71f6694d387b65df25c1adb863b96c6aa26288e48e637052b5f05e4143d036f0",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.227Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.accessSources": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "88408e4a5af8b80fc45c2f4e7dc8340e9477dd0e4508d090d9e16cec10fa1c43",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.635Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.claim": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "72f7b340412e43ef33959605388190250b6cfc66de72896b4b422e28d33a6c99",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.635Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.groupAdd": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "2f423a3451ad4be37e2f9220e07b1dba024f696c304e0406ed0ccb999363d68e",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.227Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.groupAttach": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "5e61e15172552959d667d225e129830eb11d6ccc0201637ae96bff53bd44cf72",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.228Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.groupCommunityInherit": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "f0c0ce0c19b701a70450cf7816d039c6b4f4d2ab0268c1e4d17891948c462af0",
+    "provider": "openai",
+    "translatedAt": "2026-06-12T00:07:34.482Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.groupCommunityPolicy": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "da5e009efcdd33d3453ae4fe95d12817b618102f1e205aa476a76f649dd6254d",
+    "provider": "openai",
+    "translatedAt": "2026-06-12T00:07:34.482Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.groupDetach": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "eee5113dd636d183be0d2852650b01acad349154088226507a1e5611ba19f1ad",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.228Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.groupDiscover": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "d7892ad202d418f8f91fcff0534d0bfa3d5d584c4a172e9ae14d913ae4d8050c",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.227Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.groupHealth": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "cfb5c1871c9a591e1b247ead3bb9bbffdde895c872eca9daef3259fd7f3dd62e",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.228Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.groupLeave": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "674f09e38f8c6f6c999008ebba567b9432e78e52165ae7186aa55500d8e2f4c9",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.228Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.groupMode": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "f3ccd331ad31193dc428328548c2393faaba99835154430ca28fe9585625c4be",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.228Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.groupNewScope": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "72cbd3be77a650720894593795f1c65b29ffb992162867e05a22b1bdafed528c",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.227Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.help": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "f27edc88936fc8f24951a159798af77e9d9219695f9ec584c8a39a3d844a1d75",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.635Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.languageDisable": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "0e052117cdc430ec76005ad5de744ac7ec85e86c1585800537c20a0c5fb7bc35",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.228Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.languageEnable": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "8772e3c770dbad2b76c354f8c0f2100212e7ea75f544110629e51b5a8d1e9996",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.228Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.languageInstall": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "61357b0d1027cd64760a44cddc178ff4d060fdd46254d7b3ca9e0eee709d3b0c",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.228Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.languageList": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "158b7750023c9b40c7e5240ba5b436ddb24a925b8f51fd57429781985e18de2e",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.228Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.languageSet": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "23934f8f7340d5f51fec7f114b1586a94916563e582914eeb53895270c43f7c5",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.228Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.languageStatus": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "5267eba48fd26c0c4def5e57deefecec0593d4eeba9a93fa9c13b2e6ae8cafec",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.228Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.languageValidate": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "ac3f31f153a97e472857ffda033da94fe6c8190941e183161c4de1e130a16ebb",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.228Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.ownerAccept": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "75e64b5cc098518a41d2a12daf8959babf5f90da21939d8a45c00fcd28b393fd",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.635Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.ownerBlock": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "9763f8303fc8d2d430696828e76fcbe09aa5af172589b3ff226b925f25877e2d",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.635Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.ownerList": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "451e7808576618fa5973bc9833b84f3840adf2c9d2811cad403f5016fc14cf55",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.635Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.ownerNewOwner": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "8279be2706954d81f26bc804c5c5fc2874eb56d40a4d37697660177b969a306e",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.635Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.ownerRefuse": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "2c46d7349508ef5cf8c1ecc1d01a482c0ee2dbf3cb4751f6a452f2ece6c3e25a",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.635Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.ownerRevoke": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "fb86154d57718a21472d152ada4970fba243bbdea1b1733beaad252f90056e3e",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.635Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.ownerUnblock": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "a034701f3a4c4d9a3af9fcb9912234d735983ff24588e40a5894e814785b3189",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.635Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.permissionGrant": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "0793f56e83d87f255a57184d5f4e13a6adbb24e2dad26afc9fc52d15d6c08954",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.228Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.permissionMatrix": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "5538834f3457276d887dea4e0912fe8dbb5d2ef2db35e90a05f347baddc9ffd4",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.228Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.permissionRevoke": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "f6b5c49900ca3dcbd19e7e00cce225d1f59f449be22c294a184929c1f49cd310",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.228Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.permissionRoles": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "fd000c2ae425ee6d855dc5b571c0a8fc07f3419bc78fc2821fd4f9b27f4b7115",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.228Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.permissionSimulate": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "8c95953fb0982c770e4ec724e2a1dbe7f3c0f4db076616bbd0ce0d8e9be8b8a7",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.228Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.permissionWhoCan": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "8f29fb20432bd199291d1b69ca8e90e893bab6a72179faf62d45c20a7e025c1b",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.228Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.permissionWhy": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "069c813160afb61b0068b290647929efb5510fd1f8d3a39d5513476769e6ccd2",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.228Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.pluginConfig": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "393a12add574ab7132bd28c30959f5cc113e659e89ff1f1ba8b08ed3e5c5bc2d",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.228Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.pluginDisable": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "ba63f1e75e4d824bd2fb5c0f972641c4318f39f518f40ae8423e1df4c99b986e",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.228Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.pluginEnable": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "cfcde7e953fe80eb0a76e6966d9e3b497acbe9ee906519d8ac79d36bf8abe9db",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.228Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.pluginExplain": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "52a3654708d81f366bf0df8e1639ab03bb6bd9de8184b42cf753c6e872d55b1d",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.228Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.pluginInstall": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "3571acdba897e6eb1161e4fc646dc5d714f6b469cecb6016f340f2864d6014a6",
+    "provider": "openai",
+    "translatedAt": "2026-06-12T00:44:52.971Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.pluginInstallSource": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "6d7a6cd7cb94a6d08526ad0205c50e42a1a4aaef8a95bc2a3e4b0fb206e406d5",
+    "provider": "openai",
+    "translatedAt": "2026-06-12T00:44:52.971Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.pluginRegistry": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "00719d7f2cbc9dd7a61509ce60da618100d9df156e69eaf79a6f696b6d1fc19c",
+    "provider": "openai",
+    "translatedAt": "2026-06-12T00:44:52.970Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.pluginReload": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "48fd36f8711df38dc9fcb84a596501befaafbf4efffe2415a557092abb9bf00d",
+    "provider": "openai",
+    "translatedAt": "2026-08-06T00:00:00.000Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5"
+  },
+  "core.help.description.pluginRemove": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "bdced00aceac823399781b8ff9e92cdf0c3a01af1cfe612395d0fdf1148f9c82",
+    "provider": "openai",
+    "translatedAt": "2026-06-12T00:44:52.971Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.pluginStatus": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "71d5fb0ab76e462ca91f0bd521e6d36c79c48516269bc0caf1a480d561db77fc",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.228Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.pluginTest": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "e64baeb98156a98f7a7a7bf0481e24dc9824e3eab42b828399f6ff80d2042ea1",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:13.228Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.pluginTrust": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "d482cb1cbdd7b2eef6e6c75fbba7cbbb47e7b2586b7549f75ecb94c41563d864",
+    "provider": "openai",
+    "translatedAt": "2026-06-12T00:44:52.971Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.pluginUpdate": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "4f76bd591f22b25ff975a8f837c11c719dc0fea511b1d7213d46039b998a7ba5",
+    "provider": "openai",
+    "translatedAt": "2026-06-12T00:44:52.971Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.pluginVerify": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "4781b4cf0404e1dbe0170f00d63bb6c6831aa0b0c38c0063abf55d7957f74970",
+    "provider": "openai",
+    "translatedAt": "2026-06-12T00:44:52.971Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.subownerAudit": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "19c68af803114592ecc3ebe021f47224179d571d651ea06b6f9efd90dd25f9a8",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.635Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.subownerList": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "b73d7523209e8ea8f54e80343b881f5aa4d03324becdad95666032c1ee7c3de8",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.635Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.subownerRevoke": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "899593fef63b37c597e7267579831b2ccbd7af7b64cceb1ab3e67b5b75c7ca1b",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.635Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.whoami": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "a9293a5f4ccce58be0cc5ed3853b3b80fead3d3d214666bbedc24bcd64be3280",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.635Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.family.access": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "ec5ba0abb717da87aab2655bd4b4a40f93f2a591a0ade63611c42925c49c17e9",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.635Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.family.chatArchive": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "5dd2e2aca11300ebf32d65bd73b183f00b9b93accc2e46cab91f72a7c8eca756",
+    "provider": "openai",
+    "translatedAt": "2026-06-27T21:12:00.000Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.family.groupManagement": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "5435052e1a25150ce06a326bc0eabb3cd8f77cc6a43502ca2f9854f2803a414a",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.635Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.family.language": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.635Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.family.ownerManagement": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "8d71352bde3c89671cefef937e3d8b304bd7815f2dd7b8b4ad0fb78c075390f3",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.635Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.family.ownerOnboarding": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "4dda76bb2ca69dbf3437e1049b538498e607184542304f16a9e9477e98194435",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.635Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.family.permissions": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "abccc78cc93c07931feccfbd0665c003373b48334fd8d4cf5c6d0c714e68f26e",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.635Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.family.system": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "6725e7bbcd28f3a8a586fa34bf191fd72dde8b61756932cd3237c17a6f196f1a",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.635Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.noneAvailable": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "ebc75d4c76a3ea858a83915e842d37bd76c63bb78ce8e413ba89c4aa953ecf34",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.634Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.unavailableInGroup": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "902b5943686557bd418390b639fd132cde2ef28c23f11d3b033d14548917c27a",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.635Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.language.builtInSource": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "5c73a5c73dc13ecfc980360fd350c74b6f118d464b142e6f5fe69d79ea34ae49",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:12:04.164Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.language.disabled": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "dfe2a98aa0a01c8dc6b092356d2cf51472dacdb0968f5b3241031d7a8f73bb6f",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.607Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.language.enabled": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "1f33e115f6607cd044d8933305fccfe3fcaba7e949145c6887f81bae943df46c",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.607Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.language.groupOnly": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "2d05e32353af42efb6b296b62486031e37306cf43eb78497461e63d6b8fe5aa6",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:12:04.163Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.language.installed": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "1a4513da9b7dd8d676798c9cdcfe7d97c74e91b629ab454f2372f6de962ffc68",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.607Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.language.invalidOrUnavailableLocale": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "db4c044095465041da73a8ffc1fb59bd2a9df6502d46cee0fbacba8b0b525d0f",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:12:04.164Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.language.noInstalledLocales": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "140bedbf9c3f6d56a9846d2ba7088798683f4da0c248231336e6a05679e4fdfe",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:12:04.164Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.language.noPacks": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "8b1bd6d9b58dd0c25c6fc1d8bdb73e80eeb3e7d149d4b4615318453a2f30f6b8",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.606Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.language.preferenceSet": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "2473c48b5828a2f86058eb94af6796dd963c484e755718d9467cc06bb3360192",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:12:04.164Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.language.scopeRequired": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "875f003041709c18e807afa23d1b1f30e79f3793c7ce15de8136e32dbc824c5e",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:12:04.163Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.language.status": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "08ea610dd5a55e94221d19f7cc4e81bc407a8b74d2f6d65c12ad5706573ec99c",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:12:04.164Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.language.usageDisable": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "7aa2ae755f64956efb7e50a054fe22b6fdb5c40b1cdaa00b731b0bc8d03886ca",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.607Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.language.usageEnable": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "2c590777f4c129ae1368aab9bb7df92fc05825f7dce46d255ca83ea110eb59d2",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.607Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.language.usageInstall": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "1ed1062dc0314e06988307d3199bb409148e90148450fdb1321c247a8c3dc583",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.607Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.language.usageScopeTarget": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "3ed1d266b2f16648b0dd85133c61be8499606915947b5a1fc775ab33b667a7ad",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:12:04.163Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.language.usageSet": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "fcf0aac6cd766b5dbb3ff81f99cfbdbaba0a4e2dc6ec52964fcea60390b98b0b",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.607Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.language.valid": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "95d3148767f9d936e0ce9befa37d45309ff10cf2deb0dd5142e8298c69ef028b",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.607Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.mfa.topomareLoginOtp": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "1b53e2e791c2afcda435620e6f958db3953b98df4a7be6ccaf08ab9b5763963d",
+    "provider": "codex",
+    "translatedAt": "2026-08-21T00:00:00.000Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.6-sol"
+  },
+  "core.owner.approved": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "b36631d8685f9ce3379e449f61ebaa0aa2e598ae833e9587f9fe23d4b0b16848",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.605Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.owner.blocked": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "e590c44925d970fbc918949d8076cb8e9fbd37ddfc45fb01d96cdee5f6001c3f",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.605Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.owner.claimAccepted": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "0b42624d0716c16f23a65d9fc2187ee206a5c10454f7c628c941c4a44f5d4fe2",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.606Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.owner.claimFailed": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "5a32838d00da3d6f0d54f81dc11c7f6f71a62a531ac70a38127ccf5cf0ce44f3",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.606Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.owner.claimNotification": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "72ba397ae28062c637ca5ab14a9f9376da3c7ca166a539f2d13373fd39faed28",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.606Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.owner.cooldown": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "052e997e86a2301f3f95153148c9ea349d20bd0a1545c484f19150164ba2887a",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.146Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.owner.duplicateRequest": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "1bd6711c8802c8e3e347ab4f95b47c8f66c704081921e8703b70acaec98bebf3",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.146Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.owner.emptyState": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "6881948508680e2c012883678037aeb0a086deb43739275b50c8978715a483f7",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.606Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.owner.noActiveSession": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "9f2cded29c30c11780e427a9456bf891c585930ced432c69f7fbb4b8a738bdd8",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.605Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.owner.notBound": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "9a463bcd83a0b76c5480045b2ebf4b4e94eb7aba9c73e4f6c3499406d7ce749e",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.146Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.owner.onboardingBlocked": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "67d4d5afbace17a8a5735fc24766515ce0674de24064477cf5a9c42003e8d223",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.146Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.owner.pollApprove": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "6007acbe30b2cd98703e83350ea665c06009fcd51f26dd73b309294235f45f21",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.146Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.owner.pollBlock": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "211d0bb8cf4f5b5202c2a9b7996e483898644aa24714b1e10edd80a54ba4b560",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.146Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.owner.pollQuestion": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "f96af40b1fd0555d4d29fd8f573fad9cdae265aaf880fbb9e6759f71aac11168",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.146Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.owner.pollRefuse": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "2631349bff4daf19b287ab6001f42bd858f85fd7869e9731bd12cc19893e6a3a",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.146Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.owner.refused": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "231c8252c053a97b51b10056d48fc13f1db458fcb189a856a033e3f4c5e0916c",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.605Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.owner.requestApprovedNotification": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "b2d231ccee1b29edf3d4270df2318734cd0999f8d98e2273cf030b2c431ac0b2",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.606Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.owner.requestBlockedNotification": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "52a48a9730ab9579b1d2b86104a1ebac03ea3774f966976d87a5280dc8e02337",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.606Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.owner.requestNoLongerAwaitingDecision": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "70cbe6f193cd42b4a78c7d11105bd4834fac5182389a496cc69fba22b2f9283b",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.605Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.owner.requestRefusedNotification": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "184f30a65ad78802074c6ff947c35f05d439ed110764af5810df34e99ef3ece1",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.606Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.owner.requestSent": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "027fbc8458426f2e1d4d1250c488c373a14fd2f95bb22cc1e4fce0281661aff4",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.146Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.owner.revoked": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "f3c8177a8b2b9fd22b46f53c89b796945c9d7230a818b59d7d3792091605a69d",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.606Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.owner.targetNotBlocked": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "a218d367f6cef32ceebb50657d6e7b97d21fee083a7aff1c59ce3807152d560a",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.606Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.owner.targetNotSubowner": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "cfff0f851a8eb9d4e900014153158bb7368ccb914af21de3664a72c579a1a17f",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.606Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.owner.unblocked": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "bc2697a1ab96b5d72ecacc7b9ad8438ae8a94e0f55a202865543ab61c72ac4c9",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.606Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.owner.usageAccept": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "b7ea86997187cd114622896587aeaf15a07f5009cdf967e472a900ff2f58049a",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.146Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.owner.usageBlock": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "102b9b453128db29c430c5d63d23c16e3fa5b1345b88b6e918a95e16766da017",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.605Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.owner.usageRefuse": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "8833bfc8fb8211d4d5124799e53c652a1a025095e9b0da4aaa821ad529bdb064",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.146Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.owner.usageRevoke": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "ef8ecc058f57e19a8f3d9559214e1878d7625748e0cbc590e16ee1a02890a804",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.606Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.owner.usageUnblock": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "3a672e1e511f55c7f075bfceb72cf9aaa8374bcc9f9fd6d680cc87392259cca1",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.605Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.permission.decisionAllow": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "25a2778c67ba986882a577479bff5aa3a854b34635d6647cdf11e08550169503",
+    "provider": "openai",
+    "translatedAt": "2026-07-15T00:00:00.000Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.permission.decisionDeny": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "36aa3700fc28d74c58906b570aef1b1f96ea9a0d454a0ab2db99ade3eb942b8b",
+    "provider": "openai",
+    "translatedAt": "2026-07-15T00:00:00.000Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.permission.granted": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "111434be8d085f5e6a8d7edbe7e43587537383e0dd5e18812a4d229f42a62059",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.146Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.permission.noAssignments": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "90c3ce753e6e48bb1ae2d2ee45ee56c93b9790c13292a32b7c95353097b5a88c",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.146Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.permission.policyAllowed": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "9a949b8d3e5931ab08181c6335ab31e1b6d6280b1f99d08792597c4be829d8ee",
+    "provider": "openai",
+    "translatedAt": "2026-07-15T00:00:00.000Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.permission.revoked": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "27f7eff5783183da8c7a4176238d710c6a8b0c2376c80ce2009b5b6f12b54d1f",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.146Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.permission.usageGrant": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "c94d725de30028f2468d8f5ba8a82f479ec25ace76030b194665b17779988f0f",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.146Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.permission.usageRevoke": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "b79b72e1270c9643b7f614b0a9ff69fa75b6da4bc077c75499b720757731ae40",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.146Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.permission.usageSimulate": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "73274deade3501794e72179da16b686b534db84ffe3b79943aa35154e9c148d8",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.146Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.permission.usageWhoCan": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "cf05d0ae5d5d394982f833cc152729a8812a0fd63fce761dc925f79de4722de0",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.146Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.permission.usageWhy": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "60778be44c22f59fd9cc986b4c9c4b19bf6596a4f8c7c347d27f53e1efbf548a",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.146Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.plugin.configured": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "117458b1d2b8622a1da27ca4f4a43d56979b7bb1c6ab49d40136caa3efdb6acf",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.606Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.plugin.disabled": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "7851256760e11ef86f336a15fa58221a53356e53c19cdfb34186f2e43b0d35b8",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.606Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.plugin.enabled": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "293ca757b391eb167bbd2851784d94cdd50c3c8ee51bc633f6794815b130690f",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.606Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.plugin.installed": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "82eee89e2c5839a290143a28a21ada34a526c3a20ec2ce6f1bd132f11680c406",
+    "provider": "openai",
+    "translatedAt": "2026-06-12T00:44:52.971Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.plugin.noneInstalled": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "973e3e81e131e0c967d6504f236f76c8447a9f0cfbebdcf96dc4798ffacf662d",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.606Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.plugin.notInstalled": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "4be98335cfc437c0e0ee7b7014e1d4875c9f7b532e9b2d7079f5fa7f917008b9",
+    "provider": "openai",
+    "translatedAt": "2026-06-12T00:44:52.971Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.plugin.registryEmpty": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "37bb7d2ffea27afc01724f3549706decf72e7332a2441403e47151c6597480eb",
+    "provider": "openai",
+    "translatedAt": "2026-06-12T00:44:52.971Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.plugin.reloadRequested": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "690f3493c8c8c66aadcaf30a5e3b35a02dbea477cb4018da3cbb500c593ca8b9",
+    "provider": "openai",
+    "translatedAt": "2026-08-06T00:00:00.000Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5"
+  },
+  "core.plugin.removeBlockedDependents": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "05c529b7c8fb82ce9022ba0a2cb1207e6006711babdd0c2891bbdcb68041e4cb",
+    "provider": "openai",
+    "translatedAt": "2026-06-12T00:44:52.971Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.plugin.removeBlockedEnabled": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "56a7bec491742166b08b3a4d1d59ed59b227f154bafb78ca8159db365669242f",
+    "provider": "openai",
+    "translatedAt": "2026-06-12T00:44:52.971Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.plugin.removed": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "c34152ab1ad347c0c6e23e321bfaa8cc011a4998b30d5d498bacdf90f1b22d32",
+    "provider": "openai",
+    "translatedAt": "2026-06-12T00:44:52.971Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.plugin.runtimeActivationRequested": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "832f1a9d6d53a8be592e1e4f1056bcc51f23f4439dd6ee2e6d9d2616d835f7e0",
+    "provider": "openai",
+    "translatedAt": "2026-08-06T00:00:00.000Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5"
+  },
+  "core.plugin.trustUpdated": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "ae06f56bc9baabc5ebda1a8561c9044a0e687cf357a8bbc8ff9a1cec0ae2821c",
+    "provider": "openai",
+    "translatedAt": "2026-06-12T00:44:52.971Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.plugin.unknown": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "89358687d71599ee542d41473a0d62271f62ec17cad8094654140a09e310bd6b",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.606Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.plugin.updated": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "ee55b4f2142e3d05f815b6c51ba6591fe6a6f8e77e484f6979e8424d46fd607d",
+    "provider": "openai",
+    "translatedAt": "2026-06-12T00:44:52.971Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.plugin.usageConfig": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "e51fe740a40116aaadd8c858a4350bd933159338797a0b499e146e7a25e7720b",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.606Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.plugin.usageDisable": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "2b9fab00c4d1169d21a2af046f74c196e26cec1fe71ffcc1c9206008229b5ab8",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.606Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.plugin.usageEnable": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "4c1dd923d1dfbec67e3bf1786ddd2c9d47f32d95f9f5c8c26f8457f3ae860d7d",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.606Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.plugin.usageExplain": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "5ea31f5a8b2d19c0759ff98d360a04b197c851c56c8fa9a972c6d39bde1a97cd",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.606Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.plugin.usageInstall": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "07e805870664f5145a9fce3ca2258357390db33273883a26089a43e45b93d994",
+    "provider": "openai",
+    "translatedAt": "2026-06-12T00:44:52.971Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.plugin.usageInstallSource": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "49846f3b04a0ac011028bda894441b5e0da1c0506f9b5c1f7b6809c5f6d26c06",
+    "provider": "openai",
+    "translatedAt": "2026-06-12T00:44:52.971Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.plugin.usageRemove": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "81115a194c49bda6d6f2ca9fd09a71c78d0c4746fc0ab34ee088c9ba1c276f67",
+    "provider": "openai",
+    "translatedAt": "2026-06-12T00:44:52.971Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.plugin.usageStatus": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "81f94c263cab50e770af1c814c6f6c7b689a42dd46a6098e3f860db6876658c3",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.606Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.plugin.usageTest": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "9da399ccfe19b0006ed45c75438567604aa7cccee117d3d7edc7e7daf58283cc",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:59.606Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.plugin.usageTrust": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "6682fee264edf03ce5a84092e4d533d2d7260f140803a7691364b12dc1ceb3c2",
+    "provider": "openai",
+    "translatedAt": "2026-06-12T00:44:52.971Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.plugin.usageTrustLevel": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "2dd21fcb97889699aab863afacbb757215d51e8f6b4f4c2cf20e1ae970d6701f",
+    "provider": "openai",
+    "translatedAt": "2026-06-12T00:44:52.971Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.plugin.usageUpdate": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "5a3af2de3fbe35c0839e7a659507b479d40a47b1fe182007b760968993ce36fb",
+    "provider": "openai",
+    "translatedAt": "2026-06-12T00:44:52.971Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.plugin.usageVerify": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "ebee13415b262fc1260ec3b93780b61d2bec24ebe309eb179a4c0debf0e92591",
+    "provider": "openai",
+    "translatedAt": "2026-06-12T00:44:52.971Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.plugin.verified": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "c61a0c014d6ec562aca4573cc32f365cd12dca6b6fcf96a5f9cf581f5fab25a4",
+    "provider": "openai",
+    "translatedAt": "2026-06-12T00:44:52.971Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.router.commandFailed": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "c040119ff951be3579ccd84b6a38a36a0c36d53238af42d3d0f95abd2a5486ff",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.634Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.router.notAuthorized": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "ff41f41055fd86c7346f1b0a3f3b5ed8b26569f291531cf03852f96a5b52432b",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.634Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.router.unknownCommand": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "e33fa8407017fc45cb2221a73b5c3618060bc47afe92e2bc280b083f13514811",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:10:56.634Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.subowner.noAudit": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "6429e389907d6a2504330009901630ae3f599c6f14a87782a90087d6476ed51d",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.146Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.subowner.noneActive": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "0c07c929ea1ed1b98b3c8b4053fcafb1c45e1c48475bdf4a2f321225bf16279d",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.146Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.subowner.revokeFailed": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "cd6192078f223ba093af02162bfe7d5494fa4f786928b90f1fbab0952e9035c2",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.146Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.subowner.revoked": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "fac118d605beb039164e26355e075c9e11708e3782855e2cf52ce55e07ffb704",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.146Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.subowner.usageRevoke": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "46c118044102973ae658874e9a9ba998b8de059aa0815dd6628529c6a0863ec3",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.146Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  }
+}

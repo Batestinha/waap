@@ -1,0 +1,19 @@
+{
+  "name": "@topomare/wabp-identity-cutover",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "capture-receipts": "../../node_modules/.bin/tsx src/capture-frozen-wabp-receipts.ts",
+    "export": "../../node_modules/.bin/tsx src/export-frozen-wabp-source.ts",
+    "import": "../../node_modules/.bin/tsx src/import-federated-subject-links.ts",
+    "retire-legacy-gallery-source": "../../node_modules/.bin/tsx src/retire-legacy-gallery-source-cli.ts",
+    "cutover-gallery-subject": "../../node_modules/.bin/tsx src/cutover-gallery-subject-schema.ts",
+    "test": "../../node_modules/.bin/vitest run --config vitest.config.ts",
+    "typecheck": "../../node_modules/.bin/tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@topomare/contracts": "file:vendor/topomare-contracts-0.1.0-c1d3238.tgz",
+    "@topomare/migration-tools": "file:vendor/topomare-migration-tools-0.1.0-c1d3238.tgz"
+  }
+}

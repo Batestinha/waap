@@ -1,0 +1,116 @@
+import { DelayedError, Worker, type Job } from 'bullmq';
+import type { FlowEngine } from '../../adminBot/flows/flowEngine';
+import type { AppConfig } from '../config/runtimeConfig';
+import { logger } from '../logging/logger';
+import type { GroupManager } from '../governance/groups/groupManager';
+import { enqueueOutboxWake, type OutboxDeliveryQueue } from '../outbox/outboxDeliveryQueue';
+import type { TransportAdapter } from '../transport/transportTypes';
+import type { ContactCacheService } from '../governance/authz/contactCache';
+import type { PluginEventDispatcher } from '../pluginRuntime/runtime/pluginEventDispatcher';
+import type { BotJob, JobType } from './jobTypes';
+import { createRedisConnection, getBotQueueName, JOB_PRIORITIES } from './queue';
+
+export interface BotJobProcessorDeps {
+  transport: TransportAdapter;
+  outboxQueue: OutboxDeliveryQueue;
+  flowEngine: FlowEngine;
+  groups: GroupManager;
+  contacts: ContactCacheService;
+  pluginEvents?: PluginEventDispatcher | undefined;
+  interactiveMessageActive?: (() => boolean) | undefined;
+}
+
+export async function processBotJob(job: Job<BotJob, void, JobType>, deps: BotJobProcessorDeps): Promise<void> {
+  switch (job.data.type) {
+    case 'workflow.reconcile':
+      await deps.flowEngine.reconcileWorkflowRun(job.data.payload.runId);
+      break;
+    case 'flowSession.expire':
+      await deps.flowEngine.expireSessionIfDue(job.data.payload.flowSessionId);
+      break;
+    case 'flowPrompt.expire':
+      await deps.flowEngine.expirePromptIfDue(job.data.payload.flowPromptId, deps.transport);
+      break;
+    case 'flowPrompt.reconcile': {
+      const results = await deps.flowEngine.reconcilePrompt(job.data.payload.flowPromptId, deps.transport);
+      await deps.flowEngine.dispatchPromptObservationResults(results, deps.transport);
+      break;
+    }
+    case 'group.capabilityCheck':
+      await deps.groups.snapshotCapabilities(job.data.payload.chatId, deps.transport);
+      break;
+    case 'contacts.refresh':
+      await deps.contacts.refresh(deps.transport);
+      break;
+    case 'outbox.send': {
+      await enqueueOutboxWake(deps.outboxQueue, {
+        reason: 'legacy-general-queue-forward',
+        idempotencyKey: `legacy:${job.id ?? job.timestamp}`
+      });
+      logger.info({
+        generalJobId: job.id,
+        legacyLimit: job.data.payload.limit,
+        outboxQueueName: deps.outboxQueue.name
+      }, 'Forwarded legacy outbox job to the dedicated delivery queue');
+      break;
+    }
+    case 'plugin.job':
+      if (!deps.pluginEvents) {
+        throw new Error('Plugin job processor is not configured.');
+      }
+      await deps.pluginEvents.dispatchPluginJob({
+        pluginId: job.data.payload.pluginId,
+        jobName: job.data.payload.jobName,
+        payload: job.data.payload.payload,
+        ...(job.data.payload.scopeId ? { scopeId: job.data.payload.scopeId } : {}),
+        ...(job.data.payload.groupId ? { groupId: job.data.payload.groupId } : {}),
+        ...(job.data.payload.groupWid ? { groupWid: job.data.payload.groupWid } : {}),
+        runAt: new Date(job.timestamp)
+      });
+      break;
+  }
+}
+
+export function createBotJobWorker(config: AppConfig, deps: BotJobProcessorDeps, queueName = getBotQueueName(config)): Worker<BotJob, void, JobType> {
+  let interactiveActive = 0;
+  let maintenanceActive = 0;
+  const worker = new Worker<BotJob, void, JobType>(
+    queueName,
+    async (job, token) => {
+      const maintenance = job.opts.priority === JOB_PRIORITIES.maintenance;
+      if (maintenance && (interactiveActive > 0 || maintenanceActive > 0 || deps.interactiveMessageActive?.())) {
+        // Leave one worker slot available for a new human continuation even
+        // while an older maintenance task is in flight.
+        await job.moveToDelayed(Date.now() + 2_000, token);
+        throw new DelayedError();
+      }
+      if (maintenance) maintenanceActive += 1;
+      else interactiveActive += 1;
+      try {
+        await processBotJob(job, deps);
+      } finally {
+        if (maintenance) maintenanceActive -= 1;
+        else interactiveActive -= 1;
+      }
+    },
+    { connection: createRedisConnection(config), concurrency: 2 }
+  );
+
+  worker.on('active', (job) => logger.info({
+    jobId: job.id,
+    name: job.name,
+    priority: job.opts.priority,
+    queuedMs: Date.now() - job.timestamp
+  }, 'job started'));
+  worker.on('completed', (job) => logger.info({
+    jobId: job.id,
+    name: job.name,
+    durationMs: job.processedOn ? Date.now() - job.processedOn : undefined
+  }, 'job completed'));
+  worker.on('failed', (job, error) => logger.error({
+    jobId: job?.id,
+    durationMs: job?.processedOn ? Date.now() - job.processedOn : undefined,
+    error
+  }, 'job failed'));
+  return worker;
+}

@@ -1,0 +1,1179 @@
+import { pluginConfigurationPermissionActions } from '../../../../packages/plugin-sdk/src/configuration';
+import { ScopeClockService, bindScopeClockDefaults, preserveStoredScopeClockDefaults } from '../../governance/scopes/scopeClock';
+import { trafficPresetPolicy } from '../trafficPolicy';
+import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { ConfigRestartRequirement, PluginInstallationStatus, Prisma, type PrismaClient } from '@prisma/client';
+import { z } from 'zod';
+import { DEFAULT_BOT_ENV_FILE, normalizeComposeInfraMode, readEnvMap, readEnvText, selectedBotEnvFile, writeEnvFile } from '../envFile';
+import type { OperatorConsoleCommandSummary, OperatorConsoleConfig } from '../types';
+import { composeEnvFileArgs, dockerComposeCommand } from '../processUtils';
+import { prisma } from '../../db/prisma';
+import { type AppConfig, loadConfig } from '../../config/runtimeConfig';
+import { GROUP_CONTROL_GOVERNOR_SETTING_KEY, validateRuntimeSettingValue } from '../../config/configModel';
+import { BotSettingsService } from '../../settings';
+import { BUNDLED_OFFICIAL_PLUGIN_CONTROLS } from '../../../plugins/official';
+import { getPluginManifest } from '../../pluginRuntime/registry';
+import type { PluginManifest } from '../../pluginRuntime/manifest';
+import { PluginManager } from '../../pluginRuntime/manager/pluginManager';
+import { pluginManagerOptionsFromConfig } from '../../pluginRuntime/manager/pluginConfig';
+import { pluginPackageManifestSchema } from '../../pluginRuntime/manager/pluginPackageManifest';
+import { loadConsolePluginSource } from '../consolePluginSource';
+import { PluginScopeResolver } from '../../pluginRuntime/runtime/pluginScopeResolver';
+import { defaultCommunityAnnouncementGroupWidForScope } from '../../governance/groups/communityAnnouncementDefaults';
+import { OperatorConsoleOperationsService } from '../operationsService';
+import { builtinActions } from './builtinActions';
+import { builtinControls } from './builtinControls';
+import { pluginPackageControlDescriptors } from './pluginPackageControls';
+import { installedPluginPanelDescriptors } from './installedPluginPanels';
+import type {
+  ActionDescriptor,
+  CatalogResponse,
+  ControlDescriptor,
+  ControlPatchMutationResult,
+  ControlReadContext,
+  ControlValueOption,
+  ControlValueResponse,
+  PatchControlInput
+} from './types';
+
+const controlPatchSchema = z.object({
+  value: z.unknown().optional(),
+  clear: z.boolean().optional(),
+  confirm: z.boolean().optional(),
+  runtimeBindingId: z.string().min(1).optional(),
+  scopeId: z.string().min(1).optional()
+});
+
+
+interface RuntimeControlContext {
+  runtimeBindingId: string;
+  whatsAppSessionId: string;
+  whatsAppAccountId: string;
+  envFile?: string | undefined;
+  appPort?: number | null | undefined;
+  appBaseUrl?: string | null | undefined;
+  envMap: Record<string, string>;
+}
+
+interface ControlCatalogServiceDeps {
+  operations?: Pick<OperatorConsoleOperationsService, 'commandInventory' | 'runPluginConfigurationAction'> | undefined;
+}
+
+interface ConfigurationActionState {
+  rerunRequested: boolean;
+}
+
+type PluginManifestReadSession = Map<string, Promise<PluginManifest | undefined>>;
+
+const PLATFORMS = [
+  'compose-bootstrap',
+  'container-runtime',
+  'db-runtime-binding-config',
+  'db-runtime-setting',
+  'db-bot-setting',
+  'db-domain-state',
+  'plugin-scope-config',
+  'runtime-bridge-action',
+  'docker-lifecycle-action',
+  'internal'
+] as const;
+
+export class ControlCatalogService {
+  private readonly appConfig: AppConfig;
+  private readonly staticControls: ControlDescriptor[];
+  private readonly actions: ActionDescriptor[];
+  private readonly operations: ControlCatalogServiceDeps['operations'];
+  private readonly configurationActionsByRuntime = new Map<string, ConfigurationActionState>();
+
+  constructor(
+    private readonly config: OperatorConsoleConfig,
+    private readonly db: PrismaClient = prisma,
+    appConfig: AppConfig = loadConfig(),
+    deps: ControlCatalogServiceDeps = {}
+  ) {
+    this.appConfig = appConfig;
+    this.operations = deps.operations;
+    this.staticControls = [...builtinControls, ...BUNDLED_OFFICIAL_PLUGIN_CONTROLS].sort(byOrder);
+    this.actions = [...builtinActions].sort(byOrder);
+  }
+
+  async catalog(): Promise<CatalogResponse> {
+    return {
+      generatedAt: new Date().toISOString(),
+      planes: [...PLATFORMS],
+      controls: await this.allControls(),
+      actions: this.actions
+    };
+  }
+
+  async listControls(): Promise<ControlDescriptor[]> {
+    return (await this.allControls()).filter((control) => control.visibility !== 'internal');
+  }
+
+  async getControlDescriptor(id: string): Promise<ControlDescriptor> {
+    const control = (await this.allControls()).find((candidate) => candidate.id === id);
+    if (!control) {
+      throw httpError(404, `Unknown operator-console control: ${id}`);
+    }
+    return control;
+  }
+
+  getActionDescriptor(id: string): ActionDescriptor | undefined {
+    return this.actions.find((candidate) => candidate.id === id);
+  }
+
+  async search(query: string): Promise<CatalogResponse> {
+    const normalized = query.trim().toLowerCase();
+    if (!normalized) {
+      return this.catalog();
+    }
+    const controls = await this.allControls();
+    return {
+      generatedAt: new Date().toISOString(),
+      planes: [...PLATFORMS],
+      controls: controls.filter((control) => matches(control, normalized)),
+      actions: this.actions.filter((action) => matches(action, normalized))
+    };
+  }
+
+  async controlValue(id: string, context: ControlReadContext = {}): Promise<ControlValueResponse> {
+    const descriptor = await this.getControlDescriptor(id);
+    return this.readDescriptor(descriptor, context);
+  }
+
+  /**
+   * Read a descriptor returned by listControls without rebuilding the complete
+   * installed-package catalog for every value in a bulk console response.
+   * Callers must only pass descriptors obtained from this catalog instance.
+   */
+  async listedControlValue(
+    descriptor: ControlDescriptor,
+    context: ControlReadContext = {}
+  ): Promise<ControlValueResponse> {
+    return this.readDescriptor(descriptor, context);
+  }
+
+  /** Verify each requested plugin once per read, never sharing manifests across requests or mutations. */
+  createReadSession(context: ControlReadContext): (descriptor: ControlDescriptor) => Promise<ControlValueResponse> {
+    const session: PluginManifestReadSession = new Map();
+    return (descriptor) => this.readDescriptor(descriptor, context, session);
+  }
+
+  async patchControl(id: string, body: unknown): Promise<ControlValueResponse> {
+    return (await this.patchControlWithResult(id, body)).control;
+  }
+
+  async patchControlWithResult(id: string, body: unknown): Promise<ControlPatchMutationResult> {
+    const descriptor = await this.getControlDescriptor(id);
+    if (!descriptor.configurable) {
+      throw httpError(400, `Control ${id} is not configurable.`);
+    }
+    const patch = controlPatchSchema.parse(body) satisfies PatchControlInput;
+    if (descriptor.dangerous && patch.confirm !== true) {
+      throw httpError(409, `Confirmation required for ${id}.`);
+    }
+    const value = patch.clear ? undefined : validateValue(descriptor, patch.value);
+    const before = await this.controlMutationState(descriptor, patch);
+    switch (descriptor.storage.kind) {
+      case 'compose-env':
+        await this.patchComposeEnv(descriptor, value);
+        break;
+      case 'runtime-binding-config':
+        await this.patchRuntimeBindingConfig(descriptor.storage.key, value, patch);
+        break;
+      case 'runtime-setting':
+        await this.patchRuntimeSetting(descriptor, value, patch);
+        break;
+      case 'bot-setting':
+        await this.patchBotSetting(descriptor, value);
+        break;
+      case 'plugin-scope-config':
+        await this.patchPluginScopeConfig(descriptor, patch, value);
+        break;
+      default:
+        throw httpError(400, `Control ${id} is read-only or not directly patchable.`);
+    }
+    const [control, after] = await Promise.all([
+      this.readDescriptor(descriptor, { runtimeBindingId: patch.runtimeBindingId, scopeId: patch.scopeId }),
+      this.controlMutationState(descriptor, patch)
+    ]);
+    return {
+      control,
+      changed: !isDeepStrictEqual(before, after),
+      auditContext: controlAuditContext(descriptor, patch)
+    };
+  }
+
+  async applyTrafficPreset(body: unknown): Promise<{ controls: ControlValueResponse[] }> {
+    const input = z.object({ runtimeBindingId: z.string().min(1), presetId: z.string().min(1) }).strict().parse(body);
+    const policy = trafficPresetPolicy(input.presetId);
+    const runtime = await this.runtimeControlContext(input);
+    await this.writeRuntimeSetting(runtime, GROUP_CONTROL_GOVERNOR_SETTING_KEY, () => ({ ...policy }));
+    const descriptors = this.staticControls.filter((control) => control.storage.kind === 'runtime-setting' && control.storage.key === GROUP_CONTROL_GOVERNOR_SETTING_KEY);
+    return { controls: await Promise.all(descriptors.map((descriptor) => this.readDescriptor(descriptor, input))) };
+  }
+
+  private async controlMutationState(
+    descriptor: ControlDescriptor,
+    context: PatchControlInput
+  ): Promise<unknown> {
+    switch (descriptor.storage.kind) {
+      case 'compose-env': {
+        const envMap = readEnvMap(
+          this.envPath(selectedBotEnvFile(process.env)),
+          this.config.exampleEnvPath
+        );
+        return mutationState(envMap, descriptor.storage.key);
+      }
+      case 'runtime-binding-config': {
+        const runtime = await this.runtimeControlContext(context);
+        const row = await this.db.runtimeBindingConfig.findUnique({
+          where: { runtimeBindingId: runtime.runtimeBindingId },
+          select: { configJson: true }
+        });
+        return mutationState(isRecord(row?.configJson) ? row.configJson : {}, descriptor.storage.key);
+      }
+      case 'runtime-setting': {
+        const runtime = await this.runtimeControlContext(context);
+        const row = await this.findRuntimeSetting(descriptor.storage.key, runtime.whatsAppAccountId);
+        const configured = isRecord(row?.valueJson) ? row.valueJson : {};
+        return mutationStateAtPath(configured, descriptor.storage.path);
+      }
+      case 'bot-setting': {
+        const row = await this.db.botSetting.findUnique({ where: { key: descriptor.storage.key } });
+        const value = descriptor.sensitivity.sensitive && row
+          ? await new BotSettingsService(this.db).getSecret(descriptor.storage.key, this.appConfig)
+          : row?.valueJson;
+        return { configured: Boolean(row), value: cloneMutationValue(value) };
+      }
+      case 'plugin-scope-config': {
+        const runtime = await this.runtimeControlContext(context);
+        const scopeId = context.scopeId;
+        if (!scopeId) {
+          throw httpError(400, `Control ${descriptor.id} requires scopeId.`);
+        }
+        await this.assertScopeBelongsToInstance(scopeId, runtime.whatsAppAccountId);
+        const row = await this.db.pluginInstance.findUnique({
+          where: {
+            pluginId_scopeId: {
+              pluginId: descriptor.storage.pluginId,
+              scopeId
+            }
+          },
+          select: { configJson: true, enabled: true }
+        });
+        if (isTopLevelPluginEnablementControl(descriptor)) {
+          return {
+            configured: Boolean(row),
+            enabled: row?.enabled,
+            configJson: cloneMutationValue(row?.configJson)
+          };
+        }
+        return mutationStateAtPath(
+          isRecord(row?.configJson) ? row.configJson : {},
+          descriptor.storage.path
+        );
+      }
+      default:
+        return { configurable: false };
+    }
+  }
+
+  private async syncConfigurationPermissions(manifest: PluginManifest, config: unknown): Promise<void> {
+    for (const action of pluginConfigurationPermissionActions(manifest.configuration, config)) {
+      await this.db.permission.upsert({ where: { action },
+        create: { action, description: `Allows ${action} for ${manifest.pluginId}.` }, update: {} });
+    }
+  }
+
+  executeDockerLifecycleAction(id: string, body: unknown): { ok: true; actionId: string; command: { command: string; args: string[]; display: string } } {
+    const action = this.getActionDescriptor(id);
+    if (!action?.composeCommand) {
+      throw httpError(404, `Unknown Docker lifecycle action: ${id}`);
+    }
+    const envFile = z.object({ envFile: z.string().trim().min(1).optional() }).passthrough().parse(body ?? {}).envFile ?? '.env';
+    if (action.dangerous) {
+      const parsed = z.object({ confirm: z.boolean().optional(), confirmationPhrase: z.string().optional() }).parse(body ?? {});
+      if (!parsed.confirm && (!action.confirmation?.phrase || parsed.confirmationPhrase !== action.confirmation.phrase)) {
+        throw httpError(409, `Confirmation required for ${id}.`);
+      }
+    }
+    return {
+      ok: true,
+      actionId: id,
+      command: dockerComposeCommand([...composeEnvFileArgs(envFile, undefined, this.composeInfraMode(envFile)), ...action.composeCommand])
+    };
+  }
+
+  private composeInfraMode(envFile: string) {
+    if (envFile !== DEFAULT_BOT_ENV_FILE) {
+      return 'external';
+    }
+    const envMap = readEnvMap(path.resolve(this.config.runtimeRoot ?? this.config.repoRoot, envFile), this.config.exampleEnvPath);
+    return normalizeComposeInfraMode(envMap.COMPOSE_INFRA_MODE);
+  }
+
+  private async readDescriptor(descriptor: ControlDescriptor, context: ControlReadContext = {}, session?: PluginManifestReadSession): Promise<ControlValueResponse> {
+    switch (descriptor.storage.kind) {
+      case 'compose-env':
+        return this.readComposeEnv(descriptor);
+      case 'runtime-binding-config':
+        return this.readRuntimeBindingConfig(descriptor, context);
+      case 'runtime-setting':
+        return this.readRuntimeSetting(descriptor, context);
+      case 'bot-setting':
+        return this.readBotSetting(descriptor);
+      case 'plugin-scope-config':
+        return this.readPluginScopeConfig(descriptor, context, session);
+      default:
+        return {
+          descriptor,
+          effectiveValue: descriptor.defaultValue,
+          defaultValue: descriptor.defaultValue,
+          source: 'internal',
+          restartRequirement: descriptor.restartRequirement,
+          redacted: false,
+          validationWarnings: []
+        };
+    }
+  }
+
+  private readComposeEnv(descriptor: ControlDescriptor): ControlValueResponse {
+    const key = descriptor.storage.kind === 'compose-env' ? descriptor.storage.key : descriptor.id;
+    const envFile = selectedBotEnvFile(process.env);
+    const envMap = readEnvMap(this.envPath(envFile), this.config.exampleEnvPath);
+    const raw = envMap[key];
+    const effective = raw ?? descriptor.defaultValue ?? this.appConfig[key as keyof AppConfig];
+    return this.valueResponse(descriptor, effective, raw !== undefined ? 'env' : 'default', {
+      envFallback: raw,
+      lastChanged: undefined
+    });
+  }
+
+  private async readRuntimeBindingConfig(descriptor: ControlDescriptor, context: ControlReadContext): Promise<ControlValueResponse> {
+    const runtime = await this.runtimeControlContext(context);
+    const key = descriptor.storage.kind === 'runtime-binding-config' ? descriptor.storage.key : descriptor.id;
+    const row = await this.db.runtimeBindingConfig.findUnique({
+      where: { runtimeBindingId: runtime.runtimeBindingId },
+      select: { configJson: true, updatedAt: true, importedFromEnvAt: true }
+    });
+    const dbOverride = isRecord(row?.configJson) ? row.configJson[key] : undefined;
+    const envFallback = runtime.envMap[key];
+    const effective = dbOverride ?? envFallback ?? descriptor.defaultValue;
+    return this.valueResponse(descriptor, effective, dbOverride !== undefined ? 'db' : envFallback !== undefined ? 'env' : 'default', {
+      dbOverride,
+      envFallback,
+      lastChanged: row ? {
+        updatedAt: row.updatedAt.toISOString(),
+        importedFromEnvAt: row.importedFromEnvAt?.toISOString()
+      } : undefined
+    });
+  }
+
+  private async readRuntimeSetting(descriptor: ControlDescriptor, context: ControlReadContext): Promise<ControlValueResponse> {
+    if (descriptor.storage.kind !== 'runtime-setting') {
+      throw new Error(`Control ${descriptor.id} is not backed by a runtime setting.`);
+    }
+    const runtime = await this.runtimeControlContext(context);
+    const setting = await this.findRuntimeSetting(descriptor.storage.key, runtime.whatsAppAccountId);
+    const configured = isRecord(setting?.valueJson) ? setting.valueJson : {};
+    const dbOverride = getPath(configured, descriptor.storage.path);
+    const fallback = descriptor.defaultValue;
+    const effective = dbOverride ?? fallback;
+    return this.valueResponse(descriptor, effective, dbOverride !== undefined ? 'db' : 'default', {
+      dbOverride,
+      lastChanged: setting ? {
+        updatedAt: setting.updatedAt.toISOString(),
+        importedFromEnvAt: setting.importedFromEnvAt?.toISOString()
+      } : undefined
+    });
+  }
+
+  private async readBotSetting(descriptor: ControlDescriptor): Promise<ControlValueResponse> {
+    const key = descriptor.storage.kind === 'bot-setting' ? descriptor.storage.key : descriptor.id;
+    const row = await this.db.botSetting.findUnique({ where: { key } });
+    return this.valueResponse(descriptor, row?.valueJson ?? descriptor.defaultValue, row ? 'db' : 'default', {
+      dbOverride: row?.valueJson,
+      lastChanged: row ? { updatedAt: row.updatedAt.toISOString() } : undefined
+    });
+  }
+
+  private async readPluginScopeConfig(descriptor: ControlDescriptor, context: ControlReadContext, session?: PluginManifestReadSession): Promise<ControlValueResponse> {
+    if (descriptor.storage.kind !== 'plugin-scope-config') {
+      return this.valueResponse(descriptor, descriptor.defaultValue, 'internal', {});
+    }
+    const runtime = await this.runtimeControlContext(context);
+    const scopeId = context.scopeId;
+    const topLevelEnablement = isTopLevelPluginEnablementControl(descriptor);
+    const defaultConfig = await this.pluginDefaultConfig(descriptor.storage.pluginId, session);
+    const staticDefaultValue = topLevelEnablement ? false : getPath(defaultConfig, descriptor.storage.path) ?? descriptor.defaultValue;
+    if (!scopeId) {
+      return this.valueResponse(descriptor, staticDefaultValue, 'default', {
+        defaultValue: staticDefaultValue,
+        validationWarnings: ['Select a scope to read or write plugin config.']
+      });
+    }
+    await this.assertScopeBelongsToInstance(scopeId, runtime.whatsAppAccountId);
+    const [defaultValue, dynamicOptions] = await Promise.all([
+      this.contextualPluginDefaultValue(descriptor, runtime, scopeId, staticDefaultValue),
+      this.dynamicOptionsForPluginControl(descriptor, runtime, scopeId)
+    ]);
+    const row = await this.db.pluginInstance.findUnique({
+      where: {
+        pluginId_scopeId: {
+          pluginId: descriptor.storage.pluginId,
+          scopeId
+        }
+      },
+      select: { configJson: true, enabled: true, updatedAt: true }
+    });
+    const configured = topLevelEnablement
+      ? row?.enabled
+      : isRecord(row?.configJson) ? getPath(row.configJson, descriptor.storage.path) : undefined;
+    const effective = configured ?? defaultValue;
+    return this.valueResponse(descriptor, effective, configured !== undefined ? 'db' : 'default', {
+      defaultValue,
+      dynamicOptions,
+      dbOverride: configured,
+      lastChanged: row?.updatedAt ? { updatedAt: row.updatedAt.toISOString() } : undefined
+    });
+  }
+
+  private async contextualPluginDefaultValue(
+    descriptor: ControlDescriptor,
+    runtime: RuntimeControlContext,
+    scopeId: string,
+    staticDefaultValue: unknown
+  ): Promise<unknown> {
+    if (descriptor.ui.defaultSource === 'community-announcement-group') {
+      const defaultGroupWid = await defaultCommunityAnnouncementGroupWidForScope({
+        db: this.db,
+        runtimeBindingId: runtime.runtimeBindingId,
+        scopeId
+      }).catch(() => undefined);
+      return defaultGroupWid ?? staticDefaultValue;
+    }
+    return staticDefaultValue;
+  }
+
+  private async dynamicOptionsForPluginControl(
+    descriptor: ControlDescriptor,
+    runtime: RuntimeControlContext,
+    scopeId: string
+  ): Promise<ControlValueOption[] | undefined> {
+    if (descriptor.ui.dynamicOptions?.source === 'command-inventory') {
+      return this.commandInventoryOptions(runtime, descriptor.ui.dynamicOptions);
+    }
+    if (descriptor.ui.dynamicOptions?.source === 'command-families') {
+      return this.commandFamilyOptions(runtime, descriptor.ui.dynamicOptions);
+    }
+    if (descriptor.ui.widget !== 'entity-picker' || descriptor.ui.label !== 'Group') {
+      return undefined;
+    }
+    const groups = await new PluginScopeResolver(
+      this.db,
+      runtime.whatsAppAccountId,
+      runtime.runtimeBindingId
+    ).resolveGroupsForEffectiveScope(scopeId).catch(() => []);
+    return groups.map((group) => {
+      const label = group.groupDisplayName?.trim() || group.groupWid;
+      return {
+        value: group.groupWid,
+        label,
+        reference: group.groupWid,
+        searchText: `${label} ${group.groupWid}`
+      };
+    });
+  }
+
+  private async commandInventoryOptions(
+    runtime: RuntimeControlContext,
+    hint: NonNullable<ControlDescriptor['ui']['dynamicOptions']>
+  ): Promise<ControlValueOption[]> {
+    const commands = await this.commandInventoryForOptions(runtime);
+    return commands
+      .filter((command) => commandMatchesDynamicOptionFilter(command, hint.filter))
+      .map((command) => ({
+        value: command.command,
+        label: command.command,
+        reference: [
+          command.familyKey,
+          command.permission,
+          command.dangerous ? 'dangerous' : ''
+        ].filter(Boolean).join(' · '),
+        searchText: [
+          command.command,
+          command.usage,
+          command.familyKey,
+          command.descriptionKey,
+          command.permission,
+          command.pluginId
+        ].filter(Boolean).join(' ')
+      }));
+  }
+
+  private async commandFamilyOptions(
+    runtime: RuntimeControlContext,
+    hint: NonNullable<ControlDescriptor['ui']['dynamicOptions']>
+  ): Promise<ControlValueOption[]> {
+    const commands = await this.commandInventoryForOptions(runtime);
+    const families = new Map<string, { count: number; dangerous: boolean }>();
+    for (const command of commands) {
+      if (!command.familyKey || !commandMatchesDynamicOptionFilter(command, hint.filter)) {
+        continue;
+      }
+      const existing = families.get(command.familyKey);
+      families.set(command.familyKey, {
+        count: (existing?.count ?? 0) + 1,
+        dangerous: existing?.dangerous === true || command.dangerous
+      });
+    }
+    return [...families.entries()]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([familyKey, summary]) => ({
+        value: familyKey,
+        label: familyKey,
+        reference: `${summary.count} ${summary.count === 1 ? 'command' : 'commands'}${summary.dangerous ? ' · includes dangerous' : ''}`,
+        searchText: familyKey
+      }));
+  }
+
+  private async commandInventoryForOptions(runtime: RuntimeControlContext) {
+    const operations = this.operations ?? new OperatorConsoleOperationsService(
+      this.db,
+      this.appConfigForRuntime(runtime),
+      this.config.repoRoot
+    );
+    return operations.commandInventory({ runtimeBindingId: runtime.runtimeBindingId }).catch(() => []);
+  }
+
+  private valueResponse(
+    descriptor: ControlDescriptor,
+    effectiveValue: unknown,
+    source: ControlValueResponse['source'],
+    extra: Partial<ControlValueResponse>
+  ): ControlValueResponse {
+    const redacted = descriptor.sensitivity.sensitive;
+    const { defaultValue: explicitDefaultValue, ...restExtra } = extra;
+    const defaultValue = explicitDefaultValue ?? descriptor.defaultValue;
+    return {
+      descriptor,
+      effectiveValue: redacted ? secretState(effectiveValue) : effectiveValue,
+      defaultValue: redacted ? secretState(defaultValue) : defaultValue,
+      source,
+      restartRequirement: descriptor.restartRequirement,
+      redacted,
+      validationWarnings: validationWarnings(descriptor, effectiveValue),
+      ...restExtra,
+      envFallback: redacted && restExtra.envFallback !== undefined ? secretState(restExtra.envFallback) : restExtra.envFallback,
+      dbOverride: redacted && restExtra.dbOverride !== undefined ? secretState(restExtra.dbOverride) : restExtra.dbOverride
+    };
+  }
+
+  private async patchComposeEnv(descriptor: ControlDescriptor, value: unknown): Promise<void> {
+    if (descriptor.storage.kind !== 'compose-env') return;
+    const envFile = selectedBotEnvFile(process.env);
+    const text = readEnvText(this.envPath(envFile), this.config.exampleEnvPath);
+    writeEnvFile(this.envPath(envFile), text, { [descriptor.storage.key]: value === undefined ? '' : serializeEnvValue(value) }, [descriptor.storage.key]);
+  }
+
+  private async patchRuntimeBindingConfig(key: string, value: unknown, context: PatchControlInput): Promise<void> {
+    const runtime = await this.runtimeControlContext(context);
+    const envFile = runtime.envFile;
+    if (!envFile) {
+      throw new Error('The selected bot does not have a runtime env file.');
+    }
+    await this.db.whatsAppSession.upsert({
+      where: { id: runtime.whatsAppSessionId },
+      create: {
+        id: runtime.whatsAppSessionId,
+        localAuthPath: runtime.envMap.WA_LOCAL_AUTH_PATH ?? this.appConfig.WA_LOCAL_AUTH_PATH
+      },
+      update: {
+        localAuthPath: runtime.envMap.WA_LOCAL_AUTH_PATH ?? this.appConfig.WA_LOCAL_AUTH_PATH
+      }
+    });
+    await this.db.whatsAppAccount.upsert({
+      where: { id: runtime.whatsAppAccountId },
+      create: { id: runtime.whatsAppAccountId },
+      update: {}
+    });
+    await this.db.runtimeBinding.upsert({
+      where: { id: runtime.runtimeBindingId },
+      create: {
+        id: runtime.runtimeBindingId,
+        whatsAppSessionId: runtime.whatsAppSessionId,
+        whatsAppAccountId: runtime.whatsAppAccountId,
+        envFile,
+        appPort: Number(runtime.envMap.APP_PORT || runtime.appPort || this.appConfig.APP_PORT),
+        appBaseUrl: runtime.envMap.APP_BASE_URL ?? runtime.appBaseUrl ?? this.appConfig.APP_BASE_URL
+      },
+      update: {
+        whatsAppSessionId: runtime.whatsAppSessionId,
+        whatsAppAccountId: runtime.whatsAppAccountId
+      }
+    });
+    const existing = await this.db.runtimeBindingConfig.findUnique({
+      where: { runtimeBindingId: runtime.runtimeBindingId },
+      select: { configJson: true }
+    });
+    const next = { ...(isRecord(existing?.configJson) ? existing.configJson : {}) };
+    if (value === undefined) {
+      delete next[key];
+    } else {
+      next[key] = value;
+    }
+    await this.db.runtimeBindingConfig.upsert({
+      where: { runtimeBindingId: runtime.runtimeBindingId },
+      create: {
+        runtimeBindingId: runtime.runtimeBindingId,
+        configJson: next as Prisma.InputJsonObject,
+        restartRequirement: ConfigRestartRequirement.NO_RESTART
+      },
+      update: {
+        configJson: next as Prisma.InputJsonObject,
+        restartRequirement: ConfigRestartRequirement.NO_RESTART
+      }
+    });
+  }
+
+  private async patchRuntimeSetting(descriptor: ControlDescriptor, value: unknown, context: PatchControlInput): Promise<void> {
+    if (descriptor.storage.kind !== 'runtime-setting') {
+      throw new Error(`Control ${descriptor.id} is not backed by a runtime setting.`);
+    }
+    const { key, path } = descriptor.storage;
+    const runtime = await this.runtimeControlContext(context);
+    await this.writeRuntimeSetting(runtime, key, (current) => {
+      setPath(current, path, value);
+      return current;
+    });
+  }
+
+  private async writeRuntimeSetting(runtime: RuntimeControlContext, key: string, update: (current: Record<string, unknown>) => Record<string, unknown>): Promise<void> {
+    const lockKey = `operator-console:runtime-setting:${runtime.whatsAppAccountId}:${key}`;
+    await this.db.$transaction(async (tx) => {
+      await tx.$executeRaw(
+        Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 6912473::bigint))`
+      );
+      const existing = await this.findRuntimeSetting(key, runtime.whatsAppAccountId, tx);
+      const nextRecord = update({ ...(isRecord(existing?.valueJson) ? existing.valueJson : {}) });
+      validateRuntimeSettingValue(key, nextRecord);
+      await tx.runtimeSetting.upsert({
+        where: {
+          whatsAppAccountId_key: {
+            whatsAppAccountId: runtime.whatsAppAccountId,
+            key
+          }
+        },
+        create: {
+          whatsAppAccountId: runtime.whatsAppAccountId,
+          key,
+          valueJson: nextRecord as Prisma.InputJsonObject,
+          restartRequirement: ConfigRestartRequirement.NO_RESTART,
+          description: runtimeSettingDescription(key)
+        },
+        update: {
+          valueJson: nextRecord as Prisma.InputJsonObject,
+          restartRequirement: ConfigRestartRequirement.NO_RESTART
+        }
+      });
+    });
+  }
+
+  private async patchBotSetting(descriptor: ControlDescriptor, value: unknown): Promise<void> {
+    if (descriptor.storage.kind !== 'bot-setting') return;
+    const key = descriptor.storage.key;
+    if (value === undefined) {
+      await this.db.botSetting.deleteMany({ where: { key } });
+      return;
+    }
+    if (descriptor?.sensitivity.sensitive) {
+      await new BotSettingsService(this.db).setSecret(key, String(value), this.appConfig);
+      return;
+    }
+    await this.db.botSetting.upsert({
+      where: { key },
+      create: { key, valueJson: value as Prisma.InputJsonValue },
+      update: { valueJson: value as Prisma.InputJsonValue }
+    });
+  }
+
+  private async patchPluginScopeConfig(descriptor: ControlDescriptor, context: PatchControlInput, value: unknown): Promise<void> {
+    if (descriptor.storage.kind !== 'plugin-scope-config') return;
+    const runtime = await this.runtimeControlContext(context);
+    const scopeId = context.scopeId;
+    if (!scopeId) {
+      throw httpError(400, `Control ${descriptor.id} requires scopeId.`);
+    }
+    await this.assertScopeBelongsToInstance(scopeId, runtime.whatsAppAccountId);
+    const manifest = await this.pluginManifest(descriptor.storage.pluginId);
+    if (!manifest) {
+      throw httpError(400, `Unknown plugin: ${descriptor.storage.pluginId}`);
+    }
+    if (isTopLevelPluginEnablementControl(descriptor)) {
+      const enabled = value === undefined ? false : z.boolean().parse(value);
+      await new PluginManager(
+        this.db,
+        [manifest],
+        undefined,
+        {
+          ...pluginManagerOptionsFromConfig(this.appConfigForRuntime(runtime)),
+          runtimeBindingId: runtime.runtimeBindingId
+        }
+      ).setEnabled(descriptor.storage.pluginId, scopeId, enabled);
+      if (enabled && manifest.configuration?.changedActionId) {
+        this.schedulePluginConfigurationAction(runtime, manifest.pluginId);
+      }
+      return;
+    }
+    const existing = await this.db.pluginInstance.findUnique({
+      where: {
+        pluginId_scopeId: {
+          pluginId: descriptor.storage.pluginId,
+          scopeId
+        }
+      },
+      select: { configJson: true, enabled: true }
+    });
+    const next = cloneJsonRecord(existing?.configJson);
+    setPath(next, descriptor.storage.path, value);
+    const validatedInput = manifest.scopeClock?.timezoneConfigPaths.length
+      ? bindScopeClockDefaults(next, manifest.scopeClock, (await new ScopeClockService(this.db, runtime.whatsAppAccountId).clockFor(scopeId)).timezone)
+      : next;
+    const parsed = preserveStoredScopeClockDefaults(manifest.configSchema.parse(validatedInput), manifest.scopeClock, cloneJsonRecord(existing?.configJson));
+    if (!isRecord(parsed)) {
+      throw httpError(400, `Plugin ${descriptor.storage.pluginId} config schema must resolve to an object.`);
+    }
+    await this.db.pluginInstance.upsert({
+      where: {
+        pluginId_scopeId: {
+          pluginId: descriptor.storage.pluginId,
+          scopeId
+        }
+      },
+      create: {
+        pluginId: descriptor.storage.pluginId,
+        scopeId,
+        enabled: false,
+        configJson: parsed as Prisma.InputJsonObject
+      },
+      update: {
+        enabled: existing?.enabled ?? false,
+        configJson: parsed as Prisma.InputJsonObject
+      }
+    });
+    await this.syncConfigurationPermissions(manifest, parsed);
+    if (manifest.configuration?.changedActionId) {
+      this.schedulePluginConfigurationAction(runtime, manifest.pluginId);
+    }
+  }
+
+  private schedulePluginConfigurationAction(runtime: RuntimeControlContext, pluginId: string): void {
+    const operations = this.operations;
+    if (!operations) {
+      return;
+    }
+    const runtimeBindingId = runtime.runtimeBindingId;
+    const key = `${runtimeBindingId}:${pluginId}`;
+    const pending = this.configurationActionsByRuntime.get(key);
+    if (pending) {
+      pending.rerunRequested = true;
+      return;
+    }
+    const state: ConfigurationActionState = { rerunRequested: false };
+    this.configurationActionsByRuntime.set(key, state);
+    const recover = async (): Promise<void> => {
+      do {
+        state.rerunRequested = false;
+        try {
+          await operations.runPluginConfigurationAction(runtimeBindingId, pluginId);
+        } catch {
+          // Recovery is best-effort and must not turn an already-persisted config save into a failed request.
+        }
+      } while (state.rerunRequested);
+    };
+    void recover().finally(() => {
+      if (this.configurationActionsByRuntime.get(key) === state) {
+        this.configurationActionsByRuntime.delete(key);
+      }
+    });
+  }
+
+  private async assertScopeBelongsToInstance(scopeId: string, whatsAppAccountId: string): Promise<void> {
+    const scopeModel = this.db.scope as PrismaClient['scope'] & {
+      findFirst?: PrismaClient['scope']['findFirst'];
+      findUnique?: PrismaClient['scope']['findUnique'];
+    };
+    if (scopeModel.findFirst) {
+      const scope = await scopeModel.findFirst({
+        where: { id: scopeId, whatsAppAccountId },
+        select: { id: true }
+      });
+      if (scope) {
+        return;
+      }
+    }
+    if (scopeModel.findUnique) {
+      const scope = await scopeModel.findUnique({
+        where: { id: scopeId },
+        select: { id: true, whatsAppAccountId: true }
+      });
+      if (scope && (!('whatsAppAccountId' in scope) || !scope.whatsAppAccountId || scope.whatsAppAccountId === whatsAppAccountId)) {
+        return;
+      }
+    }
+    throw httpError(404, `Unknown scope: ${scopeId}`);
+  }
+
+  private async pluginDefaultConfig(pluginId: string, session?: PluginManifestReadSession): Promise<Record<string, unknown>> {
+    const manifest = await this.pluginManifest(pluginId, session);
+    if (!manifest) {
+      return {};
+    }
+    const parsed = manifest.configSchema.safeParse({});
+    return parsed.success && isRecord(parsed.data) ? parsed.data : {};
+  }
+
+  private async allControls(): Promise<ControlDescriptor[]> {
+    return dedupeControls([
+      ...this.staticControls.filter((control) => !isDerivedClockControl(control, getPluginManifest)),
+      ...await this.installedPackageControls()
+    ]).sort(byOrder);
+  }
+
+  private async installedPackageControls(): Promise<ControlDescriptor[]> {
+    if (!this.hasInstallationModel()) {
+      return [];
+    }
+    try {
+      const installations = await this.db.pluginInstallation.findMany({
+        where: { status: PluginInstallationStatus.INSTALLED },
+        orderBy: [{ pluginId: 'asc' }, { installedAt: 'desc' }]
+      });
+      const controls: ControlDescriptor[] = [];
+      const seenPlugins = new Set<string>();
+      for (const installation of installations) {
+        if (seenPlugins.has(installation.pluginId)) {
+          continue;
+        }
+        seenPlugins.add(installation.pluginId);
+        const packageManifest = pluginPackageManifestSchema.safeParse(installation.packageManifestJson);
+        if (!packageManifest.success || packageManifest.data.operatorConsole.controls.length === 0) {
+          continue;
+        }
+        controls.push(...pluginPackageControlDescriptors({
+          pluginId: packageManifest.data.pluginId,
+          pluginName: packageManifest.data.name,
+          operatorConsole: packageManifest.data.operatorConsole,
+          scopeClock: packageManifest.data.scopeClock
+        }));
+        controls.push(...installedPluginPanelDescriptors(packageManifest.data));
+      }
+      return controls;
+    } catch {
+      return [];
+    }
+  }
+
+  private async pluginManifest(pluginId: string, session?: PluginManifestReadSession): Promise<PluginManifest | undefined> {
+    const local = getPluginManifest(pluginId);
+    if (local) {
+      return local;
+    }
+    if (!this.hasInstallationModel()) {
+      return undefined;
+    }
+    const existing = session?.get(pluginId);
+    if (existing) {
+      return existing;
+    }
+    const manifest = this.installedPluginManifest(pluginId);
+    session?.set(pluginId, manifest);
+    return manifest;
+  }
+
+  private async installedPluginManifest(pluginId: string): Promise<PluginManifest | undefined> {
+    try {
+      return (await loadConsolePluginSource(this.db, this.appConfig, pluginId))?.plugin.manifest;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private hasInstallationModel(): boolean {
+    const model = (this.db as PrismaClient & { pluginInstallation?: { findMany?: unknown } }).pluginInstallation;
+    return typeof model?.findMany === 'function';
+  }
+
+  private async runtimeControlContext(context: ControlReadContext | PatchControlInput): Promise<RuntimeControlContext> {
+    const runtimeBindingId = context.runtimeBindingId?.trim();
+    if (!runtimeBindingId) {
+      throw httpError(400, 'Select a bot before using this control.');
+    }
+    const binding = await this.db.runtimeBinding.findUnique({
+      where: { id: runtimeBindingId },
+      select: {
+        id: true,
+        whatsAppSessionId: true,
+        whatsAppAccountId: true,
+        envFile: true,
+        appPort: true,
+        appBaseUrl: true
+      }
+    });
+    if (!binding) {
+      throw httpError(404, `Unknown bot: ${runtimeBindingId}`);
+    }
+    const envMap = binding.envFile ? readEnvMap(this.envPath(binding.envFile), this.config.exampleEnvPath) : {};
+    return {
+      runtimeBindingId: binding.id,
+      whatsAppSessionId: binding.whatsAppSessionId,
+      whatsAppAccountId: binding.whatsAppAccountId,
+      ...(binding.envFile ? { envFile: binding.envFile } : {}),
+      appPort: binding.appPort,
+      appBaseUrl: binding.appBaseUrl,
+      envMap
+    };
+  }
+
+  private appConfigForRuntime(runtime: RuntimeControlContext): AppConfig {
+    return {
+      ...this.appConfig,
+      WHATSAPP_ACCOUNT_ID: runtime.whatsAppAccountId,
+      RUNTIME_BINDING_ID: runtime.runtimeBindingId
+    };
+  }
+
+  private async findRuntimeSetting(
+    key: string,
+    whatsAppAccountId: string,
+    client: Pick<PrismaClient, 'runtimeSetting'> = this.db
+  ) {
+    const accountSetting = await client.runtimeSetting.findUnique({
+      where: {
+        whatsAppAccountId_key: {
+          whatsAppAccountId,
+          key
+        }
+      }
+    });
+    if (accountSetting) {
+      return accountSetting;
+    }
+    return client.runtimeSetting.findFirst({
+      where: {
+        key,
+        whatsAppAccountId: null
+      },
+      orderBy: { updatedAt: 'desc' }
+    });
+  }
+
+  private envPath(envFile: string): string {
+    return `${this.config.runtimeRoot ?? this.config.repoRoot}/${envFile}`;
+  }
+}
+
+function runtimeSettingDescription(key: string): string {
+  const label = key
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[._-]+/g, ' ')
+    .trim()
+    .toLowerCase();
+  return `Live ${label || 'runtime setting'} for this account.`;
+}
+
+function validateValue(descriptor: ControlDescriptor, value: unknown): unknown {
+  if (value === undefined) return undefined;
+  const schema = descriptor.schema;
+  if (schema.type === 'boolean') return z.boolean().parse(value);
+  if (schema.type === 'number') {
+    const parsed = z.coerce.number().int().parse(value);
+    if (schema.min !== undefined && parsed < schema.min) {
+      throw httpError(400, `${descriptor.label} must be at least ${schema.min}.`);
+    }
+    if (schema.max !== undefined && parsed > schema.max) {
+      throw httpError(400, `${descriptor.label} must be at most ${schema.max}.`);
+    }
+    return parsed;
+  }
+  if (schema.type === 'array') return z.array(z.unknown()).parse(value);
+  if (schema.type === 'enum') {
+    const parsed = z.string().parse(value);
+    if (!schema.enum?.some((option) => option.value === parsed)) {
+      throw httpError(400, `${descriptor.label} must be one of: ${schema.enum?.map((option) => option.value).join(', ')}.`);
+    }
+    return parsed;
+  }
+  const parsed = z.string().parse(value);
+  if (schema.format === 'url' && parsed && !z.string().url().safeParse(parsed).success) {
+    throw httpError(400, `${descriptor.label} must be a valid URL.`);
+  }
+  if (schema.format === 'timezone' && parsed && !isValidTimeZone(parsed)) {
+    throw httpError(400, `${descriptor.label} must be a valid IANA timezone.`);
+  }
+  if (schema.type === 'secret' && schema.min && parsed && parsed.length < schema.min) {
+    throw httpError(400, `${descriptor.label} must be at least ${schema.min} characters.`);
+  }
+  return parsed;
+}
+
+function commandMatchesDynamicOptionFilter(
+  command: OperatorConsoleCommandSummary,
+  filter: NonNullable<ControlDescriptor['ui']['dynamicOptions']>['filter']
+): boolean {
+  if (filter?.newcomerGuideEligible && !command.newcomerGuideEligible) {
+    return false;
+  }
+  return filter?.includeDangerous === true || !command.dangerous;
+}
+
+function validationWarnings(descriptor: ControlDescriptor, value: unknown): string[] {
+  if (descriptor.schema.format === 'url' && typeof value === 'string' && value && !z.string().url().safeParse(value).success) {
+    return ['Invalid URL.'];
+  }
+  if (descriptor.schema.format === 'timezone' && typeof value === 'string' && value && !isValidTimeZone(value)) {
+    return ['Invalid IANA timezone.'];
+  }
+  return [];
+}
+
+function isValidTimeZone(value: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: value }).format(new Date(0));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function secretState(value: unknown): { configured: boolean } {
+  return { configured: value !== undefined && value !== null && String(value).length > 0 };
+}
+
+function serializeEnvValue(value: unknown): string {
+  if (Array.isArray(value)) return value.join(',');
+  if (typeof value === 'boolean') return value ? 'true' : 'false';
+  return String(value ?? '');
+}
+
+function matches(item: { id: string; label?: string | undefined; description: string; domain: string; section: string }, query: string): boolean {
+  return [item.id, item.label, item.description, item.domain, item.section]
+    .filter(Boolean)
+    .some((value) => String(value).toLowerCase().includes(query));
+}
+
+function byOrder<T extends { domain: string; section: string; order: number; id: string }>(left: T, right: T): number {
+  return left.domain.localeCompare(right.domain) ||
+    left.section.localeCompare(right.section) ||
+    left.order - right.order ||
+    left.id.localeCompare(right.id);
+}
+
+function dedupeControls(controls: ControlDescriptor[]): ControlDescriptor[] {
+  const seen = new Set<string>();
+  const deduped: ControlDescriptor[] = [];
+  for (const control of controls) {
+    if (seen.has(control.id)) {
+      continue;
+    }
+    seen.add(control.id);
+    deduped.push(control);
+  }
+  return deduped;
+}
+
+function isTopLevelPluginEnablementControl(control: ControlDescriptor): boolean {
+  return control.storage.kind === 'plugin-scope-config' &&
+    control.storage.path === 'enabled' &&
+    control.schema.type === 'boolean';
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function cloneJsonRecord(value: unknown): Record<string, unknown> {
+  if (!isRecord(value)) return {};
+  return JSON.parse(JSON.stringify(value)) as Record<string, unknown>;
+}
+
+function getPath(value: Record<string, unknown>, path: string): unknown {
+  return path.split('.').reduce<unknown>((current, part) => isRecord(current) ? current[part] : undefined, value);
+}
+
+function mutationState(value: Record<string, unknown>, key: string): { configured: boolean; value: unknown } {
+  return {
+    configured: Object.hasOwn(value, key),
+    value: cloneMutationValue(value[key])
+  };
+}
+
+function controlAuditContext(
+  descriptor: ControlDescriptor,
+  patch: PatchControlInput
+): ControlPatchMutationResult['auditContext'] {
+  const runtimeScoped = descriptor.storage.kind === 'runtime-binding-config' ||
+    descriptor.storage.kind === 'runtime-setting' ||
+    descriptor.storage.kind === 'plugin-scope-config';
+  const scopeScoped = descriptor.storage.kind === 'plugin-scope-config';
+  return {
+    clear: patch.clear === true,
+    ...(runtimeScoped && patch.runtimeBindingId ? { runtimeBindingId: patch.runtimeBindingId } : {}),
+    ...(scopeScoped && patch.scopeId ? { scopeId: patch.scopeId } : {})
+  };
+}
+
+function mutationStateAtPath(value: Record<string, unknown>, path: string): { configured: boolean; value: unknown } {
+  const parts = path.split('.');
+  let cursor: unknown = value;
+  for (const part of parts.slice(0, -1)) {
+    if (!isRecord(cursor) || !Object.hasOwn(cursor, part)) {
+      return { configured: false, value: undefined };
+    }
+    cursor = cursor[part];
+  }
+  const leaf = parts.at(-1);
+  if (!leaf || !isRecord(cursor)) {
+    return { configured: false, value: undefined };
+  }
+  return mutationState(cursor, leaf);
+}
+
+function cloneMutationValue(value: unknown): unknown {
+  if (value === undefined || value === null || typeof value !== 'object') {
+    return value;
+  }
+  return JSON.parse(JSON.stringify(value)) as unknown;
+}
+
+function setPath(target: Record<string, unknown>, path: string, value: unknown): void {
+  const parts = path.split('.');
+  let cursor = target;
+  for (const part of parts.slice(0, -1)) {
+    const next = cursor[part];
+    if (!isRecord(next)) {
+      cursor[part] = {};
+    }
+    cursor = cursor[part] as Record<string, unknown>;
+  }
+  const leaf = parts.at(-1);
+  if (!leaf) return;
+  if (value === undefined) {
+    delete cursor[leaf];
+  } else {
+    cursor[leaf] = value;
+  }
+}
+
+function httpError(statusCode: number, message: string): Error & { statusCode: number } {
+  const error = new Error(message) as Error & { statusCode: number };
+  error.statusCode = statusCode;
+  return error;
+}
+
+function isDerivedClockControl(control: ControlDescriptor, manifestFor: (pluginId: string) => PluginManifest | undefined): boolean {
+  return control.storage.kind === 'plugin-scope-config'
+    && (manifestFor(control.storage.pluginId)?.scopeClock?.timezoneConfigPaths.includes(control.storage.path) ?? false);
+}

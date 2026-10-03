@@ -1,0 +1,98 @@
+{
+  "snapshot": {
+    "schemaVersion": 1,
+    "source": "WABP",
+    "captureEpochSha256": "9999999999999999999999999999999999999999999999999999999999999999",
+    "providerNamespace": "wabp-production-eu-west",
+    "joinToken": {
+      "algorithm": "HMAC-SHA-256",
+      "domain": "topomare.identity-migration.wabp-piwigo-join.v1"
+    },
+    "identities": [
+      {
+        "identityId": "cm4waidentity0001abcdefghij"
+      },
+      {
+        "identityId": "cm4waidentity0002abcdefghij"
+      }
+    ],
+    "scopes": [
+      {
+        "accountId": "account-alpha",
+        "scopeId": "cm4scope0001abcdefghijklmno",
+        "parentScopeId": null,
+        "kind": "GLOBAL"
+      },
+      {
+        "accountId": "account-alpha",
+        "scopeId": "cm4scope0002abcdefghijklmno",
+        "parentScopeId": "cm4scope0001abcdefghijklmno",
+        "kind": "SINGLE_GROUP"
+      }
+    ],
+    "ownership": [
+      {
+        "kind": "ACCOUNT_OWNER",
+        "accountId": "account-alpha",
+        "identityId": "cm4waidentity0001abcdefghij",
+        "scopeIds": [
+          "cm4scope0001abcdefghijklmno",
+          "cm4scope0002abcdefghijklmno"
+        ]
+      },
+      {
+        "kind": "SUBOWNER",
+        "accountId": "account-alpha",
+        "identityId": "cm4waidentity0002abcdefghij",
+        "scopeIds": [
+          "cm4scope0001abcdefghijklmno",
+          "cm4scope0002abcdefghijklmno"
+        ],
+        "status": "ACTIVE"
+      }
+    ],
+    "authorizations": [
+      {
+        "kind": "PERMISSION_OVERRIDE",
+        "identityId": "cm4waidentity0001abcdefghij",
+        "scopeId": "cm4scope0002abcdefghijklmno",
+        "permissionKey": "gallery.upload",
+        "effect": "DENY",
+        "expiresAt": "2026-09-01T09:30:00.000Z"
+      },
+      {
+        "kind": "ROLE_ASSIGNMENT",
+        "identityId": "cm4waidentity0002abcdefghij",
+        "scopeId": "cm4scope0002abcdefghijklmno",
+        "roleKey": "scope_editor",
+        "expiresAt": null,
+        "revokedAt": null
+      }
+    ],
+    "piwigoScopeAliases": [
+      {
+        "identityId": "cm4waidentity0001abcdefghij",
+        "scopeId": "cm4scope0002abcdefghijklmno",
+        "piwigoJoinToken": "e2b4cd8145f7c04240c3b5d4a8eec91416c79e7b6adf3d79a6945892a8473f01",
+        "provenance": [
+          {
+            "kind": "PIWIGO_GALLERY_IDENTITY_CONFIG"
+          }
+        ]
+      },
+      {
+        "identityId": "cm4waidentity0002abcdefghij",
+        "scopeId": "cm4scope0002abcdefghijklmno",
+        "piwigoJoinToken": "ed811148293d51f6c97bf20ba733fded9e37b33d0a7fa9a3cafbe8e9574310b7",
+        "provenance": [
+          {
+            "kind": "ACTIVE_IDENTITY_ACCESS_RECORD",
+            "plane": "GROUP_MEMBER",
+            "sourceKind": "MANAGED_GROUP_MEMBER"
+          }
+        ]
+      }
+    ]
+  },
+  "sourceDigestSha256": "163c267ad2dab98adf2063a1939ca997e426bd9ff2451df1934ef1cbc834287b"
+}

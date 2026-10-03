@@ -1,0 +1,643 @@
+import { pluginConsoleOperationDeclarationSchema, validatePluginConsoleOperations } from '../../../../packages/plugin-sdk/src/console-operations';
+import { pluginConfigurationMetadataSchema, validatePluginConfigurationMetadata } from '../../../../packages/plugin-sdk/src/configuration';
+import { scopeClockMetadataSchema } from '../../governance/scopes/scopeClock';
+import { constants as fsConstants } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
+import { access, lstat, readFile, realpath } from 'node:fs/promises';
+import path from 'node:path';
+import { z } from 'zod';
+import { workflowActionDeclarationSchema } from '../../workflows/contracts';
+import type { BotPlugin } from '../types';
+import type { HelpAvailabilityMetadata, PluginAssistantMetadata, PluginCancellationManifest, PluginCancellationWorkflow, PluginDatabaseManifest, PluginDependency, PluginHelpMetadata, PluginKind, PluginManifest } from '../manifest';
+import {
+  PLUGIN_BACKGROUND_JOB_AVAILABILITY,
+  PLUGIN_CANCELLATION_MODES,
+  PLUGIN_CANCELLATION_SCOPES,
+  PLUGIN_EVENT_SUBSCRIPTIONS
+} from '../manifest';
+import { PLUGIN_SERVICE_ACCESS, PLUGIN_SERVICE_ID_PATTERN, PLUGIN_SERVICE_METHOD_PATTERN } from '../pluginServices';
+import {
+  PLUGIN_EXTERNAL_ACTION_ACCESS,
+  PLUGIN_EXTERNAL_ACTION_ID_PATTERN,
+  PLUGIN_EXTERNAL_ACTION_SCOPES,
+  type PluginExternalActionDeclaration
+} from '../pluginExternalActions';
+import { isSemver, isSemverRange, satisfiesSemverRange } from '../semver';
+import { PLUGIN_CORE_API_VERSION } from '../coreApiVersion';
+import { pluginOperatorConsoleMetadataSchema } from './pluginOperatorConsoleMetadata';
+import { reservedCoreCommandNamespace } from '../../commands/reservedCommands';
+import {
+  PLUGIN_OWNED_DATA_RESOURCES,
+  type PluginOwnedDataDeclaration
+} from '../pluginOwnedData';
+
+export const PLUGIN_PACKAGE_MANIFEST_FILE = 'wa-plugin.json';
+export const MAX_PLUGIN_PACKAGE_MANIFEST_BYTES = 1024 * 1024;
+
+export const pluginIdSchema = z
+  .string()
+  .regex(/^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/, 'Invalid plugin id');
+
+export const messageNamespaceSchema = z
+  .string()
+  .regex(/^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/, 'Invalid message namespace');
+
+export const semverSchema = z.string().refine(isSemver, 'Invalid semver version');
+export const semverRangeSchema = z.string().refine(isSemverRange, 'Invalid semver range');
+
+export const pluginDependencySchema = z.object({
+  pluginId: pluginIdSchema,
+  versionRange: semverRangeSchema,
+  optional: z.boolean().optional().default(false)
+});
+
+export const pluginAssistantWorkflowSchema = z.object({
+  intent: z.string().min(1).max(120),
+  description: z.string().min(1).max(1000),
+  descriptionKey: z.string().trim().min(1).optional(),
+  commands: z.array(z.string().min(1)).min(1)
+});
+
+export const pluginAssistantMetadataSchema: z.ZodType<PluginAssistantMetadata> = z.object({
+  summary: z.string().min(1).max(1000),
+  summaryKey: z.string().trim().min(1).optional(),
+  useCases: z.array(z.string().min(1).max(1000)).optional(),
+  prerequisites: z.array(z.string().min(1).max(1000)).optional(),
+  limitations: z.array(z.string().min(1).max(1000)).optional(),
+  workflows: z.array(pluginAssistantWorkflowSchema).optional()
+});
+
+const helpIdSchema = z.string().regex(/^[a-z][a-z0-9_-]*$/, 'Invalid help id');
+const helpTextKeySchema = z.string().trim().min(1);
+const helpCommandSchema = z.string().regex(/^\/[a-z][a-z0-9_-]*(?:\s+[a-z][a-z0-9_-]*)*$/);
+
+export const helpAvailabilityMetadataSchema: z.ZodType<HelpAvailabilityMetadata> = z.object({
+  invocation: z.enum(['private_only', 'group_only', 'either']).optional(),
+  requiredAccessPlane: z.enum(['bot_admin', 'group_admin', 'group_member']).optional(),
+  requiredPrincipal: z.union([
+    z.enum(['bot_admin', 'bound_owner', 'active_subowner']),
+    z.array(z.enum(['bot_admin', 'bound_owner', 'active_subowner'])).min(1)
+  ]).optional(),
+  permission: z.string().trim().min(1).optional(),
+  requiresCurrentManagedGroupMembership: z.boolean().optional(),
+  currentManagedGroupMembershipMode: z.enum(['current_group', 'effective_scope']).optional(),
+  allowCurrentManagedGroupMember: z.boolean().optional(),
+  allowCurrentManagedGroupMemberConfigPath: z.string().trim().min(1).optional(),
+  requiredConfigBooleanPath: z.string().trim().min(1).optional(),
+  requiredBotCapabilities: z.array(z.string().trim().min(1)).optional()
+}).strict();
+
+const pluginHelpConfigBooleanInstructionSchema = z.object({
+  configPath: z.string().trim().min(1),
+  trueKey: helpTextKeySchema,
+  falseKey: helpTextKeySchema
+}).strict();
+
+export const pluginHelpTopicSchema = z.object({
+  topicId: helpIdSchema,
+  titleKey: helpTextKeySchema,
+  summaryKey: helpTextKeySchema,
+  order: z.number().int().optional(),
+  commands: z.array(helpCommandSchema).optional(),
+  instructionKeys: z.array(helpTextKeySchema).optional(),
+  exampleKeys: z.array(helpTextKeySchema).optional(),
+  configBooleanInstructions: z.array(pluginHelpConfigBooleanInstructionSchema).optional(),
+  keywords: z.array(z.string().trim().min(1)).optional(),
+  availability: helpAvailabilityMetadataSchema.optional()
+}).strict();
+
+export const pluginHelpMetadataSchema: z.ZodType<PluginHelpMetadata> = z.object({
+  featureId: helpIdSchema,
+  titleKey: helpTextKeySchema,
+  summaryKey: helpTextKeySchema,
+  order: z.number().int().optional(),
+  aliases: z.array(z.string().trim().min(1)).optional(),
+  topics: z.array(pluginHelpTopicSchema).optional()
+}).strict().superRefine((help, ctx) => {
+  const topicIds = new Set<string>();
+  for (const [index, topic] of (help.topics ?? []).entries()) {
+    if (topicIds.has(topic.topicId)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Duplicate help topic ${topic.topicId}`,
+        path: ['topics', index, 'topicId']
+      });
+    }
+    topicIds.add(topic.topicId);
+  }
+});
+
+export const pluginCancellationWorkflowSchema = z.object({
+  id: z.string().regex(/^[a-z][a-z0-9_-]*$/, 'Invalid cancellation workflow id'),
+  description: z.string().min(1).max(1000),
+  mode: z.enum(PLUGIN_CANCELLATION_MODES),
+  scope: z.enum(PLUGIN_CANCELLATION_SCOPES),
+  commands: z.array(z.string().min(1)).default([]),
+  cancellableStates: z.array(z.string().min(1)).default([]),
+  terminalStates: z.array(z.string().min(1)).default([]),
+  effects: z.array(z.string().min(1)).default([]),
+  auditAction: z.string().min(1).optional(),
+  notCancellableReason: z.string().min(1).max(1000).optional()
+}).superRefine((workflow, ctx) => {
+  if (workflow.mode === 'not-cancellable' && !workflow.notCancellableReason) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'Not-cancellable workflows must explain why they are not cancellable',
+      path: ['notCancellableReason']
+    });
+  }
+});
+
+export const pluginCancellationManifestSchema: z.ZodType<PluginCancellationManifest> = z.object({
+  workflows: z.array(pluginCancellationWorkflowSchema)
+}).superRefine((cancellation, ctx) => {
+  const ids = new Set<string>();
+  for (const [index, workflow] of cancellation.workflows.entries()) {
+    if (ids.has(workflow.id)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Duplicate cancellation workflow ${workflow.id}`,
+        path: ['workflows', index, 'id']
+      });
+    }
+    ids.add(workflow.id);
+  }
+});
+
+export const pluginEntrypointSchema = z.string().min(1).superRefine((value, ctx) => {
+  if (path.isAbsolute(value)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Entrypoint must be relative' });
+    return;
+  }
+  const normalized = path.posix.normalize(value.replace(/\\/g, '/'));
+  if (normalized === '.' || normalized.startsWith('../') || normalized.includes('/../') || normalized === '..') {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Entrypoint must stay inside the package' });
+  }
+});
+
+export const pluginDatabaseManifestSchema: z.ZodType<PluginDatabaseManifest> = z.object({
+  name: z.string().regex(/^[a-z][a-z0-9_-]*$/, 'Invalid database name'),
+  engine: z.literal('sqlite'),
+  scope: z.literal('account'),
+  migrations: pluginEntrypointSchema,
+  operatorMigrations: z.array(
+    z.string().regex(/^[0-9]{3}_[a-z0-9_]+\.sql$/u, 'Invalid operator migration filename')
+  ).max(32).optional()
+}).strict().superRefine((value, ctx) => {
+  const operatorMigrations = value.operatorMigrations ?? [];
+  if (new Set(operatorMigrations).size !== operatorMigrations.length) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['operatorMigrations'],
+      message: 'Operator migration filenames must be unique'
+    });
+  }
+});
+
+export const pluginOwnedDataDeclarationSchema: z.ZodType<PluginOwnedDataDeclaration> = z.object({
+  resource: z.enum(PLUGIN_OWNED_DATA_RESOURCES)
+}).strict();
+
+export const pluginServiceMethodSchema = z.object({
+  name: z.string().regex(PLUGIN_SERVICE_METHOD_PATTERN, 'Invalid service method'),
+  access: z.enum(PLUGIN_SERVICE_ACCESS),
+  availability: z.enum(['enabled', 'installed']).optional(),
+  description: z.string().min(1).max(1000).optional(),
+  requiredPermissions: z.array(z.string().min(1)).default([]),
+  timeoutMs: z.number().int().min(1).max(300000).optional()
+}).strict();
+
+export const pluginServiceDeclarationSchema = z.object({
+  serviceId: z.string().regex(PLUGIN_SERVICE_ID_PATTERN, 'Invalid service id'),
+  description: z.string().min(1).max(1000).optional(),
+  methods: z.array(pluginServiceMethodSchema).min(1)
+}).strict().superRefine((service, ctx) => {
+  const methodNames = new Set<string>();
+  for (const [index, method] of service.methods.entries()) {
+    if (methodNames.has(method.name)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Duplicate service method ${method.name}`,
+        path: ['methods', index, 'name']
+      });
+    }
+    methodNames.add(method.name);
+    if (method.availability === 'installed' && method.access !== 'read') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Installed-available service method ${method.name} must be read-only`,
+        path: ['methods', index, 'availability']
+      });
+    }
+    if (method.availability === 'installed' && method.requiredPermissions.length > 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Installed-available service method ${method.name} cannot require permissions`,
+        path: ['methods', index, 'requiredPermissions']
+      });
+    }
+  }
+});
+
+export const pluginExternalActionDeclarationSchema: z.ZodType<PluginExternalActionDeclaration> = z.object({
+  actionId: z.string().regex(PLUGIN_EXTERNAL_ACTION_ID_PATTERN, 'Invalid external action id'),
+  access: z.enum(PLUGIN_EXTERNAL_ACTION_ACCESS),
+  scope: z.enum(PLUGIN_EXTERNAL_ACTION_SCOPES),
+  description: z.string().trim().min(1).max(1000).optional(),
+  timeoutMs: z.number().int().min(1).max(300000).optional()
+}).strict();
+
+export const pluginPackageManifestSchema = z.object({
+  schemaVersion: z.literal(1),
+  pluginId: pluginIdSchema,
+  name: z.string().min(1).max(120),
+  description: z.string().min(1).max(1000),
+  kind: z.literal('managed_group'),
+  version: semverSchema,
+  coreApiRange: semverRangeSchema,
+  entrypoint: pluginEntrypointSchema,
+  messageNamespace: messageNamespaceSchema,
+  descriptionKey: z.string().min(1),
+  commands: z.array(helpCommandSchema).default([]),
+  eventSubscriptions: z.array(z.enum(PLUGIN_EVENT_SUBSCRIPTIONS)).default([]),
+  requiredPermissions: z.array(z.string().min(1)).default([]),
+  requiredBotCapabilities: z.array(z.string().min(1)).default([]),
+  dangerousActions: z.array(z.string().min(1)).default([]),
+  backgroundJobs: z.array(z.string().min(1)).default([]),
+  backgroundJobAvailability: z.enum(PLUGIN_BACKGROUND_JOB_AVAILABILITY).default('enabled'),
+  cancellation: pluginCancellationManifestSchema,
+  externalActions: z.array(pluginExternalActionDeclarationSchema).default([]),
+  consoleOperations: z.array(pluginConsoleOperationDeclarationSchema).default([]),
+  services: z.array(pluginServiceDeclarationSchema).default([]),
+  workflowActions: z.array(workflowActionDeclarationSchema).default([]),
+  dependencies: z.array(pluginDependencySchema).default([]),
+  databases: z.array(pluginDatabaseManifestSchema).default([]),
+  ownedData: z.array(pluginOwnedDataDeclarationSchema).default([]),
+  dataVersion: z.string().min(1).optional(),
+  scopeClock: scopeClockMetadataSchema.optional(),
+  configuration: pluginConfigurationMetadataSchema.optional(),
+  assistant: pluginAssistantMetadataSchema.optional(),
+  help: pluginHelpMetadataSchema.optional(),
+  operatorConsole: pluginOperatorConsoleMetadataSchema.default({
+    configPaths: [],
+    controls: [],
+    pages: [],
+    internalConfigPaths: []
+  })
+}).superRefine((manifest, ctx) => {
+  try { validatePluginConsoleOperations(manifest); } catch (error) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['consoleOperations'], message: error instanceof Error ? error.message : String(error) });
+  }
+  try { validatePluginConfigurationMetadata(manifest); } catch (error) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['configuration'], message: error instanceof Error ? error.message : String(error) });
+  }
+  if (manifest.backgroundJobAvailability === 'installed') {
+    if (manifest.backgroundJobs.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Installed-available background jobs require at least one declared job',
+        path: ['backgroundJobAvailability']
+      });
+    }
+    if (!manifest.eventSubscriptions.includes('plugin.job')) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Installed-available background jobs require a plugin.job subscription',
+        path: ['backgroundJobAvailability']
+      });
+    }
+  }
+  if (
+    manifest.commands.length === 0 &&
+    manifest.eventSubscriptions.length === 0 &&
+    manifest.services.length === 0 &&
+    manifest.externalActions.length === 0 && manifest.consoleOperations.length === 0
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'Plugin package must declare at least one command, event subscription, service, or external action',
+      path: ['commands']
+    });
+  }
+  for (const [index, command] of manifest.commands.entries()) {
+    const reserved = reservedCoreCommandNamespace(command);
+    if (reserved) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Plugins cannot declare reserved core command /${reserved}`,
+        path: ['commands', index]
+      });
+    }
+  }
+  for (const [index, control] of manifest.operatorConsole.controls.entries()) {
+    if (control.pluginId && control.pluginId !== manifest.pluginId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Operator-console control belongs to ${control.pluginId}, not ${manifest.pluginId}`,
+        path: ['operatorConsole', 'controls', index, 'pluginId']
+      });
+    }
+  }
+  const databaseNames = new Set<string>();
+  for (const [index, database] of manifest.databases.entries()) {
+    if (databaseNames.has(database.name)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Duplicate plugin database ${database.name}`,
+        path: ['databases', index, 'name']
+      });
+    }
+    databaseNames.add(database.name);
+  }
+  const ownedDataResources = new Set<string>();
+  for (const [index, declaration] of manifest.ownedData.entries()) {
+    if (ownedDataResources.has(declaration.resource)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Duplicate owned data resource ${declaration.resource}`,
+        path: ['ownedData', index, 'resource']
+      });
+    }
+    ownedDataResources.add(declaration.resource);
+  }
+  const serviceIds = new Set<string>();
+  for (const [index, service] of manifest.services.entries()) {
+    if (serviceIds.has(service.serviceId)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Duplicate service ${service.serviceId}`,
+        path: ['services', index, 'serviceId']
+      });
+    }
+    serviceIds.add(service.serviceId);
+  }
+  const externalActionIds = new Set<string>();
+  for (const [index, action] of manifest.externalActions.entries()) {
+    if (externalActionIds.has(action.actionId)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Duplicate external action ${action.actionId}`,
+        path: ['externalActions', index, 'actionId']
+      });
+    }
+    externalActionIds.add(action.actionId);
+  }
+  for (const [workflowIndex, workflow] of (manifest.assistant?.workflows ?? []).entries()) {
+    for (const [commandIndex, command] of workflow.commands.entries()) {
+      if (!manifest.commands.includes(command)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `Assistant workflow references undeclared command ${command}`,
+          path: ['assistant', 'workflows', workflowIndex, 'commands', commandIndex]
+        });
+      }
+    }
+  }
+  for (const [topicIndex, topic] of (manifest.help?.topics ?? []).entries()) {
+    for (const [commandIndex, command] of (topic.commands ?? []).entries()) {
+      if (!manifest.commands.includes(command)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `Help topic references undeclared command ${command}`,
+          path: ['help', 'topics', topicIndex, 'commands', commandIndex]
+        });
+      }
+    }
+  }
+  for (const [workflowIndex, workflow] of manifest.cancellation.workflows.entries()) {
+    for (const [commandIndex, command] of (workflow.commands ?? []).entries()) {
+      if (!manifest.commands.includes(command)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `Cancellation workflow references undeclared command ${command}`,
+          path: ['cancellation', 'workflows', workflowIndex, 'commands', commandIndex]
+        });
+      }
+    }
+  }
+});
+
+export type PluginPackageManifest = z.infer<typeof pluginPackageManifestSchema>;
+export type PluginPackageManifestInput = z.input<typeof pluginPackageManifestSchema>;
+
+export async function readPluginPackageManifest(
+  packageDir: string,
+  options: { maxBytes?: number | undefined } = {}
+): Promise<PluginPackageManifest> {
+  const manifestPath = path.join(packageDir, PLUGIN_PACKAGE_MANIFEST_FILE);
+  const stat = await lstat(manifestPath);
+  if (!stat.isFile()) {
+    throw new Error(`${PLUGIN_PACKAGE_MANIFEST_FILE} must be a file.`);
+  }
+  const maxBytes = options.maxBytes ?? MAX_PLUGIN_PACKAGE_MANIFEST_BYTES;
+  if (stat.size > maxBytes) {
+    throw new Error(`${PLUGIN_PACKAGE_MANIFEST_FILE} exceeds ${maxBytes} bytes.`);
+  }
+  return pluginPackageManifestSchema.parse(JSON.parse(await readFile(manifestPath, 'utf8')));
+}
+
+export async function resolvePluginEntrypoint(packageDir: string, entrypoint: string): Promise<string> {
+  const packageRoot = await realpath(packageDir);
+  const candidate = path.resolve(packageRoot, entrypoint);
+  if (!isPathInside(candidate, packageRoot)) {
+    throw new Error(`Plugin entrypoint escapes package directory: ${entrypoint}`);
+  }
+  await access(candidate, fsConstants.R_OK);
+  const stat = await lstat(candidate);
+  if (!stat.isFile()) {
+    throw new Error(`Plugin entrypoint is not a file: ${entrypoint}`);
+  }
+  const realEntrypoint = await realpath(candidate);
+  if (!isPathInside(realEntrypoint, packageRoot)) {
+    throw new Error(`Plugin entrypoint symlink escapes package directory: ${entrypoint}`);
+  }
+  return realEntrypoint;
+}
+
+export function packageManifestToStoredManifest(packageManifest: PluginPackageManifest): Record<string, unknown> {
+  return {
+    pluginId: packageManifest.pluginId,
+    kind: packageManifest.kind,
+    version: packageManifest.version,
+    coreApiRange: packageManifest.coreApiRange,
+    messageNamespace: packageManifest.messageNamespace,
+    descriptionKey: packageManifest.descriptionKey,
+    commands: packageManifest.commands,
+    eventSubscriptions: packageManifest.eventSubscriptions,
+    requiredPermissions: packageManifest.requiredPermissions,
+    requiredBotCapabilities: packageManifest.requiredBotCapabilities,
+    dangerousActions: packageManifest.dangerousActions,
+    backgroundJobs: packageManifest.backgroundJobs,
+    backgroundJobAvailability: packageManifest.backgroundJobAvailability,
+    cancellation: packageManifest.cancellation,
+    externalActions: packageManifest.externalActions,
+    consoleOperations: packageManifest.consoleOperations,
+    services: packageManifest.services,
+    workflowActions: packageManifest.workflowActions,
+    dependencies: packageManifest.dependencies,
+    databases: packageManifest.databases,
+    ownedData: packageManifest.ownedData,
+    dataVersion: packageManifest.dataVersion,
+    scopeClock: packageManifest.scopeClock,
+    configuration: packageManifest.configuration,
+    assistant: packageManifest.assistant,
+    help: packageManifest.help,
+    operatorConsole: packageManifest.operatorConsole
+  };
+}
+
+export function isPackageCompatibleWithCore(packageManifest: Pick<PluginPackageManifest, 'coreApiRange'>): boolean {
+  return satisfiesSemverRange(PLUGIN_CORE_API_VERSION, packageManifest.coreApiRange);
+}
+
+export function extractBotPlugin(moduleValue: unknown): BotPlugin {
+  const moduleObject = asRecord(moduleValue);
+  let candidate = moduleObject?.default ?? moduleObject?.plugin ?? moduleValue;
+  const commonJsExports = asRecord(candidate);
+  // Native import wraps transpiled CommonJS exports in its own default export.
+  if (!isBotPlugin(candidate) && commonJsExports?.__esModule === true) {
+    candidate = commonJsExports.default ?? commonJsExports.plugin;
+  }
+  if (!isBotPlugin(candidate)) {
+    throw new Error('Plugin entrypoint must export a BotPlugin as default, plugin, or module.exports.');
+  }
+  return candidate;
+}
+
+export function assertRuntimeManifestMatchesPackage(
+  runtimeManifest: PluginManifest,
+  packageManifest: PluginPackageManifest
+): void {
+  compareField('pluginId', runtimeManifest.pluginId, packageManifest.pluginId);
+  compareField('version', runtimeManifest.version, packageManifest.version);
+  compareField('kind', runtimeManifest.kind, packageManifest.kind);
+  compareField('messageNamespace', runtimeManifest.messageNamespace, packageManifest.messageNamespace);
+  compareField('coreApiRange', runtimeManifest.coreApiRange, packageManifest.coreApiRange);
+  compareArray('commands', runtimeManifest.commands, packageManifest.commands);
+  compareArray('eventSubscriptions', runtimeManifest.eventSubscriptions ?? [], packageManifest.eventSubscriptions);
+  compareArray('requiredPermissions', runtimeManifest.requiredPermissions, packageManifest.requiredPermissions);
+  compareArray('requiredBotCapabilities', runtimeManifest.requiredBotCapabilities, packageManifest.requiredBotCapabilities);
+  compareArray('dangerousActions', runtimeManifest.dangerousActions, packageManifest.dangerousActions);
+  compareArray('backgroundJobs', runtimeManifest.backgroundJobs, packageManifest.backgroundJobs);
+  compareField(
+    'backgroundJobAvailability',
+    runtimeManifest.backgroundJobAvailability ?? 'enabled',
+    packageManifest.backgroundJobAvailability
+  );
+  compareJson('cancellation', normalizeCancellationManifest(runtimeManifest.cancellation), packageManifest.cancellation);
+  compareJson(
+    'externalActions',
+    normalizeExternalActionDeclarations(runtimeManifest.externalActions ?? []),
+    normalizeExternalActionDeclarations(packageManifest.externalActions)
+  );
+  compareJson('services', normalizeServiceDeclarations(runtimeManifest.services ?? []), normalizeServiceDeclarations(packageManifest.services));
+  compareJson('workflowActions', (runtimeManifest.workflowActions ?? []).map((action) => workflowActionDeclarationSchema.parse(action)), packageManifest.workflowActions);
+  compareDependencies(runtimeManifest.dependencies ?? [], packageManifest.dependencies);
+  compareJson('databases', runtimeManifest.databases ?? [], packageManifest.databases);
+  compareJson('ownedData', runtimeManifest.ownedData ?? [], packageManifest.ownedData);
+  compareField('dataVersion', runtimeManifest.dataVersion ?? '', packageManifest.dataVersion ?? '');
+  compareJson('scopeClock', runtimeManifest.scopeClock ?? null, packageManifest.scopeClock ?? null);
+  compareJson('consoleOperations', runtimeManifest.consoleOperations ?? [], packageManifest.consoleOperations);
+  compareJson('configuration', runtimeManifest.configuration ? pluginConfigurationMetadataSchema.parse(runtimeManifest.configuration) : null, packageManifest.configuration ?? null);
+  compareJson('assistant', runtimeManifest.assistant ?? null, packageManifest.assistant ?? null);
+  compareJson('help', runtimeManifest.help ?? null, packageManifest.help ?? null);
+}
+
+export function normalizePluginDependency(dependency: PluginDependency): Required<PluginDependency> {
+  return {
+    pluginId: dependency.pluginId,
+    versionRange: dependency.versionRange,
+    optional: dependency.optional ?? false
+  };
+}
+
+function normalizeServiceDeclarations(
+  services: NonNullable<PluginManifest['services']> | PluginPackageManifest['services']
+) {
+  return services.map((service) => ({
+    serviceId: service.serviceId,
+    description: service.description,
+    methods: service.methods.map((method) => ({
+      name: method.name,
+      access: method.access,
+      description: method.description,
+      requiredPermissions: method.requiredPermissions ?? [],
+      timeoutMs: method.timeoutMs
+    }))
+  }));
+}
+
+function normalizeExternalActionDeclarations(
+  actions: NonNullable<PluginManifest['externalActions']> | PluginPackageManifest['externalActions']
+) {
+  return actions.map((action) => ({
+    actionId: action.actionId,
+    access: action.access,
+    scope: action.scope,
+    description: action.description,
+    timeoutMs: action.timeoutMs
+  }));
+}
+
+function compareField(field: string, runtimeValue: string | PluginKind, packageValue: string | PluginKind): void {
+  if (runtimeValue !== packageValue) {
+    throw new Error(`Runtime plugin manifest ${field} does not match package manifest.`);
+  }
+}
+
+function compareArray(field: string, runtimeValue: string[], packageValue: string[]): void {
+  if (JSON.stringify(runtimeValue) !== JSON.stringify(packageValue)) {
+    throw new Error(`Runtime plugin manifest ${field} does not match package manifest.`);
+  }
+}
+
+function compareDependencies(runtimeValue: PluginDependency[], packageValue: PluginDependency[]): void {
+  const normalizedRuntime = runtimeValue.map(normalizePluginDependency);
+  const normalizedPackage = packageValue.map(normalizePluginDependency);
+  if (JSON.stringify(normalizedRuntime) !== JSON.stringify(normalizedPackage)) {
+    throw new Error('Runtime plugin manifest dependencies do not match package manifest.');
+  }
+}
+
+function compareJson(field: string, runtimeValue: unknown, packageValue: unknown): void {
+  // PostgreSQL JSONB reorders object keys. Compare JSON values, retaining array
+  // order and the existing omission of undefined optional metadata fields.
+  const runtimeJson = JSON.stringify(runtimeValue);
+  const packageJson = JSON.stringify(packageValue);
+  const matches = runtimeJson === packageJson || (runtimeJson !== undefined && packageJson !== undefined &&
+    isDeepStrictEqual(JSON.parse(runtimeJson), JSON.parse(packageJson)));
+  if (!matches) {
+    throw new Error(`Runtime plugin manifest ${field} does not match package manifest.`);
+  }
+}
+
+function normalizeCancellationManifest(cancellation: PluginCancellationManifest): PluginCancellationManifest {
+  return {
+    workflows: cancellation.workflows.map((workflow): PluginCancellationWorkflow => ({
+      id: workflow.id,
+      description: workflow.description,
+      mode: workflow.mode,
+      scope: workflow.scope,
+      commands: workflow.commands ?? [],
+      cancellableStates: workflow.cancellableStates ?? [],
+      terminalStates: workflow.terminalStates ?? [],
+      effects: workflow.effects ?? [],
+      ...(workflow.auditAction ? { auditAction: workflow.auditAction } : {}),
+      ...(workflow.notCancellableReason ? { notCancellableReason: workflow.notCancellableReason } : {})
+    }))
+  };
+}
+
+function isBotPlugin(value: unknown): value is BotPlugin {
+  const record = asRecord(value);
+  return Boolean(record?.manifest);
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' ? value as Record<string, unknown> : undefined;
+}
+
+function isPathInside(candidate: string, root: string): boolean {
+  const relative = path.relative(root, candidate);
+  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+}

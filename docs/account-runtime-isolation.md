@@ -1,0 +1,134 @@
+# WhatsApp Account, Session, And Runtime Isolation
+
+The platform separates durable WhatsApp identity, linked-device auth state, and the concrete running process:
+
+```text
+WhatsAppAccount(id=account-a, wid=351...@c.us)
+  -> scopes, plugin config, policy, locale, archive policy
+  -> WhatsAppSession(id=session-phone-1, whatsmeowStore=SQL, webFeatureAuthPath=...)
+  -> RuntimeBinding(id=account-a, whatsAppSessionId=session-phone-1, envFile=.env.account-a)
+```
+
+`WhatsAppAccount` owns the durable WhatsApp WID and all account behavior: scopes, runtime settings, plugin identity config, quota/account policy, language preferences, archive policy, and processing receipts. Operators do not need to predeclare the account phone number or display name for primary linking; an unbound `WhatsAppSession` can start QR linking against the selected primary socket provider, and the first primary-provider ready identity creates or reuses the account. Pairing-code linking still asks for a phone number because WhatsApp requires it to issue the code, but that value is linking input rather than operator-authored account identity. `WhatsAppSession` owns one linked-device session record: linker state, QR/pairing-code state, logs, role, whatsmeow SQL device state, and optional WhatsApp Web feature-provider auth storage. Multiple sessions may attach to the same account WID, matching WhatsApp's linked-device model, but only one `RuntimeBinding` is runnable for the account.
+
+Feature-provider linking is account-scoped: secondary socket providers and Web-backed feature providers attach under an existing `WhatsAppAccount` through `WhatsAppProviderLink`. They cannot create the durable account root.
+
+`RuntimeBinding` attaches one account to one selected session, env file, runtime bridge URL, process, and `RuntimeBindingConfig`. If an account should behave differently in different groups, scopes and plugin-scope config express that behavior directly under the account.
+
+## Processing
+
+Scopes decide which groups and workflows are active for the account. There is no separate behavior-routing table or reusable behavior-template layer.
+
+Two account-level receipts provide dedupe:
+
+- archive receipts dedupe archive capture once per account/message
+- processing receipts dedupe command/plugin handling once per account/message
+
+An enabled central Topomare MFA receiver additionally owns account-scoped,
+HMAC-only OTP delivery receipts and fixed-window rate counters. These rows never
+contain the bearer, code, raw recipient, provider JID/message ID, or rendered
+message and are not a cross-account dedupe boundary. The stable fingerprint-key
+namespace is recorded on every row and checked at startup. Receiver host paths
+are binding-specific settings: reconciliation must never inherit one selected
+sender's secret mounts through the operator-console process environment or copy
+them to another account runtime.
+
+Runtime leases elect the active processor for the account runtime. A stale lease can be taken over after the lease timeout.
+
+## Runtime Selection
+
+Each development `.env` or `.env.*` file, and each production broker-owned
+`.env.bot-<binding-id>` descriptor, selects:
+
+- `WHATSAPP_SESSION_ID`
+- `RUNTIME_BINDING_ID`
+- `WHATSAPP_ACCOUNT_ID`
+- `APP_PORT`
+- `ACCOUNT_RUNTIME_HOST_PORT`
+- `APP_BASE_URL`
+
+Named env files run through a distinct Compose project:
+
+```bash
+docker compose --env-file .env.session-a -p wa-bot-session-a up -d bot
+```
+
+`APP_PORT` is the listener inside the account-runtime container.
+`ACCOUNT_RUNTIME_HOST_PORT` is the required, explicit host listener used by a
+gateway or host-side operator process. Compose publishes it only on
+`127.0.0.1`; it has no default and does not fall back to `APP_PORT`. Named
+runtimes must have unique `RUNTIME_BINDING_ID`, `WHATSAPP_ACCOUNT_ID`,
+`ACCOUNT_RUNTIME_HOST_PORT`, `APP_BASE_URL`, and Compose project names. One
+runtime binding owns one WhatsApp account; switching the selected linked-device
+session for that account updates the binding instead of creating another
+behavior layer.
+
+Managed allocation begins at host port `3220`. Central Topomare reserves host
+ports `3200` and `3210` through `3213` for its API, Hub, Catalog, Rockdev, and
+media gateway, so none may be assigned to a WABP account runtime. Existing
+runtime env files must be given an explicit `ACCOUNT_RUNTIME_HOST_PORT` before
+their next recreate; there is no legacy env alias or inferred compatibility
+value.
+
+A legacy container discovered with host port `3200` published on a wildcard
+address must not remain reachable while its immutable replacement is prepared.
+Install the reviewed host safety net before continuing:
+
+```bash
+sudo ops/release/wabp-account-runtime-port-guard.sh install
+sudo /usr/local/libexec/topomare-wabp/wabp-account-runtime-port-guard.sh validate
+```
+
+The guard drops non-loopback host input to TCP `3200` and forwarded Docker
+traffic whose connection was DNATed to TCP `3200`; direct traffic on a private
+Docker network is not treated as a published-host flow. The systemd unit is
+ordered before Docker and the Docker drop-in requires it, so a boot fails
+closed if the reviewed nftables policy cannot be installed. The Docker
+pre-start hook reapplies and validates the exact policy on every daemon start,
+even when the oneshot guard unit was already active. This guard is a
+containment boundary, not permission to keep the legacy runtime: the managed
+bot still must be recreated through the immutable release path with its
+explicit host port at or above `3220` bound only to `127.0.0.1`.
+
+Before assembling a release across the Topomare repositories, validate that
+all documented host listeners remain unique:
+
+```bash
+TOPOMARE_PLATFORM_ROOT=/path/to/topomare-platform \
+CLIMBING_INGEST_ROOT=/path/to/climbing-guide-ingest \
+npm run topomare:port-plan:check
+```
+
+The check is fail-closed: missing, duplicate, non-numeric, out-of-range, or
+colliding assignments in any required example manifest reject the release.
+
+The default development `.env` Compose project owns local `postgres` and `redis`. Named runtime bindings use `COMPOSE_INFRA_MODE=external` and project-scoped Docker network aliases such as `wabp-whatsapp-bot-platform-postgres` and `wabp-whatsapp-bot-platform-redis`, so they update the intended operator-console database instead of accidentally resolving another bot project's database. They also mount the same persistent volumes through `WABP_SHARED_VOLUME_PREFIX`, including WhatsApp Web feature-provider auth storage; whatsmeow device state is shared through the configured SQL store. Keep `WABP_POSTGRES_NETWORK_ALIAS`, `WABP_REDIS_NETWORK_ALIAS`, and `WABP_BOT_NETWORK_ALIAS` unique for every Compose project attached to the shared integration network.
+
+`COMPOSE_INFRA_MODE=external` is also for deployments where `DATABASE_URL` and `REDIS_URL` point to managed services outside the Compose project. The development operator lifecycle and production attested `account-run` host launcher use `docker-compose.external-infra.yml`, skip local `postgres`/`redis` startup, run migrations against the configured database, then start the bot. The production console has no Docker API access. It sends only the allowlisted action, runtime-binding ID, request ID, and expected coordinated-release digest over `/run/topomare/wabp/lifecycle.sock`; the root-owned broker validates peer credentials and resolves the descriptor through its least-privileged database view before invoking the immutable release plan.
+
+## Storage
+
+Whatsmeow device state is stored in the configured SQL store. WhatsApp Web LocalAuth is session-scoped by default for feature-provider operations:
+
+```text
+/app/data/wwebjs_auth/sessions/<WHATSAPP_SESSION_ID>
+```
+
+Custom `WA_LOCAL_AUTH_PATH` values are allowed for the Web feature provider, but they still belong to the selected linked-device session. There is no profile-scoped legacy LocalAuth path, and LocalAuth is not the owner of whatsmeow device state.
+
+## Shared Database
+
+Shared-DB tenancy is scoped by `runtimeBindingId` for concrete runtime observations and by `whatsAppAccountId` for durable account behavior and policy:
+
+- `RuntimeBinding`, `GroupRegistry`, `IdentityAccessRecord`, quotas, flow state, archived WhatsApp chat/message rows
+- `WhatsAppAccount`, `RuntimeBindingConfig`, `RuntimeSetting`, scopes, subowners, plugin identity config, and locale preferences
+- account archive/processing receipts and runtime leases
+
+These rows remain global in shared-DB mode and are not a hard isolation boundary:
+
+- `WaIdentity`, `WaIdentityAlias`, and `WaContactSnapshot`
+- `BotSetting`
+- `PluginInstallation`, `PluginRegistrySource`, plugin package metadata, and plugin data records without a scope
+- Audit rows without a scoped or grouped target
+
+Hard isolation means running a separate platform deployment with its own operator console, Postgres, Redis, logs, whatsmeow SQL state, and WhatsApp Web feature-provider auth storage.

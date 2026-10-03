@@ -1,0 +1,43 @@
+{
+  "schemaVersion": "topomare.dependency-adapter.v1",
+  "application": "wabp",
+  "repository": "https://github.com/Batestinha/wabp",
+  "channels": {
+    "go:golang.org/x/tools/go/expect": "prerelease",
+    "go:golang.org/x/tools/go/packages/packagestest": "prerelease",
+    "npm:@prisma/engines-version": "prerelease",
+    "npm:@rolldown/pluginutils": "prerelease",
+    "npm:@topomare/contracts": "prerelease",
+    "npm:@whiskeysockets/baileys": "prerelease",
+    "npm:gensync": "prerelease",
+    "npm:sunflower-antd": "prerelease"
+  },
+  "historicalPaths": [
+    {
+      "prefix": "ops/historical",
+      "reason": "Retained one-time migration artifacts; excluded from runtime images"
+    }
+  ],
+  "validationChecks": [
+    "wabp:source-build",
+    "wabp:contract-authentication",
+    "wabp:offline-acceptance",
+    "wabp:rebuilt-container"
+  ],
+  "rollbackChecks": [
+    "wabp:upgrade-accepted-write-rollback",
+    "wabp:forced-rollback"
+  ],
+  "requiredState": [
+    "application-database",
+    "plugin-sqlite-databases",
+    "whatsapp-session",
+    "redis-queues",
+    "media",
+    "delivery-receipts",
+    "plugin-installations",
+    "scope-settings",
+    "language-customizations",
+    "configuration"
+  ]
+}

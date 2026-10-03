@@ -1,0 +1,1086 @@
+import type { ScopeClockContext } from '../../governance/scopes/scopeClock';
+import { withScopeClockContext } from '../../governance/scopes/scopeClockContext';
+import type { Logger } from 'pino';
+import type { AuditLogger } from '../../audit/auditLog';
+import type { ChatArchiveExportDocument, ChatArchiveExportDocumentSet, ChatArchivePolicy } from '../../chatArchive';
+import type { I18nService } from '../../i18n';
+import type { MessageActor } from '../../identity/messageActor';
+import type { StableIdentityAddressResolution } from '../../identity/identityAddressService';
+import type { AppConfig } from '../../config/runtimeConfig';
+import { enqueuePluginJob, type BotJobQueue } from '../../jobs/queue';
+import type { PluginJobInput } from '../../../../packages/plugin-sdk/src/jobs';
+import type {
+  CommunityGroupSuggestion,
+  CommunityGroupSuggestionRejectionResult,
+  CreatedGroup,
+  NormalizedMessage,
+  NormalizedParticipantChangeEvent,
+  PollVoteReadback,
+  PollVoteReadbackOptions,
+  PollVoteUpdate,
+  GroupCapabilities
+} from '../../transport/transportTypes';
+import type { PluginEventSubscription } from '../manifest';
+import type { PluginServiceRegistryProvider } from '../pluginServices';
+import { PrismaPluginDataStore, type PluginDataStore } from '../manager/pluginDataStore';
+import type { PluginManager } from '../manager/pluginManager';
+import type {
+  BotPlugin,
+  PluginGroupDismantledEvent,
+  PluginGroupDismantleSource,
+  PluginGroupScopeCoveredEvent,
+  PluginJobEvent,
+  PluginMessageEvent,
+  PluginParticipantChangeEvent,
+  PluginPrivateMessageRoute,
+  PluginPrivatePollVoteRoute,
+  PluginPollVotePluginEvent,
+  PluginRuntimeHooks
+} from '../types';
+import type { PluginAction } from './pluginActionTypes';
+import { PluginActionExecutor } from './pluginActionExecutor';
+import { MemoryPluginEphemeralStore, type PluginEphemeralStore } from './pluginEphemeralStore';
+import type { PluginMediaStore } from './pluginMediaStore';
+import type { PluginDatabaseRegistry } from './pluginDatabase';
+import { PluginScopeResolver, type ResolvedPluginScope } from './pluginScopeResolver';
+import type { PluginChatArchiveExportInput, PluginPermissionExplanation, PluginRuntimeContext } from './pluginRuntimeContext';
+import type { FlowEngine } from '../../../adminBot/flows/flowEngine';
+import type { CommandRouter } from '../../../adminBot/router/commandRouter';
+import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from './pluginCommandExecution';
+import type {
+  AssistantChatSurface,
+  AssistantConversationContext,
+  AssistantHelpSnapshot,
+  AssistantInvocationKind,
+  AssistantPlatformContext,
+  AssistantRunRegistry,
+  AssistantTool
+} from '../../nlAssistant';
+import type { DismantleManagedGroupResult } from '../../governance/groups/groupLifecycle';
+import type { CurrentManagedGroupMembershipMode } from '../../governance/authz/accessPlanes';
+import {
+  pluginParticipantIdentity,
+  resolvePluginParticipantIdentities
+} from './pluginParticipantIdentity';
+import { projectPluginPollVote } from './pluginPollVoteIdentity';
+
+type HookName = Exclude<
+  keyof PluginRuntimeHooks,
+  'resolvePrivateMessageRoute' | 'resolvePrivatePollVoteRoute' | 'onRuntimeReady' | 'onShutdown'
+>;
+
+interface DispatchScope {
+  scopeId: string;
+  groupId?: string | undefined;
+  groupWid?: string | undefined;
+  groupDisplayName?: string | undefined;
+  managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
+  directPrivateChatId?: string | undefined;
+}
+
+export interface PluginEventDispatcherDeps {
+  identityAccessFactory?: ((pluginId: string) => import('../../../../packages/plugin-sdk/src/identity-access').PluginIdentityAccess) | undefined;
+  plugins: BotPlugin[];
+  config: AppConfig;
+  pluginManager: PluginManager;
+  actionExecutor: PluginActionExecutor;
+  scopeResolver: PluginScopeResolver;
+  logger: Logger;
+  audit: AuditLogger;
+  queue: BotJobQueue;
+  i18n: I18nService;
+  flowEngine?: FlowEngine | undefined;
+  executeCommand?: ((input: PluginCommandExecutionInput) => Promise<PluginCommandExecutionResult>) | undefined;
+  commandInventory?: (() => ReturnType<CommandRouter['listCommands']>) | undefined;
+  assistantHelpSnapshotFor?: ((input: {
+    message: NormalizedMessage;
+    actor: MessageActor;
+    scopeId: string;
+    groupId?: string | undefined;
+    groupWid?: string | undefined;
+    surface: AssistantChatSurface;
+  }) => Promise<AssistantHelpSnapshot | undefined>) | undefined;
+  assistantPlatformContext?: (() => Promise<AssistantPlatformContext>) | undefined;
+  assistantTools?: AssistantTool[] | undefined;
+  assistantRunRegistry?: AssistantRunRegistry | undefined;
+  resolveAssistantQuoteThread?: ((input: {
+    scopeId: string;
+    message: NormalizedMessage;
+    actor: MessageActor;
+    question: string;
+  }) => Promise<AssistantConversationContext | undefined>) | undefined;
+  resolveAssistantAmbientConversation?: NonNullable<
+    PluginRuntimeContext['resolveAssistantAmbientConversation']
+  > | undefined;
+  rememberAssistantQuoteThreadMessage?: ((input: {
+    scopeId: string;
+    message: NormalizedMessage;
+    role: 'user' | 'assistant';
+    actor?: MessageActor | undefined;
+    text?: string | undefined;
+    source: string;
+    invocation?: AssistantInvocationKind | undefined;
+    chatSurface?: AssistantChatSurface | undefined;
+    storeText?: boolean | undefined;
+  }) => Promise<void>) | undefined;
+  sendAssistantStatusText?: NonNullable<PluginRuntimeContext['sendAssistantStatusText']> | undefined;
+  sendText?: NonNullable<PluginRuntimeContext['sendText']> | undefined;
+  sendMedia?: NonNullable<PluginRuntimeContext['sendMedia']> | undefined;
+  pinMessage?: NonNullable<PluginRuntimeContext['pinMessage']> | undefined;
+  unpinMessage?: NonNullable<PluginRuntimeContext['unpinMessage']> | undefined;
+  editMessage?: NonNullable<PluginRuntimeContext['editMessage']> | undefined;
+  deleteMessage?: NonNullable<PluginRuntimeContext['deleteMessage']> | undefined;
+  setGroupSubject?: NonNullable<PluginRuntimeContext['setGroupSubject']> | undefined;
+  dataStoreFactory?: ((pluginId: string) => PluginDataStore) | undefined;
+  ephemeralStoreFactory?: ((pluginId: string) => PluginEphemeralStore) | undefined;
+  mediaStoreFactory?: ((pluginId: string) => PluginMediaStore) | undefined;
+  databaseRegistryFactory?: ((plugin: BotPlugin) => PluginDatabaseRegistry | undefined) | undefined;
+  services?: PluginServiceRegistryProvider | undefined;
+  botCapabilitiesFor?: ((groupWid: string) => Promise<GroupCapabilities | undefined>) | undefined;
+  getGroupParticipants?: NonNullable<PluginRuntimeContext['getGroupParticipants']> | undefined;
+  getUserProfileNames?: NonNullable<PluginRuntimeContext['getUserProfileNames']> | undefined;
+  getAuthoritativeGroupParticipantSnapshot?: NonNullable<
+    PluginRuntimeContext['getAuthoritativeGroupParticipantSnapshot']
+  > | undefined;
+  getCurrentBotWid?: NonNullable<PluginRuntimeContext['getCurrentBotWid']> | undefined;
+  transportProviderReady?: NonNullable<PluginRuntimeContext['transportProviderReady']> | undefined;
+  isKnownContact?: NonNullable<PluginRuntimeContext['isKnownContact']> | undefined;
+  pollVoteReadbackFor?: ((
+    pollWaMsgId: string,
+    options?: PollVoteReadbackOptions
+  ) => Promise<PollVoteReadback>) | undefined;
+  releasePollSendReceipt?: ((
+    chatId: string,
+    idempotencyKey: string,
+    historyHoldOwner: string
+  ) => Promise<boolean>) | undefined;
+  resolveIdentityAddress: (wid: string) => Promise<StableIdentityAddressResolution>;
+  resolveStableIdentityById?: NonNullable<PluginRuntimeContext['resolveStableIdentityById']> | undefined;
+  communityGroupWidForScope?: ((scopeId: string) => Promise<string | undefined>) | undefined;
+  communityAnnouncementGroupWidForScope?: ((scopeId: string) => Promise<string | undefined>) | undefined;
+  resolveCommunitySuggestionTarget?: NonNullable<
+    PluginRuntimeContext['resolveCommunitySuggestionTarget']
+  > | undefined;
+  listCommunityGroupSuggestions?: ((
+    communityJid: string,
+    joinedSubgroupHintJid: string
+  ) => Promise<CommunityGroupSuggestion[]>) | undefined;
+  rejectCommunityGroupSuggestion?: ((
+    suggestion: CommunityGroupSuggestion,
+    joinedSubgroupHintJid: string
+  ) => Promise<CommunityGroupSuggestionRejectionResult>) | undefined;
+  communityParentGroupWidForGroup?: NonNullable<PluginRuntimeContext['communityParentGroupWidForGroup']> | undefined;
+  isCommunityChildGroup?: NonNullable<PluginRuntimeContext['isCommunityChildGroup']> | undefined;
+  coveredGroupsForScope?: NonNullable<PluginRuntimeContext['coveredGroupsForScope']> | undefined;
+  currentMemberIdentityIdsForScope?: NonNullable<PluginRuntimeContext['currentMemberIdentityIdsForScope']> | undefined;
+  getGroupInviteCode?: NonNullable<PluginRuntimeContext['getGroupInviteCode']> | undefined;
+  exportChatArchive?: ((input: PluginChatArchiveExportInput) => Promise<ChatArchiveExportDocument>) | undefined;
+  exportChatArchiveSet?: ((input: PluginChatArchiveExportInput) => Promise<ChatArchiveExportDocumentSet>) | undefined;
+  ensureChatArchivePolicyForScope?: ((scopeId: string) => Promise<ChatArchivePolicy>) | undefined;
+  createGroup?: ((input: {
+    title: string;
+    participantWids: string[];
+    autoSendInviteV4?: boolean | undefined;
+  }) => Promise<CreatedGroup>) | undefined;
+  registerManagedGroup?: ((input: {
+    scopeId: string;
+    chatId: string;
+    displayName?: string | undefined;
+  }) => Promise<void>) | undefined;
+  detachManagedGroup?: ((input: {
+    scopeId: string;
+    chatId: string;
+  }) => Promise<void>) | undefined;
+  removeParticipant?: ((chatId: string, participantWid: string) => Promise<void>) | undefined;
+  leaveGroup?: ((chatId: string) => Promise<void>) | undefined;
+  dismantleManagedGroup?: NonNullable<PluginRuntimeContext['dismantleManagedGroup']> | undefined;
+  explainPermission?: ((input: {
+    actorIdentityId: string;
+    action: string;
+    scopeId: string;
+    pluginId?: string | undefined;
+    groupId?: string | undefined;
+    groupWid?: string | undefined;
+    requiresCurrentManagedGroupMembership?: boolean | undefined;
+    currentManagedGroupMembershipMode?: CurrentManagedGroupMembershipMode | undefined;
+    allowCurrentManagedGroupMember?: boolean | undefined;
+  }) => Promise<PluginPermissionExplanation>) | undefined;
+}
+
+export interface DispatchPluginMessageInput {
+  message: NormalizedMessage;
+  actorWid: string;
+  isCommandLike: boolean;
+  mentionsBot: boolean;
+  isQuoteReplyToBot?: boolean | undefined;
+  botIdentityId?: string | undefined;
+  receivedAt?: Date | undefined;
+}
+
+export interface DispatchPluginParticipantChangeInput {
+  event: NormalizedParticipantChangeEvent;
+  botIdentityIds: string[];
+  receivedAt?: Date | undefined;
+}
+
+export interface DispatchGroupScopeCoveredInput {
+  scopeId: string;
+  groupId: string;
+  groupWid: string;
+  groupDisplayName?: string | undefined;
+  managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
+  source: 'community-inheritance';
+  communityGroupWid?: string | undefined;
+  linkedParentChatId?: string | undefined;
+  previousEnrollmentStatus?: string | undefined;
+  newEnrollmentStatus?: string | undefined;
+  previousManagementMode?: string | undefined;
+  newManagementMode?: string | undefined;
+  receivedAt?: Date | undefined;
+}
+
+export interface DispatchPluginPollVoteInput {
+  vote: PollVoteUpdate;
+  receivedAt?: Date | undefined;
+}
+
+export interface DispatchPluginJobInput {
+  pluginId: string;
+  jobName: string;
+  payload: unknown;
+  scopeId?: string | undefined;
+  groupId?: string | undefined;
+  groupWid?: string | undefined;
+  runAt?: Date | undefined;
+  receivedAt?: Date | undefined;
+}
+
+export interface DispatchGroupDismantledInput {
+  result: DismantleManagedGroupResult;
+  source?: PluginGroupDismantleSource | undefined;
+  receivedAt?: Date | undefined;
+}
+
+export class PluginEventDispatcher {
+  private readonly hooks = new Map<string, PluginRuntimeHooks>();
+  private initialized = false;
+  private acceptingDispatches = true;
+  private activeDispatches = 0;
+  private readonly dispatchDrainWaiters = new Set<() => void>();
+  private shutdownPromise: Promise<void> | undefined;
+  private readonly readyIdentityByPlugin = new Map<string, string>();
+
+  constructor(private readonly deps: PluginEventDispatcherDeps) {}
+
+  async initialize(): Promise<void> {
+    if (this.initialized) {
+      return;
+    }
+    this.initialized = true;
+    for (const plugin of this.deps.plugins) {
+      try {
+        const context = this.runtimeContext(plugin);
+        this.hooks.set(plugin.manifest.pluginId, plugin.registerHooks?.(context) ?? {});
+      } catch (error) {
+        this.deps.logger.error({ error, pluginId: plugin.manifest.pluginId }, 'Plugin hook registration failed');
+        await this.deps.audit.record({
+          action: 'plugin.hook.failed',
+          targetJson: {
+            pluginId: plugin.manifest.pluginId,
+            hook: 'registerHooks'
+          },
+          metadataJson: {
+            reason: error instanceof Error ? error.message : String(error)
+          }
+        });
+      }
+    }
+  }
+
+  async dispatchRuntimeReady(input: { botIdentityId: string; startupBeforeWorker: boolean }): Promise<void> {
+    if (!this.acceptingDispatches) return;
+    this.activeDispatches += 1;
+    try {
+      await this.initialize();
+      for (const [pluginId, hooks] of this.hooks) {
+        if (!this.acceptingDispatches) return;
+        if (!hooks.onRuntimeReady) continue;
+        try {
+          await hooks.onRuntimeReady({ ...input,
+            firstReadyForIdentity: this.readyIdentityByPlugin.get(pluginId) !== input.botIdentityId });
+          this.readyIdentityByPlugin.set(pluginId, input.botIdentityId);
+        } catch (error) {
+          this.deps.logger.error({ error, pluginId }, 'Plugin readiness recovery failed');
+          // Do not start workers while a plugin is reconciling interrupted work.
+          throw error;
+        }
+      }
+    } finally {
+      this.activeDispatches -= 1;
+      if (this.activeDispatches === 0) {
+        for (const resolve of this.dispatchDrainWaiters) resolve();
+        this.dispatchDrainWaiters.clear();
+      }
+    }
+  }
+
+  shutdown(): Promise<void> {
+    this.shutdownPromise ??= this.performShutdown();
+    return this.shutdownPromise;
+  }
+
+  private async performShutdown(): Promise<void> {
+    this.acceptingDispatches = false;
+    if (this.activeDispatches > 0) {
+      await new Promise<void>((resolve) => this.dispatchDrainWaiters.add(resolve));
+    }
+    const results = await Promise.allSettled(
+      [...this.hooks.entries()].map(async ([pluginId, hooks]) => {
+        try {
+          await hooks.onShutdown?.();
+        } catch (error) {
+          this.deps.logger.error({ error, pluginId }, 'Plugin shutdown hook failed');
+          throw error;
+        }
+      })
+    );
+    const failures = results
+      .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
+      .map((result) => result.reason);
+    if (failures.length > 0) {
+      throw new AggregateError(failures, 'One or more plugin shutdown hooks failed.');
+    }
+  }
+
+  runtimeContextForPlugin(pluginId: string): PluginRuntimeContext {
+    const plugin = this.deps.plugins.find((candidate) => candidate.manifest.pluginId === pluginId);
+    if (!plugin) {
+      throw new Error(`Plugin is not loaded in this runtime: ${pluginId}`);
+    }
+    return this.runtimeContext(plugin);
+  }
+
+  async dispatchMessage(input: DispatchPluginMessageInput): Promise<void> {
+    const actor = await this.resolveMessageActor(input);
+    if (input.message.context === 'private') {
+      await this.dispatchPrivateMessage(input, actor);
+      return;
+    }
+    const scopes = await this.resolveGroupScopes(input.message.chatId);
+    await this.dispatchToPlugins({
+      subscription: 'message',
+      hookName: 'onMessage',
+      scopes,
+      actorIdentityId: actor.identityAddress!.identityId!,
+      sourceMessage: input.message,
+      buildEvent: (plugin, scope): PluginMessageEvent => ({
+        pluginId: plugin.manifest.pluginId,
+        scopeId: scope.scopeId,
+        ...(scope.groupId ? { groupId: scope.groupId } : {}),
+        ...(scope.groupWid ? { groupWid: scope.groupWid } : {}),
+        ...(scope.managementMode ? { managementMode: scope.managementMode } : {}),
+        receivedAt: input.receivedAt ?? new Date(),
+        message: input.message,
+        actor,
+        actorIdentityId: actor.identityAddress!.identityId!,
+        actorWid: actor.wid,
+        isCommandLike: input.isCommandLike,
+        mentionsBot: input.mentionsBot,
+        ...(input.isQuoteReplyToBot !== undefined ? { isQuoteReplyToBot: input.isQuoteReplyToBot } : {}),
+        ...(input.botIdentityId ? { botIdentityId: input.botIdentityId } : {})
+      })
+    });
+  }
+
+  private async dispatchPrivateMessage(input: DispatchPluginMessageInput, actor: MessageActor): Promise<void> {
+    await this.initialize();
+    const routeCandidates = this.deps.plugins.filter((plugin) => {
+      const hooks = this.hooks.get(plugin.manifest.pluginId);
+      return (plugin.manifest.eventSubscriptions ?? []).includes('private.message')
+        && typeof hooks?.resolvePrivateMessageRoute === 'function'
+        && typeof hooks.onMessage === 'function';
+    });
+    if (routeCandidates.length === 0) {
+      return;
+    }
+
+    const routed: Array<{ pluginId: string; scope: DispatchScope }> = [];
+    for (const plugin of routeCandidates) {
+      const pluginId = plugin.manifest.pluginId;
+      const resolveRoute = this.hooks.get(pluginId)?.resolvePrivateMessageRoute;
+      if (!resolveRoute) {
+        continue;
+      }
+      try {
+        const route = await resolveRoute({
+          pluginId,
+          chatId: input.message.chatId,
+          actorIdentityId: actor.identityAddress!.identityId!,
+          receivedAt: input.receivedAt ?? new Date()
+        });
+        if (!route) {
+          continue;
+        }
+        const scope = await this.resolvePrivateMessageRoute(route, input.message.chatId);
+        if (!scope) {
+          this.deps.logger.warn({
+            pluginId,
+            scopeId: route.scopeId,
+            groupId: 'groupId' in route ? route.groupId : undefined,
+            groupWid: 'groupWid' in route ? route.groupWid : undefined,
+            privateChatId: 'privateChatId' in route ? route.privateChatId : undefined
+          }, 'Ignoring invalid private plugin message route');
+          continue;
+        }
+        routed.push({ pluginId, scope });
+      } catch (error) {
+        this.deps.logger.error({ error, pluginId, hook: 'resolvePrivateMessageRoute' }, 'Plugin hook failed');
+        await this.deps.audit.record({
+          action: 'plugin.hook.failed',
+          targetJson: {
+            pluginId,
+            hook: 'resolvePrivateMessageRoute',
+            subscription: 'private.message'
+          },
+          metadataJson: {
+            reason: error instanceof Error ? error.message : String(error)
+          }
+        });
+      }
+    }
+
+    if (routed.length !== 1) {
+      if (routed.length > 1) {
+        this.deps.logger.warn({
+          chatId: input.message.chatId,
+          pluginIds: routed.map((candidate) => candidate.pluginId)
+        }, 'Ignoring private plugin message with ambiguous persisted routes');
+      }
+      return;
+    }
+
+    const owner = routed[0]!;
+    await this.dispatchToPlugins({
+      subscription: 'private.message',
+      hookName: 'onMessage',
+      scopes: [owner.scope],
+      targetPluginId: owner.pluginId,
+      actorIdentityId: actor.identityAddress!.identityId!,
+      sourceMessage: input.message,
+      buildEvent: (plugin, scope): PluginMessageEvent => ({
+        pluginId: plugin.manifest.pluginId,
+        scopeId: scope.scopeId,
+        ...(scope.groupId ? { groupId: scope.groupId } : {}),
+        ...(scope.groupWid ? { groupWid: scope.groupWid } : {}),
+        ...(scope.managementMode ? { managementMode: scope.managementMode } : {}),
+        receivedAt: input.receivedAt ?? new Date(),
+        message: input.message,
+        actor,
+        actorIdentityId: actor.identityAddress!.identityId!,
+        actorWid: actor.wid,
+        isCommandLike: input.isCommandLike,
+        mentionsBot: input.mentionsBot,
+        ...(input.isQuoteReplyToBot !== undefined ? { isQuoteReplyToBot: input.isQuoteReplyToBot } : {}),
+        ...(input.botIdentityId ? { botIdentityId: input.botIdentityId } : {})
+      })
+    });
+  }
+
+  private async resolveMessageActor(input: DispatchPluginMessageInput): Promise<MessageActor> {
+    const identityAddress = await this.deps.resolveIdentityAddress(input.actorWid);
+    return {
+      wid: identityAddress.canonicalWid,
+      identityAddress,
+      fromMe: input.message.fromMe
+    };
+  }
+
+  async dispatchParticipantChange(input: DispatchPluginParticipantChangeInput): Promise<void> {
+    const identityBySourceWid = new Map<string, Promise<StableIdentityAddressResolution>>();
+    const resolveIdentityOnce = (wid: string): Promise<StableIdentityAddressResolution> => {
+      const sourceWid = wid.trim();
+      const existing = identityBySourceWid.get(sourceWid);
+      if (existing) return existing;
+      const resolution = this.deps.resolveIdentityAddress(sourceWid);
+      identityBySourceWid.set(sourceWid, resolution);
+      return resolution;
+    };
+    const [actorIdentity, affectedIdentities] = await Promise.all([
+      input.event.actorWid
+        ? resolveIdentityOnce(input.event.actorWid).then(pluginParticipantIdentity)
+        : undefined,
+      resolvePluginParticipantIdentities(input.event.affectedWids, resolveIdentityOnce)
+    ]);
+    const receivedAt = input.receivedAt ?? new Date();
+    const occurredAt = Number.isFinite(input.event.timestamp.getTime())
+      ? input.event.timestamp
+      : receivedAt;
+    const botIdentityIds = [...new Set(input.botIdentityIds.map((identityId) => identityId.trim()).filter(Boolean))];
+    const scopes = await this.resolveGroupScopes(input.event.chatId);
+    await this.dispatchToPlugins({
+      subscription: 'participant.change',
+      hookName: 'onParticipantChange',
+      scopes,
+      ...(actorIdentity ? { actorIdentityId: actorIdentity.identityId } : {}),
+      buildEvent: (plugin, scope): PluginParticipantChangeEvent => ({
+        pluginId: plugin.manifest.pluginId,
+        scopeId: scope.scopeId,
+        ...(scope.groupId ? { groupId: scope.groupId } : {}),
+        ...(scope.groupWid ? { groupWid: scope.groupWid } : {}),
+        ...(scope.groupDisplayName ? { groupDisplayName: scope.groupDisplayName } : {}),
+        ...(scope.managementMode ? { managementMode: scope.managementMode } : {}),
+        receivedAt,
+        eventId: input.event.id,
+        chatId: input.event.chatId,
+        occurredAt,
+        ...(actorIdentity ? { actorIdentity } : {}),
+        affectedIdentities,
+        botIdentityIds,
+        action: input.event.action
+      })
+    });
+  }
+
+  async dispatchGroupScopeCovered(input: DispatchGroupScopeCoveredInput): Promise<void> {
+    const scope: DispatchScope = {
+      scopeId: input.scopeId,
+      groupId: input.groupId,
+      groupWid: input.groupWid,
+      ...(input.groupDisplayName ? { groupDisplayName: input.groupDisplayName } : {}),
+      ...(input.managementMode ? { managementMode: input.managementMode } : {})
+    };
+    await this.dispatchToPlugins({
+      subscription: 'group.scope.covered',
+      hookName: 'onGroupScopeCovered',
+      scopes: [scope],
+      buildEvent: (plugin): PluginGroupScopeCoveredEvent => ({
+        pluginId: plugin.manifest.pluginId,
+        scopeId: input.scopeId,
+        groupId: input.groupId,
+        groupWid: input.groupWid,
+        ...(input.managementMode ? { managementMode: input.managementMode } : {}),
+        receivedAt: input.receivedAt ?? new Date(),
+        chatId: input.groupWid,
+        ...(input.groupDisplayName ? { groupDisplayName: input.groupDisplayName } : {}),
+        source: input.source,
+        ...(input.communityGroupWid ? { communityGroupWid: input.communityGroupWid } : {}),
+        ...(input.linkedParentChatId ? { linkedParentChatId: input.linkedParentChatId } : {}),
+        ...(input.previousEnrollmentStatus ? { previousEnrollmentStatus: input.previousEnrollmentStatus } : {}),
+        ...(input.newEnrollmentStatus ? { newEnrollmentStatus: input.newEnrollmentStatus } : {}),
+        ...(input.previousManagementMode ? { previousManagementMode: input.previousManagementMode } : {}),
+        ...(input.newManagementMode ? { newManagementMode: input.newManagementMode } : {})
+      })
+    });
+  }
+
+  async dispatchPollVote(input: DispatchPluginPollVoteInput): Promise<void> {
+    const voterIdentity = await this.deps.resolveIdentityAddress(input.vote.voterWid);
+    const pollChatId = input.vote.pollChatId?.trim();
+    if (!pollChatId) {
+      return;
+    }
+    if (!pollChatId.toLowerCase().endsWith('@g.us')) {
+      const pollChatIdentity = await this.deps.resolveIdentityAddress(pollChatId);
+      if (pollChatIdentity.identityId !== voterIdentity.identityId) {
+        this.deps.logger.warn({
+          pollWaMsgId: input.vote.pollWaMsgId,
+          voterIdentityId: voterIdentity.identityId,
+          pollChatIdentityId: pollChatIdentity.identityId
+        }, 'Ignoring private poll vote whose chat does not belong to the voter');
+        return;
+      }
+      await this.dispatchPrivatePollVote(input, voterIdentity);
+      return;
+    }
+    const scopes = await this.resolveGroupScopes(pollChatId);
+    if (scopes.length === 0) {
+      return;
+    }
+    await this.dispatchToPlugins({
+      subscription: 'poll.vote',
+      hookName: 'onPollVote',
+      scopes,
+      actorIdentityId: voterIdentity.identityId,
+      buildEvent: (plugin, scope): PluginPollVotePluginEvent => ({
+        pluginId: plugin.manifest.pluginId,
+        scopeId: scope.scopeId,
+        ...(scope.groupId ? { groupId: scope.groupId } : {}),
+        ...(scope.groupWid ? { groupWid: scope.groupWid } : {}),
+        ...(scope.managementMode ? { managementMode: scope.managementMode } : {}),
+        receivedAt: input.receivedAt ?? new Date(),
+        vote: projectPluginPollVote(input.vote, voterIdentity)
+      })
+    });
+  }
+
+  private async dispatchPrivatePollVote(
+    input: DispatchPluginPollVoteInput,
+    voterIdentity: StableIdentityAddressResolution
+  ): Promise<void> {
+    await this.initialize();
+    const routeCandidates = this.deps.plugins.filter((plugin) => {
+      const hooks = this.hooks.get(plugin.manifest.pluginId);
+      return (plugin.manifest.eventSubscriptions ?? []).includes('poll.vote')
+        && typeof hooks?.resolvePrivatePollVoteRoute === 'function'
+        && typeof hooks.onPollVote === 'function';
+    });
+    if (routeCandidates.length === 0) {
+      return;
+    }
+
+    const routed: Array<{ pluginId: string; scope: DispatchScope }> = [];
+    for (const plugin of routeCandidates) {
+      const pluginId = plugin.manifest.pluginId;
+      const resolveRoute = this.hooks.get(pluginId)?.resolvePrivatePollVoteRoute;
+      if (!resolveRoute) {
+        continue;
+      }
+      try {
+        const route = await resolveRoute({
+          pluginId,
+          pollWaMsgId: input.vote.pollWaMsgId,
+          voterIdentityId: voterIdentity.identityId,
+          receivedAt: input.receivedAt ?? new Date()
+        });
+        if (!route) {
+          continue;
+        }
+        const scope = await this.resolveOwnedGroupRoute(route);
+        if (!scope) {
+          this.deps.logger.warn({
+            pluginId,
+            scopeId: route.scopeId,
+            groupId: route.groupId,
+            groupWid: route.groupWid
+          }, 'Ignoring invalid private plugin poll-vote route');
+          continue;
+        }
+        routed.push({ pluginId, scope });
+      } catch (error) {
+        this.deps.logger.error({ error, pluginId, hook: 'resolvePrivatePollVoteRoute' }, 'Plugin hook failed');
+        await this.deps.audit.record({
+          actorIdentityId: voterIdentity.identityId,
+          action: 'plugin.hook.failed',
+          targetJson: {
+            pluginId,
+            hook: 'resolvePrivatePollVoteRoute',
+            subscription: 'poll.vote'
+          },
+          metadataJson: {
+            reason: error instanceof Error ? error.message : String(error)
+          }
+        });
+      }
+    }
+
+    if (routed.length !== 1) {
+      if (routed.length > 1) {
+        this.deps.logger.warn({
+          pollWaMsgId: input.vote.pollWaMsgId,
+          pluginIds: routed.map((candidate) => candidate.pluginId)
+        }, 'Ignoring private poll vote with ambiguous persisted routes');
+      }
+      return;
+    }
+
+    const owner = routed[0]!;
+    await this.dispatchToPlugins({
+      subscription: 'poll.vote',
+      hookName: 'onPollVote',
+      scopes: [owner.scope],
+      targetPluginId: owner.pluginId,
+      actorIdentityId: voterIdentity.identityId,
+      buildEvent: (plugin, scope): PluginPollVotePluginEvent => ({
+        pluginId: plugin.manifest.pluginId,
+        scopeId: scope.scopeId,
+        ...(scope.groupId ? { groupId: scope.groupId } : {}),
+        ...(scope.groupWid ? { groupWid: scope.groupWid } : {}),
+        ...(scope.managementMode ? { managementMode: scope.managementMode } : {}),
+        receivedAt: input.receivedAt ?? new Date(),
+        vote: projectPluginPollVote(input.vote, voterIdentity)
+      })
+    });
+  }
+
+  async dispatchPluginJob(input: DispatchPluginJobInput): Promise<void> {
+    const scopes = await this.resolveJobScopes(input);
+    await this.dispatchToPlugins({
+      subscription: 'plugin.job',
+      hookName: 'onPluginJob',
+      scopes,
+      targetPluginId: input.pluginId,
+      targetJobName: input.jobName,
+      throwOnHookError: true,
+      buildEvent: (plugin, scope): PluginJobEvent => ({
+        pluginId: plugin.manifest.pluginId,
+        scopeId: scope.scopeId,
+        ...(scope.groupId ? { groupId: scope.groupId } : {}),
+        ...(scope.groupWid ? { groupWid: scope.groupWid } : {}),
+        ...(scope.managementMode ? { managementMode: scope.managementMode } : {}),
+        receivedAt: input.receivedAt ?? new Date(),
+        jobName: input.jobName,
+        payload: input.payload,
+        runAt: input.runAt ?? new Date()
+      })
+    });
+  }
+
+  async dispatchGroupDismantled(input: DispatchGroupDismantledInput): Promise<void> {
+    const receivedAt = input.receivedAt ?? new Date();
+    for (const result of flattenDismantleResults(input.result)) {
+      const scopes = await this.resolveGroupLifecycleScopes(result.chatId);
+      await this.dispatchToPlugins({
+        subscription: 'group.dismantled',
+        hookName: 'onGroupDismantled',
+        scopes,
+        buildEvent: (plugin, scope): PluginGroupDismantledEvent => ({
+          pluginId: plugin.manifest.pluginId,
+          scopeId: scope.scopeId,
+          ...(scope.groupId ? { groupId: scope.groupId } : {}),
+          ...(scope.groupWid ? { groupWid: scope.groupWid } : {}),
+          ...(scope.managementMode ? { managementMode: scope.managementMode } : {}),
+          receivedAt,
+          chatId: result.chatId,
+          result,
+          ...(input.source ? { source: input.source } : {})
+        })
+      });
+    }
+  }
+
+  private async dispatchToPlugins<Event>(input: {
+    subscription: PluginEventSubscription;
+    hookName: HookName;
+    scopes: DispatchScope[];
+    actorIdentityId?: string | undefined;
+    targetPluginId?: string | undefined;
+    targetJobName?: string | undefined;
+    throwOnHookError?: boolean | undefined;
+    sourceMessage?: NormalizedMessage | undefined;
+    buildEvent(plugin: BotPlugin, scope: DispatchScope): Event;
+  }): Promise<void> {
+    if (!this.acceptingDispatches) {
+      return;
+    }
+    this.activeDispatches += 1;
+    try {
+      await this.initialize();
+    const candidatePlugins = this.deps.plugins.filter((plugin) => {
+      const pluginId = plugin.manifest.pluginId;
+      if (input.targetPluginId && pluginId !== input.targetPluginId) {
+        return false;
+      }
+      if (!(plugin.manifest.eventSubscriptions ?? []).includes(input.subscription)) {
+        return false;
+      }
+      if (
+        input.subscription === 'plugin.job'
+        && (
+          typeof input.targetJobName !== 'string'
+          || !plugin.manifest.backgroundJobs.includes(input.targetJobName)
+        )
+      ) {
+        return false;
+      }
+      const hook = this.hooks.get(pluginId)?.[input.hookName];
+      return typeof hook === 'function';
+    });
+    if (candidatePlugins.length === 0 || input.scopes.length === 0) {
+      return;
+    }
+    const dispatchConfigs = await this.deps.pluginManager.resolveDispatchConfigs({
+      pluginIds: candidatePlugins.map((plugin) => plugin.manifest.pluginId),
+      scopeIds: input.scopes.map((scope) => scope.scopeId),
+      clockContexts: new Map(input.scopes.map((scope) => [scope.scopeId, { scopeId: scope.scopeId, groupWid: scope.groupWid }]))
+    });
+      for (const scope of input.scopes) {
+      for (const plugin of candidatePlugins) {
+        const pluginId = plugin.manifest.pluginId;
+        const configResolution = dispatchConfigs.get(scope.scopeId)?.get(pluginId);
+        const installedJobDispatch = input.subscription === 'plugin.job'
+          && input.targetPluginId === pluginId
+          && plugin.manifest.backgroundJobAvailability === 'installed'
+          && typeof input.targetJobName === 'string'
+          && plugin.manifest.backgroundJobs.includes(input.targetJobName);
+        const handlerAuthorizedDirectPrivateDispatch = input.subscription === 'private.message'
+          && input.targetPluginId === pluginId
+          && Boolean(scope.directPrivateChatId);
+        if (!configResolution && !installedJobDispatch && !handlerAuthorizedDirectPrivateDispatch) {
+          continue;
+        }
+        const hooks = this.hooks.get(pluginId);
+        const hook = hooks?.[input.hookName];
+        if (typeof hook !== 'function') {
+          continue;
+        }
+        try {
+          if (configResolution?.kind === 'invalid-config') {
+            throw configResolution.error;
+          }
+          const clockContext = { scopeId: scope.scopeId, groupWid: scope.groupWid };
+          const invokeHook = async () => withScopeClockContext(clockContext, () => hook(input.buildEvent(plugin, scope) as never));
+          const hookResult = installedJobDispatch
+            && input.targetJobName
+            && this.deps.services?.runWithInstalledJob
+            ? await this.deps.services.runWithInstalledJob(pluginId, input.targetJobName, invokeHook)
+            : await invokeHook();
+          const actions = normalizeActions(hookResult);
+          await withScopeClockContext(clockContext, () => this.deps.actionExecutor.executeMany({
+            pluginId,
+            manifest: plugin.manifest,
+            scopeId: scope.scopeId,
+            ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
+            ...(scope.groupId ? { groupId: scope.groupId } : {}),
+            ...(scope.groupWid ? { groupWid: scope.groupWid } : {}),
+            ...(scope.managementMode ? { managementMode: scope.managementMode } : {}),
+            ...(input.sourceMessage ? { sourceMessage: input.sourceMessage } : {}),
+            actions
+          }));
+        } catch (error) {
+          this.deps.logger.error({ error, pluginId, hook: input.hookName }, 'Plugin hook failed');
+          await this.deps.audit.record({
+            ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
+            scopeId: scope.scopeId,
+            ...(scope.groupId ? { groupId: scope.groupId } : {}),
+            action: 'plugin.hook.failed',
+            targetJson: {
+              pluginId,
+              hook: input.hookName,
+              subscription: input.subscription
+            },
+            metadataJson: {
+              reason: error instanceof Error ? error.message : String(error)
+            }
+          });
+          if (input.throwOnHookError) {
+            throw error;
+          }
+        }
+      }
+      }
+    } finally {
+      this.activeDispatches -= 1;
+      if (this.activeDispatches === 0) {
+        for (const resolve of this.dispatchDrainWaiters) {
+          resolve();
+        }
+        this.dispatchDrainWaiters.clear();
+      }
+    }
+  }
+
+  private async resolveGroupScopes(groupWid: string): Promise<DispatchScope[]> {
+    const scopes = await this.deps.scopeResolver.resolveGroupScopes(groupWid);
+    if (scopes.length === 0) {
+      this.deps.logger.debug({ groupWid }, 'Skipping plugin event for unmanaged group');
+    }
+    return scopes.map(toDispatchScope);
+  }
+
+  private async resolveGroupLifecycleScopes(groupWid: string): Promise<DispatchScope[]> {
+    const scopes = await this.deps.scopeResolver.resolveGroupLifecycleScopes(groupWid);
+    if (scopes.length === 0) {
+      this.deps.logger.debug({ groupWid }, 'Skipping plugin group lifecycle event for unmanaged group');
+    }
+    return scopes.map(toDispatchScope);
+  }
+
+  private async resolvePrivateMessageRoute(
+    route: PluginPrivateMessageRoute,
+    observedChatId: string
+  ): Promise<DispatchScope | undefined> {
+    if ('privateChatId' in route) {
+      const scopeId = route.scopeId.trim();
+      const privateChatId = route.privateChatId.trim().toLowerCase();
+      if (
+        !scopeId.startsWith('direct:')
+        || scopeId.length <= 'direct:'.length
+        || !privateChatId
+        || privateChatId.endsWith('@g.us')
+        || privateChatId !== observedChatId.trim().toLowerCase()
+      ) {
+        return undefined;
+      }
+      return { scopeId, directPrivateChatId: privateChatId };
+    }
+    return this.resolveOwnedGroupRoute(route);
+  }
+
+  private async resolveOwnedGroupRoute(
+    route: Extract<PluginPrivateMessageRoute, { groupWid: string }> | PluginPrivatePollVoteRoute
+  ): Promise<DispatchScope | undefined> {
+    const scopeId = route.scopeId.trim();
+    const groupWid = route.groupWid.trim().toLowerCase();
+    const groupId = route.groupId?.trim();
+    if (!scopeId || !groupWid.endsWith('@g.us') || (route.groupId !== undefined && !groupId)) {
+      return undefined;
+    }
+    const scopes = await this.deps.scopeResolver.resolveGroupScopes(groupWid).catch(() => []);
+    const resolved = scopes.find((scope) =>
+      scope.scopeId === scopeId && (!groupId || scope.groupId === groupId)
+    );
+    return resolved ? toDispatchScope(resolved) : undefined;
+  }
+
+  private async resolveJobScopes(input: DispatchPluginJobInput): Promise<DispatchScope[]> {
+    if (input.scopeId) {
+      const resolved = await this.deps.scopeResolver.resolveScope(input.scopeId);
+      return [{
+        scopeId: input.scopeId,
+        groupId: input.groupId ?? resolved?.groupId,
+        groupWid: input.groupWid ?? resolved?.groupWid,
+        managementMode: resolved?.managementMode
+      }];
+    }
+    if (input.groupWid) {
+      return this.resolveGroupScopes(input.groupWid);
+    }
+    return [];
+  }
+
+  private runtimeContext(plugin: BotPlugin) {
+    const pluginId = plugin.manifest.pluginId;
+    const databases = this.deps.databaseRegistryFactory?.(plugin);
+    const exportChatArchive = this.deps.exportChatArchive;
+    const exportChatArchiveSet = this.deps.exportChatArchiveSet;
+    return {
+      pluginId,
+      manifest: plugin.manifest,
+      config: this.deps.config,
+      logger: this.deps.logger.child({ pluginId }),
+      audit: this.deps.audit,
+      dataStore: this.deps.dataStoreFactory?.(pluginId) ?? new PrismaPluginDataStore(pluginId),
+      ephemeralStore: this.deps.ephemeralStoreFactory?.(pluginId) ?? new MemoryPluginEphemeralStore(pluginId),
+      ...(this.deps.mediaStoreFactory ? { mediaStore: this.deps.mediaStoreFactory(pluginId) } : {}),
+      ...(databases ? { databases } : {}),
+      ...(this.deps.services ? { services: this.deps.services.forPlugin(pluginId) } : {}),
+      queue: this.deps.queue,
+      enqueuePluginJob: (input: PluginJobInput) => enqueuePluginJob(this.deps.queue, { ...input, pluginId }),
+      ...(this.deps.identityAccessFactory ? { identityAccess: this.deps.identityAccessFactory(pluginId) } : {}),
+      i18n: this.deps.i18n,
+      ...(this.deps.flowEngine ? { flowEngine: this.deps.flowEngine } : {}),
+      ...(this.deps.executeCommand ? { executeCommand: this.deps.executeCommand } : {}),
+      ...(this.deps.commandInventory ? { commandInventory: this.deps.commandInventory } : {}),
+      ...(this.deps.assistantHelpSnapshotFor ? { assistantHelpSnapshotFor: this.deps.assistantHelpSnapshotFor } : {}),
+      ...(this.deps.assistantPlatformContext ? { assistantPlatformContext: this.deps.assistantPlatformContext } : {}),
+      ...(this.deps.assistantTools ? { assistantTools: this.deps.assistantTools } : {}),
+      ...(this.deps.assistantRunRegistry ? { assistantRunRegistry: this.deps.assistantRunRegistry } : {}),
+      ...(this.deps.resolveAssistantQuoteThread ? { resolveAssistantQuoteThread: this.deps.resolveAssistantQuoteThread } : {}),
+      ...(this.deps.resolveAssistantAmbientConversation ? { resolveAssistantAmbientConversation: this.deps.resolveAssistantAmbientConversation } : {}),
+      ...(this.deps.rememberAssistantQuoteThreadMessage ? { rememberAssistantQuoteThreadMessage: this.deps.rememberAssistantQuoteThreadMessage } : {}),
+      ...(this.deps.sendAssistantStatusText ? { sendAssistantStatusText: this.deps.sendAssistantStatusText } : {}),
+      ...(this.deps.sendText ? { sendText: this.deps.sendText } : {}),
+      ...(this.deps.sendMedia ? { sendMedia: this.deps.sendMedia } : {}),
+      ...(this.deps.pinMessage ? { pinMessage: this.deps.pinMessage } : {}),
+      ...(this.deps.unpinMessage ? { unpinMessage: this.deps.unpinMessage } : {}),
+      ...(this.deps.editMessage ? { editMessage: this.deps.editMessage } : {}),
+      ...(this.deps.deleteMessage ? { deleteMessage: this.deps.deleteMessage } : {}),
+      ...(this.deps.setGroupSubject ? { setGroupSubject: this.deps.setGroupSubject } : {}),
+      clockFor: (scopeId: string, context?: ScopeClockContext) => this.deps.pluginManager.clockFor(scopeId, context),
+      configFor: async (scopeId: string, actorIdentityId?: string | undefined) =>
+        (await this.deps.pluginManager.resolveConfig(pluginId, scopeId, actorIdentityId)).config,
+      enabledFor: (scopeId: string) => this.deps.pluginManager.isEnabled(pluginId, scopeId),
+      setConfig: async (scopeId: string, patch: Record<string, unknown>) => {
+        const current = (await this.deps.pluginManager.resolveConfig(pluginId, scopeId)).config;
+        await this.deps.pluginManager.configure(pluginId, scopeId, { ...current, ...patch });
+      },
+      catalog: {
+        listManifests: () => this.deps.plugins.map((candidate) => candidate.manifest),
+        enabledFor: (candidatePluginId: string, scopeId: string) =>
+          this.deps.pluginManager.isEnabled(candidatePluginId, scopeId),
+        configFor: async (candidatePluginId: string, scopeId: string, actorIdentityId?: string | undefined) =>
+          (await this.deps.pluginManager.resolveConfig(candidatePluginId, scopeId, actorIdentityId)).config
+      },
+      ...(this.deps.botCapabilitiesFor ? { botCapabilitiesFor: this.deps.botCapabilitiesFor } : {}),
+      ...(this.deps.getGroupParticipants ? { getGroupParticipants: this.deps.getGroupParticipants } : {}),
+      ...(this.deps.getUserProfileNames ? { getUserProfileNames: this.deps.getUserProfileNames } : {}),
+      ...(this.deps.getAuthoritativeGroupParticipantSnapshot
+        ? { getAuthoritativeGroupParticipantSnapshot: this.deps.getAuthoritativeGroupParticipantSnapshot }
+        : {}),
+      ...(this.deps.getCurrentBotWid ? { getCurrentBotWid: this.deps.getCurrentBotWid } : {}),
+      ...(this.deps.transportProviderReady
+        ? { transportProviderReady: this.deps.transportProviderReady }
+        : {}),
+      ...(this.deps.isKnownContact ? { isKnownContact: this.deps.isKnownContact } : {}),
+      ...(this.deps.pollVoteReadbackFor ? { pollVoteReadbackFor: this.deps.pollVoteReadbackFor } : {}),
+      ...(this.deps.releasePollSendReceipt
+        ? {
+            releasePollSendReceipt: (chatId: string, idempotencyKey: string) =>
+              this.deps.releasePollSendReceipt!(chatId, idempotencyKey, pluginId)
+          }
+        : {}),
+      resolveIdentityAddress: this.deps.resolveIdentityAddress,
+      ...(this.deps.resolveStableIdentityById
+        ? { resolveStableIdentityById: this.deps.resolveStableIdentityById }
+        : {}),
+      ...(this.deps.communityGroupWidForScope ? { communityGroupWidForScope: this.deps.communityGroupWidForScope } : {}),
+      ...(this.deps.communityAnnouncementGroupWidForScope ? { communityAnnouncementGroupWidForScope: this.deps.communityAnnouncementGroupWidForScope } : {}),
+      ...(this.deps.resolveCommunitySuggestionTarget
+        ? { resolveCommunitySuggestionTarget: this.deps.resolveCommunitySuggestionTarget }
+        : {}),
+      ...(this.deps.listCommunityGroupSuggestions
+        ? { listCommunityGroupSuggestions: this.deps.listCommunityGroupSuggestions }
+        : {}),
+      ...(this.deps.rejectCommunityGroupSuggestion
+        ? { rejectCommunityGroupSuggestion: this.deps.rejectCommunityGroupSuggestion }
+        : {}),
+      ...(this.deps.communityParentGroupWidForGroup ? { communityParentGroupWidForGroup: this.deps.communityParentGroupWidForGroup } : {}),
+      ...(this.deps.isCommunityChildGroup ? { isCommunityChildGroup: this.deps.isCommunityChildGroup } : {}),
+      listEnabledScopes: () => this.deps.pluginManager.listEnabledScopes(pluginId),
+      ...(this.deps.coveredGroupsForScope ? { coveredGroupsForScope: this.deps.coveredGroupsForScope } : {}),
+      ...(this.deps.currentMemberIdentityIdsForScope
+        ? { currentMemberIdentityIdsForScope: this.deps.currentMemberIdentityIdsForScope }
+        : {}),
+      ...(this.deps.getGroupInviteCode ? { getGroupInviteCode: this.deps.getGroupInviteCode } : {}),
+      ...(exportChatArchive ? {
+        exportChatArchive: async (input: PluginChatArchiveExportInput) => {
+          const scopes = await this.deps.scopeResolver.resolveGroupScopes(input.chatId);
+          if (!scopes.some((scope) => scope.scopeId === input.scopeId)) {
+            throw new Error(`Archived chat ${input.chatId} is not in plugin scope ${input.scopeId}`);
+          }
+          // Runtime plugins may choose the recipient, but the archive service remains
+          // authoritative for that recipient's access. Operator exports use a separate capability.
+          return exportChatArchive({ ...input, skipAuthorization: false });
+        }
+      } : {}),
+      ...(exportChatArchiveSet ? {
+        exportChatArchiveSet: async (input: PluginChatArchiveExportInput) => {
+          const scopes = await this.deps.scopeResolver.resolveGroupScopes(input.chatId);
+          if (!scopes.some((scope) => scope.scopeId === input.scopeId)) {
+            throw new Error(`Archived chat ${input.chatId} is not in plugin scope ${input.scopeId}`);
+          }
+          return exportChatArchiveSet({ ...input, skipAuthorization: false });
+        }
+      } : {}),
+      ...(this.deps.ensureChatArchivePolicyForScope ? { ensureChatArchivePolicyForScope: this.deps.ensureChatArchivePolicyForScope } : {}),
+      ...(this.deps.createGroup ? { createGroup: this.deps.createGroup } : {}),
+      ...(this.deps.registerManagedGroup ? { registerManagedGroup: this.deps.registerManagedGroup } : {}),
+      ...(this.deps.detachManagedGroup ? { detachManagedGroup: this.deps.detachManagedGroup } : {}),
+      ...(this.deps.removeParticipant ? { removeParticipant: this.deps.removeParticipant } : {}),
+      ...(this.deps.leaveGroup ? { leaveGroup: this.deps.leaveGroup } : {}),
+      ...(this.deps.dismantleManagedGroup ? { dismantleManagedGroup: this.deps.dismantleManagedGroup } : {}),
+      ...(this.deps.explainPermission ? { explainPermission: this.deps.explainPermission } : {})
+    };
+  }
+}
+
+function normalizeActions(actions: PluginAction[] | void): PluginAction[] {
+  return Array.isArray(actions) ? actions : [];
+}
+
+function flattenDismantleResults(result: DismantleManagedGroupResult): DismantleManagedGroupResult[] {
+  return [
+    ...(result.childResults ?? []).flatMap((child) => flattenDismantleResults(child)),
+    result
+  ];
+}
+
+function toDispatchScope(scope: ResolvedPluginScope): DispatchScope {
+  return {
+    scopeId: scope.scopeId,
+    groupId: scope.groupId,
+    groupWid: scope.groupWid,
+    ...(scope.groupDisplayName ? { groupDisplayName: scope.groupDisplayName } : {}),
+    managementMode: scope.managementMode
+  };
+}

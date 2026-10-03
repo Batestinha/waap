@@ -1,0 +1,490 @@
+import { EventEmitter } from 'node:events';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import puppeteer from 'puppeteer';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { OperatorConsoleWhatsAppWebSessionService } from '../src/platform/operatorConsole/whatsappWebSessionService';
+
+describe('OperatorConsoleWhatsAppWebSessionService', () => {
+  const temporaryRoots: string[] = [];
+  afterEach(() => {
+    vi.restoreAllMocks();
+    for (const root of temporaryRoots.splice(0)) {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  function browserFixture() {
+    const root = mkdtempSync(path.join(tmpdir(), 'wabp-browser-test-'));
+    temporaryRoots.push(root);
+    const db = whatsappWebDbFixture({ localAuthPaths: { 'session-a': root } });
+    const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);
+    const cdp = Object.assign(new EventEmitter(), {
+      send: vi.fn(async () => undefined),
+      detach: vi.fn(async () => undefined)
+    });
+    const page = Object.assign(new EventEmitter(), {
+      setViewport: vi.fn(async () => undefined),
+      goto: vi.fn(async (): Promise<void> => undefined),
+      url: vi.fn(() => 'https://web.whatsapp.com/'),
+      createCDPSession: vi.fn(async () => cdp)
+    });
+    const browser = Object.assign(new EventEmitter(), {
+      pages: vi.fn(async () => [page]),
+      userAgent: vi.fn(async () => 'Chrome/151.0.0.0'),
+      version: vi.fn(async () => 'Chrome/151.0.0.0'),
+      close: vi.fn(async () => { browser.emit('disconnected'); })
+    });
+    const launch = vi.spyOn(puppeteer, 'launch').mockResolvedValue(browser as never);
+    return { service, db, page, browser, cdp, launch, root };
+  }
+
+  it('reports a renderer crash, releases control and stale frames, and retries with the saved profile', async () => {
+    const { service, db, page, browser, cdp, launch, root } = browserFixture();
+    await service.start({ whatsAppSessionId: 'session-a' });
+    const retainedFile = path.join(root, 'operator-console-browser', 'saved-profile');
+    writeFileSync(retainedFile, 'retained');
+    await service.setControl({ whatsAppSessionId: 'session-a', viewerId: 'viewer-a', mode: 'interactive' });
+    cdp.emit('Page.screencastFrame', { data: 'AA==', sessionId: 1 });
+    expect((await service.status()).lastFrameAt).not.toBeNull();
+
+    page.emit('error', new Error('Page crashed!'));
+    // A queued frame from the dead renderer must not repopulate the splash.
+    cdp.emit('Page.screencastFrame', { data: 'AA==', sessionId: 2 });
+    await expect(service.status({ whatsAppSessionId: 'session-a' })).resolves.toMatchObject({
+      state: 'failed', running: false, controllerViewerId: null, interactiveSurface: null,
+      lastFrameAt: null, activeWhatsAppSessionId: 'session-a', lastError: expect.stringContaining('crashed')
+    });
+    expect(browser.close).toHaveBeenCalledTimes(1);
+    expect(existsSync(retainedFile)).toBe(true);
+    await vi.waitFor(() => expect(db.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ action: 'operator_console.whatsapp_web.failed' })
+    })));
+
+    const replacementPage = Object.assign(new EventEmitter(), {
+      setViewport: vi.fn(async () => undefined), goto: vi.fn(async () => undefined),
+      url: page.url, createCDPSession: page.createCDPSession
+    });
+    const replacementBrowser = Object.assign(new EventEmitter(), {
+      pages: vi.fn(async () => [replacementPage]), userAgent: browser.userAgent,
+      version: browser.version, close: vi.fn(async () => undefined)
+    });
+    launch.mockResolvedValue(replacementBrowser as never);
+    await expect(service.start({ whatsAppSessionId: 'session-a' })).resolves.toMatchObject({
+      state: 'running', running: true, lastError: null
+    });
+    page.emit('error', new Error('Late error from previous renderer'));
+    await expect(service.status()).resolves.toMatchObject({ state: 'running', lastError: null });
+    expect(launch).toHaveBeenLastCalledWith(expect.objectContaining({
+      userDataDir: path.join(root, 'operator-console-browser')
+    }));
+    expect(existsSync(retainedFile)).toBe(true);
+    await service.shutdown();
+  });
+
+  it('distinguishes unexpected browser disconnection from an intentional stop', async () => {
+    const { service, browser } = browserFixture();
+    await service.start({ whatsAppSessionId: 'session-a' });
+    browser.emit('disconnected');
+    await expect(service.status()).resolves.toMatchObject({
+      state: 'failed', running: false, lastError: expect.stringContaining('disconnected unexpectedly')
+    });
+    await service.start({ whatsAppSessionId: 'session-a' });
+    await expect(service.stop({ whatsAppSessionId: 'session-a' })).resolves.toMatchObject({
+      state: 'stopped', running: false, lastError: null
+    });
+  });
+
+  it('does not report successful startup after the renderer crashes during navigation', async () => {
+    const { service, page, cdp, db } = browserFixture();
+    let finishNavigation!: () => void;
+    page.goto.mockImplementation(() => new Promise<void>((resolve) => { finishNavigation = resolve; }));
+    const starting = service.start({ whatsAppSessionId: 'session-a' });
+    const rejected = expect(starting).rejects.toThrow('WhatsApp Web crashed');
+    await vi.waitFor(() => expect(page.goto).toHaveBeenCalled());
+    page.emit('error', new Error('Page crashed!'));
+    await expect(service.status()).resolves.toMatchObject({ state: 'failed', running: false });
+    finishNavigation();
+    await rejected;
+    expect(cdp.send).not.toHaveBeenCalledWith('Page.startScreencast', expect.anything());
+    expect(db.auditLog.create).not.toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ action: 'operator_console.whatsapp_web.started' })
+    }));
+  });
+
+  it('reports a per-session browser profile path from the default LocalAuth root', async () => {
+    const db = whatsappWebDbFixture();
+    const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);
+
+    await expect(service.status({ whatsAppSessionId: 'session alpha' })).resolves.toMatchObject({
+      state: 'stopped',
+      whatsAppSessionId: 'session alpha',
+      activeWhatsAppSessionId: null,
+      profilePath: '/app/data/wwebjs_auth/sessions/session-alpha/operator-console-browser'
+    });
+    expect(db.whatsAppSession.findUnique).toHaveBeenCalledWith({
+      where: { id: 'session alpha' },
+      select: { localAuthPath: true }
+    });
+  });
+
+  it('uses the WhatsAppSession custom LocalAuth root for the plain browser profile', async () => {
+    const db = whatsappWebDbFixture({
+      localAuthPaths: {
+        'session-a': '/app/data/custom-web-auth/session-a'
+      }
+    });
+    const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);
+
+    await expect(service.status({ whatsAppSessionId: 'session-a' })).resolves.toMatchObject({
+      profilePath: '/app/data/custom-web-auth/session-a/operator-console-browser'
+    });
+  });
+
+  it('normalizes saved settings without legacy lifecycle switches', async () => {
+    const db = whatsappWebDbFixture({
+      settingsValue: {
+        overlayEnabled: true,
+        defaultMode: 'interactive',
+        startMode: 'on_page_open',
+        idleTimeoutMs: 0,
+        keepRunningWhileHidden: true
+      }
+    });
+    const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);
+
+    await expect(service.getSettings()).resolves.toEqual({
+      overlayEnabled: true,
+      defaultMode: 'interactive'
+    });
+  });
+
+  it('enables the floating overlay by default', async () => {
+    const db = whatsappWebDbFixture();
+    const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);
+
+    await expect(service.getSettings()).resolves.toEqual({
+      overlayEnabled: true,
+      defaultMode: 'view_only'
+    });
+  });
+
+  it('accepts Fastify-style query arrays for the selected WhatsApp session', async () => {
+    const db = whatsappWebDbFixture();
+    const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);
+
+    await expect(service.status({ whatsAppSessionId: ['session beta'] })).resolves.toMatchObject({
+      whatsAppSessionId: 'session beta',
+      profilePath: '/app/data/wwebjs_auth/sessions/session-beta/operator-console-browser'
+    });
+  });
+
+  it('maps the compact overlay display to a WhatsApp Web desktop viewport', async () => {
+    const db = whatsappWebDbFixture();
+    const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);
+    const setViewport = vi.fn(async () => undefined);
+    const internals = service as unknown as {
+      activeWhatsAppSessionId: string | null;
+      currentViewport: { width: number; height: number } | null;
+      page: { setViewport: typeof setViewport } | null;
+      viewers: Map<string, {
+        viewerId: string;
+        surface: 'page' | 'overlay';
+        whatsAppSessionId: string;
+        viewport: { width?: number | undefined; height?: number | undefined };
+        send: ReturnType<typeof vi.fn>;
+      }>;
+    };
+    internals.activeWhatsAppSessionId = 'session-a';
+    internals.currentViewport = null;
+    internals.page = { setViewport };
+    internals.viewers.set('overlay-viewer', {
+      viewerId: 'overlay-viewer',
+      surface: 'overlay',
+      whatsAppSessionId: 'session-a',
+      viewport: { width: 640, height: 360 },
+      send: vi.fn()
+    });
+
+    await expect(service.dispatchInput({ viewerId: 'overlay-viewer', kind: 'resize', width: 640, height: 360 })).resolves.toEqual({ accepted: true });
+    expect(setViewport).toHaveBeenCalledWith({ width: 1280, height: 720, deviceScaleFactor: 1 });
+  });
+
+  it('keeps a large page display viewport at native size', async () => {
+    const db = whatsappWebDbFixture();
+    const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);
+    const setViewport = vi.fn(async () => undefined);
+    const internals = service as unknown as {
+      activeWhatsAppSessionId: string | null;
+      currentViewport: { width: number; height: number } | null;
+      page: { setViewport: typeof setViewport } | null;
+      viewers: Map<string, {
+        viewerId: string;
+        surface: 'page' | 'overlay';
+        whatsAppSessionId: string;
+        viewport: { width?: number | undefined; height?: number | undefined };
+        send: ReturnType<typeof vi.fn>;
+      }>;
+    };
+    internals.activeWhatsAppSessionId = 'session-a';
+    internals.currentViewport = null;
+    internals.page = { setViewport };
+    internals.viewers.set('page-viewer', {
+      viewerId: 'page-viewer',
+      surface: 'page',
+      whatsAppSessionId: 'session-a',
+      viewport: { width: 1600, height: 900 },
+      send: vi.fn()
+    });
+
+    await expect(service.dispatchInput({ viewerId: 'page-viewer', kind: 'resize', width: 1600, height: 900 })).resolves.toEqual({ accepted: true });
+    expect(setViewport).toHaveBeenCalledWith({ width: 1600, height: 900, deviceScaleFactor: 1 });
+  });
+
+  it('lets connected view-only canvases resize the browser viewport without shrinking larger surfaces', async () => {
+    const db = whatsappWebDbFixture();
+    const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);
+    const setViewport = vi.fn(async () => undefined);
+    const internals = service as unknown as {
+      activeWhatsAppSessionId: string | null;
+      currentViewport: { width: number; height: number } | null;
+      page: { setViewport: typeof setViewport } | null;
+      viewers: Map<string, {
+        viewerId: string;
+        surface: 'page' | 'overlay';
+        whatsAppSessionId: string;
+        viewport: { width?: number | undefined; height?: number | undefined };
+        send: ReturnType<typeof vi.fn>;
+      }>;
+    };
+    internals.activeWhatsAppSessionId = 'session-a';
+    internals.currentViewport = null;
+    internals.page = { setViewport };
+    internals.viewers.set('page-viewer', {
+      viewerId: 'page-viewer',
+      surface: 'page',
+      whatsAppSessionId: 'session-a',
+      viewport: { width: 1200, height: 700 },
+      send: vi.fn()
+    });
+    internals.viewers.set('overlay-viewer', {
+      viewerId: 'overlay-viewer',
+      surface: 'overlay',
+      whatsAppSessionId: 'session-a',
+      viewport: { width: 520, height: 480 },
+      send: vi.fn()
+    });
+
+    await expect(service.dispatchInput({ viewerId: 'overlay-viewer', kind: 'resize', width: 640, height: 480 })).resolves.toEqual({ accepted: true });
+    expect(setViewport).toHaveBeenCalledWith({ width: 1280, height: 747, deviceScaleFactor: 1 });
+
+    setViewport.mockClear();
+    await expect(service.dispatchInput({ viewerId: 'overlay-viewer', kind: 'resize', width: 700, height: 500 })).resolves.toEqual({ accepted: true });
+    expect(setViewport).not.toHaveBeenCalled();
+
+    await expect(service.dispatchInput({ viewerId: 'overlay-viewer', kind: 'resize', width: 1300, height: 800 })).resolves.toEqual({ accepted: true });
+    expect(setViewport).toHaveBeenCalledWith({ width: 1300, height: 800, deviceScaleFactor: 1 });
+  });
+
+  it('returns selected remote text only to the active controller', async () => {
+    const db = whatsappWebDbFixture();
+    const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);
+    const evaluate = vi.fn(async () => 'selected text');
+    const internals = service as unknown as {
+      controllerViewerId: string | null;
+      page: { evaluate: typeof evaluate } | null;
+    };
+    internals.controllerViewerId = 'controller';
+    internals.page = { evaluate };
+
+    await expect(service.dispatchInput({ viewerId: 'viewer', kind: 'copySelection' })).resolves.toEqual({ accepted: false });
+    await expect(service.dispatchInput({ viewerId: 'controller', kind: 'copySelection' })).resolves.toEqual({
+      accepted: true,
+      text: 'selected text'
+    });
+  });
+
+  it('extracts the browser identity without depending on server-module closures', async () => {
+    const db = whatsappWebDbFixture();
+    const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);
+    const evaluate = vi.fn(async (callback: () => unknown) => {
+      const browserWindow = {
+        Store: {
+          Conn: {
+            wid: { user: '351912345678', server: 'c.us' }
+          }
+        }
+      };
+      return Function('window', `return (${callback.toString()})();`)(browserWindow);
+    });
+    const internals = service as unknown as {
+      page: { evaluate: typeof evaluate } | null;
+      readCurrentWhatsAppWebWid(): Promise<string | null>;
+    };
+    internals.page = { evaluate };
+
+    await expect(internals.readCurrentWhatsAppWebWid()).resolves.toBe('351912345678@c.us');
+  });
+
+  it('repairs an existing browser when active session state was cleared', async () => {
+    const db = whatsappWebDbFixture();
+    const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);
+    const setViewport = vi.fn(async () => undefined);
+    const page = {
+      setViewport,
+      url: vi.fn(() => 'https://web.whatsapp.com/')
+    };
+    const internals = service as unknown as {
+      activeWhatsAppSessionId: string | null;
+      browserWhatsAppSessionId: string | null;
+      browser: unknown | null;
+      page: typeof page | null;
+    };
+    internals.activeWhatsAppSessionId = null;
+    internals.browserWhatsAppSessionId = 'session-a';
+    internals.browser = { close: vi.fn(async () => undefined) };
+    internals.page = page;
+
+    await expect(service.start({ whatsAppSessionId: 'session-a' }, 'manual', { width: 1024, height: 640 })).resolves.toMatchObject({
+      state: 'running',
+      running: true,
+      activeWhatsAppSessionId: 'session-a',
+      whatsAppSessionId: 'session-a',
+      url: 'https://web.whatsapp.com/'
+    });
+    expect(internals.activeWhatsAppSessionId).toBe('session-a');
+    expect(setViewport).toHaveBeenCalledWith({ width: 1280, height: 800, deviceScaleFactor: 1 });
+  });
+
+  it('closes stale browser state before launching a different WhatsApp session', async () => {
+    const db = whatsappWebDbFixture();
+    const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);
+    const closeStaleBrowser = vi.fn(async () => undefined);
+    const page = {
+      setViewport: vi.fn(async () => undefined),
+      url: vi.fn(() => 'https://web.whatsapp.com/')
+    };
+    const replacementPage = {
+      setViewport: vi.fn(async () => undefined),
+      url: vi.fn(() => 'https://web.whatsapp.com/new')
+    };
+    const internals = service as unknown as {
+      activeWhatsAppSessionId: string | null;
+      browserWhatsAppSessionId: string | null;
+      browser: unknown | null;
+      page: typeof page | typeof replacementPage | null;
+      launchBrowser: (whatsAppSessionId: string, source: 'manual' | 'page' | 'overlay', viewport: { width?: number; height?: number }) => Promise<void>;
+    };
+    internals.activeWhatsAppSessionId = 'session-old';
+    internals.browserWhatsAppSessionId = 'session-old';
+    internals.browser = { close: closeStaleBrowser };
+    internals.page = page;
+    const launchBrowser = vi.fn(async (whatsAppSessionId: string) => {
+      internals.activeWhatsAppSessionId = whatsAppSessionId;
+      internals.browserWhatsAppSessionId = whatsAppSessionId;
+      internals.browser = { close: vi.fn(async () => undefined) };
+      internals.page = replacementPage;
+    });
+    internals.launchBrowser = launchBrowser;
+
+    await expect(service.start({ whatsAppSessionId: 'session-new' }, 'manual', { width: 900, height: 600 })).resolves.toMatchObject({
+      state: 'running',
+      running: true,
+      activeWhatsAppSessionId: 'session-new',
+      whatsAppSessionId: 'session-new',
+      url: 'https://web.whatsapp.com/new'
+    });
+    expect(closeStaleBrowser).toHaveBeenCalledTimes(1);
+    expect(launchBrowser).toHaveBeenCalledWith('session-new', 'manual', { width: 900, height: 600 });
+  });
+
+  it('closes an automatic browser launch when no viewer remains after startup', async () => {
+    const db = whatsappWebDbFixture();
+    const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);
+    const closeBrowser = vi.fn(async () => undefined);
+    const page = {
+      setViewport: vi.fn(async () => undefined),
+      url: vi.fn(() => 'https://web.whatsapp.com/')
+    };
+    const internals = service as unknown as {
+      activeWhatsAppSessionId: string | null;
+      browserWhatsAppSessionId: string | null;
+      browser: unknown | null;
+      page: typeof page | null;
+      launchBrowser: (whatsAppSessionId: string, source: 'manual' | 'page' | 'overlay', viewport: { width?: number; height?: number }) => Promise<void>;
+    };
+    internals.launchBrowser = vi.fn(async (whatsAppSessionId: string) => {
+      internals.activeWhatsAppSessionId = whatsAppSessionId;
+      internals.browserWhatsAppSessionId = whatsAppSessionId;
+      internals.browser = { close: closeBrowser };
+      internals.page = page;
+    });
+
+    await expect(service.start({ whatsAppSessionId: 'session-a' }, 'page', { width: 900, height: 600 })).resolves.toMatchObject({
+      state: 'stopped',
+      running: false,
+      activeWhatsAppSessionId: null,
+      whatsAppSessionId: 'session-a'
+    });
+    expect(closeBrowser).toHaveBeenCalledTimes(1);
+  });
+});
+
+type BotSettingRow = {
+  key: string;
+  valueJson: unknown;
+  description: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+type BotSettingUpsertArgs = {
+  where: { key: string };
+  create: { key: string; valueJson: unknown; description?: string | undefined };
+  update: { valueJson: unknown; description?: string | undefined };
+};
+
+function whatsappWebDbFixture(input: {
+  settingsValue?: unknown;
+  localAuthPaths?: Record<string, string>;
+} = {}) {
+  const now = new Date('2026-07-20T00:00:00.000Z');
+  const settings = new Map<string, BotSettingRow>();
+  if (Object.hasOwn(input, 'settingsValue')) {
+    settings.set('operatorConsole.whatsappWeb', {
+      key: 'operatorConsole.whatsappWeb',
+      valueJson: input.settingsValue,
+      description: null,
+      createdAt: now,
+      updatedAt: now
+    });
+  }
+
+  return {
+    botSetting: {
+      findUnique: vi.fn(async (args: { where: { key: string } }) => settings.get(args.where.key) ?? null),
+      upsert: vi.fn(async (args: BotSettingUpsertArgs) => {
+        const current = settings.get(args.where.key);
+        const row: BotSettingRow = {
+          key: args.where.key,
+          valueJson: current ? args.update.valueJson : args.create.valueJson,
+          description: args.update.description ?? args.create.description ?? current?.description ?? null,
+          createdAt: current?.createdAt ?? now,
+          updatedAt: now
+        };
+        settings.set(args.where.key, row);
+        return row;
+      })
+    },
+    auditLog: {
+      create: vi.fn(async (args: { data: unknown }) => ({ id: 'audit', ...args.data as object }))
+    },
+    whatsAppSession: {
+      findUnique: vi.fn(async (args: { where: { id: string }; select: { localAuthPath: true } }) => {
+        const localAuthPath = input.localAuthPaths?.[args.where.id];
+        return localAuthPath ? { localAuthPath } : null;
+      })
+    }
+  };
+}

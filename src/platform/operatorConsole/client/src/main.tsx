@@ -1,0 +1,17 @@
+import React from 'react';
+import { createRoot } from 'react-dom/client';
+import { App } from './app/App';
+import 'antd/dist/reset.css';
+import './styles.css';
+
+const root = document.getElementById('root');
+
+if (!root) {
+  throw new Error('Operator console root node is missing.');
+}
+
+createRoot(root).render(
+  <React.StrictMode>
+    <App />
+  </React.StrictMode>
+);

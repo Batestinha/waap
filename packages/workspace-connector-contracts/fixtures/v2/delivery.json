@@ -1,0 +1,30 @@
+{
+  "protocolVersion": 2,
+  "deliveryId": "delivery-1",
+  "target": {
+    "kind": "scope_chat",
+    "scopeId": "scope-a",
+    "chatId": "120363000000000000@g.us"
+  },
+  "action": {
+    "kind": "media",
+    "caption": "Galeria atualizada",
+    "media": {
+      "grantId": "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a",
+      "downloadUrl": "https://workspace.example/v1/workspace-connector/v2/media-grants/018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a",
+      "bearerToken": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expiresAt": "2026-08-26T10:05:00.000Z",
+      "filename": "coast.jpg",
+      "mimeType": "image/jpeg",
+      "sizeBytes": 12345,
+      "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+  },
+  "sequence": {
+    "sequenceId": "album-7",
+    "index": 0,
+    "total": 2
+  },
+  "idempotencyKey": "album-7:image-77",
+  "expiresAt": "2026-08-27T10:00:00.000Z"
+}
