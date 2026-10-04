@@ -236,6 +236,16 @@ describe('official.community-events command flow startup', () => {
           voterIdentityId: outcome === 'wrong_actor' ? 'identity-other' : 'identity-creator',
           voterWid: 'creator@lid', selectedOptions: [{ id: first, label: 'Sintra trip', number: 1 }]
         }, harness.activeTransport);
+        if (outcome === 'selected') {
+          const confirmation = harness.flowEngine.promptChoice.mock.calls.at(-1)![0];
+          expect(confirmation.subjectId).not.toBe(prompt.subjectId);
+          expect(confirmation.options.map((option: { id: string }) => option.id)).toEqual(['confirm', 'cancel']);
+          await eventEditSelectionHandler(harness.flowEngine)({
+            flowPromptId: 'close-confirmation', subjectId: confirmation.subjectId,
+            voterIdentityId: 'identity-creator', voterWid: 'creator@lid',
+            selectedOptions: [{ id: 'confirm', label: 'Yes, close this poll', number: 1 }]
+          }, harness.activeTransport);
+        }
         expect(getEvent(db, second)?.pollCloseCutoffAt).toBeUndefined();
         if (outcome === 'selected') {
           expect(getEvent(db, first)).toMatchObject({ closeAt: new Date().toISOString(), pollCloseCutoffAt: new Date().toISOString() });
@@ -265,14 +275,26 @@ describe('official.community-events command flow startup', () => {
         expect(getEvent(db, eventId)?.pollCloseCutoffAt).toBeUndefined();
         harness.enqueuePluginJob.mockRejectedValueOnce(new Error('queue unavailable'));
         await harness.run('/event poll close Cascais climbing', { senderWid: 'creator@lid' });
+        const firstConfirmation = harness.flowEngine.promptChoice.mock.calls.at(-1)![0];
+        await eventEditSelectionHandler(harness.flowEngine)({
+          flowPromptId: 'close-confirmation-first', subjectId: firstConfirmation.subjectId,
+          voterIdentityId: 'identity-creator', voterWid: 'creator@lid',
+          selectedOptions: [{ id: 'confirm', label: 'Yes, close this poll', number: 1 }]
+        }, harness.activeTransport);
         const cutoff = getEvent(db, eventId)?.pollCloseCutoffAt;
         expect(cutoff).toBe(new Date().toISOString());
         vi.setSystemTime(new Date('2026-07-10T12:05:00Z'));
         await harness.run(`/event poll close ${eventId}`, { senderWid: 'creator@lid' });
+        const secondConfirmation = harness.flowEngine.promptChoice.mock.calls.at(-1)![0];
+        await eventEditSelectionHandler(harness.flowEngine)({
+          flowPromptId: 'close-confirmation-second', subjectId: secondConfirmation.subjectId,
+          voterIdentityId: 'identity-creator', voterWid: 'creator@lid',
+          selectedOptions: [{ id: 'confirm', label: 'Yes, close this poll', number: 1 }]
+        }, harness.activeTransport);
         expect(getEvent(db, eventId)?.pollCloseCutoffAt).toBe(cutoff);
         expect(harness.enqueuePluginJob).toHaveBeenCalledTimes(2);
         expect(harness.flowEngine.startFlow).not.toHaveBeenCalled();
-        expect(harness.flowEngine.promptChoice).not.toHaveBeenCalled();
+        expect(harness.flowEngine.promptChoice).toHaveBeenCalledTimes(2);
       } finally { harness.registry.closeAll(); }
     } finally { vi.useRealTimers(); rmSync(rootDir, { recursive: true, force: true }); }
   });
@@ -948,7 +970,7 @@ describe('official.community-events command flow startup', () => {
     try {
       const harness = await createCreationHarness(
         rootDir,
-        eventsConfigWithCalendarHint({ sendOnUnplannedCreated: false }),
+        eventsConfigWithCalendarHint({ enabled: false }),
         new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
         {
           subgroupServiceCall: vi.fn(async (request: PluginServiceCallInput) => {
@@ -1057,7 +1079,7 @@ describe('official.community-events command flow startup', () => {
     try {
       const harness = await createCreationHarness(
         rootDir,
-        eventsConfigWithCalendarHint({ sendOnUnplannedCreated: false }),
+        eventsConfigWithCalendarHint({ enabled: false }),
         new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
         { subgroupServiceCall }
       );
@@ -1210,7 +1232,7 @@ describe('official.community-events command flow startup', () => {
     try {
       const harness = await createCreationHarness(
         rootDir,
-        eventsConfigWithCalendarHint({ sendOnUnplannedCreated: false }),
+        eventsConfigWithCalendarHint({ enabled: false }),
         new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
         { subgroupServiceCall }
       );
@@ -1330,7 +1352,7 @@ describe('official.community-events command flow startup', () => {
     try {
       const harness = await createCreationHarness(
         rootDir,
-        eventsConfigWithCalendarHint({ sendOnUnplannedCreated: false }),
+        eventsConfigWithCalendarHint({ enabled: false }),
         new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
         { subgroupServiceCall }
       );
@@ -1475,7 +1497,7 @@ describe('official.community-events command flow startup', () => {
     try {
       const harness = await createCreationHarness(
         rootDir,
-        eventsConfigWithCalendarHint({ sendOnPollPublished: false })
+        eventsConfigWithCalendarHint({ enabled: false })
       );
       try {
         const startedAt = Date.now();
@@ -1515,7 +1537,7 @@ describe('official.community-events command flow startup', () => {
     try {
       const harness = await createCreationHarness(
         rootDir,
-        eventsConfigWithCalendarHint({ sendOnPollPublished: false })
+        eventsConfigWithCalendarHint({ enabled: false })
       );
       try {
         const db = eventsDatabase(harness.registry);
@@ -1614,7 +1636,7 @@ describe('official.community-events command flow startup', () => {
     try {
       const harness = await createCreationHarness(
         rootDir,
-        eventsConfigWithCalendarHint({ sendOnPollPublished: false })
+        eventsConfigWithCalendarHint({ enabled: false })
       );
       try {
         harness.pollAssistantLifecycleServiceCall.mockImplementation(async (request) => {
@@ -1662,7 +1684,7 @@ describe('official.community-events command flow startup', () => {
     try {
       const harness = await createCreationHarness(
         rootDir,
-        eventsConfigWithCalendarHint({ sendOnPollPublished: false })
+        eventsConfigWithCalendarHint({ enabled: false })
       );
       try {
         harness.enqueuePluginJob.mockImplementation(async (request) => {
@@ -1726,7 +1748,7 @@ describe('official.community-events command flow startup', () => {
     try {
       const harness = await createCreationHarness(
         rootDir,
-        eventsConfigWithCalendarHint({ sendOnPollPublished: false })
+        eventsConfigWithCalendarHint({ enabled: false })
       );
       try {
         const originalSendText = harness.activeTransport.sendText.bind(harness.activeTransport);
@@ -1770,7 +1792,7 @@ describe('official.community-events command flow startup', () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
     try {
       const harness = await createCreationHarness(rootDir, eventsConfigWithCalendarHint({
-        sendOnPollPublished: true,
+        enabled: true,
         template: 'Subscribe to {calendarDisplayName}: {calendarSubscriptionUrl}'
       }));
       try {
@@ -1814,7 +1836,7 @@ describe('official.community-events command flow startup', () => {
     try {
       const harness = await createCreationHarness(
         rootDir,
-        eventsConfigWithCalendarHint({ sendOnPollPublished: false })
+        eventsConfigWithCalendarHint({ enabled: false })
       );
       try {
         harness.pollAssistantLifecycleServiceCall.mockRejectedValue(
@@ -1855,7 +1877,7 @@ describe('official.community-events command flow startup', () => {
     try {
       const harness = await createCreationHarness(
         rootDir,
-        eventsConfigWithCalendarHint({ sendOnPollPublished: false }),
+        eventsConfigWithCalendarHint({ enabled: false }),
         new JsonRoundTripPluginEphemeralStore(EVENTS_PLUGIN_ID)
       );
       try {
@@ -1896,7 +1918,7 @@ describe('official.community-events command flow startup', () => {
     try {
       const harness = await createCreationHarness(
         rootDir,
-        eventsConfigWithCalendarHint({ sendOnPollPublished: false })
+        eventsConfigWithCalendarHint({ enabled: false })
       );
       try {
         await harness.completeEventFlow(24, {
@@ -1931,7 +1953,7 @@ describe('official.community-events command flow startup', () => {
     try {
       const harness = await createCreationHarness(
         rootDir,
-        eventsConfigWithCalendarHint({ sendOnPollPublished: false })
+        eventsConfigWithCalendarHint({ enabled: false })
       );
       try {
         await harness.startEventFlowToLocationPrompt(24, {
@@ -2002,7 +2024,7 @@ describe('official.community-events command flow startup', () => {
     try {
       const harness = await createCreationHarness(
         rootDir,
-        eventsConfigWithCalendarHint({ sendOnPollPublished: false })
+        eventsConfigWithCalendarHint({ enabled: false })
       );
       try {
         await harness.completeEventFlow(24, {
@@ -2075,7 +2097,7 @@ describe('official.community-events command flow startup', () => {
     try {
       const harness = await createCreationHarness(
         rootDir,
-        eventsConfigWithCalendarHint({ sendOnPollPublished: false })
+        eventsConfigWithCalendarHint({ enabled: false })
       );
       try {
         const { promptInput } = await harness.startEventFlowToLocationPrompt(24);
@@ -2141,7 +2163,7 @@ describe('official.community-events command flow startup', () => {
     try {
       const harness = await createCreationHarness(
         rootDir,
-        eventsConfigWithCalendarHint({ sendOnPollPublished: false })
+        eventsConfigWithCalendarHint({ enabled: false })
       );
       try {
         const { promptInput } = await harness.startEventFlowToLocationPrompt(24, {
@@ -2227,7 +2249,7 @@ describe('official.community-events command flow startup', () => {
     vi.stubGlobal('fetch', fetchMock);
     try {
       const baseConfig = eventsConfigWithCalendarHint({
-        sendOnPollPublished: true,
+        enabled: true,
         template: 'Subscribe to {calendarDisplayName}: {calendarSubscriptionUrl}'
       });
       const calendar = baseConfig.calendars[0]!;
@@ -2268,7 +2290,7 @@ describe('official.community-events command flow startup', () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
     try {
       const harness = await createCreationHarness(rootDir, eventsConfigWithCalendarHint({
-        sendOnUnplannedCreated: true,
+        enabled: true,
         template: 'Event {eventId}: {groupDisplayName}. Calendar: {calendarSubscriptionUrl}'
       }));
       try {
@@ -2296,7 +2318,7 @@ describe('official.community-events command flow startup', () => {
   it('does not send the event group hint for unplanned events when that trigger is disabled', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
     try {
-      const baseConfig = eventsConfigWithCalendarHint({ sendOnUnplannedCreated: false });
+      const baseConfig = eventsConfigWithCalendarHint({ enabled: false });
       const profile = baseConfig.eventProfiles[0]!;
       const harness = await createCreationHarness(rootDir, {
         ...baseConfig,
@@ -2337,7 +2359,7 @@ describe('official.community-events command flow startup', () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
     try {
       const harness = await createCreationHarness(rootDir, eventsConfigWithCalendarHint({
-        sendOnPollPublished: true,
+        enabled: true,
         template: 'Subscribe: {calendarSubscriptionUrl}'
       }, ''));
       try {
