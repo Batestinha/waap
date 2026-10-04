@@ -661,6 +661,38 @@ describe('operator console container runtime catalog', () => {
     expect(db.$executeRaw).toHaveBeenCalledTimes(3);
   });
 
+  it('patches validated account read-receipt selectors in RuntimeSetting', async () => {
+    const db = fakeDb();
+    const { service } = fixture({ db });
+
+    await expect(service.controlValue(
+      'runtime.transport.readReceipts.groups',
+      SELECTED_RUNTIME
+    )).resolves.toMatchObject({ effectiveValue: 'scoped', source: 'default' });
+    await expect(service.controlValue(
+      'runtime.transport.readReceipts.privateChats',
+      SELECTED_RUNTIME
+    )).resolves.toMatchObject({ effectiveValue: 'scoped-members', source: 'default' });
+
+    await service.patchControl('runtime.transport.readReceipts.groups', {
+      ...SELECTED_RUNTIME,
+      value: 'none'
+    });
+    await service.patchControl('runtime.transport.readReceipts.privateChats', {
+      ...SELECTED_RUNTIME,
+      value: 'all'
+    });
+
+    expect(db.state.runtimeSetting?.valueJson).toEqual({
+      groups: 'none',
+      privateChats: 'all'
+    });
+    await expect(service.patchControl('runtime.transport.readReceipts.groups', {
+      ...SELECTED_RUNTIME,
+      value: 'sometimes'
+    })).rejects.toThrow('must be one of');
+  });
+
   it('prefers and merges the account RuntimeSetting when a global fallback also exists', async () => {
     const timestamp = new Date('2026-06-16T10:00:00Z');
     const db = fakeDb({

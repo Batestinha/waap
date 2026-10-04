@@ -3,7 +3,11 @@ import { WABS_OFFICIAL_REGISTRY_URL } from '../../pluginRuntime/manager/wabsOffi
 import { defineControl } from './define';
 import type { ControlDescriptor, ControlSchemaMetadata, ControlUiHint } from './types';
 import { DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID, primaryEligibleTransportProviders } from '../../transport/providerRegistry';
-import { GROUP_CONTROL_GOVERNOR_SETTING_KEY } from '../../config/configModel';
+import {
+  DEFAULT_READ_RECEIPT_POLICY,
+  GROUP_CONTROL_GOVERNOR_SETTING_KEY,
+  READ_RECEIPT_POLICY_SETTING_KEY
+} from '../../config/configModel';
 import { DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY } from '../../transport/groupControlGovernor';
 
 const enumOptions = (values: readonly string[]) => values.map((value) => ({
@@ -316,6 +320,11 @@ export const GROUP_CONTROL_GOVERNOR_CONTROL_PATHS = [
   'maxEligibilityWaitMs'
 ] as const;
 
+export const READ_RECEIPT_POLICY_CONTROL_PATHS = [
+  'groups',
+  'privateChats'
+] as const;
+
 export const builtinControls: ControlDescriptor[] = [
   bootstrap({ key: 'NODE_ENV', description: 'Node runtime mode used during container bootstrap.', order: 10, schema: { type: 'enum', enum: enumOptions(['development', 'test', 'production']) }, ui: { widget: 'segmented' }, defaultValue: 'development' }),
   bootstrap({ key: 'DATABASE_URL', label: 'POSTGRES_URL', description: 'Postgres connection URL required before the DB config model can load.', order: 20, schema: { type: 'secret', format: 'url', required: true }, ui: { widget: 'secret' }, sensitive: true }),
@@ -385,6 +394,9 @@ export const builtinControls: ControlDescriptor[] = [
   runtimeSetting({ id: 'runtime.chatArchive.communityMemberAccess', key: 'chatArchive.policy', path: 'communityMemberAccess', domain: 'chat-archive', section: 'Chat Archive Policy', label: 'Turn on community member access for all managed community scopes', description: 'Allow current community members to view and export child-group archives. When enabled, this overrides scope-level member-access toggles that are turned off.', order: 15, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
   runtimeSetting({ id: 'runtime.chatArchive.scopeIds', key: 'chatArchive.policy', path: 'scopeIds', domain: 'chat-archive', section: 'Chat Archive Policy', label: 'Included scopes', description: 'Manual archive capture scope list used when automatic managed-group capture is off.', order: 20, schema: { type: 'array', items: { type: 'string' } }, ui: { widget: 'entity-picker', label: 'Scopes' }, defaultValue: [] }),
   runtimeSetting({ id: 'runtime.chatArchive.retentionDays', key: 'chatArchive.policy', path: 'retentionDays', domain: 'chat-archive', section: 'Chat Archive Policy', label: 'Retention', description: 'Retain archived chat documents for this many days. Leave blank for indefinite message/search retention; bulky media still follows its separate large-media retention rule.', order: 80, schema: { type: 'number', unit: 'days', min: 1, max: 3650 }, ui: { widget: 'number' }, defaultValue: 90 }),
+
+  runtimeSetting({ id: 'runtime.transport.readReceipts.groups', key: READ_RECEIPT_POLICY_SETTING_KEY, path: 'groups', domain: 'whatsapp-accounts-providers', section: 'Read Receipts', label: 'Group messages', description: 'Choose which successfully processed incoming group messages are marked as read. Scoped groups are enrolled groups linked to at least one account scope.', order: 280, schema: { type: 'enum', enum: [{ value: 'none', label: 'Leave unread' }, { value: 'scoped', label: 'Scoped groups' }, { value: 'all', label: 'All groups' }] }, ui: { widget: 'select' }, defaultValue: DEFAULT_READ_RECEIPT_POLICY.groups }),
+  runtimeSetting({ id: 'runtime.transport.readReceipts.privateChats', key: READ_RECEIPT_POLICY_SETTING_KEY, path: 'privateChats', domain: 'whatsapp-accounts-providers', section: 'Read Receipts', label: 'Private messages', description: 'Choose which successfully processed incoming private messages are marked as read. Scoped-group members must have current membership in an enrolled scoped group.', order: 290, schema: { type: 'enum', enum: [{ value: 'none', label: 'Leave unread' }, { value: 'scoped-members', label: 'Scoped-group members' }, { value: 'all', label: 'All private chats' }] }, ui: { widget: 'select' }, defaultValue: DEFAULT_READ_RECEIPT_POLICY.privateChats }),
 
   runtimeSetting({ id: 'runtime.transport.groupControlGovernor.mutationSpacingMs', key: GROUP_CONTROL_GOVERNOR_SETTING_KEY, path: 'mutationSpacingMs', domain: 'whatsapp-accounts-providers', section: 'Group Control Traffic', label: 'Delay between group/community changes', description: 'Wait after each group or community change before another operation starts. Longer delays reduce bursts and make changes slower. Default: 2 seconds.', order: 300, schema: { type: 'number', unit: 'milliseconds', min: 250, max: 60000 }, ui: { widget: 'duration' }, defaultValue: DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.mutationSpacingMs }),
   runtimeSetting({ id: 'runtime.transport.groupControlGovernor.readSpacingMs', key: GROUP_CONTROL_GOVERNOR_SETTING_KEY, path: 'readSpacingMs', domain: 'whatsapp-accounts-providers', section: 'Group Control Traffic', label: 'Delay between group/community reads', description: 'Wait after reading group or community information. Longer delays reduce read traffic and make lookups slower. Default: 250 milliseconds.', order: 310, schema: { type: 'number', unit: 'milliseconds', min: 50, max: 10000 }, ui: { widget: 'duration' }, defaultValue: DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.readSpacingMs }),

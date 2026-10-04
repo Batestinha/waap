@@ -7,6 +7,7 @@ import {
   RUNTIME_BINDING_BOOTSTRAP_KEYS,
   CHAT_ARCHIVE_POLICY_SETTING_KEY,
   GROUP_CONTROL_GOVERNOR_SETTING_KEY,
+  READ_RECEIPT_POLICY_SETTING_KEY,
   PLATFORM_BOOTSTRAP_KEYS
 } from '../src/platform/config/configModel';
 import {
@@ -16,6 +17,7 @@ import {
   BOOTSTRAP_ENV_KEYS,
   CHAT_ARCHIVE_CONTROL_PATHS,
   GROUP_CONTROL_GOVERNOR_CONTROL_PATHS,
+  READ_RECEIPT_POLICY_CONTROL_PATHS,
   pluginControlCoverageIssues
 } from '../src/platform/operatorConsole/controlCatalog';
 import {
@@ -80,6 +82,19 @@ describe('operator console control catalog coverage', () => {
         domain: 'whatsapp-accounts-providers',
         section: 'Group Control Traffic',
         restartRequirement: 'NO_RESTART'
+      });
+    }
+    for (const path of READ_RECEIPT_POLICY_CONTROL_PATHS) {
+      expect(runtimeControls.find((control) =>
+        control.storage.kind === 'runtime-setting' &&
+        control.storage.key === READ_RECEIPT_POLICY_SETTING_KEY &&
+        control.storage.path === path
+      ), path).toMatchObject({
+        id: `runtime.transport.readReceipts.${path}`,
+        domain: 'whatsapp-accounts-providers',
+        section: 'Read Receipts',
+        restartRequirement: 'NO_RESTART',
+        schema: { type: 'enum' }
       });
     }
   });
