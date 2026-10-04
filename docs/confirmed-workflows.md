@@ -6,11 +6,17 @@ After confirmation, the assistant executes the saved steps and advances the Flow
 
 `maxWorkflowTurns` defaults to 32 and accepts up to 128. Three unsuccessful or repeated attempts pause a turn. Tasks, proposals, approvals and operation receipts survive restarts; internal resumes reuse the original quota reservation. Assistant continuations use the account runtime's dedicated queue because that process owns its command and tool registrations. General workers execute declared action graphs and forward assistant continuations to their owning queue.
 
+Clarification answers and corrections are saved before queueing model work. Redelivery of the same message does not append it again, and a stale worker cannot answer its own clarification. Each new answer replaces the pending input and carries a bounded conversation snapshot; permissions and actor identity are resolved again by the worker. Worker replies join the same quote thread. Corrections invalidate the previous approval before preparation resumes.
+
+`model.turnTimeoutSeconds` controls each model call (default 45, range 1–180). Worker preparation retries failures at most three times, with 5- and 10-second backoffs, then waits for fresh user input. Configure `acknowledgement.delaySeconds` below the model budget if progress feedback is desired. A fresh clarification gets its own acknowledgement and retry budget. Logs record workflow/input IDs, attempt, stage, duration, provider, and safe HTTP/request identifiers without provider response bodies or conversation text.
+
 ## Creating a poll with consequences
 
 Poll creation asks “What should happen when this poll finishes?” Choose no actions, configure actions, or use a preset program. Configuration accepts multiple actions, explicit result conditions, stable option mappings and dependencies. The requester must choose automatic application or confirmation after the result. Presets supply the program and always leave this policy choice to the requester.
 
 Community Events declares editing and cancellation. Editing uses the same profile questions, span/end fields and location validation as `/event edit`, including its calendar, poll replacement, group and lifecycle work. Cancellation uses the event cancellation lifecycle and its cleanup receipts. Other plugins become available by declaring their own actions; Poll Assistant and the preset builder do not select plugins by name.
+
+Community Events discovery supplies `currentGroupEvent` only when exactly one eligible, authorized event owns the invoking subgroup. It does not infer ownership from a title or the announcement group, and an explicit event selection takes precedence. Its returned `describeInputSchema` advertises a read-only `locationQuery`; `locationCandidates` contain geocoder-backed coordinates and validated timezones for preparation. Ambiguous events or places still require the requester to choose.
 
 The final preview and publication announcement include the consequences. Once the poll is committed for publication, its program, option mappings, target guards and application policy are immutable. No language model interprets the result at execution time.
 

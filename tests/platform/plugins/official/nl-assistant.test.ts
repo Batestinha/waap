@@ -76,7 +76,8 @@ describe('official.nl-assistant', () => {
       },
       model: {
         provider: 'deterministic',
-        reasoningEffort: 'medium'
+        reasoningEffort: 'medium',
+        turnTimeoutSeconds: 45
       },
       ambientContext: {
         enabled: false,
@@ -645,6 +646,35 @@ describe('official.nl-assistant', () => {
     const result = await harness.ask('Make a Saturday poll');
     expect(result.text).toBeTruthy();
     expect(harness.transport.sentMessages).toHaveLength(0);
+  });
+
+  it('retries a queued timeout three times, then leaves the saved request awaiting input', async () => {
+    const store = new MemoryWorkflowRunStore();
+    const enqueueWorkflowRun = vi.fn().mockResolvedValue(undefined);
+    let resume: ((run: Awaited<ReturnType<typeof store.get>>, sender: unknown) => Promise<void>) | undefined;
+    const model = { decide: vi.fn().mockRejectedValue(new Error('Assistant model turn timed out')) };
+    const engine = { workflowRuns: store, workflowRuntimeBindingId: 'test-runtime', assistantContinuationQueue: {}, enqueueWorkflowRun,
+      registerPromptHandler: vi.fn(), cancelPromptBySubject: vi.fn().mockResolvedValue(undefined),
+      registerWorkflowRunHandler: (_kind: string, handler: typeof resume) => { resume = handler; } };
+    const harness = assistantHarness({ config: { enabled: true, acknowledgement: { enabled: false } }, model, flowEngine: engine });
+    await harness.ask('Create a poll for this event');
+    const runId = (await store.list())[0]!.id;
+    const sender = { sendText: vi.fn().mockResolvedValue({ messageId: 'failure-message' }) };
+    enqueueWorkflowRun.mockClear();
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      await resume!((await store.get(runId))!, sender);
+      const saved = (await store.get(runId))!;
+      expect((saved.state.continuation as { failureCount: number }).failureCount).toBe(attempt);
+      expect(saved.leaseToken).toBeUndefined();
+    }
+    expect(model.decide).toHaveBeenCalledTimes(3);
+    expect(enqueueWorkflowRun.mock.calls).toEqual([[runId, 5000], [runId, 10000]]);
+    expect((await store.get(runId))?.status).toBe('awaiting_input');
+    expect((await store.get(runId))?.state.continuation).toMatchObject({ replyMessageIds: ['failure-message'] });
+    expect(sender.sendText).toHaveBeenCalledOnce();
+    await resume!((await store.get(runId))!, sender);
+    expect(model.decide).toHaveBeenCalledTimes(3);
+    expect(sender.sendText).toHaveBeenCalledOnce();
   });
 
   it('sends configured acknowledgement text for accepted private direct requests', async () => {
@@ -2555,6 +2585,7 @@ describe('official.nl-assistant', () => {
   it('sends structured context to the OpenAI Responses API and parses structured output', async () => {
     let request: { url: string; init: RequestInit } | undefined;
     const controller = new AbortController();
+    const onResponseMetadata = vi.fn();
     const model = new OpenAiAssistantModel({
       apiKey: 'test-key',
       model: DEFAULT_OPENAI_ASSISTANT_MODEL,
@@ -2573,7 +2604,7 @@ describe('official.nl-assistant', () => {
               inputJson: JSON.stringify({ body: '/doas lock' })
             }]
           })
-        }), { status: 200 });
+        }), { status: 200, headers: { 'x-request-id': 'req_fixture_123' } });
       }) as typeof fetch
     });
 
@@ -2590,7 +2621,8 @@ describe('official.nl-assistant', () => {
       },
       tools: [],
       history: [],
-      signal: controller.signal
+      signal: controller.signal,
+      onResponseMetadata
     });
 
     expect(decision).toEqual({
@@ -2607,6 +2639,7 @@ describe('official.nl-assistant', () => {
       'Content-Type': 'application/json'
     });
     expect(request?.init.signal).toBe(controller.signal);
+    expect(onResponseMetadata).toHaveBeenCalledWith({ httpStatus: 200, requestId: 'req_fixture_123' });
     const body = JSON.parse(String(request?.init.body)) as Record<string, unknown>;
     expect(body).toMatchObject({
       model: DEFAULT_OPENAI_ASSISTANT_MODEL,

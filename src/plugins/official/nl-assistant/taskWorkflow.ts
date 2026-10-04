@@ -34,6 +34,7 @@ export const assistantTaskSpecificationSchema = z.object({
 type Specification = z.infer<typeof assistantTaskSpecificationSchema>;
 interface Continuation {
   pending: PendingAssistantToolExecution;
+  userInputs?: Array<{ messageId: string; text: string }> | undefined;
   specification?: Specification | undefined;
   history: AssistantTurnHistoryEntry[];
   receipts: Record<string, { status: 'running' | 'pending' | 'completed' | 'uncertain'; result?: AssistantToolResult | undefined }>;
@@ -147,7 +148,7 @@ export async function findAssistantTask(context: AssistantToolContext): Promise<
 }
 
 export function matchAssistantTask(runs: WorkflowRunRecord[], message: Pick<NormalizedMessage, 'id' | 'replyTo'>, threadIds: string[] = []): WorkflowRunRecord | undefined {
-  return runs.find((run) => run.state.sourceKey === message.id)
+  return runs.find((run) => run.state.sourceKey === message.id || taskContinuation(run).userInputs?.some((input) => input.messageId === message.id))
     ?? runs.find((run) => message.replyTo && (message.replyTo.messageId === run.state.sourceKey
       || taskContinuation(run).replyMessageIds?.includes(message.replyTo.messageId)))
     ?? [...runs].sort((a, b) => threadIds.indexOf(b.state.sourceKey) - threadIds.indexOf(a.state.sourceKey)).find((run) => threadIds.includes(run.state.sourceKey));
@@ -214,7 +215,8 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
     continuation: clean({ pending: pendingContext(context), history: [], receipts: {}, quotaReserved: true,
       preparationStartedAt: new Date().toISOString() })
   }, 'preparing');
-  if (run.state.principal.actorIdentityId !== actorIdentityId || run.state.principal.scopeId !== context.scopeId) throw new Error('Task ownership mismatch');
+  if (run.state.principal.actorIdentityId !== actorIdentityId || run.state.principal.scopeId !== context.scopeId
+    || run.state.principal.chatId !== context.message.chatId) throw new Error('Task ownership mismatch');
   if (!input.workerPass && run.status === 'awaiting_approval' && run.leaseToken
     && context.message.id !== run.state.sourceKey) {
     // The proposal body can be quoted while the following choice message is
@@ -229,32 +231,10 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
     }
     if (run.leaseToken) return { kind: 'stopped', text: taskText(context, 'busy'), history: taskContinuation(run).history };
   }
-  if (input.deferPreparation && run.status === 'preparing') {
-    if (!existingRun) {
-      const continuation = taskContinuation(run);
-      updateTaskDiagnostics(run, continuation, 'queued');
-      run.state.continuation = clean(continuation);
-      if (!await store.save(run)) throw new Error('Task changed while recording continuation handoff');
-    }
-    if (!engine.enqueueWorkflowRun) throw new Error('Workflow continuation queue is unavailable');
-    await engine.enqueueWorkflowRun(run.id, 1000);
-    return { kind: 'continuing', text: '', history: taskContinuation(run).history };
-  }
-  if (run.status === 'awaiting_approval') {
-    if (!input.workerPass && context.message.id !== run.state.sourceKey && input.question.trim()) {
-      // Invalidate the old digest before the model sees the requester's correction.
-      delete run.state.proposalDigest;
-      delete run.state.approvalExpiresAt;
-      delete run.state.approvedDigest;
-      run.status = 'awaiting_input';
-      if (!await store.save(run)) throw new Error('Task changed while accepting a correction');
-      await engine.cancelPromptBySubject({ purpose: ASSISTANT_TASK_APPROVAL_PURPOSE, subjectId: run.id, includeLocked: true });
-    } else if (Date.parse(run.state.approvalExpiresAt ?? '') > Date.now()) {
-      if (!input.workerPass) return { kind: 'pending_approval', text: '', history: taskContinuation(run).history };
-    } else {
-      run.status = 'awaiting_input';
-      if (!await store.save(run)) throw new Error('Task changed while renewing an expired proposal');
-    }
+  // A stale queue delivery must not answer its own clarification or replay a
+  // request whose retry budget is exhausted. Only fresh user input resumes it.
+  if (input.workerPass && run.status === 'awaiting_input' && !run.state.approvedDigest) {
+    return { kind: 'stopped', text: '', history: taskContinuation(run).history };
   }
   const claimed = await store.claim(run.id);
   if (!claimed) {
@@ -266,8 +246,8 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
   }
   run = claimed;
   let continuation = taskContinuation(run);
-  const persist = async () => {
-    updateTaskDiagnostics(run, continuation, run.status);
+  const persist = async (stage: string = run.status) => {
+    updateTaskDiagnostics(run, continuation, stage);
     run.state.continuation = clean(continuation);
     if (!await store.save(run)) throw new Error('Task changed or was cancelled');
   };
@@ -290,7 +270,49 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
     return response;
   };
   try {
+    if (input.workerPass && run.status === 'awaiting_input' && !run.state.approvedDigest) {
+      return { kind: 'stopped', text: '', history: continuation.history };
+    }
+    if (input.workerPass && continuation.pending.message.id !== context.message.id) {
+      // A clarification was accepted while this worker rebuilt its context.
+      await engine.enqueueWorkflowRun?.(run.id, 1000);
+      return { kind: 'continuing', text: '', history: continuation.history };
+    }
+    if (!input.workerPass && !run.state.approvedDigest && context.message.id !== run.state.sourceKey
+      && input.question.trim()) {
+      if (continuation.userInputs?.some((entry) => entry.messageId === context.message.id)) {
+        if (run.status === 'preparing') await engine.enqueueWorkflowRun?.(run.id, 1000);
+        return { kind: 'continuing', text: '', history: continuation.history };
+      }
+      if ((continuation.userInputs?.length ?? 0) >= 128) {
+        return { kind: 'stopped', text: taskText(context, 'paused'), history: continuation.history };
+      }
+      const invalidateApproval = run.status === 'awaiting_approval';
+      delete run.state.proposalDigest;
+      delete run.state.approvalExpiresAt;
+      delete run.state.approvedDigest;
+      continuation.userInputs = [...(continuation.userInputs ?? []), { messageId: context.message.id, text: input.question }];
+      continuation.pending = pendingContext(context);
+      continuation.preparationStartedAt = new Date().toISOString();
+      continuation.failureCount = 0;
+      run.status = 'preparing';
+      // The answer and invalidated approval are durable BEFORE queuing or any
+      // provider call. Retrying after a crash never falls back to the old input.
+      await persist();
+      if (invalidateApproval) await engine.cancelPromptBySubject({ purpose: ASSISTANT_TASK_APPROVAL_PURPOSE, subjectId: run.id, includeLocked: true });
+    }
+    if (input.deferPreparation && run.status === 'preparing') {
+      await persist('queued');
+      if (!engine.enqueueWorkflowRun) throw new Error('Workflow continuation queue is unavailable');
+      await engine.enqueueWorkflowRun(run.id, 1000);
+      return { kind: 'continuing', text: '', history: continuation.history };
+    }
+    if (run.status === 'awaiting_approval' && !(Date.parse(run.state.approvalExpiresAt ?? '') > Date.now())) {
+      run.status = 'preparing';
+      await persist();
+    }
     if (run.status === 'awaiting_approval') {
+      if (!input.workerPass) return { kind: 'pending_approval', text: '', history: continuation.history };
       await deliverTaskProposal(engine, context, run);
       return { kind: 'pending_approval', text: '', history: continuation.history };
     }
@@ -365,9 +387,13 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
       return { kind: 'stopped', text: taskText(context, 'paused'), history: continuation.history };
     }
     const response = await runAssistant({ ...input,
-      question: resumed && !input.workerPass ? `${run.state.request}\n${taskText(context, 'continuation')}: ${input.question}` : run.state.request,
+      diagnostics: { workflowId: run.id, inputMessageId: continuation.pending.message.id,
+        attempt: (continuation.failureCount ?? 0) + 1 },
+      question: continuation.userInputs?.length
+        ? [run.state.request, ...continuation.userInputs.map((entry) => `${taskText(context, 'continuation')}: ${entry.text}`)].join('\n')
+        : resumed && !input.workerPass ? `${run.state.request}\n${taskText(context, 'continuation')}: ${input.question}` : run.state.request,
       tools: [...input.tools, ...assistantTaskDescriptors], history: continuation.history,
-      ...(input.workerPass ? { maxSteps: 1, yieldAtStepLimit: true, modelTurnTimeoutMs: 45_000 } : {}),
+      ...(input.workerPass ? { maxSteps: 1, yieldAtStepLimit: true } : {}),
       continueAfterDispatch: true,
       onHistory: async (history) => { continuation.history = history; continuation.failureCount = 0; await persist(); },
       executeTool: async (call) => {
@@ -555,7 +581,11 @@ function pendingContext(context: AssistantToolContext): PendingAssistantToolExec
     threadRole: context.threadRole, calls: [], chatId: context.message.chatId, message: context.message,
     actorIdentityId: requireStableIdentityAddress(context.actor).identityId, scopeId: context.scopeId,
     ...(context.groupId ? { groupId: context.groupId } : {}), ...(context.groupWid ? { groupWid: context.groupWid } : {}),
-    ...(context.managementMode ? { managementMode: context.managementMode } : {}), createdAt: new Date().toISOString() };
+    ...(context.managementMode ? { managementMode: context.managementMode } : {}), createdAt: new Date().toISOString(),
+    conversationContext: {
+      ...(context.context.conversation ? { conversation: context.context.conversation } : {}),
+      ...(context.context.ambientConversation ? { ambientConversation: context.context.ambientConversation } : {})
+    } };
 }
 function taskText(context: AssistantToolContext, key: string, values: Record<string, string> = {}): string {
   const name = `official.nl-assistant.task.${key}`;

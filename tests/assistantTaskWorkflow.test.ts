@@ -4,8 +4,9 @@ import { MemoryWorkflowRunStore } from '../src/platform/workflows/memoryStore';
 import { parseAssistantConfig } from '../src/platform/nlAssistant/config';
 import { StaticAssistantToolRegistry, type AssistantToolContext } from '../src/platform/nlAssistant/tools';
 import { runAssistant, type AssistantModelTurn } from '../src/platform/nlAssistant/assistant';
-import { matchAssistantTask, normalizeAssistantProposalIds, runConfirmedAssistant } from '../src/plugins/official/nl-assistant/taskWorkflow';
-import { scheduleAssistantPreparationProgress } from '../src/plugins/official/nl-assistant/commands';
+import { matchAssistantTask, normalizeAssistantProposalIds, runConfirmedAssistant, taskContinuation } from '../src/plugins/official/nl-assistant/taskWorkflow';
+import { scheduleAssistantPreparationProgress, rememberAssistantTaskResponse } from '../src/plugins/official/nl-assistant/commands';
+import { MemoryAssistantThreadStore } from '../src/platform/nlAssistant/quoteThread';
 import { renderAssistantAcknowledgement } from '../src/plugins/official/nl-assistant/service';
 import { testMessageActor } from './identityAddressTestDouble';
 import { previewAssistantFlow } from '../src/adminBot/flows/assistantFlowPreview';
@@ -62,6 +63,78 @@ function fixture() {
 }
 
 describe('confirmed assistant tasks', () => {
+  it('persists clarification answers and bounded context before queuing, and reuses them after a provider failure', async () => {
+    const f = fixture();
+    await f.run([{ kind: 'clarify', question: 'Which event and should I ask before applying the winner?' }]);
+    const initial = (await f.store.list())[0]!;
+    const enqueue = vi.fn().mockResolvedValue(undefined);
+    Object.assign(f.context.flowEngine!, { enqueueWorkflowRun: enqueue });
+    f.context.message = { ...f.context.message, id: 'clarification', body: 'This group’s event; ask for confirmation.' };
+    f.context.context.conversation = { source: 'quote_thread', partial: false, messages: [] } as never;
+    const decide = vi.fn().mockRejectedValue(new Error('Assistant model turn timed out'));
+    const options = { question: f.context.message.body, context: f.context.context, config: f.context.assistantConfig,
+      toolContext: f.context, registry: f.registry, tools: [], model: { decide }, executeTool: vi.fn(), executeApproved: vi.fn() };
+    expect((await runConfirmedAssistant({ ...options, run: initial, deferPreparation: true })).kind).toBe('continuing');
+    expect(decide).not.toHaveBeenCalled();
+    let saved = (await f.store.get(initial.id))!;
+    expect(saved.status).toBe('preparing');
+    expect(taskContinuation(saved).userInputs).toEqual([{ messageId: 'clarification', text: f.context.message.body }]);
+    expect(taskContinuation(saved).pending.conversationContext?.conversation).toEqual(f.context.context.conversation);
+    await expect(runConfirmedAssistant({ ...options, run: saved, workerPass: true })).rejects.toThrow('timed out');
+    saved = (await f.store.get(initial.id))!;
+    expect(saved.leaseToken).toBeUndefined();
+    expect(taskContinuation(saved).pending.message.id).toBe('clarification');
+    decide.mockResolvedValueOnce({ kind: 'clarify', question: 'Which Éden location?' });
+    await runConfirmedAssistant({ ...options, run: saved, workerPass: true });
+    expect(decide.mock.lastCall?.[0].question).toContain('This group’s event; ask for confirmation.');
+    expect(decide.mock.lastCall?.[0].question).toContain('Make a crashpad poll');
+    // Redelivery of a processed answer neither appends it twice nor calls the model.
+    decide.mockClear();
+    saved = (await f.store.get(initial.id))!;
+    await runConfirmedAssistant({ ...options, run: saved, deferPreparation: true });
+    expect(decide).not.toHaveBeenCalled();
+    expect(taskContinuation((await f.store.get(initial.id))!).userInputs).toHaveLength(1);
+    expect(matchAssistantTask([saved], { id: 'clarification' })?.id).toBe(initial.id);
+    // A stale worker cannot continue without the next user answer.
+    await runConfirmedAssistant({ ...options, run: saved, workerPass: true });
+    expect(decide).not.toHaveBeenCalled();
+  });
+
+  it('honours the configured model deadline and aborts without executing a late result', async () => {
+    vi.useFakeTimers();
+    try {
+      const f = fixture();
+      const config = parseAssistantConfig({ model: { turnTimeoutSeconds: 120 } });
+      let signal: AbortSignal | undefined;
+      const executeTool = vi.fn();
+      const pending = runAssistant({ question: 'Slow turn', context: f.context.context, config, tools: [], executeTool,
+        model: { decide: async input => { signal = input.signal; return new Promise(() => undefined); } } });
+      const rejection = expect(pending).rejects.toThrow('Assistant model turn timed out');
+      await vi.advanceTimersByTimeAsync(45_001);
+      expect(signal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(75_000);
+      await rejection;
+      expect(signal?.aborted).toBe(true);
+      expect(executeTool).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('records a worker response in the original quote thread', async () => {
+    const f = fixture();
+    const threads = new MemoryAssistantThreadStore();
+    await threads.remember({ scopeId: 'scope', message: f.context.message, role: 'user', source: 'assistant.mention' });
+    await f.run([{ kind: 'clarify', question: 'Ask before applying the winner?' }]);
+    const pending = taskContinuation((await f.store.list())[0]!).pending;
+    await rememberAssistantTaskResponse({ getCurrentBotWid: async () => 'bot@lid',
+      rememberAssistantQuoteThreadMessage: async input => { await threads.remember(input); }
+    }, pending, 'Ask before applying the winner?', 'worker-reply');
+    const original = await threads.get('group@g.us', 'request');
+    const reply = await threads.get('group@g.us', 'worker-reply');
+    expect(reply?.threadId).toBe(original?.threadId);
+    expect(reply?.parentId).toBe(original?.id);
+    expect(reply?.actorWid).toBe('bot@lid');
+  });
+
   it('bounds a provider call that never returns', async () => {
     const f = fixture();
     await expect(runAssistant({
@@ -122,6 +195,44 @@ describe('confirmed assistant tasks', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('gives a clarification its own acknowledgement key and quoted input', async () => {
+    vi.useFakeTimers();
+    try {
+      const f = fixture();
+      Object.assign(f.context.flowEngine!, { enqueueWorkflowRun: vi.fn().mockResolvedValue(undefined) });
+      await f.run([{ kind: 'clarify', question: 'Which event?' }]);
+      f.context.message = { ...f.context.message, id: 'answer', body: 'This group’s event' };
+      await runConfirmedAssistant({ run: (await f.store.list())[0]!, question: f.context.message.body,
+        context: f.context.context, config: f.context.assistantConfig, toolContext: f.context,
+        registry: f.registry, tools: [], model: { decide: vi.fn() }, executeTool: vi.fn(),
+        executeApproved: vi.fn(), deferPreparation: true });
+      const run = (await f.store.list())[0]!;
+      const sender = { sendText: vi.fn().mockResolvedValue({ messageId: 'progress-answer' }) };
+      const stop = scheduleAssistantPreparationProgress(f.context.flowEngine as never, run, sender as never, 'A preparar…');
+      await vi.advanceTimersByTimeAsync(10_000);
+      await stop();
+      expect(sender.sendText).toHaveBeenCalledWith('group@g.us', 'A preparar…', {
+        idempotencyKey: `${run.id}:acknowledgement:answer`, quotedMessageId: 'answer'
+      });
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('rechecks clarification state after acquiring a worker lease', async () => {
+    const f = fixture();
+    Object.assign(f.context.flowEngine!, { enqueueWorkflowRun: vi.fn().mockResolvedValue(undefined) });
+    const options = { question: f.context.message.body, context: f.context.context, config: f.context.assistantConfig,
+      toolContext: f.context, registry: f.registry, tools: [], model: { decide: vi.fn() },
+      executeTool: vi.fn(), executeApproved: vi.fn() };
+    await runConfirmedAssistant({ ...options, deferPreparation: true });
+    const stale = (await f.store.list())[0]!;
+    const newer = (await f.store.get(stale.id))!;
+    newer.status = 'awaiting_input';
+    await f.store.save(newer);
+    await runConfirmedAssistant({ ...options, run: stale, workerPass: true });
+    expect(options.model.decide).not.toHaveBeenCalled();
+    expect((await f.store.get(stale.id))?.leaseToken).toBeUndefined();
   });
 
   it('does not choose a variant when preparation finishes before the delay', async () => {

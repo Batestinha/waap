@@ -10,6 +10,8 @@ import type {
 import { ASSISTANT_RESPONSE_DISPATCHED_FIELD } from './tools';
 import { isAssistantCancellation, throwIfAborted } from './cancellation';
 import { ASSISTANT_FINAL_TEXT_MAX_CHARACTERS } from './limits';
+import { logger } from '../logging/logger';
+import { assistantErrorDetails } from './diagnostics';
 
 const MAX_ASSISTANT_STEPS = 32;
 
@@ -62,6 +64,7 @@ export interface AssistantRunInput {
   /** Return after a saved model turn so a durable worker can resume later. */
   yieldAtStepLimit?: boolean | undefined;
   modelTurnTimeoutMs?: number | undefined;
+  diagnostics?: { workflowId: string; inputMessageId: string; attempt: number } | undefined;
 }
 
 export interface AssistantRunResult {
@@ -96,17 +99,29 @@ export async function runAssistant(input: AssistantRunInput): Promise<AssistantR
         const reason = new Error('Assistant model turn timed out');
         rejectTimeout?.(reason);
         controller.abort(reason);
-      }, input.modelTurnTimeoutMs ?? 45_000);
+      }, input.modelTurnTimeoutMs ?? input.config.model.turnTimeoutSeconds * 1000);
       let rawTurn: unknown;
+      const startedAt = Date.now();
+      let providerMetadata: { requestId?: string | undefined; httpStatus?: number } = {};
+      const diagnosticContext = { ...input.diagnostics, stage: 'model_turn', turn: history.length + 1,
+        provider: input.config.model.provider, reasoningEffort: input.config.model.reasoningEffort,
+        model: 'model' in model && typeof model.model === 'string' ? model.model : undefined,
+        timeoutMs: input.modelTurnTimeoutMs ?? input.config.model.turnTimeoutSeconds * 1000 };
       try {
         rawTurn = await Promise.race([model.decide({
         question: input.question,
         context: input.context,
         tools: input.tools,
         history,
-        signal: controller.signal
+        signal: controller.signal,
+        onResponseMetadata: (metadata) => { providerMetadata = metadata; }
         }), timedOut]);
         if (controller.signal.aborted) throw controller.signal.reason;
+        logger.info({ ...diagnosticContext, ...providerMetadata, durationMs: Date.now() - startedAt }, 'Assistant model turn completed');
+      } catch (error) {
+        logger.warn({ ...diagnosticContext, ...providerMetadata, durationMs: Date.now() - startedAt,
+          error: assistantErrorDetails(error) }, 'Assistant model turn failed');
+        throw error;
       } finally {
         clearTimeout(timeout);
         input.signal?.removeEventListener('abort', onAbort);
