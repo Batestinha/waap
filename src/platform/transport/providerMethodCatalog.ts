@@ -103,7 +103,7 @@ const WHATSMEOW_PLATFORM_METHODS: MethodMatcher = {
   GetGroupInviteLink: ['getGroupInviteCode', 'revokeGroupInvite'],
   LeaveGroup: ['leaveGroup'],
   SetStatusMessage: ['setAccountDisplayName'],
-  MarkRead: [],
+  MarkRead: ['markMessageRead'],
   SendPresence: [],
   SubscribePresence: [],
   SendChatPresence: []

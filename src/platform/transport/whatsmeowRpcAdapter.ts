@@ -985,6 +985,10 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return { status: 'submitted', provider: 'whatsmeow' };
   }
 
+  async markMessageRead(messageId: string, readAt: Date): Promise<void> {
+    await this.postOk('/v1/messages/read', { messageId, readAt: readAt.toISOString() });
+  }
+
   async editMessage(messageId: string, text: string, options?: SendTextOptions): Promise<void> {
     await this.postOk('/v1/messages/edit', { messageId, text,
       mentionedWids: options?.mentionedWids, mentionAll: options?.mentionAll,

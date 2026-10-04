@@ -1555,6 +1555,20 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it('marks a message read through the daemon RPC API', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const messageId = 'false_group@g.us_msg-1_member@lid';
+    const readAt = new Date('2026-10-04T10:11:12.345Z');
+
+    await expect(adapter.markMessageRead(messageId, readAt)).resolves.toBeUndefined();
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/messages/read', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ messageId, readAt: '2026-10-04T10:11:12.345Z' })
+    }));
+  });
+
   it('edits an existing message through whatsmeow with the rendered mention metadata', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
@@ -2718,6 +2732,7 @@ describe('WhatsmeowRpcAdapter', () => {
     expect(provider.capabilities.has('setAccountDisplayName')).toBe(true);
     expect(provider.capabilities.has('getQuotedMessageChain')).toBe(true);
     expect(provider.capabilities.has('deleteMessage')).toBe(true);
+    expect(provider.capabilities.has('markMessageRead')).toBe(true);
     expect(provider.capabilities.has('pinMessage')).toBe(true);
     expect(provider.capabilities.has('unpinMessage')).toBe(true);
     expect(provider.capabilities.has('getCurrentBotWid')).toBe(true);

@@ -1199,6 +1199,7 @@ export interface TransportAdapter {
   ): Promise<DownloadMediaToFileResult>;
   downloadProfilePicture?(wid: string): Promise<DownloadedMedia | null>;
   deleteMessage(messageId: string): Promise<MessageDeletionResult>;
+  markMessageRead?(messageId: string, readAt: Date): Promise<void>;
   editMessage?(messageId: string, text: string, options?: SendTextOptions): Promise<void>;
   pinMessage(messageId: string, durationSeconds: number): Promise<void>;
   unpinMessage(messageId: string): Promise<void>;

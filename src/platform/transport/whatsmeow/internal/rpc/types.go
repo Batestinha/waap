@@ -157,6 +157,11 @@ type DeleteMessageRequest struct {
 	MessageID string `json:"messageId"`
 }
 
+type MarkMessageReadRequest struct {
+	MessageID string `json:"messageId"`
+	ReadAt    string `json:"readAt"`
+}
+
 type PinMessageRequest struct {
 	MessageID       string `json:"messageId"`
 	DurationSeconds int    `json:"durationSeconds"`

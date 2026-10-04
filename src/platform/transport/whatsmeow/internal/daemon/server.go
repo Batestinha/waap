@@ -67,6 +67,7 @@ var supportedMethods = []string{
 	"sendMedia",
 	"sendDocument",
 	"deleteMessage",
+	"markMessageRead",
 	"editMessage",
 	"pinMessage",
 	"unpinMessage",
@@ -158,6 +159,14 @@ type Server struct {
 		*waE2E.Message,
 		whatsmeow.SendRequestExtra,
 	) (whatsmeow.SendResponse, error)
+	markReadMutation func(
+		context.Context,
+		*whatsmeow.Client,
+		[]types.MessageID,
+		time.Time,
+		types.JID,
+		types.JID,
+	) error
 }
 
 type journalMessage struct {
@@ -215,6 +224,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/send/media", s.handleSendMedia)
 	mux.HandleFunc("POST /v1/send/document", s.handleSendDocument)
 	mux.HandleFunc("POST /v1/messages/delete", s.handleDeleteMessage)
+	mux.HandleFunc("POST /v1/messages/read", s.handleMarkMessageRead)
 	mux.HandleFunc("POST /v1/messages/pin", s.handlePinMessage)
 	mux.HandleFunc("POST /v1/messages/unpin", s.handleUnpinMessage)
 	mux.HandleFunc("POST /v1/messages/edit", s.handleEditMessage)
@@ -1210,6 +1220,67 @@ func (s *Server) handleDeleteMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "status": "submitted"})
+}
+
+func (s *Server) handleMarkMessageRead(w http.ResponseWriter, r *http.Request) {
+	var request rpc.MarkMessageReadRequest
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	target, err := parseSerializedMessageID(request.MessageID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if target.fromMe {
+		writeError(w, http.StatusBadRequest, "cannot mark an outgoing message as read")
+		return
+	}
+	sender := types.EmptyJID
+	if target.chat.Server == types.GroupServer {
+		if target.sender.IsEmpty() {
+			writeError(w, http.StatusBadRequest, "serialized group message id must include the sender participant")
+			return
+		}
+		sender = target.sender.ToNonAD()
+	}
+	readAt, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(request.ReadAt))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "readAt must be an RFC3339 timestamp")
+		return
+	}
+	client, err := s.requireClient()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	if err := s.mutateMarkRead(
+		r.Context(),
+		client,
+		[]types.MessageID{types.MessageID(target.stanzaID)},
+		readAt,
+		target.chat,
+		sender,
+	); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) mutateMarkRead(
+	ctx context.Context,
+	client *whatsmeow.Client,
+	ids []types.MessageID,
+	readAt time.Time,
+	chat types.JID,
+	sender types.JID,
+) error {
+	if s.markReadMutation != nil {
+		return s.markReadMutation(ctx, client, ids, readAt, chat, sender)
+	}
+	return client.MarkRead(ctx, ids, readAt, chat, sender)
 }
 
 func (s *Server) handlePinMessage(w http.ResponseWriter, r *http.Request) {

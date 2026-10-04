@@ -448,8 +448,8 @@ func TestSupportedMethodsIncludesAccountDisplayName(t *testing.T) {
 	t.Fatalf("supportedMethods does not include setAccountDisplayName")
 }
 
-func TestSupportedMethodsIncludesNativeMessagePinning(t *testing.T) {
-	for _, want := range []string{"pinMessage", "unpinMessage", "editMessage"} {
+func TestSupportedMethodsIncludesNativeMessageOperations(t *testing.T) {
+	for _, want := range []string{"markMessageRead", "pinMessage", "unpinMessage", "editMessage"} {
 		found := false
 		for _, method := range supportedMethods {
 			if method == want {
@@ -460,6 +460,119 @@ func TestSupportedMethodsIncludesNativeMessagePinning(t *testing.T) {
 		if !found {
 			t.Fatalf("supportedMethods does not include %s", want)
 		}
+	}
+}
+
+func TestMarkMessageReadEndpointMapsCanonicalTargets(t *testing.T) {
+	tests := []struct {
+		name       string
+		messageID  string
+		wantStanza string
+		wantChat   string
+		wantSender string
+	}{
+		{
+			name:       "private message",
+			messageID:  "false_user@s.whatsapp.net_message-1",
+			wantStanza: "message-1",
+			wantChat:   "user@s.whatsapp.net",
+		},
+		{
+			name:       "group message",
+			messageID:  "false_group@g.us_message-2_member:4@lid",
+			wantStanza: "message-2",
+			wantChat:   "group@g.us",
+			wantSender: "member@lid",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			server := NewServer(Config{})
+			server.client = &whatsmeow.Client{}
+			server.markReadMutation = func(
+				_ context.Context,
+				_ *whatsmeow.Client,
+				ids []types.MessageID,
+				readAt time.Time,
+				chat types.JID,
+				sender types.JID,
+			) error {
+				if want := []types.MessageID{types.MessageID(test.wantStanza)}; !reflect.DeepEqual(ids, want) {
+					t.Fatalf("ids = %v, want %v", ids, want)
+				}
+				if got, want := readAt.UTC().Format(time.RFC3339Nano), "2026-10-04T10:11:12.345Z"; got != want {
+					t.Fatalf("readAt = %s, want %s", got, want)
+				}
+				if got := chat.String(); got != test.wantChat {
+					t.Fatalf("chat = %q, want %q", got, test.wantChat)
+				}
+				if got := sender.String(); got != test.wantSender {
+					t.Fatalf("sender = %q, want %q", got, test.wantSender)
+				}
+				return nil
+			}
+			request := httptest.NewRequest(
+				http.MethodPost,
+				"/v1/messages/read",
+				strings.NewReader(fmt.Sprintf(
+					`{"messageId":%q,"readAt":"2026-10-04T10:11:12.345Z"}`,
+					test.messageID,
+				)),
+			)
+			recorder := httptest.NewRecorder()
+
+			server.Handler().ServeHTTP(recorder, request)
+
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("status = %d, want %d; body = %s", recorder.Code, http.StatusOK, recorder.Body.String())
+			}
+		})
+	}
+}
+
+func TestMarkMessageReadEndpointValidatesBeforeClientUse(t *testing.T) {
+	server := NewServer(Config{})
+	for _, body := range []string{
+		`{"messageId":"not-serialized","readAt":"2026-10-04T10:11:12Z"}`,
+		`{"messageId":"true_user@s.whatsapp.net_message-1","readAt":"2026-10-04T10:11:12Z"}`,
+		`{"messageId":"false_group@g.us_message-1","readAt":"2026-10-04T10:11:12Z"}`,
+		`{"messageId":"false_user@s.whatsapp.net_message-1","readAt":"not-a-time"}`,
+	} {
+		request := httptest.NewRequest(http.MethodPost, "/v1/messages/read", strings.NewReader(body))
+		recorder := httptest.NewRecorder()
+
+		server.Handler().ServeHTTP(recorder, request)
+
+		if recorder.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want %d; body = %s", recorder.Code, http.StatusBadRequest, recorder.Body.String())
+		}
+	}
+}
+
+func TestMarkMessageReadEndpointReportsProviderFailures(t *testing.T) {
+	server := NewServer(Config{})
+	server.client = &whatsmeow.Client{}
+	server.markReadMutation = func(
+		context.Context,
+		*whatsmeow.Client,
+		[]types.MessageID,
+		time.Time,
+		types.JID,
+		types.JID,
+	) error {
+		return errors.New("receipt rejected")
+	}
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/v1/messages/read",
+		strings.NewReader(`{"messageId":"false_user@s.whatsapp.net_message-1","readAt":"2026-10-04T10:11:12Z"}`),
+	)
+	recorder := httptest.NewRecorder()
+
+	server.Handler().ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d; body = %s", recorder.Code, http.StatusInternalServerError, recorder.Body.String())
 	}
 }
 
