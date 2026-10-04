@@ -1,0 +1,24 @@
+# Recompile only the changed archive/backend and shared frontend package over
+# the verified production image; WhatsApp transport and OS layers are unchanged.
+ARG WABP_ARCHIVE_BASE_IMAGE
+FROM ${WABP_ARCHIVE_BASE_IMAGE} AS compiler
+USER 0:0
+WORKDIR /app
+ENV NODE_OPTIONS=--max-old-space-size=1280
+COPY package.json package-lock.json ./
+COPY vendor/topomare vendor/topomare
+RUN node -e "const p=require('./package.json').dependencies['@topomare/archive-ui'];require('node:child_process').execFileSync('tar',['-xzf',p.slice(5),'--strip-components=1','-C','/app/node_modules/@topomare/archive-ui'],{stdio:'inherit'});"
+COPY src src
+COPY packages packages
+COPY tsconfig.json tsconfig.build.json tsconfig.operator-console.json vite.operator-console.config.ts ./
+RUN npm run operator-console:build && node node_modules/typescript/bin/tsc -p tsconfig.build.json
+
+FROM ${WABP_ARCHIVE_BASE_IMAGE} AS app
+ARG WABP_SOURCE_COMMIT
+ARG WABP_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${WABP_SOURCE_COMMIT} de.topomare.source.tree=${WABP_SOURCE_TREE}
+COPY package.json package-lock.json ./
+COPY src src
+COPY vendor/topomare vendor/topomare
+COPY --from=compiler /app/node_modules/@topomare/archive-ui /app/node_modules/@topomare/archive-ui
+COPY --from=compiler /app/dist /app/dist

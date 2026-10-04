@@ -1,7 +1,7 @@
 import { ChatArchiveSkipReason, ChatArchiveScopePolicy, ChatArchivePolicy, ChatArchiveReplayResult } from '../../../packages/plugin-sdk/src/archive-policy';
 export { type ChatArchiveSkipReason, type ChatArchiveScopePolicy, type ChatArchivePolicy, type ChatArchiveReplayResult } from '../../../packages/plugin-sdk/src/archive-policy';
 import { createHash, randomUUID } from 'node:crypto';
-import { SensitiveMessageSuppressionService } from './sensitiveMessageSuppression';
+import { SensitiveMessageSuppressionService, sensitiveArchiveMessageExclusion } from './sensitiveMessageSuppression';
 import { ChatContext as PrismaChatContext, EnrollmentStatus, Prisma, ScopeKind, type PrismaClient, type Scope } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import {
@@ -71,7 +71,7 @@ export interface ChatArchiveServiceOptions {
   mediaStore?: ChatArchiveMediaStore | undefined;
   runtimeBindingId?: string | undefined;
   archiveShadowStore?: Pick<TransportAdapter, 'deleteArchiveShadows'> | undefined;
-  identityAddresses?: Pick<IdentityAddressService, 'contactLookupAddresses' | 'resolveStableIdentity'> | undefined;
+  identityAddresses?: Pick<IdentityAddressService, 'contactLookupAddresses' | 'resolvePersistedStableIdentities'> | undefined;
 }
 
 export type ChatArchiveWriteResult =
@@ -168,6 +168,8 @@ export interface ChatArchiveListMessagesInput {
   mentionedWid?: string | undefined;
   fromMe?: boolean | undefined;
   hasText?: boolean | undefined;
+  mediaOnly?: boolean | undefined;
+  snapshotAt?: Date | undefined;
   excludeCommandLike?: boolean | undefined;
   includeTimelineEventTargets?: boolean | undefined;
   since?: Date | undefined;
@@ -188,6 +190,8 @@ export interface ChatArchiveMessagePageInput extends Omit<
   cursor?: string | undefined;
   bodyPreviewCharacters?: number | undefined;
   maxResponseBytes?: number | undefined;
+  snapshotAt?: Date | undefined;
+  includeAuthorIdentities?: boolean | undefined;
 }
 
 export interface ChatArchiveMessagePageItem {
@@ -466,7 +470,7 @@ export class ChatArchiveService {
   private readonly sensitiveMessages: SensitiveMessageSuppressionService;
   private readonly runtimeBindingId: string;
   private readonly archiveShadowStore: Pick<TransportAdapter, 'deleteArchiveShadows'> | undefined;
-  private readonly identityAddresses: Pick<IdentityAddressService, 'contactLookupAddresses' | 'resolveStableIdentity'>;
+  private readonly identityAddresses: Pick<IdentityAddressService, 'contactLookupAddresses' | 'resolvePersistedStableIdentities'>;
 
   constructor(
     private readonly db: PrismaClient = prisma,
@@ -1495,10 +1499,7 @@ export class ChatArchiveService {
   private async sensitiveMessageExclusion(): Promise<Prisma.WaMessageSearchDocumentWhereInput> {
     const suppressed = await this.sensitiveMessages.suppressedProviderIds();
     if (suppressed.size === 0) return {};
-    return { message: { is: { NOT: { OR: [...suppressed].flatMap(providerMessageId => [
-      { waMsgId: { contains: providerMessageId } },
-      { reply: { is: { targetWaMsgId: { contains: providerMessageId } } } }
-    ]) } } } };
+    return { message: { is: sensitiveArchiveMessageExclusion(suppressed) } };
   }
 
   private async searchWhere(
@@ -1556,11 +1557,12 @@ export class ChatArchiveService {
     if (cursor && (cursor.filterHash !== filterHash || cursor.order !== order)) {
       throw new ChatArchiveMessagePageCursorError();
     }
-    const snapshotAt = cursor?.snapshotAt ?? validPageDate(input.now ?? new Date(), 'snapshot');
+    const snapshotAt = cursor?.snapshotAt ?? validPageDate(input.snapshotAt ?? input.now ?? new Date(), 'snapshot');
+    if (snapshotAt > (input.now ?? new Date())) throw new ChatArchiveMessagePageCursorError();
     const where = await this.messageListWhere({
       ...input,
       includeTimelineEventTargets: false,
-      now: snapshotAt
+      now: input.now ?? new Date()
     }, { excludeHidden: true });
     const pageSize = normalizeMessagePageLimit(input.pageSize);
     if (!where) {
@@ -1587,9 +1589,8 @@ export class ChatArchiveService {
       take: pageSize + 1
     });
     const candidateRows = rows.slice(0, pageSize);
-    const candidateItems = await this.withPageAuthorIdentities(
-      candidateRows.map((row) => toMessagePageItem(row, bodyPreviewCharacters))
-    );
+    const projected = candidateRows.map((row) => toMessagePageItem(row, bodyPreviewCharacters));
+    const candidateItems = input.includeAuthorIdentities === false ? projected : await this.withPageAuthorIdentities(projected);
     const boundedItems = boundMessagePageItems(candidateItems, maxResponseBytes);
     const includedCount = boundedItems.length;
     const byteLimitReached = includedCount < candidateItems.length;
@@ -1652,6 +1653,29 @@ export class ChatArchiveService {
     }
     const [result] = await this.withAuthorIdentities([toSearchResult(row)], input.stateAsOf ?? input.now ?? new Date());
     return result ?? null;
+  }
+
+  async locateMessagePage(input: { chatId: string; messageId: string; order?: 'asc' | 'desc'; pageSize?: number }) {
+    const snapshotAt = new Date();
+    const order = input.order ?? 'desc';
+    const size = normalizeMessagePageLimit(input.pageSize);
+    const base = await this.messageListWhere({ chatId: input.chatId, now: snapshotAt }, { excludeHidden: true });
+    if (!base) return null;
+    const where = { AND: [base, { firstArchivedAt: { lte: snapshotAt } }] };
+    const target = await this.db.waMessageSearchDocument.findFirst({ where: { AND: [where, { id: input.messageId }] },
+      select: { id: true, paginationTimestamp: true } });
+    if (!target) return null;
+    const ahead = order === 'desc' ? 'gt' : 'lt';
+    const rank = await this.db.waMessageSearchDocument.count({ where: { AND: [where,
+      { OR: [{ paginationTimestamp: { [ahead]: target.paginationTimestamp } },
+        { paginationTimestamp: target.paginationTimestamp, id: { [ahead]: target.id } }] }] } });
+    const offset = Math.floor(rank / size) * size;
+    const [boundary] = offset ? await this.db.waMessageSearchDocument.findMany({ where,
+      select: { id: true, paginationTimestamp: true }, orderBy: [{ paginationTimestamp: order }, { id: order }],
+      skip: offset - 1, take: 1 }) : [];
+    return { schemaVersion: 1 as const, messageId: target.id, page: Math.floor(rank / size) + 1,
+      snapshot: snapshotAt.toISOString(), cursor: boundary ? encodeMessagePageCursor(boundary, snapshotAt,
+        messagePageFilterHash(this.runtimeBindingId, { chatId: input.chatId }, order), order, 'forward') : null };
   }
 
   /** Project one bounded page with the same visibility rules as individual details. */
@@ -1723,6 +1747,8 @@ export class ChatArchiveService {
         ...(mentionedWid ? [{ mentions: { some: { mentionedWid } } }] : []),
         ...(input.fromMe !== undefined ? [{ fromMe: input.fromMe }] : []),
         ...(input.hasText === true ? [{ bodyText: { not: '' } }] : []),
+        ...(input.mediaOnly ? [{ message: { is: { hasMedia: true } } }] : []),
+        ...(input.snapshotAt ? [{ firstArchivedAt: { lte: input.snapshotAt } }] : []),
         ...(input.excludeCommandLike === true ? [{ NOT: { bodyText: { startsWith: '/' } } }] : []),
         ...(Object.keys(timestampWindow).length > 0
           ? timelineTargetWaMsgIds.length > 0
@@ -2303,7 +2329,6 @@ export class ChatArchiveService {
         runtimeBindingId: this.runtimeBindingId,
         redactedAt: null,
         storageKey: { not: null },
-        message: { is: { searchDocument: { is: await this.sensitiveMessageExclusion() } } },
         OR: [
           { expiresAt: null },
           { expiresAt: { gt: now } }
@@ -2318,6 +2343,18 @@ export class ChatArchiveService {
     if (!row?.storageKey) {
       return null;
     }
+    // Resolve the exact candidate first. Applying the suppression relation to
+    // the media table made PostgreSQL scan the archive for every attachment.
+    const visible = await this.db.waMessageSearchDocument.findFirst({
+      where: { AND: [
+        { waMessageId: row.waMessageId, runtimeBindingId: this.runtimeBindingId, redactedAt: null,
+          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+          message: { is: { archiveDisposition: { notIn: ['technical_hidden', 'unsupported_diagnostic'] } } } },
+        await this.sensitiveMessageExclusion()
+      ] },
+      select: { id: true }
+    });
+    if (!visible) return null;
     const buffer = await this.mediaStore.read(row.storageKey);
     if (!buffer) {
       return null;
@@ -3078,12 +3115,10 @@ export class ChatArchiveService {
       };
     };
     const addresses = uniqueStrings(authorWids);
-    const resolved: Array<{ authorWid: string; address: Awaited<ReturnType<IdentityAddressService['resolveStableIdentity']>> }> = [];
-    for (let offset = 0; offset < addresses.length; offset += 8) {
-      resolved.push(...await Promise.all(addresses.slice(offset, offset + 8).map(async (authorWid) => ({
-        authorWid, address: await this.identityAddresses.resolveStableIdentity(authorWid)
-      }))));
-    }
+    // Rendering consumes persisted identity evidence. Discovery/alias refresh is
+    // owned by capture; doing it here caused hundreds of transactions per page.
+    const resolved = (await this.identityAddresses.resolvePersistedStableIdentities(addresses))
+      .map(({ wid, resolution }) => ({ authorWid: wid, address: resolution }));
     const contactWids = uniqueStrings(resolved.flatMap(({ address }) =>
       this.identityAddresses.contactLookupAddresses(address)
     ));
@@ -4403,6 +4438,7 @@ function messagePageFilterHash(
     mentionedWid: input.mentionedWid?.trim() || null,
     fromMe: input.fromMe ?? null,
     hasText: input.hasText === true,
+    ...(input.mediaOnly ? { mediaOnly: true } : {}),
     excludeCommandLike: input.excludeCommandLike === true,
     since: input.since ? validPageDate(input.since, 'since').toISOString() : null,
     until: input.until ? validPageDate(input.until, 'until').toISOString() : null,

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { PrismaClient } from '@prisma/client';
+import type { Prisma, PrismaClient } from '@prisma/client';
 import type { NormalizedMessage } from '../transport/transportTypes';
 
 type SuppressionDatabase = Pick<PrismaClient, 'sensitiveMessageSuppression'> & Partial<Pick<PrismaClient, 'topomareMfaWhatsappReceipt'>>;
@@ -9,6 +9,19 @@ const OTP_PREFIXES: Readonly<Record<string, string>> = {
   TOPOMARE_PASSWORD_RECOVERY_OTP: 'topomare-password-recovery-otp',
   TOPOMARE_REGISTRATION_OTP: 'topomare-registration-otp'
 };
+
+/** Keep the optional reply relation outside the per-ID disjunction. Prisma
+ * otherwise emits one join per suppressed ID, making every archive page pay
+ * for dozens of identical reply-table scans and expensive query planning.
+ * The predicate still excludes both the sensitive message and its replies. */
+export function sensitiveArchiveMessageExclusion(providerIds: Iterable<string>): Prisma.WaMessageWhereInput {
+  const ids = [...new Set(providerIds)];
+  if (!ids.length) return {};
+  return { NOT: { OR: [
+    ...ids.map(id => ({ waMsgId: { contains: id } })),
+    { reply: { is: { OR: ids.map(id => ({ targetWaMsgId: { contains: id } })) } } }
+  ] } };
+}
 
 function privateChatId(chatId: string): string | undefined {
   const normalized = chatId.trim().replace(/@c\.us$/u, '@s.whatsapp.net');

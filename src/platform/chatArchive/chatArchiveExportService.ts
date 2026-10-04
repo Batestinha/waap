@@ -253,16 +253,23 @@ export class ChatArchiveExportService {
     messages: ChatArchiveSearchResult[]; maxBytes?: number | undefined;
     order?: 'asc' | 'desc' | undefined; presentation?: 'document' | 'embedded' | undefined; locale?: 'en' | 'pt-PT' | undefined;
     mediaBrowser?: boolean | undefined;
+    deferredMedia?: boolean | undefined;
+    generatedAt?: Date | undefined;
   }): Promise<ChatArchiveExportDocument> {
     const messages = input.messages.filter(isChatArchiveRowVisible);
-    const transcript = buildChatArchiveTranscript(messages).messages;
+    const messageIds = new Map(messages.map(message => [message.waMsgId, message.searchDocumentId]));
+    const transcript = buildChatArchiveTranscript(messages).messages.map(message => input.deferredMedia
+      ? { ...message, id: messageIds.get(message.id) ?? message.id } : message);
     const coverage = buildExportCoverage({ totalMessageCount: messages.length, includedMessages: messages,
       omittedMessageCount: 0, omittedRange: null, overflowStrategy: 'reject' });
-    const embeddedMedia = await this.embeddedMedia(messages, { imagesOnly: input.format === 'pdf', maxBytes: 16 * 1024 * 1024 });
+    const deferred = input.format === 'html' && input.presentation === 'embedded' && input.deferredMedia === true;
+    const embeddedMedia = deferred ? new Map<string, EmbeddedArchiveMedia>()
+      : await this.embeddedMedia(messages, { imagesOnly: input.format === 'pdf', maxBytes: 16 * 1024 * 1024 });
     return this.renderPreparedDocument({
       renderInput: { format: input.format, chatTitle: input.chatTitle, chatId: input.chatId, actorWid: '',
         order: input.order, presentation: input.presentation, locale: input.locale, mediaBrowser: input.mediaBrowser,
-        generatedAt: new Date(), messageCount: messages.length, coverage, messages: transcript, embeddedMedia },
+        generatedAt: input.generatedAt ?? new Date(), messageCount: messages.length, coverage, messages: transcript, embeddedMedia,
+        ...(deferred ? { linkedMediaUrlForId: (id: string) => `archive-deferred:${id}` } : {}) },
       transcriptWithoutAvatars: transcript, avatarDataUrls: new Map(), primaryMessages: messages,
       filename: `${safeFilename(input.chatTitle)}-archive.${input.format}`, maxBytes: input.maxBytes
     });
@@ -1255,6 +1262,13 @@ function renderTextExport(input: ArchiveRenderInput): string {
 }
 
 function renderHtmlExport(input: ArchiveRenderInput): string {
+  // Grid and timeline share one URL per asset, including caller-signed URLs.
+  const mediaUrls = new Map<string, string>();
+  const sourceUrl = input.linkedMediaUrlForId;
+  if (sourceUrl) input = { ...input, linkedMediaUrlForId: id => {
+    if (!mediaUrls.has(id)) mediaUrls.set(id, sourceUrl(id));
+    return mediaUrls.get(id)!;
+  } };
   const timelineIndex = new Map(input.messages.map((message, index) => [message, index] as const));
   const chronologicalMessages = [...input.messages].sort((left, right) =>
     left.timestamp.getTime() - right.timestamp.getTime()
@@ -1270,9 +1284,9 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
   const messagePage = new Map(messagePages.flatMap((messages, pageIndex) =>
     messages.map((message) => [message, pageIndex + 1] as const)
   ));
-  const contentSecurityPolicy = chatArchiveHtmlContentSecurityPolicy();
+  const contentSecurityPolicy = chatArchiveHtmlContentSecurityPolicy({ mediaBlobs: embedded });
   return `<!doctype html>
-<html lang="${input.locale ?? 'en'}" data-archive-embedded="${embedded}" data-archive-media-browser="${input.mediaBrowser === true}" data-archive-show-messages="${text.showMessages}" data-archive-page-label="${text.page}" data-archive-return-page="${text.returnPage}" data-archive-initial-order="${input.order ?? 'desc'}">
+<html lang="${input.locale ?? 'en'}" data-archive-embedded="${embedded}" data-archive-media-browser="${input.mediaBrowser === true}" data-archive-show-messages="${text.showMessages}" data-archive-page-label="${text.page}" data-archive-return-page="${text.returnPage}" data-archive-preview-unavailable="${text.previewUnavailable}" data-archive-initial-order="${input.order ?? 'desc'}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -1347,6 +1361,8 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .archive-enhanced:not([data-archive-show-all="true"]) .archive-message-page { min-height: 100vh; }
     .archive-enhanced .archive-message-page[hidden] { display: none; }
     .archive-timeline-entry[hidden], [hidden] { display: none !important; }
+    .archive-focused-message { outline: 2px solid #00a884; outline-offset: -2px; border-radius: 8px; background: rgba(0,168,132,.12); }
+    .media-load-button { cursor: pointer; min-height: 48px; color: var(--text); background: var(--incoming); border: 1px solid var(--line); border-radius: 8px; }
     .message-pagination { display: none; flex-wrap: wrap; align-items: center; justify-content: center; gap: 7px; margin: 14px 0; color: var(--muted); font-size: 12px; }
     .archive-enhanced .message-pagination:not([hidden]) { display: flex; }
     .message-pagination-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; }
@@ -1525,7 +1541,7 @@ function renderHtmlTimelineEntry(input: {
   avatarAssets: Map<string, string>;
 }): string {
   const day = input.message.timestamp.toISOString().slice(0, 10);
-  return `<div class="archive-timeline-entry" data-archive-index="${input.timelineIndex}" data-archive-timestamp="${input.message.timestamp.getTime()}" data-archive-day="${day}" tabindex="-1">
+  return `<div class="archive-timeline-entry"${input.linkedMediaUrlForId ? ` data-archive-message-id="${escapeHtml(input.message.id)}"` : ''} data-archive-index="${input.timelineIndex}" data-archive-timestamp="${input.message.timestamp.getTime()}" data-archive-day="${day}" tabindex="-1">
     <div class="day"${input.showDay ? '' : ' hidden'}>${escapeHtml(day)}</div>
     ${renderHtmlMessage(
       input.message,
@@ -1984,6 +2000,9 @@ function renderHtmlMedia(
   const source = embedded?.dataUrl ?? (media.hasBinary ? linkedMediaUrlForId?.(media.id) : undefined);
   const mimeType = normalizedArchiveMediaMimeType(embedded?.mimeType ?? media.mimeType);
   const anchorId = archiveMediaAnchorId(media.id);
+  if (source?.startsWith('archive-deferred:')) {
+    return `<div id="${escapeHtml(anchorId)}">${renderDeferredMedia(media, mimeType, label)}</div>`;
+  }
   if (!source) {
     const availability = media.hasBinary
       ? 'Attachment retained; omitted from this export to keep it a manageable size.'
@@ -2040,7 +2059,10 @@ function renderHtmlMediaItem(
   const anchor = escapeHtml(archiveMediaAnchorId(entry.media.id));
   const label = escapeHtml(mediaDisplayName(entry.media));
   // Reuse the message's asset URL at runtime instead of embedding every binary twice.
-  const preview = hasSource && isSafeInlineArchiveMediaMimeType(mime)
+  const deferred = linkedMediaUrlForId?.(entry.media.id).startsWith('archive-deferred:') === true;
+  const preview = deferred && entry.media.hasBinary
+    ? renderDeferredMedia(entry.media, mime, mediaDisplayName(entry.media))
+    : hasSource && isSafeInlineArchiveMediaMimeType(mime)
     ? mime.startsWith('image/')
       ? `<figure class="media-grid-preview"><img data-archive-preview-for="${anchor}" loading="lazy" decoding="async" alt="${label}"></figure>`
       : mime.startsWith('video/')
@@ -2049,10 +2071,10 @@ function renderHtmlMediaItem(
           ? `<audio data-archive-preview-for="${anchor}" controls preload="none" aria-label="${label}"></audio>`
           : ''
     : `<div class="media-grid-unavailable">${escapeHtml(mediaAvailabilityText(entry.media, locale, text.previewUnavailable, text.notRetained))}</div>`;
-  const showMessage = mediaBrowser
-    ? `<button type="button" class="media-conversation-link" data-archive-host-action="show-message" data-archive-message-id="${escapeHtml(entry.message.id)}">${text.showMessages}</button>`
+  const showMessage = mediaBrowser || deferred
+    ? `<button type="button" class="media-conversation-link" data-archive-entry="${entryIndex}" data-archive-host-action="show-message" data-archive-message-id="${escapeHtml(entry.message.id)}">${text.goToMessage}</button>`
     : `<a class="media-conversation-link" href="#archive-view-message-newest-page-${page}" data-archive-page="${page}" data-archive-entry="${entryIndex}">${text.showMessages} · ${text.page} ${page}</a>`;
-  const download = mediaBrowser && entry.media.hasBinary
+  const download = (mediaBrowser || deferred) && entry.media.hasBinary
     ? `<button type="button" class="media-download-link" data-archive-host-action="download-media" data-archive-media-id="${escapeHtml(entry.media.id)}">${text.download}</button>`
     : '';
   return `<article class="media-item">
@@ -2062,6 +2084,14 @@ function renderHtmlMediaItem(
     <div class="media-actions">${showMessage}${download}</div>
     ${entry.message.text ? `<div class="meta">${text.caption}: ${escapeHtml(entry.message.text)}</div>` : ''}
   </article>`;
+}
+
+function renderDeferredMedia(media: ChatArchiveMediaSummary, mime: string, label: string): string {
+  if (!isSafeInlineArchiveMediaMimeType(mime)) return '';
+  const attributes = `data-archive-media-id="${escapeHtml(media.id)}" data-archive-media-type="${escapeHtml(mime)}"`;
+  if (mime.startsWith('image/')) return `<figure class="media-grid-preview"><img ${attributes} loading="lazy" decoding="async" alt="${escapeHtml(label)}"></figure>`;
+  const tag = mime.startsWith('video/') ? 'video' : 'audio';
+  return `<figure class="media-grid-preview"><button type="button" class="media-load-button" data-archive-load-media="${escapeHtml(media.id)}" aria-label="${escapeHtml(label)}">▶ ${escapeHtml(label)}</button><${tag} ${attributes} controls preload="none" hidden></${tag}></figure>`;
 }
 
 function mediaAvailabilityText(media: ChatArchiveMediaSummary, locale: 'en' | 'pt-PT' | undefined,

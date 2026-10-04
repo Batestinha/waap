@@ -30,6 +30,43 @@ function harness(
   return { db, archive: batchArchive, exporter, service };
 }
 describe('archive web service authorization', () => {
+  it('revalidates revisions, ignores observation refresh, and rejects real revocation before an unchanged response', async () => {
+    const { db, exporter, service } = harness();
+    const body = request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired', deferredMedia: true, presentation: 'embedded', snapshot: '2026-10-01T00:00:00.000Z' });
+    exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html>page</html>') });
+    const first = await service.read(body);
+    if (first.kind !== 'json' || !('revision' in first.body)) throw new Error('missing revision');
+    const revision = first.body.revision;
+    exporter.exportAuthorizedMessages.mockImplementation(async () => {
+      db.waChatArchiveScopeLink.findMany.mockResolvedValue([{ chatId: 'retired@g.us', validFrom: null, validUntil: new Date('2026-09-01T00:00:00Z'), visibilityObservedAt: new Date(), displayName: 'refreshed' }]);
+      return { buffer: Buffer.from('<html>page</html>') };
+    });
+    await expect(service.read({ ...body, knownRevision: revision })).resolves.toMatchObject({ body: { notModified: true, revision } });
+    exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html>redacted</html>') });
+    const changed = await service.read({ ...body, knownRevision: revision });
+    expect(changed).toMatchObject({ body: { html: '<html>redacted</html>' } });
+    exporter.exportAuthorizedMessages.mockImplementation(async () => {
+      db.waChatArchiveScopeLink.findMany.mockResolvedValue([]);
+      return { buffer: Buffer.from('<html>page</html>') };
+    });
+    await expect(service.read({ ...body, knownRevision: revision })).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it('locates full-chat context with a compatible snapshot cursor and rejects missing targets', async () => {
+    const { db, exporter, service } = harness();
+    db.waMessageSearchDocument.findFirst.mockResolvedValue({ id: 'target', paginationTimestamp: new Date('2026-08-03T00:00:00Z') } as never);
+    db.waMessageSearchDocument.count.mockResolvedValue(51);
+    db.waMessageSearchDocument.findMany.mockResolvedValue([{ id: 'boundary', paginationTimestamp: new Date('2026-08-04T00:00:00Z') }] as never);
+    const located = await service.read(request({ op: 'locate-message', selection: { scopeId: 'scope' }, chatId: 'retired', messageId: 'target', pageSize: 50 }));
+    if (located.kind !== 'json' || !('cursor' in located.body)) throw new Error('missing location');
+    expect(located.body).toMatchObject({ page: 2, messageId: 'target' });
+    expect(db.waMessageSearchDocument.findMany).toHaveBeenCalledWith(expect.objectContaining({ skip: 49, take: 1 }));
+    db.waMessageSearchDocument.findMany.mockResolvedValue([]);
+    exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html/>') });
+    await expect(service.read(request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired', pageSize: 50, cursor: located.body.cursor, deferredMedia: true }))).resolves.toMatchObject({ kind: 'json' });
+    db.waMessageSearchDocument.findFirst.mockResolvedValue(null);
+    await expect(service.read(request({ op: 'locate-message', selection: { scopeId: 'scope' }, chatId: 'retired', messageId: 'missing' }))).rejects.toMatchObject({ statusCode: 404 });
+  });
   it('preserves descending bookmarks from before the shared reader and rejects changing their direction', async () => {
     const { service, exporter } = harness();
     exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html>old bookmark</html>') });

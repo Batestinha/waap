@@ -324,6 +324,8 @@ function platformSettingsModule(): OperatorConsoleModule {
                 transcriptApiPath: '/api/v1/chat/archive/messages',
                 chatsApiPath: '/api/v1/chat/archive/chats',
                 viewApiPath: '/api/v1/chat/archive/view',
+                messageLocationApiPath: '/api/v1/chat/archive/message-location',
+                mediaDownloadApiPath: '/api/v1/chat/archive/media',
                 transcriptDetailApiPath: '/api/v1/chat/archive/messages/:searchDocumentId',
                 exportApiPath: '/api/v1/chat/archive-export'
               }
@@ -345,6 +347,7 @@ function platformSettingsModule(): OperatorConsoleModule {
       server.get('/api/v1/chat/archive', async (request) => deps.operations.chatArchiveBrowse(request.query as Record<string, unknown>));
       server.get('/api/v1/chat/archive/chats', async (request) => deps.operations.chatArchiveChats(request.query));
       server.get('/api/v1/chat/archive/view', async (request) => deps.operations.chatArchiveView(request.query));
+      server.get('/api/v1/chat/archive/message-location', async (request) => deps.operations.chatArchiveMessageLocation(request.query));
       server.get('/api/v1/chat/archive/messages', async (request) => deps.operations.chatArchiveMessages(request.query));
       server.get('/api/v1/chat/archive/messages/:searchDocumentId', async (request) => deps.operations.chatArchiveMessageDetail({
         ...(request.params as Record<string, unknown>),

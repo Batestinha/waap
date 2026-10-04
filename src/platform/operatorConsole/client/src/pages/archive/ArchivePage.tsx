@@ -62,8 +62,13 @@ const archiveChatPageSchema = z.object({ schemaVersion: z.literal(1), items: z.a
   id: z.string(), title: z.string(), kind: z.enum(['group', 'personal']), retired: z.boolean(), messageCount: z.number(),
   firstMessageAt: z.string().nullable(), lastMessageAt: z.string().nullable()
 })), pageInfo: z.object({ nextCursor: z.string().nullable(), hasNextPage: z.boolean() }) });
-const archiveViewPageSchema = z.object({ schemaVersion: z.literal(1), html: z.string().max(50 * 1024 * 1024),
-  pageInfo: z.object({ nextCursor: z.string().nullable(), hasNextPage: z.boolean() }) });
+const archiveViewPageSchema = z.union([
+  z.object({ schemaVersion: z.literal(1), notModified: z.literal(true), revision: z.string() }),
+  z.object({ schemaVersion: z.literal(1), html: z.string().max(50 * 1024 * 1024), total: z.number().optional(), mediaTotal: z.number().optional(), revision: z.string().optional(),
+    media: z.array(z.object({ id: z.string(), mimeType: z.string(), sizeBytes: z.number().optional(), filename: z.string().optional() })).optional(),
+    pageInfo: z.object({ nextCursor: z.string().nullable(), hasNextPage: z.boolean(), previousCursor: z.string().nullable().optional(), hasPreviousPage: z.boolean().optional(), snapshot: z.string().datetime().optional() }) })
+]);
+const archiveLocationSchema = z.object({ schemaVersion: z.literal(1), messageId: z.string(), cursor: z.string().nullable(), page: z.number().int().positive(), snapshot: z.string().datetime() });
 
 export function ArchivePage(props: RoutedPageProps): ReactElement {
   const location = useLocation();
@@ -74,29 +79,35 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
   const options = asRecord(props.page.rendererOptions);
   const chatsPath = stringValue(options.chatsApiPath, '/api/v1/chat/archive/chats');
   const viewPath = stringValue(options.viewApiPath, '/api/v1/chat/archive/view');
+  const locationPath = stringValue(options.messageLocationApiPath, '/api/v1/chat/archive/message-location');
+  const mediaPath = stringValue(options.mediaDownloadApiPath, '/api/v1/chat/archive/media');
   const exportPath = normalizeArchiveExportApiPath(options.exportApiPath) ?? '/api/v1/chat/archive-export';
   const adapter = useMemo<ArchiveAdapter>(() => ({
+    features: { chatWideMediaPagination: true, deferredMedia: true },
     async read(body, signal) {
       if (body.op === 'catalog') return Response.json({ scopes: [{ id: runtimeBindingId, name: 'Selected bot' }], personal: { available: false } });
       const { op, selection: _selection, presentation: _presentation, ...criteria } = body;
-      const params = { ...criteria, runtimeBindingId } as Record<string, string | number | undefined>;
-      if (op === 'export') {
-        const response = await fetch(withQueryParams(exportPath, { ...params, maxMessages: MAX_ARCHIVE_EXPORT_MESSAGES, overflowStrategy: 'reject' }),
+      const params = Object.fromEntries(Object.entries({ ...criteria, runtimeBindingId, ...(op === 'media-view' ? { mediaOnly: true } : {}) })
+        .map(([key, value]) => [key, typeof value === 'boolean' ? String(value) : value])) as Record<string, string | number | undefined>;
+      if (op === 'export' || op === 'media') {
+        const path = op === 'media' ? withQueryParams(`${mediaPath}/${encodeURIComponent(String(body.mediaId))}/download`, { runtimeBindingId })
+          : withQueryParams(exportPath, { ...params, maxMessages: MAX_ARCHIVE_EXPORT_MESSAGES, overflowStrategy: 'reject' });
+        const response = await fetch(path,
           { credentials: 'same-origin', cache: 'no-store', ...(signal ? { signal } : {}) });
         if (response.status === 401) props.onAuthLost();
         return response;
       }
       try {
-        const payload = await api(op === 'chats' ? withQueryParams(chatsPath, params) : withQueryParams(viewPath, params), { ...(signal ? { signal } : {}) });
-        return Response.json((op === 'chats' ? archiveChatPageSchema : archiveViewPageSchema).parse(payload));
+        const payload = await api(withQueryParams(op === 'chats' ? chatsPath : op === 'locate-message' ? locationPath : viewPath, params), { ...(signal ? { signal } : {}) });
+        return Response.json((op === 'chats' ? archiveChatPageSchema : op === 'locate-message' ? archiveLocationSchema : archiveViewPageSchema).parse(payload));
       } catch (cause) {
         if (cause instanceof ApiError) { if (cause.status === 401) props.onAuthLost(); return Response.json({ error: cause.message }, { status: cause.status }); }
         throw cause;
       }
     }
-  }), [runtimeBindingId, chatsPath, viewPath, exportPath, props.onAuthLost]);
-  const onNavigate = useCallback((params: URLSearchParams, state?: Record<string, unknown>) => {
-    navigate({ pathname: location.pathname, search: `?${params}`, hash: location.hash }, { state: { ...locationStateRecord(location.state), ...state } });
+  }), [runtimeBindingId, chatsPath, viewPath, locationPath, mediaPath, exportPath, props.onAuthLost]);
+  const onNavigate = useCallback((params: URLSearchParams, state?: Record<string, unknown>, replace = false) => {
+    navigate({ pathname: location.pathname, search: `?${params}`, hash: location.hash }, { replace, state: { ...locationStateRecord(location.state), ...state } });
   }, [navigate, location.pathname, location.hash, location.state]);
   if (!runtimeBindingId) return <Alert type="info" showIcon message="Select a bot in the header to browse chat archive data and retention policy." />;
   const management = new URLSearchParams(location.search).has('manage') || new URLSearchParams(location.search).get('tab') === 'policy';

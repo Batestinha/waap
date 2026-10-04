@@ -1,8 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { backfillLegacySensitiveMessages, SensitiveMessageSuppressionService, sensitiveProviderMessageId } from '../src/platform/chatArchive/sensitiveMessageSuppression';
+import { backfillLegacySensitiveMessages, SensitiveMessageSuppressionService, sensitiveProviderMessageId, sensitiveArchiveMessageExclusion } from '../src/platform/chatArchive/sensitiveMessageSuppression';
 import type { NormalizedMessage } from '../src/platform/transport/transportTypes';
 
 describe('sensitive message suppression', () => {
+  it('groups reply suppression into one relation while retaining all direct and quoted ID checks', () => {
+    const ids = Array.from({ length: 60 }, (_, index) => `provider-${index}`);
+    const predicate = sensitiveArchiveMessageExclusion([...ids, ids[0]!]);
+    expect(predicate).toEqual({ NOT: { OR: [
+      ...ids.map(id => ({ waMsgId: { contains: id } })),
+      { reply: { is: { OR: ids.map(id => ({ targetWaMsgId: { contains: id } })) } } }
+    ] } });
+    expect(JSON.stringify(predicate).match(/"reply"/g)).toHaveLength(1);
+    expect(sensitiveArchiveMessageExclusion([])).toEqual({});
+  });
+
   it('backfills exact legacy receipt IDs and catches a previously unknown private alias on replay without filtering ordinary codes', async () => {
     const receipts = [{ purpose: 'TOPOMARE_LOGIN_OTP', challengeHmac: 'a'.repeat(64) }, { purpose: 'TOPOMARE_PASSWORD_RECOVERY_OTP', challengeHmac: 'b'.repeat(64) }];
     const rows = new Map<string, any>();

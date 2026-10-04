@@ -654,6 +654,23 @@ describe('ChatArchiveExportService', () => {
     });
   }, 90_000);
 
+  it('renders deferred images and user-loaded clips without reading media bytes', async () => {
+    const getMediaDownload = vi.fn(() => { throw new Error('browser pages must not embed files'); });
+    const service = new ChatArchiveExportService({ getMediaDownload } as never, {} as never);
+    const html = (await service.exportAuthorizedMessages({ chatId: 'chat', chatTitle: 'Deferred', format: 'html', presentation: 'embedded', deferredMedia: true,
+      messages: [message('image', { searchDocumentId: 'doc-image', media: [retainedMedia('photo', 'photo.jpg', 'image/jpeg', 3)], hasMedia: true }),
+        message('clip', { searchDocumentId: 'doc-video', media: [retainedMedia('clip', 'clip.mp4', 'video/mp4', 3)], hasMedia: true })] })).buffer.toString('utf8');
+    expect(getMediaDownload).not.toHaveBeenCalled();
+    expect(html).toContain('data-archive-media-id="photo"');
+    expect(html).toContain('data-archive-load-media="clip"');
+    expect(html).toContain('data-archive-message-id="doc-image"');
+    expect(html).toContain('Go to message');
+    expect(html).toContain("connect-src 'none'");
+    expect(html).toContain("img-src 'self' data: blob:");
+    expect(html).not.toContain('src="data:image');
+    expect(html).not.toContain('src="archive-deferred:');
+  });
+
   it('renders chat-wide media actions and explicit unavailable reasons', async () => {
     const retained = { ...retainedMedia('retained-media', 'photo.jpg', 'image/jpeg', 3), availability: 'retained' as const };
     const media = [
