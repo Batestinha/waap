@@ -3,6 +3,8 @@ import { OperatorConsoleProviderMethodService } from '../src/platform/operatorCo
 
 describe('OperatorConsoleProviderMethodService', () => {
   it.each([
+    ['markMessageRead', 'whatsmeow'],
+    ['editMessage', 'whatsmeow'],
     ['pinMessage', 'whatsmeow'],
     ['unpinMessage', 'whatsmeow'],
     ['getCommunityLinkedGroups', 'whatsmeow'],
@@ -78,6 +80,12 @@ describe('OperatorConsoleProviderMethodService', () => {
       whatsAppAccountId: 'account-a',
       policies: [],
       ownership: [{
+        methodName: 'markMessageRead',
+        ownerProviderId: 'whatsmeow'
+      }, {
+        methodName: 'editMessage',
+        ownerProviderId: 'whatsmeow'
+      }, {
         methodName: 'pinMessage',
         ownerProviderId: 'whatsmeow'
       }, {
