@@ -156,6 +156,11 @@ import { IdentityAddressService } from '../../platform/identity/identityAddressS
 import { MessageLedger } from '../../platform/transport/messageLedger';
 import { WhatsAppAccountRoutingService } from '../../platform/whatsapp/accountRouting';
 import { admitInboundMessage } from './inboundMessageAdmission';
+import {
+  AccountReadReceiptService,
+  markReadAfterAdmission,
+  type ReadReceiptCandidate
+} from './readReceiptPolicy';
 import { messageMentionsIdentity } from './botIdentityEnvelope';
 import {
   ARCHIVE_RETENTION_SWEEP_INTERVAL_MS,
@@ -600,6 +605,13 @@ async function main(): Promise<void> {
   };
   const pluginScopeResolver = new PluginScopeResolver(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const identityAccess = new IdentityAccessService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID);
+  const readReceipts = new AccountReadReceiptService({
+    runtimeConfig,
+    identityAccess,
+    scopeResolver: pluginScopeResolver,
+    transport,
+    logger
+  });
   const freshScopeMembers = createFreshScopeMembershipReader({
     groups: scopeId => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
     snapshot: async groupWid => {
@@ -2920,6 +2932,7 @@ async function main(): Promise<void> {
         // admission, assistant memory, or any message ledger can persist bytes.
         if (!await sensitiveMessages.sanitize(message)) return;
         const receivedAt = new Date();
+        let readReceiptCandidate: ReadReceiptCandidate | undefined;
         const admission = await admitInboundMessage({
           observation,
           receivedAt,
@@ -2941,6 +2954,10 @@ async function main(): Promise<void> {
             const actor = await resolveMessageActor(message, identityAddresses, transport);
             const actorMessage = messageWithActor(message, actor);
             const actorAddress = requireStableIdentityAddress(actor);
+            readReceiptCandidate = {
+              message: actorMessage,
+              actorIdentityId: actorAddress.identityId
+            };
             const ownerIdentityId = await ownerManager.getOwnerIdentityId();
             const ownerSelfMessage =
               actorMessage.fromMe &&
@@ -3064,6 +3081,11 @@ async function main(): Promise<void> {
             archived: admission.archived
           }, 'Skipped operational handling for account WhatsApp message observation');
         }
+        await markReadAfterAdmission({
+          admission,
+          candidate: readReceiptCandidate,
+          marker: readReceipts
+        });
       },
       onPollVote: async (vote) => {
         const receivedAt = new Date();

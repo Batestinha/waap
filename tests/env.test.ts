@@ -13,7 +13,9 @@ import {
 } from '../src/platform/config/runtimeConfig';
 import {
   CHAT_ARCHIVE_POLICY_SETTING_KEY,
+  DEFAULT_READ_RECEIPT_POLICY,
   GROUP_CONTROL_GOVERNOR_SETTING_KEY,
+  READ_RECEIPT_POLICY_SETTING_KEY,
   RuntimeConfigService,
   loadConfigWithDbOverrides
 } from '../src/platform/config/configModel';
@@ -576,6 +578,83 @@ describe('runtime env loading', () => {
     } as never, 'bot-a');
 
     await expect(service.groupControlGovernorPolicy()).rejects.toThrow();
+  });
+
+  it('defaults and validates the account read-receipt policy', async () => {
+    const runtimeSetting = {
+      findUnique: vi.fn(async () => null),
+      findFirst: vi.fn(async () => null)
+    };
+    const service = new RuntimeConfigService({ runtimeSetting } as never, 'bot-a');
+
+    await expect(service.readReceiptPolicy()).resolves.toEqual(DEFAULT_READ_RECEIPT_POLICY);
+
+    runtimeSetting.findUnique.mockResolvedValueOnce({
+      valueJson: { groups: 'all', privateChats: 'none' }
+    } as never);
+    await expect(service.readReceiptPolicy()).resolves.toEqual({
+      groups: 'all',
+      privateChats: 'none'
+    });
+
+    runtimeSetting.findUnique.mockResolvedValueOnce({
+      valueJson: { groups: 'sometimes' }
+    } as never);
+    await expect(service.readReceiptPolicy()).rejects.toThrow();
+  });
+
+  it('caches read-receipt policy for hot runtime reads and expires it by ttl', async () => {
+    let now = 1_000;
+    let groups: 'none' | 'scoped' | 'all' = 'scoped';
+    const runtimeSetting = {
+      findUnique: vi.fn(async () => ({ valueJson: { groups } })),
+      findFirst: vi.fn()
+    };
+    const service = new RuntimeConfigService({ runtimeSetting } as never, 'bot-a', undefined, {
+      hotCacheTtlMs: 1_000,
+      now: () => now
+    });
+
+    await expect(service.cachedReadReceiptPolicy()).resolves.toMatchObject({ groups: 'scoped' });
+    groups = 'none';
+    await expect(service.cachedReadReceiptPolicy()).resolves.toMatchObject({ groups: 'scoped' });
+    expect(runtimeSetting.findUnique).toHaveBeenCalledTimes(1);
+
+    now = 2_001;
+    await expect(service.cachedReadReceiptPolicy()).resolves.toMatchObject({ groups: 'none' });
+    expect(runtimeSetting.findUnique).toHaveBeenCalledTimes(2);
+  });
+
+  it('stores read-receipt policy as a no-restart runtime setting', async () => {
+    const runtimeSetting = {
+      upsert: vi.fn(async (_input: unknown) => ({}))
+    };
+    const service = new RuntimeConfigService({ runtimeSetting } as never, 'bot-a');
+
+    await expect(service.setReadReceiptPolicy({
+      groups: 'none',
+      privateChats: 'all'
+    })).resolves.toEqual({
+      groups: 'none',
+      privateChats: 'all'
+    });
+
+    expect(runtimeSetting.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        whatsAppAccountId_key: {
+          whatsAppAccountId: 'bot-a',
+          key: READ_RECEIPT_POLICY_SETTING_KEY
+        }
+      },
+      create: expect.objectContaining({
+        valueJson: { groups: 'none', privateChats: 'all' },
+        restartRequirement: ConfigRestartRequirement.NO_RESTART
+      }),
+      update: expect.objectContaining({
+        valueJson: { groups: 'none', privateChats: 'all' },
+        restartRequirement: ConfigRestartRequirement.NO_RESTART
+      })
+    }));
   });
 
   it('keeps Puppeteer env defaults when account config does not override them', async () => {

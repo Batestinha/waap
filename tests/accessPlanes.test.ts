@@ -209,6 +209,40 @@ describe('IdentityAccessService', () => {
     }));
   });
 
+  it('recognizes current membership only through enrolled scoped groups in this runtime', async () => {
+    const findFirst = vi.fn(async () => ({ id: 'access-1' }));
+    const service = new IdentityAccessService({
+      identityAccessRecord: { findFirst }
+    } as never, 'account-1', 'runtime-1');
+
+    await expect(service.hasCurrentScopedGroupMembershipForIdentity(' identity-1 ')).resolves.toBe(true);
+    await expect(service.hasCurrentScopedGroupMembershipForIdentity(' ')).resolves.toBe(false);
+
+    expect(findFirst).toHaveBeenCalledOnce();
+    expect(findFirst).toHaveBeenCalledWith({
+      where: {
+        runtimeBindingId: 'runtime-1',
+        identityId: 'identity-1',
+        active: true,
+        sourceKind: {
+          in: [KnownAccessSourceKind.MANAGED_GROUP_ADMIN, KnownAccessSourceKind.MANAGED_GROUP_MEMBER]
+        },
+        group: {
+          is: {
+            runtimeBindingId: 'runtime-1',
+            enrollmentStatus: EnrollmentStatus.ENROLLED,
+            scopes: {
+              some: {
+                scope: { whatsAppAccountId: 'account-1' }
+              }
+            }
+          }
+        }
+      },
+      select: { id: true }
+    });
+  });
+
   it('records managed-group membership only for an authoritative identity id', async () => {
     const createAccessRecord = vi.fn(async () => ({}));
     const db = {

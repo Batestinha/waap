@@ -343,6 +343,34 @@ export class IdentityAccessService {
     return false;
   }
 
+  async hasCurrentScopedGroupMembershipForIdentity(identityId: string): Promise<boolean> {
+    const normalizedIdentityId = identityId.trim();
+    if (!normalizedIdentityId) {
+      return false;
+    }
+    const record = await this.db.identityAccessRecord.findFirst({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        identityId: normalizedIdentityId,
+        active: true,
+        sourceKind: { in: MANAGED_GROUP_SOURCE_KINDS },
+        group: {
+          is: {
+            runtimeBindingId: this.runtimeBindingId,
+            enrollmentStatus: EnrollmentStatus.ENROLLED,
+            scopes: {
+              some: {
+                scope: { whatsAppAccountId: this.whatsAppAccountId }
+              }
+            }
+          }
+        }
+      },
+      select: { id: true }
+    });
+    return Boolean(record);
+  }
+
   async rememberManagedGroupParticipantForIdentity(input: {
     identityId: string;
     chatId: string;

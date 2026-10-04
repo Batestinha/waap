@@ -21,6 +21,20 @@ import {
 
 export const CHAT_ARCHIVE_POLICY_SETTING_KEY = 'chatArchive.policy';
 export const GROUP_CONTROL_GOVERNOR_SETTING_KEY = 'transport.groupControlGovernor';
+export const READ_RECEIPT_POLICY_SETTING_KEY = 'transport.readReceipts';
+
+export type GroupReadReceiptMode = 'none' | 'scoped' | 'all';
+export type PrivateReadReceiptMode = 'none' | 'scoped-members' | 'all';
+
+export interface ReadReceiptPolicy {
+  groups: GroupReadReceiptMode;
+  privateChats: PrivateReadReceiptMode;
+}
+
+export const DEFAULT_READ_RECEIPT_POLICY: Readonly<ReadReceiptPolicy> = Object.freeze({
+  groups: 'scoped',
+  privateChats: 'scoped-members'
+});
 
 export const TOPOMARE_MFA_RUNTIME_BINDING_CONFIG_KEYS = [
   'TOPOMARE_MFA_WHATSAPP_CONFIG_GID',
@@ -136,6 +150,11 @@ const groupControlGovernorPolicySchema = z.object({
   maxEligibilityWaitMs: z.number().int().min(0).max(60_000).optional()
 }).strict();
 
+const readReceiptPolicySchema = z.object({
+  groups: z.enum(['none', 'scoped', 'all']).optional(),
+  privateChats: z.enum(['none', 'scoped-members', 'all']).optional()
+}).strict();
+
 const DEFAULT_RUNTIME_CONFIG_HOT_CACHE_TTL_MS = 5_000;
 
 export function groupControlGovernorPolicyFromSetting(value: unknown): GroupControlGovernorPolicy {
@@ -154,12 +173,25 @@ export function groupControlGovernorPolicyFromSetting(value: unknown): GroupCont
   });
 }
 
+export function readReceiptPolicyFromSetting(value: unknown): ReadReceiptPolicy {
+  const configured = isRecord(value)
+    ? readReceiptPolicySchema.parse(value)
+    : {};
+  return {
+    groups: configured.groups ?? DEFAULT_READ_RECEIPT_POLICY.groups,
+    privateChats: configured.privateChats ?? DEFAULT_READ_RECEIPT_POLICY.privateChats
+  };
+}
+
 /** Validates aggregate invariants for settings edited as individual controls. */
 export function validateRuntimeSettingValue(key: string, value: unknown): void {
   if (key === 'chatArchive.notice') z.object({ archiveUrl: chatArchiveNoticeUrlSchema }).strict().parse(value);
   if (key === CHAT_ARCHIVE_POLICY_SETTING_KEY) chatArchivePolicyInputSchema.parse(value);
   if (key === GROUP_CONTROL_GOVERNOR_SETTING_KEY) {
     groupControlGovernorPolicyFromSetting(value);
+  }
+  if (key === READ_RECEIPT_POLICY_SETTING_KEY) {
+    readReceiptPolicyFromSetting(value);
   }
 }
 
@@ -209,6 +241,8 @@ export class RuntimeConfigService {
     expiresAtMs: number;
   } | undefined;
   private groupControlGovernorPolicyLoad: Promise<GroupControlGovernorPolicy> | undefined;
+  private readReceiptPolicyCache: { value: ReadReceiptPolicy; expiresAtMs: number } | undefined;
+  private readReceiptPolicyLoad: Promise<ReadReceiptPolicy> | undefined;
 
   constructor(
     private readonly db: PrismaClient = prisma,
@@ -339,6 +373,68 @@ export class RuntimeConfigService {
       });
     this.groupControlGovernorPolicyLoad = load;
     return load;
+  }
+
+  async readReceiptPolicy(): Promise<ReadReceiptPolicy> {
+    const setting = await this.findSetting(READ_RECEIPT_POLICY_SETTING_KEY);
+    return readReceiptPolicyFromSetting(setting?.valueJson);
+  }
+
+  async cachedReadReceiptPolicy(): Promise<ReadReceiptPolicy> {
+    const ttlMs = this.hotCacheTtlMs();
+    if (ttlMs <= 0) {
+      return this.readReceiptPolicy();
+    }
+    const now = this.now();
+    if (this.readReceiptPolicyCache && this.readReceiptPolicyCache.expiresAtMs > now) {
+      return this.readReceiptPolicyCache.value;
+    }
+    if (this.readReceiptPolicyLoad) {
+      return this.readReceiptPolicyLoad;
+    }
+    const load = this.readReceiptPolicy()
+      .then((policy) => {
+        this.readReceiptPolicyCache = {
+          value: policy,
+          expiresAtMs: this.now() + ttlMs
+        };
+        return policy;
+      })
+      .finally(() => {
+        if (this.readReceiptPolicyLoad === load) {
+          this.readReceiptPolicyLoad = undefined;
+        }
+      });
+    this.readReceiptPolicyLoad = load;
+    return load;
+  }
+
+  clearReadReceiptPolicyCache(): void {
+    this.readReceiptPolicyCache = undefined;
+    this.readReceiptPolicyLoad = undefined;
+  }
+
+  async reloadReadReceiptPolicy(): Promise<ReadReceiptPolicy> {
+    this.clearReadReceiptPolicyCache();
+    return this.cachedReadReceiptPolicy();
+  }
+
+  async setReadReceiptPolicy(policy: ReadReceiptPolicy): Promise<ReadReceiptPolicy> {
+    const parsed = readReceiptPolicyFromSetting(readReceiptPolicySchema.parse(policy));
+    await this.upsertSetting({
+      key: READ_RECEIPT_POLICY_SETTING_KEY,
+      valueJson: parsed,
+      restartRequirement: ConfigRestartRequirement.NO_RESTART,
+      description: 'Live read receipt policy for this account.'
+    });
+    if (this.hotCacheTtlMs() > 0) {
+      this.readReceiptPolicyCache = {
+        value: parsed,
+        expiresAtMs: this.now() + this.hotCacheTtlMs()
+      };
+      this.readReceiptPolicyLoad = undefined;
+    }
+    return parsed;
   }
 
   async primaryTransportProvider(
