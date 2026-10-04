@@ -54,6 +54,26 @@ describe('archive web service authorization', () => {
       await expect(service.read({ ...envelope, authorization })).rejects.toMatchObject({ statusCode: 503 });
     }
   });
+  it('accepts an exact Platform scope for a machine actor without a WhatsApp identity', async () => {
+    const membership = vi.fn(async () => { throw new Error('must not contact WhatsApp'); });
+    const { db, service } = harness(membership);
+    db.federatedSubjectLink.findMany.mockResolvedValue([]);
+    const result = await service.read({
+      schemaVersion: 2,
+      request: request({ op: 'catalog' }),
+      authorization: {
+        installationId: 'installation',
+        identityIds: [],
+        scopeIds: ['scope'],
+        expiresAt: '2099-01-01T00:00:00Z'
+      }
+    });
+    expect(result).toMatchObject({
+      body: { scopes: [{ id: 'scope' }], personal: { available: false } }
+    });
+    expect(membership).not.toHaveBeenCalled();
+    expect(JSON.stringify(db.scope.findMany.mock.calls)).not.toContain('accessRecords');
+  });
   it('requires fresh exact membership for hidden community subgroup windows', async () => {
     const now = new Date('2026-10-01T12:00:00.000Z');
     const window = {

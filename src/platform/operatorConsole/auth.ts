@@ -21,6 +21,7 @@ const operatorConsoleSessionSchema = z.object({
   applicationKey: z.literal(OPERATOR_CONSOLE_APPLICATION_KEY),
   origin: z.string().url(),
   topomareUserId: z.string().uuid(),
+  authorizationKind: z.enum(['owner', 'machine-e2e']),
   accountStatus: z.literal('ACTIVE'),
   permissions: z.object({
     launch: z.literal(true),
@@ -33,6 +34,7 @@ export interface OperatorConsolePrincipal {
   applicationKey: typeof OPERATOR_CONSOLE_APPLICATION_KEY;
   origin: string;
   topomareUserId: string;
+  authorizationKind: 'owner' | 'machine-e2e';
   accountStatus: 'ACTIVE';
   permissions: {
     launch: true;
@@ -272,9 +274,10 @@ export class OperatorConsoleAuth {
       const principal = operatorConsoleSessionSchema.parse(body);
       if (
         principal.origin !== origin ||
-        principal.topomareUserId !== this.config.ownerTopomareUserId
+        (principal.authorizationKind === 'owner' &&
+          principal.topomareUserId !== this.config.ownerTopomareUserId)
       ) {
-        throw new Error('central session projection does not match the exact console owner and origin');
+        throw new Error('central session projection does not match the authorized console principal and origin');
       }
       return principal;
     } catch {

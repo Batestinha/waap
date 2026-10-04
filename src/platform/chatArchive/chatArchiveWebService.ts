@@ -126,7 +126,13 @@ export class ChatArchiveWebService {
     if (actor.issuer !== this.issuer) return { scopes: [], privateAddresses: [], identityIds: [] };
     const links = await this.options.db.federatedSubjectLink.findMany({ where: { ...actor, revokedAt: null, verifiedAt: { lte: now },
       ...(authorization ? { identityId: { in: authorization.identityIds } } : {}) }, select: { identityId: true } });
-    if (!links.length) return { scopes: [], privateAddresses: [], identityIds: [] };
+    // Platform may authorize a short-lived machine browser to an exact scope
+    // without claiming that the machine owns a WhatsApp identity. Human
+    // authorizations still require every centrally asserted identity to have a
+    // live local link so that revocation remains effective.
+    if (!links.length && (!authorization || authorization.identityIds.length > 0)) {
+      return { scopes: [], privateAddresses: [], identityIds: [] };
+    }
     const identityIds = [...new Set(links.map(link => link.identityId))];
     const scopes = await this.options.db.scope.findMany({ where: {
       id: { in: authorization ? this.allowedScopeIds.filter(id => authorization.scopeIds.includes(id)) : this.allowedScopeIds }, whatsAppAccountId: this.options.whatsAppAccountId, kind: { not: 'GLOBAL' },
