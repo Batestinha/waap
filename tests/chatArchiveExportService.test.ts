@@ -460,6 +460,9 @@ describe('ChatArchiveExportService', () => {
     expect(html).toContain('href="#archive-view-message-newest-all">Show all</a>');
     expect(html).toContain('Previous message page');
     expect(html).toContain('Next message page');
+    expect(html).toContain('data-archive-page-jump');
+    expect(html).toContain('aria-label="Page to open"');
+    expect(html).toContain('aria-label="Last message page">Last</a>');
     expect(html).toContain('@media print');
     expect(html).toContain('#messages-panel, .archive-message-page, .archive-message-page[hidden] { display: block !important; }');
     expect(html).toContain('.message-pagination, .message-pagination-all { display: none !important; }');
@@ -520,6 +523,16 @@ describe('ChatArchiveExportService', () => {
       await page.waitForFunction(() => window.location.hash === '#archive-view-message-newest-page-2');
       expect(await visibleArchiveMessageTexts(page, 'age-sort-entry-')).toEqual(labels(range(50, 1, -1)));
       expect(await currentArchivePageEdge(page)).toBe('top');
+      await page.evaluate(() => {
+        const form = Array.from(document.querySelectorAll<HTMLFormElement>('[data-archive-page-jump]'))
+          .find(candidate => candidate.getClientRects().length)!;
+        const input = form.querySelector<HTMLInputElement>('input[type="number"]')!;
+        input.value = '3';
+        form.requestSubmit();
+      });
+      await page.waitForFunction(() => window.location.hash === '#archive-view-message-newest-page-3');
+      expect(await visibleArchiveMessageTexts(page, 'age-sort-entry-')).toEqual(labels([0]));
+      await clickVisibleArchiveLink(page, 'previous message page');
 
       await page.click('[data-archive-media-link]');
       await page.waitForFunction(() => document.documentElement.dataset.archiveView === 'media');
@@ -653,6 +666,97 @@ describe('ChatArchiveExportService', () => {
       await page.waitForFunction(() => (window as unknown as { archiveBridgeStates: Array<{ view?: string; mediaCount?: number }> }).archiveBridgeStates.some(state => state.view === 'media' && state.mediaCount === 1));
     });
   }, 90_000);
+
+  it('hands a clicked quote target to the host message locator', async () => {
+    const service = new ChatArchiveExportService({} as never, {} as never);
+    const html = (await service.exportAuthorizedMessages({
+      chatId: 'chat', chatTitle: 'Quoted history', format: 'html', presentation: 'embedded', deferredMedia: true,
+      messages: [
+        message('original', { searchDocumentId: 'opaque-original', waMsgId: 'opaque-original',
+          reactions: [{ sourceMessageId: 'opaque-reaction', reactorWid: 'opaque-reactor', emoji: '👍', removed: false,
+            timestamp: new Date('2026-06-01T10:02:00.000Z'), reactorIdentity: { identityId: 'reactor', displayName: 'Bea', wids: [], lids: [], aliases: [] } }],
+          objectStateEvents: [{ id: 'opaque-state-row', sourceWaMsgId: 'opaque-state', targetWaMsgId: 'opaque-original',
+            eventKind: 'POLL_VOTE', actorWid: 'opaque-voter',
+            actorIdentity: { identityId: 'voter', displayName: 'Carlos', wids: [], lids: [], aliases: [] },
+            payload: { version: 1, kind: 'poll_vote', selectedOptions: [{ name: 'Yes' }] },
+            occurredAt: new Date('2026-06-01T10:03:00.000Z'), removed: false }] }),
+        message('reply', { searchDocumentId: 'opaque-reply', waMsgId: 'opaque-reply',
+          replyTo: { messageId: 'opaque-original', bodyText: 'original', messageType: 'chat', hasMedia: false } })
+      ]
+    })).buffer.toString('utf8');
+
+    await withArchiveHtmlPage('<!doctype html><body></body>', async page => {
+      await page.evaluate(archiveHtml => {
+        (window as unknown as { archiveQuoteTargets: string[] }).archiveQuoteTargets = [];
+        window.addEventListener('message', event => {
+          const data = event.data as Record<string, unknown> | null;
+          if (!data || data.channel !== 'topomare.archive' || data.version !== 1) return;
+          if (data.type === 'ready') {
+            (event.source as Window | null)?.postMessage({ channel: 'topomare.archive', version: 1, type: 'host-ready' }, '*');
+          } else if (data.type === 'show-message' && typeof data.messageId === 'string') {
+            (window as unknown as { archiveQuoteTargets: string[] }).archiveQuoteTargets.push(data.messageId);
+          }
+        });
+        const frame = document.createElement('iframe');
+        frame.sandbox.add('allow-scripts', 'allow-downloads');
+        frame.src = URL.createObjectURL(new Blob([archiveHtml], { type: 'text/html' }));
+        document.body.append(frame);
+      }, html);
+      const element = await page.waitForSelector('iframe');
+      const frame = await element!.contentFrame();
+      await frame!.waitForSelector('html.archive-hosted-controls');
+      expect(await frame!.$$eval('.quote-link', elements => elements.length)).toBe(3);
+      await frame!.$$eval('.quote-link', elements => elements.forEach(element => (element as HTMLButtonElement).click()));
+      await page.waitForFunction(() => (window as unknown as { archiveQuoteTargets: string[] }).archiveQuoteTargets.length === 3);
+      expect(await page.evaluate(() => (window as unknown as { archiveQuoteTargets: string[] }).archiveQuoteTargets))
+        .toEqual(['opaque-original', 'opaque-original', 'opaque-original']);
+    });
+  }, 90_000);
+
+  it('keeps authorized avatars and marks pre-truncated exports as partial', async () => {
+    const service = new ChatArchiveExportService({} as never, {} as never);
+    const avatar = 'data:image/png;base64,iVBORw0KGgo=';
+    const messages = [
+      message('newer', { searchDocumentId: 'opaque-newer', waMsgId: 'opaque-newer', timestamp: new Date('2026-06-03T10:00:00.000Z') }),
+      message('newest', { searchDocumentId: 'opaque-newest', waMsgId: 'opaque-newest', timestamp: new Date('2026-06-04T10:00:00.000Z') })
+    ];
+    const document = await service.exportAuthorizedMessages({
+      chatId: 'chat', chatTitle: 'Bounded history', format: 'html', messages,
+      avatarDataUrls: new Map([['identity-alice', avatar]]), totalMessageCount: 5,
+      omittedRange: { firstMessageAt: new Date('2026-06-01T10:00:00.000Z'), lastMessageAt: new Date('2026-06-02T10:00:00.000Z') },
+      overflowStrategy: 'truncate_oldest', maxBytes: 5 * 1024 * 1024
+    });
+    const html = document.buffer.toString('utf8');
+
+    expect(document.filename).toBe('bounded-history-archive-partial.html');
+    expect(document.coverage).toMatchObject({ completeness: 'partial', totalMessageCount: 5,
+      includedMessageCount: 2, omittedMessageCount: 3, overflowStrategy: 'truncate_oldest' });
+    expect(html).toContain(avatar);
+    expect(html).toContain('newer');
+    expect(html).toContain('newest');
+  });
+
+  it('renders deferred images and user-loaded clips without reading media bytes', async () => {
+    const getMediaDownload = vi.fn(() => { throw new Error('browser pages must not embed files'); });
+    const service = new ChatArchiveExportService({ getMediaDownload } as never, {} as never);
+    const html = (await service.exportAuthorizedMessages({ chatId: 'chat', chatTitle: 'Deferred', format: 'html', presentation: 'embedded', deferredMedia: true,
+      messages: [message('image', { searchDocumentId: 'doc-image', waMsgId: 'doc-image', media: [retainedMedia('photo', 'photo.jpg', 'image/jpeg', 3)], hasMedia: true }),
+        message('clip', { searchDocumentId: 'doc-video', waMsgId: 'doc-video', media: [retainedMedia('clip', 'clip.mp4', 'video/mp4', 3)], hasMedia: true }),
+        message('', { searchDocumentId: 'doc-pdf', waMsgId: 'doc-pdf', messageType: 'document', media: [retainedMedia('pdf', 'report.pdf', 'application/pdf', 3)], hasMedia: true,
+          replyTo: { messageId: 'doc-image', bodyText: 'image', messageType: 'image', hasMedia: true } })] })).buffer.toString('utf8');
+    expect(getMediaDownload).not.toHaveBeenCalled();
+    expect(html).toContain('data-archive-media-id="photo"');
+    expect(html).toContain('data-archive-load-media="clip"');
+    expect(html).toContain('data-archive-message-id="doc-image"');
+    expect(html).toContain('report.pdf');
+    expect(html).toContain('data-archive-host-action="download-media" data-archive-media-id="pdf"');
+    expect(html).toContain('class="quote quote-link" data-archive-host-action="show-message" data-archive-message-id="doc-image"');
+    expect(html).toContain('Go to message');
+    expect(html).toContain("connect-src 'none'");
+    expect(html).toContain("img-src 'self' data: blob:");
+    expect(html).not.toContain('src="data:image');
+    expect(html).not.toContain('src="archive-deferred:');
+  });
 
   it('renders chat-wide media actions and explicit unavailable reasons', async () => {
     const retained = { ...retainedMedia('retained-media', 'photo.jpg', 'image/jpeg', 3), availability: 'retained' as const };

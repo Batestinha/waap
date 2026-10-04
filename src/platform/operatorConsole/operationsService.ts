@@ -1,4 +1,5 @@
 import { chatArchiveNoticeTemplateSchema } from '../chatArchive/chatArchiveNoticeTemplate';
+import { browserArchivePage } from '../chatArchive/chatArchiveBrowserPage';
 import { TemplateMentionDirectory } from './templateMentionDirectory';
 import type { PluginConsoleOperationDeclaration } from '../../../packages/plugin-sdk/src/console-operations';
 import { executePluginConsoleOperation } from '../pluginRuntime/runtime/pluginConsoleOperations';
@@ -228,7 +229,26 @@ const chatArchiveViewInputSchema = z.object({
   order: z.enum(['asc', 'desc']).optional(),
   locale: z.enum(['en', 'pt-PT']).optional(),
   pageSize: z.coerce.number().int().min(1).max(100).optional(),
-  cursor: optionalArchiveQueryParam
+  cursor: optionalArchiveQueryParam,
+  mediaOnly: z.preprocess(value => value === 'true' ? true : value, z.literal(true).optional()),
+  includeMediaTotal: z.preprocess(value => value === 'true' ? true : value, z.literal(true).optional()),
+  deferredMedia: z.preprocess(value => value === 'true' ? true : value, z.literal(true).optional()),
+  knownRevision: z.string().regex(/^[a-f0-9]{64}$/u).optional(), snapshot: z.string().datetime().optional()
+}).strict();
+const chatArchiveLocationInputSchema = z.object({ runtimeBindingId: requiredRuntimeBindingIdSchema,
+  chatId: requiredArchiveQueryParam, messageId: z.string().min(1).max(160),
+  order: z.enum(['asc', 'desc']).optional(), pageSize: z.coerce.number().int().min(1).max(100).optional() }).strict();
+const chatArchivePageLocationInputSchema = z.object({
+  runtimeBindingId: requiredRuntimeBindingIdSchema,
+  chatId: requiredArchiveQueryParam,
+  section: z.enum(['messages', 'media']),
+  page: z.coerce.number().int().min(1).max(1_000_000),
+  query: optionalArchiveQueryParam,
+  since: optionalArchiveQueryParam,
+  until: optionalArchiveQueryParam,
+  order: z.enum(['asc', 'desc']).optional(),
+  pageSize: z.coerce.number().int().min(1).max(100).optional(),
+  snapshot: z.string().datetime().optional()
 }).strict();
 const chatArchiveChatsInputSchema = z.object({
   chatId: optionalArchiveQueryParam,
@@ -2807,22 +2827,74 @@ export class OperatorConsoleOperationsService {
     const parsed = chatArchiveViewInputSchema.parse(input);
     const context = await this.resolveRuntimeContext(parsed);
     const archive = this.chatArchiveForRuntime(context);
-    const { locale, ...pageInput } = parsed;
-    const page = await this.chatArchiveMessages(pageInput);
+    const { locale } = parsed;
+    const criteria = { chatId: parsed.chatId, query: parsed.query,
+      since: parsed.since ? parseIsoDate(parsed.since, 'since') : undefined,
+      until: parsed.until ? parseIsoDate(parsed.until, 'until') : undefined };
+    const page = await archive.listMessagePage({ ...criteria, mediaOnly: parsed.mediaOnly,
+      order: parsed.order ?? 'desc', pageSize: parsed.pageSize, cursor: parsed.cursor,
+      snapshotAt: parsed.snapshot ? new Date(parsed.snapshot) : undefined, includeAuthorIdentities: false,
+      bodyPreviewCharacters: 420 });
     const loaded = await archive.getMessageDetails({
       chatId: parsed.chatId, searchDocumentIds: page.items.map(item => item.searchDocumentId), includeExpired: false,
       stateAsOf: new Date(Math.min(new Date(page.pageInfo.asOf).getTime(), parsed.until ? parseIsoDate(parsed.until, 'until').getTime() - 1 : Infinity))
     });
     const byId = new Map(loaded.map(detail => [detail.searchDocumentId, detail]));
     const details = page.items.flatMap(item => { const detail = byId.get(item.searchDocumentId); return detail ? [detail] : []; });
+    const replyDocumentIds = await archive.resolveMessageDocumentIds({
+      chatId: parsed.chatId,
+      waMsgIds: details.flatMap(detail => detail.replyTo ? [detail.replyTo.messageId] : []),
+      snapshotAt: new Date(page.pageInfo.asOf)
+    });
+    const renderedDetails = details.map(detail => {
+      if (!detail.replyTo) return detail;
+      const messageId = replyDocumentIds.get(detail.replyTo.messageId);
+      return messageId ? { ...detail, replyTo: { ...detail.replyTo, messageId } } : detail;
+    });
     const exporter = new ChatArchiveExportService(archive, this.chatArchiveAccessForRuntime(context));
     const [chat] = await archive.listChats({ chatIds: [parsed.chatId], includeExpired: false });
     const document = await exporter.exportAuthorizedMessages({
       chatId: parsed.chatId, chatTitle: chat?.chatDisplayName || chat?.groupDisplayName || parsed.chatId,
-      format: 'html', messages: details,
-      presentation: 'embedded', order: parsed.order ?? 'desc', locale, maxBytes: 50 * 1024 * 1024
+      format: 'html', messages: renderedDetails,
+      presentation: 'embedded', order: parsed.order ?? 'desc', locale, maxBytes: 50 * 1024 * 1024,
+      mediaBrowser: parsed.mediaOnly, deferredMedia: parsed.deferredMedia, generatedAt: new Date(page.pageInfo.asOf)
     });
-    return { schemaVersion: 1, html: document.buffer.toString('utf8'), pageInfo: { nextCursor: page.pageInfo.nextCursor, hasNextPage: page.pageInfo.hasNextPage } };
+    const [total, mediaTotal] = await Promise.all([
+      archive.countMessages({ ...criteria, mediaOnly: parsed.mediaOnly, snapshotAt: page.pageInfo.asOf }),
+      parsed.includeMediaTotal ? archive.countMessages({ ...criteria, mediaOnly: true, snapshotAt: page.pageInfo.asOf }) : undefined,
+    ]);
+    const body = { schemaVersion: 1 as const, html: document.buffer.toString('utf8'), total,
+      ...(mediaTotal !== undefined ? { mediaTotal } : {}), pageInfo: {
+      nextCursor: page.pageInfo.nextCursor, hasNextPage: page.pageInfo.hasNextPage,
+      previousCursor: page.pageInfo.previousCursor, hasPreviousPage: page.pageInfo.hasPreviousPage,
+      snapshot: new Date(page.pageInfo.asOf).toISOString() } };
+    return parsed.deferredMedia ? browserArchivePage(body, renderedDetails, parsed.knownRevision) : body;
+  }
+
+  async chatArchiveMessageLocation(input: unknown) {
+    const parsed = chatArchiveLocationInputSchema.parse(input);
+    const context = await this.resolveRuntimeContext(parsed);
+    const result = await this.chatArchiveForRuntime(context).locateMessagePage({ chatId: parsed.chatId,
+      messageId: parsed.messageId, ...(parsed.order ? { order: parsed.order } : {}),
+      ...(parsed.pageSize ? { pageSize: parsed.pageSize } : {}) });
+    if (!result) throw httpError(404, 'Archived message is unavailable.');
+    return result;
+  }
+
+  async chatArchivePageLocation(input: unknown) {
+    const parsed = chatArchivePageLocationInputSchema.parse(input);
+    const context = await this.resolveRuntimeContext(parsed);
+    return this.chatArchiveForRuntime(context).locatePage({
+      chatId: parsed.chatId,
+      page: parsed.page,
+      mediaOnly: parsed.section === 'media',
+      ...(parsed.query ? { query: parsed.query } : {}),
+      ...(parsed.since ? { since: parseIsoDate(parsed.since, 'since') } : {}),
+      ...(parsed.until ? { until: parseIsoDate(parsed.until, 'until') } : {}),
+      ...(parsed.order ? { order: parsed.order } : {}),
+      ...(parsed.pageSize ? { pageSize: parsed.pageSize } : {}),
+      ...(parsed.snapshot ? { snapshotAt: new Date(parsed.snapshot) } : {})
+    });
   }
 
   async chatArchiveMessages(input: unknown = {}) {

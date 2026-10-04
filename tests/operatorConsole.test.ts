@@ -4183,6 +4183,8 @@ describe('operator console', () => {
     const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
 
     expect(modules).toContain("exportApiPath: '/api/v1/chat/archive-export'");
+    expect(modules).toContain("pageLocationApiPath: '/api/v1/chat/archive/page-location'");
+    expect(modules).toContain("server.get('/api/v1/chat/archive/page-location'");
     expect(app).toContain("'/api/v1/chat/archive/messages'");
     expect(app).toContain("'/api/v1/chat/archive/messages/:searchDocumentId'");
     expect(app).toContain('function ArchiveTranscriptWorkbench');

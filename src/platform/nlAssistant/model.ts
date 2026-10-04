@@ -8,6 +8,7 @@ import { ASSISTANT_MODEL_CREDENTIAL_SETTING_KEYS, BotSettingsService } from '../
 import { throwIfAborted } from './cancellation';
 import { ASSISTANT_FINAL_TEXT_MAX_CHARACTERS } from './limits';
 import { memberInvocationPolicyLines } from './invocationPolicy';
+import { assistantProviderRequestId } from './diagnostics';
 import {
   ASSISTANT_HELP_GET_TOOL,
   ASSISTANT_HELP_SEARCH_TOOL,
@@ -20,6 +21,7 @@ export interface AssistantModelInput {
   tools: AssistantToolDescriptor[];
   history: AssistantTurnHistoryEntry[];
   signal?: AbortSignal | undefined;
+  onResponseMetadata?: ((metadata: { requestId?: string | undefined; httpStatus: number }) => void) | undefined;
 }
 
 export interface AssistantModel {
@@ -221,6 +223,8 @@ export class OpenAiAssistantModel implements AssistantModel {
       })
     });
 
+    input.onResponseMetadata?.({ httpStatus: response.status,
+      requestId: assistantProviderRequestId(response.headers?.get('x-request-id')) });
     if (!response.ok) {
       const body = await response.text();
       throw new Error(`OpenAI assistant request failed with ${response.status}: ${body}`);
@@ -901,6 +905,8 @@ function assistantDeveloperPrompt(input: AssistantModelInput): string {
     'Answer and act only from the supplied JSON context, tool descriptors, and tool results.',
     'Use assistant.actions.list, describe and prepare to discover complete declared business operations. Prefer these when they implement the requested outcome, including complete poll creation with optional consequences. Execute them through assistant.actions.execute steps in the confirmed task. Otherwise use the registered command preparation and menu continuation tools for any eligible command.',
     'For requests to perform work, first discover the exact targets, available inputs, defaults and permissions using read tools. Then call assistant.task.propose with a complete plain-language understanding and exact steps and field values for the requester to confirm. Never start commands or menus before this proposal is confirmed.',
+    'Resolve references such as "this event" using an authorized currentGroupEvent returned by action discovery for this chat. When it is present and the user has not explicitly selected a different event, use its ID without asking for its name or date. Never substitute an announcement/source group or a guessed title for the exact event-group binding. A null binding is not evidence of a unique target.',
+    'Follow describeInputSchema in action results for additional read-only discovery. Resolve proposed locations through locationCandidates; never invent coordinates or silently choose between ambiguous places. Reuse the returned location object in patch.location.',
     'After confirmation, execute every approved step and use assistant.flow.inspect and assistant.flow.answer to advance the owned menus. An executed command or a dispatched reply is not evidence that the requested outcome is complete. Inspect the resulting flow and report pending work honestly.',
     'Every menu answer must cite an approved field and use its exact approved value. Field IDs should be the flow step ID or the standalone prompt purpose. Discover those from assistant.commands.prepare. If a new decision or materially different value is needed, clarify and prepare an updated proposal. Include routine confirmations in the original specification.',
     'When configuring poll consequences, ask whether to apply the result automatically or request confirmation from this same requester if the request does not specify it. Do not silently choose from a preset.',
@@ -1183,6 +1189,7 @@ function providerTestContext(provider: AssistantModelProvider): AssistantContext
       model: {
         provider,
         reasoningEffort: 'medium',
+        turnTimeoutSeconds: 45,
         endpoint: ''
       },
       invocationPolicy: {

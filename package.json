@@ -77,6 +77,7 @@
     "@refinedev/antd": "^6.0.3",
     "@refinedev/core": "^5.0.12",
     "@refinedev/react-router": "^2.0.4",
+    "@topomare/archive-ui": "file:vendor/topomare/topomare-archive-ui-0.1.4.df01b218aa66.tgz",
     "@topomare/contracts": "file:vendor/topomare/topomare-contracts-0.1.0-wabp.e6616d6.tgz",
     "@wabp/plugin-module-loader": "file:packages/plugin-module-loader",
     "@whiskeysockets/baileys": "file:vendor/baileys/whiskeysockets-baileys-7.0.0-rc13.tgz",
@@ -91,8 +92,7 @@
     "qrcode-terminal": "^0.12.0",
     "react-router-dom": "^7.18.0",
     "whatsapp-web.js": "^1.31.0",
-    "zod": "^3.25.0",
-    "@topomare/archive-ui": "file:vendor/topomare/topomare-archive-ui-0.1.0.ec235abf4f4f.tgz"
+    "zod": "^3.25.0"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

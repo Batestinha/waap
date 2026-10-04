@@ -1,0 +1,15 @@
+/** Safe diagnostics: provider error bodies can contain prompts or secrets. */
+export function assistantErrorDetails(error: unknown): { name: string; message: string; httpStatus?: number } {
+  const message = error instanceof Error ? error.message : '';
+  const status = /assistant request failed with (\d{3})\b/.exec(message);
+  return {
+    name: error instanceof Error && /^[\w.-]{1,80}$/.test(error.name) ? error.name : 'Error',
+    message: message === 'Assistant model turn timed out' ? message
+      : status ? `Assistant provider returned HTTP ${status[1]}` : 'Assistant operation failed',
+    ...(status ? { httpStatus: Number(status[1]) } : {})
+  };
+}
+
+export function assistantProviderRequestId(value: string | null | undefined): string | undefined {
+  return value && /^[a-zA-Z0-9_.:-]{1,200}$/.test(value) ? value : undefined;
+}

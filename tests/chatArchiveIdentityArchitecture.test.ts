@@ -7,7 +7,7 @@ describe('chat archive identity architecture', () => {
     const service = await source('src/platform/chatArchive/chatArchiveService.ts');
     const access = await source('src/platform/chatArchive/chatArchiveAccessService.ts');
 
-    expect(service).toContain('resolveStableIdentity(authorWid)');
+    expect(service).toContain('resolvePersistedStableIdentities(addresses)');
     expect(access).toContain('resolveStableIdentity(actorWid)');
     expect(service).not.toMatch(/\bdb\.waIdentity(?:Alias)?\b/);
     expect(service).not.toMatch(/aliases:\s*\{\s*some:/);

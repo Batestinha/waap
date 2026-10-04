@@ -52,6 +52,7 @@ import { ASSISTANT_MESSAGE_TEMPLATE_DEFINITION } from '../../../platform/nlAssis
 import { selectAcknowledgementText } from './acknowledgementSelection';
 import type { AppConfig } from '../../../platform/config/runtimeConfig';
 import { logger } from '../../../platform/logging/logger';
+import { assistantErrorDetails } from '../../../platform/nlAssistant/diagnostics';
 import type { PluginAction } from '../../../platform/pluginRuntime/runtime/pluginActionTypes';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '../../../platform/pluginRuntime/runtime/pluginCommandExecution';
 import type { PluginEphemeralStore } from '../../../platform/pluginRuntime/runtime/pluginEphemeralStore';
@@ -728,7 +729,9 @@ async function askAssistantWithSignal(
     } else toolPluginActions.push(...executed.pluginActions);
     return executed.result;
   };
-  const deferPreparation = (!existingTask || existingTask.status === 'preparing') && Boolean(input.runtime.flowEngine?.assistantContinuationQueue);
+  const deferPreparation = (!existingTask || (!existingTask.state.approvedDigest
+    && ['preparing', 'awaiting_input', 'awaiting_approval'].includes(existingTask.status)))
+    && Boolean(input.runtime.flowEngine?.assistantContinuationQueue);
   let stopAcknowledgement: (() => Promise<void>) | undefined;
   const result = await runConfirmedAssistant({
     toolContext, registry: toolRegistry, run: existingTask,
@@ -1159,7 +1162,7 @@ async function assistantFailureResult(
   error: unknown
 ): Promise<AssistantConversationResult> {
   logger.error({
-    error,
+    error: assistantErrorDetails(error),
     pluginId,
     scopeId: input.scopeId,
     invocation: input.invocation,

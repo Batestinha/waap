@@ -25,6 +25,9 @@ export class WorkflowExecutor {
     const record = await this.store.claim(id);
     if (!record) return this.store.get(id);
     try {
+      // Duplicate/early queue deliveries must not turn a pending human
+      // confirmation into a blocked workflow that can no longer be approved.
+      if (record.state.kind === 'actions' && record.status === 'awaiting_approval' && !record.state.approvedDigest) return record;
       if (record.state.kind !== 'actions' || !record.state.program || record.state.approvedDigest !== proposalDigest(record.state)) {
         record.status = 'blocked';
         await this.store.save(record);

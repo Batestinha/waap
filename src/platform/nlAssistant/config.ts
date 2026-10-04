@@ -69,6 +69,8 @@ export const assistantConfigSchema = z.object({
   model: z.object({
     provider: z.enum(ASSISTANT_MODEL_PROVIDERS).default('deterministic'),
     reasoningEffort: z.enum(['minimal', 'low', 'medium', 'high']).default('medium'),
+    // Worker leases last five minutes; leave headroom for tool calls and saving.
+    turnTimeoutSeconds: z.number().int().min(1).max(180).default(45),
     endpoint: z.string().url().or(z.literal('')).default('')
   }).default({}),
   maxQuestionLength: z.number().int().positive().max(4000).default(800),

@@ -1791,7 +1791,7 @@ describe('ChatArchiveService', () => {
           aliases: ['alice@lid', 'alice@c.us'],
           deliveryChatId: 'alice@lid',
           displayName: 'Alice'
-        }
+        }, { wid: 'bob@c.us' }, { wid: 'carol@lid' }, { wid: 'david@c.us' }
       ])
     });
     const prepareChatHistoryForArchive = vi.fn(async () => ({ chatId: 'group@g.us' }));
@@ -2236,7 +2236,7 @@ describe('ChatArchiveService', () => {
       waMessageSearchDocument: { findMany },
       waMessageReaction: { findMany: vi.fn(async () => []) }
     } as never, undefined, {
-      identityAddresses: new IdentityAddressTestDouble()
+      identityAddresses: new IdentityAddressTestDouble([{ wid: 'alice@c.us' }, { wid: 'bob@c.us' }])
     });
 
     await expect(service.search({
@@ -2723,6 +2723,7 @@ describe('ChatArchiveService', () => {
       }
     ]);
     const resolveStableIdentity = vi.spyOn(identityAddresses, 'resolveStableIdentity');
+    const resolvePersisted = vi.spyOn(identityAddresses, 'resolvePersistedStableIdentities');
     const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       waMessageSearchDocument: { findMany },
       waMessageReaction: { findMany: vi.fn(async () => []) },
@@ -2776,8 +2777,8 @@ describe('ChatArchiveService', () => {
         ])
       })
     }));
-    expect(resolveStableIdentity).toHaveBeenCalledOnce();
-    expect(resolveStableIdentity).toHaveBeenCalledWith('alice-device@lid');
+    expect(resolveStableIdentity).not.toHaveBeenCalled();
+    expect(resolvePersisted).toHaveBeenCalledExactlyOnceWith(['alice-device@lid']);
     expect(directIdentityFindMany).not.toHaveBeenCalled();
   });
 
@@ -2836,7 +2837,7 @@ describe('ChatArchiveService', () => {
       waContactSnapshot: { findMany: vi.fn(async () => []) }
     } as never, 'test-bot', {
       runtimeBindingId: 'test-bot',
-      identityAddresses: new IdentityAddressTestDouble()
+      identityAddresses: new IdentityAddressTestDouble([{ wid: 'bot@c.us' }, { wid: 'alice@c.us' }])
     });
 
     const [result] = await service.listMessages({ chatId: 'group@g.us' });

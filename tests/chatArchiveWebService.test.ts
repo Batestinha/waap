@@ -24,12 +24,75 @@ function harness(
     waMessageMedia: { findFirst: vi.fn(async () => null), findMany: vi.fn(async () => []) }
   };
   const archive = { getMessageDetail: vi.fn(), getMediaDownload: vi.fn() };
-  const batchArchive = { ...archive, getMessageDetails: vi.fn(async (input: { searchDocumentIds: string[] }) => Promise.all(input.searchDocumentIds.map(searchDocumentId => archive.getMessageDetail({ ...input, searchDocumentId })))) };
+  const batchArchive = {
+    ...archive,
+    getMessageDetails: vi.fn(async (input: { searchDocumentIds: string[] }) => Promise.all(input.searchDocumentIds.map(searchDocumentId => archive.getMessageDetail({ ...input, searchDocumentId })))),
+    avatarDataUrlsForMessages: vi.fn(async () => new Map<string, string>())
+  };
   const exporter = { exportAuthorizedMessages: vi.fn() };
   const service = new ChatArchiveWebService({ allowLegacyV1: true, installationId: 'installation', db: db as never, archive: batchArchive as never, exporter: exporter as never, whatsAppAccountId: 'account', runtimeBindingId: 'runtime', issuer: actor.issuer, allowedScopeIds: ['scope'], currentMemberIdentityIdsForScope, ...(access.now ? { now: () => access.now! } : {}) });
   return { db, archive: batchArchive, exporter, service };
 }
 describe('archive web service authorization', () => {
+  it('revalidates revisions, ignores observation refresh, and rejects real revocation before an unchanged response', async () => {
+    const { db, exporter, service } = harness();
+    const body = request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired', deferredMedia: true, presentation: 'embedded', snapshot: '2026-10-01T00:00:00.000Z' });
+    exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html>page</html>') });
+    const first = await service.read(body);
+    if (first.kind !== 'json' || !('revision' in first.body)) throw new Error('missing revision');
+    const revision = first.body.revision;
+    exporter.exportAuthorizedMessages.mockImplementation(async () => {
+      db.waChatArchiveScopeLink.findMany.mockResolvedValue([{ chatId: 'retired@g.us', validFrom: null, validUntil: new Date('2026-09-01T00:00:00Z'), visibilityObservedAt: new Date(), displayName: 'refreshed' }]);
+      return { buffer: Buffer.from('<html>page</html>') };
+    });
+    await expect(service.read({ ...body, knownRevision: revision })).resolves.toMatchObject({ body: { notModified: true, revision } });
+    exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html>redacted</html>') });
+    const changed = await service.read({ ...body, knownRevision: revision });
+    expect(changed).toMatchObject({ body: { html: '<html>redacted</html>' } });
+    exporter.exportAuthorizedMessages.mockImplementation(async () => {
+      db.waChatArchiveScopeLink.findMany.mockResolvedValue([]);
+      return { buffer: Buffer.from('<html>page</html>') };
+    });
+    await expect(service.read({ ...body, knownRevision: revision })).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it('locates full-chat context with a compatible snapshot cursor and rejects missing targets', async () => {
+    const { db, exporter, service } = harness();
+    db.waMessageSearchDocument.findFirst.mockResolvedValue({ id: 'target', paginationTimestamp: new Date('2026-08-03T00:00:00Z') } as never);
+    db.waMessageSearchDocument.count.mockResolvedValue(51);
+    db.waMessageSearchDocument.findMany.mockResolvedValue([{ id: 'boundary', paginationTimestamp: new Date('2026-08-04T00:00:00Z') }] as never);
+    const located = await service.read(request({ op: 'locate-message', selection: { scopeId: 'scope' }, chatId: 'retired', messageId: 'target', pageSize: 50 }));
+    if (located.kind !== 'json' || !('cursor' in located.body)) throw new Error('missing location');
+    expect(located.body).toMatchObject({ page: 2, messageId: 'target' });
+    expect(db.waMessageSearchDocument.findMany).toHaveBeenCalledWith(expect.objectContaining({ skip: 49, take: 1 }));
+    db.waMessageSearchDocument.findMany.mockResolvedValue([]);
+    exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html/>') });
+    await expect(service.read(request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired', pageSize: 50, cursor: located.body.cursor, deferredMedia: true }))).resolves.toMatchObject({ kind: 'json' });
+    db.waMessageSearchDocument.findFirst.mockResolvedValue(null);
+    await expect(service.read(request({ op: 'locate-message', selection: { scopeId: 'scope' }, chatId: 'retired', messageId: 'missing' }))).rejects.toMatchObject({ statusCode: 404 });
+  });
+  it('locates an arbitrary message or media page without walking intervening cursors', async () => {
+    const { db, service } = harness();
+    db.waMessageSearchDocument.count.mockResolvedValue(123);
+    db.waMessageSearchDocument.findMany.mockResolvedValue([
+      { id: 'boundary', paginationTimestamp: new Date('2026-08-04T00:00:00Z') }
+    ] as never);
+    const located = await service.read(request({ op: 'locate-page', selection: { scopeId: 'scope' },
+      chatId: 'retired', section: 'messages', page: 3, pageSize: 50, order: 'desc' }));
+    expect(located).toMatchObject({ kind: 'json', body: { page: 3, pageCount: 3, cursor: expect.any(String) } });
+    expect(db.waMessageSearchDocument.findMany).toHaveBeenCalledWith(expect.objectContaining({ skip: 99, take: 1 }));
+
+    db.waMessageSearchDocument.count.mockResolvedValue(25);
+    await expect(service.read(request({ op: 'locate-page', selection: { scopeId: 'scope' }, chatId: 'retired',
+      section: 'media', page: 99, pageSize: 24, query: 'report' }))).resolves.toMatchObject({
+        body: { page: 2, pageCount: 2 }
+      });
+    expect(db.waMessageSearchDocument.findMany.mock.calls.at(-1)?.[0]).toMatchObject({
+      where: { AND: expect.arrayContaining([expect.objectContaining({ message: { is: { hasMedia: true } } })]) },
+      skip: 23,
+      take: 1
+    });
+  });
   it('preserves descending bookmarks from before the shared reader and rejects changing their direction', async () => {
     const { service, exporter } = harness();
     exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html>old bookmark</html>') });
@@ -53,6 +116,26 @@ describe('archive web service authorization', () => {
       { ...envelope.authorization, expiresAt: '2000-01-01T00:00:00Z' } ]) {
       await expect(service.read({ ...envelope, authorization })).rejects.toMatchObject({ statusCode: 503 });
     }
+  });
+  it('accepts an exact Platform scope for a machine actor without a WhatsApp identity', async () => {
+    const membership = vi.fn(async () => { throw new Error('must not contact WhatsApp'); });
+    const { db, service } = harness(membership);
+    db.federatedSubjectLink.findMany.mockResolvedValue([]);
+    const result = await service.read({
+      schemaVersion: 2,
+      request: request({ op: 'catalog' }),
+      authorization: {
+        installationId: 'installation',
+        identityIds: [],
+        scopeIds: ['scope'],
+        expiresAt: '2099-01-01T00:00:00Z'
+      }
+    });
+    expect(result).toMatchObject({
+      body: { scopes: [{ id: 'scope' }], personal: { available: false } }
+    });
+    expect(membership).not.toHaveBeenCalled();
+    expect(JSON.stringify(db.scope.findMany.mock.calls)).not.toContain('accessRecords');
   });
   it('requires fresh exact membership for hidden community subgroup windows', async () => {
     const now = new Date('2026-10-01T12:00:00.000Z');
@@ -136,6 +219,82 @@ describe('archive web service authorization', () => {
     ]) } });
     await service.read({ ...input, order: 'asc' });
     expect(db.waMessageSearchDocument.findMany.mock.calls.at(-1)?.[0]).toMatchObject({ orderBy: [{ paginationTimestamp: 'asc' }, { id: 'asc' }] });
+  });
+  it('keeps reactions and object activity while replacing public transport addresses and mention tokens', async () => {
+    const { db, archive, exporter, service } = harness();
+    const timestamp = new Date('2026-08-03T10:00:00.000Z');
+    db.waMessageSearchDocument.count.mockResolvedValue(1);
+    db.waMessageSearchDocument.findMany.mockResolvedValue([
+      { id: 'public-message', timestamp, paginationTimestamp: timestamp }
+    ] as never);
+    archive.getMessageDetail.mockResolvedValue({
+      searchDocumentId: 'public-message', waMessageId: 'internal-row', waMsgId: 'transport-message@g.us',
+      chatId: 'retired@g.us', authorWid: '351900000001@s.whatsapp.net',
+      authorIdentity: { identityId: 'author-principal', displayName: 'Alice', wids: ['351900000001@s.whatsapp.net'], lids: [], aliases: [] },
+      timestamp, messageType: 'poll_creation', bodyText: 'Hello @872', fromMe: false, hasMedia: false, media: [],
+      mentions: [{ wid: '872345678901@lid', token: '@872', start: 6, length: 4,
+        identity: { identityId: 'mentioned-principal', displayName: 'David', wids: [], lids: ['872345678901@lid'], aliases: [] } }],
+      reactions: [{ sourceMessageId: 'reaction-transport-id', reactorWid: '351900000002@s.whatsapp.net', emoji: '👍', removed: false,
+        timestamp: new Date('2026-08-03T10:01:00.000Z'),
+        reactorIdentity: { identityId: 'reactor-principal', displayName: 'Bea', wids: ['351900000002@s.whatsapp.net'], lids: [], aliases: [] } }],
+      objectStateEvents: [{ id: 'activity-row', sourceWaMsgId: 'vote-transport-id', targetWaMsgId: 'transport-message@g.us',
+        eventKind: 'POLL_VOTE', actorWid: '351900000003@s.whatsapp.net',
+        actorIdentity: { identityId: 'voter-principal', displayName: 'Carlos', wids: ['351900000003@s.whatsapp.net'], lids: [], aliases: [] },
+        payload: { version: 1, kind: 'poll_vote', selectedOptions: [{ id: 'option-1', name: 'Yes' }] },
+        occurredAt: new Date('2026-08-03T10:02:00.000Z'), removed: false }],
+      objectView: { kind: 'poll', question: 'Go?', selectableOptionsCount: 1, allowAddOption: false,
+        hideParticipantName: false, totalVoters: 1, options: [{ id: 'option-1', name: 'Yes', ordinal: 0,
+          voteCount: 1, voters: [{ wid: '351900000003@s.whatsapp.net', displayName: 'Carlos' }] }] }
+    });
+    exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html>safe</html>') });
+
+    await service.read(request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired' }));
+
+    const exported = exporter.exportAuthorizedMessages.mock.calls[0]?.[0];
+    expect(exported.messages[0]).toMatchObject({
+      waMsgId: 'public-message', bodyText: 'Hello @David', mentions: [],
+      reactions: [{ emoji: '👍', reactorIdentity: { displayName: 'Bea', wids: [], lids: [], aliases: [] } }],
+      objectStateEvents: [{ eventKind: 'POLL_VOTE', actorIdentity: { displayName: 'Carlos', wids: [], lids: [], aliases: [] } }],
+      objectView: { options: [{ voters: [{ displayName: 'Carlos', wid: expect.stringContaining('public-message_voter_') }] }] }
+    });
+    expect(JSON.stringify(exported.messages)).not.toMatch(/35190000000|872345678901|transport-message|reaction-transport|vote-transport/);
+  });
+  it('resolves quote text, author and attachment state from the authorized target row', async () => {
+    const { db, archive, exporter, service } = harness();
+    const replyTimestamp = new Date('2026-08-03T10:01:00.000Z');
+    const targetTimestamp = new Date('2026-08-03T10:00:00.000Z');
+    db.waMessageSearchDocument.count.mockResolvedValue(1);
+    db.waMessageSearchDocument.findMany
+      .mockResolvedValueOnce([{ id: 'reply-document', timestamp: replyTimestamp, paginationTimestamp: replyTimestamp }] as never)
+      .mockResolvedValueOnce([{ id: 'target-document', timestamp: targetTimestamp,
+        message: { waMsgId: 'raw-target-message-id' } }] as never);
+    archive.getMessageDetail.mockImplementation(async ({ searchDocumentId }) => searchDocumentId === 'reply-document'
+      ? {
+          searchDocumentId, waMessageId: 'reply-row', waMsgId: 'raw-reply-message-id', chatId: 'retired@g.us',
+          authorWid: 'reply-author@s.whatsapp.net', fromMe: false, timestamp: replyTimestamp, messageType: 'chat',
+          bodyText: 'Reply', mentions: [], reactions: [], objectStateEvents: [], hasMedia: false, media: [],
+          replyTo: { messageId: 'raw-target-message-id', bodyText: 'untrusted stored quote', messageType: 'chat', hasMedia: false }
+        }
+      : {
+          searchDocumentId, waMessageId: 'target-row', waMsgId: 'raw-target-message-id', chatId: 'retired@g.us',
+          authorWid: 'target-author@s.whatsapp.net',
+          authorIdentity: { identityId: 'target-principal', displayName: 'Target Author', wids: ['target-author@s.whatsapp.net'], lids: [], aliases: [] },
+          fromMe: false, timestamp: targetTimestamp, messageType: 'document', bodyText: 'Report for @872',
+          mentions: [{ wid: '872345678901@lid', token: '@872', start: 11, length: 4,
+            identity: { identityId: 'mentioned-principal', displayName: 'David', wids: [], lids: ['872345678901@lid'], aliases: [] } }],
+          reactions: [], objectStateEvents: [], hasMedia: true, media: []
+        });
+    exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html>quote</html>') });
+
+    await service.read(request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired' }));
+
+    const exported = exporter.exportAuthorizedMessages.mock.calls[0]?.[0];
+    expect(exported.messages[0].replyTo).toMatchObject({
+      messageId: 'target-document', bodyText: 'Report for @David', messageType: 'document', hasMedia: true,
+      authorIdentity: { displayName: 'Target Author', wids: [], lids: [], aliases: [] }
+    });
+    expect(archive.getMessageDetails).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(exported.messages)).not.toMatch(/raw-target-message-id|raw-reply-message-id|target-author@s.whatsapp.net|872345678901/);
   });
   it('adds the chat-wide media total only when a compatible viewer requests it', async () => {
     const { db, exporter, service } = harness();

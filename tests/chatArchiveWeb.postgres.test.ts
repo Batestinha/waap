@@ -166,7 +166,9 @@ database('archive scope and read isolation with PostgreSQL', () => {
     expect(exported.buffer.toString()).toContain('old retained needle'); expect(exported.buffer.toString()).not.toContain('new forbidden needle'); expect(exported.buffer.toString()).not.toContain('FORBIDDEN LATER NAME');
     const view = await f.service.read(f.request({ op: 'view' }));
     if (view.kind !== 'json') throw new Error();
-    const html = chatArchiveWebViewSchema.parse(view.body).html;
+    const parsedView = chatArchiveWebViewSchema.parse(view.body);
+    if (!('html' in parsedView)) throw new Error('Expected full page');
+    const html = parsedView.html;
     expect(html).toContain('old retained needle'); expect(html).not.toContain('new forbidden needle'); expect(html).not.toContain('FORBIDDEN LATER NAME');
   });
 
@@ -176,11 +178,13 @@ database('archive scope and read isolation with PostgreSQL', () => {
     const first = await f.service.read(f.request({ op: 'view', pageSize: 2 }));
     if (first.kind !== 'json') throw new Error();
     const newest = chatArchiveWebViewSchema.parse(first.body);
+    if (!('html' in newest)) throw new Error('Expected full page');
     expect(newest.total).toBe(3); expect(newest.pageInfo.hasNextPage).toBe(true);
     expect(newest.html).toContain('Rich page message 2'); expect(newest.html).toContain('Rich page message 1'); expect(newest.html).not.toContain('Rich page message 0');
     const next = await f.service.read(f.request({ op: 'view', pageSize: 2, cursor: newest.pageInfo.nextCursor }));
     if (next.kind !== 'json') throw new Error();
     const oldest = chatArchiveWebViewSchema.parse(next.body);
+    if (!('html' in oldest)) throw new Error('Expected full page');
     expect(oldest.pageInfo.hasNextPage).toBe(false); expect(oldest.html).toContain('Rich page message 0'); expect(oldest.html).not.toContain('Rich page message 1');
     await expect(f.service.read(f.request({ op: 'view', selection: { personal: true }, chatId: f.chat.id, cursor: newest.pageInfo.nextCursor }))).rejects.toMatchObject({ statusCode: 404 });
   });

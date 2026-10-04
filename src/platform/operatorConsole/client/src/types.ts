@@ -105,6 +105,7 @@ export interface OperatorConsoleSession {
   applicationKey: 'operator-console';
   origin: string;
   topomareUserId: string;
+  authorizationKind: 'owner' | 'machine-e2e';
   accountStatus: 'ACTIVE';
   permissions: {
     launch: true;

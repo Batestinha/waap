@@ -29,6 +29,7 @@ import { assistantMessages } from './messages';
 import { renderAssistantAcknowledgement } from './service';
 import type { TemplateMessageMentions } from '../../../platform/templates/conditionalTemplate';
 import { logger } from '../../../platform/logging/logger';
+import { assistantErrorDetails } from '../../../platform/nlAssistant/diagnostics';
 
 const pluginId = 'official.nl-assistant';
 
@@ -90,7 +91,14 @@ export function registerAssistantCommands(
       if (!claimed) throw error;
       try {
         const continuation = taskContinuation(claimed);
+        // A failed older attempt must not consume a newly accepted answer's
+        // retry budget or replace a terminal result after releasing its lease.
+        if (continuation.pending.message.id !== pending.message.id ||
+          ['completed', 'cancelled', 'blocked', 'awaiting_input'].includes(claimed.status)) return;
         continuation.failureCount = (continuation.failureCount ?? 0) + 1;
+        logger.warn({ error: assistantErrorDetails(error), workflowId: run.id,
+          inputMessageId: pending.message.id, attempt: continuation.failureCount,
+          retryScheduled: continuation.failureCount < 3 }, 'Assistant workflow preparation failed');
         claimed.state.continuation = JSON.parse(JSON.stringify(continuation));
         if (!await store.save(claimed)) throw error;
         if (continuation.failureCount < 3) {
@@ -98,9 +106,14 @@ export function registerAssistantCommands(
         } else {
           await engine.cancelPromptBySubject({ purpose: ASSISTANT_TASK_APPROVAL_PURPOSE, subjectId: run.id, includeLocked: true });
           const failureText = toolContext.translate?.('official.nl-assistant.failed') ?? assistantMessages['official.nl-assistant.failed']!;
-          await sender.sendText(pending.chatId, failureText, { idempotencyKey: `${run.id}:failure` });
+          const sent = await sender.sendText(pending.chatId, failureText, { idempotencyKey: `${run.id}:failure:${pending.message.id}` });
+          if (sent.messageId) {
+            continuation.replyMessageIds = [...new Set([...(continuation.replyMessageIds ?? []), sent.messageId])].slice(-100);
+            claimed.state.continuation = JSON.parse(JSON.stringify(continuation));
+          }
           claimed.status = 'awaiting_input';
           if (!await store.save(claimed)) throw error;
+          if (sent.messageId) await rememberAssistantTaskResponse(context, pending, failureText, sent.messageId);
         }
       } finally {
         await store.release(claimed);
@@ -111,7 +124,10 @@ export function registerAssistantCommands(
     }
     if (result.text) {
       const sent = await sender.sendText(pending.chatId, result.text, { idempotencyKey: `${run.id}:response:${run.revision}` });
-      if (sent.messageId) await recordAssistantTaskReply(context.flowEngine, run.id, sent.messageId);
+      if (sent.messageId) {
+        await recordAssistantTaskReply(context.flowEngine, run.id, sent.messageId);
+        await rememberAssistantTaskResponse(context, pending, result.text, sent.messageId);
+      }
     }
   });
   registerAssistantToolApprovalPromptHandler({
@@ -246,6 +262,17 @@ export function registerAssistantCommands(
 
 }
 
+export async function rememberAssistantTaskResponse(context: Pick<PluginCommandContext, 'rememberAssistantQuoteThreadMessage' | 'getCurrentBotWid'>,
+  pending: PendingAssistantToolExecution, text: string, messageId: string): Promise<void> {
+  if (!context.rememberAssistantQuoteThreadMessage) return;
+  const botWid = await context.getCurrentBotWid?.() ?? '';
+  await context.rememberAssistantQuoteThreadMessage({ scopeId: pending.scopeId, role: 'assistant',
+    text, source: 'assistant.workflow', storeText: true, invocation: pending.invocation, chatSurface: pending.chatSurface,
+    message: { id: messageId, chatId: pending.chatId, fromMe: true, timestamp: new Date(), authorWid: botWid, senderWid: botWid,
+      body: text, type: 'chat', replyTo: { messageId: pending.message.id }, hasMedia: false, links: [], mentions: [],
+      context: pending.message.context } });
+}
+
 export function scheduleAssistantPreparationProgress(
   engine: NonNullable<PluginCommandContext['flowEngine']>,
   run: Parameters<Parameters<typeof registerAssistantTaskApproval>[1]>[0],
@@ -266,7 +293,8 @@ export function scheduleAssistantPreparationProgress(
       const rendered = typeof text === 'string' ? { text, mentions } : await text();
       if (!rendered.text) return;
       await sender.sendText(continuation.pending.chatId, rendered.text, {
-        idempotencyKey: `${run.id}:acknowledgement`, quotedMessageId: continuation.pending.message.id,
+        idempotencyKey: `${run.id}:acknowledgement${continuation.pending.message.id === run.state.sourceKey ? '' : `:${continuation.pending.message.id}`}`,
+        quotedMessageId: continuation.pending.message.id,
         ...rendered.mentions
       });
     })().catch((error) => logger.warn({ error, workflowId: run.id, messageId: run.state.sourceKey }, 'Unable to send assistant preparation update'));
@@ -369,6 +397,9 @@ async function toolContextFromPending(
     botCapabilities,
     commandInventory,
     message: pending.message,
+    ...(pending.conversationContext?.conversation ? { conversation: pending.conversationContext.conversation } : {}),
+    ...(config.ambientContext.enabled && pending.conversationContext?.ambientConversation
+      ? { ambientConversation: pending.conversationContext.ambientConversation } : {}),
     ...(responseLocale ? { responseLocale } : {}),
     tools: registry.list().map((tool) => tool.descriptor),
     ...(pending.plane === 'platform_admin' && context.assistantPlatformContext
@@ -430,6 +461,7 @@ function formatAssistantConfig(config: AssistantConfig): string {
     `access.allowScopeMemberMentions=${config.access.allowScopeMemberMentions}`,
     `model.provider=${config.model.provider}`,
     `model.reasoningEffort=${config.model.reasoningEffort}`,
+    `model.turnTimeoutSeconds=${config.model.turnTimeoutSeconds}`,
     `model.endpoint=${config.model.endpoint || 'provider default'}`,
     `acknowledgement.enabled=${config.acknowledgement.enabled}`,
     `acknowledgement.delaySeconds=${config.acknowledgement.delaySeconds}`,
@@ -489,6 +521,12 @@ function configPatch(args: string[], current: AssistantConfig): Record<string, u
       case 'model.endpoint':
         modelPatch = { ...(modelPatch ?? {}), endpoint: value };
         break;
+      case 'model.turnTimeoutSeconds': {
+        const seconds = Number(value);
+        if (!Number.isInteger(seconds) || seconds < 1 || seconds > 180) return undefined;
+        modelPatch = { ...(modelPatch ?? {}), turnTimeoutSeconds: seconds };
+        break;
+      }
       case 'acknowledgement.enabled': {
         const parsed = parseBoolean(value);
         if (parsed === undefined) {

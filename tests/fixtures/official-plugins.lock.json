@@ -3,9 +3,9 @@
   "purpose": "Development-only integration sources; never fetched by WABP builds or runtime",
   "registry": {
     "repository": "https://github.com/Batestinha/wabs",
-    "commit": "e2b11aa60949e2b6c84cf33395391b3efdb93cd6",
-    "url": "https://raw.githubusercontent.com/Batestinha/wabs/e2b11aa60949e2b6c84cf33395391b3efdb93cd6/index.json",
-    "sha256": "a084007dc5f4a08d2032879d955d66d93ae1a9850725d2af82ee8e747362fe85"
+    "commit": "3201caad5bbf0145bf98dea65de757c7f84b7bfe",
+    "url": "https://raw.githubusercontent.com/Batestinha/wabs/3201caad5bbf0145bf98dea65de757c7f84b7bfe/index.json",
+    "sha256": "96a8c4b560cb7c1955402c411efb19453c2396ae322152981cbb8b5f30f84b2e"
   },
   "plugins": [
     {
@@ -21,10 +21,10 @@
       "pluginId": "official.community-events",
       "directory": "community-events",
       "repository": "https://github.com/Batestinha/wabp-plugin-community-events.git",
-      "commit": "2c341f51abbe93c9f2a3d96c8cd3973f12c45e10",
-      "tree": "b2dabec6920581b60ac71d023f6e965a5d8b2281",
-      "version": "0.17.0",
-      "packageLockSha256": "90cfa99528176ba1da9c83b50eafcd4e72b2cd51bdc2f5406d58800891f53aa8"
+      "commit": "b228f202fb0b81b3c03a4913cd71cb08664968c8",
+      "tree": "7e466ea3bc93c57e9639b02361fec2873442dc01",
+      "version": "0.17.6",
+      "packageLockSha256": "ea7eb96a414e006b7481ef5d8bc8389b79b0e80369ff60bb96aeb5c6c670e86d"
     },
     {
       "pluginId": "official.community-permanent-member-tag",
@@ -66,10 +66,10 @@
       "pluginId": "official.poll-assistant",
       "directory": "poll-assistant",
       "repository": "https://github.com/Batestinha/wabp-plugin-poll-assistant.git",
-      "commit": "a5802ac6490101278ac0cf1942b32b4fa19a941d",
-      "tree": "0ff65c9e60f00db94e67d2ba488cef36e82ccbc2",
-      "version": "0.7.0",
-      "packageLockSha256": "cd45a6bf0e9b32d8ba342d7f2b7cb2edeaffe96cfb8e1fc46f77db4f672461e9"
+      "commit": "710a7bc3e5f6ce5fe9bad3a47d17d0cd7a550603",
+      "tree": "921db92c2d078a8b86b4b2dd49472a186c418450",
+      "version": "0.7.12",
+      "packageLockSha256": "0c444affa08c13592e1ec8fd3a0d666af7aeeffbf6fad55d771cc2f3904c2c4b"
     },
     {
       "pluginId": "official.send-group-history",

@@ -219,10 +219,37 @@ describe('operator-console central authorization boundary', () => {
       applicationKey: 'operator-console',
       origin: canonicalOrigin,
       topomareUserId: ownerUserId,
+      authorizationKind: 'owner',
       accountStatus: 'ACTIVE',
       permissions: { launch: true, full: true }
     });
     expect(projectionFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('accepts a centrally authorized machine-E2E projection without treating it as the human owner', async () => {
+    const machineUserId = '018fd3dd-7f55-7c33-b2c7-66c6f7f14d2b';
+    const projectionFetch = vi.fn(async () => new Response(JSON.stringify({
+      ...projectionPayload(canonicalOrigin),
+      topomareUserId: machineUserId,
+      authorizationKind: 'machine-e2e'
+    }), {
+      status: 200,
+      headers: { 'cache-control': 'no-store', 'content-type': 'application/json' }
+    }));
+    const server = testServer(testConfig(), projectionFetch as typeof fetch);
+
+    const response = await server.inject({
+      method: 'GET',
+      url: '/api/v1/operator-console/session',
+      headers: authenticatedHeaders(canonicalOrigin)
+    });
+    await server.close();
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      topomareUserId: machineUserId,
+      authorizationKind: 'machine-e2e'
+    });
   });
 
   it('revalidates each request and rejects revocation immediately without a cached projection', async () => {
@@ -827,6 +854,7 @@ function projectionPayload(origin: string) {
     applicationKey: 'operator-console',
     origin,
     topomareUserId: ownerUserId,
+    authorizationKind: 'owner',
     accountStatus: 'ACTIVE',
     permissions: { launch: true, full: true }
   };

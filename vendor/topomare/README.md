@@ -23,6 +23,15 @@ provenance entry, dependency path, and contract tests.
 
 ## Shared archive browser
 
+Current: `topomare-archive-ui-0.1.3.dfb6564d3a27.tgz`, built without source
+changes from Platform commit `75b9bdf3e2aa018a0862d4d732d91879eba294ce`.
+SHA-256: `dfb6564d3a2736a302ef2eef0b09c2962978dc71eb0136b96fee69dd541ca8db`.
+Adds bounded, reauthorized HTML prefetch, deferred media, and Go to message with
+full-chat context and media return navigation. Interactive requests remain
+runtime-authorized; offline exports retain their existing media behavior.
+Embedded page changes use fresh frames so browser Back returns to the media
+view in one step, including when no search filters were applied.
+
 `topomare-archive-ui-0.1.0.cb2d5c2280df.tgz` is built from
 `packages/archive-ui` at Topomare platform commit
 `15c7e9fd1848fb8422c02762bacea02881cc071c` without source changes.
