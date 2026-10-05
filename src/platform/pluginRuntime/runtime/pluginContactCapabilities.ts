@@ -1,0 +1,93 @@
+import type { PrismaClient } from '@prisma/client';
+import type { PluginContactCapabilities, PluginContactSnapshot } from '../../../../packages/plugin-sdk/src/contacts';
+import type { PluginManifest } from '../manifest';
+import type { PluginScopeResolver } from './pluginScopeResolver';
+import type { PluginActionExecutor } from './pluginActionExecutor';
+import type { StableIdentityAddressResolution } from '../../identity/identityAddressService';
+import type { TransportAdapter } from '../../transport/transportTypes';
+
+// Hook jobs and operator calls use the same account transport and mutation queue.
+const writes = new WeakMap<object, Promise<unknown>>();
+async function serialized<T>(account: object, run: () => Promise<T>): Promise<T> {
+  const previous = writes.get(account) ?? Promise.resolve();
+  const next = previous.catch(() => {}).then(run);
+  writes.set(account, next);
+  try { return await next; }
+  finally { if (writes.get(account) === next) writes.delete(account); }
+}
+
+export function createPluginContactCapabilities(input: {
+  db: Pick<PrismaClient, 'scope' | 'auditLog'>;
+  accountId: string;
+  manifest: PluginManifest;
+  scopes: Pick<PluginScopeResolver, 'resolveGroupScopes' | 'resolveEffectiveScopeIds'>;
+  enabledFor(scopeId: string): Promise<boolean>;
+  resolve(wid: string): Promise<StableIdentityAddressResolution>;
+  transport: Pick<TransportAdapter, 'getKnownContacts' | 'getGroupParticipants' | 'getCurrentBotWid'>;
+  actions: Pick<PluginActionExecutor, 'execute'>;
+}): PluginContactCapabilities {
+  const authorize = async (scopeId: string) => {
+    if (!input.manifest.dangerousActions.includes('contact.saveToAddressBook')) {
+      throw new Error('Plugin has not declared contact.saveToAddressBook.');
+    }
+    const scope = await input.db.scope.findFirst({ where: { id: scopeId, whatsAppAccountId: input.accountId }, select: { id: true } });
+    if (!scope || !await input.enabledFor(scopeId)) throw new Error('Contact scope is unavailable or disabled.');
+  };
+  const inspect = async (scopeId: string, wids: string[]): Promise<PluginContactSnapshot[]> => {
+    await authorize(scopeId);
+    if (wids.length > 512) throw new Error('Contact inspection accepts at most 512 identities.');
+    if (!wids.length) return [];
+    const [contacts, identities] = await Promise.all([
+      input.transport.getKnownContacts(), Promise.all([...new Set(wids)].map(input.resolve))
+    ]);
+    const names = new Map(contacts.map(contact => [contact.wid, contact.displayName?.trim()]));
+    return identities.map(identity => {
+      const name = [identity.addressBookWid, ...identity.aliases].map(wid => names.get(wid)).find(Boolean);
+      return { identityId: identity.identityId, wid: identity.addressBookWid, ...(name ? { contactName: name } : {}) };
+    });
+  };
+  return {
+    inspect,
+    async readSaveReceipts(scopeId) {
+      await authorize(scopeId);
+      return input.db.auditLog.findMany({ where: { scopeId, action: 'plugin.action.executed',
+        AND: [{ targetJson: { path: ['pluginId'], equals: input.manifest.pluginId } },
+          { targetJson: { path: ['actionType'], equals: 'contact.saveToAddressBook' } }] },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: { id: true, groupId: true, targetJson: true } });
+    },
+    async save(request) {
+      return serialized(input.transport, async () => {
+        await authorize(request.scopeId);
+        const name = request.contactName.trim();
+        if (!name) throw new Error('A contact name is required.');
+        let group;
+        for (const candidate of await input.scopes.resolveGroupScopes(request.groupWid)) {
+          if ((await input.scopes.resolveEffectiveScopeIds(candidate.scopeId)).includes(request.scopeId)) {
+            group = candidate; break;
+          }
+        }
+        if (!group || group.managementMode !== 'MANAGE') throw new Error('Contact writes require a covered MANAGE group.');
+        const identity = await input.resolve(request.wid);
+        const botWid = await input.transport.getCurrentBotWid();
+        if (botWid && (await input.resolve(botWid)).identityId === identity.identityId) {
+          throw new Error('The account cannot save itself through a plugin.');
+        }
+        const participants = await input.transport.getGroupParticipants(request.groupWid);
+        const members = await Promise.all(participants.map(member => input.resolve(member.wid)));
+        if (!members.some(member => member.identityId === identity.identityId)) {
+          throw new Error('Contact recipient is no longer a member of the covered group.');
+        }
+        const current = (await inspect(request.scopeId, [identity.addressBookWid]))[0]?.contactName ?? null;
+        if (current === name) return { status: 'unchanged', contactName: name };
+        if (current !== request.expectedName) return { status: 'precondition-failed', ...(current ? { contactName: current } : {}) };
+        await input.actions.execute({ pluginId: input.manifest.pluginId, manifest: input.manifest,
+          scopeId: request.scopeId, groupId: group.groupId, groupWid: group.groupWid, managementMode: group.managementMode,
+          action: { type: 'contact.saveToAddressBook', wid: identity.addressBookWid, contactName: name,
+            sourceGroupWid: request.groupWid, reason: request.reason, abortBatchOnFailure: true } });
+        const saved = (await inspect(request.scopeId, [identity.addressBookWid]))[0]?.contactName;
+        if (saved !== name) throw new Error('Contact save was not confirmed by address-book readback.');
+        return { status: 'saved', contactName: name };
+      });
+    }
+  };
+}

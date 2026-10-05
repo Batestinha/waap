@@ -94,3 +94,16 @@ Set `navigationControls: true` on new definitions and declare `navigation.skip: 
 For edits, declare `navigation.keep: { value, label }` with the original saved answer; use `null` for an omitted text answer and `[]` for an omitted choice. The host snapshots these descriptors when the session starts and retains them through edits, Back and reload. Ordinary text validators run on kept strings; use `resolveKeptInput` or `resolveKeptInputAsync` for typed answers and cross-field validation. A rejected saved value keeps the step open. Keep/Skip options are exclusive controls with reserved IDs, scoped to the owning flow, runtime and identity; business choice numbers keep their order. Persist a definition recipe and register a resolver for flows that must recover after process restart.
 
 Core API 0.3.8 adds optional runtime `pinMessage`, `unpinMessage`, and `editMessage` capabilities. Edits remain owned by whatsmeow and preserve the existing message ID.
+
+## Conditional contact writes (core API 0.3.11)
+
+Hook and operator contexts expose `contacts.inspect`, `contacts.readSaveReceipts`,
+and `contacts.save` from `@wabs/plugin-sdk/contacts`. The plugin must declare
+`contact.saveToAddressBook`. The host checks the account and enabled scope;
+writes also require current membership in a covered MANAGE group and exclude
+the bot itself. `expectedName: null` creates only an unknown contact; an exact
+string permits a conditional rename. A changed contact returns
+`precondition-failed` without overwriting it. Writes serialize per account,
+propagate execution failures, and return `saved` only after address-book
+readback confirms the name. Persist intent with `dataStore` and schedule retry
+jobs through `enqueuePluginJob`; a planned action is not proof of a saved contact.

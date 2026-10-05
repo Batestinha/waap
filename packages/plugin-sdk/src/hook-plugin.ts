@@ -17,6 +17,10 @@ export interface PluginCoveredGroup {
 
 /** Capabilities supplied by the host; no host configuration or account database is imported. */
 export interface PluginHookContext extends ServicePluginContext {
+  contacts?: import('./contacts').PluginContactCapabilities | undefined;
+  dataStore?: import('./data-store').PluginDataStore | undefined;
+  getGroupParticipants?: ((wid: string) => Promise<import('./transport').GroupParticipant[]>) | undefined;
+  getCurrentBotWid?: (() => Promise<string | undefined>) | undefined;
   listEnabledScopes?: (() => Promise<Array<{ scopeId: string }>>) | undefined;
   enqueuePluginJob?: ((input: PluginJobInput) => Promise<unknown>) | undefined;
   coveredGroupsForScope?: ((scopeId: string) => Promise<PluginCoveredGroup[]>) | undefined;

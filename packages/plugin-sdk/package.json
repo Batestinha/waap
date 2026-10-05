@@ -315,6 +315,10 @@
     "./console-operations": {
       "types": "./dist/console-operations.d.ts",
       "default": "./dist/console-operations.js"
+    },
+    "./contacts": {
+      "types": "./dist/contacts.d.ts",
+      "default": "./dist/contacts.js"
     }
   },
   "typesVersions": {
@@ -543,6 +547,9 @@
       ],
       "participant-identity": [
         "dist/participant-identity.d.ts"
+      ],
+      "contacts": [
+        "dist/contacts.d.ts"
       ]
     }
   },

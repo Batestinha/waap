@@ -1,0 +1,81 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createPluginContactCapabilities } from '../../../src/platform/pluginRuntime/runtime/pluginContactCapabilities';
+import type { PluginManifest } from '../../../src/platform/pluginRuntime/manifest';
+import { IdentityAddressTestDouble } from '../../identityAddressTestDouble';
+
+function fixture() {
+  const wid = '351933817811@c.us', lid = '228183139942415@lid';
+  const identities = new IdentityAddressTestDouble([{ wid, aliases: [wid, lid, '351933817811@s.whatsapp.net'], identityId: 'person' }]);
+  const state = { name: undefined as string | undefined, enabled: true, covered: true, member: true,
+    managementMode: 'MANAGE' as 'MANAGE' | 'OBSERVE', fail: false, confirm: true, botWid: undefined as string | undefined };
+  const scope = { findFirst: vi.fn(async ({ where }: { where: { id: string; whatsAppAccountId: string } }) =>
+    where.id === 'scope' && where.whatsAppAccountId === 'account' ? { id: 'scope' } : null) };
+  const auditLog = { findMany: vi.fn().mockResolvedValue([]) };
+  const transport = {
+    getCurrentBotWid: async () => state.botWid,
+    getKnownContacts: vi.fn(async () => state.name ? [{ wid: lid, displayName: state.name }] : []),
+    getGroupParticipants: async () => state.member ? [{ wid: lid, isAdmin: false, isSuperAdmin: false }] : []
+  };
+  const execute = vi.fn(async ({ action }: { action: { contactName: string } }) => {
+    if (state.fail) throw new Error('app-state conflict');
+    if (state.confirm) state.name = action.contactName;
+  });
+  const input = { db: { scope, auditLog } as never, accountId: 'account',
+    manifest: { pluginId: 'official.address-book-sync', dangerousActions: ['contact.saveToAddressBook'] } as PluginManifest,
+    scopes: { resolveGroupScopes: async () => state.covered ? [{ scopeId: 'child', groupId: 'group', groupWid: 'group@g.us', managementMode: state.managementMode }] : [],
+      resolveEffectiveScopeIds: async () => ['scope', 'child'] },
+    enabledFor: async () => state.enabled, resolve: (value: string) => identities.resolveStableIdentity(value), transport, actions: { execute } as never };
+  const contacts = createPluginContactCapabilities(input);
+  const request = { scopeId: 'scope', groupWid: 'group@g.us', wid, contactName: 'Leonor Batalha (Escalada)', expectedName: null, reason: 'fixture' };
+  return { state, contacts, input, request, execute, scope, auditLog, lid };
+}
+
+describe('plugin contact capability', () => {
+  it('serializes writes across contexts for one account and confirms PN/LID aliases', async () => {
+    const f = fixture();
+    const results = await Promise.all([f.contacts.save(f.request), createPluginContactCapabilities(f.input).save({ ...f.request, wid: f.lid })]);
+    expect(results.map(result => result.status)).toEqual(['saved', 'unchanged']);
+    expect(f.execute).toHaveBeenCalledTimes(1);
+    expect(f.execute).toHaveBeenCalledWith(expect.objectContaining({ scopeId: 'scope', groupId: 'group',
+      action: expect.objectContaining({ abortBatchOnFailure: true, contactName: 'Leonor Batalha (Escalada)' }) }));
+  });
+
+  it('preserves edits made after planning and supports exact historical repair preconditions', async () => {
+    const f = fixture(); f.state.name = 'Manual edit';
+    expect(await f.contacts.save({ ...f.request, expectedName: '+351933817811 (Escalada)' })).toMatchObject({ status: 'precondition-failed' });
+    expect(f.execute).not.toHaveBeenCalled();
+    f.state.name = '+351933817811 (Escalada)';
+    expect(await f.contacts.save({ ...f.request, expectedName: f.state.name })).toMatchObject({ status: 'saved' });
+  });
+
+  it('propagates failures and requires confirmed readback without poisoning the queue', async () => {
+    const f = fixture(); f.state.fail = true;
+    await expect(f.contacts.save(f.request)).rejects.toThrow('conflict');
+    f.state.fail = false; f.state.confirm = false;
+    await expect(f.contacts.save(f.request)).rejects.toThrow('not confirmed');
+    f.state.confirm = true;
+    expect(await f.contacts.save(f.request)).toMatchObject({ status: 'saved' });
+  });
+
+  it('enforces account, plugin declaration, enabled scope, MANAGE coverage, membership and self exclusions', async () => {
+    const f = fixture();
+    await expect(f.contacts.save({ ...f.request, scopeId: 'foreign' })).rejects.toThrow('unavailable');
+    f.state.enabled = false; await expect(f.contacts.save(f.request)).rejects.toThrow('disabled'); f.state.enabled = true;
+    f.state.covered = false; await expect(f.contacts.save(f.request)).rejects.toThrow('covered'); f.state.covered = true;
+    f.state.managementMode = 'OBSERVE'; await expect(f.contacts.save(f.request)).rejects.toThrow('MANAGE'); f.state.managementMode = 'MANAGE';
+    f.state.member = false; await expect(f.contacts.save(f.request)).rejects.toThrow('no longer a member'); f.state.member = true;
+    f.state.botWid = f.lid; await expect(f.contacts.save(f.request)).rejects.toThrow('itself');
+    f.input.manifest.dangerousActions = []; await expect(f.contacts.inspect('scope', [f.request.wid])).rejects.toThrow('not declared');
+    expect(f.execute).not.toHaveBeenCalled();
+  });
+
+  it('reads only this plugin’s successful contact receipts in the authorized account scope', async () => {
+    const f = fixture(); await f.contacts.readSaveReceipts('scope');
+    expect(f.scope.findFirst).toHaveBeenCalledWith({ where: { id: 'scope', whatsAppAccountId: 'account' }, select: { id: true } });
+    expect(f.auditLog.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: {
+      scopeId: 'scope', action: 'plugin.action.executed', AND: [
+        { targetJson: { path: ['pluginId'], equals: 'official.address-book-sync' } },
+        { targetJson: { path: ['actionType'], equals: 'contact.saveToAddressBook' } }
+      ] } }));
+  });
+});
