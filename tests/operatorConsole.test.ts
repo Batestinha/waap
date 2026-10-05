@@ -342,6 +342,17 @@ describe('operator console', () => {
       title: 'Traffic policy',
       renderer: 'controls',
       controlFilter: { domains: ['whatsapp-accounts-providers'] },
+      rendererOptions: {
+        groups: expect.arrayContaining([
+          {
+            title: 'Read receipts',
+            ids: [
+              'runtime.transport.readReceipts.groups',
+              'runtime.transport.readReceipts.privateChats'
+            ]
+          }
+        ])
+      },
       runtimeContext: 'single-required',
       navParentId: 'whatsapp-accounts-providers'
     });

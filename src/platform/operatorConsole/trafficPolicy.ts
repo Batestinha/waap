@@ -2,6 +2,10 @@ import { DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY, type GroupControlGovernorPolicy 
 
 export const TRAFFIC_PRESET_ACTION = 'group-control-traffic.apply-preset';
 export const TRAFFIC_CONTROL_PREFIX = 'runtime.transport.groupControlGovernor.';
+export const READ_RECEIPT_CONTROL_IDS = [
+  'runtime.transport.readReceipts.groups',
+  'runtime.transport.readReceipts.privateChats'
+] as const;
 export const TRAFFIC_PRESETS = [
   { id: 'standard', label: 'Standard', description: 'The platform defaults, balancing responsiveness and pauses between operations.', multiplier: 1 },
   { id: 'cautious', label: 'Cautious', description: 'Longer pauses between operations and after rate limits. Group changes take more time.', multiplier: 2 },
@@ -20,6 +24,7 @@ export function trafficPresetPolicy(id: string): GroupControlGovernorPolicy {
 
 export const TRAFFIC_CONTROL_LAYOUT = {
   groups: [
+    { title: 'Read receipts', ids: [...READ_RECEIPT_CONTROL_IDS] },
     { title: 'Basic', ids: ['mutationSpacingMs', 'readSpacingMs', 'baseCooldownMs'].map((key) => TRAFFIC_CONTROL_PREFIX + key) },
     { title: 'Advanced', collapsed: true, ids: ['spacingJitterMs', 'maxCooldownMs', 'cooldownJitterMs', 'strikeResetAfterMs', 'maxEligibilityWaitMs'].map((key) => TRAFFIC_CONTROL_PREFIX + key) }
   ],
