@@ -4,8 +4,8 @@ import type { PluginManifest } from '../../../src/platform/pluginRuntime/manifes
 import { IdentityAddressTestDouble } from '../../identityAddressTestDouble';
 
 function fixture() {
-  const wid = '351933817811@c.us', lid = '228183139942415@lid';
-  const identities = new IdentityAddressTestDouble([{ wid, aliases: [wid, lid, '351933817811@s.whatsapp.net'], identityId: 'person' }]);
+  const wid = '351900000001@c.us', lid = '100000000001@lid';
+  const identities = new IdentityAddressTestDouble([{ wid, aliases: [wid, lid, '351900000001@s.whatsapp.net'], identityId: 'person' }]);
   const state = { name: undefined as string | undefined, enabled: true, covered: true, member: true,
     managementMode: 'MANAGE' as 'MANAGE' | 'OBSERVE', fail: false, confirm: true, botWid: undefined as string | undefined };
   const scope = { findFirst: vi.fn(async ({ where }: { where: { id: string; whatsAppAccountId: string } }) =>
@@ -26,7 +26,7 @@ function fixture() {
       resolveEffectiveScopeIds: async () => ['scope', 'child'] },
     enabledFor: async () => state.enabled, resolve: (value: string) => identities.resolveStableIdentity(value), transport, actions: { execute } as never };
   const contacts = createPluginContactCapabilities(input);
-  const request = { scopeId: 'scope', groupWid: 'group@g.us', wid, contactName: 'Leonor Batalha (Escalada)', expectedName: null, reason: 'fixture' };
+  const request = { scopeId: 'scope', groupWid: 'group@g.us', wid, contactName: 'Fixture Person (Escalada)', expectedName: null, reason: 'fixture' };
   return { state, contacts, input, request, execute, scope, auditLog, lid };
 }
 
@@ -37,14 +37,14 @@ describe('plugin contact capability', () => {
     expect(results.map(result => result.status)).toEqual(['saved', 'unchanged']);
     expect(f.execute).toHaveBeenCalledTimes(1);
     expect(f.execute).toHaveBeenCalledWith(expect.objectContaining({ scopeId: 'scope', groupId: 'group',
-      action: expect.objectContaining({ abortBatchOnFailure: true, contactName: 'Leonor Batalha (Escalada)' }) }));
+      action: expect.objectContaining({ abortBatchOnFailure: true, contactName: 'Fixture Person (Escalada)' }) }));
   });
 
   it('preserves edits made after planning and supports exact historical repair preconditions', async () => {
     const f = fixture(); f.state.name = 'Manual edit';
-    expect(await f.contacts.save({ ...f.request, expectedName: '+351933817811 (Escalada)' })).toMatchObject({ status: 'precondition-failed' });
+    expect(await f.contacts.save({ ...f.request, expectedName: '+351900000001 (Escalada)' })).toMatchObject({ status: 'precondition-failed' });
     expect(f.execute).not.toHaveBeenCalled();
-    f.state.name = '+351933817811 (Escalada)';
+    f.state.name = '+351900000001 (Escalada)';
     expect(await f.contacts.save({ ...f.request, expectedName: f.state.name })).toMatchObject({ status: 'saved' });
   });
 
