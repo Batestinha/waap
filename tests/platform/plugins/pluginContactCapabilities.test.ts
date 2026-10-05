@@ -12,7 +12,7 @@ function fixture() {
     where.id === 'scope' && where.whatsAppAccountId === 'account' ? { id: 'scope' } : null) };
   const auditLog = { findMany: vi.fn().mockResolvedValue([]) };
   const transport = {
-    getCurrentBotWid: async () => state.botWid,
+    getCurrentBotWid: async () => state.botWid ?? 'bot@c.us',
     getKnownContacts: vi.fn(async () => state.name ? [{ wid: lid, displayName: state.name }] : []),
     getGroupParticipants: async () => state.member ? [{ wid: lid, isAdmin: false, isSuperAdmin: false }] : []
   };
