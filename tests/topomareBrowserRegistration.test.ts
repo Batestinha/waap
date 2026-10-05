@@ -13,7 +13,7 @@ function fixture(scopes = [{ installationId: 'installation', scopeId: 'scope', l
   const service = new TopomareBrowserRegistrationService({ config, tokenVerifier: {
     authenticateAuthorizationHeader: async (header: string | undefined) => { if (header !== 'Bearer provisioner') throw new PiwigoGalleryCallbackAuthenticationError(); return principal; }
   } as never, identities: { resolveSensitiveStableIdentityReference: async () => ({ identityId: 'identity', phoneNumber: '351900000001', deliveryChatId: '123@lid' }) as never },
-    isKnownContact: async () => true, eligibleScopes: membership,
+    isKnownContact: async () => true, eligibleScopes: membership, configuredScopes: async () => scopes,
     otp: { process, beginRequestDeadline: () => 4500, releaseReadiness: () => ({}), transportReadyBeforeDeadline: async () => ready } as never,
     transportReady: async () => ready, now: () => new Date('2026-09-19T12:00:00.000Z')
   });
@@ -34,6 +34,20 @@ describe('private browser registration routes', () => {
       expect(h.membership).not.toHaveBeenCalled();
       expect(h.process).not.toHaveBeenCalled();
     } finally { await h.server.close(); }
+  });
+  it('exposes registration readiness only when an effective scope allows registration', async () => {
+    for (const scopes of [[], [{ installationId: 'installation', scopeId: 'scope', label: 'Coast' }]]) {
+      const h = fixture(scopes);
+      try {
+        const result = await h.server.inject({ method: 'GET',
+          url: '/v1/internal/topomare-registration/browser-readiness',
+          headers: { authorization: 'Bearer provisioner' } });
+        expect(result.statusCode).toBe(scopes.length ? 200 : 503);
+        if (scopes.length) expect(result.json()).toMatchObject({ ready: true, scopes });
+        expect(h.membership).not.toHaveBeenCalled();
+        expect(h.process).not.toHaveBeenCalled();
+      } finally { await h.server.close(); }
+    }
   });
   it('rejects readiness probes when the linked transport is unavailable without reading membership or sending', async () => {
     const h = fixture([], false);

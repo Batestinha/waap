@@ -86,7 +86,7 @@ export interface ControlUiHint {
 export interface ControlTemplateVariable extends TemplateConditionVariable {}
 
 export interface ControlDynamicOptionsHint {
-  source: 'command-inventory' | 'command-families';
+  source: 'command-inventory' | 'command-families' | 'workspace-capabilities';
   filter?: {
     newcomerGuideEligible?: boolean | undefined;
     includeDangerous?: boolean | undefined;

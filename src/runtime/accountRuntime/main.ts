@@ -1,3 +1,4 @@
+import { configuredRegistrationScopes } from '../../platform/integrations/topomareBrowserRegistration/scopes';
 import { createChatArchiveGroupUrlResolver } from '../../platform/chatArchive/chatArchiveGroupUrl';
 import { ChatArchiveNoticeService } from '../../platform/chatArchive/chatArchiveNotice';
 import { backfillLegacySensitiveMessages, SensitiveMessageSuppressionService } from '../../platform/chatArchive/sensitiveMessageSuppression';
@@ -820,6 +821,12 @@ async function main(): Promise<void> {
         });
       }
     : undefined;
+  const registrationScopes = () => configuredRegistrationScopes({
+    installationId: config.WORKSPACE_CONNECTOR_INSTALLATION_ID,
+    pluginLoaded: loadedPluginIds.has('official.workspace-connector'),
+    listScopes: () => pluginManager.listEnabledScopes('official.workspace-connector'),
+    resolveConfig: async scopeId => (await pluginManager.resolveConfig('official.workspace-connector', scopeId)).config
+  });
   const topomareBrowserRegistration = topomareRegistrationLinkOidcConfig && topomareMfaWhatsapp && topomareMfaWhatsappTransportReady
     ? new TopomareBrowserRegistrationService({
         config: topomareRegistrationLinkOidcConfig,
@@ -827,20 +834,11 @@ async function main(): Promise<void> {
         identities: identityAddresses,
         isKnownContact: chatId => runtimeTransport.isKnownContact(chatId, { requiredProviderId: 'whatsmeow' }),
         otp: topomareMfaWhatsapp, transportReady: topomareMfaWhatsappTransportReady,
+        configuredScopes: registrationScopes,
         eligibleScopes: async identityId => {
-          const pluginId = 'official.workspace-connector';
-          const installationId = config.WORKSPACE_CONNECTOR_INSTALLATION_ID;
-          if (!installationId || !loadedPluginIds.has(pluginId)) return [];
-          const scopes = await pluginManager.listEnabledScopes(pluginId);
           const eligible = [];
-          for (const scope of scopes) {
-            if (scope.kind === 'GLOBAL') continue;
-            const resolved = (await pluginManager.resolveConfig(pluginId, scope.scopeId)).config;
-            if (resolved.enabled !== true || !Array.isArray(resolved.allowedCapabilities)
-              || !resolved.allowedCapabilities.includes('account.registration.v1')) continue;
-            if ((await freshScopeMembers(scope.scopeId)).includes(identityId)) {
-              eligible.push({ installationId, scopeId: scope.scopeId, label: scope.name });
-            }
+          for (const scope of await registrationScopes()) {
+            if ((await freshScopeMembers(scope.scopeId)).includes(identityId)) eligible.push(scope);
           }
           return eligible;
         }

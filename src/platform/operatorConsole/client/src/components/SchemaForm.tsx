@@ -244,6 +244,7 @@ export function SchemaValueInput(props: {
       return (
         <StringListInput
           value={arrayDraft(props.value).map(String)}
+          mode={props.ui?.widget === 'entity-picker' ? 'multiple' : 'tags'}
           disabled={Boolean(props.disabled)}
           options={stringOptions}
           autoCommit={props.autoCommitStringLists}
