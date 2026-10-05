@@ -20,6 +20,12 @@ export const BUNDLED_OFFICIAL_PLUGIN_CONTROLS = [...doasControls, ...nlAssistant
 export const OFFICIAL_PLUGINS = BUNDLED_OFFICIAL_PLUGINS;
 export const OFFICIAL_PLUGIN_SOURCES = BUNDLED_OFFICIAL_PLUGIN_SOURCES;
 export const OFFICIAL_PLUGIN_CONTROLS = BUNDLED_OFFICIAL_PLUGIN_CONTROLS;
-export const OFFICIAL_PLUGIN_INTERNAL_CONFIG_PATHS: PluginConfigInternalPath[] = [];
+export const OFFICIAL_PLUGIN_INTERNAL_CONFIG_PATHS: PluginConfigInternalPath[] = [
+  {
+    pluginId: 'official.poll-assistant',
+    path: 'messages.templateVersion',
+    reason: 'Poll Assistant owns this literal migration marker for its message-template schema.'
+  }
+];
 for (const plugin of BUNDLED_OFFICIAL_PLUGINS) registerPluginConfigControls(plugin.manifest, BUNDLED_OFFICIAL_PLUGIN_CONTROLS);
 export { doasControls, doasPlugin, nlAssistantControls, nlAssistantPlugin };

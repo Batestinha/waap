@@ -145,6 +145,11 @@ describe('operator console control catalog coverage', () => {
   });
 
   it('covers all official plugin config paths with curated descriptors', () => {
+    expect(OFFICIAL_PLUGIN_INTERNAL_CONFIG_PATHS).toContainEqual({
+      pluginId: 'official.poll-assistant',
+      path: 'messages.templateVersion',
+      reason: expect.stringContaining('migration marker')
+    });
     expect(pluginControlCoverageIssues({
       plugins: OFFICIAL_PLUGINS,
       controls: OFFICIAL_PLUGIN_CONTROLS,
