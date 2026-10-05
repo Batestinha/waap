@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { PiwigoGalleryCallbackAuthenticationError, type PiwigoGalleryCallbackPrincipal } from '../piwigoGalleryCallback/tokenVerifier';
 import { TopomareMfaWhatsappHttpError } from '../topomareMfaWhatsapp/service';
-import { TOPOMARE_BROWSER_BODY_LIMIT_BYTES, TOPOMARE_BROWSER_MEMBERSHIP_PATH, TOPOMARE_BROWSER_OTP_PATH, TOPOMARE_WHATSAPP_READINESS_PATH, type TopomareBrowserRegistrationService } from './service';
+import { TOPOMARE_BROWSER_BODY_LIMIT_BYTES, TOPOMARE_BROWSER_MEMBERSHIP_PATH, TOPOMARE_BROWSER_OTP_PATH, TOPOMARE_WHATSAPP_READINESS_PATH, TOPOMARE_BROWSER_READINESS_PATH, type TopomareBrowserRegistrationService } from './service';
 
 export function registerTopomareBrowserRegistrationRoutes(server: FastifyInstance, service: TopomareBrowserRegistrationService): void {
   void server.register(async routes => {
@@ -22,11 +22,12 @@ export function registerTopomareBrowserRegistrationRoutes(server: FastifyInstanc
       if (error instanceof z.ZodError || statusCode === 400) return reply.code(400).send({ error: 'invalid_request' });
       return reply.code(503).send({ error: 'service_unavailable' });
     });
-    routes.get(TOPOMARE_WHATSAPP_READINESS_PATH, { onRequest: async request => {
+    for (const url of [TOPOMARE_WHATSAPP_READINESS_PATH, TOPOMARE_BROWSER_READINESS_PATH]) routes.get(url, { onRequest: async request => {
       principals.set(request, await service.authenticate(exactHeader(request, 'authorization')));
     } }, async request => {
       const principal = principals.get(request);
       if (!principal) throw new PiwigoGalleryCallbackAuthenticationError();
+      if (url === TOPOMARE_BROWSER_READINESS_PATH) return service.browserReadiness(principal);
       await service.assertReady(principal);
       return { schemaVersion: 1, ready: true };
     });
@@ -36,8 +37,7 @@ export function registerTopomareBrowserRegistrationRoutes(server: FastifyInstanc
         if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/iu.test(exactHeader(request, 'content-type') ?? '')) {
           throw new TopomareMfaWhatsappHttpError(415, 'unsupported_media_type');
         }
-        // Authenticated invalid-schema probes prove that this sender can deliver
-        // before the Platform displays registration. No identity is read here.
+        // Validate transport before processing any identity or proof material.
         await service.assertReady(principals.get(request)!);
       } }, async request => {
         const principal = principals.get(request);

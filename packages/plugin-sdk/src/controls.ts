@@ -1,4 +1,22 @@
 import type { ActionDescriptor, ControlDescriptor } from './controls-types';
+import { z } from 'zod';
+
+export const workspaceCapabilityOptionsSchema = z.object({
+  schemaVersion: z.literal(1),
+  accountId: z.string().min(1).max(255),
+  installationId: z.string().min(1).max(255),
+  baseUrl: z.string().url(),
+  capturedAt: z.string().datetime(),
+  options: z.array(z.object({
+    value: z.string().min(1).max(160), label: z.string().min(1).max(512),
+    reference: z.string().max(160), searchText: z.string().max(2048)
+  }).strict()).max(256)
+}).strict();
+
+/** Root plugin records are shared, so both authority bindings belong in the key. */
+export function workspaceCapabilityOptionsKey(accountId: string, installationId: string): string {
+  return `capability-options:v1:${encodeURIComponent(accountId)}:${encodeURIComponent(installationId)}`;
+}
 
 export function defineControl(input: ControlDescriptor): ControlDescriptor {
   validateDescriptor(input);

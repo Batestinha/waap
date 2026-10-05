@@ -7,6 +7,7 @@ import { TOPOMARE_REGISTRATION_WHATSAPP_PURPOSE, TopomareMfaWhatsappHttpError, t
 export const TOPOMARE_BROWSER_MEMBERSHIP_PATH = '/v1/internal/topomare-registration/membership';
 export const TOPOMARE_BROWSER_OTP_PATH = '/v1/internal/topomare-registration/otp';
 export const TOPOMARE_WHATSAPP_READINESS_PATH = '/v1/internal/topomare-registration/whatsapp-readiness';
+export const TOPOMARE_BROWSER_READINESS_PATH = '/v1/internal/topomare-registration/browser-readiness';
 export const TOPOMARE_BROWSER_BODY_LIMIT_BYTES = 2_048;
 const membershipRequest = z.object({ schemaVersion: z.literal(1), whatsappNumber: z.string().regex(/^\+[1-9][0-9]{6,14}$/u) }).strict();
 const otpRequest = membershipRequest.extend({
@@ -22,6 +23,7 @@ export class TopomareBrowserRegistrationService {
     identities: TopomareMfaWhatsappIdentityResolver;
     isKnownContact(chatId: string): Promise<boolean>;
     eligibleScopes(identityId: string): Promise<TopomareRegistrationScope[]>;
+    configuredScopes(): Promise<TopomareRegistrationScope[]>;
     otp: TopomareMfaWhatsappService;
     transportReady(): Promise<boolean>;
     now?: (() => Date) | undefined;
@@ -52,6 +54,13 @@ export class TopomareBrowserRegistrationService {
       .parse(await this.options.eligibleScopes(address.identityId));
     return { schemaVersion: 1 as const, providerNamespace: this.options.config.providerNamespace,
       identityId: address.identityId, whatsappNumber: input.whatsappNumber, capturedAt, scopes };
+  }
+
+  async browserReadiness(principal: PiwigoGalleryCallbackPrincipal) {
+    await this.assertReady(principal);
+    const scopes = await this.options.configuredScopes();
+    if (!scopes.length) throw new TopomareMfaWhatsappHttpError(503, 'registration_scope_unavailable');
+    return { schemaVersion: 1 as const, ready: true as const, scopes };
   }
 
   async deliver(raw: unknown, idempotencyKey: string | undefined, principal: PiwigoGalleryCallbackPrincipal) {

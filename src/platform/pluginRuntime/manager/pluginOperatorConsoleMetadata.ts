@@ -30,7 +30,7 @@ export interface OperatorConsoleSchemaMetadata {
 }
 
 export interface OperatorConsoleDynamicOptionsHint {
-  source: 'command-inventory' | 'command-families';
+  source: 'command-inventory' | 'command-families' | 'workspace-capabilities';
   filter?: {
     newcomerGuideEligible?: boolean | undefined;
     includeDangerous?: boolean | undefined;
@@ -62,7 +62,7 @@ export const operatorConsoleSchemaMetadataSchema: z.ZodType<OperatorConsoleSchem
 );
 
 const operatorConsoleDynamicOptionsHintSchema: z.ZodType<OperatorConsoleDynamicOptionsHint> = z.object({
-  source: z.enum(['command-inventory', 'command-families']),
+  source: z.enum(['command-inventory', 'command-families', 'workspace-capabilities']),
   filter: z.object({
     newcomerGuideEligible: z.boolean().optional(),
     includeDangerous: z.boolean().optional()

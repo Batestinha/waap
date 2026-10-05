@@ -1,3 +1,4 @@
+import { workspaceCapabilityOptionsKey, workspaceCapabilityOptionsSchema } from '../../../../packages/plugin-sdk/src/controls';
 import { pluginConfigurationPermissionActions } from '../../../../packages/plugin-sdk/src/configuration';
 import { ScopeClockService, bindScopeClockDefaults, preserveStoredScopeClockDefaults } from '../../governance/scopes/scopeClock';
 import { trafficPresetPolicy } from '../trafficPolicy';
@@ -432,9 +433,21 @@ export class ControlCatalogService {
       ? row?.enabled
       : isRecord(row?.configJson) ? getPath(row.configJson, descriptor.storage.path) : undefined;
     const effective = configured ?? defaultValue;
+    const capabilityWarnings: string[] = [];
+    if (descriptor.ui.dynamicOptions?.source === 'workspace-capabilities') {
+      if (!dynamicOptions?.length) capabilityWarnings.push('The capability catalog is unavailable or stale. Existing selections are preserved; refresh the Workspace connection before adding permissions.');
+      const selected = Array.isArray(effective) ? effective.filter((value): value is string => typeof value === 'string') : [];
+      for (const value of selected) {
+        if (!dynamicOptions?.some(option => option.value === value)) {
+          capabilityWarnings.push(`Selected capability is not in the current catalog: ${value}`);
+          dynamicOptions?.push({ value, label: value, reference: 'Unavailable in current catalog', disabled: true });
+        }
+      }
+    }
     return this.valueResponse(descriptor, effective, configured !== undefined ? 'db' : 'default', {
       defaultValue,
       dynamicOptions,
+      ...(capabilityWarnings.length ? { validationWarnings: capabilityWarnings } : {}),
       dbOverride: configured,
       lastChanged: row?.updatedAt ? { updatedAt: row.updatedAt.toISOString() } : undefined
     });
@@ -462,6 +475,24 @@ export class ControlCatalogService {
     runtime: RuntimeControlContext,
     scopeId: string
   ): Promise<ControlValueOption[] | undefined> {
+    if (descriptor.ui.dynamicOptions?.source === 'workspace-capabilities') {
+      if (descriptor.storage.kind !== 'plugin-scope-config') return [];
+      const binding = await this.db.runtimeBindingConfig.findUnique({ where: { runtimeBindingId: runtime.runtimeBindingId }, select: { configJson: true } });
+      const config = { ...runtime.envMap, ...(isRecord(binding?.configJson) ? binding.configJson : {}) };
+      const installationId = config.WORKSPACE_CONNECTOR_INSTALLATION_ID;
+      if (typeof installationId !== 'string' || !installationId) return [];
+      const record = await this.db.pluginDataRecord.findFirst({ where: {
+        pluginId: descriptor.storage.pluginId, scopeId: null,
+        key: workspaceCapabilityOptionsKey(runtime.whatsAppAccountId, installationId)
+      }, select: { valueJson: true } });
+      const snapshot = workspaceCapabilityOptionsSchema.safeParse(record?.valueJson);
+      if (!snapshot.success || snapshot.data.accountId !== runtime.whatsAppAccountId
+        || snapshot.data.installationId !== installationId
+        || snapshot.data.baseUrl !== String(config.WORKSPACE_CONNECTOR_BASE_URL ?? '').replace(/\/$/u, '')
+        || Date.now() - Date.parse(snapshot.data.capturedAt) > 5 * 60_000
+        || Date.parse(snapshot.data.capturedAt) > Date.now() + 60_000) return [];
+      return snapshot.data.options;
+    }
     if (descriptor.ui.dynamicOptions?.source === 'command-inventory') {
       return this.commandInventoryOptions(runtime, descriptor.ui.dynamicOptions);
     }
@@ -737,6 +768,14 @@ export class ControlCatalogService {
       select: { configJson: true, enabled: true }
     });
     const next = cloneJsonRecord(existing?.configJson);
+    if (descriptor.ui.dynamicOptions?.source === 'workspace-capabilities' && value !== undefined) {
+      const options = await this.dynamicOptionsForPluginControl(descriptor, runtime, scopeId) ?? [];
+      const previous = getPath(next, descriptor.storage.path);
+      const retained = Array.isArray(previous) ? previous : [];
+      if (!Array.isArray(value) || value.some(item => !retained.includes(item) && !options.some(option => option.value === item))) {
+        throw httpError(400, 'Select permissions from the current Workspace capability catalog.');
+      }
+    }
     setPath(next, descriptor.storage.path, value);
     const validatedInput = manifest.scopeClock?.timezoneConfigPaths.length
       ? bindScopeClockDefaults(next, manifest.scopeClock, (await new ScopeClockService(this.db, runtime.whatsAppAccountId).clockFor(scopeId)).timezone)
