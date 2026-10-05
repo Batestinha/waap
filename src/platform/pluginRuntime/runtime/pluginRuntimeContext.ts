@@ -109,6 +109,7 @@ export type { PluginEnabledScope } from '../../../../packages/plugin-sdk/src/int
 import type { PluginEnabledScope } from '../../../../packages/plugin-sdk/src/integration-plugin';
 
 export interface PluginRuntimeContext {
+  contacts?: import('../../../../packages/plugin-sdk/src/contacts').PluginContactCapabilities | undefined;
   identityAccess?: import('../../../../packages/plugin-sdk/src/identity-access').PluginIdentityAccess | undefined;
   clockFor?(scopeId: string, context?: ScopeClockContext): Promise<ScopeClock>;
   pluginId: string;

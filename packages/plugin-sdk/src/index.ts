@@ -14,3 +14,5 @@ export * from './operator-actions';
 export * from './configuration';
 export * from './console-operations';
 export * from './participant-identity';
+
+export type { PluginContactCapabilities, PluginContactSaveInput, PluginContactSaveReceipt, PluginContactSnapshot } from './contacts';

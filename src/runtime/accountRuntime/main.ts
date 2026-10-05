@@ -9,6 +9,7 @@ import { backfillChatArchiveScopeHistory } from '../../platform/chatArchive/chat
 import { TopomareBrowserRegistrationService } from '../../platform/integrations/topomareBrowserRegistration/service';
 import { createFreshScopeMembershipReader } from '../../platform/governance/authz/freshScopeMembership';
 import { createPluginOperatorCapabilities } from '../../platform/pluginRuntime/runtime/pluginOperatorCapabilities';
+import { createPluginContactCapabilities } from '../../platform/pluginRuntime/runtime/pluginContactCapabilities';
 import { AccountPluginIdentityAccess } from '../../platform/pluginRuntime/runtime/pluginIdentityAccess';
 import type { ScopeClockContext } from '../../platform/governance/scopes/scopeClock';
 import { createPluginGroupTimezoneResolver } from '../../platform/pluginRuntime/runtime/pluginGroupTimezones';
@@ -1056,6 +1057,12 @@ async function main(): Promise<void> {
   );
   const assistantTools: AssistantTool[] = [];
   pluginEventDispatcher = new PluginEventDispatcher({
+    contactCapabilitiesFor: plugin => createPluginContactCapabilities({
+      db: prisma, accountId: config.WHATSAPP_ACCOUNT_ID, manifest: plugin.manifest,
+      scopes: pluginScopeResolver, transport, actions: pluginActionExecutor,
+      enabledFor: scopeId => pluginManager.isEnabled(plugin.manifest.pluginId, scopeId),
+      resolve: wid => identityAddresses.resolveStableIdentity(wid)
+    }),
     identityAccessFactory: (pluginId) => new AccountPluginIdentityAccess(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, pluginId, config.TOPOMARE_OIDC_ISSUER),
     plugins: loadedPlugins,
     config,
@@ -2613,6 +2620,12 @@ async function main(): Promise<void> {
         actions: pluginActionExecutor, transport, getCurrentBotIdentityId: () => currentBotIdentityId }),
       commandContext: () => pluginCommandContextFor(plugin, assistantTools),
       runtimeContext: () => pluginEventDispatcher.runtimeContextForPlugin(plugin.manifest.pluginId),
+      contacts: createPluginContactCapabilities({
+        db: prisma, accountId: config.WHATSAPP_ACCOUNT_ID, manifest: plugin.manifest,
+        scopes: pluginScopeResolver, transport, actions: pluginActionExecutor,
+        enabledFor: scopeId => pluginManager.isEnabled(plugin.manifest.pluginId, scopeId),
+        resolve: wid => identityAddresses.resolveStableIdentity(wid)
+      }),
       sendText: (chatId, text, options) => transport.sendText(chatId, text, options),
       deleteMessage: (messageId) => transport.deleteMessage(messageId),
       probeCommunitySubgroupLink: async (input) => {

@@ -279,6 +279,7 @@ export type PluginAction =
     }
   | {
       type: 'contact.saveToAddressBook';
+      abortBatchOnFailure?: boolean | undefined;
       wid: string;
       contactName: string;
       reason: string;

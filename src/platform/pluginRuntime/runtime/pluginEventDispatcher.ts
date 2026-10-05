@@ -132,6 +132,7 @@ export interface PluginEventDispatcherDeps {
   deleteMessage?: NonNullable<PluginRuntimeContext['deleteMessage']> | undefined;
   setGroupSubject?: NonNullable<PluginRuntimeContext['setGroupSubject']> | undefined;
   dataStoreFactory?: ((pluginId: string) => PluginDataStore) | undefined;
+  contactCapabilitiesFor?: ((plugin: BotPlugin) => NonNullable<PluginRuntimeContext['contacts']>) | undefined;
   ephemeralStoreFactory?: ((pluginId: string) => PluginEphemeralStore) | undefined;
   mediaStoreFactory?: ((pluginId: string) => PluginMediaStore) | undefined;
   databaseRegistryFactory?: ((plugin: BotPlugin) => PluginDatabaseRegistry | undefined) | undefined;
@@ -950,6 +951,7 @@ export class PluginEventDispatcher {
       logger: this.deps.logger.child({ pluginId }),
       audit: this.deps.audit,
       dataStore: this.deps.dataStoreFactory?.(pluginId) ?? new PrismaPluginDataStore(pluginId),
+      ...(this.deps.contactCapabilitiesFor ? { contacts: this.deps.contactCapabilitiesFor(plugin) } : {}),
       ephemeralStore: this.deps.ephemeralStoreFactory?.(pluginId) ?? new MemoryPluginEphemeralStore(pluginId),
       ...(this.deps.mediaStoreFactory ? { mediaStore: this.deps.mediaStoreFactory(pluginId) } : {}),
       ...(databases ? { databases } : {}),

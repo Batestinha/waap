@@ -144,6 +144,10 @@ type Server struct {
 	messages               map[string][]journalMessage
 	messageObservations    map[string]*messageObservationState
 	groupSettingsMu        sync.Mutex
+	contactSaveMu          sync.Mutex
+	profileLookupMu        sync.Mutex
+	profileLookupAfter     map[types.JID]time.Time
+	profileRateLimitUntil  time.Time
 	nativeGroupMutations   *nativeGroupMutationPacer
 	textSendNow            func() time.Time
 	persistInboundEvent    func(rpc.Event) error
@@ -1762,10 +1766,17 @@ func (s *Server) handleUserProfileNames(w http.ResponseWriter, r *http.Request) 
 		seen[jid] = struct{}{}
 		requested = append(requested, jid)
 	}
-	for start := 0; start < len(requested); start += 100 {
-		end := min(start+100, len(requested))
+	// Push names are learned from messages/history, not GetUserInfo. Only look
+	// up missing usernames, with negative caching shared by backfill and hooks.
+	s.profileLookupMu.Lock()
+	missing := s.profileLookupCandidates(time.Now(), requested, func(jid types.JID) bool {
+		pushName, username := contactProfileNames(r.Context(), client, jid)
+		return pushName != "" || username != ""
+	})
+	for start := 0; start < len(missing); start += 100 {
+		end := min(start+100, len(missing))
 		lookupJIDs := make([]types.JID, 0, end-start)
-		for _, jid := range requested[start:end] {
+		for _, jid := range missing[start:end] {
 			if pn := pnLookupJID(jid); !pn.IsEmpty() {
 				lookupJIDs = append(lookupJIDs, pn)
 			} else {
@@ -1774,8 +1785,13 @@ func (s *Server) handleUserProfileNames(w http.ResponseWriter, r *http.Request) 
 		}
 		if _, lookupErr := client.GetUserInfo(r.Context(), lookupJIDs); lookupErr != nil {
 			client.Log.Warnf("Unable to refresh WhatsApp usernames for contact profile lookup: %v", lookupErr)
+			if strings.Contains(lookupErr.Error(), "429") || strings.Contains(lookupErr.Error(), "rate-overlimit") {
+				s.profileRateLimitUntil = time.Now().Add(15 * time.Minute)
+				break
+			}
 		}
 	}
+	s.profileLookupMu.Unlock()
 	response := make([]rpc.UserProfileNamesResponse, 0, len(requested))
 	for _, jid := range requested {
 		pushName, username := contactProfileNames(r.Context(), client, jid)
@@ -1858,7 +1874,21 @@ func (s *Server) handleSaveContact(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "wid must be a user contact jid")
 		return
 	}
-	if err := client.SendAppState(r.Context(), buildSaveContactPatch(targetJID, contactName, pnJID, lidJID)); err != nil {
+	s.contactSaveMu.Lock()
+	defer s.contactSaveMu.Unlock()
+	err = saveContactWithRecovery(
+		func() error {
+			return client.SendAppState(r.Context(), buildSaveContactPatch(targetJID, contactName, pnJID, lidJID))
+		},
+		func() error {
+			return client.FetchAppState(r.Context(), appstate.WAPatchCriticalUnblockLow, true, false)
+		},
+		func() bool {
+			contact, readErr := client.Store.Contacts.GetContact(r.Context(), targetJID)
+			return readErr == nil && contact.Found && strings.TrimSpace(contact.FullName) == contactName
+		},
+	)
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

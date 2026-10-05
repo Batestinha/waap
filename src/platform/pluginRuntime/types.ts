@@ -296,6 +296,7 @@ export interface PluginExternalActionContacts {
 
 export interface PluginExternalActionRegistrationContext
   extends Omit<PluginServiceRegistrationContext, 'platform'> {
+  contacts?: import('../../../packages/plugin-sdk/src/contacts').PluginContactCapabilities | undefined;
   operator?: import('../../../packages/plugin-sdk/src/operator-actions').PluginOperatorCapabilities | undefined;
   commandContext?: (() => Omit<PluginCommandContext, 'router'>) | undefined;
   runtimeContext?: (() => import('./runtime/pluginRuntimeContext').PluginRuntimeContext) | undefined;
