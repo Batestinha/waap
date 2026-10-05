@@ -5474,7 +5474,7 @@ describe('operator console', () => {
     expect(fetchMock).toHaveBeenNthCalledWith(8, new URL('http://localhost:3000/internal/admin/actions/official.address-book-sync.backfill'), expect.objectContaining({
       method: 'POST',
       body: JSON.stringify({
-        mode: 'unknown-members',
+        mode: 'sync-members',
         dryRun: false,
         scopeId: 'scope-1'
       }),

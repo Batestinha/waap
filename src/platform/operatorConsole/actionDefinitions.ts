@@ -699,6 +699,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
         mode: {
           type: 'enum',
           enum: [
+            { value: 'sync-members', label: 'Save members and repair phone fallback names' },
             { value: 'unknown-members', label: 'Save unknown members' },
             { value: 'repair-phone-fallbacks', label: 'Repair phone fallback names' }
           ]
@@ -708,7 +709,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
         confirm: { type: 'boolean', required: true }
       }
     },
-    defaultInput: { mode: 'unknown-members', dryRun: false },
+    defaultInput: { mode: 'sync-members', dryRun: false },
     confirmation: { required: true }
   }),
 

@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
 import { identityAddressResolution } from '../../../identityAddressTestDouble';
-import type { PluginAction } from '../../../../src/platform/pluginRuntime/runtime/pluginActionTypes';
 import type { PluginParticipantChangeEvent } from '../../../../src/platform/pluginRuntime/types';
 import { createAddressBookSyncHooks } from '../../../../.cache/official-plugin-tests/address-book-sync/src/hooks';
 import { addressBookSyncManifest } from '../../../../.cache/official-plugin-tests/address-book-sync/src/manifest';
@@ -61,38 +60,11 @@ describe('official.address-book-sync', () => {
     expect(configFor).toHaveBeenCalledWith('scope-1', 'identity:351900000099@c.us');
   });
 
-  it('prefers the push name over the username and never uses a participant display name', async () => {
-    const isKnownContact = vi.fn(async () => false);
-    const getUserProfileNames = vi.fn(async () => [{
-      wid: '351900000001@c.us',
-      pushName: 'Ana Rocha',
-      username: 'ana'
-    }]);
-    const hooks = createAddressBookSyncHooks(runtimeContext({
-      pluginId: addressBookSyncManifest.pluginId,
-      manifest: addressBookSyncManifest,
-      config: { enabled: true },
-      getGroupParticipants: vi.fn(async () => [{
-        wid: '351900000001@c.us',
-        displayName: 'Wrong Display Name',
-        isAdmin: false,
-        isSuperAdmin: false
-      }]),
-      getUserProfileNames,
-      isKnownContact
-    }));
-
-    await expect(hookActions(hooks.onParticipantChange?.(participantEvent({
-      affectedIdentities: [participantIdentity('351900000001@c.us')]
-    })))).resolves.toEqual([{
-      type: 'contact.saveToAddressBook',
-      wid: '351900000001@c.us',
-      contactName: 'Ana Rocha (Escalada)',
-      sourceGroupWid: 'group@g.us',
-      reason: 'official.address-book-sync'
-    }]);
-    expect(getUserProfileNames).toHaveBeenCalledWith(['351900000001@c.us']);
-    expect(isKnownContact).toHaveBeenCalledWith('351900000001@c.us');
+  it('prefers push names over persisted identity names and usernames', () => {
+    expect(selectAddressBookContactName({ wid: '351900000001@c.us', pushName: 'Ana Rocha', username: 'ana' }, 'Ana'))
+      .toEqual({ value: 'Ana Rocha', source: 'push-name' });
+    expect(selectAddressBookContactName({ wid: '351900000001@c.us', username: 'ana' }, 'Ana Rocha'))
+      .toEqual({ value: 'Ana Rocha', source: 'identity-display-name' });
   });
 
   it('uses a normalized username when the push name is unavailable', async () => {
@@ -103,24 +75,8 @@ describe('official.address-book-sync', () => {
     }, '351900000002')).toEqual({ value: '@ana', source: 'username' });
   });
 
-  it('uses the E.164-style phone number only when push name and username are unavailable', async () => {
-    const hooks = createAddressBookSyncHooks(runtimeContext({
-      pluginId: addressBookSyncManifest.pluginId,
-      manifest: addressBookSyncManifest,
-      config: { enabled: true },
-      getUserProfileNames: vi.fn(async () => [{ wid: '351900000003@c.us' }]),
-      isKnownContact: vi.fn(async () => false)
-    }));
-
-    const actions = await hookActions(hooks.onParticipantChange?.(participantEvent({
-      affectedIdentities: [participantIdentity('351900000003@c.us')]
-    })));
-
-    expect(actions).toMatchObject([{
-      type: 'contact.saveToAddressBook',
-      wid: '351900000003@c.us',
-      contactName: '+351900000003 (Escalada)'
-    }]);
+  it('waits when the only available label is a phone fallback', () => {
+    expect(selectAddressBookContactName({ wid: '351900000003@c.us' }, '+351900000003 (Escalada)')).toBeUndefined();
   });
 
   it('recognizes only historical phone fallback names as repair candidates', () => {
@@ -144,7 +100,7 @@ describe('official.address-book-sync', () => {
         wid: '351900000003@c.us',
         contactName: 'Ana Rocha (Escalada)'
       }
-    }).success).toBe(false);
+    }).success).toBe(true);
   });
 
   it('repairs only an unchanged plugin-saved phone fallback and preserves its historical suffix', () => {
@@ -191,69 +147,24 @@ describe('official.address-book-sync', () => {
     }));
   });
 
-  it('audits a skip when none of the three allowed name sources is available', async () => {
-    const hooks = createAddressBookSyncHooks(runtimeContext({
-      pluginId: addressBookSyncManifest.pluginId,
-      manifest: addressBookSyncManifest,
-      config: { enabled: true },
-      getUserProfileNames: vi.fn(async () => [{ wid: 'member@lid' }]),
-      isKnownContact: vi.fn(async () => false)
-    }));
-
-    await expect(hookActions(hooks.onParticipantChange?.(participantEvent({
-      affectedIdentities: [participantIdentity('member@lid')]
-    })))).resolves.toEqual([
-      expect.objectContaining({
-        type: 'audit.record',
-        action: 'address-book-sync.skipped',
-        metadataJson: { reason: 'profile-name-unavailable' }
-      })
-    ]);
+  it('queues unnamed arrivals durably before attempting profile lookup or writes', async () => {
+    const context = runtimeContext({ pluginId: addressBookSyncManifest.pluginId, manifest: addressBookSyncManifest,
+      config: { enabled: true }, getUserProfileNames: vi.fn(async () => []) });
+    const enqueue = vi.fn().mockResolvedValue(undefined); context.enqueuePluginJob = enqueue;
+    const hooks = createAddressBookSyncHooks(context);
+    await expect(hooks.onParticipantChange?.(participantEvent())).resolves.toBeUndefined();
+    expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({ jobName: 'contact-sync.retry', scopeId: 'scope-1',
+      payload: { wids: ['351900000003@c.us'], arrivalAction: 'join' } }));
+    expect(context.getUserProfileNames).not.toHaveBeenCalled();
   });
 
-  it('skips known contacts and duplicate participant events', async () => {
-    const isKnownContact = vi.fn(async (wid: string) => wid === '351900000010@c.us');
-    const getUserProfileNames = vi.fn(async (wids: string[]) => wids.map((wid) => ({
-      wid,
-      pushName: wid === '351900000010@c.us' ? 'Known' : 'New'
-    })));
-    const hooks = createAddressBookSyncHooks(runtimeContext({
-      pluginId: addressBookSyncManifest.pluginId,
-      manifest: addressBookSyncManifest,
-      config: { enabled: true },
-      getUserProfileNames,
-      isKnownContact
-    }));
-
-    const first = await hookActions(hooks.onParticipantChange?.(participantEvent({
-      affectedIdentities: [
-        participantIdentity('351900000010@c.us'),
-        participantIdentity('351900000011@c.us')
-      ]
-    })));
-    const second = await hookActions(hooks.onParticipantChange?.(participantEvent({
-      affectedIdentities: [participantIdentity('351900000011@c.us')]
-    })));
-
-    expect(first).toEqual([
-      expect.objectContaining({
-        type: 'audit.record',
-        action: 'address-book-sync.skipped',
-        metadataJson: { reason: 'known-contact' }
-      }),
-      expect.objectContaining({
-        type: 'contact.saveToAddressBook',
-        wid: '351900000011@c.us',
-        contactName: 'New (Escalada)'
-      })
-    ]);
-    expect(second).toEqual([
-      expect.objectContaining({
-        type: 'audit.record',
-        action: 'address-book-sync.skipped',
-        metadataJson: { reason: 'duplicate-event' }
-      })
-    ]);
+  it('uses the same durable job identity for duplicate participant events', async () => {
+    const context = runtimeContext({ pluginId: addressBookSyncManifest.pluginId, manifest: addressBookSyncManifest, config: { enabled: true } });
+    const enqueue = vi.fn().mockResolvedValue(undefined); context.enqueuePluginJob = enqueue;
+    const hooks = createAddressBookSyncHooks(context);
+    await hooks.onParticipantChange?.(participantEvent()); await hooks.onParticipantChange?.(participantEvent());
+    expect(enqueue.mock.calls[0]?.[0].dedupeKey).toBe(enqueue.mock.calls[1]?.[0].dedupeKey);
+    expect(enqueue.mock.calls[0]?.[0].replaceRetainedTerminalJob).toBe(true);
   });
 
   it('ignores membership requests before approval', async () => {
@@ -360,11 +271,6 @@ describe('official.address-book-sync', () => {
     });
   });
 });
-
-async function hookActions(value: Promise<PluginAction[] | void> | PluginAction[] | void): Promise<PluginAction[]> {
-  const resolved = await value;
-  return Array.isArray(resolved) ? resolved : [];
-}
 
 function participantEvent(overrides: Partial<PluginParticipantChangeEvent> = {}): PluginParticipantChangeEvent {
   return {

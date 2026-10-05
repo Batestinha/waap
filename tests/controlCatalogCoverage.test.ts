@@ -141,7 +141,7 @@ describe('operator console control catalog coverage', () => {
 
     expect(properties?.scopeId?.required).toBe(true);
     expect(properties?.chatId?.required).not.toBe(true);
-    expect(action?.defaultInput).toEqual({ mode: 'unknown-members', dryRun: false });
+    expect(action?.defaultInput).toEqual({ mode: 'sync-members', dryRun: false });
   });
 
   it('covers all official plugin config paths with curated descriptors', () => {
