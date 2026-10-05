@@ -111,11 +111,17 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
     }
   }), [runtimeBindingId, chatsPath, viewPath, locationPath, pageLocationPath, mediaPath, exportPath, props.onAuthLost]);
   const onNavigate = useCallback((params: URLSearchParams, state?: Record<string, unknown>, replace = false) => {
-    navigate({ pathname: location.pathname, search: `?${params}`, hash: location.hash }, {
-      replace,
-      state: { ...locationStateRecord(location.state), ...state },
-      flushSync: true
-    });
+    const target = { pathname: location.pathname, search: `?${params}`, hash: location.hash };
+    const navigationState = { ...locationStateRecord(location.state), ...state };
+    if (replace) {
+      navigate(target, { replace: true, state: navigationState, flushSync: true });
+      return;
+    }
+    // Archive media-to-message navigation first replaces the current history
+    // entry with its scroll/pager state, then pushes the focused message. Let
+    // the flushed replacement settle before the push so React Router cannot
+    // batch away the second location.
+    queueMicrotask(() => navigate(target, { state: navigationState, flushSync: true }));
   }, [navigate, location.pathname, location.hash, location.state]);
   if (!runtimeBindingId) return <Alert type="info" showIcon message="Select a bot in the header to browse chat archive data and retention policy." />;
   const management = new URLSearchParams(location.search).has('manage') || new URLSearchParams(location.search).get('tab') === 'policy';
