@@ -393,6 +393,7 @@ type CommunityLinkedGroup struct {
 type KnownContact struct {
 	WID         string `json:"wid"`
 	DisplayName string `json:"displayName,omitempty"`
+	FirstName   string `json:"firstName,omitempty"`
 }
 
 type UserProfileNamesRequest struct {

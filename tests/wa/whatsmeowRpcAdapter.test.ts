@@ -164,6 +164,18 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it('keeps saved first-name fields separate from full display labels', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse([
+      { wid: '351900000001@s.whatsapp.net', displayName: 'Fixture Person (Escalada)', firstName: 'Fixture' },
+      { wid: '351900000002@s.whatsapp.net', displayName: 'Other Person' }
+    ]));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    await expect(adapter.getKnownContacts()).resolves.toEqual([
+      { wid: '351900000001@s.whatsapp.net', displayName: 'Fixture Person (Escalada)', firstName: 'Fixture' },
+      { wid: '351900000002@s.whatsapp.net', displayName: 'Other Person' }
+    ]);
+  });
+
   it('loads push names and usernames through the batched daemon profile API', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse([
       { wid: '351900000001@c.us', pushName: 'Ana', username: 'ana' },

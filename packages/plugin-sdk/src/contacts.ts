@@ -3,6 +3,8 @@ export interface PluginContactSnapshot {
   identityId: string;
   wid: string;
   contactName?: string | undefined;
+  /** Structured first-name field from the same saved contact as contactName. */
+  firstName?: string | undefined;
 }
 
 export interface PluginContactSaveReceipt {
@@ -18,6 +20,8 @@ export interface PluginContactSaveInput {
   contactName: string;
   /** null requires an absent contact; a string requires that exact current name. */
   expectedName: string | null;
+  /** When provided, also preserve edits to the structured first-name field. */
+  expectedFirstName?: string | undefined;
   reason: string;
 }
 

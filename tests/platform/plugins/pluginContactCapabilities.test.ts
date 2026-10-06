@@ -6,14 +6,14 @@ import { IdentityAddressTestDouble } from '../../identityAddressTestDouble';
 function fixture() {
   const wid = '351900000001@c.us', lid = '100000000001@lid';
   const identities = new IdentityAddressTestDouble([{ wid, aliases: [wid, lid, '351900000001@s.whatsapp.net'], identityId: 'person' }]);
-  const state = { name: undefined as string | undefined, enabled: true, covered: true, member: true,
+  const state = { name: undefined as string | undefined, firstName: undefined as string | undefined, enabled: true, covered: true, member: true,
     managementMode: 'MANAGE' as 'MANAGE' | 'OBSERVE', fail: false, confirm: true, botWid: undefined as string | undefined };
   const scope = { findFirst: vi.fn(async ({ where }: { where: { id: string; whatsAppAccountId: string } }) =>
     where.id === 'scope' && where.whatsAppAccountId === 'account' ? { id: 'scope' } : null) };
   const auditLog = { findMany: vi.fn().mockResolvedValue([]) };
   const transport = {
     getCurrentBotWid: async () => state.botWid ?? 'bot@c.us',
-    getKnownContacts: vi.fn(async () => state.name ? [{ wid: lid, displayName: state.name }] : []),
+    getKnownContacts: vi.fn(async () => state.name ? [{ wid: lid, displayName: state.name, firstName: state.firstName }] : []),
     getGroupParticipants: async () => state.member ? [{ wid: lid, isAdmin: false, isSuperAdmin: false }] : []
   };
   const execute = vi.fn(async ({ action }: { action: { contactName: string } }) => {
@@ -31,6 +31,19 @@ function fixture() {
 }
 
 describe('plugin contact capability', () => {
+  it('keeps structured names with their matching contact alias and protects later first-name edits', async () => {
+    const f = fixture();
+    f.state.name = 'Fixture Person (Escalada) Person (Escalada)'; f.state.firstName = 'Fixture Person (Escalada)';
+    expect(await f.contacts.inspect('scope', [f.request.wid])).toEqual([
+      { identityId: 'person', wid: f.request.wid, contactName: f.state.name, firstName: f.state.firstName }
+    ]);
+    const repair = { ...f.request, expectedName: f.state.name, expectedFirstName: f.state.firstName };
+    f.state.firstName = 'Manually edited first name';
+    expect(await f.contacts.save(repair)).toMatchObject({ status: 'precondition-failed' });
+    expect(f.execute).not.toHaveBeenCalled();
+    f.state.firstName = repair.expectedFirstName;
+    expect(await f.contacts.save(repair)).toMatchObject({ status: 'saved' });
+  });
   it('serializes writes across contexts for one account and confirms PN/LID aliases', async () => {
     const f = fixture();
     const results = await Promise.all([f.contacts.save(f.request), createPluginContactCapabilities(f.input).save({ ...f.request, wid: f.lid })]);

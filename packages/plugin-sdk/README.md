@@ -107,3 +107,8 @@ string permits a conditional rename. A changed contact returns
 propagate execution failures, and return `saved` only after address-book
 readback confirms the name. Persist intent with `dataStore` and schedule retry
 jobs through `enqueuePluginJob`; a planned action is not proof of a saved contact.
+
+Core API 0.3.12 includes the saved structured `firstName` in contact snapshots
+when the provider supplies it. Repairs can also pass `expectedFirstName` to
+preserve intervening edits to that field. Both values belong to the same saved
+contact alias; a profile push name is never substituted for a saved first name.
