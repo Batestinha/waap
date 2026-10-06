@@ -824,6 +824,7 @@ export interface GroupMetadataSnapshot {
 export interface KnownContact {
   wid: string;
   displayName?: string | undefined;
+  firstName?: string | undefined;
 }
 
 export interface WhatsAppUserProfileNames {

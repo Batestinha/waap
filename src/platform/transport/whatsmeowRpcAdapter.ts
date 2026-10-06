@@ -166,6 +166,7 @@ interface PairingCodeResponse {
 interface KnownContactResponse {
   wid: string;
   displayName?: string | undefined;
+  firstName?: string | undefined;
 }
 
 interface UserProfileNamesResponse {
@@ -1033,7 +1034,8 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     const contacts = await this.request<KnownContactResponse[]>('GET', '/v1/contacts');
     return contacts.map((contact) => ({
       wid: contact.wid,
-      ...(contact.displayName ? { displayName: contact.displayName } : {})
+      ...(contact.displayName ? { displayName: contact.displayName } : {}),
+      ...(contact.firstName ? { firstName: contact.firstName } : {})
     }));
   }
 

@@ -40,10 +40,12 @@ export function createPluginContactCapabilities(input: {
     const [contacts, identities] = await Promise.all([
       input.transport.getKnownContacts(), Promise.all([...new Set(wids)].map(input.resolve))
     ]);
-    const names = new Map(contacts.map(contact => [contact.wid, contact.displayName?.trim()]));
+    const byWid = new Map(contacts.map(contact => [contact.wid, contact]));
     return identities.map(identity => {
-      const name = [identity.addressBookWid, ...identity.aliases].map(wid => names.get(wid)).find(Boolean);
-      return { identityId: identity.identityId, wid: identity.addressBookWid, ...(name ? { contactName: name } : {}) };
+      const contact = [identity.addressBookWid, ...identity.aliases].map(wid => byWid.get(wid)).find(contact => contact?.displayName?.trim());
+      const name = contact?.displayName?.trim(), firstName = contact?.firstName?.trim();
+      return { identityId: identity.identityId, wid: identity.addressBookWid, ...(name ? { contactName: name } : {}),
+        ...(firstName ? { firstName } : {}) };
     });
   };
   return {
@@ -77,9 +79,12 @@ export function createPluginContactCapabilities(input: {
         if (!members.some(member => member.identityId === identity.identityId)) {
           throw new Error('Contact recipient is no longer a member of the covered group.');
         }
-        const current = (await inspect(request.scopeId, [identity.addressBookWid]))[0]?.contactName ?? null;
+        const snapshot = (await inspect(request.scopeId, [identity.addressBookWid]))[0];
+        const current = snapshot?.contactName ?? null;
         if (current === name) return { status: 'unchanged', contactName: name };
-        if (current !== request.expectedName) return { status: 'precondition-failed', ...(current ? { contactName: current } : {}) };
+        if (current !== request.expectedName || request.expectedFirstName !== undefined && snapshot?.firstName !== request.expectedFirstName) {
+          return { status: 'precondition-failed', ...(current ? { contactName: current } : {}) };
+        }
         await input.actions.execute({ pluginId: input.manifest.pluginId, manifest: input.manifest,
           scopeId: request.scopeId, groupId: group.groupId, groupWid: group.groupWid, managementMode: group.managementMode,
           action: { type: 'contact.saveToAddressBook', wid: identity.addressBookWid, contactName: name,

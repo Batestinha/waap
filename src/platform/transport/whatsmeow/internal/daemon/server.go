@@ -1729,6 +1729,7 @@ func (s *Server) handleKnownContacts(w http.ResponseWriter, r *http.Request) {
 		response = append(response, rpc.KnownContact{
 			WID:         jid.String(),
 			DisplayName: contactDisplayName(contact),
+			FirstName:   strings.TrimSpace(contact.FirstName),
 		})
 	}
 	writeJSON(w, http.StatusOK, response)
@@ -1885,7 +1886,7 @@ func (s *Server) handleSaveContact(w http.ResponseWriter, r *http.Request) {
 		},
 		func() bool {
 			contact, readErr := client.Store.Contacts.GetContact(r.Context(), targetJID)
-			return readErr == nil && contact.Found && strings.TrimSpace(contact.FullName) == contactName
+			return readErr == nil && contactMatchesSavedName(contact, contactName)
 		},
 	)
 	if err != nil {
@@ -6665,7 +6666,7 @@ func isSaveableContactJID(jid types.JID) bool {
 func buildSaveContactPatch(target types.JID, contactName string, pnJID types.JID, lidJID types.JID) appstate.PatchInfo {
 	contactAction := &waSyncAction.ContactAction{
 		FullName:                 proto.String(contactName),
-		FirstName:                proto.String(contactName),
+		FirstName:                proto.String(contactFirstName(contactName)),
 		SaveOnPrimaryAddressbook: proto.Bool(true),
 	}
 	if !pnJID.IsEmpty() {

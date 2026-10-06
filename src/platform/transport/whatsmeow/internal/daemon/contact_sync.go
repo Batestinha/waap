@@ -8,6 +8,22 @@ import (
 	"go.mau.fi/whatsmeow/types"
 )
 
+// The display label belongs in FullName. Putting its surname/suffix in the
+// structured FirstName can make a primary phone append its existing family
+// name again. Keep the full label unchanged and use its leading name component.
+func contactFirstName(contactName string) string {
+	parts := strings.Fields(contactName)
+	if len(parts) == 0 {
+		return ""
+	}
+	return parts[0]
+}
+
+func contactMatchesSavedName(contact types.ContactInfo, contactName string) bool {
+	return contact.Found && strings.TrimSpace(contact.FullName) == contactName &&
+		strings.TrimSpace(contact.FirstName) == contactFirstName(contactName)
+}
+
 // Called with profileLookupMu held. Never query WhatsApp for an already learned name.
 func (s *Server) profileLookupCandidates(now time.Time, requested []types.JID, hasName func(types.JID) bool) []types.JID {
 	if s.profileLookupAfter == nil {

@@ -1111,8 +1111,8 @@ func TestBuildSaveContactPatchUsesPrimaryAddressBookFlag(t *testing.T) {
 		t.Fatalf("mutation.Version = %d, want 2", mutation.Version)
 	}
 	action := mutation.Value.GetContactAction()
-	if action.GetFullName() != "Ana Rocha (Escalada)" || action.GetFirstName() != "Ana Rocha (Escalada)" {
-		t.Fatalf("contact names = %q/%q, want saved display name", action.GetFullName(), action.GetFirstName())
+	if action.GetFullName() != "Ana Rocha (Escalada)" || action.GetFirstName() != "Ana" {
+		t.Fatalf("contact names = %q/%q, want full label and structured first name", action.GetFullName(), action.GetFirstName())
 	}
 	if !action.GetSaveOnPrimaryAddressbook() {
 		t.Fatalf("SaveOnPrimaryAddressbook = false, want true")

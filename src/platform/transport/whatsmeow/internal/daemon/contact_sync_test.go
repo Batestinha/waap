@@ -8,6 +8,40 @@ import (
 	"go.mau.fi/whatsmeow/types"
 )
 
+func TestContactPatchDoesNotRepeatSurnameInStructuredFirstName(t *testing.T) {
+	for _, tc := range []struct{ label, first string }{
+		{"Fixture Person (Escalada)", "Fixture"},
+		{"Ana Maria da Costa (Escalada)", "Ana"},
+		{"Ana\u00a0Rocha (Escalada)", "Ana"},
+		{"李小龍", "李小龍"},
+		{"Mononym", "Mononym"},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			jid := types.NewJID("351900000001", types.DefaultUserServer)
+			action := buildSaveContactPatch(jid, tc.label, jid, types.EmptyJID).Mutations[0].Value.GetContactAction()
+			if action.GetFullName() != tc.label || action.GetFirstName() != tc.first {
+				t.Fatalf("unexpected contact fields: %q / %q", action.GetFullName(), action.GetFirstName())
+			}
+		})
+	}
+}
+
+func TestContactReadbackRequiresBothNameFields(t *testing.T) {
+	label := "Fixture Person (Escalada)"
+	contact := types.ContactInfo{Found: true, FirstName: label, FullName: label}
+	if contactMatchesSavedName(contact, label) {
+		t.Fatal("a full-label first-name field must not confirm a repaired contact")
+	}
+	contact.FirstName = "Fixture"
+	if !contactMatchesSavedName(contact, label) {
+		t.Fatal("correct structured contact fields were not confirmed")
+	}
+	contact.FullName += " Person (Escalada)"
+	if contactMatchesSavedName(contact, label) {
+		t.Fatal("a duplicated full name must not confirm a repaired contact")
+	}
+}
+
 func TestContactProfileLookupUsesNamesNegativeCacheAndRateLimit(t *testing.T) {
 	s := &Server{}
 	now := time.Unix(1000, 0)
