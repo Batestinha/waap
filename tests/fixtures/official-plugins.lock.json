@@ -3,19 +3,19 @@
   "purpose": "Development-only integration sources; never fetched by WABP builds or runtime",
   "registry": {
     "repository": "https://github.com/Batestinha/wabs",
-    "commit": "49ff18884ced0ba1f169ff51e29e4b94ed6ff32e",
-    "url": "https://raw.githubusercontent.com/Batestinha/wabs/49ff18884ced0ba1f169ff51e29e4b94ed6ff32e/index.json",
-    "sha256": "da2c0c5efddd4e1e3321bfac280086e9ef47df4db044c6cf49861e3e6528e796"
+    "commit": "d1d70aede4f38e65ae0327a572c2047103111ace",
+    "url": "https://raw.githubusercontent.com/Batestinha/wabs/d1d70aede4f38e65ae0327a572c2047103111ace/index.json",
+    "sha256": "0fce060066699f70b7aad50972f021a880928ae6465c1f26395063063608442b"
   },
   "plugins": [
     {
       "pluginId": "official.address-book-sync",
       "directory": "address-book-sync",
       "repository": "https://github.com/Batestinha/wabp-plugin-address-book-sync.git",
-      "commit": "af17b8e5e1d71c6883f9f1aec06c34a6827b6f6d",
-      "tree": "d4dbec3dfcecfe43e70820c39f3fec75746abd25",
-      "version": "0.3.3",
-      "packageLockSha256": "e467b4901b349cbf747bb77f033248cc6fb52d4566481e02f22301891e7228aa"
+      "commit": "e57c1b379d91a3d2dfcf450b4c7fc28c39b702d9",
+      "tree": "1ff36c66555d32b3e35f580e4eeb530d04cf844c",
+      "version": "0.3.4",
+      "packageLockSha256": "be37c2d9d0dad044816111488406e3169374d5c0de33f27b31320b334d97739c"
     },
     {
       "pluginId": "official.community-events",
