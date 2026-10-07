@@ -659,10 +659,18 @@ describe('ChatArchiveExportService', () => {
       expect(await frame!.$eval('.tabs', element => getComputedStyle(element).display)).toBe('none');
       await page.waitForFunction(() => (window as unknown as { archiveBridgeStates: Array<{ view?: string }> }).archiveBridgeStates.some(state => state.view === 'messages'));
 
+      const stateCount = await page.evaluate(() => (window as unknown as { archiveBridgeStates: unknown[] }).archiveBridgeStates.length);
+      await element!.evaluate(frameElement => (frameElement as HTMLIFrameElement).contentWindow?.postMessage({
+        channel: 'topomare.archive', version: 1, type: 'set-section', view: 'messages'
+      }, '*'));
+      await page.waitForFunction((count) => (window as unknown as { archiveBridgeStates: unknown[] }).archiveBridgeStates.length > count, {}, stateCount);
+      expect(await frame!.evaluate(() => document.activeElement?.classList.contains('archive-message-page'))).toBe(false);
+
       await element!.evaluate(frameElement => (frameElement as HTMLIFrameElement).contentWindow?.postMessage({
         channel: 'topomare.archive', version: 1, type: 'set-section', view: 'media'
       }, '*'));
       await frame!.waitForFunction(() => document.documentElement.dataset.archiveView === 'media');
+      expect(await frame!.evaluate(() => document.activeElement?.id)).toBe('media-panel');
       await page.waitForFunction(() => (window as unknown as { archiveBridgeStates: Array<{ view?: string; mediaCount?: number }> }).archiveBridgeStates.some(state => state.view === 'media' && state.mediaCount === 1));
     });
   }, 90_000);

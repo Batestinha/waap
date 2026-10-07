@@ -384,13 +384,14 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     if (!hostedControls || message.type !== 'set-section'
       || (message.view !== 'messages' && message.view !== 'media')) return;
     initialPositionPending = false;
+    const viewChanged = state.view !== message.view;
     state = { ...state, view: message.view, showAll: false };
     const hash = state.view === 'media' ? mediaHash(state.start) : messageHash(state.start, state.page);
     try {
       window.history.replaceState(null, '', hash);
     } catch { /* Sandboxed blob documents cannot navigate their opaque origin. */ }
     render();
-    positionCurrentView(true);
+    positionCurrentView(viewChanged);
   });
   window.addEventListener('beforeprint', () => root.classList.add('archive-printing'));
   window.addEventListener('afterprint', () => root.classList.remove('archive-printing'));
