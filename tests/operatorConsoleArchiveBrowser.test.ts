@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { loadConfig } from '../src/platform/config/runtimeConfig';
+import { ChatArchiveExportService } from '../src/platform/chatArchive/chatArchiveExportService';
 import { OperatorConsoleOperationsService } from '../src/platform/operatorConsole/operationsService';
 describe('shared operator archive browser', () => {
   it('lists operator conversations with visible counts and bounded, filter-bound pages', async () => {
@@ -43,6 +44,35 @@ describe('shared operator archive browser', () => {
       since: new Date('2026-10-01T00:00:00.000Z'), until: new Date('2026-10-05T00:00:00.000Z'),
       snapshotAt: new Date('2026-10-04T09:00:00.000Z')
     });
+  });
+
+  it('keeps bot-session direction in the WABP archive viewer', async () => {
+    const operations = new OperatorConsoleOperationsService({} as never, loadConfig({ DATABASE_URL: 'postgresql://fixture:fixture@127.0.0.1:1/fixture', REDIS_URL: 'redis://127.0.0.1:1', SECRET_ENCRYPTION_KEY: '0'.repeat(64), WHATSAPP_ACCOUNT_ID: 'fixture-account', RUNTIME_BINDING_ID: 'fixture-runtime' }));
+    const archive = {
+      listMessagePage: vi.fn(async () => ({
+        items: [{ searchDocumentId: 'message-1' }],
+        pageInfo: { asOf: '2026-10-10T18:00:00.000Z', nextCursor: null, hasNextPage: false, previousCursor: null, hasPreviousPage: false }
+      })),
+      getMessageDetails: vi.fn(async () => [{ searchDocumentId: 'message-1', waMsgId: 'message-1', chatId: 'group@g.us', bodyText: 'Bot reply', fromMe: true, timestamp: new Date('2026-10-10T17:59:00.000Z'), messageType: 'text', media: [], mentions: [], reactions: [] }]),
+      resolveMessageDocumentIds: vi.fn(async () => new Map()),
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Principal' }]),
+      countMessages: vi.fn(async () => 1)
+    };
+    const internals = operations as unknown as {
+      resolveRuntimeContext(input: unknown): Promise<unknown>;
+      chatArchiveForRuntime(context: unknown): unknown;
+      chatArchiveAccessForRuntime(context: unknown): unknown;
+    };
+    vi.spyOn(internals, 'resolveRuntimeContext').mockResolvedValue({ runtimeBindingId: 'fixture-runtime' });
+    vi.spyOn(internals, 'chatArchiveForRuntime').mockReturnValue(archive);
+    vi.spyOn(internals, 'chatArchiveAccessForRuntime').mockReturnValue({});
+    const exportAuthorizedMessages = vi.spyOn(ChatArchiveExportService.prototype, 'exportAuthorizedMessages')
+      .mockResolvedValue({ filename: 'archive.html', mimeType: 'text/html; charset=utf-8', buffer: Buffer.from('<html/>'), messageCount: 1, chatTitle: 'Principal', format: 'html' });
+
+    await operations.chatArchiveView({ runtimeBindingId: 'fixture-runtime', chatId: 'group@g.us' });
+
+    expect(exportAuthorizedMessages).toHaveBeenCalledWith(expect.objectContaining({ messages: expect.any(Array) }));
+    expect(exportAuthorizedMessages.mock.calls[0]?.[0]).not.toHaveProperty('viewerIdentityIds');
   });
 
 });
