@@ -671,6 +671,9 @@ describe('ChatArchiveExportService', () => {
       }, '*'));
       await frame!.waitForFunction(() => document.documentElement.dataset.archiveView === 'media');
       expect(await frame!.evaluate(() => document.activeElement?.id)).toBe('media-panel');
+      expect(await frame!.$eval('#media-panel', element => getComputedStyle(element).outlineStyle)).toBe('none');
+      expect(await frame!.$eval('main', element => element.getBoundingClientRect().width / innerWidth))
+        .toBeGreaterThan(0.95);
       await page.waitForFunction(() => (window as unknown as { archiveBridgeStates: Array<{ view?: string; mediaCount?: number }> }).archiveBridgeStates.some(state => state.view === 'media' && state.mediaCount === 1));
     });
   }, 90_000);

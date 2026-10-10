@@ -1314,6 +1314,7 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     * { box-sizing: border-box; }
     body { font-family: "Segoe UI", "Liberation Sans", Arial, sans-serif; margin: 0; color: var(--text); background: var(--app); }
     main { max-width: 1000px; min-height: 100vh; margin: 0 auto; padding: 0 24px 32px; background-color: var(--chat); background-image: radial-gradient(circle at 18px 18px, rgba(134,150,160,.045) 1.2px, transparent 1.4px), radial-gradient(circle at 4px 42px, rgba(134,150,160,.03) 1px, transparent 1.3px); background-size: 52px 52px, 64px 64px; }
+    html[data-archive-embedded="true"] main { max-width: none; }
     body { font-family: Inter, system-ui, sans-serif; }
     header { position: static; margin: 0 -24px 20px; padding: 18px 24px; background: rgba(32,44,51,.98); border-bottom: 1px solid var(--line); }
     h1 { font-size: 22px; margin: 0 0 6px; }
@@ -1377,6 +1378,7 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .archive-order-option:has(input:focus-visible) { outline: 3px solid rgba(0,168,132,.55); outline-offset: 2px; }
     .archive-order-option input { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
     .archive-message-page { display: block; }
+    #messages-panel:focus, #media-panel:focus, .archive-message-page:focus { outline: none; }
     .archive-enhanced:not([data-archive-show-all="true"]) .archive-message-page { min-height: 100vh; }
     .archive-enhanced .archive-message-page[hidden] { display: none; }
     .archive-timeline-entry[hidden], [hidden] { display: none !important; }
