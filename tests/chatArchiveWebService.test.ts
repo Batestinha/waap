@@ -207,7 +207,12 @@ describe('archive web service authorization', () => {
     expect(archive.getMessageDetails).toHaveBeenCalledTimes(1);
     expect(archive.getMessageDetails).toHaveBeenCalledWith(expect.objectContaining({ searchDocumentIds: ['newest', 'older'] }));
     expect(db.waMessageSearchDocument.findMany).toHaveBeenCalledWith(expect.objectContaining({ take: 3, orderBy: [{ paginationTimestamp: 'desc' }, { id: 'desc' }] }));
-    expect(exporter.exportAuthorizedMessages).toHaveBeenCalledWith(expect.objectContaining({ format: 'html', chatId: 'retired', messages: [expect.objectContaining({ bodyText: 'newest' }), expect.objectContaining({ bodyText: 'older' })] }));
+    expect(exporter.exportAuthorizedMessages).toHaveBeenCalledWith(expect.objectContaining({
+      format: 'html',
+      chatId: 'retired',
+      viewerIdentityIds: ['identity'],
+      messages: [expect.objectContaining({ bodyText: 'newest' }), expect.objectContaining({ bodyText: 'older' })]
+    }));
     expect(JSON.stringify(exporter.exportAuthorizedMessages.mock.calls)).not.toMatch(/111@c.us|transport-id|payloadJson/);
     const cursor = (result as { body: { pageInfo: { nextCursor: string } } }).body.pageInfo.nextCursor;
     await expect(service.read({ ...input, cursor, query: 'different' })).rejects.toMatchObject({ publicCode: 'invalid_cursor' });
@@ -344,7 +349,11 @@ describe('archive web service authorization', () => {
       ]) })]) }
     }));
     const exported = exporter.exportAuthorizedMessages.mock.calls[0]?.[0];
-    expect(exported).toMatchObject({ mediaBrowser: true, presentation: 'embedded' });
+    expect(exported).toMatchObject({
+      mediaBrowser: true,
+      presentation: 'embedded',
+      viewerIdentityIds: ['identity']
+    });
     expect(exported.messages.map((message: { media?: Array<{ availability?: string }> }) => message.media?.[0]?.availability))
       .toEqual(['retained', 'oversized', 'expired', 'capture_missing']);
   });

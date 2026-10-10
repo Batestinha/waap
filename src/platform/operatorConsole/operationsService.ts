@@ -2852,10 +2852,12 @@ export class OperatorConsoleOperationsService {
       return messageId ? { ...detail, replyTo: { ...detail.replyTo, messageId } } : detail;
     });
     const exporter = new ChatArchiveExportService(archive, this.chatArchiveAccessForRuntime(context));
+    const viewerIdentityIds = await this.operatorArchiveViewerIdentityIds();
     const [chat] = await archive.listChats({ chatIds: [parsed.chatId], includeExpired: false });
     const document = await exporter.exportAuthorizedMessages({
       chatId: parsed.chatId, chatTitle: chat?.chatDisplayName || chat?.groupDisplayName || parsed.chatId,
       format: 'html', messages: renderedDetails,
+      viewerIdentityIds,
       presentation: 'embedded', order: parsed.order ?? 'desc', locale, maxBytes: 50 * 1024 * 1024,
       mediaBrowser: parsed.mediaOnly, deferredMedia: parsed.deferredMedia, generatedAt: new Date(page.pageInfo.asOf)
     });
@@ -3341,6 +3343,18 @@ export class OperatorConsoleOperationsService {
       'Topomare owner'
     );
     return actor.id;
+  }
+
+  private async operatorArchiveViewerIdentityIds(): Promise<string[]> {
+    const links = await this.db.federatedSubjectLink.findMany({
+      where: {
+        topomareUserId: this.operatorConsoleOwnerUserId,
+        revokedAt: null,
+        verifiedAt: { lte: new Date() }
+      },
+      select: { identityId: true }
+    });
+    return [...new Set(links.map(link => link.identityId))];
   }
 
   private async ensureOperatorConsoleMachineActorIdentityId(): Promise<string> {

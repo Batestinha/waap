@@ -592,6 +592,48 @@ describe('ChatArchiveExportService', () => {
     });
   }, 90_000);
 
+  it('aligns and colors messages owned by the viewer identity instead of the bot session', async () => {
+    const service = new ChatArchiveExportService({} as never, {} as never);
+    const html = (await service.exportAuthorizedMessages({
+      chatId: 'chat',
+      chatTitle: 'Viewer direction',
+      format: 'html',
+      presentation: 'embedded',
+      deferredMedia: true,
+      viewerIdentityIds: ['identity-alice'],
+      messages: [
+        message('viewer-owned', {
+          searchDocumentId: 'viewer-message',
+          waMsgId: 'viewer-message',
+          fromMe: false
+        }),
+        message('bot-owned', {
+          searchDocumentId: 'bot-message',
+          waMsgId: 'bot-message',
+          authorWid: 'bot@c.us',
+          authorIdentity: {
+            identityId: 'identity-bot',
+            displayName: 'Bot',
+            wids: ['bot@c.us'],
+            lids: [],
+            aliases: ['bot@c.us']
+          },
+          fromMe: true
+        })
+      ]
+    })).buffer.toString('utf8');
+    const viewerEntry = html.slice(
+      html.indexOf('data-archive-message-id="viewer-message"'),
+      html.indexOf('data-archive-message-id="bot-message"')
+    );
+    const botEntry = html.slice(html.indexOf('data-archive-message-id="bot-message"'));
+
+    expect(viewerEntry).toContain('class="message-row outgoing"');
+    expect(viewerEntry).toContain('viewer-owned');
+    expect(botEntry).toContain('class="message-row incoming"');
+    expect(botEntry).toContain('bot-owned');
+  });
+
   it('navigates rich HTML inside an opaque sandbox without blob URL navigation', async () => {
     const service = new ChatArchiveExportService({} as never, {} as never);
     const html = (await service.exportAuthorizedMessages({ chatId: 'chat', chatTitle: 'Rich history', format: 'html',

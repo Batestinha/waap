@@ -86,13 +86,18 @@ export function buildChatArchiveTranscript(
     avatarDataUrls?: Map<string, string> | undefined;
     since?: Date | undefined;
     until?: Date | undefined;
+    viewerIdentityIds?: ReadonlySet<string> | undefined;
   } = {}
 ): ChatArchiveTranscript {
   const transcriptMessages = messages.flatMap((message) => {
     if (!isChatArchiveRowVisible(message)) {
       return [];
     }
-    const archivedMessage = transcriptMessage(message, options.avatarDataUrls);
+    const archivedMessage = transcriptMessage(
+      message,
+      options.avatarDataUrls,
+      options.viewerIdentityIds
+    );
     const reactionEvents = message.reactions
       .filter((reaction) => !reaction.removed && Boolean(reaction.emoji))
       .filter((reaction) => timestampInTranscriptWindow(reaction.timestamp, options))
@@ -197,18 +202,23 @@ function timestampInTranscriptWindow(
 
 function transcriptMessage(
   message: ChatArchiveSearchResult,
-  avatarDataUrls: Map<string, string> | undefined
+  avatarDataUrls: Map<string, string> | undefined,
+  viewerIdentityIds: ReadonlySet<string> | undefined
 ): ChatArchiveTranscriptMessage {
   const hidePollVoters = message.payload?.kind === 'poll' && message.payload.poll.hideParticipantName;
   const archiveDisposition = classifyChatArchiveRow(message).disposition;
+  const outgoing = viewerIdentityIds === undefined
+    ? message.fromMe
+    : Boolean(message.authorIdentity?.identityId
+      && viewerIdentityIds.has(message.authorIdentity.identityId));
   return {
     id: message.waMsgId,
     timestamp: message.timestamp,
     kind: 'message',
     direction: archiveDisposition === 'semantic_system'
       ? 'system'
-      : message.fromMe ? 'outgoing' : 'incoming',
-    author: transcriptIdentity(message.authorWid, message.authorIdentity, message.fromMe, avatarDataUrls),
+      : outgoing ? 'outgoing' : 'incoming',
+    author: transcriptIdentity(message.authorWid, message.authorIdentity, outgoing, avatarDataUrls),
     type: message.messageType,
     typeLabel: chatArchiveMessageTypeLabel(message.messageType),
     text: displayMentions(message.bodyText, message.mentions),

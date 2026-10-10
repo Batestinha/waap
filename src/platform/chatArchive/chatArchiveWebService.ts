@@ -152,8 +152,8 @@ export class ChatArchiveWebService {
         snapshot: now.toISOString(), cursor: boundary
           ? encodePageCursor(viewRequest, boundary.id, boundary.paginationTimestamp.toISOString(), now) : null } };
     }
-    if (request.op === 'messages' || request.op === 'view') return { kind: 'json', body: await this.messages(request, chat, windows, where, now, authorization) };
-    if (request.op === 'media-view') return { kind: 'json', body: await this.mediaView(request, chat, windows, where, now, authorization) };
+    if (request.op === 'messages' || request.op === 'view') return { kind: 'json', body: await this.messages(request, chat, windows, where, now, grants.identityIds, authorization) };
+    if (request.op === 'media-view') return { kind: 'json', body: await this.mediaView(request, chat, windows, where, now, grants.identityIds, authorization) };
     if (request.op === 'message') {
       const row = await this.options.db.waMessageSearchDocument.findFirst({ where: { AND: [where, { id: request.messageId }] }, select: { id: true, timestamp: true } });
       if (!row) throw notFound();
@@ -193,6 +193,7 @@ export class ChatArchiveWebService {
     const document = await this.options.exporter.exportAuthorizedMessages({ chatId: chat.id,
       chatTitle: chatMetadata(chat, windows).title, format: request.format, locale: request.locale,
       messages: details.map(detail => sanitizedExportMessage(detail, chat.id, now)), avatarDataUrls,
+      viewerIdentityIds: grants.identityIds,
       totalMessageCount: count, omittedRange, overflowStrategy: 'truncate_oldest', maxBytes: MAX_BINARY_BYTES });
     await this.assertStillAuthorized(request, windows, authorization);
     return { kind: 'binary', buffer: document.buffer, mimeType: document.mimeType, filename: document.filename };
@@ -316,7 +317,7 @@ export class ChatArchiveWebService {
     return { schemaVersion: 1 as const, items: page, pageInfo: pageInfo(request, page.at(-1)?.id, page.at(-1)?.lastMessageAt ?? undefined, remaining.length > page.length) };
   }
 
-  private async messages(request: Extract<ChatArchiveWebRequest, { op: 'messages' | 'view' }>, chat: SelectedChat, windows: Window[], where: Prisma.WaMessageSearchDocumentWhereInput, now: Date, authorization?: ChatArchiveBackendAuthorization) {
+  private async messages(request: Extract<ChatArchiveWebRequest, { op: 'messages' | 'view' }>, chat: SelectedChat, windows: Window[], where: Prisma.WaMessageSearchDocumentWhereInput, now: Date, viewerIdentityIds: readonly string[], authorization?: ChatArchiveBackendAuthorization) {
     const cursor = decodeCursor(request);
     const snapshot = cursor?.asOf ? new Date(cursor.asOf)
       : 'snapshot' in request && request.snapshot ? new Date(request.snapshot) : now;
@@ -342,6 +343,7 @@ export class ChatArchiveWebService {
       const document = await this.options.exporter.exportAuthorizedMessages({
         chatId: chat.id, chatTitle: chatMetadata(chat, windows).title, format: 'html',
         messages: details.map(detail => sanitizedExportMessage(detail, chat.id, now)), maxBytes: MAX_BINARY_BYTES,
+        viewerIdentityIds,
         order, presentation: request.presentation, locale: request.locale,
         deferredMedia: request.deferredMedia, generatedAt: snapshot,
       });
@@ -354,7 +356,7 @@ export class ChatArchiveWebService {
 
   private async mediaView(request: Extract<ChatArchiveWebRequest, { op: 'media-view' }>, chat: SelectedChat,
     windows: Window[], where: Prisma.WaMessageSearchDocumentWhereInput, now: Date,
-    authorization?: ChatArchiveBackendAuthorization) {
+    viewerIdentityIds: readonly string[], authorization?: ChatArchiveBackendAuthorization) {
     const cursor = decodeCursor(request);
     const snapshot = cursor?.asOf ? new Date(cursor.asOf) : request.snapshot ? new Date(request.snapshot) : now;
     if (snapshot > now) throw new ChatArchiveWebError(400, 'invalid_snapshot', 'Invalid page snapshot.');
@@ -385,6 +387,7 @@ export class ChatArchiveWebService {
       chatTitle: chatMetadata(chat, windows).title,
       format: 'html',
       messages: mediaDetails.map(detail => sanitizedExportMessage(detail, chat.id, now, true)),
+      viewerIdentityIds,
       maxBytes: MAX_BINARY_BYTES,
       order,
       presentation: request.presentation,

@@ -83,6 +83,7 @@ export interface ChatArchiveExportInput {
   order?: 'asc' | 'desc' | undefined;
   locale?: 'en' | 'pt-PT' | undefined;
   actorWid: string;
+  viewerIdentityIds?: readonly string[] | undefined;
   chatId: string;
   policy?: ChatArchivePolicy | undefined;
   format?: ChatArchiveExportFormat | undefined;
@@ -259,12 +260,16 @@ export class ChatArchiveExportService {
     mediaBrowser?: boolean | undefined;
     deferredMedia?: boolean | undefined;
     generatedAt?: Date | undefined;
+    viewerIdentityIds?: readonly string[] | undefined;
   }): Promise<ChatArchiveExportDocument> {
     const messages = input.messages.filter(isChatArchiveRowVisible);
     const messageIds = new Map(messages.map(message => [message.waMsgId, message.searchDocumentId]));
     const avatarDataUrls = filterAvatarDataUrlsForMessages(input.avatarDataUrls ?? new Map(), messages);
-    const transcriptWithoutAvatars = buildChatArchiveTranscript(messages).messages;
-    const transcript = buildChatArchiveTranscript(messages, { avatarDataUrls }).messages.map(message => input.deferredMedia
+    const viewerIdentityIds = input.viewerIdentityIds === undefined
+      ? undefined
+      : new Set(input.viewerIdentityIds);
+    const transcriptWithoutAvatars = buildChatArchiveTranscript(messages, { viewerIdentityIds }).messages;
+    const transcript = buildChatArchiveTranscript(messages, { avatarDataUrls, viewerIdentityIds }).messages.map(message => input.deferredMedia
       ? { ...message, id: messageIds.get(message.id) ?? message.id } : message);
     const totalMessageCount = Math.max(messages.length, input.totalMessageCount ?? messages.length);
     const omittedMessageCount = totalMessageCount - messages.length;
@@ -282,6 +287,7 @@ export class ChatArchiveExportService {
     const prepared: PreparedChatArchiveExport = {
       renderInput: { format: input.format, chatTitle: input.chatTitle, chatId: input.chatId, actorWid: '',
         order: input.order, presentation: input.presentation, locale: input.locale, mediaBrowser: input.mediaBrowser,
+        viewerIdentityIds,
         generatedAt: input.generatedAt ?? new Date(), messageCount: messages.length, coverage, messages: transcript, embeddedMedia,
         ...(deferred ? { linkedMediaUrlForId: (id: string) => `archive-deferred:${id}` } : {}) },
       transcriptWithoutAvatars, avatarDataUrls, includedMessages: messages, filename
@@ -532,7 +538,10 @@ export class ChatArchiveExportService {
     const generatedAt = new Date();
     const transcriptOptions = {
       ...(input.since ? { since: input.since } : {}),
-      ...(input.until ? { until: input.until } : {})
+      ...(input.until ? { until: input.until } : {}),
+      ...(input.viewerIdentityIds === undefined
+        ? {}
+        : { viewerIdentityIds: new Set(input.viewerIdentityIds) })
     };
     const transcriptWithoutAvatars = buildChatArchiveTranscript(renderRows, transcriptOptions).messages;
     if (options.enforceWholeDocumentRenderLimit) {
@@ -592,6 +601,7 @@ export class ChatArchiveExportService {
       chatId: input.chatId,
       communityTitle: chat?.communityDisplayName ?? undefined,
       actorWid: input.actorWid,
+      viewerIdentityIds: transcriptOptions.viewerIdentityIds,
       generatedAt,
       since: input.since,
       until: input.until,
@@ -1047,7 +1057,10 @@ function preparedNewestSuffix(
   });
   const transcriptOptions = {
     ...(prepared.renderInput.since ? { since: prepared.renderInput.since } : {}),
-    ...(prepared.renderInput.until ? { until: prepared.renderInput.until } : {})
+    ...(prepared.renderInput.until ? { until: prepared.renderInput.until } : {}),
+    ...(prepared.renderInput.viewerIdentityIds === undefined
+      ? {}
+      : { viewerIdentityIds: prepared.renderInput.viewerIdentityIds })
   };
   const avatarDataUrls = filterAvatarDataUrlsForMessages(prepared.avatarDataUrls, primaryMessages);
   const transcriptWithoutAvatars = buildChatArchiveTranscript(primaryMessages, transcriptOptions).messages;
@@ -1114,6 +1127,7 @@ interface ArchiveRenderInput {
   chatId: string;
   communityTitle?: string | undefined;
   actorWid: string;
+  viewerIdentityIds?: ReadonlySet<string> | undefined;
   generatedAt: Date;
   since?: Date | undefined;
   until?: Date | undefined;
