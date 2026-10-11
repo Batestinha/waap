@@ -23,11 +23,11 @@ provenance entry, dependency path, and contract tests.
 
 ## Shared archive browser
 
-Current: `topomare-archive-ui-0.1.5.6a6add5c3b0d.tgz`, built without source
-changes from Platform commit `3d95583077511b330ac29d420f7346e2a7ef1cea`.
-SHA-256: `6a6add5c3b0d6f0a2718c1854cbe765a1fc3d7a39331e65969da49496df6fea3`.
-Uses a one-third conversation list and two-thirds transcript split on desktop,
-matching WhatsApp while retaining the existing single-pane mobile reader.
+Current: `topomare-archive-ui-0.1.6.a2d977e45b43.tgz`, built without source
+changes from Platform commit `24a6b3d5f0795d5c50974a238c25f5aa90625804`.
+SHA-256: `a2d977e45b437741fa6af3c15c69f4e9b9e2a2530db49c47ddbbe3de77e69808`.
+On mobile, the selected chat uses a compact action and pagination toolbar so
+the transcript fills the remaining viewport through its bottom padding.
 
 `topomare-archive-ui-0.1.0.cb2d5c2280df.tgz` is built from
 `packages/archive-ui` at Topomare platform commit
