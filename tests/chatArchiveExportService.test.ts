@@ -634,6 +634,50 @@ describe('ChatArchiveExportService', () => {
     expect(botEntry).toContain('bot-owned');
   });
 
+  it('aligns the human on the right in a private bot conversation regardless of identity matching', async () => {
+    const service = new ChatArchiveExportService({} as never, {} as never);
+    const html = (await service.exportAuthorizedMessages({
+      chatId: 'private-chat',
+      chatTitle: 'Bot conversation',
+      format: 'html',
+      presentation: 'embedded',
+      deferredMedia: true,
+      viewerIdentityIds: ['identity-bot'],
+      privateViewerPerspective: true,
+      messages: [
+        message('human-message', {
+          searchDocumentId: 'human-message',
+          waMsgId: 'human-message',
+          authorIdentity: undefined,
+          fromMe: false
+        }),
+        message('bot-message', {
+          searchDocumentId: 'bot-message',
+          waMsgId: 'bot-message',
+          authorWid: 'bot@c.us',
+          authorIdentity: {
+            identityId: 'identity-bot',
+            displayName: 'Bot',
+            wids: ['bot@c.us'],
+            lids: [],
+            aliases: ['bot@c.us']
+          },
+          fromMe: true
+        })
+      ]
+    })).buffer.toString('utf8');
+    const humanEntry = html.slice(
+      html.indexOf('data-archive-message-id="human-message"'),
+      html.indexOf('data-archive-message-id="bot-message"')
+    );
+    const botEntry = html.slice(html.indexOf('data-archive-message-id="bot-message"'));
+
+    expect(humanEntry).toContain('class="message-row outgoing"');
+    expect(humanEntry).toContain('human-message');
+    expect(botEntry).toContain('class="message-row incoming"');
+    expect(botEntry).toContain('bot-message');
+  });
+
   it('navigates rich HTML inside an opaque sandbox without blob URL navigation', async () => {
     const service = new ChatArchiveExportService({} as never, {} as never);
     const html = (await service.exportAuthorizedMessages({ chatId: 'chat', chatTitle: 'Rich history', format: 'html',
@@ -2241,16 +2285,17 @@ describe('ChatArchiveExportService', () => {
       format: 'txt'
     })).buffer.toString('utf8');
 
-    expect(html).toContain('Poll · Where should we meet?');
+    expect(occurrences(html, 'Poll · Where should we meet?')).toBe(4);
     expect(html).toContain('Beach</span><strong>0</strong>');
+    expect(occurrences(html, 'Beach</span><strong>0</strong>')).toBe(4);
     expect(html).toContain('Bob voted in:');
     expect(html).toContain('Bob changed his vote in:');
     expect(html).toContain('Bob removed his vote from:');
     expect(html).toContain('with:');
     expect(text).toContain('Poll snapshot: 0 voters');
-    expect(text).toContain('*Bob voted in:*\n  > Alice Display: Where should we meet?\n  with:\n  Beach');
-    expect(text).toContain('*Bob changed his vote in:*\n  > Alice Display: Where should we meet?\n  to:\n  Park');
-    expect(text).toContain('*Bob removed his vote from:*\n  > Alice Display: Where should we meet?');
+    expect(text).toContain('*Bob voted in:*\n  > Alice Display: Where should we meet?\n  > Poll snapshot: 0 voters\n  > 1. Beach — 0 votes\n  > 2. Park — 0 votes\n  with:\n  Beach');
+    expect(text).toContain('*Bob changed his vote in:*\n  > Alice Display: Where should we meet?\n  > Poll snapshot: 0 voters\n  > 1. Beach — 0 votes\n  > 2. Park — 0 votes\n  to:\n  Park');
+    expect(text).toContain('*Bob removed his vote from:*\n  > Alice Display: Where should we meet?\n  > Poll snapshot: 0 voters');
     expect(text).not.toContain('No selection');
     expect(json).toContain('"kind": "poll"');
     expect(json).toContain('"sourceWaMsgId": "vote-1"');

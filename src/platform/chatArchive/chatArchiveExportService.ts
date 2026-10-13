@@ -261,6 +261,7 @@ export class ChatArchiveExportService {
     deferredMedia?: boolean | undefined;
     generatedAt?: Date | undefined;
     viewerIdentityIds?: readonly string[] | undefined;
+    privateViewerPerspective?: boolean | undefined;
   }): Promise<ChatArchiveExportDocument> {
     const messages = input.messages.filter(isChatArchiveRowVisible);
     const messageIds = new Map(messages.map(message => [message.waMsgId, message.searchDocumentId]));
@@ -268,8 +269,12 @@ export class ChatArchiveExportService {
     const viewerIdentityIds = input.viewerIdentityIds === undefined
       ? undefined
       : new Set(input.viewerIdentityIds);
-    const transcriptWithoutAvatars = buildChatArchiveTranscript(messages, { viewerIdentityIds }).messages;
-    const transcript = buildChatArchiveTranscript(messages, { avatarDataUrls, viewerIdentityIds }).messages.map(message => input.deferredMedia
+    const transcriptOptions = {
+      viewerIdentityIds,
+      ...(input.privateViewerPerspective ? { privateViewerPerspective: true } : {})
+    };
+    const transcriptWithoutAvatars = buildChatArchiveTranscript(messages, transcriptOptions).messages;
+    const transcript = buildChatArchiveTranscript(messages, { avatarDataUrls, ...transcriptOptions }).messages.map(message => input.deferredMedia
       ? { ...message, id: messageIds.get(message.id) ?? message.id } : message);
     const totalMessageCount = Math.max(messages.length, input.totalMessageCount ?? messages.length);
     const omittedMessageCount = totalMessageCount - messages.length;
@@ -287,7 +292,7 @@ export class ChatArchiveExportService {
     const prepared: PreparedChatArchiveExport = {
       renderInput: { format: input.format, chatTitle: input.chatTitle, chatId: input.chatId, actorWid: '',
         order: input.order, presentation: input.presentation, locale: input.locale, mediaBrowser: input.mediaBrowser,
-        viewerIdentityIds,
+        viewerIdentityIds, privateViewerPerspective: input.privateViewerPerspective,
         generatedAt: input.generatedAt ?? new Date(), messageCount: messages.length, coverage, messages: transcript, embeddedMedia,
         ...(deferred ? { linkedMediaUrlForId: (id: string) => `archive-deferred:${id}` } : {}) },
       transcriptWithoutAvatars, avatarDataUrls, includedMessages: messages, filename
@@ -1060,7 +1065,8 @@ function preparedNewestSuffix(
     ...(prepared.renderInput.until ? { until: prepared.renderInput.until } : {}),
     ...(prepared.renderInput.viewerIdentityIds === undefined
       ? {}
-      : { viewerIdentityIds: prepared.renderInput.viewerIdentityIds })
+      : { viewerIdentityIds: prepared.renderInput.viewerIdentityIds }),
+    ...(prepared.renderInput.privateViewerPerspective ? { privateViewerPerspective: true } : {})
   };
   const avatarDataUrls = filterAvatarDataUrlsForMessages(prepared.avatarDataUrls, primaryMessages);
   const transcriptWithoutAvatars = buildChatArchiveTranscript(primaryMessages, transcriptOptions).messages;
@@ -1128,6 +1134,7 @@ interface ArchiveRenderInput {
   communityTitle?: string | undefined;
   actorWid: string;
   viewerIdentityIds?: ReadonlySet<string> | undefined;
+  privateViewerPerspective?: boolean | undefined;
   generatedAt: Date;
   since?: Date | undefined;
   until?: Date | undefined;
@@ -1273,11 +1280,14 @@ function renderTextExport(input: ArchiveRenderInput): string {
     if (message.objectStateEvent) {
       const event = message.objectStateEvent;
       const targetText = event.target.text || (event.target.hasMedia ? `Attachment · ${event.target.typeLabel}` : event.target.typeLabel);
+      const targetObject = event.target.objectView
+        ? renderObjectViewValueText(event.target.objectView).replaceAll('\n  ', '\n  > ')
+        : '';
       const destinationLabel = objectStateEventDestinationLabel(message);
       const destination = destinationLabel ? `  ${destinationLabel}\n` : '';
       const value = objectStateEventValue(message);
       return `[${message.timestamp.toISOString()}] *${event.actor.name} ${objectStateEventAction(message)}:*\n`
-        + `  > ${event.target.author.name}: ${targetText}\n`
+        + `  > ${event.target.author.name}: ${targetText}${targetObject}\n`
         + destination
         + (value ? `  ${value}` : '');
     }
@@ -1360,6 +1370,7 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     button.quote-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .quote-author { color: #06cf9c; font-size: 12px; font-weight: 600; margin-bottom: 2px; }
     .quote-text { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .quote-object-text { white-space: pre-wrap; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
     .body { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
     .message-kind { color: var(--muted); font-style: italic; }
     .reactions { display: flex; flex-wrap: wrap; gap: 4px; margin: 5px 0 -12px 4px; }
@@ -1370,6 +1381,7 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .object-event-transition { margin-top: 7px; color: #8696a0; font-size: 12px; }
     .object-event-value { margin-top: 7px; text-align: center; font-weight: 600; }
     .object-card { margin-top: 7px; padding: 9px; border: 1px solid var(--line); border-radius: 7px; background: rgba(11,20,26,.35); }
+    .quote .object-card { width: 100%; margin-top: 7px; white-space: normal; }
     .object-title { font-weight: 700; margin-bottom: 5px; }
     .object-option { display: flex; justify-content: space-between; gap: 16px; padding: 3px 0; border-top: 1px solid var(--line); }
     .object-option:first-of-type { border-top: 0; }
@@ -1664,6 +1676,7 @@ function renderPdfHtmlExport(input: ArchiveRenderInput): string {
     .quote { margin: 1px 0 5px; padding: 5px 7px; border-left: 3px solid #06cf9c; border-radius: 4px; background: rgba(11,20,26,.5); }
     .quote-author { color: #06cf9c; font-weight: 700; font-size: 9px; }
     .quote-text { color: #8696a0; font-size: 9px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .quote-object-text { white-space: pre-wrap; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
     .body { white-space: pre-wrap; overflow-wrap: anywhere; }
     .message-kind { color: #8696a0; font-style: italic; }
     .reactions { margin: 4px 0 -10px 3px; }
@@ -1674,6 +1687,7 @@ function renderPdfHtmlExport(input: ArchiveRenderInput): string {
     .object-event-transition { margin-top: 5px; color: #8696a0; font-size: 9px; }
     .object-event-value { margin-top: 5px; text-align: center; font-weight: 700; }
     .object-card { margin-top: 6px; padding: 6px; border: 1px solid rgba(134,150,160,.3); border-radius: 5px; background: rgba(11,20,26,.35); }
+    .quote .object-card { width: 100%; margin-top: 6px; white-space: normal; }
     .object-title { font-weight: 700; margin-bottom: 4px; }
     .object-option { display: flex; justify-content: space-between; gap: 10px; padding: 2px 0; border-top: 1px solid rgba(134,150,160,.2); }
     .media-preview { margin: 8px 0 0; break-inside: avoid; page-break-inside: avoid; }
@@ -1844,9 +1858,13 @@ function renderEventTargetQuote(
   const attributes = hosted
     ? ` type="button" class="quote quote-link" data-archive-host-action="show-message" data-archive-message-id="${escapeHtml(target.messageId)}"`
     : ' class="quote"';
+  const objectView = target.objectView
+    ? renderObjectViewValueHtml(target.objectView)
+    : '';
   return `<${tag}${attributes}>
       <div class="quote-author">${escapeHtml(target.author.name)}</div>
-      <div class="quote-text">${escapeHtml(text)}</div>
+      <div class="quote-text${objectView ? ' quote-object-text' : ''}">${objectView ? linkify(escapeHtml(text)) : escapeHtml(text)}</div>
+      ${objectView}
     </${tag}>`;
 }
 
@@ -1899,6 +1917,10 @@ function renderObjectViewText(message: ChatArchiveTranscriptMessage): string {
   if (!view) {
     return '';
   }
+  return renderObjectViewValueText(view);
+}
+
+function renderObjectViewValueText(view: NonNullable<ChatArchiveTranscriptMessage['objectView']>): string {
   switch (view.kind) {
     case 'poll': {
       const options = view.options.map((option) =>
@@ -1935,6 +1957,10 @@ function renderObjectViewHtml(message: ChatArchiveTranscriptMessage): string {
   if (!view) {
     return '';
   }
+  return renderObjectViewValueHtml(view);
+}
+
+function renderObjectViewValueHtml(view: NonNullable<ChatArchiveTranscriptMessage['objectView']>): string {
   switch (view.kind) {
     case 'poll': {
       const options = view.options.map((option) => {

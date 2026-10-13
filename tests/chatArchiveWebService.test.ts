@@ -225,6 +225,35 @@ describe('archive web service authorization', () => {
     await service.read({ ...input, order: 'asc' });
     expect(db.waMessageSearchDocument.findMany.mock.calls.at(-1)?.[0]).toMatchObject({ orderBy: [{ paginationTimestamp: 'asc' }, { id: 'asc' }] });
   });
+  it('renders private bot conversations from the human viewer perspective', async () => {
+    const { db, archive, exporter, service } = harness();
+    const timestamp = new Date('2026-08-03T10:00:00.000Z');
+    db.waChat.findFirst.mockResolvedValue({
+      id: 'private', chatId: '111@c.us', context: 'PRIVATE', displayName: 'Magnélson', group: null
+    });
+    db.waMessageSearchDocument.count.mockResolvedValue(1);
+    db.waMessageSearchDocument.findMany.mockResolvedValue([
+      { id: 'private-message', timestamp, paginationTimestamp: timestamp }
+    ] as never);
+    archive.getMessageDetail.mockResolvedValue({
+      searchDocumentId: 'private-message', waMessageId: 'private-row', waMsgId: 'private-transport-id',
+      chatId: '111@c.us', authorWid: '111@c.us',
+      authorIdentity: { identityId: 'identity', displayName: 'Diogo Batista', wids: ['111@c.us'], lids: [], aliases: [] },
+      timestamp, messageType: 'chat', bodyText: 'Hello bot', fromMe: false, hasMedia: false,
+      media: [], mentions: [], reactions: [], objectStateEvents: []
+    });
+    exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html>private page</html>') });
+
+    await expect(service.read(request({
+      op: 'view', selection: { personal: true }, chatId: 'private'
+    }))).resolves.toMatchObject({ body: { html: '<html>private page</html>' } });
+
+    expect(exporter.exportAuthorizedMessages).toHaveBeenCalledWith(expect.objectContaining({
+      chatId: 'private',
+      viewerIdentityIds: ['identity'],
+      privateViewerPerspective: true
+    }));
+  });
   it('keeps reactions and object activity while replacing public transport addresses and mention tokens', async () => {
     const { db, archive, exporter, service } = harness();
     const timestamp = new Date('2026-08-03T10:00:00.000Z');

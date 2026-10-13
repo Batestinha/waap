@@ -53,6 +53,7 @@ export interface ChatArchiveTranscriptMessage {
       text: string;
       typeLabel: string;
       hasMedia: boolean;
+      objectView?: ChatArchiveObjectView | undefined;
     };
     emoji: string;
   } | undefined;
@@ -66,6 +67,7 @@ export interface ChatArchiveTranscriptMessage {
       text: string;
       typeLabel: string;
       hasMedia: boolean;
+      objectView?: ChatArchiveObjectView | undefined;
     };
   } | undefined;
   media: ChatArchiveMediaSummary[];
@@ -87,6 +89,7 @@ export function buildChatArchiveTranscript(
     since?: Date | undefined;
     until?: Date | undefined;
     viewerIdentityIds?: ReadonlySet<string> | undefined;
+    privateViewerPerspective?: boolean | undefined;
   } = {}
 ): ChatArchiveTranscript {
   const transcriptMessages = messages.flatMap((message) => {
@@ -96,7 +99,8 @@ export function buildChatArchiveTranscript(
     const archivedMessage = transcriptMessage(
       message,
       options.avatarDataUrls,
-      options.viewerIdentityIds
+      options.viewerIdentityIds,
+      options.privateViewerPerspective
     );
     const reactionEvents = message.reactions
       .filter((reaction) => !reaction.removed && Boolean(reaction.emoji))
@@ -175,7 +179,10 @@ export function buildChatArchiveTranscript(
               typeLabel: editBefore
                 ? chatArchiveMessageTypeLabel(editBefore.messageType)
                 : archivedMessage.typeLabel,
-              hasMedia: editBefore?.hasMedia ?? message.hasMedia
+              hasMedia: editBefore?.hasMedia ?? message.hasMedia,
+              ...(event.eventKind === 'POLL_VOTE' && archivedMessage.objectView?.kind === 'poll'
+                ? { objectView: archivedMessage.objectView }
+                : {})
             }
           },
           media: []
@@ -208,14 +215,17 @@ function timestampInTranscriptWindow(
 function transcriptMessage(
   message: ChatArchiveSearchResult,
   avatarDataUrls: Map<string, string> | undefined,
-  viewerIdentityIds: ReadonlySet<string> | undefined
+  viewerIdentityIds: ReadonlySet<string> | undefined,
+  privateViewerPerspective: boolean | undefined
 ): ChatArchiveTranscriptMessage {
   const hidePollVoters = message.payload?.kind === 'poll' && message.payload.poll.hideParticipantName;
   const archiveDisposition = classifyChatArchiveRow(message).disposition;
-  const outgoing = viewerIdentityIds === undefined
-    ? message.fromMe
-    : Boolean(message.authorIdentity?.identityId
-      && viewerIdentityIds.has(message.authorIdentity.identityId));
+  const outgoing = privateViewerPerspective
+    ? !message.fromMe
+    : viewerIdentityIds === undefined
+      ? message.fromMe
+      : Boolean(message.authorIdentity?.identityId
+        && viewerIdentityIds.has(message.authorIdentity.identityId));
   return {
     id: message.waMsgId,
     timestamp: message.timestamp,

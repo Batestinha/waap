@@ -194,6 +194,7 @@ export class ChatArchiveWebService {
       chatTitle: chatMetadata(chat, windows).title, format: request.format, locale: request.locale,
       messages: details.map(detail => sanitizedExportMessage(detail, chat.id, now)), avatarDataUrls,
       viewerIdentityIds: grants.identityIds,
+      privateViewerPerspective: chat.context === 'PRIVATE',
       totalMessageCount: count, omittedRange, overflowStrategy: 'truncate_oldest', maxBytes: MAX_BINARY_BYTES });
     await this.assertStillAuthorized(request, windows, authorization);
     return { kind: 'binary', buffer: document.buffer, mimeType: document.mimeType, filename: document.filename };
@@ -344,6 +345,7 @@ export class ChatArchiveWebService {
         chatId: chat.id, chatTitle: chatMetadata(chat, windows).title, format: 'html',
         messages: details.map(detail => sanitizedExportMessage(detail, chat.id, now)), maxBytes: MAX_BINARY_BYTES,
         viewerIdentityIds,
+        privateViewerPerspective: chat.context === 'PRIVATE',
         order, presentation: request.presentation, locale: request.locale,
         deferredMedia: request.deferredMedia, generatedAt: snapshot,
       });
@@ -388,6 +390,7 @@ export class ChatArchiveWebService {
       format: 'html',
       messages: mediaDetails.map(detail => sanitizedExportMessage(detail, chat.id, now, true)),
       viewerIdentityIds,
+      privateViewerPerspective: chat.context === 'PRIVATE',
       maxBytes: MAX_BINARY_BYTES,
       order,
       presentation: request.presentation,
