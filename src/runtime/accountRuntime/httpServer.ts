@@ -58,7 +58,16 @@ const runtimeActionParamsSchema = z.object({
 });
 
 export interface RuntimeAdminActionRegistry {
-  execute(actionId: string, body: unknown): Promise<unknown>;
+  execute(
+    actionId: string,
+    body: unknown,
+    onProgress?: ((progress: RuntimeAdminActionProgress) => void) | undefined
+  ): Promise<unknown>;
+}
+
+export interface RuntimeAdminActionProgress {
+  phase: string;
+  [key: string]: unknown;
 }
 
 export type RuntimeKind = 'hybrid';
@@ -142,6 +151,43 @@ export function createServer(input: {
     const { actionId } = runtimeActionParamsSchema.parse(request.params);
     if (actionId === PIWIGO_ALBUM_UPLOAD_OBSERVED_ACTION) {
       return reply.code(404).send({ error: 'Unknown runtime admin action.' });
+    }
+    if (request.headers.accept?.split(',').some((value) => value.trim().startsWith('application/x-ndjson'))) {
+      reply.hijack();
+      reply.raw.writeHead(200, {
+        'content-type': 'application/x-ndjson; charset=utf-8',
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff'
+      });
+      const startedAt = Date.now();
+      const write = (event: Record<string, unknown>) => {
+        if (!reply.raw.destroyed && !reply.raw.writableEnded) {
+          reply.raw.write(`${JSON.stringify(event)}\n`);
+        }
+      };
+      write({ type: 'accepted', actionId });
+      const heartbeat = setInterval(() => {
+        write({ type: 'heartbeat', actionId, elapsedMs: Date.now() - startedAt });
+      }, 10_000);
+      heartbeat.unref();
+      try {
+        const result = await input.runtimeActions.execute(actionId, request.body ?? {}, (progress) => {
+          write({ ...progress, type: 'progress', actionId });
+        });
+        write({ type: 'complete', actionId, result });
+      } catch (error) {
+        write({
+          type: 'error',
+          actionId,
+          error: error instanceof Error ? error.message : String(error)
+        });
+      } finally {
+        clearInterval(heartbeat);
+        if (!reply.raw.destroyed && !reply.raw.writableEnded) {
+          reply.raw.end();
+        }
+      }
+      return reply;
     }
     return {
       ok: true,

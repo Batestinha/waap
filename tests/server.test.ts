@@ -30,6 +30,59 @@ describe('app server runtime admin actions', () => {
     expect(execute).toHaveBeenCalledWith('group.discover', { ok: true });
   });
 
+  it('streams runtime action progress and the final result as NDJSON', async () => {
+    const execute = vi.fn(async (
+      actionId: string,
+      body: unknown,
+      onProgress?: ((progress: { phase: string; [key: string]: unknown }) => void) | undefined
+    ) => {
+      onProgress?.({ phase: 'targets', chatCount: 2 });
+      onProgress?.({ phase: 'chat-complete', chatId: 'one@g.us', index: 1, total: 2, archived: 4 });
+      return { actionId, body, archived: 4 };
+    });
+    const server = createServer({
+      config: config({ BOT_INTERNAL_ADMIN_TOKEN: 'secret-token' }),
+      runtimeActions: { execute }
+    });
+
+    const response = await server.inject({
+      method: 'POST',
+      url: '/internal/admin/actions/chatArchive.replayNow',
+      headers: {
+        accept: 'application/x-ndjson',
+        'x-wa-bot-admin-token': 'secret-token'
+      },
+      payload: { mode: 'allKnownNonEmptyChats' }
+    });
+    await server.close();
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['content-type']).toContain('application/x-ndjson');
+    const events = response.body.trim().split('\n').map((line) => JSON.parse(line));
+    expect(events).toEqual([
+      { type: 'accepted', actionId: 'chatArchive.replayNow' },
+      { type: 'progress', actionId: 'chatArchive.replayNow', phase: 'targets', chatCount: 2 },
+      {
+        type: 'progress',
+        actionId: 'chatArchive.replayNow',
+        phase: 'chat-complete',
+        chatId: 'one@g.us',
+        index: 1,
+        total: 2,
+        archived: 4
+      },
+      {
+        type: 'complete',
+        actionId: 'chatArchive.replayNow',
+        result: {
+          actionId: 'chatArchive.replayNow',
+          body: { mode: 'allKnownNonEmptyChats' },
+          archived: 4
+        }
+      }
+    ]);
+  });
+
   it('rejects runtime admin actions when a configured token is missing', async () => {
     const execute = vi.fn();
     const server = createServer({

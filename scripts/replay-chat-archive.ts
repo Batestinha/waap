@@ -32,6 +32,24 @@ interface ReplayResult {
   };
 }
 
+interface ReplayStreamEvent {
+  type: 'accepted' | 'heartbeat' | 'progress' | 'complete' | 'error';
+  phase?: string | undefined;
+  actionId?: string | undefined;
+  elapsedMs?: number | undefined;
+  chatCount?: number | undefined;
+  chatId?: string | undefined;
+  displayName?: string | undefined;
+  index?: number | undefined;
+  total?: number | undefined;
+  fetched?: number | undefined;
+  considered?: number | undefined;
+  archived?: number | undefined;
+  skipped?: number | undefined;
+  error?: string | undefined;
+  result?: ReplayResult | undefined;
+}
+
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
@@ -45,7 +63,8 @@ async function main(): Promise<void> {
   const payload = replayPayload(args);
   const url = new URL('/internal/admin/actions/chatArchive.replayNow', appBaseUrl);
   const headers: Record<string, string> = {
-    'content-type': 'application/json'
+    'content-type': 'application/json',
+    accept: 'application/x-ndjson, application/json'
   };
   if (token.trim()) {
     headers['x-wa-bot-admin-token'] = token.trim();
@@ -56,16 +75,13 @@ async function main(): Promise<void> {
     headers,
     body: JSON.stringify(payload)
   });
-  const text = await response.text();
   if (!response.ok) {
+    const text = await response.text();
     throw new Error(`Chat archive replay failed (${response.status}): ${text}`);
   }
-
-  const decoded = JSON.parse(text) as { result?: ReplayResult };
-  const result = decoded.result;
-  if (!result) {
-    throw new Error(`Chat archive replay returned an unexpected response: ${text}`);
-  }
+  const result = response.headers.get('content-type')?.includes('application/x-ndjson')
+    ? await readReplayStream(response, args.json)
+    : replayResultFromJson(await response.text());
 
   if (args.json) {
     console.log(JSON.stringify(result, null, 2));
@@ -81,6 +97,78 @@ async function main(): Promise<void> {
     console.log(
       `${chat.chatId}: fetched=${chat.fetched}, considered=${chat.considered}, ` +
       `archived=${chat.archived}, skipped=${chat.skipped}`
+    );
+  }
+}
+
+async function readReplayStream(response: Response, quiet: boolean): Promise<ReplayResult> {
+  if (!response.body) {
+    throw new Error('Chat archive replay returned an empty response stream.');
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffered = '';
+  let result: ReplayResult | undefined;
+  for (;;) {
+    const { done, value } = await reader.read();
+    buffered += decoder.decode(value, { stream: !done });
+    let newline = buffered.indexOf('\n');
+    while (newline >= 0) {
+      const line = buffered.slice(0, newline).trim();
+      buffered = buffered.slice(newline + 1);
+      if (line) {
+        const event = JSON.parse(line) as ReplayStreamEvent;
+        if (event.type === 'error') {
+          throw new Error(event.error ?? 'Chat archive replay failed.');
+        }
+        if (event.type === 'complete') {
+          result = event.result;
+        } else if (!quiet) {
+          printReplayProgress(event);
+        }
+      }
+      newline = buffered.indexOf('\n');
+    }
+    if (done) break;
+  }
+  if (!result) {
+    throw new Error('Chat archive replay stream ended without a completion result.');
+  }
+  return result;
+}
+
+function replayResultFromJson(text: string): ReplayResult {
+  const result = (JSON.parse(text) as { result?: ReplayResult }).result;
+  if (!result) {
+    throw new Error(`Chat archive replay returned an unexpected response: ${text}`);
+  }
+  return result;
+}
+
+function printReplayProgress(event: ReplayStreamEvent): void {
+  if (event.type === 'accepted') {
+    console.log('Chat archive replay accepted; discovering chats...');
+    return;
+  }
+  if (event.type === 'heartbeat') {
+    console.log(`Still running (${Math.max(0, Math.floor((event.elapsedMs ?? 0) / 1000))}s elapsed)...`);
+    return;
+  }
+  if (event.type !== 'progress') return;
+  if (event.phase === 'targets') {
+    console.log(`Found ${event.chatCount ?? 0} chat(s) to replay.`);
+    return;
+  }
+  if (event.phase === 'chat-start') {
+    const label = event.displayName ? `${event.displayName} (${event.chatId})` : event.chatId;
+    console.log(`[${event.index}/${event.total}] Replaying ${label}...`);
+    return;
+  }
+  if (event.phase === 'chat-complete') {
+    console.log(
+      `[${event.index}/${event.total}] ${event.chatId}: fetched=${event.fetched ?? 0}, ` +
+      `considered=${event.considered ?? 0}, archived=${event.archived ?? 0}, skipped=${event.skipped ?? 0}` +
+      (event.error ? `, error=${event.error}` : '')
     );
   }
 }

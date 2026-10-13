@@ -3446,7 +3446,7 @@ function createRuntimeAdminActions(input: {
   markWhatsappUnpaired: () => void;
 }): RuntimeAdminActionRegistry {
   return {
-    async execute(actionId, body) {
+    async execute(actionId, body, onProgress) {
       switch (actionId) {
         case 'community.subgroupLink.probe':
           return executeCommunitySubgroupLinkProbeAction(input.transport, input.identityAddresses, body);
@@ -3686,6 +3686,7 @@ function createRuntimeAdminActions(input: {
         }
         case 'chatArchive.replayNow': {
           const parsed = runtimeActionSchemas.chatArchiveReplay.parse(body);
+          onProgress?.({ phase: 'discovering' });
           const replayTargets = await replayTargetChats(
             input.groups,
             input.transport,
@@ -3694,6 +3695,7 @@ function createRuntimeAdminActions(input: {
             parsed.chatId,
             parsed.chatIds
           );
+          onProgress?.({ phase: 'targets', chatCount: replayTargets.length });
           const policy = await input.runtimeConfig.chatArchivePolicy(input.config);
           const permissiveReplay = parsed.mode === 'allKnownNonEmptyChats' || parsed.mode === 'knownPrivateChats';
           const replayPolicy = permissiveReplay
@@ -3707,15 +3709,23 @@ function createRuntimeAdminActions(input: {
             ...(permissiveReplay ? { allowUnmanagedGroupChats: true } : {})
           };
           const results: ChatArchiveReplayResult[] = [];
-          for (const target of replayTargets) {
+          for (const [targetIndex, target] of replayTargets.entries()) {
+            onProgress?.({
+              phase: 'chat-start',
+              chatId: target.chatId,
+              ...(target.displayName ? { displayName: target.displayName } : {}),
+              index: targetIndex + 1,
+              total: replayTargets.length
+            });
+            let result: ChatArchiveReplayResult;
             try {
-              results.push(await input.chatArchive.replayChatHistoryIfEligible(input.transport, target.chatId, replayPolicy, {
+              result = await input.chatArchive.replayChatHistoryIfEligible(input.transport, target.chatId, replayPolicy, {
                 ...options,
                 ...(target.displayName ? { chatDisplayName: target.displayName } : {})
-              }));
+              });
             } catch (error) {
               logger.warn({ chatId: target.chatId, error: describeRuntimeError(error) }, 'Unable to replay chat archive history for chat');
-              results.push({
+              result = {
                 chatId: target.chatId,
                 error: errorMessage(error),
                 fetched: 0,
@@ -3725,8 +3735,15 @@ function createRuntimeAdminActions(input: {
                 skippedReasons: {},
                 ...(options.since ? { since: options.since } : {}),
                 ...(options.until ? { until: options.until } : {})
-              });
+              };
             }
+            results.push(result);
+            onProgress?.({
+              phase: 'chat-complete',
+              index: targetIndex + 1,
+              total: replayTargets.length,
+              ...result
+            });
           }
           return {
             chatCount: results.length,
