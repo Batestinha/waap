@@ -570,13 +570,19 @@ type NormalizedMessageReaction struct {
 }
 
 type NormalizedMessageArchiveMetadata struct {
-	Version             int         `json:"version"`
-	Disposition         string      `json:"disposition"`
-	Reason              string      `json:"reason,omitempty"`
-	ProviderID          string      `json:"providerId,omitempty"`
-	ObservationKind     MessageKind `json:"observationKind,omitempty"`
-	SourceEventID       string      `json:"sourceEventId,omitempty"`
-	DetectedObjectTypes []string    `json:"detectedObjectTypes,omitempty"`
+	Version             int                               `json:"version"`
+	Disposition         string                            `json:"disposition"`
+	Reason              string                            `json:"reason,omitempty"`
+	ProviderID          string                            `json:"providerId,omitempty"`
+	ObservationKind     MessageKind                       `json:"observationKind,omitempty"`
+	SourceEventID       string                            `json:"sourceEventId,omitempty"`
+	Mutation            *NormalizedMessageArchiveMutation `json:"mutation,omitempty"`
+	DetectedObjectTypes []string                          `json:"detectedObjectTypes,omitempty"`
+}
+
+type NormalizedMessageArchiveMutation struct {
+	Kind       string `json:"kind"`
+	OccurredAt string `json:"occurredAt"`
 }
 
 type NormalizedMessage struct {

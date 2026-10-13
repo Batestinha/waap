@@ -2235,6 +2235,10 @@ describe('WhatsmeowRpcAdapter', () => {
           providerId: 'untrusted-provider-claim',
           observationKind: 'content',
           sourceEventId: 'stale-inner-source-event',
+          mutation: {
+            kind: 'edit',
+            occurredAt: '2026-07-15T11:59:58.123Z'
+          },
           detectedObjectTypes: ['pinInChatMessage']
         }
       })
@@ -2252,6 +2256,10 @@ describe('WhatsmeowRpcAdapter', () => {
           providerId: 'whatsmeow',
           observationKind: 'system',
           sourceEventId: 'authoritative-source-event',
+          mutation: {
+            kind: 'edit',
+            occurredAt: '2026-07-15T11:59:58.123Z'
+          },
           detectedObjectTypes: ['pinInChatMessage']
         }
       })

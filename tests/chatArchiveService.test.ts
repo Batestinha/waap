@@ -209,6 +209,135 @@ describe('ChatArchiveService', () => {
     expect(searchDocumentUpsert?.update).not.toHaveProperty('paginationTimestamp');
   });
 
+  it('records an exact live edit as a forward-only archive event and replaces searchable text', async () => {
+    const tx = transactionHarness();
+    tx.waMessage.findUnique.mockResolvedValue({
+      chatId: 'group@g.us',
+      authorWid: 'alice@c.us',
+      fromMe: false,
+      timestamp: new Date('2026-06-12T10:00:00.000Z'),
+      messageType: 'chat',
+      archiveDisposition: 'user_content',
+      archiveDiagnosticType: null,
+      transportProviderId: 'whatsmeow',
+      archiveObservationKind: 'content',
+      archiveSourceEventId: 'original-source-event',
+      archiveDetectedObjectTypes: null,
+      payloadJson: null,
+      hasMedia: false,
+      searchDocument: {
+        bodyText: 'before edit',
+        searchText: 'before edit',
+        language: null,
+        expiresAt: null,
+        redactedAt: null
+      },
+      reply: null
+    });
+    const service = new ChatArchiveService({
+      topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) },
+      sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+    const receivedAt = new Date('2026-06-12T10:02:01.000Z');
+
+    await expect(service.archiveMessage(message({
+      body: 'after edit',
+      archive: {
+        version: 1,
+        disposition: 'user_content',
+        providerId: 'whatsmeow',
+        observationKind: 'update',
+        sourceEventId: 'edit-source-event',
+        mutation: { kind: 'edit', occurredAt: '2026-06-12T10:02:00.000Z' }
+      }
+    }), { groupId: 'group-1', receivedAt })).resolves.toMatchObject({ archived: true });
+
+    expect(tx.waObjectStateEvent.upsert).toHaveBeenCalledWith({
+      where: {
+        runtimeBindingId_sourceWaMsgId: {
+          runtimeBindingId: 'test-bot',
+          sourceWaMsgId: 'edit-source-event'
+        }
+      },
+      create: expect.objectContaining({
+        targetWaMessageId: 'wa-message-row-1',
+        targetWaMsgId: 'msg-1',
+        eventKind: 'MESSAGE_EDIT',
+        actorWid: 'alice@c.us',
+        occurredAt: new Date('2026-06-12T10:02:00.000Z'),
+        receivedAt,
+        payloadJson: {
+          version: 1,
+          kind: 'message_edit',
+          before: { bodyText: 'before edit', messageType: 'chat', hasMedia: false },
+          after: { bodyText: 'after edit', messageType: 'chat', hasMedia: false }
+        }
+      }),
+      update: {}
+    });
+    expect(tx.waMessageSearchDocument.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      update: expect.objectContaining({ bodyText: 'after edit', searchText: 'after edit' })
+    }));
+  });
+
+  it('does not invent edit history from replayed or generic update observations', async () => {
+    const tx = transactionHarness();
+    tx.waMessage.findUnique.mockResolvedValue({
+      chatId: 'group@g.us',
+      authorWid: 'alice@c.us',
+      fromMe: false,
+      timestamp: new Date('2026-06-12T10:00:00.000Z'),
+      messageType: 'chat',
+      archiveDisposition: 'user_content',
+      archiveDiagnosticType: null,
+      transportProviderId: 'whatsmeow',
+      archiveObservationKind: 'content',
+      archiveSourceEventId: 'original-source-event',
+      archiveDetectedObjectTypes: null,
+      payloadJson: null,
+      hasMedia: false,
+      searchDocument: {
+        bodyText: 'before edit',
+        searchText: 'before edit',
+        language: null,
+        expiresAt: null,
+        redactedAt: null
+      },
+      reply: null
+    });
+    const service = new ChatArchiveService({
+      topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) },
+      sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+
+    await service.archiveMessage(message({
+      body: 'generic update',
+      archive: {
+        version: 1,
+        disposition: 'user_content',
+        providerId: 'whatsmeow',
+        observationKind: 'update',
+        sourceEventId: 'generic-update'
+      }
+    }), { groupId: 'group-1' });
+    await service.archiveMessage(message({
+      body: 'history edit',
+      isHistoryMessage: true,
+      archive: {
+        version: 1,
+        disposition: 'user_content',
+        providerId: 'whatsmeow',
+        observationKind: 'update',
+        sourceEventId: 'history-edit',
+        mutation: { kind: 'edit', occurredAt: '2026-06-12T10:02:00.000Z' }
+      }
+    }), { groupId: 'group-1' });
+
+    expect(tx.waObjectStateEvent.upsert).not.toHaveBeenCalled();
+  });
+
   it('does not let history replay restore explicitly redacted archive content', async () => {
     const tx = transactionHarness();
     tx.waMessage.findUnique.mockResolvedValue({
@@ -3546,6 +3675,9 @@ function transactionHarness() {
     waMessageReaction: {
       deleteMany: vi.fn(async () => ({ count: 0 })),
       create: vi.fn(async () => ({ id: 'reaction-row-1' }))
+    },
+    waObjectStateEvent: {
+      upsert: vi.fn(async () => ({ id: 'state-event-1' }))
     }
   };
 }

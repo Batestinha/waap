@@ -324,6 +324,10 @@ export const normalizedMessageArchiveMetadataSchema = z.object({
   providerId: z.string().trim().min(1).max(80).optional(),
   observationKind: z.enum(['content', 'update', 'system']).optional(),
   sourceEventId: z.string().trim().min(1).max(512).optional(),
+  mutation: z.object({
+    kind: z.literal('edit'),
+    occurredAt: z.string().datetime({ offset: true })
+  }).strict().optional(),
   detectedObjectTypes: z.array(z.string().trim().min(1).max(120)).max(32).optional()
 }).strict();
 

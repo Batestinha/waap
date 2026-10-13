@@ -526,6 +526,11 @@ func TestMessageObservationUsesRecursiveProtocolAndAuthoritativeEditOrdering(t *
 	if got.NormalizedMessage == nil || got.NormalizedMessage.ID != "false_alice@s.whatsapp.net_original-1" || got.NormalizedMessage.Body != "x" {
 		t.Fatalf("edit projection = %#v", got.NormalizedMessage)
 	}
+	if got.NormalizedMessage.Archive == nil || got.NormalizedMessage.Archive.Mutation == nil ||
+		got.NormalizedMessage.Archive.Mutation.Kind != "edit" ||
+		got.NormalizedMessage.Archive.Mutation.OccurredAt != newerTimestamp.Format(time.RFC3339Nano) {
+		t.Fatalf("edit archive mutation = %#v", got.NormalizedMessage.Archive)
+	}
 
 	server.handleWhatsmeowEvent(newer)
 	assertNoBrokerEvent(t, eventChannel)

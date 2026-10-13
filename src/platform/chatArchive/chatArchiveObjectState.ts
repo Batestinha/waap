@@ -36,16 +36,30 @@ export const liveLocationStateEventPayloadSchema = z.object({
   }).strict()
 }).strict();
 
+const messageEditRevisionSchema = z.object({
+  bodyText: z.string(),
+  messageType: z.string().trim().min(1).max(120),
+  hasMedia: z.boolean()
+}).strict();
+
+export const messageEditStateEventPayloadSchema = z.object({
+  version: z.literal(1),
+  kind: z.literal('message_edit'),
+  before: messageEditRevisionSchema,
+  after: messageEditRevisionSchema
+}).strict();
+
 export const chatArchiveObjectStatePayloadSchema = z.discriminatedUnion('kind', [
   pollVoteStateEventPayloadSchema,
   eventResponseStateEventPayloadSchema,
-  liveLocationStateEventPayloadSchema
+  liveLocationStateEventPayloadSchema,
+  messageEditStateEventPayloadSchema
 ]);
 
 export type ChatArchiveObjectStatePayload = z.infer<typeof chatArchiveObjectStatePayloadSchema>;
 export type PollVoteStateEventPayload = z.infer<typeof pollVoteStateEventPayloadSchema>;
 
-export type ChatArchiveObjectStateEventKind = 'POLL_VOTE' | 'EVENT_RESPONSE' | 'LIVE_LOCATION';
+export type ChatArchiveObjectStateEventKind = 'POLL_VOTE' | 'EVENT_RESPONSE' | 'LIVE_LOCATION' | 'MESSAGE_EDIT';
 
 export interface ChatArchiveObjectStateEvent {
   id: string;

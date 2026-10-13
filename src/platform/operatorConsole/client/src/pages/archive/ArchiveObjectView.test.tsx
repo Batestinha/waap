@@ -38,7 +38,7 @@ describe('operator-console archive object rendering', () => {
     expect(html).toContain('Where should we meet?');
     expect(html).toContain('2 voters');
     expect(html).toContain('Beach');
-    expect(html).toContain('Anonymous voter voted: Beach');
+    expect(html).toContain('Anonymous voter voted in “Where should we meet?” with: Beach');
     expect(html).not.toContain('Secret Voter');
     expect(html).not.toContain('@c.us');
   });
@@ -87,8 +87,8 @@ describe('operator-console archive object rendering', () => {
       }]
     }} />);
 
-    expect(html).toContain('Member voted: Alpha');
-    expect(html).toContain('Member changed their vote: Beta');
+    expect(html).toContain('Member voted in “Choose” with: Alpha');
+    expect(html).toContain('Member changed his vote in “Choose” to: Beta');
   });
 
   it('does not derive poll-voter identity from a raw address when the stable identity is absent', () => {
@@ -116,8 +116,32 @@ describe('operator-console archive object rendering', () => {
       }]
     }} />);
 
-    expect(html).toContain('Participant voted: Alpha');
-    expect(html).toContain('Participant voted: Beta');
-    expect(html).not.toContain('changed their vote');
+    expect(html).toContain('Participant voted in “Choose” with: Alpha');
+    expect(html).toContain('Participant voted in “Choose” with: Beta');
+    expect(html).not.toContain('changed his vote');
+  });
+
+  it('describes only a standalone clear as removing a vote', () => {
+    const html = renderToStaticMarkup(<ArchiveObjectView message={{
+      objectView: {
+        kind: 'poll',
+        question: 'Where should we meet?',
+        selectableOptionsCount: 1,
+        hideParticipantName: false,
+        totalVoters: 0,
+        options: []
+      },
+      objectStateEvents: [{
+        eventKind: 'POLL_VOTE',
+        actorIdentity: { identityId: 'identity-member', displayName: 'Member' },
+        occurredAt: '2026-08-01T10:00:00.000Z',
+        removed: true,
+        payload: { kind: 'poll_vote', selectedOptions: [] }
+      }]
+    }} />);
+
+    expect(html).toContain('Member removed his vote from “Where should we meet?”');
+    expect(html).not.toContain('with:');
+    expect(html).not.toContain('to:');
   });
 });

@@ -1900,10 +1900,14 @@ async function main(): Promise<void> {
     }
   };
 
-  const archiveIncomingMessage = async (message: NormalizedMessage): Promise<ChatArchiveEligibleWriteResult | undefined> => {
+  const archiveIncomingMessage = async (
+    message: NormalizedMessage,
+    receivedAt?: Date
+  ): Promise<ChatArchiveEligibleWriteResult | undefined> => {
     const chatArchivePolicy = await runtimeConfig.cachedChatArchivePolicy(config);
     try {
       return await chatArchive.archiveMessageIfEligible(message, chatArchivePolicy, {
+        ...(receivedAt ? { receivedAt } : {}),
         downloadMedia: (messageId) => transport.downloadMedia(messageId),
         ...(transport.downloadProfilePicture
           ? { downloadProfilePicture: (wid) => transport.downloadProfilePicture?.(wid) ?? Promise.resolve(null) }
@@ -2936,7 +2940,7 @@ async function main(): Promise<void> {
           observation,
           receivedAt,
           classify: (candidate) => accountRouting.classifyMessage(candidate),
-          archive: (candidate) => archiveIncomingMessage(candidate),
+          archive: (candidate) => archiveIncomingMessage(candidate, receivedAt),
           remember: (candidate) => messageLedger.remember(candidate),
           claim: (candidate, accountId) => accountRouting.claimMessageProcessing(candidate, accountId),
           release: (candidate, accountId) => accountRouting.releaseMessageProcessing(candidate, accountId),

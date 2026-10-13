@@ -365,14 +365,22 @@ func (s *Server) projectMessageObservation(event *events.Message, history bool) 
 		mutation = messageMutationSystem
 		messageKind = rpc.MessageKindSystem
 	}
-	normalized.Archive = normalizedMessageArchiveMetadata(event, normalized, messageKind, sourceEventID)
+	mutationAt := authoritativeMessageMutationTimestamp(event, mutation)
+	normalized.Archive = normalizedMessageArchiveMetadata(
+		event,
+		normalized,
+		messageKind,
+		sourceEventID,
+		mutation,
+		mutationAt,
+	)
 
 	return messageObservationProjection{
 		sourceEventID: sourceEventID,
 		message:       normalized,
 		decodeClass:   classifyMessageProjection(event, normalized),
 		mutation:      mutation,
-		mutationAt:    authoritativeMessageMutationTimestamp(event, mutation),
+		mutationAt:    mutationAt,
 		messageKind:   messageKind,
 	}
 }
@@ -382,6 +390,8 @@ func normalizedMessageArchiveMetadata(
 	message rpc.NormalizedMessage,
 	observationKind rpc.MessageKind,
 	sourceEventID string,
+	mutation messageMutationKind,
+	mutationAt time.Time,
 ) *rpc.NormalizedMessageArchiveMetadata {
 	metadata := &rpc.NormalizedMessageArchiveMetadata{
 		Version:         1,
@@ -389,6 +399,12 @@ func normalizedMessageArchiveMetadata(
 		ProviderID:      "whatsmeow",
 		ObservationKind: observationKind,
 		SourceEventID:   sourceEventID,
+	}
+	if mutation == messageMutationEdit && !mutationAt.IsZero() {
+		metadata.Mutation = &rpc.NormalizedMessageArchiveMutation{
+			Kind:       "edit",
+			OccurredAt: mutationAt.UTC().Format(time.RFC3339Nano),
+		}
 	}
 	messageType := normalizeArchiveMessageType(message.Type)
 	switch {

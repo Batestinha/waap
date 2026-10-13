@@ -151,6 +151,9 @@ export function buildChatArchiveTranscript(
         const actor = event.eventKind === 'POLL_VOTE' && hidePollVoters
           ? { name: 'Anonymous voter' }
           : transcriptIdentity(event.actorWid, event.actorIdentity, false, options.avatarDataUrls);
+        const editBefore = event.payload.kind === 'message_edit'
+          ? event.payload.before
+          : undefined;
         return [{
           id: visibleEvent.sourceWaMsgId,
           timestamp: event.occurredAt,
@@ -168,9 +171,11 @@ export function buildChatArchiveTranscript(
             target: {
               messageId: message.waMsgId,
               author: archivedMessage.author,
-              text: archivedMessage.text,
-              typeLabel: archivedMessage.typeLabel,
-              hasMedia: message.hasMedia
+              text: editBefore?.bodyText ?? archivedMessage.text,
+              typeLabel: editBefore
+                ? chatArchiveMessageTypeLabel(editBefore.messageType)
+                : archivedMessage.typeLabel,
+              hasMedia: editBefore?.hasMedia ?? message.hasMedia
             }
           },
           media: []
@@ -345,6 +350,8 @@ function objectStateEventType(event: ChatArchiveObjectStateEvent): string {
       return 'event response';
     case 'LIVE_LOCATION':
       return 'live location update';
+    case 'MESSAGE_EDIT':
+      return 'message edit';
   }
 }
 
@@ -358,12 +365,17 @@ function objectStateEventText(event: ChatArchiveObjectStateEvent): string {
         : `${event.payload.response} (+${event.payload.guestCount})`;
     case 'live_location':
       return `${event.payload.location.latitude}, ${event.payload.location.longitude}`;
+    case 'message_edit':
+      return event.payload.after.bodyText
+        || (event.payload.after.hasMedia
+          ? `Attachment · ${chatArchiveMessageTypeLabel(event.payload.after.messageType)}`
+          : chatArchiveMessageTypeLabel(event.payload.after.messageType));
   }
 }
 
 function pollVoteEventText(payload: PollVoteStateEventPayload, removed: boolean): string {
   if (removed || payload.selectedOptions.length === 0) {
-    return 'cleared vote';
+    return '';
   }
   return payload.selectedOptions
     .map((option) => option.name ?? option.id ?? String(option.ordinal))

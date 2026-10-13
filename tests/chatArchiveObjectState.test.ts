@@ -199,7 +199,7 @@ describe('chat archive object state', () => {
     expect(transcript.messages.slice(1).map((message) => message.text)).toEqual([
       'option-a',
       'option-b',
-      'cleared vote'
+      ''
     ]);
     expect(transcript.messages.slice(1).map((message) => message.objectStateEvent?.pollTransition)).toEqual([
       'voted',

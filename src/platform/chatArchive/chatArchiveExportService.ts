@@ -1273,9 +1273,13 @@ function renderTextExport(input: ArchiveRenderInput): string {
     if (message.objectStateEvent) {
       const event = message.objectStateEvent;
       const targetText = event.target.text || (event.target.hasMedia ? `Attachment · ${event.target.typeLabel}` : event.target.typeLabel);
+      const destinationLabel = objectStateEventDestinationLabel(message);
+      const destination = destinationLabel ? `  ${destinationLabel}\n` : '';
+      const value = objectStateEventValue(message);
       return `[${message.timestamp.toISOString()}] *${event.actor.name} ${objectStateEventAction(message)}:*\n`
         + `  > ${event.target.author.name}: ${targetText}\n`
-        + `  ${message.text}`;
+        + destination
+        + (value ? `  ${value}` : '');
     }
     const reply = message.reply
       ? `\n  Reply to ${message.reply.author?.name ?? 'message'}: ${replyText(message.reply)}`
@@ -1363,6 +1367,7 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .reaction-emoji { font-family: "Segoe UI Emoji", "Noto Color Emoji", "Apple Color Emoji", sans-serif; }
     .reaction-event-lead { margin-bottom: 6px; color: #d1d7db; font-style: italic; }
     .reaction-event-emoji { margin-top: 7px; text-align: center; font-family: "Segoe UI Emoji", "Noto Color Emoji", "Apple Color Emoji", sans-serif; font-size: 22px; }
+    .object-event-transition { margin-top: 7px; color: #8696a0; font-size: 12px; }
     .object-event-value { margin-top: 7px; text-align: center; font-weight: 600; }
     .object-card { margin-top: 7px; padding: 9px; border: 1px solid var(--line); border-radius: 7px; background: rgba(11,20,26,.35); }
     .object-title { font-weight: 700; margin-bottom: 5px; }
@@ -1666,6 +1671,7 @@ function renderPdfHtmlExport(input: ArchiveRenderInput): string {
     .reaction-emoji { font-family: "Noto Color Emoji", "Segoe UI Emoji", "Apple Color Emoji", sans-serif; }
     .reaction-event-lead { margin-bottom: 5px; color: #d1d7db; font-style: italic; }
     .reaction-event-emoji { margin-top: 5px; text-align: center; font-family: "Noto Color Emoji", "Segoe UI Emoji", "Apple Color Emoji", sans-serif; font-size: 17px; }
+    .object-event-transition { margin-top: 5px; color: #8696a0; font-size: 9px; }
     .object-event-value { margin-top: 5px; text-align: center; font-weight: 700; }
     .object-card { margin-top: 6px; padding: 6px; border: 1px solid rgba(134,150,160,.3); border-radius: 5px; background: rgba(11,20,26,.35); }
     .object-title { font-weight: 700; margin-bottom: 4px; }
@@ -1818,10 +1824,13 @@ function renderObjectStateEvent(message: ChatArchiveTranscriptMessage, avatarAss
   }
   const targetText = event.target.text
     || (event.target.hasMedia ? `Attachment · ${event.target.typeLabel}` : event.target.typeLabel);
+  const destinationLabel = objectStateEventDestinationLabel(message);
+  const value = objectStateEventValue(message);
   const article = `<article class="message">
     <div class="reaction-event-lead">${escapeHtml(event.actor.name)} ${escapeHtml(objectStateEventAction(message))}:</div>
     ${renderEventTargetQuote(event.target, targetText, hosted)}
-    <div class="object-event-value">${escapeHtml(message.text)}</div>
+    ${destinationLabel ? `<div class="object-event-transition">${escapeHtml(destinationLabel)}</div>` : ''}
+    ${value ? `<div class="object-event-value">${escapeHtml(value)}</div>` : ''}
   </article>`;
   return renderBubbleRow('system', event.actor, article, avatarAssets);
 }
@@ -1846,19 +1855,43 @@ function objectStateEventAction(message: ChatArchiveTranscriptMessage): string {
     case 'POLL_VOTE':
       switch (message.objectStateEvent.pollTransition) {
         case 'changed':
-          return 'changed their vote on';
+          return 'changed his vote in';
         case 'cleared':
-          return 'cleared a vote on';
+          return 'removed his vote from';
         default:
-          return 'voted on';
+          return 'voted in';
       }
     case 'EVENT_RESPONSE':
       return 'responded to';
     case 'LIVE_LOCATION':
       return 'updated a live location in';
+    case 'MESSAGE_EDIT':
+      return 'edited';
     default:
       return 'updated';
   }
+}
+
+function objectStateEventDestinationLabel(message: ChatArchiveTranscriptMessage): string | undefined {
+  const kind = message.objectStateEvent?.event.eventKind;
+  if (kind === 'MESSAGE_EDIT') {
+    return 'to:';
+  }
+  if (kind === 'POLL_VOTE') {
+    return message.objectStateEvent?.pollTransition === 'voted'
+      ? 'with:'
+      : message.objectStateEvent?.pollTransition === 'changed'
+        ? 'to:'
+        : undefined;
+  }
+  return undefined;
+}
+
+function objectStateEventValue(message: ChatArchiveTranscriptMessage): string | undefined {
+  return message.objectStateEvent?.event.eventKind === 'POLL_VOTE'
+    && message.objectStateEvent.pollTransition === 'cleared'
+    ? undefined
+    : message.text;
 }
 
 function renderObjectViewText(message: ChatArchiveTranscriptMessage): string {

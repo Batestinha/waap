@@ -1224,7 +1224,7 @@ describe('ChatArchiveExportService', () => {
     const html = set.documents[0]!.buffer.toString('utf8');
     expect(html).toContain('Bob reacted to:');
     expect(html).toContain('Where should we meet?');
-    expect(html).toContain('Bob voted on:');
+    expect(html).toContain('Bob voted in:');
     expect(html).toContain('Beach');
     expect(html).toContain('Later primary message');
   });
@@ -2243,16 +2243,69 @@ describe('ChatArchiveExportService', () => {
 
     expect(html).toContain('Poll · Where should we meet?');
     expect(html).toContain('Beach</span><strong>0</strong>');
-    expect(html).toContain('Bob voted on:');
-    expect(html).toContain('Bob changed their vote on:');
-    expect(html).toContain('Bob cleared a vote on:');
-    expect(html).toContain('cleared vote');
+    expect(html).toContain('Bob voted in:');
+    expect(html).toContain('Bob changed his vote in:');
+    expect(html).toContain('Bob removed his vote from:');
+    expect(html).toContain('with:');
     expect(text).toContain('Poll snapshot: 0 voters');
-    expect(text).toContain('*Bob voted on:*\n  > Alice Display: Where should we meet?\n  Beach');
-    expect(text).toContain('*Bob changed their vote on:*\n  > Alice Display: Where should we meet?\n  Park');
-    expect(text).toContain('*Bob cleared a vote on:*\n  > Alice Display: Where should we meet?\n  cleared vote');
+    expect(text).toContain('*Bob voted in:*\n  > Alice Display: Where should we meet?\n  with:\n  Beach');
+    expect(text).toContain('*Bob changed his vote in:*\n  > Alice Display: Where should we meet?\n  to:\n  Park');
+    expect(text).toContain('*Bob removed his vote from:*\n  > Alice Display: Where should we meet?');
+    expect(text).not.toContain('No selection');
     expect(json).toContain('"kind": "poll"');
     expect(json).toContain('"sourceWaMsgId": "vote-1"');
+  });
+
+  it('renders an edit card with the previous message quoted before the edited text', async () => {
+    const edited = message('after edit', {
+      waMsgId: 'edited-message-1',
+      objectStateEvents: [{
+        id: 'edit-row-1',
+        sourceWaMsgId: 'edit-source-1',
+        targetWaMsgId: 'edited-message-1',
+        eventKind: 'MESSAGE_EDIT',
+        actorWid: 'alice@c.us',
+        actorIdentity: {
+          identityId: 'identity-alice',
+          displayName: 'Alice Display',
+          wids: ['alice@c.us'],
+          lids: [],
+          aliases: ['alice@c.us']
+        },
+        payload: {
+          version: 1,
+          kind: 'message_edit',
+          before: { bodyText: 'before edit', messageType: 'chat', hasMedia: false },
+          after: { bodyText: 'after edit', messageType: 'chat', hasMedia: false }
+        },
+        occurredAt: new Date('2026-06-01T10:02:00.000Z'),
+        removed: false
+      }]
+    });
+    const service = new ChatArchiveExportService(
+      {
+        listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+        listMessages: vi.fn(async () => [edited])
+      } as never,
+      { canReadChat: vi.fn(async () => true) } as never
+    );
+
+    const html = (await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'html'
+    })).buffer.toString('utf8');
+    const text = (await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      format: 'txt'
+    })).buffer.toString('utf8');
+
+    expect(html).toContain('Alice Display edited:');
+    expect(html).toContain('<div class="quote-text">before edit</div>');
+    expect(html).toContain('<div class="object-event-transition">to:</div>');
+    expect(html).toContain('<div class="object-event-value">after edit</div>');
+    expect(text).toContain('*Alice Display edited:*\n  > Alice Display: before edit\n  to:\n  after edit');
   });
 
   it('pseudonymizes hidden poll event identifiers in JSON exports', async () => {

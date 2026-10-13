@@ -59,6 +59,7 @@ export type ChatArchiveSearchMode = 'literal' | 'tokens';
 export interface ChatArchiveMessageOptions {
   chatDisplayName?: string | undefined;
   groupId?: string | undefined;
+  receivedAt?: Date | undefined;
   expiresAt?: Date | undefined;
   retentionDays?: number | undefined;
   language?: string | undefined;
@@ -914,6 +915,7 @@ export class ChatArchiveService {
     const context = toPrismaChatContext(message.context);
     const mentions = normalizedArchiveMentions(message.mentions);
     const incomingArchive = archiveMetadataForMessage(message, bodyText);
+    const editMutation = archiveMessageEditMutation(message);
     const mediaPlan = message.reaction || !isVisibleArchiveDisposition(incomingArchive.disposition)
       ? null
       : await this.prepareMediaArchive(message, options.downloadMedia);
@@ -982,7 +984,9 @@ export class ChatArchiveService {
         const existingSearchText = existingMessage?.searchDocument?.searchText ?? existingBodyText;
         const acceptsIncomingBody = Boolean(bodyText) || !existingBodyText;
         const mergedBodyText = bodyText || existingBodyText;
-        const mergedSearchText = richerSearchText(existingSearchText, searchText || mergedBodyText);
+        const mergedSearchText = editMutation
+          ? searchText || mergedBodyText
+          : richerSearchText(existingSearchText, searchText || mergedBodyText);
         const mergedMessageType = selectArchiveMessageType({
           existingType: existingMessage?.messageType,
           incomingType: message.type,
@@ -1075,6 +1079,53 @@ export class ChatArchiveService {
           },
           select: { id: true }
         });
+
+        const editTargetIsAvailable = Boolean(
+          editMutation
+          && existingMessage?.searchDocument
+          && existingMessage.chatId === message.chatId
+          && (
+            !existingMessage.searchDocument.expiresAt
+            || existingMessage.searchDocument.expiresAt.getTime() > (options.receivedAt ?? new Date()).getTime()
+          )
+        );
+        if (editMutation && editTargetIsAvailable) {
+          await tx.waObjectStateEvent.upsert({
+            where: {
+              runtimeBindingId_sourceWaMsgId: {
+                runtimeBindingId: this.runtimeBindingId,
+                sourceWaMsgId: editMutation.sourceEventId
+              }
+            },
+            create: {
+              runtimeBindingId: this.runtimeBindingId,
+              sourceWaMsgId: editMutation.sourceEventId,
+              targetWaMessageId: waMessage.id,
+              targetWaMsgId: message.id,
+              eventKind: 'MESSAGE_EDIT',
+              actorWid: mergedAuthorWid || null,
+              payloadJson: {
+                version: 1,
+                kind: 'message_edit',
+                before: {
+                  bodyText: existingBodyText,
+                  messageType: existingMessage!.messageType,
+                  hasMedia: existingMessage!.hasMedia
+                },
+                after: {
+                  bodyText: mergedBodyText,
+                  messageType: mergedMessageType,
+                  hasMedia: mergedHasMedia
+                }
+              },
+              occurredAt: editMutation.occurredAt,
+              receivedAt: options.receivedAt ?? null,
+              receiptOrderingReviewRequired: false,
+              removed: false
+            },
+            update: {}
+          });
+        }
 
         if (message.reaction) {
           await tx.waMessageSearchDocument.deleteMany({ where: { waMessageId: waMessage.id } });
@@ -3618,6 +3669,22 @@ function archiveBodyText(message: Pick<NormalizedMessage, 'body'>): string {
   return message.body;
 }
 
+function archiveMessageEditMutation(message: NormalizedMessage): {
+  sourceEventId: string;
+  occurredAt: Date;
+} | undefined {
+  const sourceEventId = message.archive?.sourceEventId?.trim();
+  const mutation = message.archive?.mutation;
+  if (message.isHistoryMessage || !sourceEventId || mutation?.kind !== 'edit') {
+    return undefined;
+  }
+  const occurredAt = new Date(mutation.occurredAt);
+  if (!Number.isFinite(occurredAt.getTime())) {
+    return undefined;
+  }
+  return { sourceEventId, occurredAt };
+}
+
 interface ResolvedArchiveMetadata {
   disposition: ChatArchiveDisposition;
   diagnosticType?: string | null | undefined;
@@ -3874,7 +3941,8 @@ function objectStateKindMatchesPayload(
 ): boolean {
   return (eventKind === 'POLL_VOTE' && payload.kind === 'poll_vote')
     || (eventKind === 'EVENT_RESPONSE' && payload.kind === 'event_response')
-    || (eventKind === 'LIVE_LOCATION' && payload.kind === 'live_location');
+    || (eventKind === 'LIVE_LOCATION' && payload.kind === 'live_location')
+    || (eventKind === 'MESSAGE_EDIT' && payload.kind === 'message_edit');
 }
 
 function archiveTargetSupportsStateKind(
@@ -3889,7 +3957,8 @@ function archiveTargetSupportsStateKind(
         eventKind === 'LIVE_LOCATION'
         && parsed.data.kind === 'location'
         && parsed.data.location.live
-      );
+      )
+      || eventKind === 'MESSAGE_EDIT';
   }
   const messageType = target.messageType?.trim().toLowerCase();
   if (!messageType) {
@@ -3897,11 +3966,13 @@ function archiveTargetSupportsStateKind(
   }
   return (eventKind === 'POLL_VOTE' && messageType.includes('poll'))
     || (eventKind === 'EVENT_RESPONSE' && messageType.includes('event'))
-    || (eventKind === 'LIVE_LOCATION' && messageType.includes('location'));
+    || (eventKind === 'LIVE_LOCATION' && messageType.includes('location'))
+    || eventKind === 'MESSAGE_EDIT';
 }
 
 function isObjectStateEventKind(value: string): value is ChatArchiveObjectStateEventKind {
-  return value === 'POLL_VOTE' || value === 'EVENT_RESPONSE' || value === 'LIVE_LOCATION';
+  return value === 'POLL_VOTE' || value === 'EVENT_RESPONSE' || value === 'LIVE_LOCATION'
+    || value === 'MESSAGE_EDIT';
 }
 
 function safeParseChatArchiveObjectStatePayload(

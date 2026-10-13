@@ -42,6 +42,7 @@ export function ArchiveObjectView(props: { message: unknown }): ReactElement | n
 }
 
 function ObjectStateTimeline(props: { message: Record<string, unknown>; hidePollVoters: boolean }): ReactElement | null {
+  const pollTitle = stringValue(asRecord(props.message.objectView).question, 'this poll');
   const events = asArray(props.message.objectStateEvents)
     .map(asRecord)
     .sort((left, right) => stringValue(left.occurredAt).localeCompare(stringValue(right.occurredAt)));
@@ -58,7 +59,7 @@ function ObjectStateTimeline(props: { message: Record<string, unknown>; hidePoll
     return {
       children: (
         <Space direction="vertical" size={1}>
-          <Typography.Text>{objectStateEventText(event, props.hidePollVoters, transition)}</Typography.Text>
+          <Typography.Text>{objectStateEventText(event, props.hidePollVoters, transition, pollTitle)}</Typography.Text>
           <Typography.Text type="secondary">{stringValue(event.occurredAt)}</Typography.Text>
         </Space>
       )
@@ -74,7 +75,8 @@ function ObjectStateTimeline(props: { message: Record<string, unknown>; hidePoll
 function objectStateEventText(
   event: Record<string, unknown>,
   hidePollVoters: boolean,
-  pollTransition?: 'voted' | 'changed' | 'cleared' | undefined
+  pollTransition?: 'voted' | 'changed' | 'cleared' | undefined,
+  pollTitle = 'this poll'
 ): string {
   const kind = stringValue(event.eventKind);
   const payload = asRecord(event.payload);
@@ -88,10 +90,10 @@ function objectStateEventText(
       .map((option) => stringValue(option.name, stringValue(option.id, String(option.ordinal ?? ''))))
       .filter(Boolean);
     return event.removed === true || options.length === 0
-      ? `${actor} cleared their vote`
+      ? `${actor} removed his vote from “${pollTitle}”`
       : pollTransition === 'changed'
-        ? `${actor} changed their vote: ${options.join(', ')}`
-        : `${actor} voted: ${options.join(', ')}`;
+        ? `${actor} changed his vote in “${pollTitle}” to: ${options.join(', ')}`
+        : `${actor} voted in “${pollTitle}” with: ${options.join(', ')}`;
   }
   if (kind === 'EVENT_RESPONSE') {
     const guestCount = numberValue(payload.guestCount);
@@ -103,6 +105,11 @@ function objectStateEventText(
       .filter((value) => typeof value === 'number')
       .join(', ');
     return `${actor} updated a live location${coordinates ? `: ${coordinates}` : ''}`;
+  }
+  if (kind === 'MESSAGE_EDIT') {
+    const before = asRecord(payload.before);
+    const after = asRecord(payload.after);
+    return `${actor} edited: ${stringValue(before.bodyText, stringValue(before.messageType, 'message'))} to: ${stringValue(after.bodyText, stringValue(after.messageType, 'message'))}`;
   }
   return `${actor} updated this object`;
 }
