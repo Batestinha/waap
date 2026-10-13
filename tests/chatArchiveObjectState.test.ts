@@ -208,6 +208,68 @@ describe('chat archive object state', () => {
     ]);
   });
 
+  it('coalesces rapid poll switches into the final settled transition', () => {
+    const events = [
+      voteEvent('vote-first-a', 'alice@c.us', ['option-a'], '2026-08-01T10:01:00.000Z'),
+      voteEvent('vote-first-b', 'alice@c.us', ['option-b'], '2026-08-01T10:01:10.000Z'),
+      voteEvent('vote-first-final', 'alice@c.us', ['option-a'], '2026-08-01T10:01:20.000Z'),
+      voteEvent('vote-return-b', 'alice@c.us', ['option-b'], '2026-08-01T10:02:00.000Z'),
+      voteEvent('vote-return-clear', 'alice@c.us', [], '2026-08-01T10:02:10.000Z', true),
+      voteEvent('vote-return-a', 'alice@c.us', ['option-a'], '2026-08-01T10:02:20.000Z'),
+      voteEvent('vote-change-b', 'alice@c.us', ['option-b'], '2026-08-01T10:03:00.000Z'),
+      voteEvent('vote-replace-clear', 'alice@c.us', [], '2026-08-01T10:04:00.000Z', true),
+      voteEvent('vote-replace-a', 'alice@c.us', ['option-a'], '2026-08-01T10:04:10.000Z'),
+      voteEvent('vote-standalone-clear', 'alice@c.us', [], '2026-08-01T10:05:00.000Z', true)
+    ];
+    const archived = pollMessage(
+      events,
+      pollStateAt(events, new Date('2026-08-01T10:05:01.000Z'))
+    );
+
+    const transcript = buildChatArchiveTranscript([archived]);
+    const renderedEvents = transcript.messages
+      .filter((message) => message.kind === 'object-state-event');
+
+    expect(archived.objectStateEvents).toHaveLength(10);
+    expect(renderedEvents.map((message) => message.id)).toEqual([
+      'vote-first-final',
+      'vote-change-b',
+      'vote-replace-a',
+      'vote-standalone-clear'
+    ]);
+    expect(renderedEvents.map((message) => ({
+      text: message.text,
+      transition: message.objectStateEvent?.pollTransition
+    }))).toEqual([
+      { text: 'option-a', transition: 'voted' },
+      { text: 'option-b', transition: 'changed' },
+      { text: 'option-a', transition: 'changed' },
+      { text: '', transition: 'cleared' }
+    ]);
+  });
+
+  it('settles poll bursts only from revisions visible at the transcript cutoff', () => {
+    const events = [
+      voteEvent('vote-visible', 'alice@c.us', ['option-a'], '2026-08-01T10:01:00.000Z'),
+      voteEvent('vote-after-cutoff', 'alice@c.us', ['option-b'], '2026-08-01T10:01:20.000Z')
+    ];
+    const archived = pollMessage(
+      events,
+      pollStateAt(events, new Date('2026-08-01T10:02:00.000Z'))
+    );
+
+    expect(buildChatArchiveTranscript([archived], {
+      until: new Date('2026-08-01T10:01:15.000Z')
+    }).messages.map((message) => message.id)).toEqual([
+      'poll-1',
+      'vote-visible'
+    ]);
+    expect(buildChatArchiveTranscript([archived]).messages.map((message) => message.id)).toEqual([
+      'poll-1',
+      'vote-after-cutoff'
+    ]);
+  });
+
   it('applies transcript windows to reaction-like state events without requiring the original poll in range', () => {
     const events = [
       voteEvent('vote-before', 'alice@c.us', ['option-a'], '2026-08-01T10:01:00.000Z'),

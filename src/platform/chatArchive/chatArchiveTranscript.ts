@@ -82,6 +82,8 @@ export interface ChatArchiveTranscriptIdentity {
   avatarDataUrl?: string | undefined;
 }
 
+export const CHAT_ARCHIVE_POLL_VOTE_HYSTERESIS_MS = 30_000;
+
 export function buildChatArchiveTranscript(
   messages: ChatArchiveSearchResult[],
   options: {
@@ -139,8 +141,10 @@ export function buildChatArchiveTranscript(
     const hidePollVoters = archivedMessage.objectView?.kind === 'poll'
       && archivedMessage.objectView.hideParticipantName;
     const latestPollVoteByActor = new Map<string, ChatArchiveObjectStateEvent>();
-    const objectStateEvents = [...(message.objectStateEvents ?? [])]
-      .sort(compareArchivedStateEvents)
+    const objectStateEvents = coalescePollVoteBursts(
+      [...(message.objectStateEvents ?? [])].sort(compareArchivedStateEvents),
+      options.until
+    )
       .flatMap((event): ChatArchiveTranscriptMessage[] => {
         const pollTransition = pollVoteTransition(event, latestPollVoteByActor);
         if (event.eventKind === 'POLL_VOTE' && event.actorWid) {
@@ -202,6 +206,59 @@ export function buildChatArchiveTranscript(
       || left.id.localeCompare(right.id)
     )
   };
+}
+
+function coalescePollVoteBursts(
+  events: readonly ChatArchiveObjectStateEvent[],
+  until: Date | undefined
+): ChatArchiveObjectStateEvent[] {
+  const visibleAtCutoff = until
+    ? events.filter((event) => event.occurredAt < until)
+    : [...events];
+  const passthrough: ChatArchiveObjectStateEvent[] = [];
+  const pollVotesByActor = new Map<string, ChatArchiveObjectStateEvent[]>();
+
+  for (const event of visibleAtCutoff) {
+    if (event.eventKind !== 'POLL_VOTE' || event.payload.kind !== 'poll_vote' || !event.actorWid) {
+      passthrough.push(event);
+      continue;
+    }
+    const actorKey = archiveObjectStateActorKey(event);
+    const actorEvents = pollVotesByActor.get(actorKey) ?? [];
+    actorEvents.push(event);
+    pollVotesByActor.set(actorKey, actorEvents);
+  }
+
+  const settledPollVotes: ChatArchiveObjectStateEvent[] = [];
+  for (const actorEvents of pollVotesByActor.values()) {
+    let previousState: ChatArchiveObjectStateEvent | undefined;
+    let burstFinal: ChatArchiveObjectStateEvent | undefined;
+
+    const settleBurst = (): void => {
+      if (!burstFinal) {
+        return;
+      }
+      if (!samePollVoteState(previousState, burstFinal)) {
+        settledPollVotes.push(burstFinal);
+      }
+      previousState = burstFinal;
+      burstFinal = undefined;
+    };
+
+    for (const event of actorEvents) {
+      if (
+        burstFinal
+        && event.occurredAt.getTime() - burstFinal.occurredAt.getTime()
+          > CHAT_ARCHIVE_POLL_VOTE_HYSTERESIS_MS
+      ) {
+        settleBurst();
+      }
+      burstFinal = event;
+    }
+    settleBurst();
+  }
+
+  return [...passthrough, ...settledPollVotes].sort(compareArchivedStateEvents);
 }
 
 function timestampInTranscriptWindow(
@@ -425,6 +482,29 @@ function samePollSelections(
   const rightKeys = right.selectedOptions.map(selectionKey).sort();
   return leftKeys.length === rightKeys.length
     && leftKeys.every((key, index) => key === rightKeys[index]);
+}
+
+function samePollVoteState(
+  left: ChatArchiveObjectStateEvent | undefined,
+  right: ChatArchiveObjectStateEvent
+): boolean {
+  const leftSelections = activePollVoteSelections(left);
+  const rightSelections = activePollVoteSelections(right);
+  return leftSelections && rightSelections
+    ? samePollSelections(leftSelections, rightSelections)
+    : leftSelections === rightSelections;
+}
+
+function activePollVoteSelections(
+  event: ChatArchiveObjectStateEvent | undefined
+): PollVoteStateEventPayload | undefined {
+  return event
+    && event.eventKind === 'POLL_VOTE'
+    && event.payload.kind === 'poll_vote'
+    && !event.removed
+    && event.payload.selectedOptions.length > 0
+    ? event.payload
+    : undefined;
 }
 
 export function transcriptIdentity(
