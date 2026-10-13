@@ -1,6 +1,7 @@
 import { EnrollmentStatus, ManagementMode, Prisma, ScopeKind, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 import type { CommunityLinkedGroup, GroupCapabilities, GroupMetadataSnapshot, GroupParticipant, KnownGroup, TransportAdapter } from '../../transport/transportTypes';
+import { isTransportGroupNotFoundError } from '../../transport/transportErrors';
 import { IdentityAccessService } from '../authz/accessPlanes';
 import { IdentityAddressService } from '../../identity/identityAddressService';
 import type { AuditLogger } from '../../audit/auditLog';
@@ -1009,6 +1010,37 @@ export class GroupManager {
     return result.count;
   }
 
+  async markLeftFromAuthoritativeAbsence(chatId: string): Promise<number> {
+    const group = await this.db.groupRegistry.findUnique({
+      where: this.groupChatWhere(chatId),
+      select: { id: true, chatId: true, displayName: true, enrollmentStatus: true }
+    });
+    if (!group || group.enrollmentStatus !== EnrollmentStatus.ENROLLED) return 0;
+    const result = await this.db.groupRegistry.updateMany({
+      where: {
+        id: group.id,
+        runtimeBindingId: this.runtimeBindingId,
+        enrollmentStatus: EnrollmentStatus.ENROLLED
+      },
+      data: { enrollmentStatus: EnrollmentStatus.LEFT }
+    });
+    if (result.count > 0) {
+      await this.audit.record({
+        groupId: group.id,
+        action: 'group.authoritative_absence.reconciled',
+        targetJson: {
+          runtimeBindingId: this.runtimeBindingId,
+          chatId: group.chatId,
+          displayName: group.displayName,
+          previousStatus: group.enrollmentStatus,
+          newStatus: EnrollmentStatus.LEFT,
+          retainedForArchiveLineage: true
+        }
+      });
+    }
+    return result.count;
+  }
+
   async deleteFromManagement(chatId: string, reason: string): Promise<boolean> {
     const group = await this.db.groupRegistry.findUnique({
       where: this.groupChatWhere(chatId),
@@ -1095,6 +1127,10 @@ export class GroupManager {
       try {
         participantCount += await this.syncCurrentGroupMembers(group.chatId, transport);
       } catch (error) {
+        if (isTransportGroupNotFoundError(error)) {
+          await this.markLeftFromAuthoritativeAbsence(group.chatId);
+          continue;
+        }
         failures.push({ chatId: group.chatId, displayName: group.displayName, error: error instanceof Error ? error.message : String(error) });
       }
     }

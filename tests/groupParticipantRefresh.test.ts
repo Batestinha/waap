@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GroupManager } from '../src/platform/governance/groups/groupManager';
 import { IdentityAccessService } from '../src/platform/governance/authz/accessPlanes';
 import { IdentityAddressService } from '../src/platform/identity/identityAddressService';
+import { TransportGroupNotFoundError } from '../src/platform/transport/transportErrors';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -18,6 +19,24 @@ describe('managed group participant refresh', () => {
     const result = await groups.syncEnrolledGroupMembers({} as never);
     expect(sync).toHaveBeenCalledTimes(2);
     expect(result).toMatchObject({ groupCount: 2, participantCount: 51, failures: [{ chatId: 'community@g.us' }] });
+  });
+
+  it('retires an authoritatively absent enrolled group and continues the refresh', async () => {
+    const groups = new GroupManager({} as never, {} as never, 'account', 'binding');
+    vi.spyOn(groups, 'listGroups').mockResolvedValue({ ok: true, groups: [
+      { chatId: 'retired@g.us', displayName: 'Retired' },
+      { chatId: 'principal@g.us', displayName: 'Principal' }
+    ] } as never);
+    vi.spyOn(groups, 'syncCurrentGroupMembers')
+      .mockRejectedValueOnce(new TransportGroupNotFoundError())
+      .mockResolvedValueOnce(51);
+    const retire = vi.spyOn(groups, 'markLeftFromAuthoritativeAbsence').mockResolvedValue(1);
+    await expect(groups.syncEnrolledGroupMembers({} as never)).resolves.toEqual({
+      groupCount: 2,
+      participantCount: 51,
+      failures: []
+    });
+    expect(retire).toHaveBeenCalledWith('retired@g.us');
   });
 
   it('supplies the live identity source when syncing group membership', async () => {

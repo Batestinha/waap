@@ -619,6 +619,7 @@ async function main(): Promise<void> {
       return transport.getGroupParticipantSnapshot(groupWid, { requiredProviderId: 'whatsmeow', signal: AbortSignal.timeout(20_000) });
     },
     identity: wid => identityAddresses.resolveStableIdentity(wid),
+    onGroupAbsent: groupWid => groupManager.markLeftFromAuthoritativeAbsence(groupWid).then(() => undefined),
   });
   const knownAccounts = new KnownAccountService(prisma, undefined, undefined, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const privateManagedTargetResolver = new PrivateManagedTargetResolver(

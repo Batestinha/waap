@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createFreshScopeMembershipReader } from '../src/platform/governance/authz/freshScopeMembership';
+import { TransportGroupNotFoundError } from '../src/platform/transport/transportErrors';
 
 describe('authoritative scope membership', () => {
   it('deduplicates live WhatsApp identities and concurrent reads without retaining stale cache', async () => {
@@ -18,5 +19,21 @@ describe('authoritative scope membership', () => {
     await expect(read('scope')).rejects.toThrow(/membership/);
     snapshot.mockRejectedValueOnce(new Error('transport offline'));
     await expect(read('scope')).rejects.toThrow('transport offline');
+  });
+  it('retires an authoritatively absent group and keeps fresh membership from live groups', async () => {
+    const onGroupAbsent = vi.fn(async () => undefined);
+    const snapshot = vi.fn(async (groupWid: string) => {
+      if (groupWid === 'retired@g.us') throw new TransportGroupNotFoundError();
+      return { providerId: 'whatsmeow' as const, observedAt: new Date(), botWid: 'bot@lid',
+        participants: [{ wid: 'member@lid', isAdmin: false, isSuperAdmin: false }] };
+    });
+    const read = createFreshScopeMembershipReader({
+      groups: async () => [{ groupWid: 'retired@g.us' }, { groupWid: 'live@g.us' }],
+      snapshot,
+      identity: async () => ({ identityId: 'member' }),
+      onGroupAbsent
+    });
+    await expect(read('scope')).resolves.toEqual(['member']);
+    expect(onGroupAbsent).toHaveBeenCalledWith('retired@g.us');
   });
 });
