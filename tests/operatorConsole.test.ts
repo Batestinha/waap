@@ -4,6 +4,7 @@ import path from 'node:path';
 import { ScopeKind } from '@prisma/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { officialPluginInstallation } from './officialPluginInstallationsFixture';
+import { resolveLocalizedTextTree } from '../packages/plugin-sdk/src/configuration';
 import {
   assertAllowedBind,
   loadOperatorConsoleConfig,
@@ -1234,8 +1235,20 @@ describe('operator console', () => {
       },
       pluginInstance: {
         findUnique: vi.fn(async () => pluginInstance),
+        create: vi.fn(async (input) => {
+          pluginInstance = { id: 'fixture-plugin-instance', configJson: input.data.configJson,
+            enabled: input.data.enabled, updatedAt: new Date('2026-07-01T00:00:00.000Z') };
+          return pluginInstance;
+        }),
+        updateMany: vi.fn(async (input) => {
+          const current = pluginInstance as { id: string; updatedAt: Date; configJson: unknown } | undefined;
+          if (!current || current.id !== input.where.id || current.updatedAt.getTime() !== input.where.updatedAt.getTime()) return { count: 0 };
+          pluginInstance = { ...current, configJson: input.data.configJson, updatedAt: new Date(current.updatedAt.getTime() + 1) };
+          return { count: 1 };
+        }),
         upsert: vi.fn(async (input) => {
           pluginInstance = {
+            id: 'fixture-plugin-instance',
             configJson: input.create.configJson,
             enabled: input.create.enabled,
             updatedAt: new Date('2026-07-01T00:00:00.000Z')
@@ -1307,8 +1320,9 @@ describe('operator console', () => {
     });
 
     const expectedProfile = eventProfiles[0]!;
-    expect(response.effectiveValue).toEqual([{
+    expect(resolveLocalizedTextTree(response.effectiveValue, 'en')).toEqual([{
       ...expectedProfile,
+      textVersion: 1,
       startTimeAgreement: {
         enabled: false,
         voterDisclosure: 'named',
@@ -1327,8 +1341,7 @@ describe('operator console', () => {
       calendar: {
         ...expectedProfile.calendar,
         hint: {
-          sendOnPollPublished: false,
-          sendOnUnplannedCreated: false,
+          enabled: false,
           template: DEFAULT_EVENT_CALENDAR_HINT_TEMPLATE
         }
       },
@@ -1344,8 +1357,8 @@ describe('operator console', () => {
       where: { action: 'events.create.night-climb' },
       create: expect.objectContaining({ action: 'events.create.night-climb' })
     }));
-    expect(db.pluginInstance.upsert).toHaveBeenCalledWith(expect.objectContaining({
-      create: expect.objectContaining({
+    expect(db.pluginInstance.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
         configJson: expect.objectContaining({
           eventProfiles: [expect.objectContaining({ permissionSuffix: 'night-climb' })]
         })
@@ -1361,7 +1374,19 @@ describe('operator console', () => {
 
     finishFirstRecovery?.();
     await vi.waitFor(() => expect(runPluginConfigurationAction).toHaveBeenCalledTimes(2));
-  });
+    const fieldEdit = { runtimeBindingId: 'runtime-1', scopeId: 'scope-1', fieldPath: [0, 'label', '$text', 'en'], expectedValue: 'Night Climb Updated', value: 'Saved field edit' };
+    await service.patchControl('plugin.official.community-events.eventProfiles', fieldEdit);
+    await expect(service.patchControl('plugin.official.community-events.eventProfiles', { ...fieldEdit, value: 'Stale edit' })).rejects.toThrow('edited elsewhere');
+    await expect(service.patchControl('plugin.official.community-events.eventProfiles', { ...fieldEdit, fieldPath: ['__proto__', 'polluted'] })).rejects.toThrow();
+    const labels = (pluginInstance as { configJson: { eventProfiles: Array<{ label: { $text: Record<string, string> } }> } }).configJson.eventProfiles[0]!.label.$text;
+    expect(labels.en).toBe('Saved field edit');
+    expect(labels['pt-PT']).toBe('Night Climb Updated');
+    pluginInstance = undefined;
+    const initial = await service.controlValue('plugin.official.community-events.eventProfiles', { runtimeBindingId: 'runtime-1', scopeId: 'scope-1' });
+    const initialLabel = (initial.effectiveValue as Array<{ label: { $text: Record<string, string> } }>)[0]!.label.$text.en;
+    await service.patchControl('plugin.official.community-events.eventProfiles', { ...fieldEdit, expectedValue: initialLabel, value: 'First saved label' });
+    expect((pluginInstance as unknown as { configJson: { eventProfiles: Array<{ label: { $text: Record<string, string> } }> } }).configJson.eventProfiles[0]!.label.$text.en).toBe('First saved label');
+  }, 30_000);
 
   it('serves container runtime account bot state from runtime metadata', async () => {
     const repoRoot = makeTempDir();
@@ -3691,7 +3716,7 @@ describe('operator console', () => {
     expect(builderHost).not.toContain('key={`${index}-${option.id}`}');
     expect(builderHost).toContain("draftId: uniqueDraftId(props.options, 'option-card', 'draftId')");
     expect(builderHost).toContain('Calendar export');
-    expect(builderHost).toContain('Generate calendar');
+    expect(builderHost).toContain('Add calendar');
     expect(builderHost).toContain('calendarId');
     expect(builderHost).toContain('Publish a scoped subscription feed for event subscribers.');
     expect(builderHost).toContain('Calendar title template');
@@ -3723,9 +3748,9 @@ describe('operator console', () => {
     expect(builderHost).toContain('builderHasFocus() || profileDraftHasLocalChanges()');
     expect(builderHost).toContain('calendarDraftHasLocalChanges()');
     expect(builderHost).toContain('{ reloadControls: false }');
-    expect(builderHost).toContain('Calendar changes have not been saved');
-    expect(builderHost).toContain('onBlur={(event) => void saveCalendarResource({ label: event.target.value })}');
-    expect(builderHost).toContain('disabled={savingCalendar} onChange={(event) => void saveCalendarResource({ enabled: event.target.checked })}');
+    expect(builderHost).toContain('Calendar draft kept');
+    expect(builderHost).toContain('Edit calendar names and other wording in Messages.');
+    expect(builderHost).toContain('official.community-events.calendars.v1');
     expect(scopesPage).toContain('throw error;');
     expect(builderHost).toContain('onBlur={(event) => void props.onCalendarSaved');
     expect(builderHost).toContain('adoptionSelectOptions');
@@ -6287,6 +6312,7 @@ function sessionProjectionFetch(config: ReturnType<typeof loadOperatorConsoleCon
       applicationKey: 'operator-console',
       origin,
       topomareUserId: config.ownerTopomareUserId,
+      authorizationKind: 'owner',
       accountStatus: 'ACTIVE',
       permissions: { launch: true, full: true }
     }), {

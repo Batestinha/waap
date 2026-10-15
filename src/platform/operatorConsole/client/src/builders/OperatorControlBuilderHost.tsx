@@ -1,3 +1,6 @@
+import { Link, useLocation } from 'react-router-dom';
+import { ConfiguredMessagesBuilder, type TextEditorCapabilities } from './ConfiguredMessagesBuilder';
+import { preserveLocalizedTextTree, resolveLocalizedTextTree } from '../../../../../../packages/plugin-sdk/src/configuration';
 import { validateValueTemplate, renderValueTemplate, previewTemplateFragment, type TemplateConditionVariable, type TemplateMentionCapabilities } from '../../../../../../packages/plugin-sdk/src/templates';
 import { TemplateMentionScopeContext, TemplateBuilderCapabilitiesContext } from '../components/TemplateMentionEditor';
 import type { CSSProperties, ReactElement, ReactNode } from 'react';
@@ -14,7 +17,7 @@ import { createLatestAsyncQueue, createStructuralMutationBarrier } from '../app/
 import { useOperatorDraftActivity } from '../app/editActivity';
 import { AsyncBoundary } from '../components/AsyncState';
 import { permissionAccessRows } from './permissionAccessState';
-import { BuilderItemCard, BuilderItemList, BuilderSection, BuilderTokenTemplateInput, GuidedBuilder, type BuilderTemplateVariable } from '../components/GuidedBuilder';
+import { TextSettingsLinkContext, BuilderItemCard, BuilderItemList, BuilderSection, BuilderTokenTemplateInput, GuidedBuilder, type BuilderTemplateVariable } from '../components/GuidedBuilder';
 import { SchemaForm, StringListInput, type StringListInputOption } from '../components/SchemaForm';
 import { StatusTag } from '../components/StatusTag';
 import { WorkflowProgramBuilder, type WorkflowBuilderAction } from './WorkflowProgramBuilder';
@@ -295,17 +298,47 @@ interface PollPresetSaveRequest {
   successMessage: string;
 }
 
-registerOperatorControlBuilder('official.community-events.event-profiles.v1', (props) => (
-  <OfficialEventsProfileBuilder
-    control={props.control}
-    config={props.config}
-    scopeId={builderContextValue(props.context, 'scopeId')}
-    runtimeBindingId={builderContextValue(props.context, 'runtimeBindingId')}
-    refreshKey={props.refreshKey}
-    onAuthLost={props.onAuthLost}
-    onSaved={props.onConfigSaved}
-  />
-));
+registerOperatorControlBuilder('official.community-events.messages.v1', props => <ConfiguredMessagesBuilder {...props} textCapabilities={eventTextEditorCapabilities} />);
+
+function eventTextEditorCapabilities(raw: JsonRecord | undefined, path: Array<string | number>): TextEditorCapabilities {
+  if (path[0] === 'subgroupSuggestionConversion') return { variables: [{ token: 'creatorDisplayName', label: 'Suggestion creator', sampleValue: 'Ana' }],
+    dialect: 'conditional-values-v2', mentions: { ...EVENT_BODY_MENTIONS, all: false }, activation: 'when-used', maxLength: 1000 };
+  if (!raw || path[2] === 'label' || path.includes('responseClasses')) return { variables: [], dialect: 'token-substitution-v1' };
+  const profile = eventProfileDraftFromRecord(asRecord(resolveLocalizedTextTree(raw, 'en')));
+  const part = path[2];
+  let variables = eventsTemplateVariables(profile);
+  let mentions: TemplateMentionCapabilities | undefined;
+  let activation: 'always' | 'when-used' = 'always';
+  if (part === 'questions') {
+    variables = eventQuestionTemplateVariables(profile.questions.slice(0, Number(path[3])));
+    activation = 'when-used';
+    if (path[4] === 'prompt' && profile.questions[Number(path[3])]?.type !== 'choice') mentions = EVENT_BODY_MENTIONS;
+  } else if (part === 'optionalPromptSuffix') {
+    variables = eventOptionalPromptTemplateVariables(profile.questions); activation = 'when-used';
+    if (!profile.questions.some(question => question.type === 'choice' && !question.required)) mentions = EVENT_BODY_MENTIONS;
+  } else if (part === 'eventGroupHint') { variables.push(...EVENTS_GROUP_HINT_TEMPLATE_TOKENS); mentions = EVENT_BODY_MENTIONS; }
+  else if (part === 'eventEditAnnouncement') { variables.push(...EVENTS_EDIT_ANNOUNCEMENT_TEMPLATE_TOKENS); mentions = EVENT_BODY_MENTIONS; }
+  else if (part === 'weather') { variables.push(...EVENTS_WEATHER_TEMPLATE_TOKENS); mentions = EVENT_BODY_MENTIONS; }
+  else if (part === 'calendar' && path[3] === 'hint') { variables.push(...EVENTS_CALENDAR_HINT_TEMPLATE_TOKENS); mentions = EVENT_BODY_MENTIONS; }
+  else if (part === 'poll' && path[3] === 'options') activation = 'when-used';
+  return { variables: typedEventFields(variables), dialect: 'conditional-values-v2', mentions, activation };
+}
+
+registerOperatorControlBuilder('official.community-events.calendars.v1', props => <OfficialEventsCalendarBuilder {...props} />);
+
+registerOperatorControlBuilder('official.community-events.event-profiles.v1', props => <EventsProfileSettings {...props} />);
+
+function EventsProfileSettings(props: OperatorControlBuilderProps) {
+  const location = useLocation();
+  const params = new URLSearchParams(location.search); params.set('section', 'Messages');
+  const config = asRecord(resolveLocalizedTextTree(props.config, 'en'));
+  return <TextSettingsLinkContext.Provider value={`${location.pathname}?${params}`}>
+    <OfficialEventsProfileBuilder control={props.control} config={config}
+      scopeId={builderContextValue(props.context, 'scopeId')} runtimeBindingId={builderContextValue(props.context, 'runtimeBindingId')}
+      refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}
+      onSaved={(next, message, options) => props.onConfigSaved(asRecord(preserveLocalizedTextTree(next, props.config)), message, options)} />
+  </TextSettingsLinkContext.Provider>;
+}
 
 registerOperatorControlBuilder('official.poll-assistant.creation-presets.v1', (props) => (
   <PollAssistantCreationPresetsBuilder {...props} />
@@ -2043,17 +2076,7 @@ function EventsProfileCalendarSubscription(props: {
                   </label>
                   <label className="events-field">
                     <span>Published feed label</span>
-                    <Input
-                      disabled={!props.calendar.publication.enabled}
-                      placeholder={props.calendar.label}
-                      value={props.calendar.publication.label}
-                      onChange={(event) => props.onCalendarChanged({
-                        publication: { ...props.calendar.publication, label: event.target.value }
-                      })}
-                      onBlur={(event) => void props.onCalendarSaved({
-                        publication: { ...props.calendar.publication, label: event.target.value }
-                      })}
-                    />
+                    <Input disabled value={props.calendar.publication.label || props.calendar.label} addonAfter="Messages" />
                   </label>
                 </div>
                 <Descriptions bordered size="small" column={1}>
@@ -3499,6 +3522,48 @@ function builderEndpoint(control: ControlValueResponse, key: string, params: Rec
   );
 }
 
+function OfficialEventsCalendarBuilder(props: OperatorControlBuilderProps): ReactElement {
+  const { message } = App.useApp();
+  const initial = eventCalendarDrafts(asRecord(resolveLocalizedTextTree(props.config, 'en')));
+  const [rows, setRows] = useState(initial);
+  const [selectedId, setSelectedId] = useState(initial[0]?.id ?? '');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const selected = rows.find(row => row.id === selectedId) ?? rows[0];
+  const update = (patch: Partial<EventCalendarDraft>) => setRows(current => current.map(row => row.id === selected?.id ? { ...row, ...patch } : row));
+  const saveRows = async (nextRows: EventCalendarDraft[]) => {
+    setSaving(true);
+    try {
+      await props.onConfigSaved(asRecord(preserveLocalizedTextTree({ ...props.config, calendars: nextRows.map(eventCalendarRecordFromDraft) }, props.config)), '', { reloadControls: false, changedConfigPaths: ['calendars'] });
+      setError('');
+    } catch (reason) { setError(errorMessage(reason)); throw reason; }
+    finally { setSaving(false); }
+  };
+  const save = async (patch: Partial<EventCalendarDraft> = {}) => {
+    const next = rows.map(row => row.id === selected?.id ? { ...row, ...patch } : row);
+    setRows(next); await saveRows(next);
+  };
+  return <Space direction="vertical" size="large" className="full-width">
+    <Space wrap>
+      <Select aria-label="Calendar" showSearch optionFilterProp="label" value={selected?.id ?? ''} style={{ minWidth: 280 }} onChange={(value: string) => setSelectedId(value)}
+        options={rows.map(row => ({ value: row.id, label: `${row.label} · ${row.id}` }))} />
+      <Button icon={<Plus size={15} />} onClick={() => {
+        const row = defaultEventCalendarDraft(uniqueCalendarId(rows, 'calendar'), 'Calendar');
+        const next = [...rows, row]; setRows(next); setSelectedId(row.id); void saveRows(next).catch(reason => message.error(errorMessage(reason)));
+      }}>Add calendar</Button>
+    </Space>
+    {selected ? <>
+      <Checkbox checked={selected.enabled} onChange={event => void save({ enabled: event.target.checked }).catch(() => {})}>Enabled</Checkbox>
+      <Typography.Text type="secondary">Edit calendar names and other wording in Messages. Profiles reference this calendar by its ID.</Typography.Text>
+      <label className="events-field"><span>Directory</span><Input value={selected.directory} onChange={event => update({ directory: event.target.value })} onBlur={() => void save().catch(() => {})} /></label>
+      <EventsProfileCalendarSubscription control={props.control} calendar={selected}
+        scopeId={builderContextValue(props.context, 'scopeId')} calendarId={selected.id} runtimeBindingId={builderContextValue(props.context, 'runtimeBindingId')}
+        refreshKey={props.refreshKey} savingCalendar={saving} onAuthLost={props.onAuthLost} onCalendarChanged={update} onCalendarSaved={save} />
+    </> : null}
+    {error ? <Alert type="error" message="Calendar draft kept" description={error} action={<Button onClick={() => void save().catch(() => {})}>Retry</Button>} /> : null}
+  </Space>;
+}
+
 function OfficialEventsProfileBuilder(props: {
   control: ControlValueResponse;
   config: JsonRecord;
@@ -4031,11 +4096,11 @@ function OfficialEventsProfileBuilder(props: {
             <div className="page-grid two-column">
               <label className="events-field">
                 <span>Profile ID</span>
-                <Input value={draft.id} onChange={(event) => setDraft((current) => ({ ...current, id: event.target.value }))} />
+                <Input value={draft.id} disabled title="Stable identifier; edit its wording in Messages." />
               </label>
               <label className="events-field">
                 <span>Label</span>
-                <Input value={draft.label} onChange={(event) => setDraft((current) => ({ ...current, label: event.target.value }))} />
+                <Input value={draft.label} disabled addonAfter="Messages" />
               </label>
               <div className="events-field events-permission-field">
                 <span>Permission suffix</span>
@@ -4393,32 +4458,7 @@ function OfficialEventsProfileBuilder(props: {
                     onChange={(value) => updateCalendar({ calendarId: value ?? '' })}
                   />
                 </label>
-                <Space align="end" wrap>
-                  <Button icon={<Plus size={15} />} onClick={() => void generateCalendar()}>Generate calendar</Button>
-                  {selectedCalendar ? (
-                    <Checkbox checked={selectedCalendar.enabled} disabled={savingCalendar} onChange={(event) => void saveCalendarResource({ enabled: event.target.checked })}>Enabled</Checkbox>
-                  ) : null}
-                </Space>
-                {selectedCalendar ? (
-                  <>
-                    <label className="events-field">
-                      <span>Calendar label</span>
-                      <Input
-                        value={selectedCalendar.label}
-                        onChange={(event) => updateCalendarResource({ label: event.target.value })}
-                        onBlur={(event) => void saveCalendarResource({ label: event.target.value })}
-                      />
-                    </label>
-                    <label className="events-field">
-                      <span>Calendar directory</span>
-                      <Input
-                        value={selectedCalendar.directory}
-                        onChange={(event) => updateCalendarResource({ directory: event.target.value })}
-                        onBlur={(event) => void saveCalendarResource({ directory: event.target.value })}
-                      />
-                    </label>
-                  </>
-                ) : null}
+                <Typography.Text type="secondary">Manage exports in Calendars. Edit wording in Messages.</Typography.Text>
                 <label className="events-field">
                   <span>Calendar ID</span>
                   <Input disabled value={selectedCalendar?.id ?? 'No calendar selected'} />
@@ -4447,27 +4487,6 @@ function OfficialEventsProfileBuilder(props: {
                 value={draft.calendar.hint}
                 onChange={(hint) => updateCalendar({ hint })}
               />
-              {selectedCalendar ? (
-                <EventsProfileCalendarSubscription
-                  control={props.control}
-                  calendar={selectedCalendar}
-                  scopeId={props.scopeId}
-                  calendarId={selectedCalendar.id}
-                  runtimeBindingId={props.runtimeBindingId}
-                  refreshKey={props.refreshKey}
-                  savingCalendar={savingCalendar}
-                  onAuthLost={props.onAuthLost}
-                  onCalendarChanged={updateCalendarResource}
-                  onCalendarSaved={saveCalendarResource}
-                />
-              ) : (
-                <Alert type="info" showIcon message="Select or generate a calendar export for this profile." />
-              )}
-              {calendarSaveError ? (
-                <Alert type="warning" showIcon message="Calendar changes have not been saved" description={calendarSaveError} />
-              ) : savingCalendar ? (
-                <Typography.Text type="secondary">Saving calendar changes...</Typography.Text>
-              ) : null}
             </BuilderSection>
 
             <BuilderSection
@@ -4823,7 +4842,7 @@ function EventsQuestionChoiceBuilder(props: {
         <div className="events-choice-grid" key={index}>
           <label className="events-field">
             <span>Choice ID</span>
-            <Input value={choice.id} onChange={(event) => update(index, { id: event.target.value })} />
+            <Input value={choice.id} disabled title="Stable identifier; edit its wording in Messages." />
           </label>
           <BuilderTokenTemplateInput
             label="Choice label"
@@ -4882,11 +4901,11 @@ function EventsResponseClassBuilder(props: {
             <div className="guided-builder-grid events-row-grid">
               <label className="events-field">
                 <span>ID</span>
-                <Input value={responseClass.id} onChange={(event) => update(index, { id: event.target.value })} />
+                <Input value={responseClass.id} disabled title="Stable identifier; edit its wording in Messages." />
               </label>
               <label className="events-field">
                 <span>Label</span>
-                <Input value={responseClass.label} onChange={(event) => update(index, { label: event.target.value })} />
+                <Input value={responseClass.label} disabled addonAfter="Messages" />
               </label>
               <Checkbox checked={responseClass.includeInEventGroup} onChange={(event) => update(index, { includeInEventGroup: event.target.checked })}>Event group</Checkbox>
               <Checkbox checked={responseClass.includeInAttendanceCount} onChange={(event) => update(index, { includeInAttendanceCount: event.target.checked })}>Attendance count</Checkbox>
@@ -4937,7 +4956,7 @@ function EventsOptionBuilder(props: {
               <div className="guided-builder-grid events-row-grid">
                 <label className="events-field">
                   <span>ID</span>
-                  <Input value={option.id} onChange={(event) => update(index, { id: event.target.value })} />
+                  <Input value={option.id} disabled title="Stable identifier; edit its wording in Messages." />
                 </label>
                 <BuilderTokenTemplateInput
                   label="Label"

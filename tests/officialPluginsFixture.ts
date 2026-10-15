@@ -1,8 +1,9 @@
 // Pinned external source is prepared only for development/CI by npm run test:fixtures.
-import { BUNDLED_OFFICIAL_PLUGINS, BUNDLED_OFFICIAL_PLUGIN_CONTROLS } from '../src/plugins/official';
+import { readFileSync } from 'node:fs';
+import { BUNDLED_OFFICIAL_PLUGINS, BUNDLED_OFFICIAL_PLUGIN_CONTROLS, OFFICIAL_PLUGIN_INTERNAL_CONFIG_PATHS as bundledInternalPaths } from '../src/plugins/official';
 import { defineOfficialPlugins } from '../src/plugins/official/languageCatalog';
 import { registerPluginConfigControls } from '../src/platform/pluginRuntime/runtime/pluginConfigControls';
-export { BUNDLED_OFFICIAL_PLUGINS, OFFICIAL_PLUGIN_INTERNAL_CONFIG_PATHS } from '../src/plugins/official';
+export { BUNDLED_OFFICIAL_PLUGINS } from '../src/plugins/official';
 import { addressBookSyncPlugin } from '../.cache/official-plugin-tests/address-book-sync/src';
 import { addressBookSyncControls } from '../.cache/official-plugin-tests/address-book-sync/src/controls';
 import { sendGroupHistoryPlugin } from '../.cache/official-plugin-tests/send-group-history/src';
@@ -51,3 +52,8 @@ export const OFFICIAL_CATALOG_PLUGIN_CONTROLS = [
 export const OFFICIAL_PLUGINS = [...BUNDLED_OFFICIAL_PLUGINS, ...OFFICIAL_CATALOG_PLUGINS];
 export const OFFICIAL_PLUGIN_CONTROLS = [...BUNDLED_OFFICIAL_PLUGIN_CONTROLS, ...OFFICIAL_CATALOG_PLUGIN_CONTROLS];
 for (const plugin of OFFICIAL_CATALOG_PLUGINS) registerPluginConfigControls(plugin.manifest, OFFICIAL_CATALOG_PLUGIN_CONTROLS);
+
+export const OFFICIAL_PLUGIN_INTERNAL_CONFIG_PATHS = [...new Map([...bundledInternalPaths, ...OFFICIAL_CATALOG_PLUGINS.flatMap(plugin => {
+  const metadata = JSON.parse(readFileSync(`.cache/official-plugin-tests/${plugin.manifest.pluginId.replace(/^official\./, '')}/wa-plugin.json`, 'utf8'));
+  return (metadata.operatorConsole.internalConfigPaths ?? []).map((entry: { path: string; reason: string }) => ({ pluginId: plugin.manifest.pluginId, ...entry }));
+})].map(entry => [`${entry.pluginId}:${entry.path}`, entry])).values()];

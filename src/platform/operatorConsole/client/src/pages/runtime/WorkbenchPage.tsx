@@ -1,4 +1,5 @@
 import type { ReactElement } from 'react';
+import { PluginSettingsWorkspace } from './PluginSettingsWorkspace';
 import { Alert, Card, Space } from 'antd';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
@@ -30,6 +31,11 @@ interface WorkbenchOptions {
 }
 
 export function WorkbenchPage(props: RoutedPageProps): ReactElement {
+  if (Array.isArray(asRecord(props.page.rendererOptions).settingsSections)) return <PluginSettingsWorkspace {...props} />;
+  return <ResourceWorkbenchPage {...props} />;
+}
+
+function ResourceWorkbenchPage(props: RoutedPageProps): ReactElement {
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
   const requiresRuntime = props.page.runtimeContext === 'single-required';
   const pagePath = requiresRuntime && !runtimeBindingId

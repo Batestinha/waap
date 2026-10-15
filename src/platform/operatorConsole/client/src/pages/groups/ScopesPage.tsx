@@ -1,3 +1,4 @@
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { CHAT_ARCHIVE_NOTICE_TEMPLATE_DEFINITION } from '../../../../../chatArchive/chatArchiveNoticeTemplate';
 import { ValueTemplateBuilder } from '../../components/ValueTemplateBuilder';
 import { TimezoneInput } from '../../components/TimezoneInput';
@@ -890,6 +891,7 @@ function PluginConfigDrawer(props: {
   onAuthLost: () => void;
   onChanged: () => void;
 }): ReactElement {
+  const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const controls = useOptionalPageData<{ controls: ControlValueResponse[] }>(
     open && props.pluginId && props.scopeId
@@ -900,6 +902,13 @@ function PluginConfigDrawer(props: {
     props.refreshKey,
     props.onAuthLost
   );
+  const settingsPath = controls.data?.controls.find(control => control.descriptor.ui.settingsPath)?.descriptor.ui.settingsPath;
+  useEffect(() => {
+    if (open && settingsPath) {
+      setOpen(false);
+      navigate(withQueryParams(settingsPath, { scopeId: props.scopeId, runtimeBindingId: props.runtimeBindingId }));
+    }
+  }, [open, settingsPath, navigate, props.scopeId, props.runtimeBindingId]);
   return (
     <>
       <Button
@@ -945,8 +954,9 @@ function PluginConfigDrawer(props: {
   );
 }
 
-function PluginConfigEditor(props: { pluginId: string; scopeId: string; actions: OperatorConsoleActionDescriptor[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void; onChanged: () => void; controls: ControlValueResponse[]; reloadControls: () => void }): ReactElement {
+export function PluginConfigEditor(props: { pluginId: string; scopeId: string; actions: OperatorConsoleActionDescriptor[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void; onChanged: () => void; controls: ControlValueResponse[]; reloadControls: () => void; sections?: Array<{ title: string; controlIds: string[] }> }): ReactElement {
   const { message } = App.useApp();
+  const [settingsParams, setSettingsParams] = useSearchParams();
   const pollAssistant = props.pluginId === 'official.poll-assistant';
   const pluginControls = useMemo(() => pluginScopeControls(props.controls, props.pluginId), [props.controls, props.pluginId]);
   const formControls = pluginControls.filter((control) =>
@@ -987,6 +997,22 @@ function PluginConfigEditor(props: { pluginId: string; scopeId: string; actions:
     successMessage?: string | undefined,
     options: OperatorControlBuilderSaveOptions = {}
   ) => {
+    if (options.fieldEdit) {
+      const edit = options.fieldEdit;
+      await api(`/api/v1/operator-console/controls/${encodeURIComponent(edit.controlId)}`, {
+        method: 'PATCH', bodyJson: { ...edit, runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId }
+      });
+      const next = structuredClone(configRef.current);
+      const control = pluginControls.find(row => row.descriptor.id === edit.controlId)!;
+      const root = pluginConfigPath(control)!.split('.');
+      const path = [...root, ...edit.fieldPath];
+      let parent = next as Record<string | number, unknown>;
+      for (const part of path.slice(0, -1)) parent = parent[part] as Record<string | number, unknown>;
+      parent[path.at(-1)!] = edit.value;
+      configRef.current = next;
+      setConfig(next);
+      return;
+    }
     const currentConfig = configRef.current;
     const requestedPaths = options.changedConfigPaths
       ? new Set(options.changedConfigPaths.map((path) => path.trim()).filter(Boolean))
@@ -1011,15 +1037,19 @@ function PluginConfigEditor(props: { pluginId: string; scopeId: string; actions:
       return;
     }
     try {
-      await Promise.all(changedControls.map((control) => api(`/api/v1/operator-console/controls/${encodeURIComponent(control.descriptor.id)}`, {
+      const savedControls: ControlValueResponse[] = [];
+      // Each control shares one configuration row and revision. Save in order.
+      for (const control of changedControls) savedControls.push(await api<ControlValueResponse>(`/api/v1/operator-console/controls/${encodeURIComponent(control.descriptor.id)}`, {
         method: 'PATCH',
         bodyJson: {
           value: valueAtConfigPath(nextConfig, pluginConfigPath(control) ?? ''),
+          expectedValue: valueAtConfigPath(currentConfig, pluginConfigPath(control) ?? ''),
           runtimeBindingId: props.runtimeBindingId,
           scopeId: props.scopeId
         }
-      })));
-      const updatedConfig = configWithControlPaths(configRef.current, nextConfig, changedControls);
+      }));
+      const normalized = configWithControlPaths(nextConfig, pluginConfigFromControls(savedControls), changedControls);
+      const updatedConfig = configWithControlPaths(configRef.current, normalized, changedControls);
       configRef.current = updatedConfig;
       setConfig(updatedConfig);
       if (successMessage !== '') {
@@ -1074,7 +1104,20 @@ function PluginConfigEditor(props: { pluginId: string; scopeId: string; actions:
       - Math.min(...right[1].map((control) => control.descriptor.order)))
     .map(([section, rows]) => ({ key: `section:${section}`, label: section,
       children: renderSettings(rows, false) }));
-  const tabItems = [
+  const workspaceTabs = props.sections?.map(section => ({ key: section.title, label: section.title,
+    children: <Space direction="vertical" className="full-width">
+      {section.controlIds.map(id => {
+        const control = pluginControls.find(row => row.descriptor.id === id);
+        if (!control) return null;
+        return control.descriptor.ui.builderId
+          ? <OperatorControlBuilderHost key={id} context={builderContext} config={config} controls={props.controls}
+              builderControls={[control]} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}
+              onChanged={builderChanged} onConfigSaved={saveBuilderConfig} />
+          : <div key={id}>{renderSettings([control], false)}</div>;
+      })}
+    </Space>
+  }));
+  const tabItems = workspaceTabs ?? [
     ...topLevelBuilderControls.map((control) => ({
       key: `builder:${control.descriptor.ui.builderId ?? control.descriptor.id}`,
       label: control.descriptor.ui.label ?? control.descriptor.label,
@@ -1103,7 +1146,8 @@ function PluginConfigEditor(props: { pluginId: string; scopeId: string; actions:
         scopeId={props.scopeId}
         runAction={props.runAction}
       />
-      {tabItems.length > 1 ? <Tabs items={tabItems} /> : tabItems[0]?.children ?? null}
+      {tabItems.length > 1 ? <Tabs items={tabItems} {...(props.sections ? { activeKey: settingsParams.get('section') ?? tabItems[0]?.key ?? '',
+        onChange: (key: string) => { const next = new URLSearchParams(settingsParams); next.set('section', key); setSettingsParams(next, { replace: true }); } } : {})} /> : tabItems[0]?.children ?? null}
     </Space>
   );
 }

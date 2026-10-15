@@ -1,8 +1,9 @@
+import { Link } from 'react-router-dom';
 import { ValueTemplateBuilder } from './ValueTemplateBuilder';
 import { TemplateBuilderCapabilitiesContext } from './TemplateMentionEditor';
 import type { TemplateConditionVariable, TemplateMentionCapabilities } from '../../../../templates/conditionalTemplate';
 import type { KeyboardEvent, ReactElement, ReactNode } from 'react';
-import { useContext, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Checkbox, Input, Select, Space, Tooltip, Typography } from 'antd';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
 import { HelpCircle, Pencil, Plus, Trash2 } from 'lucide-react';
@@ -19,6 +20,8 @@ import {
   type ConditionalTemplateConditionPath
 } from '../../../../templates/conditionalTemplate';
 import { useOperatorDraftActivity } from '../app/editActivity';
+
+export const TextSettingsLinkContext = createContext<string | undefined>(undefined);
 
 export interface BuilderTemplateVariable extends TemplateConditionVariable {}
 
@@ -90,6 +93,12 @@ export interface BuilderTokenTemplateInputProps {
 }
 export function BuilderTokenTemplateInput(props: BuilderTokenTemplateInputProps): ReactElement {
   const capabilities = useContext(TemplateBuilderCapabilitiesContext);
+  const settingsLink = useContext(TextSettingsLinkContext);
+  if (settingsLink) return <Space direction="vertical" className="full-width">
+    <Typography.Text strong>{props.label}</Typography.Text>
+    <Typography.Paragraph style={{ whiteSpace: 'pre-wrap' }}>{props.preview ?? props.value}</Typography.Paragraph>
+    <Link to={settingsLink}>Edit in Messages</Link>
+  </Space>;
   return (props.templateDialect ?? capabilities.dialect) === 'conditional-values-v2'
     ? <ValueTemplateBuilder {...props} mentions={props.mentions ?? (props.mentionSupport ? capabilities.mentions : undefined)} />
     : <LegacyTokenTemplateInput {...props} />;

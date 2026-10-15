@@ -362,7 +362,7 @@ describe('official.community-events edit-announcement persistence', () => {
           ...profile.calendar,
           hint: {
             ...profile.calendar.hint,
-            sendOnPollPublished: true,
+            enabled: true,
             template: 'Calendar: {calendarSubscriptionUrl}'
           }
         }

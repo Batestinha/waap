@@ -451,7 +451,7 @@ async function recoveryFixture(): Promise<RecoveryFixture> {
         ...profile.calendar,
         hint: {
           ...profile.calendar.hint,
-          sendOnPollPublished: true,
+          enabled: true,
           template: 'Calendar: {calendarSubscriptionUrl}'
         }
       }

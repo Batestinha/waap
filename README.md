@@ -617,3 +617,11 @@ Blank text uses the localized default, and the canonical URL is always included
 with a native WhatsApp link preview. The account URL control can override the
 deployment URL. Notice delivery uses the durable interactive outbox and does not
 interrupt the existing archive flow on failure.
+
+### Persisted plugin wording
+
+Plugins can declare `configuration.configuredMessages` and `configuration.localizedText` using SDK 0.3.25 / core API 0.3.13. Saved community catalogs use `messages` with a version, owning namespace, default language and language catalogs. Authored fields use the SDK localized-text value and remain canonical at their existing config paths. Runtime hydration uses the router's selected language or the scope/identity language for background work. The translator reads fresh saved catalogs when resolving a scoped operation, and never falls back to package wording for a namespace owned by that community.
+
+Configuration migration callbacks receive the original layers plus enabled persisted language packs inside the same serializable snapshot transaction. Safe maintenance rollback is available through `node scripts/restore-plugin-configuration.mjs PLUGIN_ID ACCOUNT_ID BACKUP_KEY --apply` in the application's image with its normal database environment. Stop affected runtimes first and coordinate the matching code/package rollback. A new atomic snapshot preserves current edits before restoration; the original snapshot is retained.
+
+Long settings workflows can use the shared `workbench` renderer with `rendererOptions.pluginId` and ordered `settingsSections` containing control IDs. Controls declare `ui.settingsPath` for Configure links. The shared message builder sends segmented field paths with expected values and stable array-item guards, keeping dots in message IDs literal. Autosaves retain active drafts and show conflicts without reloading the workspace.

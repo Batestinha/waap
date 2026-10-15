@@ -774,6 +774,14 @@ export class ControlCatalogService {
       select: { id: true, configJson: true, enabled: true, updatedAt: true }
     });
     const next = cloneJsonRecord(existing?.configJson);
+    // Compare against the same effective default the editor was shown, including
+    // first-time setup where no stored control value exists yet.
+    if (getPath(next, descriptor.storage.path) === undefined && Object.hasOwn(context, 'expectedValue')) {
+      const defaults = await this.pluginDefaultConfig(descriptor.storage.pluginId);
+      const fallback = await this.contextualPluginDefaultValue(descriptor, runtime, scopeId,
+        getPath(defaults, descriptor.storage.path) ?? descriptor.defaultValue);
+      setPath(next, descriptor.storage.path, structuredClone(fallback));
+    }
     if (descriptor.ui.dynamicOptions?.source === 'workspace-capabilities' && value !== undefined) {
       const options = await this.dynamicOptionsForPluginControl(descriptor, runtime, scopeId) ?? [];
       const previous = getPath(next, descriptor.storage.path);
@@ -817,23 +825,16 @@ export class ControlCatalogService {
         data: { configJson: parsed as Prisma.InputJsonObject }
       });
       if (result.count !== 1) throw httpError(409, 'Configuration changed while saving. Your draft has been kept; retry the edit.');
-    } else await this.db.pluginInstance.upsert({
-      where: {
-        pluginId_scopeId: {
-          pluginId: descriptor.storage.pluginId,
-          scopeId
-        }
-      },
-      create: {
+    } else await this.db.pluginInstance.create({
+      data: {
         pluginId: descriptor.storage.pluginId,
         scopeId,
         enabled: false,
         configJson: parsed as Prisma.InputJsonObject
-      },
-      update: {
-        enabled: false,
-        configJson: parsed as Prisma.InputJsonObject
       }
+    }).catch((error: unknown) => {
+      if (isRecord(error) && error.code === 'P2002') throw httpError(409, 'Configuration was created elsewhere. Your draft has been kept; reopen it before saving.');
+      throw error;
     });
     await this.syncConfigurationPermissions(manifest, parsed);
     if (manifest.configuration?.changedActionId) {
