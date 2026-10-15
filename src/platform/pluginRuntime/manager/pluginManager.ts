@@ -1,3 +1,5 @@
+import { I18nService } from '../../i18n/i18nService';
+import { preserveLocalizedTextTree, resolveLocalizedTextTree } from '../../../../packages/plugin-sdk/src/configuration';
 import { importPluginModule } from './pluginModule';
 import { currentScopeClockContext } from '../../governance/scopes/scopeClockContext';
 import { ScopeClockService, bindScopeClockDefaults, preserveStoredScopeClockDefaults, type ScopeClockContext, type GroupTimezoneResolver } from '../../governance/scopes/scopeClock';
@@ -276,11 +278,17 @@ export class PluginManager {
     return new ScopeClockService(this.db, this.whatsAppAccountId, this.groupTimezoneResolver).clockFor(scopeId, context);
   }
 
-  private async resolvedConfig(manifest: PluginManifest, scopeId: string, merged: Record<string, unknown>, clockContext?: ScopeClockContext, forSave = false): Promise<Record<string, unknown>> {
+  private async resolvedConfig(manifest: PluginManifest, scopeId: string, merged: Record<string, unknown>, clockContext?: ScopeClockContext, forSave = false, actorIdentityId?: string): Promise<Record<string, unknown>> {
     const paths = manifest.scopeClock?.timezoneConfigPaths;
     const config = paths?.length
       ? bindScopeClockDefaults(merged, manifest.scopeClock!, (await this.clockFor(scopeId, clockContext)).timezone)
       : merged;
+    if (!forSave && manifest.configuration?.localizedText) {
+      const i18n = new I18nService({ db: this.db, whatsAppAccountId: this.whatsAppAccountId });
+      await i18n.loadInstalledLanguagePacks();
+      const locale = actorIdentityId ? await i18n.resolveIdentityLocale(actorIdentityId, scopeId) : await i18n.resolveScopeLocale(scopeId);
+      return (manifest.runtimeConfigSchema ?? manifest.configSchema).parse(resolveLocalizedTextTree(config, locale.locale));
+    }
     return (forSave ? manifest.configSchema : manifest.runtimeConfigSchema ?? manifest.configSchema).parse(config);
   }
 
@@ -946,6 +954,7 @@ export class PluginManager {
     const current = await this.db.pluginInstance.findUnique({
       where: { pluginId_scopeId: { pluginId, scopeId } }
     });
+    if (manifest.configuration?.localizedText) config = preserveLocalizedTextTree(config, current?.configJson);
     if (manifest.scopeClock?.timezoneConfigPaths.length && (!config || typeof config !== 'object' || Array.isArray(config))) throw new Error('Plugin configuration must be an object');
     const parsed = manifest.scopeClock?.timezoneConfigPaths.length
       ? preserveStoredScopeClockDefaults(await this.resolvedConfig(manifest, scopeId, asConfigRecord(config), undefined, true), manifest.scopeClock, asConfigRecord(current?.configJson))
@@ -1314,7 +1323,7 @@ export class PluginManager {
     }
 
     return {
-      config: await this.resolvedConfig(manifest, scopeId, merged),
+      config: await this.resolvedConfig(manifest, scopeId, merged, undefined, false, actorIdentityId),
       sources
     };
   }

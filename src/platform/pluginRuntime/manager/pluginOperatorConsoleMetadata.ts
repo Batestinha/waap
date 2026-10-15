@@ -82,6 +82,8 @@ const templateVariableSchema = z.object({
 }).strict();
 
 const operatorConsoleUiHintSchema = z.object({
+  settingsPath: z.string().regex(/^\/(?!\/)[A-Za-z0-9/_:.-]+$/).optional(),
+  textDefinitions: z.array(z.object({ key: z.string(), label: z.string(), topic: z.string(), destination: z.string(), order: z.number(), variables: z.array(z.string()) }).strict()).optional(),
   widget: z.enum([
     'toggle',
     'text',
@@ -281,6 +283,9 @@ export function flattenConfigPaths(value: unknown, prefix = ''): string[] {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return [];
   }
+  // Localized text and message catalogs are atomic configuration fields. Locale
+  // names and dotted message keys are data, not operator control paths.
+  if ('$text' in value || ('catalogs' in value && 'namespace' in value && 'version' in value)) return prefix ? [prefix] : [];
   const entries = Object.entries(value as Record<string, unknown>);
   if (!entries.length && prefix) {
     return [prefix];

@@ -45,6 +45,8 @@ export interface ControlSchemaMetadata {
 }
 
 export interface ControlUiHint {
+  settingsPath?: string | undefined;
+  textDefinitions?: Array<{ key: string; label: string; topic: string; destination: string; order: number; variables: string[] }> | undefined;
   widget:
     | 'toggle'
     | 'text'
@@ -192,6 +194,10 @@ export interface ControlReadContext {
 }
 
 export interface PatchControlInput {
+  /** Segments relative to this control; dots in message keys remain literal. */
+  fieldPath?: Array<string | number> | undefined;
+  fieldGuards?: Array<{ path: Array<string | number>; expectedValue: string }> | undefined;
+  expectedValue?: unknown;
   value?: unknown;
   clear?: boolean | undefined;
   confirm?: boolean | undefined;

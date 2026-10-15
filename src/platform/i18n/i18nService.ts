@@ -1,4 +1,5 @@
 import { installedPluginLanguageCatalogs } from './pluginLanguageCatalogs';
+import { configuredMessagesSchema, type ConfiguredMessages } from '../../../packages/plugin-sdk/src/configuration';
 import { languageCatalogsSha256, languagePackRefreshConflictsSchema, languagePackSourceProvenanceSchema, mergeLanguagePackCatalogs, type LanguageCatalogSourceProvider, type LanguagePackRefreshConflict } from './languagePackRefresh';
 import { Prisma, type PrismaClient, type LanguagePackInstallation } from '@prisma/client';
 import type { AuditLogger } from '../audit/auditLog';
@@ -89,6 +90,7 @@ const GLOBAL_LANGUAGE_PACK_SCOPE: LanguagePackScope = {
 };
 
 export class I18nService {
+  private readonly configuredCatalogs = new Map<string, Map<string, ConfiguredMessages>>();
   private readonly catalogs = new Map<string, Map<string, Map<string, string>>>();
   private readonly localeFallbackByScopeLocale = new Map<string, string>();
   private readonly installedLocaleNamesByScopeLocale = new Map<string, string>();
@@ -647,6 +649,19 @@ export class I18nService {
     params: MessageParams = {},
     scopes?: LanguagePackScope[] | undefined
   ): string {
+    // Once a community owns a namespace, neither bundled defaults nor pack refreshes
+    // may replace its wording. Missing variants fall back only within saved catalogs.
+    for (const scope of this.scopeCandidates(scopes)) {
+      if (scope.kind !== 'SCOPE') continue;
+      for (const catalog of this.configuredCatalogs.get(scope.subjectId)?.values() ?? []) {
+        if (!key.startsWith(`${catalog.namespace}.`)) continue;
+        for (const candidate of localeFallbacks(locale, this.fallbackLocaleFor(locale, scopes), catalog.defaultLocale)) {
+          const template = catalog.catalogs[candidate]?.[key];
+          if (template !== undefined) return formatMessage(template, params);
+        }
+        return key;
+      }
+    }
     const fallbackLocale = this.fallbackLocaleFor(locale, scopes);
     for (const candidate of localeFallbacks(locale, fallbackLocale, this.defaultLocale)) {
       for (const scope of this.scopeCandidates(scopes)) {
@@ -833,7 +848,24 @@ export class I18nService {
     return { ...definition, manifest, catalogs: merged.catalogs };
   }
 
-  private readyResolvedLocale(locale: ResolvedLocale): ResolvedLocale {
+  private async readyResolvedLocale(locale: ResolvedLocale): Promise<ResolvedLocale> {
+    // Resolve on each operation, so console saves propagate across bot/worker processes.
+    // Reading packs again never mutates this persisted, community-owned catalog.
+    const scopeIds = (locale.languagePackScopes ?? []).filter(scope => scope.kind === 'SCOPE').map(scope => scope.subjectId);
+    if (scopeIds.length && this.options.db?.pluginInstance?.findMany) {
+      const rows = await this.options.db.pluginInstance.findMany({
+        where: { scopeId: { in: scopeIds }, scope: { whatsAppAccountId: this.whatsAppAccountId } },
+        select: { scopeId: true, pluginId: true, configJson: true }
+      });
+      for (const scopeId of scopeIds) this.configuredCatalogs.set(scopeId, new Map());
+      for (const row of rows) {
+        const config = row.configJson as Record<string, unknown>;
+        if (!config?.messages) continue;
+        const parsed = configuredMessagesSchema.parse(config.messages);
+        if (parsed.namespace !== row.pluginId) throw new Error('Configured message namespace does not match its owner.');
+        this.configuredCatalogs.get(row.scopeId)!.set(row.pluginId, parsed);
+      }
+    }
     readyNaturalDateParserForLocale(locale.locale);
     return locale;
   }

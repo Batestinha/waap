@@ -39,6 +39,9 @@ import type {
 } from './types';
 
 const controlPatchSchema = z.object({
+  fieldPath: z.array(z.union([z.string().min(1).refine(value => !['__proto__', 'prototype', 'constructor'].includes(value)), z.number().int().nonnegative()])).min(1).max(24).optional(),
+  expectedValue: z.unknown().optional(),
+  fieldGuards: z.array(z.object({ path: z.array(z.union([z.string().refine(value => !['__proto__', 'prototype', 'constructor'].includes(value)), z.number().int().nonnegative()])).min(1).max(24), expectedValue: z.string() }).strict()).max(12).optional(),
   value: z.unknown().optional(),
   clear: z.boolean().optional(),
   confirm: z.boolean().optional(),
@@ -174,7 +177,10 @@ export class ControlCatalogService {
     if (descriptor.dangerous && patch.confirm !== true) {
       throw httpError(409, `Confirmation required for ${id}.`);
     }
-    const value = patch.clear ? undefined : validateValue(descriptor, patch.value);
+    if (patch.fieldPath && (descriptor.storage.kind !== 'plugin-scope-config' || !Object.hasOwn(patch, 'expectedValue'))) {
+      throw httpError(400, 'Field edits require a plugin control and the previous field value.');
+    }
+    const value = patch.clear ? undefined : patch.fieldPath ? patch.value : validateValue(descriptor, patch.value);
     const before = await this.controlMutationState(descriptor, patch);
     switch (descriptor.storage.kind) {
       case 'compose-env':
@@ -765,7 +771,7 @@ export class ControlCatalogService {
           scopeId
         }
       },
-      select: { configJson: true, enabled: true }
+      select: { id: true, configJson: true, enabled: true, updatedAt: true }
     });
     const next = cloneJsonRecord(existing?.configJson);
     if (descriptor.ui.dynamicOptions?.source === 'workspace-capabilities' && value !== undefined) {
@@ -776,7 +782,28 @@ export class ControlCatalogService {
         throw httpError(400, 'Select permissions from the current Workspace capability catalog.');
       }
     }
-    setPath(next, descriptor.storage.path, value);
+    if (context.fieldPath) {
+      const root = getPath(next, descriptor.storage.path);
+      for (const guard of context.fieldGuards ?? []) {
+        const actual = guard.path.reduce<unknown>((value, key) => value && typeof value === 'object' && Object.hasOwn(value, key) ? (value as Record<string | number, unknown>)[key] : undefined, root);
+        if (actual !== guard.expectedValue) throw httpError(409, 'This item moved or was renamed. Your draft has been kept; reopen it before saving.');
+      }
+      let parent = root as Record<string | number, unknown>;
+      for (const segment of context.fieldPath.slice(0, -1)) {
+        if (!parent || typeof parent !== 'object' || !Object.hasOwn(parent, segment)) throw httpError(409, 'This item changed. Reopen it before saving.');
+        parent = parent[segment] as Record<string | number, unknown>;
+      }
+      const key = context.fieldPath.at(-1)!;
+      if (!parent || typeof parent !== 'object' || !isDeepStrictEqual(parent[key] ?? null, context.expectedValue)) {
+        throw httpError(409, 'This text was edited elsewhere. Your draft has been kept; reopen the item to review the saved version.');
+      }
+      parent[key] = value;
+    } else {
+      if (Object.hasOwn(context, 'expectedValue') && !isDeepStrictEqual(getPath(next, descriptor.storage.path), context.expectedValue)) {
+        throw httpError(409, 'These settings changed elsewhere. Your draft has been kept.');
+      }
+      setPath(next, descriptor.storage.path, value);
+    }
     const validatedInput = manifest.scopeClock?.timezoneConfigPaths.length
       ? bindScopeClockDefaults(next, manifest.scopeClock, (await new ScopeClockService(this.db, runtime.whatsAppAccountId).clockFor(scopeId)).timezone)
       : next;
@@ -784,7 +811,13 @@ export class ControlCatalogService {
     if (!isRecord(parsed)) {
       throw httpError(400, `Plugin ${descriptor.storage.pluginId} config schema must resolve to an object.`);
     }
-    await this.db.pluginInstance.upsert({
+    if (existing) {
+      const result = await this.db.pluginInstance.updateMany({
+        where: { id: existing.id, updatedAt: existing.updatedAt },
+        data: { configJson: parsed as Prisma.InputJsonObject }
+      });
+      if (result.count !== 1) throw httpError(409, 'Configuration changed while saving. Your draft has been kept; retry the edit.');
+    } else await this.db.pluginInstance.upsert({
       where: {
         pluginId_scopeId: {
           pluginId: descriptor.storage.pluginId,
@@ -798,7 +831,7 @@ export class ControlCatalogService {
         configJson: parsed as Prisma.InputJsonObject
       },
       update: {
-        enabled: existing?.enabled ?? false,
+        enabled: false,
         configJson: parsed as Prisma.InputJsonObject
       }
     });
