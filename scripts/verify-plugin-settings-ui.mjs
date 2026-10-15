@@ -99,6 +99,21 @@ try {
   assert.match(page.url(), /bot\/plugins\/official.community-events\/settings/);
   assert.deepEqual(await page.$$eval('[role="tab"]', tabs => tabs.map(tab => tab.textContent)), ['General', 'Event profiles', 'Calendars', 'Events & recovery']);
   const tab = async label => page.evaluate(label => [...document.querySelectorAll('[role="tab"]')].find(tab => tab.textContent === label).click(), label);
+  // Condition-only variables must be declared by the package too. These title
+  // defaults use startTime only in an if, rather than as an interpolated value.
+  for (const kind of ['poll', 'group']) {
+    const titleKey = `official.community-events.profile.climbing.${kind}.titleTemplate`;
+    await page.goto(`${base}/bot/plugins/official.community-events/settings?scopeId=fixture-scope&runtimeBindingId=fixture-bot&section=event-profiles&text=${titleKey}`, { waitUntil: 'networkidle0' });
+    const root = `[id="text-${titleKey}"]`;
+    await page.waitForSelector(`${root} textarea`, { visible: true });
+    assert.equal(await page.$eval(`${root} textarea`, element => element.value), original.messages.catalogs.en[titleKey]);
+    assert.equal(await page.$eval(root, element => element.textContent.includes('Template needs attention')), false);
+    assert.match(await page.$eval(`${root} .guided-template-preview`, element => element.textContent), /\[hour\]h\[minute\]/);
+    await page.click(`${root} .guided-template-preview input[type="checkbox"]`);
+    await page.waitForFunction(selector => !document.querySelector(selector).textContent.includes('[hour]h[minute]'), {}, `${root} .guided-template-preview`);
+    assert.match(await page.$eval(`${root} .guided-template-preview`, element => element.textContent), /Preview: \[style\] in \[place\]/);
+    assert.equal(writes, 0, 'Changing a preview scenario must not save configuration.');
+  }
   await tab('Event profiles');
   await page.waitForSelector('textarea[aria-label="Profile label"]');
   assert.equal(await page.evaluate(() => document.body.textContent.includes('Edit in Messages')), false);
@@ -155,7 +170,7 @@ try {
   assert.equal(new URL(page.url()).searchParams.get('scopeId'), 'fixture-scope');
   assert.equal(await page.$('.ant-drawer-open'), null);
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ passed: true, sections: 4, checks: ['generated sidebar pages', 'legacy URL redirect', 'inline profile text', 'automatic translation', 'search to profile field', 'search to feature reply', 'no read mutations', 'no autosave reload', 'cursor and editor identity retained', 'translation failure and retry', 'conflict draft retained across tabs', 'mobile layout', 'scope preserved between plugins'], writes }));
+  console.log(JSON.stringify({ passed: true, sections: 4, checks: ['generated sidebar pages', 'legacy URL redirect', 'condition-only title variables and previews', 'inline profile text', 'automatic translation', 'search to profile field', 'search to feature reply', 'no read mutations', 'no autosave reload', 'cursor and editor identity retained', 'translation failure and retry', 'conflict draft retained across tabs', 'mobile layout', 'scope preserved between plugins'], writes }));
 } catch (error) {
   console.error('Acceptance failed:', error.message);
   const page = (await browser?.pages())?.at(-1);
