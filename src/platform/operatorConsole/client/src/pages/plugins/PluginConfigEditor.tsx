@@ -289,4 +289,3 @@ function configWithControlPaths(currentConfig: JsonRecord, nextConfig: JsonRecor
 function sameConfigValue(left: unknown, right: unknown): boolean {
   return JSON.stringify(left) === JSON.stringify(right);
 }
-
