@@ -1061,7 +1061,7 @@ describe('official.community-events event-record migrations', () => {
       voteRowsAfter: 2,
       voteTableRebuilt: false
     });
-    expect(eventsPlugin.manifest.dataVersion).toBe('20');
+    expect(eventsPlugin.manifest.dataVersion).toBe('21');
     migratedRegistry.closeAll();
   });
 

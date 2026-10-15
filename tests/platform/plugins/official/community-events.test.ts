@@ -10640,7 +10640,7 @@ describe('official.community-events', () => {
         expect(activeTransport.sendText).toHaveBeenLastCalledWith(
           'announce@g.us',
           expect.stringContaining('Subscribe to'),
-          { idempotencyKey: `community-events:calendar_hint:${event.id}:initial` }
+          { requiredProviderId: 'whatsmeow', idempotencyKey: `community-events:calendar_hint:${event.id}:initial` }
         );
       } finally {
         registry.closeAll();
@@ -11673,7 +11673,7 @@ describe('official.community-events', () => {
         expect(activeTransport.sendText).toHaveBeenCalledWith(
           'announce@g.us',
           'Alice: subscribe to Events: https://operator.example/events.ics?token=calendar-token',
-          { idempotencyKey: `community-events:calendar_hint:${eventId}:initial` }
+          { requiredProviderId: 'whatsmeow', idempotencyKey: `community-events:calendar_hint:${eventId}:initial` }
         );
         expect(getGroupInviteCode).not.toHaveBeenCalled();
         expect(enqueuePluginJob).toHaveBeenCalledOnce();

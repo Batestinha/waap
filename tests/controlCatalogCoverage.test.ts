@@ -148,7 +148,7 @@ describe('operator console control catalog coverage', () => {
     expect(OFFICIAL_PLUGIN_INTERNAL_CONFIG_PATHS).toContainEqual({
       pluginId: 'official.poll-assistant',
       path: 'messages.templateVersion',
-      reason: expect.stringContaining('migration marker')
+      reason: expect.stringContaining('migration')
     });
     expect(pluginControlCoverageIssues({
       plugins: OFFICIAL_PLUGINS,

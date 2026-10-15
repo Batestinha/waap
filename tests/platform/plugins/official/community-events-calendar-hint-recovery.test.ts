@@ -138,7 +138,7 @@ describe('official.community-events durable calendar-hint recovery', () => {
     expect(sendText).toHaveBeenCalledWith(
       'announce@g.us',
       'Calendar: https://calendar.example/events.ics?token=hosted-token',
-      { idempotencyKey: `community-events:calendar_hint:${fixture.event.id}:initial` }
+      { requiredProviderId: 'whatsmeow', idempotencyKey: `community-events:calendar_hint:${fixture.event.id}:initial` }
     );
     expect(getEventAnnouncementDeliveryClaim(
       fixture.db,
@@ -182,7 +182,7 @@ describe('official.community-events durable calendar-hint recovery', () => {
     expect(sendText).toHaveBeenCalledWith(
       'announce@g.us',
       'Calendar: https://operator.example/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token',
-      { idempotencyKey: `community-events:calendar_hint:${fixture.event.id}:initial` }
+      { requiredProviderId: 'whatsmeow', idempotencyKey: `community-events:calendar_hint:${fixture.event.id}:initial` }
     );
     expect(getEventAnnouncementDeliveryClaim(
       fixture.db,
@@ -356,7 +356,7 @@ describe('official.community-events durable calendar-hint recovery', () => {
     expect(sendText.mock.calls.map(([, text, options]) => ({ text, options }))).toEqual([
       {
         text: 'Calendar: https://calendar.example/events.ics?token=hosted-token',
-        options: { idempotencyKey: `community-events:calendar_hint:${fixture.event.id}:initial` }
+        options: { requiredProviderId: 'whatsmeow', idempotencyKey: `community-events:calendar_hint:${fixture.event.id}:initial` }
       },
       {
         text: 'Calendar: https://calendar.example/events.ics?token=hosted-token',
