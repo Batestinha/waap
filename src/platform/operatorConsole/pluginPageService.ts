@@ -1,3 +1,5 @@
+import { BUNDLED_OFFICIAL_PLUGINS, BUNDLED_OFFICIAL_PLUGIN_CONTROLS } from '../../plugins/official';
+import { pluginOperatorConsoleMetadataSchema } from '../pluginRuntime/manager/pluginOperatorConsoleMetadata';
 import { PluginInstallationStatus, type PrismaClient } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import type { OperatorConsoleModuleManifest } from './types';
@@ -12,16 +14,21 @@ export class OperatorConsolePluginPageService implements OperatorConsolePluginPa
   constructor(private readonly db: PrismaClient = prisma) {}
 
   async moduleManifests(): Promise<OperatorConsoleModuleManifest[]> {
-    if (!this.hasInstallationModel()) {
-      return [];
-    }
+    const bundled = BUNDLED_OFFICIAL_PLUGINS.flatMap(plugin => {
+      const controls = BUNDLED_OFFICIAL_PLUGIN_CONTROLS.filter(control => control.storage.kind === 'plugin-scope-config' && control.storage.pluginId === plugin.manifest.pluginId);
+      const module = pluginPackageModuleManifest({ pluginId: plugin.manifest.pluginId,
+        pluginName: controls[0]?.section ?? plugin.manifest.pluginId, pluginDescription: plugin.manifest.defaultMessages?.[plugin.manifest.descriptionKey ?? ''] ?? `Configure ${controls[0]?.section ?? plugin.manifest.pluginId}.`,
+        operatorConsole: pluginOperatorConsoleMetadataSchema.parse({}), bundledControls: controls });
+      return module ? [module] : [];
+    });
+    if (!this.hasInstallationModel()) return bundled;
     try {
       const installations = await this.db.pluginInstallation.findMany({
         where: { status: PluginInstallationStatus.INSTALLED },
         orderBy: [{ pluginId: 'asc' }, { installedAt: 'desc' }]
       });
-      const modules: OperatorConsoleModuleManifest[] = [];
-      const seenPlugins = new Set<string>();
+      const modules: OperatorConsoleModuleManifest[] = [...bundled];
+      const seenPlugins = new Set(BUNDLED_OFFICIAL_PLUGINS.map(plugin => plugin.manifest.pluginId));
       for (const installation of installations) {
         if (seenPlugins.has(installation.pluginId)) {
           continue;
@@ -35,7 +42,8 @@ export class OperatorConsolePluginPageService implements OperatorConsolePluginPa
           pluginId: packageManifest.data.pluginId,
           pluginName: packageManifest.data.name,
           pluginDescription: packageManifest.data.description,
-          operatorConsole: packageManifest.data.operatorConsole
+          operatorConsole: packageManifest.data.operatorConsole,
+          scopeClock: packageManifest.data.scopeClock
         });
         if (module) {
           modules.push(module);
@@ -43,7 +51,7 @@ export class OperatorConsolePluginPageService implements OperatorConsolePluginPa
       }
       return modules;
     } catch {
-      return [];
+      return bundled;
     }
   }
 

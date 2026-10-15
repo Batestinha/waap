@@ -148,6 +148,15 @@ export class ControlCatalogService {
     };
   }
 
+  async scopeLocale(context: ControlReadContext): Promise<string> {
+    const runtime = await this.runtimeControlContext(context);
+    if (!context.scopeId) return 'en';
+    await this.assertScopeBelongsToInstance(context.scopeId, runtime.whatsAppAccountId);
+    const i18n = new I18nService({ db: this.db, whatsAppAccountId: runtime.whatsAppAccountId });
+    await i18n.loadInstalledLanguagePacks();
+    return (await i18n.resolveScopeLocale(context.scopeId)).locale;
+  }
+
   async controlValue(id: string, context: ControlReadContext = {}): Promise<ControlValueResponse> {
     const descriptor = await this.getControlDescriptor(id);
     return this.readDescriptor(descriptor, context);

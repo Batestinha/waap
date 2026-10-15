@@ -30,9 +30,15 @@ export function OperatorLayout(props: {
   const activePageId = pageIdForPath(location.pathname, props.pages) || props.pages[0]?.id || '';
   const activePage = props.pages.find((page) => page.id === activePageId);
   const navigateToPage = useCallback((page: OperatorConsolePageDescriptor) => {
-    navigate(routeForPage(page));
+    const query = new URLSearchParams();
+    if (page.renderer === 'pluginSettings') {
+      if (props.runtimeContext.selectedRuntimeBindingId) query.set('runtimeBindingId', props.runtimeContext.selectedRuntimeBindingId);
+      const scopeId = new URLSearchParams(location.search).get('scopeId');
+      if (scopeId) query.set('scopeId', scopeId);
+    }
+    navigate(routeForPage(page) + (query.size ? `?${query}` : ''));
     setMobileNavOpen(false);
-  }, [navigate]);
+  }, [navigate, location.search, props.runtimeContext.selectedRuntimeBindingId]);
   const menuItems = useMemo<NonNullable<MenuProps['items']>>(
     () => navigationItems(props.pages, props.runtimeContext, navigateToPage),
     [props.pages, props.runtimeContext.state, props.runtimeContext.selectedRuntimeBindingId, navigateToPage]

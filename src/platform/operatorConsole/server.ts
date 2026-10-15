@@ -178,7 +178,9 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   });
   server.get('/api/v1/operator-console/controls', async (request) => {
     const query = operatorConsoleControlQuerySchema.parse(request.query ?? {});
-    return controlReads.read(query);
+    const result = await controlReads.read(query);
+    return { ...result, ...(query.scopeId && result.controls.some(control => control.descriptor.ui.textDefinitions?.length || control.descriptor.ui.widget === 'localized-text')
+      ? { locale: await catalog.scopeLocale(query) } : {}) };
   });
   server.get('/api/v1/operator-console/controls/:id', async (request) => {
     const { id } = operatorConsoleControlParamsSchema.parse(request.params);

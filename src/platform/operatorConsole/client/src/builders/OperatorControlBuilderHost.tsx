@@ -1,4 +1,6 @@
-import { Link, useLocation } from 'react-router-dom';
+import { ConfiguredTextContext, configuredTextTarget, ConfiguredTextOwnerContext, ConfiguredTextPath, resolveSourceTextTree, type TextPath } from '../components/ConfiguredTextContext';
+import { ConfiguredTextSlot } from '../components/ConfiguredTextEditors';
+import { Link } from 'react-router-dom';
 import { ConfiguredMessagesBuilder, type TextEditorCapabilities } from './ConfiguredMessagesBuilder';
 import { preserveLocalizedTextTree, resolveLocalizedTextTree } from '../../../../../../packages/plugin-sdk/src/configuration';
 import { validateValueTemplate, renderValueTemplate, previewTemplateFragment, type TemplateConditionVariable, type TemplateMentionCapabilities } from '../../../../../../packages/plugin-sdk/src/templates';
@@ -17,7 +19,7 @@ import { createLatestAsyncQueue, createStructuralMutationBarrier } from '../app/
 import { useOperatorDraftActivity } from '../app/editActivity';
 import { AsyncBoundary } from '../components/AsyncState';
 import { permissionAccessRows } from './permissionAccessState';
-import { TextSettingsLinkContext, BuilderItemCard, BuilderItemList, BuilderSection, BuilderTokenTemplateInput, GuidedBuilder, type BuilderTemplateVariable } from '../components/GuidedBuilder';
+import { BuilderItemCard, BuilderItemList, BuilderSection, BuilderTokenTemplateInput, GuidedBuilder, type BuilderTemplateVariable } from '../components/GuidedBuilder';
 import { SchemaForm, StringListInput, type StringListInputOption } from '../components/SchemaForm';
 import { StatusTag } from '../components/StatusTag';
 import { WorkflowProgramBuilder, type WorkflowBuilderAction } from './WorkflowProgramBuilder';
@@ -342,15 +344,11 @@ registerOperatorControlBuilder('official.community-events.calendars.v1', props =
 registerOperatorControlBuilder('official.community-events.event-profiles.v1', props => <EventsProfileSettings {...props} />);
 
 function EventsProfileSettings(props: OperatorControlBuilderProps) {
-  const location = useLocation();
-  const params = new URLSearchParams(location.search); params.set('section', 'Messages');
-  const config = asRecord(resolveLocalizedTextTree(props.config, 'en'));
-  return <TextSettingsLinkContext.Provider value={`${location.pathname}?${params}`}>
-    <OfficialEventsProfileBuilder control={props.control} config={config}
-      scopeId={builderContextValue(props.context, 'scopeId')} runtimeBindingId={builderContextValue(props.context, 'runtimeBindingId')}
-      refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}
-      onSaved={(next, message, options) => props.onConfigSaved(asRecord(preserveLocalizedTextTree(next, props.config)), message, options)} />
-  </TextSettingsLinkContext.Provider>;
+  const config = useMemo(() => asRecord(resolveSourceTextTree(props.config)), [props.config]);
+  return <OfficialEventsProfileBuilder control={props.control} config={config}
+    scopeId={builderContextValue(props.context, 'scopeId')} runtimeBindingId={builderContextValue(props.context, 'runtimeBindingId')}
+    refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}
+    onSaved={(next, message, options) => props.onConfigSaved(asRecord(preserveLocalizedTextTree(next, props.config)), message, options)} />;
 }
 
 registerOperatorControlBuilder('official.poll-assistant.creation-presets.v1', (props) => (
@@ -444,13 +442,12 @@ export function OperatorControlBuilderHost(props: {
     .map((control) => {
       const builderId = control.descriptor.ui.builderId;
       const Builder = builderId ? operatorControlBuilder(builderId) : undefined;
-      if (!builderId || !Builder) {
-        return null;
-      }
+      if (!builderId) return null;
+      if (!Builder) return <Alert key={control.descriptor.id} type="error" message={"This editor requires a compatible platform version."} description={control.descriptor.label} />;
       return (
         <TemplateBuilderCapabilitiesContext.Provider key={operatorControlBuilderKey(builderId, props.context)} value={{
           dialect: control.descriptor.ui.builderTemplateDialect, mentions: control.descriptor.ui.builderTemplateMentions
-        }}><Builder
+        }}><ConfiguredTextOwnerContext.Provider value={control.descriptor.id}><Builder
           context={props.context}
           config={props.config}
           controls={props.controls}
@@ -459,7 +456,7 @@ export function OperatorControlBuilderHost(props: {
           onAuthLost={props.onAuthLost}
           onChanged={props.onChanged}
           onConfigSaved={props.onConfigSaved}
-        /></TemplateBuilderCapabilitiesContext.Provider>
+        /></ConfiguredTextOwnerContext.Provider></TemplateBuilderCapabilitiesContext.Provider>
       );
     })
     .filter((element): element is ReactElement => Boolean(element));
@@ -2089,7 +2086,9 @@ function EventsProfileCalendarSubscription(props: {
                   </label>
                   <label className="events-field">
                     <span>Published feed label</span>
-                    <Input disabled value={props.calendar.publication.label || props.calendar.label} addonAfter="Messages" />
+                    <BuilderTokenTemplateInput label="Feed label" textPath={['publication', 'label']} value={props.calendar.publication.label} variables={[]} templateDialect="token-substitution-v1"
+                      onChange={label => props.onCalendarChanged({ publication: { ...props.calendar.publication, label } })}
+                      onCommit={label => void props.onCalendarSaved({ publication: { ...props.calendar.publication, label } })} />
                   </label>
                 </div>
                 <Descriptions bordered size="small" column={1}>
@@ -3537,9 +3536,16 @@ function builderEndpoint(control: ControlValueResponse, key: string, params: Rec
 
 function OfficialEventsCalendarBuilder(props: OperatorControlBuilderProps): ReactElement {
   const { message } = App.useApp();
-  const initial = eventCalendarDrafts(asRecord(resolveLocalizedTextTree(props.config, 'en')));
+  const initial = eventCalendarDrafts(asRecord(resolveSourceTextTree(props.config)));
   const [rows, setRows] = useState(initial);
   const [selectedId, setSelectedId] = useState(initial[0]?.id ?? '');
+  const textContext = useContext(ConfiguredTextContext);
+  useEffect(() => {
+    const target = configuredTextTarget(textContext?.target);
+    if (target?.[0] === 'calendars' && typeof target[1] === 'number') {
+      const calendar = rows[target[1]]; if (calendar) setSelectedId(calendar.id);
+    }
+  }, [textContext?.target]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const selected = rows.find(row => row.id === selectedId) ?? rows[0];
@@ -3567,11 +3573,14 @@ function OfficialEventsCalendarBuilder(props: OperatorControlBuilderProps): Reac
     </Space>
     {selected ? <>
       <Checkbox checked={selected.enabled} onChange={event => void save({ enabled: event.target.checked }).catch(() => {})}>Enabled</Checkbox>
-      <Typography.Text type="secondary">Edit calendar names and other wording in Messages. Profiles reference this calendar by its ID.</Typography.Text>
+      <ConfiguredTextPath path={['calendars', rows.findIndex(row => row.id === selected.id)]}>
+      <BuilderTokenTemplateInput label="Calendar name" textPath={['label']} value={selected.label} variables={[]} templateDialect="token-substitution-v1"
+        onChange={label => update({ label })} onCommit={label => void save({ label }).catch(() => {})} />
+      </ConfiguredTextPath>
       <label className="events-field"><span>Directory</span><Input value={selected.directory} onChange={event => update({ directory: event.target.value })} onBlur={() => void save().catch(() => {})} /></label>
-      <EventsProfileCalendarSubscription control={props.control} calendar={selected}
+      <ConfiguredTextPath path={['calendars', rows.findIndex(row => row.id === selected.id)]}><EventsProfileCalendarSubscription control={props.control} calendar={selected}
         scopeId={builderContextValue(props.context, 'scopeId')} calendarId={selected.id} runtimeBindingId={builderContextValue(props.context, 'runtimeBindingId')}
-        refreshKey={props.refreshKey} savingCalendar={saving} onAuthLost={props.onAuthLost} onCalendarChanged={update} onCalendarSaved={save} />
+        refreshKey={props.refreshKey} savingCalendar={saving} onAuthLost={props.onAuthLost} onCalendarChanged={update} onCalendarSaved={save} /></ConfiguredTextPath>
     </> : null}
     {error ? <Alert type="error" message="Calendar draft kept" description={error} action={<Button onClick={() => void save().catch(() => {})}>Retry</Button>} /> : null}
   </Space>;
@@ -3595,6 +3604,14 @@ function OfficialEventsProfileBuilder(props: {
   const [profileSaveError, setProfileSaveError] = useState('');
   const [calendarSaveError, setCalendarSaveError] = useState('');
   const [selectedId, setSelectedId] = useState('');
+  const textContext = useContext(ConfiguredTextContext);
+  useEffect(() => {
+    const target = configuredTextTarget(textContext?.target);
+    if (target?.[0] === 'eventProfiles' && typeof target[1] === 'number') {
+      const profile = profiles[target[1]]; if (profile?.id) setSelectedId(String(profile.id));
+    }
+  }, [textContext?.target]);
+
   const [builderFocused, setBuilderFocused] = useState(false);
   const selected = profiles.find((profile) => stringValue(profile.id) === selectedId) ?? profiles[0] ?? defaultEventProfile('event');
   const selectedProfileId = stringValue(selected.id, 'event');
@@ -4105,15 +4122,16 @@ function OfficialEventsProfileBuilder(props: {
             <Button icon={<Plus size={15} />} onClick={() => void addProfile()}>Add profile</Button>
             <Button danger icon={<Trash2 size={15} />} onClick={deleteProfile}>Delete profile</Button>
           </Space>
+          <ConfiguredTextPath path={['eventProfiles', profiles.findIndex(profile => profile.id === selectedProfileId)]}>
           <GuidedBuilder className="events-profile-builder">
             <div className="page-grid two-column">
               <label className="events-field">
                 <span>Profile ID</span>
-                <Input value={draft.id} disabled title="Stable identifier; edit its wording in Messages." />
+                <Input value={draft.id} disabled title="Stable identifier used by saved events." />
               </label>
               <label className="events-field">
                 <span>Label</span>
-                <Input value={draft.label} disabled addonAfter="Messages" />
+                <BuilderTokenTemplateInput label="Profile label" textPath={['label']} value={draft.label} variables={[]} templateDialect="token-substitution-v1" onChange={label => setDraft(current => ({ ...current, label }))} />
               </label>
               <div className="events-field events-permission-field">
                 <span>Permission suffix</span>
@@ -4172,6 +4190,7 @@ function OfficialEventsProfileBuilder(props: {
                 onBeforeApply={() => saveProfileDraft(draft)}
               />
             </BuilderSection>
+            <ConfiguredTextSlot slotId="creation" />
 
             {profileOptions.error ? <Alert type="warning" showIcon message="Unable to load profile options" description={profileOptions.error} /> : null}
             {asArray(profileOptions.data?.warnings).map((warning, index) => (
@@ -4183,6 +4202,9 @@ function OfficialEventsProfileBuilder(props: {
               onChange={(questions) => setDraft((current) => reconcileEventQuestionReferences(current, questions))}
               onRenameKey={renameEventQuestion}
             />
+            <BuilderTokenTemplateInput label="Optional question suffix" textPath={['optionalPromptSuffix']} value={draft.optionalPromptSuffix}
+              variables={eventOptionalPromptTemplateVariables(draft.questions)} conditionVariables={eventOptionalPromptTemplateVariables(draft.questions)}
+              mentionSupport={!draft.questions.some(question => question.type === 'choice' && !question.required)} templateActivation="when-used" onChange={optionalPromptSuffix => setDraft(current => ({ ...current, optionalPromptSuffix }))} />
 
             <BuilderSection
               title="Start-Time Agreement"
@@ -4270,6 +4292,7 @@ function OfficialEventsProfileBuilder(props: {
                 </div>
               </Space>
             </BuilderSection>
+            <ConfiguredTextSlot slotId="start-time" />
 
             <BuilderSection
               title="Event Location"
@@ -4301,11 +4324,8 @@ function OfficialEventsProfileBuilder(props: {
                   <>
                     <label className="events-field">
                       <span>Place label</span>
-                      <Input
-                        value={draft.location.label}
-                        placeholder="Praia da Califórnia"
-                        onChange={(event) => updateLocation({ label: event.target.value })}
-                      />
+                      <BuilderTokenTemplateInput label="Place label" textPath={['location', 'label']} value={draft.location.label} variables={[]} templateDialect="token-substitution-v1"
+                        onChange={label => updateLocation({ label })} />
                     </label>
                     <label className="events-field">
                       <span>Latitude</span>
@@ -4343,18 +4363,19 @@ function OfficialEventsProfileBuilder(props: {
                 )}
               </div>
             </BuilderSection>
+            <ConfiguredTextSlot slotId="location" />
 
             <div className="page-grid single-column">
               <EventsTemplateBuilder
                 profile={draft}
                 label="Poll title template"
-                value={draft.poll.titleTemplate}
+                textPath={['poll', 'titleTemplate']} value={draft.poll.titleTemplate}
                 onChange={(titleTemplate) => updatePoll({ titleTemplate })}
               />
               <EventsTemplateBuilder
                 profile={draft}
                 label="Group title template"
-                value={draft.group.titleTemplate}
+                textPath={['group', 'titleTemplate']} value={draft.group.titleTemplate}
                 onChange={(titleTemplate) => updateGroup({ titleTemplate })}
               />
             </div>
@@ -4375,6 +4396,8 @@ function OfficialEventsProfileBuilder(props: {
                 <Checkbox checked={draft.poll.allowMultipleAnswers} onChange={(event) => updatePoll({ allowMultipleAnswers: event.target.checked })}>Allow multiple poll answers</Checkbox>
               </div>
             </BuilderSection>
+            <ConfiguredTextSlot slotId="poll" />
+
 
             <EventsResponseClassBuilder
               responseClasses={draft.poll.responseClasses}
@@ -4397,7 +4420,7 @@ function OfficialEventsProfileBuilder(props: {
                   profile={draft}
                   label="Hint template"
                   mentionSupport
-                  value={draft.eventGroupHint.template}
+                  textPath={['eventGroupHint', 'template']} value={draft.eventGroupHint.template}
                   multiline
                   extraVariables={EVENTS_GROUP_HINT_TEMPLATE_TOKENS}
                   onChange={(template) => updateEventGroupHint({ template })}
@@ -4430,6 +4453,7 @@ function OfficialEventsProfileBuilder(props: {
                 </Space>
               </Space>
             </BuilderSection>
+            <ConfiguredTextSlot slotId="group" />
 
             <BuilderSection
               title="Event Edit Announcement"
@@ -4446,7 +4470,7 @@ function OfficialEventsProfileBuilder(props: {
                   profile={draft}
                   label="Edit announcement template"
                   mentionSupport
-                  value={draft.eventEditAnnouncement.template}
+                  textPath={['eventEditAnnouncement', 'template']} value={draft.eventEditAnnouncement.template}
                   multiline
                   extraVariables={EVENTS_EDIT_ANNOUNCEMENT_TEMPLATE_TOKENS}
                   onChange={(template) => updateEventEditAnnouncement({ template })}
@@ -4471,7 +4495,7 @@ function OfficialEventsProfileBuilder(props: {
                     onChange={(value) => updateCalendar({ calendarId: value ?? '' })}
                   />
                 </label>
-                <Typography.Text type="secondary">Manage exports in Calendars. Edit wording in Messages.</Typography.Text>
+                <Typography.Text type="secondary">Manage exports in Calendars. Profile calendar wording is edited below.</Typography.Text>
                 <label className="events-field">
                   <span>Calendar ID</span>
                   <Input disabled value={selectedCalendar?.id ?? 'No calendar selected'} />
@@ -4484,13 +4508,13 @@ function OfficialEventsProfileBuilder(props: {
               <EventsTemplateBuilder
                 profile={draft}
                 label="Calendar title template"
-                value={draft.calendar.titleTemplate}
+                textPath={['calendar', 'titleTemplate']} value={draft.calendar.titleTemplate}
                 onChange={(titleTemplate) => updateCalendar({ titleTemplate })}
               />
               <EventsTemplateBuilder
                 profile={draft}
                 label="Calendar description template"
-                value={draft.calendar.descriptionTemplate}
+                textPath={['calendar', 'descriptionTemplate']} value={draft.calendar.descriptionTemplate}
                 multiline
                 onChange={(descriptionTemplate) => updateCalendar({ descriptionTemplate })}
               />
@@ -4539,13 +4563,14 @@ function OfficialEventsProfileBuilder(props: {
                   profile={draft}
                   label="Weather forecast template"
                   mentionSupport
-                  value={draft.weather.template}
+                  textPath={['weather', 'template']} value={draft.weather.template}
                   multiline
                   extraVariables={EVENTS_WEATHER_TEMPLATE_TOKENS}
                   onChange={(template) => updateWeather({ template })}
                 />
               </Space>
             </BuilderSection>
+            <ConfiguredTextSlot slotId="weather" />
 
             {profileSaveError ? (
               <Alert type="warning" showIcon message="Profile changes have not been saved" description={profileSaveError} />
@@ -4553,6 +4578,7 @@ function OfficialEventsProfileBuilder(props: {
               <Typography.Text type="secondary">Saving profile changes...</Typography.Text>
             ) : null}
           </GuidedBuilder>
+          </ConfiguredTextPath>
         </Space>
       </Card>
     </div>
@@ -4731,6 +4757,7 @@ function EventsQuestionBuilder(props: {
         </Button>
       }
     >
+      <ConfiguredTextSlot slotId="questions" />
       <DndContext
         sensors={sensors}
         collisionDetection={closestCenter}
@@ -4759,7 +4786,7 @@ function EventsQuestionBuilder(props: {
                   <BuilderTokenTemplateInput
                     label="Prompt"
                     mentionSupport={question.type !== 'choice'}
-                    value={question.prompt}
+                    textPath={['questions', index, 'prompt']} value={question.prompt}
                     variables={priorVariables}
                     conditionVariables={priorVariables}
                     templateActivation="when-used"
@@ -4785,6 +4812,7 @@ function EventsQuestionBuilder(props: {
                 </div>
                 {question.type === 'choice' ? (
                   <EventsQuestionChoiceBuilder
+                    questionIndex={index}
                     choices={question.choices}
                     templateVariables={priorVariables}
                     onChange={(choices) => update(index, { choices })}
@@ -4842,6 +4870,7 @@ function SortableQuestionCard(props: { question: EventsQuestionDraft; children: 
 }
 
 function EventsQuestionChoiceBuilder(props: {
+  questionIndex: number;
   choices: EventsQuestionChoiceDraft[];
   templateVariables: BuilderTemplateVariable[];
   onChange: (choices: EventsQuestionChoiceDraft[]) => void;
@@ -4855,11 +4884,11 @@ function EventsQuestionChoiceBuilder(props: {
         <div className="events-choice-grid" key={index}>
           <label className="events-field">
             <span>Choice ID</span>
-            <Input value={choice.id} disabled title="Stable identifier; edit its wording in Messages." />
+            <Input value={choice.id} disabled title="Stable identifier used by saved events." />
           </label>
           <BuilderTokenTemplateInput
             label="Choice label"
-            value={choice.label}
+            textPath={['questions', props.questionIndex, 'choices', index, 'label']} value={choice.label}
             variables={props.templateVariables}
             conditionVariables={props.templateVariables}
             templateActivation="when-used"
@@ -4914,11 +4943,11 @@ function EventsResponseClassBuilder(props: {
             <div className="guided-builder-grid events-row-grid">
               <label className="events-field">
                 <span>ID</span>
-                <Input value={responseClass.id} disabled title="Stable identifier; edit its wording in Messages." />
+                <Input value={responseClass.id} disabled title="Stable identifier used by saved events." />
               </label>
               <label className="events-field">
                 <span>Label</span>
-                <Input value={responseClass.label} disabled addonAfter="Messages" />
+                <BuilderTokenTemplateInput label="Response class label" textPath={['poll', 'responseClasses', index, 'label']} value={responseClass.label} variables={[]} templateDialect="token-substitution-v1" onChange={label => update(index, { label })} />
               </label>
               <Checkbox checked={responseClass.includeInEventGroup} onChange={(event) => update(index, { includeInEventGroup: event.target.checked })}>Event group</Checkbox>
               <Checkbox checked={responseClass.includeInAttendanceCount} onChange={(event) => update(index, { includeInAttendanceCount: event.target.checked })}>Attendance count</Checkbox>
@@ -4969,11 +4998,11 @@ function EventsOptionBuilder(props: {
               <div className="guided-builder-grid events-row-grid">
                 <label className="events-field">
                   <span>ID</span>
-                  <Input value={option.id} disabled title="Stable identifier; edit its wording in Messages." />
+                  <Input value={option.id} disabled title="Stable identifier used by saved events." />
                 </label>
                 <BuilderTokenTemplateInput
                   label="Label"
-                  value={option.label}
+                  textPath={['poll', 'options', index, 'label']} value={option.label}
                   variables={eventsTemplateVariables(props.profile, locale)}
                   conditionVariables={[...EVENT_SPAN_CONDITION_VARIABLES, ...eventsTemplateVariables(props.profile, locale)]}
                   previewForConditions={(conditions, values) => eventTemplatePreviewScenario(props.profile, eventPreviewPresence(conditions, values), locale)}
@@ -5057,6 +5086,7 @@ function EventsPollCountingBuilder(props: {
 }
 
 function EventsTemplateBuilder(props: {
+  textPath?: TextPath | undefined;
   mentionSupport?: boolean | undefined;
   profile: EventsProfileDraft;
   label: string;
@@ -5070,6 +5100,7 @@ function EventsTemplateBuilder(props: {
   return (
     <BuilderTokenTemplateInput
       label={props.label}
+      textPath={props.textPath}
       mentionSupport={props.mentionSupport}
       value={props.value}
       variables={variables}
@@ -5108,7 +5139,7 @@ function EventsCalendarHintBuilder(props: {
         <BuilderTokenTemplateInput
           label="Hint template"
                   mentionSupport
-          value={props.value.template}
+          textPath={['calendar', 'hint', 'template']} value={props.value.template}
           variables={variables}
           conditionVariables={[...EVENT_SPAN_CONDITION_VARIABLES, ...variables]}
           preview={renderEventsTemplatePreview(props.value.template, props.profile, locale, props.calendar)}
@@ -5262,7 +5293,7 @@ function eventCalendarRecordFromDraft(calendar: EventCalendarDraft): JsonRecord 
   validateEventCalendarDraft(calendar);
   return {
     id: calendar.id.trim(),
-    label: calendar.label.trim(),
+    label: calendar.label,
     enabled: calendar.enabled,
     directory: calendar.directory.trim() || 'calendar',
     subscriptionToken: calendar.subscriptionToken.trim(),
@@ -5271,7 +5302,7 @@ function eventCalendarRecordFromDraft(calendar: EventCalendarDraft): JsonRecord 
       endpointUrl: calendar.publication.endpointUrl.trim(),
       secretFieldName: calendar.publication.secretFieldName.trim() || 'bot_secret',
       feedId: calendar.publication.feedId.trim(),
-      label: calendar.publication.label.trim(),
+      label: calendar.publication.label,
       calendarUrl: calendar.publication.calendarUrl.trim()
     }
   };
@@ -5402,7 +5433,7 @@ function eventProfileDraftFromRecord(profile: JsonRecord): EventsProfileDraft {
 
 function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = new Set<string>(['events'])): JsonRecord {
   const id = draft.id.trim();
-  const label = draft.label.trim();
+  const label = draft.label;
   const permissionSuffix = (draft.permissionSuffix.trim() || id).trim();
   const optionalPromptSuffix = authoredEventText(draft.optionalPromptSuffix);
   const pollTitleTemplate = authoredEventText(draft.poll.titleTemplate);
@@ -5416,13 +5447,13 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
   const questions = draft.questions.map((question) => ({
     draftId: question.draftId,
     key: question.key.trim(),
-    prompt: question.prompt.trim(),
+    prompt: question.prompt,
     type: question.type,
     required: question.required,
     choices: question.type === 'choice'
       ? question.choices.map((choice) => ({
         id: choice.id.trim(),
-        label: choice.label.trim()
+        label: choice.label
       })).filter((choice) => choice.id || choice.label)
       : []
   })).filter((question) => question.key || question.prompt);
@@ -5433,7 +5464,7 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
   const responseClasses = draft.poll.responseClasses.map((responseClass) => ({
     draftId: responseClass.draftId,
     id: responseClass.id.trim(),
-    label: responseClass.label.trim(),
+    label: responseClass.label,
     includeInEventGroup: responseClass.includeInEventGroup,
     includeInAttendanceCount: responseClass.includeInAttendanceCount
   })).filter((responseClass) => responseClass.id || responseClass.label);
@@ -5445,7 +5476,7 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
   const options = draft.poll.options.map((option) => ({
     draftId: option.draftId,
     id: option.id.trim(),
-    label: option.label.trim(),
+    label: option.label,
     responseClassId: option.responseClassId.trim()
   })).filter((option) => option.id || option.label);
   const storedOptions = options.map((option) => {
@@ -5474,7 +5505,7 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
     location: {
       ...draft.location,
       questionKey: draft.location.questionKey.trim(),
-      label: draft.location.label.trim(),
+      label: draft.location.label,
       timezone: draft.location.timezone.trim()
     },
     questions,
@@ -5552,7 +5583,7 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
     location: draft.location.source === 'fixed'
       ? {
           source: 'fixed',
-          label: draft.location.label.trim(),
+          label: draft.location.label,
           latitude: draft.location.latitude,
           longitude: draft.location.longitude,
           timezone: draft.location.timezone.trim()

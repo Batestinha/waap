@@ -1,4 +1,5 @@
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { pluginSettingsPath } from '../../../../pluginSettingsLayout';
+import { useNavigate } from 'react-router-dom';
 import { CHAT_ARCHIVE_NOTICE_TEMPLATE_DEFINITION } from '../../../../../chatArchive/chatArchiveNoticeTemplate';
 import { ValueTemplateBuilder } from '../../components/ValueTemplateBuilder';
 import { TimezoneInput } from '../../components/TimezoneInput';
@@ -10,13 +11,9 @@ import { Copy, Eye, Pencil, Play, Plus, RefreshCw, Settings, ShieldAlert, Trash2
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
-import { hasConfigPath, mergeConfigPaths, mergeTranslatedTextField, valueAtConfigPath } from '../../app/pluginConfigAutosave';
-import { builderControlsFor, inlineBuilderControlsFor, OperatorControlBuilderHost } from '../../builders/OperatorControlBuilderHost';
-import type { OperatorControlBuilderSaveOptions } from '../../builders/operatorControlBuilderRegistry';
 import { ActionResultDrawer } from '../../components/ActionResultDrawer';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { ResourceList } from '../../components/ResourceList';
-import { SchemaForm } from '../../components/SchemaForm';
 import { StatusTag } from '../../components/StatusTag';
 import { EntityRail, EntityWorkspace, WorkbenchLayout } from '../../components/WorkbenchLayout';
 import { api, errorMessage, withQueryParams } from '../../api/client';
@@ -802,7 +799,7 @@ function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; a
                 <Button danger disabled={!enabled || !scopeId || !pluginId} onClick={() => void props.runAction({ actionId: 'plugin.disable', body: { pluginId, scopeId }, confirm: true, confirmTitle: 'Disable plugin for scope', confirmContent: `Disable ${pluginId} for ${scopeId}?`, successMessage: 'Plugin disabled for scope.' })}>Disable</Button>
                 {quotaRows.length ? <PluginQuotaUsageDrawer pluginId={pluginId} scopeId={scopeId} rows={quotaRows} /> : null}
                 {instance ? (
-                  <PluginConfigDrawer
+                  <PluginSettingsLink
                     pluginId={pluginId}
                     pluginName={pluginName}
                     scopeId={scopeId}
@@ -879,7 +876,7 @@ function PluginQuotaUsageList(props: { scopeId: string; rows: JsonRecord[] }): R
   );
 }
 
-function PluginConfigDrawer(props: {
+function PluginSettingsLink(props: {
   pluginId: string;
   pluginName: string;
   scopeId: string;
@@ -892,368 +889,8 @@ function PluginConfigDrawer(props: {
   onChanged: () => void;
 }): ReactElement {
   const navigate = useNavigate();
-  const [open, setOpen] = useState(false);
-  const controls = useOptionalPageData<{ controls: ControlValueResponse[] }>(
-    open && props.pluginId && props.scopeId
-      ? withQueryParams('/api/v1/operator-console/controls', {
-        runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId, pluginId: props.pluginId
-      })
-      : null,
-    props.refreshKey,
-    props.onAuthLost
-  );
-  const settingsPath = controls.data?.controls.find(control => control.descriptor.ui.settingsPath)?.descriptor.ui.settingsPath;
-  useEffect(() => {
-    if (open && settingsPath) {
-      setOpen(false);
-      navigate(withQueryParams(settingsPath, { scopeId: props.scopeId, runtimeBindingId: props.runtimeBindingId }));
-    }
-  }, [open, settingsPath, navigate, props.scopeId, props.runtimeBindingId]);
-  return (
-    <>
-      <Button
-        icon={<Settings size={15} />}
-        disabled={!props.pluginId || !props.scopeId}
-        onClick={() => setOpen(true)}
-      >
-        Configure
-      </Button>
-      <Drawer
-        title={(
-          <Space direction="vertical" size={0}>
-            <Typography.Text strong>{props.pluginName} config</Typography.Text>
-            <Typography.Text type="secondary">{props.scopeName} · {props.scopeId}</Typography.Text>
-          </Space>
-        )}
-        open={open}
-        onClose={() => setOpen(false)}
-        width={980}
-        destroyOnClose
-      >
-        {controls.error && !controls.data ? (
-          <Alert type="error" showIcon message="Unable to load plugin controls" description={controls.error}
-            action={<Button icon={<RefreshCw size={14} />} onClick={controls.reload}>Retry</Button>} />
-        ) : <AsyncBoundary state={controls}>
-          {(data) => (
-            <PluginConfigEditor
-              pluginId={props.pluginId}
-              scopeId={props.scopeId}
-              actions={props.actions}
-              runAction={props.runAction}
-              runtimeBindingId={props.runtimeBindingId}
-              refreshKey={props.refreshKey}
-              onAuthLost={props.onAuthLost}
-              onChanged={props.onChanged}
-              controls={data.controls}
-              reloadControls={controls.reload}
-            />
-          )}
-        </AsyncBoundary>}
-      </Drawer>
-    </>
-  );
-}
-
-export function PluginConfigEditor(props: { pluginId: string; scopeId: string; actions: OperatorConsoleActionDescriptor[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void; onChanged: () => void; controls: ControlValueResponse[]; reloadControls: () => void; sections?: Array<{ title: string; controlIds: string[] }> }): ReactElement {
-  const { message } = App.useApp();
-  const [settingsParams, setSettingsParams] = useSearchParams();
-  const pollAssistant = props.pluginId === 'official.poll-assistant';
-  const pluginControls = useMemo(() => pluginScopeControls(props.controls, props.pluginId), [props.controls, props.pluginId]);
-  const formControls = pluginControls.filter((control) =>
-    (pollAssistant || control.descriptor.ui.widget !== 'builder') &&
-    !(control.descriptor.ui.builderId && control.descriptor.ui.hideWhenBuilderMounted)
-  );
-  const inlineBuilderControlIds = new Set((pollAssistant ? pluginControls.filter((control) => Boolean(control.descriptor.ui.builderId)) : inlineBuilderControlsFor(pluginControls)).map((control) => control.descriptor.id));
-  const topLevelBuilderControls = pollAssistant ? [] : uniqueBuilderControlsForTabs(builderControlsFor(pluginControls));
-  const relatedActions = relatedControlActions(pluginControls, props.actions);
-  const serverConfig = useMemo(() => pluginConfigFromControls(pluginControls), [pluginControls]);
-  const [config, setConfig] = useState<JsonRecord>(() => serverConfig);
-  const configRef = useRef(config);
-  const lastServerConfigRef = useRef(serverConfig);
-  const builderContext = { runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId, pluginId: props.pluginId };
-
-  useEffect(() => {
-    configRef.current = config;
-  }, [config]);
-
-  useEffect(() => {
-    const localHasOptimisticChanges = !sameConfigValue(configRef.current, lastServerConfigRef.current);
-    lastServerConfigRef.current = serverConfig;
-    if (!localHasOptimisticChanges || sameConfigValue(configRef.current, serverConfig)) {
-      configRef.current = serverConfig;
-      setConfig(serverConfig);
-    }
-  }, [serverConfig]);
-
-  if (!pluginControls.length) {
-    return <Typography.Text type="secondary">No UI controls are registered for this plugin scope.</Typography.Text>;
-  }
-  const builderChanged = () => {
-    props.reloadControls();
-    props.onChanged();
-  };
-  const saveBuilderConfig = async (
-    nextConfig: JsonRecord,
-    successMessage?: string | undefined,
-    options: OperatorControlBuilderSaveOptions = {}
-  ) => {
-    if (options.fieldEdit) {
-      const edit = options.fieldEdit;
-      const response = await api<ControlValueResponse>(`/api/v1/operator-console/controls/${encodeURIComponent(edit.controlId)}`, {
-        method: 'PATCH', bodyJson: { ...edit, runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId }
-      });
-      let next = structuredClone(configRef.current);
-      const control = pluginControls.find(row => row.descriptor.id === edit.controlId)!;
-      const root = pluginConfigPath(control)!.split('.');
-      const path = [...root, ...edit.fieldPath];
-      let parent = next as Record<string | number, unknown>;
-      for (const part of path.slice(0, -1)) parent = parent[part] as Record<string | number, unknown>;
-      parent[path.at(-1)!] = edit.value;
-      if (edit.translateFromSource) next = mergeTranslatedTextField(next, root.join('.'), edit.fieldPath, response.effectiveValue);
-      configRef.current = next;
-      setConfig(next);
-      return;
-    }
-    const currentConfig = configRef.current;
-    const requestedPaths = options.changedConfigPaths
-      ? new Set(options.changedConfigPaths.map((path) => path.trim()).filter(Boolean))
-      : undefined;
-    const eligibleControls = pluginControls.filter((control) => {
-      const path = pluginConfigPath(control);
-      return Boolean(
-        path &&
-        (!requestedPaths || requestedPaths.has(path)) &&
-        control.descriptor.configurable &&
-        hasConfigPath(nextConfig, path)
-      );
-    });
-    if (requestedPaths && eligibleControls.length !== requestedPaths.size) {
-      throw new Error('The builder requested an unknown or non-configurable config path.');
-    }
-    const changedControls = eligibleControls.filter((control) => {
-      const path = pluginConfigPath(control)!;
-      return !sameConfigValue(valueAtConfigPath(currentConfig, path), valueAtConfigPath(nextConfig, path));
-    });
-    if (!changedControls.length) {
-      return;
-    }
-    try {
-      const savedControls: ControlValueResponse[] = [];
-      // Each control shares one configuration row and revision. Save in order.
-      for (const control of changedControls) savedControls.push(await api<ControlValueResponse>(`/api/v1/operator-console/controls/${encodeURIComponent(control.descriptor.id)}`, {
-        method: 'PATCH',
-        bodyJson: {
-          value: valueAtConfigPath(nextConfig, pluginConfigPath(control) ?? ''),
-          expectedValue: valueAtConfigPath(currentConfig, pluginConfigPath(control) ?? ''),
-          runtimeBindingId: props.runtimeBindingId,
-          scopeId: props.scopeId
-        }
-      }));
-      const normalized = configWithControlPaths(nextConfig, pluginConfigFromControls(savedControls), changedControls);
-      const updatedConfig = configWithControlPaths(configRef.current, normalized, changedControls);
-      configRef.current = updatedConfig;
-      setConfig(updatedConfig);
-      if (successMessage !== '') {
-        message.success(successMessage ?? 'Plugin configuration saved.');
-      }
-      if (options.reloadControls !== false) {
-        props.reloadControls();
-        props.onChanged();
-      }
-    } catch (error) {
-      message.error(errorMessage(error));
-      throw error;
-    }
-  };
-  const renderSettings = (rows: ControlValueResponse[], showSectionTitles: boolean) => (
-      <SchemaForm
-        controls={rows}
-        showSectionTitles={showSectionTitles}
-        {...(pollAssistant ? { sectionOrder: 'control' as const } : {})}
-        runtimeBindingId={props.runtimeBindingId}
-        scopeId={props.scopeId}
-        onChanged={() => {
-          props.reloadControls();
-          props.onChanged();
-        }}
-        onMessage={(type, content) => void message[type](content)}
-        renderAfterControl={(control) => inlineBuilderControlIds.has(control.descriptor.id)
-          ? (
-            <OperatorControlBuilderHost
-              context={builderContext}
-              config={config}
-              controls={props.controls}
-              builderControls={[control]}
-              refreshKey={props.refreshKey}
-              onAuthLost={props.onAuthLost}
-              onChanged={builderChanged}
-              onConfigSaved={(nextConfig, successMessage, options) => saveBuilderConfig(nextConfig, successMessage, options)}
-            />
-          )
-          : null}
-      />
-    );
-  const pollSections = new Map<string, ControlValueResponse[]>();
-  if (pollAssistant) {
-    for (const control of formControls) {
-      const section = control.descriptor.section;
-      pollSections.set(section, [...(pollSections.get(section) ?? []), control]);
-    }
-  }
-  const pollSectionTabs = [...pollSections.entries()]
-    .sort((left, right) => Math.min(...left[1].map((control) => control.descriptor.order))
-      - Math.min(...right[1].map((control) => control.descriptor.order)))
-    .map(([section, rows]) => ({ key: `section:${section}`, label: section,
-      children: renderSettings(rows, false) }));
-  const workspaceTabs = props.sections?.map(section => ({ key: section.title, label: section.title,
-    children: <Space direction="vertical" className="full-width">
-      {section.controlIds.map(id => {
-        const control = pluginControls.find(row => row.descriptor.id === id);
-        if (!control) return null;
-        return control.descriptor.ui.builderId
-          ? <OperatorControlBuilderHost key={id} context={builderContext} config={config} controls={props.controls}
-              builderControls={[control]} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}
-              onChanged={builderChanged} onConfigSaved={saveBuilderConfig} />
-          : <div key={id}>{renderSettings([control], false)}</div>;
-      })}
-    </Space>
-  }));
-  const tabItems = workspaceTabs ?? [
-    ...topLevelBuilderControls.map((control) => ({
-      key: `builder:${control.descriptor.ui.builderId ?? control.descriptor.id}`,
-      label: control.descriptor.ui.label ?? control.descriptor.label,
-      children: (
-        <OperatorControlBuilderHost
-          context={builderContext}
-          config={config}
-          controls={props.controls}
-          builderControls={[control]}
-          refreshKey={props.refreshKey}
-          onAuthLost={props.onAuthLost}
-          onChanged={builderChanged}
-          onConfigSaved={(nextConfig, successMessage, options) => saveBuilderConfig(nextConfig, successMessage, options)}
-        />
-      )
-    })),
-    ...pollSectionTabs,
-    ...(!pollAssistant && formControls.length
-      ? [{ key: 'settings', label: 'Settings', children: renderSettings(formControls, true) }]
-      : [])
-  ];
-  return (
-    <Space direction="vertical" size="middle" className="full-width">
-      <PluginRelatedActions
-        actions={relatedActions}
-        scopeId={props.scopeId}
-        runAction={props.runAction}
-      />
-      {tabItems.length > 1 ? <Tabs items={tabItems} {...(props.sections ? { activeKey: settingsParams.get('section') ?? tabItems[0]?.key ?? '',
-        onChange: (key: string) => { const next = new URLSearchParams(settingsParams); next.set('section', key); setSettingsParams(next, { replace: true }); } } : {})} /> : tabItems[0]?.children ?? null}
-    </Space>
-  );
-}
-
-function PluginRelatedActions(props: {
-  actions: OperatorConsoleActionDescriptor[];
-  scopeId: string;
-  runAction: ReturnType<typeof useOperatorActionRunner>['runAction'];
-}): ReactElement | null {
-  if (!props.actions.length) {
-    return null;
-  }
-  return (
-    <Space wrap>
-      {props.actions.map((action) => (
-        <Button
-          key={action.id}
-          danger={Boolean(action.dangerous)}
-          icon={action.dangerous ? <ShieldAlert size={15} /> : <Play size={15} />}
-          onClick={() => void props.runAction({
-            actionId: action.id,
-            body: { ...(action.defaultInput ?? {}), scopeId: props.scopeId },
-            confirm: action.dangerous === true || action.confirmation?.required === true,
-            confirmTitle: action.title,
-            confirmContent: action.confirmation?.phrase ? `Confirm ${action.confirmation.phrase}.` : action.description,
-            successMessage: `${action.title} completed.`
-          })}
-        >
-          {action.title}
-        </Button>
-      ))}
-    </Space>
-  );
-}
-
-function relatedControlActions(controls: ControlValueResponse[], actions: OperatorConsoleActionDescriptor[]): OperatorConsoleActionDescriptor[] {
-  const relatedActionIds = uniqueStrings(controls.flatMap((control) => control.descriptor.relatedActionIds));
-  return relatedActionIds
-    .map((actionId) => actions.find((action) => action.id === actionId))
-    .filter((action): action is OperatorConsoleActionDescriptor => Boolean(action && action.status === 'implemented'));
-}
-
-function uniqueBuilderControlsForTabs(controls: ControlValueResponse[]): ControlValueResponse[] {
-  const seen = new Set<string>();
-  const result: ControlValueResponse[] = [];
-  for (const control of controls) {
-    const builderId = control.descriptor.ui.builderId;
-    const key = builderId || control.descriptor.id;
-    if (seen.has(key)) {
-      continue;
-    }
-    seen.add(key);
-    result.push(control);
-  }
-  return result;
-}
-
-function pluginScopeControls(controls: ControlValueResponse[], pluginId: string): ControlValueResponse[] {
-  return controls.filter((control) => {
-    const storage = asRecord(control.descriptor.storage);
-    const matchesPlugin = stringValue(storage.pluginId) === pluginId || control.descriptor.id.includes(pluginId);
-    return matchesPlugin && (stringValue(storage.path) !== 'enabled' || control.descriptor.ui.widget === 'builder');
-  });
-}
-
-function pluginConfigFromControls(controls: ControlValueResponse[]): JsonRecord {
-  const config: JsonRecord = {};
-  for (const control of controls) {
-    const path = pluginConfigPath(control);
-    if (path) {
-      setConfigPath(config, path, control.effectiveValue);
-    }
-  }
-  return config;
-}
-
-function pluginConfigPath(control: ControlValueResponse): string | undefined {
-  const storage = asRecord(control.descriptor.storage);
-  return stringValue(storage.kind) === 'plugin-scope-config' ? stringValue(storage.path) : undefined;
-}
-
-function setConfigPath(config: JsonRecord, path: string, value: unknown): void {
-  const segments = path.split('.').filter(Boolean);
-  let current = config;
-  for (const segment of segments.slice(0, -1)) {
-    const next = asRecord(current[segment]);
-    current[segment] = next;
-    current = next;
-  }
-  const key = segments.at(-1);
-  if (key) {
-    current[key] = value;
-  }
-}
-
-function configWithControlPaths(currentConfig: JsonRecord, nextConfig: JsonRecord, controls: ControlValueResponse[]): JsonRecord {
-  return mergeConfigPaths(
-    currentConfig,
-    nextConfig,
-    controls.flatMap((control) => pluginConfigPath(control) ?? [])
-  );
-}
-
-function sameConfigValue(left: unknown, right: unknown): boolean {
-  return JSON.stringify(left) === JSON.stringify(right);
+  return <Button icon={<Settings size={15} />} disabled={!props.pluginId || !props.scopeId}
+    onClick={() => navigate(withQueryParams(pluginSettingsPath(props.pluginId), { runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId }))}>Configure</Button>;
 }
 
 function ScopeRolesPanel(props: { scope: JsonRecord; roles: string[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction'] }): ReactElement {

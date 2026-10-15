@@ -1,5 +1,4 @@
 import type { ReactElement } from 'react';
-import { PluginSettingsWorkspace } from './PluginSettingsWorkspace';
 import { Alert, Card, Space } from 'antd';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
@@ -31,7 +30,6 @@ interface WorkbenchOptions {
 }
 
 export function WorkbenchPage(props: RoutedPageProps): ReactElement {
-  if (Array.isArray(asRecord(props.page.rendererOptions).settingsSections)) return <PluginSettingsWorkspace {...props} />;
   return <ResourceWorkbenchPage {...props} />;
 }
 

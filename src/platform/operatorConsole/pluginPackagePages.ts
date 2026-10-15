@@ -1,3 +1,5 @@
+import { pluginSettingsPath, pluginSettingsSections } from './pluginSettingsLayout';
+import type { ControlDescriptor } from '../../../packages/plugin-sdk/src/controls-types';
 import type { OperatorConsoleModuleManifest, OperatorConsolePageDescriptor } from './types';
 import type {
   OperatorConsolePluginPage,
@@ -12,17 +14,34 @@ export function pluginPackageModuleManifest(input: {
   pluginName: string;
   pluginDescription: string;
   operatorConsole: PluginOperatorConsoleMetadata;
+  bundledControls?: ControlDescriptor[];
+  scopeClock?: { timezoneConfigPaths: string[] } | undefined;
 }): OperatorConsoleModuleManifest | null {
-  if (!input.operatorConsole.pages.length) {
-    return null;
-  }
+  const metadata = input.operatorConsole;
+  const controls = input.bundledControls ?? metadata.controls.filter(control => !input.scopeClock?.timezoneConfigPaths.includes(control.path)).map(control => ({
+    ...control, id: control.id ?? `plugin.${input.pluginId}.${control.path}`, section: control.section ?? input.pluginName
+  }));
+  const legacy = metadata.pages.filter(page => Array.isArray(page.rendererOptions?.settingsSections));
+  const sections = pluginSettingsSections(controls, metadata.settings?.sections ?? legacy.flatMap(page =>
+    (page.rendererOptions!.settingsSections as Array<{ title: string; controlIds: string[] }>).map(section => ({
+      ...section, id: slug(section.title)
+    }))));
+  const pages = metadata.pages.filter(page => !legacy.includes(page)).map(page => pluginPackagePageDescriptor(input.pluginId, page));
+  if (controls.length) pages.unshift({
+    id: `plugin.${input.pluginId}.settings`, title: input.pluginName, navLabel: input.pluginName,
+    description: `Configure ${input.pluginName} for a community or group.`,
+    path: pluginSettingsPath(input.pluginId),
+    routeAliases: [...new Set([...(metadata.settings?.routeAliases ?? []), ...legacy.flatMap(page => page.path ?? [])])]
+      .filter(path => path !== pluginSettingsPath(input.pluginId)).map(path => ({ path })),
+    apiPath: '/api/v1/operator-console/controls', renderer: 'pluginSettings',
+    rendererOptions: { pluginId: input.pluginId, settingsSections: sections },
+    order: 100, navGroup: PLUGIN_NAV_GROUP, navSection: PLUGIN_NAV_SECTION,
+    runtimeContext: 'single-required', mutation: 'durable'
+  });
+  if (!pages.length) return null;
   return {
-    id: `plugin:${input.pluginId}`,
-    title: input.pluginName,
-    description: input.pluginDescription,
-    navOrder: 95,
-    permissions: ['operator_console.read', 'plugin.inspect'],
-    pages: input.operatorConsole.pages.map((page) => pluginPackagePageDescriptor(input.pluginId, page))
+    id: `plugin:${input.pluginId}`, title: input.pluginName, description: input.pluginDescription,
+    navOrder: 95, permissions: ['operator_console.read', 'plugin.inspect'], pages
   };
 }
 

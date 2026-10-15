@@ -1,3 +1,5 @@
+import { isLocalizedText } from '../../../../../../packages/plugin-sdk/src/configuration';
+import { TranslationPreview } from './ConfiguredTextContext';
 import { TemplateMentionScopeContext } from './TemplateMentionEditor';
 import { queueControlMutation } from '../api/controlMutations';
 import type { ReactElement, ReactNode } from 'react';
@@ -117,6 +119,7 @@ function ControlField(props: {
         method: 'PATCH',
         bodyJson: {
           value: parseControlValue(value, descriptor.schema),
+          ...(!props.control.redacted ? { expectedValue: parseControlValue(baselineDraft.current, descriptor.schema) } : {}),
           ...(confirmed ? { confirm: true } : {}),
           ...(props.runtimeBindingId ? { runtimeBindingId: props.runtimeBindingId } : {}),
           ...(props.scopeId ? { scopeId: props.scopeId } : {})
@@ -124,7 +127,7 @@ function ControlField(props: {
       }));
       const savedDraft = controlDraft(savedControl);
       baselineDraft.current = savedDraft;
-      setDraft(savedDraft);
+      setDraft((current: unknown) => sameDraftValue(current, value) ? savedDraft : current);
       setSaved(true);
       props.onSaved?.(savedControl);
       props.onChanged();
@@ -135,7 +138,7 @@ function ControlField(props: {
     }
   };
 
-  const disabled = !descriptor.configurable || saving;
+  const disabled = !descriptor.configurable || descriptor.dangerous && saving;
   const help = [
     descriptor.description,
     descriptor.restartRequirement !== 'NO_RESTART' ? `Restart: ${descriptor.restartRequirement}` : '',
@@ -178,6 +181,18 @@ function renderControlInput(input: {
   save: (value?: unknown) => Promise<void>;
 }): ReactElement {
   const descriptor = input.control.descriptor;
+  if (descriptor.ui.widget === 'localized-text' && isLocalizedText(input.draft)) {
+    const value = input.draft;
+    const ui = descriptor.ui;
+    const update = (text: string) => ({ ...value, $text: { ...value.$text, [value.defaultLocale]: text } });
+    return <Space direction="vertical" className="full-width">
+      <BuilderTokenTemplateInput label={descriptor.label} value={value.$text[value.defaultLocale] ?? ''}
+        variables={ui.templateVariables ?? []} conditionVariables={ui.templateConditionVariables} templateDialect={ui.templateDialect}
+        mentions={ui.templateMentions} mentionSupport={Boolean(ui.templateMentions)} templateActivation={ui.templateActivation}
+        disabled={input.disabled} multiline onChange={text => input.setDraft(update(text))} onCommit={text => void input.save(update(text))} />
+      <TranslationPreview values={value.$text} source={value.defaultLocale} communityLocale={Object.keys(value.$text).find(locale => locale !== value.defaultLocale) ?? value.defaultLocale} />
+    </Space>;
+  }
   if (descriptor.ui.widget === 'builder') {
     return <Alert type="info" showIcon message="This setting is edited through a dedicated builder." />;
   }

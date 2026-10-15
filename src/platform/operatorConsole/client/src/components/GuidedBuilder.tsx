@@ -1,9 +1,9 @@
-import { Link } from 'react-router-dom';
+import { ConfiguredTextContext, ConfiguredTextPathContext, ConfiguredTextPreview, type TextPath } from './ConfiguredTextContext';
 import { ValueTemplateBuilder } from './ValueTemplateBuilder';
 import { TemplateBuilderCapabilitiesContext } from './TemplateMentionEditor';
 import type { TemplateConditionVariable, TemplateMentionCapabilities } from '../../../../templates/conditionalTemplate';
 import type { KeyboardEvent, ReactElement, ReactNode } from 'react';
-import { createContext, useContext, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Checkbox, Input, Select, Space, Tooltip, Typography } from 'antd';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
 import { HelpCircle, Pencil, Plus, Trash2 } from 'lucide-react';
@@ -21,7 +21,6 @@ import {
 } from '../../../../templates/conditionalTemplate';
 import { useOperatorDraftActivity } from '../app/editActivity';
 
-export const TextSettingsLinkContext = createContext<string | undefined>(undefined);
 
 export interface BuilderTemplateVariable extends TemplateConditionVariable {}
 
@@ -68,6 +67,7 @@ export function BuilderItemCard(props: { children: ReactNode }): ReactElement {
 }
 
 export interface BuilderTokenTemplateInputProps {
+  textPath?: TextPath | undefined;
   mentionSupport?: boolean | undefined;
   templateDialect?: 'token-substitution-v1' | 'conditional-presence-v1' | 'conditional-values-v2' | undefined;
   mentions?: TemplateMentionCapabilities | undefined;
@@ -93,16 +93,21 @@ export interface BuilderTokenTemplateInputProps {
 }
 export function BuilderTokenTemplateInput(props: BuilderTokenTemplateInputProps): ReactElement {
   const capabilities = useContext(TemplateBuilderCapabilitiesContext);
-  const settingsLink = useContext(TextSettingsLinkContext);
-  if (settingsLink) return <Space direction="vertical" className="full-width">
-    <Typography.Text strong>{props.label}</Typography.Text>
-    <Typography.Paragraph style={{ whiteSpace: 'pre-wrap' }}>{props.preview ?? props.value}</Typography.Paragraph>
-    <Link to={settingsLink}>Edit in Messages</Link>
-  </Space>;
-  return (props.templateDialect ?? capabilities.dialect) === 'conditional-values-v2'
-    ? <ValueTemplateBuilder {...props} mentions={props.mentions ?? (props.mentionSupport ? capabilities.mentions : undefined)} />
-    : <LegacyTokenTemplateInput {...props} />;
+  const context = useContext(ConfiguredTextContext);
+  const prefix = useContext(ConfiguredTextPathContext);
+  const element = useRef<HTMLDivElement>(null);
+  const target = props.textPath ? `field:${JSON.stringify([...prefix, ...props.textPath])}` : undefined;
+  useEffect(() => {
+    if (target && context?.target === target) element.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [target, context?.target]);
+  return <div ref={element} data-configured-text={target}><Space direction="vertical" className="full-width">
+    {(props.templateDialect ?? capabilities.dialect) === 'conditional-values-v2'
+      ? <ValueTemplateBuilder {...props} mentions={props.mentions ?? (props.mentionSupport ? capabilities.mentions : undefined)} />
+      : <LegacyTokenTemplateInput {...props} />}
+    <ConfiguredTextPreview path={props.textPath} />
+  </Space></div>;
 }
+
 function LegacyTokenTemplateInput(props: BuilderTokenTemplateInputProps): ReactElement {
   const inputRef = useRef<TextAreaRef | null>(null);
   const selectionRef = useRef({ start: props.value.length, end: props.value.length });
