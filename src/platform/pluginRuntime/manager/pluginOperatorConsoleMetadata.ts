@@ -83,7 +83,8 @@ const templateVariableSchema = z.object({
 
 const operatorConsoleUiHintSchema = z.object({
   settingsPath: z.string().regex(/^\/(?!\/)[A-Za-z0-9/_:.-]+$/).optional(),
-  textDefinitions: z.array(z.object({ key: z.string(), label: z.string(), topic: z.string(), destination: z.string(), order: z.number(), variables: z.array(z.string()) }).strict()).optional(),
+  textDefinitions: z.array(z.object({ key: z.string(), label: z.string(), topic: z.string(), destination: z.string(), order: z.number(), variables: z.array(z.string()), placement: z.object({ sectionId: z.string().min(1), controlId: z.string().optional(), slotId: z.string().optional(), groupId: z.string().min(1), groupLabel: z.string().min(1) }).strict().optional() }).strict()).optional(),
+  builderTextSlots: z.array(z.string().min(1)).optional(),
   widget: z.enum([
     'toggle',
     'text',
@@ -98,6 +99,7 @@ const operatorConsoleUiHintSchema = z.object({
     'duration',
     'json',
     'builder',
+    'localized-text',
     'entity-picker',
     'action'
   ]),
@@ -201,7 +203,7 @@ export const operatorConsolePluginControlSchema = z.object({
   if (looksSensitive(control.id ?? control.path) && !control.sensitivity.sensitive) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Secret-like controls must be marked sensitive', path: ['sensitivity'] });
   }
-  if (control.ui.templateDialect && control.schema.type !== 'string') {
+  if (control.ui.templateDialect && control.ui.widget !== 'localized-text' && control.schema.type !== 'string') {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Template controls must use a string schema', path: ['schema', 'type'] });
   }
   if (control.ui.templateActivation && !['conditional-presence-v1', 'conditional-values-v2'].includes(control.ui.templateDialect ?? '')) {
@@ -247,6 +249,10 @@ export const operatorConsoleInternalConfigPathSchema = z.object({
 }).strict();
 
 export const pluginOperatorConsoleMetadataSchema = z.object({
+  settings: z.object({
+    sections: z.array(z.object({ id: z.string().regex(/^[a-z][a-z0-9-]*$/), title: z.string().min(1), controlIds: z.array(z.string().min(1)) }).strict()).min(1),
+    routeAliases: z.array(z.string().regex(/^\/(?!\/)[A-Za-z0-9/_:.-]+$/)).optional()
+  }).strict().optional(),
   configPaths: z.array(pluginConfigPathSchema).default([]),
   controls: z.array(operatorConsolePluginControlSchema).default([]),
   pages: z.array(operatorConsolePluginPageSchema).default([]),
@@ -257,6 +263,25 @@ export const pluginOperatorConsoleMetadataSchema = z.object({
   addDuplicateIssues('pages', metadata.pages.map((page) => page.id ?? page.path ?? page.title), ctx);
   addDuplicateIssues('internalConfigPaths', metadata.internalConfigPaths.map((entry) => entry.path), ctx);
 
+  if (metadata.settings) {
+    addDuplicateIssues('settings.sections', metadata.settings.sections.map(section => section.id), ctx);
+    addDuplicateIssues('settings.controls', metadata.settings.sections.flatMap(section => section.controlIds), ctx);
+    const sections = new Set(metadata.settings.sections.map(section => section.id));
+    const definitions = metadata.controls.flatMap(control => control.ui.textDefinitions ?? []);
+    addDuplicateIssues('textDefinitions', definitions.map(definition => definition.key), ctx);
+    for (const definition of definitions) {
+      const placement = definition.placement;
+      if (!placement || !sections.has(placement.sectionId)) {
+        ctx.addIssue({ code: 'custom', message: `Message ${definition.key} requires a valid settings placement.` });
+        continue;
+      }
+      const owner = metadata.controls.find(control => control.id === placement.controlId);
+      if (placement.controlId && (!owner || !metadata.settings.sections.find(section => section.id === placement.sectionId)?.controlIds.includes(placement.controlId))) {
+        ctx.addIssue({ code: 'custom', message: `Unknown text placement control for ${definition.key}.` });
+      }
+      if (placement.slotId && !owner?.ui.builderTextSlots?.includes(placement.slotId)) ctx.addIssue({ code: 'custom', message: `Unknown text slot for ${definition.key}.` });
+    }
+  }
   const configPaths = new Set(metadata.configPaths);
   const coveredPaths = new Set([
     ...metadata.controls.map((control) => control.path),

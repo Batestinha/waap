@@ -44,9 +44,22 @@ export interface ControlSchemaMetadata {
   items?: ControlSchemaMetadata | undefined;
 }
 
+export interface PluginSettingsSection { id: string; title: string; controlIds: string[]; }
+export interface PluginTextPlacement {
+  sectionId: string;
+  controlId?: string | undefined;
+  slotId?: string | undefined;
+  groupId: string;
+  groupLabel: string;
+}
+export interface PluginTextDefinition {
+  key: string; label: string; topic: string; destination: string; order: number; variables: string[];
+  placement?: PluginTextPlacement | undefined;
+}
 export interface ControlUiHint {
   settingsPath?: string | undefined;
-  textDefinitions?: Array<{ key: string; label: string; topic: string; destination: string; order: number; variables: string[] }> | undefined;
+  textDefinitions?: PluginTextDefinition[] | undefined;
+  builderTextSlots?: string[] | undefined;
   widget:
     | 'toggle'
     | 'text'
@@ -61,6 +74,7 @@ export interface ControlUiHint {
     | 'duration'
     | 'json'
     | 'builder'
+    | 'localized-text'
     | 'entity-picker'
     | 'action';
   label?: string | undefined;

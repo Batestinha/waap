@@ -55,7 +55,7 @@ function validateDescriptor(input: ControlDescriptor): void {
   if (input.ui.widget === 'builder' && !input.ui.builderId) {
     throw new Error(`Builder control ${input.id} must declare ui.builderId.`);
   }
-  if (input.ui.templateDialect && input.schema.type !== 'string'
+  if (input.ui.templateDialect && input.ui.widget !== 'localized-text' && input.schema.type !== 'string'
     && !(input.schema.type === 'array' && input.schema.items?.type === 'string')) {
     throw new Error(`Template control ${input.id} must use a string or string-array schema.`);
   }
