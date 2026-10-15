@@ -1,3 +1,8 @@
+import { loadConfig } from '../config/runtimeConfig';
+import { configuredTextTranslationProvider, translateMissingConfiguredLocale } from './configuredTextTranslation';
+import type { TranslationProvider } from './languagePackTranslation';
+import { PluginRuntimeLoader } from '../pluginRuntime/manager/pluginRuntimeLoader';
+import { pluginLoadPolicyFromConfig } from '../pluginRuntime/manager/pluginConfig';
 import { installedPluginLanguageCatalogs } from './pluginLanguageCatalogs';
 import { configuredMessagesSchema, type ConfiguredMessages } from '../../../packages/plugin-sdk/src/configuration';
 import { languageCatalogsSha256, languagePackRefreshConflictsSchema, languagePackSourceProvenanceSchema, mergeLanguagePackCatalogs, type LanguageCatalogSourceProvider, type LanguagePackRefreshConflict } from './languagePackRefresh';
@@ -31,6 +36,7 @@ import type {
 import { ensureWhatsAppAccount, resolveWhatsAppAccountId } from '../tenancy/accountTenant';
 
 interface I18nServiceOptions {
+  translationProvider?: TranslationProvider | undefined;
   catalogSources?: LanguageCatalogSourceProvider | undefined;
   db?: PrismaClient | undefined;
   defaultLocale?: string | undefined;
@@ -482,7 +488,7 @@ export class I18nService {
     }
     const db = this.requireDb();
     await ensureWhatsAppAccount(db, this.whatsAppAccountId);
-    await db.localePreference.upsert({
+    const preference = {
       where: {
         whatsAppAccountId_subjectKind_subjectId: {
           whatsAppAccountId: this.whatsAppAccountId,
@@ -499,7 +505,36 @@ export class I18nService {
       update: {
         locale: normalizedLocale
       }
-    });
+    };
+    const translated: Array<{ id: string; updatedAt: Date; configJson: Prisma.InputJsonObject }> = [];
+    if ((subjectKind === 'SCOPE' || subjectKind === 'GLOBAL') && db.pluginInstance?.findMany) {
+      const rows = await db.pluginInstance.findMany({
+        where: { scope: { whatsAppAccountId: this.whatsAppAccountId }, ...(subjectKind === 'SCOPE' ? { scopeId: subjectId } : {}) }
+      });
+      for (const row of rows) {
+        const candidate = row.configJson as Record<string, unknown>;
+        const messages = configuredMessagesSchema.safeParse(candidate?.messages);
+        if (!messages.success || messages.data.namespace !== row.pluginId) continue;
+        const config = structuredClone(candidate);
+        const changed = await translateMissingConfiguredLocale({ config, namespace: row.pluginId, locale: normalizedLocale,
+          provider: async () => this.options.translationProvider ?? configuredTextTranslationProvider(db, loadConfig()) });
+        if (!changed) continue;
+        const installation = await db.pluginInstallation.findFirst({ where: { pluginId: row.pluginId, status: 'INSTALLED' } });
+        const source = installation && await new PluginRuntimeLoader({ db, policy: pluginLoadPolicyFromConfig(loadConfig()) }).loadInstallation(installation);
+        if (!source) throw new Error(`Cannot validate saved translations for ${row.pluginId}. The language preference was not changed.`);
+        const parsed = source.plugin.manifest.configSchema.parse(config);
+        translated.push({ id: row.id, updatedAt: row.updatedAt, configJson: parsed as Prisma.InputJsonObject });
+      }
+    }
+    if (translated.length) {
+      await db.$transaction(async tx => {
+        for (const row of translated) {
+          const result = await tx.pluginInstance.updateMany({ where: { id: row.id, updatedAt: row.updatedAt }, data: { configJson: row.configJson } });
+          if (result.count !== 1) throw new Error('Messages changed while translating. Retry the language change.');
+        }
+        await tx.localePreference.upsert(preference);
+      });
+    } else await db.localePreference.upsert(preference);
     readyNaturalDateParserForLocale(normalizedLocale);
   }
 

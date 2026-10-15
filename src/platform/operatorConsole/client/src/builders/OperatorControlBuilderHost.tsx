@@ -298,7 +298,20 @@ interface PollPresetSaveRequest {
   successMessage: string;
 }
 
-registerOperatorControlBuilder('official.community-events.messages.v1', props => <ConfiguredMessagesBuilder {...props} textCapabilities={eventTextEditorCapabilities} />);
+registerOperatorControlBuilder('official.community-events.messages.v1', props => <OfficialEventsMessagesBuilder {...props} />);
+
+function OfficialEventsMessagesBuilder(props: OperatorControlBuilderProps): ReactElement {
+  // The plugin's existing options operation resolves the selected community's
+  // language using the same account and language packs as the bot.
+  const profileControl = props.controls.find(control => control.descriptor.ui.builderId === 'official.community-events.event-profiles.v1');
+  const optionsPath = profileControl?.descriptor.ui.builderEndpoints?.options
+    ? withQueryParams(builderEndpoint(profileControl, 'options', { scopeId: stringValue(props.context.scopeId) }), {
+      runtimeBindingId: stringValue(props.context.runtimeBindingId)
+    }) : null;
+  const options = useOptionalPageData<JsonRecord>(optionsPath, props.refreshKey, props.onAuthLost);
+  return <AsyncBoundary state={options}>{data => <ConfiguredMessagesBuilder {...props}
+    communityLocale={stringValue(data.locale, 'en')} textCapabilities={eventTextEditorCapabilities} />}</AsyncBoundary>;
+}
 
 function eventTextEditorCapabilities(raw: JsonRecord | undefined, path: Array<string | number>): TextEditorCapabilities {
   if (path[0] === 'subgroupSuggestionConversion') return { variables: [{ token: 'creatorDisplayName', label: 'Suggestion creator', sampleValue: 'Ana' }],

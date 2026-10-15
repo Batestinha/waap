@@ -13,6 +13,9 @@ import { prisma } from '../../db/prisma';
 import { type AppConfig, loadConfig } from '../../config/runtimeConfig';
 import { GROUP_CONTROL_GOVERNOR_SETTING_KEY, validateRuntimeSettingValue } from '../../config/configModel';
 import { BotSettingsService } from '../../settings';
+import { I18nService } from '../../i18n/i18nService';
+import { configuredTextTranslationProvider, translateChangedConfiguredText, translateConfiguredText } from '../../i18n/configuredTextTranslation';
+import type { TranslationProvider } from '../../i18n/languagePackTranslation';
 import { BUNDLED_OFFICIAL_PLUGIN_CONTROLS } from '../../../plugins/official';
 import { getPluginManifest } from '../../pluginRuntime/registry';
 import type { PluginManifest } from '../../pluginRuntime/manifest';
@@ -39,6 +42,7 @@ import type {
 } from './types';
 
 const controlPatchSchema = z.object({
+  translateFromSource: z.boolean().optional(),
   fieldPath: z.array(z.union([z.string().min(1).refine(value => !['__proto__', 'prototype', 'constructor'].includes(value)), z.number().int().nonnegative()])).min(1).max(24).optional(),
   expectedValue: z.unknown().optional(),
   fieldGuards: z.array(z.object({ path: z.array(z.union([z.string().refine(value => !['__proto__', 'prototype', 'constructor'].includes(value)), z.number().int().nonnegative()])).min(1).max(24), expectedValue: z.string() }).strict()).max(12).optional(),
@@ -61,6 +65,7 @@ interface RuntimeControlContext {
 }
 
 interface ControlCatalogServiceDeps {
+  translationProvider?: TranslationProvider | undefined;
   operations?: Pick<OperatorConsoleOperationsService, 'commandInventory' | 'runPluginConfigurationAction'> | undefined;
 }
 
@@ -88,6 +93,7 @@ export class ControlCatalogService {
   private readonly staticControls: ControlDescriptor[];
   private readonly actions: ActionDescriptor[];
   private readonly operations: ControlCatalogServiceDeps['operations'];
+  private readonly translationProvider: TranslationProvider | undefined;
   private readonly configurationActionsByRuntime = new Map<string, ConfigurationActionState>();
 
   constructor(
@@ -98,6 +104,7 @@ export class ControlCatalogService {
   ) {
     this.appConfig = appConfig;
     this.operations = deps.operations;
+    this.translationProvider = deps.translationProvider;
     this.staticControls = [...builtinControls, ...BUNDLED_OFFICIAL_PLUGIN_CONTROLS].sort(byOrder);
     this.actions = [...builtinActions].sort(byOrder);
   }
@@ -174,6 +181,7 @@ export class ControlCatalogService {
       throw httpError(400, `Control ${id} is not configurable.`);
     }
     const patch = controlPatchSchema.parse(body) satisfies PatchControlInput;
+    if (patch.translateFromSource && !patch.fieldPath) throw httpError(400, 'Automatic translation requires a source text field edit.');
     if (descriptor.dangerous && patch.confirm !== true) {
       throw httpError(409, `Confirmation required for ${id}.`);
     }
@@ -815,9 +823,29 @@ export class ControlCatalogService {
     const validatedInput = manifest.scopeClock?.timezoneConfigPaths.length
       ? bindScopeClockDefaults(next, manifest.scopeClock, (await new ScopeClockService(this.db, runtime.whatsAppAccountId).clockFor(scopeId)).timezone)
       : next;
-    const parsed = preserveStoredScopeClockDefaults(manifest.configSchema.parse(validatedInput), manifest.scopeClock, cloneJsonRecord(existing?.configJson));
+    let parsed = preserveStoredScopeClockDefaults(manifest.configSchema.parse(validatedInput), manifest.scopeClock, cloneJsonRecord(existing?.configJson));
     if (!isRecord(parsed)) {
       throw httpError(400, `Plugin ${descriptor.storage.pluginId} config schema must resolve to an object.`);
+    }
+    if (manifest.configuration?.configuredMessages && manifest.configuration.localizedText) {
+      const i18n = new I18nService({ db: this.db, whatsAppAccountId: runtime.whatsAppAccountId });
+      await i18n.loadInstalledLanguagePacks();
+      const translation = {
+        config: parsed, namespace: manifest.pluginId,
+        scopeLocale: (await i18n.resolveScopeLocale(scopeId)).locale,
+        provider: async () => this.translationProvider ?? configuredTextTranslationProvider(this.db, this.appConfigForRuntime(runtime))
+      };
+      if (context.fieldPath) {
+        await translateConfiguredText({ ...translation,
+          fieldPath: [...descriptor.storage.path.split('.'), ...context.fieldPath] });
+      } else {
+        await translateChangedConfiguredText({ ...translation,
+          previous: manifest.configSchema.parse(cloneJsonRecord(existing?.configJson)) as Record<string, unknown> });
+      }
+      // Validate translated lengths, template syntax and allowed variables too.
+      parsed = preserveStoredScopeClockDefaults(manifest.configSchema.parse(parsed), manifest.scopeClock, cloneJsonRecord(existing?.configJson));
+    } else if (context.translateFromSource) {
+      throw httpError(400, 'This plugin does not support automatic saved-text translation.');
     }
     if (existing) {
       const result = await this.db.pluginInstance.updateMany({

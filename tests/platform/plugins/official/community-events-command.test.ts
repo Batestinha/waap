@@ -4,7 +4,7 @@ import type { PluginCommandContext } from '../../../../src/platform/pluginRuntim
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { PollSelectionRule } from '@prisma/client';
+import { PollSelectionRule, type PrismaClient } from '@prisma/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CommandRouter } from '../../../../src/adminBot/router/commandRouter';
 import { parseCommand } from '../../../../src/adminBot/router/commandParser';
@@ -1944,6 +1944,34 @@ describe('official.community-events command flow startup', () => {
         harness.registry.closeAll();
       }
     } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('uses the saved Portuguese location edit when the private flow reaches location confirmation', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-saved-location-'));
+    const key = 'official.community-events.location.select';
+    const messages = { version: 1, namespace: EVENTS_PLUGIN_ID, defaultLocale: 'en', catalogs: {
+      en: { ...eventsManifest.defaultMessages, [key]: 'Edited English location: {displayPlace} / {searchQuery}' },
+      'pt-PT': { [key]: 'Texto português anterior: {displayPlace} / {searchQuery}' }
+    } };
+    const db = {
+      pluginInstance: { findMany: vi.fn(async () => [{ scopeId: 'scope-1', pluginId: EVENTS_PLUGIN_ID, configJson: { messages } }]) },
+      localePreference: { findUnique: vi.fn(async ({ where }: any) => where.whatsAppAccountId_subjectKind_subjectId.subjectKind === 'SCOPE'
+        ? { locale: 'pt-PT', subjectId: 'scope-1' } : null) }
+    } as unknown as PrismaClient;
+    const i18n = new I18nService({ db, whatsAppAccountId: 'profile-1' });
+    i18n.registerDefaultCatalog('en', EVENTS_PLUGIN_ID, eventsManifest.defaultMessages);
+    i18n.registerCatalog('pt-PT', EVENTS_PLUGIN_ID, { [key]: 'Bundled Portuguese must not replace saved wording' });
+    const harness = await createCreationHarness(rootDir, eventsConfigWithCalendarHint({ enabled: false }), undefined, { i18n });
+    try {
+      await harness.startEventFlowToLocationPrompt(24, { place: 'Merlin', expectedLocationQuestionTemplate: messages.catalogs['pt-PT'][key] });
+      messages.catalogs['pt-PT'][key] = 'Confirma o local: {displayPlace}. Pesquisa: {searchQuery}.';
+      const { promptInput } = await harness.startEventFlowToLocationPrompt(24, { place: 'Merlin', expectedLocationQuestionTemplate: messages.catalogs['pt-PT'][key] });
+      expect(promptInput.question).toBe('Confirma o local: Merlin. Pesquisa: Merlin.');
+      expect(messages.catalogs.en[key]).toBe('Edited English location: {displayPlace} / {searchQuery}');
+    } finally {
+      harness.registry.closeAll();
       rmSync(rootDir, { recursive: true, force: true });
     }
   });
@@ -5201,6 +5229,7 @@ async function createCreationHarness(
   ephemeralStore = new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
   options: {
     subgroupServiceCall?: ReturnType<typeof vi.fn> | undefined;
+    i18n?: I18nService | undefined;
   } = {}
 ) {
   await migratePluginDatabases({
@@ -5224,7 +5253,7 @@ async function createCreationHarness(
       groupWid: context.message.context === 'group' ? context.message.chatId : 'group@g.us',
       managementMode: 'MANAGE'
     }))
-  } as never, undefined, false, i18nForEvents());
+  } as never, undefined, false, options.i18n ?? i18nForEvents());
   const startFlow = eventFlowStartMock({ flowSessionId: 'flow-session-1' });
   const flowEngine = {
     registerDefinitionResolver: vi.fn(),
@@ -5293,7 +5322,7 @@ async function createCreationHarness(
     } as never,
     flowEngine: flowEngine as never,
     queue: { add: queueAdd } as never,
-    i18n: i18nForEvents(),
+    i18n: options.i18n ?? i18nForEvents(),
     pluginId: EVENTS_PLUGIN_ID,
     manifest: eventsManifest,
     dataStore,
@@ -5329,6 +5358,7 @@ async function createCreationHarness(
     place?: string | undefined;
     expectedLocationOptions?: string[] | undefined;
     expectedLocationQuestionKey?: string | undefined;
+    expectedLocationQuestionTemplate?: string | undefined;
   } = {}) => {
     const body = '/event new';
     const message = normalizedMessage({
@@ -5385,7 +5415,7 @@ async function createCreationHarness(
       'Portela de Sintra, Sintra, Lisbon, Portugal'
     ];
     const questionKey = options.expectedLocationQuestionKey ?? 'official.community-events.location.select';
-    const questionTemplate = eventsManifest.defaultMessages[questionKey] ?? '';
+    const questionTemplate = options.expectedLocationQuestionTemplate ?? eventsManifest.defaultMessages[questionKey] ?? '';
     expect(promptInput).toMatchObject({
       purpose: 'official.community-events.location.select',
       subjectType: 'CommunityEventLocation',

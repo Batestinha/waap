@@ -194,6 +194,8 @@ export interface ControlReadContext {
 }
 
 export interface PatchControlInput {
+  /** Save source wording and its automatically translated variants together. */
+  translateFromSource?: boolean | undefined;
   /** Segments relative to this control; dots in message keys remain literal. */
   fieldPath?: Array<string | number> | undefined;
   fieldGuards?: Array<{ path: Array<string | number>; expectedValue: string }> | undefined;

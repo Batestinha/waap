@@ -10,7 +10,7 @@ import { Copy, Eye, Pencil, Play, Plus, RefreshCw, Settings, ShieldAlert, Trash2
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
-import { hasConfigPath, mergeConfigPaths, valueAtConfigPath } from '../../app/pluginConfigAutosave';
+import { hasConfigPath, mergeConfigPaths, mergeTranslatedTextField, valueAtConfigPath } from '../../app/pluginConfigAutosave';
 import { builderControlsFor, inlineBuilderControlsFor, OperatorControlBuilderHost } from '../../builders/OperatorControlBuilderHost';
 import type { OperatorControlBuilderSaveOptions } from '../../builders/operatorControlBuilderRegistry';
 import { ActionResultDrawer } from '../../components/ActionResultDrawer';
@@ -999,16 +999,17 @@ export function PluginConfigEditor(props: { pluginId: string; scopeId: string; a
   ) => {
     if (options.fieldEdit) {
       const edit = options.fieldEdit;
-      await api(`/api/v1/operator-console/controls/${encodeURIComponent(edit.controlId)}`, {
+      const response = await api<ControlValueResponse>(`/api/v1/operator-console/controls/${encodeURIComponent(edit.controlId)}`, {
         method: 'PATCH', bodyJson: { ...edit, runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId }
       });
-      const next = structuredClone(configRef.current);
+      let next = structuredClone(configRef.current);
       const control = pluginControls.find(row => row.descriptor.id === edit.controlId)!;
       const root = pluginConfigPath(control)!.split('.');
       const path = [...root, ...edit.fieldPath];
       let parent = next as Record<string | number, unknown>;
       for (const part of path.slice(0, -1)) parent = parent[part] as Record<string | number, unknown>;
       parent[path.at(-1)!] = edit.value;
+      if (edit.translateFromSource) next = mergeTranslatedTextField(next, root.join('.'), edit.fieldPath, response.effectiveValue);
       configRef.current = next;
       setConfig(next);
       return;

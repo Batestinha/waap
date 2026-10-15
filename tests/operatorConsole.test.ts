@@ -1214,7 +1214,11 @@ describe('operator console', () => {
     const runPluginConfigurationAction = vi.fn()
       .mockImplementationOnce(async () => firstRecovery)
       .mockResolvedValue({ ok: true });
+    const translationProvider = { name: 'test', translateBatch: vi.fn(async (input: import('../src/platform/i18n/languagePackTranslation').TranslationProviderInput) =>
+      input.entries.map(entry => ({ namespace: entry.namespace, key: entry.key, translated: `Translated: ${entry.source}`, warnings: [] }))) };
     const db = {
+      languagePackInstallation: { findMany: vi.fn(async () => []) },
+      localePreference: { findUnique: vi.fn(async () => null) },
       pluginInstallation: {
         findMany: vi.fn(async () => [{
           ...officialPluginInstallation('official.community-events')
@@ -1234,7 +1238,7 @@ describe('operator console', () => {
         findFirst: vi.fn(async () => ({ id: 'scope-1', whatsAppAccountId: 'account-1', parentScopeId: null, timezone: 'Europe/Lisbon' }))
       },
       pluginInstance: {
-        findUnique: vi.fn(async () => pluginInstance),
+        findUnique: vi.fn(async () => structuredClone(pluginInstance)),
         create: vi.fn(async (input) => {
           pluginInstance = { id: 'fixture-plugin-instance', configJson: input.data.configJson,
             enabled: input.data.enabled, updatedAt: new Date('2026-07-01T00:00:00.000Z') };
@@ -1261,6 +1265,7 @@ describe('operator console', () => {
       }
     };
     const service = new ControlCatalogService(config, db as never, undefined, {
+      translationProvider,
       operations: {
         commandInventory: vi.fn(async () => []),
         runPluginConfigurationAction
@@ -1380,7 +1385,18 @@ describe('operator console', () => {
     await expect(service.patchControl('plugin.official.community-events.eventProfiles', { ...fieldEdit, fieldPath: ['__proto__', 'polluted'] })).rejects.toThrow();
     const labels = (pluginInstance as { configJson: { eventProfiles: Array<{ label: { $text: Record<string, string> } }> } }).configJson.eventProfiles[0]!.label.$text;
     expect(labels.en).toBe('Saved field edit');
-    expect(labels['pt-PT']).toBe('Night Climb Updated');
+    expect(labels['pt-PT']).toBe('Translated: Saved field edit');
+    const beforeFailure = structuredClone(pluginInstance);
+    translationProvider.translateBatch.mockRejectedValueOnce(new Error('provider unavailable'));
+    await expect(service.patchControl('plugin.official.community-events.eventProfiles', { ...fieldEdit, expectedValue: 'Saved field edit', value: 'Failed edit' })).rejects.toThrow('Nothing was saved');
+    expect(pluginInstance).toEqual(beforeFailure);
+    translationProvider.translateBatch.mockImplementationOnce(async input => {
+      const current = pluginInstance as { updatedAt: Date };
+      current.updatedAt = new Date(current.updatedAt.getTime() + 1);
+      return input.entries.map(entry => ({ namespace: entry.namespace, key: entry.key, translated: entry.source, warnings: [] }));
+    });
+    await expect(service.patchControl('plugin.official.community-events.eventProfiles', { ...fieldEdit, expectedValue: 'Saved field edit', value: 'Concurrent edit' })).rejects.toThrow('Configuration changed while saving');
+    expect(labels.en).toBe('Saved field edit');
     pluginInstance = undefined;
     const initial = await service.controlValue('plugin.official.community-events.eventProfiles', { runtimeBindingId: 'runtime-1', scopeId: 'scope-1' });
     const initialLabel = (initial.effectiveValue as Array<{ label: { $text: Record<string, string> } }>)[0]!.label.$text.en;
