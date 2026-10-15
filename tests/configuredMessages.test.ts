@@ -9,7 +9,10 @@ describe('community-owned wording', () => {
       en: { 'example.events.reply': 'Hello {name}', 'example.events.help': 'Saved help' },
       'pt-PT': { 'example.events.reply': 'Olá {name}' }
     } };
-    const db = { pluginInstance: { findMany: vi.fn(async () => [{ scopeId: 'community', pluginId: 'example.events', configJson: { messages } }]) },
+    const db = { pluginInstance: { findMany: vi.fn(async () => [
+      { scopeId: 'community', pluginId: 'example.events', configJson: { messages } },
+      { scopeId: 'community', pluginId: 'example.polls', configJson: { messages: { templateVersion: 2, invitation: 'Existing plugin template' } } }
+    ]) },
       localePreference: { findUnique: vi.fn(async () => null) }
     } as unknown as PrismaClient;
     const i18n = new I18nService({ db, whatsAppAccountId: 'account' });
@@ -31,5 +34,6 @@ describe('community-owned wording', () => {
     const resolved = resolveLocalizedTextTree(previous, 'pt-PT') as { profiles: unknown[] };
     resolved.profiles.reverse();
     expect(preserveLocalizedTextTree(resolved, previous)).toEqual({ profiles: [{ id: 'b', label: b }, { id: 'a', label: a }] });
+    expect(resolveLocalizedTextTree({ label: a }, 'pt-BR', ['pt-PT', 'en'])).toEqual({ label: 'Um' });
   });
 });

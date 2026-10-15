@@ -638,6 +638,10 @@ export class I18nService {
     return this.translator(locale.locale, locale.languagePackScopes);
   }
 
+  localeFallbackChain(locale: string, scopes?: LanguagePackScope[] | undefined): string[] {
+    return localeFallbacks(locale, this.fallbackLocaleFor(locale, scopes), this.defaultLocale);
+  }
+
   translator(locale: string, scopes?: LanguagePackScope[] | undefined): TranslateFn {
     const normalizedLocale = normalizeLocale(locale);
     return (key, params) => this.translate(normalizedLocale, key, params, scopes);
@@ -860,7 +864,9 @@ export class I18nService {
       for (const scopeId of scopeIds) this.configuredCatalogs.set(scopeId, new Map());
       for (const row of rows) {
         const config = row.configJson as Record<string, unknown>;
-        if (!config?.messages) continue;
+        const candidate = config?.messages as Partial<ConfiguredMessages> | undefined;
+        // Older plugins also use a "messages" object for unrelated templates.
+        if (candidate?.version !== 1 || candidate.namespace !== row.pluginId) continue;
         const parsed = configuredMessagesSchema.parse(config.messages);
         if (parsed.namespace !== row.pluginId) throw new Error('Configured message namespace does not match its owner.');
         this.configuredCatalogs.get(row.scopeId)!.set(row.pluginId, parsed);

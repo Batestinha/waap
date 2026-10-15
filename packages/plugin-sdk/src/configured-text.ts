@@ -34,10 +34,10 @@ export function savedText(value: LocalizedText, locale: string, fallbackLocales:
   throw new Error('Saved text has no default language.');
 }
 
-export function resolveLocalizedTextTree(value: unknown, locale: string): unknown {
-  if (isLocalizedText(value)) return savedText(localizedTextSchema.parse(value), locale);
-  if (Array.isArray(value)) return value.map(item => resolveLocalizedTextTree(item, locale));
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, resolveLocalizedTextTree(item, locale)]));
+export function resolveLocalizedTextTree(value: unknown, locale: string, fallbackLocales: string[] = []): unknown {
+  if (isLocalizedText(value)) return savedText(localizedTextSchema.parse(value), locale, fallbackLocales);
+  if (Array.isArray(value)) return value.map(item => resolveLocalizedTextTree(item, locale, fallbackLocales));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, resolveLocalizedTextTree(item, locale, fallbackLocales)]));
   return value;
 }
 

@@ -1,3 +1,4 @@
+import { configuredTextLocale } from '../src/platform/i18n/configuredTextContext';
 import { describe, expect, it, vi } from 'vitest';
 import { CommandGuard } from '../src/adminBot/router/commandGuard';
 import { CommandRouter } from '../src/adminBot/router/commandRouter';
@@ -167,12 +168,13 @@ describe('CommandRouter', () => {
       authorize: async () => ({ allowed: true, scopeId: 'scope-1' })
     } as never, undefined, false, {
       resolveLocale,
-      translator
+      translator,
+      localeFallbackChain: (locale: string) => [locale, 'en']
     } as never);
-    router.register('scoped', 'run', async (context) => ({
-      handled: true,
-      text: `${context.locale}:${context.t('official.community-events.flow.profile')}`
-    }));
+    router.register('scoped', 'run', async (context) => {
+      expect(configuredTextLocale('scope-1')).toEqual({ scopeId: 'scope-1', locale: 'pt', fallbackLocales: ['pt', 'en'] });
+      return { handled: true, text: `${context.locale}:${context.t('official.community-events.flow.profile')}` };
+    });
 
     await expect(route(router, '/scoped run')).resolves.toMatchObject({
       handled: true,

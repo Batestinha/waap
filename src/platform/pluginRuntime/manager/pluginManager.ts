@@ -1,3 +1,4 @@
+import { configuredTextLocale } from '../../i18n/configuredTextContext';
 import { I18nService } from '../../i18n/i18nService';
 import { preserveLocalizedTextTree, resolveLocalizedTextTree } from '../../../../packages/plugin-sdk/src/configuration';
 import { importPluginModule } from './pluginModule';
@@ -284,10 +285,14 @@ export class PluginManager {
       ? bindScopeClockDefaults(merged, manifest.scopeClock!, (await this.clockFor(scopeId, clockContext)).timezone)
       : merged;
     if (!forSave && manifest.configuration?.localizedText) {
-      const i18n = new I18nService({ db: this.db, whatsAppAccountId: this.whatsAppAccountId });
-      await i18n.loadInstalledLanguagePacks();
-      const locale = actorIdentityId ? await i18n.resolveIdentityLocale(actorIdentityId, scopeId) : await i18n.resolveScopeLocale(scopeId);
-      return (manifest.runtimeConfigSchema ?? manifest.configSchema).parse(resolveLocalizedTextTree(config, locale.locale));
+      let locale = configuredTextLocale(scopeId);
+      if (!locale) {
+        const i18n = new I18nService({ db: this.db, whatsAppAccountId: this.whatsAppAccountId });
+        await i18n.loadInstalledLanguagePacks();
+        const resolved = actorIdentityId ? await i18n.resolveIdentityLocale(actorIdentityId, scopeId) : await i18n.resolveScopeLocale(scopeId);
+        locale = { locale: resolved.locale, fallbackLocales: i18n.localeFallbackChain(resolved.locale, resolved.languagePackScopes) };
+      }
+      return (manifest.runtimeConfigSchema ?? manifest.configSchema).parse(resolveLocalizedTextTree(config, locale.locale, locale.fallbackLocales));
     }
     return (forSave ? manifest.configSchema : manifest.runtimeConfigSchema ?? manifest.configSchema).parse(config);
   }
