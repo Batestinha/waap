@@ -1,10 +1,11 @@
+import { resolveFlowStepInputForEngine } from '../packages/plugin-sdk/src/flow-input';
 import { FlowSessionStatus, PollSelectionRule } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import {
   CHAT_ARCHIVE_FLOW_TYPE,
   CHAT_ARCHIVE_OTHER_SCOPE_ID
 } from '../src/adminBot/commands/chatArchiveFlow';
-import { registerChatArchiveCommands } from '../src/adminBot/commands/chatArchiveCommands';
+import { parseArchiveSearchArguments, registerChatArchiveCommands } from '../src/adminBot/commands/chatArchiveCommands';
 import { parseCommand } from '../src/adminBot/router/commandParser';
 import { CommandRouter } from '../src/adminBot/router/commandRouter';
 import type {
@@ -24,6 +25,173 @@ import { MockTransportAdapter, type NormalizedMessage } from './support/transpor
 const ACTOR_WID = '351900000001@c.us';
 
 describe('chat archive commands', () => {
+  it('parses raw group delimiters without losing spaces, accents, quotes or apostrophes', () => {
+    expect(parseArchiveSearchArguments('--search --Praia d’Água-- sexta às 15h')).toEqual({ groupName: 'Praia d’Água', query: 'sexta às 15h' });
+    expect(parseArchiveSearchArguments("--search --John's group-- isn't ready")).toEqual({ groupName: "John's group", query: "isn't ready" });
+    expect(parseArchiveSearchArguments('--search literal  two spaces')).toEqual({ query: 'literal  two spaces' });
+    for (const invalid of ['--search', '--search --Group--', '--search --Group query', '--search ---- query', '--searchx query']) {
+      expect(parseArchiveSearchArguments(invalid)).toBeNull();
+    }
+  });
+
+  it('starts a PM search over readable chats without repeating scope, chat, action or query prompts', async () => {
+    const harness = createHarness({ chats: [archiveChat('launch@g.us', 'Launch', 100), archiveChat('ops@g.us', 'Ops', 40)],
+      hitCounts: [{ chatId: 'launch@g.us', count: 2 }, { chatId: 'ops@g.us', count: 1 }, { chatId: 'secret@g.us', count: 4 }] });
+    await route(registeredRouter(harness.services), new MockTransportAdapter(), '/chatarchive --search meeting');
+    const start = flowStart(harness.flow.startFlowForIdentity.mock.calls[0]?.[0]);
+    expect(start.startStepId).toBe('matches');
+    expect(start.initialData.query).toMatchObject({ query: 'meeting', matches: [{ chatId: 'launch@g.us', count: 2 }, { chatId: 'ops@g.us', count: 1 }] });
+    expect(harness.archive.messageCountsByChat).toHaveBeenCalledWith(expect.objectContaining({ chatIds: ['launch@g.us', 'ops@g.us'] }));
+  });
+
+  it('confines group search to the invoking group scope and keeps results private', async () => {
+    const harness = createHarness({ chats: [archiveChat('launch@g.us', 'Launch', 100), archiveChat('ops@g.us', 'Ops', 40)],
+      scopes: [{ scopeId: 'launch', scopeName: 'Launch', chatIds: ['launch@g.us'] }, { scopeId: 'ops', scopeName: 'Ops', chatIds: ['ops@g.us'] }],
+      hitCounts: [{ chatId: 'launch@g.us', count: 2 }, { chatId: 'ops@g.us', count: 9 }] });
+    await route(registeredRouter(harness.services), new MockTransportAdapter(), '/chatarchive --search meeting', { context: 'group', chatId: 'launch@g.us' });
+    const start = flowStart(harness.flow.startPrivateContinuation.mock.calls[0]?.[0]);
+    expect(start.initialData.query).toMatchObject({ matches: [{ chatId: 'launch@g.us', count: 2 }] });
+    expect(harness.archive.messageCountsByChat).toHaveBeenCalledWith(expect.objectContaining({ chatIds: ['launch@g.us'] }));
+    expect(harness.flow.startFlowForIdentity).not.toHaveBeenCalled();
+  });
+
+  it('limits unscoped group searches to that group and rejects names outside the scope', async () => {
+    const harness = createHarness({ chats: [archiveChat('launch@g.us', 'Launch', 100), archiveChat('ops@g.us', 'Ops', 40)], scopes: [] });
+    const router = registeredRouter(harness.services);
+    await route(router, new MockTransportAdapter(), '/chatarchive --search meeting', { context: 'group', chatId: 'launch@g.us' });
+    expect(harness.archive.messageCountsByChat).toHaveBeenCalledWith(expect.objectContaining({ chatIds: ['launch@g.us'] }));
+    await expect(route(router, new MockTransportAdapter(), '/chatarchive --search --Ops-- meeting', { context: 'group', chatId: 'launch@g.us' }))
+      .resolves.toMatchObject({ response: { text: expect.stringContaining('No readable archived group') } });
+  });
+
+  it('prefers exact group names and offers a single-group chooser for ambiguous partial names', async () => {
+    const harness = createHarness({ chats: [archiveChat('launch@g.us', 'Launch', 100), archiveChat('ops@g.us', 'Launch Ops', 40)],
+      hitCounts: [{ chatId: 'launch@g.us', count: 2 }, { chatId: 'ops@g.us', count: 1 }] });
+    const router = registeredRouter(harness.services);
+    await route(router, new MockTransportAdapter(), '/chatarchive --search --launch-- meeting');
+    let start = flowStart(harness.flow.startFlowForIdentity.mock.calls[0]?.[0]);
+    expect(start.startStepId).toBe('content');
+    expect(harness.archive.messageCountsByChat).toHaveBeenLastCalledWith(expect.objectContaining({ chatIds: ['launch@g.us'] }));
+    await route(router, new MockTransportAdapter(), '/chatarchive --search --laun-- meeting');
+    start = flowStart(harness.flow.startFlowForIdentity.mock.calls[1]?.[0]);
+    expect(start.startStepId).toBe('chats');
+    const state = flowState('chats', start.initialData);
+    expect(start.definition.steps.chats?.maxSelectionsForState?.(state)).toBe(1);
+    expect(start.definition.steps.chats?.optionsForState?.(state).map(option => option.value)).toEqual(['launch@g.us', 'ops@g.us']);
+    const chosen = await resolveFlowStepInputForEngine(start.definition, state, '2');
+    expect(chosen.status).toBe('continue');
+    expect(chosen.state.currentStepId).toBe('content');
+    const prompt = start.definition.steps.content!.promptForState!(chosen.state);
+    expect(prompt).toContain('Launch Ops — 1 hits');
+    expect(prompt).not.toContain('Launch — 2 hits');
+  });
+
+  it('hides snippets for multiple matches and accepts a plain refinement in the previously chosen conversation', async () => {
+    const harness = createHarness({ hitCounts: [{ chatId: 'launch@g.us', count: 4 }] });
+    await route(registeredRouter(harness.services), new MockTransportAdapter(), '/chatarchive --search --Launch-- meeting');
+    const start = flowStart(harness.flow.startFlowForIdentity.mock.calls[0]?.[0]);
+    let state = flowState('content', start.initialData);
+    const prompt = start.definition.steps.content!.promptForState!(state);
+    expect(prompt).toContain('more than one match');
+    expect(prompt).toContain('reply here with a more detailed query');
+    expect(prompt).not.toContain('2. Search snippet');
+    harness.archive.messageCountsByChat.mockResolvedValue([{ chatId: 'launch@g.us', count: 1 }]);
+    const refined = await resolveFlowStepInputForEngine(start.definition, state, 'meeting at the beach', message('meeting at the beach'));
+    expect(refined.status).toBe('continue');
+    state = refined.state;
+    expect(state.currentStepId).toBe('content');
+    expect(state.data.content).toMatchObject({ chatIds: ['launch@g.us'], search: { query: 'meeting at the beach' } });
+    expect(harness.archive.messageCountsByChat).toHaveBeenLastCalledWith(expect.objectContaining({ query: 'meeting at the beach', chatIds: ['launch@g.us'] }));
+    expect(start.definition.steps.content!.promptForState!(state)).toContain('2. Search snippet');
+    // The durable checkpoint lets FlowEngine restore the initial query when Back is applied.
+    expect(state.navigationStack).toEqual([{ stepId: 'content', priorValuePresent: false }]);
+    const calls = harness.archive.messageCountsByChat.mock.calls.length;
+    for (const control of ['/back', '/cancel', '/stop']) {
+      const result = await resolveFlowStepInputForEngine(start.definition, state, control, message(control));
+      expect(result.status).toBe(control === '/back' ? 'back' : 'cancelled');
+    }
+    expect(harness.archive.messageCountsByChat).toHaveBeenCalledTimes(calls);
+    const accepted = await resolveFlowStepInputForEngine(start.definition, state, '2', message('2'));
+    expect(accepted.state.currentStepId).toBe('format');
+    expect(accepted.state.data.content).toMatchObject({ content: 'snippet', search: { query: 'meeting at the beach' } });
+    expect(accepted.state.navigationStack?.at(-1)?.priorValue).toEqual(state.data.content);
+  });
+
+  it('keeps the chosen query on no matches or revoked access and does not search other groups', async () => {
+    const harness = createHarness({ hitCounts: [{ chatId: 'launch@g.us', count: 3 }] });
+    await route(registeredRouter(harness.services), new MockTransportAdapter(), '/chatarchive --search --Launch-- meeting');
+    const start = flowStart(harness.flow.startFlowForIdentity.mock.calls[0]?.[0]);
+    const state = flowState('content', start.initialData);
+    harness.archive.messageCountsByChat.mockResolvedValue([]);
+    const result = await resolveFlowStepInputForEngine(start.definition, state, 'no match');
+    expect(result.status).toBe('error');
+    expect(result.state).toEqual(state);
+    harness.services.access.readableChatsForActor.mockResolvedValue({ kind: 'some', chatIds: [] });
+    harness.archive.messageCountsByChat.mockClear();
+    expect((await resolveFlowStepInputForEngine(start.definition, state, 'revoked')).status).toBe('error');
+    expect(harness.archive.messageCountsByChat).not.toHaveBeenCalled();
+  });
+
+  it('offers full only when a single-match snippet would be identical', async () => {
+    const harness = createHarness({ hitCounts: [{ chatId: 'launch@g.us', count: 1 }] });
+    harness.archive.searchSnippetSelection.mockResolvedValue({ matchCount: 1, coversFullConversation: true });
+    await route(registeredRouter(harness.services), new MockTransportAdapter(), '/chatarchive --search --Launch-- meeting');
+    const start = flowStart(harness.flow.startFlowForIdentity.mock.calls[0]?.[0]);
+    const prompt = start.definition.steps.content!.promptForState!(flowState('content', start.initialData));
+    expect(prompt).toContain('would be identical');
+    expect(prompt).not.toContain('2. Search snippet');
+  });
+
+  it('exports both content variants with distinct retry keys and preserves the search snapshot', async () => {
+    const harness = createHarness({ hitCounts: [{ chatId: 'launch@g.us', count: 1 }] });
+    await route(registeredRouter(harness.services), new MockTransportAdapter(), '/chatarchive --search --Launch-- meeting');
+    const start = flowStart(harness.flow.startFlowForIdentity.mock.calls[0]?.[0]);
+    const content = await resolveFlowStepInputForEngine(start.definition, flowState('content', start.initialData), '3');
+    const format = await resolveFlowStepInputForEngine(start.definition, content.state, '3');
+    expect(format.status).toBe('complete');
+    const snapshot = { ...completedSnapshot('both'), state: format.state };
+    harness.flow.getSessionSnapshot.mockResolvedValue(snapshot);
+    harness.exporter.exportChat.mockImplementation(async input => exportDocument((input as {format: 'pdf'|'html'}).format));
+    const transport = new MockTransportAdapter();
+    const send = vi.spyOn(transport, 'sendDocument');
+    await harness.flow.completionHandler()(completionLock(), transport);
+    expect(harness.exporter.exportChat).toHaveBeenCalledTimes(2);
+    expect(harness.exporter.exportSearchSnippet).toHaveBeenCalledTimes(2);
+    expect(harness.exporter.exportSearchSnippet).toHaveBeenCalledWith(expect.objectContaining({ query: 'meeting', snapshotAt: expect.any(Date) }));
+    const keys = send.mock.calls.map(call => call[2]?.idempotencyKey);
+    expect(new Set(keys).size).toBe(4);
+    await harness.flow.completionHandler()(completionLock(), transport);
+    expect(send.mock.calls.slice(4).map(call => call[2]?.idempotencyKey)).toEqual(keys);
+  });
+
+  it('asks for scope when a group belongs to several and filters the saved search to that choice', async () => {
+    const harness = createHarness({ chats: [archiveChat('launch@g.us', 'Launch', 100), archiveChat('ops@g.us', 'Ops', 40)],
+      scopes: [{ scopeId: 'one', scopeName: 'One', chatIds: ['launch@g.us'] }, { scopeId: 'two', scopeName: 'Two', chatIds: ['launch@g.us', 'ops@g.us'] }],
+      hitCounts: [{ chatId: 'launch@g.us', count: 3 }, { chatId: 'ops@g.us', count: 1 }] });
+    await route(registeredRouter(harness.services), new MockTransportAdapter(), '/chatarchive --search meeting', { context: 'group', chatId: 'launch@g.us' });
+    const start = flowStart(harness.flow.startPrivateContinuation.mock.calls[0]?.[0]);
+    expect(start.startStepId).toBe('scope');
+    const selected = await resolveFlowStepInputForEngine(start.definition, flowState('scope', start.initialData), '2');
+    expect(selected.state.currentStepId).toBe('matches');
+    expect(start.definition.steps.matches!.optionsForState!(selected.state).map(option => option.value))
+      .toEqual(['core.chatarchive.match.all', 'launch@g.us']);
+  });
+
+  it('deduplicates a snippet that becomes identical to the full archive before delivery', async () => {
+    const harness = createHarness({ hitCounts: [{ chatId: 'launch@g.us', count: 1 }] });
+    await route(registeredRouter(harness.services), new MockTransportAdapter(), '/chatarchive --search --Launch-- meeting');
+    const start = flowStart(harness.flow.startFlowForIdentity.mock.calls[0]?.[0]);
+    const content = await resolveFlowStepInputForEngine(start.definition, flowState('content', start.initialData), '3');
+    const format = await resolveFlowStepInputForEngine(start.definition, content.state, '1');
+    harness.flow.getSessionSnapshot.mockResolvedValue({ ...completedSnapshot('pdf'), state: format.state });
+    harness.exporter.exportSearchSnippet.mockResolvedValue(exportDocument('pdf'));
+    const transport = new MockTransportAdapter();
+    const send = vi.spyOn(transport, 'sendDocument');
+    await harness.flow.completionHandler()(completionLock(), transport);
+    expect(send).toHaveBeenCalledOnce();
+    expect(transport.sentMessages.at(-1)).toMatchObject({ payload: { text: 'Sent 1 PDF archive file(s).' } });
+  });
+
   it('queues a private notice for valid empty invocations and keeps the legacy empty result', async () => {
     const harness = createHarness({ chats: [] });
     const sendForInvocation = vi.fn(async () => undefined);
@@ -43,7 +211,7 @@ describe('chat archive commands', () => {
     expect(harness.flow.startFlowForIdentity).toHaveBeenCalledOnce();
   });
 
-  it('registers one argument-free /chatarchive route and removes the legacy search command', async () => {
+  it('registers one guided /chatarchive route and removes the legacy search command', async () => {
     const harness = createHarness();
     const router = registeredRouter(harness.services);
 
@@ -52,9 +220,9 @@ describe('chat archive commands', () => {
     await expect(route(router, new MockTransportAdapter(), '/chatarchive search roadmap'))
       .resolves.toMatchObject({
         handled: true,
-        response: { kind: 'text', text: 'Usage: /chatarchive' }
+        response: { kind: 'text', text: 'Usage: /chatarchive [--search [--<groupname>--] <query>]' }
       });
-    expect(harness.archive.searchHitCounts).not.toHaveBeenCalled();
+    expect(harness.archive.messageCountsByChat).not.toHaveBeenCalled();
     expect(harness.flow.startFlowForIdentity).not.toHaveBeenCalled();
   });
 
@@ -98,7 +266,7 @@ describe('chat archive commands', () => {
       { label: 'Operations — 7 archived messages', value: 'ops@g.us' }
     ]);
     expect(start.definition.steps.chats?.maxSelectionsForState?.(allScopeState)).toBe(2);
-    expect(harness.archive.searchHitCounts).not.toHaveBeenCalled();
+    expect(harness.archive.messageCountsByChat).not.toHaveBeenCalled();
   });
 
   it('includes unscoped conversations in caller-relative All', async () => {
@@ -180,14 +348,16 @@ describe('chat archive commands', () => {
       message: message('incident report')
     });
 
-    expect(harness.archive.searchHitCounts).toHaveBeenCalledWith({
+    expect(harness.archive.messageCountsByChat).toHaveBeenCalledWith({
       query: 'incident report',
-      chatIds: ['launch@g.us', 'ops@g.us']
+      chatIds: ['launch@g.us', 'ops@g.us'],
+      snapshotAt: expect.any(Date)
     });
     expect(resolution).toEqual({
       status: 'use-value',
       value: {
         query: 'incident report',
+        snapshotAt: expect.any(String),
         matches: [
           { chatId: 'launch@g.us', count: 11 },
           { chatId: 'ops@g.us', count: 2 }
@@ -226,7 +396,7 @@ describe('chat archive commands', () => {
       message: message('missing')
     })).resolves.toEqual({
       status: 'error',
-      reply: 'No archived messages matched that search.'
+      reply: 'No archived messages matched that search. Send another query here, or use /back or /cancel.'
     });
   });
 
@@ -305,10 +475,12 @@ function createHarness(input: {
   };
   const archive = {
     listChats: vi.fn(async () => chats),
-    searchHitCounts: vi.fn(async () => input.hitCounts ?? [])
+    messageCountsByChat: vi.fn(async (_input: unknown) => input.hitCounts ?? []),
+    searchSnippetSelection: vi.fn(async (_input: unknown) => ({ matchCount: 1, coversFullConversation: false }))
   };
   const exporter = {
-    exportChat: vi.fn<(input: unknown) => Promise<ChatArchiveExportDocument>>(async () => exportDocument('pdf'))
+    exportChat: vi.fn<(input: unknown) => Promise<ChatArchiveExportDocument>>(async () => exportDocument('pdf')),
+    exportSearchSnippet: vi.fn<(input: unknown) => Promise<ChatArchiveExportDocument>>(async (input) => ({ ...exportDocument((input as {format: 'pdf'|'html'}).format), filename: `launch-archive-snippet.${(input as {format: string}).format}` }))
   };
   const runtimeConfig = { chatArchivePolicy: vi.fn(async () => ({ communityMemberAccess: true })) };
   const audit = { record: vi.fn(async () => undefined) };
@@ -365,6 +537,7 @@ function createFlowDouble() {
 interface CapturedFlowStart {
   definition: FlowDefinition;
   initialData: Record<string, unknown>;
+  startStepId?: string;
   actorIdentityId?: string | undefined;
   externalIdempotencyKey?: string | undefined;
   origin?: { chatId: string; context: 'private' | 'group' } | undefined;

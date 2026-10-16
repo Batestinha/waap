@@ -1,7 +1,7 @@
 import { FlowSessionStatus } from '@prisma/client';
 import { z } from 'zod';
 import type { AuditLogger } from '../../platform/audit/auditLog';
-import type { ChatArchiveExportFormat, ChatArchiveExportService, ChatArchiveService } from '../../platform/chatArchive';
+import type { ChatArchiveAccessService, ChatArchiveExportFormat, ChatArchiveExportService, ChatArchiveService } from '../../platform/chatArchive';
 import type { AppConfig } from '../../platform/config/runtimeConfig';
 import type { RuntimeConfigService } from '../../platform/config/configModel';
 import { CORE_EN_MESSAGES } from '../../platform/i18n/defaultCatalog';
@@ -20,6 +20,7 @@ const CHATS_STEP_ID = 'chats';
 const ACTION_STEP_ID = 'action';
 const QUERY_STEP_ID = 'query';
 const MATCHES_STEP_ID = 'matches';
+const CONTENT_STEP_ID = 'content';
 const FORMAT_STEP_ID = 'format';
 const FORMAT_PROMPT_PURPOSE = `flow.${CHAT_ARCHIVE_FLOW_TYPE}.${FORMAT_STEP_ID}`;
 const ALL_SCOPES_ID = 'core.chatarchive.scope.all';
@@ -39,12 +40,26 @@ const scopeChoiceSchema = z.object({
 }).strict();
 const searchValueSchema = z.object({
   query: z.string().trim().min(1),
+  snapshotAt: z.string().datetime().optional(),
   matches: z.array(z.object({
     chatId: z.string().trim().min(1),
-    count: z.number().int().positive()
-  }).strict()).min(1)
+    count: z.number().int().positive(),
+    coversFullConversation: z.boolean().optional()
+  }).strict())
+}).strict();
+const contentValueSchema = z.object({
+  search: searchValueSchema,
+  chatIds: z.array(z.string().min(1)).min(1),
+  content: z.enum(['full', 'snippet', 'both']).optional()
 }).strict();
 const flowCopySchema = z.object({
+  chooseGroupPrompt: z.string().optional(),
+  contentPrompt: z.string().optional(),
+  multipleMatches: z.string().optional(),
+  fullCoverage: z.string().optional(),
+  fullOption: z.string().optional(),
+  snippetOptions: z.string().optional(),
+  refineHelp: z.string().optional(),
   scopePrompt: z.string().trim().min(1),
   chatsPrompt: z.string().trim().min(1),
   actionPrompt: z.string().trim().min(1),
@@ -69,6 +84,9 @@ const pendingArchiveFlowSchema = z.object({
   actorWid: z.string().trim().min(1),
   candidates: z.array(archiveCandidateSchema).min(1),
   scopeChoices: z.array(scopeChoiceSchema).min(1),
+  locale: z.enum(['en', 'pt-PT']).optional(),
+  searchShortcut: z.boolean().optional(),
+  selectOneChat: z.boolean().optional(),
   copy: flowCopySchema
 }).strict();
 
@@ -86,7 +104,8 @@ export interface ChatArchiveFlowScopeChoice {
 }
 export interface ChatArchiveFlowServices {
   flowEngine: FlowEngine;
-  archive: Pick<ChatArchiveService, 'searchHitCounts'>;
+  archive: Pick<ChatArchiveService, 'messageCountsByChat' | 'searchSnippetSelection'>;
+  access: Pick<ChatArchiveAccessService, 'readableChatsForActor'>;
   exporter: ChatArchiveExportService;
   runtimeConfig: RuntimeConfigService;
   config: AppConfig;
@@ -96,12 +115,15 @@ export interface StartChatArchiveFlowInput {
   context: CommandContext;
   candidates: ChatArchiveFlowCandidate[];
   scopeChoices: ChatArchiveFlowScopeChoice[];
+  searchQuery?: string | undefined;
+  selectOneChat?: boolean | undefined;
+  chooseScope?: boolean | undefined;
 }
 
 const registeredCompletionHandlers = new WeakSet<FlowEngine>();
 
 export function registerChatArchiveFlow(services: ChatArchiveFlowServices): void {
-  services.flowEngine.register(chatArchiveFlowDefinition(defaultCoreT, services.archive));
+  services.flowEngine.register(chatArchiveFlowDefinition(defaultCoreT, services));
   if (registeredCompletionHandlers.has(services.flowEngine)) {
     return;
   }
@@ -126,12 +148,39 @@ export async function startChatArchiveFlow(
     actorWid: actor.wid,
     candidates: input.candidates,
     scopeChoices: input.scopeChoices,
-    copy: archiveFlowCopy(input.context.t)
+    copy: archiveFlowCopy(input.context.t),
+    locale: input.context.locale === 'pt-PT' ? 'pt-PT' : 'en',
+    searchShortcut: Boolean(input.searchQuery),
+    selectOneChat: input.selectOneChat ?? false
   });
+  const initialData: Record<string, unknown> = { pending };
+  let startStepId: string | undefined;
+  if (input.searchQuery) {
+    initialData.action = ['search'];
+    initialData.chats = [ALL_CHATS_ID];
+    initialData.scope = [ALL_SCOPES_ID];
+    initialData.query = await searchArchives(services, pending, input.candidates.map(c => c.chatId), input.searchQuery);
+    const state: FlowState = { currentStepId: SCOPE_STEP_ID, history: [], data: initialData };
+    if (input.chooseScope) {
+      delete initialData.scope;
+      startStepId = SCOPE_STEP_ID;
+    } else if (input.selectOneChat && input.candidates.length > 1) {
+      startStepId = CHATS_STEP_ID;
+    } else if (input.selectOneChat && availableMatches(state).length === 1) {
+      initialData.matches = [input.candidates[0]!.chatId];
+      startStepId = CONTENT_STEP_ID;
+    } else {
+      startStepId = availableMatches(state).length ? MATCHES_STEP_ID : QUERY_STEP_ID;
+    }
+  }
   const startOptions = {
-    definition: chatArchiveFlowDefinition(defaultCoreT, services.archive),
+    definition: chatArchiveFlowDefinition(defaultCoreT, services),
     initialPromptTranslator: input.context.t,
-    initialData: { pending }
+    initialData,
+    ...(startStepId ? { startStepId } : {}),
+    ...(startStepId && startStepId !== SCOPE_STEP_ID && input.scopeChoices.length === 1
+      && input.scopeChoices[0]!.scopeId !== CHAT_ARCHIVE_OTHER_SCOPE_ID
+      ? { scopeId: input.scopeChoices[0]!.scopeId } : {})
   };
   if (input.context.message.context === 'group') {
     await services.flowEngine.startPrivateContinuation({
@@ -152,7 +201,7 @@ export async function startChatArchiveFlow(
 
 export function chatArchiveFlowDefinition(
   t: TranslateFn,
-  archive: Pick<ChatArchiveService, 'searchHitCounts'>
+  services: ChatArchiveFlowServices
 ): FlowDefinition {
   const fallback = archiveFlowCopy(t);
   const definition: FlowDefinition = {
@@ -162,23 +211,28 @@ export function chatArchiveFlowDefinition(
     context: 'private',
     timeoutMinutes: 15,
     completionReply: false,
+    navigationControls: true,
     steps: {
       [CHATS_STEP_ID]: {
         id: CHATS_STEP_ID,
         kind: 'choice',
         prompt: fallback.chatsPrompt,
-        promptForState: (state) => copyForState(state, fallback).chatsPrompt,
-        optionsForState: (state) => [{
+        promptForState: (state) => pendingArchiveFlow(state)?.selectOneChat
+          ? copyForState(state, fallback).chooseGroupPrompt : copyForState(state, fallback).chatsPrompt,
+        optionsForState: (state) => [...(pendingArchiveFlow(state)?.selectOneChat ? [] : [{
           label: copyForState(state, fallback).allLabel,
           value: ALL_CHATS_ID,
           exclusive: true as const
-        }, ...archiveCandidatesForState(state).map((candidate) => ({
+        }]), ...archiveCandidatesForState(state).map((candidate) => ({
           label: candidate.label,
           value: candidate.chatId
         }))],
         minSelections: 1,
-        maxSelectionsForState: (state) => archiveCandidatesForState(state).length,
+        maxSelectionsForState: (state) => pendingArchiveFlow(state)?.selectOneChat ? 1 : archiveCandidatesForState(state).length,
         nextStepId: ACTION_STEP_ID,
+        nextStepIdForState: (state) => pendingArchiveFlow(state)?.searchShortcut
+          ? availableMatches(state).length ? (pendingArchiveFlow(state)?.selectOneChat ? CONTENT_STEP_ID : MATCHES_STEP_ID) : QUERY_STEP_ID
+          : ACTION_STEP_ID,
         privateOnly: true
       },
       [ACTION_STEP_ID]: {
@@ -202,19 +256,19 @@ export function chatArchiveFlowDefinition(
         id: QUERY_STEP_ID,
         kind: 'text',
         prompt: fallback.queryPrompt,
-        promptForState: (state) => copyForState(state, fallback).queryPrompt,
+        promptForState: (state) => [
+          ...(searchValue(state)?.matches.length === 0 ? [copyForState(state, fallback).noMatches] : []),
+          copyForState(state, fallback).queryPrompt
+        ].join('\n'),
         resolveInputAsync: async ({ state, input }) => {
           const pending = pendingArchiveFlow(state);
           const chatIds = selectedArchiveChatIds(state);
           if (!pending || chatIds.length === 0) {
             return { status: 'error', reply: pending?.copy.invalidSelection ?? fallback.invalidSelection };
           }
-          const allowed = new Set(chatIds);
-          const matches = (await archive.searchHitCounts({ query: input, chatIds }))
-            .filter((match) => allowed.has(match.chatId) && match.count > 0)
-            .map((match) => ({ chatId: match.chatId, count: match.count }));
-          return matches.length > 0
-            ? { status: 'use-value', value: { query: input, matches } }
+          const search = await searchArchives(services, pending, chatIds, input);
+          return search.matches.length > 0
+            ? { status: 'use-value', value: search }
             : { status: 'error', reply: pending.copy.noMatches };
         },
         nextStepId: MATCHES_STEP_ID,
@@ -232,7 +286,7 @@ export function chatArchiveFlowDefinition(
             label: copy.allLabel,
             value: ALL_MATCHES_ID,
             exclusive: true as const
-          }, ...(searchValue(state)?.matches ?? []).map((match) => ({
+          }, ...availableMatches(state).map((match) => ({
             label: renderTemplate(copy.matchOption, {
               label: pending?.candidates.find((candidate) => candidate.chatId === match.chatId)?.title ?? match.chatId,
               count: match.count
@@ -241,8 +295,48 @@ export function chatArchiveFlowDefinition(
           }))];
         },
         minSelections: 1,
-        maxSelectionsForState: (state) => searchValue(state)?.matches.length ?? 0,
-        nextStepId: FORMAT_STEP_ID,
+        maxSelectionsForState: (state) => availableMatches(state).length,
+        nextStepId: CONTENT_STEP_ID,
+        privateOnly: true
+      },
+      [CONTENT_STEP_ID]: {
+        id: CONTENT_STEP_ID,
+        // A text step accepts both numbered export options and a plain refined query.
+        // FlowEngine intercepts Back/Cancel before invoking the async search resolver.
+        kind: 'text',
+        prompt: fallback.contentPrompt,
+        promptForState: (state) => {
+          const copy = copyForState(state, fallback);
+          const pending = pendingArchiveFlow(state);
+          const search = effectiveSearch(state);
+          const selected = selectedOutputChatIds(state);
+          const matches = search?.matches.filter(match => selected.includes(match.chatId)) ?? [];
+          const multiple = matches.some(match => match.count > 1);
+          return [
+            renderTemplate(copy.contentPrompt, { query: search?.query ?? '' }),
+            ...matches.map(match => renderTemplate(copy.matchOption, {
+              label: pending?.candidates.find(c => c.chatId === match.chatId)?.title ?? match.chatId, count: match.count
+            })),
+            ...(multiple ? [copy.multipleMatches] : snippetAvailable(state) || !search?.snapshotAt ? [] : [copy.fullCoverage]),
+            copy.fullOption,
+            ...(snippetAvailable(state) ? [copy.snippetOptions] : []),
+            copy.refineHelp
+          ].join('\n\n');
+        },
+        resolveInputAsync: async ({ state, input }) => {
+          const pending = pendingArchiveFlow(state);
+          const search = effectiveSearch(state);
+          const chatIds = selectedOutputChatIds(state);
+          if (!pending || !search || !chatIds.length) return { status: 'error', reply: fallback.invalidSelection };
+          const content = input === '1' ? 'full' : snippetAvailable(state)
+            ? input === '2' ? 'snippet' : input === '3' ? 'both' : undefined : undefined;
+          if (content) return { status: 'use-value', value: { search, chatIds, content } };
+          const refined = await searchArchives(services, pending, chatIds, input);
+          return refined.matches.length
+            ? { status: 'use-value', value: { search: refined, chatIds: refined.matches.map(match => match.chatId) } }
+            : { status: 'error', reply: pending.copy.noMatches };
+        },
+        nextStepIdForState: (state) => contentValue(state)?.content ? FORMAT_STEP_ID : CONTENT_STEP_ID,
         privateOnly: true
       },
       [FORMAT_STEP_ID]: {
@@ -264,7 +358,7 @@ export function chatArchiveFlowDefinition(
       }
     }
   };
-  return withFlowScopeDisambiguation(definition, {
+  const scoped = withFlowScopeDisambiguation(definition, {
     stepId: SCOPE_STEP_ID,
     prompt: fallback.scopePrompt,
     promptForState: (state) => copyForState(state, fallback).scopePrompt,
@@ -279,6 +373,12 @@ export function chatArchiveFlowDefinition(
     allOptionLabelForState: (state) => copyForState(state, fallback).allLabel,
     privateOnly: true
   });
+  scoped.steps[SCOPE_STEP_ID]!.nextStepIdForState = (state) => {
+    const pending = pendingArchiveFlow(state);
+    if (!pending?.searchShortcut || pending.selectOneChat) return CHATS_STEP_ID;
+    return availableMatches(state).length ? MATCHES_STEP_ID : QUERY_STEP_ID;
+  };
+  return scoped;
 }
 
 async function completeChatArchiveFlow(
@@ -301,7 +401,7 @@ async function completeChatArchiveFlow(
     return true;
   }
   const pending = pendingArchiveFlow(snapshot.state);
-  const definition = chatArchiveFlowDefinition(defaultCoreT, services.archive);
+  const definition = chatArchiveFlowDefinition(defaultCoreT, services);
   const allowed = new Map(archiveCandidatesForState(snapshot.state)
     .map((candidate) => [candidate.chatId, candidate]));
   const selectedCandidates = pending
@@ -323,26 +423,45 @@ async function completeChatArchiveFlow(
   const policy = await services.runtimeConfig.chatArchivePolicy(services.config);
   const failures: string[] = [];
   let sent = 0;
+  const sentKeys = new Set<string>();
   for (const candidate of selectedCandidates) {
-    for (const format of formats) {
-      try {
-        const document = await services.exporter.exportChat({
-          actorWid: pending.actorWid,
-          chatId: candidate.chatId,
-          policy,
-          format,
-          fullTranscript: true
-        });
-        await transport.sendDocument(responseChatId, {
-          filename: document.filename,
-          mimeType: document.mimeType,
-          buffer: document.buffer
-        }, { idempotencyKey: `chatarchive:${snapshot.id}:${format}:${candidate.chatId}` });
-        sent += 1;
-      } catch (error) {
-        failures.push(`${candidate.title} (${format.toUpperCase()})`);
-        logger.warn({ err: error, flowSessionId: snapshot.id, chatId: candidate.chatId, format },
-          'Chat archive flow could not export or send a selected archive');
+    const search = effectiveSearch(snapshot.state);
+    const content = contentValue(snapshot.state)?.content ?? 'full';
+    const match = search?.matches.find(match => match.chatId === candidate.chatId);
+    const snippet = search?.snapshotAt && match?.count === 1 && !match.coversFullConversation;
+    const variants = content === 'both' && snippet ? ['full', 'snippet'] as const
+      : content === 'snippet' && snippet ? ['snippet'] as const : ['full'] as const;
+    for (const variant of variants) {
+      for (const format of formats) {
+        try {
+          const common = {
+            actorWid: pending.actorWid,
+            chatId: candidate.chatId,
+            policy,
+            format,
+            ...(pending.locale ? { locale: pending.locale } : {}),
+            ...(search?.snapshotAt ? { snapshotAt: new Date(search.snapshotAt) } : {})
+          };
+          const document = variant === 'snippet'
+            ? await services.exporter.exportSearchSnippet({ ...common, query: search!.query, snapshotAt: new Date(search!.snapshotAt!) })
+            : await services.exporter.exportChat({ ...common, fullTranscript: true });
+          const deliveredVariant = document.filename.endsWith(`-archive-snippet.${format}`) ? 'snippet' : 'full';
+          const key = pending.searchShortcut === undefined
+            ? `chatarchive:${snapshot.id}:${format}:${candidate.chatId}`
+            : `chatarchive:${snapshot.id}:${deliveredVariant}:${format}:${candidate.chatId}`;
+          if (sentKeys.has(key)) continue;
+          await transport.sendDocument(responseChatId, {
+            filename: document.filename,
+            mimeType: document.mimeType,
+            buffer: document.buffer
+          }, { idempotencyKey: key });
+          sentKeys.add(key);
+          sent += 1;
+        } catch (error) {
+          failures.push(`${candidate.title} (${format.toUpperCase()})`);
+          logger.warn({ err: error, flowSessionId: snapshot.id, chatId: candidate.chatId, format },
+            'Chat archive flow could not export or send a selected archive');
+        }
       }
     }
   }
@@ -362,6 +481,7 @@ async function completeChatArchiveFlow(
     targetJson: { chatIds: selectedCandidates.map((candidate) => candidate.chatId), format: selected },
     metadataJson: {
       action: selectedAction(snapshot.state),
+      content: contentValue(snapshot.state)?.content ?? 'full',
       scopeIds: scopeSelection?.scopeIds ?? [],
       includesUnscoped: scopeSelection?.includesUnscoped ?? false,
       sent,
@@ -377,8 +497,10 @@ function pendingArchiveFlow(state: FlowState): PendingArchiveFlow | undefined {
   const parsed = pendingArchiveFlowSchema.safeParse(state.data.pending);
   return parsed.success ? parsed.data : undefined;
 }
-function copyForState(state: FlowState, fallback: PendingArchiveFlow['copy']): PendingArchiveFlow['copy'] {
-  return pendingArchiveFlow(state)?.copy ?? fallback;
+function copyForState(state: FlowState, fallback: ReturnType<typeof archiveFlowCopy>): ReturnType<typeof archiveFlowCopy> {
+  const stored = pendingArchiveFlow(state)?.copy;
+  return Object.fromEntries(Object.entries(fallback).map(([key, value]) =>
+    [key, stored?.[key as keyof typeof stored] ?? value])) as ReturnType<typeof archiveFlowCopy>;
 }
 function searchValue(state: FlowState): z.infer<typeof searchValueSchema> | undefined {
   const parsed = searchValueSchema.safeParse(state.data[QUERY_STEP_ID]);
@@ -406,11 +528,15 @@ function selectedArchiveChatIds(state: FlowState): string[] {
     : selected.filter((chatId) => allowed.some((candidate) => candidate.chatId === chatId));
 }
 function selectedOutputChatIds(state: FlowState): string[] {
+  const content = contentValue(state);
+  const allowed = new Set(selectedArchiveChatIds(state));
+  if (content) return content.chatIds.filter(id => allowed.has(id));
   if (selectedAction(state) !== 'search') {
     return selectedArchiveChatIds(state);
   }
   const selected = selectedStrings(state.data[MATCHES_STEP_ID]);
-  const matches = searchValue(state)?.matches ?? [];
+  const matches = availableMatches(state);
+  if (pendingArchiveFlow(state)?.selectOneChat && matches.length === 1) return [matches[0]!.chatId];
   return selected.includes(ALL_MATCHES_ID)
     ? matches.map((match) => match.chatId)
     : selected.filter((chatId) => matches.some((match) => match.chatId === chatId));
@@ -431,8 +557,15 @@ function selectedStrings(value: unknown): string[] {
     ? value.filter((candidate): candidate is string => typeof candidate === 'string' && Boolean(candidate.trim()))
     : [];
 }
-function archiveFlowCopy(t: TranslateFn): PendingArchiveFlow['copy'] {
+function archiveFlowCopy(t: TranslateFn) {
   return {
+    chooseGroupPrompt: t('core.archive.flow.chooseGroupPrompt'),
+    contentPrompt: t('core.archive.flow.contentPrompt'),
+    multipleMatches: t('core.archive.flow.multipleMatches'),
+    fullCoverage: t('core.archive.flow.fullCoverage'),
+    fullOption: t('core.archive.flow.fullOption'),
+    snippetOptions: t('core.archive.flow.snippetOptions'),
+    refineHelp: t('core.archive.flow.refineHelp'),
     scopePrompt: t('core.archive.flow.scopePrompt'),
     chatsPrompt: t('core.archive.flow.chatsPrompt'),
     actionPrompt: t('core.archive.flow.actionPrompt'),
@@ -467,4 +600,43 @@ function renderTemplate(template: string, params: MessageParams): string {
 }
 function uniqueStrings(values: string[]): string[] {
   return [...new Set(values)];
+}
+
+function contentValue(state: FlowState): z.infer<typeof contentValueSchema> | undefined {
+  const result = contentValueSchema.safeParse(state.data[CONTENT_STEP_ID]);
+  return result.success ? result.data : undefined;
+}
+function effectiveSearch(state: FlowState): z.infer<typeof searchValueSchema> | undefined {
+  return contentValue(state)?.search ?? searchValue(state);
+}
+function availableMatches(state: FlowState): z.infer<typeof searchValueSchema>['matches'] {
+  const allowed = new Set(selectedArchiveChatIds(state));
+  return (searchValue(state)?.matches ?? []).filter(match => allowed.has(match.chatId));
+}
+function snippetAvailable(state: FlowState): boolean {
+  const selected = selectedOutputChatIds(state);
+  const search = effectiveSearch(state);
+  const matches = search?.matches.filter(match => selected.includes(match.chatId)) ?? [];
+  return Boolean(search?.snapshotAt) && matches.length > 0 && matches.every(match => match.count === 1)
+    && matches.some(match => !match.coversFullConversation);
+}
+async function searchArchives(
+  services: ChatArchiveFlowServices, pending: PendingArchiveFlow, chatIds: string[], query: string
+): Promise<z.infer<typeof searchValueSchema>> {
+  const snapshotAt = new Date();
+  const policy = await services.runtimeConfig.chatArchivePolicy(services.config);
+  const readable = await services.access.readableChatsForActor(pending.actorWid, policy);
+  const authorized = chatIds.filter(id => readable.kind === 'all' || readable.chatIds.includes(id));
+  if (!query.trim() || !authorized.length) return { query, snapshotAt: snapshotAt.toISOString(), matches: [] };
+  const allowed = new Set(authorized);
+  const counts = await services.archive.messageCountsByChat({ query, chatIds: authorized, snapshotAt });
+  const matches: z.infer<typeof searchValueSchema>['matches'] = [];
+  for (const match of counts.filter(match => allowed.has(match.chatId) && match.count > 0)) {
+    if (match.count === 1) {
+      const selection = await services.archive.searchSnippetSelection({ chatId: match.chatId, query, snapshotAt });
+      if (selection.matchCount > 0) matches.push({ chatId: match.chatId, count: selection.matchCount,
+        coversFullConversation: selection.coversFullConversation });
+    } else matches.push({ chatId: match.chatId, count: match.count });
+  }
+  return { query, snapshotAt: snapshotAt.toISOString(), matches };
 }

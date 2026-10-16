@@ -49,7 +49,8 @@ describe('FlowEngine scope disambiguation contract', () => {
       { label: 'Beta', value: 'beta' },
       { label: 'Other conversations', value: 'other' }
     ]);
-    expect(step.maxSelectionsForState?.(state)).toBe(4);
+    // All is exclusive; it does not increase the number of scopes selectable together.
+    expect(step.maxSelectionsForState?.(state)).toBe(choices.length);
 
     const subset = resolveFlowStepInput(definition, {
       ...state,

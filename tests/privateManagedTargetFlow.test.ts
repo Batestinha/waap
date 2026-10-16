@@ -26,12 +26,13 @@ describe('Chat Archive prompt regression', () => {
     }));
     const startFlowForIdentity = vi.fn(async input => engine.startFlow({
       message: message('/chatarchive'), definition: input.definition, startStepId: step,
-      initialData: { ...input.initialData, scope: ['core.chatarchive.scope.all'],
+      initialData: { ...input.initialData, scope: ['core.chatarchive.scope.all'], chats: ['core.chatarchive.chat.all'],
         query: { query: 'needle', matches: candidates.map(({ chatId }) => ({ chatId, count: 1 })) } }
     }));
     await expect(startChatArchiveFlow({
       flowEngine: { startFlowForIdentity } as never,
-      archive: { searchHitCounts: vi.fn() }, exporter: {} as never,
+      archive: { messageCountsByChat: vi.fn(), searchSnippetSelection: vi.fn() }, exporter: {} as never,
+      access: { readableChatsForActor: vi.fn() },
       runtimeConfig: {} as never, config: {} as never
     }, {
       context: { message: message('/chatarchive'), actor: testMessageActor('owner@c.us'), t: (key: string) => key } as never,

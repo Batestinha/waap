@@ -5304,7 +5304,7 @@ describe('operator console', () => {
       operatorConsoleActionIds: ['language.install']
     });
     expect(byCommand.get('/chatarchive')).toMatchObject({
-      usage: '/chatarchive',
+      usage: '/chatarchive [--search [--<groupname>--] <query>]',
       invocation: 'either',
       conversation: 'group_ack_then_private'
     });
