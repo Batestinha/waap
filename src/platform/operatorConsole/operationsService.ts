@@ -1,3 +1,4 @@
+import { MAX_EMBEDDED_AVATAR_DATA_URL_CHARS } from '../chatArchive/chatArchiveExportService';
 import { chatArchiveNoticeTemplateSchema } from '../chatArchive/chatArchiveNoticeTemplate';
 import { browserArchivePage } from '../chatArchive/chatArchiveBrowserPage';
 import { TemplateMentionDirectory } from './templateMentionDirectory';
@@ -2853,7 +2854,11 @@ export class OperatorConsoleOperationsService {
     });
     const exporter = new ChatArchiveExportService(archive, this.chatArchiveAccessForRuntime(context));
     const [chat] = await archive.listChats({ chatIds: [parsed.chatId], includeExpired: false });
+    const avatarDataUrls = await archive.avatarDataUrlsForMessages(renderedDetails, {
+      maxDataUrlCharacters: MAX_EMBEDDED_AVATAR_DATA_URL_CHARS, prioritizeMessageOrder: true
+    });
     const document = await exporter.exportAuthorizedMessages({
+      avatarDataUrls,
       chatId: parsed.chatId, chatTitle: chat?.chatDisplayName || chat?.groupDisplayName || parsed.chatId,
       format: 'html', messages: renderedDetails,
       presentation: 'embedded', order: parsed.order ?? 'desc', locale, maxBytes: 50 * 1024 * 1024,
