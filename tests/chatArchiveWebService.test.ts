@@ -34,6 +34,27 @@ function harness(
   return { db, archive: batchArchive, exporter, service };
 }
 describe('archive web service authorization', () => {
+  it.each(['view', 'media-view'] as const)('loads avatars only for the authorized %s page', async op => {
+    const { db, archive, exporter, service } = harness();
+    const timestamp = new Date('2026-08-03T10:00:00Z');
+    db.waMessageSearchDocument.findMany.mockResolvedValue([{ id: 'visible', timestamp, paginationTimestamp: timestamp }] as never);
+    archive.getMessageDetail.mockResolvedValue({ searchDocumentId: 'visible', waMessageId: 'row', waMsgId: 'raw',
+      chatId: 'retired@g.us', authorIdentity: { identityId: 'alex', displayName: 'Alex', wids: [] },
+      fromMe: false, timestamp, messageType: 'chat', bodyText: 'Hello', hasMedia: false, media: [], mentions: [], reactions: [] });
+    const avatars = new Map([['alex', 'data:image/png;base64,aGVsbG8=']]);
+    archive.avatarDataUrlsForMessages.mockResolvedValue(avatars);
+    exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html/>') });
+    await service.read(request({ op, selection: { scopeId: 'scope' }, chatId: 'retired' }));
+    expect(archive.avatarDataUrlsForMessages).toHaveBeenCalledWith(
+      [expect.objectContaining({ searchDocumentId: 'visible' })],
+      { maxDataUrlCharacters: 2 * 1024 * 1024, prioritizeMessageOrder: true });
+    expect(exporter.exportAuthorizedMessages).toHaveBeenCalledWith(expect.objectContaining({ avatarDataUrls: avatars }));
+    db.waChatArchiveScopeLink.findMany.mockResolvedValue([]);
+    archive.avatarDataUrlsForMessages.mockClear();
+    await expect(service.read(request({ op, selection: { scopeId: 'scope' }, chatId: 'retired' }))).rejects.toMatchObject({ statusCode: 404 });
+    expect(archive.avatarDataUrlsForMessages).not.toHaveBeenCalled();
+  });
+
   it('revalidates revisions, ignores observation refresh, and rejects real revocation before an unchanged response', async () => {
     const { db, exporter, service } = harness();
     const body = request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired', deferredMedia: true, presentation: 'embedded', snapshot: '2026-10-01T00:00:00.000Z' });

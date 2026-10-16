@@ -17,6 +17,24 @@ import {
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../src/platform/transport/transportFileLoader';
 
 describe('ChatArchiveExportService', () => {
+  it.each(['html', 'pdf'] as const)('renders localized readable dates and retained avatars in %s', async format => {
+    const stamp = new Date('2026-10-16T09:14:29.474Z');
+    const avatar = 'data:image/png;base64,aGVsbG8=';
+    const service = new ChatArchiveExportService({} as never, {} as never, async html => Buffer.from(html));
+    const input = { chatId: 'group', chatTitle: 'Trip', format, generatedAt: stamp,
+      messages: [message('Hello', { timestamp: stamp, authorIdentity: {
+        identityId: 'alex', displayName: 'Alex', wids: [], lids: [], aliases: [] } })],
+      avatarDataUrls: new Map([['alex', avatar]]) };
+    const html = (await service.exportAuthorizedMessages(input)).buffer.toString();
+    expect(html).toContain('16 Oct 2026, 09:14 UTC');
+    expect(html).toContain('datetime="2026-10-16T09:14:29.474Z"');
+    expect(html).not.toContain('>2026-10-16T');
+    expect(html).toContain('Alex profile picture');
+    expect(html).toContain(avatar);
+    const portuguese = (await service.exportAuthorizedMessages({ ...input, locale: 'pt-PT' })).buffer.toString();
+    expect(portuguese).toContain('16/10/2026, 09:14 UTC');
+  });
+
   it('includes a group link on ordinary and size-limited exports after authorization', async () => {
     const resolveUrl = vi.fn(async () => 'https://archive.example.test/?chatId=internal&workspace=scope%3Ascope');
     const archive = { listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Group' }]),
@@ -299,8 +317,8 @@ describe('ChatArchiveExportService', () => {
         expect(rendered).toContain('Partial archive');
         expect(rendered).toContain('Included messages: 2 of 4');
         expect(rendered).toContain('Omitted messages: 2');
-        expect(rendered).toContain(`${messageAt(0).toISOString()} to ${messageAt(1).toISOString()}`);
-        expect(rendered).toContain(`${messageAt(2).toISOString()} to ${messageAt(3).toISOString()}`);
+        expect(rendered).toContain('1 Jun 2026, 10:00 UTC – 1 Jun 2026, 10:01 UTC');
+        expect(rendered).toContain('1 Jun 2026, 10:02 UTC – 1 Jun 2026, 10:03 UTC');
         expect(rendered).toContain('Newest messages omitted; oldest messages included');
       }
     }
@@ -2042,7 +2060,7 @@ describe('ChatArchiveExportService', () => {
     const document = await service.exportChat({ actorWid: 'member@c.us', chatId: 'group@g.us', format: 'txt', since, until });
 
     expect(document.filename).toBe('group-g.us-archive.txt');
-    expect(document.buffer.toString('utf8')).toContain('Since: 2026-06-01T00:00:00.000Z');
+    expect(document.buffer.toString('utf8')).toContain('Since: 1 Jun 2026, 00:00 UTC');
     expect(document.buffer.toString('utf8')).toContain('Alice Display: excerpt');
     expect(archive.listMessages).toHaveBeenCalledWith(expect.objectContaining({ chatId: 'group@g.us', since, until }));
   });
