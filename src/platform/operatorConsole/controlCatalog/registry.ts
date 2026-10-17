@@ -159,7 +159,7 @@ export class ControlCatalogService {
     if (context.scopeId) await this.assertScopeBelongsToInstance(context.scopeId, runtime.whatsAppAccountId);
     const i18n = new I18nService({ db: this.db, whatsAppAccountId: runtime.whatsAppAccountId });
     await i18n.loadInstalledLanguagePacks();
-    return (await i18n.resolveScopeLocale(context.scopeId ?? '')).locale;
+    return (context.scopeId ? await i18n.resolveScopeLocale(context.scopeId) : await i18n.resolveGlobalLocale()).locale;
   }
 
   async controlValue(id: string, context: ControlReadContext = {}): Promise<ControlValueResponse> {

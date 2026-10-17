@@ -89,6 +89,16 @@ describe('host-owned editable bot messages', () => {
     expect(h.db.pluginInstance.findMany).not.toHaveBeenCalled();
   });
 
+  it('resolves the bot default language without inventing an empty community scope', async () => {
+    const h = harness();
+    await h.service.initialize(h.edit.namespace, seeds);
+    await h.service.save({ ...h.edit, scopeId: undefined });
+    const i18n = new I18nService({ db: h.prisma, whatsAppAccountId: 'account-a' });
+    const locale = await i18n.resolveGlobalLocale();
+    expect(locale.languagePackScopes).toEqual([{ kind: 'GLOBAL', subjectId: 'global' }]);
+    expect(i18n.translator(locale.locale, locale.languagePackScopes)('example.plugin.reply', { name: 'Sam' })).toBe('Welcome Sam');
+  });
+
   it('keeps storage untouched if translation fails and rejects arbitrary keys, locales and variables', async () => {
     const h = harness();
     h.provider.translateBatch.mockRejectedValueOnce(new Error('offline'));

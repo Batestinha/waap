@@ -724,6 +724,17 @@ export class I18nService {
     return this.readyResolvedLocale({ locale: this.defaultLocale, source: 'DEFAULT', languagePackScopes });
   }
 
+  async resolveGlobalLocale(): Promise<ResolvedLocale> {
+    const languagePackScopes = [GLOBAL_LANGUAGE_PACK_SCOPE];
+    const preference = await this.options.db?.localePreference.findUnique({ where: {
+      whatsAppAccountId_subjectKind_subjectId: { whatsAppAccountId: this.whatsAppAccountId, subjectKind: 'GLOBAL', subjectId: 'global' }
+    } });
+    if (preference && this.hasLocale(preference.locale, languagePackScopes)) {
+      return this.readyResolvedLocale({ locale: normalizeLocale(preference.locale), source: 'GLOBAL', subjectId: 'global', languagePackScopes });
+    }
+    return this.readyResolvedLocale({ locale: this.defaultLocale, source: 'DEFAULT', languagePackScopes });
+  }
+
   async translatorForScope(scopeId: string): Promise<TranslateFn> {
     const locale = await this.resolveScopeLocale(scopeId);
     return this.translator(locale.locale, locale.languagePackScopes);
