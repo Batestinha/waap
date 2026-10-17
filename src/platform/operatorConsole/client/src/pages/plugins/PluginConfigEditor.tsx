@@ -27,7 +27,7 @@ export function PluginConfigEditor(props: { pluginId: string; scopeId: string; a
   const [config, setConfig] = useState<JsonRecord>(() => serverConfig);
   const configRef = useRef(config);
   const lastServerConfigRef = useRef(serverConfig);
-  const builderContext = { runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId, pluginId: props.pluginId };
+  const builderContext = { runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId, pluginId: props.pluginId, communityLocale: props.communityLocale };
 
   useEffect(() => {
     configRef.current = config;
@@ -243,7 +243,7 @@ function relatedControlActions(controls: ControlValueResponse[], actions: Operat
 function pluginScopeControls(controls: ControlValueResponse[], pluginId: string): ControlValueResponse[] {
   return controls.filter((control) => {
     const storage = asRecord(control.descriptor.storage);
-    const matchesPlugin = stringValue(storage.pluginId) === pluginId || control.descriptor.id.includes(pluginId);
+    const matchesPlugin = stringValue(storage.pluginId ?? storage.namespace) === pluginId || control.descriptor.id.includes(pluginId);
     return matchesPlugin;
   });
 }

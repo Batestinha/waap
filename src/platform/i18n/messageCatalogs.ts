@@ -1,0 +1,134 @@
+import { z } from 'zod';
+import { isDeepStrictEqual } from 'node:util';
+import { Prisma, type PrismaClient, type RuntimeSetting } from '@prisma/client';
+import { configuredMessagesSchema, type ConfiguredMessages } from '../../../packages/plugin-sdk/src/configuration';
+import type { PluginTextDefinition } from '../../../packages/plugin-sdk/src/controls-types';
+import { translateConfiguredText, type ConfiguredTextTranslationProvider } from './configuredTextTranslation';
+import type { MessageCatalog } from './types';
+
+export const SAVED_MESSAGE_CATALOG_PREFIX = 'i18n.savedMessages:';
+export const savedMessageCatalogSchema = z.object({
+  scopeId: z.string().min(1).nullable(),
+  messages: configuredMessagesSchema
+}).strict();
+export type SavedMessageCatalog = z.infer<typeof savedMessageCatalogSchema>;
+export type MessageCatalogSeeds = Record<string, MessageCatalog>;
+
+export function mergeMessageCatalogSeeds(base: MessageCatalogSeeds, overrides: MessageCatalogSeeds): MessageCatalogSeeds {
+  return Object.fromEntries([...new Set([...Object.keys(base), ...Object.keys(overrides)])]
+    .map(locale => [locale, { ...base[locale], ...overrides[locale] }]));
+}
+
+export function messageCatalogSettingPrefix(scopeId?: string | null): string {
+  return `${SAVED_MESSAGE_CATALOG_PREFIX}${encodeURIComponent(scopeId ?? '')}:`;
+}
+export function messageCatalogSettingKey(namespace: string, scopeId?: string | null): string {
+  return `${messageCatalogSettingPrefix(scopeId)}${encodeURIComponent(namespace)}`;
+}
+
+export function namespacedCatalog(namespace: string, catalog: MessageCatalog): MessageCatalog {
+  return Object.fromEntries(Object.entries(catalog).map(([key, text]) => [key.startsWith(`${namespace}.`) ? key : `${namespace}.${key}`, text]));
+}
+
+/** Package and language-pack text only seeds missing keys. Saved wording wins. */
+export function seedMessageCatalog(namespace: string, seeds: Record<string, MessageCatalog>, saved?: ConfiguredMessages): ConfiguredMessages {
+  if (saved && saved.namespace !== namespace) throw new Error('Saved message namespace does not match its owner.');
+  const sourceLocale = saved?.defaultLocale ?? 'en';
+  const source = { ...namespacedCatalog(namespace, seeds[sourceLocale] ?? {}), ...saved?.catalogs[sourceLocale] };
+  const catalogs = Object.fromEntries([...new Set([...Object.keys(seeds), ...Object.keys(saved?.catalogs ?? {})])].map(locale => [locale, {
+    ...source, ...namespacedCatalog(namespace, seeds[locale.split('-')[0]!] ?? {}),
+    ...namespacedCatalog(namespace, seeds[locale] ?? {}), ...saved?.catalogs[locale]
+  }]));
+  return configuredMessagesSchema.parse({ version: 1, namespace, defaultLocale: saved?.defaultLocale ?? 'en', catalogs });
+}
+
+export function messageTextDefinitions(namespace: string, catalog: MessageCatalog): PluginTextDefinition[] {
+  const humanize = (text: string) => text.replace(/([a-z])([A-Z])/gu, '$1 $2').replace(/[_-]/gu, ' ').replace(/^./u, char => char.toUpperCase());
+  return Object.entries(namespacedCatalog(namespace, catalog)).map(([key, text], order) => {
+    const parts = key.slice(namespace.length + 1).split('.');
+    return { key, label: parts.map(humanize).join(' / '), topic: humanize(parts[0]!), destination: 'Bot message', order,
+      variables: [...new Set([...text.matchAll(/\{([A-Za-z0-9_]+)\}/gu)].map(match => match[1]!))] };
+  });
+}
+
+export function validateCatalogText(text: string, source: string): void {
+  if (text.length > 65536) throw Object.assign(new Error('Message text is too long.'), { statusCode: 400 });
+  const allowed = new Set([...source.matchAll(/\{([A-Za-z0-9_]+)\}/gu)].map(match => match[1]));
+  for (const [, token] of text.matchAll(/\{([A-Za-z0-9_]+)\}/gu)) {
+    if (!allowed.has(token)) throw Object.assign(new Error(`Unknown message variable: ${token}.`), { statusCode: 400 });
+  }
+  if (text.includes('{{') && !source.includes('{{')) throw Object.assign(new Error('This message supports substitution variables, not conditional or mention directives.'), { statusCode: 400 });
+}
+
+/** Account-scoped host storage leaves legacy plugin configuration schemas intact. */
+export class MessageCatalogService {
+  constructor(private readonly db: PrismaClient, private readonly whatsAppAccountId: string) {}
+
+  async read(namespace: string, seeds: MessageCatalogSeeds, scopeId?: string, scopeSeeds: MessageCatalogSeeds = {}): Promise<{ row: RuntimeSetting | null; messages: ConfiguredMessages }> {
+    const key = messageCatalogSettingKey(namespace, scopeId);
+    const row = await this.db.runtimeSetting.findUnique({ where: { whatsAppAccountId_key: { whatsAppAccountId: this.whatsAppAccountId, key } } });
+    const stored = row ? savedMessageCatalogSchema.parse(row.valueJson) : undefined;
+    if (stored && stored.scopeId !== (scopeId ?? null)) throw new Error('Saved message scope does not match its owner.');
+    const inherited = scopeId ? mergeMessageCatalogSeeds((await this.read(namespace, seeds)).messages.catalogs, scopeSeeds) : seeds;
+    return { row, messages: seedMessageCatalog(namespace, inherited, stored?.messages) };
+  }
+
+  /** Materialize current wording without translating or replacing operator edits. */
+  async initialize(namespace: string, seeds: MessageCatalogSeeds, scopeId?: string, scopeSeeds: MessageCatalogSeeds = {}): Promise<void> {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const { row, messages } = await this.read(namespace, seeds, scopeId, scopeSeeds);
+      const valueJson = savedMessageCatalogSchema.parse({ scopeId: scopeId ?? null, messages }) as unknown as Prisma.InputJsonObject;
+      if (row && isDeepStrictEqual(row.valueJson, valueJson)) return;
+      if (row) {
+        const result = await this.db.runtimeSetting.updateMany({ where: { id: row.id, whatsAppAccountId: this.whatsAppAccountId, updatedAt: row.updatedAt }, data: { valueJson } });
+        if (result.count === 1) return;
+      } else {
+        try {
+          await this.db.runtimeSetting.create({ data: { whatsAppAccountId: this.whatsAppAccountId, key: messageCatalogSettingKey(namespace, scopeId),
+            valueJson, description: `Saved ${namespace} bot wording.`, restartRequirement: 'NO_RESTART' } });
+          return;
+        } catch (error) {
+          if (!(error && typeof error === 'object' && 'code' in error && error.code === 'P2002')) throw error;
+        }
+      }
+    }
+    throw new Error('Messages changed while initializing. Retry without replacing the saved wording.');
+  }
+
+  async save(input: {
+    namespace: string; seeds: MessageCatalogSeeds; scopeSeeds?: MessageCatalogSeeds | undefined; scopeId?: string | undefined;
+    fieldPath: Array<string | number>; expectedValue: unknown; value: unknown; scopeLocale: string;
+    provider: ConfiguredTextTranslationProvider;
+  }): Promise<ConfiguredMessages> {
+    const { row, messages } = await this.read(input.namespace, input.seeds, input.scopeId, input.scopeSeeds);
+    const [catalogs, locale, key] = input.fieldPath;
+    if (input.fieldPath.length !== 3 || catalogs !== 'catalogs' || locale !== messages.defaultLocale || typeof key !== 'string'
+      || !Object.hasOwn(namespacedCatalog(input.namespace, input.seeds.en ?? {}), key) || typeof input.value !== 'string') {
+      throw Object.assign(new Error('Edit the source of a declared message; translations are maintained automatically.'), { statusCode: 400 });
+    }
+    if (messages.catalogs[messages.defaultLocale]![key] !== input.expectedValue) {
+      throw Object.assign(new Error('This message was edited elsewhere. Your draft has been kept; reopen it before saving.'), { statusCode: 409 });
+    }
+    const source = namespacedCatalog(input.namespace, input.seeds.en ?? {})[key]!;
+    validateCatalogText(input.value, source);
+    messages.catalogs[messages.defaultLocale]![key] = input.value;
+    await translateConfiguredText({ config: { messages }, fieldPath: ['messages', ...input.fieldPath], namespace: input.namespace,
+      scopeLocale: input.scopeLocale, provider: input.provider });
+    for (const catalog of Object.values(messages.catalogs)) if (catalog[key] !== undefined) validateCatalogText(catalog[key]!, source);
+    const data = { valueJson: savedMessageCatalogSchema.parse({ scopeId: input.scopeId ?? null, messages }) as unknown as Prisma.InputJsonObject };
+    if (row) {
+      const result = await this.db.runtimeSetting.updateMany({ where: { id: row.id, whatsAppAccountId: this.whatsAppAccountId, updatedAt: row.updatedAt }, data });
+      if (result.count !== 1) throw Object.assign(new Error('Messages changed while saving. Your draft has been kept; retry the edit.'), { statusCode: 409 });
+    } else {
+      await this.db.runtimeSetting.create({ data: { ...data, whatsAppAccountId: this.whatsAppAccountId,
+        key: messageCatalogSettingKey(input.namespace, input.scopeId), description: `Saved ${input.namespace} bot wording.`, restartRequirement: 'NO_RESTART' }
+      }).catch((error: unknown) => {
+        if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') {
+          throw Object.assign(new Error('Messages were saved elsewhere. Your draft has been kept; reopen the editor.'), { statusCode: 409 });
+        }
+        throw error;
+      });
+    }
+    return messages;
+  }
+}

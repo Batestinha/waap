@@ -1,4 +1,5 @@
 import { pluginSettingsPath, pluginSettingsSections } from './pluginSettingsLayout';
+import { messageCatalogControl } from './controlCatalog/messageCatalogControls';
 import type { ControlDescriptor } from '../../../packages/plugin-sdk/src/controls-types';
 import type { OperatorConsoleModuleManifest, OperatorConsolePageDescriptor } from './types';
 import type {
@@ -16,11 +17,14 @@ export function pluginPackageModuleManifest(input: {
   operatorConsole: PluginOperatorConsoleMetadata;
   bundledControls?: ControlDescriptor[];
   scopeClock?: { timezoneConfigPaths: string[] } | undefined;
+  messageNamespace?: string | undefined;
+  configuredMessages?: boolean | undefined;
 }): OperatorConsoleModuleManifest | null {
   const metadata = input.operatorConsole;
-  const controls = input.bundledControls ?? metadata.controls.filter(control => !input.scopeClock?.timezoneConfigPaths.includes(control.path)).map(control => ({
+  const controls: Array<Pick<ControlDescriptor, 'id' | 'section' | 'order' | 'ui'>> = input.bundledControls ? [...input.bundledControls] : metadata.controls.filter(control => !input.scopeClock?.timezoneConfigPaths.includes(control.path)).map(control => ({
     ...control, id: control.id ?? `plugin.${input.pluginId}.${control.path}`, section: control.section ?? input.pluginName
   }));
+  if (input.messageNamespace && !input.configuredMessages) controls.push(messageCatalogControl(input.messageNamespace, input.pluginId));
   const legacy = metadata.pages.filter(page => Array.isArray(page.rendererOptions?.settingsSections));
   const sections = pluginSettingsSections(controls, metadata.settings?.sections ?? legacy.flatMap(page =>
     (page.rendererOptions!.settingsSections as Array<{ title: string; controlIds: string[] }>).map(section => ({

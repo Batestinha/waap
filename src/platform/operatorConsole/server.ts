@@ -179,7 +179,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   server.get('/api/v1/operator-console/controls', async (request) => {
     const query = operatorConsoleControlQuerySchema.parse(request.query ?? {});
     const result = await controlReads.read(query);
-    return { ...result, ...(query.scopeId && result.controls.some(control => control.descriptor.ui.textDefinitions?.length || control.descriptor.ui.widget === 'localized-text')
+    return { ...result, ...(query.runtimeBindingId && result.controls.some(control => control.descriptor.ui.textDefinitions?.length || control.descriptor.ui.widget === 'localized-text')
       ? { locale: await catalog.scopeLocale(query) } : {}) };
   });
   server.get('/api/v1/operator-console/controls/:id', async (request) => {
@@ -296,7 +296,7 @@ function createControlReadCoordinator(catalog: ControlCatalogService) {
       const descriptors = (await catalog.listControls())
         .filter((control) => query.runtimeBindingId || !controlRequiresRuntime(control))
         .filter((control) => !query.pluginId || (
-          control.plane === 'plugin-scope-config' && (
+          control.storage.kind === 'message-catalog' ? (control.storage.pluginId ?? control.storage.namespace) === query.pluginId : control.plane === 'plugin-scope-config' && (
             control.storage.kind === 'plugin-scope-config'
               ? control.storage.pluginId === query.pluginId
               : control.id.startsWith(`plugin.${query.pluginId}.`)
@@ -377,7 +377,7 @@ function requestHeaderValue(request: FastifyRequest, name: string): string {
 }
 
 function controlRequiresRuntime(control: ControlDescriptor): boolean {
-  return control.storage.kind === 'runtime-binding-config' ||
+  return control.storage.kind === 'message-catalog' || control.storage.kind === 'runtime-binding-config' ||
     control.storage.kind === 'runtime-setting' ||
     control.storage.kind === 'plugin-scope-config';
 }

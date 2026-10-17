@@ -374,6 +374,8 @@ async function main(): Promise<void> {
   for (const manifest of loadedPluginManifests) {
     i18n.registerDefaultCatalog(i18n.getDefaultLocale(), manifest.messageNamespace, manifest.defaultMessages);
   }
+  await i18n.reloadInstalledLanguagePacks();
+  await i18n.initializeMessageCatalogs(loadedPluginManifests);
   const router = new CommandRouter(
     new CommandGuard(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, identityAddresses, pluginManager),
     new PrismaAuditLogger(),

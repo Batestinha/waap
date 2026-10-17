@@ -112,6 +112,8 @@ async function main(): Promise<void> {
   for (const plugin of pluginRuntime.plugins) {
     i18n.registerDefaultCatalog(i18n.getDefaultLocale(), plugin.manifest.messageNamespace, plugin.manifest.defaultMessages);
   }
+  await i18n.reloadInstalledLanguagePacks();
+  await i18n.initializeMessageCatalogs(pluginRuntime.plugins.map(plugin => plugin.manifest));
   const pluginManager = new PluginManager(
     prisma,
     pluginRuntime.plugins.map((plugin) => plugin.manifest),

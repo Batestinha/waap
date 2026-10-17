@@ -22,6 +22,7 @@ export type ControlStorage =
   | { kind: 'runtime-setting'; key: string; path: string }
   | { kind: 'bot-setting'; key: string }
   | { kind: 'plugin-scope-config'; pluginId: string; path: string }
+  | { kind: 'message-catalog'; namespace: string; pluginId?: string | undefined }
   | { kind: 'domain'; entity: string; path?: string | undefined }
   | { kind: 'action'; actionId: string }
   | { kind: 'internal'; reason: string };

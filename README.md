@@ -620,6 +620,16 @@ interrupt the existing archive flow on failure.
 
 ### Persisted plugin wording
 
+Every plugin also exposes its catalog in **Messages**, using the shared source
+editor, variable chips, previews and automatic translations. Platform replies
+have a **Bot messages** page, with bot defaults and community/group overrides.
+At startup, WABP saves current package and installed language-pack wording as
+account-owned configuration without calling AI. Existing saved wording wins;
+upgrades seed only new keys. Legacy plugin catalogs use separate host storage,
+preserving their existing configuration and custom builders. Fields start with
+the current wording. Source edits and translations save together; a failure or
+concurrent edit preserves the draft and leaves saved text unchanged.
+
 Plugins can declare `configuration.configuredMessages` and `configuration.localizedText` using SDK 0.3.25 / core API 0.3.13. Saved community catalogs use `messages` with a version, owning namespace, default language and language catalogs. Authored fields use the SDK localized-text value and remain canonical at their existing config paths. Runtime hydration uses the router's selected language or the scope/identity language for background work. The translator reads fresh saved catalogs when resolving a scoped operation, and never falls back to package wording for a namespace owned by that community.
 
 Configuration migration callbacks receive the original layers plus enabled persisted language packs inside the same serializable snapshot transaction. Safe maintenance rollback is available through `node scripts/restore-plugin-configuration.mjs PLUGIN_ID ACCOUNT_ID BACKUP_KEY --apply` in the application's image with its normal database environment. Stop affected runtimes first and coordinate the matching code/package rollback. A new atomic snapshot preserves current edits before restoration; the original snapshot is retained.

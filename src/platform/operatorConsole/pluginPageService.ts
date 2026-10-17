@@ -17,6 +17,7 @@ export class OperatorConsolePluginPageService implements OperatorConsolePluginPa
     const bundled = BUNDLED_OFFICIAL_PLUGINS.flatMap(plugin => {
       const controls = BUNDLED_OFFICIAL_PLUGIN_CONTROLS.filter(control => control.storage.kind === 'plugin-scope-config' && control.storage.pluginId === plugin.manifest.pluginId);
       const module = pluginPackageModuleManifest({ pluginId: plugin.manifest.pluginId,
+        messageNamespace: plugin.manifest.messageNamespace, configuredMessages: plugin.manifest.configuration?.configuredMessages,
         pluginName: controls[0]?.section ?? plugin.manifest.pluginId, pluginDescription: plugin.manifest.defaultMessages?.[plugin.manifest.descriptionKey ?? ''] ?? `Configure ${controls[0]?.section ?? plugin.manifest.pluginId}.`,
         operatorConsole: pluginOperatorConsoleMetadataSchema.parse({}), bundledControls: controls });
       return module ? [module] : [];
@@ -42,6 +43,8 @@ export class OperatorConsolePluginPageService implements OperatorConsolePluginPa
           pluginId: packageManifest.data.pluginId,
           pluginName: packageManifest.data.name,
           pluginDescription: packageManifest.data.description,
+          messageNamespace: packageManifest.data.messageNamespace,
+          configuredMessages: packageManifest.data.configuration?.configuredMessages,
           operatorConsole: packageManifest.data.operatorConsole,
           scopeClock: packageManifest.data.scopeClock
         });

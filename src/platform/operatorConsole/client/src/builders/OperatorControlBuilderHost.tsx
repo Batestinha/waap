@@ -2,6 +2,7 @@ import { ConfiguredTextContext, configuredTextTarget, ConfiguredTextOwnerContext
 import { ConfiguredTextSlot } from '../components/ConfiguredTextEditors';
 import { Link } from 'react-router-dom';
 import { ConfiguredMessagesBuilder, type TextEditorCapabilities } from './ConfiguredMessagesBuilder';
+import { MessageCatalogBuilder } from './MessageCatalogBuilder';
 import { preserveLocalizedTextTree, resolveLocalizedTextTree } from '../../../../../../packages/plugin-sdk/src/configuration';
 import { validateValueTemplate, renderValueTemplate, previewTemplateFragment, type TemplateConditionVariable, type TemplateMentionCapabilities } from '../../../../../../packages/plugin-sdk/src/templates';
 import { TemplateMentionScopeContext, TemplateBuilderCapabilitiesContext } from '../components/TemplateMentionEditor';
@@ -301,6 +302,7 @@ interface PollPresetSaveRequest {
 }
 
 registerOperatorControlBuilder('official.community-events.messages.v1', props => <OfficialEventsMessagesBuilder {...props} />);
+registerOperatorControlBuilder('generic.message-catalog.v1', props => <MessageCatalogBuilder {...props} />);
 
 function OfficialEventsMessagesBuilder(props: OperatorControlBuilderProps): ReactElement {
   // The plugin's existing options operation resolves the selected community's

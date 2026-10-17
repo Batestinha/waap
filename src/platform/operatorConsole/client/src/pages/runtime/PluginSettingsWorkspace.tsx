@@ -34,19 +34,20 @@ export function PluginSettingsWorkspace(props: RoutedPageProps) {
   }, [requestedRuntime, props.runtimeContext, setParams]);
   const scopeId = params.get('scopeId') ?? '';
   const options = asRecord(props.page.rendererOptions);
+  const allowAccountDefault = options.allowAccountDefault === true;
   const pluginId = stringValue(options.pluginId);
   const scopes = useOptionalPageData<unknown[]>(runtimeBindingId ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
-  const validScope = Boolean(scopeId && asArray(scopes.data).map(asRecord).some(scope => scope.id === scopeId));
+  const validScope = !scopeId && allowAccountDefault || Boolean(scopeId && asArray(scopes.data).map(asRecord).some(scope => scope.id === scopeId));
   const controls = useOptionalPageData<{ controls: ControlValueResponse[]; locale?: string }>(runtimeBindingId && validScope
-    ? withQueryParams('/api/v1/operator-console/controls', { runtimeBindingId, scopeId, pluginId }) : null, props.refreshKey, props.onAuthLost);
+    ? withQueryParams('/api/v1/operator-console/controls', { runtimeBindingId, ...(scopeId ? { scopeId } : {}), pluginId }) : null, props.refreshKey, props.onAuthLost);
   const actions = useOperatorActionRunner(controls.reload, runtimeBindingId);
   const sections = asArray(options.settingsSections).map(asRecord).map(section => ({ id: stringValue(section.id, stringValue(section.title).toLowerCase().replace(/[^a-z0-9]+/g, '-')), title: stringValue(section.title), controlIds: asArray(section.controlIds).map(String) }));
   return <Space direction="vertical" size="large" className="full-width">
     <Typography.Text>{props.page.description}</Typography.Text>
     {!runtimeBindingId ? <Alert type="info" message="Select a bot in the header." /> : <>
-      <Select aria-label="Community or group" showSearch optionFilterProp="label" value={scopeId || undefined}
+      <Select aria-label="Community or group" showSearch optionFilterProp="label" value={scopeId || (allowAccountDefault ? '' : undefined)}
         placeholder="Select a community or group" style={{ minWidth: 300 }}
-        options={asArray(scopes.data).map(asRecord).map(scope => ({ value: stringValue(scope.id), label: `${stringValue(scope.name, stringValue(scope.id))} · ${stringValue(scope.id)}` }))}
+        options={[...(allowAccountDefault ? [{ value: '', label: 'Bot defaults · all conversations' }] : []), ...asArray(scopes.data).map(asRecord).map(scope => ({ value: stringValue(scope.id), label: `${stringValue(scope.name, stringValue(scope.id))} · ${stringValue(scope.id)}` }))]}
         onChange={value => setParams({ runtimeBindingId, scopeId: value ?? '' })} />
       {scopeId && scopes.data && !validScope ? <Alert type="warning" message="Select a scope belonging to this bot." /> : null}
       {validScope ? <AsyncBoundary state={controls}>{data => <PluginConfigEditor key={`${pluginId}:${runtimeBindingId}:${scopeId}`}

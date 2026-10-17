@@ -47,7 +47,7 @@ export function ConfiguredMessagesBuilder(props: OperatorControlBuilderProps & {
   const capabilities: TextEditorCapabilities = selected && !selected.catalogKey && props.textCapabilities
     ? props.textCapabilities(rawProfile, selected.path) : { variables: (selected?.variables ?? []).map(token => ({ token, label: humanize(token), sampleValue: `[${humanize(token)}]` })), dialect: selected?.dialect };
   return <Space direction="vertical" className="full-width configured-messages-builder" size="middle">
-    <Typography.Text type="secondary">Write in {languageName(locale)}. Saving automatically updates translations; the bot uses the community’s or recipient’s language. Plugin updates keep your saved wording.</Typography.Text>
+    <Typography.Text type="secondary">Write in {languageName(locale)}. Saving automatically updates translations; the bot uses the selected conversation or recipient language. Updates keep your saved wording.</Typography.Text>
     <WorkbenchLayout className={`configured-messages-workbench${showEditor ? ' is-editing' : ''}`}
       rail={<div ref={pickerRef} tabIndex={-1} className="configured-messages-picker"><EntityRail title={`${visible.length} messages`}>
         <Space direction="vertical" className="full-width" size="middle">
@@ -99,14 +99,14 @@ function SavedTextEditor(props: OperatorControlBuilderProps & { entry: TextEntry
     let parent = next as Record<string | number, unknown>;
     for (const part of path.slice(0, -1)) parent = parent[part] as Record<string | number, unknown>;
     parent[path.at(-1)!] = draft;
-    const control = props.controls.filter(row => row.descriptor.storage.kind === 'plugin-scope-config')
-      .find(row => {
+    const control = props.controls.find(row => {
         const storage = row.descriptor.storage;
-        return storage.kind === 'plugin-scope-config' && storage.path.split('.').every((part, index) => part === path[index]);
+        return storage.kind === 'message-catalog' ? row.descriptor.id === props.control.descriptor.id
+          : storage.kind === 'plugin-scope-config' && storage.path.split('.').every((part, index) => part === path[index]);
       });
     try {
-      if (!control || control.descriptor.storage.kind !== 'plugin-scope-config') throw new Error('No editable control owns this message.');
-      const rootLength = control.descriptor.storage.path.split('.').length;
+      if (!control || !['plugin-scope-config', 'message-catalog'].includes(control.descriptor.storage.kind)) throw new Error('No editable control owns this message.');
+      const rootLength = control.descriptor.storage.kind === 'plugin-scope-config' ? control.descriptor.storage.path.split('.').length : 1;
       const fieldGuards: Array<{ path: Array<string | number>; expectedValue: string }> = [];
       for (let index = rootLength; index < path.length; index += 1) {
         if (typeof path[index] !== 'number') continue;
@@ -115,7 +115,7 @@ function SavedTextEditor(props: OperatorControlBuilderProps & { entry: TextEntry
         if (key) fieldGuards.push({ path: [...path.slice(rootLength, index + 1), key], expectedValue: row[key] as string });
       }
       await props.onConfigSaved(next, '', { reloadControls: false, fieldEdit: {
-        controlId: control.descriptor.id, fieldGuards, translateFromSource: true, fieldPath: path.slice(control.descriptor.storage.path.split('.').length),
+        controlId: control.descriptor.id, fieldGuards, translateFromSource: true, fieldPath: path.slice(rootLength),
         expectedValue: saved.current ?? null, value: draft
       } });
       saved.current = draft;
@@ -141,7 +141,7 @@ function SavedTextEditor(props: OperatorControlBuilderProps & { entry: TextEntry
     </Space>
     {saving || dirty ? <Typography.Text type="secondary">This is the last saved wording. The translation updates when saving finishes.</Typography.Text> : null}
     <Typography.Paragraph className="configured-message-translation" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-      {entry.values[previewLocale] ?? 'No saved translation yet. Save the source text or choose Update translations.'}
+      {entry.values[previewLocale] ?? entry.values[previewLocale.split('-')[0]!] ?? entry.values[entry.defaultLocale]}
     </Typography.Paragraph>
   </Space>;
 }
