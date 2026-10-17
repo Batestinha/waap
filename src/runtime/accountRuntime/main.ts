@@ -11,6 +11,7 @@ import { createFreshScopeMembershipReader } from '../../platform/governance/auth
 import { createPluginOperatorCapabilities } from '../../platform/pluginRuntime/runtime/pluginOperatorCapabilities';
 import { createPluginContactCapabilities } from '../../platform/pluginRuntime/runtime/pluginContactCapabilities';
 import { AccountPluginIdentityAccess } from '../../platform/pluginRuntime/runtime/pluginIdentityAccess';
+import { createPluginWorkflowTransport } from '../../platform/pluginRuntime/runtime/pluginWorkflowTransport';
 import type { ScopeClockContext } from '../../platform/governance/scopes/scopeClock';
 import { createPluginGroupTimezoneResolver } from '../../platform/pluginRuntime/runtime/pluginGroupTimezones';
 import { basename, extname } from 'node:path';
@@ -2608,7 +2609,7 @@ async function main(): Promise<void> {
       explainPermission: explainPluginPermission,
       platform: {
         transport,
-        workflowTransport: transport,
+        workflowTransport: createPluginWorkflowTransport(transport, groupManager),
         communityOperations: pluginCommunityOperations
       }
     };

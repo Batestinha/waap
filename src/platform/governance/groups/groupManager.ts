@@ -236,6 +236,15 @@ export class GroupManager {
         tx.waChat.updateMany({
           where: { runtimeBindingId: this.runtimeBindingId, chatId: normalizedChatId },
           data: { displayName }
+        }),
+        tx.waChatArchiveScopeLink.updateMany({
+          where: {
+            whatsAppAccountId: this.whatsAppAccountId,
+            runtimeBindingId: this.runtimeBindingId,
+            chatId: normalizedChatId,
+            validUntil: null
+          },
+          data: { displayName }
         })
       ]);
     });

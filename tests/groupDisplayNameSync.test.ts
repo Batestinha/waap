@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { GroupManager } from '../src/platform/governance/groups/groupManager';
 import { MockTransportAdapter } from './support/mockTransport';
+import { createPluginWorkflowTransport } from '../src/platform/pluginRuntime/runtime/pluginWorkflowTransport';
 
 describe('GroupManager.setGroupSubject', () => {
-  it('updates WhatsApp and both operator-console group name stores', async () => {
+  it('updates WhatsApp and archive names when a workflow service renames an event group', async () => {
     const calls: string[] = [];
     const groupRegistryUpdate = vi.fn(async () => {
       calls.push('group-registry');
@@ -13,12 +14,17 @@ describe('GroupManager.setGroupSubject', () => {
       calls.push('wa-chat');
       return { count: 1 };
     });
+    const scopeLinkUpdate = vi.fn(async () => {
+      calls.push('scope-links');
+      return { count: 1 };
+    });
     const db = {
       $transaction: vi.fn(async (operation: (tx: unknown) => Promise<void>) => {
         calls.push('transaction');
         await operation({
           groupRegistry: { updateMany: groupRegistryUpdate },
-          waChat: { updateMany: waChatUpdate }
+          waChat: { updateMany: waChatUpdate },
+          waChatArchiveScopeLink: { updateMany: scopeLinkUpdate }
         });
       })
     };
@@ -28,17 +34,22 @@ describe('GroupManager.setGroupSubject', () => {
     });
     const manager = new GroupManager(db as never, undefined, 'account-a', 'binding-a');
 
-    await manager.setGroupSubject(' event-group@g.us ', ' Updated event title ', transport);
+    const workflow = createPluginWorkflowTransport(transport, manager);
+    await workflow.setGroupSubject(' event-group@g.us ', " Bloco em 'Peninha' ");
 
-    expect(calls).toEqual(['whatsapp', 'transaction', 'group-registry', 'wa-chat']);
-    expect(transport.setGroupSubject).toHaveBeenCalledWith('event-group@g.us', 'Updated event title');
+    expect(calls).toEqual(['whatsapp', 'transaction', 'group-registry', 'wa-chat', 'scope-links']);
+    expect(transport.setGroupSubject).toHaveBeenCalledWith('event-group@g.us', "Bloco em 'Peninha'");
     expect(groupRegistryUpdate).toHaveBeenCalledWith({
       where: { runtimeBindingId: 'binding-a', chatId: 'event-group@g.us' },
-      data: { displayName: 'Updated event title' }
+      data: { displayName: "Bloco em 'Peninha'" }
     });
     expect(waChatUpdate).toHaveBeenCalledWith({
       where: { runtimeBindingId: 'binding-a', chatId: 'event-group@g.us' },
-      data: { displayName: 'Updated event title' }
+      data: { displayName: "Bloco em 'Peninha'" }
+    });
+    expect(scopeLinkUpdate).toHaveBeenCalledWith({
+      where: { whatsAppAccountId: 'account-a', runtimeBindingId: 'binding-a', chatId: 'event-group@g.us', validUntil: null },
+      data: { displayName: "Bloco em 'Peninha'" }
     });
   });
 
@@ -50,7 +61,7 @@ describe('GroupManager.setGroupSubject', () => {
     });
     const manager = new GroupManager({ $transaction: transaction } as never, undefined, 'account-a', 'binding-a');
 
-    await expect(manager.setGroupSubject('event-group@g.us', 'Updated event title', transport))
+    await expect(createPluginWorkflowTransport(transport, manager).setGroupSubject('event-group@g.us', 'Updated event title'))
       .rejects.toThrow('not an admin');
     expect(transaction).not.toHaveBeenCalled();
   });

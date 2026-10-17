@@ -1,4 +1,5 @@
 import { AccountPluginIdentityAccess } from '../pluginRuntime/runtime/pluginIdentityAccess';
+import { createPluginWorkflowTransport } from '../pluginRuntime/runtime/pluginWorkflowTransport';
 import { workflowAuthorizer } from '../workflows/authorization';
 import { PluginRuntimeActivationState, PluginRuntimeConsumerKind } from '@prisma/client';
 import { loadConfigWithDbOverrides, RuntimeConfigService } from '../config/configModel';
@@ -273,7 +274,7 @@ async function main(): Promise<void> {
       explainPermission: explainPluginPermission,
       platform: {
         transport,
-        workflowTransport: transport,
+        workflowTransport: createPluginWorkflowTransport(transport, groupManager),
         communityOperations: pluginCommunityOperations
       }
     };
