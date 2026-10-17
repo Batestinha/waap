@@ -221,6 +221,7 @@ describe('operator console', () => {
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).toEqual([
       'operator-overview',
       'operator-notifications',
+      'platform-messages',
       'platform-language',
       'chat-archive',
       'whatsapp-accounts-providers',
@@ -291,6 +292,7 @@ describe('operator console', () => {
     ]));
     expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Bot').map((page) => page.title)).toEqual([]);
     expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navParentId === 'whatsapp-accounts-providers').map((page) => page.title)).toEqual([
+      'Bot messages',
       'Language',
       'Chat Archive',
       'Traffic policy',

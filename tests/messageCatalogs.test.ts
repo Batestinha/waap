@@ -58,7 +58,7 @@ describe('host-owned editable bot messages', () => {
     i18n.registerDefaultCatalog('en', h.edit.namespace, seeds.en);
     i18n.registerCatalog('pt-PT', h.edit.namespace, seeds['pt-PT']);
     i18n.registerScopedCatalog({ kind: 'SCOPE', subjectId: 'scope-a' }, 'pt-PT', h.edit.namespace, { 'example.plugin.reply': 'A nossa resposta {name}' });
-    const manifests = [{ messageNamespace: h.edit.namespace }, { messageNamespace: 'events', configuration: { configuredMessages: true } }];
+    const manifests = [{ messageNamespace: h.edit.namespace }, { messageNamespace: 'events', configuration: { configuredMessages: true, permissionDeclarations: [] } }];
     await i18n.initializeMessageCatalogs(manifests);
     expect(h.provider.translateBatch).not.toHaveBeenCalled();
     expect(h.rows.map(row => row.key).sort()).toEqual([messageCatalogSettingKey('core'), messageCatalogSettingKey(h.edit.namespace), messageCatalogSettingKey(h.edit.namespace, 'scope-a')].sort());
