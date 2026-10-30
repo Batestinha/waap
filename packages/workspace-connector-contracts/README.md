@@ -23,3 +23,8 @@ Consumers opt in with `x-workspace-supported-actions: start_session`; optional
 `x-workspace-private-session-scopes` declares their current scope capability
 allowlists. Old consumers must not receive this action. Account policy and
 WhatsApp transport details remain outside the neutral contract.
+
+Version 0.5 adds explicit multi-selection to protocol v2: a `choice` action may
+set `selectionRule: "MULTIPLE"`; its response is one `choices` input containing
+unique `choiceIds`. Existing actions omit the field and retain single-choice
+behavior. Deploy a compatible connector before emitting multi-selection menus.

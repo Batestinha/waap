@@ -16,6 +16,7 @@ import type { PluginManifest } from '../../platform/pluginRuntime/manifest';
 import type { PluginActionExecutor } from '../../platform/pluginRuntime/runtime/pluginActionExecutor';
 import type { TranslateFn } from '../../platform/i18n';
 import type { PrivateManagedTargetFlow } from './privateManagedTargetFlow';
+import { isAttachmentMessage } from './incomingInteractionRouter';
 
 export interface ActiveFlowLookup {
   hasActiveFlow(message: NormalizedMessage, context?: FlowLookupContext | undefined): Promise<boolean>;
@@ -73,6 +74,9 @@ export async function routeReplyOrCommand(input: {
 }): Promise<void> {
   const actor = input.actor ?? await input.commandRouter.resolveActor(input.message, input.transport);
   const message = messageWithActor(input.message, actor);
+  // The plugin event dispatcher has already offered attachments to media consumers.
+  // Captions and quoted documents must not become menu answers or commands here.
+  if (isAttachmentMessage(message)) return;
   let flowReplyTranslator: Promise<TranslateFn | undefined> | undefined;
   const resolveFlowReplyTranslator = () => {
     flowReplyTranslator ??= input.flowTranslator?.({ message, actor }) ?? Promise.resolve(undefined);

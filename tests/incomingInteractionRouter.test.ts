@@ -1,0 +1,54 @@
+import { describe, expect, it, vi } from 'vitest';
+import { routeIncomingInteraction } from '../src/adminBot/router/incomingInteractionRouter';
+import { routeReplyOrCommand } from '../src/adminBot/router/replyRouter';
+import { WorkspaceConnectorInvocationResultV2Schema, WorkspaceConnectorSessionInputV2Schema } from '../packages/workspace-connector-contracts/src';
+import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
+import { testMessageActor } from './identityAddressTestDouble';
+
+describe('incoming attachments while a finish prompt is open', () => {
+  for (const type of ['document', 'image', 'video', 'audio']) {
+    for (const quoted of [false, true]) it(`delivers ${quoted ? 'quoted' : 'unquoted'} ${type} to media consumers without treating its caption as a choice`, async () => {
+      const transport = new MockTransportAdapter();
+      const message: NormalizedMessage = { id: 'file-1', chatId: 'author@lid', senderWid: 'author@lid',
+        authorWid: 'author@lid', fromMe: false, timestamp: new Date(), type, body: '1', hasMedia: true,
+        links: [], mentions: [], context: 'private', ...(quoted ? { replyTo: { messageId: 'finish-prompt' } } : {}) };
+      const flowLookup = { observePlainReply: vi.fn().mockResolvedValue({ handled: true, locked: false }),
+        observeQuotedReply: vi.fn().mockResolvedValue({ handled: true, locked: false }),
+        hasActiveFlow: vi.fn().mockResolvedValue(true), handleFlowInput: vi.fn(), dispatchPromptLock: vi.fn() };
+      const dispatchMedia = vi.fn();
+      const actor = testMessageActor(message.senderWid);
+      const commandRouter = { resolveActor: async () => actor, route: vi.fn() };
+      await routeIncomingInteraction({ message, flowLookup, transport, dispatchPromptLock: flowLookup.dispatchPromptLock,
+        onUnclaimed: async () => {
+          await dispatchMedia(message);
+          await routeReplyOrCommand({ message, actor, commandRouter: commandRouter as never, flowLookup, transport });
+        } });
+      expect(dispatchMedia).toHaveBeenCalledExactlyOnceWith(message);
+      expect(flowLookup.observePlainReply).not.toHaveBeenCalled();
+      expect(flowLookup.observeQuotedReply).not.toHaveBeenCalled();
+      expect(flowLookup.handleFlowInput).not.toHaveBeenCalled();
+      expect(commandRouter.route).not.toHaveBeenCalled();
+    });
+  }
+
+  it('retains prompt ownership for a text finish answer', async () => {
+    const lock = { flowPromptId: 'finish' };
+    const dispatchPromptLock = vi.fn(), onUnclaimed = vi.fn();
+    await routeIncomingInteraction({ message: { type: 'chat', hasMedia: false, context: 'private', body: '1',
+      senderWid: 'author@lid', chatId: 'author@lid', fromMe: false } as NormalizedMessage,
+      flowLookup: { observePlainReply: vi.fn().mockResolvedValue({ handled: true, locked: true, lock }), observeQuotedReply: vi.fn() },
+      transport: new MockTransportAdapter(), dispatchPromptLock, onUnclaimed });
+    expect(dispatchPromptLock).toHaveBeenCalledExactlyOnceWith(lock);
+    expect(onUnclaimed).not.toHaveBeenCalled();
+  });
+});
+
+it('validates explicit multiple choices without changing single-choice messages', () => {
+  expect(WorkspaceConnectorSessionInputV2Schema.parse({ kind: 'choices', choiceIds: ['person:1', 'person:2'] }).kind).toBe('choices');
+  expect(WorkspaceConnectorSessionInputV2Schema.safeParse({ kind: 'choices', choiceIds: ['person:1', 'person:1'] }).success).toBe(false);
+  expect(WorkspaceConnectorSessionInputV2Schema.safeParse({ kind: 'choices', choiceIds: [] }).success).toBe(false);
+  expect(WorkspaceConnectorSessionInputV2Schema.parse({ kind: 'choice', choiceId: 'confirm' })).toEqual({ kind: 'choice', choiceId: 'confirm' });
+  expect(WorkspaceConnectorInvocationResultV2Schema.parse({ protocolVersion: 2, invocationId: 'members', actions: [{
+    kind: 'choice', route: { kind: 'origin' }, prompt: 'Members', selectionRule: 'MULTIPLE', choices: [{ id: 'person:1', label: 'One' }]
+  }] }).actions[0]?.kind).toBe('choice');
+});

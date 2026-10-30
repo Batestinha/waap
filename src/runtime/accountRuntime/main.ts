@@ -70,6 +70,7 @@ import { commandResponseText, executeParsedCommand, routeReplyOrCommand } from '
 import { parseCommand } from '../../adminBot/router/commandParser';
 import { coreFlowControlCommand } from '../../platform/commands/reservedCommands';
 import { PrivateManagedTargetFlow } from '../../adminBot/router/privateManagedTargetFlow';
+import { routeIncomingInteraction } from '../../adminBot/router/incomingInteractionRouter';
 import { HelpNavigationPrompt } from '../../adminBot/router/helpNavigationPrompt';
 import {
   privateManagedTargetLabels,
@@ -2291,33 +2292,6 @@ async function main(): Promise<void> {
     return handled;
   };
 
-  const observeFlowPromptReply = async (message: NormalizedMessage): Promise<boolean> => {
-    const prompt = message.replyTo
-      ? await flowEngine.observeQuotedReply({
-          quotedMessageId: message.replyTo.messageId,
-          voterWid: message.senderWid,
-          body: message.body,
-          fromMe: message.fromMe,
-          transport
-        })
-      : message.context === 'private'
-        ? await flowEngine.observePlainReply({
-            chatId: message.chatId,
-            voterWid: message.senderWid,
-            body: message.body,
-            fromMe: message.fromMe,
-            transport
-          })
-        : { handled: false as const };
-    if (!prompt.handled) {
-      return false;
-    }
-    if (prompt.locked) {
-      await dispatchFlowPromptLock(prompt.lock);
-    }
-    return true;
-  };
-
   const pluginCancellationHandlers: RuntimePluginCancellationRegistration[] = [];
 
   const cancellationScopeIdsForMessage = async (message: NormalizedMessage): Promise<string[]> => {
@@ -2980,9 +2954,10 @@ async function main(): Promise<void> {
               actorMessage.fromMe &&
               actorMessage.context === 'private' &&
               actorAddress.identityId === ownerIdentityId;
-            if (await observeFlowPromptReply(actorMessage)) {
-              return;
-            }
+            await routeIncomingInteraction({
+              message: actorMessage, flowLookup: flowEngine, transport,
+              dispatchPromptLock: lock => dispatchFlowPromptLock(lock),
+              onUnclaimed: async () => {
             if (actorMessage.fromMe && !ownerSelfMessage) {
               return;
             }
@@ -3079,6 +3054,8 @@ async function main(): Promise<void> {
               privateManagedTargetFlow,
               textFallback: ({ message, actor: fallbackActor, text }) =>
                 handlePrivateAssistantFallback({ message, actor: fallbackActor, text })
+            });
+              }
             });
             } finally {
               interactiveMessageOperations -= 1;
