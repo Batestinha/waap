@@ -70,7 +70,7 @@ import { commandResponseText, executeParsedCommand, routeReplyOrCommand } from '
 import { parseCommand } from '../../adminBot/router/commandParser';
 import { coreFlowControlCommand } from '../../platform/commands/reservedCommands';
 import { PrivateManagedTargetFlow } from '../../adminBot/router/privateManagedTargetFlow';
-import { routeIncomingInteraction } from '../../adminBot/router/incomingInteractionRouter';
+import { isAttachmentMessage, routeIncomingInteraction } from '../../adminBot/router/incomingInteractionRouter';
 import { HelpNavigationPrompt } from '../../adminBot/router/helpNavigationPrompt';
 import {
   privateManagedTargetLabels,
@@ -3012,7 +3012,7 @@ async function main(): Promise<void> {
               await pluginEventDispatcher.dispatchMessage({
                 message: actorMessage,
                 actorWid: actor.wid,
-                isCommandLike: actorMessage.body.trim().startsWith('/'),
+                isCommandLike: !isAttachmentMessage(actorMessage) && actorMessage.body.trim().startsWith('/'),
                 mentionsBot: await messageMentionsCurrentBot(actorMessage),
                 isQuoteReplyToBot,
                 ...(currentBotIdentityId ? { botIdentityId: currentBotIdentityId } : {}),
@@ -3029,7 +3029,7 @@ async function main(): Promise<void> {
               await pluginEventDispatcher.dispatchMessage({
                 message: actorMessage,
                 actorWid: actor.wid,
-                isCommandLike: actorMessage.body.trim().startsWith('/'),
+                isCommandLike: !isAttachmentMessage(actorMessage) && actorMessage.body.trim().startsWith('/'),
                 mentionsBot: await messageMentionsCurrentBot(actorMessage),
                 isQuoteReplyToBot,
                 ...(currentBotIdentityId ? { botIdentityId: currentBotIdentityId } : {}),
