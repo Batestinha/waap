@@ -11,6 +11,7 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'mfa.topomarePasswordRecoveryOtp': 'Topomare password recovery code: {code}\n\nIt expires in 5 minutes. If you did not request this code, ignore this message.',
   'cancel.cancelled': 'Cancelled active work.',
   'cancel.nothing': 'Nothing active to cancel.',
+  'cancel.failed': 'Some work could not be cancelled. It may still be active. Try /cancel again.',
 
   'flow.startHelp': 'To leave this guided setup before it finishes, send /cancel.',
   'flow.backChoice': 'Go back',

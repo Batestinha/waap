@@ -1,4 +1,6 @@
 import { configuredRegistrationScopes } from '../../platform/integrations/topomareBrowserRegistration/scopes';
+import { pluginCancellationSummary } from './pluginCancellationResults';
+import type { PluginCancellationResult } from '../../../packages/plugin-sdk/src/cancellations';
 import { createChatArchiveGroupUrlResolver } from '../../platform/chatArchive/chatArchiveGroupUrl';
 import { ChatArchiveNoticeService } from '../../platform/chatArchive/chatArchiveNotice';
 import { backfillLegacySensitiveMessages, SensitiveMessageSuppressionService } from '../../platform/chatArchive/sensitiveMessageSuppression';
@@ -2364,8 +2366,7 @@ async function main(): Promise<void> {
       chatId: message.chatId,
       actorIdentityId
     });
-    const pluginCancellationTexts: string[] = [];
-    let cancelledPluginWork = 0;
+    const pluginCancellationResults: PluginCancellationResult[] = [];
     for (const handler of pluginCancellationHandlers) {
       try {
         const result = await handler.cancel({
@@ -2376,13 +2377,7 @@ async function main(): Promise<void> {
           scopeIds,
           cancelledFlows
         });
-        if (!result?.cancelled) {
-          continue;
-        }
-        cancelledPluginWork += 1;
-        if (result.text?.trim()) {
-          pluginCancellationTexts.push(result.text);
-        }
+        if (result) pluginCancellationResults.push(result);
       } catch (error) {
         logger.warn({
           error,
@@ -2390,6 +2385,7 @@ async function main(): Promise<void> {
           workflowId: handler.workflowId,
           messageId: message.id
         }, 'Plugin cancellation handler failed');
+        pluginCancellationResults.push({ workflowId: handler.workflowId, cancelled: false });
       }
     }
 
@@ -2400,12 +2396,14 @@ async function main(): Promise<void> {
       ...(scopeId ? { scopeId } : {})
     });
     const t = i18n.translator(locale.locale, locale.languagePackScopes);
+    const pluginSummary = pluginCancellationSummary(pluginCancellationResults);
     const responseTexts = [
       ...(cancelledFlows.length > 0 ? [t('core.flow.cancelled')] : []),
       ...(cancelledRuns.length > 0 || cancelledApprovals > 0 ? [t('official.nl-assistant.cancelled')] : []),
-      ...pluginCancellationTexts
+      ...pluginSummary.texts,
+      ...(pluginSummary.needsFailureMessage ? [t('core.cancel.failed')] : [])
     ];
-    const cancelledWorkCount = cancelledFlows.length + cancelledRuns.length + cancelledApprovals + cancelledPluginWork;
+    const cancelledWorkCount = cancelledFlows.length + cancelledRuns.length + cancelledApprovals + pluginSummary.cancelledCount;
     await transport.sendText(message.chatId, uniqueNonEmptyStrings(responseTexts).join('\n') || t(cancelledWorkCount > 0 ? 'core.cancel.cancelled' : 'core.cancel.nothing'), {
       quotedMessageId: message.id
     });

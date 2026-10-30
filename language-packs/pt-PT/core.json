@@ -7,6 +7,7 @@
   "mfa.topomarePasswordRecoveryOtp": "Código de recuperação da palavra-passe de Topo & Maré: {code}\n\nExpira dentro de 5 minutos. Se não pediste este código, ignora esta mensagem.",
   "cancel.cancelled": "Trabalho ativo cancelado.",
   "cancel.nothing": "Não há nada ativo para cancelar.",
+  "cancel.failed": "Não foi possível cancelar parte do trabalho. Pode continuar ativo. Tenta novamente com /cancel.",
   "flow.startHelp": "Para sair desta configuração guiada antes de terminar, envia /cancel.",
   "flow.backChoice": "Voltar atrás",
   "flow.skipChoice": "Ignorar esta pergunta",
