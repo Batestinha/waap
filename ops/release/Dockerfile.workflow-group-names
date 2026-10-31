@@ -1,0 +1,18 @@
+# Rebuild TypeScript over the deployed image's unchanged dependencies and transport.
+ARG WABP_BASE_IMAGE
+FROM ${WABP_BASE_IMAGE} AS compiler
+USER 0:0
+WORKDIR /app
+COPY package-lock.json /tmp/candidate-package-lock.json
+RUN cmp package-lock.json /tmp/candidate-package-lock.json
+COPY src src
+COPY tsconfig.json tsconfig.build.json ./
+RUN NODE_OPTIONS=--max-old-space-size=4096 node node_modules/typescript/bin/tsc -p tsconfig.build.json
+
+FROM ${WABP_BASE_IMAGE} AS app
+ARG WABP_SOURCE_COMMIT
+ARG WABP_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${WABP_SOURCE_COMMIT} de.topomare.source.tree=${WABP_SOURCE_TREE}
+COPY src src
+COPY ops/release/Dockerfile.workflow-group-names ops/release/Dockerfile.workflow-group-names
+COPY --from=compiler /app/dist /app/dist

@@ -53,6 +53,11 @@ export class OpenAiTranslationProvider implements TranslationProvider {
               'Preserve every slash command token exactly, for example /language install.',
               'Preserve the number of newline characters in each source string.',
               'Keep IDs, enum values, role names, WIDs, and code-like tokens unchanged.',
+              ...(/^pt(?:[-_]|$)/i.test(input.targetLocale) ? [
+                'In Portuguese, address an individual recipient using informal tu, with second-person singular verb forms, te/ti/contigo and teu/tua/teus/tuas.',
+                'Prefer natural implied tu where appropriate: Escolhe, Responde, Podes, Tens. Do not address the recipient as você or o senhor/a senhora, or use seu/sua for the recipient.',
+                'Keep third-person references to other people or things and plural meanings accurate. Follow the requested regional variety; pt-PT uses European Portuguese vocabulary and grammar.'
+              ] : []),
               'Return a warning for any entry that cannot be safely translated.'
             ].join(' ')
           },

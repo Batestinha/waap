@@ -1,0 +1,27 @@
+import { useEffect, useState } from 'react';
+import { api } from '../api/client';
+import { queueControlMutation } from '../api/controlMutations';
+import { asRecord, stringValue } from '../components/value';
+import type { ControlValueResponse } from '../types';
+import { ConfiguredMessagesBuilder } from './ConfiguredMessagesBuilder';
+import type { OperatorControlBuilderProps } from './operatorControlBuilderRegistry';
+
+/** Adapt host catalog storage to the same source/translation editor used by Events. */
+export function MessageCatalogBuilder(props: OperatorControlBuilderProps) {
+  const [control, setControl] = useState(props.control);
+  useEffect(() => setControl(props.control), [props.control]);
+  const runtimeBindingId = stringValue(props.context.runtimeBindingId);
+  const scopeId = stringValue(props.context.scopeId);
+  return <ConfiguredMessagesBuilder {...props} control={control} controls={[control]}
+    config={{ messages: asRecord(control.effectiveValue) }} communityLocale={stringValue(props.context.communityLocale, 'en')}
+    onConfigSaved={async (_next, _message, options) => {
+      if (!options?.fieldEdit) throw new Error('Select a source message to edit.');
+      const edit = options.fieldEdit;
+      await queueControlMutation(runtimeBindingId, async () => {
+        const saved = await api<ControlValueResponse>(`/api/v1/operator-console/controls/${encodeURIComponent(control.descriptor.id)}`, {
+          method: 'PATCH', bodyJson: { ...edit, runtimeBindingId, ...(scopeId ? { scopeId } : {}) }
+        });
+        setControl(saved);
+      });
+    }} />;
+}

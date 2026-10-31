@@ -47,7 +47,7 @@ describe('Community Events duration-first editing', () => {
     expect(definition.steps[state.currentStepId]?.prompt).toContain(t('official.community-events.flow.spanKind'));
     answer(selectedSpan === 'day_trip' ? '1' : '2');
     expect(state.currentStepId).toBe('q-climbing-place');
-    expect(definition.steps[state.currentStepId]?.promptForState?.(state)).toContain('Sintra');
+    expect(definition.steps[state.currentStepId]?.promptForState?.(state)).toContain(profile.questions[0]!.prompt);
     answer('Cascais');
     expect(state.currentStepId).toBe('q-climbing-startDate');
     answer('2026-07-21');

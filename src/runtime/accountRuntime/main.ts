@@ -1,4 +1,6 @@
 import { configuredRegistrationScopes } from '../../platform/integrations/topomareBrowserRegistration/scopes';
+import { pluginCancellationSummary } from './pluginCancellationResults';
+import type { PluginCancellationResult } from '../../../packages/plugin-sdk/src/cancellations';
 import { createChatArchiveGroupUrlResolver } from '../../platform/chatArchive/chatArchiveGroupUrl';
 import { ChatArchiveNoticeService } from '../../platform/chatArchive/chatArchiveNotice';
 import { backfillLegacySensitiveMessages, SensitiveMessageSuppressionService } from '../../platform/chatArchive/sensitiveMessageSuppression';
@@ -11,6 +13,7 @@ import { createFreshScopeMembershipReader } from '../../platform/governance/auth
 import { createPluginOperatorCapabilities } from '../../platform/pluginRuntime/runtime/pluginOperatorCapabilities';
 import { createPluginContactCapabilities } from '../../platform/pluginRuntime/runtime/pluginContactCapabilities';
 import { AccountPluginIdentityAccess } from '../../platform/pluginRuntime/runtime/pluginIdentityAccess';
+import { createPluginWorkflowTransport } from '../../platform/pluginRuntime/runtime/pluginWorkflowTransport';
 import type { ScopeClockContext } from '../../platform/governance/scopes/scopeClock';
 import { createPluginGroupTimezoneResolver } from '../../platform/pluginRuntime/runtime/pluginGroupTimezones';
 import { basename, extname } from 'node:path';
@@ -67,6 +70,7 @@ import { commandResponseText, executeParsedCommand, routeReplyOrCommand } from '
 import { parseCommand } from '../../adminBot/router/commandParser';
 import { coreFlowControlCommand } from '../../platform/commands/reservedCommands';
 import { PrivateManagedTargetFlow } from '../../adminBot/router/privateManagedTargetFlow';
+import { isAttachmentMessage, routeIncomingInteraction } from '../../adminBot/router/incomingInteractionRouter';
 import { HelpNavigationPrompt } from '../../adminBot/router/helpNavigationPrompt';
 import {
   privateManagedTargetLabels,
@@ -374,6 +378,8 @@ async function main(): Promise<void> {
   for (const manifest of loadedPluginManifests) {
     i18n.registerDefaultCatalog(i18n.getDefaultLocale(), manifest.messageNamespace, manifest.defaultMessages);
   }
+  await i18n.reloadInstalledLanguagePacks();
+  await i18n.initializeMessageCatalogs(loadedPluginManifests);
   const router = new CommandRouter(
     new CommandGuard(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, identityAddresses, pluginManager),
     new PrismaAuditLogger(),
@@ -2286,33 +2292,6 @@ async function main(): Promise<void> {
     return handled;
   };
 
-  const observeFlowPromptReply = async (message: NormalizedMessage): Promise<boolean> => {
-    const prompt = message.replyTo
-      ? await flowEngine.observeQuotedReply({
-          quotedMessageId: message.replyTo.messageId,
-          voterWid: message.senderWid,
-          body: message.body,
-          fromMe: message.fromMe,
-          transport
-        })
-      : message.context === 'private'
-        ? await flowEngine.observePlainReply({
-            chatId: message.chatId,
-            voterWid: message.senderWid,
-            body: message.body,
-            fromMe: message.fromMe,
-            transport
-          })
-        : { handled: false as const };
-    if (!prompt.handled) {
-      return false;
-    }
-    if (prompt.locked) {
-      await dispatchFlowPromptLock(prompt.lock);
-    }
-    return true;
-  };
-
   const pluginCancellationHandlers: RuntimePluginCancellationRegistration[] = [];
 
   const cancellationScopeIdsForMessage = async (message: NormalizedMessage): Promise<string[]> => {
@@ -2361,8 +2340,7 @@ async function main(): Promise<void> {
       chatId: message.chatId,
       actorIdentityId
     });
-    const pluginCancellationTexts: string[] = [];
-    let cancelledPluginWork = 0;
+    const pluginCancellationResults: PluginCancellationResult[] = [];
     for (const handler of pluginCancellationHandlers) {
       try {
         const result = await handler.cancel({
@@ -2373,13 +2351,7 @@ async function main(): Promise<void> {
           scopeIds,
           cancelledFlows
         });
-        if (!result?.cancelled) {
-          continue;
-        }
-        cancelledPluginWork += 1;
-        if (result.text?.trim()) {
-          pluginCancellationTexts.push(result.text);
-        }
+        if (result) pluginCancellationResults.push(result);
       } catch (error) {
         logger.warn({
           error,
@@ -2387,6 +2359,7 @@ async function main(): Promise<void> {
           workflowId: handler.workflowId,
           messageId: message.id
         }, 'Plugin cancellation handler failed');
+        pluginCancellationResults.push({ workflowId: handler.workflowId, cancelled: false });
       }
     }
 
@@ -2397,12 +2370,14 @@ async function main(): Promise<void> {
       ...(scopeId ? { scopeId } : {})
     });
     const t = i18n.translator(locale.locale, locale.languagePackScopes);
+    const pluginSummary = pluginCancellationSummary(pluginCancellationResults);
     const responseTexts = [
       ...(cancelledFlows.length > 0 ? [t('core.flow.cancelled')] : []),
       ...(cancelledRuns.length > 0 || cancelledApprovals > 0 ? [t('official.nl-assistant.cancelled')] : []),
-      ...pluginCancellationTexts
+      ...pluginSummary.texts,
+      ...(pluginSummary.needsFailureMessage ? [t('core.cancel.failed')] : [])
     ];
-    const cancelledWorkCount = cancelledFlows.length + cancelledRuns.length + cancelledApprovals + cancelledPluginWork;
+    const cancelledWorkCount = cancelledFlows.length + cancelledRuns.length + cancelledApprovals + pluginSummary.cancelledCount;
     await transport.sendText(message.chatId, uniqueNonEmptyStrings(responseTexts).join('\n') || t(cancelledWorkCount > 0 ? 'core.cancel.cancelled' : 'core.cancel.nothing'), {
       quotedMessageId: message.id
     });
@@ -2606,7 +2581,7 @@ async function main(): Promise<void> {
       explainPermission: explainPluginPermission,
       platform: {
         transport,
-        workflowTransport: transport,
+        workflowTransport: createPluginWorkflowTransport(transport, groupManager),
         communityOperations: pluginCommunityOperations
       }
     };
@@ -2979,9 +2954,10 @@ async function main(): Promise<void> {
               actorMessage.fromMe &&
               actorMessage.context === 'private' &&
               actorAddress.identityId === ownerIdentityId;
-            if (await observeFlowPromptReply(actorMessage)) {
-              return;
-            }
+            await routeIncomingInteraction({
+              message: actorMessage, flowLookup: flowEngine, transport,
+              dispatchPromptLock: lock => dispatchFlowPromptLock(lock),
+              onUnclaimed: async () => {
             if (actorMessage.fromMe && !ownerSelfMessage) {
               return;
             }
@@ -3036,7 +3012,7 @@ async function main(): Promise<void> {
               await pluginEventDispatcher.dispatchMessage({
                 message: actorMessage,
                 actorWid: actor.wid,
-                isCommandLike: actorMessage.body.trim().startsWith('/'),
+                isCommandLike: !isAttachmentMessage(actorMessage) && actorMessage.body.trim().startsWith('/'),
                 mentionsBot: await messageMentionsCurrentBot(actorMessage),
                 isQuoteReplyToBot,
                 ...(currentBotIdentityId ? { botIdentityId: currentBotIdentityId } : {}),
@@ -3053,7 +3029,7 @@ async function main(): Promise<void> {
               await pluginEventDispatcher.dispatchMessage({
                 message: actorMessage,
                 actorWid: actor.wid,
-                isCommandLike: actorMessage.body.trim().startsWith('/'),
+                isCommandLike: !isAttachmentMessage(actorMessage) && actorMessage.body.trim().startsWith('/'),
                 mentionsBot: await messageMentionsCurrentBot(actorMessage),
                 isQuoteReplyToBot,
                 ...(currentBotIdentityId ? { botIdentityId: currentBotIdentityId } : {}),
@@ -3078,6 +3054,8 @@ async function main(): Promise<void> {
               privateManagedTargetFlow,
               textFallback: ({ message, actor: fallbackActor, text }) =>
                 handlePrivateAssistantFallback({ message, actor: fallbackActor, text })
+            });
+              }
             });
             } finally {
               interactiveMessageOperations -= 1;

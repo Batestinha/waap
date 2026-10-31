@@ -17,6 +17,96 @@ import {
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../src/platform/transport/transportFileLoader';
 
 describe('ChatArchiveExportService', () => {
+  it.each(['html', 'pdf'] as const)('renders a bounded %s snippet with its query, match and omission markers', async format => {
+    const before = message('Earlier context');
+    const hit = message('The special needle');
+    const after = message('Later context');
+    const archive = {
+      searchSnippetSelection: vi.fn(async () => ({ matchCount: 1, totalMessageCount: 100,
+        searchDocumentIds: [before.searchDocumentId, hit.searchDocumentId, after.searchDocumentId],
+        matchDocumentId: hit.searchDocumentId, omittedBefore: true, omittedAfter: true, coversFullConversation: false })),
+      getMessageDetails: vi.fn(async () => [after, hit, before]),
+      listChats: vi.fn(async () => [{ chatDisplayName: 'Launch' }]),
+      avatarDataUrlsForMessages: vi.fn(async () => new Map())
+    };
+    const access = { canReadChat: vi.fn(async () => true) };
+    const service = new ChatArchiveExportService(archive as never, access as never, async html => Buffer.from(html));
+    const document = await service.exportSearchSnippet({ actorWid: 'member', chatId: 'group@g.us',
+      query: 'special <needle>', snapshotAt: new Date('2026-10-16T10:00:00Z'), format });
+    expect(document.filename).toBe(`launch-archive-snippet.${format}`);
+    expect(document.coverage).toMatchObject({ completeness: 'partial', totalMessageCount: 100, includedMessageCount: 3, omittedMessageCount: 97 });
+    const html = document.buffer.toString();
+    expect(html).toContain('Search snippet');
+    expect(html).toContain('special &lt;needle&gt;');
+    expect(html).toContain('Earlier messages omitted');
+    expect(html).toContain('Later messages omitted');
+    expect(html).toContain('<strong class="search-match">Search match</strong>');
+    expect(html).not.toContain('Omitted range: None');
+    expect(archive.avatarDataUrlsForMessages).toHaveBeenCalledOnce();
+    access.canReadChat.mockResolvedValue(false);
+    archive.searchSnippetSelection.mockClear();
+    await expect(service.exportSearchSnippet({ actorWid: 'member', chatId: 'group@g.us', query: 'needle', snapshotAt: new Date(), format })).rejects.toThrow('access');
+    expect(archive.searchSnippetSelection).not.toHaveBeenCalled();
+  });
+
+  it('refuses snippets when the visible result changed to multiple matches', async () => {
+    const service = new ChatArchiveExportService({ searchSnippetSelection: vi.fn(async () => ({ matchCount: 2 })) } as never,
+      { canReadChat: vi.fn(async () => true) } as never);
+    await expect(service.exportSearchSnippet({ actorWid: 'member', chatId: 'group', query: 'needle', snapshotAt: new Date(), format: 'html' }))
+      .rejects.toThrow('exactly one');
+  });
+
+  it('uses the search snapshot for the full conversation as well as the snippet', async () => {
+    const snapshotAt = new Date('2026-10-16T10:00:00Z');
+    const archive = { listChats: vi.fn(async () => []), listMessages: vi.fn(async () => [message('one')]) };
+    const service = new ChatArchiveExportService(archive as never, { canReadChat: vi.fn(async () => true) } as never);
+    await service.exportChat({ actorWid: 'member', chatId: 'group', format: 'html', snapshotAt, fullTranscript: true });
+    expect(archive.listMessages).toHaveBeenCalledWith(expect.objectContaining({ snapshotAt }));
+  });
+
+  it('keeps PDF text readable at phone width and constrains tall media without preformatted markup gaps', async () => {
+    const attachment = retainedMedia('picture', 'photo.png', 'image/png', 1);
+    const service = new ChatArchiveExportService({ getMediaDownload: vi.fn(async () => ({ media: attachment, buffer: Buffer.from('image') })) } as never,
+      {} as never, async html => Buffer.from(html));
+    const html = (await service.exportAuthorizedMessages({ chatId: 'group', chatTitle: 'Phone preview', format: 'pdf',
+      messages: [message('Readable text\nSecond line', { hasMedia: true, media: [attachment] })] })).buffer.toString();
+    await withArchiveHtmlPage(html, async page => {
+      await page.setViewport({ width: 408, height: 726 });
+      await page.emulateMediaType('print');
+      const sizes = await page.evaluate(() => {
+        const body = document.querySelector('.body')!;
+        const text = document.querySelector('.message-text')!;
+        const img = document.querySelector('.media-preview img')!;
+        return { font: parseFloat(getComputedStyle(body).fontSize), bodySpace: getComputedStyle(body).whiteSpace,
+          textSpace: getComputedStyle(text).whiteSpace, maxImageHeight: parseFloat(getComputedStyle(img).maxHeight),
+          pageWidth: document.documentElement.scrollWidth };
+      });
+      expect(sizes.font).toBeGreaterThanOrEqual(18);
+      expect(sizes.bodySpace).toBe('normal');
+      expect(sizes.textSpace).toBe('pre-wrap');
+      expect(sizes.maxImageHeight).toBeLessThanOrEqual(152);
+      expect(sizes.pageWidth).toBe(408);
+    });
+  });
+
+  it.each(['html', 'pdf'] as const)('renders localized readable dates and retained avatars in %s', async format => {
+    const stamp = new Date('2026-10-16T09:14:29.474Z');
+    const avatar = 'data:image/png;base64,aGVsbG8=';
+    const service = new ChatArchiveExportService({} as never, {} as never, async html => Buffer.from(html));
+    const input = { chatId: 'group', chatTitle: 'Trip', format, generatedAt: stamp,
+      messages: [message('Hello', { timestamp: stamp, authorIdentity: {
+        identityId: 'alex', displayName: 'Alex', wids: [], lids: [], aliases: [] } })],
+      avatarDataUrls: new Map([['alex', avatar]]) };
+    const html = (await service.exportAuthorizedMessages(input)).buffer.toString();
+    expect(html).toContain('16 Oct 2026, 09:14 UTC');
+    expect(html).toContain('datetime="2026-10-16T09:14:29.474Z"');
+    expect(html).not.toContain('>2026-10-16T');
+    expect(html).toContain('Alex profile picture');
+    expect(html).toContain(avatar);
+    const portuguese = (await service.exportAuthorizedMessages({ ...input, locale: 'pt-PT' })).buffer.toString();
+    expect(portuguese).toContain('16/10/2026, 09:14 UTC');
+  });
+
   it('includes a group link on ordinary and size-limited exports after authorization', async () => {
     const resolveUrl = vi.fn(async () => 'https://archive.example.test/?chatId=internal&workspace=scope%3Ascope');
     const archive = { listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Group' }]),
@@ -299,8 +389,8 @@ describe('ChatArchiveExportService', () => {
         expect(rendered).toContain('Partial archive');
         expect(rendered).toContain('Included messages: 2 of 4');
         expect(rendered).toContain('Omitted messages: 2');
-        expect(rendered).toContain(`${messageAt(0).toISOString()} to ${messageAt(1).toISOString()}`);
-        expect(rendered).toContain(`${messageAt(2).toISOString()} to ${messageAt(3).toISOString()}`);
+        expect(rendered).toContain('1 Jun 2026, 10:00 UTC – 1 Jun 2026, 10:01 UTC');
+        expect(rendered).toContain('1 Jun 2026, 10:02 UTC – 1 Jun 2026, 10:03 UTC');
         expect(rendered).toContain('Newest messages omitted; oldest messages included');
       }
     }
@@ -343,6 +433,9 @@ describe('ChatArchiveExportService', () => {
             omittedMessageCount: 0
           }
         });
+      } else if (format === 'pdf') {
+        expect(rendered).toContain('Complete conversation · 2 messages');
+        expect(rendered).not.toContain('Omitted range: None');
       } else {
         expect(rendered).toContain('Completeness: Complete');
         expect(rendered).toContain('Included messages: 2 of 2');
@@ -2042,7 +2135,7 @@ describe('ChatArchiveExportService', () => {
     const document = await service.exportChat({ actorWid: 'member@c.us', chatId: 'group@g.us', format: 'txt', since, until });
 
     expect(document.filename).toBe('group-g.us-archive.txt');
-    expect(document.buffer.toString('utf8')).toContain('Since: 2026-06-01T00:00:00.000Z');
+    expect(document.buffer.toString('utf8')).toContain('Since: 1 Jun 2026, 00:00 UTC');
     expect(document.buffer.toString('utf8')).toContain('Alice Display: excerpt');
     expect(archive.listMessages).toHaveBeenCalledWith(expect.objectContaining({ chatId: 'group@g.us', since, until }));
   });

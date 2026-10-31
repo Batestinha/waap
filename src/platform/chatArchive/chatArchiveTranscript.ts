@@ -25,6 +25,8 @@ export interface ChatArchiveTranscript {
 }
 
 export interface ChatArchiveTranscriptMessage {
+  /** Presentation-only annotation for a single-match search export. */
+  archiveSearchMatch?: boolean | undefined;
   id: string;
   timestamp: Date;
   kind: 'message' | 'reaction-event' | 'object-state-event';

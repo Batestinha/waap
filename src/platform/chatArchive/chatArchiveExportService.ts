@@ -79,6 +79,7 @@ export function isSafeInlineArchiveMediaMimeType(value: string | null | undefine
 }
 
 export interface ChatArchiveExportInput {
+  snapshotAt?: Date | undefined;
   query?: string | undefined;
   order?: 'asc' | 'desc' | undefined;
   locale?: 'en' | 'pt-PT' | undefined;
@@ -262,6 +263,7 @@ export class ChatArchiveExportService {
     generatedAt?: Date | undefined;
     viewerIdentityIds?: readonly string[] | undefined;
     privateViewerPerspective?: boolean | undefined;
+    snippet?: ArchiveSnippetPresentation | undefined;
   }): Promise<ChatArchiveExportDocument> {
     const messages = input.messages.filter(isChatArchiveRowVisible);
     const messageIds = new Map(messages.map(message => [message.waMsgId, message.searchDocumentId]));
@@ -274,8 +276,11 @@ export class ChatArchiveExportService {
       ...(input.privateViewerPerspective ? { privateViewerPerspective: true } : {})
     };
     const transcriptWithoutAvatars = buildChatArchiveTranscript(messages, transcriptOptions).messages;
-    const transcript = buildChatArchiveTranscript(messages, { avatarDataUrls, ...transcriptOptions }).messages.map(message => input.deferredMedia
-      ? { ...message, id: messageIds.get(message.id) ?? message.id } : message);
+    const transcript = buildChatArchiveTranscript(messages, { avatarDataUrls, ...transcriptOptions }).messages.map(message => ({
+      ...message,
+      ...(input.deferredMedia ? { id: messageIds.get(message.id) ?? message.id } : {}),
+      ...(input.snippet?.matchWaMsgId === message.id ? { archiveSearchMatch: true } : {})
+    }));
     const totalMessageCount = Math.max(messages.length, input.totalMessageCount ?? messages.length);
     const omittedMessageCount = totalMessageCount - messages.length;
     const overflowStrategy = input.overflowStrategy ?? 'reject';
@@ -286,11 +291,12 @@ export class ChatArchiveExportService {
       : await this.embeddedMedia(overflowStrategy === 'truncate_oldest' ? [...messages].reverse() : messages,
         { imagesOnly: input.format === 'pdf', maxBytes: 16 * 1024 * 1024,
           preserveMessageOrder: overflowStrategy === 'truncate_oldest' });
-    const filename = coverage.completeness === 'partial'
+    const filename = input.snippet ? `${safeFilename(input.chatTitle)}-archive-snippet.${input.format}` : coverage.completeness === 'partial'
       ? `${safeFilename(input.chatTitle)}-archive-partial.${input.format}`
       : `${safeFilename(input.chatTitle)}-archive.${input.format}`;
     const prepared: PreparedChatArchiveExport = {
       renderInput: { format: input.format, chatTitle: input.chatTitle, chatId: input.chatId, actorWid: '',
+        snippet: input.snippet,
         order: input.order, presentation: input.presentation, locale: input.locale, mediaBrowser: input.mediaBrowser,
         viewerIdentityIds, privateViewerPerspective: input.privateViewerPerspective,
         generatedAt: input.generatedAt ?? new Date(), messageCount: messages.length, coverage, messages: transcript, embeddedMedia,
@@ -320,6 +326,43 @@ export class ChatArchiveExportService {
     });
     const archiveUrl = await this.groupArchiveUrl?.(input.chatId);
     return archiveUrl ? { ...document, archiveUrl } : document;
+  }
+
+  async exportSearchSnippet(input: {
+    actorWid: string; chatId: string; policy?: ChatArchivePolicy | undefined;
+    query: string; snapshotAt: Date; format: 'pdf' | 'html'; locale?: ArchiveLocale | undefined;
+  }): Promise<ChatArchiveExportDocument> {
+    if (!await this.access.canReadChat(input.actorWid, input.chatId, input.policy)) {
+      throw new Error('You do not have access to that archived chat.');
+    }
+    const selection = await this.archive.searchSnippetSelection(input);
+    if (selection.matchCount !== 1 || !selection.matchDocumentId) {
+      throw new Error('A search snippet requires exactly one visible match. Refine the query or export the full conversation.');
+    }
+    if (selection.coversFullConversation) {
+      return this.exportChat({ ...input, query: undefined, fullTranscript: true });
+    }
+    const rows = await this.archive.getMessageDetails({
+      chatId: input.chatId, searchDocumentIds: selection.searchDocumentIds, stateAsOf: input.snapshotAt
+    });
+    const byId = new Map(rows.map(row => [row.searchDocumentId, row]));
+    const messages = selection.searchDocumentIds.flatMap(id => byId.has(id) ? [byId.get(id)!] : []);
+    const match = byId.get(selection.matchDocumentId);
+    // Retention/redaction can change between selection and projection. Never render a stale excerpt.
+    if (!match || messages.length !== selection.searchDocumentIds.length) {
+      throw new Error('The archive changed while preparing the snippet. Search again.');
+    }
+    const [chat] = await this.archive.listChats({ chatIds: [input.chatId], includeExpired: false });
+    const avatarDataUrls = await this.archive.avatarDataUrlsForMessages(messages, {
+      maxDataUrlCharacters: MAX_EMBEDDED_AVATAR_DATA_URL_CHARS
+    });
+    return this.exportAuthorizedMessages({
+      chatId: input.chatId, chatTitle: chat?.chatDisplayName || chat?.groupDisplayName || input.chatId,
+      format: input.format, locale: input.locale, messages, avatarDataUrls,
+      totalMessageCount: selection.totalMessageCount, generatedAt: input.snapshotAt,
+      snippet: { query: input.query, matchWaMsgId: match.waMsgId,
+        omittedBefore: selection.omittedBefore, omittedAfter: selection.omittedAfter }
+    });
   }
 
   private async renderPreparedDocumentWithinMaxBytes(
@@ -413,6 +456,7 @@ export class ChatArchiveExportService {
     const completeFilename = `${safeFilename(chatTitle)}-archive.${format}`;
     const primaryListInput = {
       chatId: input.chatId,
+      ...(input.snapshotAt ? { snapshotAt: input.snapshotAt } : {}),
       ...(input.query ? { query: input.query } : {}),
       ...(input.since ? { since: input.since } : {}),
       ...(input.until ? { until: input.until } : {}),
@@ -540,7 +584,7 @@ export class ChatArchiveExportService {
       });
       renderRows = coverage.completeness === 'partial' ? selection.included : visibleMessages;
     }
-    const generatedAt = new Date();
+    const generatedAt = input.snapshotAt ?? new Date();
     const transcriptOptions = {
       ...(input.since ? { since: input.since } : {}),
       ...(input.until ? { until: input.until } : {}),
@@ -1124,6 +1168,7 @@ interface ArchiveRenderPart extends ChatArchiveExportDocumentPart {
 }
 
 interface ArchiveRenderInput {
+  snippet?: ArchiveSnippetPresentation | undefined;
   order?: 'asc' | 'desc' | undefined;
   presentation?: 'document' | 'embedded' | undefined;
   locale?: 'en' | 'pt-PT' | undefined;
@@ -1144,6 +1189,44 @@ interface ArchiveRenderInput {
   embeddedMedia: Map<string, EmbeddedArchiveMedia>;
   linkedMediaUrlForId?: ((mediaId: string) => string) | undefined;
   part?: ArchiveRenderPart | undefined;
+}
+
+interface ArchiveSnippetPresentation {
+  query: string;
+  matchWaMsgId: string;
+  omittedBefore: boolean;
+  omittedAfter: boolean;
+}
+
+function renderArchiveCoverage(input: ArchiveRenderInput): string {
+  if (!input.snippet) {
+    if (input.format === 'pdf' && input.coverage.completeness === 'complete') {
+      return `<div>${input.locale === 'pt-PT' ? 'Conversa completa' : 'Complete conversation'} · ${input.coverage.includedMessageCount} ${input.locale === 'pt-PT' ? 'mensagens' : 'messages'}</div>
+        <div>${escapeHtml(messageRangeText(input.coverage.includedRange, input.locale))}</div>`;
+    }
+    return renderHtmlCoverage(input.coverage, input.locale);
+  }
+  const pt = input.locale === 'pt-PT';
+  return `<div class="coverage-partial"><strong>${pt ? 'Excerto da pesquisa' : 'Search snippet'}</strong>
+    <div>${pt ? 'Pesquisa' : 'Query'}: ${escapeHtml(input.snippet.query)}</div>
+    <div>${pt ? 'Uma ocorrência, com até 15 mensagens de contexto antes e depois.' : 'One match, with up to 15 context messages before and after.'}</div>
+    <div>${input.coverage.includedMessageCount} / ${input.coverage.totalMessageCount} ${pt ? 'mensagens incluídas' : 'messages included'}</div>
+    <div>${escapeHtml(messageRangeText(input.coverage.includedRange, input.locale))}</div>
+  </div>`;
+}
+
+function renderSnippetGap(input: ArchiveRenderInput, edge: 'before' | 'after'): string {
+  if (!input.snippet?.[edge === 'before' ? 'omittedBefore' : 'omittedAfter']) return '';
+  const pt = input.locale === 'pt-PT';
+  const label = edge === 'before'
+    ? pt ? 'Mensagens anteriores omitidas' : 'Earlier messages omitted'
+    : pt ? 'Mensagens posteriores omitidas' : 'Later messages omitted';
+  return `<div class="day snippet-gap">… ${label} …</div>`;
+}
+
+function renderSearchMatch(message: ChatArchiveTranscriptMessage, locale?: ArchiveLocale): string {
+  return message.archiveSearchMatch
+    ? `<strong class="search-match">${locale === 'pt-PT' ? 'Ocorrência da pesquisa' : 'Search match'}</strong>` : '';
 }
 
 function renderExport(input: ArchiveRenderInput): string {
@@ -1189,28 +1272,48 @@ function serializedMessageRange(range: ChatArchiveExportMessageRange | null): Re
     : null;
 }
 
-function renderTextCoverage(coverage: ChatArchiveExportCoverage): string[] {
+type ArchiveLocale = 'en' | 'pt-PT';
+const archiveDateFormatters = new Map<string, Intl.DateTimeFormat>();
+// Use the archive's UTC day boundaries consistently in every presentation.
+function archiveDate(date: Date, locale?: ArchiveLocale, dayOnly = false): string {
+  const key = `${locale ?? 'en'}:${dayOnly}`;
+  let formatter = archiveDateFormatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale === 'pt-PT' ? 'pt-PT' : 'en-GB', {
+      timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric',
+      ...(!dayOnly ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' as const } : {})
+    });
+    archiveDateFormatters.set(key, formatter);
+  }
+  return formatter.format(date) + (dayOnly ? '' : ' UTC');
+}
+
+function archiveTime(date: Date, locale?: ArchiveLocale): string {
+  return `<time datetime="${escapeHtml(date.toISOString())}">${escapeHtml(archiveDate(date, locale))}</time>`;
+}
+
+function renderTextCoverage(coverage: ChatArchiveExportCoverage, locale?: ArchiveLocale): string[] {
   return [
     `Completeness: ${coverage.completeness === 'complete' ? 'Complete' : 'Partial archive'}`,
     `Messages: ${coverage.includedMessageCount}`,
     `Included messages: ${coverage.includedMessageCount} of ${coverage.totalMessageCount}`,
     `Omitted messages: ${coverage.omittedMessageCount}`,
-    `Included range: ${messageRangeText(coverage.includedRange)}`,
-    `Omitted range: ${messageRangeText(coverage.omittedRange)}`,
+    `Included range: ${messageRangeText(coverage.includedRange, locale)}`,
+    `Omitted range: ${messageRangeText(coverage.omittedRange, locale)}`,
     ...(coverage.overflowStrategy
       ? [`Overflow handling: ${overflowStrategyText(coverage.overflowStrategy)}`]
       : [])
   ];
 }
 
-function renderHtmlCoverage(coverage: ChatArchiveExportCoverage): string {
+function renderHtmlCoverage(coverage: ChatArchiveExportCoverage, locale?: ArchiveLocale): string {
   const lines = [
     `<div>Completeness: ${coverage.completeness === 'complete' ? 'Complete' : 'Partial archive'}</div>`,
     `<div>Messages: ${coverage.includedMessageCount}</div>`,
     `<div>Included messages: ${coverage.includedMessageCount} of ${coverage.totalMessageCount}</div>`,
     `<div>Omitted messages: ${coverage.omittedMessageCount}</div>`,
-    `<div>Included range: ${escapeHtml(messageRangeText(coverage.includedRange))}</div>`,
-    `<div>Omitted range: ${escapeHtml(messageRangeText(coverage.omittedRange))}</div>`,
+    `<div>Included range: ${escapeHtml(messageRangeText(coverage.includedRange, locale))}</div>`,
+    `<div>Omitted range: ${escapeHtml(messageRangeText(coverage.omittedRange, locale))}</div>`,
     ...(coverage.overflowStrategy
       ? [`<div>Overflow handling: ${escapeHtml(overflowStrategyText(coverage.overflowStrategy))}</div>`]
       : [])
@@ -1220,12 +1323,12 @@ function renderHtmlCoverage(coverage: ChatArchiveExportCoverage): string {
     : lines.join('');
 }
 
-function renderHtmlPartMetadata(part: ArchiveRenderPart | undefined): string {
+function renderHtmlPartMetadata(part: ArchiveRenderPart | undefined, locale?: ArchiveLocale): string {
   if (!part) {
     return '';
   }
   const range = part.firstMessageAt && part.lastMessageAt
-    ? `${part.firstMessageAt.toISOString()} to ${part.lastMessageAt.toISOString()}`
+    ? `${archiveDate(part.firstMessageAt, locale)} – ${archiveDate(part.lastMessageAt, locale)}`
     : 'No timeline entries';
   const previous = part.previousFilename
     ? `<a href="./${escapeHtml(part.previousFilename)}" rel="noreferrer">Previous: ${escapeHtml(part.previousFilename)}</a>`
@@ -1242,9 +1345,9 @@ function renderHtmlPartMetadata(part: ArchiveRenderPart | undefined): string {
   </section>`;
 }
 
-function messageRangeText(range: ChatArchiveExportMessageRange | null): string {
+function messageRangeText(range: ChatArchiveExportMessageRange | null, locale?: ArchiveLocale): string {
   return range
-    ? `${range.firstMessageAt.toISOString()} to ${range.lastMessageAt.toISOString()}`
+    ? `${archiveDate(range.firstMessageAt, locale)} – ${archiveDate(range.lastMessageAt, locale)}`
     : 'None';
 }
 
@@ -1257,15 +1360,15 @@ function overflowStrategyText(
 }
 
 function renderTextExport(input: ArchiveRenderInput): string {
-  const coverageLines = renderTextCoverage(input.coverage);
+  const coverageLines = renderTextCoverage(input.coverage, input.locale);
   const header = [
     input.chatTitle,
     `Chat ID: ${input.chatId}`,
     ...(input.communityTitle ? [`Community: ${input.communityTitle}`] : []),
     `Exported by: ${input.actorWid}`,
-    `Generated at: ${input.generatedAt.toISOString()}`,
-    ...(input.since ? [`Since: ${input.since.toISOString()}`] : []),
-    ...(input.until ? [`Until: ${input.until.toISOString()}`] : []),
+    `Generated at: ${archiveDate(input.generatedAt, input.locale)}`,
+    ...(input.since ? [`Since: ${archiveDate(input.since, input.locale)}`] : []),
+    ...(input.until ? [`Until: ${archiveDate(input.until, input.locale)}`] : []),
     ...coverageLines,
     ...(input.messages.length !== input.messageCount ? [`Timeline entries: ${input.messages.length}`] : [])
   ];
@@ -1273,7 +1376,7 @@ function renderTextExport(input: ArchiveRenderInput): string {
     if (message.reactionEvent) {
       const target = message.reactionEvent.target;
       const targetText = target.text || (target.hasMedia ? `Attachment · ${target.typeLabel}` : target.typeLabel);
-      return `[${message.timestamp.toISOString()}] *${message.reactionEvent.reactor.name} reacted to:*\n`
+      return `[${archiveDate(message.timestamp, input.locale)}] *${message.reactionEvent.reactor.name} reacted to:*\n`
         + `  > ${target.author.name}: ${targetText}\n`
         + `  ${message.reactionEvent.emoji}`;
     }
@@ -1286,7 +1389,7 @@ function renderTextExport(input: ArchiveRenderInput): string {
       const destinationLabel = objectStateEventDestinationLabel(message);
       const destination = destinationLabel ? `  ${destinationLabel}\n` : '';
       const value = objectStateEventValue(message);
-      return `[${message.timestamp.toISOString()}] *${event.actor.name} ${objectStateEventAction(message)}:*\n`
+      return `[${archiveDate(message.timestamp, input.locale)}] *${event.actor.name} ${objectStateEventAction(message)}:*\n`
         + `  > ${event.target.author.name}: ${targetText}${targetObject}\n`
         + destination
         + (value ? `  ${value}` : '');
@@ -1300,7 +1403,7 @@ function renderTextExport(input: ArchiveRenderInput): string {
     ).join('');
     const text = message.text || (!message.media.length && !message.objectView ? message.typeLabel : '');
     const object = renderObjectViewText(message);
-    return `[${message.timestamp.toISOString()}] ${message.author.name}: ${text}${object}${reply}${media}${reactions}`;
+    return `[${archiveDate(message.timestamp, input.locale)}] ${message.author.name}: ${text}${object}${reply}${media}${reactions}`;
   });
   return `${header.join('\n')}\n\n${body.join('\n')}`;
 }
@@ -1347,6 +1450,7 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     header { position: static; margin: 0 -24px 20px; padding: 18px 24px; background: rgba(32,44,51,.98); border-bottom: 1px solid var(--line); }
     h1 { font-size: 22px; margin: 0 0 6px; }
     .meta { color: var(--muted); font-size: 13px; line-height: 1.5; }
+    .search-match { display: block; color: #ffd166; border-bottom: 1px solid #ffd166; margin-bottom: 4px; }
     .coverage-partial { margin-top: 8px; padding: 8px 10px; color: #fff4ce; background: #4b3b12; border: 1px solid #8b6f22; border-radius: 6px; }
     .part-meta { margin-top: 10px; padding: 9px 11px; color: #d1d7db; background: rgba(11,20,26,.45); border: 1px solid var(--line); border-radius: 7px; }
     .part-navigation { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 18px; margin-top: 6px; }
@@ -1461,18 +1565,19 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
         <div>Chat ID: ${escapeHtml(input.chatId)}</div>
         ${input.communityTitle ? `<div>Community: ${escapeHtml(input.communityTitle)}</div>` : ''}
         <div>Exported by: ${escapeHtml(input.actorWid)}</div>
-        <div>Generated at: ${escapeHtml(input.generatedAt.toISOString())}</div>
-        ${input.since ? `<div>Since: ${escapeHtml(input.since.toISOString())}</div>` : ''}
-        ${input.until ? `<div>Until: ${escapeHtml(input.until.toISOString())}</div>` : ''}
-        ${renderHtmlCoverage(input.coverage)}
+        <div>Generated at: ${escapeHtml(archiveDate(input.generatedAt, input.locale))}</div>
+        ${input.since ? `<div>Since: ${escapeHtml(archiveDate(input.since, input.locale))}</div>` : ''}
+        ${input.until ? `<div>Until: ${escapeHtml(archiveDate(input.until, input.locale))}</div>` : ''}
+        ${renderArchiveCoverage(input)}
         ${input.messages.length !== input.messageCount ? `<div>Timeline entries: ${input.messages.length}</div>` : ''}
-        ${renderHtmlPartMetadata(input.part)}
+        ${renderHtmlPartMetadata(input.part, input.locale)}
       </div>
     </header>`}
     ${renderHtmlArchiveViewStates(messagePages.length)}
     <nav class="tabs" aria-label="Archive sections"><a class="tab-messages" data-archive-messages-link href="#archive-view-message-newest-page-1">${input.locale === 'pt-PT' ? 'Mensagens' : 'Messages'}</a><a class="tab-media" data-archive-media-link href="#archive-view-media-newest">${input.locale === 'pt-PT' ? 'Multimédia' : 'Media'} (${media.length})</a></nav>
     <section id="messages-panel" tabindex="-1" aria-label="${text.messagesTab}">
       ${embedded ? '' : renderHtmlAgeOrderControls(input.messages.length, input.locale)}
+      ${renderSnippetGap(input, 'before')}
       <div class="archive-message-pages" id="archive-message-pages" data-page-size="${DEFAULT_CHAT_ARCHIVE_HTML_TIMELINE_ENTRIES_PER_PAGE}">
       ${messagePages.map((messages, index) => renderHtmlMessagePage({
         messages,
@@ -1486,6 +1591,7 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
         locale: input.locale
       })).join('\n')}
       </div>
+      ${renderSnippetGap(input, 'after')}
       ${paginatedMessages ? renderHtmlShowAllMessagePagesNavigation(input.messages.length, messagePages.length) : ''}
     </section>
     <section id="media-panel" tabindex="-1" aria-label="${text.mediaTab}">
@@ -1599,7 +1705,7 @@ function renderHtmlTimelineEntry(input: {
 }): string {
   const day = input.message.timestamp.toISOString().slice(0, 10);
   return `<div class="archive-timeline-entry"${input.linkedMediaUrlForId ? ` data-archive-message-id="${escapeHtml(input.message.id)}"` : ''} data-archive-index="${input.timelineIndex}" data-archive-timestamp="${input.message.timestamp.getTime()}" data-archive-day="${day}" tabindex="-1">
-    <div class="day"${input.showDay ? '' : ' hidden'}>${escapeHtml(day)}</div>
+    <div class="day"${input.showDay ? '' : ' hidden'}>${escapeHtml(archiveDate(new Date(`${day}T00:00:00Z`), input.locale, true))}</div>
     ${renderHtmlMessage(
       input.message,
       input.embeddedMedia,
@@ -1646,53 +1752,58 @@ function renderPdfHtmlExport(input: ArchiveRenderInput): string {
   const days = groupMessagesByDay(input.messages);
   const avatarAssets = collectAvatarAssets(input.messages);
   return `<!doctype html>
-<html lang="en">
+<html lang="${input.locale ?? 'en'}">
 <head>
   <meta charset="utf-8">
   <title>${escapeHtml(input.chatTitle)} archive</title>
   <style>
-    @page { size: A4; margin: 16mm 14mm; }
+    @page { size: 108mm 192mm; margin: 0; }
+    html { background: #0b141a; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     * { box-sizing: border-box; }
-    body { font-family: Arial, "Liberation Sans", sans-serif; margin: 0; color: #e9edef; background: #0b141a; font-size: 11px; line-height: 1.45; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-    main { width: 100%; }
+    body { font-family: Arial, "Liberation Sans", sans-serif; margin: 0; color: #e9edef; background: #0b141a; font-size: 14pt; line-height: 1.35; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    main { padding: 5mm; box-decoration-break: clone; -webkit-box-decoration-break: clone; width: 100%; }
     header { border-bottom: 1px solid rgba(134,150,160,.25); margin-bottom: 14px; padding: 10px; background: #202c33; }
-    h1 { font-size: 22px; margin: 0 0 6px; font-weight: 700; }
-    .meta { color: #8696a0; font-size: 10px; line-height: 1.4; overflow-wrap: anywhere; }
+    h1 { font-size: 18pt; margin: 0 0 6px; font-weight: 700; }
+    .meta { color: #8696a0; font-size: 11pt; line-height: 1.4; overflow-wrap: anywhere; }
+    .search-match { display: block; color: #ffd166; border-bottom: 1px solid #ffd166; margin-bottom: 4px; }
     .coverage-partial { margin-top: 6px; padding: 5px 7px; color: #fff4ce; background: #4b3b12; border: 1px solid #8b6f22; border-radius: 4px; }
-    .day { width: fit-content; margin: 16px auto 8px; padding: 4px 9px; color: #d1d7db; background: #182229; border-radius: 6px; font-size: 10px; font-weight: 700; break-after: avoid; }
-    .message-row { display: flex; align-items: flex-end; gap: 5px; margin: 4px 0; }
-    .message-row.outgoing { justify-content: flex-end; }
-    .message-row.system { justify-content: center; margin: 8px 0; }
-    .message { width: fit-content; max-width: 74%; background: #202c33; border-radius: 6px; padding: 7px 9px; break-inside: avoid; page-break-inside: avoid; }
+    .day { width: fit-content; margin: 16px auto 8px; padding: 4px 9px; color: #d1d7db; background: #182229; border-radius: 6px; font-size: 11pt; font-weight: 700; break-after: avoid; }
+    .message-row { position: relative; display: block; padding-left: 28px; margin: 5px 0; }
+    .message-row.outgoing { padding-left: 0; padding-right: 28px; }
+    .outgoing .message { margin-left: auto; }
+    .outgoing .avatar { left: auto; right: 0; }
+    .message-row.system { margin: 8px 0; }
+    .message { width: fit-content; max-width: 100%; background: #202c33; border-radius: 6px; padding: 6px 8px; break-inside: auto; box-decoration-break: clone; -webkit-box-decoration-break: clone; orphans: 2; widows: 2; }
     .outgoing .message { background: #005c4b; }
-    .system .message { max-width: 82%; border: 1px solid rgba(134,150,160,.3); background: #182229; }
-    .avatar { width: 22px; height: 22px; flex: 0 0 22px; border-radius: 50%; object-fit: cover; background: #2a3942; }
+    .system .message { max-width: 100%; border: 1px solid rgba(134,150,160,.3); background: #182229; }
+    .avatar { position: absolute; left: 0; top: 5px; width: 22px; height: 22px; flex: 0 0 22px; border-radius: 50%; object-fit: cover; background: #2a3942; }
     .avatar-image { background-position: center; background-repeat: no-repeat; background-size: cover; }
-    .avatar-fallback { display: grid; place-items: center; color: #d1d7db; font-size: 9px; font-weight: 700; }
+    .avatar-fallback { display: grid; place-items: center; color: #d1d7db; font-size: 11pt; font-weight: 700; }
     ${renderAvatarAssetCss(avatarAssets)}
-    .message-head { display: flex; gap: 8px; align-items: baseline; color: #8696a0; font-size: 9px; margin-bottom: 3px; }
+    .message-head { break-after: avoid; display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; color: #8696a0; font-size: 11pt; margin-bottom: 3px; }
     .author { color: #53bdeb; font-weight: 700; }
     .outgoing .author { color: #d9fdd3; }
     .quote { margin: 1px 0 5px; padding: 5px 7px; border-left: 3px solid #06cf9c; border-radius: 4px; background: rgba(11,20,26,.5); }
-    .quote-author { color: #06cf9c; font-weight: 700; font-size: 9px; }
-    .quote-text { color: #8696a0; font-size: 9px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .quote-author { color: #06cf9c; font-weight: 700; font-size: 11pt; }
+    .quote-text { color: #8696a0; font-size: 11pt; white-space: pre-wrap; overflow-wrap: anywhere; }
     .quote-object-text { white-space: pre-wrap; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
-    .body { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .body { white-space: normal; overflow-wrap: anywhere; }
+    .message-text { white-space: pre-wrap; }
     .message-kind { color: #8696a0; font-style: italic; }
     .reactions { margin: 4px 0 -10px 3px; }
     .reaction { display: inline-block; margin-right: 3px; padding: 1px 5px; border: 1px solid rgba(134,150,160,.3); border-radius: 999px; background: #182229; }
     .reaction-emoji { font-family: "Noto Color Emoji", "Segoe UI Emoji", "Apple Color Emoji", sans-serif; }
     .reaction-event-lead { margin-bottom: 5px; color: #d1d7db; font-style: italic; }
     .reaction-event-emoji { margin-top: 5px; text-align: center; font-family: "Noto Color Emoji", "Segoe UI Emoji", "Apple Color Emoji", sans-serif; font-size: 17px; }
-    .object-event-transition { margin-top: 5px; color: #8696a0; font-size: 9px; }
+    .object-event-transition { margin-top: 5px; color: #8696a0; font-size: 11pt; }
     .object-event-value { margin-top: 5px; text-align: center; font-weight: 700; }
     .object-card { margin-top: 6px; padding: 6px; border: 1px solid rgba(134,150,160,.3); border-radius: 5px; background: rgba(11,20,26,.35); }
     .quote .object-card { width: 100%; margin-top: 6px; white-space: normal; }
     .object-title { font-weight: 700; margin-bottom: 4px; }
     .object-option { display: flex; justify-content: space-between; gap: 10px; padding: 2px 0; border-top: 1px solid rgba(134,150,160,.2); }
     .media-preview { margin: 8px 0 0; break-inside: avoid; page-break-inside: avoid; }
-    .media-preview img { display: block; max-width: 100%; max-height: 120mm; border-radius: 4px; background: #111b21; }
-    .media-preview figcaption, .media-note { margin-top: 5px; color: #8696a0; font-size: 9px; line-height: 1.35; overflow-wrap: anywhere; }
+    .media-preview img { display: block; max-width: 100%; max-height: 40mm; width: auto; height: auto; object-fit: contain; border-radius: 4px; background: #111b21; }
+    .media-preview figcaption, .media-note { margin-top: 5px; color: #8696a0; font-size: 11pt; line-height: 1.35; overflow-wrap: anywhere; }
     a { color: #53bdeb; text-decoration: none; }
   </style>
 </head>
@@ -1701,22 +1812,22 @@ function renderPdfHtmlExport(input: ArchiveRenderInput): string {
     <header>
       <h1>${escapeHtml(input.chatTitle)}</h1>
       <div class="meta">
-        <div>Chat ID: ${escapeHtml(input.chatId)}</div>
         ${input.communityTitle ? `<div>Community: ${escapeHtml(input.communityTitle)}</div>` : ''}
-        <div>Exported by: ${escapeHtml(input.actorWid)}</div>
-        <div>Generated at: ${escapeHtml(input.generatedAt.toISOString())}</div>
-        ${input.since ? `<div>Since: ${escapeHtml(input.since.toISOString())}</div>` : ''}
-        ${input.until ? `<div>Until: ${escapeHtml(input.until.toISOString())}</div>` : ''}
-        ${renderHtmlCoverage(input.coverage)}
+        <div>Generated at: ${escapeHtml(archiveDate(input.generatedAt, input.locale))}</div>
+        ${input.since ? `<div>Since: ${escapeHtml(archiveDate(input.since, input.locale))}</div>` : ''}
+        ${input.until ? `<div>Until: ${escapeHtml(archiveDate(input.until, input.locale))}</div>` : ''}
+        ${renderArchiveCoverage(input)}
         ${input.messages.length !== input.messageCount ? `<div>Timeline entries: ${input.messages.length}</div>` : ''}
       </div>
     </header>
+    ${renderSnippetGap(input, 'before')}
     ${days.map(([day, messages]) => `
       <section>
-        <div class="day">${escapeHtml(day)}</div>
-        ${messages.map((message) => renderPdfMessage(message, input.embeddedMedia, avatarAssets)).join('\n')}
+        <div class="day">${escapeHtml(archiveDate(new Date(`${day}T00:00:00Z`), input.locale, true))}</div>
+        ${messages.map((message) => renderPdfMessage(message, input.embeddedMedia, avatarAssets, input.locale)).join('\n')}
       </section>
     `).join('\n')}
+    ${renderSnippetGap(input, 'after')}
   </main>
 </body>
 </html>`;
@@ -1737,7 +1848,8 @@ function renderHtmlMessage(
   }
   const body = renderHtmlMessageBody(message, embeddedMedia, linkedMediaUrlForId, locale);
   const article = `<article class="message">
-    <div class="message-head"><span class="author">${escapeHtml(message.author.name)}</span><time>${escapeHtml(message.timestamp.toISOString())}</time></div>
+    ${renderSearchMatch(message, locale)}
+    <div class="message-head"><span class="author">${escapeHtml(message.author.name)}</span>${archiveTime(message.timestamp, locale)}</div>
     ${renderReply(message, Boolean(linkedMediaUrlForId))}
     <div class="body">${body}</div>
     ${renderReactions(message)}
@@ -1768,7 +1880,8 @@ function renderHtmlMessageBody(
 function renderPdfMessage(
   message: ChatArchiveTranscriptMessage,
   embeddedMedia: Map<string, EmbeddedArchiveMedia>,
-  avatarAssets: Map<string, string>
+  avatarAssets: Map<string, string>,
+  locale?: ArchiveLocale
 ): string {
   if (message.reactionEvent) {
     return renderReactionEvent(message, avatarAssets);
@@ -1778,7 +1891,8 @@ function renderPdfMessage(
   }
   const body = renderPdfMessageBody(message, embeddedMedia);
   const article = `<article class="message">
-    <div class="message-head"><span class="author">${escapeHtml(message.author.name)}</span><time>${escapeHtml(message.timestamp.toISOString())}</time></div>
+    ${renderSearchMatch(message, locale)}
+    <div class="message-head"><span class="author">${escapeHtml(message.author.name)}</span>${archiveTime(message.timestamp, locale)}</div>
     ${renderReply(message)}
     <div class="body">${body}</div>
     ${renderReactions(message)}
@@ -1788,7 +1902,7 @@ function renderPdfMessage(
 
 function renderPdfMessageBody(message: ChatArchiveTranscriptMessage, embeddedMedia: Map<string, EmbeddedArchiveMedia>): string {
   const blocks = message.text
-    ? [linkify(escapeHtml(message.text))]
+    ? [`<div class="message-text">${linkify(escapeHtml(message.text))}</div>`]
     : message.media.length === 0
       ? [`<span class="message-kind">${escapeHtml(message.typeLabel)}</span>`]
       : [];
@@ -2206,7 +2320,7 @@ function renderHtmlMediaItem(
     : '';
   return `<article class="media-item">
     ${preview}
-    <div class="message-head"><span class="author">${escapeHtml(entry.message.author.name)}</span><time>${escapeHtml(entry.message.timestamp.toISOString())}</time></div>
+    <div class="message-head"><span class="author">${escapeHtml(entry.message.author.name)}</span>${archiveTime(entry.message.timestamp, locale)}</div>
     <div>${escapeHtml(mediaDisplayName(entry.media))}</div>
     <div class="media-actions">${showMessage}${download}</div>
     ${entry.message.text ? `<div class="meta">${text.caption}: ${escapeHtml(entry.message.text)}</div>` : ''}
@@ -2313,14 +2427,11 @@ async function renderPdfWithPuppeteerUnbounded(html: string): Promise<Buffer> {
     await page.emulateMediaType('print');
     await page.setContent(html, { waitUntil: 'load', timeout: 30_000 });
     const pdf = await page.pdf({
-      format: 'A4',
+      width: '108mm',
+      height: '192mm',
       printBackground: true,
-      margin: {
-        top: '16mm',
-        right: '14mm',
-        bottom: '16mm',
-        left: '14mm'
-      }
+      preferCSSPageSize: true,
+      margin: { top: 0, right: 0, bottom: 0, left: 0 }
     });
     return Buffer.from(pdf);
   } finally {

@@ -1,0 +1,32 @@
+import type { ActiveFlowLookup } from './replyRouter';
+import type { FlowPromptLock } from '../flows/flowEngine';
+import type { NormalizedMessage, TransportAdapter } from '../../platform/transport/transportTypes';
+
+export function isAttachmentMessage(message: NormalizedMessage): boolean {
+  return message.hasMedia || Boolean(message.media)
+    || ['document', 'image', 'video', 'audio', 'ptt', 'sticker'].includes(message.type);
+}
+
+/** Attachments belong to media consumers, even when a menu is open or quoted. */
+export async function routeIncomingInteraction(input: {
+  message: NormalizedMessage;
+  flowLookup: Pick<ActiveFlowLookup, 'observeQuotedReply' | 'observePlainReply'>;
+  transport: TransportAdapter;
+  dispatchPromptLock(lock: FlowPromptLock): Promise<unknown>;
+  onUnclaimed(): Promise<void>;
+}): Promise<void> {
+  const { message, flowLookup, transport } = input;
+  if (!isAttachmentMessage(message)) {
+    const reply = { voterWid: message.senderWid, body: message.body, fromMe: message.fromMe, transport };
+    const prompt = message.replyTo
+      ? await flowLookup.observeQuotedReply({ ...reply, quotedMessageId: message.replyTo.messageId })
+      : message.context === 'private'
+        ? await flowLookup.observePlainReply({ ...reply, chatId: message.chatId })
+        : { handled: false as const };
+    if (prompt.handled) {
+      if (prompt.locked) await input.dispatchPromptLock(prompt.lock);
+      return;
+    }
+  }
+  await input.onUnclaimed();
+}

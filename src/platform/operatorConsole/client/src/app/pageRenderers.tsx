@@ -1,3 +1,4 @@
+import { PluginSettingsWorkspace } from '../pages/runtime/PluginSettingsWorkspace';
 import type { ReactElement } from 'react';
 import { ArchivePage } from '../pages/archive/ArchivePage';
 import { AccessPage } from '../pages/access/AccessPage';
@@ -23,6 +24,7 @@ const PAGE_RENDERERS = {
   notifications: (props) => <NotificationCenterPage {...props} />,
   controls: (props) => <ControlsPage {...props} />,
   resource: (props) => <ResourcePage {...props} />,
+  pluginSettings: (props) => <PluginSettingsWorkspace {...props} />,
   workbench: (props) => <WorkbenchPage {...props} />,
   whatsAppAccountsProviders: (props) => <WhatsAppAccountsProvidersPage {...props} />,
   containerRuntime: (props) => <ContainerRuntimePage {...props} />,

@@ -793,6 +793,7 @@ export type OperatorConsolePageRenderer =
   | 'controls'
   | 'resource'
   | 'workbench'
+  | 'pluginSettings'
   | 'whatsAppAccountsProviders'
   | 'containerRuntime'
   | 'groups'

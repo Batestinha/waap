@@ -148,7 +148,7 @@ describe('operator console control catalog coverage', () => {
     expect(OFFICIAL_PLUGIN_INTERNAL_CONFIG_PATHS).toContainEqual({
       pluginId: 'official.poll-assistant',
       path: 'messages.templateVersion',
-      reason: expect.stringContaining('migration marker')
+      reason: expect.stringContaining('migration')
     });
     expect(pluginControlCoverageIssues({
       plugins: OFFICIAL_PLUGINS,
@@ -249,10 +249,10 @@ describe('operator console control catalog coverage', () => {
       JSON.stringify(control.relatedCommandIds) === JSON.stringify(expectedConfigCommands)
     )).toBe(true);
     expect(eventPanel?.relatedCommandIds).toEqual(expectedPanelCommands);
-    expect(packageManifest.operatorConsole.controls.every((control) =>
+    expect(packageManifest.operatorConsole.controls.filter(control => control.path !== 'messages').every((control) =>
       JSON.stringify(control.relatedCommandIds) === JSON.stringify(expectedConfigCommands)
     )).toBe(true);
-    expect(registryVersion?.operatorConsole?.controls.every((control) =>
+    expect(registryVersion?.operatorConsole?.controls.filter(control => control.path !== 'messages').every((control) =>
       JSON.stringify(control.relatedCommandIds) === JSON.stringify(expectedConfigCommands)
     )).toBe(true);
   });

@@ -13,11 +13,15 @@ export function pluginConfigurationMigrator(db: PrismaClient, pluginId: string, 
       const scopeIds = new Set(scopes.map(scope => scope.id));
       const instances = await tx.pluginInstance.findMany({ where: { pluginId, scopeId: { in: [...scopeIds] } } });
       const identities = await tx.pluginIdentityConfig.findMany({ where: { pluginId, whatsAppAccountId } });
+      const languagePacks = (await tx.languagePackInstallation.findMany({ where: { whatsAppAccountId, enabled: true } }))
+        .map(row => ({ scopeKind: row.scopeKind, scopeId: row.scopeId, locale: row.locale,
+          catalogs: Object.fromEntries(Object.entries(record(row.catalogsJson))
+            .filter(([namespace]) => namespace === pluginId || namespace.startsWith(`${pluginId}.`))) as Record<string, Record<string, string>> }));
       const layers: PluginConfigurationLayer[] = [
         ...instances.map(row => ({ id: row.id, scopeId: row.scopeId, config: record(row.configJson) })),
         ...identities.map(row => ({ id: row.id, scopeId: row.scopeId, identityId: row.identityId, config: record(row.configJson) }))
       ];
-      const patches = transform(structuredClone({ scopes, layers }));
+      const patches = transform(structuredClone({ scopes, layers, languagePacks }));
       validateConfigurationPatches(patches, scopeIds, new Set(identities.map(row => row.identityId)), new Set(instances.map(row => row.scopeId)));
       for (const patch of patches) {
         if (patch.identityId) {
@@ -30,7 +34,7 @@ export function pluginConfigurationMigrator(db: PrismaClient, pluginId: string, 
         }
       }
       await tx.pluginDataRecord.create({ data: { pluginId, scopeId: null, key: backupKey,
-        valueJson: { version: 1, migratedAt: new Date().toISOString(), scopes, layers, changed: patches.length } as unknown as Prisma.InputJsonObject } });
+        valueJson: { version: 2, migratedAt: new Date().toISOString(), scopes, layers, languagePacks, changed: patches.length } as unknown as Prisma.InputJsonObject } });
       return { changed: patches.length, backupKey };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 30_000 });
   };
@@ -48,3 +52,17 @@ export function validateConfigurationPatches(patches: PluginConfigurationLayerPa
   }
 }
 function record(value: unknown): Record<string, unknown> { return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}; }
+
+/** Maintenance rollback: take a new atomic backup before restoring the original
+ * layers. Runtime/code rollback must be coordinated separately while stopped. */
+export async function restorePluginConfigurationSnapshot(db: PrismaClient, pluginId: string, whatsAppAccountId: string, backupKey: string) {
+  const prefix = `configuration-migration:${whatsAppAccountId}:`;
+  if (!backupKey.startsWith(prefix)) throw new Error('Snapshot belongs to another account.');
+  const snapshot = await db.pluginDataRecord.findFirst({ where: { pluginId, scopeId: null, key: backupKey } });
+  const data = record(snapshot?.valueJson);
+  if (!Array.isArray(data.layers)) throw new Error('Configuration snapshot is unavailable.');
+  const layers = data.layers as PluginConfigurationLayer[];
+  return pluginConfigurationMigrator(db, pluginId, whatsAppAccountId)(`restore-${backupKey.slice(prefix.length)}`, () => layers.map(layer => ({
+    scopeId: layer.scopeId, ...(layer.identityId ? { identityId: layer.identityId } : {}), config: layer.config
+  })));
+}

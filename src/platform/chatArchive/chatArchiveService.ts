@@ -160,6 +160,16 @@ export interface ChatArchiveSearchHitCount {
   count: number;
 }
 
+export interface ChatArchiveSearchSnippetSelection {
+  matchCount: number;
+  totalMessageCount: number;
+  searchDocumentIds: string[];
+  matchDocumentId?: string | undefined;
+  omittedBefore: boolean;
+  omittedAfter: boolean;
+  coversFullConversation: boolean;
+}
+
 export interface ChatArchiveListMessagesInput {
   query?: string | undefined;
   mode?: ChatArchiveSearchMode | undefined;
@@ -1545,6 +1555,46 @@ export class ChatArchiveService {
       by: ['chatId'], where, _count: { chatId: true }, orderBy: { chatId: 'asc' }
     });
     return rows.map(row => ({ chatId: row.chatId, count: row._count.chatId }));
+  }
+
+  /** A single literal match plus at most 15 visible neighbours on either side.
+   * Multiple matches deliberately have no snippet: the caller must refine or export the chat.
+   * Select IDs using keyset seeks so large conversations never need loading into memory. */
+  async searchSnippetSelection(input: {
+    chatId: string; query: string; snapshotAt: Date;
+  }): Promise<ChatArchiveSearchSnippetSelection> {
+    const empty: ChatArchiveSearchSnippetSelection = {
+      matchCount: 0, totalMessageCount: 0, searchDocumentIds: [],
+      omittedBefore: false, omittedAfter: false, coversFullConversation: false
+    };
+    const query = normalizeBodyText(input.query);
+    if (!query) return empty;
+    const base = await this.messageListWhere({ chatId: input.chatId, snapshotAt: input.snapshotAt }, { excludeHidden: true });
+    if (!base) return empty;
+    const matchWhere = { AND: [base, searchPredicate(query, 'literal')] };
+    const [matchCount, totalMessageCount] = await Promise.all([
+      this.db.waMessageSearchDocument.count({ where: matchWhere }),
+      this.db.waMessageSearchDocument.count({ where: base })
+    ]);
+    if (matchCount !== 1) return { ...empty, matchCount, totalMessageCount };
+    const match = await this.db.waMessageSearchDocument.findFirst({
+      where: matchWhere, select: { id: true, paginationTimestamp: true }
+    });
+    if (!match) return { ...empty, totalMessageCount };
+    const neighbours = (direction: 'lt' | 'gt', order: 'asc' | 'desc') => this.db.waMessageSearchDocument.findMany({
+      where: { AND: [base, { OR: [
+        { paginationTimestamp: { [direction]: match.paginationTimestamp } },
+        { paginationTimestamp: match.paginationTimestamp, id: { [direction]: match.id } }
+      ] }] },
+      select: { id: true }, orderBy: [{ paginationTimestamp: order }, { id: order }], take: 16
+    });
+    const [before, after] = await Promise.all([neighbours('lt', 'desc'), neighbours('gt', 'asc')]);
+    const searchDocumentIds = [...before.slice(0, 15).reverse(), match, ...after.slice(0, 15)].map(row => row.id);
+    return {
+      matchCount, totalMessageCount, searchDocumentIds, matchDocumentId: match.id,
+      omittedBefore: before.length > 15, omittedAfter: after.length > 15,
+      coversFullConversation: searchDocumentIds.length === totalMessageCount
+    };
   }
 
   private async sensitiveMessageExclusion(): Promise<Prisma.WaMessageSearchDocumentWhereInput> {

@@ -1,4 +1,12 @@
+import { loadConfig } from '../config/runtimeConfig';
+import { configuredTextTranslationProvider, translateMissingConfiguredLocale } from './configuredTextTranslation';
+import type { TranslationProvider } from './languagePackTranslation';
+import { PluginRuntimeLoader } from '../pluginRuntime/manager/pluginRuntimeLoader';
+import { pluginLoadPolicyFromConfig } from '../pluginRuntime/manager/pluginConfig';
 import { installedPluginLanguageCatalogs } from './pluginLanguageCatalogs';
+import { configuredMessagesSchema, type ConfiguredMessages } from '../../../packages/plugin-sdk/src/configuration';
+import { MessageCatalogService, SAVED_MESSAGE_CATALOG_PREFIX, messageCatalogSettingPrefix, messageCatalogSettingKey, savedMessageCatalogSchema, type MessageCatalogSeeds } from './messageCatalogs';
+import type { PluginManifest } from '../../../packages/plugin-sdk/src/manifest';
 import { languageCatalogsSha256, languagePackRefreshConflictsSchema, languagePackSourceProvenanceSchema, mergeLanguagePackCatalogs, type LanguageCatalogSourceProvider, type LanguagePackRefreshConflict } from './languagePackRefresh';
 import { Prisma, type PrismaClient, type LanguagePackInstallation } from '@prisma/client';
 import type { AuditLogger } from '../audit/auditLog';
@@ -30,6 +38,7 @@ import type {
 import { ensureWhatsAppAccount, resolveWhatsAppAccountId } from '../tenancy/accountTenant';
 
 interface I18nServiceOptions {
+  translationProvider?: TranslationProvider | undefined;
   catalogSources?: LanguageCatalogSourceProvider | undefined;
   db?: PrismaClient | undefined;
   defaultLocale?: string | undefined;
@@ -89,6 +98,8 @@ const GLOBAL_LANGUAGE_PACK_SCOPE: LanguagePackScope = {
 };
 
 export class I18nService {
+  private readonly savedCatalogs = new Map<string, Map<string, ConfiguredMessages>>();
+  private readonly configuredCatalogs = new Map<string, Map<string, ConfiguredMessages>>();
   private readonly catalogs = new Map<string, Map<string, Map<string, string>>>();
   private readonly localeFallbackByScopeLocale = new Map<string, string>();
   private readonly installedLocaleNamesByScopeLocale = new Map<string, string>();
@@ -189,6 +200,7 @@ export class I18nService {
         subjectId: pack.scopeId
       });
     }
+    await this.loadSavedCatalogs([]);
   }
 
   async reloadInstalledLanguagePacks(): Promise<void> {
@@ -211,6 +223,38 @@ export class I18nService {
       restoreFlatStore(this.installedLocaleNamesByScopeLocale, previousNames);
       throw error;
     }
+  }
+
+  /** Upgrade current defaults into durable configuration before accepting messages.
+   * No provider calls: every variant is exactly the text the old catalog resolved.
+   */
+  async initializeMessageCatalogs(manifests: Pick<PluginManifest, 'messageNamespace' | 'configuration'>[]): Promise<void> {
+    const service = new MessageCatalogService(this.requireDb(), this.whatsAppAccountId);
+    const namespaces = [CORE_MESSAGE_NAMESPACE, ...manifests.filter(manifest => !manifest.configuration?.configuredMessages).map(manifest => manifest.messageNamespace)];
+    const global = this.catalogs.get(scopeKey(GLOBAL_LANGUAGE_PACK_SCOPE));
+    for (const namespace of new Set(namespaces)) {
+      const keys = [...new Set([...global?.values() ?? []].flatMap(catalog => [...catalog.keys()].filter(key => key.startsWith(`${namespace}.`))))];
+      const seeds: MessageCatalogSeeds = {};
+      for (const locale of global?.keys() ?? []) {
+        seeds[locale] = Object.fromEntries(keys.flatMap(key => {
+          const text = this.localeFallbackChain(locale).map(candidate => global?.get(candidate)?.get(key)).find(value => value !== undefined);
+          return text === undefined ? [] : [[key, text]];
+        }));
+      }
+      await service.initialize(namespace, seeds);
+      // Only scopes with their own language-pack text need an initial override.
+      // Other conversations inherit the saved bot defaults until an operator edits them.
+      for (const [key, catalogs] of this.catalogs) {
+        if (!key.startsWith('SCOPE:')) continue;
+        const scopeSeeds: MessageCatalogSeeds = {};
+        for (const [locale, catalog] of catalogs) {
+          const entries = [...catalog].filter(([messageKey]) => messageKey.startsWith(`${namespace}.`));
+          if (entries.length) scopeSeeds[locale] = Object.fromEntries(entries);
+        }
+        if (Object.keys(scopeSeeds).length) await service.initialize(namespace, seeds, key.slice('SCOPE:'.length), scopeSeeds);
+      }
+    }
+    await this.loadSavedCatalogs([]);
   }
 
   async installFromDirectory(
@@ -480,7 +524,7 @@ export class I18nService {
     }
     const db = this.requireDb();
     await ensureWhatsAppAccount(db, this.whatsAppAccountId);
-    await db.localePreference.upsert({
+    const preference = {
       where: {
         whatsAppAccountId_subjectKind_subjectId: {
           whatsAppAccountId: this.whatsAppAccountId,
@@ -497,7 +541,56 @@ export class I18nService {
       update: {
         locale: normalizedLocale
       }
-    });
+    };
+    const translated: Array<{ id: string; updatedAt: Date; configJson: Prisma.InputJsonObject }> = [];
+    if ((subjectKind === 'SCOPE' || subjectKind === 'GLOBAL') && db.pluginInstance?.findMany) {
+      const rows = await db.pluginInstance.findMany({
+        where: { scope: { whatsAppAccountId: this.whatsAppAccountId }, ...(subjectKind === 'SCOPE' ? { scopeId: subjectId } : {}) }
+      });
+      for (const row of rows) {
+        const candidate = row.configJson as Record<string, unknown>;
+        const messages = configuredMessagesSchema.safeParse(candidate?.messages);
+        if (!messages.success || messages.data.namespace !== row.pluginId) continue;
+        const config = structuredClone(candidate);
+        const changed = await translateMissingConfiguredLocale({ config, namespace: row.pluginId, locale: normalizedLocale,
+          provider: async () => this.options.translationProvider ?? configuredTextTranslationProvider(db, loadConfig()) });
+        if (!changed) continue;
+        const installation = await db.pluginInstallation.findFirst({ where: { pluginId: row.pluginId, status: 'INSTALLED' } });
+        const source = installation && await new PluginRuntimeLoader({ db, policy: pluginLoadPolicyFromConfig(loadConfig()) }).loadInstallation(installation);
+        if (!source) throw new Error(`Cannot validate saved translations for ${row.pluginId}. The language preference was not changed.`);
+        const parsed = source.plugin.manifest.configSchema.parse(config);
+        translated.push({ id: row.id, updatedAt: row.updatedAt, configJson: parsed as Prisma.InputJsonObject });
+      }
+    }
+    const translatedCatalogs: Array<{ id: string; updatedAt: Date; valueJson: Prisma.InputJsonObject }> = [];
+    if ((subjectKind === 'SCOPE' || subjectKind === 'GLOBAL') && db.runtimeSetting?.findMany) {
+      const rows = await db.runtimeSetting.findMany({ where: {
+        whatsAppAccountId: this.whatsAppAccountId,
+        ...(subjectKind === 'GLOBAL' ? { key: { startsWith: SAVED_MESSAGE_CATALOG_PREFIX } } : {
+          OR: [undefined, subjectId].map(scopeId => ({ key: { startsWith: messageCatalogSettingPrefix(scopeId) } }))
+        })
+      } });
+      for (const row of rows) {
+        const saved = savedMessageCatalogSchema.parse(row.valueJson);
+        if (row.key !== messageCatalogSettingKey(saved.messages.namespace, saved.scopeId)) throw new Error('Saved message catalog ownership mismatch.');
+        const changed = await translateMissingConfiguredLocale({ config: { messages: saved.messages }, namespace: saved.messages.namespace, locale: normalizedLocale,
+          provider: async () => this.options.translationProvider ?? configuredTextTranslationProvider(db, loadConfig()) });
+        if (changed) translatedCatalogs.push({ id: row.id, updatedAt: row.updatedAt, valueJson: saved as unknown as Prisma.InputJsonObject });
+      }
+    }
+    if (translated.length || translatedCatalogs.length) {
+      await db.$transaction(async tx => {
+        for (const row of translated) {
+          const result = await tx.pluginInstance.updateMany({ where: { id: row.id, updatedAt: row.updatedAt }, data: { configJson: row.configJson } });
+          if (result.count !== 1) throw new Error('Messages changed while translating. Retry the language change.');
+        }
+        for (const row of translatedCatalogs) {
+          const result = await tx.runtimeSetting.updateMany({ where: { id: row.id, whatsAppAccountId: this.whatsAppAccountId, updatedAt: row.updatedAt }, data: { valueJson: row.valueJson } });
+          if (result.count !== 1) throw new Error('Messages changed while translating. Retry the language change.');
+        }
+        await tx.localePreference.upsert(preference);
+      });
+    } else await db.localePreference.upsert(preference);
     readyNaturalDateParserForLocale(normalizedLocale);
   }
 
@@ -631,9 +724,24 @@ export class I18nService {
     return this.readyResolvedLocale({ locale: this.defaultLocale, source: 'DEFAULT', languagePackScopes });
   }
 
+  async resolveGlobalLocale(): Promise<ResolvedLocale> {
+    const languagePackScopes = [GLOBAL_LANGUAGE_PACK_SCOPE];
+    const preference = await this.options.db?.localePreference.findUnique({ where: {
+      whatsAppAccountId_subjectKind_subjectId: { whatsAppAccountId: this.whatsAppAccountId, subjectKind: 'GLOBAL', subjectId: 'global' }
+    } });
+    if (preference && this.hasLocale(preference.locale, languagePackScopes)) {
+      return this.readyResolvedLocale({ locale: normalizeLocale(preference.locale), source: 'GLOBAL', subjectId: 'global', languagePackScopes });
+    }
+    return this.readyResolvedLocale({ locale: this.defaultLocale, source: 'DEFAULT', languagePackScopes });
+  }
+
   async translatorForScope(scopeId: string): Promise<TranslateFn> {
     const locale = await this.resolveScopeLocale(scopeId);
     return this.translator(locale.locale, locale.languagePackScopes);
+  }
+
+  localeFallbackChain(locale: string, scopes?: LanguagePackScope[] | undefined): string[] {
+    return localeFallbacks(locale, this.fallbackLocaleFor(locale, scopes), this.defaultLocale);
   }
 
   translator(locale: string, scopes?: LanguagePackScope[] | undefined): TranslateFn {
@@ -647,6 +755,31 @@ export class I18nService {
     params: MessageParams = {},
     scopes?: LanguagePackScope[] | undefined
   ): string {
+    // Host-owned catalogs cover legacy plugins and core messages. A new package
+    // key can use its defaults until startup seeds it into the stored copy.
+    const savedScopes = [...this.scopeCandidates(scopes).filter(scope => scope.kind === 'SCOPE').map(scope => scope.subjectId), ''];
+    for (const scopeId of savedScopes) {
+      for (const catalog of this.savedCatalogs.get(scopeId)?.values() ?? []) {
+        if (!key.startsWith(`${catalog.namespace}.`)) continue;
+        for (const candidate of localeFallbacks(locale, this.fallbackLocaleFor(locale, scopes), catalog.defaultLocale)) {
+          const template = catalog.catalogs[candidate]?.[key];
+          if (template !== undefined) return formatMessage(template, params);
+        }
+      }
+    }
+    // Once a community owns a namespace, neither bundled defaults nor pack refreshes
+    // may replace its wording. Missing variants fall back only within saved catalogs.
+    for (const scope of this.scopeCandidates(scopes)) {
+      if (scope.kind !== 'SCOPE') continue;
+      for (const catalog of this.configuredCatalogs.get(scope.subjectId)?.values() ?? []) {
+        if (!key.startsWith(`${catalog.namespace}.`)) continue;
+        for (const candidate of localeFallbacks(locale, this.fallbackLocaleFor(locale, scopes), catalog.defaultLocale)) {
+          const template = catalog.catalogs[candidate]?.[key];
+          if (template !== undefined) return formatMessage(template, params);
+        }
+        return key;
+      }
+    }
     const fallbackLocale = this.fallbackLocaleFor(locale, scopes);
     for (const candidate of localeFallbacks(locale, fallbackLocale, this.defaultLocale)) {
       for (const scope of this.scopeCandidates(scopes)) {
@@ -833,9 +966,46 @@ export class I18nService {
     return { ...definition, manifest, catalogs: merged.catalogs };
   }
 
-  private readyResolvedLocale(locale: ResolvedLocale): ResolvedLocale {
+  private async readyResolvedLocale(locale: ResolvedLocale): Promise<ResolvedLocale> {
+    // Resolve on each operation, so console saves propagate across bot/worker processes.
+    // Reading packs again never mutates this persisted, community-owned catalog.
+    const scopeIds = (locale.languagePackScopes ?? []).filter(scope => scope.kind === 'SCOPE').map(scope => scope.subjectId);
+    await this.loadSavedCatalogs(scopeIds);
+    if (scopeIds.length && this.options.db?.pluginInstance?.findMany) {
+      const rows = await this.options.db.pluginInstance.findMany({
+        where: { scopeId: { in: scopeIds }, scope: { whatsAppAccountId: this.whatsAppAccountId } },
+        select: { scopeId: true, pluginId: true, configJson: true }
+      });
+      for (const scopeId of scopeIds) this.configuredCatalogs.set(scopeId, new Map());
+      for (const row of rows) {
+        const config = row.configJson as Record<string, unknown>;
+        const candidate = config?.messages as Partial<ConfiguredMessages> | undefined;
+        // Older plugins also use a "messages" object for unrelated templates.
+        if (candidate?.version !== 1 || candidate.namespace !== row.pluginId) continue;
+        const parsed = configuredMessagesSchema.parse(config.messages);
+        if (parsed.namespace !== row.pluginId) throw new Error('Configured message namespace does not match its owner.');
+        this.configuredCatalogs.get(row.scopeId)!.set(row.pluginId, parsed);
+      }
+    }
     readyNaturalDateParserForLocale(locale.locale);
     return locale;
+  }
+
+  private async loadSavedCatalogs(scopeIds: string[]): Promise<void> {
+    if (!this.options.db?.runtimeSetting?.findMany) return;
+    const scopes = [...new Set(['', ...scopeIds])];
+    const rows = await this.options.db.runtimeSetting.findMany({ where: {
+      whatsAppAccountId: this.whatsAppAccountId,
+      OR: scopes.map(scopeId => ({ key: { startsWith: messageCatalogSettingPrefix(scopeId) } }))
+    } });
+    for (const scopeId of scopes) this.savedCatalogs.set(scopeId, new Map());
+    for (const row of rows) {
+      const saved = savedMessageCatalogSchema.parse(row.valueJson);
+      if (row.key !== messageCatalogSettingKey(saved.messages.namespace, saved.scopeId) || !scopes.includes(saved.scopeId ?? '')) {
+        throw new Error('Saved message catalog ownership mismatch.');
+      }
+      this.savedCatalogs.get(saved.scopeId ?? '')!.set(saved.messages.namespace, saved.messages);
+    }
   }
 
   private async recordLifecycleAudit(input: {

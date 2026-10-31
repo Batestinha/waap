@@ -1,10 +1,13 @@
 import { z } from 'zod';
 import type { PluginManifest } from './manifest';
+export * from './configured-text';
 
 const configPath = z.string().regex(/^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/);
 
 /** Declarative configuration effects; these never grant a permission to a principal. */
 export const pluginConfigurationMetadataSchema = z.object({
+  configuredMessages: z.boolean().optional(),
+  localizedText: z.boolean().optional(),
   changedActionId: z.string().min(1).optional(),
   scopeEnabledOperationId: z.string().min(1).optional(),
   permissionDeclarations: z.array(z.object({

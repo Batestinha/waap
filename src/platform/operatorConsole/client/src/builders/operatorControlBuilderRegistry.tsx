@@ -9,6 +9,7 @@ import { asRecord, stringValue, type JsonRecord } from '../components/value';
 import type { ControlValueResponse } from '../types';
 
 export interface OperatorControlBuilderSaveOptions {
+  fieldEdit?: { controlId: string; fieldPath: Array<string | number>; fieldGuards?: Array<{ path: Array<string | number>; expectedValue: string }>; translateFromSource?: boolean; expectedValue: unknown; value: unknown } | undefined;
   reloadControls?: boolean | undefined;
   changedConfigPaths?: readonly string[] | undefined;
 }

@@ -362,7 +362,7 @@ describe('official.community-events edit-announcement persistence', () => {
           ...profile.calendar,
           hint: {
             ...profile.calendar.hint,
-            sendOnPollPublished: true,
+            enabled: true,
             template: 'Calendar: {calendarSubscriptionUrl}'
           }
         }
@@ -406,8 +406,8 @@ describe('official.community-events edit-announcement persistence', () => {
 
     expect(sender.sendText).toHaveBeenCalledTimes(2);
     expect(sender.sendText.mock.calls.map(([, , sendOptions]) => sendOptions)).toEqual([
-      { idempotencyKey: `community-events:calendar_hint:${event.id}:${operationId}` },
-      { idempotencyKey: `community-events:calendar_hint:${event.id}:${operationId}` }
+      { requiredProviderId: 'whatsmeow', idempotencyKey: `community-events:calendar_hint:${event.id}:${operationId}` },
+      { requiredProviderId: 'whatsmeow', idempotencyKey: `community-events:calendar_hint:${event.id}:${operationId}` }
     ]);
     expect(getEventAnnouncementDeliveryClaim(db, event.id, 'calendar_hint', operationId))
       .toMatchObject({ status: 'sent', messageId: 'stable-calendar-hint-id' });

@@ -341,7 +341,11 @@ export class ChatArchiveWebService {
     if (request.op === 'view') {
       // Opening history must not export the entire conversation. Reuse the exact
       // rich renderer on this authorized page, including its safe embedded media.
+      const avatarDataUrls = await this.options.archive.avatarDataUrlsForMessages(details, {
+        maxDataUrlCharacters: MAX_EMBEDDED_AVATAR_DATA_URL_CHARS, prioritizeMessageOrder: true
+      });
       const document = await this.options.exporter.exportAuthorizedMessages({
+        avatarDataUrls,
         chatId: chat.id, chatTitle: chatMetadata(chat, windows).title, format: 'html',
         messages: details.map(detail => sanitizedExportMessage(detail, chat.id, now)), maxBytes: MAX_BINARY_BYTES,
         viewerIdentityIds,
@@ -384,11 +388,15 @@ export class ChatArchiveWebService {
     if (backward) page.reverse();
     const details = await this.details(page, chat, windows, await this.predicate(windows, now), now, request.until);
     const mediaDetails = await this.withUnavailableMedia(details, now);
+    const avatarDataUrls = await this.options.archive.avatarDataUrlsForMessages(mediaDetails, {
+      maxDataUrlCharacters: MAX_EMBEDDED_AVATAR_DATA_URL_CHARS, prioritizeMessageOrder: true
+    });
     const document = await this.options.exporter.exportAuthorizedMessages({
       chatId: chat.id,
       chatTitle: chatMetadata(chat, windows).title,
       format: 'html',
       messages: mediaDetails.map(detail => sanitizedExportMessage(detail, chat.id, now, true)),
+      avatarDataUrls,
       viewerIdentityIds,
       privateViewerPerspective: chat.context === 'PRIVATE',
       maxBytes: MAX_BINARY_BYTES,

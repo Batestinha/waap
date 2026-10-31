@@ -1,3 +1,4 @@
+import { withConfiguredTextLocale } from '../../platform/i18n/configuredTextContext';
 import type { CommandRouteInput, CommandContext, CommandResult, CommandHandler, RoutedCommandResult, RegisteredCommand, AtomicCommandNamespaceAlias } from '../../../packages/plugin-sdk/src/commands';
 export type { CommandRouteInput, CommandContext, CommandResult, CommandHandler, RoutedCommandResult, RegisteredCommand, AtomicCommandNamespaceAlias } from '../../../packages/plugin-sdk/src/commands';
 import { withScopeClockContext } from '../../platform/governance/scopes/scopeClockContext';
@@ -234,7 +235,7 @@ export class CommandRouter {
     throwIfAborted(context.signal);
     let result: CommandResult;
     try {
-      result = await withScopeClockContext({ scopeId: effectiveScopeId, groupWid: decision.groupWid }, () => registration.handler({
+      result = await withConfiguredTextLocale(effectiveScopeId, actorContext.locale, this.i18n.localeFallbackChain(scopedLocale.locale, scopedLocale.languagePackScopes), () => withScopeClockContext({ scopeId: effectiveScopeId, groupWid: decision.groupWid }, () => registration.handler({
         ...actorContext,
         ...(effectiveScopeId ? { scopeId: effectiveScopeId } : {}),
         ...(decision.groupId ? { groupId: decision.groupId } : {}),
@@ -242,7 +243,7 @@ export class CommandRouter {
         ...(decision.managementMode ? { managementMode: decision.managementMode } : {}),
         targets: decision.targets ?? {},
         remainingArgs: decision.remainingArgs ?? context.command.args
-      }));
+      })));
     } catch (error) {
       if (isAssistantCancellation(error)) {
         throw error;

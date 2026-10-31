@@ -1,0 +1,171 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, Button, Collapse, Input, List, Select, Space, Tag, Typography } from 'antd';
+import { ArrowLeft, RefreshCw } from 'lucide-react';
+import type { TemplateMentionCapabilities } from '../../../../../../packages/plugin-sdk/src/templates';
+import { isLocalizedText, savedText } from '../../../../../../packages/plugin-sdk/src/configuration';
+import { BuilderTokenTemplateInput, type BuilderTemplateVariable } from '../components/GuidedBuilder';
+import { EntityRail, EntityWorkspace, WorkbenchLayout } from '../components/WorkbenchLayout';
+import { asArray, asRecord, stringValue, type JsonRecord } from '../components/value';
+import { errorMessage } from '../api/client';
+import { useOperatorDraftActivity } from '../app/editActivity';
+import type { OperatorControlBuilderProps } from './operatorControlBuilderRegistry';
+
+export interface TextEditorCapabilities { variables: BuilderTemplateVariable[]; mentions?: TemplateMentionCapabilities | undefined; dialect?: 'token-substitution-v1' | 'conditional-values-v2' | undefined; activation?: 'always' | 'when-used' | undefined; maxLength?: number | undefined; }
+interface TextEntry { catalogKey?: string; id: string; label: string; topic: string; destination: string; profile: string; path: Array<string | number>; values: Record<string, string>; defaultLocale: string; variables: string[]; dialect: 'token-substitution-v1' | 'conditional-values-v2'; }
+const humanize = (value: string) => value.replace(/([a-z])([A-Z])/gu, '$1 $2').replace(/[._-]/gu, ' ').replace(/^./u, char => char.toUpperCase());
+
+const languageName = (locale: string) => `${new Intl.DisplayNames(['en'], { type: 'language' }).of(locale) ?? locale} (${locale})`;
+
+export function ConfiguredMessagesBuilder(props: OperatorControlBuilderProps & { communityLocale: string; textCapabilities?: (profile: JsonRecord | undefined, path: Array<string | number>) => TextEditorCapabilities }) {
+  const messages = asRecord(props.config.messages);
+  const locale = stringValue(messages.defaultLocale, 'en');
+  const [showEditor, setShowEditor] = useState(false);
+  const pickerRef = useRef<HTMLDivElement>(null);
+  const editorRef = useRef<HTMLDivElement>(null);
+  const [query, setQuery] = useState('');
+  const [topic, setTopic] = useState('');
+  const [profile, setProfile] = useState('');
+  const [destination, setDestination] = useState('');
+  const [selectedId, setSelectedId] = useState('');
+  const drafts = useRef(new Map<string, string>());
+  const revealOnSmallScreen = (target: HTMLDivElement | null) => {
+    if (window.matchMedia('(max-width: 991px)').matches) window.requestAnimationFrame(() => {
+      const header = document.querySelector('.operator-header')?.getBoundingClientRect();
+      if (target) window.scrollBy({ top: target.getBoundingClientRect().top - Math.max(0, header?.bottom ?? 0) - 16 });
+      target?.focus({ preventScroll: true });
+    });
+  };
+  const entries = useMemo(() => collectTextEntries(props.config, props.control.descriptor.ui.textDefinitions ?? []), [props.config, props.control]);
+  const selected = entries.find(entry => entry.id === selectedId) ?? entries[0];
+  const visible = entries.filter(entry => (!topic || entry.topic === topic) && (!profile || entry.profile === profile) && (!destination || entry.destination === destination)
+    && `${entry.label} ${entry.id} ${Object.values(entry.values).join(' ')}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
+  const choices = (field: 'topic' | 'profile' | 'destination') => [...new Set(entries.map(entry => entry[field]))].map(value => {
+    const row = field === 'profile' ? asArray(props.config.eventProfiles).map(asRecord).find(row => row.id === value) : undefined;
+    return { value, label: row && isLocalizedText(row.label) ? savedText(row.label, locale) : value };
+  });
+  const rawProfile = asArray(props.config.eventProfiles).map(asRecord).find(row => stringValue(row.id) === selected?.profile);
+  const capabilities: TextEditorCapabilities = selected && !selected.catalogKey && props.textCapabilities
+    ? props.textCapabilities(rawProfile, selected.path) : { variables: (selected?.variables ?? []).map(token => ({ token, label: humanize(token), sampleValue: `[${humanize(token)}]` })), dialect: selected?.dialect };
+  return <Space direction="vertical" className="full-width configured-messages-builder" size="middle">
+    <Typography.Text type="secondary">Write in {languageName(locale)}. Saving automatically updates translations; the bot uses the selected conversation or recipient language. Updates keep your saved wording.</Typography.Text>
+    <WorkbenchLayout className={`configured-messages-workbench${showEditor ? ' is-editing' : ''}`}
+      rail={<div ref={pickerRef} tabIndex={-1} className="configured-messages-picker"><EntityRail title={`${visible.length} messages`}>
+        <Space direction="vertical" className="full-width" size="middle">
+          <Input.Search aria-label="Search messages" placeholder="Search name, key or text" value={query} onChange={event => setQuery(event.target.value)} />
+          <Collapse size="small" items={[{ key: 'filters', label: 'Filter messages', children: <Space direction="vertical" className="full-width">
+            <Select aria-label="Topic" placeholder="All topics" allowClear value={topic || undefined} options={choices('topic')} onChange={value => setTopic(value ?? '')} className="full-width" />
+            <Select aria-label="Profile" placeholder="All profiles" allowClear value={profile || undefined} options={choices('profile')} onChange={value => setProfile(value ?? '')} className="full-width" />
+            <Select aria-label="Destination" placeholder="All destinations" allowClear value={destination || undefined} options={choices('destination')} onChange={value => setDestination(value ?? '')} className="full-width" />
+          </Space> }]} />
+          <div className="configured-messages-list" role="region" aria-label="Available messages" tabIndex={0}>
+            <List dataSource={visible} renderItem={entry => <List.Item key={entry.id}>
+              <Button block type={selected?.id === entry.id ? 'primary' : 'text'} aria-pressed={selected?.id === entry.id}
+                onClick={() => { setSelectedId(entry.id); setShowEditor(true); revealOnSmallScreen(editorRef.current); }}>{entry.label}</Button>
+            </List.Item>} />
+          </div>
+        </Space>
+      </EntityRail></div>}
+      workspace={<div ref={editorRef} tabIndex={-1} className="configured-messages-editor">
+        <Button className="configured-messages-back" icon={<ArrowLeft size={16} />}
+          onClick={() => { setShowEditor(false); revealOnSmallScreen(pickerRef.current); }}>Back to messages</Button>
+        <EntityWorkspace title={selected?.label ?? 'Messages'}>
+          <Space direction="vertical" className="full-width" size="middle">
+            <Space wrap><Typography.Text strong>{languageName(selected?.defaultLocale ?? locale)} source</Typography.Text>
+              <Tag color="blue">Automatic translation</Tag></Space>
+            {selected ? <SavedTextEditor key={`${selected.id}:${selected.defaultLocale}`} {...props}
+              entry={selected} locale={selected.defaultLocale} capabilities={capabilities} drafts={drafts.current} /> : null}
+          </Space>
+        </EntityWorkspace>
+      </div>} />
+  </Space>;
+}
+
+function SavedTextEditor(props: OperatorControlBuilderProps & { entry: TextEntry; locale: string; communityLocale: string; capabilities: TextEditorCapabilities; drafts: Map<string, string> }) {
+  const { entry, locale } = props;
+  const fallback = stringValue(asRecord(props.config.messages).defaultLocale, 'en');
+  const [draft, setDraft] = useState(props.drafts.get(`${entry.id}:${locale}`) ?? entry.values[locale] ?? entry.values[fallback] ?? '');
+  const saved = useRef(entry.values[locale]);
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [previewLocale, setPreviewLocale] = useState(props.communityLocale);
+  const pending = useRef(false);
+  const dirty = draft !== (saved.current ?? entry.values[fallback] ?? '');
+  useOperatorDraftActivity({ dirty, saving });
+  const save = async (force = false, retry = false) => {
+    if ((!dirty && !force) || pending.current || (error && !retry)) return;
+    pending.current = true; setSaving(true);
+    const next = structuredClone(props.config);
+    const path = entry.catalogKey ? ['messages', 'catalogs', locale, entry.catalogKey] : [...entry.path, locale];
+    let parent = next as Record<string | number, unknown>;
+    for (const part of path.slice(0, -1)) parent = parent[part] as Record<string | number, unknown>;
+    parent[path.at(-1)!] = draft;
+    const control = props.controls.find(row => {
+        const storage = row.descriptor.storage;
+        return storage.kind === 'message-catalog' ? row.descriptor.id === props.control.descriptor.id
+          : storage.kind === 'plugin-scope-config' && storage.path.split('.').every((part, index) => part === path[index]);
+      });
+    try {
+      if (!control || !['plugin-scope-config', 'message-catalog'].includes(control.descriptor.storage.kind)) throw new Error('No editable control owns this message.');
+      const rootLength = control.descriptor.storage.kind === 'plugin-scope-config' ? control.descriptor.storage.path.split('.').length : 1;
+      const fieldGuards: Array<{ path: Array<string | number>; expectedValue: string }> = [];
+      for (let index = rootLength; index < path.length; index += 1) {
+        if (typeof path[index] !== 'number') continue;
+        const row = asRecord(path.slice(0, index + 1).reduce<unknown>((value, key) => (value as Record<string | number, unknown>)[key], props.config));
+        const key = typeof row.id === 'string' ? 'id' : typeof row.key === 'string' ? 'key' : '';
+        if (key) fieldGuards.push({ path: [...path.slice(rootLength, index + 1), key], expectedValue: row[key] as string });
+      }
+      await props.onConfigSaved(next, '', { reloadControls: false, fieldEdit: {
+        controlId: control.descriptor.id, fieldGuards, translateFromSource: true, fieldPath: path.slice(rootLength),
+        expectedValue: saved.current ?? null, value: draft
+      } });
+      saved.current = draft;
+      if (props.drafts.get(`${entry.id}:${locale}`) === draft) props.drafts.delete(`${entry.id}:${locale}`);
+    } catch (reason) { setError(errorMessage(reason)); }
+    finally { pending.current = false; setSaving(false); }
+  };
+  useEffect(() => { if (!dirty || error) return; const timer = window.setTimeout(() => void save(), 700); return () => window.clearTimeout(timer); }, [draft, dirty, error, saving]);
+  return <Space direction="vertical" className="full-width" size="middle">
+    <Typography.Text type="secondary" copyable>{entry.id}</Typography.Text>
+    <Space wrap><Tag>{entry.topic}</Tag><Tag>{entry.destination}</Tag></Space>
+    <BuilderTokenTemplateInput label={entry.label} value={draft} variables={props.capabilities.variables} conditionVariables={props.capabilities.variables}
+      templateDialect={props.capabilities.dialect ?? entry.dialect} mentions={props.capabilities.mentions}
+      templateActivation={props.capabilities.activation} maxLength={props.capabilities.maxLength} mentionSupport={Boolean(props.capabilities.mentions)} multiline onCommit={() => void save()} onChange={value => { props.drafts.set(`${entry.id}:${locale}`, value); setDraft(value); }}
+      preview={draft.replace(/\{([A-Za-z0-9_]+)\}/gu, (match, token: string) => props.capabilities.variables.find(variable => variable.token === token)?.sampleValue ?? match)} />
+    {error ? <Alert type="error" message="Draft kept; text has not been saved" description={error} action={<Button onClick={() => { setError(''); void save(true, true); }}>Retry</Button>} />
+      : <Typography.Text type="secondary" role="status">{saving ? 'Saving and translating…' : dirty ? 'Unsaved changes' : 'Saved'}</Typography.Text>}
+    <Space wrap><Typography.Text strong>Translated wording</Typography.Text>
+      <Select aria-label="Translation preview language" value={previewLocale} style={{ minWidth: 200 }}
+        options={[...new Set([props.communityLocale, ...Object.keys(entry.values)])].map(value => ({ value, label: `${languageName(value)}${value === props.communityLocale ? ' · Community language' : ''}` }))}
+        onChange={setPreviewLocale} />
+      <Button icon={<RefreshCw size={15} />} disabled={saving || dirty || Boolean(error)} onClick={() => void save(true)}>Update translations</Button>
+    </Space>
+    {saving || dirty ? <Typography.Text type="secondary">This is the last saved wording. The translation updates when saving finishes.</Typography.Text> : null}
+    <Typography.Paragraph className="configured-message-translation" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+      {entry.values[previewLocale] ?? entry.values[previewLocale.split('-')[0]!] ?? entry.values[entry.defaultLocale]}
+    </Typography.Paragraph>
+  </Space>;
+}
+
+function collectTextEntries(config: JsonRecord, definitions: NonNullable<OperatorControlBuilderProps['control']['descriptor']['ui']['textDefinitions']>): TextEntry[] {
+  const entries: TextEntry[] = [];
+  const catalogs = asRecord(asRecord(config.messages).catalogs);
+  for (const definition of [...definitions].sort((a, b) => a.order - b.order)) {
+    entries.push({ ...definition, catalogKey: definition.key, id: definition.key, profile: 'Common', dialect: 'token-substitution-v1',
+      defaultLocale: stringValue(asRecord(config.messages).defaultLocale, 'en'), path: ['messages', 'catalogs'], values: Object.fromEntries(Object.entries(catalogs).flatMap(([locale, catalog]) => typeof asRecord(catalog)[definition.key] === 'string' ? [[locale, asRecord(catalog)[definition.key] as string]] : [])), variables: definition.variables });
+    // Catalogs are language first, unlike authored localized values; normalize the
+    // editor path below when submitting, without interpreting dots in message keys.
+  }
+  function walk(value: unknown, path: Array<string | number>, profile: string, labels: string[], identity: Array<string | number>) {
+    if (isLocalizedText(value)) {
+      entries.push({ id: identity.join('.'), label: labels.join(' / '), topic: path[0] === 'eventProfiles' ? 'Profile wording' : 'Announcements',
+        profile, destination: /titleTemplate|label/u.test(String(path.at(-1))) ? 'Title or option' : 'Message', path: [...path, '$text'], values: value.$text, defaultLocale: value.defaultLocale,
+        variables: [...new Set(Object.values(value.$text).flatMap(text => [...text.matchAll(/\{([A-Za-z0-9_]+)\}/gu)].map(match => match[1]!)))], dialect: 'conditional-values-v2' });
+      return;
+    }
+    if (Array.isArray(value)) return value.forEach((item, index) => { const row = asRecord(item); const name = isLocalizedText(row.label) ? savedText(row.label, 'en') : stringValue(row.id ?? row.key, String(index + 1));
+      walk(item, [...path, index], path.length === 1 && path[0] === 'eventProfiles' ? stringValue(row.id, profile) : profile, [...labels, name], [...identity, stringValue(row.id ?? row.key, String(index))]); });
+    if (value && typeof value === 'object') for (const [key, item] of Object.entries(value)) if (key !== 'messages') walk(item, [...path, key], profile, [...labels, humanize(key)], [...identity, key]);
+  }
+  walk(config, [], 'Common', [], []);
+  return entries;
+}

@@ -9,6 +9,8 @@ export interface PluginConfigurationLayer {
 export interface PluginConfigurationMigrationInput {
   scopes: Array<{ id: string; parentScopeId: string | null }>;
   layers: PluginConfigurationLayer[];
+  /** Snapshot of enabled persisted language packs in the same transaction as the config backup. */
+  languagePacks?: Array<{ scopeKind: string; scopeId: string; locale: string; catalogs: Record<string, Record<string, string>> }>;
 }
 export interface PluginConfigurationLayerPatch {
   scopeId: string | null;

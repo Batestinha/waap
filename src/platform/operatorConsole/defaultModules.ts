@@ -274,6 +274,14 @@ function overviewModule(): OperatorConsoleModule {
 function platformSettingsModule(): OperatorConsoleModule {
   const pages = [
     {
+      id: 'platform-messages', title: 'Bot messages',
+      description: 'Edit the bot’s platform replies, with automatic translations. Choose bot defaults or wording for one community or group.',
+      path: '/runtime/messages', order: 46, renderer: 'pluginSettings' as const,
+      rendererOptions: { pluginId: 'core', allowAccountDefault: true },
+      navGroup: NAV_GROUPS.platform, navParentId: WHATSAPP_ACCOUNTS_PROVIDERS_PAGE_ID,
+      navSection: NAV_SECTIONS.accountBot, runtimeContext: 'single-required' as const
+    },
+    {
       id: 'platform-language',
       title: 'Language',
       description: 'Platform language pack installation, generation, and default locale.',
@@ -318,6 +326,7 @@ function platformSettingsModule(): OperatorConsoleModule {
         path: page.path,
         apiPath: page.id === 'chat-archive' ? '/api/v1/chat/archive' : '/api/v1/operator-console/controls',
         renderer: page.renderer ?? 'controls',
+        ...('rendererOptions' in page ? { rendererOptions: page.rendererOptions } : {}),
         ...(page.id === 'chat-archive'
           ? {
               rendererOptions: {

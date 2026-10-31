@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -45,7 +46,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
               <ResourceList
                 rows={rows}
                 preferredColumns={['pluginId', 'name', 'latestCompatibleVersion', 'installedVersion', 'installedTrustLevel', 'compatible', 'enabledScopeCount', 'updateAvailable']}
-                actions={(row) => <PluginRowActions plugin={asRecord(row)} onChanged={store.reload} />}
+                actions={(row) => <PluginRowActions plugin={asRecord(row)} onChanged={store.reload} runtimeBindingId={props.runtimeContext.selectedRuntimeBindingId} settingsPath={props.manifest.modules.flatMap(module => module.pages).find(page => page.renderer === 'pluginSettings' && page.rendererOptions?.pluginId === stringValue(asRecord(row).pluginId))?.path} scopeId={search.get('scopeId') ?? undefined} />}
                 onInspect={(row) => setSelectedPluginId(stringValue(asRecord(row).pluginId))}
               />
             </Card>
@@ -155,7 +156,7 @@ function formatActivationTime(value: string): string {
   return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString();
 }
 
-function PluginRowActions(props: { plugin: JsonRecord; onChanged: () => void }): ReactElement {
+function PluginRowActions(props: { plugin: JsonRecord; onChanged: () => void; runtimeBindingId?: string; settingsPath?: string | undefined; scopeId?: string | undefined }): ReactElement {
   const { message } = App.useApp();
   const pluginId = stringValue(props.plugin.pluginId);
   const run = async (path: string, body: Record<string, unknown>) => {
@@ -179,6 +180,7 @@ function PluginRowActions(props: { plugin: JsonRecord; onChanged: () => void }):
       {props.plugin.updateAvailable ? <Button aria-label="Update plugin" size="small" type="text" icon={<RefreshCw size={15} />} onClick={() => void run('/api/v1/plugins/update', { pluginId })} /> : null}
       {props.plugin.installed ? (
         <>
+          {props.settingsPath ? <Link to={`${props.settingsPath}?${new URLSearchParams({ ...(props.runtimeBindingId ? { runtimeBindingId: props.runtimeBindingId } : {}), ...(props.scopeId ? { scopeId: props.scopeId } : {}) })}`}><Button aria-label="Configure plugin" size="small" type="text" icon={<Settings size={15} />} /></Link> : null}
           <Button aria-label="Verify plugin" size="small" type="text" icon={<ShieldCheck size={15} />} onClick={() => void run('/api/v1/plugins/verify', { pluginId })} />
           <Button aria-label={props.plugin.removalPending === true ? 'Continue plugin removal' : 'Remove plugin'} size="small" danger type="text" icon={<Trash2 size={15} />} onClick={() => void run('/api/v1/plugins/remove', { pluginId, force: false, purgeData: props.plugin.removalPurgeData === true })} />
         </>

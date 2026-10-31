@@ -116,3 +116,14 @@ When adding a new platform knob:
 Coverage tests fail when app config keys, bootstrap keys, account keys, runtime settings, official plugin config paths, dangerous actions, mutable controls, secret-like keys, numeric unit controls, enum controls, or command parity entries lack required catalog metadata.
 
 Bot container lifecycle controls belong to Container Runtime and must be scoped to a WhatsApp account/runtime binding. Bot-admin commands are for bot-admin/domain operations, not host bootstrap. Legacy host-process lifecycle and PID-file-centered process control are not supported.
+
+
+## Plugin settings workspaces
+
+The platform generates one `pluginSettings` page per configurable installed or bundled plugin at `/bot/plugins/:pluginId/settings`. Sidebar names use plugin display names; Configure links preserve the runtime and scope. The Scopes view links to these pages instead of nesting an editor drawer.
+
+Packages may declare `operatorConsole.settings.sections` as ordered `{ id, title, controlIds }` records and `routeAliases` for existing settings URLs. Packages without this metadata use their existing control sections and order. Registered builders remain reusable editors inside the workspace. Legacy workbench `settingsSections` normalize into the same renderer during upgrades.
+
+A `localized-text` widget edits the saved source and previews generated translations. Catalog `textDefinitions` may specify `placement: { sectionId, controlId?, slotId?, groupId, groupLabel }`; builder controls declare supported `builderTextSlots`. Every catalog definition in an explicitly organized workspace must have a valid placement. The platform renders compact reply groups at these slots and search opens the target group. Placement and layout are package data; the generic workspace does not branch on plugin IDs.
+
+Autosaves share the control mutation queue, retain focused drafts, and compare expected saved values. Field edits retain literal message-key segments and stable array identity guards. Reordering or concurrent edits must fail visibly instead of applying text to a different item.

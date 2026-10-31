@@ -949,6 +949,7 @@ describe('official.community-events event-record migrations', () => {
     const migrationInfo = vi.fn();
     await expect(eventsPlugin.lifecycle?.migrateData?.({
       pluginId: EVENTS_PLUGIN_ID,
+      migrateConfiguration: vi.fn(async () => ({ changed: 0, backupKey: 'fixture' })),
       whatsAppAccountId: 'account-a',
       fromVersion: '0.5.0',
       toVersion: eventsPlugin.manifest.version,
@@ -1060,7 +1061,7 @@ describe('official.community-events event-record migrations', () => {
       voteRowsAfter: 2,
       voteTableRebuilt: false
     });
-    expect(eventsPlugin.manifest.dataVersion).toBe('20');
+    expect(eventsPlugin.manifest.dataVersion).toBe('21');
     migratedRegistry.closeAll();
   });
 

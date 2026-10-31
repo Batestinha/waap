@@ -954,6 +954,69 @@ select {
   justify-content: flex-start;
 }
 
+/* Message navigation scrolls within its own panel. Selecting a message never
+   places the editor after the hundreds of rows in the catalog. */
+.configured-messages-workbench.operator-workbench {
+  grid-template-columns: minmax(220px, 0.7fr) minmax(0, 1.6fr);
+}
+
+.configured-messages-workbench > .operator-workbench-rail {
+  position: sticky;
+  top: 84px;
+  max-height: none;
+  overflow: visible;
+}
+
+.configured-messages-list {
+  max-height: min(60dvh, 640px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.configured-messages-list .ant-list-item {
+  padding: 4px 0;
+}
+
+.configured-messages-list .ant-btn {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+  min-height: 40px;
+  text-align: left;
+  justify-content: flex-start;
+}
+
+.configured-messages-editor,
+.configured-messages-picker {
+  scroll-margin-top: 84px;
+  outline: none;
+}
+
+.configured-messages-back.ant-btn {
+  display: none;
+}
+
+@media (max-width: 991px) {
+  .configured-messages-workbench.operator-workbench {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .configured-messages-workbench > .operator-workbench-rail {
+    position: static;
+  }
+
+  .configured-messages-workbench:not(.is-editing) > .operator-workbench-main,
+  .configured-messages-workbench.is-editing > .operator-workbench-rail {
+    display: none;
+  }
+
+  .configured-messages-back.ant-btn {
+    display: inline-flex;
+    margin-bottom: 16px;
+  }
+}
+
 .account-picker-list {
   display: grid;
   gap: 8px;

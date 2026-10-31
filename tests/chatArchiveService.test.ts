@@ -10,6 +10,57 @@ import type { NormalizedMessage, NormalizedMessagePayload, ObjectStateUpdate, Po
 import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
 describe('ChatArchiveService', () => {
+  it.each([0, 2, 50])('does not build a snippet for %i matches', async matchCount => {
+    const findFirst = vi.fn();
+    const findMany = vi.fn();
+    const service = new ChatArchiveService({
+      topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) },
+      sensitiveMessageSuppression: { findMany: vi.fn(async () => []) },
+      waMessageSearchDocument: { count: vi.fn().mockResolvedValueOnce(matchCount).mockResolvedValueOnce(100), findFirst, findMany }
+    } as never, 'test', { runtimeBindingId: 'runtime-1' });
+    expect(await service.searchSnippetSelection({ chatId: 'group@g.us', query: 'needle', snapshotAt: new Date() }))
+      .toMatchObject({ matchCount, searchDocumentIds: [], coversFullConversation: false });
+    expect(findFirst).not.toHaveBeenCalled();
+    expect(findMany).not.toHaveBeenCalled();
+  });
+
+  it('selects exactly 15 visible neighbours on each side using stable timestamp/id seeks', async () => {
+    const stamp = new Date('2026-10-16T10:00:00Z');
+    const snapshotAt = new Date('2026-10-16T11:00:00Z');
+    const count = vi.fn().mockResolvedValueOnce(1).mockResolvedValueOnce(100);
+    const findMany = vi.fn().mockResolvedValueOnce(Array.from({ length: 16 }, (_, i) => ({ id: `before-${i}` })))
+      .mockResolvedValueOnce(Array.from({ length: 16 }, (_, i) => ({ id: `after-${i}` })));
+    const service = new ChatArchiveService({
+      topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) },
+      sensitiveMessageSuppression: { findMany: vi.fn(async () => []) },
+      waMessageSearchDocument: { count, findFirst: vi.fn(async () => ({ id: 'hit', paginationTimestamp: stamp })), findMany }
+    } as never, 'test', { runtimeBindingId: 'runtime-1' });
+    const selection = await service.searchSnippetSelection({ chatId: 'group@g.us', query: 'needle', snapshotAt });
+    expect(selection).toMatchObject({ matchCount: 1, totalMessageCount: 100, omittedBefore: true, omittedAfter: true, coversFullConversation: false, matchDocumentId: 'hit' });
+    expect(selection.searchDocumentIds).toEqual([
+      ...Array.from({ length: 15 }, (_, i) => `before-${14-i}`), 'hit', ...Array.from({ length: 15 }, (_, i) => `after-${i}`)
+    ]);
+    const matchWhere = count.mock.calls[0]![0].where;
+    expect(matchWhere).toMatchObject({ AND: [expect.objectContaining({ runtimeBindingId: 'runtime-1', redactedAt: null,
+      AND: expect.arrayContaining([{ firstArchivedAt: { lte: snapshotAt } }, { chatId: { in: ['group@g.us'] } },
+        { message: { is: { archiveDisposition: { notIn: ['technical_hidden', 'unsupported_diagnostic'] } } } }]) }),
+      { searchText: { contains: 'needle', mode: 'insensitive' } }] });
+    expect(findMany.mock.calls[0]![0]).toMatchObject({ take: 16, orderBy: [{ paginationTimestamp: 'desc' }, { id: 'desc' }],
+      where: { AND: [expect.any(Object), { OR: [{ paginationTimestamp: { lt: stamp } }, { paginationTimestamp: stamp, id: { lt: 'hit' } }] }] } });
+  });
+
+  it('recognizes a complete short conversation without duplicating the matching row', async () => {
+    const service = new ChatArchiveService({
+      topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) },
+      sensitiveMessageSuppression: { findMany: vi.fn(async () => []) },
+      waMessageSearchDocument: { count: vi.fn().mockResolvedValueOnce(1).mockResolvedValueOnce(3),
+        findFirst: vi.fn(async () => ({ id: 'hit', paginationTimestamp: new Date() })),
+        findMany: vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 'a' }, { id: 'b' }]) }
+    } as never, 'test');
+    expect(await service.searchSnippetSelection({ chatId: 'group@g.us', query: 'needle', snapshotAt: new Date() }))
+      .toMatchObject({ searchDocumentIds: ['hit', 'a', 'b'], coversFullConversation: true, omittedBefore: false, omittedAfter: false });
+  });
+
   it('skips bot, command, and unmanaged group messages by default', async () => {
     const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       groupRegistry: {

@@ -1309,7 +1309,7 @@ describe('official.community-events', () => {
         }
       }]
     });
-    expect(manifestConfig.eventProfiles[0]?.poll.options).toEqual([
+    expect(parseEventsConfig(manifestConfig).eventProfiles[0]?.poll.options).toEqual([
       { id: 'old', label: 'Old shape', responseClassId: 'event_group_member' },
       { id: 'not_going', label: 'Not going', responseClassId: 'non_event_group_member' }
     ]);
@@ -10557,7 +10557,7 @@ describe('official.community-events', () => {
             ...baseProfile.calendar,
             hint: {
               ...baseProfile.calendar.hint,
-              sendOnUnplannedCreated: true,
+              enabled: true,
               template: 'Subscribe to {calendarDisplayName}: {calendarSubscriptionUrl}'
             }
           }
@@ -10640,7 +10640,7 @@ describe('official.community-events', () => {
         expect(activeTransport.sendText).toHaveBeenLastCalledWith(
           'announce@g.us',
           expect.stringContaining('Subscribe to'),
-          { idempotencyKey: `community-events:calendar_hint:${event.id}:initial` }
+          { requiredProviderId: 'whatsmeow', idempotencyKey: `community-events:calendar_hint:${event.id}:initial` }
         );
       } finally {
         registry.closeAll();
@@ -10681,7 +10681,7 @@ describe('official.community-events', () => {
             ...baseProfile.calendar,
             hint: {
               ...baseProfile.calendar.hint,
-              sendOnUnplannedCreated: false
+              enabled: false
             }
           },
           weather: {
@@ -10787,7 +10787,7 @@ describe('official.community-events', () => {
             ...baseProfile.calendar,
             hint: {
               ...baseProfile.calendar.hint,
-              sendOnPollPublished: true,
+              enabled: true,
               template: 'Subscribe: {calendarSubscriptionUrl}'
             }
           }
@@ -10971,7 +10971,7 @@ describe('official.community-events', () => {
             ...baseProfile.calendar,
             hint: {
               ...baseProfile.calendar.hint,
-              sendOnUnplannedCreated: true,
+              enabled: true,
               template: 'Subscribe: {calendarSubscriptionUrl}'
             }
           }
@@ -11526,7 +11526,7 @@ describe('official.community-events', () => {
               ...baseProfile.calendar,
               hint: {
                 ...baseProfile.calendar.hint,
-                sendOnUnplannedCreated: true,
+                enabled: true,
                 template: '{creatorDisplayName}: subscribe to {calendarDisplayName}: {calendarSubscriptionUrl}'
               }
             }
@@ -11673,7 +11673,7 @@ describe('official.community-events', () => {
         expect(activeTransport.sendText).toHaveBeenCalledWith(
           'announce@g.us',
           'Alice: subscribe to Events: https://operator.example/events.ics?token=calendar-token',
-          { idempotencyKey: `community-events:calendar_hint:${eventId}:initial` }
+          { requiredProviderId: 'whatsmeow', idempotencyKey: `community-events:calendar_hint:${eventId}:initial` }
         );
         expect(getGroupInviteCode).not.toHaveBeenCalled();
         expect(enqueuePluginJob).toHaveBeenCalledOnce();

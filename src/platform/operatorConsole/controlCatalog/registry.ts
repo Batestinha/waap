@@ -13,7 +13,14 @@ import { prisma } from '../../db/prisma';
 import { type AppConfig, loadConfig } from '../../config/runtimeConfig';
 import { GROUP_CONTROL_GOVERNOR_SETTING_KEY, validateRuntimeSettingValue } from '../../config/configModel';
 import { BotSettingsService } from '../../settings';
-import { BUNDLED_OFFICIAL_PLUGIN_CONTROLS } from '../../../plugins/official';
+import { I18nService } from '../../i18n/i18nService';
+import { CORE_EN_MESSAGES, CORE_PT_PT_SECURITY_MESSAGES } from '../../i18n/defaultCatalog';
+import { MessageCatalogService, messageTextDefinitions, namespacedCatalog } from '../../i18n/messageCatalogs';
+import type { MessageCatalog } from '../../i18n/types';
+import { messageCatalogControl } from './messageCatalogControls';
+import { configuredTextTranslationProvider, translateChangedConfiguredText, translateConfiguredText } from '../../i18n/configuredTextTranslation';
+import type { TranslationProvider } from '../../i18n/languagePackTranslation';
+import { BUNDLED_OFFICIAL_PLUGINS, BUNDLED_OFFICIAL_PLUGIN_CONTROLS } from '../../../plugins/official';
 import { getPluginManifest } from '../../pluginRuntime/registry';
 import type { PluginManifest } from '../../pluginRuntime/manifest';
 import { PluginManager } from '../../pluginRuntime/manager/pluginManager';
@@ -39,6 +46,10 @@ import type {
 } from './types';
 
 const controlPatchSchema = z.object({
+  translateFromSource: z.boolean().optional(),
+  fieldPath: z.array(z.union([z.string().min(1).refine(value => !['__proto__', 'prototype', 'constructor'].includes(value)), z.number().int().nonnegative()])).min(1).max(24).optional(),
+  expectedValue: z.unknown().optional(),
+  fieldGuards: z.array(z.object({ path: z.array(z.union([z.string().refine(value => !['__proto__', 'prototype', 'constructor'].includes(value)), z.number().int().nonnegative()])).min(1).max(24), expectedValue: z.string() }).strict()).max(12).optional(),
   value: z.unknown().optional(),
   clear: z.boolean().optional(),
   confirm: z.boolean().optional(),
@@ -58,6 +69,7 @@ interface RuntimeControlContext {
 }
 
 interface ControlCatalogServiceDeps {
+  translationProvider?: TranslationProvider | undefined;
   operations?: Pick<OperatorConsoleOperationsService, 'commandInventory' | 'runPluginConfigurationAction'> | undefined;
 }
 
@@ -85,6 +97,7 @@ export class ControlCatalogService {
   private readonly staticControls: ControlDescriptor[];
   private readonly actions: ActionDescriptor[];
   private readonly operations: ControlCatalogServiceDeps['operations'];
+  private readonly translationProvider: TranslationProvider | undefined;
   private readonly configurationActionsByRuntime = new Map<string, ConfigurationActionState>();
 
   constructor(
@@ -95,7 +108,10 @@ export class ControlCatalogService {
   ) {
     this.appConfig = appConfig;
     this.operations = deps.operations;
-    this.staticControls = [...builtinControls, ...BUNDLED_OFFICIAL_PLUGIN_CONTROLS].sort(byOrder);
+    this.translationProvider = deps.translationProvider;
+    this.staticControls = [...builtinControls, ...BUNDLED_OFFICIAL_PLUGIN_CONTROLS, messageCatalogControl('core'),
+      ...BUNDLED_OFFICIAL_PLUGINS.filter(plugin => !plugin.manifest.configuration?.configuredMessages)
+        .map(plugin => messageCatalogControl(plugin.manifest.messageNamespace, plugin.manifest.pluginId))].sort(byOrder);
     this.actions = [...builtinActions].sort(byOrder);
   }
 
@@ -138,6 +154,14 @@ export class ControlCatalogService {
     };
   }
 
+  async scopeLocale(context: ControlReadContext): Promise<string> {
+    const runtime = await this.runtimeControlContext(context);
+    if (context.scopeId) await this.assertScopeBelongsToInstance(context.scopeId, runtime.whatsAppAccountId);
+    const i18n = new I18nService({ db: this.db, whatsAppAccountId: runtime.whatsAppAccountId });
+    await i18n.loadInstalledLanguagePacks();
+    return (context.scopeId ? await i18n.resolveScopeLocale(context.scopeId) : await i18n.resolveGlobalLocale()).locale;
+  }
+
   async controlValue(id: string, context: ControlReadContext = {}): Promise<ControlValueResponse> {
     const descriptor = await this.getControlDescriptor(id);
     return this.readDescriptor(descriptor, context);
@@ -171,10 +195,14 @@ export class ControlCatalogService {
       throw httpError(400, `Control ${id} is not configurable.`);
     }
     const patch = controlPatchSchema.parse(body) satisfies PatchControlInput;
+    if (patch.translateFromSource && !patch.fieldPath) throw httpError(400, 'Automatic translation requires a source text field edit.');
     if (descriptor.dangerous && patch.confirm !== true) {
       throw httpError(409, `Confirmation required for ${id}.`);
     }
-    const value = patch.clear ? undefined : validateValue(descriptor, patch.value);
+    if (patch.fieldPath && (!['plugin-scope-config', 'message-catalog'].includes(descriptor.storage.kind) || !Object.hasOwn(patch, 'expectedValue'))) {
+      throw httpError(400, 'Field edits require a text or plugin control and the previous field value.');
+    }
+    const value = patch.clear ? undefined : patch.fieldPath ? patch.value : validateValue(descriptor, patch.value);
     const before = await this.controlMutationState(descriptor, patch);
     switch (descriptor.storage.kind) {
       case 'compose-env':
@@ -191,6 +219,9 @@ export class ControlCatalogService {
         break;
       case 'plugin-scope-config':
         await this.patchPluginScopeConfig(descriptor, patch, value);
+        break;
+      case 'message-catalog':
+        await this.patchMessageCatalog(descriptor, patch);
         break;
       default:
         throw httpError(400, `Control ${id} is read-only or not directly patchable.`);
@@ -220,6 +251,8 @@ export class ControlCatalogService {
     context: PatchControlInput
   ): Promise<unknown> {
     switch (descriptor.storage.kind) {
+      case 'message-catalog':
+        return (await this.readMessageCatalog(descriptor, context)).effectiveValue;
       case 'compose-env': {
         const envMap = readEnvMap(
           this.envPath(selectedBotEnvFile(process.env)),
@@ -317,6 +350,8 @@ export class ControlCatalogService {
 
   private async readDescriptor(descriptor: ControlDescriptor, context: ControlReadContext = {}, session?: PluginManifestReadSession): Promise<ControlValueResponse> {
     switch (descriptor.storage.kind) {
+      case 'message-catalog':
+        return this.readMessageCatalog(descriptor, context, session);
       case 'compose-env':
         return this.readComposeEnv(descriptor);
       case 'runtime-binding-config':
@@ -398,6 +433,47 @@ export class ControlCatalogService {
       dbOverride: row?.valueJson,
       lastChanged: row ? { updatedAt: row.updatedAt.toISOString() } : undefined
     });
+  }
+
+  private async messageCatalogInput(descriptor: ControlDescriptor, context: ControlReadContext, session?: PluginManifestReadSession) {
+    if (descriptor.storage.kind !== 'message-catalog') throw httpError(400, 'Not a message catalog.');
+    const runtime = await this.runtimeControlContext(context);
+    if (context.scopeId) await this.assertScopeBelongsToInstance(context.scopeId, runtime.whatsAppAccountId);
+    const { namespace, pluginId } = descriptor.storage;
+    const manifest = pluginId ? await this.pluginManifest(pluginId, session) : undefined;
+    if (pluginId && (!manifest || manifest.messageNamespace !== namespace)) throw httpError(503, 'The installed plugin message catalog is unavailable.');
+    const defaults = namespacedCatalog(namespace, manifest?.defaultMessages ?? CORE_EN_MESSAGES);
+    const seeds: Record<string, MessageCatalog> = { en: defaults };
+    const scopeSeeds: Record<string, MessageCatalog> = {};
+    if (!pluginId) seeds['pt-PT'] = namespacedCatalog(namespace, CORE_PT_PT_SECURITY_MESSAGES);
+    const packs = await this.db.languagePackInstallation.findMany({ where: {
+      whatsAppAccountId: runtime.whatsAppAccountId, enabled: true,
+      OR: [{ scopeKind: 'GLOBAL', scopeId: 'global' }, ...(context.scopeId ? [{ scopeKind: 'SCOPE' as const, scopeId: context.scopeId }] : [])]
+    }, orderBy: [{ scopeKind: 'asc' }, { installedAt: 'asc' }] });
+    for (const pack of packs) {
+      const catalog = isRecord(pack.catalogsJson) ? pack.catalogsJson[namespace] : undefined;
+      if (!isRecord(catalog)) continue;
+      const strings = Object.fromEntries(Object.entries(catalog).filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
+      const target = pack.scopeKind === 'SCOPE' ? scopeSeeds : seeds;
+      target[pack.locale] = { ...target[pack.locale], ...namespacedCatalog(namespace, strings) };
+    }
+    return { runtime, namespace, seeds, scopeSeeds, defaults };
+  }
+
+  private async readMessageCatalog(descriptor: ControlDescriptor, context: ControlReadContext, session?: PluginManifestReadSession): Promise<ControlValueResponse> {
+    const { runtime, namespace, seeds, scopeSeeds, defaults } = await this.messageCatalogInput(descriptor, context, session);
+    const { row, messages } = await new MessageCatalogService(this.db, runtime.whatsAppAccountId).read(namespace, seeds, context.scopeId, scopeSeeds);
+    return this.valueResponse({ ...descriptor, ui: { ...descriptor.ui, textDefinitions: messageTextDefinitions(namespace, defaults) } },
+      messages, row ? 'db' : 'default', { defaultValue: messages, dbOverride: row?.valueJson,
+        lastChanged: row ? { updatedAt: row.updatedAt.toISOString() } : undefined });
+  }
+
+  private async patchMessageCatalog(descriptor: ControlDescriptor, patch: PatchControlInput): Promise<void> {
+    if (!patch.fieldPath || !Object.hasOwn(patch, 'expectedValue') || patch.clear) throw httpError(400, 'Save one source message with its previous value.');
+    const { runtime, namespace, seeds, scopeSeeds } = await this.messageCatalogInput(descriptor, patch);
+    await new MessageCatalogService(this.db, runtime.whatsAppAccountId).save({ namespace, seeds, scopeSeeds, scopeId: patch.scopeId,
+      fieldPath: patch.fieldPath, expectedValue: patch.expectedValue, value: patch.value, scopeLocale: await this.scopeLocale(patch),
+      provider: async () => this.translationProvider ?? configuredTextTranslationProvider(this.db, this.appConfigForRuntime(runtime)) });
   }
 
   private async readPluginScopeConfig(descriptor: ControlDescriptor, context: ControlReadContext, session?: PluginManifestReadSession): Promise<ControlValueResponse> {
@@ -765,9 +841,17 @@ export class ControlCatalogService {
           scopeId
         }
       },
-      select: { configJson: true, enabled: true }
+      select: { id: true, configJson: true, enabled: true, updatedAt: true }
     });
     const next = cloneJsonRecord(existing?.configJson);
+    // Compare against the same effective default the editor was shown, including
+    // first-time setup where no stored control value exists yet.
+    if (getPath(next, descriptor.storage.path) === undefined && Object.hasOwn(context, 'expectedValue')) {
+      const defaults = await this.pluginDefaultConfig(descriptor.storage.pluginId);
+      const fallback = await this.contextualPluginDefaultValue(descriptor, runtime, scopeId,
+        getPath(defaults, descriptor.storage.path) ?? descriptor.defaultValue);
+      setPath(next, descriptor.storage.path, structuredClone(fallback));
+    }
     if (descriptor.ui.dynamicOptions?.source === 'workspace-capabilities' && value !== undefined) {
       const options = await this.dynamicOptionsForPluginControl(descriptor, runtime, scopeId) ?? [];
       const previous = getPath(next, descriptor.storage.path);
@@ -776,31 +860,71 @@ export class ControlCatalogService {
         throw httpError(400, 'Select permissions from the current Workspace capability catalog.');
       }
     }
-    setPath(next, descriptor.storage.path, value);
+    if (context.fieldPath) {
+      const root = getPath(next, descriptor.storage.path);
+      for (const guard of context.fieldGuards ?? []) {
+        const actual = guard.path.reduce<unknown>((value, key) => value && typeof value === 'object' && Object.hasOwn(value, key) ? (value as Record<string | number, unknown>)[key] : undefined, root);
+        if (actual !== guard.expectedValue) throw httpError(409, 'This item moved or was renamed. Your draft has been kept; reopen it before saving.');
+      }
+      let parent = root as Record<string | number, unknown>;
+      for (const segment of context.fieldPath.slice(0, -1)) {
+        if (!parent || typeof parent !== 'object' || !Object.hasOwn(parent, segment)) throw httpError(409, 'This item changed. Reopen it before saving.');
+        parent = parent[segment] as Record<string | number, unknown>;
+      }
+      const key = context.fieldPath.at(-1)!;
+      if (!parent || typeof parent !== 'object' || !isDeepStrictEqual(parent[key] ?? null, context.expectedValue)) {
+        throw httpError(409, 'This text was edited elsewhere. Your draft has been kept; reopen the item to review the saved version.');
+      }
+      parent[key] = value;
+    } else {
+      if (Object.hasOwn(context, 'expectedValue') && !isDeepStrictEqual(getPath(next, descriptor.storage.path), context.expectedValue)) {
+        throw httpError(409, 'These settings changed elsewhere. Your draft has been kept.');
+      }
+      setPath(next, descriptor.storage.path, value);
+    }
     const validatedInput = manifest.scopeClock?.timezoneConfigPaths.length
       ? bindScopeClockDefaults(next, manifest.scopeClock, (await new ScopeClockService(this.db, runtime.whatsAppAccountId).clockFor(scopeId)).timezone)
       : next;
-    const parsed = preserveStoredScopeClockDefaults(manifest.configSchema.parse(validatedInput), manifest.scopeClock, cloneJsonRecord(existing?.configJson));
+    let parsed = preserveStoredScopeClockDefaults(manifest.configSchema.parse(validatedInput), manifest.scopeClock, cloneJsonRecord(existing?.configJson));
     if (!isRecord(parsed)) {
       throw httpError(400, `Plugin ${descriptor.storage.pluginId} config schema must resolve to an object.`);
     }
-    await this.db.pluginInstance.upsert({
-      where: {
-        pluginId_scopeId: {
-          pluginId: descriptor.storage.pluginId,
-          scopeId
-        }
-      },
-      create: {
+    if (manifest.configuration?.configuredMessages && manifest.configuration.localizedText) {
+      const i18n = new I18nService({ db: this.db, whatsAppAccountId: runtime.whatsAppAccountId });
+      await i18n.loadInstalledLanguagePacks();
+      const translation = {
+        config: parsed, namespace: manifest.pluginId,
+        scopeLocale: (await i18n.resolveScopeLocale(scopeId)).locale,
+        provider: async () => this.translationProvider ?? configuredTextTranslationProvider(this.db, this.appConfigForRuntime(runtime))
+      };
+      if (context.fieldPath) {
+        await translateConfiguredText({ ...translation,
+          fieldPath: [...descriptor.storage.path.split('.'), ...context.fieldPath] });
+      } else {
+        await translateChangedConfiguredText({ ...translation,
+          previous: manifest.configSchema.parse(cloneJsonRecord(existing?.configJson)) as Record<string, unknown> });
+      }
+      // Validate translated lengths, template syntax and allowed variables too.
+      parsed = preserveStoredScopeClockDefaults(manifest.configSchema.parse(parsed), manifest.scopeClock, cloneJsonRecord(existing?.configJson));
+    } else if (context.translateFromSource) {
+      throw httpError(400, 'This plugin does not support automatic saved-text translation.');
+    }
+    if (existing) {
+      const result = await this.db.pluginInstance.updateMany({
+        where: { id: existing.id, updatedAt: existing.updatedAt },
+        data: { configJson: parsed as Prisma.InputJsonObject }
+      });
+      if (result.count !== 1) throw httpError(409, 'Configuration changed while saving. Your draft has been kept; retry the edit.');
+    } else await this.db.pluginInstance.create({
+      data: {
         pluginId: descriptor.storage.pluginId,
         scopeId,
         enabled: false,
         configJson: parsed as Prisma.InputJsonObject
-      },
-      update: {
-        enabled: existing?.enabled ?? false,
-        configJson: parsed as Prisma.InputJsonObject
       }
+    }).catch((error: unknown) => {
+      if (isRecord(error) && error.code === 'P2002') throw httpError(409, 'Configuration was created elsewhere. Your draft has been kept; reopen it before saving.');
+      throw error;
     });
     await this.syncConfigurationPermissions(manifest, parsed);
     if (manifest.configuration?.changedActionId) {
@@ -898,7 +1022,7 @@ export class ControlCatalogService {
         }
         seenPlugins.add(installation.pluginId);
         const packageManifest = pluginPackageManifestSchema.safeParse(installation.packageManifestJson);
-        if (!packageManifest.success || packageManifest.data.operatorConsole.controls.length === 0) {
+        if (!packageManifest.success) {
           continue;
         }
         controls.push(...pluginPackageControlDescriptors({
@@ -908,6 +1032,9 @@ export class ControlCatalogService {
           scopeClock: packageManifest.data.scopeClock
         }));
         controls.push(...installedPluginPanelDescriptors(packageManifest.data));
+        if (!packageManifest.data.configuration?.configuredMessages) {
+          controls.push(messageCatalogControl(packageManifest.data.messageNamespace, packageManifest.data.pluginId));
+        }
       }
       return controls;
     } catch {
@@ -1155,8 +1282,8 @@ function controlAuditContext(
 ): ControlPatchMutationResult['auditContext'] {
   const runtimeScoped = descriptor.storage.kind === 'runtime-binding-config' ||
     descriptor.storage.kind === 'runtime-setting' ||
-    descriptor.storage.kind === 'plugin-scope-config';
-  const scopeScoped = descriptor.storage.kind === 'plugin-scope-config';
+    descriptor.storage.kind === 'plugin-scope-config' || descriptor.storage.kind === 'message-catalog';
+  const scopeScoped = descriptor.storage.kind === 'plugin-scope-config' || descriptor.storage.kind === 'message-catalog';
   return {
     clear: patch.clear === true,
     ...(runtimeScoped && patch.runtimeBindingId ? { runtimeBindingId: patch.runtimeBindingId } : {}),

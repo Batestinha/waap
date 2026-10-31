@@ -30,6 +30,10 @@ interface WorkbenchOptions {
 }
 
 export function WorkbenchPage(props: RoutedPageProps): ReactElement {
+  return <ResourceWorkbenchPage {...props} />;
+}
+
+function ResourceWorkbenchPage(props: RoutedPageProps): ReactElement {
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
   const requiresRuntime = props.page.runtimeContext === 'single-required';
   const pagePath = requiresRuntime && !runtimeBindingId

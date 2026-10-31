@@ -118,6 +118,11 @@ Commit changes with meaningful messages after each milestone. Check `git status`
 
 ## Brand wording
 
+Portuguese translations address an individual recipient as “tu”, with matching
+second-person verbs, “te” and “teu/tua”; do not address them as “você”. Use
+European Portuguese for `pt-PT`. Third-person references to other people or
+things retain their grammatical meaning.
+
 User-facing Portuguese uses “Topo & Maré” without an article: “de Topo & Maré”,
 “em Topo & Maré”, and “para Topo & Maré”. Use “Hub” as the Hub header subtitle.
 Presentation names do not change stable application identifiers.

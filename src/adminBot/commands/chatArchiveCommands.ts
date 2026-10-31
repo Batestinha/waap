@@ -45,36 +45,66 @@ export function registerChatArchiveCommands(router: CommandRouter, services: Cha
       summary: 'Open the guided chat archive browser to download or search one or more readable conversations.',
       intentTags: ['archive', 'history', 'search', 'download', 'transcript', 'document', 'pdf', 'html'],
       argumentHints: [
-        'Do not add arguments. The guided flow asks for scope, chats, download or search, and PDF, HTML, or both.'
+        'Use /chatarchive for the guided browser, /chatarchive --search <query> to search readable chats, or /chatarchive --search --<groupname>-- <query> for a named group. In groups, search stays within that group’s scope.'
       ],
-      examples: ['/chatarchive'],
+      examples: ['/chatarchive', '/chatarchive --search meeting point', '/chatarchive --search --Praia da California-- marés'],
       executable: true,
       requiresConfirmation: false
     },
     help: {
       familyKey: 'core.help.family.chatArchive',
       descriptionKey: 'core.help.description.chatArchive',
-      usage: '/chatarchive',
+      usage: '/chatarchive [--search [--<groupname>--] <query>]',
       order: 10
     }
   }, async (ctx) => startArchiveBrowser(ctx, services));
 }
 
 async function startArchiveBrowser(ctx: CommandContext, services: ChatArchiveCommandServices) {
-  if (ctx.command.args.length > 0) {
+  const search = parseArchiveSearchArguments(ctx.command.rawArgs);
+  if (search === null) {
     return { handled: true, text: ctx.t('core.archive.usage') };
   }
   await services.notice?.sendForInvocation(ctx).catch(() => {
     logger.warn({ messageId: ctx.message.id }, 'Unable to queue the private chat archive notice');
   });
-  const inventory = await readableArchiveInventory(ctx, services);
+  let inventory = await readableArchiveInventory(ctx, services);
+  let chooseScope = false;
+  if (search && ctx.message.context === 'group') {
+    const scopes = inventory.scopeChoices.filter(scope => ctx.scopeId
+      ? scope.scopeId === ctx.scopeId
+      : scope.scopeId !== CHAT_ARCHIVE_OTHER_SCOPE_ID && scope.chatIds.includes(ctx.message.chatId));
+    if (scopes.length) {
+      const ids = new Set(scopes.flatMap(scope => scope.chatIds));
+      inventory = { chats: inventory.chats.filter(chat => ids.has(chat.chatId)), scopeChoices: scopes };
+      chooseScope = scopes.length > 1;
+    } else {
+      const chats = inventory.chats.filter(chat => chat.chatId === ctx.message.chatId);
+      inventory = { chats, scopeChoices: buildScopeChoices(chats, [], ctx) };
+    }
+  }
+  if (search?.groupName) {
+    const name = normalizeTitle(search.groupName);
+    const groups = inventory.chats.filter(chat => chat.chatId.endsWith('@g.us'));
+    const exact = groups.filter(chat => normalizeTitle(chatLabel(chat)) === name);
+    const chats = exact.length ? exact : groups.filter(chat => normalizeTitle(chatLabel(chat)).includes(name));
+    if (!chats.length) return { handled: true, text: ctx.t('core.archive.search.noGroup', { name: search.groupName }) };
+    const ids = new Set(chats.map(chat => chat.chatId));
+    inventory = { chats, scopeChoices: inventory.scopeChoices
+      .map(scope => ({ ...scope, chatIds: scope.chatIds.filter(id => ids.has(id)) }))
+      .filter(scope => scope.chatIds.length > 0) };
+    chooseScope = chooseScope && inventory.scopeChoices.length > 1;
+  }
   if (inventory.chats.length === 0) {
     return { handled: true, text: ctx.t('core.archive.empty') };
   }
   return startChatArchiveFlow(services, {
     context: ctx,
     candidates: archiveFlowCandidates(inventory.chats, ctx),
-    scopeChoices: inventory.scopeChoices
+    scopeChoices: inventory.scopeChoices,
+    searchQuery: search?.query,
+    selectOneChat: Boolean(search?.groupName),
+    chooseScope
   });
 }
 
@@ -172,4 +202,19 @@ function actorWid(ctx: CommandContext): string {
     throw new Error('Chat archive commands require an authoritative message actor.');
   }
   return ctx.actor.wid;
+}
+
+/** Read rawArgs: tokenization would strip apostrophes and split the group delimiter. */
+export function parseArchiveSearchArguments(rawArgs: string): { query: string; groupName?: string } | undefined | null {
+  const raw = rawArgs.trim();
+  if (!raw) return undefined;
+  const command = /^--search(?:\s+([\s\S]*))?$/u.exec(raw);
+  if (!command) return null;
+  const rest = command[1]?.trim() ?? '';
+  if (!rest) return null;
+  if (!rest.startsWith('--')) return { query: rest };
+  const scoped = /^--(.+?)--\s+([\s\S]+)$/u.exec(rest);
+  const groupName = scoped?.[1]?.trim();
+  const query = scoped?.[2]?.trim();
+  return groupName && query ? { groupName, query } : null;
 }
