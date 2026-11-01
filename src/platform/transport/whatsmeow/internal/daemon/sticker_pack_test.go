@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"image/jpeg"
 	"os"
 	"path/filepath"
@@ -51,6 +52,10 @@ func TestStickerPackArchiveLayout(t *testing.T) {
 		if file.Method != zip.Store {
 			t.Fatalf("%s: expected store-only entries", file.Name)
 		}
+		// Android's ZipInputStream rejects stored entries with a data descriptor.
+		if file.Flags&0x8 != 0 || file.CRC32 == 0 {
+			t.Fatalf("%s: stored entries need CRC and sizes in the header, flags=%#x", file.Name, file.Flags)
+		}
 	}
 	if len(names) != 3 || names[0] != "pack-1.webp" || names[1] != firstName {
 		t.Fatalf("unexpected zip entries %v", names)
@@ -63,6 +68,13 @@ func TestStickerPackArchiveLayout(t *testing.T) {
 	}
 	if archive.Stickers[0].GetIsAnimated() || !archive.Stickers[1].GetIsAnimated() || archive.Stickers[1].GetMimetype() != "image/webp" {
 		t.Fatalf("unexpected sticker metadata %+v", archive.Stickers)
+	}
+	// The local headers themselves (what streaming readers see) carry the sizes.
+	if flags := binary.LittleEndian.Uint16(archive.Zip[6:8]); flags != 0 {
+		t.Fatalf("first local header flags %#x, want 0", flags)
+	}
+	if size := binary.LittleEndian.Uint32(archive.Zip[18:22]); int(size) != len(input.Stickers[0].Data) {
+		t.Fatalf("first local header size %d, want %d", size, len(input.Stickers[0].Data))
 	}
 	again, _ := buildStickerPackArchive(input)
 	if !bytes.Equal(archive.Zip, again.Zip) {
