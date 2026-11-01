@@ -492,6 +492,59 @@ describe('PluginActionExecutor', () => {
     }));
   });
 
+  it('sends sticker actions as native stickers in ASSIST mode and audits file metadata only', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'ASSIST',
+      action: {
+        type: 'message.sendSticker',
+        chatId: 'subscriber@c.us',
+        idempotencyKey: 'sticker:abc',
+        file: { filename: 'abc.webp', mimeType: 'image/webp', buffer: Buffer.from('RIFFwebp') }
+      }
+    });
+
+    expect(transport.sentMessages).toEqual([{
+      chatId: 'subscriber@c.us',
+      kind: 'media',
+      payload: { filename: 'abc.webp', mimeType: 'image/webp', options: { sticker: true, idempotencyKey: 'sticker:abc' } }
+    }]);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.executed',
+      targetJson: expect.objectContaining({
+        actionType: 'message.sendSticker',
+        action: {
+          type: 'message.sendSticker',
+          chatId: 'subscriber@c.us',
+          file: { filename: 'abc.webp', mimeType: 'image/webp', sizeBytes: 8, hasPath: false }
+        }
+      })
+    }));
+  });
+
+  it('rejects sticker sends in OBSERVE mode without invoking transport', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'OBSERVE',
+      action: {
+        type: 'message.sendSticker',
+        chatId: 'group@g.us',
+        file: { filename: 'abc.webp', mimeType: 'image/webp', buffer: Buffer.from('RIFFwebp') }
+      }
+    });
+
+    expect(transport.sentMessages).toHaveLength(0);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.rejected' }));
+  });
+
   it('executes declared message pin actions in MANAGE mode', async () => {
     const transport = new MockTransportAdapter();
     const audit = auditMock();

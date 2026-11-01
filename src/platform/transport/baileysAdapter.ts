@@ -29,7 +29,7 @@ import { acceptedPairingCode } from './pairingCode';
 import { downloadProfilePictureUrl } from './profilePicture';
 import { qrCodeMatrix } from './qrCodeMatrix';
 import { preparePollContent } from './pollContract';
-import { whatsappOutboundMimeType } from './mediaMimeType';
+import { assertStickerSendable, whatsappOutboundMimeType } from './mediaMimeType';
 import {
   TransportCommunityLinkError,
   TransportCommunityLinkPreconditionError,
@@ -618,6 +618,7 @@ export class BaileysAdapter implements TransportAdapter {
   }
 
   async sendMedia(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult> {
+    assertStickerSendable(file, options);
     const mimeType = whatsappOutboundMimeType(file.mimeType);
     const isNativeMedia = mimeType.startsWith('image/')
       || mimeType.startsWith('video/')
@@ -630,6 +631,9 @@ export class BaileysAdapter implements TransportAdapter {
       mimetype: mimeType,
       ...(options?.caption ? { caption: options.caption } : {})
     };
+    if (options?.sticker) {
+      return this.sendMessage(chatId, { sticker: buffer }, options);
+    }
     if (mimeType.startsWith('image/')) {
       return this.sendMessage(chatId, { image: buffer, ...base }, options);
     }

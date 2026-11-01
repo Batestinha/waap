@@ -19,7 +19,7 @@ import { acceptedPairingCode } from './pairingCode';
 import { qrCodeMatrix } from './qrCodeMatrix';
 import { preparePollContent } from './pollContract';
 import { recordTransportRawError } from './rawErrorLog';
-import { whatsappOutboundMimeType } from './mediaMimeType';
+import { assertStickerSendable, whatsappOutboundMimeType } from './mediaMimeType';
 import {
   loadTransportFileBuffer,
   NODE_BASE64_MAX_INPUT_BYTES,
@@ -962,6 +962,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   async sendMedia(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult> {
+    assertStickerSendable(file, options);
     const media = await this.messageMediaFromTransportFile(file, 'sendMedia');
     return this.sendMessageWithPrivateDeliveryFallback({
       operation: 'sendMedia',
@@ -969,6 +970,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       content: '',
       sendOptions: {
         media,
+        ...(options?.sticker ? { sendMediaAsSticker: true } : {}),
         ...(options?.caption ? { caption: options.caption } : {}),
         ...quoteSendOptions(options),
         ...webTemplateMentionOptions(options),
@@ -979,6 +981,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       fallbackContent: () => '',
       fallbackSendOptions: (fallback) => ({
         media,
+        ...(options?.sticker ? { sendMediaAsSticker: true } : {}),
         ...(options?.caption ? { caption: formatPrivateDeliveryFallbackText(options.caption, fallback.mentionedWids) } : {}),
         ...(options?.waitUntilMsgSent !== undefined ? { waitUntilMsgSent: options.waitUntilMsgSent } : {}),
         ...(fallback.mentionedWids.length ? { mentions: fallback.mentionedWids } : {})

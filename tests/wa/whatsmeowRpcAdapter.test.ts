@@ -1783,6 +1783,44 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it('sends WebP stickers through the media RPC with the sticker flag', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      messageId: 'sticker-1',
+      remoteChatId: 'group@g.us',
+      addressMode: 'direct'
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+
+    await expect(adapter.sendMedia('group@g.us', {
+      filename: 'sticker.webp',
+      mimeType: 'image/webp',
+      buffer: Buffer.from('RIFF')
+    }, { sticker: true })).resolves.toMatchObject({ messageId: 'sticker-1' });
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/send/media', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        chatId: 'group@g.us',
+        filename: 'sticker.webp',
+        mimeType: 'image/webp',
+        dataBase64: Buffer.from('RIFF').toString('base64'),
+        sticker: true
+      })
+    }));
+  });
+
+  it('rejects non-WebP or captioned stickers before any RPC call', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ messageId: 'must-not-send' }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const webp = { filename: 'sticker.webp', mimeType: 'image/webp', buffer: Buffer.from('RIFF') };
+
+    await expect(adapter.sendMedia('group@g.us', { ...webp, mimeType: 'image/png' }, { sticker: true }))
+      .rejects.toThrow('Stickers must be image/webp');
+    await expect(adapter.sendMedia('group@g.us', webp, { sticker: true, caption: 'hi' }))
+      .rejects.toThrow('Stickers cannot carry a caption');
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it('rejects oversized documents before RPC addressing or private fallback', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ messageId: 'must-not-send' }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });

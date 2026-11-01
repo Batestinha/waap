@@ -142,6 +142,7 @@ type SendMediaRequest struct {
 	DataBase64      string         `json:"dataBase64"`
 	Caption         string         `json:"caption,omitempty"`
 	ForceDocument   bool           `json:"forceDocument,omitempty"`
+	Sticker         bool           `json:"sticker,omitempty"`
 	QuotedMessageID string         `json:"quotedMessageId,omitempty"`
 	QuoteRequired   bool           `json:"quoteRequired,omitempty"`
 	MentionedWIDs   []string       `json:"mentionedWids,omitempty"`

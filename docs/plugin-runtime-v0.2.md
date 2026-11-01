@@ -48,14 +48,14 @@ The ephemeral store also exposes an atomic expiring set-if-absent operation for 
 
 ## Controlled Actions
 
-Plugins request side effects by returning controlled actions such as `message.sendText`, `message.sendDocument`, `message.delete`, participant add/remove/promote/demote, group locks, invite revoke, subject/description updates, membership approval/rejection, `plugin.enqueueJob`, and `audit.record`.
+Plugins request side effects by returning controlled actions such as `message.sendText`, `message.sendDocument`, `message.sendMedia`, `message.sendSticker`, `message.delete`, participant add/remove/promote/demote, group locks, invite revoke, subject/description updates, membership approval/rejection, `plugin.enqueueJob`, and `audit.record`.
 
-The executor audits every action as `plugin.action.executed`, `plugin.action.rejected`, or `plugin.action.failed`. Document-send audits summarize filename, MIME type, and size instead of storing document buffers. Dangerous actions must be declared in `manifest.dangerousActions` and pass bot capability checks before transport mutation.
+The executor audits every action as `plugin.action.executed`, `plugin.action.rejected`, or `plugin.action.failed`. Document-send audits summarize filename, MIME type, and size instead of storing document buffers. `message.sendSticker` (core API 0.3.15) sends an `image/webp` file as a native WhatsApp sticker: it takes no caption or mentions, and transports reject non-WebP files instead of degrading them to images. Dangerous actions must be declared in `manifest.dangerousActions` and pass bot capability checks before transport mutation.
 
 ## Management Modes
 
 - `OBSERVE`: only `audit.record` and `plugin.enqueueJob`.
-- `ASSIST`: also allows `message.sendText`, `message.sendPoll`, `message.sendScheduledEvent`, and `message.sendDocument`.
+- `ASSIST`: also allows `message.sendText`, `message.sendPoll`, `message.sendScheduledEvent`, `message.sendDocument`, `message.sendMedia`, `message.sendSticker`, and `message.sendTextAndDocument`.
 - `MANAGE`: allows declared dangerous actions when capabilities permit.
 
 This lets future moderation or onboarding plugins run in observation mode first, then assist an admin, then manage the group only when explicitly configured.

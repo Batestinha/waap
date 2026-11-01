@@ -131,7 +131,7 @@ class ChatArchiveTransportCapture {
     sendOptions?: SendMediaOptions
   ): Promise<OutboundSendResult> {
     const result = await this.transport.sendMedia(chatId, file, sendOptions);
-    await this.captureMedia(result, chatId, file, sendOptions, mediaMessageType(file.mimeType));
+    await this.captureMedia(result, chatId, file, sendOptions, sendOptions?.sticker ? 'sticker' : mediaMessageType(file.mimeType));
     return result;
   }
 

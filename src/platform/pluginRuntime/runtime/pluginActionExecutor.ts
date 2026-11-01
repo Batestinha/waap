@@ -43,7 +43,7 @@ const ASSISTANT_PLUGIN_ID = 'official.nl-assistant';
 
 type MessageSendAction = Extract<
   PluginAction,
-  { type: 'message.sendText' | 'message.sendPoll' | 'message.sendScheduledEvent' | 'message.sendDocument' | 'message.sendMedia' | 'message.sendTextAndDocument' }
+  { type: 'message.sendText' | 'message.sendPoll' | 'message.sendScheduledEvent' | 'message.sendDocument' | 'message.sendMedia' | 'message.sendSticker' | 'message.sendTextAndDocument' }
 >;
 
 export interface PluginActionExecutorDeps {
@@ -275,6 +275,7 @@ export class PluginActionExecutor {
         actionType === 'message.sendScheduledEvent' ||
         actionType === 'message.sendDocument' ||
         actionType === 'message.sendMedia' ||
+        actionType === 'message.sendSticker' ||
         actionType === 'message.sendTextAndDocument';
     }
     return true;
@@ -439,23 +440,25 @@ export class PluginActionExecutor {
 
   private isPrivateMessageSendAction(action: PluginAction): action is Extract<
     PluginAction,
-    { type: 'message.sendText' | 'message.sendPoll' | 'message.sendScheduledEvent' | 'message.sendDocument' | 'message.sendMedia' | 'message.sendTextAndDocument' }
+    { type: 'message.sendText' | 'message.sendPoll' | 'message.sendScheduledEvent' | 'message.sendDocument' | 'message.sendMedia' | 'message.sendSticker' | 'message.sendTextAndDocument' }
   > {
     return action.type === 'message.sendText' ||
       action.type === 'message.sendPoll' ||
       action.type === 'message.sendScheduledEvent' ||
       action.type === 'message.sendDocument' ||
       action.type === 'message.sendMedia' ||
+      action.type === 'message.sendSticker' ||
       action.type === 'message.sendTextAndDocument';
   }
 
   private isQuoteCapableMessageSendAction(action: PluginAction): action is Extract<
     PluginAction,
-    { type: 'message.sendText' | 'message.sendDocument' | 'message.sendMedia' | 'message.sendTextAndDocument' }
+    { type: 'message.sendText' | 'message.sendDocument' | 'message.sendMedia' | 'message.sendSticker' | 'message.sendTextAndDocument' }
   > {
     return action.type === 'message.sendText' ||
       action.type === 'message.sendDocument' ||
       action.type === 'message.sendMedia' ||
+      action.type === 'message.sendSticker' ||
       action.type === 'message.sendTextAndDocument';
   }
 
@@ -567,6 +570,16 @@ export class PluginActionExecutor {
             ...(action.mentionAll ? { mentionAll: true } : {}),
             ...(action.groupMentions?.length ? { groupMentions: action.groupMentions } : {}),
           ...(action.waitUntilMsgSent !== undefined ? { waitUntilMsgSent: action.waitUntilMsgSent } : {}),
+          ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {}),
+          ...(action.privateDeliveryFallback ? { privateDeliveryFallback: action.privateDeliveryFallback } : {})
+        }));
+        return {};
+      case 'message.sendSticker':
+        await this.afterMessageSend(input, action, await this.deps.transport.sendMedia(action.chatId, action.file, {
+          sticker: true,
+          ...(action.idempotencyKey ? { idempotencyKey: action.idempotencyKey } : {}),
+          ...(action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
+          ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
           ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {}),
           ...(action.privateDeliveryFallback ? { privateDeliveryFallback: action.privateDeliveryFallback } : {})
         }));
@@ -1061,7 +1074,7 @@ export class PluginActionExecutor {
 
   private isGroupMessageSend(action: PluginAction): action is Extract<
     PluginAction,
-    { type: 'message.sendText' | 'message.sendPoll' | 'message.sendScheduledEvent' | 'message.sendDocument' | 'message.sendMedia' | 'message.sendTextAndDocument' }
+    { type: 'message.sendText' | 'message.sendPoll' | 'message.sendScheduledEvent' | 'message.sendDocument' | 'message.sendMedia' | 'message.sendSticker' | 'message.sendTextAndDocument' }
   > {
     return (
       action.type === 'message.sendText' ||
@@ -1069,6 +1082,7 @@ export class PluginActionExecutor {
       action.type === 'message.sendScheduledEvent' ||
       action.type === 'message.sendDocument' ||
       action.type === 'message.sendMedia' ||
+      action.type === 'message.sendSticker' ||
       action.type === 'message.sendTextAndDocument'
     ) && action.chatId.endsWith('@g.us');
   }
@@ -1133,6 +1147,7 @@ export class PluginActionExecutor {
     if (
       action.type !== 'message.sendDocument' &&
       action.type !== 'message.sendMedia' &&
+      action.type !== 'message.sendSticker' &&
       action.type !== 'message.sendTextAndDocument' &&
       action.type !== 'group.setPicture'
     ) {
