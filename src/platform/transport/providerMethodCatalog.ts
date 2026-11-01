@@ -61,7 +61,7 @@ const PROVIDER_CAPABILITIES: Record<string, ReadonlySet<TransportMethodName>> = 
 const WHATSMEOW_PLATFORM_METHODS: MethodMatcher = {
   PairPhone: ['requestPairingCode'],
   Logout: ['unpair'],
-  SendMessage: ['sendText', 'sendPoll', 'sendMedia', 'sendDocument'],
+  SendMessage: ['sendText', 'sendPoll', 'sendMedia', 'sendStickerPack', 'sendDocument'],
   BuildPollCreation: ['sendPoll'],
   DecryptPollVote: ['getPollVotes'],
   Download: ['downloadMedia'],

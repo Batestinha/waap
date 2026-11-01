@@ -43,7 +43,7 @@ const ASSISTANT_PLUGIN_ID = 'official.nl-assistant';
 
 type MessageSendAction = Extract<
   PluginAction,
-  { type: 'message.sendText' | 'message.sendPoll' | 'message.sendScheduledEvent' | 'message.sendDocument' | 'message.sendMedia' | 'message.sendSticker' | 'message.sendTextAndDocument' }
+  { type: 'message.sendText' | 'message.sendPoll' | 'message.sendScheduledEvent' | 'message.sendDocument' | 'message.sendMedia' | 'message.sendSticker' | 'message.sendStickerPack' | 'message.sendTextAndDocument' }
 >;
 
 export interface PluginActionExecutorDeps {
@@ -276,6 +276,7 @@ export class PluginActionExecutor {
         actionType === 'message.sendDocument' ||
         actionType === 'message.sendMedia' ||
         actionType === 'message.sendSticker' ||
+        actionType === 'message.sendStickerPack' ||
         actionType === 'message.sendTextAndDocument';
     }
     return true;
@@ -440,7 +441,7 @@ export class PluginActionExecutor {
 
   private isPrivateMessageSendAction(action: PluginAction): action is Extract<
     PluginAction,
-    { type: 'message.sendText' | 'message.sendPoll' | 'message.sendScheduledEvent' | 'message.sendDocument' | 'message.sendMedia' | 'message.sendSticker' | 'message.sendTextAndDocument' }
+    { type: 'message.sendText' | 'message.sendPoll' | 'message.sendScheduledEvent' | 'message.sendDocument' | 'message.sendMedia' | 'message.sendSticker' | 'message.sendStickerPack' | 'message.sendTextAndDocument' }
   > {
     return action.type === 'message.sendText' ||
       action.type === 'message.sendPoll' ||
@@ -448,6 +449,7 @@ export class PluginActionExecutor {
       action.type === 'message.sendDocument' ||
       action.type === 'message.sendMedia' ||
       action.type === 'message.sendSticker' ||
+      action.type === 'message.sendStickerPack' ||
       action.type === 'message.sendTextAndDocument';
   }
 
@@ -584,6 +586,17 @@ export class PluginActionExecutor {
           ...(action.privateDeliveryFallback ? { privateDeliveryFallback: action.privateDeliveryFallback } : {})
         }));
         return {};
+      case 'message.sendStickerPack': {
+        if (!this.deps.transport.sendStickerPack) {
+          throw new Error('The active WhatsApp transport cannot send sticker packs.');
+        }
+        await this.afterMessageSend(input, action, await this.deps.transport.sendStickerPack(action.chatId, action.pack, {
+          ...(action.idempotencyKey ? { idempotencyKey: action.idempotencyKey } : {}),
+          ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {}),
+          ...(action.privateDeliveryFallback ? { privateDeliveryFallback: action.privateDeliveryFallback } : {})
+        }));
+        return {};
+      }
       case 'message.sendTextAndDocument':
         try {
           const sent = await this.sendTextAndDocument(action);
@@ -1074,7 +1087,7 @@ export class PluginActionExecutor {
 
   private isGroupMessageSend(action: PluginAction): action is Extract<
     PluginAction,
-    { type: 'message.sendText' | 'message.sendPoll' | 'message.sendScheduledEvent' | 'message.sendDocument' | 'message.sendMedia' | 'message.sendSticker' | 'message.sendTextAndDocument' }
+    { type: 'message.sendText' | 'message.sendPoll' | 'message.sendScheduledEvent' | 'message.sendDocument' | 'message.sendMedia' | 'message.sendSticker' | 'message.sendStickerPack' | 'message.sendTextAndDocument' }
   > {
     return (
       action.type === 'message.sendText' ||
@@ -1083,6 +1096,7 @@ export class PluginActionExecutor {
       action.type === 'message.sendDocument' ||
       action.type === 'message.sendMedia' ||
       action.type === 'message.sendSticker' ||
+      action.type === 'message.sendStickerPack' ||
       action.type === 'message.sendTextAndDocument'
     ) && action.chatId.endsWith('@g.us');
   }
@@ -1144,6 +1158,20 @@ export class PluginActionExecutor {
   }
 
   private auditAction(action: PluginAction): unknown {
+    if (action.type === 'message.sendStickerPack') {
+      return {
+        type: action.type,
+        chatId: action.chatId,
+        pack: {
+          id: action.pack.id,
+          name: action.pack.name,
+          stickerCount: action.pack.stickers.length,
+          sizeBytes: action.pack.stickers.reduce((total, sticker) => total + (sticker.file.buffer?.length ?? 0), 0)
+        },
+        ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {}),
+        ...(action.privateDeliveryFallback ? { privateDeliveryFallback: action.privateDeliveryFallback } : {})
+      };
+    }
     if (
       action.type !== 'message.sendDocument' &&
       action.type !== 'message.sendMedia' &&

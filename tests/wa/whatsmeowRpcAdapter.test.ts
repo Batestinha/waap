@@ -1809,6 +1809,35 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it('sends sticker packs through the sticker-pack RPC with base64 stickers and send context', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ messageId: 'pack-1', remoteChatId: 'group@g.us', addressMode: 'direct' }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    await expect(adapter.sendStickerPack('group@g.us', {
+      id: 'delivery-0', name: 'Sticker Thief', publisher: 'Topo & Maré',
+      stickers: [{ file: { filename: 'a.webp', mimeType: 'image/webp', buffer: Buffer.from('RIFF') }, emojis: ['🙂'] }]
+    }, { idempotencyKey: 'pack:0' })).resolves.toMatchObject({ messageId: 'pack-1' });
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/send/sticker-pack', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        chatId: 'group@g.us', packId: 'delivery-0', name: 'Sticker Thief', publisher: 'Topo & Maré',
+        stickers: [{ dataBase64: Buffer.from('RIFF').toString('base64'), emojis: ['🙂'] }],
+        idempotencyKey: 'pack:0'
+      })
+    }));
+  });
+
+  it('rejects empty, oversized, unnamed or non-WebP sticker packs before any RPC call', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ messageId: 'must-not-send' }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const sticker = { file: { filename: 'a.webp', mimeType: 'image/webp', buffer: Buffer.from('RIFF') } };
+    await expect(adapter.sendStickerPack('g@g.us', { id: 'p', name: 'n', stickers: [] })).rejects.toThrow('1-30');
+    await expect(adapter.sendStickerPack('g@g.us', { id: 'p', name: 'n', stickers: Array(31).fill(sticker) })).rejects.toThrow('1-30');
+    await expect(adapter.sendStickerPack('g@g.us', { id: 'p', name: ' ', stickers: [sticker] })).rejects.toThrow('name');
+    await expect(adapter.sendStickerPack('g@g.us', { id: 'p', name: 'n', stickers: [{ file: { ...sticker.file, mimeType: 'image/png' } }] }))
+      .rejects.toThrow('image/webp');
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it('rejects non-WebP or captioned stickers before any RPC call', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ messageId: 'must-not-send' }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });

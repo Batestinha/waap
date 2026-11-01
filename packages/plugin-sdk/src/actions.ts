@@ -1,5 +1,5 @@
 import type { TemplateMessageMentions } from './template-mentions';
-import type { GroupHistoryMessageCount, PrivateDeliveryFallback, QuotePolicy, ScheduledEventInput, TransportFile } from './transport';
+import type { GroupHistoryMessageCount, PrivateDeliveryFallback, QuotePolicy, ScheduledEventInput, StickerPackInput, TransportFile } from './transport';
 
 export interface PluginActionAuditRecord {
   action: string;
@@ -80,6 +80,19 @@ export type PluginAction =
       idempotencyKey?: string | undefined;
       quotePolicy?: QuotePolicy | undefined;
       quotedMessageId?: string | undefined;
+      requiredRemoteChatId?: string | undefined;
+      privateDeliveryFallback?: PluginActionPrivateDeliveryFallback | undefined;
+      abortBatchOnFailure?: boolean | undefined;
+    }
+  | {
+      /**
+       * Core API 0.3.17: sends 1–30 WebP stickers as one native WhatsApp
+       * sticker pack. Providers without pack support reject the action.
+       */
+      type: 'message.sendStickerPack';
+      chatId: string;
+      pack: StickerPackInput;
+      idempotencyKey?: string | undefined;
       requiredRemoteChatId?: string | undefined;
       privateDeliveryFallback?: PluginActionPrivateDeliveryFallback | undefined;
       abortBatchOnFailure?: boolean | undefined;
@@ -363,6 +376,7 @@ const KNOWN_PLUGIN_ACTION_TYPES = new Set<string>([
   'message.sendDocument',
   'message.sendMedia',
   'message.sendSticker',
+  'message.sendStickerPack',
   'message.sendTextAndDocument',
   'message.delete',
   'message.pin',

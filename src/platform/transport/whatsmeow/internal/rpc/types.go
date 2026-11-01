@@ -150,6 +150,25 @@ type SendMediaRequest struct {
 	GroupMentions   []GroupMention `json:"groupMentions,omitempty"`
 }
 
+type SendStickerPackSticker struct {
+	DataBase64         string   `json:"dataBase64"`
+	Emojis             []string `json:"emojis,omitempty"`
+	AccessibilityLabel string   `json:"accessibilityLabel,omitempty"`
+}
+
+type SendStickerPackRequest struct {
+	ChatID          string                   `json:"chatId"`
+	IdempotencyKey  string                   `json:"idempotencyKey,omitempty"`
+	PackID          string                   `json:"packId"`
+	Name            string                   `json:"name"`
+	Publisher       string                   `json:"publisher,omitempty"`
+	Description     string                   `json:"description,omitempty"`
+	Caption         string                   `json:"caption,omitempty"`
+	Stickers        []SendStickerPackSticker `json:"stickers"`
+	QuotedMessageID string                   `json:"quotedMessageId,omitempty"`
+	QuoteRequired   bool                     `json:"quoteRequired,omitempty"`
+}
+
 type ChatRequest struct {
 	ChatID string `json:"chatId"`
 }

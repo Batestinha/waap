@@ -21,9 +21,14 @@
       "path": "patches/0002-complete-module-archive-checksums.patch",
       "sha256": "e63940719dda07631f104d588fcabb7045ed7ffbddef913c0f3d809df225f6d0",
       "reason": "Add only the 18 verified checksum lines for nine already-selected indirect modules; preserve versions and requirements."
+    },
+    {
+      "path": "patches/0003-sticker-pack-upload-with-media-key.patch",
+      "sha256": "707d95d082843734fca032d6379b4d2a81a2d69db1ac83c6705efbcd38996d45",
+      "reason": "Add MediaStickerPackThumbnail and UploadWithMediaKey in a new file so a sticker pack thumbnail can be encrypted with the pack media key; no upstream file changes."
     }
   ],
-  "vendoredTreeSha256": "426efffcd1b41df0d2dcad6104257a13f9a183e5da7f2495d610a1ed3fdc6474",
+  "vendoredTreeSha256": "8305ad72c2c7dfda03ff8b97e4bea802033eb82f6351618cb8755b4fd4fd34c1",
   "license": {
     "path": "LICENSE",
     "sha256": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85"

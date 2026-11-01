@@ -44,6 +44,7 @@ export const TRANSPORT_GROUP_CONTROL_POLICIES = {
   acknowledgeObjectStateUpdates: BYPASS,
   getQuotedMessageChain: BYPASS,
   sendMedia: BYPASS,
+  sendStickerPack: BYPASS,
   sendDocument: BYPASS,
   downloadMedia: BYPASS,
   downloadProfilePicture: BYPASS,
