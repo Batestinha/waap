@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -104,8 +105,19 @@ func buildStickerPackArchive(input stickerPackInput) (stickerPackArchive, error)
 	var buffer bytes.Buffer
 	writer := zip.NewWriter(&buffer)
 	add := func(name string, data []byte) error {
+		// CRC and sizes go in the local header with no data descriptor: Android's
+		// ZipInputStream rejects stored entries that use one ("only DEFLATED
+		// entries can have EXT descriptor"), which left every pack tile blank.
 		// Fixed timestamps keep the archive reproducible for identical input.
-		entry, err := writer.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store, Modified: time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)})
+		header := &zip.FileHeader{
+			Name:               name,
+			Method:             zip.Store,
+			Modified:           time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC),
+			CRC32:              crc32.ChecksumIEEE(data),
+			CompressedSize64:   uint64(len(data)),
+			UncompressedSize64: uint64(len(data)),
+		}
+		entry, err := writer.CreateRaw(header)
 		if err != nil {
 			return err
 		}
