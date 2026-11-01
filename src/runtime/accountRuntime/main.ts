@@ -223,6 +223,8 @@ import { PiwigoGalleryCallbackService } from '../../platform/integrations/piwigo
 import { PiwigoGalleryCallbackTokenVerifier } from '../../platform/integrations/piwigoGalleryCallback/tokenVerifier';
 import { topomareRegistrationLinkOidcConfigFromAppConfig } from '../../platform/integrations/topomareRegistrationLink/config';
 import { TopomareRegistrationLinkService } from '../../platform/integrations/topomareRegistrationLink/service';
+import { PrismaTopomareProviderSignInNoticeReceiptStore } from '../../platform/integrations/topomareProviderSignInNotice/receiptStore';
+import { TopomareProviderSignInNoticeService } from '../../platform/integrations/topomareProviderSignInNotice/service';
 import { topomareMfaWhatsappConfigFromAppConfig } from '../../platform/integrations/topomareMfaWhatsapp/config';
 import { PrismaTopomareMfaWhatsappReceiptStore } from '../../platform/integrations/topomareMfaWhatsapp/receiptStore';
 import { loadTopomareMfaReleaseBinding } from '../../platform/integrations/topomareMfaWhatsapp/releaseReceipt';
@@ -829,6 +831,19 @@ async function main(): Promise<void> {
         });
       }
     : undefined;
+  // Same platform-api provisioner principal as the registration routes; no new secret.
+  const topomareProviderSignInNotice = topomareRegistrationLinkOidcConfig
+    ? new TopomareProviderSignInNoticeService({
+        config: topomareRegistrationLinkOidcConfig,
+        tokenVerifier: new PiwigoGalleryCallbackTokenVerifier(topomareRegistrationLinkOidcConfig),
+        receipts: new PrismaTopomareProviderSignInNoticeReceiptStore(prisma),
+        resolveNumber: (number) => identityAddresses.resolveSensitiveStableIdentityReference(number, 'whatsmeow'),
+        // Same provider-pinned routed transport the OTP routes use for a DM.
+        transport: runtimeTransport,
+        transportReady: topomareMfaWhatsappTransportReady,
+        audit: new PrismaAuditLogger(prisma)
+      })
+    : undefined;
   const registrationScopes = () => configuredRegistrationScopes({
     installationId: config.WORKSPACE_CONNECTOR_INSTALLATION_ID,
     pluginLoaded: loadedPluginIds.has('official.workspace-connector'),
@@ -1250,6 +1265,7 @@ async function main(): Promise<void> {
     config,
     ...(piwigoGalleryCallback ? { piwigoGalleryCallback } : {}),
     ...(topomareRegistrationLink ? { topomareRegistrationLink } : {}),
+    ...(topomareProviderSignInNotice ? { topomareProviderSignInNotice } : {}),
     ...(topomareBrowserRegistration ? { topomareBrowserRegistration } : {}),
     ...(chatArchiveWeb ? { chatArchiveWeb } : {}),
     ...(topomareMfaWhatsapp ? { topomareMfaWhatsapp } : {}),
