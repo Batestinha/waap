@@ -1809,21 +1809,26 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
-  it('sends sticker packs through the sticker-pack RPC with base64 stickers and send context', async () => {
+  it('sends sticker packs through the sticker-pack RPC, conforming stickers to WhatsApp pack rules', async () => {
+    const sharp = (await import('sharp')).default;
+    const compliant = await sharp({ create: { width: 512, height: 512, channels: 4, background: { r: 200, g: 40, b: 40, alpha: 1 } } }).webp({ quality: 60 }).toBuffer();
+    const small = await sharp({ create: { width: 240, height: 120, channels: 4, background: { r: 40, g: 120, b: 200, alpha: 1 } } }).webp({ quality: 60 }).toBuffer();
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ messageId: 'pack-1', remoteChatId: 'group@g.us', addressMode: 'direct' }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
     await expect(adapter.sendStickerPack('group@g.us', {
       id: 'delivery-0', name: 'Sticker Thief', publisher: 'Topo & Maré',
-      stickers: [{ file: { filename: 'a.webp', mimeType: 'image/webp', buffer: Buffer.from('RIFF') }, emojis: ['🙂'] }]
+      stickers: [
+        { file: { filename: 'a.webp', mimeType: 'image/webp', buffer: compliant }, emojis: ['🙂'] },
+        { file: { filename: 'b.webp', mimeType: 'image/webp', buffer: small } }
+      ]
     }, { idempotencyKey: 'pack:0' })).resolves.toMatchObject({ messageId: 'pack-1' });
-    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/send/sticker-pack', expect.objectContaining({
-      method: 'POST',
-      body: JSON.stringify({
-        chatId: 'group@g.us', packId: 'delivery-0', name: 'Sticker Thief', publisher: 'Topo & Maré',
-        stickers: [{ dataBase64: Buffer.from('RIFF').toString('base64'), emojis: ['🙂'] }],
-        idempotencyKey: 'pack:0'
-      })
-    }));
+    const [url, init] = fetchImpl.mock.calls[0]!;
+    expect(url).toBe('http://127.0.0.1:32145/v1/send/sticker-pack');
+    const body = JSON.parse(String(init?.body));
+    expect(body).toMatchObject({ chatId: 'group@g.us', packId: 'delivery-0', name: 'Sticker Thief', publisher: 'Topo & Maré', idempotencyKey: 'pack:0' });
+    expect(body.stickers[0]).toEqual({ dataBase64: compliant.toString('base64'), emojis: ['🙂'] });
+    const converted = await sharp(Buffer.from(body.stickers[1].dataBase64, 'base64')).metadata();
+    expect([converted.format, converted.width, converted.height]).toEqual(['webp', 512, 512]);
   });
 
   it('rejects empty, oversized, unnamed or non-WebP sticker packs before any RPC call', async () => {
