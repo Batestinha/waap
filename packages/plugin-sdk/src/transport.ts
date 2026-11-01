@@ -119,11 +119,12 @@ export interface StickerPackInput {
   name: string;
   publisher?: string | undefined;
   description?: string | undefined;
-  /** 1–30 image/webp stickers; the first is also the tray icon. */
+  /** 1–60 image/webp stickers; the first is also the tray icon. */
   stickers: Array<{ file: TransportFile; emojis?: string[] | undefined }>;
 }
 
-export const MAX_STICKER_PACK_STICKERS = 30;
+/** Core API 0.3.18 raised this from 30 to WhatsApp's user-created pack limit. */
+export const MAX_STICKER_PACK_STICKERS = 60;
 
 export interface SendDocumentOptions extends SendTextOptions {
   caption?: string | undefined;
@@ -1209,7 +1210,7 @@ export interface TransportAdapter {
   acknowledgeObjectStateUpdates?(sourceWaMsgIds: string[]): Promise<ObjectStateEventMutationResult>;
   getQuotedMessageChain?(message: NormalizedMessage, options?: QuotedMessageChainOptions): Promise<NormalizedMessage[]>;
   sendMedia(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult>;
-  /** Sends 1–30 WebP stickers as one native WhatsApp sticker pack (whatsmeow only). */
+  /** Sends 1–60 WebP stickers as one native WhatsApp sticker pack (whatsmeow only). */
   sendStickerPack?(chatId: string, pack: StickerPackInput, options?: SendTextOptions): Promise<OutboundSendResult>;
   sendDocument(chatId: string, file: TransportFile, options?: SendDocumentOptions): Promise<OutboundSendResult>;
   downloadMedia(messageId: string): Promise<DownloadedMedia | null>;

@@ -86,7 +86,7 @@ export type PluginAction =
     }
   | {
       /**
-       * Core API 0.3.17: sends 1–30 WebP stickers as one native WhatsApp
+       * Core API 0.3.17 (60 stickers from 0.3.18): sends 1–60 WebP stickers as one native WhatsApp
        * sticker pack. Providers without pack support reject the action.
        */
       type: 'message.sendStickerPack';

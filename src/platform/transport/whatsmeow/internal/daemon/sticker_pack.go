@@ -32,8 +32,10 @@ import (
 // FIRST_PARTY, and phones then look the stickers up in WhatsApp's own sticker
 // store and show blank tiles.
 const (
-	maxStickerPackStickers   = 30
-	maxStickerPackInputBytes = 30 << 20
+	// WhatsApp's user-created pack limit (whatsapp-rust and KnightBot also use 60).
+	maxStickerPackStickers = 60
+	// 60 animated stickers at WhatsApp's 500 KB pack limit, with headroom.
+	maxStickerPackInputBytes = 40 << 20
 	stickerPackThumbnailSize = 252
 	stickerPackThumbCell     = 108
 	stickerPackThumbPadding  = 12
