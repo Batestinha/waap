@@ -113,6 +113,18 @@ export interface SendMediaOptions extends SendTextOptions {
   sticker?: boolean | undefined;
 }
 
+export interface StickerPackInput {
+  /** 1–128 characters; no path separators, dots or control characters. */
+  id: string;
+  name: string;
+  publisher?: string | undefined;
+  description?: string | undefined;
+  /** 1–30 image/webp stickers; the first is also the tray icon. */
+  stickers: Array<{ file: TransportFile; emojis?: string[] | undefined }>;
+}
+
+export const MAX_STICKER_PACK_STICKERS = 30;
+
 export interface SendDocumentOptions extends SendTextOptions {
   caption?: string | undefined;
 }
@@ -1197,6 +1209,8 @@ export interface TransportAdapter {
   acknowledgeObjectStateUpdates?(sourceWaMsgIds: string[]): Promise<ObjectStateEventMutationResult>;
   getQuotedMessageChain?(message: NormalizedMessage, options?: QuotedMessageChainOptions): Promise<NormalizedMessage[]>;
   sendMedia(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult>;
+  /** Sends 1–30 WebP stickers as one native WhatsApp sticker pack (whatsmeow only). */
+  sendStickerPack?(chatId: string, pack: StickerPackInput, options?: SendTextOptions): Promise<OutboundSendResult>;
   sendDocument(chatId: string, file: TransportFile, options?: SendDocumentOptions): Promise<OutboundSendResult>;
   downloadMedia(messageId: string): Promise<DownloadedMedia | null>;
   downloadMediaToFile?(

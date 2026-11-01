@@ -81,6 +81,7 @@ import type {
   SendMediaOptions,
   SendPollConfig,
   SendTextOptions,
+  StickerPackInput,
   TransportAdapter,
   TransportEventHandlers,
   TransportFile,
@@ -93,6 +94,7 @@ import type {
 } from './transportTypes';
 import { comparePollVoteRevisions } from './pollVoteOrdering';
 import {
+  MAX_STICKER_PACK_STICKERS,
   normalizedMessageArchiveMetadataSchema,
   parseNormalizedMessagePayload,
   parseObjectStateUpdate,
@@ -849,6 +851,61 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
         mentionedWids: fallback.mentionedWids,
         quotePolicy: fallback.quotePolicy,
         quotedMessageId: fallback.quotedMessageId,
+        waitForServerAck: sendOptions?.waitForServerAck ?? true,
+        privateDeliveryFallback: undefined
+      })
+    });
+  }
+
+  async sendStickerPack(chatId: string, pack: StickerPackInput, options?: SendTextOptions): Promise<OutboundSendResult> {
+    if (!pack.stickers.length || pack.stickers.length > MAX_STICKER_PACK_STICKERS) {
+      throw new Error(`Sticker packs must contain 1-${MAX_STICKER_PACK_STICKERS} stickers.`);
+    }
+    if (!pack.name.trim()) {
+      throw new Error('Sticker packs need a name.');
+    }
+    const stickers: Array<{ dataBase64: string; emojis?: string[] }> = [];
+    for (const sticker of pack.stickers) {
+      assertStickerSendable(sticker.file, { sticker: true });
+      const data = await loadTransportFileBuffer(sticker.file, { operation: 'sendStickerPack', maxBytes: NODE_BASE64_MAX_INPUT_BYTES });
+      stickers.push({ dataBase64: data.toString('base64'), ...(sticker.emojis?.length ? { emojis: sticker.emojis } : {}) });
+    }
+    const body = (targetChatId: string, sendOptions: SendTextOptions | undefined) => {
+      const context = rpcSendContext(sendOptions);
+      return {
+        chatId: targetChatId,
+        packId: pack.id,
+        name: pack.name,
+        ...(pack.publisher ? { publisher: pack.publisher } : {}),
+        ...(pack.description ? { description: pack.description } : {}),
+        stickers,
+        ...(context.idempotencyKey ? { idempotencyKey: context.idempotencyKey } : {}),
+        ...(context.quotedMessageId ? { quotedMessageId: context.quotedMessageId } : {}),
+        ...(context.quoteRequired ? { quoteRequired: true } : {})
+      };
+    };
+    // Two uploads plus the send can take longer than a single media message.
+    const send = (targetChatId: string, sendOptions: SendTextOptions | undefined) =>
+      this.request<OutboundSendResult>('POST', '/v1/send/sticker-pack', body(targetChatId, sendOptions), 90_000, true);
+    return this.sendWithPrivateDeliveryFallback({
+      operation: 'sendStickerPack',
+      requestedChatId: chatId,
+      options,
+      send,
+      fallbackNotice: (fallback, sendOptions) => this.sendTextOnce(
+        fallback.chatId,
+        formatPrivateDeliveryFallbackText('', fallback.mentionedWids),
+        {
+          ...sendOptions,
+          mentionedWids: fallback.mentionedWids,
+          quotePolicy: fallback.quotePolicy,
+          quotedMessageId: fallback.quotedMessageId,
+          waitForServerAck: sendOptions?.waitForServerAck ?? true,
+          privateDeliveryFallback: undefined
+        }
+      ),
+      fallbackSend: (fallback, sendOptions) => send(fallback.chatId, {
+        ...sendOptions,
         waitForServerAck: sendOptions?.waitForServerAck ?? true,
         privateDeliveryFallback: undefined
       })

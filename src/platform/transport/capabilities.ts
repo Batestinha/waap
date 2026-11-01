@@ -29,6 +29,7 @@ export const TRANSPORT_METHOD_NAMES = [
   'acknowledgeObjectStateUpdates',
   'getQuotedMessageChain',
   'sendMedia',
+  'sendStickerPack',
   'sendDocument',
   'downloadMedia',
   'downloadProfilePicture',
@@ -151,7 +152,8 @@ export const OPTIONAL_TRANSPORT_METHOD_NAMES = [
   'getQuotedMessageChain',
   'getKnownChats',
   'deleteArchiveShadows',
-  'pruneArchiveShadows'
+  'pruneArchiveShadows',
+  'sendStickerPack'
 ] as const satisfies readonly TransportMethodName[];
 
 export const TRANSPORT_LIFECYCLE_METHOD_NAMES = [
@@ -254,6 +256,7 @@ export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES = [
   'deleteArchiveShadows',
   'pruneArchiveShadows',
   'sendMedia',
+  'sendStickerPack',
   'sendDocument',
   'downloadMedia',
   'downloadProfilePicture',
@@ -322,6 +325,7 @@ export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES = [
   'deleteArchiveShadows',
   'pruneArchiveShadows',
   'sendMedia',
+  'sendStickerPack',
   'sendDocument',
   'downloadMedia',
   'downloadProfilePicture',
@@ -397,6 +401,7 @@ export const WHATSMEOW_TARGET_TRANSPORT_METHOD_NAMES = [
   'acknowledgeObjectStateUpdates',
   'getQuotedMessageChain',
   'sendMedia',
+  'sendStickerPack',
   'sendDocument',
   'downloadMedia',
   'downloadProfilePicture',

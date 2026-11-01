@@ -526,6 +526,52 @@ describe('PluginActionExecutor', () => {
     }));
   });
 
+  it('sends sticker packs in ASSIST mode and audits pack metadata without sticker bytes', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+    const sticker = (name: string) => ({ file: { filename: name, mimeType: 'image/webp', buffer: Buffer.from('RIFFwebp') } });
+
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'ASSIST',
+      action: {
+        type: 'message.sendStickerPack',
+        chatId: 'subscriber@c.us',
+        idempotencyKey: 'pack:1',
+        pack: { id: 'delivery-1-0', name: 'Sticker Thief', stickers: [sticker('a.webp'), sticker('b.webp')] }
+      }
+    });
+
+    expect(transport.sentMessages).toEqual([{
+      chatId: 'subscriber@c.us',
+      kind: 'sticker-pack',
+      payload: { id: 'delivery-1-0', name: 'Sticker Thief', stickers: ['a.webp', 'b.webp'], options: { idempotencyKey: 'pack:1' } }
+    }]);
+    const executed = audit.record.mock.calls.find(([entry]) => entry.action === 'plugin.action.executed')?.[0];
+    expect(executed?.targetJson).toMatchObject({
+      actionType: 'message.sendStickerPack',
+      action: { type: 'message.sendStickerPack', chatId: 'subscriber@c.us', pack: { id: 'delivery-1-0', name: 'Sticker Thief', stickerCount: 2, sizeBytes: 16 } }
+    });
+    expect(JSON.stringify(executed?.targetJson)).not.toContain('RIFFwebp');
+  });
+
+  it('fails sticker pack actions clearly when the transport cannot send packs', async () => {
+    const transport = new MockTransportAdapter();
+    (transport as { sendStickerPack?: unknown }).sendStickerPack = undefined;
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'ASSIST',
+      action: { type: 'message.sendStickerPack', chatId: 'a@c.us', pack: { id: 'p', name: 'n', stickers: [{ file: { filename: 'a.webp', mimeType: 'image/webp', buffer: Buffer.from('x') } }] } }
+    });
+    expect(transport.sentMessages).toHaveLength(0);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.failed', metadataJson: expect.objectContaining({ reason: expect.stringContaining('cannot send sticker packs') })
+    }));
+  });
+
   it('rejects sticker sends in OBSERVE mode without invoking transport', async () => {
     const transport = new MockTransportAdapter();
     const audit = auditMock();

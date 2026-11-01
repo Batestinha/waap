@@ -65,6 +65,7 @@ var supportedMethods = []string{
 	"deleteArchiveShadows",
 	"pruneArchiveShadows",
 	"sendMedia",
+	"sendStickerPack",
 	"sendDocument",
 	"deleteMessage",
 	"markMessageRead",
@@ -226,6 +227,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/archive-shadows/delete", s.handleDeleteArchiveShadows)
 	mux.HandleFunc("POST /v1/archive-shadows/prune", s.handlePruneArchiveShadows)
 	mux.HandleFunc("POST /v1/send/media", s.handleSendMedia)
+	mux.HandleFunc("POST /v1/send/sticker-pack", s.handleSendStickerPack)
 	mux.HandleFunc("POST /v1/send/document", s.handleSendDocument)
 	mux.HandleFunc("POST /v1/messages/delete", s.handleDeleteMessage)
 	mux.HandleFunc("POST /v1/messages/read", s.handleMarkMessageRead)
@@ -6367,6 +6369,68 @@ func (s *Server) handleSendMediaRequest(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	message, err := buildMediaMessage(r.Context(), client, request, data, forceDocument || request.ForceDocument, contextInfo)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	response, err := client.SendMessage(r.Context(), chat, message, extra)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, s.outboundSendResponse(chat, response))
+}
+
+func (s *Server) handleSendStickerPack(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 48<<20)
+	var request rpc.SendStickerPackRequest
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	client, chat, ok := s.clientAndChat(w, request.ChatID)
+	if !ok {
+		return
+	}
+	extra, err := idempotentSendRequestExtra(chat, request.IdempotencyKey)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	input := stickerPackInput{
+		PackID: request.PackID, Name: request.Name, Publisher: request.Publisher,
+		Description: request.Description, Caption: request.Caption,
+	}
+	for i, sticker := range request.Stickers {
+		data, err := base64.StdEncoding.DecodeString(sticker.DataBase64)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid sticker %d data: %v", i, err))
+			return
+		}
+		input.Stickers = append(input.Stickers, stickerPackSticker{Data: data, Emojis: sticker.Emojis, AccessibilityLabel: sticker.AccessibilityLabel})
+	}
+	contextInfo, err := sendContextInfo(request.QuotedMessageID, request.QuoteRequired, nil, false, nil)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	contextInfo, err = s.hydrateSendQuote(chat, contextInfo, request.QuotedMessageID, request.QuoteRequired)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if _, err := buildStickerPackArchive(input); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	message, err := buildStickerPackMessage(r.Context(),
+		func(ctx context.Context, data []byte, mediaType whatsmeow.MediaType) (whatsmeow.UploadResponse, error) {
+			return client.Upload(ctx, data, mediaType)
+		},
+		func(ctx context.Context, data []byte, mediaType whatsmeow.MediaType, mediaKey []byte) (whatsmeow.UploadResponse, error) {
+			return client.UploadWithMediaKey(ctx, data, mediaType, mediaKey)
+		},
+		input, contextInfo)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

@@ -296,6 +296,11 @@ export class MockTransportAdapter implements TransportAdapter {
     };
   }
 
+  async sendStickerPack(chatId: string, pack: { id: string; name: string; stickers: Array<{ file: TransportFile }> }, options?: Record<string, unknown>): Promise<OutboundSendResult> {
+    this.sent.push({ chatId, kind: 'sticker-pack', payload: { id: pack.id, name: pack.name, stickers: pack.stickers.map((s) => s.file.filename), options } } as never);
+    return { messageId: mockOutboundMessageId(chatId, `mock-pack-${this.sent.length}`, this.botWid) };
+  }
+
   async sendMedia(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult> {
     this.sent.push({ chatId, kind: 'media', payload: { filename: file.filename, mimeType: file.mimeType, options } });
     return {
