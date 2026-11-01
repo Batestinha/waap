@@ -15,6 +15,7 @@ import { logger } from '../logging/logger';
 import { normalizePairingPhoneNumber } from './clientFactory';
 import { acceptedPairingCode } from './pairingCode';
 import { assertStickerSendable, whatsappOutboundMimeType } from './mediaMimeType';
+import { conformStickerForPack } from './stickerPackConformance';
 import {
   formatPrivateDeliveryFallbackText,
   normalizePrivateDeliveryFallback
@@ -868,7 +869,14 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     for (const sticker of pack.stickers) {
       assertStickerSendable(sticker.file, { sticker: true });
       const data = await loadTransportFileBuffer(sticker.file, { operation: 'sendStickerPack', maxBytes: NODE_BASE64_MAX_INPUT_BYTES });
-      stickers.push({ dataBase64: data.toString('base64'), ...(sticker.emojis?.length ? { emojis: sticker.emojis } : {}) });
+      // WhatsApp drops or blanks pack stickers outside its rules (512x512,
+      // 100 KB still / 500 KB animated); resize and recompress them first.
+      const conformed = await conformStickerForPack(data);
+      if (!conformed.withinLimit) {
+        logger.warn({ operation: 'sendStickerPack', sizeBytes: conformed.buffer.length, animated: conformed.animated },
+          'Sticker still exceeds the WhatsApp pack size limit after conversion');
+      }
+      stickers.push({ dataBase64: conformed.buffer.toString('base64'), ...(sticker.emojis?.length ? { emojis: sticker.emojis } : {}) });
     }
     const body = (targetChatId: string, sendOptions: SendTextOptions | undefined) => {
       const context = rpcSendContext(sendOptions);

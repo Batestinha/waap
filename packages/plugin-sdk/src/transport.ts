@@ -1210,7 +1210,11 @@ export interface TransportAdapter {
   acknowledgeObjectStateUpdates?(sourceWaMsgIds: string[]): Promise<ObjectStateEventMutationResult>;
   getQuotedMessageChain?(message: NormalizedMessage, options?: QuotedMessageChainOptions): Promise<NormalizedMessage[]>;
   sendMedia(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult>;
-  /** Sends 1–60 WebP stickers as one native WhatsApp sticker pack (whatsmeow only). */
+  /**
+   * Sends 1–60 WebP stickers as one native WhatsApp sticker pack (whatsmeow only).
+   * From core API 0.3.19 the host resizes and recompresses stickers to WhatsApp's
+   * pack rules (512x512, 100 KB still / 500 KB animated) before sending.
+   */
   sendStickerPack?(chatId: string, pack: StickerPackInput, options?: SendTextOptions): Promise<OutboundSendResult>;
   sendDocument(chatId: string, file: TransportFile, options?: SendDocumentOptions): Promise<OutboundSendResult>;
   downloadMedia(messageId: string): Promise<DownloadedMedia | null>;
