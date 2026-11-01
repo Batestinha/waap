@@ -38,6 +38,8 @@ export interface IntegrationRuntimeContext<Configuration> extends IntegrationSer
   dataStore: PluginDataStore;
   i18n: PluginIdentityI18n;
   mediaStore?: PluginMediaStore | undefined;
+  /** Core API 0.3.16: read-only access to archived stickers in the plugin's scopes. */
+  archivedStickers?: import('./chat-archive').PluginArchivedStickers | undefined;
   enqueuePluginJob?: PluginJobContext['enqueuePluginJob'] | undefined;
   coveredGroupsForScope?: ((scopeId: string) => Promise<PluginCoveredGroup[]>) | undefined;
   listEnabledScopes?(): Promise<PluginEnabledScope[]>;

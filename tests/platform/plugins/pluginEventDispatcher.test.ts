@@ -907,6 +907,55 @@ describe('PluginEventDispatcher', () => {
     }));
   });
 
+  it('exposes archived stickers only for chats in the plugin scope and stages them through the plugin media store', async () => {
+    const sticker = { mediaId: 'm1', messageId: 'false_group@g.us_S1_a@lid', chatId: 'group@g.us', timestamp: new Date(), fromMe: false, mimeType: 'image/webp' };
+    const archivedStickers = {
+      list: vi.fn(async () => [sticker]),
+      download: vi.fn(async () => ({ messageId: sticker.messageId, mimeType: 'image/webp', buffer: Buffer.from('RIFF') }))
+    };
+    const stageBuffer = vi.fn(async () => ({ ok: true, media: { id: 'staged' } }));
+    const audit = auditMock();
+    const checks = vi.fn();
+    const dispatcher = dispatcherFor({
+      plugins: [{
+        manifest: manifest('sticker.plugin', ['participant.change']),
+        registerHooks: (context) => ({
+          async onParticipantChange() {
+            const archive = context.archivedStickers!;
+            await expect(archive.list({ scopeId: 'outside-scope', chatId: 'group@g.us' })).rejects.toThrow('is not in plugin scope outside-scope');
+            await expect(archive.stage({ scopeId: 'scope-1', chatId: 'other@g.us', mediaId: 'm1' })).rejects.toThrow('is not in plugin scope scope-1');
+            await expect(archive.list({ scopeId: 'scope-1', chatId: 'group@g.us', afterMediaId: 'm0', limit: 5000 })).resolves.toEqual([sticker]);
+            await expect(archive.stage({ scopeId: 'scope-1', chatId: 'group@g.us', mediaId: 'm1', maxBytes: 99 })).resolves.toEqual({ ok: true, media: { id: 'staged' } });
+            archivedStickers.download.mockResolvedValueOnce(null as never);
+            await expect(archive.stage({ scopeId: 'scope-1', chatId: 'group@g.us', mediaId: 'gone' })).resolves.toMatchObject({ ok: false, reason: 'not-found' });
+            checks();
+          }
+        })
+      }],
+      manager: managerMock({ enabled: { 'sticker.plugin': true } }),
+      actionExecutor: actionExecutorMock(),
+      audit,
+      archivedStickers,
+      mediaStoreFactory: () => ({ stageBuffer })
+    });
+
+    await dispatcher.dispatchParticipantChange({
+      event: { id: 'join-2', chatId: 'group@g.us', affectedWids: ['new@c.us'], action: 'join', timestamp: new Date() },
+      botIdentityIds: []
+    });
+
+    expect(checks).toHaveBeenCalledTimes(1);
+    expect(archivedStickers.list).toHaveBeenCalledExactlyOnceWith({ chatId: 'group@g.us', afterMediaId: 'm0', limit: 200 });
+    expect(archivedStickers.download).toHaveBeenCalledWith('group@g.us', 'm1');
+    expect(stageBuffer).toHaveBeenCalledExactlyOnceWith(
+      { messageId: sticker.messageId, mimeType: 'image/webp', buffer: Buffer.from('RIFF') },
+      { fallbackFilename: 'sticker.webp', maxBytes: 99 }
+    );
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      scopeId: 'scope-1', action: 'plugin.archive.stickers.listed', targetJson: { pluginId: 'sticker.plugin', chatId: 'group@g.us' }, metadataJson: { count: 1 }
+    }));
+  });
+
   it('rejects multi-document archive export outside the active plugin scope', async () => {
     const exportChatArchiveSet = vi.fn();
     const onParticipantChange = vi.fn();
@@ -1049,6 +1098,8 @@ function dispatcherFor(input: {
   audit?: ReturnType<typeof auditMock> | undefined;
   exportChatArchive?: ReturnType<typeof vi.fn> | undefined;
   exportChatArchiveSet?: ReturnType<typeof vi.fn> | undefined;
+  archivedStickers?: { list: ReturnType<typeof vi.fn>; download: ReturnType<typeof vi.fn> } | undefined;
+  mediaStoreFactory?: ((pluginId: string) => unknown) | undefined;
   services?: PluginServiceRegistryProvider | undefined;
   releasePollSendReceipt?: ReturnType<typeof vi.fn> | undefined;
   deleteMessage?: ReturnType<typeof vi.fn> | undefined;
@@ -1088,6 +1139,8 @@ function dispatcherFor(input: {
     ...(input.deleteMessage ? { deleteMessage: input.deleteMessage } : {}),
     ...(input.exportChatArchive ? { exportChatArchive: input.exportChatArchive as never } : {}),
     ...(input.exportChatArchiveSet ? { exportChatArchiveSet: input.exportChatArchiveSet as never } : {}),
+    ...(input.archivedStickers ? { archivedStickers: input.archivedStickers as never } : {}),
+    ...(input.mediaStoreFactory ? { mediaStoreFactory: input.mediaStoreFactory as never } : {}),
     ...(input.services ? { services: input.services as never } : {})
   });
 }

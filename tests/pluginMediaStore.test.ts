@@ -12,6 +12,20 @@ afterEach(async () => {
 });
 
 describe('LocalPluginMediaStore file staging', () => {
+  it('stages host-held bytes with the same size limit, naming and hashing rules', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'plugin-media-store-'));
+    roots.push(root);
+    const store = new LocalPluginMediaStore({ rootDir: root, transport: new MockTransportAdapter() }).forPlugin('official.sticker-thief');
+    const buffer = Buffer.from('RIFF....WEBP');
+    await expect(store.stageBuffer!({ messageId: 'archived-1', mimeType: 'image/webp', buffer }, { maxBytes: 4 }))
+      .resolves.toMatchObject({ ok: false, reason: 'too-large', sizeBytes: buffer.length });
+    const staged = await store.stageBuffer!({ messageId: 'archived-1', mimeType: 'image/webp', buffer }, { fallbackFilename: 'sticker.webp' });
+    expect(staged).toMatchObject({ ok: true, media: { messageId: 'archived-1', filename: 'sticker.webp', extension: 'webp', mimeType: 'image/webp', sizeBytes: buffer.length,
+      sha256: (await import('node:crypto')).createHash('sha256').update(buffer).digest('hex') } });
+    if (!staged.ok) throw new Error('expected staged media');
+    await expect(store.read(staged.media.id)).resolves.toMatchObject({ buffer });
+  });
+
   it('uses the bounded transport file path and exposes a file-backed staged object', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'plugin-media-store-'));
     roots.push(root);

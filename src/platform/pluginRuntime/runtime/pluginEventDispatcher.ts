@@ -1,3 +1,4 @@
+import type { PluginArchivedSticker, PluginArchivedStickers } from '../../../../packages/plugin-sdk/src/chat-archive';
 import type { ScopeClockContext } from '../../governance/scopes/scopeClock';
 import { withScopeClockContext } from '../../governance/scopes/scopeClockContext';
 import type { Logger } from 'pino';
@@ -76,6 +77,11 @@ interface DispatchScope {
   groupDisplayName?: string | undefined;
   managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
   directPrivateChatId?: string | undefined;
+}
+
+export interface ArchivedStickerSource {
+  list(input: { chatId: string; afterMediaId?: string | undefined; limit: number }): Promise<PluginArchivedSticker[]>;
+  download(chatId: string, mediaId: string): Promise<{ messageId: string; filename?: string | undefined; mimeType: string; buffer: Buffer } | null>;
 }
 
 export interface PluginEventDispatcherDeps {
@@ -177,6 +183,8 @@ export interface PluginEventDispatcherDeps {
   getGroupInviteCode?: NonNullable<PluginRuntimeContext['getGroupInviteCode']> | undefined;
   exportChatArchive?: ((input: PluginChatArchiveExportInput) => Promise<ChatArchiveExportDocument>) | undefined;
   exportChatArchiveSet?: ((input: PluginChatArchiveExportInput) => Promise<ChatArchiveExportDocumentSet>) | undefined;
+  /** Host archive source for the scope-checked `archivedStickers` plugin capability. */
+  archivedStickers?: ArchivedStickerSource | undefined;
   ensureChatArchivePolicyForScope?: ((scopeId: string) => Promise<ChatArchivePolicy>) | undefined;
   createGroup?: ((input: {
     title: string;
@@ -939,6 +947,42 @@ export class PluginEventDispatcher {
     return [];
   }
 
+  private archivedStickersFor(pluginId: string, source: ArchivedStickerSource): PluginArchivedStickers {
+    const assertScope = async (scopeId: string, chatId: string) => {
+      const scopes = await this.deps.scopeResolver.resolveGroupScopes(chatId);
+      if (!scopes.some((scope) => scope.scopeId === scopeId)) {
+        throw new Error(`Archived chat ${chatId} is not in plugin scope ${scopeId}`);
+      }
+    };
+    return {
+      list: async (input) => {
+        await assertScope(input.scopeId, input.chatId);
+        const limit = Math.min(200, Math.max(1, Math.trunc(input.limit ?? 100)));
+        const items = await source.list({ chatId: input.chatId, afterMediaId: input.afterMediaId, limit });
+        if (items.length) {
+          await this.deps.audit.record({
+            scopeId: input.scopeId,
+            action: 'plugin.archive.stickers.listed',
+            targetJson: { pluginId, chatId: input.chatId },
+            metadataJson: { count: items.length }
+          });
+        }
+        return items;
+      },
+      stage: async (input) => {
+        await assertScope(input.scopeId, input.chatId);
+        const store = this.deps.mediaStoreFactory?.(pluginId);
+        if (!store?.stageBuffer) throw new Error('Plugin media staging is unavailable.');
+        const download = await source.download(input.chatId, input.mediaId);
+        if (!download) return { ok: false, reason: 'not-found', message: 'Archived sticker is no longer available.' };
+        return store.stageBuffer(download, {
+          fallbackFilename: 'sticker.webp',
+          ...(input.maxBytes !== undefined ? { maxBytes: input.maxBytes } : {})
+        });
+      }
+    };
+  }
+
   private runtimeContext(plugin: BotPlugin) {
     const pluginId = plugin.manifest.pluginId;
     const databases = this.deps.databaseRegistryFactory?.(plugin);
@@ -1054,6 +1098,7 @@ export class PluginEventDispatcher {
           return exportChatArchiveSet({ ...input, skipAuthorization: false });
         }
       } : {}),
+      ...(this.deps.archivedStickers ? { archivedStickers: this.archivedStickersFor(pluginId, this.deps.archivedStickers) } : {}),
       ...(this.deps.ensureChatArchivePolicyForScope ? { ensureChatArchivePolicyForScope: this.deps.ensureChatArchivePolicyForScope } : {}),
       ...(this.deps.createGroup ? { createGroup: this.deps.createGroup } : {}),
       ...(this.deps.registerManagedGroup ? { registerManagedGroup: this.deps.registerManagedGroup } : {}),

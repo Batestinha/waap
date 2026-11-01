@@ -21,7 +21,7 @@ Lifecycle data migrations use an account-scoped `PluginDataMigration` ledger. On
 
 ## Hooks
 
-`registerHooks(context)` returns hook handlers. The context exposes logger, audit, scoped config lookup, persistent plugin data, ephemeral plugin data, queue, i18n, and scoped platform helpers such as `exportChatArchive`. Archive exports require a `scopeId`, and the runtime verifies that the requested chat belongs to that plugin scope before rendering the document. The context does not expose raw WhatsApp transport.
+`registerHooks(context)` returns hook handlers. The context exposes logger, audit, scoped config lookup, persistent plugin data, ephemeral plugin data, queue, i18n, and scoped platform helpers such as `exportChatArchive`. Archive exports require a `scopeId`, and the runtime verifies that the requested chat belongs to that plugin scope before rendering the document. Core API 0.3.16 adds `archivedStickers`: `list` returns one page (up to 200, ordered by media id) of a scope chat's stored, unredacted, unexpired, user-visible archived stickers, excluding sensitive messages, and `stage` copies one of them into the plugin's own media store through `stageBuffer`, with the same size, naming and hashing rules as a live download. Both calls verify that the chat belongs to the requested plugin scope, and each non-empty listing is audited as `plugin.archive.stickers.listed`. No other archived media type is exposed. The context does not expose raw WhatsApp transport.
 
 Hooks receive scoped group events:
 
