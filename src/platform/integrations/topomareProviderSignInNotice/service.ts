@@ -14,6 +14,7 @@ export const TOPOMARE_PROVIDER_SIGN_IN_NOTICE_PATH =
   '/v1/internal/topomare-notifications/provider-sign-in';
 export const TOPOMARE_PROVIDER_SIGN_IN_NOTICE_BODY_LIMIT_BYTES = 2_048;
 export const TOPOMARE_PROVIDER_SIGN_IN_NOTICE_PURPOSE = 'provider_sign_in_required' as const;
+export const TOPOMARE_AI_AGENT_UNAVAILABLE_NOTICE_PURPOSE = 'ai_agent_unavailable' as const;
 export const TOPOMARE_PROVIDER_SIGN_IN_NOTICE_RECIPIENT_LIMIT = 6;
 export const TOPOMARE_PROVIDER_SIGN_IN_NOTICE_RATE_WINDOW_MS = 24 * 60 * 60_000;
 export const TOPOMARE_PROVIDER_SIGN_IN_NOTICE_SEND_TIMEOUT_MS = 10_000;
@@ -35,18 +36,49 @@ function isSafeAccountName(value: string): boolean {
   return value.split(/\s+/u).every((token) => EMAIL_PATTERN.test(token) || !DOMAIN_LIKE_PATTERN.test(token));
 }
 
-export const topomareProviderSignInNoticeRequestSchema = z.object({
+/** Fixed task labels; no caller-supplied text reaches the AI-agent-unavailable message. */
+export const TOPOMARE_AI_AGENT_UNAVAILABLE_TASK_LABELS = {
+  topo_extraction: { en: 'topo extraction', pt: 'extração de topo' },
+  topo_verification: { en: 'topo verification', pt: 'verificação de topo' },
+  runtime_review: { en: 'source review', pt: 'revisão da fonte' },
+  candidate_review: { en: 'candidate review', pt: 'revisão de candidatos' },
+  fact_correction: { en: 'fact correction', pt: 'correção de factos' },
+  parser_repair: { en: 'parser repair', pt: 'reparação do extrator' },
+  targeted_repair: { en: 'targeted repair', pt: 'reparação dirigida' }
+} as const;
+export type TopomareAiAgentUnavailableTask = keyof typeof TOPOMARE_AI_AGENT_UNAVAILABLE_TASK_LABELS;
+const AI_AGENT_UNAVAILABLE_TASKS = Object.keys(TOPOMARE_AI_AGENT_UNAVAILABLE_TASK_LABELS) as [
+  TopomareAiAgentUnavailableTask, ...TopomareAiAgentUnavailableTask[]
+];
+
+const recipientSchema = z.object({
+  wabpIdentityId: z.string().min(1).max(255).nullable(),
+  whatsappNumber: z.string().regex(/^\+[1-9][0-9]{6,14}$/u)
+}).strict();
+
+export const topomareProviderSignInRequiredRequestSchema = z.object({
   schemaVersion: z.literal(1),
   purpose: z.literal(TOPOMARE_PROVIDER_SIGN_IN_NOTICE_PURPOSE),
   app: z.literal('rockingest'),
   idempotencyKey: z.string().regex(UUID_PATTERN),
-  recipient: z.object({
-    wabpIdentityId: z.string().min(1).max(255).nullable(),
-    whatsappNumber: z.string().regex(/^\+[1-9][0-9]{6,14}$/u)
-  }).strict(),
+  recipient: recipientSchema,
   providerName: z.string().regex(PROVIDER_NAME_PATTERN),
   accountName: z.string().refine(isSafeAccountName)
 }).strict();
+
+export const topomareAiAgentUnavailableRequestSchema = z.object({
+  schemaVersion: z.literal(1),
+  purpose: z.literal(TOPOMARE_AI_AGENT_UNAVAILABLE_NOTICE_PURPOSE),
+  app: z.literal('rockingest'),
+  idempotencyKey: z.string().regex(UUID_PATTERN),
+  recipient: recipientSchema,
+  task: z.enum(AI_AGENT_UNAVAILABLE_TASKS)
+}).strict();
+
+export const topomareProviderSignInNoticeRequestSchema = z.discriminatedUnion('purpose', [
+  topomareProviderSignInRequiredRequestSchema,
+  topomareAiAgentUnavailableRequestSchema
+]);
 
 export type TopomareProviderSignInNoticeRequest = z.infer<typeof topomareProviderSignInNoticeRequestSchema>;
 export type TopomareProviderSignInNoticeOutcome =
@@ -73,6 +105,22 @@ export function renderTopomareProviderSignInNotice(input: {
     + `Abra ${SETTINGS_URL} e escolha Iniciar sessão.\n\n`
     + `Rockingest: your ${input.providerName} account${account} needs signing in again. `
     + `Open ${SETTINGS_URL} and choose Sign in.`;
+}
+
+export function renderTopomareAiAgentUnavailableNotice(input: { task: TopomareAiAgentUnavailableTask }): string {
+  const label = TOPOMARE_AI_AGENT_UNAVAILABLE_TASK_LABELS[input.task];
+  return `Rockingest: nenhuma conta de IA configurada consegue fazer ${label.pt} neste momento. `
+    + 'O trabalho continua, mas termina sem verificação por IA e os factos ficam marcados como incertos. '
+    + `Abra ${SETTINGS_URL} para iniciar sessão numa conta ou escolher outro modelo.\n\n`
+    + `Rockingest: no configured AI account can do ${label.en} right now. `
+    + 'Work continues, but finishes without AI verification and its facts are marked uncertain. '
+    + `Open ${SETTINGS_URL} to sign in to an account or choose another model.`;
+}
+
+interface NoticeAuditTarget {
+  purpose: TopomareProviderSignInNoticeRequest['purpose'];
+  task?: TopomareAiAgentUnavailableTask | undefined;
+  recipientSha256: string;
 }
 
 export class TopomareProviderSignInNoticeService {
@@ -105,12 +153,27 @@ export class TopomareProviderSignInNoticeService {
     }
     const request = parsed.data;
     const idempotencyKey = request.idempotencyKey.toLowerCase();
+    // The rate limit is per recipient across every purpose, so this hash must not include the purpose.
     const recipientSha256 = sha256Hex(`recipient\0${request.recipient.whatsappNumber}`);
-    const requestSha256 = sha256Hex(JSON.stringify([
+    const requestFields = [
       request.schemaVersion, request.purpose, request.app, idempotencyKey,
-      request.recipient.wabpIdentityId, request.recipient.whatsappNumber,
-      request.providerName, request.accountName
-    ]));
+      request.recipient.wabpIdentityId, request.recipient.whatsappNumber
+    ];
+    // The purpose sits in the hashed tuple, so reusing a key for another purpose is a conflict.
+    const requestSha256 = sha256Hex(JSON.stringify(request.purpose === TOPOMARE_PROVIDER_SIGN_IN_NOTICE_PURPOSE
+      ? [...requestFields, request.providerName, request.accountName]
+      : [...requestFields, request.task]));
+    const target: NoticeAuditTarget = {
+      purpose: request.purpose,
+      ...(request.purpose === TOPOMARE_AI_AGENT_UNAVAILABLE_NOTICE_PURPOSE ? { task: request.task } : {}),
+      recipientSha256
+    };
+    const text = request.purpose === TOPOMARE_PROVIDER_SIGN_IN_NOTICE_PURPOSE
+      ? renderTopomareProviderSignInNotice(request)
+      : renderTopomareAiAgentUnavailableNotice(request);
+    const sendKeyPrefix = request.purpose === TOPOMARE_PROVIDER_SIGN_IN_NOTICE_PURPOSE
+      ? 'topomare-provider-sign-in:v1'
+      : 'topomare-ai-agent-unavailable:v1';
 
     let claim;
     try {
@@ -122,19 +185,19 @@ export class TopomareProviderSignInNoticeService {
         rateWindowMs: TOPOMARE_PROVIDER_SIGN_IN_NOTICE_RATE_WINDOW_MS
       });
     } catch {
-      await this.audit('failed', recipientSha256, 'receipt_unavailable');
+      await this.audit('failed', target, 'receipt_unavailable');
       throw new TopomareProviderSignInNoticeHttpError(503, 'failed');
     }
     if (claim.status === 'SENT') {
-      await this.audit('replayed', recipientSha256);
+      await this.audit('replayed', target);
       return { outcome: 'sent' };
     }
     if (claim.status === 'CONFLICT') {
-      await this.audit('conflict', recipientSha256, 'idempotency_conflict');
+      await this.audit('conflict', target, 'idempotency_conflict');
       throw new TopomareProviderSignInNoticeHttpError(409, 'conflict');
     }
     if (claim.status === 'RATE_LIMITED') {
-      await this.audit('rate_limited', recipientSha256, 'rate_limited');
+      await this.audit('rate_limited', target, 'rate_limited');
       throw new TopomareProviderSignInNoticeHttpError(429, 'rate_limited');
     }
     if (claim.status === 'IN_PROGRESS') {
@@ -143,7 +206,7 @@ export class TopomareProviderSignInNoticeService {
     const claimToken = claim.claimToken;
     const release = async (statusCode: number, outcome: TopomareProviderSignInNoticeOutcome, failureCode: string) => {
       await this.input.receipts.release({ idempotencyKey, claimToken }).catch(() => undefined);
-      await this.audit('failed', recipientSha256, failureCode);
+      await this.audit('failed', target, failureCode);
       return new TopomareProviderSignInNoticeHttpError(statusCode, outcome);
     };
 
@@ -175,8 +238,8 @@ export class TopomareProviderSignInNoticeService {
     const timeoutMs = this.input.sendTimeoutMs ?? TOPOMARE_PROVIDER_SIGN_IN_NOTICE_SEND_TIMEOUT_MS;
     let result: OutboundSendResult;
     try {
-      result = await this.input.transport.sendText(address.deliveryChatId, renderTopomareProviderSignInNotice(request), {
-        idempotencyKey: `topomare-provider-sign-in:v1:${idempotencyKey}`,
+      result = await this.input.transport.sendText(address.deliveryChatId, text, {
+        idempotencyKey: `${sendKeyPrefix}:${idempotencyKey}`,
         requiredProviderId: 'whatsmeow',
         requiredRemoteChatId: address.deliveryChatId,
         waitForServerAck: true,
@@ -194,19 +257,24 @@ export class TopomareProviderSignInNoticeService {
     } catch {
       // The message was delivered. Leave the claim to expire: a retry re-claims it
       // and reuses the deterministic provider send key instead of a fresh send.
-      await this.audit('failed', recipientSha256, 'receipt_completion_failed');
+      await this.audit('failed', target, 'receipt_completion_failed');
       throw new TopomareProviderSignInNoticeHttpError(503, 'failed');
     }
-    await this.audit('sent', recipientSha256);
+    await this.audit('sent', target);
     return { outcome: 'sent' };
   }
 
-  private async audit(status: string, recipientSha256: string, failureCode?: string): Promise<void> {
+  private async audit(status: string, target: NoticeAuditTarget, failureCode?: string): Promise<void> {
     await this.input.audit?.record({
       action: status === 'sent' || status === 'replayed'
         ? 'topomare.providerSignInNotice.delivered'
         : 'topomare.providerSignInNotice.deliveryRejected',
-      targetJson: { purpose: TOPOMARE_PROVIDER_SIGN_IN_NOTICE_PURPOSE, app: 'rockingest', recipientSha256 },
+      targetJson: {
+        purpose: target.purpose,
+        ...(target.task ? { task: target.task } : {}),
+        app: 'rockingest',
+        recipientSha256: target.recipientSha256
+      },
       metadataJson: { status, providerId: 'whatsmeow', ...(failureCode ? { failureCode } : {}) }
     }).catch(() => undefined);
   }
