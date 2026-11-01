@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { parseAppConfigInput } from '../src/platform/config/runtimeConfig';
 import { PiwigoGalleryCallbackAuthenticationError } from '../src/platform/integrations/piwigoGalleryCallback/tokenVerifier';
@@ -9,6 +10,7 @@ import type {
 import {
   TOPOMARE_PROVIDER_SIGN_IN_NOTICE_PATH,
   TopomareProviderSignInNoticeService,
+  renderTopomareAiAgentUnavailableNotice,
   renderTopomareProviderSignInNotice
 } from '../src/platform/integrations/topomareProviderSignInNotice/service';
 import { createServer } from '../src/runtime/accountRuntime/httpServer';
@@ -156,6 +158,113 @@ describe('Topomare provider sign-in notice service', () => {
   });
 });
 
+describe('Topomare AI-agent-unavailable notice purpose', () => {
+  it('sends the fixed bilingual text for the task and audits only hash, purpose and task', async () => {
+    const audit = vi.fn(async () => undefined);
+    const fixture = serviceFixture({ audit });
+    await expect(fixture.service.process(aiBody(), KEY, principal())).resolves.toEqual({ outcome: 'sent' });
+    expect(fixture.sendText).toHaveBeenCalledTimes(1);
+    const [chatId, text, options] = fixture.sendText.mock.calls[0]!;
+    expect(chatId).toBe(CHAT);
+    expect(text).toBe(
+      'Rockingest: nenhuma conta de IA configurada consegue fazer revisão da fonte neste momento. '
+      + 'O trabalho continua, mas termina sem verificação por IA e os factos ficam marcados como incertos. '
+      + 'Abra https://rockingest.topomare.de/?view=settings para iniciar sessão numa conta ou escolher outro modelo.\n\n'
+      + 'Rockingest: no configured AI account can do source review right now. '
+      + 'Work continues, but finishes without AI verification and its facts are marked uncertain. '
+      + 'Open https://rockingest.topomare.de/?view=settings to sign in to an account or choose another model.'
+    );
+    expect(options).toMatchObject({
+      idempotencyKey: `topomare-ai-agent-unavailable:v1:${KEY}`,
+      requiredProviderId: 'whatsmeow',
+      requiredRemoteChatId: CHAT,
+      waitForServerAck: true
+    });
+    expect(fixture.store.rows.get(KEY)).toMatchObject({ state: 'SENT', providerMessageId: 'msg-1' });
+    const recorded = (audit.mock.calls[0] as unknown as [{ targetJson: Record<string, unknown> }])[0];
+    expect(recorded.targetJson).toEqual({
+      purpose: 'ai_agent_unavailable', task: 'runtime_review', app: 'rockingest',
+      recipientSha256: expect.stringMatching(/^[0-9a-f]{64}$/u)
+    });
+    expect(JSON.stringify(audit.mock.calls)).not.toContain(NUMBER);
+  });
+
+  it.each([
+    ['topo_extraction', 'extração de topo', 'topo extraction'],
+    ['topo_verification', 'verificação de topo', 'topo verification'],
+    ['runtime_review', 'revisão da fonte', 'source review'],
+    ['candidate_review', 'revisão de candidatos', 'candidate review'],
+    ['fact_correction', 'correção de factos', 'fact correction'],
+    ['parser_repair', 'reparação do extrator', 'parser repair'],
+    ['targeted_repair', 'reparação dirigida', 'targeted repair']
+  ] as const)('renders the fixed labels for %s', (task, pt, en) => {
+    const text = renderTopomareAiAgentUnavailableNotice({ task });
+    expect(text).toContain(`consegue fazer ${pt} neste momento.`);
+    expect(text).toContain(`can do ${en} right now.`);
+  });
+
+  it.each([
+    ['unknown task', { ...aiBody(), task: 'free_text' }],
+    ['missing task', (({ task: _task, ...rest }) => rest)(aiBody())],
+    ['extra field', { ...aiBody(), extra: 1 }],
+    ['sign-in field on the new purpose', { ...aiBody(), providerName: 'Claude' }],
+    ['task on the sign-in purpose', { ...body(), task: 'runtime_review' }],
+    ['unknown recipient field', { ...aiBody(), recipient: { ...aiBody().recipient, name: 'x' } }],
+    ['wrong app', { ...aiBody(), app: 'rockdb' }]
+  ])('rejects %s with 400 before any receipt or send', async (_name, request) => {
+    const fixture = serviceFixture();
+    await expect(fixture.service.process(request, KEY, principal()))
+      .rejects.toMatchObject({ statusCode: 400, outcome: 'invalid' });
+    expect(fixture.claim).not.toHaveBeenCalled();
+    expect(fixture.sendText).not.toHaveBeenCalled();
+  });
+
+  it('replays without sending again and conflicts on a different task', async () => {
+    const fixture = serviceFixture();
+    await fixture.service.process(aiBody(), KEY, principal());
+    await expect(fixture.service.process(aiBody(), KEY, principal())).resolves.toEqual({ outcome: 'sent' });
+    await expect(fixture.service.process({ ...aiBody(), task: 'parser_repair' }, KEY, principal()))
+      .rejects.toMatchObject({ statusCode: 409, outcome: 'conflict' });
+    expect(fixture.sendText).toHaveBeenCalledTimes(1);
+  });
+
+  it('conflicts when the same key carries the other purpose, in either order', async () => {
+    const first = serviceFixture();
+    await first.service.process(body(), KEY, principal());
+    await expect(first.service.process(aiBody(), KEY, principal()))
+      .rejects.toMatchObject({ statusCode: 409, outcome: 'conflict' });
+    expect(first.sendText).toHaveBeenCalledTimes(1);
+    const second = serviceFixture();
+    await second.service.process(aiBody(), KEY, principal());
+    await expect(second.service.process(body(), KEY, principal()))
+      .rejects.toMatchObject({ statusCode: 409, outcome: 'conflict' });
+    expect(second.sendText).toHaveBeenCalledTimes(1);
+  });
+
+  it('shares the six-per-window recipient limit across purposes', async () => {
+    const fixture = serviceFixture();
+    for (let index = 0; index < 6; index += 1) {
+      const key = uuid(index);
+      const request = index % 2 === 0 ? { ...body(), idempotencyKey: key } : { ...aiBody(), idempotencyKey: key };
+      await expect(fixture.service.process(request, key, principal())).resolves.toEqual({ outcome: 'sent' });
+    }
+    for (const request of [{ ...aiBody(), idempotencyKey: uuid(6) }, { ...body(), idempotencyKey: uuid(7) }]) {
+      await expect(fixture.service.process(request, request.idempotencyKey, principal()))
+        .rejects.toMatchObject({ statusCode: 429, outcome: 'rate_limited' });
+    }
+    expect(fixture.sendText).toHaveBeenCalledTimes(6);
+    expect(new Set(fixture.claim.mock.calls.map(([input]) => input.recipientSha256)).size).toBe(1);
+  });
+
+  it('keeps the sign-in purpose request hash unchanged', async () => {
+    const fixture = serviceFixture();
+    await fixture.service.process(body(), KEY, principal());
+    expect(fixture.claim.mock.calls[0]![0].requestSha256).toBe(createHash('sha256').update(JSON.stringify([
+      1, 'provider_sign_in_required', 'rockingest', KEY, 'identity-1', NUMBER, 'Claude', 'diogo@example.org'
+    ]), 'utf8').digest('hex'));
+  });
+});
+
 describe('account-runtime provider sign-in notice route', () => {
   it('authenticates before parsing and maps failures to outcome bodies', async () => {
     const fixture = serviceFixture({ authenticated: false });
@@ -218,6 +327,17 @@ function body() {
   };
 }
 
+function aiBody() {
+  return {
+    schemaVersion: 1,
+    purpose: 'ai_agent_unavailable',
+    app: 'rockingest',
+    idempotencyKey: KEY,
+    recipient: { wabpIdentityId: 'identity-1', whatsappNumber: NUMBER },
+    task: 'runtime_review'
+  };
+}
+
 function uuid(index: number): string {
   return `00000000-0000-4000-8000-${index.toString().padStart(12, '0')}`;
 }
@@ -261,7 +381,7 @@ class MemoryReceiptStore implements TopomareProviderSignInNoticeReceiptStore {
   }
 }
 
-function serviceFixture(options: { authenticated?: boolean } = {}) {
+function serviceFixture(options: { authenticated?: boolean; audit?: (() => Promise<undefined>) | undefined } = {}) {
   const store = new MemoryReceiptStore();
   const claim = vi.spyOn(store, 'claim');
   let sent = 0;
@@ -285,7 +405,8 @@ function serviceFixture(options: { authenticated?: boolean } = {}) {
     receipts: store,
     resolveNumber: resolveNumber as never,
     transport: { isKnownContact, sendText },
-    transportReady
+    transportReady,
+    ...(options.audit ? { audit: { record: options.audit } as never } : {})
   });
   return { service, store, claim, sendText, isKnownContact, transportReady, resolveNumber };
 }
