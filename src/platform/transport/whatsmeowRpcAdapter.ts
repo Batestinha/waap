@@ -14,7 +14,7 @@ import {
 import { logger } from '../logging/logger';
 import { normalizePairingPhoneNumber } from './clientFactory';
 import { acceptedPairingCode } from './pairingCode';
-import { whatsappOutboundMimeType } from './mediaMimeType';
+import { assertStickerSendable, whatsappOutboundMimeType } from './mediaMimeType';
 import {
   formatPrivateDeliveryFallbackText,
   normalizePrivateDeliveryFallback
@@ -819,6 +819,8 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   async sendMedia(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult> {
+    assertStickerSendable(file, options);
+    const sticker = options?.sticker ? { sticker: true } : {};
     const dataBase64 = (await loadTransportFileBuffer(file, {
       operation: 'sendMedia',
       maxBytes: NODE_BASE64_MAX_INPUT_BYTES
@@ -827,7 +829,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       operation: 'sendMedia',
       requestedChatId: chatId,
       options,
-      send: (targetChatId, sendOptions) => this.sendMediaOnce('/v1/send/media', targetChatId, file, dataBase64, sendOptions),
+      send: (targetChatId, sendOptions) => this.sendMediaOnce('/v1/send/media', targetChatId, file, dataBase64, { ...sendOptions, ...sticker }),
       ...(!options?.caption ? { fallbackNotice: (fallback, sendOptions) => this.sendTextOnce(
         fallback.chatId,
         formatPrivateDeliveryFallbackText('', fallback.mentionedWids),
@@ -842,6 +844,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       ) } : {}),
       fallbackSend: (fallback, sendOptions) => this.sendMediaOnce('/v1/send/media', fallback.chatId, file, dataBase64, {
         ...sendOptions,
+        ...sticker,
         caption: options?.caption ? formatPrivateDeliveryFallbackText(options.caption, fallback.mentionedWids) : undefined,
         mentionedWids: fallback.mentionedWids,
         quotePolicy: fallback.quotePolicy,
@@ -1590,6 +1593,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       dataBase64,
       caption: options?.caption,
       forceDocument: options?.forceDocument,
+      ...(options?.sticker && !options.forceDocument ? { sticker: true } : {}),
       ...rpcSendContext(options)
     }, 30000, true);
   }

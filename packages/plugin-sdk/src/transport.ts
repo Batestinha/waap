@@ -109,6 +109,8 @@ export type MessageDeletionResult =
 export interface SendMediaOptions extends SendTextOptions {
   caption?: string | undefined;
   waitUntilMsgSent?: boolean | undefined;
+  /** Deliver an image/webp file as a native sticker. Captions are not allowed. */
+  sticker?: boolean | undefined;
 }
 
 export interface SendDocumentOptions extends SendTextOptions {

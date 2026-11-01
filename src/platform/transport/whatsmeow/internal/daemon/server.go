@@ -6380,6 +6380,11 @@ func (s *Server) handleSendMediaRequest(w http.ResponseWriter, r *http.Request, 
 }
 
 func buildMediaMessage(ctx context.Context, client *whatsmeow.Client, request rpc.SendMediaRequest, data []byte, forceDocument bool, contextInfo *waE2E.ContextInfo) (*waE2E.Message, error) {
+	if !forceDocument && request.Sticker {
+		return buildStickerMessage(ctx, func(ctx context.Context, data []byte, mediaType whatsmeow.MediaType) (whatsmeow.UploadResponse, error) {
+			return client.Upload(ctx, data, mediaType)
+		}, request.MimeType, request.Caption, data, contextInfo)
+	}
 	if !forceDocument && strings.HasPrefix(request.MimeType, "image/") {
 		upload, err := client.Upload(ctx, data, whatsmeow.MediaImage)
 		if err != nil {

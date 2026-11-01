@@ -69,6 +69,22 @@ export type PluginAction =
       abortBatchOnFailure?: boolean | undefined;
     }
   | {
+      /**
+       * Sends a WebP file as a native WhatsApp sticker. Stickers carry no
+       * caption or mentions; providers that cannot send stickers reject the
+       * action instead of degrading it to an image.
+       */
+      type: 'message.sendSticker';
+      chatId: string;
+      file: TransportFile;
+      idempotencyKey?: string | undefined;
+      quotePolicy?: QuotePolicy | undefined;
+      quotedMessageId?: string | undefined;
+      requiredRemoteChatId?: string | undefined;
+      privateDeliveryFallback?: PluginActionPrivateDeliveryFallback | undefined;
+      abortBatchOnFailure?: boolean | undefined;
+    }
+  | {
       type: 'message.sendTextAndDocument';
       mentionedWids?: TemplateMessageMentions['mentionedWids'];
       inlineMentions?: TemplateMessageMentions['inlineMentions'];
@@ -346,6 +362,7 @@ const KNOWN_PLUGIN_ACTION_TYPES = new Set<string>([
   'message.sendScheduledEvent',
   'message.sendDocument',
   'message.sendMedia',
+  'message.sendSticker',
   'message.sendTextAndDocument',
   'message.delete',
   'message.pin',
