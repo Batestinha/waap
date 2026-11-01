@@ -6382,7 +6382,8 @@ func (s *Server) handleSendMediaRequest(w http.ResponseWriter, r *http.Request, 
 }
 
 func (s *Server) handleSendStickerPack(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 48<<20)
+	// Base64 of the 40 MB sticker input plus JSON overhead.
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<20)
 	var request rpc.SendStickerPackRequest
 	if err := decodeRequiredJSON(r, &request); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())

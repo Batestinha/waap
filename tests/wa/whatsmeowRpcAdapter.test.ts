@@ -1830,8 +1830,8 @@ describe('WhatsmeowRpcAdapter', () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ messageId: 'must-not-send' }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
     const sticker = { file: { filename: 'a.webp', mimeType: 'image/webp', buffer: Buffer.from('RIFF') } };
-    await expect(adapter.sendStickerPack('g@g.us', { id: 'p', name: 'n', stickers: [] })).rejects.toThrow('1-30');
-    await expect(adapter.sendStickerPack('g@g.us', { id: 'p', name: 'n', stickers: Array(31).fill(sticker) })).rejects.toThrow('1-30');
+    await expect(adapter.sendStickerPack('g@g.us', { id: 'p', name: 'n', stickers: [] })).rejects.toThrow('1-60');
+    await expect(adapter.sendStickerPack('g@g.us', { id: 'p', name: 'n', stickers: Array(61).fill(sticker) })).rejects.toThrow('1-60');
     await expect(adapter.sendStickerPack('g@g.us', { id: 'p', name: ' ', stickers: [sticker] })).rejects.toThrow('name');
     await expect(adapter.sendStickerPack('g@g.us', { id: 'p', name: 'n', stickers: [{ file: { ...sticker.file, mimeType: 'image/png' } }] }))
       .rejects.toThrow('image/webp');
