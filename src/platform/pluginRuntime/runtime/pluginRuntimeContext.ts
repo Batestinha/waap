@@ -168,6 +168,7 @@ export interface PluginRuntimeContext {
   exportChatArchive?(input: PluginChatArchiveExportInput): Promise<ChatArchiveExportDocument>;
   exportChatArchiveSet?(input: PluginChatArchiveExportInput): Promise<ChatArchiveExportDocumentSet>;
   archivedStickers?: import('../../../../packages/plugin-sdk/src/chat-archive').PluginArchivedStickers;
+  accountStickers?: import('../../../../packages/plugin-sdk/src/integration-plugin').PluginAccountStickers;
   ensureChatArchivePolicyForScope?(scopeId: string): Promise<ChatArchivePolicy>;
   createGroup?(input: {
     title: string;

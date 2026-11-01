@@ -88,6 +88,7 @@ var supportedMethods = []string{
 	"getUserProfileNames",
 	"isKnownContact",
 	"saveContactToAddressBook",
+	"setFavoriteStickers",
 	"setAccountDisplayName",
 	"getGroupMetadataSnapshot",
 	"getGroupParticipants",
@@ -249,6 +250,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/contact-aliases", s.handleContactAliases)
 	mux.HandleFunc("GET /v1/is-known-contact", s.handleIsKnownContact)
 	mux.HandleFunc("POST /v1/contacts/save", s.handleSaveContact)
+	mux.HandleFunc("POST /v1/stickers/favorites", s.handleFavoriteStickers)
 	mux.HandleFunc("POST /v1/account/display-name", s.handleSetAccountDisplayName)
 	mux.HandleFunc("GET /v1/groups/{jid}/metadata", s.handleGroupMetadata)
 	mux.HandleFunc("GET /v1/groups/{jid}/participants", s.handleGroupParticipants)

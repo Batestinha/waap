@@ -22,6 +22,11 @@ export interface PluginIdentityI18n {
 
 export interface PluginEnabledScope { scopeId: string; kind: string; name: string }
 
+export interface PluginAccountStickers {
+  /** Favourites (or unfavourites) 1–30 WebP stickers on the bot account. Audited. */
+  setFavorite(input: { scopeId: string; files: TransportFile[]; favorite: boolean }): Promise<{ count: number }>;
+}
+
 export interface IntegrationCommandContext<Configuration> extends PluginCommandContext, PluginStateContext, PluginJobContext {
   config: Configuration;
   i18n: PluginIdentityI18n;
@@ -38,6 +43,8 @@ export interface IntegrationRuntimeContext<Configuration> extends IntegrationSer
   dataStore: PluginDataStore;
   i18n: PluginIdentityI18n;
   mediaStore?: PluginMediaStore | undefined;
+  /** Core API 0.3.20: favourite stickers on the bot's own account (synced to its devices). */
+  accountStickers?: PluginAccountStickers | undefined;
   /** Core API 0.3.16: read-only access to archived stickers in the plugin's scopes. */
   archivedStickers?: import('./chat-archive').PluginArchivedStickers | undefined;
   enqueuePluginJob?: PluginJobContext['enqueuePluginJob'] | undefined;

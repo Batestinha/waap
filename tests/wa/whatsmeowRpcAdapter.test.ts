@@ -1831,6 +1831,20 @@ describe('WhatsmeowRpcAdapter', () => {
     expect([converted.format, converted.width, converted.height]).toEqual(['webp', 512, 512]);
   });
 
+  it('favourites stickers on the bot account through the favourites RPC', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ count: 1, favorite: true }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const file = { filename: 'a.webp', mimeType: 'image/webp', buffer: Buffer.from('RIFF') };
+    await expect(adapter.setFavoriteStickers([file], true)).resolves.toEqual({ count: 1 });
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/stickers/favorites', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ stickers: [{ dataBase64: Buffer.from('RIFF').toString('base64') }], favorite: true })
+    }));
+    await expect(adapter.setFavoriteStickers([], true)).rejects.toThrow('1-30');
+    await expect(adapter.setFavoriteStickers([{ ...file, mimeType: 'image/png' }], true)).rejects.toThrow('image/webp');
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
   it('rejects empty, oversized, unnamed or non-WebP sticker packs before any RPC call', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ messageId: 'must-not-send' }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });

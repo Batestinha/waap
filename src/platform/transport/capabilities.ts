@@ -50,6 +50,7 @@ export const TRANSPORT_METHOD_NAMES = [
   'getKnownChats',
   'isKnownContact',
   'saveContactToAddressBook',
+  'setFavoriteStickers',
   'createGroup',
   'createCommunitySubgroupCandidate',
   'createCommunity',
@@ -153,7 +154,8 @@ export const OPTIONAL_TRANSPORT_METHOD_NAMES = [
   'getKnownChats',
   'deleteArchiveShadows',
   'pruneArchiveShadows',
-  'sendStickerPack'
+  'sendStickerPack',
+  'setFavoriteStickers'
 ] as const satisfies readonly TransportMethodName[];
 
 export const TRANSPORT_LIFECYCLE_METHOD_NAMES = [
@@ -281,6 +283,7 @@ export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES = [
   'getUserProfileNames',
   'isKnownContact',
   'saveContactToAddressBook',
+  'setFavoriteStickers',
   'createGroup',
   'createCommunity',
   'getGroupMetadataSnapshot',
@@ -350,6 +353,7 @@ export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES = [
   'getUserProfileNames',
   'isKnownContact',
   'saveContactToAddressBook',
+  'setFavoriteStickers',
   'createGroup',
   'createCommunity',
   'getGroupMetadataSnapshot',
@@ -419,6 +423,7 @@ export const WHATSMEOW_TARGET_TRANSPORT_METHOD_NAMES = [
   'getUserProfileNames',
   'isKnownContact',
   'saveContactToAddressBook',
+  'setFavoriteStickers',
   'createGroup',
   'createCommunity',
   'getGroupMetadataSnapshot',
