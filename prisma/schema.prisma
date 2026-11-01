@@ -550,6 +550,21 @@ model TopomareRegistrationLinkReceipt {
   createdAt      DateTime @default(now())
 }
 
+model TopomareProviderSignInNoticeReceipt {
+  idempotencyKey    String    @id @db.VarChar(36)
+  requestSha256     String    @db.Char(64)
+  recipientSha256   String    @db.Char(64)
+  state             String
+  claimToken        String?
+  claimExpiresAt    DateTime?
+  providerMessageId String?
+  createdAt         DateTime  @default(now())
+  sentAt            DateTime?
+
+  @@index([recipientSha256, createdAt])
+  @@index([createdAt])
+}
+
 model WaContactSnapshot {
   id              String   @id @default(cuid())
   wid             String   @unique

@@ -23,6 +23,12 @@ import {
 } from '../../platform/integrations/piwigoGalleryCallback/tokenVerifier';
 import { TOPOMARE_REGISTRATION_LINK_PATH } from '../../platform/integrations/topomareRegistrationLink/config';
 import {
+  TOPOMARE_PROVIDER_SIGN_IN_NOTICE_BODY_LIMIT_BYTES,
+  TOPOMARE_PROVIDER_SIGN_IN_NOTICE_PATH,
+  TopomareProviderSignInNoticeHttpError,
+  type TopomareProviderSignInNoticeService
+} from '../../platform/integrations/topomareProviderSignInNotice/service';
+import {
   TOPOMARE_REGISTRATION_LINK_BODY_LIMIT_BYTES,
   TopomareRegistrationLinkHttpError,
   type TopomareRegistrationLinkService
@@ -111,6 +117,7 @@ export function createServer(input: {
   runtimeStatus?: (() => RuntimeStatus | Promise<RuntimeStatus>) | undefined;
   piwigoGalleryCallback?: PiwigoGalleryCallbackService | undefined;
   topomareRegistrationLink?: TopomareRegistrationLinkService | undefined;
+  topomareProviderSignInNotice?: TopomareProviderSignInNoticeService | undefined;
   topomareBrowserRegistration?: TopomareBrowserRegistrationService | undefined;
   chatArchiveWeb?: Parameters<typeof registerChatArchiveWebRoute>[1] | undefined;
   topomareMfaWhatsapp?: TopomareMfaWhatsappService | undefined;
@@ -202,6 +209,9 @@ export function createServer(input: {
   if (input.topomareRegistrationLink) {
     registerTopomareRegistrationLinkRoute(server, input.topomareRegistrationLink);
   }
+  if (input.topomareProviderSignInNotice) {
+    registerTopomareProviderSignInNoticeRoute(server, input.topomareProviderSignInNotice);
+  }
   if (input.topomareMfaWhatsapp) {
     registerTopomareMfaWhatsappRoute(
       server,
@@ -278,6 +288,57 @@ function registerTopomareRegistrationLinkRoute(
         principal
       );
       return reply.code(204).send();
+    });
+  });
+}
+
+function registerTopomareProviderSignInNoticeRoute(
+  server: FastifyInstance,
+  service: TopomareProviderSignInNoticeService
+): void {
+  void server.register(async (noticeRoutes: FastifyInstance) => {
+    const principals = new WeakMap<FastifyRequest, PiwigoGalleryCallbackPrincipal>();
+    noticeRoutes.addHook('onSend', async (_request, reply, payload) => {
+      void reply.header('cache-control', 'no-store');
+      void reply.header('pragma', 'no-cache');
+      void reply.header('x-content-type-options', 'nosniff');
+      return payload;
+    });
+    noticeRoutes.setErrorHandler((error: FastifyError, _request, reply) => {
+      if (error instanceof PiwigoGalleryCallbackAuthenticationError) {
+        return reply.code(401).send({ outcome: 'unauthorized' });
+      }
+      if (error instanceof TopomareProviderSignInNoticeHttpError) {
+        return reply.code(error.statusCode).send({ outcome: error.outcome });
+      }
+      const fastifyError = error as { code?: string | undefined; statusCode?: number | undefined };
+      if (fastifyError.code === 'FST_ERR_CTP_BODY_TOO_LARGE' || fastifyError.statusCode === 413) {
+        return reply.code(413).send({ outcome: 'invalid' });
+      }
+      if (error instanceof z.ZodError || fastifyError.statusCode === 400 || fastifyError.statusCode === 415) {
+        return reply.code(400).send({ outcome: 'invalid' });
+      }
+      return reply.code(503).send({ outcome: 'failed' });
+    });
+    noticeRoutes.post(TOPOMARE_PROVIDER_SIGN_IN_NOTICE_PATH, {
+      bodyLimit: TOPOMARE_PROVIDER_SIGN_IN_NOTICE_BODY_LIMIT_BYTES,
+      onRequest: async (request) => {
+        // Authenticate before the body is parsed so unauthenticated callers learn nothing.
+        const principal = await service.authenticate(exactRawHeader(request, 'authorization'));
+        const contentType = exactRawHeader(request, 'content-type');
+        if (
+          typeof contentType !== 'string'
+          || !/^application\/json(?:\s*;\s*charset=utf-8)?$/iu.test(contentType)
+          || exactRawHeader(request, 'idempotency-key') === undefined
+        ) {
+          throw new TopomareProviderSignInNoticeHttpError(400, 'invalid');
+        }
+        principals.set(request, principal);
+      }
+    }, async (request) => {
+      const principal = principals.get(request);
+      if (!principal) throw new PiwigoGalleryCallbackAuthenticationError();
+      return await service.process(request.body, exactRawHeader(request, 'idempotency-key'), principal);
     });
   });
 }
