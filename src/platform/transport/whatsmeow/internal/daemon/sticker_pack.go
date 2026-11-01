@@ -22,18 +22,28 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// Sticker packs follow WhatsApp Web's GenerateStickerPackMessageProto (as
-// mirrored by whatsapp-rust and the wwebjs sticker-pack proposal): a store-only
-// zip of WebP stickers named base64url(sha256).webp plus a tray icon, uploaded
-// as "sticker-pack", and a JPEG chat-card thumbnail uploaded as
-// "thumbnail-sticker-pack" with the same media key.
+// Sticker packs follow the user-created pack layout used by working bot
+// implementations (Baileys forks, KnightBot, the wwebjs sticker-pack proposal):
+// a store-only zip of WebP stickers named base64(sha256).webp with "/" replaced
+// by "-", plus a tray icon, uploaded as "sticker-pack", and a JPEG chat-card
+// thumbnail uploaded as "thumbnail-sticker-pack" with the same media key. The
+// message must declare StickerPackOrigin USER_CREATED: an unset origin reads as
+// FIRST_PARTY, and phones then look the stickers up in WhatsApp's own sticker
+// store and show blank tiles.
 const (
 	maxStickerPackStickers   = 30
 	maxStickerPackInputBytes = 30 << 20
 	stickerPackThumbnailSize = 252
 	stickerPackThumbCell     = 108
 	stickerPackThumbPadding  = 12
+	defaultStickerEmoji      = "🙂"
 )
+
+// stickerPackFileName names a sticker the way WhatsApp's user-created packs do.
+func stickerPackFileName(data []byte) string {
+	digest := sha256.Sum256(data)
+	return strings.ReplaceAll(base64.StdEncoding.EncodeToString(digest[:]), "/", "-") + ".webp"
+}
 
 type stickerPackSticker struct {
 	Data               []byte
@@ -110,7 +120,7 @@ func buildStickerPackArchive(input stickerPackInput) (stickerPackArchive, error)
 	stickers := make([]*waE2E.StickerPackMessage_Sticker, 0, len(input.Stickers))
 	for _, sticker := range input.Stickers {
 		digest := sha256.Sum256(sticker.Data)
-		fileName := base64.RawURLEncoding.EncodeToString(digest[:]) + ".webp"
+		fileName := stickerPackFileName(sticker.Data)
 		if !seen[digest] {
 			seen[digest] = true
 			if err := add(fileName, sticker.Data); err != nil {
@@ -124,6 +134,9 @@ func buildStickerPackArchive(input stickerPackInput) (stickerPackArchive, error)
 			IsLottie:   proto.Bool(false),
 			Mimetype:   proto.String(stickerMimeType),
 			Emojis:     append([]string{}, sticker.Emojis...),
+		}
+		if len(item.Emojis) == 0 {
+			item.Emojis = []string{defaultStickerEmoji}
 		}
 		if sticker.AccessibilityLabel != "" {
 			item.AccessibilityLabel = proto.String(sticker.AccessibilityLabel)
@@ -254,6 +267,7 @@ func buildStickerPackMessage(ctx context.Context, upload mediaUploader, uploadWi
 	if err != nil {
 		return nil, fmt.Errorf("render sticker pack thumbnail: %w", err)
 	}
+	thumbnailDigest := sha256.Sum256(thumbnail)
 	pack, err := upload(ctx, archive.Zip, whatsmeow.MediaStickerPack)
 	if err != nil {
 		return nil, fmt.Errorf("upload sticker pack: %w", err)
@@ -279,6 +293,8 @@ func buildStickerPackMessage(ctx context.Context, upload mediaUploader, uploadWi
 		ThumbnailHeight:     proto.Uint32(stickerPackThumbnailSize),
 		ThumbnailWidth:      proto.Uint32(stickerPackThumbnailSize),
 		StickerPackSize:     proto.Uint64(uint64(len(archive.Zip))),
+		StickerPackOrigin:   waE2E.StickerPackMessage_USER_CREATED.Enum(),
+		ImageDataHash:       proto.String(base64.StdEncoding.EncodeToString(thumbnailDigest[:])),
 		TrayIconFileName:    proto.String(archive.TrayIconFileName),
 		ContextInfo:         contextInfo,
 	}
