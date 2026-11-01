@@ -1151,6 +1151,18 @@ async function main(): Promise<void> {
     getGroupInviteCode: (groupWid) => transport.getGroupInviteCode(groupWid),
     exportChatArchive: (input) => chatArchiveExporter.exportChat(input),
     exportChatArchiveSet: (input) => chatArchiveExporter.exportChatSet(input),
+    archivedStickers: {
+      list: (input) => chatArchive.listVisibleStickerMedia(input),
+      download: async (chatId, mediaId) => {
+        const download = await chatArchive.getVisibleStickerDownload(chatId, mediaId);
+        return download ? {
+          messageId: download.messageId,
+          ...(download.media.filename ? { filename: download.media.filename } : {}),
+          mimeType: download.media.mimeType ?? 'application/octet-stream',
+          buffer: download.buffer
+        } : null;
+      }
+    },
     communityGroupWidForScope: pluginCommunityOperations.communityGroupWidForScope,
     communityAnnouncementGroupWidForScope: pluginCommunityOperations.communityAnnouncementGroupWidForScope,
     resolveCommunitySuggestionTarget:

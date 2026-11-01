@@ -391,6 +391,17 @@ export interface ChatArchiveMediaSummary {
   availability?: 'retained' | 'oversized' | 'expired' | 'unavailable' | 'capture_missing' | undefined;
 }
 
+export interface ChatArchiveStickerMedia {
+  mediaId: string;
+  messageId: string;
+  chatId: string;
+  timestamp: Date;
+  fromMe: boolean;
+  mimeType: string;
+  sizeBytes?: number;
+  sha256?: string;
+}
+
 export interface ChatArchiveMediaDownload {
   media: ChatArchiveMediaSummary;
   chatId: string;
@@ -2468,6 +2479,67 @@ export class ChatArchiveService {
     input: { messageIds?: string[] | undefined; chatIds?: string[] | undefined }
   ): Promise<void> {
     await this.archiveShadowStore?.deleteArchiveShadows?.(input);
+  }
+
+  /**
+   * Lists one page of a chat's stored, user-visible archived sticker media,
+   * ordered by media id. Applies the same visibility rules as getMediaDownload.
+   */
+  async listVisibleStickerMedia(input: {
+    chatId: string;
+    afterMediaId?: string | undefined;
+    limit: number;
+    now?: Date | undefined;
+  }): Promise<ChatArchiveStickerMedia[]> {
+    const now = input.now ?? new Date();
+    const notExpired = { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] };
+    const rows = await this.db.waMessageMedia.findMany({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        redactedAt: null,
+        storageKey: { not: null },
+        ...notExpired,
+        ...(input.afterMediaId ? { id: { gt: input.afterMediaId } } : {}),
+        message: { is: {
+          AND: [
+            {
+              chatId: input.chatId,
+              messageType: 'sticker',
+              archiveDisposition: { notIn: ['technical_hidden', 'unsupported_diagnostic'] },
+              searchDocument: { is: { redactedAt: null, ...notExpired } }
+            },
+            sensitiveArchiveMessageExclusion(await this.sensitiveMessages.suppressedProviderIds())
+          ]
+        } }
+      },
+      orderBy: { id: 'asc' },
+      take: input.limit,
+      select: {
+        id: true, mimeType: true, sizeBytes: true, sha256: true,
+        message: { select: { waMsgId: true, chatId: true, timestamp: true, fromMe: true } }
+      }
+    });
+    return rows.map((row) => ({
+      mediaId: row.id,
+      messageId: row.message.waMsgId,
+      chatId: row.message.chatId,
+      timestamp: row.message.timestamp,
+      fromMe: row.message.fromMe,
+      mimeType: row.mimeType ?? 'application/octet-stream',
+      ...(row.sizeBytes !== null ? { sizeBytes: row.sizeBytes } : {}),
+      ...(row.sha256 ? { sha256: row.sha256 } : {})
+    }));
+  }
+
+  /** Downloads an archived sticker only when it is visible and belongs to the given chat. */
+  async getVisibleStickerDownload(chatId: string, mediaId: string, now: Date = new Date()): Promise<(ChatArchiveMediaDownload & { messageId: string }) | null> {
+    const owner = await this.db.waMessageMedia.findFirst({
+      where: { id: mediaId, runtimeBindingId: this.runtimeBindingId, message: { is: { chatId, messageType: 'sticker' } } },
+      select: { message: { select: { waMsgId: true } } }
+    });
+    if (!owner) return null;
+    const download = await this.getMediaDownload(mediaId, now);
+    return download && download.chatId === chatId ? { ...download, messageId: owner.message.waMsgId } : null;
   }
 
   async getMediaDownload(mediaId: string, now: Date = new Date()): Promise<ChatArchiveMediaDownload | null> {

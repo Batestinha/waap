@@ -44,7 +44,15 @@ class ScopedPluginMediaStore implements PluginMediaStore {
         message: 'Media is no longer available to download.'
       };
     }
+    return this.stageBuffer({ messageId, ...media }, options);
+  }
 
+  /** Stages bytes the host already holds (for example archived media) under the same rules as a download. */
+  async stageBuffer(
+    media: { messageId: string; filename?: string | undefined; mimeType: string; buffer: Buffer },
+    options: StagePluginMediaOptions = {}
+  ): Promise<StagePluginMediaResult> {
+    const messageId = media.messageId;
     const filename = sanitizeFilename(media.filename || options.fallbackFilename || `${messageId}.bin`);
     const extension = extensionOf(filename);
     const allowedExtensions = new Set((options.allowedExtensions ?? []).map((entry) => entry.toLowerCase().replace(/^\./, '')));

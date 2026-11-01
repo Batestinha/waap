@@ -116,3 +116,43 @@ export interface PluginChatArchiveExportInput {
   maxBytes?: number | undefined;
   overflowStrategy?: ChatArchiveExportOverflowStrategy | undefined;
 }
+
+/**
+ * Archived sticker messages a plugin may read for a chat in one of its scopes.
+ * The host returns only stored, unredacted, unexpired, user-visible stickers
+ * and verifies that the chat belongs to the requested plugin scope.
+ */
+export interface PluginArchivedSticker {
+  /** Archive media id; pass it to `stage`. Results are ordered by this id. */
+  mediaId: string;
+  /** Serialized WhatsApp message id of the archived sticker message. */
+  messageId: string;
+  chatId: string;
+  timestamp: Date;
+  fromMe: boolean;
+  mimeType: string;
+  sizeBytes?: number | undefined;
+  sha256?: string | undefined;
+}
+
+export interface PluginArchivedStickerListInput {
+  scopeId: string;
+  chatId: string;
+  /** Return stickers whose mediaId sorts after this one. */
+  afterMediaId?: string | undefined;
+  /** 1–200, default 100. */
+  limit?: number | undefined;
+}
+
+export interface PluginArchivedStickerStageInput {
+  scopeId: string;
+  chatId: string;
+  mediaId: string;
+  maxBytes?: number | undefined;
+}
+
+export interface PluginArchivedStickers {
+  list(input: PluginArchivedStickerListInput): Promise<PluginArchivedSticker[]>;
+  /** Copies one archived sticker into the plugin media store, like `stageMessage` does for live media. */
+  stage(input: PluginArchivedStickerStageInput): Promise<import('./media-store').StagePluginMediaResult>;
+}

@@ -39,6 +39,11 @@ export interface PluginStoredMediaFile {
 
 export interface PluginMediaStore {
   stageMessage(messageId: string, options?: StagePluginMediaOptions): Promise<StagePluginMediaResult>;
+  /** Stages bytes the plugin or host already holds under the same size, extension and hashing rules as a download. */
+  stageBuffer?(
+    media: { messageId: string; filename?: string | undefined; mimeType: string; buffer: Buffer },
+    options?: StagePluginMediaOptions
+  ): Promise<StagePluginMediaResult>;
   read(mediaId: string): Promise<PluginStoredMedia | undefined>;
   openFile?(mediaId: string): Promise<PluginStoredMediaFile | undefined>;
   delete(mediaId: string): Promise<void>;
