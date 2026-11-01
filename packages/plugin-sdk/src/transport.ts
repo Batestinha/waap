@@ -1246,6 +1246,11 @@ export interface TransportAdapter {
   getUserProfileNames(wids: string[]): Promise<WhatsAppUserProfileNames[]>;
   isKnownContact(wid: string, options?: ProviderPinnedContactOptions): Promise<boolean>;
   saveContactToAddressBook(wid: string, contactName: string): Promise<void>;
+  /**
+   * Adds (or removes) 1–30 WebP stickers to the bot account's favourite stickers,
+   * the sticker collection WhatsApp syncs to all of the account's devices (whatsmeow only).
+   */
+  setFavoriteStickers?(files: TransportFile[], favorite: boolean): Promise<{ count: number }>;
   createGroup(title: string, participantWids: string[], options?: CreateGroupOptions): Promise<CreatedGroup>;
   createCommunitySubgroupCandidate(
     title: string,

@@ -956,6 +956,38 @@ describe('PluginEventDispatcher', () => {
     }));
   });
 
+  it('lets an enabled plugin favourite stickers on the bot account and audits it', async () => {
+    const setFavoriteStickers = vi.fn(async (files: unknown[]) => ({ count: files.length }));
+    const audit = auditMock();
+    const checks = vi.fn();
+    const file = { filename: 'a.webp', mimeType: 'image/webp', buffer: Buffer.from('RIFF') };
+    const dispatcher = dispatcherFor({
+      plugins: [{
+        manifest: manifest('sticker.plugin', ['participant.change']),
+        registerHooks: (context) => ({
+          async onParticipantChange() {
+            await expect(context.accountStickers!.setFavorite({ scopeId: 'scope-1', files: [file, file], favorite: true })).resolves.toEqual({ count: 2 });
+            await expect(context.accountStickers!.setFavorite({ scopeId: 'scope-1', files: [file], favorite: false })).resolves.toEqual({ count: 1 });
+            checks();
+          }
+        })
+      }],
+      manager: managerMock({ enabled: { 'sticker.plugin': true } }),
+      actionExecutor: actionExecutorMock(),
+      audit,
+      setFavoriteStickers
+    });
+    await dispatcher.dispatchParticipantChange({
+      event: { id: 'join-3', chatId: 'group@g.us', affectedWids: ['new@c.us'], action: 'join', timestamp: new Date() },
+      botIdentityIds: []
+    });
+    expect(checks).toHaveBeenCalledTimes(1);
+    expect(setFavoriteStickers).toHaveBeenNthCalledWith(1, [file, file], true);
+    expect(setFavoriteStickers).toHaveBeenNthCalledWith(2, [file], false);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ scopeId: 'scope-1', action: 'plugin.account.stickers.favorited', targetJson: { pluginId: 'sticker.plugin' }, metadataJson: { count: 2 } }));
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.account.stickers.unfavorited', metadataJson: { count: 1 } }));
+  });
+
   it('rejects multi-document archive export outside the active plugin scope', async () => {
     const exportChatArchiveSet = vi.fn();
     const onParticipantChange = vi.fn();
@@ -1099,6 +1131,7 @@ function dispatcherFor(input: {
   exportChatArchive?: ReturnType<typeof vi.fn> | undefined;
   exportChatArchiveSet?: ReturnType<typeof vi.fn> | undefined;
   archivedStickers?: { list: ReturnType<typeof vi.fn>; download: ReturnType<typeof vi.fn> } | undefined;
+  setFavoriteStickers?: ReturnType<typeof vi.fn> | undefined;
   mediaStoreFactory?: ((pluginId: string) => unknown) | undefined;
   services?: PluginServiceRegistryProvider | undefined;
   releasePollSendReceipt?: ReturnType<typeof vi.fn> | undefined;
@@ -1140,6 +1173,7 @@ function dispatcherFor(input: {
     ...(input.exportChatArchive ? { exportChatArchive: input.exportChatArchive as never } : {}),
     ...(input.exportChatArchiveSet ? { exportChatArchiveSet: input.exportChatArchiveSet as never } : {}),
     ...(input.archivedStickers ? { archivedStickers: input.archivedStickers as never } : {}),
+    ...(input.setFavoriteStickers ? { setFavoriteStickers: input.setFavoriteStickers as never } : {}),
     ...(input.mediaStoreFactory ? { mediaStoreFactory: input.mediaStoreFactory as never } : {}),
     ...(input.services ? { services: input.services as never } : {})
   });

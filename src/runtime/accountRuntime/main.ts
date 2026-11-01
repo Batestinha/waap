@@ -1166,6 +1166,12 @@ async function main(): Promise<void> {
     getGroupInviteCode: (groupWid) => transport.getGroupInviteCode(groupWid),
     exportChatArchive: (input) => chatArchiveExporter.exportChat(input),
     exportChatArchiveSet: (input) => chatArchiveExporter.exportChatSet(input),
+    setFavoriteStickers: (files, favorite) => {
+      if (!transport.setFavoriteStickers) {
+        throw new Error('The active WhatsApp transport cannot favourite stickers.');
+      }
+      return transport.setFavoriteStickers(files, favorite);
+    },
     archivedStickers: {
       list: (input) => chatArchive.listVisibleStickerMedia(input),
       download: async (chatId, mediaId) => {

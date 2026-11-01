@@ -169,6 +169,20 @@ type SendStickerPackRequest struct {
 	QuoteRequired   bool                     `json:"quoteRequired,omitempty"`
 }
 
+type FavoriteSticker struct {
+	DataBase64 string `json:"dataBase64"`
+}
+
+type FavoriteStickersRequest struct {
+	Stickers []FavoriteSticker `json:"stickers"`
+	Favorite bool              `json:"favorite"`
+}
+
+type FavoriteStickersResponse struct {
+	Count    int  `json:"count"`
+	Favorite bool `json:"favorite"`
+}
+
 type ChatRequest struct {
 	ChatID string `json:"chatId"`
 }

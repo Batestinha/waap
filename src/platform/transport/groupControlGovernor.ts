@@ -64,6 +64,7 @@ export const TRANSPORT_GROUP_CONTROL_POLICIES = {
   getKnownChats: BYPASS,
   isKnownContact: BYPASS,
   saveContactToAddressBook: BYPASS,
+  setFavoriteStickers: BYPASS,
   getUserProfileNames: BYPASS,
   createGroup: GROUP_MUTATION,
   createCommunitySubgroupCandidate: GROUP_MUTATION,

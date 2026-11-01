@@ -129,6 +129,8 @@ import {
   observeTransportRateLimit
 } from './transportRateLimitObservation';
 
+const MAX_FAVORITE_STICKERS_PER_REQUEST = 30;
+
 interface WhatsmeowRpcAdapterOptions {
   baseUrl?: string | undefined;
   command?: string | undefined;
@@ -1131,6 +1133,20 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
 
   async saveContactToAddressBook(wid: string, contactName: string): Promise<void> {
     await this.postOk('/v1/contacts/save', { wid, contactName });
+  }
+
+  async setFavoriteStickers(files: TransportFile[], favorite: boolean): Promise<{ count: number }> {
+    if (!files.length || files.length > MAX_FAVORITE_STICKERS_PER_REQUEST) {
+      throw new Error(`Favourite 1-${MAX_FAVORITE_STICKERS_PER_REQUEST} stickers per request.`);
+    }
+    const stickers: Array<{ dataBase64: string }> = [];
+    for (const file of files) {
+      assertStickerSendable(file, { sticker: true });
+      const data = await loadTransportFileBuffer(file, { operation: 'setFavoriteStickers', maxBytes: 1 << 20 });
+      stickers.push({ dataBase64: data.toString('base64') });
+    }
+    const response = await this.request<{ count: number }>('POST', '/v1/stickers/favorites', { stickers, favorite }, 90_000);
+    return { count: response.count };
   }
 
   async setAccountDisplayName(displayName: string): Promise<void> {

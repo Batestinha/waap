@@ -1,4 +1,6 @@
 import type { PluginArchivedSticker, PluginArchivedStickers } from '../../../../packages/plugin-sdk/src/chat-archive';
+import type { TransportFile } from '../../transport/transportTypes';
+import type { PluginAccountStickers } from '../../../../packages/plugin-sdk/src/integration-plugin';
 import type { ScopeClockContext } from '../../governance/scopes/scopeClock';
 import { withScopeClockContext } from '../../governance/scopes/scopeClockContext';
 import type { Logger } from 'pino';
@@ -183,6 +185,8 @@ export interface PluginEventDispatcherDeps {
   getGroupInviteCode?: NonNullable<PluginRuntimeContext['getGroupInviteCode']> | undefined;
   exportChatArchive?: ((input: PluginChatArchiveExportInput) => Promise<ChatArchiveExportDocument>) | undefined;
   exportChatArchiveSet?: ((input: PluginChatArchiveExportInput) => Promise<ChatArchiveExportDocumentSet>) | undefined;
+  /** Host transport hook for the audited `accountStickers` plugin capability. */
+  setFavoriteStickers?: ((files: TransportFile[], favorite: boolean) => Promise<{ count: number }>) | undefined;
   /** Host archive source for the scope-checked `archivedStickers` plugin capability. */
   archivedStickers?: ArchivedStickerSource | undefined;
   ensureChatArchivePolicyForScope?: ((scopeId: string) => Promise<ChatArchivePolicy>) | undefined;
@@ -947,6 +951,27 @@ export class PluginEventDispatcher {
     return [];
   }
 
+  private accountStickersFor(
+    pluginId: string,
+    setFavoriteStickers: (files: TransportFile[], favorite: boolean) => Promise<{ count: number }>
+  ): PluginAccountStickers {
+    return {
+      setFavorite: async (input) => {
+        if (!(await this.deps.pluginManager.isEnabled(pluginId, input.scopeId))) {
+          throw new Error(`Plugin ${pluginId} is not enabled in scope ${input.scopeId}`);
+        }
+        const result = await setFavoriteStickers(input.files, input.favorite);
+        await this.deps.audit.record({
+          scopeId: input.scopeId,
+          action: input.favorite ? 'plugin.account.stickers.favorited' : 'plugin.account.stickers.unfavorited',
+          targetJson: { pluginId },
+          metadataJson: { count: result.count }
+        });
+        return result;
+      }
+    };
+  }
+
   private archivedStickersFor(pluginId: string, source: ArchivedStickerSource): PluginArchivedStickers {
     const assertScope = async (scopeId: string, chatId: string) => {
       const scopes = await this.deps.scopeResolver.resolveGroupScopes(chatId);
@@ -1099,6 +1124,7 @@ export class PluginEventDispatcher {
         }
       } : {}),
       ...(this.deps.archivedStickers ? { archivedStickers: this.archivedStickersFor(pluginId, this.deps.archivedStickers) } : {}),
+      ...(this.deps.setFavoriteStickers ? { accountStickers: this.accountStickersFor(pluginId, this.deps.setFavoriteStickers) } : {}),
       ...(this.deps.ensureChatArchivePolicyForScope ? { ensureChatArchivePolicyForScope: this.deps.ensureChatArchivePolicyForScope } : {}),
       ...(this.deps.createGroup ? { createGroup: this.deps.createGroup } : {}),
       ...(this.deps.registerManagedGroup ? { registerManagedGroup: this.deps.registerManagedGroup } : {}),
