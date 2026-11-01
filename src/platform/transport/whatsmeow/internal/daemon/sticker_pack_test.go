@@ -9,9 +9,11 @@ import (
 	"image/jpeg"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waE2E"
 )
 
 func fixture(t *testing.T, name string) []byte {
@@ -42,7 +44,7 @@ func TestStickerPackArchiveLayout(t *testing.T) {
 		t.Fatal(err)
 	}
 	digest := sha256.Sum256(input.Stickers[0].Data)
-	firstName := base64.RawURLEncoding.EncodeToString(digest[:]) + ".webp"
+	firstName := strings.ReplaceAll(base64.StdEncoding.EncodeToString(digest[:]), "/", "-") + ".webp"
 	var names []string
 	for _, file := range reader.File {
 		names = append(names, file.Name)
@@ -155,7 +157,9 @@ func TestBuildStickerPackMessageSharesOneMediaKey(t *testing.T) {
 	if pack.GetStickerPackID() != "pack-1" || pack.GetName() != "Sticker Thief" || pack.GetPublisher() != "Topo & Maré" ||
 		pack.GetDirectPath() != "/pack" || pack.GetThumbnailDirectPath() != "/thumb" || !bytes.Equal(pack.GetMediaKey(), key) ||
 		pack.GetTrayIconFileName() != "pack-1.webp" || len(pack.GetStickers()) != 3 || pack.GetStickerPackSize() != pack.GetFileLength() ||
-		pack.GetThumbnailWidth() != 252 || pack.GetThumbnailHeight() != 252 {
+		pack.GetThumbnailWidth() != 252 || pack.GetThumbnailHeight() != 252 ||
+		pack.GetStickerPackOrigin() != waE2E.StickerPackMessage_USER_CREATED || pack.StickerPackOrigin == nil ||
+		pack.GetImageDataHash() == "" || pack.GetStickers()[0].GetEmojis()[0] != "🙂" {
 		t.Fatalf("unexpected sticker pack message %+v", pack)
 	}
 }
