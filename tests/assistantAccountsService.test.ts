@@ -8,7 +8,7 @@ const url = process.env.ASSISTANT_ACCOUNTS_TEST_DATABASE_URL;
 const config = { SECRET_ENCRYPTION_KEY: 'test-key-test-key-test-key-test-key-00' } as AppConfig;
 
 describe.skipIf(!url)('AssistantAccountsService', () => {
-  const db = new PrismaClient({ datasourceUrl: url });
+  const db = new PrismaClient({ datasourceUrl: url ?? '' });
   const service = new AssistantAccountsService(db, config);
   const add = (label: string, extra: Record<string, unknown> = {}) =>
     service.create({ label, provider: 'openai', accessType: 'api', apiKey: `sk-${label}`, ...extra });

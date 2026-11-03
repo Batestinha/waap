@@ -15,6 +15,7 @@ import { CSS } from '@dnd-kit/utilities';
 import { Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, Drawer, Empty, Input, InputNumber, Radio, Select, Space, Statistic, Switch, Tag, Tooltip, Typography } from 'antd';
 import { Copy, ExternalLink, Eye, EyeOff, GripVertical, History, Play, Plus, RefreshCw, Search, Settings, ShieldAlert, Trash2, Upload } from 'lucide-react';
 import { AssistantAccountsPanel } from './AssistantAccountsPanel';
+import { StickerGalleryPanel } from './StickerGalleryPanel';
 import { useOptionalPageData } from '../app/hooks';
 import { ApiError, api, errorMessage, runOperatorAction, withQueryParams } from '../api/client';
 import { createLatestAsyncQueue, createStructuralMutationBarrier } from '../app/latestAsyncQueue';
@@ -394,6 +395,16 @@ registerOperatorControlBuilder('official.send-group-history.prepare-history.v1',
     refreshKey={props.refreshKey}
     onAuthLost={props.onAuthLost}
     onChanged={props.onChanged}
+    onConfigSaved={props.onConfigSaved}
+  />
+));
+
+registerOperatorControlBuilder('official.sticker-thief.gallery.v1', (props) => (
+  <StickerGalleryPanel
+    config={props.config}
+    scopeId={builderContextValue(props.context, 'scopeId')}
+    runtimeBindingId={builderContextValue(props.context, 'runtimeBindingId')}
+    refreshKey={props.refreshKey}
     onConfigSaved={props.onConfigSaved}
   />
 ));

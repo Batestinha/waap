@@ -39,7 +39,9 @@ import { createServer, defaultRuntimeStatus, type RuntimeAdminActionRegistry, ty
 import {
   createSingleFlightRuntimeReadinessReconciler,
   runtimeReadinessIdentityIsCurrent,
-  runtimeStatusSnapshot
+  runtimeStatusSnapshot,
+  appStateRecoveryFromStatus,
+  WATCHED_APP_STATE_COLLECTIONS
 } from './runtimeStatusSnapshot';
 import { executeCommunitySubgroupLinkProbeAction } from './communitySubgroupLinkProbeAction';
 import { executeCommunitySubgroupLinkRearmAction } from './communitySubgroupLinkRearmAction';
@@ -1281,6 +1283,12 @@ async function main(): Promise<void> {
       pluginRuntime: activePluginRuntime.snapshot(),
       refreshPrimaryProvider: () => refreshPrimaryTransportProviderFromDb('status'),
       getTransportStatus: async () => transport.getTransportStatus?.(),
+      getAppStateRecovery: async () => {
+        if (!transport.getAppStateStatus) return [];
+        const recoveries = await Promise.all(WATCHED_APP_STATE_COLLECTIONS.map(async (collection) =>
+          appStateRecoveryFromStatus(await transport.getAppStateStatus!(collection))));
+        return recoveries.filter((recovery): recovery is NonNullable<typeof recovery> => Boolean(recovery));
+      },
       reconcileReadiness: (status) => reconcileRuntimeReadinessFromTransportStatus(status, 'status'),
       onBackgroundError: (phase, error) => {
         logger.warn({ phase, error: describeRuntimeError(error) }, 'Runtime status background reconciliation failed');

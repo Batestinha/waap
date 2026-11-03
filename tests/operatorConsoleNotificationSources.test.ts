@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { operatorNotificationSnapshot } from '../src/platform/operatorConsole/overviewService';
+import { APP_STATE_RECOVERY_NOTICE_MS, operatorNotificationSnapshot } from '../src/platform/operatorConsole/overviewService';
 
 describe('notification source snapshots', () => {
   it('reports stalled assistant preparation as its own runtime incident', async () => {
@@ -45,6 +45,36 @@ describe('notification source snapshots', () => {
     expect(snapshot.incidents).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'runtime-bridge:bot-a', severity: 'warning' })]));
     expect(snapshot.completeDomains).not.toContain('whatsapp');
     expect(snapshot.completeDomains).not.toContain('plugins');
+  });
+
+  it('raises a WhatsApp notice once an app state repair has waited on the phone long enough', async () => {
+    const snapshotWith = async (requestedAt: string, pending = true) => operatorNotificationSnapshot({
+      accountRuntimes: {
+        launcherState: async () => ({ accounts: [{ whatsAppAccountId: 'account-a', displayName: 'Magnélson', providerLinks: [] }], launcher: {}, runtimes: [{
+          runtimeBindingId: 'bot-a', whatsAppAccountId: 'account-a', envFile: '.env.a', whatsAppSessionId: 'session-a',
+          runtimeBindingDisplayName: 'Sticker bot', bot: { running: true }, settings: {}, whatsappSession: {}
+        }] }),
+        whatsappConnectionStatus: async () => ({
+          bridge: { healthReachable: true, bridgeActionAvailability: 'available' },
+          runtimeStatus: { whatsappReady: true, state: 'ready', transport: {}, appStateRecovery: [
+            { collection: 'regular_low', requestedAt, completedAt: null, error: null, pending }
+          ] }
+        })
+      } as never,
+      operations: {
+        databaseStatus: async () => ({ ok: true, connected: true, migrated: true }),
+        pluginStoreOverview: async () => ({ plugins: [] })
+      } as never
+    });
+    const old = new Date(Date.now() - APP_STATE_RECOVERY_NOTICE_MS - 60_000).toISOString();
+    const incident = (await snapshotWith(old)).incidents.find((candidate) => candidate.id === 'app-state-recovery-bot-a-regular_low');
+    expect(incident).toMatchObject({ domain: 'whatsapp', severity: 'warning', title: 'WhatsApp needs the phone' });
+    expect(incident?.detail).toContain('favourite stickers');
+    expect(incident?.detail).toContain('open this account in WhatsApp on the phone');
+    expect(incident?.detail).toContain('Magnélson');
+    const recent = new Date(Date.now() - 5 * 60_000).toISOString();
+    expect((await snapshotWith(recent)).incidents.map((candidate) => candidate.id)).not.toContain('app-state-recovery-bot-a-regular_low');
+    expect((await snapshotWith(old, false)).incidents.map((candidate) => candidate.id)).not.toContain('app-state-recovery-bot-a-regular_low');
   });
 
   it('uses the running bot snapshot for skipped plugin warnings', async () => {

@@ -160,23 +160,7 @@ class ScopedPluginMediaStore implements PluginMediaStore {
   }
 
   async read(mediaId: string): Promise<PluginStoredMedia | undefined> {
-    const safeMediaId = assertSafeMediaId(mediaId);
-    try {
-      const [rawMeta, buffer] = await Promise.all([
-        readFile(this.metaPath(safeMediaId), 'utf8'),
-        readFile(this.dataPath(safeMediaId))
-      ]);
-      const media = JSON.parse(rawMeta) as PluginStagedMedia;
-      if (media.pluginId !== this.input.pluginId || media.id !== safeMediaId) {
-        return undefined;
-      }
-      return { media, buffer };
-    } catch (error) {
-      if (isMissingFileError(error)) {
-        return undefined;
-      }
-      throw error;
-    }
+    return readPluginStoredMedia({ rootDir: this.input.rootDir, pluginId: this.input.pluginId, mediaId });
   }
 
   async openFile(mediaId: string): Promise<PluginStoredMediaFile | undefined> {
@@ -215,6 +199,28 @@ class ScopedPluginMediaStore implements PluginMediaStore {
 
   private metaPath(mediaId: string): string {
     return path.join(this.pluginDir(), `${mediaId}.json`);
+  }
+}
+
+/** Reads one staged file without a transport, for hosts that only display plugin media (the operator console). */
+export async function readPluginStoredMedia(input: { rootDir: string; pluginId: string; mediaId: string }): Promise<PluginStoredMedia | undefined> {
+  const safeMediaId = assertSafeMediaId(input.mediaId);
+  const dir = path.join(input.rootDir, 'plugin-staging', sanitizePathSegment(input.pluginId));
+  try {
+    const [rawMeta, buffer] = await Promise.all([
+      readFile(path.join(dir, `${safeMediaId}.json`), 'utf8'),
+      readFile(path.join(dir, `${safeMediaId}.bin`))
+    ]);
+    const media = JSON.parse(rawMeta) as PluginStagedMedia;
+    if (media.pluginId !== input.pluginId || media.id !== safeMediaId) {
+      return undefined;
+    }
+    return { media, buffer };
+  } catch (error) {
+    if (isMissingFileError(error)) {
+      return undefined;
+    }
+    throw error;
   }
 }
 

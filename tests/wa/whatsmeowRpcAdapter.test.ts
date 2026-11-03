@@ -1845,6 +1845,14 @@ describe('WhatsmeowRpcAdapter', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
+  it('reads one app state collection status from the daemon', async () => {
+    const status = { collection: 'regular_low', version: 58, hasHash: true, recoveryRequestedAt: '2026-11-03T17:00:00.000Z', recoveryRequestId: 'req-1' };
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse(status));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    await expect(adapter.getAppStateStatus('regular_low')).resolves.toEqual(status);
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/app-state/status?collection=regular_low', expect.objectContaining({ method: 'GET' }));
+  });
+
   it('rejects empty, oversized, unnamed or non-WebP sticker packs before any RPC call', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ messageId: 'must-not-send' }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });

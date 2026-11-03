@@ -1,6 +1,6 @@
 import type { PluginRuntimeActivationSnapshot } from '../../platform/pluginRuntime/runtime/pluginRuntimeActivationSession';
-import type { TransportStatusSnapshot } from '../../platform/transport/transportTypes';
-import type { RuntimeStatus } from './httpServer';
+import type { TransportAppStateStatus, TransportStatusSnapshot } from '../../platform/transport/transportTypes';
+import type { RuntimeAppStateRecovery, RuntimeStatus } from './httpServer';
 
 export type RuntimeStatusBackgroundPhase = 'primary-provider-refresh' | 'readiness-reconciliation';
 
@@ -40,6 +40,8 @@ export async function runtimeStatusSnapshot(input: {
   pluginRuntime: PluginRuntimeActivationSnapshot;
   refreshPrimaryProvider(): Promise<unknown>;
   getTransportStatus(): Promise<TransportStatusSnapshot | undefined>;
+  /** App state repairs waiting on the phone; failures hide the field instead of failing the status. */
+  getAppStateRecovery?: (() => Promise<RuntimeAppStateRecovery[]>) | undefined;
   reconcileReadiness(status: TransportStatusSnapshot): Promise<void>;
   onBackgroundError(phase: RuntimeStatusBackgroundPhase, error: unknown): void;
 }): Promise<RuntimeStatus> {
@@ -56,10 +58,31 @@ export async function runtimeStatusSnapshot(input: {
       input.onBackgroundError
     );
   }
+  const appStateRecovery = transportStatus && input.getAppStateRecovery
+    ? await input.getAppStateRecovery().catch(() => undefined)
+    : undefined;
   return {
     ...input.current,
     pluginRuntime: input.pluginRuntime,
-    ...(transportStatus ? { transport: transportStatus } : {})
+    ...(transportStatus ? { transport: transportStatus } : {}),
+    ...(appStateRecovery?.length ? { appStateRecovery } : {})
+  };
+}
+
+/** The collection whatsmeow writes for favourite stickers; the only one the runtime watches today. */
+export const WATCHED_APP_STATE_COLLECTIONS = ['regular_low'] as const;
+
+/** Reduces a transport collection status to the repair the console cares about, or nothing when none was requested. */
+export function appStateRecoveryFromStatus(status: TransportAppStateStatus): RuntimeAppStateRecovery | undefined {
+  if (!status.recoveryRequestedAt) return undefined;
+  const requested = Date.parse(status.recoveryRequestedAt);
+  const completed = status.recoveryCompletedAt ? Date.parse(status.recoveryCompletedAt) : Number.NaN;
+  return {
+    collection: status.collection,
+    requestedAt: status.recoveryRequestedAt,
+    completedAt: status.recoveryCompletedAt ?? null,
+    error: status.recoveryError ?? null,
+    pending: !(Number.isFinite(completed) && completed >= requested)
   };
 }
 

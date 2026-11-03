@@ -84,6 +84,7 @@ import type {
   SendTextOptions,
   StickerPackInput,
   TransportAdapter,
+  TransportAppStateStatus,
   TransportEventHandlers,
   TransportFile,
   TransportMessageObservation,
@@ -148,6 +149,7 @@ const MESSAGE_HANDLER_DEADLINE_MS = 180_000;
 const MAX_ARCHIVE_SHADOW_MUTATION_BATCH = 1000;
 const MEDIA_FILE_DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 const WHATSMEOW_HEALTH_REQUEST_TIMEOUT_MS = 2_000;
+const WHATSMEOW_APP_STATE_STATUS_TIMEOUT_MS = 5_000;
 export const WHATSMEOW_GROUP_READ_REQUEST_TIMEOUT_MS = 5_000;
 
 interface HealthResponse {
@@ -1147,6 +1149,12 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     }
     const response = await this.request<{ count: number }>('POST', '/v1/stickers/favorites', { stickers, favorite }, 90_000);
     return { count: response.count };
+  }
+
+  async getAppStateStatus(collection: string): Promise<TransportAppStateStatus> {
+    return this.request<TransportAppStateStatus>(
+      'GET', `/v1/app-state/status?collection=${encodeURIComponent(collection)}`, undefined, WHATSMEOW_APP_STATE_STATUS_TIMEOUT_MS
+    );
   }
 
   async setAccountDisplayName(displayName: string): Promise<void> {

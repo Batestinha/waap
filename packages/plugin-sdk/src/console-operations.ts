@@ -4,6 +4,7 @@ import type { PluginDatabaseRegistry } from './database';
 import type { ChatArchivePolicy } from './archive-policy';
 import type { ChatArchiveExportDocumentSet, PluginChatArchiveExportInput } from './chat-archive';
 import { PLUGIN_EXTERNAL_ACTION_ID_PATTERN } from './external-actions';
+import type { PluginStoredMedia } from './media-store';
 
 export const pluginConsoleOperationDeclarationSchema = z.object({
   operationId: z.string().regex(PLUGIN_EXTERNAL_ACTION_ID_PATTERN),
@@ -71,6 +72,11 @@ export interface PluginConsoleArchive {
   exportChatSet(input: Omit<PluginChatArchiveExportInput, 'actorWid' | 'skipAuthorization'>): Promise<ChatArchiveExportDocumentSet>;
 }
 
+/** Core API 0.3.21: media the plugin staged in its own media store, readable from console operations. */
+export interface PluginConsoleMediaStore {
+  read(mediaId: string): Promise<PluginStoredMedia | undefined>;
+}
+
 /** Server-side capabilities, bound by the host to one account, plugin and invocation. */
 export interface PluginConsoleContext {
   readonly pluginId: string;
@@ -87,6 +93,8 @@ export interface PluginConsoleContext {
     descendants(scopeId: string): Promise<string[]>;
   };
   archive?: PluginConsoleArchive | undefined;
+  /** Core API 0.3.21: read-only access to the plugin's own staged media (for example sticker previews). */
+  mediaStore?: PluginConsoleMediaStore | undefined;
   configuration: {
     enabled(scopeId: string): Promise<boolean>;
     resolve(scopeId: string): Promise<Record<string, unknown>>;

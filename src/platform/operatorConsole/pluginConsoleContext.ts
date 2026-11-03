@@ -1,7 +1,7 @@
 import type { PrismaClient, Prisma } from '@prisma/client';
 import type { PluginManifest } from '../pluginRuntime/manifest';
 import type { PluginManager } from '../pluginRuntime/manager/pluginManager';
-import type { PluginConsoleContext, PluginConsoleOperationDeclaration } from '../../../packages/plugin-sdk/src/console-operations';
+import type { PluginConsoleContext, PluginConsoleMediaStore, PluginConsoleOperationDeclaration } from '../../../packages/plugin-sdk/src/console-operations';
 import type { PluginDatabaseRegistry } from '../../../packages/plugin-sdk/src/database';
 import { createPluginDatabaseRegistry, pluginDatabaseDirectory } from '../pluginRuntime/runtime/pluginDatabase';
 import { ScopeClockService, bindScopeClockDefaults, preserveStoredScopeClockDefaults } from '../governance/scopes/scopeClock';
@@ -18,6 +18,7 @@ export function createPluginConsoleContext(input: {
   publicOrigin: string;
   manager: Pick<PluginManager, 'resolveConfig' | 'configure' | 'isEnabled'>;
   archive?: PluginConsoleArchiveDependencies | undefined;
+  mediaStore?: PluginConsoleMediaStore | undefined;
   localeFor(scopeId: string): Promise<string>;
   executeRuntimeAction: PluginConsoleContext['executeRuntimeAction'];
   actorWid(): string;
@@ -53,6 +54,7 @@ export function createPluginConsoleContext(input: {
     scopes,
     ...(input.archive ? { archive: createPluginConsoleArchive({ ...input.archive,
       assertOperator, assertMutation, actorWid: input.actorWid, scopes, groups }) } : {}),
+    ...(input.mediaStore ? { mediaStore: input.mediaStore } : {}),
     assertScope,
     localeFor: async scopeId => { await assertScope(scopeId); return input.localeFor(scopeId); },
     clockFor: async scopeId => { await assertScope(scopeId); return clock.clockFor(scopeId); },

@@ -164,7 +164,15 @@ function isBotRuntimeConnectionStatus(value: unknown): value is BotRuntimeConnec
     typeof value.whatsappReady === 'boolean' &&
     ['starting', 'ready', 'disconnected', 'failed'].includes(String(value.state)) &&
     (value.pluginRuntime === undefined || isPluginRuntimeActivationSnapshot(value.pluginRuntime)) &&
-    (value.qrCode === undefined || isRuntimeQrCodeStatus(value.qrCode));
+    (value.qrCode === undefined || isRuntimeQrCodeStatus(value.qrCode)) &&
+    (value.appStateRecovery === undefined || isAppStateRecoveryList(value.appStateRecovery));
+}
+
+function isAppStateRecoveryList(value: unknown): boolean {
+  return Array.isArray(value) && value.every((entry) => isRecord(entry) &&
+    typeof entry.collection === 'string' && typeof entry.requestedAt === 'string' &&
+    (entry.completedAt === null || typeof entry.completedAt === 'string') &&
+    (entry.error === null || typeof entry.error === 'string') && typeof entry.pending === 'boolean');
 }
 
 function isPluginRuntimeActivationSnapshot(value: unknown): boolean {

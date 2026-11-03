@@ -95,6 +95,18 @@ export interface RuntimeStatus {
   lastReadyAt?: string | undefined;
   lastDisconnectedAt?: string | undefined;
   lastError?: string | undefined;
+  /** App state collections whose repair was requested from the primary phone (whatsmeow). */
+  appStateRecovery?: RuntimeAppStateRecovery[] | undefined;
+}
+
+/** A WhatsApp app state collection the transport asked the primary phone to repair. */
+export interface RuntimeAppStateRecovery {
+  collection: string;
+  requestedAt: string;
+  completedAt: string | null;
+  error: string | null;
+  /** True while the phone has not answered the latest request. */
+  pending: boolean;
 }
 
 export interface RuntimePairingCodeStatus {
