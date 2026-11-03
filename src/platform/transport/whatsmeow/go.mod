@@ -7,8 +7,6 @@ toolchain go1.26.4
 require (
 	github.com/lib/pq v1.10.9
 	go.mau.fi/whatsmeow v0.0.0-20260713112832-d8960d9575d2
-	golang.org/x/image v0.43.0
-	google.golang.org/protobuf v1.36.11
 )
 
 require (
@@ -26,10 +24,12 @@ require (
 	go.mau.fi/util v0.9.10 // indirect
 	golang.org/x/crypto v0.53.0 // indirect
 	golang.org/x/exp v0.0.0-20260611194520-c48552f49976 // indirect
+	golang.org/x/image v0.43.0 // indirect
 	golang.org/x/net v0.56.0 // indirect
 	golang.org/x/sync v0.21.0 // indirect
 	golang.org/x/sys v0.46.0 // indirect
 	golang.org/x/text v0.38.0 // indirect
+	google.golang.org/protobuf v1.36.11 // indirect
 )
 
 replace go.mau.fi/whatsmeow => ./internal/third_party/whatsmeow
