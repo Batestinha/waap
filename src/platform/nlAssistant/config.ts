@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { validateValueTemplate, type ValueTemplateDefinition } from '../templates/conditionalTemplate';
-export const ASSISTANT_MODEL_PROVIDERS = ['deterministic', 'openai', 'anthropic', 'google', 'openrouter', 'ollama'] as const;
+/** Whether a scope may send requests to the shared account list at all. */
+export const ASSISTANT_MODEL_PROVIDERS = ['deterministic', 'accounts'] as const;
 export type AssistantModelProvider = typeof ASSISTANT_MODEL_PROVIDERS[number];
 
 export const ASSISTANT_MESSAGE_TEMPLATE_TOKENS = [
@@ -67,11 +68,14 @@ export const assistantConfigSchema = z.object({
     text: assistantMessageTemplateSchema(1000).default('')
   }).default({}),
   model: z.object({
-    provider: z.enum(ASSISTANT_MODEL_PROVIDERS).default('deterministic'),
+    // Stored scopes may still name a single provider from before the account list.
+    provider: z.preprocess(
+      (value) => (typeof value === 'string' && value !== 'deterministic' ? 'accounts' : value),
+      z.enum(ASSISTANT_MODEL_PROVIDERS).default('deterministic')
+    ),
     reasoningEffort: z.enum(['minimal', 'low', 'medium', 'high']).default('medium'),
     // Worker leases last five minutes; leave headroom for tool calls and saving.
-    turnTimeoutSeconds: z.number().int().min(1).max(180).default(45),
-    endpoint: z.string().url().or(z.literal('')).default('')
+    turnTimeoutSeconds: z.number().int().min(1).max(180).default(45)
   }).default({}),
   maxQuestionLength: z.number().int().positive().max(4000).default(800),
   maxWorkflowTurns: z.number().int().min(1).max(128).default(32),

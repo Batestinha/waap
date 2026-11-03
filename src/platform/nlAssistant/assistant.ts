@@ -99,14 +99,14 @@ export async function runAssistant(input: AssistantRunInput): Promise<AssistantR
         const reason = new Error('Assistant model turn timed out');
         rejectTimeout?.(reason);
         controller.abort(reason);
-      }, input.modelTurnTimeoutMs ?? input.config.model.turnTimeoutSeconds * 1000);
+      }, input.modelTurnTimeoutMs ?? model.turnBudgetMs ?? input.config.model.turnTimeoutSeconds * 1000);
       let rawTurn: unknown;
       const startedAt = Date.now();
       let providerMetadata: { requestId?: string | undefined; httpStatus?: number } = {};
       const diagnosticContext = { ...input.diagnostics, stage: 'model_turn', turn: history.length + 1,
         provider: input.config.model.provider, reasoningEffort: input.config.model.reasoningEffort,
         model: 'model' in model && typeof model.model === 'string' ? model.model : undefined,
-        timeoutMs: input.modelTurnTimeoutMs ?? input.config.model.turnTimeoutSeconds * 1000 };
+        timeoutMs: input.modelTurnTimeoutMs ?? model.turnBudgetMs ?? input.config.model.turnTimeoutSeconds * 1000 };
       try {
         rawTurn = await Promise.race([model.decide({
         question: input.question,

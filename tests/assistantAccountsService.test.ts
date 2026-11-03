@@ -1,0 +1,81 @@
+import { PrismaClient } from '@prisma/client';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { AssistantAccountsService } from '../src/platform/operatorConsole/assistantAccountsService';
+import type { AppConfig } from '../src/platform/config/runtimeConfig';
+
+// Needs a migrated scratch database: ASSISTANT_ACCOUNTS_TEST_DATABASE_URL=postgresql://...
+const url = process.env.ASSISTANT_ACCOUNTS_TEST_DATABASE_URL;
+const config = { SECRET_ENCRYPTION_KEY: 'test-key-test-key-test-key-test-key-00' } as AppConfig;
+
+describe.skipIf(!url)('AssistantAccountsService', () => {
+  const db = new PrismaClient({ datasourceUrl: url });
+  const service = new AssistantAccountsService(db, config);
+  const add = (label: string, extra: Record<string, unknown> = {}) =>
+    service.create({ label, provider: 'openai', accessType: 'api', apiKey: `sk-${label}`, ...extra });
+
+  beforeEach(async () => { await db.assistantModelAccount.deleteMany(); });
+  afterAll(async () => { await db.$disconnect(); });
+
+  it('holds more accounts than any fixed list, in the order they were added', async () => {
+    for (let index = 0; index < 25; index += 1) await add(`a${index}`);
+    const { accounts } = await service.list();
+    expect(accounts).toHaveLength(25);
+    expect(accounts.map((account) => account.position)).toEqual([...Array(25).keys()]);
+  });
+
+  it('never returns or stores a key in clear text', async () => {
+    const created = await add('secret');
+    expect(JSON.stringify(created)).not.toContain('sk-secret');
+    expect(created.credentialConfigured).toBe(true);
+    expect(JSON.stringify(await service.list())).not.toContain('sk-secret');
+    const row = await db.assistantModelAccount.findUniqueOrThrow({ where: { id: created.id } });
+    expect(row.encryptedCredential).not.toContain('sk-secret');
+    expect(JSON.stringify(await db.auditLog.findMany())).not.toContain('sk-secret');
+  });
+
+  it('reorders, and refuses a list that is stale', async () => {
+    const [a, b, c] = [await add('a'), await add('b'), await add('c')];
+    await service.reorder({ accountIds: [c.id, a.id, b.id] });
+    expect((await service.list()).accounts.map((account) => account.label)).toEqual(['c', 'a', 'b']);
+    await expect(service.reorder({ accountIds: [a.id, b.id] })).rejects.toMatchObject({ statusCode: 409 });
+    await expect(service.reorder({ accountIds: [a.id, a.id, b.id] })).rejects.toMatchObject({ statusCode: 409 });
+  });
+
+  it('keeps concurrent adds and reorders consistent', async () => {
+    const [a, b] = [await add('a'), await add('b')];
+    await Promise.allSettled([add('c'), service.reorder({ accountIds: [b.id, a.id] }), add('d')]);
+    const positions = (await service.list()).accounts.map((account) => account.position);
+    expect(new Set(positions).size).toBe(positions.length);
+  });
+
+  it('activates, deactivates and removes, closing the gap and deleting the credential', async () => {
+    const [a, b, c] = [await add('a'), await add('b'), await add('c')];
+    expect((await service.update(b.id, { enabled: false })).enabled).toBe(false);
+    expect((await service.update(b.id, { enabled: true })).enabled).toBe(true);
+    await service.remove(b.id);
+    expect(await db.assistantModelAccount.findUnique({ where: { id: b.id } })).toBeNull();
+    expect((await service.list()).accounts.map((account) => [account.id, account.position])).toEqual([[a.id, 0], [c.id, 1]]);
+    await expect(service.remove(b.id)).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it('clears an old penalty when the key is replaced', async () => {
+    const a = await add('a');
+    await db.assistantModelAccount.update({ where: { id: a.id }, data: { health: 'needs_sign_in', lastErrorCode: 'http_401', consecutiveFailures: 3 } });
+    expect(await service.update(a.id, { apiKey: 'sk-new' })).toMatchObject({ health: 'untested', lastErrorCode: null });
+  });
+
+  it('validates what each access type may hold', async () => {
+    await expect(service.create({ label: 'x', provider: 'openai', accessType: 'api' })).rejects.toThrow();
+    await expect(service.create({ label: 'x', provider: 'google', accessType: 'subscription' })).rejects.toThrow();
+    await expect(service.create({ label: 'x', provider: 'openai', accessType: 'subscription', apiKey: 'k' })).rejects.toThrow();
+    const subscription = await service.create({ label: 'sub', provider: 'anthropic', accessType: 'subscription' });
+    expect(subscription).toMatchObject({ credentialConfigured: false, accessType: 'subscription' });
+    await expect(service.update(subscription.id, { apiKey: 'k' })).rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  it('records a test failure without exposing the provider body', async () => {
+    const a = await add('a', { endpoint: 'http://127.0.0.1:9/none' });
+    const result = await service.test(a.id);
+    expect(result).toMatchObject({ ok: false, error: 'network', account: { health: 'cooling_down' } });
+  });
+});

@@ -97,6 +97,8 @@ services:
     cpus: 1.0
     environment:
       HOME: /app/tmp
+      ASSISTANT_SUBSCRIPTION_URL: http://wabp-assistant-subscription:8787
+      ASSISTANT_SUBSCRIPTION_TOKEN_FILE: /run/piwigo-wabp/assistant-subscription-token
       # Leave room for the WhatsApp sync working set within the 1536 MiB cgroup;
       # bound V8 and promptly return freed native allocations with jemalloc.
       NODE_OPTIONS: "--max-old-space-size=768 --max-semi-space-size=8"
@@ -125,6 +127,8 @@ services:
       - no-new-privileges:true
     environment:
       HOME: /app/tmp
+      ASSISTANT_SUBSCRIPTION_URL: http://wabp-assistant-subscription:8787
+      ASSISTANT_SUBSCRIPTION_TOKEN_FILE: /run/piwigo-wabp/assistant-subscription-token
       # Keep both V8 generations below the container ceiling so Prisma, native
       # buffers, and response serialization retain deterministic headroom.
       NODE_OPTIONS: "--max-old-space-size=192 --max-semi-space-size=8"
@@ -179,6 +183,8 @@ services:
     cpus: 0.5
     environment:
       HOME: /app/tmp
+      ASSISTANT_SUBSCRIPTION_URL: http://wabp-assistant-subscription:8787
+      ASSISTANT_SUBSCRIPTION_TOKEN_FILE: /run/piwigo-wabp/assistant-subscription-token
       PIWIGO_WABP_CONFIG_DIR: /run/piwigo-wabp
 
   backup:

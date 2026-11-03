@@ -1,0 +1,9 @@
+#!/bin/sh
+# Stand-in for util-linux script: prints a login prompt, then saves credentials once given a code.
+echo "Open https://claude.ai/oauth/x?state=1 and paste the code"
+echo "Bad host https://evil.example/phish"
+read code
+mkdir -p "$HOME/.claude"
+echo '{"oauthAccount":{"emailAddress":"a@example.com"}}' > "$HOME/.claude.json"
+echo "{\"claudeAiOauth\":{\"refreshToken\":\"$code\",\"subscriptionType\":\"max\"}}" > "$HOME/.claude/.credentials.json"
+sleep 30

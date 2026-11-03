@@ -1,3 +1,4 @@
+export * from './accounts';
 export * from './assistant';
 export * from './ambientContext';
 export * from './audit';

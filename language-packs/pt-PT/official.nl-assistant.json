@@ -45,7 +45,7 @@
   "official.nl-assistant.help.command.quota.example": "/assistant quota @pessoa daily=20 monthly=500",
   "official.nl-assistant.enabled": "O modo de linguagem natural do assistente está ativado para este âmbito.",
   "official.nl-assistant.disabled": "O modo de linguagem natural do assistente está desativado para este âmbito.",
-  "official.nl-assistant.status": "Assistente ativo={enabled}, gatilhosGrupo={respondToMentions}, requerConfirmação={requireConfirmation}, permiteExecuçãoDeComandos={allowCommandExecution}, fornecedor={provider}, endpoint={endpoint}.",
+  "official.nl-assistant.status": "Assistente ativo={enabled}, gatilhosGrupo={respondToMentions}, requerConfirmação={requireConfirmation}, permiteExecuçãoDeComandos={allowCommandExecution}, fornecedor={provider}, accounts={accounts}.",
   "official.nl-assistant.updated": "Definição do assistente atualizada.",
   "official.nl-assistant.quotaUpdated": "Substituição de quota do assistente atualizada.",
   "official.nl-assistant.quotaCleared": "Substituição de quota do assistente limpa.",

@@ -1,0 +1,5 @@
+#!/bin/sh
+printf '%s\n' "$@" > "$FAKE_LOG/codex.args"; cat > "$FAKE_LOG/codex.stdin"
+if [ "$1" = login ]; then exit 1; fi
+while [ $# -gt 0 ]; do [ "$1" = --output-last-message ] && out="$2"; shift; done
+echo '{"kind":"final","text":"codex"}' > "$out"

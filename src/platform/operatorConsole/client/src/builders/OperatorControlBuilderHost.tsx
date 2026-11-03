@@ -14,6 +14,7 @@ import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, v
 import { CSS } from '@dnd-kit/utilities';
 import { Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, Drawer, Empty, Input, InputNumber, Radio, Select, Space, Statistic, Switch, Tag, Tooltip, Typography } from 'antd';
 import { Copy, ExternalLink, Eye, EyeOff, GripVertical, History, Play, Plus, RefreshCw, Search, Settings, ShieldAlert, Trash2, Upload } from 'lucide-react';
+import { AssistantAccountsPanel } from './AssistantAccountsPanel';
 import { useOptionalPageData } from '../app/hooks';
 import { ApiError, api, errorMessage, runOperatorAction, withQueryParams } from '../api/client';
 import { createLatestAsyncQueue, createStructuralMutationBarrier } from '../app/latestAsyncQueue';
@@ -397,8 +398,8 @@ registerOperatorControlBuilder('official.send-group-history.prepare-history.v1',
   />
 ));
 
-registerOperatorControlBuilder('official.nl-assistant.model-provider-test.v1', (props) => (
-  <NlAssistantProviderPanel
+registerOperatorControlBuilder('official.nl-assistant.accounts.v1', (props) => (
+  <AssistantAccountsPanel
     context={props.context}
     control={props.control}
     controls={props.controls}
@@ -1295,109 +1296,6 @@ function operatorControlBuilderKey(builderId: string, context: JsonRecord): stri
     builderContextValue(context, 'scopeId'),
     builderContextValue(context, 'pluginId')
   ].join(':');
-}
-
-function NlAssistantProviderPanel(props: {
-  context: JsonRecord;
-  control: ControlValueResponse;
-  controls: ControlValueResponse[];
-  onChanged: () => void;
-}): ReactElement {
-  const { message } = App.useApp();
-  const providerControl = controlById(props.controls, 'plugin.official.nl-assistant.model.provider');
-  const endpointControl = controlById(props.controls, 'plugin.official.nl-assistant.model.endpoint');
-  const [credentialsOpen, setCredentialsOpen] = useState(false);
-  const [provider, setProvider] = useState(() => stringValue(providerControl?.effectiveValue, 'deterministic'));
-  const [savingProvider, setSavingProvider] = useState(false);
-  const endpoint = stringValue(endpointControl?.effectiveValue);
-  const credentialControl = controlById(props.controls, `botSetting.modelCredentials.${provider}.apiKey`);
-  const credentialControls = props.controls.filter((control) => control.descriptor.domain === 'model-providers');
-  const credentialStatus = provider === 'deterministic'
-    ? 'not required'
-    : secretConfigured(credentialControl)
-      ? 'configured'
-      : 'missing';
-  const providerOptions = providerControl?.descriptor.schema.enum ?? [];
-
-  useEffect(() => {
-    setProvider(stringValue(providerControl?.effectiveValue, 'deterministic'));
-  }, [providerControl?.effectiveValue]);
-
-  const saveProvider = async (nextProvider: string) => {
-    if (!providerControl || savingProvider) {
-      return;
-    }
-    const previous = provider;
-    setProvider(nextProvider);
-    setSavingProvider(true);
-    try {
-      await api(`/api/v1/operator-console/controls/${encodeURIComponent(providerControl.descriptor.id)}`, {
-        method: 'PATCH',
-        bodyJson: {
-          value: nextProvider,
-          ...(builderContextValue(props.context, 'runtimeBindingId') ? { runtimeBindingId: builderContextValue(props.context, 'runtimeBindingId') } : {}),
-          ...(builderContextValue(props.context, 'scopeId') ? { scopeId: builderContextValue(props.context, 'scopeId') } : {})
-        }
-      });
-      message.success('Saved model provider.');
-      props.onChanged();
-    } catch (error) {
-      setProvider(previous);
-      message.error(errorMessage(error));
-    } finally {
-      setSavingProvider(false);
-    }
-  };
-
-  const testProvider = async () => {
-    try {
-      const result = await api<JsonRecord>(builderEndpoint(props.control, 'test'), {
-        method: 'POST',
-        bodyJson: { provider, ...(endpoint ? { endpoint } : {}) }
-      });
-      message[result.ok === true ? 'success' : 'error'](result.ok === true ? 'Provider test succeeded.' : stringValue(result.error, 'Provider test failed.'));
-    } catch (error) {
-      message.error(errorMessage(error));
-    }
-  };
-  return (
-    <Card title="Model Provider">
-      <Space direction="vertical" className="full-width">
-        <Descriptions bordered size="small" column={1}>
-          <Descriptions.Item label="Provider">
-            <Select
-              className="full-width"
-              disabled={!providerControl?.descriptor.configurable || savingProvider}
-              value={provider}
-              options={providerOptions.map((option) => ({ value: option.value, label: option.label }))}
-              onChange={(value) => void saveProvider(value)}
-            />
-          </Descriptions.Item>
-          <Descriptions.Item label="Global credential">
-            <StatusTag value={credentialStatus} positive={['configured', 'not required']} />
-          </Descriptions.Item>
-          <Descriptions.Item label="Endpoint">{endpoint || 'Default endpoint'}</Descriptions.Item>
-        </Descriptions>
-        <Space wrap>
-          <Button icon={<Settings size={15} />} onClick={() => setCredentialsOpen(true)}>Configure credentials</Button>
-          <Button icon={<Play size={15} />} onClick={() => void testProvider()}>Test provider</Button>
-        </Space>
-      </Space>
-      <Drawer
-        title="Model Provider Credentials"
-        width={560}
-        open={credentialsOpen}
-        onClose={() => setCredentialsOpen(false)}
-        destroyOnHidden
-      >
-        <SchemaForm
-          controls={credentialControls}
-          onChanged={props.onChanged}
-          onMessage={(type, content) => void message[type](content)}
-        />
-      </Drawer>
-    </Card>
-  );
 }
 
 interface DesiredPermissionSelectorProps {
