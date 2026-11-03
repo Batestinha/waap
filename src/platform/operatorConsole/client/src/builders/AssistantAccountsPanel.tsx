@@ -439,7 +439,12 @@ export function AssistantAccountsPanel(props: {
               </Form.Item>
             </>
           ) : null}
-          <Form.Item name="label" label="Name" rules={[{ required: true, max: 120 }]}><Input autoComplete="off" /></Form.Item>
+          <Form.Item
+            name="label"
+            label="Name"
+            rules={[{ max: 120 }]}
+            extra={newAccount ? 'Optional. Subscription accounts take the signed-in email; others are named after the provider.' : undefined}
+          ><Input autoComplete="off" /></Form.Item>
           <Form.Item name="model" label="Model" extra={newAccount ? 'Leave empty for the provider default. You can pick from the account\'s models after adding it.' : 'Use this for a model the list does not show.'}
             rules={[{ pattern: /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/, message: 'That is not a model name.' }]}
           ><Input autoComplete="off" /></Form.Item>

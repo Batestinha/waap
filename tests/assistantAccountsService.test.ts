@@ -85,6 +85,29 @@ describe.skipIf(!url)('AssistantAccountsService', () => {
     expect((await add('c', { model: '' })).model).toBe('gpt-5.5');
   });
 
+  it('generates a unique name when none is given, keeping names the operator chose', async () => {
+    const key = { provider: 'anthropic', accessType: 'api', apiKey: 'sk-x' };
+    expect((await service.create(key)).label).toBe('Anthropic API');
+    expect((await service.create({ ...key, label: '  ' })).label).toBe('Anthropic API 2');
+    expect((await service.create({ ...key, label: 'Mine' })).label).toBe('Mine');
+    expect((await service.create({ provider: 'openai', accessType: 'subscription' })).label).toBe('OpenAI subscription');
+  });
+
+  it('renames a generated subscription account to its signed-in email, once, and never a chosen name', async () => {
+    const signedIn = { status: 'succeeded', identity: { email: 'climber@example.com', planType: 'max' } };
+    const fetchFn = (async () => new Response(JSON.stringify(signedIn))) as never;
+    const signIn = new AssistantAccountsService(db, config, { runtime: { url: 'http://sidecar', token: 't', fetchFn } });
+    const generated = await service.create({ provider: 'anthropic', accessType: 'subscription' });
+    const second = await service.create({ provider: 'anthropic', accessType: 'subscription' });
+    const chosen = await service.create({ provider: 'anthropic', accessType: 'subscription', label: 'Work' });
+    for (const account of [generated, second, chosen]) await signIn.loginState(account.id);
+    const labels = (await service.list()).accounts.map((account) => account.label);
+    expect(labels).toEqual(['climber@example.com', 'climber@example.com', 'Work']);
+    await service.update(generated.id, { label: 'Renamed' });
+    await signIn.loginState(generated.id);
+    expect((await service.list()).accounts[0]!.label).toBe('Renamed');
+  });
+
   it('validates what each access type may hold', async () => {
     await expect(service.create({ label: 'x', provider: 'openai', accessType: 'api' })).rejects.toThrow();
     await expect(service.create({ label: 'x', provider: 'google', accessType: 'subscription' })).rejects.toThrow();

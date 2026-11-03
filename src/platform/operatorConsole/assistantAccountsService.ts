@@ -29,7 +29,8 @@ const TEST_TIMEOUT_MS = 60_000;
 const modelIdSchema = z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/, 'That is not a model name. Pick one from the list, or leave it empty.');
 
 const createSchema = z.object({
-  label: z.string().trim().min(1).max(120),
+  // Optional: a name is generated when none is given.
+  label: z.string().trim().max(120).optional(),
   provider: z.enum(ASSISTANT_ACCOUNT_PROVIDERS),
   accessType: z.enum(ASSISTANT_ACCOUNT_ACCESS_TYPES),
   model: modelIdSchema.or(z.literal('')).optional(),
@@ -60,6 +61,19 @@ const updateSchema = z.object({
 }).strict();
 
 const orderSchema = z.object({ accountIds: z.array(z.string().min(1)).min(1) }).strict();
+
+const PROVIDER_NAMES: Record<string, string> = {
+  openai: 'OpenAI', anthropic: 'Anthropic', google: 'Google Gemini', openrouter: 'OpenRouter', ollama: 'Ollama'
+};
+
+function generatedLabelBase(provider: string, accessType: string): string {
+  return `${PROVIDER_NAMES[provider] ?? provider} ${accessType === 'subscription' ? 'subscription' : 'API'}`;
+}
+
+function isGeneratedSubscriptionLabel(label: string, provider: string): boolean {
+  const base = generatedLabelBase(provider, 'subscription');
+  return label === base || (label.startsWith(`${base} `) && /^\d+$/.test(label.slice(base.length + 1)));
+}
 
 function httpError(statusCode: number, message: string): Error {
   return Object.assign(new Error(message), { statusCode });
@@ -111,9 +125,17 @@ export class AssistantAccountsService {
     const account = await this.db.$transaction(async (tx) => {
       await this.lockOrder(tx);
       const last = await tx.assistantModelAccount.aggregate({ _max: { position: true } });
+      let label = input.label;
+      if (!label) {
+        // API keys carry no email, so these name the provider until sign-in can do better.
+        const base = generatedLabelBase(input.provider, input.accessType);
+        const taken = new Set((await tx.assistantModelAccount.findMany({ select: { label: true } })).map((account) => account.label));
+        label = base;
+        for (let number = 2; taken.has(label); number += 1) label = `${base} ${number}`;
+      }
       return tx.assistantModelAccount.create({
         data: {
-          label: input.label,
+          label,
           provider: input.provider,
           accessType: input.accessType,
           model: input.model || DEFAULT_ASSISTANT_MODEL_BY_PROVIDER[input.provider],
@@ -240,7 +262,15 @@ export class AssistantAccountsService {
         data: { health: 'ready', identityJson: (login.identity ?? {}) as Prisma.InputJsonValue, lastErrorCode: null,
           consecutiveFailures: 0, cooldownUntil: null, lastCheckedAt: new Date() }
       });
-      if (updated.count > 0) await this.record('signed_in', await this.require(id));
+      if (updated.count > 0) {
+        const account = await this.require(id);
+        const email = (login.identity as { email?: unknown } | undefined)?.email;
+        // A name the operator chose is theirs; only a generated one follows the signed-in email.
+        if (typeof email === 'string' && email.trim() && isGeneratedSubscriptionLabel(account.label, account.provider)) {
+          await this.db.assistantModelAccount.update({ where: { id }, data: { label: email.trim().slice(0, 120) } });
+        }
+        await this.record('signed_in', await this.require(id));
+      }
     }
     return login;
   }
