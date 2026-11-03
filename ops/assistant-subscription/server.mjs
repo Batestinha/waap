@@ -10,6 +10,8 @@ import path from 'node:path';
 const DATA = process.env.ASSISTANT_SUBSCRIPTION_DATA_DIR ?? '/data';
 const PORT = Number(process.env.ASSISTANT_SUBSCRIPTION_PORT ?? 8787);
 const MAX_CONCURRENT = Number(process.env.ASSISTANT_SUBSCRIPTION_MAX_CONCURRENT ?? 4);
+// Codex refuses to place its helpers under the system temporary directory.
+const RUN_DIR = process.env.ASSISTANT_SUBSCRIPTION_RUN_DIR ?? tmpdir();
 const LOGIN_TIMEOUT_MS = 480_000;
 const OUTPUT_LIMIT = 4 * 1024 * 1024;
 const LOGIN_HOSTS = {
@@ -138,7 +140,7 @@ function baseEnv(home) {
 const CLAUDE_EFFORT = { minimal: 'low', low: 'low', medium: 'medium', high: 'high' };
 
 async function complete(id, body, signal) {
-  const root = await mkdtemp(path.join(tmpdir(), 'assistant-run-'));
+  const root = await mkdtemp(path.join(RUN_DIR, 'assistant-run-'));
   try {
     const home = path.join(root, 'home');
     const work = path.join(root, 'work');
@@ -213,7 +215,7 @@ function endLogin(login, status, errorCode) {
 async function startLogin(id, provider) {
   const existing = logins.get(id);
   if (existing) endLogin(existing, 'cancelled');
-  const root = await mkdtemp(path.join(tmpdir(), 'assistant-login-'));
+  const root = await mkdtemp(path.join(RUN_DIR, 'assistant-login-'));
   const home = path.join(root, 'home');
   await mkdir(home, { mode: 0o700 });
   const command = provider === 'openai' ? 'codex login --device-auth' : 'claude auth login';

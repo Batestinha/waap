@@ -8,11 +8,13 @@ services:
     restart: unless-stopped
     read_only: true
     tmpfs:
-      - /tmp:size=512m,mode=1777,exec
+      - /tmp:size=64m,mode=1777
+      - /run/assistant:size=512m,mode=0700,uid=1000,gid=1000,exec
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
-      # Codex's bubblewrap sandbox needs these on this host, as it does for Rockingest.
+      # Lets Codex's bubblewrap create its namespaces. `systempaths` stays confined, so
+      # bubblewrap cannot mount /proc and Codex's shell commands fail: this service needs none.
       - apparmor=unconfined
       - seccomp=unconfined
     mem_limit: 1536m
@@ -22,6 +24,7 @@ services:
     environment:
       ASSISTANT_SUBSCRIPTION_TOKEN_FILE: /run/secrets/assistant-subscription-token
       ASSISTANT_SUBSCRIPTION_MAX_CONCURRENT: "2"
+      ASSISTANT_SUBSCRIPTION_RUN_DIR: /run/assistant
     volumes:
       - data:/data
       - type: bind
