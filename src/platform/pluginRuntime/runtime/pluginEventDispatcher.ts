@@ -1,3 +1,4 @@
+import { loggableError } from '../../logging/errorDetails';
 import type { PluginArchivedSticker, PluginArchivedStickers } from '../../../../packages/plugin-sdk/src/chat-archive';
 import type { TransportFile } from '../../transport/transportTypes';
 import type { PluginAccountStickers } from '../../../../packages/plugin-sdk/src/integration-plugin';
@@ -850,7 +851,7 @@ export class PluginEventDispatcher {
             actions
           }));
         } catch (error) {
-          this.deps.logger.error({ error, pluginId, hook: input.hookName }, 'Plugin hook failed');
+          this.deps.logger.error({ error: loggableError(error), pluginId, hook: input.hookName }, 'Plugin hook failed');
           await this.deps.audit.record({
             ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
             scopeId: scope.scopeId,

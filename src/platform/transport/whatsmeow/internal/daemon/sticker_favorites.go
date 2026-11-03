@@ -75,6 +75,25 @@ func buildFavoriteStickersPatch(ctx context.Context, upload mediaUploader, stick
 	return appstate.PatchInfo{Type: appstate.WAPatchRegularLow, Mutations: mutations}, nil
 }
 
+// sendAppStateWithRecovery retries a rejected update once after catching up. An
+// incremental catch-up cannot repair a local copy that no longer matches
+// WhatsApp's (a mismatching LTHash), so that case replaces it with a full sync.
+func sendAppStateWithRecovery(send func() error, fetch func(fullSync bool) error) error {
+	err := send()
+	if err == nil {
+		return nil
+	}
+	if fetchErr := fetch(false); fetchErr != nil {
+		if !errors.Is(err, appstate.ErrMismatchingLTHash) && !errors.Is(fetchErr, appstate.ErrMismatchingLTHash) {
+			return fmt.Errorf("%w (resync failed: %v)", err, fetchErr)
+		}
+		if fullErr := fetch(true); fullErr != nil {
+			return fmt.Errorf("%w (full resync failed: %v)", err, fullErr)
+		}
+	}
+	return send()
+}
+
 func (s *Server) handleFavoriteStickers(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 48<<20)
 	var request rpc.FavoriteStickersRequest
@@ -111,15 +130,15 @@ func (s *Server) handleFavoriteStickers(w http.ResponseWriter, r *http.Request) 
 	// collection once and retry, as the contact save path does.
 	s.contactSaveMu.Lock()
 	defer s.contactSaveMu.Unlock()
-	if err := client.SendAppState(r.Context(), patch); err != nil {
-		if fetchErr := client.FetchAppState(r.Context(), appstate.WAPatchRegularLow, false, false); fetchErr != nil {
-			writeError(w, http.StatusInternalServerError, fmt.Sprintf("%v (resync failed: %v)", err, fetchErr))
-			return
-		}
-		if err := client.SendAppState(r.Context(), patch); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
+	err = sendAppStateWithRecovery(
+		func() error { return client.SendAppState(r.Context(), patch) },
+		func(fullSync bool) error {
+			return client.FetchAppState(r.Context(), appstate.WAPatchRegularLow, fullSync, false)
+		},
+	)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
 	writeJSON(w, http.StatusOK, rpc.FavoriteStickersResponse{Count: len(patch.Mutations), Favorite: request.Favorite})
 }

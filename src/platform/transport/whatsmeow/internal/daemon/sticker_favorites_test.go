@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"go.mau.fi/whatsmeow"
@@ -67,5 +69,52 @@ func TestBuildFavoriteStickersPatchRejectsBadInputBeforeUploading(t *testing.T) 
 	}
 	if uploads != 0 {
 		t.Fatalf("rejected input must not upload, got %d", uploads)
+	}
+}
+
+func TestSendAppStateWithRecovery(t *testing.T) {
+	mismatch := fmt.Errorf("failed to verify patch v57: %w", appstate.ErrMismatchingLTHash)
+	conflict := errors.New("server returned error updating app state: conflict")
+	cases := []struct {
+		name      string
+		sends     []error
+		fetches   map[bool]error
+		wantSends int
+		wantFetch []bool
+		wantErr   string
+	}{
+		{name: "first send works", sends: []error{nil}, wantSends: 1},
+		{name: "conflict recovers with a catch-up", sends: []error{conflict, nil}, wantSends: 2, wantFetch: []bool{false}},
+		{name: "mismatch in the catch-up forces one full sync", sends: []error{conflict, nil}, fetches: map[bool]error{false: mismatch}, wantSends: 2, wantFetch: []bool{false, true}},
+		{name: "mismatch in the send forces one full sync", sends: []error{mismatch, nil}, fetches: map[bool]error{false: mismatch}, wantSends: 2, wantFetch: []bool{false, true}},
+		{name: "another catch-up failure does not wipe state", sends: []error{conflict}, fetches: map[bool]error{false: errors.New("timeout")}, wantSends: 1, wantFetch: []bool{false}, wantErr: "resync failed: timeout"},
+		{name: "a failed full sync is reported and not retried", sends: []error{conflict}, fetches: map[bool]error{false: mismatch, true: errors.New("snapshot bad")}, wantSends: 1, wantFetch: []bool{false, true}, wantErr: "full resync failed: snapshot bad"},
+		{name: "only one retry after recovery", sends: []error{conflict, conflict}, wantSends: 2, wantFetch: []bool{false}, wantErr: "conflict"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sends := 0
+			var fetches []bool
+			err := sendAppStateWithRecovery(func() error {
+				result := tc.sends[sends]
+				sends++
+				return result
+			}, func(fullSync bool) error {
+				fetches = append(fetches, fullSync)
+				return tc.fetches[fullSync]
+			})
+			if sends != tc.wantSends {
+				t.Fatalf("sends = %d, want %d", sends, tc.wantSends)
+			}
+			if fmt.Sprint(fetches) != fmt.Sprint(tc.wantFetch) {
+				t.Fatalf("fetches = %v, want %v", fetches, tc.wantFetch)
+			}
+			if tc.wantErr == "" && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Fatalf("err = %v, want it to contain %q", err, tc.wantErr)
+			}
+		})
 	}
 }

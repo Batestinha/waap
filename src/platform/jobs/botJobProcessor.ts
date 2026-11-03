@@ -1,3 +1,4 @@
+import { loggableError } from '../logging/errorDetails';
 import { DelayedError, Worker, type Job } from 'bullmq';
 import type { FlowEngine } from '../../adminBot/flows/flowEngine';
 import type { AppConfig } from '../config/runtimeConfig';
@@ -110,7 +111,7 @@ export function createBotJobWorker(config: AppConfig, deps: BotJobProcessorDeps,
   worker.on('failed', (job, error) => logger.error({
     jobId: job?.id,
     durationMs: job?.processedOn ? Date.now() - job.processedOn : undefined,
-    error
+    error: loggableError(error)
   }, 'job failed'));
   return worker;
 }
