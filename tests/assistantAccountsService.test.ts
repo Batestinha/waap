@@ -77,6 +77,14 @@ describe.skipIf(!url)('AssistantAccountsService', () => {
     await expect(service.update(gemini.id, { reasoningEffort: 'low' })).rejects.toMatchObject({ statusCode: 400 });
   });
 
+  it('refuses something that is not a model name, such as an autofilled email', async () => {
+    await expect(add('a', { model: 'someone@example.com' })).rejects.toThrow('not a model name');
+    const a = await add('b');
+    await expect(service.update(a.id, { model: 'someone@example.com' })).rejects.toThrow('not a model name');
+    expect((await service.update(a.id, { model: 'openai/gpt-5.5:free' })).model).toBe('openai/gpt-5.5:free');
+    expect((await add('c', { model: '' })).model).toBe('gpt-5.5');
+  });
+
   it('validates what each access type may hold', async () => {
     await expect(service.create({ label: 'x', provider: 'openai', accessType: 'api' })).rejects.toThrow();
     await expect(service.create({ label: 'x', provider: 'google', accessType: 'subscription' })).rejects.toThrow();

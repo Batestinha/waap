@@ -26,11 +26,13 @@ import { SecretStore } from '../security/secretStore';
 const ORDER_LOCK = 'official.nl-assistant.accounts.order';
 const TEST_TIMEOUT_MS = 60_000;
 
+const modelIdSchema = z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/, 'That is not a model name. Pick one from the list, or leave it empty.');
+
 const createSchema = z.object({
   label: z.string().trim().min(1).max(120),
   provider: z.enum(ASSISTANT_ACCOUNT_PROVIDERS),
   accessType: z.enum(ASSISTANT_ACCOUNT_ACCESS_TYPES),
-  model: z.string().trim().max(200).optional(),
+  model: modelIdSchema.or(z.literal('')).optional(),
   endpoint: z.string().url().or(z.literal('')).optional(),
   apiKey: z.string().min(1).max(8192).optional(),
   enabled: z.boolean().optional()
@@ -49,7 +51,7 @@ const createSchema = z.object({
 
 const updateSchema = z.object({
   label: z.string().trim().min(1).max(120).optional(),
-  model: z.string().trim().min(1).max(200).optional(),
+  model: modelIdSchema.optional(),
   endpoint: z.string().url().or(z.literal('')).optional(),
   apiKey: z.string().min(1).max(8192).optional(),
   // null returns the account to its scope's setting.

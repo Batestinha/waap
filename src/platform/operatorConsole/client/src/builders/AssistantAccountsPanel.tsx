@@ -439,8 +439,10 @@ export function AssistantAccountsPanel(props: {
               </Form.Item>
             </>
           ) : null}
-          <Form.Item name="label" label="Name" rules={[{ required: true, max: 120 }]}><Input /></Form.Item>
-          <Form.Item name="model" label="Model" extra={newAccount ? 'Leave empty for the provider default. You can pick from the account\'s models after adding it.' : 'Use this for a model the list does not show.'}><Input /></Form.Item>
+          <Form.Item name="label" label="Name" rules={[{ required: true, max: 120 }]}><Input autoComplete="off" /></Form.Item>
+          <Form.Item name="model" label="Model" extra={newAccount ? 'Leave empty for the provider default. You can pick from the account\'s models after adding it.' : 'Use this for a model the list does not show.'}
+            rules={[{ pattern: /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/, message: 'That is not a model name.' }]}
+          ><Input autoComplete="off" /></Form.Item>
           {!editingSubscription ? (
             <>
               <Form.Item
@@ -448,7 +450,7 @@ export function AssistantAccountsPanel(props: {
                 label={newAccount ? 'API key' : 'Replace API key'}
                 rules={newAccount ? [{ required: true }] : []}
                 extra={newAccount ? undefined : 'Leave empty to keep the current key.'}
-              ><Input.Password autoComplete="off" /></Form.Item>
+              ><Input.Password autoComplete="new-password" /></Form.Item>
               <Form.Item name="endpoint" label="Endpoint" extra="Optional. Leave empty for the provider default."><Input /></Form.Item>
             </>
           ) : null}
