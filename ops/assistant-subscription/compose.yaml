@@ -35,13 +35,13 @@ services:
       timeout: 5s
       retries: 3
     networks:
-      default: {}
       wabp:
         aliases: [wabp-assistant-subscription]
 volumes:
   data:
 networks:
-  # `default` gives the clients internet access; `wabp` is how the bot and console reach this service.
+  # Reaches the bot and console, and gives the clients internet access. It is the only
+  # network because this host's Docker address pools are exhausted.
   wabp:
     external: true
     name: topomare-wabp-gallery-v1
