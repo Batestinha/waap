@@ -240,7 +240,10 @@ export class AnthropicAssistantModel implements AssistantModel {
         model: this.model,
         // Thinking shares this limit on current models, so a tight one cuts replies short.
         max_tokens: 16000,
-        ...(this.reasoningEffort && anthropicModelTakesEffort(this.model) ? { output_config: { effort: this.reasoningEffort } } : {}),
+        output_config: {
+          format: { type: 'json_schema', schema: anthropicAssistantTurnSchema },
+          ...(this.reasoningEffort && anthropicModelTakesEffort(this.model) ? { effort: this.reasoningEffort } : {})
+        },
         system: assistantDeveloperPrompt(input),
         messages: [{ role: 'user', content: providerUserPrompt(input) }]
       })
@@ -986,6 +989,17 @@ const assistantTurnJsonSchema = {
     }
   }
 };
+
+/** Claude's structured outputs reject length and item limits; parseAssistantModelTurn enforces them on the reply. */
+function withoutSizeLimits(schema: unknown): unknown {
+  if (Array.isArray(schema)) return schema.map(withoutSizeLimits);
+  if (!schema || typeof schema !== 'object') return schema;
+  return Object.fromEntries(Object.entries(schema)
+    .filter(([key]) => !['minLength', 'maxLength', 'minItems', 'maxItems'].includes(key))
+    .map(([key, value]) => [key, withoutSizeLimits(value)]));
+}
+
+const anthropicAssistantTurnSchema = withoutSizeLimits(assistantTurnJsonSchema);
 
 function nullableString(maxLength: number) {
   return {

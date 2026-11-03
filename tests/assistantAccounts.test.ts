@@ -244,14 +244,22 @@ describe('reasoning effort', () => {
 
   it('sends effort the way each provider takes it', async () => {
     expect((await sentBody('openai', 'gpt-6.1-sol', 'max')).reasoning).toEqual({ effort: 'max' });
-    expect((await sentBody('anthropic', 'claude-opus-5-5', 'max')).output_config).toEqual({ effort: 'max' });
+    expect((await sentBody('anthropic', 'claude-opus-5-5', 'max')).output_config.effort).toBe('max');
     expect((await sentBody('openrouter', 'openai/gpt-5.5', 'low')).reasoning).toEqual({ effort: 'low' });
   });
 
+  it('makes Claude follow the reply format, without limits its structured outputs reject', async () => {
+    const format = (await sentBody('anthropic', 'claude-sonnet-5-5', undefined)).output_config.format;
+    expect(format.type).toBe('json_schema');
+    expect(format.schema.required).toEqual(['kind', 'text', 'question', 'reason', 'calls']);
+    expect(format.schema.properties.kind.enum).toContain('final');
+    expect(JSON.stringify(format.schema)).not.toMatch(/minLength|maxLength|minItems|maxItems/);
+  });
+
   it('adapts or omits it where a model cannot take the value', async () => {
-    expect((await sentBody('anthropic', 'claude-opus-5-5', 'minimal')).output_config).toEqual({ effort: 'low' });
-    expect((await sentBody('anthropic', 'claude-sonnet-4-5', 'low')).output_config).toBeUndefined();
-    expect((await sentBody('anthropic', 'claude-opus-5-5', undefined)).output_config).toBeUndefined();
+    expect((await sentBody('anthropic', 'claude-opus-5-5', 'minimal')).output_config.effort).toBe('low');
+    expect((await sentBody('anthropic', 'claude-sonnet-4-5', 'low')).output_config.effort).toBeUndefined();
+    expect((await sentBody('anthropic', 'claude-opus-5-5', undefined)).output_config.effort).toBeUndefined();
     expect(JSON.stringify(await sentBody('google', 'gemini-x', 'low'))).not.toContain('effort');
   });
 
