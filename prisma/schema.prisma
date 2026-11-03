@@ -483,6 +483,29 @@ model BotSetting {
   updatedAt   DateTime @updatedAt
 }
 
+model AssistantModelAccount {
+  id                  String    @id @default(cuid())
+  label               String
+  provider            String
+  accessType          String
+  model               String
+  endpoint            String?
+  reasoningEffort     String?
+  enabled             Boolean   @default(true)
+  position            Int
+  encryptedCredential String?
+  identityJson        Json?
+  health              String    @default("untested")
+  lastErrorCode       String?
+  consecutiveFailures Int       @default(0)
+  cooldownUntil       DateTime?
+  lastCheckedAt       DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  @@index([position])
+}
+
 model WaIdentity {
   id                          String                 @id @default(cuid())
   wid                         String                 @unique

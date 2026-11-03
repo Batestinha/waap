@@ -1,0 +1,50 @@
+# Standalone service, outside the signed WABP release. Upgrading its clients never
+# restarts the bot, and it holds no WhatsApp session, database URL or bot secret.
+name: wabp-assistant-subscription
+services:
+  assistant-subscription:
+    image: ${ASSISTANT_SUBSCRIPTION_IMAGE:?set the exact image digest}
+    pull_policy: never
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+      - /run/assistant:size=512m,mode=0700,uid=1000,gid=1000,exec
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+      # Lets Codex's bubblewrap create its namespaces. `systempaths` stays confined, so
+      # bubblewrap cannot mount /proc and Codex's shell commands fail: this service needs none.
+      - apparmor=unconfined
+      - seccomp=unconfined
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    cpus: 1.0
+    pids_limit: 256
+    environment:
+      ASSISTANT_SUBSCRIPTION_TOKEN_FILE: /run/secrets/assistant-subscription-token
+      ASSISTANT_SUBSCRIPTION_MAX_CONCURRENT: "2"
+      ASSISTANT_SUBSCRIPTION_RUN_DIR: /run/assistant
+    volumes:
+      - data:/data
+      - type: bind
+        source: ${ASSISTANT_SUBSCRIPTION_TOKEN_HOST_FILE:?set the token file}
+        target: /run/secrets/assistant-subscription-token
+        read_only: true
+        bind: { create_host_path: false }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks:
+      wabp:
+        aliases: [wabp-assistant-subscription]
+volumes:
+  data:
+networks:
+  # Reaches the bot and console, and gives the clients internet access. It is the only
+  # network because this host's Docker address pools are exhausted.
+  wabp:
+    external: true
+    name: topomare-wabp-gallery-v1

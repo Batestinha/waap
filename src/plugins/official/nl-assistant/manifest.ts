@@ -109,7 +109,7 @@ export const assistantManifest: PluginManifest = {
     ],
     prerequisites: [
       'enabled=true in the target scope.',
-      'External natural-language behavior supports OpenAI, Anthropic, Google Gemini, OpenRouter, and Ollama through provider-specific encrypted modelCredentials.*.apiKey settings.',
+      'External natural-language behavior uses the ordered assistant account list: API accounts for OpenAI, Anthropic, Google Gemini, OpenRouter, and Ollama, and subscription accounts for OpenAI and Anthropic.',
       'Elevated tool execution still goes through confirmation, permissions, capability checks, and audit.'
     ],
     limitations: [

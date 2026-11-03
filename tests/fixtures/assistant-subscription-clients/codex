@@ -1,0 +1,17 @@
+#!/bin/sh
+if [ "$1" = app-server ]; then
+  # Refreshes the credential as the real client can, then answers the model list protocol.
+  [ "$FAKE_MODE" = refresh ] && echo '{"auth_mode":"chatgpt","tokens":{"refresh_token":"rotated"}}' > "$CODEX_HOME/auth.json"
+  [ "$FAKE_MODE" = signedout ] && exit 1
+  while read -r line; do
+    case "$line" in
+      *'"initialize"'*) echo '{"id":1,"result":{}}' ;;
+      *'model/list'*) echo 'log noise'; echo '{"id":2,"result":{"data":[{"model":"gpt-x","displayName":"GPT X","supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"max"},{"reasoningEffort":"bogus"}]}],"nextCursor":null}}' ;;
+    esac
+  done
+  exit 0
+fi
+printf '%s\n' "$@" > "$FAKE_LOG/codex.args"; cat > "$FAKE_LOG/codex.stdin"
+if [ "$1" = login ]; then exit 1; fi
+while [ $# -gt 0 ]; do [ "$1" = --output-last-message ] && out="$2"; shift; done
+echo '{"kind":"final","text":"codex"}' > "$out"

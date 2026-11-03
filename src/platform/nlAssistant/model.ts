@@ -1,10 +1,8 @@
 import type { AssistantModelTurn, AssistantTurnHistoryEntry } from './assistant';
 import { parseAssistantModelTurn } from './assistant';
-import type { AssistantConfig, AssistantModelProvider } from './config';
+import type { AssistantConfig } from './config';
 import type { AssistantContext, AssistantModelContext, AssistantPluginSummary } from './context';
 import type { AssistantToolDescriptor } from './tools';
-import { loadConfig, type AppConfig } from '../config/runtimeConfig';
-import { ASSISTANT_MODEL_CREDENTIAL_SETTING_KEYS, BotSettingsService } from '../settings';
 import { throwIfAborted } from './cancellation';
 import { ASSISTANT_FINAL_TEXT_MAX_CHARACTERS } from './limits';
 import { memberInvocationPolicyLines } from './invocationPolicy';
@@ -26,13 +24,32 @@ export interface AssistantModelInput {
 
 export interface AssistantModel {
   decide(input: AssistantModelInput): Promise<unknown>;
+  /** Replaces the single-turn timeout for a model that manages its own attempts. */
+  readonly turnBudgetMs?: number | undefined;
 }
 
-export type ExternalAssistantModelProvider = Exclude<AssistantModelProvider, 'deterministic'>;
+export const ASSISTANT_REASONING_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+export type AssistantReasoningEffort = typeof ASSISTANT_REASONING_EFFORTS[number];
+
+/** Levels each provider can take, before narrowing to what a model reports. Gemini and Ollama have no such setting. */
+export const ASSISTANT_REASONING_EFFORTS_BY_PROVIDER: Record<'openai' | 'anthropic' | 'google' | 'openrouter' | 'ollama', readonly AssistantReasoningEffort[]> = {
+  openai: ASSISTANT_REASONING_EFFORTS,
+  anthropic: ['low', 'medium', 'high', 'xhigh', 'max'],
+  openrouter: ASSISTANT_REASONING_EFFORTS,
+  google: [],
+  ollama: []
+};
+
+/** Claude models before Opus 4.6 / Sonnet 4.6 reject or limit `effort`, so nothing is sent to them. */
+export function anthropicModelTakesEffort(model: string): boolean {
+  return !/^claude-(?:\d|(?:opus|sonnet|haiku)-(?:[0-3]|4(?:-[0-5])?(?:-\d{8})?$))/.test(model);
+}
+
+export type ExternalAssistantModelProvider = 'openai' | 'anthropic' | 'google' | 'openrouter' | 'ollama';
 
 export const DEFAULT_ASSISTANT_MODEL_BY_PROVIDER: Record<ExternalAssistantModelProvider, string> = {
   openai: 'gpt-5.5',
-  anthropic: 'claude-sonnet-4-5',
+  anthropic: 'claude-sonnet-5-5',
   google: 'gemini-2.5-pro',
   openrouter: 'openai/gpt-5.5',
   ollama: 'llama3.1'
@@ -50,8 +67,9 @@ export const DEFAULT_OPENAI_ASSISTANT_MODEL = DEFAULT_ASSISTANT_MODEL_BY_PROVIDE
 
 export interface ProviderAssistantModelOptions {
   apiKey: string;
+  model?: string | undefined;
   endpoint?: string | undefined;
-  reasoningEffort?: AssistantConfig['model']['reasoningEffort'] | undefined;
+  reasoningEffort?: AssistantReasoningEffort | undefined;
   fetchFn?: typeof fetch | undefined;
 }
 
@@ -59,101 +77,58 @@ export interface OpenAiAssistantModelOptions {
   apiKey: string;
   model?: string | undefined;
   endpoint?: string | undefined;
-  reasoningEffort?: AssistantConfig['model']['reasoningEffort'] | undefined;
+  reasoningEffort?: AssistantReasoningEffort | undefined;
   fetchFn?: typeof fetch | undefined;
+}
+
+export class AssistantProviderRequestError extends Error {
+  constructor(
+    provider: string,
+    readonly status: number,
+    readonly retryAfterSeconds: number | undefined,
+    body: string
+  ) {
+    super(`${provider} assistant request failed with ${status}: ${body}`);
+    this.name = 'AssistantProviderRequestError';
+    this.providerMessage = providerErrorMessage(body);
+  }
+
+  /** The provider's own explanation, safe to show an operator. */
+  readonly providerMessage: string;
+}
+
+function providerErrorMessage(body: string): string {
+  let message = body;
+  try {
+    const parsed = JSON.parse(body) as { error?: { message?: unknown } | unknown; message?: unknown };
+    const nested = parsed.error && typeof parsed.error === 'object' ? (parsed.error as { message?: unknown }).message : parsed.error;
+    message = typeof nested === 'string' ? nested : typeof parsed.message === 'string' ? parsed.message : '';
+  } catch { /* some gateways answer in plain text */ }
+  return message.replace(/\b(?:sk|AIza|gsk|xai)[-_A-Za-z0-9*]{8,}/g, '[key]').replace(/\s+/g, ' ').trim().slice(0, 300);
+}
+
+export async function assistantProviderRequestError(provider: string, response: Response): Promise<AssistantProviderRequestError> {
+  const header = response.headers?.get('retry-after');
+  const seconds = header ? Number(header) : Number.NaN;
+  return new AssistantProviderRequestError(provider, response.status,
+    Number.isFinite(seconds) && seconds > 0 ? seconds : undefined, await response.text());
 }
 
 export function createAssistantModel(config: AssistantConfig): AssistantModel {
   return new DeterministicAssistantModel();
 }
 
-export async function createAssistantModelFromSettings(
-  config: AssistantConfig,
-  appConfig: AppConfig,
-  settings = new BotSettingsService()
-): Promise<AssistantModel> {
-  const provider = await resolveAssistantModelProviderFromSettings(config, appConfig, settings);
-  if (provider === 'deterministic') {
-    return new DeterministicAssistantModel();
-  }
-  const apiKey = await settings.getSecret(providerCredentialSettingKey(provider), appConfig);
-  return createAssistantModelWithApiKey(config, apiKey, provider);
+export async function testAssistantModel(model: AssistantModel, provider: ExternalAssistantModelProvider, signal?: AbortSignal): Promise<AssistantModelTurn> {
+  return parseAssistantModelTurn(await model.decide({
+    question: 'Return a short provider connectivity check.',
+    context: providerTestContext(provider),
+    tools: [],
+    history: [],
+    ...(signal ? { signal } : {})
+  }));
 }
 
-export async function resolveAssistantModelProviderFromSettings(
-  config: AssistantConfig,
-  appConfig: AppConfig,
-  settings = new BotSettingsService()
-): Promise<AssistantModelProvider> {
-  const provider = config.model.provider;
-  if (provider !== 'deterministic') {
-    const apiKey = await settings.getSecret(providerCredentialSettingKey(provider), appConfig);
-    return apiKey?.trim() ? provider : 'deterministic';
-  }
-  return 'deterministic';
-}
-
-export function createAssistantModelWithApiKey(
-  config: AssistantConfig,
-  apiKey = '',
-  provider: AssistantModelProvider = config.model.provider
-): AssistantModel {
-  if (provider === 'deterministic' || !apiKey.trim()) {
-    return new DeterministicAssistantModel();
-  }
-
-  return createExternalAssistantModel(provider, {
-    apiKey,
-    endpoint: config.model.endpoint,
-    reasoningEffort: config.model.reasoningEffort
-  });
-}
-
-export async function testAssistantModelProvider(input: {
-  provider: AssistantModelProvider;
-  endpoint?: string | undefined;
-  appConfig?: AppConfig | undefined;
-  settings?: BotSettingsService | undefined;
-  fetchFn?: typeof fetch | undefined;
-}): Promise<{ ok: true; provider: AssistantModelProvider; model: string; endpoint: string; responseKind: AssistantModelTurn['kind'] } | { ok: false; provider: AssistantModelProvider; error: string }> {
-  if (input.provider === 'deterministic') {
-    return { ok: true, provider: 'deterministic', model: 'deterministic-local', endpoint: 'local', responseKind: 'final' };
-  }
-  try {
-    const settings = input.settings ?? new BotSettingsService();
-    const appConfig = input.appConfig ?? loadConfig();
-    const apiKey = await settings.getSecret(providerCredentialSettingKey(input.provider), appConfig);
-    if (!apiKey?.trim()) {
-      return { ok: false, provider: input.provider, error: `${providerCredentialSettingKey(input.provider)} is not configured.` };
-    }
-    const model = createExternalAssistantModel(input.provider, {
-      apiKey,
-      endpoint: input.endpoint,
-      fetchFn: input.fetchFn
-    });
-    const turn = parseAssistantModelTurn(await model.decide({
-      question: 'Return a short provider connectivity check.',
-      context: providerTestContext(input.provider),
-      tools: [],
-      history: []
-    }));
-    return {
-      ok: true,
-      provider: input.provider,
-      model: DEFAULT_ASSISTANT_MODEL_BY_PROVIDER[input.provider],
-      endpoint: input.endpoint ?? DEFAULT_ASSISTANT_ENDPOINT_BY_PROVIDER[input.provider],
-      responseKind: turn.kind
-    };
-  } catch (error) {
-    return { ok: false, provider: input.provider, error: error instanceof Error ? error.message : String(error) };
-  }
-}
-
-export function providerCredentialSettingKey(provider: ExternalAssistantModelProvider): string {
-  return ASSISTANT_MODEL_CREDENTIAL_SETTING_KEYS[provider];
-}
-
-function createExternalAssistantModel(provider: ExternalAssistantModelProvider, options: ProviderAssistantModelOptions): AssistantModel {
+export function createExternalAssistantModel(provider: ExternalAssistantModelProvider, options: ProviderAssistantModelOptions): AssistantModel {
   switch (provider) {
     case 'openai':
       return new OpenAiAssistantModel(options);
@@ -171,7 +146,7 @@ function createExternalAssistantModel(provider: ExternalAssistantModelProvider, 
 export class OpenAiAssistantModel implements AssistantModel {
   readonly model: string;
   private readonly endpoint: string;
-  private readonly reasoningEffort: AssistantConfig['model']['reasoningEffort'];
+  private readonly reasoningEffort: AssistantReasoningEffort;
   private readonly fetchFn: typeof fetch;
   private readonly apiKey: string;
 
@@ -226,8 +201,7 @@ export class OpenAiAssistantModel implements AssistantModel {
     input.onResponseMetadata?.({ httpStatus: response.status,
       requestId: assistantProviderRequestId(response.headers?.get('x-request-id')) });
     if (!response.ok) {
-      const body = await response.text();
-      throw new Error(`OpenAI assistant request failed with ${response.status}: ${body}`);
+      throw await assistantProviderRequestError('OpenAI', response);
     }
 
     const body = await response.json() as unknown;
@@ -236,9 +210,10 @@ export class OpenAiAssistantModel implements AssistantModel {
 }
 
 export class AnthropicAssistantModel implements AssistantModel {
-  readonly model = DEFAULT_ASSISTANT_MODEL_BY_PROVIDER.anthropic;
+  readonly model: string;
   private readonly endpoint: string;
   private readonly fetchFn: typeof fetch;
+  private readonly reasoningEffort: AssistantReasoningEffort | undefined;
   private readonly apiKey: string;
 
   constructor(options: ProviderAssistantModelOptions) {
@@ -246,7 +221,9 @@ export class AnthropicAssistantModel implements AssistantModel {
       throw new Error('Anthropic assistant model requires an API key.');
     }
     this.apiKey = options.apiKey;
+    this.model = options.model?.trim() || DEFAULT_ASSISTANT_MODEL_BY_PROVIDER.anthropic;
     this.endpoint = options.endpoint?.trim() || DEFAULT_ASSISTANT_ENDPOINT_BY_PROVIDER.anthropic;
+    this.reasoningEffort = options.reasoningEffort === 'minimal' ? 'low' : options.reasoningEffort;
     this.fetchFn = options.fetchFn ?? fetch;
   }
 
@@ -261,14 +238,18 @@ export class AnthropicAssistantModel implements AssistantModel {
       },
       body: JSON.stringify({
         model: this.model,
-        max_tokens: 4096,
+        // Thinking shares this limit on current models, so a tight one cuts replies short.
+        max_tokens: 16000,
+        output_config: {
+          format: { type: 'json_schema', schema: anthropicAssistantTurnSchema },
+          ...(this.reasoningEffort && anthropicModelTakesEffort(this.model) ? { effort: this.reasoningEffort } : {})
+        },
         system: assistantDeveloperPrompt(input),
         messages: [{ role: 'user', content: providerUserPrompt(input) }]
       })
     });
     if (!response.ok) {
-      const body = await response.text();
-      throw new Error(`Anthropic assistant request failed with ${response.status}: ${body}`);
+      throw await assistantProviderRequestError('Anthropic', response);
     }
     const body = await response.json() as unknown;
     return parseProviderAssistantTurn('Anthropic', extractAnthropicText(body));
@@ -276,7 +257,7 @@ export class AnthropicAssistantModel implements AssistantModel {
 }
 
 export class GoogleGeminiAssistantModel implements AssistantModel {
-  readonly model = DEFAULT_ASSISTANT_MODEL_BY_PROVIDER.google;
+  readonly model: string;
   private readonly endpoint: string;
   private readonly fetchFn: typeof fetch;
   private readonly apiKey: string;
@@ -286,7 +267,10 @@ export class GoogleGeminiAssistantModel implements AssistantModel {
       throw new Error('Google Gemini assistant model requires an API key.');
     }
     this.apiKey = options.apiKey;
-    this.endpoint = options.endpoint?.trim() || DEFAULT_ASSISTANT_ENDPOINT_BY_PROVIDER.google;
+    this.model = options.model?.trim() || DEFAULT_ASSISTANT_MODEL_BY_PROVIDER.google;
+    // Gemini names the model in the URL, so the default endpoint must follow the selection.
+    this.endpoint = options.endpoint?.trim()
+      || DEFAULT_ASSISTANT_ENDPOINT_BY_PROVIDER.google.replace('gemini-2.5-pro', encodeURIComponent(this.model));
     this.fetchFn = options.fetchFn ?? fetch;
   }
 
@@ -305,8 +289,7 @@ export class GoogleGeminiAssistantModel implements AssistantModel {
       })
     });
     if (!response.ok) {
-      const body = await response.text();
-      throw new Error(`Google Gemini assistant request failed with ${response.status}: ${body}`);
+      throw await assistantProviderRequestError('Google Gemini', response);
     }
     const body = await response.json() as unknown;
     return parseProviderAssistantTurn('Google Gemini', extractGeminiText(body));
@@ -314,9 +297,10 @@ export class GoogleGeminiAssistantModel implements AssistantModel {
 }
 
 export class OpenRouterAssistantModel implements AssistantModel {
-  readonly model = DEFAULT_ASSISTANT_MODEL_BY_PROVIDER.openrouter;
+  readonly model: string;
   private readonly endpoint: string;
   private readonly fetchFn: typeof fetch;
+  private readonly reasoningEffort: AssistantReasoningEffort | undefined;
   private readonly apiKey: string;
 
   constructor(options: ProviderAssistantModelOptions) {
@@ -324,6 +308,8 @@ export class OpenRouterAssistantModel implements AssistantModel {
       throw new Error('OpenRouter assistant model requires an API key.');
     }
     this.apiKey = options.apiKey;
+    this.model = options.model?.trim() || DEFAULT_ASSISTANT_MODEL_BY_PROVIDER.openrouter;
+    this.reasoningEffort = options.reasoningEffort;
     this.endpoint = options.endpoint?.trim() || DEFAULT_ASSISTANT_ENDPOINT_BY_PROVIDER.openrouter;
     this.fetchFn = options.fetchFn ?? fetch;
   }
@@ -338,6 +324,7 @@ export class OpenRouterAssistantModel implements AssistantModel {
       },
       body: JSON.stringify({
         model: this.model,
+        ...(this.reasoningEffort ? { reasoning: { effort: this.reasoningEffort } } : {}),
         messages: [
           { role: 'system', content: assistantDeveloperPrompt(input) },
           { role: 'user', content: providerUserPrompt(input) }
@@ -353,8 +340,7 @@ export class OpenRouterAssistantModel implements AssistantModel {
       })
     });
     if (!response.ok) {
-      const body = await response.text();
-      throw new Error(`OpenRouter assistant request failed with ${response.status}: ${body}`);
+      throw await assistantProviderRequestError('OpenRouter', response);
     }
     const body = await response.json() as unknown;
     return parseProviderAssistantTurn('OpenRouter', extractChatCompletionText(body));
@@ -362,7 +348,7 @@ export class OpenRouterAssistantModel implements AssistantModel {
 }
 
 export class OllamaAssistantModel implements AssistantModel {
-  readonly model = DEFAULT_ASSISTANT_MODEL_BY_PROVIDER.ollama;
+  readonly model: string;
   private readonly endpoint: string;
   private readonly fetchFn: typeof fetch;
   private readonly apiKey: string;
@@ -372,6 +358,7 @@ export class OllamaAssistantModel implements AssistantModel {
       throw new Error('Ollama assistant model requires an API key.');
     }
     this.apiKey = options.apiKey;
+    this.model = options.model?.trim() || DEFAULT_ASSISTANT_MODEL_BY_PROVIDER.ollama;
     this.endpoint = options.endpoint?.trim() || DEFAULT_ASSISTANT_ENDPOINT_BY_PROVIDER.ollama;
     this.fetchFn = options.fetchFn ?? fetch;
   }
@@ -395,12 +382,20 @@ export class OllamaAssistantModel implements AssistantModel {
       })
     });
     if (!response.ok) {
-      const body = await response.text();
-      throw new Error(`Ollama assistant request failed with ${response.status}: ${body}`);
+      throw await assistantProviderRequestError('Ollama', response);
     }
     const body = await response.json() as unknown;
     return parseProviderAssistantTurn('Ollama', extractOllamaText(body));
   }
+}
+
+/** Requests for the subscription sidecar, using the same prompts and schema as API providers. */
+export function assistantSubscriptionRequest(input: AssistantModelInput) {
+  return { system: assistantDeveloperPrompt(input), prompt: providerUserPrompt(input), schema: assistantTurnJsonSchema };
+}
+
+export function parseAssistantSubscriptionTurn(provider: string, text: string): AssistantModelTurn {
+  return parseProviderAssistantTurn(provider, text);
 }
 
 export class DeterministicAssistantModel implements AssistantModel {
@@ -995,6 +990,17 @@ const assistantTurnJsonSchema = {
   }
 };
 
+/** Claude's structured outputs reject length and item limits; parseAssistantModelTurn enforces them on the reply. */
+function withoutSizeLimits(schema: unknown): unknown {
+  if (Array.isArray(schema)) return schema.map(withoutSizeLimits);
+  if (!schema || typeof schema !== 'object') return schema;
+  return Object.fromEntries(Object.entries(schema)
+    .filter(([key]) => !['minLength', 'maxLength', 'minItems', 'maxItems'].includes(key))
+    .map(([key, value]) => [key, withoutSizeLimits(value)]));
+}
+
+const anthropicAssistantTurnSchema = withoutSizeLimits(assistantTurnJsonSchema);
+
 function nullableString(maxLength: number) {
   return {
     anyOf: [
@@ -1165,7 +1171,7 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return isRecord(value) ? value : undefined;
 }
 
-function providerTestContext(provider: AssistantModelProvider): AssistantContext {
+function providerTestContext(provider: ExternalAssistantModelProvider): AssistantContext {
   return {
     plane: 'platform_admin',
     scope: {
@@ -1187,10 +1193,9 @@ function providerTestContext(provider: AssistantModelProvider): AssistantContext
         allowCommandExecution: false
       },
       model: {
-        provider,
+        provider: 'accounts',
         reasoningEffort: 'medium',
-        turnTimeoutSeconds: 45,
-        endpoint: ''
+        turnTimeoutSeconds: 45
       },
       invocationPolicy: {
         group: {

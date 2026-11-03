@@ -1100,11 +1100,11 @@ describe('operator console', () => {
     const controls = catalogBody.controls as Array<{ id: string; schema?: unknown; ui?: unknown }>;
     expect(controls.find((control) => control.id === 'bootstrap.DATABASE_URL')).toBeTruthy();
     expect(controls.find((control) => control.id === 'plugin.official.community-events.timezone')).toBeUndefined();
-    expect(controls.find((control) => control.id === 'botSetting.modelCredentials.openai.apiKey')).toBeTruthy();
-    expect(controls.find((control) => control.id === 'botSetting.modelCredentials.anthropic.apiKey')).toBeTruthy();
-    expect(controls.find((control) => control.id === 'botSetting.modelCredentials.google.apiKey')).toBeTruthy();
-    expect(controls.find((control) => control.id === 'botSetting.modelCredentials.openrouter.apiKey')).toBeTruthy();
-    expect(controls.find((control) => control.id === 'botSetting.modelCredentials.ollama.apiKey')).toBeTruthy();
+    expect(controls.find((control) => control.id === 'botSetting.modelCredentials.openai.apiKey')).toBeUndefined();
+    expect(controls.find((control) => control.id === 'botSetting.modelCredentials.anthropic.apiKey')).toBeUndefined();
+    expect(controls.find((control) => control.id === 'botSetting.modelCredentials.google.apiKey')).toBeUndefined();
+    expect(controls.find((control) => control.id === 'botSetting.modelCredentials.openrouter.apiKey')).toBeUndefined();
+    expect(controls.find((control) => control.id === 'botSetting.modelCredentials.ollama.apiKey')).toBeUndefined();
     expect(catalogBody.actions).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'compose.bot.restart' })]));
     expect(search.statusCode).toBe(200);
     expect(search.json().actions).toEqual(expect.arrayContaining([
@@ -3709,8 +3709,7 @@ describe('operator console', () => {
     expect(eventsControls).toContain("retryCancellationCleanup: '/api/v1/plugins/official.community-events/events/:scopeId/:eventId/cancellation-cleanup/retry'");
     expect(eventsControls).toContain("calendarHintReplay: '/api/v1/plugins/official.community-events/events/:scopeId/:eventId/calendar-hint/replay'");
     expect(eventsControls).not.toContain("state: '/api/v1/plugins/official.community-events/calendar/:scopeId'");
-    expect(assistantControls).toContain("builderId: 'official.nl-assistant.model-provider-test.v1'");
-    expect(assistantControls).toContain("test: '/api/v1/plugins/official.nl-assistant/model-provider/test'");
+    expect(assistantControls).toContain("builderId: 'official.nl-assistant.accounts.v1'");
     expect(builderHost).toContain('builderEndpoint(props.control');
     expect(builderHost).toContain("type EventAdoptionMode = 'poll' | 'group' | 'completion'");
     expect(builderHost).toContain('Allow active managed-scope members');

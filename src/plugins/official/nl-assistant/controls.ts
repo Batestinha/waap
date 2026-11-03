@@ -67,13 +67,9 @@ export const nlAssistantControls: ControlDescriptor[] = [
   }),
   control('acknowledgement.enabled', 'Send acknowledgement', 'Send a short quoted message when an assistant request is accepted.', 50, { type: 'boolean' }, { widget: 'toggle' }),
   control('acknowledgement.delaySeconds', 'Acknowledgement delay', 'Seconds to wait before telling the requester the assistant is still thinking.', 55, { type: 'number', min: 0, max: 120 }, { widget: 'number' }),
-  control('model.provider', 'Model provider', 'Assistant model provider: deterministic, OpenAI, Anthropic, Google Gemini, OpenRouter, or Ollama.', 60, { type: 'enum', enum: optionValues(ASSISTANT_MODEL_PROVIDERS) }, {
-    widget: 'segmented',
-    builderId: 'official.nl-assistant.model-provider-test.v1',
-    hideWhenBuilderMounted: true,
-    builderEndpoints: {
-      test: '/api/v1/plugins/official.nl-assistant/model-provider/test'
-    }
+  control('model.provider', 'Assistant accounts', 'Use the shared assistant accounts in this scope, or stay on local deterministic answers.', 60, { type: 'enum', enum: optionValues(ASSISTANT_MODEL_PROVIDERS) }, {
+    widget: 'builder',
+    builderId: 'official.nl-assistant.accounts.v1',
   }),
   control('acknowledgement.text', 'First acknowledgement text', 'The first acknowledgement variant. The assistant shuffles this with any additional texts after the delay while a request is still unfinished. Leave all texts blank for the localized default.', 70, { type: 'string', max: 500 }, {
     widget: 'text',
@@ -97,9 +93,8 @@ export const nlAssistantControls: ControlDescriptor[] = [
     templateConditionVariables: assistantMessageConditionVariables,
     templateEmptyResult: 'suppress'
   }),
-  control('model.reasoningEffort', 'Reasoning effort', 'Reasoning effort hint for providers that support it.', 80, { type: 'enum', enum: optionValues(['minimal', 'low', 'medium', 'high']) }, { widget: 'select' }),
+  control('model.reasoningEffort', 'Reasoning effort', 'Used by accounts set to follow this scope. Each account can set its own in Assistant accounts.', 80, { type: 'enum', enum: optionValues(['minimal', 'low', 'medium', 'high']) }, { widget: 'select' }),
   control('model.turnTimeoutSeconds', 'Model turn timeout', 'Maximum seconds for one model turn before the durable worker retries it.', 90, { type: 'number', min: 1, max: 180 }, { widget: 'number' }),
-  control('model.endpoint', 'Endpoint', 'Optional provider endpoint override. Leave empty to use the built-in provider endpoint.', 100, { type: 'string', format: 'url' }, { widget: 'url' }),
   control('maxQuestionLength', 'Max question length', 'Maximum accepted question length.', 110, { type: 'number', unit: 'items', min: 1, max: 4000 }, { widget: 'number' }),
   control('ambientContext.enabled', 'Ambient context', 'Include the latest group messages as optional candidate context when the assistant is prompted.', 120, { type: 'boolean' }, { widget: 'toggle' }),
   control('ambientContext.maxMessages', 'Ambient messages', 'Maximum group messages supplied as optional assistant context. Messages are selected by count; their age is a relevance signal, not an exclusion rule.', 130, { type: 'number', unit: 'items', min: 0, max: ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGES }, { widget: 'number' }),

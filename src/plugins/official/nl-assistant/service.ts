@@ -271,7 +271,7 @@ export async function askAssistantHelp(
   try {
     effectiveProvider = input.model
       ? input.config.model.provider
-      : await resolveAssistantModelProviderFromSettings(input.config, input.runtime.config);
+      : await resolveAssistantModelProviderFromSettings(input.config);
   } catch (error) {
     return deterministicHelpFallback(input, 'provider-failure', [
       helpFallbackAuditAction('provider-failure'),
@@ -532,7 +532,7 @@ async function askAssistantWithSignal(
   throwIfAborted(signal);
   const effectiveProvider = input.model
     ? input.config.model.provider
-    : await resolveAssistantModelProviderFromSettings(input.config, input.runtime.config);
+    : await resolveAssistantModelProviderFromSettings(input.config);
   throwIfAborted(signal);
   const assistantConfig: AssistantConfig = {
     ...input.config,

@@ -1,0 +1,11 @@
+#!/bin/sh
+# Stand-in for the official client: records its arguments, then acts on $FAKE_MODE.
+printf '%s\n' "$@" > "$FAKE_LOG/claude.args"; cat > "$FAKE_LOG/claude.stdin"
+cp "$HOME/.claude/.credentials.json" "$FAKE_LOG/claude.credential"
+case "$FAKE_MODE" in
+  ok) echo '{"type":"result","is_error":false,"structured_output":{"kind":"final","text":"hi"}}' ;;
+  refresh) echo '{"claudeAiOauth":{"refreshToken":"rotated"}}' > "$HOME/.claude/.credentials.json"; echo '{"is_error":false,"result":"x"}' ;;
+  limit) echo 'You hit your usage limit. Try again in 5 m. secret-token' >&2; exit 1 ;;
+  signedout) echo 'Not logged in. secret-token' >&2; exit 1 ;;
+  hang) sleep 30 ;;
+esac

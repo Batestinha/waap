@@ -30,7 +30,7 @@ import {
   buildAssistantContext,
   commandInventoryForAssistant,
   createCoreAssistantTools,
-  createAssistantModelWithApiKey,
+  createExternalAssistantModel,
   parseAssistantConfig,
   resolveAssistantQuoteThread,
   runAssistant,
@@ -92,7 +92,7 @@ describe('official.nl-assistant', () => {
         scopeDailyLimit: 200
       }
     });
-    expect(ASSISTANT_MODEL_PROVIDERS).toEqual(['deterministic', 'openai', 'anthropic', 'google', 'openrouter', 'ollama']);
+    expect(ASSISTANT_MODEL_PROVIDERS).toEqual(['deterministic', 'accounts']);
     expect(parseAssistantConfig({ ambientContext: { maxMessages: 200 } }).ambientContext.maxMessages).toBe(200);
     expect(() => parseAssistantConfig({ ambientContext: { maxMessages: 201 } })).toThrow();
     expect(() => parseAssistantConfig({
@@ -119,7 +119,7 @@ describe('official.nl-assistant', () => {
       text: expect.stringContaining('groupTriggers=true')
     });
     await expect(harness.run('/assistant status')).resolves.toMatchObject({
-      text: expect.stringContaining('endpoint=provider default')
+      text: expect.stringContaining('accounts=')
     });
     await expect(harness.run('/assistant on')).resolves.toMatchObject({
       text: 'Assistant natural-language mode is enabled for this scope.'
@@ -2572,11 +2572,7 @@ describe('official.nl-assistant', () => {
   });
 
   it('builds an OpenAI assistant model from provider-specific key material', () => {
-    const model = createAssistantModelWithApiKey(parseAssistantConfig({
-      model: {
-        provider: 'openai'
-      }
-    }), 'test-key');
+    const model = createExternalAssistantModel('openai', { apiKey: 'test-key' });
 
     expect(model).toBeInstanceOf(OpenAiAssistantModel);
     expect((model as OpenAiAssistantModel).model).toBe(DEFAULT_OPENAI_ASSISTANT_MODEL);

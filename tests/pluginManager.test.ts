@@ -799,7 +799,7 @@ describe('PluginManager', () => {
     await expect(manager.resolveConfig(assistantManifest.pluginId, 'group', 'identity-1')).resolves.toMatchObject({
       config: {
         enabled: true,
-        model: { provider: 'openai' },
+        model: { provider: 'accounts' },
         quota: {
           enabled: true,
           mode: 'audit',

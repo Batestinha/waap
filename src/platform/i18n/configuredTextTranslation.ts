@@ -2,7 +2,8 @@ import type { PrismaClient } from '@prisma/client';
 import { configuredMessagesSchema, isLocalizedText, localizedTextSchema } from '../../../packages/plugin-sdk/src/configuration';
 import { templateDirectiveEnd } from '../../../packages/plugin-sdk/src/templates';
 import type { AppConfig } from '../config/runtimeConfig';
-import { ASSISTANT_MODEL_CREDENTIAL_SETTING_KEYS, BotSettingsService, OPENAI_API_KEY_SETTING_KEY } from '../settings';
+import { BotSettingsService, OPENAI_API_KEY_SETTING_KEY } from '../settings';
+import { SecretStore } from '../security/secretStore';
 import { OpenAiTranslationProvider } from './openAiTranslationProvider';
 import { buildTranslationEntry, sourceTextHash, validateTranslatedValue, type TranslationProvider } from './languagePackTranslation';
 
@@ -19,9 +20,14 @@ export type ConfiguredTextTranslationProvider = () => Promise<TranslationProvide
 
 export async function configuredTextTranslationProvider(db: PrismaClient, config: AppConfig): Promise<TranslationProvider> {
   const settings = new BotSettingsService(db);
-  const apiKey = await settings.getSecret(ASSISTANT_MODEL_CREDENTIAL_SETTING_KEYS.openai, config)
-    ?? await settings.getSecret(OPENAI_API_KEY_SETTING_KEY, config);
-  if (!apiKey) throw Object.assign(new Error('Automatic translation needs an OpenAI credential in Model Provider Credentials. Your draft is kept.'), { statusCode: 503 });
+  const account = await db.assistantModelAccount.findFirst({
+    where: { provider: 'openai', accessType: 'api', enabled: true, encryptedCredential: { not: null } },
+    orderBy: { position: 'asc' }
+  });
+  const apiKey = account?.encryptedCredential
+    ? await new SecretStore(config).decryptSecretAsync(account.encryptedCredential)
+    : await settings.getSecret(OPENAI_API_KEY_SETTING_KEY, config);
+  if (!apiKey) throw Object.assign(new Error('Automatic translation needs an active OpenAI API account in Assistant accounts.'), { statusCode: 503 });
   return new OpenAiTranslationProvider({ apiKey, fetchFn: (url, options) => fetch(url, { ...options, signal: AbortSignal.timeout(45_000) }) });
 }
 

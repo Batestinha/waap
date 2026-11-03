@@ -4,7 +4,6 @@ import type { OperatorConsoleNavGroup, OperatorConsoleNavSection } from './types
 import { operatorConsoleActionsForDomain } from './actionDefinitions';
 import { operatorConsoleOverview } from './overviewService';
 import { OperatorConsoleNotificationCenterService } from './notificationCenterService';
-import { ASSISTANT_MODEL_PROVIDERS, testAssistantModelProvider } from '../nlAssistant';
 import { chatArchiveHtmlContentSecurityPolicy } from '../chatArchive/chatArchiveHtmlEnhancement';
 import { TRAFFIC_CONTROL_LAYOUT } from './trafficPolicy';
 
@@ -172,10 +171,7 @@ const sendGroupHistoryPreflightBodySchema = runtimeBindingQuerySchema.extend({
   historyDays: z.number().int().positive().max(3650).nullable()
 }).strict();
 
-const assistantProviderTestSchema = z.object({
-  provider: z.enum(ASSISTANT_MODEL_PROVIDERS),
-  endpoint: z.string().url().optional()
-});
+const assistantAccountIdSchema = z.object({ accountId: z.string().min(1) });
 
 const NAV_GROUPS = {
   platform: { id: 'platform', label: 'Platform', order: 20, icon: 'whatsapp' }
@@ -1108,13 +1104,39 @@ function pluginsModule(): OperatorConsoleModule {
           ...sendGroupHistoryPreflightBodySchema.parse(request.body ?? {})
         })
       );
-      server.post('/api/v1/plugins/official.nl-assistant/model-provider/test', async (request) => {
-        const body = assistantProviderTestSchema.parse(request.body ?? {});
-        return testAssistantModelProvider({
-          provider: body.provider,
-          endpoint: body.endpoint
-        });
-      });
+      server.get('/api/v1/plugins/official.nl-assistant/accounts', async () =>
+        deps.operations.assistantAccounts.list()
+      );
+      server.post('/api/v1/plugins/official.nl-assistant/accounts', async (request) =>
+        deps.operations.assistantAccounts.create(request.body)
+      );
+      server.put('/api/v1/plugins/official.nl-assistant/accounts/order', async (request) =>
+        deps.operations.assistantAccounts.reorder(request.body)
+      );
+      server.patch('/api/v1/plugins/official.nl-assistant/accounts/:accountId', async (request) =>
+        deps.operations.assistantAccounts.update(assistantAccountIdSchema.parse(request.params).accountId, request.body)
+      );
+      server.delete('/api/v1/plugins/official.nl-assistant/accounts/:accountId', async (request) =>
+        deps.operations.assistantAccounts.remove(assistantAccountIdSchema.parse(request.params).accountId)
+      );
+      server.get('/api/v1/plugins/official.nl-assistant/accounts/:accountId/models', async (request) =>
+        deps.operations.assistantAccounts.models(assistantAccountIdSchema.parse(request.params).accountId)
+      );
+      server.post('/api/v1/plugins/official.nl-assistant/accounts/:accountId/login', async (request) =>
+        deps.operations.assistantAccounts.startLogin(assistantAccountIdSchema.parse(request.params).accountId)
+      );
+      server.get('/api/v1/plugins/official.nl-assistant/accounts/:accountId/login', async (request) =>
+        deps.operations.assistantAccounts.loginState(assistantAccountIdSchema.parse(request.params).accountId)
+      );
+      server.post('/api/v1/plugins/official.nl-assistant/accounts/:accountId/login/code', async (request) =>
+        deps.operations.assistantAccounts.submitLoginCode(assistantAccountIdSchema.parse(request.params).accountId, request.body)
+      );
+      server.delete('/api/v1/plugins/official.nl-assistant/accounts/:accountId/login', async (request) =>
+        deps.operations.assistantAccounts.cancelLogin(assistantAccountIdSchema.parse(request.params).accountId)
+      );
+      server.post('/api/v1/plugins/official.nl-assistant/accounts/:accountId/test', async (request) =>
+        deps.operations.assistantAccounts.test(assistantAccountIdSchema.parse(request.params).accountId)
+      );
     }
   };
 }

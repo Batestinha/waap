@@ -10,6 +10,7 @@ import {
   commandInventoryForAssistant,
   createCoreAssistantTools,
   createAssistantModelFromSettings,
+  PrismaAssistantAccountRouteStore,
   parseAssistantConfig,
   StaticAssistantToolRegistry,
   type AssistantConfig,
@@ -164,7 +165,7 @@ export function registerAssistantCommands(
     const config = parseAssistantConfig(await runtime.configFor(requireScopeId(ctx)));
     return {
       handled: true,
-      text: ctx.t('official.nl-assistant.status', statusPlaceholders(config))
+      text: ctx.t('official.nl-assistant.status', statusPlaceholders(config, await accountOrderSummary()))
     };
   });
 
@@ -323,14 +324,24 @@ function assistantCommandHelp(
   };
 }
 
-function statusPlaceholders(config: AssistantConfig): Record<string, string> {
+/** Labels only, in preference order; status must still answer if the database is unavailable. */
+async function accountOrderSummary(): Promise<string> {
+  try {
+    const accounts = await new PrismaAssistantAccountRouteStore().listActive();
+    return accounts.map((account) => account.label).join(' > ') || 'none';
+  } catch {
+    return 'unknown';
+  }
+}
+
+function statusPlaceholders(config: AssistantConfig, accounts: string): Record<string, string> {
   return {
     enabled: String(config.enabled),
     respondToMentions: String(config.respondToMentions),
     requireConfirmation: String(config.requireConfirmation),
     allowCommandExecution: String(config.allowCommandExecution),
     provider: config.model.provider,
-    endpoint: config.model.endpoint || 'provider default'
+    accounts
   };
 }
 
@@ -462,7 +473,6 @@ function formatAssistantConfig(config: AssistantConfig): string {
     `model.provider=${config.model.provider}`,
     `model.reasoningEffort=${config.model.reasoningEffort}`,
     `model.turnTimeoutSeconds=${config.model.turnTimeoutSeconds}`,
-    `model.endpoint=${config.model.endpoint || 'provider default'}`,
     `acknowledgement.enabled=${config.acknowledgement.enabled}`,
     `acknowledgement.delaySeconds=${config.acknowledgement.delaySeconds}`,
     `acknowledgement.text=${config.acknowledgement.text || 'localized default'}`,
@@ -517,9 +527,6 @@ function configPatch(args: string[], current: AssistantConfig): Record<string, u
           return undefined;
         }
         modelPatch = { ...(modelPatch ?? {}), reasoningEffort: value };
-        break;
-      case 'model.endpoint':
-        modelPatch = { ...(modelPatch ?? {}), endpoint: value };
         break;
       case 'model.turnTimeoutSeconds': {
         const seconds = Number(value);
