@@ -18,6 +18,7 @@ import {
   type AssistantModelInput
 } from '../src/platform/nlAssistant';
 import { assistantConfigSchema } from '../src/platform/nlAssistant/config';
+import { logger } from '../src/platform/logging/logger';
 import { SecretStore } from '../src/platform/security/secretStore';
 
 const NOW = new Date('2026-11-03T12:00:00Z');
@@ -96,6 +97,19 @@ describe('FailoverAssistantModel', () => {
     await expect(model.decide(input)).resolves.toBe('A');
     expect(second).not.toHaveBeenCalled();
     expect(store.successes).toEqual(['a']);
+  });
+
+  it('logs which account answered, with no credential', async () => {
+    const info = vi.spyOn(logger, 'info');
+    const { model } = harness([account('a', 0), account('b', 1, { model: 'm-b', reasoningEffort: 'max' })], {
+      a: async () => { throw new AssistantProviderRequestError('X', 503, undefined, ''); },
+      b: async () => 'B'
+    });
+    await model.decide(input);
+    const [fields, message] = info.mock.calls.find((call) => call[1] === 'Assistant account answered')!;
+    expect(message).toBe('Assistant account answered');
+    expect(fields).toEqual({ accountId: 'b', provider: 'openai', accessType: 'api', model: 'm-b', reasoningEffort: 'max', failedAttempts: 1 });
+    info.mockRestore();
   });
 
   it('moves to the next account and records why', async () => {

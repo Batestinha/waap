@@ -389,6 +389,8 @@ export class FailoverAssistantModel implements AssistantModel {
       if (remaining <= 0) break;
       try {
         const result = await this.attempt(account, input, Math.min(this.options.attemptTimeoutMs, remaining));
+        logger.info({ accountId: account.id, provider: account.provider, accessType: account.accessType, model: account.model,
+          reasoningEffort: account.reasoningEffort ?? null, failedAttempts: failures.length }, 'Assistant account answered');
         await this.options.store.recordSuccess(account, now()).catch((error: unknown) => {
           logger.warn({ accountId: account.id, error }, 'Assistant account state update failed');
         });
