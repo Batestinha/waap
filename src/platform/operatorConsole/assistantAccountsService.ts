@@ -187,11 +187,11 @@ export class AssistantAccountsService {
       const model = await assistantAccountModelFactory(this.config, { subscription: this.options.subscription })(record);
       const turn = await testAssistantModel(model, record.provider, AbortSignal.timeout(TEST_TIMEOUT_MS));
       await store.recordSuccess(record, new Date());
-      return { ok: true as const, responseKind: turn.kind, account: publicAssistantAccount(await this.require(id)) };
+      return { answered: true as const, responseKind: turn.kind, account: publicAssistantAccount(await this.require(id)) };
     } catch (error) {
       const failure = classifyAssistantFailure(error);
       await store.recordFailure(record, failure, now);
-      return { ok: false as const, error: failure.code, account: publicAssistantAccount(await this.require(id)) };
+      return { answered: false as const, failureCode: failure.code, account: publicAssistantAccount(await this.require(id)) };
     }
   }
 

@@ -225,9 +225,9 @@ export function AssistantAccountsPanel(props: {
     if (from >= 0 && to >= 0 && from !== to) saveOrder(arrayMove(accounts, from, to));
   };
   const test = (account: AssistantAccount) => run(async () => {
-    const result = await api<{ ok: boolean; error?: string }>(`${BASE}/${encodeURIComponent(account.id)}/test`, { method: 'POST', bodyJson: {} });
-    if (result.ok) message.success(`${account.label} answered.`);
-    else message.error(`${account.label} failed: ${result.error ?? 'unknown error'}`);
+    const result = await api<{ answered: boolean; failureCode?: string }>(`${BASE}/${encodeURIComponent(account.id)}/test`, { method: 'POST', bodyJson: {} });
+    if (result.answered) message.success(`${account.label} answered.`);
+    else message.error(`${account.label} failed: ${result.failureCode ?? 'unknown error'}`);
   });
   const openEditor = (target: AssistantAccount | 'new') => {
     form.resetFields();

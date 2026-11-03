@@ -218,6 +218,8 @@ async function startLogin(id, provider) {
   const root = await mkdtemp(path.join(RUN_DIR, 'assistant-login-'));
   const home = path.join(root, 'home');
   await mkdir(home, { mode: 0o700 });
+  // Codex refuses to start if its home does not exist yet.
+  await mkdir(path.join(home, '.codex'), { mode: 0o700 });
   const command = provider === 'openai' ? 'codex login --device-auth' : 'claude auth login';
   // Both clients expect a terminal; `script` provides one.
   const child = spawn('script', ['-qfec', command, '/dev/null'], { env: baseEnv(home), cwd: home, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -225,6 +227,8 @@ async function startLogin(id, provider) {
   logins.set(id, login);
   let output = '';
   const onData = (chunk) => {
+    // Output still buffered when a login ends must not reopen it.
+    if (['succeeded', 'failed', 'cancelled'].includes(login.status)) return;
     output = `${output}${chunk}`.replace(ANSI, '').slice(-32768);
     for (const match of output.matchAll(/https:\/\/[^\s<>"]+/g)) {
       const uri = match[0].replace(/[).,]+$/, '');

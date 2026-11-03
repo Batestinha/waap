@@ -76,6 +76,6 @@ describe.skipIf(!url)('AssistantAccountsService', () => {
   it('records a test failure without exposing the provider body', async () => {
     const a = await add('a', { endpoint: 'http://127.0.0.1:9/none' });
     const result = await service.test(a.id);
-    expect(result).toMatchObject({ ok: false, error: 'network', account: { health: 'cooling_down' } });
+    expect(result).toMatchObject({ answered: false, failureCode: 'network', account: { health: 'cooling_down' } });
   });
 });

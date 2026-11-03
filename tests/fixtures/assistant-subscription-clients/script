@@ -1,5 +1,6 @@
 #!/bin/sh
 # Stand-in for util-linux script: prints a login prompt, then saves credentials once given a code.
+[ -d "$CODEX_HOME" ] || { echo "CODEX_HOME does not exist"; exit 1; }
 echo "Open https://claude.ai/oauth/x?state=1 and paste the code"
 echo "Bad host https://evil.example/phish"
 read code
