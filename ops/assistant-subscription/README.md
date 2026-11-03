@@ -7,8 +7,8 @@ outside the signed WABP release.
 ## Install on the host
 
 1. Create a token of at least 32 characters in two files with the same contents:
-   - `/etc/topomare/wabp/assistant-subscription-token`, root-owned, mode 0444 or
-     readable by uid 1000, for the sidecar.
+   - `/etc/topomare/wabp/assistant-subscription-token`, owned by uid 1000, mode
+     0400, for the sidecar.
    - `assistant-subscription-token` in the volume mounted at `/run/piwigo-wabp`,
      mode 0440, root and the group the other files there use, for WABP.
 2. Build the image from this directory and push it to the local registry.
