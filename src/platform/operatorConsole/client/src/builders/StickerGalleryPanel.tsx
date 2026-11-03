@@ -48,9 +48,10 @@ export interface GalleryResponse {
   stickers: GallerySticker[];
 }
 
-export function stickerImageUrl(scopeId: string, stickerId: number, runtimeBindingId: string): string {
+/** The stored file by media id: served by the host without plugin code, so sixty tiles can load at once. */
+export function stickerImageUrl(sticker: Pick<GallerySticker, 'mediaId'>, runtimeBindingId: string): string {
   const query = new URLSearchParams({ runtimeBindingId });
-  return `${BASE}/${encodeURIComponent(scopeId)}/stickers/${encodeURIComponent(String(stickerId))}/image?${query.toString()}`;
+  return `${BASE}/staged-media/${encodeURIComponent(sticker.mediaId)}?${query.toString()}`;
 }
 
 function galleryUrl(scopeId: string, runtimeBindingId: string, filter: GalleryFilter, offset: number): string {
@@ -162,7 +163,7 @@ export function StickerGalleryPanel(props: {
             {stickers.map((sticker) => (
               <div key={sticker.id} style={tileStyle} role="button" tabIndex={0} title={sticker.favoritedAt ? `Favourited ${formatWhen(sticker.favoritedAt)}` : 'Waiting to be favourited'}
                 onClick={() => setSelected(sticker)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setSelected(sticker); } }}>
-                <img src={stickerImageUrl(props.scopeId, sticker.id, props.runtimeBindingId)} alt={`Sticker ${sticker.id}`} loading="lazy"
+                <img src={stickerImageUrl(sticker, props.runtimeBindingId)} alt={`Sticker ${sticker.id}`} loading="lazy"
                   style={{ maxWidth: 88, maxHeight: 88, objectFit: 'contain' }} />
                 {sticker.animated ? <Tag style={{ position: 'absolute', top: 4, left: 4, margin: 0, fontSize: 10, lineHeight: '16px', padding: '0 4px' }}>GIF</Tag> : null}
                 {!sticker.favoritedAt ? <span style={{ position: 'absolute', bottom: 4, right: 4, color: token.colorWarning, display: 'inline-flex' }} aria-label="Waiting to be favourited"><Clock size={14} /></span> : null}
@@ -174,7 +175,7 @@ export function StickerGalleryPanel(props: {
       </Space>
       <Modal open={Boolean(selected)} onCancel={() => setSelected(null)} footer={null} title={selected ? `Sticker ${selected.id}` : undefined} destroyOnHidden>
         {selected ? <Space direction="vertical" size="middle" style={{ width: '100%', alignItems: 'center' }}>
-          <img src={stickerImageUrl(props.scopeId, selected.id, props.runtimeBindingId)} alt={`Sticker ${selected.id}`} style={{ maxWidth: '100%', maxHeight: 360 }} />
+          <img src={stickerImageUrl(selected, props.runtimeBindingId)} alt={`Sticker ${selected.id}`} style={{ maxWidth: '100%', maxHeight: 360 }} />
           <Space direction="vertical" size={2} style={{ alignSelf: 'stretch' }}>
             <Typography.Text>{selected.favoritedAt ? `Favourited on the bot account ${formatWhen(selected.favoritedAt)}.` : 'Not yet favourited on the bot account.'}</Typography.Text>
             <Typography.Text type="secondary">First seen {formatWhen(selected.firstSeenAt)}, seen {selected.seenCount} time{selected.seenCount === 1 ? '' : 's'}, last {formatWhen(selected.lastSeenAt)}.</Typography.Text>

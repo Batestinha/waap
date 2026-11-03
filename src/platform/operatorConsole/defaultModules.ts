@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { PluginInlineImage } from './pluginInlineImage';
 import type { OperatorConsoleModule } from './moduleRegistry';
 import type { OperatorConsoleNavGroup, OperatorConsoleNavSection } from './types';
 import { operatorConsoleActionsForDomain } from './actionDefinitions';
@@ -1120,22 +1122,19 @@ function pluginsModule(): OperatorConsoleModule {
           ...(request.query as Record<string, unknown>)
         }))
       );
-      server.get('/api/v1/plugins/official.sticker-thief/:scopeId/stickers/:stickerId/image', async (request, reply) => {
-        const image = await deps.operations.stickerThiefStickerImage(stickerThiefStickerContextSchema.parse({
+      server.get('/api/v1/plugins/official.sticker-thief/:scopeId/stickers/:stickerId/image', async (request, reply) =>
+        sendInlineImage(request, reply, await deps.operations.stickerThiefStickerImage(stickerThiefStickerContextSchema.parse({
           ...(request.params as Record<string, unknown>),
           ...(request.query as Record<string, unknown>)
-        }));
-        const etag = `"${image.sha256}"`;
-        reply.header('Cache-Control', 'private, max-age=86400');
-        reply.header('ETag', etag);
-        reply.header('X-Content-Type-Options', 'nosniff');
-        reply.header('Cross-Origin-Resource-Policy', 'same-origin');
-        reply.header('Referrer-Policy', 'no-referrer');
-        if (request.headers['if-none-match'] === etag) return reply.code(304).send();
-        reply.header('Content-Disposition', `inline; filename="${image.filename}"`);
-        reply.type(image.mimeType);
-        return reply.send(image.buffer);
-      });
+        })))
+      );
+      // Thumbnails: the plugin's stored file by media id, with no plugin code on the request path.
+      server.get('/api/v1/plugins/:pluginId/staged-media/:mediaId', async (request, reply) =>
+        sendInlineImage(request, reply, await deps.operations.pluginStagedImage({
+          ...(request.params as Record<string, unknown>),
+          ...(request.query as Record<string, unknown>)
+        }))
+      );
       server.get('/api/v1/plugins/official.nl-assistant/accounts', async () =>
         deps.operations.assistantAccounts.list()
       );
@@ -1219,4 +1218,18 @@ function dataModule(input: {
     },
     registerRoutes: input.register
   };
+}
+
+/** Sends a validated plugin image for inline display, cached by its content hash. */
+function sendInlineImage(request: FastifyRequest, reply: FastifyReply, image: PluginInlineImage) {
+  const etag = `"${image.sha256}"`;
+  reply.header('Cache-Control', 'private, max-age=86400');
+  reply.header('ETag', etag);
+  reply.header('X-Content-Type-Options', 'nosniff');
+  reply.header('Cross-Origin-Resource-Policy', 'same-origin');
+  reply.header('Referrer-Policy', 'no-referrer');
+  if (request.headers['if-none-match'] === etag) return reply.code(304).send();
+  reply.header('Content-Disposition', `inline; filename="${image.filename}"`);
+  reply.type(image.mimeType);
+  return reply.send(image.buffer);
 }

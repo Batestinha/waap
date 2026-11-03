@@ -3,12 +3,13 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { readPluginStoredMedia } from '../../../src/platform/pluginRuntime/runtime/pluginMediaStore';
-import { parsePluginInlineImage } from '../../../src/platform/operatorConsole/pluginInlineImage';
+import { parsePluginInlineImage, stagedPluginInlineImage } from '../../../src/platform/operatorConsole/pluginInlineImage';
 import { createPluginConsoleContext } from '../../../src/platform/operatorConsole/pluginConsoleContext';
 
 const roots: string[] = [];
 const MEDIA_ONE = '11111111-1111-4111-8111-111111111111';
 const MEDIA_TWO = '22222222-2222-4222-8222-222222222222';
+const MEDIA_TEXT = '33333333-3333-4333-8333-333333333333';
 afterAll(async () => { await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true }))); });
 
 async function stagedRoot(): Promise<string> {
@@ -21,6 +22,8 @@ async function stagedRoot(): Promise<string> {
   await writeFile(path.join(dir, `${MEDIA_ONE}.bin`), Buffer.from('RIFF'));
   await writeFile(path.join(dir, `${MEDIA_TWO}.json`), JSON.stringify({ ...meta, id: MEDIA_TWO, pluginId: 'vendor.other' }));
   await writeFile(path.join(dir, `${MEDIA_TWO}.bin`), Buffer.from('RIFF'));
+  await writeFile(path.join(dir, `${MEDIA_TEXT}.json`), JSON.stringify({ ...meta, id: MEDIA_TEXT, filename: 'notes.txt', mimeType: 'text/plain' }));
+  await writeFile(path.join(dir, `${MEDIA_TEXT}.bin`), Buffer.from('hello'));
   return root;
 }
 
@@ -33,6 +36,17 @@ describe('plugin media for the operator console', () => {
     expect(await readPluginStoredMedia({ rootDir, pluginId: 'official.sticker-thief', mediaId: MEDIA_TWO })).toBeUndefined();
     expect(await readPluginStoredMedia({ rootDir, pluginId: 'official.sticker-thief', mediaId: '00000000-0000-4000-8000-000000000000' })).toBeUndefined();
     await expect(readPluginStoredMedia({ rootDir, pluginId: 'official.sticker-thief', mediaId: '../' + MEDIA_ONE.slice(3) })).rejects.toThrow();
+  });
+
+  it('serves a staged image by id without plugin code, refusing other owners, non-images and bad ids', async () => {
+    const rootDir = await stagedRoot();
+    const image = await stagedPluginInlineImage({ rootDir, pluginId: 'official.sticker-thief', mediaId: MEDIA_ONE });
+    expect(image).toMatchObject({ filename: 'sticker.webp', mimeType: 'image/webp', sha256: 'a'.repeat(64) });
+    expect(image.buffer.toString()).toBe('RIFF');
+    await expect(stagedPluginInlineImage({ rootDir, pluginId: 'official.sticker-thief', mediaId: MEDIA_TWO })).rejects.toMatchObject({ statusCode: 404 });
+    await expect(stagedPluginInlineImage({ rootDir, pluginId: 'vendor.other', mediaId: MEDIA_ONE })).rejects.toMatchObject({ statusCode: 404 });
+    await expect(stagedPluginInlineImage({ rootDir, pluginId: 'official.sticker-thief', mediaId: MEDIA_TEXT })).rejects.toMatchObject({ statusCode: 415 });
+    await expect(stagedPluginInlineImage({ rootDir, pluginId: 'official.sticker-thief', mediaId: '../' + MEDIA_ONE })).rejects.toMatchObject({ statusCode: 400 });
   });
 
   it('hands console operations a read-only media store when the host provides one', () => {
