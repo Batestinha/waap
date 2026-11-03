@@ -5,7 +5,7 @@ import { TemplateMentionDirectory } from './templateMentionDirectory';
 import type { PluginConsoleOperationDeclaration } from '../../../packages/plugin-sdk/src/console-operations';
 import { executePluginConsoleOperation } from '../pluginRuntime/runtime/pluginConsoleOperations';
 import { readPluginStoredMedia } from '../pluginRuntime/runtime/pluginMediaStore';
-import { parsePluginInlineImage } from './pluginInlineImage';
+import { parsePluginInlineImage, stagedPluginInlineImage } from './pluginInlineImage';
 import { createPluginConsoleContext } from './pluginConsoleContext';
 import { validatePluginConfigurationMetadata } from '../../../packages/plugin-sdk/src/configuration';
 import { scopeTimezoneSchema } from '../governance/scopes/scopeClock';
@@ -297,6 +297,11 @@ const chatArchiveExportInputSchema = z.object({
   ),
   disposition: z.preprocess(firstQueryValue, z.enum(['inline', 'attachment']).optional()).optional()
 }).strict();
+const pluginStagedImageParamsSchema = z.object({
+  pluginId: z.string().regex(/^[a-z0-9][a-z0-9.-]{0,120}$/),
+  mediaId: z.string().min(1).max(64),
+  runtimeBindingId: requiredRuntimeBindingIdSchema
+});
 const chatArchiveMediaParamsSchema = z.object({
   mediaId: z.string().trim().min(1),
   runtimeBindingId: requiredRuntimeBindingIdSchema,
@@ -3124,6 +3129,13 @@ export class OperatorConsoleOperationsService {
 
   async stickerThiefGallery(input: unknown = {}) {
     return this.invokePluginConsoleOperation('official.sticker-thief', 'stickerGallery', input);
+  }
+
+  /** A plugin's own staged image by id, served without running plugin code (thumbnails). */
+  async pluginStagedImage(input: unknown = {}) {
+    const parsed = pluginStagedImageParamsSchema.parse(input ?? {});
+    const context = await this.resolveRuntimeContext(parsed);
+    return stagedPluginInlineImage({ rootDir: this.configForRuntime(context).MEDIA_STORAGE_DIR, pluginId: parsed.pluginId, mediaId: parsed.mediaId });
   }
 
   /** One collected sticker as the plugin stored it, checked for inline display. */
