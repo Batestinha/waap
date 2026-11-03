@@ -680,6 +680,25 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   }),
 
   action({
+    id: 'official.sticker-thief.reimportArchive',
+    title: 'Re-import stickers from archive',
+    description: 'List the scope\'s chat archive again now and collect any stickers that were missed; stickers already collected are skipped.',
+    domain: 'official-plugin-settings',
+    commands: [],
+    mutation: 'durable',
+    dangerous: false,
+    permission: 'plugin.configure',
+    runtime: 'bot',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        runtimeBindingId: { type: 'string', required: true },
+        scopeId: { type: 'string', required: true }
+      }
+    }
+  }),
+  action({
     id: 'official.address-book-sync.backfill',
     title: 'Backfill address book',
     description: 'Save unknown current members or repair plugin-saved phone fallback names through official.address-book-sync.',

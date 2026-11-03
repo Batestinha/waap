@@ -1539,7 +1539,8 @@ export class OperatorConsoleOperationsService {
       actionId === 'whatsapp.transport.qr.start' ||
       actionId === 'whatsapp.transport.unpair' ||
       actionId === 'whatsapp.account.displayName.set' ||
-      actionId === 'official.address-book-sync.backfill'
+      actionId === 'official.address-book-sync.backfill' ||
+      actionId === 'official.sticker-thief.reimportArchive'
       ? runtimeBridgeActionBody(actionBody)
       : actionBody;
     const result = action.runtime === 'bot'
