@@ -148,6 +148,8 @@ type Server struct {
 	groupSettingsMu        sync.Mutex
 	contactSaveMu          sync.Mutex
 	profileLookupMu        sync.Mutex
+	appStateRecoveryMu     sync.Mutex
+	appStateRecovery       map[string]*appStateRecoveryState
 	profileLookupAfter     map[types.JID]time.Time
 	profileRateLimitUntil  time.Time
 	nativeGroupMutations   *nativeGroupMutationPacer
@@ -251,6 +253,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/is-known-contact", s.handleIsKnownContact)
 	mux.HandleFunc("POST /v1/contacts/save", s.handleSaveContact)
 	mux.HandleFunc("POST /v1/stickers/favorites", s.handleFavoriteStickers)
+	mux.HandleFunc("POST /v1/app-state/recover", s.handleAppStateRecover)
+	mux.HandleFunc("GET /v1/app-state/status", s.handleAppStateStatus)
 	mux.HandleFunc("POST /v1/account/display-name", s.handleSetAccountDisplayName)
 	mux.HandleFunc("GET /v1/groups/{jid}/metadata", s.handleGroupMetadata)
 	mux.HandleFunc("GET /v1/groups/{jid}/participants", s.handleGroupParticipants)
@@ -2839,6 +2843,10 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 		s.publish(rpc.Event{Type: "ready", BotWid: s.currentBotWid(), DisplayName: s.currentDisplayName(context.Background())})
 	case *events.Disconnected:
 		s.publish(rpc.Event{Type: "disconnected", Reason: "websocket disconnected"})
+	case *events.AppStateSyncComplete:
+		s.noteAppStateSync(event)
+	case *events.AppStateSyncError:
+		fmt.Fprintf(os.Stderr, "app state %s sync failed (full=%v): %v\n", event.Name, event.FullSync, event.Error)
 	case *events.LoggedOut:
 		s.publish(rpc.Event{Type: "disconnected", Reason: event.Reason.String()})
 	case *events.Message:

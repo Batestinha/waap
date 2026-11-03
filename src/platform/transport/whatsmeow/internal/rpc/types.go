@@ -183,6 +183,27 @@ type FavoriteStickersResponse struct {
 	Favorite bool `json:"favorite"`
 }
 
+type AppStateRecoveryRequest struct {
+	Collection string `json:"collection"`
+	Force      bool   `json:"force,omitempty"`
+}
+
+type AppStateRecoveryResponse struct {
+	Collection string `json:"collection"`
+	RequestID  string `json:"requestId"`
+}
+
+type AppStateStatusResponse struct {
+	Collection          string `json:"collection"`
+	Version             uint64 `json:"version"`
+	HasHash             bool   `json:"hasHash"`
+	RecoveryRequestedAt string `json:"recoveryRequestedAt,omitempty"`
+	RecoveryRequestID   string `json:"recoveryRequestId,omitempty"`
+	RecoveryCompletedAt string `json:"recoveryCompletedAt,omitempty"`
+	RecoveryVersion     uint64 `json:"recoveryVersion,omitempty"`
+	RecoveryError       string `json:"recoveryError,omitempty"`
+}
+
 type ChatRequest struct {
 	ChatID string `json:"chatId"`
 }
