@@ -118,6 +118,14 @@ describe('operator-console runtime bridge client', () => {
     });
   });
 
+  it('passes app state repair entries through and rejects malformed ones', async () => {
+    const recovery = { collection: 'regular_low', requestedAt: '2026-11-03T17:00:00.000Z', completedAt: null, error: null, pending: true };
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(runtimeStatus({ appStateRecovery: [recovery] }))));
+    await expect(fetchRuntimeBridgeStatus(target)).resolves.toMatchObject({ appStateRecovery: [recovery] });
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(runtimeStatus({ appStateRecovery: [{ collection: 'regular_low' }] }))));
+    await expect(fetchRuntimeBridgeStatus(target)).rejects.toMatchObject({ kind: 'runtime_status_invalid' });
+  });
+
   it('accepts legacy diagnostic extras while validating the supported transport fields', async () => {
     const status = runtimeStatus();
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(status)));

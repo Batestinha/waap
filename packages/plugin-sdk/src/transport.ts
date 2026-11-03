@@ -1251,6 +1251,12 @@ export interface TransportAdapter {
    * the sticker collection WhatsApp syncs to all of the account's devices (whatsmeow only).
    */
   setFavoriteStickers?(files: TransportFile[], favorite: boolean): Promise<{ count: number }>;
+  /**
+   * Core API 0.3.21: reports one WhatsApp app state collection (for example `regular_low`,
+   * which holds favourite stickers) and the last repair requested from the primary phone,
+   * so the host can tell when a repair is still waiting for the phone (whatsmeow only).
+   */
+  getAppStateStatus?(collection: string): Promise<TransportAppStateStatus>;
   createGroup(title: string, participantWids: string[], options?: CreateGroupOptions): Promise<CreatedGroup>;
   createCommunitySubgroupCandidate(
     title: string,
@@ -1332,4 +1338,18 @@ export interface TransportAdapter {
   leaveGroup(chatId: string): Promise<void>;
   deleteChat(chatId: string): Promise<boolean>;
   sendScheduledEvent(chatId: string, event: ScheduledEventInput): Promise<OutboundSendResult | null>;
+}
+
+/** One WhatsApp app state collection as the transport sees it (core API 0.3.21). */
+export interface TransportAppStateStatus {
+  collection: string;
+  version: number;
+  hasHash: boolean;
+  /** When the transport last asked the primary phone for its copy of the collection. */
+  recoveryRequestedAt?: string | undefined;
+  recoveryRequestId?: string | undefined;
+  /** When the phone's copy last replaced the local collection. */
+  recoveryCompletedAt?: string | undefined;
+  recoveryVersion?: number | undefined;
+  recoveryError?: string | undefined;
 }

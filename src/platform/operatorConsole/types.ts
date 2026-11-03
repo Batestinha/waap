@@ -458,6 +458,16 @@ export interface BotRuntimeConnectionStatus {
   lastReadyAt?: string | undefined;
   lastDisconnectedAt?: string | undefined;
   lastError?: string | undefined;
+  appStateRecovery?: RuntimeAppStateRecoveryStatus[] | undefined;
+}
+
+/** A WhatsApp app state collection the bot asked the primary phone to repair. */
+export interface RuntimeAppStateRecoveryStatus {
+  collection: string;
+  requestedAt: string;
+  completedAt: string | null;
+  error: string | null;
+  pending: boolean;
 }
 
 export interface WhatsappConnectionState {
@@ -555,6 +565,7 @@ export interface OperatorConsoleOverviewRuntime {
   lastError: string | null;
   hasQrCode: boolean;
   hasPairingCode: boolean;
+  appStateRecovery: RuntimeAppStateRecoveryStatus[];
 }
 
 export interface OperatorConsoleOverviewPlugin {

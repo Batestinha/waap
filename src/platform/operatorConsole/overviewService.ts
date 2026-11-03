@@ -270,7 +270,8 @@ function overviewRuntime(
     activeProviderId: connection?.runtimeStatus?.transport.activeProviderId ?? null,
     lastError,
     hasQrCode: Boolean(connection?.runtimeStatus?.qrCode),
-    hasPairingCode: Boolean(connection?.runtimeStatus?.pairingCode)
+    hasPairingCode: Boolean(connection?.runtimeStatus?.pairingCode),
+    appStateRecovery: connection?.runtimeStatus?.appStateRecovery ?? []
   };
 }
 
@@ -325,7 +326,38 @@ function databaseIncidents(database: OperatorConsoleDatabaseStatus): OperatorCon
   }];
 }
 
-function runtimeIncidents(runtimes: OperatorConsoleOverviewRuntime[]): OperatorConsoleOverviewIncident[] {
+/** How long a repair may wait for the phone before the console says so. */
+export const APP_STATE_RECOVERY_NOTICE_MS = 30 * 60_000;
+const APP_STATE_COLLECTION_CONTENTS: Record<string, string> = {
+  regular_low: 'favourite stickers and other low-priority settings',
+  regular_high: 'chat settings such as mute and pin',
+  regular: 'chat settings',
+  critical_block: 'blocked contacts',
+  critical_unblock_low: 'contact and chat settings'
+};
+
+function appStateRecoveryIncidents(runtime: OperatorConsoleOverviewRuntime, now: number): OperatorConsoleOverviewIncident[] {
+  return runtime.appStateRecovery.flatMap((recovery): OperatorConsoleOverviewIncident[] => {
+    const requested = Date.parse(recovery.requestedAt);
+    if (!recovery.pending || !Number.isFinite(requested) || now - requested < APP_STATE_RECOVERY_NOTICE_MS) return [];
+    const contents = APP_STATE_COLLECTION_CONTENTS[recovery.collection] ?? `the ${recovery.collection} collection`;
+    const minutes = Math.floor((now - requested) / 60_000);
+    return [{
+      id: `app-state-recovery-${runtime.runtimeBindingId}-${recovery.collection}`,
+      severity: 'warning',
+      domain: 'whatsapp',
+      title: 'WhatsApp needs the phone',
+      detail: `${runtime.whatsAppAccountLabel} keeps ${contents} in a synced WhatsApp list that is out of step with the server. `
+        + `A repair was requested from the phone ${minutes} minutes ago and has not arrived: open this account in WhatsApp on the phone `
+        + 'and keep it in the foreground for a minute. Until then the bot cannot add favourite stickers or change these settings.',
+      primaryLabel: runtime.label,
+      referenceId: runtime.whatsAppSessionId,
+      actions: [inspectAccountsAction()]
+    }];
+  });
+}
+
+function runtimeIncidents(runtimes: OperatorConsoleOverviewRuntime[], now = Date.now()): OperatorConsoleOverviewIncident[] {
   const incidents: OperatorConsoleOverviewIncident[] = [];
   for (const runtime of runtimes) {
     if (!runtime.running) {
@@ -387,6 +419,7 @@ function runtimeIncidents(runtimes: OperatorConsoleOverviewRuntime[]): OperatorC
         actions: [inspectAccountsAction()]
       });
     }
+    incidents.push(...appStateRecoveryIncidents(runtime, now));
   }
   return incidents;
 }

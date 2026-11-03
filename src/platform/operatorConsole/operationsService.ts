@@ -4,6 +4,8 @@ import { browserArchivePage } from '../chatArchive/chatArchiveBrowserPage';
 import { TemplateMentionDirectory } from './templateMentionDirectory';
 import type { PluginConsoleOperationDeclaration } from '../../../packages/plugin-sdk/src/console-operations';
 import { executePluginConsoleOperation } from '../pluginRuntime/runtime/pluginConsoleOperations';
+import { readPluginStoredMedia } from '../pluginRuntime/runtime/pluginMediaStore';
+import { parsePluginInlineImage } from './pluginInlineImage';
 import { createPluginConsoleContext } from './pluginConsoleContext';
 import { validatePluginConfigurationMetadata } from '../../../packages/plugin-sdk/src/configuration';
 import { scopeTimezoneSchema } from '../governance/scopes/scopeClock';
@@ -3040,6 +3042,8 @@ export class OperatorConsoleOperationsService {
           exporter: { exportChatSet: input => new ChatArchiveExportService(
             this.chatArchiveForRuntime(runtime), this.chatArchiveAccessForRuntime(runtime)).exportChatSet(input) }
         },
+        mediaStore: { read: mediaId => readPluginStoredMedia({
+          rootDir: config.MEDIA_STORAGE_DIR, pluginId: loaded.source.plugin.manifest.pluginId, mediaId }) },
         localeFor: async scopeId => {
           const i18n = new I18nService({ db: this.db, whatsAppAccountId: runtime.whatsAppAccountId });
           await i18n.loadInstalledLanguagePacks();
@@ -3116,6 +3120,15 @@ export class OperatorConsoleOperationsService {
       restartRequirement: 'no restart',
       policy: await this.runtimeConfigForRuntime(context).chatArchivePolicy(this.configForRuntime(context))
     };
+  }
+
+  async stickerThiefGallery(input: unknown = {}) {
+    return this.invokePluginConsoleOperation('official.sticker-thief', 'stickerGallery', input);
+  }
+
+  /** One collected sticker as the plugin stored it, checked for inline display. */
+  async stickerThiefStickerImage(input: unknown = {}) {
+    return parsePluginInlineImage(await this.invokePluginConsoleOperation('official.sticker-thief', 'stickerImage', input));
   }
 
   async sendGroupHistoryPreparationState(input: unknown = {}) {

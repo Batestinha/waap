@@ -165,6 +165,16 @@ const sendGroupHistoryScopeParamsSchema = z.object({
   scopeId: z.string().trim().min(1)
 });
 const sendGroupHistoryScopeContextSchema = sendGroupHistoryScopeParamsSchema.merge(runtimeBindingQuerySchema);
+const stickerThiefGalleryContextSchema = runtimeBindingQuerySchema.extend({
+  scopeId: z.string().trim().min(1),
+  filter: z.enum(['all', 'favorited', 'pending']).optional(),
+  offset: z.coerce.number().int().min(0).max(1_000_000).optional(),
+  limit: z.coerce.number().int().min(1).max(200).optional()
+});
+const stickerThiefStickerContextSchema = runtimeBindingQuerySchema.extend({
+  scopeId: z.string().trim().min(1),
+  stickerId: z.coerce.number().int().positive()
+});
 const sendGroupHistoryPreflightBodySchema = runtimeBindingQuerySchema.extend({
   chatId: z.string().trim().regex(/^[^\s@]+@g\.us$/i),
   formats: z.array(z.enum(['pdf', 'html', 'txt', 'json'])).min(1),
@@ -1104,6 +1114,28 @@ function pluginsModule(): OperatorConsoleModule {
           ...sendGroupHistoryPreflightBodySchema.parse(request.body ?? {})
         })
       );
+      server.get('/api/v1/plugins/official.sticker-thief/:scopeId/stickers', async (request) =>
+        deps.operations.stickerThiefGallery(stickerThiefGalleryContextSchema.parse({
+          ...(request.params as Record<string, unknown>),
+          ...(request.query as Record<string, unknown>)
+        }))
+      );
+      server.get('/api/v1/plugins/official.sticker-thief/:scopeId/stickers/:stickerId/image', async (request, reply) => {
+        const image = await deps.operations.stickerThiefStickerImage(stickerThiefStickerContextSchema.parse({
+          ...(request.params as Record<string, unknown>),
+          ...(request.query as Record<string, unknown>)
+        }));
+        const etag = `"${image.sha256}"`;
+        reply.header('Cache-Control', 'private, max-age=86400');
+        reply.header('ETag', etag);
+        reply.header('X-Content-Type-Options', 'nosniff');
+        reply.header('Cross-Origin-Resource-Policy', 'same-origin');
+        reply.header('Referrer-Policy', 'no-referrer');
+        if (request.headers['if-none-match'] === etag) return reply.code(304).send();
+        reply.header('Content-Disposition', `inline; filename="${image.filename}"`);
+        reply.type(image.mimeType);
+        return reply.send(image.buffer);
+      });
       server.get('/api/v1/plugins/official.nl-assistant/accounts', async () =>
         deps.operations.assistantAccounts.list()
       );
