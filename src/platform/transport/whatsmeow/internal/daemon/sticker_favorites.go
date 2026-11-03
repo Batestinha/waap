@@ -137,6 +137,19 @@ func (s *Server) handleFavoriteStickers(w http.ResponseWriter, r *http.Request) 
 		},
 	)
 	if err != nil {
+		if errors.Is(err, appstate.ErrMismatchingLTHash) {
+			// Neither a catch-up nor a full sync could verify the collection, so
+			// only the primary device's copy can repair it. The job retries later.
+			_, recoveryErr := s.requestAppStateRecovery(appstate.WAPatchRegularLow, false, sendAppStateRecoveryRequest(r.Context(), client, appstate.WAPatchRegularLow))
+			switch {
+			case recoveryErr == nil:
+				err = fmt.Errorf("%w (recovery requested from the primary device; retry later)", err)
+			case errors.Is(recoveryErr, errAppStateRecoveryPending):
+				err = fmt.Errorf("%w (recovery already requested; retry later)", err)
+			default:
+				err = fmt.Errorf("%w (recovery request failed: %v)", err, recoveryErr)
+			}
+		}
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
