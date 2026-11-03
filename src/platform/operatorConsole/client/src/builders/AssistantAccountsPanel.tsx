@@ -4,7 +4,7 @@ import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, us
 import { restrictToVerticalAxis } from '@dnd-kit/modifiers';
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Alert, App, Button, Card, Drawer, Form, Input, Modal, Popconfirm, Select, Space, Switch, Tag, Typography } from 'antd';
+import { Alert, App, Button, Card, Drawer, Form, Input, Modal, Popconfirm, Select, Space, Switch, Tag, theme, Typography } from 'antd';
 import { ArrowDown, ArrowUp, GripVertical, KeyRound, LogIn, Play, Plus, Settings, Trash2 } from 'lucide-react';
 import { api, errorMessage } from '../api/client';
 import { SchemaForm } from '../components/SchemaForm';
@@ -53,12 +53,13 @@ function AccountRow(props: {
 }): ReactElement {
   const { account } = props;
   const sortable = useSortable({ id: account.id });
+  const { token } = theme.useToken();
   const health = HEALTH[account.health] ?? HEALTH.untested!;
   return (
     <div
       ref={sortable.setNodeRef}
       style={{ transform: CSS.Transform.toString(sortable.transform), transition: sortable.transition,
-        padding: '10px 0', borderBottom: '1px solid var(--ant-color-border-secondary, #f0f0f0)' }}
+        padding: '10px 0', borderBottom: `1px solid ${token.colorBorderSecondary}` }}
     >
       <Space wrap align="center" className="full-width">
         <Button type="text" size="small" aria-label={`Drag ${account.label}`} icon={<GripVertical size={15} />} {...sortable.attributes} {...sortable.listeners} />
@@ -273,7 +274,8 @@ export function AssistantAccountsPanel(props: {
             <Select
               style={{ minWidth: 220 }}
               disabled={!modeControl.descriptor.configurable || busy}
-              value={String(modeControl.effectiveValue ?? 'deterministic')}
+              // Scopes saved before the account list still store a single provider's name.
+              value={String(modeControl.effectiveValue ?? 'deterministic') === 'deterministic' ? 'deterministic' : 'accounts'}
               options={[{ value: 'accounts', label: 'The accounts below' }, { value: 'deterministic', label: 'Local answers only' }]}
               onChange={saveMode}
             />
