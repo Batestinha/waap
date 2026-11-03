@@ -7,6 +7,8 @@ import { SecretStore } from '../security/secretStore';
 import type { AssistantConfig } from './config';
 import {
   AssistantProviderRequestError,
+  DEFAULT_ASSISTANT_ENDPOINT_BY_PROVIDER,
+  assistantProviderRequestError,
   DeterministicAssistantModel,
   assistantSubscriptionRequest,
   parseAssistantSubscriptionTurn,
@@ -198,6 +200,125 @@ export function createSubscriptionAssistantModel(runtime: AssistantSubscriptionR
       return parseAssistantSubscriptionTurn(account.label, result.text);
     }
   };
+}
+
+export interface AssistantModelOption { id: string; label: string }
+export interface AssistantModelCatalog {
+  models: AssistantModelOption[];
+  /** `suggested` means the provider offers no list for this access, so these are the current known models. */
+  source: 'provider' | 'client' | 'suggested';
+}
+
+/** Claude's client cannot list models for a subscription. */
+const SUGGESTED_CLAUDE_SUBSCRIPTION_MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-1'];
+const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/;
+const OPENAI_NON_CHAT_MODEL = /embedding|whisper|tts|dall-e|moderation|image|audio|realtime|transcribe|sora|babbage|davinci|instruct/i;
+const CATALOG_TIMEOUT_MS = 20_000;
+const CATALOG_MAX_PAGES = 5;
+
+type CatalogFetch = (url: string, headers: Record<string, string>) => Promise<Record<string, unknown>>;
+
+function uniqueModels(models: AssistantModelOption[]): AssistantModelOption[] {
+  const seen = new Set<string>();
+  return models.filter((model) => {
+    if (!MODEL_ID.test(model.id) || seen.has(model.id)) return false;
+    seen.add(model.id);
+    return true;
+  }).slice(0, 500);
+}
+
+function catalogEntries(body: Record<string, unknown>, key: string): Array<Record<string, unknown>> {
+  const entries = body[key];
+  return Array.isArray(entries) ? entries.filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === 'object') : [];
+}
+
+function entryOption(id: unknown, label: unknown): AssistantModelOption {
+  const text = String(id ?? '');
+  return { id: text, label: typeof label === 'string' && label.trim() ? label.trim().slice(0, 120) : text };
+}
+
+async function listApiAccountModels(account: AssistantAccountRecord, apiKey: string, get: CatalogFetch): Promise<AssistantModelOption[]> {
+  const endpoint = account.endpoint?.trim() || DEFAULT_ASSISTANT_ENDPOINT_BY_PROVIDER[account.provider];
+  const origin = new URL(endpoint).origin;
+  const bearer = { Authorization: `Bearer ${apiKey}` };
+  switch (account.provider) {
+    case 'openai': {
+      const data = catalogEntries(await get(`${origin}/v1/models`, bearer), 'data')
+        .filter((entry) => !OPENAI_NON_CHAT_MODEL.test(String(entry.id)))
+        .sort((left, right) => Number(right.created ?? 0) - Number(left.created ?? 0));
+      return data.map((entry) => entryOption(entry.id, entry.id));
+    }
+    case 'anthropic': {
+      const models: AssistantModelOption[] = [];
+      let after = '';
+      for (let page = 0; page < CATALOG_MAX_PAGES; page += 1) {
+        const body = await get(`${origin}/v1/models?limit=1000${after ? `&after_id=${encodeURIComponent(after)}` : ''}`,
+          { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' });
+        models.push(...catalogEntries(body, 'data').map((entry) => entryOption(entry.id, entry.display_name)));
+        if (body.has_more !== true || typeof body.last_id !== 'string') break;
+        after = body.last_id;
+      }
+      return models;
+    }
+    case 'google': {
+      const models: AssistantModelOption[] = [];
+      let token = '';
+      for (let page = 0; page < CATALOG_MAX_PAGES; page += 1) {
+        const body = await get(`${origin}/v1beta/models?pageSize=1000${token ? `&pageToken=${encodeURIComponent(token)}` : ''}`, { 'x-goog-api-key': apiKey });
+        models.push(...catalogEntries(body, 'models')
+          .filter((entry) => Array.isArray(entry.supportedGenerationMethods) && entry.supportedGenerationMethods.includes('generateContent'))
+          .map((entry) => entryOption(String(entry.name ?? '').replace(/^models\//, ''), entry.displayName)));
+        if (typeof body.nextPageToken !== 'string' || !body.nextPageToken) break;
+        token = body.nextPageToken;
+      }
+      return models;
+    }
+    case 'openrouter':
+      return catalogEntries(await get(`${origin}/api/v1/models`, bearer), 'data').map((entry) => entryOption(entry.id, entry.name));
+    case 'ollama':
+      return catalogEntries(await get(`${origin}/api/tags`, bearer), 'models').map((entry) => entryOption(entry.name, entry.name));
+  }
+}
+
+/** Lists what this account can actually use, always keeping its current model selectable. */
+export async function listAssistantAccountModels(account: AssistantAccountRecord, appConfig: AppConfig, options: {
+  fetchFn?: typeof fetch | undefined;
+  runtime?: AssistantSubscriptionRuntime | undefined;
+} = {}): Promise<AssistantModelCatalog> {
+  const withCurrent = (models: AssistantModelOption[], source: AssistantModelCatalog['source']): AssistantModelCatalog => {
+    const unique = uniqueModels(models);
+    return { source, models: unique.some((model) => model.id === account.model) ? unique : [{ id: account.model, label: account.model }, ...unique] };
+  };
+  if (account.accessType === 'subscription') {
+    if (account.provider === 'anthropic') {
+      return withCurrent(SUGGESTED_CLAUDE_SUBSCRIPTION_MODELS.map((id) => ({ id, label: id })), 'suggested');
+    }
+    const runtime = options.runtime ?? assistantSubscriptionRuntimeFromEnv();
+    if (!runtime) throw new AssistantSubscriptionError('unavailable', 'subscription_runtime_unavailable');
+    const result = await assistantSubscriptionFetch(runtime, `/v1/accounts/${encodeURIComponent(account.id)}/models`, {
+      method: 'POST', body: JSON.stringify({ provider: account.provider }), signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS + 5000)
+    }) as { models?: AssistantModelOption[] };
+    return withCurrent(result.models ?? [], 'client');
+  }
+  if (!account.encryptedCredential) throw new AssistantSubscriptionError('auth', 'credential_missing');
+  const apiKey = await new SecretStore(appConfig).decryptSecretAsync(account.encryptedCredential);
+  const fetchFn = options.fetchFn ?? fetch;
+  const get: CatalogFetch = async (url, headers) => {
+    // Never follow a redirect: it would carry the key to another host.
+    const response = await fetchFn(url, { headers, redirect: 'error', signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS) });
+    if (!response.ok) throw await assistantProviderRequestError(PROVIDER_NAMES[account.provider], response);
+    return await response.json() as Record<string, unknown>;
+  };
+  return withCurrent(await listApiAccountModels(account, apiKey, get), 'provider');
+}
+
+const PROVIDER_NAMES: Record<ExternalAssistantModelProvider, string> = {
+  openai: 'OpenAI', anthropic: 'Anthropic', google: 'Google Gemini', openrouter: 'OpenRouter', ollama: 'Ollama'
+};
+
+/** A short reason for the operator, without provider bodies beyond its own error text. */
+export function assistantFailureDetail(error: unknown): string | undefined {
+  return error instanceof AssistantProviderRequestError && error.providerMessage ? error.providerMessage : undefined;
 }
 
 export type AssistantAccountModelFactory = (account: AssistantAccountRecord) => Promise<AssistantModel> | AssistantModel;

@@ -1119,6 +1119,9 @@ function pluginsModule(): OperatorConsoleModule {
       server.delete('/api/v1/plugins/official.nl-assistant/accounts/:accountId', async (request) =>
         deps.operations.assistantAccounts.remove(assistantAccountIdSchema.parse(request.params).accountId)
       );
+      server.get('/api/v1/plugins/official.nl-assistant/accounts/:accountId/models', async (request) =>
+        deps.operations.assistantAccounts.models(assistantAccountIdSchema.parse(request.params).accountId)
+      );
       server.post('/api/v1/plugins/official.nl-assistant/accounts/:accountId/login', async (request) =>
         deps.operations.assistantAccounts.startLogin(assistantAccountIdSchema.parse(request.params).accountId)
       );

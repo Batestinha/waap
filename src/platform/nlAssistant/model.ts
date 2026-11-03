@@ -32,7 +32,7 @@ export type ExternalAssistantModelProvider = 'openai' | 'anthropic' | 'google' |
 
 export const DEFAULT_ASSISTANT_MODEL_BY_PROVIDER: Record<ExternalAssistantModelProvider, string> = {
   openai: 'gpt-5.5',
-  anthropic: 'claude-sonnet-4-5',
+  anthropic: 'claude-sonnet-5-5',
   google: 'gemini-2.5-pro',
   openrouter: 'openai/gpt-5.5',
   ollama: 'llama3.1'
@@ -73,10 +73,24 @@ export class AssistantProviderRequestError extends Error {
   ) {
     super(`${provider} assistant request failed with ${status}: ${body}`);
     this.name = 'AssistantProviderRequestError';
+    this.providerMessage = providerErrorMessage(body);
   }
+
+  /** The provider's own explanation, safe to show an operator. */
+  readonly providerMessage: string;
 }
 
-async function assistantProviderRequestError(provider: string, response: Response): Promise<AssistantProviderRequestError> {
+function providerErrorMessage(body: string): string {
+  let message = body;
+  try {
+    const parsed = JSON.parse(body) as { error?: { message?: unknown } | unknown; message?: unknown };
+    const nested = parsed.error && typeof parsed.error === 'object' ? (parsed.error as { message?: unknown }).message : parsed.error;
+    message = typeof nested === 'string' ? nested : typeof parsed.message === 'string' ? parsed.message : '';
+  } catch { /* some gateways answer in plain text */ }
+  return message.replace(/\b(?:sk|AIza|gsk|xai)[-_A-Za-z0-9*]{8,}/g, '[key]').replace(/\s+/g, ' ').trim().slice(0, 300);
+}
+
+export async function assistantProviderRequestError(provider: string, response: Response): Promise<AssistantProviderRequestError> {
   const header = response.headers?.get('retry-after');
   const seconds = header ? Number(header) : Number.NaN;
   return new AssistantProviderRequestError(provider, response.status,
@@ -230,7 +244,9 @@ export class GoogleGeminiAssistantModel implements AssistantModel {
     }
     this.apiKey = options.apiKey;
     this.model = options.model?.trim() || DEFAULT_ASSISTANT_MODEL_BY_PROVIDER.google;
-    this.endpoint = options.endpoint?.trim() || DEFAULT_ASSISTANT_ENDPOINT_BY_PROVIDER.google;
+    // Gemini names the model in the URL, so the default endpoint must follow the selection.
+    this.endpoint = options.endpoint?.trim()
+      || DEFAULT_ASSISTANT_ENDPOINT_BY_PROVIDER.google.replace('gemini-2.5-pro', encodeURIComponent(this.model));
     this.fetchFn = options.fetchFn ?? fetch;
   }
 

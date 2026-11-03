@@ -198,6 +198,69 @@ async function complete(id, body, signal) {
   }
 }
 
+/** Asks the signed-in Codex client which models this subscription offers. */
+async function listCodexModels(id, signal) {
+  const root = await mkdtemp(path.join(RUN_DIR, 'assistant-models-'));
+  const { file } = CREDENTIAL.openai;
+  const home = path.join(root, 'home');
+  const credentialPath = path.join(home, file);
+  try {
+    await mkdir(path.dirname(credentialPath), { recursive: true, mode: 0o700 });
+    const stored = await storedCredential(id, 'openai');
+    await writeFile(credentialPath, stored, { mode: 0o600 });
+    const child = spawn('codex', ['app-server', '--listen', 'stdio://'], { env: baseEnv(home), cwd: home, detached: true, stdio: ['pipe', 'pipe', 'ignore'] });
+    const kill = () => { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already gone */ } };
+    signal.addEventListener('abort', kill, { once: true });
+    try {
+      return await new Promise((resolve, reject) => {
+        const models = [];
+        let buffer = '';
+        let size = 0;
+        let page = 0;
+        const send = (message) => child.stdin.write(`${JSON.stringify(message)}\n`);
+        const requestPage = (cursor) => { page += 1; send({ id: page + 1, method: 'model/list', params: { limit: 100, includeHidden: false, cursor: cursor ?? null } }); };
+        const handle = (message) => {
+          if (message.id === 1) {
+            send({ method: 'initialized', params: {} });
+            requestPage();
+          } else if (message.id === page + 1) {
+            if (message.error) return reject(classifyFailure(JSON.stringify(message.error)));
+            for (const entry of message.result?.data ?? []) models.push({ id: String(entry.model ?? ''), label: String(entry.displayName ?? entry.model ?? '') });
+            if (message.result?.nextCursor && page < 5) requestPage(message.result.nextCursor); else resolve({ models });
+          }
+          return undefined;
+        };
+        child.stdout.setEncoding('utf8').on('data', (chunk) => {
+          size += chunk.length;
+          if (size > OUTPUT_LIMIT) return reject(new ClientFailure('unavailable', 'subscription_output_too_large'));
+          buffer += chunk;
+          for (let index = buffer.indexOf('\n'); index >= 0; index = buffer.indexOf('\n')) {
+            const line = buffer.slice(0, index);
+            buffer = buffer.slice(index + 1);
+            try { handle(JSON.parse(line)); } catch { /* not a protocol line */ }
+          }
+          return undefined;
+        });
+        child.stdin.on('error', () => undefined);
+        child.on('error', () => reject(new ClientFailure('unavailable', 'subscription_client_missing')));
+        child.on('close', () => reject(new ClientFailure(signal.aborted ? 'unavailable' : 'auth', signal.aborted ? 'timeout' : 'subscription_signed_out')));
+        send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'wabp', title: 'WABP', version: '1.0' } } });
+      });
+    } finally {
+      signal.removeEventListener('abort', kill);
+      kill();
+      const refreshed = await readFile(credentialPath).catch(() => undefined);
+      if (refreshed && !refreshed.equals(stored)) {
+        try {
+          if (CREDENTIAL.openai.valid(JSON.parse(refreshed.toString()))) await storeCredential(id, 'openai', refreshed);
+        } catch { /* a partial write keeps the stored copy */ }
+      }
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
 function publicLogin(login) {
   return login ? { status: login.status, verificationUri: login.verificationUri ?? null, userCode: login.userCode ?? null,
     needsCode: login.needsCode ?? false, errorCode: login.errorCode ?? null, identity: login.identity ?? null } : null;
@@ -304,7 +367,7 @@ const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://local');
     if (url.pathname === '/healthz') return send(200, { ok: true });
     if (!authorized(request)) return send(401, { error: 'unauthorized' });
-    const match = /^\/v1\/accounts\/([^/]+)(\/complete|\/login|\/login\/code)?$/.exec(url.pathname);
+    const match = /^\/v1\/accounts\/([^/]+)(\/complete|\/models|\/login|\/login\/code)?$/.exec(url.pathname);
     if (!match || !ACCOUNT_ID.test(match[1])) return send(404, { error: 'not_found' });
     const [, id, action] = match;
     const body = request.method === 'GET' ? {} : await readJson(request);
@@ -321,6 +384,16 @@ const server = createServer(async (request, response) => {
           return complete(id, body, controller.signal);
         }));
         return send(200, result);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    if (action === '/models' && request.method === 'POST') {
+      if (body.provider !== 'openai') return send(400, { error: 'unsupported_provider' });
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 20_000);
+      try {
+        return send(200, await serialized(id, () => withSlot(() => listCodexModels(id, controller.signal))));
       } finally {
         clearTimeout(timer);
       }

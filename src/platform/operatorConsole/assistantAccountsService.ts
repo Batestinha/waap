@@ -9,6 +9,8 @@ import {
   DEFAULT_ASSISTANT_MODEL_BY_PROVIDER,
   PrismaAssistantAccountRouteStore,
   assistantAccountModelFactory,
+  assistantFailureDetail,
+  listAssistantAccountModels,
   assistantSubscriptionFetch,
   assistantSubscriptionRuntimeFromEnv,
   type AssistantSubscriptionRuntime,
@@ -191,7 +193,18 @@ export class AssistantAccountsService {
     } catch (error) {
       const failure = classifyAssistantFailure(error);
       await store.recordFailure(record, failure, now);
-      return { answered: false as const, failureCode: failure.code, account: publicAssistantAccount(await this.require(id)) };
+      const failureDetail = assistantFailureDetail(error);
+      return { answered: false as const, failureCode: failure.code, ...(failureDetail ? { failureDetail } : {}), account: publicAssistantAccount(await this.require(id)) };
+    }
+  }
+
+  async models(id: string) {
+    const account = await this.require(id);
+    try {
+      return await listAssistantAccountModels(account as AssistantAccountRecord, this.config, { runtime: this.runtime() });
+    } catch (error) {
+      const failure = classifyAssistantFailure(error);
+      throw httpError(502, assistantFailureDetail(error) ?? (failure.code === 'subscription_not_signed_in' ? 'Sign in to list this account\'s models.' : `Could not list models (${failure.code}).`));
     }
   }
 

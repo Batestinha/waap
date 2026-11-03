@@ -82,6 +82,19 @@ describe('assistant subscription sidecar', () => {
     expect(args).toContain(`"${path.join(root, 'data')}"="deny"`);
   });
 
+  it('lists a subscription\'s models through the signed-in client and keeps a refreshed sign-in', async () => {
+    seed('m', 'openai', { auth_mode: 'chatgpt', tokens: { refresh_token: 'old' } });
+    writeFileSync(path.join(log(), 'mode'), 'refresh');
+    const listed = await call('/v1/accounts/m/models', { method: 'POST', body: JSON.stringify({ provider: 'openai' }) });
+    expect(listed.body.models).toEqual([{ id: 'gpt-x', label: 'GPT X' }]);
+    expect(JSON.parse(readFileSync(stored('m', 'openai'), 'utf8')).tokens.refresh_token).toBe('rotated');
+    expect((await call('/v1/accounts/never/models', { method: 'POST', body: JSON.stringify({ provider: 'openai' }) })).body.error)
+      .toMatchObject({ kind: 'auth', code: 'subscription_not_signed_in' });
+    writeFileSync(path.join(log(), 'mode'), 'signedout');
+    expect((await call('/v1/accounts/m/models', { method: 'POST', body: JSON.stringify({ provider: 'openai' }) })).body.error)
+      .toMatchObject({ kind: 'auth', code: 'subscription_signed_out' });
+  });
+
   it('keeps a refreshed sign-in', async () => {
     seed('b', 'anthropic', { claudeAiOauth: { refreshToken: 'old' } });
     await complete('b', 'refresh');

@@ -23,6 +23,8 @@ const HEALTH: Record<string, { label: string; color: string }> = {
   error: { label: 'Last reply failed', color: 'red' }
 };
 
+interface ModelOption { id: string; label: string }
+
 export interface AssistantAccount {
   id: string;
   label: string;
@@ -38,6 +40,48 @@ export interface AssistantAccount {
   cooldownUntil: string | null;
 }
 
+/** Lists the account's models when opened, so the list is always current. */
+function ModelSelect(props: { account: AssistantAccount; disabled: boolean; onSelect: (model: string) => void }): ReactElement {
+  const { account } = props;
+  const [models, setModels] = useState<ModelOption[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const load = (open: boolean) => {
+    if (!open) return;
+    setLoading(true);
+    setError('');
+    void api<{ models: ModelOption[] }>(`${BASE}/${encodeURIComponent(account.id)}/models`)
+      .then((catalog) => setModels(catalog.models))
+      .catch((failure: unknown) => setError(errorMessage(failure)))
+      .finally(() => setLoading(false));
+  };
+  const options = (models.some((model) => model.id === account.model) ? models : [{ id: account.model, label: account.model }, ...models])
+    .map((model) => ({ value: model.id, label: model.label === model.id ? model.id : `${model.label} (${model.id})` }));
+  return (
+    <Select
+      size="small"
+      showSearch
+      optionFilterProp="label"
+      style={{ minWidth: 180, maxWidth: '100%' }}
+      popupMatchSelectWidth={false}
+      aria-label={`Model for ${account.label}`}
+      value={account.model}
+      disabled={props.disabled}
+      loading={loading}
+      options={options}
+      labelRender={() => account.model}
+      onOpenChange={load}
+      onChange={props.onSelect}
+      dropdownRender={(menu) => (
+        <>
+          {error ? <Alert type="error" showIcon message={error} style={{ margin: 4, maxWidth: 360 }} /> : null}
+          {menu}
+        </>
+      )}
+    />
+  );
+}
+
 function AccountRow(props: {
   account: AssistantAccount;
   index: number;
@@ -49,6 +93,7 @@ function AccountRow(props: {
   onTest: () => void;
   onEdit: () => void;
   onSignIn: () => void;
+  onModel: (model: string) => void;
   onRemove: () => void;
 }): ReactElement {
   const { account } = props;
@@ -67,7 +112,7 @@ function AccountRow(props: {
         <Typography.Text strong>{account.label}</Typography.Text>
         <Tag>{PROVIDER_LABELS[account.provider] ?? account.provider}</Tag>
         <Tag color={account.accessType === 'subscription' ? 'purple' : 'blue'}>{account.accessType === 'subscription' ? 'Subscription' : 'API'}</Tag>
-        <Typography.Text type="secondary">{account.model}</Typography.Text>
+        <ModelSelect account={account} disabled={props.busy} onSelect={props.onModel} />
         {account.identity?.email ? <Typography.Text type="secondary">{account.identity.email}</Typography.Text> : null}
         <Tag color={account.enabled ? health.color : 'default'}>{account.enabled ? health.label : 'Inactive'}</Tag>
         {account.enabled && account.lastErrorCode ? <Typography.Text type="secondary">{account.lastErrorCode}</Typography.Text> : null}
@@ -225,9 +270,9 @@ export function AssistantAccountsPanel(props: {
     if (from >= 0 && to >= 0 && from !== to) saveOrder(arrayMove(accounts, from, to));
   };
   const test = (account: AssistantAccount) => run(async () => {
-    const result = await api<{ answered: boolean; failureCode?: string }>(`${BASE}/${encodeURIComponent(account.id)}/test`, { method: 'POST', bodyJson: {} });
+    const result = await api<{ answered: boolean; failureCode?: string; failureDetail?: string }>(`${BASE}/${encodeURIComponent(account.id)}/test`, { method: 'POST', bodyJson: {} });
     if (result.answered) message.success(`${account.label} answered.`);
-    else message.error(`${account.label} failed: ${result.failureCode ?? 'unknown error'}`);
+    else message.error(`${account.label} failed: ${result.failureDetail ?? result.failureCode ?? 'unknown error'}`, 10);
   });
   const openEditor = (target: AssistantAccount | 'new') => {
     form.resetFields();
@@ -304,6 +349,10 @@ export function AssistantAccountsPanel(props: {
                 onTest={() => void test(account)}
                 onEdit={() => openEditor(account)}
                 onSignIn={() => setSigningIn(account)}
+                onModel={(model) => void run(async () => {
+                  await api(`${BASE}/${encodeURIComponent(account.id)}`, { method: 'PATCH', bodyJson: { model } });
+                  message.success(`${account.label} now uses ${model}. Press Test to check it.`);
+                })}
                 onRemove={() => void run(async () => {
                   await api(`${BASE}/${encodeURIComponent(account.id)}`, { method: 'DELETE' });
                 })}
@@ -344,7 +393,7 @@ export function AssistantAccountsPanel(props: {
             </>
           ) : null}
           <Form.Item name="label" label="Name" rules={[{ required: true, max: 120 }]}><Input /></Form.Item>
-          <Form.Item name="model" label="Model" extra={newAccount ? 'Leave empty for the provider default.' : undefined}><Input /></Form.Item>
+          <Form.Item name="model" label="Model" extra={newAccount ? 'Leave empty for the provider default. You can pick from the account\'s models after adding it.' : 'Use this for a model the list does not show.'}><Input /></Form.Item>
           {!editingSubscription ? (
             <>
               <Form.Item

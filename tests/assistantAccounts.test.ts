@@ -4,7 +4,10 @@ import {
   AssistantProviderRequestError,
   AssistantSubscriptionError,
   FailoverAssistantModel,
+  assistantFailureDetail,
   assistantFailureUpdate,
+  createExternalAssistantModel,
+  listAssistantAccountModels,
   classifyAssistantFailure,
   orderAssistantAttempts,
   type AssistantAccountRecord,
@@ -13,6 +16,7 @@ import {
   type AssistantModelInput
 } from '../src/platform/nlAssistant';
 import { assistantConfigSchema } from '../src/platform/nlAssistant/config';
+import { SecretStore } from '../src/platform/security/secretStore';
 
 const NOW = new Date('2026-11-03T12:00:00Z');
 const input = { question: 'q', context: {}, tools: [], history: [] } as unknown as AssistantModelInput;
@@ -151,5 +155,77 @@ describe('scope model mode', () => {
     expect(assistantConfigSchema.parse({ model: { provider: 'openai', endpoint: '' } }).model.provider).toBe('accounts');
     expect(assistantConfigSchema.parse({ model: { provider: 'deterministic' } }).model.provider).toBe('deterministic');
     expect(assistantConfigSchema.parse({}).model.provider).toBe('deterministic');
+  });
+});
+
+describe('account model lists', () => {
+  const config = { SECRET_ENCRYPTION_KEY: 'test-key-test-key-test-key-test-key-00' } as never;
+  const encrypted = new SecretStore(config).encryptSecret('sk-real-key-value');
+  const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+
+  it('lists OpenAI chat models, newest first, and only sends the key to the account origin', async () => {
+    const calls: Array<[string, RequestInit]> = [];
+    const catalog = await listAssistantAccountModels(account('a', 0, { encryptedCredential: encrypted, model: 'gpt-5.5' }), config, {
+      fetchFn: (async (url: string, init: RequestInit) => {
+        calls.push([url, init]);
+        return reply({ data: [{ id: 'gpt-old', created: 1 }, { id: 'text-embedding-3', created: 9 }, { id: 'gpt-5.5', created: 5 }, { id: 'gpt-new', created: 8 }, { id: 'bad id', created: 2 }] });
+      }) as never
+    });
+    expect(catalog.models.map((model) => model.id)).toEqual(['gpt-new', 'gpt-5.5', 'gpt-old']);
+    expect(catalog.source).toBe('provider');
+    expect(calls[0]![0]).toBe('https://api.openai.com/v1/models');
+    expect(calls[0]![1].redirect).toBe('error');
+  });
+
+  it('follows Anthropic pages with display names, and Gemini only offers generating models', async () => {
+    const urls: string[] = [];
+    const anthropic = await listAssistantAccountModels(account('a', 0, { provider: 'anthropic', encryptedCredential: encrypted, model: 'claude-b' }), config, {
+      fetchFn: (async (url: string) => {
+        urls.push(url);
+        return urls.length === 1
+          ? reply({ data: [{ id: 'claude-a', display_name: 'Claude A' }], has_more: true, last_id: 'claude-a' })
+          : reply({ data: [{ id: 'claude-b', display_name: 'Claude B' }], has_more: false });
+      }) as never
+    });
+    expect(anthropic.models).toEqual([{ id: 'claude-a', label: 'Claude A' }, { id: 'claude-b', label: 'Claude B' }]);
+    expect(urls[1]).toContain('after_id=claude-a');
+    const google = await listAssistantAccountModels(account('g', 0, { provider: 'google', encryptedCredential: encrypted, model: 'gemini-x' }), config, {
+      fetchFn: (async () => reply({ models: [
+        { name: 'models/gemini-x', displayName: 'Gemini X', supportedGenerationMethods: ['generateContent'] },
+        { name: 'models/embed', supportedGenerationMethods: ['embedContent'] }
+      ] })) as never
+    });
+    expect(google.models.map((model) => model.id)).toEqual(['gemini-x']);
+  });
+
+  it('keeps the current model selectable when the provider no longer lists it', async () => {
+    const catalog = await listAssistantAccountModels(account('a', 0, { encryptedCredential: encrypted, model: 'custom-model' }), config, {
+      fetchFn: (async () => reply({ data: [{ id: 'gpt-new' }] })) as never
+    });
+    expect(catalog.models[0]).toEqual({ id: 'custom-model', label: 'custom-model' });
+  });
+
+  it('offers known Claude models for a subscription without calling anything', async () => {
+    const fetchFn = vi.fn();
+    const catalog = await listAssistantAccountModels(account('a', 0, { provider: 'anthropic', accessType: 'subscription', encryptedCredential: null, model: 'claude-opus-5-5' }), config, { fetchFn: fetchFn as never });
+    expect(catalog.source).toBe('suggested');
+    expect(catalog.models.map((model) => model.id)).toContain('claude-sonnet-5-5');
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it('reports the provider\'s own reason without any key', async () => {
+    const error = await listAssistantAccountModels(account('a', 0, { provider: 'anthropic', encryptedCredential: encrypted }), config, {
+      fetchFn: (async () => reply({ type: 'error', error: { message: 'This API key is not scoped to a workspace. Key sk-ant-abcdefghijkl was used.' } }, 400)) as never
+    }).catch((failure: unknown) => failure);
+    expect(assistantFailureDetail(error)).toBe('This API key is not scoped to a workspace. Key [key] was used.');
+  });
+
+  it('sends Gemini requests to the selected model unless the endpoint is overridden', async () => {
+    const urls: string[] = [];
+    const fetchFn = (async (url: string) => { urls.push(url); return reply({}); }) as never;
+    await createExternalAssistantModel('google', { apiKey: 'k', model: 'gemini-x', fetchFn }).decide(input).catch(() => undefined);
+    await createExternalAssistantModel('google', { apiKey: 'k', model: 'gemini-x', endpoint: 'https://proxy.example/g', fetchFn }).decide(input).catch(() => undefined);
+    expect(urls[0]).toContain('/models/gemini-x:generateContent');
+    expect(urls[1]).toBe('https://proxy.example/g');
   });
 });
