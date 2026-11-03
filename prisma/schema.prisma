@@ -490,6 +490,7 @@ model AssistantModelAccount {
   accessType          String
   model               String
   endpoint            String?
+  reasoningEffort     String?
   enabled             Boolean   @default(true)
   position            Int
   encryptedCredential String?

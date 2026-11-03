@@ -137,7 +137,8 @@ function baseEnv(home) {
   };
 }
 
-const CLAUDE_EFFORT = { minimal: 'low', low: 'low', medium: 'medium', high: 'high' };
+const CLAUDE_EFFORT = { minimal: 'low', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' };
+const CODEX_EFFORT = { minimal: 'minimal', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' };
 
 async function complete(id, body, signal) {
   const root = await mkdtemp(path.join(RUN_DIR, 'assistant-run-'));
@@ -177,7 +178,7 @@ async function complete(id, body, signal) {
           '-c', 'allow_login_shell=false', '-c', 'features.shell_snapshot=false',
           '-c', 'default_permissions="assistant-no-access"', '-c', profile,
           '--ephemeral', '--skip-git-repo-check', '-C', work, '--output-last-message', outputFile,
-          '-m', body.model, '-c', `model_reasoning_effort="${body.effort === 'minimal' ? 'low' : body.effort}"`,
+          '-m', body.model, '-c', `model_reasoning_effort="${CODEX_EFFORT[body.effort] ?? 'medium'}"`,
           '--output-schema', schemaFile
         ], { env, cwd: work, stdin: `${body.system}\n\n${body.prompt}`, signal });
         text = await readFile(outputFile, 'utf8');
@@ -225,7 +226,12 @@ async function listCodexModels(id, signal) {
             requestPage();
           } else if (message.id === page + 1) {
             if (message.error) return reject(classifyFailure(JSON.stringify(message.error)));
-            for (const entry of message.result?.data ?? []) models.push({ id: String(entry.model ?? ''), label: String(entry.displayName ?? entry.model ?? '') });
+            for (const entry of message.result?.data ?? []) {
+              const efforts = Array.isArray(entry.supportedReasoningEfforts)
+                ? entry.supportedReasoningEfforts.map((level) => level?.reasoningEffort).filter((level) => CODEX_EFFORT[level])
+                : undefined;
+              models.push({ id: String(entry.model ?? ''), label: String(entry.displayName ?? entry.model ?? ''), ...(efforts ? { efforts } : {}) });
+            }
             if (message.result?.nextCursor && page < 5) requestPage(message.result.nextCursor); else resolve({ models });
           }
           return undefined;

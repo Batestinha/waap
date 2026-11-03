@@ -6,7 +6,9 @@ import { prisma } from '../db/prisma';
 import { SecretStore } from '../security/secretStore';
 import type { AssistantConfig } from './config';
 import {
+  ASSISTANT_REASONING_EFFORTS,
   AssistantProviderRequestError,
+  type AssistantReasoningEffort,
   DEFAULT_ASSISTANT_ENDPOINT_BY_PROVIDER,
   assistantProviderRequestError,
   DeterministicAssistantModel,
@@ -37,6 +39,7 @@ export interface AssistantAccountRecord {
   accessType: AssistantAccountAccessType;
   model: string;
   endpoint: string | null;
+  reasoningEffort?: string | null | undefined;
   enabled: boolean;
   position: number;
   encryptedCredential: string | null;
@@ -181,7 +184,7 @@ export async function assistantSubscriptionFetch(runtime: AssistantSubscriptionR
 }
 
 export function createSubscriptionAssistantModel(runtime: AssistantSubscriptionRuntime, account: AssistantAccountRecord, options: {
-  reasoningEffort?: 'minimal' | 'low' | 'medium' | 'high' | undefined;
+  reasoningEffort?: AssistantReasoningEffort | undefined;
   timeoutMs: number;
 }): AssistantModel {
   return {
@@ -202,7 +205,12 @@ export function createSubscriptionAssistantModel(runtime: AssistantSubscriptionR
   };
 }
 
-export interface AssistantModelOption { id: string; label: string }
+export interface AssistantModelOption {
+  id: string;
+  label: string;
+  /** Levels the provider reports for this model. Absent means it does not say. */
+  efforts?: string[] | undefined;
+}
 export interface AssistantModelCatalog {
   models: AssistantModelOption[];
   /** `suggested` means the provider offers no list for this access, so these are the current known models. */
@@ -211,6 +219,7 @@ export interface AssistantModelCatalog {
 
 /** Claude's client cannot list models for a subscription. */
 const SUGGESTED_CLAUDE_SUBSCRIPTION_MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-1'];
+const CLAUDE_CLIENT_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/;
 const OPENAI_NON_CHAT_MODEL = /embedding|whisper|tts|dall-e|moderation|image|audio|realtime|transcribe|sora|babbage|davinci|instruct/i;
 const CATALOG_TIMEOUT_MS = 20_000;
@@ -237,6 +246,14 @@ function entryOption(id: unknown, label: unknown): AssistantModelOption {
   return { id: text, label: typeof label === 'string' && label.trim() ? label.trim().slice(0, 120) : text };
 }
 
+function anthropicEfforts(entry: Record<string, unknown>): { efforts?: string[] } {
+  const capabilities = entry.capabilities as { effort?: Record<string, { supported?: unknown } | boolean> } | undefined;
+  const effort = capabilities?.effort;
+  if (!effort) return {};
+  if (effort.supported === false) return { efforts: [] };
+  return { efforts: ASSISTANT_REASONING_EFFORTS.filter((level) => (effort[level] as { supported?: unknown } | undefined)?.supported === true) };
+}
+
 async function listApiAccountModels(account: AssistantAccountRecord, apiKey: string, get: CatalogFetch): Promise<AssistantModelOption[]> {
   const endpoint = account.endpoint?.trim() || DEFAULT_ASSISTANT_ENDPOINT_BY_PROVIDER[account.provider];
   const origin = new URL(endpoint).origin;
@@ -254,7 +271,7 @@ async function listApiAccountModels(account: AssistantAccountRecord, apiKey: str
       for (let page = 0; page < CATALOG_MAX_PAGES; page += 1) {
         const body = await get(`${origin}/v1/models?limit=1000${after ? `&after_id=${encodeURIComponent(after)}` : ''}`,
           { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' });
-        models.push(...catalogEntries(body, 'data').map((entry) => entryOption(entry.id, entry.display_name)));
+        models.push(...catalogEntries(body, 'data').map((entry) => ({ ...entryOption(entry.id, entry.display_name), ...anthropicEfforts(entry) })));
         if (body.has_more !== true || typeof body.last_id !== 'string') break;
         after = body.last_id;
       }
@@ -291,7 +308,7 @@ export async function listAssistantAccountModels(account: AssistantAccountRecord
   };
   if (account.accessType === 'subscription') {
     if (account.provider === 'anthropic') {
-      return withCurrent(SUGGESTED_CLAUDE_SUBSCRIPTION_MODELS.map((id) => ({ id, label: id })), 'suggested');
+      return withCurrent(SUGGESTED_CLAUDE_SUBSCRIPTION_MODELS.map((id) => ({ id, label: id, efforts: CLAUDE_CLIENT_EFFORTS })), 'suggested');
     }
     const runtime = options.runtime ?? assistantSubscriptionRuntimeFromEnv();
     if (!runtime) throw new AssistantSubscriptionError('unavailable', 'subscription_runtime_unavailable');
@@ -324,17 +341,19 @@ export function assistantFailureDetail(error: unknown): string | undefined {
 export type AssistantAccountModelFactory = (account: AssistantAccountRecord) => Promise<AssistantModel> | AssistantModel;
 
 export function assistantAccountModelFactory(appConfig: AppConfig, options: {
-  reasoningEffort?: 'minimal' | 'low' | 'medium' | 'high' | undefined;
+  reasoningEffort?: AssistantReasoningEffort | undefined;
   subscription?: AssistantAccountModelFactory | undefined;
   subscriptionTimeoutMs?: number | undefined;
 } = {}): AssistantAccountModelFactory {
   return async (account) => {
+    // An account's own setting wins over its scope's.
+    const reasoningEffort = (account.reasoningEffort as AssistantReasoningEffort | null | undefined) ?? options.reasoningEffort;
     if (account.accessType === 'subscription') {
       if (options.subscription) return options.subscription(account);
       const runtime = assistantSubscriptionRuntimeFromEnv();
       if (!runtime) throw new AssistantSubscriptionError('unavailable', 'subscription_runtime_unavailable');
       return createSubscriptionAssistantModel(runtime, account, {
-        reasoningEffort: options.reasoningEffort,
+        reasoningEffort,
         timeoutMs: options.subscriptionTimeoutMs ?? 120_000
       });
     }
@@ -343,7 +362,7 @@ export function assistantAccountModelFactory(appConfig: AppConfig, options: {
       apiKey: await new SecretStore(appConfig).decryptSecretAsync(account.encryptedCredential),
       model: account.model,
       endpoint: account.endpoint ?? undefined,
-      reasoningEffort: options.reasoningEffort
+      reasoningEffort
     });
   };
 }

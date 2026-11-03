@@ -76,6 +76,7 @@ describe('assistant subscription sidecar', () => {
     const { body } = await complete('c', 'ok', 'openai');
     expect(JSON.parse(body.text).text).toBe('codex');
     const args = readFileSync(path.join(log(), 'codex.args'), 'utf8');
+    expect(args).toContain('model_reasoning_effort="high"');
     expect(args).toContain('default_permissions="assistant-no-access"');
     expect(args).toContain('network={ enabled=false }');
     expect(args).toMatch(/assistant-run-[^"]*"="deny"/);
@@ -86,13 +87,27 @@ describe('assistant subscription sidecar', () => {
     seed('m', 'openai', { auth_mode: 'chatgpt', tokens: { refresh_token: 'old' } });
     writeFileSync(path.join(log(), 'mode'), 'refresh');
     const listed = await call('/v1/accounts/m/models', { method: 'POST', body: JSON.stringify({ provider: 'openai' }) });
-    expect(listed.body.models).toEqual([{ id: 'gpt-x', label: 'GPT X' }]);
+    expect(listed.body.models).toEqual([{ id: 'gpt-x', label: 'GPT X', efforts: ['low', 'max'] }]);
     expect(JSON.parse(readFileSync(stored('m', 'openai'), 'utf8')).tokens.refresh_token).toBe('rotated');
     expect((await call('/v1/accounts/never/models', { method: 'POST', body: JSON.stringify({ provider: 'openai' }) })).body.error)
       .toMatchObject({ kind: 'auth', code: 'subscription_not_signed_in' });
     writeFileSync(path.join(log(), 'mode'), 'signedout');
     expect((await call('/v1/accounts/m/models', { method: 'POST', body: JSON.stringify({ provider: 'openai' }) })).body.error)
       .toMatchObject({ kind: 'auth', code: 'subscription_signed_out' });
+  });
+
+  it('passes each effort level through, and never an unknown value', async () => {
+    seed('fx', 'anthropic', { claudeAiOauth: { refreshToken: 'x' } });
+    seed('fy', 'openai', { auth_mode: 'chatgpt', tokens: { refresh_token: 'r' } });
+    await complete('fx', 'ok', 'anthropic', { effort: 'max' });
+    const claude = readFileSync(path.join(log(), 'claude.args'), 'utf8').split('\n');
+    expect(claude[claude.indexOf('--effort') + 1]).toBe('max');
+    await complete('fy', 'ok', 'openai', { effort: 'xhigh' });
+    expect(readFileSync(path.join(log(), 'codex.args'), 'utf8')).toContain('model_reasoning_effort="xhigh"');
+    await complete('fy', 'ok', 'openai', { effort: 'x" -c evil="1' });
+    const args = readFileSync(path.join(log(), 'codex.args'), 'utf8');
+    expect(args).toContain('model_reasoning_effort="medium"');
+    expect(args).not.toContain('evil');
   });
 
   it('keeps a refreshed sign-in', async () => {

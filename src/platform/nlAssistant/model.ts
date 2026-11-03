@@ -28,6 +28,23 @@ export interface AssistantModel {
   readonly turnBudgetMs?: number | undefined;
 }
 
+export const ASSISTANT_REASONING_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+export type AssistantReasoningEffort = typeof ASSISTANT_REASONING_EFFORTS[number];
+
+/** Levels each provider can take, before narrowing to what a model reports. Gemini and Ollama have no such setting. */
+export const ASSISTANT_REASONING_EFFORTS_BY_PROVIDER: Record<'openai' | 'anthropic' | 'google' | 'openrouter' | 'ollama', readonly AssistantReasoningEffort[]> = {
+  openai: ASSISTANT_REASONING_EFFORTS,
+  anthropic: ['low', 'medium', 'high', 'xhigh', 'max'],
+  openrouter: ASSISTANT_REASONING_EFFORTS,
+  google: [],
+  ollama: []
+};
+
+/** Claude models before Opus 4.6 / Sonnet 4.6 reject or limit `effort`, so nothing is sent to them. */
+export function anthropicModelTakesEffort(model: string): boolean {
+  return !/^claude-(?:\d|(?:opus|sonnet|haiku)-(?:[0-3]|4(?:-[0-5])?(?:-\d{8})?$))/.test(model);
+}
+
 export type ExternalAssistantModelProvider = 'openai' | 'anthropic' | 'google' | 'openrouter' | 'ollama';
 
 export const DEFAULT_ASSISTANT_MODEL_BY_PROVIDER: Record<ExternalAssistantModelProvider, string> = {
@@ -52,7 +69,7 @@ export interface ProviderAssistantModelOptions {
   apiKey: string;
   model?: string | undefined;
   endpoint?: string | undefined;
-  reasoningEffort?: AssistantConfig['model']['reasoningEffort'] | undefined;
+  reasoningEffort?: AssistantReasoningEffort | undefined;
   fetchFn?: typeof fetch | undefined;
 }
 
@@ -60,7 +77,7 @@ export interface OpenAiAssistantModelOptions {
   apiKey: string;
   model?: string | undefined;
   endpoint?: string | undefined;
-  reasoningEffort?: AssistantConfig['model']['reasoningEffort'] | undefined;
+  reasoningEffort?: AssistantReasoningEffort | undefined;
   fetchFn?: typeof fetch | undefined;
 }
 
@@ -129,7 +146,7 @@ export function createExternalAssistantModel(provider: ExternalAssistantModelPro
 export class OpenAiAssistantModel implements AssistantModel {
   readonly model: string;
   private readonly endpoint: string;
-  private readonly reasoningEffort: AssistantConfig['model']['reasoningEffort'];
+  private readonly reasoningEffort: AssistantReasoningEffort;
   private readonly fetchFn: typeof fetch;
   private readonly apiKey: string;
 
@@ -196,6 +213,7 @@ export class AnthropicAssistantModel implements AssistantModel {
   readonly model: string;
   private readonly endpoint: string;
   private readonly fetchFn: typeof fetch;
+  private readonly reasoningEffort: AssistantReasoningEffort | undefined;
   private readonly apiKey: string;
 
   constructor(options: ProviderAssistantModelOptions) {
@@ -205,6 +223,7 @@ export class AnthropicAssistantModel implements AssistantModel {
     this.apiKey = options.apiKey;
     this.model = options.model?.trim() || DEFAULT_ASSISTANT_MODEL_BY_PROVIDER.anthropic;
     this.endpoint = options.endpoint?.trim() || DEFAULT_ASSISTANT_ENDPOINT_BY_PROVIDER.anthropic;
+    this.reasoningEffort = options.reasoningEffort === 'minimal' ? 'low' : options.reasoningEffort;
     this.fetchFn = options.fetchFn ?? fetch;
   }
 
@@ -219,7 +238,9 @@ export class AnthropicAssistantModel implements AssistantModel {
       },
       body: JSON.stringify({
         model: this.model,
-        max_tokens: 4096,
+        // Thinking shares this limit on current models, so a tight one cuts replies short.
+        max_tokens: 16000,
+        ...(this.reasoningEffort && anthropicModelTakesEffort(this.model) ? { output_config: { effort: this.reasoningEffort } } : {}),
         system: assistantDeveloperPrompt(input),
         messages: [{ role: 'user', content: providerUserPrompt(input) }]
       })
@@ -276,6 +297,7 @@ export class OpenRouterAssistantModel implements AssistantModel {
   readonly model: string;
   private readonly endpoint: string;
   private readonly fetchFn: typeof fetch;
+  private readonly reasoningEffort: AssistantReasoningEffort | undefined;
   private readonly apiKey: string;
 
   constructor(options: ProviderAssistantModelOptions) {
@@ -284,6 +306,7 @@ export class OpenRouterAssistantModel implements AssistantModel {
     }
     this.apiKey = options.apiKey;
     this.model = options.model?.trim() || DEFAULT_ASSISTANT_MODEL_BY_PROVIDER.openrouter;
+    this.reasoningEffort = options.reasoningEffort;
     this.endpoint = options.endpoint?.trim() || DEFAULT_ASSISTANT_ENDPOINT_BY_PROVIDER.openrouter;
     this.fetchFn = options.fetchFn ?? fetch;
   }
@@ -298,6 +321,7 @@ export class OpenRouterAssistantModel implements AssistantModel {
       },
       body: JSON.stringify({
         model: this.model,
+        ...(this.reasoningEffort ? { reasoning: { effort: this.reasoningEffort } } : {}),
         messages: [
           { role: 'system', content: assistantDeveloperPrompt(input) },
           { role: 'user', content: providerUserPrompt(input) }

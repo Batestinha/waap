@@ -23,7 +23,7 @@ const HEALTH: Record<string, { label: string; color: string }> = {
   error: { label: 'Last reply failed', color: 'red' }
 };
 
-interface ModelOption { id: string; label: string }
+interface ModelOption { id: string; label: string; efforts?: string[] }
 
 export interface AssistantAccount {
   id: string;
@@ -32,6 +32,8 @@ export interface AssistantAccount {
   accessType: 'api' | 'subscription';
   model: string;
   endpoint: string;
+  reasoningEffort: string | null;
+  reasoningEfforts: string[];
   enabled: boolean;
   credentialConfigured: boolean;
   identity: { email?: string; planType?: string } | null;
@@ -82,6 +84,41 @@ function ModelSelect(props: { account: AssistantAccount; disabled: boolean; onSe
   );
 }
 
+/** Offers what the selected model reports, or the provider's levels when the model does not say. */
+function EffortSelect(props: { account: AssistantAccount; scopeEffort: string; disabled: boolean; onSelect: (effort: string | null) => void }): ReactElement | null {
+  const { account } = props;
+  const [modelEfforts, setModelEfforts] = useState<string[] | undefined>(undefined);
+  useEffect(() => setModelEfforts(undefined), [account.model]);
+  if (account.reasoningEfforts.length === 0) return null;
+  const load = (open: boolean) => {
+    if (!open) return;
+    void api<{ models: ModelOption[] }>(`${BASE}/${encodeURIComponent(account.id)}/models`)
+      .then((catalog) => setModelEfforts(catalog.models.find((model) => model.id === account.model)?.efforts))
+      .catch(() => undefined);
+  };
+  const known = modelEfforts && modelEfforts.length > 0 ? modelEfforts : account.reasoningEfforts;
+  const levels = account.reasoningEffort && !known.includes(account.reasoningEffort) ? [account.reasoningEffort, ...known] : known;
+  if (modelEfforts && modelEfforts.length === 0) {
+    return <Typography.Text type="secondary">No effort setting on this model</Typography.Text>;
+  }
+  return (
+    <Select
+      size="small"
+      style={{ minWidth: 150 }}
+      popupMatchSelectWidth={false}
+      aria-label={`Reasoning effort for ${account.label}`}
+      value={account.reasoningEffort ?? 'scope'}
+      disabled={props.disabled}
+      options={[
+        { value: 'scope', label: `Effort: scope (${props.scopeEffort})` },
+        ...levels.map((level) => ({ value: level, label: `Effort: ${level}` }))
+      ]}
+      onOpenChange={load}
+      onChange={(value: string) => props.onSelect(value === 'scope' ? null : value)}
+    />
+  );
+}
+
 function AccountRow(props: {
   account: AssistantAccount;
   index: number;
@@ -94,6 +131,8 @@ function AccountRow(props: {
   onEdit: () => void;
   onSignIn: () => void;
   onModel: (model: string) => void;
+  scopeEffort: string;
+  onEffort: (effort: string | null) => void;
   onRemove: () => void;
 }): ReactElement {
   const { account } = props;
@@ -113,6 +152,7 @@ function AccountRow(props: {
         <Tag>{PROVIDER_LABELS[account.provider] ?? account.provider}</Tag>
         <Tag color={account.accessType === 'subscription' ? 'purple' : 'blue'}>{account.accessType === 'subscription' ? 'Subscription' : 'API'}</Tag>
         <ModelSelect account={account} disabled={props.busy} onSelect={props.onModel} />
+        <EffortSelect account={account} scopeEffort={props.scopeEffort} disabled={props.busy} onSelect={props.onEffort} />
         {account.identity?.email ? <Typography.Text type="secondary">{account.identity.email}</Typography.Text> : null}
         <Tag color={account.enabled ? health.color : 'default'}>{account.enabled ? health.label : 'Inactive'}</Tag>
         {account.enabled && account.lastErrorCode ? <Typography.Text type="secondary">{account.lastErrorCode}</Typography.Text> : null}
@@ -225,6 +265,8 @@ export function AssistantAccountsPanel(props: {
 }): ReactElement {
   const { message } = App.useApp();
   const modeControl = props.controls.find((control) => control.descriptor.id === 'plugin.official.nl-assistant.model.provider');
+  const effortControl = props.controls.find((control) => control.descriptor.id === 'plugin.official.nl-assistant.model.reasoningEffort');
+  const scopeEffort = String(effortControl?.effectiveValue ?? 'medium');
   const otherCredentials = props.controls.filter((control) => control.descriptor.domain === 'model-providers');
   const [accounts, setAccounts] = useState<AssistantAccount[]>([]);
   const [loadError, setLoadError] = useState('');
@@ -349,6 +391,11 @@ export function AssistantAccountsPanel(props: {
                 onTest={() => void test(account)}
                 onEdit={() => openEditor(account)}
                 onSignIn={() => setSigningIn(account)}
+                scopeEffort={scopeEffort}
+                onEffort={(reasoningEffort) => void run(async () => {
+                  await api(`${BASE}/${encodeURIComponent(account.id)}`, { method: 'PATCH', bodyJson: { reasoningEffort } });
+                  message.success(`${account.label} effort saved. Press Test to check it.`);
+                })}
                 onModel={(model) => void run(async () => {
                   await api(`${BASE}/${encodeURIComponent(account.id)}`, { method: 'PATCH', bodyJson: { model } });
                   message.success(`${account.label} now uses ${model}. Press Test to check it.`);

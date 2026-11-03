@@ -5,6 +5,8 @@ import type { AppConfig } from '../config/runtimeConfig';
 import {
   ASSISTANT_ACCOUNT_ACCESS_TYPES,
   ASSISTANT_ACCOUNT_PROVIDERS,
+  ASSISTANT_REASONING_EFFORTS,
+  ASSISTANT_REASONING_EFFORTS_BY_PROVIDER,
   ASSISTANT_SUBSCRIPTION_PROVIDERS,
   DEFAULT_ASSISTANT_MODEL_BY_PROVIDER,
   PrismaAssistantAccountRouteStore,
@@ -50,6 +52,8 @@ const updateSchema = z.object({
   model: z.string().trim().min(1).max(200).optional(),
   endpoint: z.string().url().or(z.literal('')).optional(),
   apiKey: z.string().min(1).max(8192).optional(),
+  // null returns the account to its scope's setting.
+  reasoningEffort: z.enum(ASSISTANT_REASONING_EFFORTS).nullable().optional(),
   enabled: z.boolean().optional()
 }).strict();
 
@@ -70,6 +74,8 @@ export function publicAssistantAccount(account: AccountRow) {
     accessType: account.accessType,
     model: account.model,
     endpoint: account.endpoint ?? '',
+    reasoningEffort: account.reasoningEffort,
+    reasoningEfforts: ASSISTANT_REASONING_EFFORTS_BY_PROVIDER[account.provider as keyof typeof ASSISTANT_REASONING_EFFORTS_BY_PROVIDER] ?? [],
     enabled: account.enabled,
     position: account.position,
     credentialConfigured: Boolean(account.encryptedCredential),
@@ -125,15 +131,19 @@ export class AssistantAccountsService {
     const existing = await this.require(id);
     if (input.apiKey && existing.accessType !== 'api') throw httpError(400, 'Subscription accounts sign in instead of using a key.');
     if (input.endpoint && existing.accessType !== 'api') throw httpError(400, 'Subscription accounts do not use an endpoint.');
+    if (input.reasoningEffort && !ASSISTANT_REASONING_EFFORTS_BY_PROVIDER[existing.provider as keyof typeof ASSISTANT_REASONING_EFFORTS_BY_PROVIDER]?.includes(input.reasoningEffort)) {
+      throw httpError(400, 'This provider does not offer that reasoning effort.');
+    }
     const account = await this.db.assistantModelAccount.update({
       where: { id },
       data: {
         ...(input.label !== undefined ? { label: input.label } : {}),
         ...(input.model !== undefined ? { model: input.model } : {}),
         ...(input.endpoint !== undefined ? { endpoint: input.endpoint || null } : {}),
+        ...(input.reasoningEffort !== undefined ? { reasoningEffort: input.reasoningEffort } : {}),
         ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
         // A new key or model deserves a fresh start instead of an old penalty.
-        ...(input.apiKey !== undefined || input.model !== undefined || input.endpoint !== undefined ? {
+        ...(input.apiKey !== undefined || input.model !== undefined || input.endpoint !== undefined || input.reasoningEffort !== undefined ? {
           health: 'untested', lastErrorCode: null, consecutiveFailures: 0, cooldownUntil: null
         } : {}),
         ...(input.apiKey !== undefined ? { encryptedCredential: await new SecretStore(this.config).encryptSecretAsync(input.apiKey) } : {})

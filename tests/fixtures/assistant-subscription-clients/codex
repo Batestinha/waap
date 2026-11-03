@@ -6,7 +6,7 @@ if [ "$1" = app-server ]; then
   while read -r line; do
     case "$line" in
       *'"initialize"'*) echo '{"id":1,"result":{}}' ;;
-      *'model/list'*) echo 'log noise'; echo '{"id":2,"result":{"data":[{"model":"gpt-x","displayName":"GPT X"}],"nextCursor":null}}' ;;
+      *'model/list'*) echo 'log noise'; echo '{"id":2,"result":{"data":[{"model":"gpt-x","displayName":"GPT X","supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"max"},{"reasoningEffort":"bogus"}]}],"nextCursor":null}}' ;;
     esac
   done
   exit 0

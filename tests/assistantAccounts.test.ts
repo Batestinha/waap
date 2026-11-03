@@ -4,6 +4,8 @@ import {
   AssistantProviderRequestError,
   AssistantSubscriptionError,
   FailoverAssistantModel,
+  anthropicModelTakesEffort,
+  assistantAccountModelFactory,
   assistantFailureDetail,
   assistantFailureUpdate,
   createExternalAssistantModel,
@@ -227,5 +229,65 @@ describe('account model lists', () => {
     await createExternalAssistantModel('google', { apiKey: 'k', model: 'gemini-x', endpoint: 'https://proxy.example/g', fetchFn }).decide(input).catch(() => undefined);
     expect(urls[0]).toContain('/models/gemini-x:generateContent');
     expect(urls[1]).toBe('https://proxy.example/g');
+  });
+});
+
+describe('reasoning effort', () => {
+  const config = { SECRET_ENCRYPTION_KEY: 'test-key-test-key-test-key-test-key-00' } as never;
+  const encrypted = new SecretStore(config).encryptSecret('sk-real-key-value');
+  const sentBody = async (provider: 'openai' | 'anthropic' | 'openrouter' | 'google', model: string, effort: 'minimal' | 'low' | 'max' | undefined) => {
+    let body: Record<string, any> = {};
+    const fetchFn = (async (_url: string, init: RequestInit) => { body = JSON.parse(String(init.body)); return new Response('{}', { status: 500 }); }) as never;
+    await createExternalAssistantModel(provider, { apiKey: 'k', model, reasoningEffort: effort, fetchFn }).decide(input).catch(() => undefined);
+    return body;
+  };
+
+  it('sends effort the way each provider takes it', async () => {
+    expect((await sentBody('openai', 'gpt-6.1-sol', 'max')).reasoning).toEqual({ effort: 'max' });
+    expect((await sentBody('anthropic', 'claude-opus-5-5', 'max')).output_config).toEqual({ effort: 'max' });
+    expect((await sentBody('openrouter', 'openai/gpt-5.5', 'low')).reasoning).toEqual({ effort: 'low' });
+  });
+
+  it('adapts or omits it where a model cannot take the value', async () => {
+    expect((await sentBody('anthropic', 'claude-opus-5-5', 'minimal')).output_config).toEqual({ effort: 'low' });
+    expect((await sentBody('anthropic', 'claude-sonnet-4-5', 'low')).output_config).toBeUndefined();
+    expect((await sentBody('anthropic', 'claude-opus-5-5', undefined)).output_config).toBeUndefined();
+    expect(JSON.stringify(await sentBody('google', 'gemini-x', 'low'))).not.toContain('effort');
+  });
+
+  it.each([
+    ['claude-opus-5-5', true], ['claude-sonnet-5-5', true], ['claude-haiku-5-5', true], ['claude-fable-5-1', true], ['claude-opus-4-8', true], ['claude-opus-4-6', true],
+    ['claude-sonnet-4-5', false], ['claude-haiku-4-5', false], ['claude-opus-4-5', false], ['claude-sonnet-4-5-20250929', false], ['claude-3-5-sonnet', false], ['claude-opus-4', false]
+  ])('%s takes effort: %s', (model, expected) => {
+    expect(anthropicModelTakesEffort(model)).toBe(expected);
+  });
+
+  it('lets an account override its scope, and follows the scope when unset', async () => {
+    const seen: unknown[] = [];
+    const fetchFn = globalThis.fetch;
+    globalThis.fetch = (async (_url: string, init: RequestInit) => { seen.push(JSON.parse(String(init.body)).reasoning.effort); return new Response('{}', { status: 500 }); }) as never;
+    try {
+      const create = assistantAccountModelFactory(config, { reasoningEffort: 'high' });
+      await (await create(account('a', 0, { encryptedCredential: encrypted, reasoningEffort: 'max' }))).decide(input).catch(() => undefined);
+      await (await create(account('b', 0, { encryptedCredential: encrypted, reasoningEffort: null }))).decide(input).catch(() => undefined);
+    } finally {
+      globalThis.fetch = fetchFn;
+    }
+    expect(seen).toEqual(['max', 'high']);
+  });
+
+  it('reads each model\'s levels from Anthropic', async () => {
+    const catalog = await listAssistantAccountModels(account('a', 0, { provider: 'anthropic', encryptedCredential: encrypted, model: 'claude-a' }), config, {
+      fetchFn: (async () => new Response(JSON.stringify({ data: [
+        { id: 'claude-a', capabilities: { effort: { supported: true, low: { supported: true }, max: { supported: true }, xhigh: { supported: false } } } },
+        { id: 'claude-old', capabilities: { effort: { supported: false } } },
+        { id: 'claude-unknown' }
+      ] }))) as never
+    });
+    expect(catalog.models).toEqual([
+      { id: 'claude-a', label: 'claude-a', efforts: ['low', 'max'] },
+      { id: 'claude-old', label: 'claude-old', efforts: [] },
+      { id: 'claude-unknown', label: 'claude-unknown' }
+    ]);
   });
 });

@@ -64,6 +64,19 @@ describe.skipIf(!url)('AssistantAccountsService', () => {
     expect(await service.update(a.id, { apiKey: 'sk-new' })).toMatchObject({ health: 'untested', lastErrorCode: null });
   });
 
+  it('saves an account\'s effort, returns it to the scope, and refuses levels the provider lacks', async () => {
+    const a = await add('a');
+    await db.assistantModelAccount.update({ where: { id: a.id }, data: { health: 'error', lastErrorCode: 'http_400' } });
+    expect(await service.update(a.id, { reasoningEffort: 'max' })).toMatchObject({ reasoningEffort: 'max', health: 'untested', lastErrorCode: null });
+    expect(await service.update(a.id, { reasoningEffort: null })).toMatchObject({ reasoningEffort: null });
+    await expect(service.update(a.id, { reasoningEffort: 'huge' })).rejects.toThrow();
+    const claude = await add('c', { provider: 'anthropic' });
+    await expect(service.update(claude.id, { reasoningEffort: 'minimal' })).rejects.toMatchObject({ statusCode: 400 });
+    const gemini = await add('g', { provider: 'google' });
+    expect(gemini.reasoningEfforts).toEqual([]);
+    await expect(service.update(gemini.id, { reasoningEffort: 'low' })).rejects.toMatchObject({ statusCode: 400 });
+  });
+
   it('validates what each access type may hold', async () => {
     await expect(service.create({ label: 'x', provider: 'openai', accessType: 'api' })).rejects.toThrow();
     await expect(service.create({ label: 'x', provider: 'google', accessType: 'subscription' })).rejects.toThrow();
