@@ -204,7 +204,8 @@ export class AssistantAccountsService {
       return await listAssistantAccountModels(account as AssistantAccountRecord, this.config, { runtime: this.runtime() });
     } catch (error) {
       const failure = classifyAssistantFailure(error);
-      throw httpError(502, assistantFailureDetail(error) ?? (failure.code === 'subscription_not_signed_in' ? 'Sign in to list this account\'s models.' : `Could not list models (${failure.code}).`));
+      // Not a 5xx: the public gateway replaces those bodies, which would hide the reason.
+      throw httpError(422, assistantFailureDetail(error) ?? (failure.code === 'subscription_not_signed_in' ? 'Sign in to list this account\'s models.' : `Could not list models (${failure.code}).`));
     }
   }
 
