@@ -12,6 +12,11 @@ export type FlowPromptLockHandler = (
 
 export interface FlowPromptLockHandlerOptions {
   /**
+   * Core API 0.3.22: typed commands sent while this menu is open pass through to the
+   * command router instead of counting as an invalid answer; the menu stays open.
+   */
+  commandsPassThrough?: boolean | undefined;
+  /**
    * Re-dispatch persisted locks during recovery and retry a lock after a
    * handler failure. Recovery is purpose-wide: every handler registered for a
    * purpose must opt in. A recoverable handler must own acknowledgement: it

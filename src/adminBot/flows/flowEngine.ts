@@ -986,6 +986,11 @@ export class FlowEngine {
     return this.prompts.cancelBySubject(input);
   }
 
+  /** Open menus outside any flow (help navigation, confirmations) that `/cancel` should close. */
+  cancelOpenStandalonePrompts(input: { chatId: string; voterWid: string; fromMe?: boolean | undefined }): Promise<number> {
+    return this.prompts.cancelOpenStandalonePrompts(input);
+  }
+
   observeVote(
     vote: PollVoteUpdate,
     transport: TransportAdapter = this.transport,
@@ -1013,7 +1018,9 @@ export class FlowEngine {
     transport?: TransportAdapter | undefined;
     t?: TranslateFn | undefined;
   }): Promise<FlowPromptObservationResult> {
-    const observed = await this.prompts.observePlainReply(input);
+    const commandPassthroughPurposes = [...this.promptHandlers].flatMap(([purpose, registrations]) =>
+      registrations.some(registration => registration.options.commandsPassThrough) ? [purpose] : []);
+    const observed = await this.prompts.observePlainReply({ ...input, commandPassthroughPurposes });
     if (observed.handled) return observed;
     const recoverablePurposes = [...this.promptHandlers].flatMap(([purpose, registrations]) =>
       registrations.length && registrations.every(registration => registration.options.recoverLocked)

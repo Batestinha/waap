@@ -2382,6 +2382,12 @@ async function main(): Promise<void> {
       chatId: message.chatId,
       actorIdentityId
     });
+    // Standalone menus (help navigation, confirmations) are not flows but still own the chat's replies.
+    const cancelledPrompts = await flowEngine.cancelOpenStandalonePrompts({
+      chatId: message.chatId,
+      voterWid: actorAddress.canonicalWid,
+      fromMe: message.fromMe
+    });
     const pluginCancellationResults: PluginCancellationResult[] = [];
     for (const handler of pluginCancellationHandlers) {
       try {
@@ -2419,7 +2425,7 @@ async function main(): Promise<void> {
       ...pluginSummary.texts,
       ...(pluginSummary.needsFailureMessage ? [t('core.cancel.failed')] : [])
     ];
-    const cancelledWorkCount = cancelledFlows.length + cancelledRuns.length + cancelledApprovals + pluginSummary.cancelledCount;
+    const cancelledWorkCount = cancelledFlows.length + cancelledRuns.length + cancelledApprovals + cancelledPrompts + pluginSummary.cancelledCount;
     await transport.sendText(message.chatId, uniqueNonEmptyStrings(responseTexts).join('\n') || t(cancelledWorkCount > 0 ? 'core.cancel.cancelled' : 'core.cancel.nothing'), {
       quotedMessageId: message.id
     });
