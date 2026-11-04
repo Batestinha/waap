@@ -69,8 +69,9 @@ export class HelpNavigationPrompt {
       subjectType: HELP_NAVIGATION_SUBJECT_TYPE,
       reconciliation: 'local'
     });
+    // A help menu must never trap the chat: a typed command runs, the menu stays open until it expires or /cancel.
     this.flowEngine.registerPromptHandler(HELP_NAVIGATION_PROMPT_PURPOSE, (lock, transport) =>
-      this.handlePromptLock(lock, transport)
+      this.handlePromptLock(lock, transport), { commandsPassThrough: true }
     );
   }
 

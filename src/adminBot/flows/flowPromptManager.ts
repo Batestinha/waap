@@ -622,6 +622,52 @@ export class FlowPromptManager {
     return result.count;
   }
 
+  /**
+   * Cancels the open menus that are not part of a flow (help navigation,
+   * confirmations) addressed to this actor in this chat, so `/cancel` frees the
+   * chat even when no flow session is active.
+   */
+  async cancelOpenStandalonePrompts(input: {
+    chatId: string;
+    voterWid: string;
+    fromMe?: boolean | undefined;
+  }): Promise<number> {
+    const flowPromptMessage = (this.db as unknown as {
+      flowPromptMessage?: Pick<PrismaClient['flowPromptMessage'], 'findMany'> | undefined;
+    }).flowPromptMessage;
+    if (!flowPromptMessage) return 0;
+    const chatIds = await this.resolvePlainReplyChatIds(input);
+    const messages = await flowPromptMessage.findMany({
+      where: {
+        chatId: { in: chatIds },
+        flowPrompt: {
+          status: FlowPromptStatus.OPEN,
+          flowSessionId: null,
+          OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
+        }
+      },
+      include: { flowPrompt: true },
+      orderBy: { createdAt: 'desc' },
+      take: 20
+    }) as FlowPromptMessageWithPoll[];
+    const voter = await this.identityAddresses.resolveStableIdentity(input.voterWid);
+    let cancelled = 0;
+    const seen = new Set<string>();
+    for (const message of messages) {
+      const prompt = message.flowPrompt;
+      if (seen.has(prompt.id) || prompt.flowSessionId || prompt.status !== FlowPromptStatus.OPEN) continue;
+      seen.add(prompt.id);
+      if (!promptSubjectBelongsToRuntime(prompt.subjectType, this.runtimeBindingId)) continue;
+      if (!isEligibleVoterIdentity(prompt, voter.identityId)) continue;
+      const result = await this.db.flowPrompt.updateMany({
+        where: { id: prompt.id, status: FlowPromptStatus.OPEN },
+        data: { status: FlowPromptStatus.CANCELLED }
+      });
+      cancelled += result.count;
+    }
+    return cancelled;
+  }
+
   async cancelByFlowSessionId(flowSessionId: string): Promise<number> {
     const result = await this.db.flowPrompt.updateMany({
       where: {
@@ -915,6 +961,8 @@ export class FlowPromptManager {
     t?: TranslateFn | undefined;
     /** Only the engine may route named navigation to its exact active session. */
     navigationSessionId?: string | undefined;
+    /** Prompt purposes whose menus let typed commands through to the command router. */
+    commandPassthroughPurposes?: readonly string[] | undefined;
   }): Promise<FlowPromptObservationResult> {
     if (coreFlowControlCommand(input.body) && !input.navigationSessionId) {
       return { handled: false };
@@ -953,7 +1001,11 @@ export class FlowPromptManager {
       }
       seenFlowPromptIds.add(message.flowPrompt.id);
       const options = readOptions(message.flowPrompt);
-      if (isSlashPrefixedReply(input.body) && hasFreeTextOption(options)) {
+      // A typed command is not an answer to a free-text prompt, nor to a menu that
+      // opted in (help navigation): the command router gets it and the menu stays
+      // open. Strict decisions such as confirmations keep owning their replies.
+      if (isSlashPrefixedReply(input.body) && !isControlReply(input.body, options)
+        && (hasFreeTextOption(options) || (input.commandPassthroughPurposes ?? []).includes(message.flowPrompt.purpose))) {
         return { handled: false };
       }
       const parsed = parseFlowPromptReply(input.body, options, message.flowPrompt);
@@ -1671,6 +1723,13 @@ function parseFlowPromptReply(
 
 function isSlashPrefixedReply(body: string): boolean {
   return body.trim().startsWith('/');
+}
+
+/** `/keep` and `/skip` answer a prompt that offers those controls; they are not commands. */
+function isControlReply(body: string, options: FlowPromptOption[]): boolean {
+  const label = body.trim().toLowerCase();
+  const control = label === '=' || label === '/keep' ? 'keep' : label === '/skip' ? 'skip' : undefined;
+  return Boolean(control && options.some((option) => option.control === control));
 }
 
 function hasFreeTextOption(options: FlowPromptOption[]): boolean {

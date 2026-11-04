@@ -980,6 +980,103 @@ describe('FlowPromptManager', () => {
     expect(transport.sentMessages).toHaveLength(2);
   });
 
+  it('passes private plain slash commands through a standalone menu and keeps it open', async () => {
+    const fixture = createFlowPromptFixture();
+    const transport = new MockTransportAdapter();
+
+    await fixture.manager.prompt({
+      purpose: 'core.help.navigation',
+      subjectId: 'help-subject',
+      question: 'Which topic?',
+      options: [
+        { id: 'stickers send', label: '/stickers send' },
+        { id: 'stickers random', label: '/stickers random' }
+      ],
+      recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+    const sentBefore = transport.sentMessages.length;
+
+    const command = await fixture.manager.observePlainReply({
+      chatId: 'owner@c.us',
+      voterWid: 'owner@c.us',
+      body: '/stickers send',
+      transport,
+      commandPassthroughPurposes: ['core.help.navigation']
+    });
+    expect(command).toEqual({ handled: false });
+    expect(transport.sentMessages.length).toBe(sentBefore);
+    expect(fixture.flowPrompts[0]).toMatchObject({ status: FlowPromptStatus.OPEN });
+
+    // A number still answers the menu.
+    const answer = await fixture.manager.observePlainReply({
+      chatId: 'owner@c.us',
+      voterWid: 'owner@c.us',
+      body: '2',
+      transport,
+      commandPassthroughPurposes: ['core.help.navigation']
+    });
+    expect(answer.handled).toBe(true);
+    expect(fixture.flowPrompts[0]).toMatchObject({ status: FlowPromptStatus.LOCKED, lockedOptionIdsJson: ['stickers random'] });
+  });
+
+  it('keeps slash text as the answer of a menu that did not opt in', async () => {
+    const fixture = createFlowPromptFixture();
+    const transport = new MockTransportAdapter();
+
+    await fixture.manager.prompt({
+      purpose: 'test.session-owned',
+      flowSessionId: 'flow-session-1',
+      stepId: 'choice',
+      question: 'Choose one',
+      options: numberedOptions(2),
+      recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+
+    const result = await fixture.manager.observePlainReply({
+      chatId: 'owner@c.us',
+      voterWid: 'owner@c.us',
+      body: '/stickers send',
+      transport,
+      commandPassthroughPurposes: ['core.help.navigation']
+    });
+    expect(result.handled).toBe(true);
+    expect(fixture.flowPrompts[0]).toMatchObject({ status: FlowPromptStatus.OPEN });
+  });
+
+  it('cancels open standalone menus for the actor in the chat, not flow prompts or other actors', async () => {
+    const fixture = createFlowPromptFixture();
+    const transport = new MockTransportAdapter();
+
+    await fixture.manager.prompt({
+      purpose: 'core.help.navigation',
+      subjectId: 'help-subject',
+      question: 'Which topic?',
+      options: numberedOptions(2),
+      recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+    await fixture.manager.prompt({
+      purpose: 'test.session-owned',
+      flowSessionId: 'flow-session-1',
+      stepId: 'choice',
+      question: 'Choose one',
+      options: numberedOptions(2),
+      recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+
+    expect(await fixture.manager.cancelOpenStandalonePrompts({ chatId: 'owner@c.us', voterWid: 'other@c.us' })).toBe(0);
+    expect(await fixture.manager.cancelOpenStandalonePrompts({ chatId: 'owner@c.us', voterWid: 'owner@c.us' })).toBe(1);
+    expect(fixture.flowPrompts.map((row) => row.status)).toEqual([FlowPromptStatus.CANCELLED, FlowPromptStatus.OPEN]);
+    expect(await fixture.manager.cancelOpenStandalonePrompts({ chatId: 'owner@c.us', voterWid: 'owner@c.us' })).toBe(0);
+  });
+
   it('passes private plain slash commands through without changing free-text prompts', async () => {
     const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter();
