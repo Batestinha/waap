@@ -361,6 +361,11 @@ export class AccountManager {
     };
   }
 
+  async forgetSavedContact(wid:string):Promise<void> {
+    const address=await this.identityAddresses.resolve(wid);
+    await this.db.whatsAppAccountContact.updateMany({where:{whatsAppAccountId:this.whatsAppAccountId,wid:{in:this.identityAddresses.contactLookupAddresses(address)}},data:{active:false,lastRefreshAt:new Date()}});
+  }
+
   /** Manual grants are additive; derived roles, ownership and scoped access are preserved. */
   async setManualAccess(input:{wid:string;plane:AccessPlaneFilter;grant:boolean}):Promise<void> {
     const identity = await this.identityAddresses.ensureIdentity(input.wid);

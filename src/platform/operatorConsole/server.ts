@@ -85,8 +85,8 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   const whatsappWeb = deps.whatsappWeb ?? new OperatorConsoleWhatsAppWebSessionService(deps.config);
   const pluginPages = deps.pluginPages ?? new OperatorConsolePluginPageService();
   const notifications = deps.notifications ?? new OperatorConsoleNotificationCenterService({ accountRuntimes: deps.accountRuntimes, operations: deps.operations });
-  server.addHook('onReady', async () => { deps.notifications?.start?.(); });
-  server.addHook('onClose', async () => { await deps.notifications?.stop?.(); });
+  server.addHook('onReady', async () => { deps.notifications?.start?.(); deps.operations.startMaintenance?.(); });
+  server.addHook('onClose', async () => { await deps.notifications?.stop?.(); deps.operations.stopMaintenance?.(); });
   const authenticatedPrincipals = new WeakMap<FastifyRequest, OperatorConsolePrincipal>();
 
   server.addHook('onRequest', async (request, reply) => {
@@ -121,7 +121,9 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
       throw error;
     }
   });
+  server.post('/api/v1/whatsapp/group-join',request => deps.operations.operatorJoinGroup(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).topomareUserId));
   server.get('/api/v1/whatsapp/capabilities', request => deps.operations.operatorCapabilities(request.query));
+  server.get('/api/v1/whatsapp/contact-access',request=>deps.operations.operatorContactAccessDetail(request.query));
   server.post('/api/v1/whatsapp/contact-access', request => deps.operations.operatorContactAccess(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).topomareUserId));
   server.get('/api/v1/whatsapp/contacts', request => deps.operations.operatorContacts(request.query));
   server.post('/api/v1/whatsapp/contact-actions', request => deps.operations.operatorContactAction(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).topomareUserId));

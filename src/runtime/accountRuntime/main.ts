@@ -1,3 +1,4 @@
+import { operatorGroupControls,operatorGroupJoinSchema } from '../../platform/operatorConsole/whatsappOperations';
 import { matchesOperatorMessageEcho } from '../../platform/outbox/operatorMessageEcho';
 import { operatorChatIdSchema, chatOperationSchema, contactOperationSchema, operatorContactControls, operatorChatControls } from '../../platform/operatorConsole/whatsappOperations';
 import type { ChatOperation } from '../../../packages/plugin-sdk/src/operator-whatsapp';
@@ -3006,7 +3007,10 @@ async function main(): Promise<void> {
               actorMessage.context === 'private' &&
               actorAddress.identityId === ownerIdentityId;
             if(ownerSelfMessage) {
-              const manualSends = await prisma.outboxMessage.findMany({where:{runtimeBindingId:config.RUNTIME_BINDING_ID,operatorPrincipalId:{not:null},createdAt:{gte:new Date(Date.now()-10*60*1000)}},select:{runtimeBindingId:true,chatId:true,providerMessageId:true,payloadJson:true},take:100,orderBy:{createdAt:'desc'}});
+              const rawMessageId=actorMessage.id.split('_').at(-1) ?? actorMessage.id;
+              const knownManualReceipt=await prisma.outboxMessage.findFirst({where:{runtimeBindingId:config.RUNTIME_BINDING_ID,operatorPrincipalId:{not:null},providerMessageId:{in:[actorMessage.id,rawMessageId]}},select:{id:true}});
+              if(knownManualReceipt)return;
+              const manualSends = await prisma.outboxMessage.findMany({where:{runtimeBindingId:config.RUNTIME_BINDING_ID,operatorPrincipalId:{not:null},status:{in:['PENDING','RETRYING']}},select:{runtimeBindingId:true,chatId:true,providerMessageId:true,payloadJson:true},take:100,orderBy:{createdAt:'desc'}});
               if(matchesOperatorMessageEcho({messageId:actorMessage.id,chatId:actorMessage.chatId},manualSends))return;
             }
             await routeIncomingInteraction({
@@ -3484,7 +3488,13 @@ function createRuntimeAdminActions(input: {
         case 'operator.capabilities': {
           const {chatId} = z.object({chatId:operatorChatIdSchema}).parse(body);
           const group = chatId.endsWith('@g.us') ? await input.transport.getGroupCapabilities(chatId) : null;
-          return {contactControls:operatorContactControls,chatControls:operatorChatControls,canSend:group?.canSend ?? true,group,contactActions:Boolean(input.transport.operateContact),chatActions:Boolean(input.transport.operateChat),messageKinds:['text','media','document','sticker','poll',...(input.transport.operateChat ? ['location','contacts'] : [])]};
+          const mentionOptions=group?.botIsMember ? (await input.transport.getGroupParticipants(chatId)).map(member=>({value:member.wid,label:member.displayName || member.wid})) : [];
+          return {mentionOptions,refreshIntervalMs:5000,contactControls:operatorContactControls,chatControls:operatorChatControls,groupControls:group?.canApproveMembers ? operatorGroupControls : [],canSend:group?.canSend ?? true,group,contactActions:Boolean(input.transport.operateContact),chatActions:Boolean(input.transport.operateChat),messageKinds:['text','media','document','sticker','poll',...(input.transport.sendStickerPack ? ['sticker-pack'] : []),...(input.transport.operateChat ? ['location','contacts'] : [])]};
+        }
+        case 'operator.groupJoin': {
+          const {inviteLink}=operatorGroupJoinSchema.pick({inviteLink:true}).parse(body);
+          if(!input.transport.joinGroupByInvite)throw new Error('Native invite-link joining is unavailable.');
+          return input.transport.joinGroupByInvite(inviteLink);
         }
         case 'operator.canSend': {
           const {chatId} = z.object({chatId:operatorChatIdSchema}).parse(body);
@@ -3500,14 +3510,32 @@ function createRuntimeAdminActions(input: {
           if(operation.kind === 'save') { await input.transport.saveContactToAddressBook(chatId,operation.name); await input.accounts.refreshContacts(input.transport); return {completed:true}; }
           if(!input.transport.operateContact) throw new Error('The contact operation requires a linked WhatsApp Web feature provider.');
           const result = await input.transport.operateContact(chatId,operation);
-          if(operation.kind === 'remove') await input.accounts.refreshContacts(input.transport);
+          if(operation.kind === 'remove') await input.accounts.forgetSavedContact(chatId);
           return result;
         }
         case 'operator.chat': {
           const {chatId,operation} = z.object({chatId:operatorChatIdSchema,operation:chatOperationSchema}).parse(body);
+          if(['group-requests','approve-request','reject-request'].includes(operation.kind)) {
+            if(!chatId.endsWith('@g.us') || !(await input.transport.getGroupCapabilities(chatId)).canApproveMembers)throw new Error('This WhatsApp account cannot manage join requests.');
+            if(operation.kind === 'group-requests') {
+              if(!input.transport.getGroupMembershipRequests)throw new Error('Join requests are unavailable.');
+              return input.transport.getGroupMembershipRequests(chatId);
+            }
+            if(operation.kind === 'approve-request' || operation.kind === 'reject-request') {
+              await input.transport[operation.kind === 'approve-request' ? 'approveMembershipRequest' : 'rejectMembershipRequest'](chatId,operation.participantWid);
+              return {completed:true};
+            }
+          }
           if(operation.kind === 'message') {
             const archived = await input.db.waMessage.findFirst({where:{runtimeBindingId:input.config.RUNTIME_BINDING_ID,chatId,waMsgId:operation.messageId}});
             if(!archived) throw new Error('Select a message recorded in this conversation.');
+            if(operation.action === 'favorite-sticker' || operation.action === 'unfavorite-sticker') {
+              if(!input.transport.setFavoriteStickers)throw new Error('Sticker favorites are unavailable.');
+              if(archived.messageType !== 'sticker')throw new Error('Select a sticker message.');
+              const media=await input.transport.downloadMedia(operation.messageId);
+              if(!media)throw new Error('Sticker media is unavailable.');
+              return input.transport.setFavoriteStickers([{filename:media.filename ?? 'sticker.webp',mimeType:media.mimeType,buffer:media.buffer}],operation.action === 'favorite-sticker');
+            }
             if(operation.action === 'edit') {
               if(!archived.fromMe) throw new Error('Only messages sent by this account can be edited.');
               if(!input.transport.editMessage) throw new Error('Message editing is unavailable.');

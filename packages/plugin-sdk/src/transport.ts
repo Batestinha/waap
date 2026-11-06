@@ -1277,6 +1277,8 @@ export interface TransportAdapter {
     chatId: string,
     options?: GroupParticipantSnapshotOptions
   ): Promise<GroupParticipantSnapshot>;
+  getGroupMembershipRequests?(chatId: string): Promise<Array<{wid: string; requestedAt: string}>>;
+  joinGroupByInvite?(inviteLink: string): Promise<{chatId: string; status: 'joined' | 'requested'}>;
   getGroupCapabilities(chatId: string, options?: GroupControlReadOptions): Promise<GroupCapabilities>;
   canSendGroupHistoryBundle(chatId: string): Promise<boolean>;
   getKnownChats?(): Promise<KnownChat[]>;

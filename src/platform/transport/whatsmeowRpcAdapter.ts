@@ -1290,6 +1290,15 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     };
   }
 
+  getGroupMembershipRequests(chatId: string): Promise<Array<{wid:string;requestedAt:string}>> {
+    return this.request('GET', `/v1/groups/${encodeURIComponent(chatId)}/requests`, undefined, WHATSMEOW_GROUP_READ_REQUEST_TIMEOUT_MS);
+  }
+
+  async joinGroupByInvite(inviteLink: string): Promise<{chatId:string;status:'joined'|'requested'}> {
+    const nativeMutationPacing=await this.nativeGroupMutationPolicy();
+    return this.request('POST', '/v1/groups/join', {inviteLink,nativeMutationPacing},30000,false,'joinGroupByInvite');
+  }
+
   getGroupCapabilities(
     chatId: string,
     options: GroupControlReadOptions = {}

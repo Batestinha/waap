@@ -29,16 +29,6 @@ export function RuntimeContextControls(props: {
   const bots = context?.bots ?? [];
   const selectedBot = selectedRuntimeBot(bots, props.runtimeContext.selectedRuntimeBindingId);
 
-  if (bots.length === 1 && selectedBot) {
-    return (
-      <Space wrap className="operator-runtime-controls">
-        <Typography.Text type="secondary">Bot:</Typography.Text>
-        <Typography.Text strong>{selectedBot.label}</Typography.Text>
-        <StatusTag value={runtimeBotStatus(selectedBot)} positive={['running']} negative={['stopped']} />
-      </Space>
-    );
-  }
-
   const options = bots.map(runtimeSelectOption);
 
   return (

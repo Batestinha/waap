@@ -1,5 +1,6 @@
+import {notificationSourceFromAudit} from '../src/platform/operatorConsole/notificationCenterService';
 import { describe,expect,it,vi } from 'vitest';
-import { operatorChatIdSchema,operatorSendSchema,chatOperationSchema } from '../src/platform/operatorConsole/whatsappOperations';
+import { operatorChatIdSchema,operatorSendSchema,chatOperationSchema,operatorGroupJoinSchema } from '../src/platform/operatorConsole/whatsappOperations';
 import { OutboxService } from '../src/platform/outbox/outboxService';
 import { buildProviderMethodCatalog } from '../src/platform/transport/providerMethodCatalog';
 import { workspacePresentation } from '../src/platform/operatorConsole/workspacePresentation';
@@ -12,6 +13,16 @@ describe('operator WhatsApp boundaries',() => {
     expect(chatOperationSchema.safeParse({kind:'evaluate',javascript:'danger'}).success).toBe(false);
     expect(chatOperationSchema.safeParse({kind:'message',messageId:'message',action:'forward'}).success).toBe(false);
     expect(chatOperationSchema.safeParse({kind:'message',messageId:'message',action:'edit'}).success).toBe(false);
+  });
+  it('links send failures to their exact account and conversation',()=>{
+    const notice=notificationSourceFromAudit({id:'failed-send',action:'operator_console.message.failed',createdAt:new Date(),targetJson:{runtimeBindingId:'account-a',chatId:'123@s.whatsapp.net'},metadataJson:{error:'Inspect before retrying'}} as never);
+    expect(notice?.severity).toBe('warning');
+    expect(notice?.actions[0]).toMatchObject({kind:'navigate',path:'/whatsapp/archive?runtimeBindingId=account-a&chatId=123%40s.whatsapp.net'});
+  });
+  it('accepts only explicit WhatsApp group invite joins',()=>{
+    expect(operatorGroupJoinSchema.safeParse({runtimeBindingId:'a',inviteLink:'https://chat.whatsapp.com/ABC123',confirm:true}).success).toBe(true);
+    for(const inviteLink of ['https://evil.test/ABC','http://chat.whatsapp.com/ABC','https://chat.whatsapp.com/ABC/../../status'])expect(operatorGroupJoinSchema.safeParse({runtimeBindingId:'a',inviteLink,confirm:true}).success).toBe(false);
+    expect(operatorGroupJoinSchema.safeParse({runtimeBindingId:'a',inviteLink:'https://chat.whatsapp.com/ABC'}).success).toBe(false);
   });
   it('validates structured message content and uses opaque attachment IDs',() => {
     const base={runtimeBindingId:'account-a',chatId:'contact@s.whatsapp.net',requestId};

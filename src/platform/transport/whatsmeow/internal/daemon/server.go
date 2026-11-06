@@ -94,6 +94,8 @@ var supportedMethods = []string{
 	"getGroupParticipants",
 	"getGroupParticipantSnapshot",
 	"getGroupCapabilities",
+	"getGroupMembershipRequests",
+	"joinGroupByInvite",
 	"createGroup",
 	"createCommunity",
 	"addParticipant",
@@ -260,6 +262,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/groups/{jid}/participants", s.handleGroupParticipants)
 	mux.HandleFunc("GET /v1/groups/{jid}/participant-snapshot", s.handleGroupParticipantSnapshot)
 	mux.HandleFunc("GET /v1/groups/{jid}/capabilities", s.handleGroupCapabilities)
+	mux.HandleFunc("GET /v1/groups/{jid}/requests", s.handleGroupMembershipRequests)
+	mux.HandleFunc("POST /v1/groups/join", s.handleJoinGroupByInvite)
 	mux.HandleFunc("POST /v1/groups/create", s.handleCreateGroup)
 	mux.HandleFunc("POST /v1/communities/create", s.handleCreateCommunity)
 	mux.HandleFunc("POST /v1/groups/participants/add", s.handleAddParticipant)

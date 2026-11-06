@@ -664,3 +664,5 @@ linked provider. The standalone Chat Archive application remains read-only.
 Plugins contains Installed, WABS Store, Updates and Sources. Plugin workspaces
 open from the library or plugin detail page. Operations defaults to actionable
 warnings/errors; informational history remains available through the other views.
+
+Operator drafts stay in the current browser tab per account and conversation, including attachment references and reply selection, until sign-out. Attachments expire after 24 hours; queued deliveries retain their files. Manual sends expose queue/provider-acceptance status and require inspection after an uncertain failure. Failed manual sends appear in Attention with the exact conversation link. Group invite joins distinguish confirmed membership from requests awaiting approval; join-request controls require actual WhatsApp administrator capabilities.

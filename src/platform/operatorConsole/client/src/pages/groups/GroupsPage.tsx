@@ -1,3 +1,4 @@
+import { ProviderOperationsPanel } from '../whatsapp/ProviderOperationsPanel';
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, App, Badge, Button, Card, Collapse, Descriptions, Drawer, Empty, Form, Input, Popconfirm, Segmented, Select, Space, Switch, Tabs, Tag, Tooltip, Typography } from 'antd';
@@ -228,6 +229,13 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
             <Button disabled={!runtimeBindingId} icon={<RefreshCw size={16} />} onClick={() => void run(() => api('/api/v1/groups/discover', { method: 'POST', bodyJson: { runtimeBindingId } }), 'WhatsApp groups refreshed.')}>Refresh from WhatsApp</Button>
             <Button disabled={!runtimeBindingId} type="primary" icon={<Plus size={16} />} onClick={() => setCreateGroupOpen(true)}>Create group</Button>
             <Button disabled={!runtimeBindingId} icon={<GitBranch size={16} />} onClick={() => setCreateCommunityOpen(true)}>Create community</Button>
+            <Button disabled={!runtimeBindingId} onClick={() => {
+              let inviteLink='';
+              modal.confirm({title:'Join by WhatsApp invite link',content:<Space direction="vertical" className="full-width"><Typography.Paragraph>This joins as the selected WhatsApp account. Group administrators may need to approve the request. Bot enrollment is separate.</Typography.Paragraph><Input aria-label="WhatsApp invite link" placeholder="https://chat.whatsapp.com/…" onChange={event=>{inviteLink=event.target.value;}} /></Space>,okText:'Join / request access',onOk:async()=>{
+                const result=await api<{status:string}>('/api/v1/whatsapp/group-join',{method:'POST',bodyJson:{runtimeBindingId,inviteLink,confirm:true}});
+                message.success(result.status === 'joined' ? 'WhatsApp membership confirmed. Refresh groups to open it.' : 'Join submitted. Membership is awaiting confirmation or administrator approval.');tree.reload();
+              }});
+            }}>Join by invite</Button>
             <Segmented
               value={inventoryView}
               options={[
@@ -1318,6 +1326,11 @@ function GroupDetailWorkspace(props: {
                 key: 'members',
                 label: 'Members',
                 children: <MembersTab group={group} runtimeBindingId={props.runtimeBindingId} live={live} loading={loading} nativeCatalogControls={props.nativeCatalogControls} modal={props.modal} run={run} />
+              },
+              {
+                key: 'requests',
+                label: 'Join requests',
+                children: props.runtimeBindingId ? <ProviderOperationsPanel runtimeBindingId={props.runtimeBindingId} chatId={group.chatId} target="group" /> : null
               },
               {
                 key: 'settings',

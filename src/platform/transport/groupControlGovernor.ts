@@ -77,6 +77,8 @@ export const TRANSPORT_GROUP_CONTROL_POLICIES = {
   getGroupParticipants: GROUP_READ,
   getGroupParticipantSnapshot: GROUP_READ,
   getGroupCapabilities: GROUP_READ,
+  getGroupMembershipRequests: GROUP_READ,
+  joinGroupByInvite: GROUP_MUTATION,
   // This only checks a local WhatsApp Web feature flag. It must not occupy the
   // stable socket group-control lane while Web is starting or degraded.
   canSendGroupHistoryBundle: BYPASS,

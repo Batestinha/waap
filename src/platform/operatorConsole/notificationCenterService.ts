@@ -281,7 +281,7 @@ export function notificationSourceFromAudit(event: AuditEventRecord): Notificati
   const runtimeId=stringValue(target.runtimeBindingId ?? metadata.runtimeBindingId);if(runtimeId)params.set('runtimeBindingId',runtimeId);
   const pluginId=stringValue(target.pluginId ?? metadata.pluginId);if(pluginId)params.set('plugin',pluginId);
   const chatId=stringValue(target.chatId ?? target.targetWid ?? metadata.chatId);if(chatId)params.set('chatId',chatId);
-  const basePath = rule.domain === 'plugins' ? '/plugins/wabs' : rule.domain === 'security' ? '/bot/access' : '/operator-console/overview';
+  const basePath = rule.domain === 'plugins' ? '/plugins/wabs' : rule.domain === 'security' ? '/bot/access' : rule.domain === 'whatsapp' && chatId ? '/whatsapp/archive' : '/operator-console/overview';
   const path=basePath+(params.size ? `?${params}` : '');
   return { sourceKind: rule.problem ? 'audit.problem.v2' : 'audit.event.v2', sourceId: createHash('sha256').update(key).digest('hex'),
     category: rule.category, domain: rule.domain, severity: rule.severity, title: rule.title, detail,

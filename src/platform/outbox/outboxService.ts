@@ -302,6 +302,11 @@ export class OutboxService {
           lastError: errorMessage
         }
       });
+      if(exhausted && readOutboxPayload(row).kind === 'operator-message')await this.audit.record({
+        action:'operator_console.message.failed',
+        targetJson:{runtimeBindingId:row.runtimeBindingId,chatId:row.chatId,outboxId:row.id},
+        metadataJson:{error:'The manual send failed or its delivery could not be confirmed. Inspect the conversation before sending again.'}
+      }).catch(()=>undefined);
       const common = {
         outboxId: row.id,
         deliveryClass: row.deliveryClass,
@@ -474,6 +479,18 @@ export class OutboxService {
         if(!transport.operateChat) throw new Error('The linked providers do not support this message type.');
         const result = await transport.operateChat(row.chatId,content) as {providerMessageId?:string};
         return result.providerMessageId ? {messageId:result.providerMessageId} : {};
+      }
+      if(content.kind === 'sticker-pack') {
+        if(!transport.sendStickerPack)throw new Error('Sticker packs are unavailable.');
+        const stickers=[];
+        for(const id of content.attachmentIds) {
+          const stored=await this.db.operatorConsoleAttachment.findFirst({where:{id,runtimeBindingId:row.runtimeBindingId}});
+          if(!stored)throw new Error('A sticker attachment expired.');
+          const buffer=await readFile(stored.path);
+          if(createHash('sha256').update(buffer).digest('hex') !== stored.sha256)throw new Error('Sticker attachment content changed.');
+          stickers.push({file:{filename:stored.filename,mimeType:stored.mimeType,buffer}});
+        }
+        return transport.sendStickerPack(row.chatId,{id:payload.requestId,name:content.name,stickers},options);
       }
       const attachment = await this.db.operatorConsoleAttachment.findFirst({where:{id:content.attachmentId,runtimeBindingId:row.runtimeBindingId}});
       if(!attachment) throw new Error('The attachment expired. Attach it again before sending.');

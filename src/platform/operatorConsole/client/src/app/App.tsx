@@ -1,3 +1,4 @@
+import { sessionDrafts } from './sessionDrafts';
 import { AUTH_INVALID_EVENT, SIGNED_OUT_EVENT, resetLoginAttempt } from "../api/browser-auth";
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -88,6 +89,7 @@ function OperatorConsoleApp(): ReactElement {
     setSelectedRuntimeBindingIdState(runtimeBindingId.trim());
   }, []);
 
+  useEffect(() => {if(authenticated === false)sessionDrafts.clear();},[authenticated]);
   const onAuthLost = useCallback(() => setAuthenticated(false), []);
 
   const reloadRuntimeContext = useCallback(async () => {

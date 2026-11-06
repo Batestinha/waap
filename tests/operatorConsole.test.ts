@@ -900,7 +900,7 @@ describe('operator console', () => {
     expect(unauthenticated.statusCode).toBe(401);
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({
-      product: { name: 'WA Bot Operator Console' },
+      product: { name: 'WABP' },
       modules: expect.arrayContaining([
         expect.objectContaining({ id: 'whatsapp-accounts-providers' })
       ])
@@ -3610,13 +3610,12 @@ describe('operator console', () => {
     expect(app).not.toContain('/api/v1/plugins/scopes/enable');
     expect(app).not.toContain('/api/v1/plugins/scopes/disable');
     expect(pluginsPage).toContain("result.kind === 'removing'");
-    expect(pluginsPage).toContain('Inspect the plugin for exact blockers.');
     expect(pluginsPage).toContain('/api/v1/plugins/removal/abandon-batch');
     expect(pluginsPage).toContain('Removal drain blockers');
     expect(pluginsPage).toContain('Search consumer or process ID');
     expect(pluginsPage).toContain('Abandon drain proof');
     expect(pluginsPage).toContain("props.plugin.removalPending === true ? 'Continue plugin removal' : 'Remove plugin'");
-    expect(pluginsPage).toContain('purgeData: props.plugin.removalPurgeData === true');
+    expect(pluginsPage).toContain('purgeData: props.plugin.removalPending === true ? props.plugin.removalPurgeData === true : purgeData');
     expect(app).toContain('function PluginConfigEditor');
     expect(app).toContain("withQueryParams('/api/v1/operator-console/controls'");
     expect(app).toContain('runtimeBindingId: props.runtimeBindingId');

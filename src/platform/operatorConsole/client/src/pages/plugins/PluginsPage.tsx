@@ -78,7 +78,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
 }
 
 function PluginIcon({plugin}:{plugin:JsonRecord}):ReactElement {
-  return <span className="plugin-store-icon">{plugin.iconUrl ? <img src={stringValue(plugin.iconUrl)} alt="" referrerPolicy="no-referrer" onError={event => { event.currentTarget.style.display='none'; }} /> : <Package size={26} />}</span>;
+  return <span className="plugin-store-icon"><Package size={26} />{plugin.iconUrl ? <img src={stringValue(plugin.iconUrl)} alt="" referrerPolicy="no-referrer" onError={event => { event.currentTarget.style.display='none'; }} /> : null}</span>;
 }
 
 function PluginRuntimeActivationPanel(props: {
@@ -163,39 +163,6 @@ function PluginRuntimeActivationPanel(props: {
 function formatActivationTime(value: string): string {
   const parsed = new Date(value);
   return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString();
-}
-
-function PluginRowActions(props: { plugin: JsonRecord; onChanged: () => void; runtimeBindingId?: string; settingsPath?: string | undefined; scopeId?: string | undefined }): ReactElement {
-  const { message } = App.useApp();
-  const pluginId = stringValue(props.plugin.pluginId);
-  const run = async (path: string, body: Record<string, unknown>) => {
-    try {
-      const result = await api<JsonRecord>(path, { method: 'POST', bodyJson: body });
-      if (result.kind === 'removing') {
-        const consumers = asArray(result.pendingConsumers).length;
-        const accounts = asArray(result.pendingAccounts).length;
-        message.warning(`Plugin removal is pending ${consumers} runtime drain acknowledgement(s) and ${accounts} account cleanup acknowledgement(s). Inspect the plugin for exact blockers.`);
-      } else {
-        message.success('Plugin operation completed.');
-      }
-      props.onChanged();
-    } catch (error) {
-      message.error(errorMessage(error));
-    }
-  };
-  return (
-    <Space size={4}>
-      {!props.plugin.installed ? <Button aria-label="Install plugin" size="small" type="text" icon={<Download size={15} />} onClick={() => void run('/api/v1/plugins/install', { pluginId })} /> : null}
-      {props.plugin.updateAvailable ? <Button aria-label="Update plugin" size="small" type="text" icon={<RefreshCw size={15} />} onClick={() => void run('/api/v1/plugins/update', { pluginId })} /> : null}
-      {props.plugin.installed ? (
-        <>
-          {props.settingsPath ? <Link to={`${props.settingsPath}?${new URLSearchParams({ ...(props.runtimeBindingId ? { runtimeBindingId: props.runtimeBindingId } : {}), ...(props.scopeId ? { scopeId: props.scopeId } : {}) })}`}><Button aria-label="Configure plugin" size="small" type="text" icon={<Settings size={15} />} /></Link> : null}
-          <Button aria-label="Verify plugin" size="small" type="text" icon={<ShieldCheck size={15} />} onClick={() => void run('/api/v1/plugins/verify', { pluginId })} />
-          <Button aria-label={props.plugin.removalPending === true ? 'Continue plugin removal' : 'Remove plugin'} size="small" danger type="text" icon={<Trash2 size={15} />} onClick={() => void run('/api/v1/plugins/remove', { pluginId, force: false, purgeData: props.plugin.removalPurgeData === true })} />
-        </>
-      ) : null}
-    </Space>
-  );
 }
 
 function RegistriesPanel(props: { data: Record<string, unknown>; onChanged: () => void }): ReactElement {

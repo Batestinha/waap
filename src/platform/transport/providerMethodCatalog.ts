@@ -90,6 +90,8 @@ const WHATSMEOW_PLATFORM_METHODS: MethodMatcher = {
     'promoteParticipant',
     'demoteParticipant'
   ],
+  GetGroupRequestParticipants: ['getGroupMembershipRequests'],
+  JoinGroupWithLink: ['joinGroupByInvite'],
   UpdateGroupRequestParticipants: ['approveMembershipRequest', 'rejectMembershipRequest'],
   SetGroupAnnounce: ['setGroupMessagesAdminsOnly', 'reconcileGroupSettings'],
   SetGroupLocked: ['setGroupInfoAdminsOnly', 'reconcileGroupSettings'],

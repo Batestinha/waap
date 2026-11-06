@@ -1,3 +1,4 @@
+import { ConversationUpdates } from '../whatsapp/ConversationUpdates';
 import { MessageComposer } from '../whatsapp/MessageComposer';
 import { ProviderOperationsPanel } from '../whatsapp/ProviderOperationsPanel';
 import { ArchiveBrowser, archiveCopy, type ArchiveAdapter, type ArchiveLanguage } from '@topomare/archive-ui';
@@ -77,6 +78,7 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
   const location = useLocation();
   const navigate = useNavigate();
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId;
+  const [conversationRefresh,setConversationRefresh]=useState(0);
   const [language, setLanguage] = useState<ArchiveLanguage>(() => navigator.language.startsWith('pt') ? 'pt' : 'en');
   const text = archiveCopy[language];
   const options = asRecord(props.page.rendererOptions);
@@ -128,14 +130,21 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
   if (!runtimeBindingId) return <Alert type="info" showIcon message="Select a bot in the header to browse chat archive data and retention policy." />;
   const conversationId = new URLSearchParams(location.search).get('chatId') ?? '';
   const management = options.management === true || new URLSearchParams(location.search).has('manage') || new URLSearchParams(location.search).get('tab') === 'policy';
+  const refreshConversation=() => {
+    const params=new URLSearchParams(location.search);
+    ['cursor','page','messageSnapshot','mediaCursor','mediaPage','mediaSnapshot','focusMessage'].forEach(key=>params.delete(key));
+    navigate({pathname:location.pathname,search:params.toString()},{replace:true,state:{}});
+    setConversationRefresh(value=>value+1);
+  };
   return <>
+    {!management && conversationId ? <ConversationUpdates runtimeBindingId={runtimeBindingId} chatId={conversationId} refreshIntervalMs={props.page.refreshIntervalMs ?? 0} onRefresh={refreshConversation}/> : null}
     {management && <Space className="full-width" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
       <Button icon={<ChevronLeft size={16} />} onClick={() => {
         const params = new URLSearchParams(location.search); ['manage', 'tab', 'cursor', 'authorWid', 'pageSize'].forEach(key => params.delete(key)); onNavigate(params);
       }}>{text.back}</Button>
       <Select aria-label="Language / Idioma" value={language} onChange={setLanguage} options={[{ value: 'pt', label: 'Português' }, { value: 'en', label: 'English' }]} />
     </Space>}
-    {management ? <ArchiveManagementPage {...props} /> : <ArchiveBrowser key={runtimeBindingId} adapter={adapter} language={language} hideContext locationSearch={location.search} pageState={locationStateRecord(location.state)} onNavigate={onNavigate}
+    {management ? <ArchiveManagementPage {...props} /> : <ArchiveBrowser key={`${runtimeBindingId}:${conversationRefresh}`} adapter={adapter} language={language} hideContext locationSearch={location.search} pageState={locationStateRecord(location.state)} onNavigate={onNavigate}
       actions={<><Select aria-label="Language / Idioma" style={{ minWidth: 100 }} value={language} onChange={setLanguage} options={[{ value: 'pt', label: 'Português' }, { value: 'en', label: 'English' }]} /><Tooltip title={text.manage}><Button aria-label={text.manage} icon={<Settings size={16} />} onClick={() => { const params = new URLSearchParams(location.search); params.set('manage', 'archive'); params.delete('tab'); onNavigate(params); }} /></Tooltip></>}
       onInspect={(chat, filters) => { const params = new URLSearchParams(location.search); params.set('manage', 'inspect'); params.set('tab', 'transcript'); params.set('chatId', chat.id); for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value); params.delete('cursor'); onNavigate(params); }}
     />}

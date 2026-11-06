@@ -1,3 +1,5 @@
+import { cleanupOperatorAttachments } from './operatorAttachmentStore';
+import { operatorGroupJoinSchema } from './whatsappOperations';
 import { isDeepStrictEqual } from 'node:util';
 import { operatorSendSchema, operatorChatIdSchema, operatorTargetSchema, chatOperationSchema, contactOperationSchema } from './whatsappOperations';
 import { storeOperatorAttachment } from './operatorAttachmentStore';
@@ -766,6 +768,20 @@ export class OperatorConsoleOperationsService {
     });
   }
 
+  private attachmentCleanupTimer:ReturnType<typeof setInterval>|undefined;
+  startMaintenance() {
+    if(this.attachmentCleanupTimer)return;
+    const clean=()=>void cleanupOperatorAttachments(this.db).catch(error=>logger.warn({error},'Operator attachment cleanup failed'));
+    clean();this.attachmentCleanupTimer=setInterval(clean,60*60*1000);this.attachmentCleanupTimer.unref();
+  }
+  stopMaintenance() {clearInterval(this.attachmentCleanupTimer);this.attachmentCleanupTimer=undefined;}
+
+  async operatorContactAccessDetail(input:unknown) {
+    const body=operatorTargetSchema.parse(input);
+    const context=await this.runtimeContextFromBody(body);
+    return {sources:await this.accountManagerForRuntime(context).sourceLines(body.chatId)};
+  }
+
   async operatorContacts(input: unknown) {
     const context = await this.runtimeContextFromBody(input);
     return this.accountManagerForRuntime(context).listKnownAccountInventory(this.cachedContactTransport(context.whatsAppAccountId));
@@ -777,6 +793,13 @@ export class OperatorConsoleOperationsService {
     await this.accountManagerForRuntime(context).setManualAccess({wid:body.chatId,plane:body.plane,grant:body.grant});
     await this.auditOperatorConsoleSystemAction('operator_console.contact.access.changed',{...body,operatorPrincipalId});
     return {completed:true};
+  }
+
+  async operatorJoinGroup(input:unknown,operatorPrincipalId:string) {
+    const body=operatorGroupJoinSchema.parse(input);
+    const context=await this.runtimeContextFromBody(body);
+    await this.auditOperatorConsoleSystemAction('operator_console.group.join.requested',{runtimeBindingId:context.runtimeBindingId,operatorPrincipalId});
+    return this.executeRuntimeBridgeActionForBinding('operator.groupJoin',{inviteLink:body.inviteLink},context.runtimeBindingId,{requireWhatsappReady:true});
   }
 
   async operatorCapabilities(input:unknown) {
@@ -796,24 +819,28 @@ export class OperatorConsoleOperationsService {
   async operatorChatAction(input:unknown,operatorPrincipalId:string) {
     const body = operatorTargetSchema.extend({operation:chatOperationSchema,confirm:z.boolean().optional()}).strict().parse(input);
     const context = await this.runtimeContextFromBody(body);
-    if((['clear','delete'].includes(body.operation.kind) || body.operation.kind === 'message' && ['delete-local','delete-everyone'].includes(body.operation.action)) && body.confirm !== true)throw httpError(409,'Confirm this WhatsApp conversation operation.');
+    if((['clear','delete','reject-request'].includes(body.operation.kind) || body.operation.kind === 'message' && ['delete-local','delete-everyone'].includes(body.operation.action)) && body.confirm !== true)throw httpError(409,'Confirm this WhatsApp conversation operation.');
     await this.auditOperatorConsoleSystemAction('operator_console.chat.requested',{runtimeBindingId:context.runtimeBindingId,chatId:body.chatId,kind:body.operation.kind,operatorPrincipalId});
     return this.executeRuntimeBridgeActionForBinding('operator.chat',{chatId:body.chatId,operation:body.operation},context.runtimeBindingId,{requireWhatsappReady:true});
   }
 
   async operatorUpload(input:unknown,stream:Readable) {
-    const body = z.object({runtimeBindingId:z.string().min(1),filename:z.string().min(1).max(255),mimeType:z.string().regex(/^[a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+-]+$/),voice:z.enum(['true','false']).optional()}).parse(input);
+    const body = z.object({runtimeBindingId:z.string().min(1),filename:z.string().min(1).max(255),mimeType:z.string().regex(/^[a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+-]+$/),voice:z.enum(['true','false']).optional(),sticker:z.enum(['true','false']).optional()}).parse(input);
     const context = await this.runtimeContextFromBody(body);
-    return storeOperatorAttachment(this.db,context.runtimeBindingId,stream,body.filename,body.mimeType,body.voice === 'true');
+    return storeOperatorAttachment(this.db,context.runtimeBindingId,stream,body.filename,body.mimeType,body.voice === 'true',body.sticker === 'true');
   }
 
   async operatorSend(input:unknown,operatorPrincipalId:string) {
     const body = operatorSendSchema.parse(input);
     const context = await this.runtimeContextFromBody(body);
     await this.executeRuntimeBridgeActionForBinding('operator.canSend',{chatId:body.chatId},context.runtimeBindingId,{requireWhatsappReady:true});
-    if('attachmentId' in body.content && !await this.db.operatorConsoleAttachment.findFirst({where:{id:body.content.attachmentId,runtimeBindingId:context.runtimeBindingId,expiresAt:{gt:new Date()}}})) throw httpError(404,'Attachment expired or belongs to another account.');
+    if('attachmentId' in body.content && !await this.db.operatorConsoleAttachment.findFirst({where:{id:body.content.attachmentId,runtimeBindingId:context.runtimeBindingId,sizeBytes:{gt:0},expiresAt:{gt:new Date()}}})) throw httpError(404,'Attachment expired or belongs to another account.');
     if('quotedMessageId' in body.content && body.content.quotedMessageId && !await this.db.waMessage.findFirst({where:{runtimeBindingId:context.runtimeBindingId,chatId:body.chatId,waMsgId:body.content.quotedMessageId},select:{id:true}}))throw httpError(404,'Choose a quoted message from this conversation.');
     if(body.content.kind === 'text' && body.content.mentionAll && !body.chatId.endsWith('@g.us'))throw httpError(400,'All-members mentions require a group.');
+    if(body.content.kind === 'sticker-pack') {
+      const found=await this.db.operatorConsoleAttachment.count({where:{id:{in:body.content.attachmentIds},runtimeBindingId:context.runtimeBindingId,sizeBytes:{gt:0},mimeType:'image/webp',expiresAt:{gt:new Date()}}});
+      if(found !== new Set(body.content.attachmentIds).size)throw httpError(404,'A sticker attachment expired or belongs to another account.');
+    }
     const dedupeKey = `console:${context.runtimeBindingId}:${body.requestId}`;
     const payload = {kind:'operator-message' as const,content:body.content,operatorPrincipalId,requestId:body.requestId};
     const existing = await this.db.outboxMessage.findUnique({where:{dedupeKey}});
