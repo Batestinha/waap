@@ -300,6 +300,22 @@ export class AccountManager {
     return rows.sort();
   }
 
+  /** Resolve governance only for the contact the operator is inspecting. */
+  async contactAccessDetail(wid: string, transport: TransportAdapter) {
+    const address = await this.identityAddresses.resolve(wid);
+    const [profile, sources, scopesAndRoles] = await Promise.all([
+      this.profile({ wid, transport }),
+      this.sourceLines(wid),
+      address.identityId ? this.scopesAndRoles(address.identityId) : Promise.resolve([])
+    ]);
+    return {
+      ...profile,
+      ...(address.phoneNumber ? { phoneNumber: address.phoneNumber } : {}),
+      sources,
+      scopesAndRoles
+    };
+  }
+
   async listKnownAccountInventory(transport: TransportAdapter): Promise<KnownAccountInventory> {
     await this.contacts.refresh(transport);
     const contacts = await this.contacts.activeContacts(transport);

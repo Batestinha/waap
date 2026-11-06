@@ -779,12 +779,18 @@ export class OperatorConsoleOperationsService {
   async operatorContactAccessDetail(input:unknown) {
     const body=operatorTargetSchema.parse(input);
     const context=await this.runtimeContextFromBody(body);
-    return {sources:await this.accountManagerForRuntime(context).sourceLines(body.chatId)};
+    return this.accountManagerForRuntime(context).contactAccessDetail(body.chatId,this.cachedContactTransport(context.whatsAppAccountId));
   }
 
   async operatorContacts(input: unknown) {
     const context = await this.runtimeContextFromBody(input);
-    return this.accountManagerForRuntime(context).listKnownAccountInventory(this.cachedContactTransport(context.whatsAppAccountId));
+    // Listing an address book must not resolve governance or refresh contacts per entry.
+    const contacts = await this.db.whatsAppAccountContact.findMany({
+      where: { whatsAppAccountId: context.whatsAppAccountId, active: true },
+      select: { wid: true, displayName: true },
+      orderBy: [{ displayName: 'asc' }, { wid: 'asc' }]
+    });
+    return { rows: contacts.map(contact => ({ ...contact, botContact: true })) };
   }
 
   async operatorContactAccess(input:unknown,operatorPrincipalId:string) {

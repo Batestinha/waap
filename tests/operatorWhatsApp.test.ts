@@ -1,3 +1,4 @@
+import {OperatorConsoleOperationsService} from '../src/platform/operatorConsole/operationsService';
 import {notificationSourceFromAudit} from '../src/platform/operatorConsole/notificationCenterService';
 import { describe,expect,it,vi } from 'vitest';
 import { operatorChatIdSchema,operatorSendSchema,chatOperationSchema,operatorGroupJoinSchema } from '../src/platform/operatorConsole/whatsappOperations';
@@ -8,6 +9,28 @@ import { createDefaultOperatorConsoleModules } from '../src/platform/operatorCon
 
 const requestId='57958ee1-7f68-4406-94e9-9e4166d793ab';
 describe('operator WhatsApp boundaries',() => {
+  it('lists contacts with one account-scoped read and no per-contact governance lookups',async()=>{
+    const contacts=Array.from({length:100},(_,index)=>({wid:`${index}@s.whatsapp.net`,displayName:`Contact ${index}`}));
+    const findMany=vi.fn(async()=>contacts);
+    const manager=vi.fn(()=>{throw Error('Directory listing must not resolve governance.');});
+    const service=Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
+    Object.assign(service,{db:{whatsAppAccountContact:{findMany}},runtimeContextFromBody:vi.fn(async()=>({whatsAppAccountId:'account-a'})),accountManagerForRuntime:manager});
+    const result=await service.operatorContacts({runtimeBindingId:'runtime-a'});
+    expect(result.rows).toHaveLength(100);
+    expect(result.rows[0]).toMatchObject({displayName:'Contact 0',botContact:true});
+    expect(findMany).toHaveBeenCalledTimes(1);
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({where:{whatsAppAccountId:'account-a',active:true}}));
+    expect(manager).not.toHaveBeenCalled();
+  });
+  it('resolves access only for the selected contact in the selected account',async()=>{
+    const detail={accessPlanes:['group_member'],sources:['Manual grant'],scopesAndRoles:[]};
+    const contactAccessDetail=vi.fn(async()=>detail);
+    const transport={};
+    const service=Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
+    Object.assign(service,{runtimeContextFromBody:vi.fn(async()=>({whatsAppAccountId:'account-b'})),accountManagerForRuntime:vi.fn(()=>({contactAccessDetail})),cachedContactTransport:vi.fn(()=>transport)});
+    await expect(service.operatorContactAccessDetail({runtimeBindingId:'runtime-b',chatId:'123@s.whatsapp.net'})).resolves.toBe(detail);
+    expect(contactAccessDetail).toHaveBeenCalledWith('123@s.whatsapp.net',transport);
+  });
   it('rejects non-chat addresses and arbitrary provider operations',() => {
     for(const id of ['status@broadcast','user@newsletter','../../auth','a@evil','@g.us'])expect(operatorChatIdSchema.safeParse(id).success).toBe(false);
     expect(chatOperationSchema.safeParse({kind:'evaluate',javascript:'danger'}).success).toBe(false);
