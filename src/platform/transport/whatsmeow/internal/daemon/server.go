@@ -88,7 +88,7 @@ var supportedMethods = []string{
 	"getUserProfileNames",
 	"isKnownContact",
 	"saveContactToAddressBook",
-	"setFavoriteStickers",
+	"setFavoriteStickers", "listFavoriteStickers", "getFavoriteSticker",
 	"setAccountDisplayName",
 	"getGroupMetadataSnapshot",
 	"getGroupParticipants",
@@ -135,6 +135,11 @@ type StartOptions struct {
 const healthDisplayNameFallbackTimeout = 250 * time.Millisecond
 
 type Server struct {
+	favoriteStickerMu      sync.Mutex
+	favoriteStickerLoadMu  sync.Mutex
+	favoriteStickers       map[string]*waSyncAction.StickerAction
+	favoriteStickersLoaded bool
+
 	sensitiveMessages sensitiveMessageRegistry
 	config            Config
 	broker            *Broker
@@ -255,6 +260,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/is-known-contact", s.handleIsKnownContact)
 	mux.HandleFunc("POST /v1/contacts/save", s.handleSaveContact)
 	mux.HandleFunc("POST /v1/stickers/favorites", s.handleFavoriteStickers)
+	mux.HandleFunc("GET /v1/stickers/favorites", s.handleFavoriteStickerList)
+	mux.HandleFunc("GET /v1/stickers/favorites/{stickerId}", s.handleFavoriteStickerImage)
 	mux.HandleFunc("POST /v1/app-state/recover", s.handleAppStateRecover)
 	mux.HandleFunc("GET /v1/app-state/status", s.handleAppStateStatus)
 	mux.HandleFunc("POST /v1/account/display-name", s.handleSetAccountDisplayName)
@@ -2638,6 +2645,13 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 		}
 	}
 	client := whatsmeow.NewClient(device, waLog.Stdout("Whatsmeow", "WARN", false))
+	client.EmitAppStateEventsOnFullSync = true
+	s.favoriteStickerLoadMu.Lock()
+	s.favoriteStickerMu.Lock()
+	s.favoriteStickers = make(map[string]*waSyncAction.StickerAction)
+	s.favoriteStickersLoaded = false
+	s.favoriteStickerMu.Unlock()
+	s.favoriteStickerLoadMu.Unlock()
 	client.AddEventHandler(s.handleWhatsmeowEvent)
 	s.mu.Lock()
 	s.container = container
@@ -2847,6 +2861,8 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 		s.publish(rpc.Event{Type: "ready", BotWid: s.currentBotWid(), DisplayName: s.currentDisplayName(context.Background())})
 	case *events.Disconnected:
 		s.publish(rpc.Event{Type: "disconnected", Reason: "websocket disconnected"})
+	case *events.AppState:
+		s.noteFavoriteSticker(event.Index, event.GetStickerAction())
 	case *events.AppStateSyncComplete:
 		s.noteAppStateSync(event)
 	case *events.AppStateSyncError:
@@ -3667,8 +3683,9 @@ func (s *Server) hydrateSendQuote(chat types.JID, info *waE2E.ContextInfo, messa
 		return info, nil
 	}
 	parsed, err := parseSerializedMessageID(messageID)
-	if err == nil && parsed.chat.ToNonAD() != chat.ToNonAD() {
-		return nil, fmt.Errorf("quoted message must belong to the destination chat")
+	crossChat := err == nil && parsed.chat.ToNonAD() != chat.ToNonAD()
+	if crossChat && !s.privateQuoteDestinationMatches(parsed, chat) {
+		return nil, fmt.Errorf("quoted message must belong to the destination chat or its original group sender")
 	}
 	entry, found, lookupErr := s.journalMessageByID(messageID)
 	if err != nil || lookupErr != nil || !found || entry.raw == nil {
@@ -3707,7 +3724,11 @@ func (s *Server) hydrateSendQuote(chat types.JID, info *waE2E.ContextInfo, messa
 	}
 	info.Participant = proto.String(sender.String())
 	info.QuotedMessage = proto.Clone(entry.raw).(*waE2E.Message)
-	info.RemoteJID = nil
+	if !crossChat {
+		info.RemoteJID = nil
+	} else {
+		info.RemoteJID = proto.String(parsed.chat.String())
+	}
 	return info, nil
 }
 

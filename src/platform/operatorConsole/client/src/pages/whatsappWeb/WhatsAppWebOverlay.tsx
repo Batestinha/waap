@@ -46,7 +46,8 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
   const selectedBot = selectedRuntimeBot(props.runtimeContext);
   const whatsAppSessionId = selectedBot?.whatsAppSessionId ?? '';
   const onWhatsAppWebPage = location.pathname.replace(/\/+$/, '') === '/whatsapp/web';
-  const launcherVisible = Boolean(status && selectedBot && (status.settings.overlayEnabled || onWhatsAppWebPage || open));
+  const inConversation = location.pathname.replace(/\/+$/, '') === '/whatsapp/archive';
+  const launcherVisible = Boolean((!inConversation || open) && status && selectedBot && (status.settings.overlayEnabled || onWhatsAppWebPage || open));
 
   useEffect(() => {
     if (!whatsAppSessionId) {

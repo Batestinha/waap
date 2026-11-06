@@ -814,6 +814,38 @@ export class OperatorConsoleOperationsService {
     return this.executeRuntimeBridgeActionForBinding('operator.capabilities',{chatId:body.chatId},context.runtimeBindingId);
   }
 
+  async operatorMessageMenu(input:unknown) {
+    const body=operatorTargetSchema.extend({messageId:z.string().min(1).max(160)}).parse(input);
+    const detail=await this.chatArchiveMessageDetail({runtimeBindingId:body.runtimeBindingId,chatId:body.chatId,searchDocumentId:body.messageId});
+    const capabilities=await this.operatorCapabilities(body) as {canSend:boolean;chatActions:boolean;messageActions?:string[];group?:{canDeleteMessages?:boolean}};
+    const sender=detail.authorIdentity?.referenceWid || detail.authorWid;
+    const senderName=detail.authorIdentity?.displayName || 'Unknown participant';
+    const actions:Array<{id:string;label:string;danger?:boolean}>=[];
+    if(capabilities.canSend)actions.push({id:'reply',label:'Reply'});
+    if(sender && !detail.fromMe && body.chatId.endsWith('@g.us'))actions.push({id:'reply-private',label:'Reply privately'},{id:'message-user',label:`Message ${senderName}`});
+    if(capabilities.chatActions)actions.push({id:'react',label:'React'},{id:'forward',label:'Forward'},{id:'star',label:'Star'},{id:'delete-local',label:'Delete for me',danger:true});
+    if(capabilities.messageActions?.includes('message:pin-message'))actions.push({id:'pin-message',label:'Pin'});
+    if(capabilities.messageActions?.includes('message:delete-everyone')&&(detail.fromMe || capabilities.group?.canDeleteMessages))actions.push({id:'delete-everyone',label:'Delete for everyone',danger:true});
+    return {text:detail.bodyText,actions,message:{id:detail.searchDocumentId,providerMessageId:detail.waMsgId,chatId:body.chatId,sender,senderName,text:detail.bodyText,fromMe:detail.fromMe}};
+  }
+
+  async operatorFavoriteStickers(input:unknown) {
+    const body=z.object({runtimeBindingId:z.string().min(1),offset:z.coerce.number().int().min(0).default(0)}).parse(input);
+    const context=await this.runtimeContextFromBody(body);
+    return this.executeRuntimeBridgeActionForBinding('operator.favoriteStickers',{offset:body.offset},context.runtimeBindingId,{requireWhatsappReady:true});
+  }
+  async operatorFavoriteStickerImage(input:unknown) {
+    const body=z.object({runtimeBindingId:z.string().min(1),stickerId:z.string().regex(/^[a-f0-9]{64}$/)}).parse(input);
+    const context=await this.runtimeContextFromBody(body);
+    return parsePluginInlineImage(await this.executeRuntimeBridgeActionForBinding('operator.favoriteStickerImage',{id:body.stickerId},context.runtimeBindingId,{requireWhatsappReady:true}));
+  }
+  async operatorFavoriteStickerAttachment(input:unknown) {
+    const body=z.object({runtimeBindingId:z.string().min(1),stickerId:z.string().regex(/^[a-f0-9]{64}$/)}).parse(input);
+    const image=await this.operatorFavoriteStickerImage(body);
+    const {Readable}=await import('node:stream');
+    return storeOperatorAttachment(this.db,body.runtimeBindingId,Readable.from(image.buffer),'favorite-sticker.webp',image.mimeType,false,true);
+  }
+
   async operatorContactAction(input:unknown,operatorPrincipalId:string) {
     const body = z.object({runtimeBindingId:z.string().min(1),chatId:operatorChatIdSchema,operation:contactOperationSchema,confirm:z.boolean().optional()}).strict().parse(input);
     const context = await this.runtimeContextFromBody(body);
@@ -841,7 +873,18 @@ export class OperatorConsoleOperationsService {
     const context = await this.runtimeContextFromBody(body);
     await this.executeRuntimeBridgeActionForBinding('operator.canSend',{chatId:body.chatId},context.runtimeBindingId,{requireWhatsappReady:true});
     if('attachmentId' in body.content && !await this.db.operatorConsoleAttachment.findFirst({where:{id:body.content.attachmentId,runtimeBindingId:context.runtimeBindingId,sizeBytes:{gt:0},expiresAt:{gt:new Date()}}})) throw httpError(404,'Attachment expired or belongs to another account.');
-    if('quotedMessageId' in body.content && body.content.quotedMessageId && !await this.db.waMessage.findFirst({where:{runtimeBindingId:context.runtimeBindingId,chatId:body.chatId,waMsgId:body.content.quotedMessageId},select:{id:true}}))throw httpError(404,'Choose a quoted message from this conversation.');
+    if('quotedMessageId' in body.content && body.content.quotedMessageId) {
+      const sourceChatId=body.content.quotedChatId ?? body.chatId;
+      const source=await this.db.waMessage.findFirst({where:{runtimeBindingId:context.runtimeBindingId,chatId:sourceChatId,waMsgId:body.content.quotedMessageId},select:{id:true,authorWid:true,fromMe:true}});
+      if(!source)throw httpError(404,'The quoted message is unavailable.');
+      if(sourceChatId!==body.chatId) {
+        if(!sourceChatId.endsWith('@g.us') || body.chatId.endsWith('@g.us') || source.fromMe || !source.authorWid)throw httpError(403,'Private replies must go to the original group message sender.');
+        if(source.authorWid!==body.chatId) {
+          const resolved=await new IdentityAddressService(this.db).resolvePersistedStableIdentities([source.authorWid,body.chatId]);
+          if(resolved.length!==2 || resolved[0]!.resolution.identityId!==resolved[1]!.resolution.identityId)throw httpError(403,'Private replies must go to the original group message sender.');
+        }
+      }
+    }
     if(body.content.kind === 'text' && body.content.mentionAll && !body.chatId.endsWith('@g.us'))throw httpError(400,'All-members mentions require a group.');
     if(body.content.kind === 'sticker-pack') {
       const found=await this.db.operatorConsoleAttachment.count({where:{id:{in:body.content.attachmentIds},runtimeBindingId:context.runtimeBindingId,sizeBytes:{gt:0},mimeType:'image/webp',expiresAt:{gt:new Date()}}});

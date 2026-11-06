@@ -1465,6 +1465,11 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .avatar-image { background-position: center; background-repeat: no-repeat; background-size: cover; }
     .avatar-fallback { display: grid; place-items: center; color: #c5d9d0; font-size: 12px; font-weight: 700; }
     ${renderAvatarAssetCss(avatarAssets)}
+    .message-menu-button { display:none; position:absolute; top:2px; right:2px; width:24px; height:24px; padding:0; border:0; border-radius:5px; color:var(--muted); background:var(--incoming); font:20px system-ui; cursor:pointer; opacity:0; }
+    .archive-hosted-controls .message-menu-button { display:block; }
+    .message:hover .message-menu-button,.message-menu-button:focus-visible { opacity:1; }
+    .archive-hosted-controls .message { padding-right:29px; }
+    @media(hover:none) { .message-menu-button { opacity:1; } }
     .message-head { display: flex; gap: 10px; align-items: baseline; color: var(--muted); font-size: 11px; margin-bottom: 3px; }
     .author { color: #87d7b4; font-weight: 600; }
     .outgoing .author { color: #d5f1e1; }

@@ -61,3 +61,20 @@ func TestMissingQuoteFailsClosedOrOmitsReference(t *testing.T) {
 		t.Fatal("cross-chat quote accepted")
 	}
 }
+
+func TestPrivateGroupReplyRetainsOriginalChatAndBody(t *testing.T) {
+	server := NewServer(Config{})
+	group, _ := parseJID("123@g.us")
+	sender, _ := parseJID("456@lid")
+	id := "false_123@g.us_original_456@lid"
+	raw := &waE2E.Message{Conversation: proto.String("Original group text")}
+	server.messages[group.String()] = []journalMessage{{message: rpc.NormalizedMessage{ID: id}, info: types.MessageInfo{MessageSource: types.MessageSource{Chat: group, Sender: sender}}, raw: raw}}
+	info, _ := sendContextInfo(id, true, nil, false, nil)
+	quote, err := server.hydrateSendQuote(sender, info, id, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if quote.GetRemoteJID() != group.String() || quote.GetParticipant() != sender.String() || quote.GetStanzaID() != "original" || quote.GetQuotedMessage().GetConversation() != "Original group text" {
+		t.Fatalf("invalid private reply quote: %v", quote)
+	}
+}

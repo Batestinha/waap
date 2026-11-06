@@ -1,3 +1,4 @@
+import { useMessageMenu, type ReplySelection } from "./useMessageMenu";
 import { ConversationAvatar, ConversationPreview, ConversationSplitPane, type LastMessagePreview } from "@topomare/archive-ui";
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -26,8 +27,11 @@ export function ConversationsPage(props: RoutedPageProps) {
   const chatId = params.get('chatId') ?? '';
   const panel = params.get('panel') ?? 'chat';
   const [query, setQuery] = useState('');
+  const [openedContacts,setOpenedContacts]=useState<Record<string,string>>({});
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');
+  const [reply,setReply]=useState<ReplySelection|null>(null);
+  const [messageRevision,setMessageRevision]=useState(0);
   const [dialog, setDialog] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [earlierChats, setEarlierChats] = useState<ArchiveChats['items']>([]);
@@ -71,11 +75,13 @@ export function ConversationsPage(props: RoutedPageProps) {
       const avatarDataUrl = archived.find(chat => chat.id === group.chatId)?.avatarDataUrl ?? archived.find(chat => chat.community?.id === group.chatId)?.community?.avatarDataUrl;
       return { avatarDataUrl, id: group.chatId, title: group.displayName || group.chatId, kind: group.communityMetadata?.isCommunity ? 'community' : 'group', parentId, parentName, retired: group.enrollmentStatus === 'LEFT', messageCount: 0, lastMessageAt: null, searchText: `${group.displayName} ${group.chatId} ${parentName ?? ''}` };
     });
-    return conversationDirectory([archived, people, physical]);
-  }, [contacts.data, groups.data, history.data, earlierChats]);
+    const opened:ConversationEntry[]=Object.entries(openedContacts).map(([id,title])=>({id,title,kind:'personal',messageCount:0,lastMessageAt:null,searchText:`${title} ${id}`}));
+    return conversationDirectory([archived, people, physical, opened]);
+  }, [contacts.data, groups.data, history.data, earlierChats,openedContacts]);
   const selected: ConversationEntry | null = entries.find(entry => entry.id === chatId) ?? (chatId ? { id: chatId, title: chatId, kind: chatId.endsWith('@g.us') ? 'group' as const : 'personal' as const, messageCount: 0, lastMessageAt: null, searchText: chatId } : null);
   const visible = entries.filter(entry => (filter === 'all' || (filter === 'community' ? entry.kind === 'community' || Boolean(entry.parentId) : filter === 'standalone' ? entry.kind === 'group' && !entry.parentId : entry.kind === filter)) && (!search || entry.searchText.toLocaleLowerCase().includes(search.toLocaleLowerCase()) || history.data?.items.some(chat => chat.id === entry.id)));
-  const select = (id: string) => {
+  const select = (id: string, label?:string) => {
+    if(label&&!id.endsWith('@g.us'))setOpenedContacts(current=>({...current,[id]:label}));
     const next = new URLSearchParams({ runtimeBindingId, chatId: id });
     setParams(next);
   };
@@ -104,6 +110,7 @@ export function ConversationsPage(props: RoutedPageProps) {
       await api('/api/v1/whatsapp/group-join', { method: 'POST', bodyJson: { runtimeBindingId, inviteLink, confirm: true } }); groups.reload(); message.success('Join submitted. An administrator may need to approve your request.');
     }});
   };
+  const loadMessageMenu = useMessageMenu({runtimeBindingId,entries,open:select,reply:setReply,changed:()=>{setMessageRevision(value=>value+1);history.reload();}});
   if (!runtimeBindingId) return <Alert type="info" message="Select a WhatsApp account to open its conversations."/>;
   const communityChildren = groups.data?.communities.find(node => node.community.chatId === chatId);
   const children = communityChildren ? [...communityChildren.announcementGroups, ...communityChildren.childGroups] : [];
@@ -148,8 +155,8 @@ export function ConversationsPage(props: RoutedPageProps) {
         <div className="conversation-body">
           <section className="conversation-chat" hidden={panel !== 'chat'}>
             {selected.kind === 'community' ? <div className="conversation-settings"><Typography.Title level={4}>Community conversations</Typography.Title><Typography.Paragraph type="secondary">Open a subgroup to read and send messages. WhatsApp and scope settings are available above.</Typography.Paragraph><Button icon={<Plus size={16}/>} onClick={() => setDialog('child')}>Create subgroup</Button><List dataSource={children} renderItem={group => <List.Item><Button type="text" block className="community-chat-link" onClick={() => select(group.chatId)}><Users size={18}/>{group.displayName}<ChevronRight size={16}/></Button></List.Item>}/></div> : <>
-              <div className="conversation-history"><ArchivePage {...props} key={`${runtimeBindingId}:${chatId}`} conversation={selected}/></div>
-              <MessageComposer key={`${runtimeBindingId}:${chatId}`} runtimeBindingId={runtimeBindingId} chatId={chatId} label={selected.title} compact onQueued={() => { history.reload(); }}/>
+              <div className="conversation-history"><ArchivePage {...props} key={`${runtimeBindingId}:${chatId}:${messageRevision}`} loadMessageMenu={loadMessageMenu} conversation={selected}/></div>
+              <MessageComposer key={`${runtimeBindingId}:${chatId}`} runtimeBindingId={runtimeBindingId} chatId={chatId} label={selected.title} compact reply={reply} onReplyConsumed={()=>setReply(null)} onQueued={() => { history.reload(); }}/>
             </>}
           </section>
           {panel === 'whatsapp' ? <section className="conversation-settings" key={`${runtimeBindingId}:${chatId}:whatsapp`}>

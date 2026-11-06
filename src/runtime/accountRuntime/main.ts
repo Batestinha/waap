@@ -1,3 +1,4 @@
+import { createHash as favoriteStickerHash } from 'node:crypto';
 import { operatorGroupControls,operatorGroupJoinSchema } from '../../platform/operatorConsole/whatsappOperations';
 import { matchesOperatorMessageEcho } from '../../platform/outbox/operatorMessageEcho';
 import { operatorChatIdSchema, chatOperationSchema, contactOperationSchema, operatorContactControls, operatorChatControls } from '../../platform/operatorConsole/whatsappOperations';
@@ -3489,7 +3490,21 @@ function createRuntimeAdminActions(input: {
           const {chatId} = z.object({chatId:operatorChatIdSchema}).parse(body);
           const group = chatId.endsWith('@g.us') ? await input.transport.getGroupCapabilities(chatId) : null;
           const mentionOptions=group?.botIsMember ? (await input.transport.getGroupParticipants(chatId)).map(member=>({value:member.wid,label:member.displayName || member.wid})) : [];
-          return {mentionOptions,refreshIntervalMs:5000,contactControls:operatorContactControls,chatControls:operatorChatControls,groupControls:group?.canApproveMembers ? operatorGroupControls : [],canSend:group?.canSend ?? true,group,contactActions:Boolean(input.transport.operateContact),chatActions:Boolean(input.transport.operateChat),messageKinds:['text','media','document','sticker','poll',...(input.transport.sendStickerPack ? ['sticker-pack'] : []),...(input.transport.operateChat ? ['location','contacts'] : [])]};
+          const status=await input.transport.getTransportStatus?.();
+          const supports=(method:string)=>status?status.components.some(component=>component.state!=='unavailable'&&component.capabilities?.includes(method)):typeof (input.transport as unknown as Record<string,unknown>)[method]==='function';
+          const chatControls=operatorChatControls.filter(control=>!('providerMethod' in control)||supports(String(control.providerMethod)));
+          return {mentionOptions,refreshIntervalMs:5000,contactControls:operatorContactControls,chatControls,messageActions:chatControls.map(control=>control.id),groupControls:group?.canApproveMembers ? operatorGroupControls : [],canSend:group?.canSend ?? true,group,contactActions:Boolean(input.transport.operateContact),chatActions:supports('operateChat'),messageKinds:['text','media','document','sticker','poll',...(supports('sendScheduledEvent')?['event']:[]),...(input.transport.sendStickerPack ? ['sticker-pack'] : []),...(input.transport.operateChat ? ['location','contacts'] : [])]};
+        }
+        case 'operator.favoriteStickers': {
+          const {offset}=z.object({offset:z.number().int().min(0).default(0)}).parse(body);
+          if(!input.transport.listFavoriteStickers)throw new Error('Sticker favourites are unavailable.');
+          return input.transport.listFavoriteStickers(offset);
+        }
+        case 'operator.favoriteStickerImage': {
+          const {id}=z.object({id:z.string().regex(/^[a-f0-9]{64}$/)}).parse(body);
+          if(!input.transport.getFavoriteSticker)throw new Error('Sticker favourites are unavailable.');
+          const media=await input.transport.getFavoriteSticker(id);
+          return {mimeType:media.mimeType,filename:media.filename ?? 'sticker.webp',sha256:favoriteStickerHash('sha256').update(media.buffer).digest('hex'),bodyBase64:media.buffer.toString('base64')};
         }
         case 'operator.groupJoin': {
           const {inviteLink}=operatorGroupJoinSchema.pick({inviteLink:true}).parse(body);

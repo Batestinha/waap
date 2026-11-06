@@ -1256,6 +1256,8 @@ export interface TransportAdapter {
    * Adds (or removes) 1–30 WebP stickers to the bot account's favourite stickers,
    * the sticker collection WhatsApp syncs to all of the account's devices (whatsmeow only).
    */
+  listFavoriteStickers?(offset?:number):Promise<{items:Array<{id:string;mimeType:string;width:number;height:number}>;hasMore:boolean;nextOffset:number;total:number}>;
+  getFavoriteSticker?(id:string):Promise<DownloadedMedia>;
   setFavoriteStickers?(files: TransportFile[], favorite: boolean): Promise<{ count: number }>;
   /**
    * Core API 0.3.21: reports one WhatsApp app state collection (for example `regular_low`,

@@ -17,6 +17,16 @@ import {
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../src/platform/transport/transportFileLoader';
 
 describe('ChatArchiveExportService', () => {
+  it('exports message IDs and progressive context controls for text-only messages',async()=>{
+    const service=new ChatArchiveExportService({} as never,{} as never);
+    const html=(await service.exportAuthorizedMessages({chatId:'group@g.us',chatTitle:'Menu',format:'html',presentation:'embedded',deferredMedia:true,messages:[message('Text-only',{searchDocumentId:'doc-menu'})]})).buffer.toString();
+    expect(html).toContain('data-archive-message-id="doc-menu"');
+    await withArchiveHtmlPage(html,async page=>{
+      await page.waitForSelector('.message-menu-button');
+      expect(await page.$eval('.message-menu-button',node=>node.getAttribute('aria-label'))).toBe('Message actions');
+    });
+  });
+
   it.each(['html', 'pdf'] as const)('uses the workspace palette in rendered %s messages', async format => {
     const service = new ChatArchiveExportService({} as never, {} as never, async html => Buffer.from(html));
     const html = (await service.exportAuthorizedMessages({ chatId: 'group', chatTitle: 'Palette', format,

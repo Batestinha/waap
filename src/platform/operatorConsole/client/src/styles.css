@@ -2782,3 +2782,26 @@ select {
 .conversation-retired .conversation-row { opacity:.8; }
 
 @media(max-width:980px) { .conversation-workspace > .conversation-split-divider { display:none; } }
+
+.whatsapp-composer .ant-card-body { padding:10px 12px; }
+.whatsapp-composer-bar { display:flex; align-items:flex-end; gap:5px; padding:5px 8px; border-radius:28px; background:#23392e; }
+.whatsapp-composer-bar > .ant-input-textarea { flex:1; min-width:0; }
+.whatsapp-composer-bar textarea.ant-input { border:0; box-shadow:none; background:transparent; padding:8px 4px; resize:none; }
+.whatsapp-composer-bar > .ant-btn { flex-shrink:0; }
+.composer-reply { display:flex; gap:10px; justify-content:space-between; border-left:4px solid #58c59d; background:#162b21; border-radius:8px; padding:8px 12px; margin-bottom:8px; }
+.composer-reply > div { display:flex; flex-direction:column; gap:3px; min-width:0; }
+.composer-reply span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.composer-content-editor { display:flex; flex-direction:column; gap:8px; margin-bottom:8px; max-height:36dvh; overflow:auto; }
+.composer-picker { width: min(410px,calc(100vw - 32px)); max-height:470px; overflow:auto; }
+.composer-picker > .ant-segmented { margin-bottom:10px; }
+.composer-emoji-grid { display:grid; grid-template-columns:repeat(8,1fr); gap:3px; }
+.composer-emoji-grid button,.message-reaction-choice { background:transparent; border:0; padding:7px; font-size:25px; cursor:pointer; }
+.favorite-sticker-picker header { display:flex; align-items:center; gap:8px; padding:4px 0 10px; }
+.favorite-sticker-picker header .ant-btn { margin-left:auto; }
+.favorite-sticker-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
+.favorite-sticker-grid button { position:relative; aspect-ratio:1; border:0; border-radius:8px; background:transparent; padding:4px; cursor:pointer; }
+.favorite-sticker-grid button:hover { background:#254336; }
+.favorite-sticker-grid img { width:100%; height:100%; object-fit:contain; }
+.favorite-sticker-grid .ant-spin { position:absolute; inset:35%; }
+.composer-gif-upload { padding:16px; }
+@media(max-width:600px) { .whatsapp-composer .ant-card-body { padding:5px; } .whatsapp-composer-bar { padding:4px; gap:0; } }

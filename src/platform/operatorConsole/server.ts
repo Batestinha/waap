@@ -123,6 +123,13 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   });
   server.post('/api/v1/whatsapp/group-join',request => deps.operations.operatorJoinGroup(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).topomareUserId));
   server.get('/api/v1/whatsapp/capabilities', request => deps.operations.operatorCapabilities(request.query));
+  server.get('/api/v1/whatsapp/message-menu',request=>deps.operations.operatorMessageMenu(request.query));
+  server.get('/api/v1/whatsapp/stickers/favorites',request=>deps.operations.operatorFavoriteStickers(request.query));
+  server.get('/api/v1/whatsapp/stickers/favorites/:stickerId/image',async(request,reply)=>{
+    const image=await deps.operations.operatorFavoriteStickerImage({...request.query as object,...request.params as object});
+    return reply.header('cache-control','private, max-age=300').type(image.mimeType).send(image.buffer);
+  });
+  server.post('/api/v1/whatsapp/stickers/favorites/:stickerId/attachment',request=>deps.operations.operatorFavoriteStickerAttachment({...request.body as object,...request.params as object}));
   server.get('/api/v1/whatsapp/contact-access',request=>deps.operations.operatorContactAccessDetail(request.query));
   server.post('/api/v1/whatsapp/contact-access', request => deps.operations.operatorContactAccess(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).topomareUserId));
   server.get('/api/v1/whatsapp/contacts', request => deps.operations.operatorContacts(request.query));

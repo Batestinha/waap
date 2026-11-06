@@ -9,6 +9,23 @@ import { createDefaultOperatorConsoleModules } from '../src/platform/operatorCon
 
 const requestId='57958ee1-7f68-4406-94e9-9e4166d793ab';
 describe('operator WhatsApp boundaries',() => {
+  it('gates message actions by the provider and sender without changing WhatsApp',async()=>{
+    const service=Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
+    const detail={searchDocumentId:'doc',waMsgId:'provider-id',bodyText:'Hello',authorWid:'123@lid',authorIdentity:{referenceWid:'123@lid',displayName:'Ana'},fromMe:false};
+    Object.assign(service,{chatArchiveMessageDetail:vi.fn(async()=>detail),operatorCapabilities:vi.fn(async()=>({canSend:true,chatActions:true,messageActions:['message:pin-message','message:delete-everyone'],group:{canDeleteMessages:false}}))});
+    const menu=await service.operatorMessageMenu({runtimeBindingId:'runtime',chatId:'group@g.us',messageId:'doc'});
+    expect(menu.actions.map(action=>action.id)).toEqual(['reply','reply-private','message-user','react','forward','star','delete-local','pin-message']);
+    expect(menu.message).toMatchObject({providerMessageId:'provider-id',sender:'123@lid',senderName:'Ana'});
+    Object.assign(service,{operatorCapabilities:vi.fn(async()=>({canSend:false,chatActions:false,messageActions:[]}))});
+    expect((await service.operatorMessageMenu({runtimeBindingId:'runtime',chatId:'123@lid',messageId:'doc'})).actions).toEqual([]);
+  });
+  it('rejects private replies to anyone except the incoming group message sender before enqueue',async()=>{
+    const service=Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
+    const findFirst=vi.fn(async()=>({id:'row',authorWid:'123@lid',fromMe:true}));
+    Object.assign(service,{db:{waMessage:{findFirst}},runtimeContextFromBody:vi.fn(async()=>({runtimeBindingId:'runtime'})),executeRuntimeBridgeActionForBinding:vi.fn(async()=>undefined)});
+    await expect(service.operatorSend({runtimeBindingId:'runtime',chatId:'123@lid',requestId,content:{kind:'text',text:'Reply',quotedMessageId:'original',quotedChatId:'group@g.us'}},'owner')).rejects.toThrow('original group message sender');
+    expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({where:{runtimeBindingId:'runtime',chatId:'group@g.us',waMsgId:'original'}}));
+  });
   it('lists contacts with one account-scoped read and no per-contact governance lookups',async()=>{
     const contacts=Array.from({length:100},(_,index)=>({wid:`${index}@s.whatsapp.net`,displayName:`Contact ${index}`}));
     const findMany=vi.fn(async()=>contacts);

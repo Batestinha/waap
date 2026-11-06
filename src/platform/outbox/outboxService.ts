@@ -474,6 +474,7 @@ export class OutboxService {
       const content = payload.content;
       const options = { idempotencyKey:`console:${row.runtimeBindingId}:${payload.requestId}`, ...(content.kind === 'text' || 'quotedMessageId' in content ? {quotedMessageId:content.quotedMessageId} : {}) };
       if (content.kind === 'text') return transport.sendText(row.chatId, content.text, {...options,mentionedWids:content.mentionedWids,mentionAll:content.mentionAll});
+      if(content.kind==='event')return (await transport.sendScheduledEvent(row.chatId,{title:content.title,description:content.description,location:content.location,startsAt:new Date(content.startsAt),endsAt:content.endsAt?new Date(content.endsAt):undefined,timezone:content.timezone}))??undefined;
       if (content.kind === 'poll') return transport.sendPoll(row.chatId,content.question,content.options,{...options,...(content.allowMultipleAnswers !== undefined ? {allowMultipleAnswers:content.allowMultipleAnswers} : {})});
       if (content.kind === 'location' || content.kind === 'contacts') {
         if(!transport.operateChat) throw new Error('The linked providers do not support this message type.');

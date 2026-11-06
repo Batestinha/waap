@@ -321,6 +321,19 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
       }
     });
   }
+  function messageMenu(entry, x, y) {
+    if (!embedded || !hostedControls || !entry.dataset.archiveMessageId) return;
+    window.parent.postMessage({ channel:'topomare.archive', version:1, type:'message-menu', messageId:entry.dataset.archiveMessageId, x, y }, '*');
+  }
+  for (const entry of document.querySelectorAll('.archive-timeline-entry[data-archive-message-id]')) {
+    const bubble = entry.querySelector('.message');
+    if (!(bubble instanceof HTMLElement)) continue;
+    const button = document.createElement('button'); button.type='button'; button.className='message-menu-button'; button.textContent='⌄';
+    button.setAttribute('aria-label', document.documentElement.lang === 'pt-PT' ? 'Ações da mensagem' : 'Message actions');
+    button.addEventListener('click', event => { const rect=button.getBoundingClientRect(); messageMenu(entry,rect.right,rect.bottom); event.stopPropagation(); });
+    bubble.append(button);
+    bubble.addEventListener('contextmenu', event => { if (!embedded || !hostedControls) return; event.preventDefault(); messageMenu(entry,event.clientX,event.clientY); });
+  }
   window.addEventListener('hashchange', () => {
     initialPositionPending = false;
     state = stateFromHash();
