@@ -1,9 +1,12 @@
 import { authCopy } from "../api/browser-auth";
+import PeopleIcon from '@mui/icons-material/People';
+import ExtensionIcon from '@mui/icons-material/Extension';
+import { WabpMark, WhatsAppIcon } from '../components/WabpMark';
 import type { ReactElement, ReactNode } from 'react';
 import { useCallback, useMemo, useState } from 'react';
 import { Button, Divider, Drawer, Grid, Layout, Menu, Space, Typography } from 'antd';
 import type { MenuProps } from 'antd';
-import { Bot, Code2, Database, Home, LogOut, Menu as MenuIcon, Package, Server, Shield, MessageCircle, Settings } from 'lucide-react';
+import { Activity, Bot, Code2, Database, Home, LogOut, Menu as MenuIcon, Package, Server, MessageCircle, Settings } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { OperatorConsoleManifest, OperatorConsoleNavIcon, OperatorConsolePageDescriptor, RuntimeContextSelection } from '../types';
 import { pageIdForPath, routeForPage } from '../app/paths';
@@ -55,7 +58,7 @@ export function OperatorLayout(props: {
   const nav = (
     <>
       <div className="operator-brand">
-        <Shield size={24} />
+        <WabpMark size={30} />
         {!collapsed || isMobile ? (
           <div>
             <Typography.Text strong>{props.manifest.product.name}</Typography.Text>
@@ -165,6 +168,9 @@ function uniqueBy<T>(values: T[], keyFor: (value: T) => string): T[] {
 
 function navIcon(icon: OperatorConsoleNavIcon | undefined): ReactNode {
   switch (icon) {
+    case 'people': return <PeopleIcon sx={{fontSize:20}}/>;
+    case 'extension': return <ExtensionIcon sx={{fontSize:19}}/>;
+    case 'activity': return <Activity size={18}/>;
     case 'messages': return <MessageCircle size={18} />;
     case 'settings': return <Settings size={18} />;
     case 'home':
@@ -172,7 +178,7 @@ function navIcon(icon: OperatorConsoleNavIcon | undefined): ReactNode {
     case 'runtime':
       return <Server size={16} />;
     case 'whatsapp':
-      return <Shield size={16} />;
+      return <WhatsAppIcon size={18} />;
     case 'bot':
       return <Bot size={16} />;
     case 'database':

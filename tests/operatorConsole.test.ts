@@ -321,7 +321,7 @@ describe('operator console', () => {
       rendererOptions: { mode: 'sessions' },
       path: '/platform/whatsapp-accounts-providers',
       workspace: {label:'Accounts'},
-      defaultPage:true,
+      defaultPage:false,
       refreshIntervalMs: 5000
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'group-control-traffic')).toMatchObject({

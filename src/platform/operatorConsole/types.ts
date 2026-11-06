@@ -800,7 +800,7 @@ export interface OperatorConsoleNavSection {
   icon?: OperatorConsoleNavIcon | undefined;
 }
 
-export type OperatorConsoleNavIcon = 'home' | 'runtime' | 'whatsapp' | 'bot' | 'database' | 'plugins' | 'developer' | 'messages' | 'settings';
+export type OperatorConsoleNavIcon = 'home' | 'runtime' | 'whatsapp' | 'bot' | 'database' | 'plugins' | 'developer' | 'messages' | 'settings' | 'people' | 'extension' | 'activity';
 
 export type OperatorConsolePageRenderer =
   | 'overview'

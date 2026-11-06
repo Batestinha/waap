@@ -1,11 +1,11 @@
 import type { OperatorConsoleModuleManifest, OperatorConsoleNavGroup, OperatorConsolePageDescriptor } from './types';
 
 const workspaces = {
-  accounts: { id: 'accounts', label: 'Accounts', icon: 'whatsapp', order: 10 },
-  whatsapp: { id: 'whatsapp', label: 'WhatsApp', icon: 'messages', order: 20 },
-  plugins: { id: 'plugins', label: 'Plugins', icon: 'plugins', order: 30 },
+  accounts: { id: 'accounts', label: 'Accounts', icon: 'people', order: 10 },
+  whatsapp: { id: 'whatsapp', label: 'WhatsApp', icon: 'whatsapp', order: 20 },
+  plugins: { id: 'plugins', label: 'Plugins', icon: 'extension', order: 30 },
   settings: { id: 'settings', label: 'Settings', icon: 'settings', order: 40 },
-  operations: { id: 'operations', label: 'Operations', icon: 'runtime', order: 50 }
+  operations: { id: 'operations', label: 'Operations', icon: 'activity', order: 50 }
 } satisfies Record<string, OperatorConsoleNavGroup>;
 
 const pages: Record<string, { workspace: keyof typeof workspaces; label: string; order: number; home?: boolean }> = {
