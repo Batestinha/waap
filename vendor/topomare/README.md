@@ -23,11 +23,12 @@ provenance entry, dependency path, and contract tests.
 
 ## Shared archive browser
 
-Current: `topomare-archive-ui-0.1.6.a2d977e45b43.tgz`, built without source
-changes from Platform commit `24a6b3d5f0795d5c50974a238c25f5aa90625804`.
-SHA-256: `a2d977e45b437741fa6af3c15c69f4e9b9e2a2530db49c47ddbbe3de77e69808`.
-On mobile, the selected chat uses a compact action and pagination toolbar so
-the transcript fills the remaining viewport through its bottom padding.
+Current: `topomare-archive-ui-0.1.7.3773ee78230b.tgz`, built without source
+changes from Platform commit `f44bd273ea8162f7732019059e4efa31d5841079`.
+SHA-256: `3773ee78230b985a5ee5c1b6901ae8a527ccc68382a1a4afbda0c672acbd52d3`.
+The shared reader uses the workspace palette for controls and sandboxed message
+HTML, including light/dark theme changes. Mobile history retains its compact
+pagination and action toolbar.
 
 `topomare-archive-ui-0.1.0.cb2d5c2280df.tgz` is built from
 `packages/archive-ui` at Topomare platform commit

@@ -17,6 +17,27 @@ import {
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../src/platform/transport/transportFileLoader';
 
 describe('ChatArchiveExportService', () => {
+  it.each(['html', 'pdf'] as const)('uses the workspace palette in rendered %s messages', async format => {
+    const service = new ChatArchiveExportService({} as never, {} as never, async html => Buffer.from(html));
+    const html = (await service.exportAuthorizedMessages({ chatId: 'group', chatTitle: 'Palette', format,
+      messages: [message('Incoming https://example.test'), message('Outgoing', { fromMe: true })] })).buffer.toString();
+    await withArchiveHtmlPage(html, async page => {
+      const colors = await page.evaluate(() => ({
+        background: getComputedStyle(document.querySelector('main')!).backgroundColor,
+        page: getComputedStyle(document.body).backgroundColor,
+        incoming: getComputedStyle(document.querySelector('.message-row:not(.outgoing) .message')!).backgroundColor,
+        outgoing: getComputedStyle(document.querySelector('.outgoing .message')!).backgroundColor,
+        link: getComputedStyle(document.querySelector('.message a')!).color,
+        day: getComputedStyle(document.querySelector('.day')!).backgroundColor,
+      }));
+      expect(colors.page).toBe(format === 'html' ? 'rgb(13, 21, 18)' : 'rgb(16, 27, 23)');
+      expect(colors.incoming).toBe('rgb(22, 35, 30)');
+      expect(colors.outgoing).toBe('rgb(37, 67, 54)');
+      expect(colors.link).toBe('rgb(135, 215, 180)');
+      expect(colors.day).toBe('rgb(28, 46, 37)');
+    });
+  });
+
   it.each(['html', 'pdf'] as const)('renders a bounded %s snippet with its query, match and omission markers', async format => {
     const before = message('Earlier context');
     const hit = message('The special needle');
@@ -1955,7 +1976,7 @@ describe('ChatArchiveExportService', () => {
     expect(document.buffer.toString('utf8')).toContain('%PDF-FAKE');
     expect(pdfRenderer).toHaveBeenCalledWith(expect.stringContaining('<h1>Launch Group</h1>'));
     expect(pdfRenderer).toHaveBeenCalledWith(expect.stringContaining('Alice Display'));
-    expect(pdfRenderer).toHaveBeenCalledWith(expect.stringContaining('background: #0b141a'));
+    expect(pdfRenderer).toHaveBeenCalledWith(expect.stringContaining('background: #101b17'));
     expect(pdfRenderer).toHaveBeenCalledWith(expect.stringContaining('one'));
     expect(pdfRenderer).toHaveBeenCalledWith(expect.stringContaining('two'));
     expect(access.canReadChat).toHaveBeenCalledWith('member@c.us', 'group@g.us', undefined);
@@ -2114,7 +2135,7 @@ describe('ChatArchiveExportService', () => {
     });
     expect(document.buffer.toString('utf8')).toContain('<h1>Launch Group</h1>');
     expect(document.buffer.toString('utf8')).toContain('Alice Display');
-    expect(document.buffer.toString('utf8')).toContain('--incoming: #202c33');
+    expect(document.buffer.toString('utf8')).toContain('--incoming: #16231e');
     expect(document.buffer.toString('utf8')).not.toContain('alice-device@lid');
     expect(document.buffer.toString('utf8')).toContain('one');
     expect(document.buffer.toString('utf8')).toContain('two');
