@@ -119,6 +119,15 @@ export interface StorePluginRow {
   pluginId: string;
   name: string;
   description: string;
+  author?: RegistryPluginEntry['author'] | undefined;
+  category?: string | undefined;
+  tags?: string[] | undefined;
+  iconUrl?: string | undefined;
+  screenshots?: string[] | undefined;
+  homepageUrl?: string | undefined;
+  docsUrl?: string | undefined;
+  changelogUrl?: string | undefined;
+  supportUrl?: string | undefined;
   sourceSummary: SourceSummary;
   registryNames: string[];
   latestVersion?: string | undefined;
@@ -956,6 +965,15 @@ function buildPluginRows(input: {
       pluginId,
       name: manifestSummary.name,
       description: manifestSummary.description,
+      author: selectedRegistry?.plugin.author,
+      category: selectedRegistry?.plugin.category,
+      tags: selectedRegistry?.plugin.tags,
+      iconUrl: selectedRegistry?.plugin.iconUrl,
+      screenshots: selectedRegistry?.plugin.screenshots,
+      homepageUrl: selectedRegistry?.plugin.homepageUrl,
+      docsUrl: selectedRegistry?.plugin.docsUrl,
+      changelogUrl: selectedRegistry?.plugin.changelogUrl,
+      supportUrl: selectedRegistry?.plugin.supportUrl,
       sourceSummary,
       registryNames: unique(selections.map((entry) => entry.registry.registryName)),
       latestVersion: latest?.version.version ?? bundled?.version ?? packageManifest?.version ?? installed?.version,

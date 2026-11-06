@@ -35,7 +35,7 @@ export function NotificationBell(props: { pages: OperatorConsolePageDescriptor[]
 
   const reloadPreview = useCallback(async () => {
     try {
-      const response = await api<OperatorConsoleNotificationListResponse>('/api/v1/operator-console/notifications?status=unread&limit=5');
+      const response = await api<OperatorConsoleNotificationListResponse>('/api/v1/operator-console/notifications?status=active&actionableOnly=true&limit=5');
       setPreview(response.notifications);
       setSummary(response.summary);
     } catch (reason) {
@@ -83,7 +83,7 @@ export function NotificationBell(props: { pages: OperatorConsolePageDescriptor[]
       content={(
         <div className="notification-popover">
           <div className="notification-popover-header">
-            <Typography.Text strong>Notifications</Typography.Text>
+            <Typography.Text strong>Needs attention</Typography.Text>
             <Typography.Text type="secondary">{summary ? `${summary.unread} unread` : 'Unavailable'}</Typography.Text>
           </div>
           {error || summary?.collection?.stale ? <Alert type="warning" showIcon message="Notifications are temporarily delayed" /> : null}
@@ -94,7 +94,11 @@ export function NotificationBell(props: { pages: OperatorConsolePageDescriptor[]
                   type="button"
                   className="notification-popover-item"
                   key={notification.id}
-                  onClick={openCenter}
+                  onClick={() => {
+                    const action = notification.actions.find(action => action.kind === 'navigate');
+                    setOpen(false);
+                    navigate(action?.kind === 'navigate' ? action.path : notificationsPath);
+                  }}
                 >
                   <span className={`notification-dot notification-dot-${notification.severity}`} />
                   <span>
@@ -105,18 +109,18 @@ export function NotificationBell(props: { pages: OperatorConsolePageDescriptor[]
               ))}
             </div>
           ) : (
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={error ? "Notifications unavailable" : "No unread notifications"} />
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={error ? "Notifications unavailable" : "No active attention items"} />
           )}
           <Space wrap size="small" className="notification-popover-actions">
             <Button size="small" icon={<Eye size={15} />} disabled={!summary?.unread} onClick={() => void markAllRead()}>Mark all read</Button>
-            <Button size="small" type="primary" onClick={openCenter}>Open center</Button>
+            <Button size="small" type="primary" onClick={openCenter}>Open attention</Button>
           </Space>
         </div>
       )}
     >
       <Tooltip title="Notifications">
         <Button type="text" aria-label="Notifications">
-          <Badge count={summary?.unread ?? 0} size="small" overflowCount={99}>
+          <Badge count={summary?.actionable ?? summary?.active ?? 0} size="small" overflowCount={99}>
             <Bell size={18} />
           </Badge>
         </Button>

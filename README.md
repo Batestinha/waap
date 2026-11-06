@@ -639,3 +639,28 @@ Long settings workflows can use the shared `workbench` renderer with `rendererOp
 The Messages workspace edits one source value per message. Other languages are read-only generated copies, persisted with the source in the same optimistic write. Source edits update the scope language and all previously saved languages using the platform OpenAI translation provider (Model Provider Credentials). Templates, conditions, mentions, commands and URLs are protected; translation or schema failures keep the draft and leave the stored configuration unchanged. Changes through structural configuration controls also regenerate changed source fields. Changing a scope or global language prepares and validates missing translations before committing the preference. Existing translations remain intact until their source is edited or the operator chooses Update translations.
 
 The message list has its own scroll region beside the editor on desktop and tablet. Small screens use list/detail navigation with Back to messages; drafts and selection survive navigation and resizing. A save response merges only the edited source and its generated translations, without reloading the control catalog or remounting the custom text editor.
+
+### Operator workspaces
+
+The console opens on Accounts. Its primary navigation is Accounts, WhatsApp,
+Plugins, Settings and Operations. Existing console URLs remain valid. Select a
+bot in the header before using account-specific workflows; changing bots clears
+conversation and scope selection.
+
+WhatsApp contains conversation history and manual messaging, contacts, the
+community/group hierarchy, and shared settings (configuration scopes). Contact
+address books are account-specific; legacy global contact snapshots are retained
+as historical provenance and are not copied into every account. Use Sync contacts
+to populate an account's directory. Manual bot-access grants preserve derived
+roles and ownership.
+
+Manual messages use the interactive outbox and do not enroll conversations or
+change bot permissions. Files are uploaded through bounded, account-bound opaque
+attachment IDs. Recorded audio is converted to OGG/Opus with FFmpeg. The console
+shows provider acceptance separately from delivery; failed manual sends require
+inspection before retrying. WhatsApp Web feature-gap operations require its
+linked provider. The standalone Chat Archive application remains read-only.
+
+Plugins contains Installed, WABS Store, Updates and Sources. Plugin workspaces
+open from the library or plugin detail page. Operations defaults to actionable
+warnings/errors; informational history remains available through the other views.

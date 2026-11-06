@@ -1681,6 +1681,9 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       mimeType: whatsappOutboundMimeType(file.mimeType),
       dataBase64,
       caption: options?.caption,
+      voice: options?.voice,
+      gif: options?.gif,
+      viewOnce: options?.viewOnce,
       forceDocument: options?.forceDocument,
       ...(options?.sticker && !options.forceDocument ? { sticker: true } : {}),
       ...rpcSendContext(options)

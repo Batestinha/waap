@@ -135,6 +135,9 @@ type SendPollRequest struct {
 }
 
 type SendMediaRequest struct {
+	Voice           bool           `json:"voice,omitempty"`
+	Gif             bool           `json:"gif,omitempty"`
+	ViewOnce        bool           `json:"viewOnce,omitempty"`
 	ChatID          string         `json:"chatId"`
 	IdempotencyKey  string         `json:"idempotencyKey,omitempty"`
 	Filename        string         `json:"filename"`

@@ -1,3 +1,8 @@
+import { isDeepStrictEqual } from 'node:util';
+import type { OperatorContent } from '../operatorConsole/whatsappOperations';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import type { OutboundSendResult } from '../transport/transportTypes';
 import type { TemplateMessageMentions } from '../../../packages/plugin-sdk/src/templates';
 import {
   OutboxDeliveryClass,
@@ -13,6 +18,8 @@ import type { NativeUrlPreview, PrivateDeliveryFallback, QuotePolicy, ScheduledE
 import { resolveRuntimeBindingId } from '../tenancy/accountTenant';
 
 export type OutboxPayload =
+  | { kind:'operator-message'; content:OperatorContent; operatorPrincipalId:string; requestId:string }
+
   | {
       kind: 'text';
       urlPreview?: NativeUrlPreview | undefined;
@@ -135,11 +142,15 @@ export class OutboxService {
         dedupeKey: input.dedupeKey,
         chatId: input.chatId,
         payloadJson: input.payload as unknown as Prisma.InputJsonValue,
+        ...(input.payload.kind === 'operator-message' ? {operatorPrincipalId:input.payload.operatorPrincipalId} : {}),
         deliveryClass,
         status: OutboxStatus.PENDING
       },
       update: {}
     });
+    if(input.payload.kind === 'operator-message' && (row.chatId !== input.chatId || !isDeepStrictEqual(row.payloadJson, input.payload))) {
+      throw Object.assign(new Error('The send request ID was already used for different content.'),{statusCode:409});
+    }
     if (
       deliveryClass === OutboxDeliveryClass.INTERACTIVE
       && row.deliveryClass === OutboxDeliveryClass.BACKGROUND
@@ -238,12 +249,13 @@ export class OutboxService {
     }
 
     try {
-      await this.deliver(row, transport);
+      const receipt = await this.deliver(row, transport);
       const sentAt = this.now();
       await this.db.outboxMessage.update({
         where: { id: row.id },
         data: {
           status: OutboxStatus.SENT,
+          ...(receipt?.messageId ? { providerMessageId:receipt.messageId } : {}),
           sentAt,
           nextAttemptAt: null,
           lastError: null
@@ -277,7 +289,8 @@ export class OutboxService {
     } catch (error) {
       const failedAt = this.now();
       const errorMessage = error instanceof Error ? error.message : String(error);
-      const exhausted = claimedAttempts >= MAX_OUTBOX_ATTEMPTS;
+      // Manual sends require inspection after any ambiguous failure before an explicit retry.
+      const exhausted = claimedAttempts >= MAX_OUTBOX_ATTEMPTS || readOutboxPayload(row).kind === 'operator-message';
       const nextAttemptAt = exhausted
         ? undefined
         : new Date(failedAt.getTime() + OUTBOX_RETRY_DELAY_MS);
@@ -450,8 +463,26 @@ export class OutboxService {
     };
   }
 
-  private async deliver(row: OutboxMessage, transport: TransportAdapter): Promise<void> {
+  private async deliver(row: OutboxMessage, transport: TransportAdapter): Promise<OutboundSendResult | void> {
     const payload = readOutboxPayload(row);
+    if (payload.kind === 'operator-message') {
+      const content = payload.content;
+      const options = { idempotencyKey:`console:${row.runtimeBindingId}:${payload.requestId}`, ...(content.kind === 'text' || 'quotedMessageId' in content ? {quotedMessageId:content.quotedMessageId} : {}) };
+      if (content.kind === 'text') return transport.sendText(row.chatId, content.text, {...options,mentionedWids:content.mentionedWids,mentionAll:content.mentionAll});
+      if (content.kind === 'poll') return transport.sendPoll(row.chatId,content.question,content.options,{...options,...(content.allowMultipleAnswers !== undefined ? {allowMultipleAnswers:content.allowMultipleAnswers} : {})});
+      if (content.kind === 'location' || content.kind === 'contacts') {
+        if(!transport.operateChat) throw new Error('The linked providers do not support this message type.');
+        const result = await transport.operateChat(row.chatId,content) as {providerMessageId?:string};
+        return result.providerMessageId ? {messageId:result.providerMessageId} : {};
+      }
+      const attachment = await this.db.operatorConsoleAttachment.findFirst({where:{id:content.attachmentId,runtimeBindingId:row.runtimeBindingId}});
+      if(!attachment) throw new Error('The attachment expired. Attach it again before sending.');
+      const buffer = await readFile(attachment.path);
+      if(createHash('sha256').update(buffer).digest('hex') !== attachment.sha256) throw new Error('Attachment content changed.');
+      const file = {filename:attachment.filename,mimeType:attachment.mimeType,buffer};
+      if(content.kind === 'document') return transport.sendDocument(row.chatId,file,{...options,caption:content.caption});
+      return transport.sendMedia(row.chatId,file,{...options,caption:content.caption,sticker:content.kind === 'sticker',voice:content.voice,gif:content.gif,viewOnce:content.viewOnce});
+    }
     if (payload.kind === 'text') {
       await transport.sendText(row.chatId, payload.text, {
         ...(payload.urlPreview ? { urlPreview: payload.urlPreview } : {}),

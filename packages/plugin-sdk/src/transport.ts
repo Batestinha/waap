@@ -1,3 +1,4 @@
+import type { ChatOperation, ContactOperation } from './operator-whatsapp';
 import { z } from 'zod';
 import type { GroupParticipantIdentityEvidence } from './participant-evidence';
 
@@ -107,6 +108,9 @@ export type MessageDeletionResult =
   | { status: 'rejected'; reason: string; provider?: string | undefined };
 
 export interface SendMediaOptions extends SendTextOptions {
+  voice?: boolean | undefined;
+  gif?: boolean | undefined;
+  viewOnce?: boolean | undefined;
   caption?: string | undefined;
   waitUntilMsgSent?: boolean | undefined;
   /** Deliver an image/webp file as a native sticker. Captions are not allowed. */
@@ -1156,6 +1160,8 @@ export interface TransportPairingCode {
 }
 
 export interface TransportAdapter {
+  operateContact?(wid: string, operation: ContactOperation): Promise<unknown>;
+  operateChat?(chatId: string, operation: ChatOperation): Promise<unknown>;
   start(handlers: TransportEventHandlers): Promise<void>;
   stop(): Promise<void>;
   getTransportStatus?(): Promise<TransportStatusSnapshot>;

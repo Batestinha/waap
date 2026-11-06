@@ -1,3 +1,4 @@
+import { resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
 import type { PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 import type { KnownContact, TransportAdapter } from '../../transport/transportTypes';
@@ -5,7 +6,7 @@ import type { KnownContact, TransportAdapter } from '../../transport/transportTy
 const DEACTIVATE_AFTER_MISSED_REFRESHES = 3;
 
 export class ContactCacheService {
-  constructor(private readonly db: PrismaClient = prisma) {}
+  constructor(private readonly db: PrismaClient = prisma, private readonly whatsAppAccountId: string = resolveWhatsAppAccountId()) {}
 
   async refresh(transport: Pick<TransportAdapter, 'getKnownContacts'>): Promise<number> {
     const contacts = await transport.getKnownContacts();
@@ -25,7 +26,7 @@ export class ContactCacheService {
     }
 
     const activeRows = await model.findMany({
-      where: { active: true },
+      where: { whatsAppAccountId: this.whatsAppAccountId, active: true },
       select: { wid: true, missedRefreshes: true }
     });
     for (const row of activeRows) {
@@ -34,7 +35,7 @@ export class ContactCacheService {
       }
       const missedRefreshes = row.missedRefreshes + 1;
       await model.update({
-        where: { wid: row.wid },
+        where: { whatsAppAccountId_wid: { whatsAppAccountId: this.whatsAppAccountId, wid: row.wid } },
         data: {
           missedRefreshes,
           lastRefreshAt: now,
@@ -50,7 +51,7 @@ export class ContactCacheService {
     const model = this.model();
     const cached = model
       ? await model.findUnique({
-          where: { wid },
+          where: { whatsAppAccountId_wid: { whatsAppAccountId: this.whatsAppAccountId, wid } },
           select: { active: true }
         })
       : null;
@@ -79,7 +80,7 @@ export class ContactCacheService {
       return transport ? transport.getKnownContacts() : [];
     }
     const contacts = await model.findMany({
-      where: { active: true },
+      where: { whatsAppAccountId: this.whatsAppAccountId, active: true },
       select: { wid: true, displayName: true },
       orderBy: { wid: 'asc' }
     });
@@ -96,8 +97,9 @@ export class ContactCacheService {
     }
     const displayName = cleanDisplayName(contact.displayName);
     await model.upsert({
-      where: { wid: contact.wid },
+      where: { whatsAppAccountId_wid: { whatsAppAccountId: this.whatsAppAccountId, wid: contact.wid } },
       create: {
+        whatsAppAccountId: this.whatsAppAccountId,
         wid: contact.wid,
         displayName: displayName ?? null,
         active: true,
@@ -117,15 +119,9 @@ export class ContactCacheService {
   }
 
   private model() {
-    return (this.db as PrismaClient & {
-      waContactSnapshot?: {
-        upsert: PrismaClient['waContactSnapshot']['upsert'];
-        findMany: PrismaClient['waContactSnapshot']['findMany'];
-        findUnique: PrismaClient['waContactSnapshot']['findUnique'];
-        update: PrismaClient['waContactSnapshot']['update'];
-      };
-    }).waContactSnapshot;
+    return (this.db as PrismaClient & { whatsAppAccountContact?: PrismaClient['whatsAppAccountContact'] }).whatsAppAccountContact;
   }
+
 }
 
 function cleanDisplayName(value: unknown): string | undefined {

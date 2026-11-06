@@ -1,3 +1,5 @@
+import { MessageComposer } from '../whatsapp/MessageComposer';
+import { ProviderOperationsPanel } from '../whatsapp/ProviderOperationsPanel';
 import { ArchiveBrowser, archiveCopy, type ArchiveAdapter, type ArchiveLanguage } from '@topomare/archive-ui';
 import '@topomare/archive-ui/styles.css';
 import { z } from 'zod';
@@ -124,7 +126,8 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
     navigate(target, { state: navigationState });
   }, [navigate, location.pathname, location.hash, location.state]);
   if (!runtimeBindingId) return <Alert type="info" showIcon message="Select a bot in the header to browse chat archive data and retention policy." />;
-  const management = new URLSearchParams(location.search).has('manage') || new URLSearchParams(location.search).get('tab') === 'policy';
+  const conversationId = new URLSearchParams(location.search).get('chatId') ?? '';
+  const management = options.management === true || new URLSearchParams(location.search).has('manage') || new URLSearchParams(location.search).get('tab') === 'policy';
   return <>
     {management && <Space className="full-width" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
       <Button icon={<ChevronLeft size={16} />} onClick={() => {
@@ -136,6 +139,10 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
       actions={<><Select aria-label="Language / Idioma" style={{ minWidth: 100 }} value={language} onChange={setLanguage} options={[{ value: 'pt', label: 'Português' }, { value: 'en', label: 'English' }]} /><Tooltip title={text.manage}><Button aria-label={text.manage} icon={<Settings size={16} />} onClick={() => { const params = new URLSearchParams(location.search); params.set('manage', 'archive'); params.delete('tab'); onNavigate(params); }} /></Tooltip></>}
       onInspect={(chat, filters) => { const params = new URLSearchParams(location.search); params.set('manage', 'inspect'); params.set('tab', 'transcript'); params.set('chatId', chat.id); for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value); params.delete('cursor'); onNavigate(params); }}
     />}
+    {!management && conversationId ? <Space direction="vertical" size="large" className="full-width" style={{marginTop:20}}>
+      <MessageComposer key={`${runtimeBindingId}:${conversationId}`} runtimeBindingId={runtimeBindingId} chatId={conversationId} />
+      <Card title="WhatsApp conversation actions"><ProviderOperationsPanel runtimeBindingId={runtimeBindingId} chatId={conversationId} target="chat" /></Card>
+    </Space> : null}
   </>;
 }
 

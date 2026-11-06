@@ -602,6 +602,35 @@ model WaContactSnapshot {
   @@index([lastSeenAt])
 }
 
+// Account-local address book. Legacy WaContactSnapshot is retained as provenance only.
+model OperatorConsoleAttachment {
+  id               String   @id
+  runtimeBindingId String
+  filename         String
+  mimeType         String
+  path             String
+  sizeBytes        Int
+  sha256           String
+  createdAt        DateTime @default(now())
+  expiresAt        DateTime
+  @@index([expiresAt])
+}
+
+model WhatsAppAccountContact {
+  id               String   @id @default(cuid())
+  whatsAppAccountId String
+  wid              String
+  displayName      String?
+  active           Boolean  @default(true)
+  missedRefreshes  Int      @default(0)
+  firstSeenAt      DateTime @default(now())
+  lastSeenAt       DateTime @default(now())
+  lastRefreshAt    DateTime @default(now())
+
+  @@unique([whatsAppAccountId, wid])
+  @@index([whatsAppAccountId, active, lastRefreshAt])
+}
+
 model OwnerOtpSession {
   id                  String                 @id @default(cuid())
   whatsAppAccountId   String
@@ -1684,6 +1713,8 @@ model ActionRateLimit {
 }
 
 model OutboxMessage {
+  operatorPrincipalId String?
+  providerMessageId String?
   id               String              @id @default(cuid())
   runtimeBindingId String
   dedupeKey        String              @unique

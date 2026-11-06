@@ -3326,14 +3326,6 @@ export class ChatArchiveService {
   }
 
   private async authorIdentities(authorWids: string[]): Promise<Map<string, ChatArchiveAuthorIdentity>> {
-    const db = this.db as unknown as {
-      waContactSnapshot?: {
-        findMany(args: Prisma.WaContactSnapshotFindManyArgs): Promise<Array<{
-          wid: string;
-          displayName: string | null;
-        }>>;
-      };
-    };
     const addresses = uniqueStrings(authorWids);
     // Rendering consumes persisted identity evidence. Discovery/alias refresh is
     // owned by capture; doing it here caused hundreds of transactions per page.
@@ -3342,9 +3334,10 @@ export class ChatArchiveService {
     const contactWids = uniqueStrings(resolved.flatMap(({ address }) =>
       this.identityAddresses.contactLookupAddresses(address)
     ));
-    const contacts = db.waContactSnapshot?.findMany
-      ? await db.waContactSnapshot.findMany({
+    const contacts = this.db.whatsAppAccountContact?.findMany
+      ? await this.db.whatsAppAccountContact.findMany({
           where: {
+            whatsAppAccountId: this.whatsAppAccountId,
             wid: { in: contactWids },
             active: true
           },

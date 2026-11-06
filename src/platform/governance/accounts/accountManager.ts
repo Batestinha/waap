@@ -98,7 +98,7 @@ export class AccountManager {
     private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId)
   ) {
     this.access = new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
-    this.contacts = new ContactCacheService(db);
+    this.contacts = new ContactCacheService(db, whatsAppAccountId);
     this.knownAccounts = new KnownAccountService(db, this.access, this.contacts);
     this.userLabels = new UserLabelService(db);
     this.identityAddresses = new IdentityAddressService(db);
@@ -359,6 +359,16 @@ export class AccountManager {
       groupParticipantSync,
       rows: rows.sort(compareInventoryRows)
     };
+  }
+
+  /** Manual grants are additive; derived roles, ownership and scoped access are preserved. */
+  async setManualAccess(input:{wid:string;plane:AccessPlaneFilter;grant:boolean}):Promise<void> {
+    const identity = await this.identityAddresses.ensureIdentity(input.wid);
+    await ensureRuntimeBinding(this.db,this.runtimeBindingId,undefined,this.whatsAppAccountId);
+    const where = {identityId:identity.id,runtimeBindingId:this.runtimeBindingId,sourceKind:KnownAccessSourceKind.MANUAL,plane:toDbPlane(input.plane)};
+    if(!input.grant) { await this.db.identityAccessRecord.updateMany({where,data:{active:false,lastSeenAt:new Date()}}); return; }
+    if(await this.db.identityAccessRecord.findFirst({where:{...where,active:true}})) return;
+    await this.db.identityAccessRecord.create({data:{...where,active:true,lastSeenAt:new Date()}});
   }
 
   async setKnownType(input: { wid: string; knownType: KnownTypeFilter }): Promise<AccessProfile> {

@@ -30,15 +30,20 @@ export function App(): ReactElement {
       theme={{
         algorithm: theme.darkAlgorithm,
         token: {
-          colorPrimary: '#4f8cff',
-          borderRadius: 6,
+          colorPrimary: '#58c59d',
+          colorBgBase: '#0d1512',
+          colorBgContainer: '#16231e',
+          colorBorder: '#30493f',
+          borderRadius: 10,
           fontSize: 14
         },
         components: {
+          Button: { primaryColor:'#0d1512' },
+          Menu: {darkItemSelectedBg:'#203e32',darkItemSelectedColor:'#8be0bc'},
           Layout: {
-            bodyBg: '#0f141b',
-            headerBg: '#111820',
-            siderBg: '#0b1118'
+            bodyBg: '#101b17',
+            headerBg: '#16231e',
+            siderBg: '#101b17'
           },
           Card: {
             borderRadiusLG: 8
@@ -197,8 +202,13 @@ function OperatorConsoleApp(): ReactElement {
     try { window.localStorage.setItem(RUNTIME_SELECTION_STORAGE_KEY, selectedRuntimeBindingId); } catch { /* Storage may be disabled. */ }
   }, [selectedRuntimeBindingId]);
 
+  useEffect(() => {
+    const requested=new URLSearchParams(location.search).get('runtimeBindingId');
+    if(requested && runtimeContext?.bots.some(bot => bot.runtimeBindingId === requested))setSelectedRuntimeBindingIdState(requested);
+  },[location.search,runtimeContext]);
+
   const pages = useMemo(() => allPages(manifest), [manifest]);
-  const defaultPage = pages[0];
+  const defaultPage = pages.find(page => page.defaultPage) ?? pages[0];
   const activePageId = pageIdForPath(location.pathname, pages) || defaultPage?.id || '';
   const activePage = pages.find((page) => page.id === activePageId);
 

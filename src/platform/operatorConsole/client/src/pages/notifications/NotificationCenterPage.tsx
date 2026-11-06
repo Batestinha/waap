@@ -42,7 +42,7 @@ const DOMAIN_OPTIONS: Array<{ label: string; value: OperatorConsoleNotificationD
 ];
 
 export function NotificationCenterPage(props: RoutedPageProps): ReactElement {
-  const [status, setStatus] = useState<OperatorConsoleNotificationStatus>('unread');
+  const [status, setStatus] = useState<OperatorConsoleNotificationStatus>('active');
   const [severity, setSeverity] = useState<OperatorConsoleNotificationSeverity | undefined>();
   const [domain, setDomain] = useState<OperatorConsoleNotificationDomain | undefined>();
   const [query, setQuery] = useState('');
@@ -237,6 +237,7 @@ function notificationPath(basePath: string, input: {
   q: string;
 }): string {
   const params = new URLSearchParams();
+  if(input.status === 'active' || input.status === 'unread')params.set('actionableOnly','true');
   params.set('status', input.status);
   if (input.severity) {
     params.set('severity', input.severity);

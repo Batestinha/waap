@@ -2,6 +2,17 @@ import { describe, expect, it, vi } from 'vitest';
 import { ContactCacheService } from '../src/platform/governance/authz/contactCache';
 
 describe('ContactCacheService', () => {
+  it('isolates saved names and membership by WhatsApp account',async () => {
+    const rows=[{whatsAppAccountId:'a',wid:'same@c.us',displayName:'Alice in A',active:true},{whatsAppAccountId:'b',wid:'same@c.us',displayName:'Alice in B',active:true}];
+    const db={whatsAppAccountContact:{
+      findUnique:vi.fn(async ({where}:{where:{whatsAppAccountId_wid:{whatsAppAccountId:string;wid:string}}}) => rows.find(row => row.whatsAppAccountId === where.whatsAppAccountId_wid.whatsAppAccountId && row.wid === where.whatsAppAccountId_wid.wid) ?? null),
+      findMany:vi.fn(async ({where}:{where:{whatsAppAccountId:string}}) => rows.filter(row=>row.whatsAppAccountId === where.whatsAppAccountId))
+    },waContactSnapshot:{findMany:vi.fn(() => {throw new Error('Legacy global address book must not be read');})}};
+    expect(await new ContactCacheService(db as never,'a').activeContacts()).toEqual([{wid:'same@c.us',displayName:'Alice in A'}]);
+    expect(await new ContactCacheService(db as never,'b').activeContacts()).toEqual([{wid:'same@c.us',displayName:'Alice in B'}]);
+    expect(await new ContactCacheService(db as never,'c').isKnownContact('same@c.us')).toBe(false);
+    expect(db.waContactSnapshot.findMany).not.toHaveBeenCalled();
+  });
   it('uses active cached contacts without a live transport lookup', async () => {
     const db = fakeDb([{ wid: 'alice@c.us', active: true }]);
     const transport = {
@@ -69,8 +80,8 @@ function fakeDb(seed: Array<Partial<FakeContactRow> & { wid: string }>) {
 
   return {
     rows,
-    waContactSnapshot: {
-      findUnique: vi.fn(async ({ where }: { where: { wid: string } }) => rows.get(where.wid) ?? null),
+    whatsAppAccountContact: {
+      findUnique: vi.fn(async ({ where }: { where: { whatsAppAccountId_wid:{wid:string} } }) => rows.get(where.whatsAppAccountId_wid.wid) ?? null),
       findMany: vi.fn(async (args?: { where?: { active?: boolean } }) => {
         const values = [...rows.values()];
         if (args?.where?.active === undefined) {
@@ -78,13 +89,13 @@ function fakeDb(seed: Array<Partial<FakeContactRow> & { wid: string }>) {
         }
         return values.filter((row) => row.active === args.where?.active);
       }),
-      update: vi.fn(async ({ where, data }: { where: { wid: string }; data: Partial<FakeContactRow> }) => {
-        const existing = rows.get(where.wid);
+      update: vi.fn(async ({ where, data }: { where: { whatsAppAccountId_wid:{wid:string} }; data: Partial<FakeContactRow> }) => {
+        const existing = rows.get(where.whatsAppAccountId_wid.wid);
         if (!existing) {
-          throw new Error(`missing row ${where.wid}`);
+          throw new Error(`missing row ${where.whatsAppAccountId_wid.wid}`);
         }
         const updated = { ...existing, ...data };
-        rows.set(where.wid, updated);
+        rows.set(where.whatsAppAccountId_wid.wid, updated);
         return updated;
       }),
       upsert: vi.fn(async ({
@@ -92,13 +103,13 @@ function fakeDb(seed: Array<Partial<FakeContactRow> & { wid: string }>) {
         create,
         update
       }: {
-        where: { wid: string };
+        where: { whatsAppAccountId_wid:{wid:string} };
         create: FakeContactRow;
         update: Partial<FakeContactRow>;
       }) => {
-        const existing = rows.get(where.wid);
+        const existing = rows.get(where.whatsAppAccountId_wid.wid);
         const next = existing ? { ...existing, ...update } : create;
-        rows.set(where.wid, next);
+        rows.set(where.whatsAppAccountId_wid.wid, next);
         return next;
       })
     }

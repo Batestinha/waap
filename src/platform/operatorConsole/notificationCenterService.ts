@@ -22,6 +22,7 @@ const LIST_DEFAULT = 30;
 const notificationStatusSchema = z.enum(['active', 'unread', 'read', 'dismissed', 'resolved', 'all']);
 const querySchema = z.object({
   status: z.preprocess(firstQueryValue, notificationStatusSchema.optional()).default('active'),
+  actionableOnly:z.preprocess(firstQueryValue,z.enum(['true','false']).optional()),
   severity: z.preprocess(firstQueryValue, z.enum(['info', 'warning', 'critical']).optional()),
   domain: z.preprocess(firstQueryValue, z.enum(['database', 'runtime', 'whatsapp', 'plugins', 'security', 'system']).optional()),
   q: z.preprocess(firstQueryValue, z.string().trim().max(200).optional()),
@@ -225,6 +226,7 @@ export class OperatorConsoleNotificationCenterService implements OperatorConsole
       dismissed: { dismissedAt: { not: null } }, resolved: { OR: [{ resolvedAt: { not: null } }, { archivedAt: { not: null } }] }, all: {}
     };
     const conditions: Prisma.OperatorConsoleNotificationWhereInput[] = [statuses[query.status]];
+    if(query.actionableOnly === 'true')conditions.push({severity:{in:['warning','critical']}});
     if (query.severity) conditions.push({ severity: query.severity });
     if (query.domain) conditions.push({ domain: query.domain });
     if (query.q) conditions.push({ OR: ['title', 'detail', 'primaryLabel', 'referenceId'].map((field) => ({ [field]: { contains: query.q, mode: 'insensitive' } })) });
@@ -247,7 +249,7 @@ export class OperatorConsoleNotificationCenterService implements OperatorConsole
     ]);
     const state = stateRow?.valueJson as unknown as CollectorState | undefined;
     const stale = Boolean(this.lastFailure || !state?.lastSuccessAt || state.incomplete?.length || this.now().getTime() - Date.parse(state.lastSuccessAt) > 90_000);
-    return { generatedAt: this.now().toISOString(), active, unread, dismissed, resolved, critical, warning, info,
+    return { generatedAt: this.now().toISOString(), actionable:critical+warning, active, unread, dismissed, resolved, critical, warning, info,
       collection: { lastSuccessAt: state?.lastSuccessAt ?? null, stale, message: stale ? this.lastFailure ?? 'Some notification sources are unavailable. Existing alerts are retained.' : null } };
   }
 }
@@ -274,7 +276,13 @@ export function notificationSourceFromAudit(event: AuditEventRecord): Notificati
   const metadata = asRecord(event.metadataJson);
   const detail = rule.problem ? stringValue(metadata.error ?? metadata.reason ?? metadata.message) || `${rule.title} for ${rule.targetLabel}.`
     : `${actor}: ${event.action} for ${rule.targetLabel}.`;
-  const path = rule.domain === 'plugins' ? '/plugins/wabs' : rule.domain === 'security' ? '/bot/access' : '/operator-console/overview';
+  const target=asRecord(event.targetJson);
+  const params=new URLSearchParams();
+  const runtimeId=stringValue(target.runtimeBindingId ?? metadata.runtimeBindingId);if(runtimeId)params.set('runtimeBindingId',runtimeId);
+  const pluginId=stringValue(target.pluginId ?? metadata.pluginId);if(pluginId)params.set('plugin',pluginId);
+  const chatId=stringValue(target.chatId ?? target.targetWid ?? metadata.chatId);if(chatId)params.set('chatId',chatId);
+  const basePath = rule.domain === 'plugins' ? '/plugins/wabs' : rule.domain === 'security' ? '/bot/access' : '/operator-console/overview';
+  const path=basePath+(params.size ? `?${params}` : '');
   return { sourceKind: rule.problem ? 'audit.problem.v2' : 'audit.event.v2', sourceId: createHash('sha256').update(key).digest('hex'),
     category: rule.category, domain: rule.domain, severity: rule.severity, title: rule.title, detail,
     primaryLabel: rule.targetLabel, referenceId: event.id, actions: [{ kind: 'navigate', label: 'Inspect', path, icon: 'eye' }],

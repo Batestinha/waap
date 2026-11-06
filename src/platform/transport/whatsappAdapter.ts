@@ -1,3 +1,6 @@
+import type { ChatOperation, ContactOperation } from '../../../packages/plugin-sdk/src/operator-whatsapp';
+import type { Client as OperatorWebClient } from 'whatsapp-web.js';
+import { Location as WebLocation } from 'whatsapp-web.js';
 import { splitTemplateTransportText } from '../templates/resolvedMessage';
 import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -971,6 +974,9 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       sendOptions: {
         media,
         ...(options?.sticker ? { sendMediaAsSticker: true } : {}),
+        ...(options?.voice ? { sendAudioAsVoice:true } : {}),
+        ...(options?.gif ? { sendVideoAsGif:true } : {}),
+        ...(options?.viewOnce ? { isViewOnce:true } : {}),
         ...(options?.caption ? { caption: options.caption } : {}),
         ...quoteSendOptions(options),
         ...webTemplateMentionOptions(options),
@@ -982,6 +988,9 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       fallbackSendOptions: (fallback) => ({
         media,
         ...(options?.sticker ? { sendMediaAsSticker: true } : {}),
+        ...(options?.voice ? { sendAudioAsVoice:true } : {}),
+        ...(options?.gif ? { sendVideoAsGif:true } : {}),
+        ...(options?.viewOnce ? { isViewOnce:true } : {}),
         ...(options?.caption ? { caption: formatPrivateDeliveryFallbackText(options.caption, fallback.mentionedWids) } : {}),
         ...(options?.waitUntilMsgSent !== undefined ? { waitUntilMsgSent: options.waitUntilMsgSent } : {}),
         ...(fallback.mentionedWids.length ? { mentions: fallback.mentionedWids } : {})
@@ -1143,6 +1152,65 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     _joinedSubgroupHintJid: string
   ): Promise<CommunityGroupSuggestionRejectionResult> {
     return Promise.reject(new Error('rejectCommunityGroupSuggestion is owned by baileys.'));
+  }
+
+  async operateContact(wid: string, operation: ContactOperation): Promise<unknown> {
+    await this.waitForReady('operateContact');
+    const client = this.requireClient() as unknown as OperatorWebClient;
+    const contact = await client.getContactById(wid);
+    switch(operation.kind) {
+      case 'inspect': return { name:contact.name || contact.pushname, number:contact.number, saved:contact.isMyContact, blocked:contact.isBlocked,
+        about:await contact.getAbout(), commonGroups:await contact.getCommonGroups(), profilePictureUrl:await contact.getProfilePicUrl().catch(() => null) };
+      case 'block': return { completed:await contact.block() };
+      case 'unblock': return { completed:await contact.unblock() };
+      case 'remove': await client.deleteAddressbookContact(contact.number); return { completed:true };
+      case 'save': await client.saveOrEditAddressbookContact(contact.number, operation.name, ''); return { completed:true };
+    }
+  }
+
+  async operateChat(chatId: string, operation: ChatOperation): Promise<unknown> {
+    await this.waitForReady('operateChat');
+    const client = this.requireClient() as unknown as OperatorWebClient;
+    const chat = await client.getChatById(chatId);
+    switch(operation.kind) {
+      case 'inspect': return { name:chat.name, archived:chat.archived, pinned:chat.pinned, muted:chat.isMuted, readOnly:chat.isReadOnly, unreadCount:chat.unreadCount, labels:await chat.getLabels() };
+      case 'archive': await chat.archive(); break;
+      case 'unarchive': await chat.unarchive(); break;
+      case 'pin': return { completed:await chat.pin() };
+      case 'unpin': return { completed:await chat.unpin() };
+      case 'read': return { completed:await chat.sendSeen() };
+      case 'unread': await chat.markUnread(); break;
+      case 'mute': await chat.mute(operation.until ? new Date(operation.until) : undefined); break;
+      case 'unmute': await chat.unmute(); break;
+      case 'clear': return { completed:await chat.clearMessages() };
+      case 'delete': return { completed:await chat.delete() };
+      case 'typing': await chat.sendStateTyping(); break;
+      case 'recording': await chat.sendStateRecording(); break;
+      case 'clear-presence': await chat.clearState(); break;
+      case 'labels': await chat.changeLabels(operation.labelIds); break;
+      case 'pinned-messages': return (await chat.getPinnedMessages()).map(message => ({ id:message.id._serialized, body:message.body }));
+      case 'location': {
+        const sent = await chat.sendMessage(new WebLocation(operation.latitude, operation.longitude, { ...(operation.name ? {name:operation.name} : {}), ...(operation.address ? {address:operation.address} : {}) }));
+        return { providerMessageId:sent.id._serialized };
+      }
+      case 'contacts': { let providerMessageId:string|undefined; for(const card of operation.vcards) { const sent = await chat.sendMessage(card,{parseVCards:true}); providerMessageId=sent.id._serialized; } return {providerMessageId}; }
+      case 'message': {
+        const message = await client.getMessageById(operation.messageId);
+        if ((await message.getChat()).id._serialized !== chat.id._serialized) throw new Error('The message does not belong to this conversation.');
+        switch(operation.action) {
+          case 'react': await message.react(operation.emoji); break;
+          case 'forward': await message.forward(operation.destinationChatId); break;
+          case 'star': await message.star(); break;
+          case 'unstar': await message.unstar(); break;
+          case 'info': return message.getInfo();
+          case 'reactions': return message.getReactions();
+          case 'delete-local': await message.delete(false); break;
+          case 'vote': await message.vote(operation.options); break;
+        }
+        break;
+      }
+    }
+    return { completed:true };
   }
 
   async getKnownContacts(): Promise<KnownContact[]> {

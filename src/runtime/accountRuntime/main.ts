@@ -1,3 +1,6 @@
+import { matchesOperatorMessageEcho } from '../../platform/outbox/operatorMessageEcho';
+import { operatorChatIdSchema, chatOperationSchema, contactOperationSchema, operatorContactControls, operatorChatControls } from '../../platform/operatorConsole/whatsappOperations';
+import type { ChatOperation } from '../../../packages/plugin-sdk/src/operator-whatsapp';
 import { configuredRegistrationScopes } from '../../platform/integrations/topomareBrowserRegistration/scopes';
 import { pluginCancellationSummary } from './pluginCancellationResults';
 import type { PluginCancellationResult } from '../../../packages/plugin-sdk/src/cancellations';
@@ -3002,6 +3005,10 @@ async function main(): Promise<void> {
               actorMessage.fromMe &&
               actorMessage.context === 'private' &&
               actorAddress.identityId === ownerIdentityId;
+            if(ownerSelfMessage) {
+              const manualSends = await prisma.outboxMessage.findMany({where:{runtimeBindingId:config.RUNTIME_BINDING_ID,operatorPrincipalId:{not:null},createdAt:{gte:new Date(Date.now()-10*60*1000)}},select:{runtimeBindingId:true,chatId:true,providerMessageId:true,payloadJson:true},take:100,orderBy:{createdAt:'desc'}});
+              if(matchesOperatorMessageEcho({messageId:actorMessage.id,chatId:actorMessage.chatId},manualSends))return;
+            }
             await routeIncomingInteraction({
               message: actorMessage, flowLookup: flowEngine, transport,
               dispatchPromptLock: lock => dispatchFlowPromptLock(lock),
@@ -3474,6 +3481,49 @@ function createRuntimeAdminActions(input: {
   return {
     async execute(actionId, body, onProgress) {
       switch (actionId) {
+        case 'operator.capabilities': {
+          const {chatId} = z.object({chatId:operatorChatIdSchema}).parse(body);
+          const group = chatId.endsWith('@g.us') ? await input.transport.getGroupCapabilities(chatId) : null;
+          return {contactControls:operatorContactControls,chatControls:operatorChatControls,canSend:group?.canSend ?? true,group,contactActions:Boolean(input.transport.operateContact),chatActions:Boolean(input.transport.operateChat),messageKinds:['text','media','document','sticker','poll',...(input.transport.operateChat ? ['location','contacts'] : [])]};
+        }
+        case 'operator.canSend': {
+          const {chatId} = z.object({chatId:operatorChatIdSchema}).parse(body);
+          if(chatId.endsWith('@g.us')) {
+            const capability = await input.transport.getGroupCapabilities(chatId);
+            if(!capability.canSend) throw new Error('This WhatsApp account cannot send messages to this group.');
+          }
+          return {allowed:true};
+        }
+        case 'operator.contact': {
+          const {chatId,operation} = z.object({chatId:operatorChatIdSchema,operation:contactOperationSchema}).parse(body);
+          if(chatId.endsWith('@g.us')) throw new Error('Choose an individual contact.');
+          if(operation.kind === 'save') { await input.transport.saveContactToAddressBook(chatId,operation.name); await input.accounts.refreshContacts(input.transport); return {completed:true}; }
+          if(!input.transport.operateContact) throw new Error('The contact operation requires a linked WhatsApp Web feature provider.');
+          const result = await input.transport.operateContact(chatId,operation);
+          if(operation.kind === 'remove') await input.accounts.refreshContacts(input.transport);
+          return result;
+        }
+        case 'operator.chat': {
+          const {chatId,operation} = z.object({chatId:operatorChatIdSchema,operation:chatOperationSchema}).parse(body);
+          if(operation.kind === 'message') {
+            const archived = await input.db.waMessage.findFirst({where:{runtimeBindingId:input.config.RUNTIME_BINDING_ID,chatId,waMsgId:operation.messageId}});
+            if(!archived) throw new Error('Select a message recorded in this conversation.');
+            if(operation.action === 'edit') {
+              if(!archived.fromMe) throw new Error('Only messages sent by this account can be edited.');
+              if(!input.transport.editMessage) throw new Error('Message editing is unavailable.');
+              await input.transport.editMessage(operation.messageId,operation.text!);return {completed:true};
+            }
+            if(operation.action === 'pin-message') {await input.transport.pinMessage(operation.messageId,operation.durationSeconds ?? 86400);return {completed:true};}
+            if(operation.action === 'unpin-message') {await input.transport.unpinMessage(operation.messageId);return {completed:true};}
+            if(operation.action === 'delete-everyone') {
+              if(!archived.fromMe && (!chatId.endsWith('@g.us') || !(await input.transport.getGroupCapabilities(chatId)).canDeleteMessages)) throw new Error('This account cannot delete that message for everyone.');
+              return input.transport.deleteMessage(operation.messageId);
+            }
+          }
+          if(!input.transport.operateChat) throw new Error('This conversation operation requires a linked WhatsApp Web feature provider.');
+          return input.transport.operateChat(chatId,operation as ChatOperation);
+        }
+
         case 'community.subgroupLink.probe':
           return executeCommunitySubgroupLinkProbeAction(input.transport, input.identityAddresses, body);
         case 'community.subgroupLink.rearmNeverAttempted':

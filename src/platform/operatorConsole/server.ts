@@ -1,3 +1,5 @@
+import type { Readable } from 'node:stream';
+import { OPERATOR_UPLOAD_LIMIT } from './operatorAttachmentStore';
 import { OperatorConsoleNotificationCenterService } from './notificationCenterService';
 import { TRAFFIC_PRESET_ACTION } from './trafficPolicy';
 import { existsSync, readFileSync, statSync } from 'node:fs';
@@ -119,6 +121,15 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
       throw error;
     }
   });
+  server.get('/api/v1/whatsapp/capabilities', request => deps.operations.operatorCapabilities(request.query));
+  server.post('/api/v1/whatsapp/contact-access', request => deps.operations.operatorContactAccess(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).topomareUserId));
+  server.get('/api/v1/whatsapp/contacts', request => deps.operations.operatorContacts(request.query));
+  server.post('/api/v1/whatsapp/contact-actions', request => deps.operations.operatorContactAction(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).topomareUserId));
+  server.post('/api/v1/whatsapp/chat-actions', request => deps.operations.operatorChatAction(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).topomareUserId));
+  server.post('/api/v1/whatsapp/messages', request => deps.operations.operatorSend(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).topomareUserId));
+  server.get('/api/v1/whatsapp/delivery', request => deps.operations.operatorDelivery(request.query));
+  server.addContentTypeParser('application/octet-stream', (_request,payload,done) => done(null,payload));
+  server.post('/api/v1/whatsapp/attachments',{bodyLimit:OPERATOR_UPLOAD_LIMIT},request => deps.operations.operatorUpload(request.query,request.body as Readable));
   server.get('/api/v1/operator-console/template-mentions', async request => deps.operations.templateMentions(request.query));
 
   server.addHook('onSend', async (request, reply, payload) => {

@@ -22,6 +22,8 @@ const GROUP_READ = { lane: 'group_control', priority: 'read' } as const;
  * requires deciding here whether it competes for WhatsApp group-control IO.
  */
 export const TRANSPORT_GROUP_CONTROL_POLICIES = {
+  operateContact: GROUP_MUTATION,
+  operateChat: GROUP_MUTATION,
   start: BYPASS,
   stop: BYPASS,
   requestPairingCode: BYPASS,

@@ -1951,7 +1951,7 @@ describe('ChatArchiveService', () => {
           }
         }])
       },
-      waContactSnapshot: {
+      whatsAppAccountContact: {
         findMany: vi.fn(async () => [])
       },
       waArchiveAvatar: {
@@ -2908,7 +2908,7 @@ describe('ChatArchiveService', () => {
       waMessageSearchDocument: { findMany },
       waMessageReaction: { findMany: vi.fn(async () => []) },
       waIdentity: { findMany: directIdentityFindMany },
-      waContactSnapshot: { findMany: vi.fn(async () => []) }
+      whatsAppAccountContact: { findMany: vi.fn(async () => []) }
     } as never, undefined, {
       identityAddresses
     });
@@ -3014,7 +3014,7 @@ describe('ChatArchiveService', () => {
           removed: false
         }])
       },
-      waContactSnapshot: { findMany: vi.fn(async () => []) }
+      whatsAppAccountContact: { findMany: vi.fn(async () => []) }
     } as never, 'test-bot', {
       runtimeBindingId: 'test-bot',
       identityAddresses: new IdentityAddressTestDouble([{ wid: 'bot@c.us' }, { wid: 'alice@c.us' }])
@@ -3477,7 +3477,7 @@ describe('ChatArchiveService', () => {
       groupCommunityMetadata: {
         findMany: vi.fn(async () => [{ linkedParentChatId: 'community@g.us' }])
       },
-      waContactSnapshot: {
+      whatsAppAccountContact: {
         findMany: vi.fn(async () => [{ wid: 'alice@c.us', displayName: 'Alice Example' }])
       }
     } as never, undefined, {

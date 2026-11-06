@@ -35,7 +35,7 @@ export function AccessPage(props: RoutedPageProps): ReactElement {
               items={[
                 {
                   key: 'known-accounts',
-                  label: 'Known Accounts',
+                  label: 'Effective access',
                   children: (
                     <AccessWorkflowFrame workflow={workflow}>
                       <KnownAccountsPanel inventory={workflow.inventory} roles={roles} runAction={actions.runAction} />
@@ -236,7 +236,7 @@ function KnownAccountsPanel(props: { inventory: JsonRecord; roles: string[]; run
   });
 
   return (
-    <Card title="Known Accounts" extra={<Button icon={<RefreshCw size={16} />} onClick={() => void props.runAction<JsonRecord>({ actionId: 'account.refreshKnownAccounts', successMessage: 'Known accounts refreshed.' })}>Refresh contacts & group members</Button>}>
+    <Card title="Effective access" extra={<Button icon={<RefreshCw size={16} />} onClick={() => void props.runAction<JsonRecord>({ actionId: 'account.refreshKnownAccounts', successMessage: 'Known accounts refreshed.' })}>Refresh contacts & group members</Button>}>
       <Space direction="vertical" size="middle" className="full-width">
         <Input.Search placeholder="Search by display name, WID, LID, scope, or role" value={filter} onChange={(event) => setFilter(event.target.value)} allowClear />
         {filteredRows.length ? (
@@ -279,32 +279,7 @@ function KnownAccountCard(props: {
           {props.row.accessPlane ? <Typography.Text code>{stringValue(props.row.accessPlane)}</Typography.Text> : null}
         </Space>
       </div>
-      <dl className="resource-list-fields">
-        <div className="resource-list-field">
-          <dt>Known Type</dt>
-          <dd>
-            <Select
-              className="full-width"
-              disabled={!wid || !props.knownTypes.length}
-              value={stringValue(props.row.knownType)}
-              options={props.knownTypes.map((value) => ({ value, label: value }))}
-              onChange={(knownType) => void props.runKnownAccountAction('account.setKnownType', { wid, knownType, confirm: true }, 'known type')}
-            />
-          </dd>
-        </div>
-        <div className="resource-list-field">
-          <dt>Access Plane</dt>
-          <dd>
-            <Select
-              className="full-width"
-              disabled={!wid || !props.accessPlanes.length}
-              value={stringValue(props.row.accessPlane, 'none')}
-              options={props.accessPlanes.map((value) => ({ value, label: value }))}
-              onChange={(accessPlane) => void props.runKnownAccountAction('account.setAccessPlane', { wid, accessPlane, confirm: true }, 'access plane')}
-            />
-          </dd>
-        </div>
-      </dl>
+      <Typography.Paragraph type="secondary">Classification and effective access are derived from address-book state, ownership, explicit grants and group roles. Manage manual grants from the contact’s Bot access panel.</Typography.Paragraph>
       <div className="known-account-scopes">
         <Typography.Text type="secondary">Scopes & Roles</Typography.Text>
         {scopes.length ? (
@@ -393,7 +368,7 @@ function InventoryTabs(props: { data: Record<string, unknown>; inventory: JsonRe
       { key: 'roles', label: 'Roles', children: <Card><ResourceList rows={asArray(props.data.roles)} /></Card> },
       { key: 'assignments', label: 'Assignments', children: <Card><ResourceList rows={asArray(props.data.assignments)} /></Card> },
       { key: 'overrides', label: 'Overrides', children: <Card><ResourceList rows={asArray(props.data.overrides)} /></Card> },
-      { key: 'accounts', label: 'Known Accounts', children: <Card><ResourceList rows={asArray(props.inventory.rows)} /></Card> }
+      { key: 'accounts', label: 'Effective access', children: <Card><ResourceList rows={asArray(props.inventory.rows)} /></Card> }
     ]} />
   );
 }

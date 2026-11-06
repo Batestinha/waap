@@ -279,6 +279,7 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
                   )}
                   workspace={(
                     <GroupDetailWorkspace
+                      conversationPath={props.manifest.modules.flatMap(module => module.pages).find(page => page.renderer === 'chatArchive')?.path}
                       selected={effectiveSelected}
                       runtimeBindingId={runtimeBindingId}
                       scopes={scopeChoices}
@@ -1206,6 +1207,7 @@ function widOptionsForNativeControl(control: NativeControlDescriptor, live: Live
 }
 
 function GroupDetailWorkspace(props: {
+  conversationPath?: string | undefined;
   selected: { group: GroupSummary; kind: GroupKind } | null;
   runtimeBindingId?: string | undefined;
   scopes: ScopeOption[];
@@ -1298,6 +1300,7 @@ function GroupDetailWorkspace(props: {
     >
       {group ? (
         <WorkspaceStack>
+          {props.conversationPath && props.selected?.kind !== 'community' ? <Button href={`${props.conversationPath}?${new URLSearchParams({runtimeBindingId:props.runtimeBindingId ?? '',chatId:group.chatId})}`}>Open conversation & archive</Button> : null}
           <LiveDetailFeedback live={live} loading={loading} onRetry={loadLive} />
           <Tabs
             items={[
@@ -1308,7 +1311,7 @@ function GroupDetailWorkspace(props: {
               },
               {
                 key: 'management',
-                label: 'Management',
+                label: 'Bot enrollment',
                 children: <ManagementTab group={group} kind={props.selected?.kind ?? 'standalone'} runtimeBindingId={props.runtimeBindingId} run={run} />
               },
               {
@@ -1328,7 +1331,7 @@ function GroupDetailWorkspace(props: {
               },
               {
                 key: 'scopes',
-                label: 'Scopes',
+                label: 'Shared settings',
                 children: <ScopesTab group={group} scopes={props.scopes} runtimeBindingId={props.runtimeBindingId} run={run} />
               },
               {

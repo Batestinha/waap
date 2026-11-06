@@ -1,0 +1,47 @@
+import { z } from 'zod';
+
+export const operatorChatIdSchema = z.string().trim().regex(/^[^\s@]+@(s\.whatsapp\.net|c\.us|lid|g\.us)$/);
+export const contactOperationSchema = z.discriminatedUnion('kind', [
+  z.object({ kind:z.enum(['inspect','block','unblock','remove']) }).strict(),
+  z.object({ kind:z.literal('save'), name:z.string().trim().min(1).max(200) }).strict()
+]);
+export const chatOperationSchema = z.discriminatedUnion('kind', [
+  z.object({kind:z.enum(['inspect','archive','unarchive','pin','unpin','read','unread','unmute','clear','delete','typing','recording','clear-presence','pinned-messages'])}).strict(),
+  z.object({kind:z.literal('mute'),until:z.number().int().positive().optional()}).strict(),
+  z.object({kind:z.literal('labels'),labelIds:z.array(z.string().min(1)).max(100)}).strict(),
+  z.object({kind:z.literal('message'),messageId:z.string().min(1),action:z.enum(['react','forward','star','unstar','info','reactions','delete-local','delete-everyone','edit','pin-message','unpin-message','vote']),text:z.string().max(65000).optional(),durationSeconds:z.number().int().positive().optional(),emoji:z.string().max(32).optional(),destinationChatId:operatorChatIdSchema.optional(),options:z.array(z.string()).optional()}).strict()
+]).superRefine((operation,ctx) => {
+  if(operation.kind !== 'message') return;
+  if(operation.action === 'edit' && !operation.text) ctx.addIssue({code:'custom',message:'Enter the new text.',path:['text']});
+  if(operation.action === 'react' && operation.emoji === undefined) ctx.addIssue({code:'custom',message:'Choose a reaction.',path:['emoji']});
+  if(operation.action === 'forward' && !operation.destinationChatId) ctx.addIssue({code:'custom',message:'Choose a destination.',path:['destinationChatId']});
+  if(operation.action === 'vote' && !operation.options?.length) ctx.addIssue({code:'custom',message:'Choose a poll option.',path:['options']});
+});
+export const operatorContentSchema = z.discriminatedUnion('kind',[
+  z.object({kind:z.literal('text'),text:z.string().min(1).max(65000),quotedMessageId:z.string().optional(),mentionedWids:z.array(z.string().min(1)).max(1024).optional(),mentionAll:z.boolean().optional()}).strict(),
+  z.object({kind:z.enum(['media','document','sticker']),attachmentId:z.string().uuid(),voice:z.boolean().optional(),gif:z.boolean().optional(),viewOnce:z.boolean().optional(),caption:z.string().max(4000).optional(),quotedMessageId:z.string().optional()}).strict(),
+  z.object({kind:z.literal('poll'),question:z.string().min(1).max(1000),options:z.array(z.string().min(1)).min(2).max(12),allowMultipleAnswers:z.boolean().optional()}).strict(),
+  z.object({kind:z.literal('location'),latitude:z.number().min(-90).max(90),longitude:z.number().min(-180).max(180),name:z.string().optional(),address:z.string().optional()}).strict(),
+  z.object({kind:z.literal('contacts'),vcards:z.array(z.string().min(1).max(32000)).min(1).max(20)}).strict()
+]);
+export type OperatorContent = z.infer<typeof operatorContentSchema>;
+export const operatorSendSchema = z.object({runtimeBindingId:z.string().min(1),chatId:operatorChatIdSchema,requestId:z.string().uuid(),content:operatorContentSchema}).strict();
+export const operatorTargetSchema = z.object({runtimeBindingId:z.string().min(1),chatId:operatorChatIdSchema});
+
+const string = {type:'string' as const};
+const action = (id:string,label:string,description:string,fields:Record<string,unknown> = {},dangerous=false) => ({id,label,description,schema:{type:'object',properties:fields},dangerous});
+export const operatorContactControls = [
+  action('inspect','Contact information','Read the WhatsApp profile, address-book state and common groups.'),
+  action('save','Save contact','Save or edit this account’s address-book name.',{name:{...string,label:'Contact name',required:true}}),
+  action('block','Block contact','Block this contact on WhatsApp.',{},true),
+  action('unblock','Unblock contact','Unblock this contact on WhatsApp.',{},true),
+  action('remove','Remove saved contact','Remove the address-book entry. Conversation history and bot grants are retained.',{},true)
+];
+export const operatorChatControls = [
+  action('inspect','Conversation information','Read current WhatsApp chat settings.'),
+  ...[['archive','Archive on WhatsApp'],['unarchive','Unarchive on WhatsApp'],['pin','Pin conversation'],['unpin','Unpin conversation'],['read','Mark read'],['unread','Mark unread'],['mute','Mute conversation'],['unmute','Unmute conversation'],['pinned-messages','Pinned messages']].map(([id,label]) => action(id!,label!,'Apply to this conversation in WhatsApp.')),
+  action('labels','Conversation labels','Set WhatsApp label IDs.',{labelIds:{type:'array',items:string,label:'Labels'}}),
+  action('clear','Clear WhatsApp messages','Clear messages from this account’s WhatsApp conversation. Retained WABP archive data is managed separately.',{},true),
+  action('delete','Delete WhatsApp conversation','Delete this account’s WhatsApp conversation. This does not dismantle a group or purge the WABP archive.',{},true),
+  ...[['react','React to message'],['forward','Forward message'],['star','Star message'],['unstar','Unstar message'],['info','Delivery information'],['reactions','Message reactions'],['delete-local','Delete message for this account'],['vote','Vote in poll'],['edit','Edit sent message'],['pin-message','Pin message'],['unpin-message','Unpin message'],['delete-everyone','Delete message for everyone']].map(([id,label]) => ({...action(`message:${id}`,label!,'Select a message from this conversation.',{messageId:{...string,label:'Message',required:true},...(id === 'edit' ? {text:{...string,label:'New text',required:true}} : {}),...(id === 'pin-message' ? {durationSeconds:{type:'number',label:'Pin duration in seconds',required:true}} : {}),...(id === 'react' ? {emoji:{...string,label:'Reaction'}} : {}),...(id === 'forward' ? {destinationChatId:{...string,label:'Destination chat',required:true}} : {}),...(id === 'vote' ? {options:{type:'array',items:string,label:'Poll choices'}} : {})},id === 'delete-local' || id === 'delete-everyone'),operation:{kind:'message',action:id}}))
+];

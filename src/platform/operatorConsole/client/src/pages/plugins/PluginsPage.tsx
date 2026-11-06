@@ -3,8 +3,8 @@ import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { PluginSideloadForm } from '../developer/PluginSideloadForm';
-import { Alert, App, Button, Card, Checkbox, Descriptions, Drawer, Form, Input, List, Select, Space, Tabs, Tag, Typography } from 'antd';
-import { CheckCircle2, Download, Plus, RefreshCw, Settings, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react';
+import { Alert, App, Button, Card, Checkbox, Collapse, Descriptions, Drawer, Empty, Form, Input, List, Select, Space, Tabs, Tag, Typography } from 'antd';
+import { CheckCircle2, ChevronLeft, Download, Package, Plus, RefreshCw, Search, Settings, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';
@@ -18,58 +18,67 @@ const TRUST_LEVELS = ['VERIFIED', 'LOCAL_DEV', 'UNSAFE'];
 
 export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'installed' }): ReactElement {
   const store = usePageData<PluginStoreResponse>('/api/v1/plugin-store', props.refreshKey, props.onAuthLost);
-  const [selectedPluginId, setSelectedPluginId] = useState('');
-  const [registriesOpen, setRegistriesOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [category, setCategory] = useState<string | undefined>();
   const [search, setSearch] = useSearchParams();
+  const selectedPluginId = search.get('plugin') ?? '';
+  const view = search.get('view') ?? 'installed';
   const sideload = asRecord(props.page.rendererOptions?.sideload);
   const sideloadQuery = stringValue(sideload.queryKey);
-  const sideloadOpen = Boolean(sideloadQuery && search.get(sideloadQuery) === '1');
-  const setSideloadOpen = (open: boolean) => {
+  const updateQuery = (values: Record<string, string | null>) => {
     const next = new URLSearchParams(search);
-    if (open) next.set(sideloadQuery, '1'); else next.delete(sideloadQuery);
-    setSearch(next, { replace: !open });
+    for (const [key,value] of Object.entries(values)) value === null ? next.delete(key) : next.set(key,value);
+    setSearch(next);
   };
+  return <AsyncBoundary state={store}>{data => {
+    const plugins = asArray(data.plugins).map(asRecord);
+    const filtered = plugins.filter(plugin => (view !== 'installed' || plugin.installed === true)
+      && (view !== 'updates' || plugin.updateAvailable === true)
+      && (!category || plugin.category === category)
+      && [plugin.name, plugin.description, plugin.pluginId, ...asArray(plugin.tags)].join(' ').toLowerCase().includes(query.toLowerCase()));
+    const categories = [...new Set(plugins.map(plugin => stringValue(plugin.category)).filter(Boolean))];
+    if (selectedPluginId) return <Space direction="vertical" size="large" className="full-width">
+      <Button icon={<ChevronLeft size={16} />} onClick={() => updateQuery({ plugin: null })}>Back to plugins</Button>
+      <PluginDetailPage pluginId={selectedPluginId} store={data} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onChanged={store.reload} workspacePages={props.manifest.modules.find(module => module.id === `plugin:${selectedPluginId}`)?.pages ?? []} runtimeBindingId={props.runtimeContext.selectedRuntimeBindingId} />
+    </Space>;
+    return <Space direction="vertical" size="large" className="full-width">
+      <Tabs activeKey={view} onChange={key => updateQuery({ view:key })} items={[
+        { key:'installed', label:`Installed (${plugins.filter(plugin => plugin.installed).length})` },
+        { key:'store', label:'WABS · Plugin store' },
+        { key:'updates', label:`Updates (${plugins.filter(plugin => plugin.updateAvailable).length})` },
+        { key:'sources', label:'Sources' }
+      ]} />
+      {view === 'sources' ? <RegistriesPanel data={data} onChanged={store.reload} /> : <>
+        {view === 'store' ? <div><Typography.Title level={2}>Find your bot’s next capability</Typography.Title><Typography.Paragraph type="secondary">Explore plugins, review what they can do, and choose where to enable them.</Typography.Paragraph></div> : null}
+        {data.runtimeActivation?.failed ? <Alert showIcon type="error" message="A plugin could not activate" description="Open runtime status below for details." /> : null}
+        <div className="plugin-store-toolbar">
+          <Input allowClear prefix={<Search size={16} />} aria-label="Search plugins" placeholder="Search plugins by name, purpose or ID" value={query} onChange={event => setQuery(event.target.value)} />
+          <Select aria-label="Plugin category" allowClear placeholder="All categories" value={category} onChange={setCategory} options={categories.map(value => ({value,label:value}))} style={{minWidth:160}} />
+          {sideloadQuery ? <Button icon={<Plus size={16} />} onClick={() => updateQuery({ [sideloadQuery]:'1' })}>Sideload</Button> : null}
+        </div>
+        {filtered.length ? <div className="plugin-store-grid">{filtered.map(plugin => {
+          const pluginId = stringValue(plugin.pluginId);
+          const settingsPage = props.manifest.modules.flatMap(module => module.pages).find(page => page.renderer === 'pluginSettings' && page.rendererOptions?.pluginId === pluginId);
+          const workspacePages = props.manifest.modules.find(module => module.id === `plugin:${pluginId}`)?.pages ?? [];
+          const target = settingsPage ?? workspacePages[0];
+          return <Card className="plugin-store-card" key={pluginId}>
+            <div className="plugin-store-identity"><PluginIcon plugin={plugin} /><div><Typography.Title level={4} style={{margin:0}}>{stringValue(plugin.name,pluginId)}</Typography.Title><Typography.Text type="secondary">{stringValue(asRecord(plugin.author).name, stringValue(plugin.category,'Plugin'))}</Typography.Text></div></div>
+            <Typography.Paragraph className="plugin-store-description" type="secondary">{stringValue(plugin.description)}</Typography.Paragraph>
+            <Space wrap>{plugin.installed ? <Tag color="green">Installed · {stringValue(plugin.installedVersion)}</Tag> : <Tag>{stringValue(plugin.latestCompatibleVersion, stringValue(plugin.latestVersion))}</Tag>}{plugin.updateAvailable ? <Tag color="gold">Update available</Tag> : null}{plugin.compatible === false ? <Tag color="red">Incompatible</Tag> : null}</Space>
+            <Space wrap><Button onClick={() => updateQuery({plugin:pluginId})}>View plugin</Button>{plugin.installed && target ? <Link to={`${target.path}?${new URLSearchParams({ ...(props.runtimeContext.selectedRuntimeBindingId ? {runtimeBindingId:props.runtimeContext.selectedRuntimeBindingId} : {}), ...(search.get('scopeId') ? {scopeId:search.get('scopeId')!} : {}) })}`}><Button type="primary">Open</Button></Link> : null}</Space>
+          </Card>;
+        })}</div> : <Empty description="No plugins match this view" />}
+      </>}
+      <Collapse items={[{key:'runtime', label:'Plugin runtime status', children:<PluginRuntimeActivationPanel summary={data.runtimeActivation} />}]} />
+      <Drawer title="Sideload plugin" open={Boolean(sideloadQuery && search.get(sideloadQuery) === '1')} onClose={() => updateQuery({[sideloadQuery]:null})} width={560} destroyOnClose>
+        <PluginSideloadForm apiPath={stringValue(sideload.apiPath)} onInstalled={() => { updateQuery({[sideloadQuery]:null}); store.reload(); }} />
+      </Drawer>
+    </Space>;
+  }}</AsyncBoundary>;
+}
 
-  return (
-    <AsyncBoundary state={store}>
-      {(data) => {
-        const plugins = asArray(data.plugins).map(asRecord);
-        const installed = plugins.filter((plugin) => plugin.installed === true);
-        const rows = props.mode === 'catalog' ? plugins : installed;
-        return (
-          <Space direction="vertical" size="large" className="full-width">
-            <PluginRuntimeActivationPanel summary={data.runtimeActivation} />
-            <Card
-              title={props.mode === 'catalog' ? 'Plugin Catalog' : 'Installed Plugins'}
-              extra={props.mode === 'catalog' ? <Space wrap><Button icon={<Settings size={15} />} onClick={() => setRegistriesOpen(true)}>Registries</Button>{sideloadQuery ? <Button icon={<Plus size={15} />} onClick={() => setSideloadOpen(true)}>{stringValue(sideload.label)}</Button> : null}</Space> : null}
-            >
-              <ResourceList
-                rows={rows}
-                preferredColumns={['pluginId', 'name', 'latestCompatibleVersion', 'installedVersion', 'installedTrustLevel', 'compatible', 'enabledScopeCount', 'updateAvailable']}
-                actions={(row) => <PluginRowActions plugin={asRecord(row)} onChanged={store.reload} runtimeBindingId={props.runtimeContext.selectedRuntimeBindingId} settingsPath={props.manifest.modules.flatMap(module => module.pages).find(page => page.renderer === 'pluginSettings' && page.rendererOptions?.pluginId === stringValue(asRecord(row).pluginId))?.path} scopeId={search.get('scopeId') ?? undefined} />}
-                onInspect={(row) => setSelectedPluginId(stringValue(asRecord(row).pluginId))}
-              />
-            </Card>
-            <Drawer title="Plugin Registries" open={registriesOpen} onClose={() => setRegistriesOpen(false)} width={760} destroyOnClose>
-              <RegistriesPanel data={data} onChanged={store.reload} />
-            </Drawer>
-            <Drawer title="Sideload plugin" open={sideloadOpen} onClose={() => setSideloadOpen(false)} width={560} destroyOnClose>
-              <PluginSideloadForm apiPath={stringValue(sideload.apiPath)} onInstalled={() => { setSideloadOpen(false); store.reload(); }} />
-            </Drawer>
-            <PluginDetailDrawer
-              pluginId={selectedPluginId}
-              open={Boolean(selectedPluginId)}
-              onClose={() => setSelectedPluginId('')}
-              store={data}
-              refreshKey={props.refreshKey}
-              onAuthLost={props.onAuthLost}
-              onChanged={store.reload}
-            />
-          </Space>
-        );
-      }}
-    </AsyncBoundary>
-  );
+function PluginIcon({plugin}:{plugin:JsonRecord}):ReactElement {
+  return <span className="plugin-store-icon">{plugin.iconUrl ? <img src={stringValue(plugin.iconUrl)} alt="" referrerPolicy="no-referrer" onError={event => { event.currentTarget.style.display='none'; }} /> : <Package size={26} />}</span>;
 }
 
 function PluginRuntimeActivationPanel(props: {
@@ -278,12 +287,16 @@ function PluginRegistryCard(props: { registry: JsonRecord; onChanged: () => void
   );
 }
 
-function PluginDetailDrawer(props: { pluginId: string; open: boolean; onClose: () => void; store: Record<string, unknown>; refreshKey: number; onAuthLost: () => void; onChanged: () => void }): ReactElement {
+function PluginDetailPage(props: { workspacePages: import('../../types').OperatorConsolePageDescriptor[]; runtimeBindingId:string; pluginId: string; store: Record<string, unknown>; refreshKey: number; onAuthLost: () => void; onChanged: () => void }): ReactElement {
   const detail = useOptionalPageData<Record<string, unknown>>(props.pluginId ? `/api/v1/plugin-store/${encodeURIComponent(props.pluginId)}` : null, props.refreshKey, props.onAuthLost);
   const storePlugin = pluginFromStore(props.store, props.pluginId);
   const title = stringValue(storePlugin.name ?? props.pluginId, 'Plugin');
   return (
-    <Drawer title={title} open={props.open} onClose={props.onClose} width={980}>
+    <section className="plugin-detail-page">
+      <div className="plugin-store-identity"><PluginIcon plugin={storePlugin} /><div><Typography.Title level={2}>{title}</Typography.Title><Typography.Paragraph>{stringValue(storePlugin.description)}</Typography.Paragraph></div></div>
+      <Space wrap>{props.workspacePages.map(page => <Link key={page.id} to={`${page.path}?${new URLSearchParams({runtimeBindingId:props.runtimeBindingId})}`}><Button>{page.title}</Button></Link>)}</Space>
+      <Space wrap>{['homepageUrl','docsUrl','changelogUrl','supportUrl'].filter(key => storePlugin[key]).map(key => <Typography.Link key={key} href={stringValue(storePlugin[key])} target="_blank" rel="noopener noreferrer">{({homepageUrl:'Website',docsUrl:'Documentation',changelogUrl:'Changelog',supportUrl:'Support'} as Record<string,string>)[key]}</Typography.Link>)}</Space>
+      <div className="plugin-store-screenshots">{asArray(storePlugin.screenshots).map(url => <img key={String(url)} src={String(url)} alt={`${title} preview`} referrerPolicy="no-referrer" />)}</div>
       <AsyncBoundary state={detail}>
         {(data) => {
           const plugin = { ...asRecord(data.plugin), ...pluginFromStore(props.store, props.pluginId) };
@@ -304,7 +317,7 @@ function PluginDetailDrawer(props: { pluginId: string; open: boolean; onClose: (
           );
         }}
       </AsyncBoundary>
-    </Drawer>
+    </section>
   );
 }
 
@@ -381,7 +394,7 @@ function PluginPackagePanel(props: { plugin: JsonRecord; detail: JsonRecord; onC
       <Card title="Package Actions">
         <Space direction="vertical" className="full-width">
           <Space wrap>
-            <Button icon={<Download size={15} />} disabled={props.plugin.installed === true} onClick={() => void run('/api/v1/plugins/install', { pluginId }, 'Plugin installed.')}>Install</Button>
+            <Button icon={<Download size={15} />} disabled={props.plugin.installed === true || props.plugin.compatible === false || Boolean(props.plugin.installBlockedReason)} onClick={() => void run('/api/v1/plugins/install', { pluginId }, 'Plugin installed.')}>Install</Button>
             <Button icon={<RefreshCw size={15} />} disabled={props.plugin.updateAvailable !== true} onClick={() => void run('/api/v1/plugins/update', { pluginId }, 'Plugin updated.')}>Update</Button>
             <Button icon={<CheckCircle2 size={15} />} onClick={() => void run('/api/v1/plugins/verify', { pluginId }, 'Plugin verified.')}>Verify</Button>
           </Space>

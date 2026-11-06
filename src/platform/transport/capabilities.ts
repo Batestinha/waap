@@ -7,6 +7,7 @@ export type TransportMethodName = {
 }[keyof TransportAdapter] & string;
 
 export const TRANSPORT_METHOD_NAMES = [
+  'operateContact', 'operateChat',
   'start',
   'stop',
   'requestPairingCode',
@@ -137,6 +138,7 @@ void TRANSPORT_METHOD_CLASSIFICATION_IS_EXHAUSTIVE;
 void TRANSPORT_METHOD_CLASSIFICATION_HAS_NO_OVERLAP;
 
 export const OPTIONAL_TRANSPORT_METHOD_NAMES = [
+  'operateContact', 'operateChat',
   'markMessageRead',
   'editMessage',
   'requestPairingCode',
@@ -166,6 +168,7 @@ export const TRANSPORT_LIFECYCLE_METHOD_NAMES = [
 ] as const satisfies readonly TransportMethodName[];
 
 export const WEB_FEATURE_TRANSPORT_METHOD_NAMES = [
+  'operateContact', 'operateChat',
   'start',
   'stop',
   'getPrivateProbeStatuses',

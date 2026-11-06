@@ -52,6 +52,7 @@ import type { GroupControlGovernorRuntime } from './groupControlGovernor';
 export const TRANSPORT_PROVIDER_STATUS_TIMEOUT_MS = 2_000;
 
 const PRIVATE_ADDRESS_FIRST_ARGUMENT_METHODS = new Set<TransportMethodName>([
+  'operateContact', 'operateChat',
   'sendText',
   'sendPoll',
   'sendMedia',

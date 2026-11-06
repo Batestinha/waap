@@ -1,3 +1,4 @@
+import { workspacePresentation } from './workspacePresentation';
 import type { FastifyInstance } from 'fastify';
 import type {
   OperatorConsoleConfig,
@@ -33,6 +34,7 @@ export class OperatorConsoleModuleRegistry {
       ...this.modules.map((module) => module.manifest),
       ...extraModules
     ]
+      .map(workspacePresentation)
       .sort((left, right) => left.navOrder - right.navOrder || left.title.localeCompare(right.title));
   }
 
@@ -50,7 +52,7 @@ export class OperatorConsoleModuleRegistry {
     return {
       generatedAt: new Date().toISOString(),
       product: {
-        name: 'WA Bot Operator Console',
+        name: 'WABP',
         version: '0.1.0'
       },
       frontend,
