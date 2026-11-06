@@ -39,7 +39,7 @@ export function ConversationsPage(props: RoutedPageProps) {
   const scopeList = useOptionalPageData<JsonRecord[]>(runtimeBindingId && (panel === 'scope' || dialog) ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
   const scopeOptions = asArray(scopeList.data).map(asRecord).map(scope => ({ value: stringValue(scope.id), label: stringValue(scope.name, stringValue(scope.id)), kind: stringValue(scope.kind) }));
   const nativeCatalog = useOptionalPageData<{ controls: Parameters<typeof GroupDetailWorkspace>[0]['nativeCatalogControls'] }>(runtimeBindingId && panel === 'whatsapp' && chatId.endsWith('@g.us') ? withQueryParams('/api/v1/whatsapp/native-controls', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
-  const selectedGroup = groups.data ? groupSelectionForChatId(groups.data, chatId) : null;
+  const selectedGroup = groups.data && chatId.endsWith('@g.us') ? groupSelectionForChatId(groups.data, chatId) : null;
   const contact = contacts.data?.rows.find(row => row.wid === chatId);
   const linkedScopes = selectedGroup?.group.scopes ?? [];
   const requestedScope = params.get('scopeId');
@@ -63,7 +63,7 @@ export function ConversationsPage(props: RoutedPageProps) {
   const entries = useMemo(() => {
     const archived: ConversationEntry[] = [...earlierChats, ...(history.data?.items ?? [])].map(chat => ({ ...chat, searchText: `${chat.title} ${chat.id}` }));
     const people: ConversationEntry[] = (contacts.data?.rows ?? []).filter(row => !stringValue(row.wid).endsWith('@g.us')).map(row => ({ id: stringValue(row.wid), title: stringValue(row.displayName, stringValue(row.phoneNumber, stringValue(row.wid))), kind: 'personal', messageCount: 0, lastMessageAt: null, searchText: [row.displayName, row.phoneNumber, row.wid, row.lid].join(' ') }));
-    const physical: ConversationEntry[] = (groups.data?.groups ?? []).map(group => {
+    const physical: ConversationEntry[] = (groups.data?.groups ?? []).filter(group => group.chatId.endsWith('@g.us')).map(group => {
       const parentId = group.communityMetadata?.linkedParentChatId;
       const parentName = groups.data?.groups.find(parent => parent.chatId === parentId)?.displayName;
       return { id: group.chatId, title: group.displayName || group.chatId, kind: group.communityMetadata?.isCommunity ? 'community' : 'group', parentId, parentName, retired: group.enrollmentStatus === 'LEFT', messageCount: 0, lastMessageAt: null, searchText: `${group.displayName} ${group.chatId} ${parentName ?? ''}` };

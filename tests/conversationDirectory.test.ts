@@ -10,9 +10,16 @@ describe('operator conversation directory', () => {
     ])).toEqual([entry('person', { title: 'Ana', searchText: 'person Ana +351123', messageCount: 25, lastMessageAt: '2026-11-06T20:00:00Z' })]);
   });
   it('keeps subgroup conversations separate while retaining their community context', () => {
-    const rows = conversationDirectory([[entry('one', { kind: 'group', parentId: 'community', parentName: 'Neighbours' }), entry('two', { kind: 'group', parentId: 'community', parentName: 'Neighbours' })]]);
-    expect(rows.map(row => row.id)).toEqual(['one', 'two']);
+    const rows = conversationDirectory([[entry('one@g.us', { kind: 'group', parentId: 'community', parentName: 'Neighbours' }), entry('two@g.us', { kind: 'group', parentId: 'community', parentName: 'Neighbours' })]]);
+    expect(rows.map(row => row.id)).toEqual(['one@g.us', 'two@g.us']);
     expect(rows.every(row => row.parentId === 'community')).toBe(true);
+  });
+  it('keeps a private chat private when a retained discovery row calls it a group', () => {
+    const id = '123@lid';
+    const rows = conversationDirectory([[entry(id, { title: 'Ana', messageCount: 12 })], [entry(id, { kind: 'group' })]]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ id, title: 'Ana', kind: 'personal', messageCount: 12 });
+    expect(conversationDirectory([[entry('community@g.us', { kind: 'community' })]])[0]?.kind).toBe('community');
   });
   it('sorts recent conversations before contacts without history and deduplicates paginated results', () => {
     const recent = entry('recent', { lastMessageAt: '2026-11-06T20:00:00Z' });
