@@ -1,9 +1,12 @@
+import type { LastMessagePreview } from "@topomare/archive-ui";
 export interface ConversationEntry {
   id: string;
   title: string;
   kind: 'personal' | 'group' | 'community';
   parentId?: string | undefined;
   parentName?: string | undefined;
+  avatarDataUrl?: string | undefined;
+  lastMessage?: LastMessagePreview | undefined;
   messageCount: number;
   lastMessageAt: string | null;
   retired?: boolean | undefined;
@@ -22,6 +25,8 @@ export function conversationDirectory(sources: ReadonlyArray<ReadonlyArray<Conve
       ...previous, ...item,
       title: item.title === item.id ? previous.title : item.title,
       messageCount: Math.max(previous.messageCount, item.messageCount),
+      avatarDataUrl: item.avatarDataUrl ?? previous.avatarDataUrl,
+      lastMessage: !item.lastMessage || (previous.lastMessage && previous.lastMessage.sentAt > item.lastMessage.sentAt) ? previous.lastMessage : item.lastMessage,
       lastMessageAt: [previous.lastMessageAt, item.lastMessageAt].filter((date): date is string => Boolean(date)).sort().at(-1) ?? null,
       searchText: `${previous.searchText} ${item.searchText}`
     } : item);
@@ -40,7 +45,7 @@ export function conversationSections(visible: ConversationEntry[], directory = v
     let section = roots.get(id);
     if (!section) {
       const entry = directory.find(candidate => candidate.id === id) ?? { ...item, id,
-        title: item.parentName ?? 'Community', kind: 'community' as const, parentId: undefined, parentName: undefined };
+        lastMessage: undefined, messageCount: 0, lastMessageAt: null, title: item.parentName ?? 'Community', kind: 'community' as const, parentId: undefined, parentName: undefined };
       section = { id, title: entry.title, entry, children: [], retiredChildren: [] }; roots.set(id, section);
     }
     if (item.parentId) (item.retired ? section.retiredChildren : section.children).push(item);

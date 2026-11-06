@@ -450,7 +450,10 @@ Manage capture from the live `chatArchive.policy` runtime setting: turn off auto
 CHAT_ARCHIVE_RETENTION_DAYS=90
 ```
 
-The operator archive and authenticated Chat Archive use the same dark browser
+The operator archive and authenticated Chat Archive share conversation previews
+(message count, latest sender, timestamp and excerpt), cached conversation photos,
+and a draggable, keyboard-accessible divider whose width is remembered per app.
+The operator archive and authenticated Chat Archive use the same themed browser
 from `@topomare/archive-ui`. Opening a conversation loads a bounded 50-message
 rich page, newest first at the top. First/Previous/Next and an oldest-first
 option work in both applications; switching order starts at page one. Operator

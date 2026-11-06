@@ -2939,7 +2939,21 @@ export class OperatorConsoleOperationsService {
     const page = remaining.slice(0, parsed.pageSize ?? 50);
     const last = page.at(-1);
     const hasNextPage = remaining.length > page.length;
-    return { schemaVersion: 1, items: page, pageInfo: { hasNextPage,
+    const previews = await archive.latestMessagePreviews({ ...dates, chatIds: page.map(item => item.id), includeExpired: false });
+    const byChat = new Map(previews.map(preview => [preview.chatId, preview]));
+    const avatarIds = [...new Set(page.flatMap(item => [item.id, chats.find(chat => chat.chatId === item.id)?.communityChatId ?? ''].filter(Boolean)))];
+    const avatars = await archive.conversationAvatarDataUrls(avatarIds);
+    const enriched = page.map(item => {
+      const preview = byChat.get(item.id);
+      const avatarDataUrl = avatars.get(item.id);
+      const parent = chats.find(chat => chat.chatId === item.id)?.communityChatId;
+      const enriched = { ...item, ...(avatarDataUrl ? { avatarDataUrl } : {}),
+        ...(parent ? { community: { id: parent, avatarDataUrl: avatars.get(parent) } } : {}) };
+      if (!preview) return enriched;
+      const { searchDocumentId: _id, chatId: _chatId, ...lastMessage } = preview;
+      return { ...enriched, lastMessage };
+    });
+    return { schemaVersion: 1, items: enriched, pageInfo: { hasNextPage,
       nextCursor: hasNextPage && last ? Buffer.from(JSON.stringify({ hash: fingerprint, id: last.id, t: last.lastMessageAt ?? '' })).toString('base64url') : null } };
   }
 

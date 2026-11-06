@@ -1,3 +1,4 @@
+import { ConversationAvatar, ConversationPreview, ConversationSplitPane, type LastMessagePreview } from "@topomare/archive-ui";
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Alert, App, Avatar, Button, Collapse, Dropdown, Empty, Input, List, Select, Space, Spin, Tag, Typography } from 'antd';
@@ -16,7 +17,7 @@ import { MessageComposer } from './MessageComposer';
 import { ProviderOperationsPanel } from './ProviderOperationsPanel';
 import { conversationSections, conversationDirectory, type ConversationEntry } from './conversationDirectory';
 
-interface ArchiveChats { items: Array<{ id: string; title: string; kind: 'group' | 'personal'; messageCount: number; lastMessageAt: string | null; retired: boolean }>; pageInfo: { hasNextPage: boolean; nextCursor: string | null } }
+interface ArchiveChats { items: Array<{ id: string; title: string; kind: 'group' | 'personal'; messageCount: number; lastMessage?: LastMessagePreview; avatarDataUrl?: string; community?: { id:string; avatarDataUrl?:string }; lastMessageAt: string | null; retired: boolean }>; pageInfo: { hasNextPage: boolean; nextCursor: string | null } }
 
 export function ConversationsPage(props: RoutedPageProps) {
   const { message, modal } = App.useApp();
@@ -66,7 +67,9 @@ export function ConversationsPage(props: RoutedPageProps) {
     const physical: ConversationEntry[] = (groups.data?.groups ?? []).filter(group => group.chatId.endsWith('@g.us')).map(group => {
       const parentId = group.communityMetadata?.linkedParentChatId;
       const parentName = groups.data?.groups.find(parent => parent.chatId === parentId)?.displayName;
-      return { id: group.chatId, title: group.displayName || group.chatId, kind: group.communityMetadata?.isCommunity ? 'community' : 'group', parentId, parentName, retired: group.enrollmentStatus === 'LEFT', messageCount: 0, lastMessageAt: null, searchText: `${group.displayName} ${group.chatId} ${parentName ?? ''}` };
+      const archived = [...earlierChats, ...(history.data?.items ?? [])];
+      const avatarDataUrl = archived.find(chat => chat.id === group.chatId)?.avatarDataUrl ?? archived.find(chat => chat.community?.id === group.chatId)?.community?.avatarDataUrl;
+      return { avatarDataUrl, id: group.chatId, title: group.displayName || group.chatId, kind: group.communityMetadata?.isCommunity ? 'community' : 'group', parentId, parentName, retired: group.enrollmentStatus === 'LEFT', messageCount: 0, lastMessageAt: null, searchText: `${group.displayName} ${group.chatId} ${parentName ?? ''}` };
     });
     return conversationDirectory([archived, people, physical]);
   }, [contacts.data, groups.data, history.data, earlierChats]);
@@ -107,11 +110,11 @@ export function ConversationsPage(props: RoutedPageProps) {
   const tabs = asArray(options.conversationPanels).map(asRecord).filter(item => asArray(item.targets).includes(selected?.kind));
   const filters = asArray(options.conversationFilters).map(asRecord);
   const renderConversation = (entry: ConversationEntry) => <button type="button" className={`conversation-row${entry.id === chatId ? ' selected' : ''}`} key={entry.id} aria-current={entry.id === chatId ? 'true' : undefined} onClick={() => select(entry.id)}>
-          <Avatar size={42} icon={entry.kind === 'community' ? <GitBranch size={21}/> : entry.kind === 'group' ? <Users size={21}/> : <User size={21}/>}/>
-          <span className="conversation-row-copy"><span className="conversation-row-heading"><strong>{entry.title}</strong>{entry.lastMessageAt ? <time>{new Date(entry.lastMessageAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}</time> : null}</span><span className="conversation-row-context">{entry.retired ? 'Past conversation' : entry.parentName ?? (entry.kind === 'community' ? 'Community' : entry.kind === 'group' ? 'Group' : 'Private conversation')}</span></span>
+          <ConversationAvatar size={42} src={entry.avatarDataUrl} kind={entry.kind} label={entry.title}/>
+          <span className="conversation-row-copy"><span className="conversation-row-heading"><strong>{entry.title}</strong></span>{entry.kind === 'community' ? <span className="conversation-row-context">Community</span> : <ConversationPreview count={entry.messageCount} lastMessage={entry.lastMessage} lastMessageAt={entry.lastMessageAt} />}</span>
         </button>;
 
-  return <div className={`conversation-workspace${selected ? ' has-conversation' : ''}`}>
+  return <ConversationSplitPane className={`conversation-workspace${selected ? ' has-conversation' : ''}`} initialWidth={310} storageKey="wabp-conversation-list-width">
     <aside className="conversation-rail" aria-label="Conversations">
       <header className="conversation-rail-header"><Typography.Title level={4}>Chats</Typography.Title><Space size={4}>
         <Button type="text" aria-label="Sync WhatsApp" title="Sync WhatsApp" icon={<RefreshCw size={18}/>} loading={syncing} onClick={() => void sync()}/>
@@ -135,7 +138,7 @@ export function ConversationsPage(props: RoutedPageProps) {
       {selected ? <>
         <header className="conversation-header">
           <Button className="conversation-back" type="text" aria-label="Back to conversations" icon={<ArrowLeft size={20}/>} onClick={() => setParams({ runtimeBindingId })}/>
-          <Avatar size={40} icon={selected.kind === 'personal' ? <User size={21}/> : <Users size={21}/>}/>
+          <ConversationAvatar size={40} src={selected.avatarDataUrl} kind={selected.kind} label={selected.title}/>
           <div className="conversation-title"><Typography.Text strong>{selected.title}</Typography.Text><Space size={4} wrap>
             {selected.parentId ? <Button type="link" size="small" onClick={() => select(selected.parentId!)}>{selected.parentName ?? 'Community'} <ChevronRight size={12}/></Button> : <Typography.Text type="secondary">{selected.kind === 'personal' ? 'Private conversation' : selected.kind === 'community' ? 'Community' : 'Group'}</Typography.Text>}
             {linkedScopes.map(scope => <Tag key={scope.id} onClick={() => selectPanel('scope')} className="conversation-scope-tag">{scope.name}</Tag>)}
@@ -169,5 +172,5 @@ export function ConversationsPage(props: RoutedPageProps) {
     <CreateGroupDrawer open={dialog === 'group'} runtimeBindingId={runtimeBindingId} scopes={scopeOptions} onClose={() => setDialog(null)} onCreated={() => { setDialog(null); reload(); }}/>
     <CreateCommunityDrawer open={dialog === 'community'} runtimeBindingId={runtimeBindingId} onClose={() => setDialog(null)} onCreated={() => { setDialog(null); reload(); }}/>
     <CreateCommunityChildGroupDrawer open={dialog === 'child'} parentCommunity={selectedGroup?.kind === 'community' ? selectedGroup.group : undefined} runtimeBindingId={runtimeBindingId} scopes={scopeOptions} onClose={() => setDialog(null)} onCreated={() => { setDialog(null); reload(); }}/>
-  </div>;
+  </ConversationSplitPane>;
 }

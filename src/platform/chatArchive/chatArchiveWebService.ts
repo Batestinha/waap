@@ -1,3 +1,4 @@
+import { publicMessageText } from './chatArchiveMessagePreview';
 import { createHash } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
@@ -39,7 +40,7 @@ export class ChatArchiveWebService {
   private readonly identityAddresses: IdentityAddressService;
   constructor(private readonly options: {
     db: PrismaClient;
-    archive: Pick<ChatArchiveService, 'getMessageDetail' | 'getMessageDetails' | 'getMediaDownload' | 'avatarDataUrlsForMessages'>;
+    archive: Pick<ChatArchiveService, 'getMessageDetail' | 'getMessageDetails' | 'getMediaDownload' | 'avatarDataUrlsForMessages' | 'messagePreviewsById' | 'conversationAvatarDataUrls'>;
     exporter: Pick<ChatArchiveExportService, 'exportAuthorizedMessages'>;
     whatsAppAccountId: string; runtimeBindingId: string; issuer: string; allowedScopeIds: readonly string[];
     now?: (() => Date) | undefined;
@@ -82,7 +83,7 @@ export class ChatArchiveWebService {
     trace.stage = 'archive';
     const windows = await this.windows(request.selection, grants, now);
     const base = await this.predicate(windows, now);
-    if (request.op === 'chats') return { kind: 'json', body: await this.chats(request, windows, base) };
+    if (request.op === 'chats') return { kind: 'json', body: await this.chats(request, windows, base, now, authorization) };
     const chat = await this.options.db.waChat.findFirst({ where: { id: request.chatId, runtimeBindingId: this.options.runtimeBindingId }, select: { id: true, chatId: true, context: true, displayName: true, group: { select: { displayName: true, enrollmentStatus: true } } } });
     if (!chat || !windows.some(window => window.chatId === chat.chatId) || (('scopeId' in request.selection) !== (chat.context === 'GROUP'))) throw notFound();
     const where: Prisma.WaMessageSearchDocumentWhereInput = { AND: [base, { chatId: chat.chatId }, ...filterPredicates(request)] };
@@ -300,7 +301,7 @@ export class ChatArchiveWebService {
     ] };
   }
 
-  private async chats(request: Extract<ChatArchiveWebRequest, { op: 'chats' }>, windows: Window[], base: Prisma.WaMessageSearchDocumentWhereInput) {
+  private async chats(request: Extract<ChatArchiveWebRequest, { op: 'chats' }>, windows: Window[], base: Prisma.WaMessageSearchDocumentWhereInput, now: Date, authorization?: ChatArchiveBackendAuthorization) {
     const records = await this.options.db.waChat.findMany({ where: { runtimeBindingId: this.options.runtimeBindingId, chatId: { in: [...new Set(windows.map(window => window.chatId))] }, context: 'scopeId' in request.selection ? 'GROUP' : 'PRIVATE' }, select: { id: true, chatId: true, context: true, displayName: true, group: { select: { displayName: true, enrollmentStatus: true, communityMetadata: { select: { linkedParentChatId: true, isCommunity: true } } } } } });
     const candidates = records.filter(chat => !request.chatId || chat.id === request.chatId).map(chat => ({ chat, ...chatMetadata(chat, windows) })).filter(item => !request.status || request.status === 'all' || item.retired === (request.status === 'retired'));
     // Only communities referenced by already-authorized chats contribute labels.
@@ -329,7 +330,32 @@ export class ChatArchiveWebService {
     const cursor = decodeCursor(request);
     const remaining = cursor ? items.filter(item => (item.lastMessageAt ?? '') < cursor.t || ((item.lastMessageAt ?? '') === cursor.t && item.id < cursor.id)) : items;
     const page = remaining.slice(0, request.pageSize ?? 50);
-    return { schemaVersion: 1 as const, items: page, pageInfo: pageInfo(request, page.at(-1)?.id, page.at(-1)?.lastMessageAt ?? undefined, remaining.length > page.length) };
+    // Select one indexed row per visible chat; never load full histories for the list.
+    const ids: string[] = [];
+    for (let offset = 0; offset < page.length; offset += 8) {
+      const rows = await Promise.all(page.slice(offset, offset + 8).map(item => this.options.db.waMessageSearchDocument.findFirst({
+        where: { AND: [base, ...filterPredicates({ since: request.since, until: request.until }), { chatId: records.find(record => record.id === item.id)!.chatId }] },
+        orderBy: [{ timestamp: 'desc' }, { id: 'desc' }], select: { id: true }
+      })));
+      ids.push(...rows.flatMap(row => row ? [row.id] : []));
+    }
+    const previews = await this.options.archive.messagePreviewsById({ searchDocumentIds: ids, now });
+    const previewsByChat = new Map(previews.map(preview => [preview.chatId, preview]));
+    const avatarIds = [...new Set(page.flatMap(item => { const record = records.find(record => record.id === item.id)!; return [record.chatId, parentFor(record) ?? ''].filter(Boolean); }))];
+    const avatars = await this.options.archive.conversationAvatarDataUrls(avatarIds);
+    const enriched = page.map(item => {
+      const preview = previewsByChat.get(records.find(record => record.id === item.id)!.chatId);
+      const record = records.find(record => record.id === item.id)!;
+      const avatarDataUrl = avatars.get(record.chatId);
+      const parentAvatar = avatars.get(parentFor(record) ?? '');
+      const enriched = { ...item, ...(avatarDataUrl ? { avatarDataUrl } : {}),
+        ...(item.community && parentAvatar ? { community: { ...item.community, avatarDataUrl: parentAvatar } } : {}) };
+      if (!preview) return enriched;
+      const { searchDocumentId: _id, chatId: _chatId, ...lastMessage } = preview;
+      return { ...enriched, lastMessage };
+    });
+    await this.assertStillAuthorized(request, windows, authorization);
+    return { schemaVersion: 1 as const, items: enriched, pageInfo: pageInfo(request, page.at(-1)?.id, page.at(-1)?.lastMessageAt ?? undefined, remaining.length > page.length) };
   }
 
   private async messages(request: Extract<ChatArchiveWebRequest, { op: 'messages' | 'view' }>, chat: SelectedChat, windows: Window[], where: Prisma.WaMessageSearchDocumentWhereInput, now: Date, viewerIdentityIds: readonly string[], authorization?: ChatArchiveBackendAuthorization) {
@@ -582,23 +608,6 @@ function authorName(detail: ChatArchiveSearchResult): string { return detail.aut
 function publicIdentity(identity: ChatArchiveAuthorIdentity | undefined, fallbackName: string, identityId: string): ChatArchiveAuthorIdentity {
   return { identityId: identity?.identityId || identityId,
     displayName: identity?.displayName?.trim() || fallbackName, wids: [], lids: [], aliases: [] };
-}
-function publicMessageText(body: string, mentions: readonly ChatArchiveMention[]): string {
-  const characters = Array.from(body);
-  const ordered = [...mentions].sort((left, right) => (right.start ?? -1) - (left.start ?? -1));
-  const unresolved: ChatArchiveMention[] = [];
-  for (const mention of ordered) {
-    const label = `@${mention.identity?.displayName?.trim() || 'Unknown participant'}`;
-    if (mention.start !== null && mention.start !== undefined && mention.length !== null && mention.length !== undefined
-      && mention.start >= 0 && mention.start + mention.length <= characters.length) {
-      characters.splice(mention.start, mention.length, ...Array.from(label));
-    } else unresolved.push(mention);
-  }
-  let rendered = characters.join('');
-  for (const mention of unresolved) {
-    if (mention.token) rendered = rendered.split(mention.token).join(`@${mention.identity?.displayName?.trim() || 'Unknown participant'}`);
-  }
-  return rendered;
 }
 const cursorSchema = z.object({ v: z.union([z.literal(1), z.literal(2), z.literal(3)]), d: z.enum(['forward', 'backward']).optional(), asOf: z.string().datetime().optional(), hash: z.string(), id: z.string().min(1).max(160), t: z.string().datetime() }).strict();
 function filterHash(request: ChatArchiveWebRequest, legacy = false) {

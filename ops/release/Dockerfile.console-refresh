@@ -1,0 +1,27 @@
+# Recompile console/server changes against a verified retained application image.
+# Use only when native binaries, Prisma schema/client and non-archive dependencies match.
+ARG WABP_BASE_IMAGE
+FROM ${WABP_BASE_IMAGE} AS compiler
+USER 0:0
+WORKDIR /app
+COPY package.json package-lock.json tsconfig.json tsconfig.build.json tsconfig.operator-console.json vite.operator-console.config.ts ./
+COPY vendor/topomare vendor/topomare
+ARG WABP_ARCHIVE_UI_ARCHIVE
+RUN rm -rf node_modules/@topomare/archive-ui && mkdir -p node_modules/@topomare/archive-ui \
+    && tar -xzf "${WABP_ARCHIVE_UI_ARCHIVE}" -C node_modules/@topomare/archive-ui --strip-components=1
+COPY src src
+COPY packages packages
+COPY README.md ./
+RUN NODE_OPTIONS=--max-old-space-size=2048 npm run operator-console:build \
+    && NODE_OPTIONS=--max-old-space-size=3072 ./node_modules/.bin/tsc -p tsconfig.build.json \
+    && node scripts/check-plugin-bundle.mjs --image
+FROM ${WABP_BASE_IMAGE}
+ARG WABP_SOURCE_COMMIT
+ARG WABP_SOURCE_TREE
+ARG WABP_RECIPE_SHA256
+LABEL org.opencontainers.image.revision=${WABP_SOURCE_COMMIT} de.topomare.source.tree=${WABP_SOURCE_TREE} de.topomare.build.recipe-sha256=${WABP_RECIPE_SHA256}
+COPY --from=compiler --chown=62003:62003 /app/dist /app/dist
+COPY --from=compiler --chown=62003:62003 /app/src /app/src
+COPY --from=compiler --chown=62003:62003 /app/node_modules/@topomare/archive-ui /app/node_modules/@topomare/archive-ui
+COPY --from=compiler --chown=62003:62003 /app/vendor/topomare /app/vendor/topomare
+COPY --from=compiler --chown=62003:62003 /app/package.json /app/package-lock.json /app/README.md /app/
