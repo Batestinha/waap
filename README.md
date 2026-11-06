@@ -642,15 +642,18 @@ The message list has its own scroll region beside the editor on desktop and tabl
 
 ### Operator workspaces
 
-The console opens on Accounts. Its primary navigation is Accounts, WhatsApp,
+The console opens on WhatsApp conversations. Its primary navigation is Accounts, WhatsApp,
 Plugins, Settings and Operations. Existing console URLs remain valid. Select a
 bot in the header before using account-specific workflows; changing bots clears
 conversation and scope selection.
 
-WhatsApp contains conversation history and manual messaging, contacts, the
-community/group hierarchy, and shared settings (configuration scopes). Contact
+WhatsApp uses one conversation workspace: chats and contacts on the left, history
+and a composer on the right. Each conversation opens its WhatsApp settings and
+scope settings in place, without losing the conversation list or its draft.
+Communities open their subgroup conversations; inherited scope settings clearly
+identify the community and the other conversations affected by a change. Contact
 address books are account-specific; legacy global contact snapshots are retained
-as historical provenance and are not copied into every account. Use Sync contacts
+as historical provenance and are not copied into every account. Use Sync WhatsApp
 to populate an account's directory. Manual bot-access grants preserve derived
 roles and ownership.
 

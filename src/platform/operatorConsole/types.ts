@@ -815,6 +815,7 @@ export type OperatorConsolePageRenderer =
   | 'scopes'
   | 'pluginCatalog'
   | 'contacts'
+  | 'conversations'
   | 'permissions'
   | 'language'
   | 'chatArchive'

@@ -15,7 +15,7 @@ import type { ControlSchemaMetadata, ControlUiHint } from '../../types';
 import { LatestRequestController } from './latestRequest';
 import { memberDisplayName, memberOptionPathsForNativeControl, memberOptionsForNativeControl, type WidSelectOption } from './memberOptions';
 
-type GroupKind = 'community' | 'announcement' | 'child' | 'standalone' | 'orphan';
+export type GroupKind = 'community' | 'announcement' | 'child' | 'standalone' | 'orphan';
 type GroupInventoryView = 'current' | 'managed' | 'discovered' | 'ignored' | 'left' | 'all';
 
 interface GroupBindingOption {
@@ -26,7 +26,7 @@ interface GroupBindingOption {
   label: string;
 }
 
-interface GroupSummary {
+export interface GroupSummary {
   id: string;
   chatId: string;
   displayName: string;
@@ -66,7 +66,7 @@ interface CommunityNode {
   childGroups: GroupSummary[];
 }
 
-interface GroupTreeState {
+export interface GroupTreeState {
   ok: boolean;
   groups: GroupSummary[];
   communities: CommunityNode[];
@@ -1214,7 +1214,8 @@ function widOptionsForNativeControl(control: NativeControlDescriptor, live: Live
   return memberOptionsForNativeControl(control, live, draft, path);
 }
 
-function GroupDetailWorkspace(props: {
+export function GroupDetailWorkspace(props: {
+  embedded?: boolean;
   conversationPath?: string | undefined;
   selected: { group: GroupSummary; kind: GroupKind } | null;
   runtimeBindingId?: string | undefined;
@@ -1311,6 +1312,7 @@ function GroupDetailWorkspace(props: {
           {props.conversationPath && props.selected?.kind !== 'community' ? <Button href={`${props.conversationPath}?${new URLSearchParams({runtimeBindingId:props.runtimeBindingId ?? '',chatId:group.chatId})}`}>Open conversation & archive</Button> : null}
           <LiveDetailFeedback live={live} loading={loading} onRetry={loadLive} />
           <Tabs
+            defaultActiveKey={props.embedded ? 'settings' : 'overview'}
             items={[
               {
                 key: 'overview',
@@ -1352,7 +1354,7 @@ function GroupDetailWorkspace(props: {
                 label: 'Danger Zone',
                 children: <DangerTab group={group} kind={props.selected?.kind ?? 'standalone'} runtimeBindingId={props.runtimeBindingId} live={live} nativeCatalogControls={props.nativeCatalogControls} modal={props.modal} run={run} />
               }
-            ]}
+            ].filter(tab => !props.embedded || !['overview', 'scopes'].includes(tab.key))}
           />
         </WorkspaceStack>
       ) : null}
@@ -1607,7 +1609,6 @@ function SettingsTab(props: {
 }): ReactElement {
   return (
     <Space direction="vertical" size="middle" className="full-width">
-      <Alert type="info" showIcon message="Controls are shown according to the selected chat type, live bot role, runtime capabilities, and experimental feature support." />
       <NativeControlsPanel
         chatId={props.group.chatId}
         runtimeBindingId={props.runtimeBindingId}
@@ -1618,9 +1619,7 @@ function SettingsTab(props: {
         modal={props.modal}
         run={props.run}
       />
-      <Card title="Current Live Settings">
-        <ResourceView value={props.live?.metadata ?? {}} />
-      </Card>
+      <Collapse items={[{key:'details',label:'WhatsApp details',children:<ResourceView value={props.live?.metadata ?? {}}/>}]}/>
     </Space>
   );
 }
@@ -1659,7 +1658,7 @@ function CommunityLinksTab(props: {
   );
 }
 
-function ScopesTab(props: {
+export function ScopesTab(props: {
   group: GroupSummary;
   scopes: ScopeOption[];
   runtimeBindingId?: string | undefined;
@@ -1772,7 +1771,7 @@ function DangerTab(props: {
   );
 }
 
-function CreateGroupDrawer(props: {
+export function CreateGroupDrawer(props: {
   open: boolean;
   scopes: Array<{ value: string; label: string }>;
   runtimeBindingId?: string | undefined;
@@ -1815,7 +1814,7 @@ function CreateGroupDrawer(props: {
   );
 }
 
-function CreateCommunityChildGroupDrawer(props: {
+export function CreateCommunityChildGroupDrawer(props: {
   open: boolean;
   parentCommunity?: GroupSummary | undefined;
   scopes: Array<{ value: string; label: string }>;
@@ -1960,7 +1959,7 @@ function uniqueCommunityMemberOptions(live: LiveDetail | null): Array<{
   return [...byIdentity.values()].sort((left, right) => left.label.localeCompare(right.label));
 }
 
-function CreateCommunityDrawer(props: {
+export function CreateCommunityDrawer(props: {
   open: boolean;
   runtimeBindingId?: string | undefined;
   onClose: () => void;
@@ -2015,7 +2014,7 @@ function flattenScopeOptions(nodes: ScopeNode[]): ScopeOption[] {
   return options.sort((left, right) => left.label.localeCompare(right.label));
 }
 
-function groupSelectionForChatId(tree: GroupTreeState, chatId: string): { group: GroupSummary; kind: GroupKind } | null {
+export function groupSelectionForChatId(tree: GroupTreeState, chatId: string): { group: GroupSummary; kind: GroupKind } | null {
   for (const node of tree.communities) {
     if (node.community.chatId === chatId) {
       return { group: node.community, kind: 'community' };

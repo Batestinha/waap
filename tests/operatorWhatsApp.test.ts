@@ -62,12 +62,12 @@ describe('operator WhatsApp boundaries',() => {
     await expect(service.enqueue({dedupeKey:'key',chatId:'contact@s.whatsapp.net',payload})).rejects.toThrow('different content');
     expect(wake).not.toHaveBeenCalled();
   });
-  it('keeps the five workspaces and one account landing page while retaining all original routes',() => {
+  it('keeps the five workspaces and one conversation landing page while retaining all original routes',() => {
     const modules=createDefaultOperatorConsoleModules();
     const original=modules.flatMap(module => module.manifest.pages);
     const pages=modules.map(module => workspacePresentation(module.manifest)).flatMap(module => module.pages);
     expect(new Set(pages.map(page=>page.workspace?.id))).toEqual(new Set(['accounts','whatsapp','plugins','settings','operations']));
-    expect(pages.filter(page=>page.defaultPage).map(page=>page.id)).toEqual(['whatsapp-accounts-providers']);
+    expect(pages.filter(page=>page.defaultPage).map(page=>page.id)).toEqual(['chat-archive']);
     for(const page of original)expect(pages.find(candidate=>candidate.id === page.id)?.path).toBe(page.path);
     expect(pages.some(page=>page.navParentId)).toBe(false);
   });

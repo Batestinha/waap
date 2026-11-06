@@ -1,4 +1,5 @@
 import { pluginSettingsPath } from '../../../../pluginSettingsLayout';
+import { PluginConfigEditor } from '../plugins/PluginConfigEditor';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { CHAT_ARCHIVE_NOTICE_TEMPLATE_DEFINITION } from '../../../../../chatArchive/chatArchiveNoticeTemplate';
 import { ValueTemplateBuilder } from '../../components/ValueTemplateBuilder';
@@ -618,7 +619,8 @@ function formatScopeDeleteBlockers(blockers: JsonRecord): string {
     .join(', ');
 }
 
-function ScopeDetail(props: {
+export function ScopeDetail(props: {
+  inlinePlugins?: boolean;
   scope: JsonRecord;
   actions: OperatorConsoleActionDescriptor[];
   runAction: ReturnType<typeof useOperatorActionRunner>['runAction'];
@@ -648,7 +650,7 @@ function ScopeDetail(props: {
   return <Space direction="vertical" size="large" className="full-width">
     <ScopeSummaryPanel scope={props.scope} />
     <Tabs activeKey={activeDrawer} onChange={key => setActiveDrawer(key as ScopeConfigDrawer)} items={[
-      { key:'plugins', label:'Plugins', children:<AsyncBoundary state={pluginStore}>{data => <ScopePluginPanel scope={props.scope} pluginStore={asRecord(data)} actions={props.actions} runAction={props.runAction} refreshKey={props.refreshKey} runtimeBindingId={props.runtimeBindingId} onAuthLost={props.onAuthLost} onChanged={props.onChanged} />}</AsyncBoundary> },
+      { key:'plugins', label:'Plugins', children:<AsyncBoundary state={pluginStore}>{data => <ScopePluginPanel inline={props.inlinePlugins} scope={props.scope} pluginStore={asRecord(data)} actions={props.actions} runAction={props.runAction} refreshKey={props.refreshKey} runtimeBindingId={props.runtimeBindingId} onAuthLost={props.onAuthLost} onChanged={props.onChanged} />}</AsyncBoundary> },
       { key:'roles', label:'Bot access', children:<AsyncBoundary state={permissions}>{data => <ScopeRolesPanel scope={props.scope} roles={roleNames(asRecord(data))} runAction={props.runAction} />}</AsyncBoundary> },
       { key:'language', label:'Language', children:<AsyncBoundary state={language}>{data => <ScopeLanguagePanel scope={props.scope} languageData={asRecord(data)} runAction={props.runAction} />}</AsyncBoundary> },
       { key:'archive', label:'Archive policy', children:<AsyncBoundary state={archivePolicy}>{data => <ScopeArchivePanel scope={props.scope} policy={asRecord(asRecord(data).policy ?? data)} runtimeBindingId={props.runtimeBindingId} onChanged={props.onChanged} />}</AsyncBoundary> }
@@ -731,8 +733,9 @@ function ScopeConfigMenu(props: {
   );
 }
 
-function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; actions: OperatorConsoleActionDescriptor[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; refreshKey: number; runtimeBindingId: string; onAuthLost: () => void; onChanged: () => void }): ReactElement {
+function ScopePluginPanel(props: { inline?: boolean | undefined; scope: JsonRecord; pluginStore: JsonRecord; actions: OperatorConsoleActionDescriptor[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; refreshKey: number; runtimeBindingId: string; onAuthLost: () => void; onChanged: () => void }): ReactElement {
   const [query, setQuery] = useState('');
+  const [editingPlugin, setEditingPlugin] = useState<string | null>(null);
   const pluginRows = installedPlugins(props.pluginStore);
   const instances = asArray(props.scope.pluginInstances).map(asRecord);
   const scopeId = stringValue(props.scope.id);
@@ -746,6 +749,10 @@ function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; a
     : pluginRows;
   return (
     <Space direction="vertical" size="middle" className="full-width">
+      {props.inline && editingPlugin ? <>
+        <Button onClick={() => setEditingPlugin(null)}>Back to scope plugins</Button>
+        <InlineScopePluginSettings {...props} pluginId={editingPlugin} scopeId={scopeId} />
+      </> : <>
       {pluginRows.length >= 8 ? (
         <Input.Search
           allowClear
@@ -780,7 +787,7 @@ function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; a
                 <Button danger disabled={!enabled || !scopeId || !pluginId} onClick={() => void props.runAction({ actionId: 'plugin.disable', body: { pluginId, scopeId }, confirm: true, confirmTitle: 'Disable plugin for scope', confirmContent: `Disable ${pluginId} for ${scopeId}?`, successMessage: 'Plugin disabled for scope.' })}>Disable</Button>
                 {quotaRows.length ? <PluginQuotaUsageDrawer pluginId={pluginId} scopeId={scopeId} rows={quotaRows} /> : null}
                 {instance ? (
-                  <PluginSettingsLink
+                  props.inline ? <Button icon={<Settings size={15}/>} onClick={() => setEditingPlugin(pluginId)}>Configure</Button> : <PluginSettingsLink
                     pluginId={pluginId}
                     pluginName={pluginName}
                     scopeId={scopeId}
@@ -800,8 +807,15 @@ function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; a
       </div>
       {!pluginRows.length ? <Typography.Text type="secondary">No downloaded plugins are available.</Typography.Text> : null}
       {pluginRows.length && !visiblePluginRows.length ? <Typography.Text type="secondary">No matching plugins.</Typography.Text> : null}
+      </>}
     </Space>
   );
+}
+
+function InlineScopePluginSettings(props: { pluginId: string; scopeId: string; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void; actions: OperatorConsoleActionDescriptor[] }): ReactElement {
+  const controls = useOptionalPageData<{ controls: ControlValueResponse[]; locale?: string }>(withQueryParams('/api/v1/operator-console/controls', { runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId, pluginId: props.pluginId }), props.refreshKey, props.onAuthLost);
+  const actions = useOperatorActionRunner(undefined, props.runtimeBindingId);
+  return <AsyncBoundary state={controls}>{data => <PluginConfigEditor key={`${props.pluginId}:${props.scopeId}`} {...props} communityLocale={data.locale ?? 'en'} controls={data.controls} runAction={actions.runAction} reloadControls={controls.reload} onChanged={() => {}} />}</AsyncBoundary>;
 }
 
 function PluginQuotaUsageDrawer(props: { pluginId: string; scopeId: string; rows: JsonRecord[] }): ReactElement {

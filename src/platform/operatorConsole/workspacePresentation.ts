@@ -9,10 +9,10 @@ const workspaces = {
 } satisfies Record<string, OperatorConsoleNavGroup>;
 
 const pages: Record<string, { workspace: keyof typeof workspaces; label: string; order: number; home?: boolean }> = {
-  'whatsapp-accounts-providers': { workspace: 'accounts', label: 'Connections', order: 1, home: true },
+  'whatsapp-accounts-providers': { workspace: 'accounts', label: 'Connections', order: 1 },
   'container-runtime': { workspace: 'accounts', label: 'Runtime', order: 2 },
   'whatsapp-web': { workspace: 'accounts', label: 'WhatsApp Web', order: 3 },
-  'chat-archive': { workspace: 'whatsapp', label: 'Chats', order: 10 },
+  'chat-archive': { workspace: 'whatsapp', label: 'Chats', order: 10, home: true },
   'access-permissions': { workspace: 'whatsapp', label: 'Contacts & bot access', order: 11 },
   groups: { workspace: 'whatsapp', label: 'Groups & communities', order: 12 },
   scopes: { workspace: 'whatsapp', label: 'Shared settings', order: 13 },
@@ -35,15 +35,20 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
       order: presentation.order, defaultPage: presentation.home ?? false,
       ...(page.id === 'operator-notifications' ? { title: 'Attention', description: 'Unresolved problems and the next action for each affected account, chat or plugin.' } : {}),
       ...(page.id === 'operator-overview' ? { title: 'Diagnostics' } : {}),
-      ...(page.id === 'access-permissions' ? { renderer:'contacts',title:'Contacts',description:'This account’s saved contacts, conversations and access to bot features.' } : {}),
+      ...(['access-permissions','groups','scopes'].includes(page.id) ? { navHidden: true } : {}),
       ...(page.id === 'scopes' ? { title: 'Shared settings', description: 'Share plugin settings, access, language and archive policy across named scopes.' } : {}),
       ...(page.id === 'whatsapp-accounts-providers' ? { title: 'Accounts' } : {}),
-      ...(page.id === 'chat-archive' ? {title:'Chats',description:'Read conversation history and send messages as the selected WhatsApp account.'} : {}),
+      ...(page.id === 'chat-archive' ? {renderer:'conversations',title:'WhatsApp',description:'Conversations, WhatsApp settings and shared scope settings.',rendererOptions:{...page.rendererOptions,conversationFilters:[{id:'all',label:'All'},{id:'personal',label:'Private'},{id:'group',label:'Groups'},{id:'community',label:'Communities'}],conversationPanels:[{id:'chat',label:'Chat',targets:['personal','group','community']},{id:'whatsapp',label:'WhatsApp settings',targets:['personal','group','community']},{id:'scope',label:'Scope settings',targets:['group','community']}]}} : {}),
       ...(page.id === 'plugin-catalog' ? { title: 'Plugins' } : {})
     } satisfies OperatorConsolePageDescriptor;
   });
   const archive=presented.find(page => page.id === 'chat-archive');
-  if(archive)presented.push({...archive,id:'archive-settings',title:'Archive settings',navLabel:'Archive policy',path:'/settings/archive',routeAliases:[],workspace:workspaces.settings,order:33,rendererOptions:{...archive.rendererOptions,management:true}});
+  if(archive) for (const page of presented) if(['access-permissions','groups','scopes'].includes(page.id)) {
+    page.renderer='conversations'; page.title='WhatsApp'; page.rendererOptions=archive.rendererOptions; page.refreshIntervalMs=archive.refreshIntervalMs;
+  }
+  if(archive)presented.push({...archive,id:'archive-settings',title:'Archive settings',navLabel:'Archive policy',path:'/settings/archive',routeAliases:[],workspace:workspaces.settings,order:33,defaultPage:false,renderer:'chatArchive',rendererOptions:{...archive.rendererOptions,management:true}});
+  const access=presented.find(page => page.id === 'access-permissions');
+  if(access)presented.push({...access,id:'access-administration',title:'Bot access administration',navLabel:'Bot access',path:'/settings/access',routeAliases:[],workspace:workspaces.settings,navHidden:false,defaultPage:false,renderer:'permissions',order:34});
   const overview=presented.find(page => page.id === 'operator-overview');
   if(overview)presented.push({...overview,id:'operator-activity',title:'Activity',navLabel:'Activity',path:'/operations/activity',routeAliases:[],renderer:'workbench',order:40.5,rendererOptions:{sections:[{kind:'list',title:'Recent operator activity',valuePath:'recentActivity',preferredColumns:['action','actorLabel','targetLabel','createdAt']}]}});
   return {...module,pages:presented};
