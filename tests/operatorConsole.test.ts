@@ -233,6 +233,7 @@ describe('operator console', () => {
       'scopes',
       'groups',
       'access-permissions',
+      'access-administration',
       'plugin-catalog',
     ]);
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'operator-overview')).toMatchObject({
