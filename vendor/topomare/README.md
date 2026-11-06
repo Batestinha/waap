@@ -23,9 +23,9 @@ provenance entry, dependency path, and contract tests.
 
 ## Shared archive browser
 
-Current: `topomare-archive-ui-0.1.10.899edae9f281.tgz`, built without source changes from Platform
-commit `878e336106601cb17ea4a1b1e82990fa0575328e`.
-SHA-256: `899edae9f28179096c94aabf80b0850b17622cf464515479272a087d0796bdb3`.
+Current: `topomare-archive-ui-0.1.11.3d9cd44f9347.tgz`, built without source changes from Platform
+commit `ffaed5aa181e78a2091648385ecf8f22c1a624db`.
+SHA-256: `3d9cd44f93479798bc55edbd756a1f72bc06ff6ce81fcb4269ce63a33ef6702b`.
 The shared reader supplies message previews, cached conversation photos, and
 persisted pointer/keyboard resizing as well as community and retired nesting.
 

@@ -81,7 +81,7 @@
     "@refinedev/antd": "^6.0.3",
     "@refinedev/core": "^5.0.12",
     "@refinedev/react-router": "^2.0.4",
-    "@topomare/archive-ui": "file:vendor/topomare/topomare-archive-ui-0.1.10.899edae9f281.tgz",
+    "@topomare/archive-ui": "file:vendor/topomare/topomare-archive-ui-0.1.11.3d9cd44f9347.tgz",
     "@topomare/contracts": "file:vendor/topomare/topomare-contracts-0.1.0-wabp.e6616d6.tgz",
     "@wabp/plugin-module-loader": "file:packages/plugin-module-loader",
     "@whiskeysockets/baileys": "file:vendor/baileys/whiskeysockets-baileys-7.0.0-rc13.tgz",
