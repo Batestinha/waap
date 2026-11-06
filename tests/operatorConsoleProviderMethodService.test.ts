@@ -79,7 +79,7 @@ describe('OperatorConsoleProviderMethodService', () => {
     await expect(service.policy('account-a')).resolves.toEqual({
       whatsAppAccountId: 'account-a',
       policies: [],
-      ownership: [{
+      ownership: [{methodName:'getGroupMembershipRequests',ownerProviderId:'whatsmeow'},{methodName:'joinGroupByInvite',ownerProviderId:'whatsmeow'},{
         methodName: 'markMessageRead',
         ownerProviderId: 'whatsmeow'
       }, {

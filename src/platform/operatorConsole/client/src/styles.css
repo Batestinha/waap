@@ -164,7 +164,7 @@ select {
 }
 
 .operator-header-main {
-  flex: 1 1 360px;
+  flex: 1 1 240px;
   max-width: none;
 }
 
@@ -255,8 +255,8 @@ select {
 }
 
 .operator-runtime-select {
-  width: min(420px, 34vw);
-  min-width: 260px;
+  width: min(280px, 22vw);
+  min-width: 180px;
 }
 
 .top-context-title {
@@ -2661,3 +2661,30 @@ select {
 .plugin-store-description { flex:1; min-height:44px; }
 .plugin-store-screenshots { display:flex; overflow:auto; gap:16px; }
 .plugin-store-screenshots img { max-width:420px; max-height:280px; border-radius:10px; }
+
+/* The operator conversation has a composer below the shared archive reader. */
+.operator-content .topomare-archive {
+  --archive-111b21: #101b17;
+  --archive-202c33: #16231e;
+  --archive-34434b: #30493f;
+  --archive-00a884: #58c59d;
+}
+.operator-content .topomare-archive .archive-layout { max-height: 52dvh; }
+.operator-content .ant-btn-primary .ant-typography { color: #0d1512; }
+.operator-content .ant-btn-primary .ant-typography-secondary { color: #244b3b; }
+@media (max-width: 760px) {
+  html.topomare-archive-reader-open:has(.operator-shell),
+  html.topomare-archive-reader-open:has(.operator-shell) body {
+    overflow: auto;
+    overscroll-behavior: auto;
+  }
+  .operator-content .topomare-archive .archive-layout.archive-reading {
+    position: relative;
+    inset: auto;
+    z-index: auto;
+    height: 50dvh;
+    min-height: 300px;
+    padding: 0;
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

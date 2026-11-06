@@ -35,9 +35,10 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
       order: presentation.order, defaultPage: presentation.home ?? false,
       ...(page.id === 'operator-notifications' ? { title: 'Attention', description: 'Unresolved problems and the next action for each affected account, chat or plugin.' } : {}),
       ...(page.id === 'operator-overview' ? { title: 'Diagnostics' } : {}),
-      ...(page.id === 'access-permissions' ? { renderer:'contacts',title:'Contacts' } : {}),
+      ...(page.id === 'access-permissions' ? { renderer:'contacts',title:'Contacts',description:'This account’s saved contacts, conversations and access to bot features.' } : {}),
       ...(page.id === 'scopes' ? { title: 'Shared settings', description: 'Share plugin settings, access, language and archive policy across named scopes.' } : {}),
       ...(page.id === 'whatsapp-accounts-providers' ? { title: 'Accounts' } : {}),
+      ...(page.id === 'chat-archive' ? {title:'Chats',description:'Read conversation history and send messages as the selected WhatsApp account.'} : {}),
       ...(page.id === 'plugin-catalog' ? { title: 'Plugins' } : {})
     } satisfies OperatorConsolePageDescriptor;
   });

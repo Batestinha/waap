@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Alert, App, Button, Card, Empty, Input, List, Select, Space, Tabs, Tag, Typography } from 'antd';
+import { Alert, App, Button, Card, Descriptions, Empty, Input, List, Select, Space, Tabs, Tag, Typography } from 'antd';
 import { MessageCircle, RefreshCw } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
@@ -37,7 +37,7 @@ export function ContactsPage(props:RoutedPageProps) {
     </EntityRail>} workspace={<EntityWorkspace title={label || 'Contact'}>{chatId ? <Space direction="vertical" className="full-width" size="large">
       <Button icon={<MessageCircle size={16}/>} {...(chats ? {href:`${chats.path}?${new URLSearchParams({runtimeBindingId,chatId})}`} : {})}>Open conversation & archive</Button>
       <Tabs items={[
-        {key:'contact',label:'Contact details',children:<ProviderOperationsPanel key={`${runtimeBindingId}:${chatId}`} runtimeBindingId={runtimeBindingId} chatId={chatId} target="contact" />},
+        {key:'contact',label:'Contact details',children:<Space direction="vertical" className="full-width"><Descriptions column={1} items={[{key:"name",label:"Name",children:label},{key:"phone",label:"Phone",children:stringValue(contact?.phoneNumber,"—")},{key:"id",label:"WhatsApp ID",children:chatId},{key:"saved",label:"Saved by this account",children:contact?.botContact ? "Yes" : "No saved-contact evidence"}]} /><ProviderOperationsPanel key={`${runtimeBindingId}:${chatId}`} runtimeBindingId={runtimeBindingId} chatId={chatId} target="contact" /></Space>},
         {key:'access',label:'Bot access',children:<Card title="Effective bot access"><Space direction="vertical" className="full-width"><Space wrap>{asArray(contact?.accessPlanes).map(value => <Tag key={String(value)}>{String(value).replaceAll('_',' ')}</Tag>)}</Space>{accessDetail.error ? <Alert type="error" message={accessDetail.error}/> : null}<List size="small" header="Why this contact has access" dataSource={accessDetail.data?.sources ?? []} renderItem={source=><List.Item>{source}</List.Item>} locale={{emptyText:'No recorded grants.'}}/><Typography.Paragraph type="secondary">Effective access includes ownership, subownership, scoped roles and managed-group membership. Manual grants below change only manual access.</Typography.Paragraph><Select aria-label="Manual bot access" value={plane} onChange={setPlane} options={[{value:'group_member',label:'Group member'},{value:'group_admin',label:'Group administrator'},{value:'bot_admin',label:'Bot administrator'}]} /><Space><Button onClick={() => changeAccess(true)}>Grant manual access</Button><Button danger onClick={() => changeAccess(false)}>Revoke manual access</Button></Space>{asArray(contact?.scopesAndRoles).map(value => {const role=asRecord(value);return <Typography.Text key={stringValue(role.scopeId)}>{stringValue(role.scopeName)} · {stringValue(role.roleName,'Inherited group access')}</Typography.Text>;})}</Space></Card>}
       ]}/>
     </Space> : <Empty description="Select a contact" />}</EntityWorkspace>} />},

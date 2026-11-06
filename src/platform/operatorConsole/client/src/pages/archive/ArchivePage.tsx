@@ -79,6 +79,7 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
   const navigate = useNavigate();
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId;
   const [conversationRefresh,setConversationRefresh]=useState(0);
+  const [chatLabels,setChatLabels]=useState<Record<string,string>>({});
   const [language, setLanguage] = useState<ArchiveLanguage>(() => navigator.language.startsWith('pt') ? 'pt' : 'en');
   const text = archiveCopy[language];
   const options = asRecord(props.page.rendererOptions);
@@ -107,7 +108,15 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
         const path = op === 'chats' ? chatsPath : op === 'locate-message' ? locationPath : op === 'locate-page' ? pageLocationPath : viewPath;
         const payload = await api(withQueryParams(path, params), { ...(signal ? { signal } : {}) });
         const schema = op === 'chats' ? archiveChatPageSchema : op === 'locate-message' ? archiveLocationSchema : op === 'locate-page' ? archivePageLocationSchema : archiveViewPageSchema;
-        return Response.json(schema.parse(payload));
+        const parsed=schema.parse(payload);
+        if(op === 'chats') {
+          const chats=archiveChatPageSchema.parse(parsed).items;
+          setChatLabels(current=>{
+            if(chats.every(chat=>current[`${runtimeBindingId}:${chat.id}`] === chat.title))return current;
+            return {...current,...Object.fromEntries(chats.map(chat=>[`${runtimeBindingId}:${chat.id}`,chat.title]))};
+          });
+        }
+        return Response.json(parsed);
       } catch (cause) {
         if (cause instanceof ApiError) { if (cause.status === 401) props.onAuthLost(); return Response.json({ error: cause.message }, { status: cause.status }); }
         throw cause;
@@ -149,7 +158,7 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
       onInspect={(chat, filters) => { const params = new URLSearchParams(location.search); params.set('manage', 'inspect'); params.set('tab', 'transcript'); params.set('chatId', chat.id); for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value); params.delete('cursor'); onNavigate(params); }}
     />}
     {!management && conversationId ? <Space direction="vertical" size="large" className="full-width" style={{marginTop:20}}>
-      <MessageComposer key={`${runtimeBindingId}:${conversationId}`} runtimeBindingId={runtimeBindingId} chatId={conversationId} />
+      <MessageComposer key={`${runtimeBindingId}:${conversationId}`} runtimeBindingId={runtimeBindingId} chatId={conversationId} label={chatLabels[`${runtimeBindingId}:${conversationId}`] ?? conversationId} />
       <Card title="WhatsApp conversation actions"><ProviderOperationsPanel runtimeBindingId={runtimeBindingId} chatId={conversationId} target="chat" /></Card>
     </Space> : null}
   </>;
