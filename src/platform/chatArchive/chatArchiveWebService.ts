@@ -301,15 +301,29 @@ export class ChatArchiveWebService {
   }
 
   private async chats(request: Extract<ChatArchiveWebRequest, { op: 'chats' }>, windows: Window[], base: Prisma.WaMessageSearchDocumentWhereInput) {
-    const records = await this.options.db.waChat.findMany({ where: { runtimeBindingId: this.options.runtimeBindingId, chatId: { in: [...new Set(windows.map(window => window.chatId))] }, context: 'scopeId' in request.selection ? 'GROUP' : 'PRIVATE' }, select: { id: true, chatId: true, context: true, displayName: true, group: { select: { displayName: true, enrollmentStatus: true } } } });
+    const records = await this.options.db.waChat.findMany({ where: { runtimeBindingId: this.options.runtimeBindingId, chatId: { in: [...new Set(windows.map(window => window.chatId))] }, context: 'scopeId' in request.selection ? 'GROUP' : 'PRIVATE' }, select: { id: true, chatId: true, context: true, displayName: true, group: { select: { displayName: true, enrollmentStatus: true, communityMetadata: { select: { linkedParentChatId: true, isCommunity: true } } } } } });
     const candidates = records.filter(chat => !request.chatId || chat.id === request.chatId).map(chat => ({ chat, ...chatMetadata(chat, windows) })).filter(item => !request.status || request.status === 'all' || item.retired === (request.status === 'retired'));
+    // Only communities referenced by already-authorized chats contribute labels.
+    // Structural IDs cannot be used as archive chat IDs or authorize siblings.
+    const parentFor = (chat: typeof records[number]) => chat.group?.communityMetadata?.isCommunity
+      ? chat.chatId : chat.group?.communityMetadata?.linkedParentChatId
+        ?? windows.find(window => window.chatId === chat.chatId)?.linkedParentChatId;
+    const parentIds = [...new Set(candidates.map(({ chat }) => parentFor(chat)).filter((id): id is string => Boolean(id)))];
+    const parents = parentIds.length ? await this.options.db.groupRegistry.findMany({
+      where: { runtimeBindingId: this.options.runtimeBindingId, chatId: { in: parentIds } },
+      select: { chatId: true, displayName: true }
+    }) : [];
+    const parentNames = new Map(parents.map(parent => [parent.chatId, parent.displayName]));
     const titleMatches = request.query ? candidates.filter(item => item.title.toLocaleLowerCase().includes(request.query!.toLocaleLowerCase())).map(item => item.chat.chatId) : [];
     const where: Prisma.WaMessageSearchDocumentWhereInput = { AND: [base, { chatId: { in: candidates.map(item => item.chat.chatId) } }, ...filterPredicates({ ...request, query: undefined }), ...(request.query ? [{ OR: [{ searchText: { contains: request.query, mode: 'insensitive' as const } }, { chatId: { in: titleMatches } }] }] : [])] };
     const grouped = await this.options.db.waMessageSearchDocument.groupBy({ by: ['chatId'], where, _count: { _all: true }, _min: { timestamp: true }, _max: { timestamp: true } });
     const byChat = new Map(grouped.map(group => [group.chatId, group]));
     const items: ChatArchiveWebChat[] = candidates.flatMap(({ chat, title, retired }): ChatArchiveWebChat[] => {
       const group = byChat.get(chat.chatId);
-      return group ? [{ id: chat.id, title, kind: chat.context === 'GROUP' ? 'group' : 'personal', retired, messageCount: group._count._all, firstMessageAt: group._min.timestamp?.toISOString() ?? null, lastMessageAt: group._max.timestamp?.toISOString() ?? null }] : [];
+      const parent = parentFor(chat);
+      const community = parent ? { id: `community_${createHash('sha256').update(this.options.runtimeBindingId + ':' + parent).digest('hex').slice(0, 32)}`,
+        title: parentNames.get(parent) || 'Community' } : undefined;
+      return group ? [{ ...(community ? { community } : {}), id: chat.id, title, kind: chat.context === 'GROUP' ? 'group' : 'personal', retired, messageCount: group._count._all, firstMessageAt: group._min.timestamp?.toISOString() ?? null, lastMessageAt: group._max.timestamp?.toISOString() ?? null }] : [];
     });
     items.sort((left, right) => (right.lastMessageAt ?? '').localeCompare(left.lastMessageAt ?? '') || right.id.localeCompare(left.id));
     const cursor = decodeCursor(request);

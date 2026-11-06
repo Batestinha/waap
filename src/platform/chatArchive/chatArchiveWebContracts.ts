@@ -71,7 +71,7 @@ export const chatArchiveWebMessageSchema = z.object({
   objectView: chatArchiveWebObjectViewSchema.optional()
 }).strict();
 export const chatArchiveWebChatSchema = z.object({
-  id: chatArchiveWebIdSchema, title: z.string(), kind: z.enum(['group', 'personal']), retired: z.boolean(), messageCount: z.number().int().nonnegative(), firstMessageAt: date.nullable(), lastMessageAt: date.nullable()
+  id: chatArchiveWebIdSchema, title: z.string(), kind: z.enum(['group', 'personal']), retired: z.boolean(), community: z.object({ id: chatArchiveWebIdSchema, title: z.string() }).strict().optional(), messageCount: z.number().int().nonnegative(), firstMessageAt: date.nullable(), lastMessageAt: date.nullable()
 }).strict();
 export const chatArchiveWebCatalogSchema = z.object({ schemaVersion: z.literal(1), scopes: z.array(z.object({ id: chatArchiveWebIdSchema, name: z.string() }).strict()), personal: z.object({ available: z.boolean() }).strict() }).strict();
 export const chatArchiveWebChatsSchema = z.object({ schemaVersion: z.literal(1), items: z.array(chatArchiveWebChatSchema), pageInfo }).strict();

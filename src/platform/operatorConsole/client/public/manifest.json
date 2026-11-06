@@ -6,11 +6,11 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#0f141b",
-  "theme_color": "#143f31",
+  "background_color": "#101b17",
+  "theme_color": "#17382d",
   "icons": [
-    { "src": "/icons/wabp-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "/icons/wabp-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "/icons/wabp-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "/icons/wabp-robot-v2-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/wabp-robot-v2-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/wabp-robot-v2-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }

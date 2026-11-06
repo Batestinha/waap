@@ -38,7 +38,7 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
       ...(['access-permissions','groups','scopes'].includes(page.id) ? { navHidden: true } : {}),
       ...(page.id === 'scopes' ? { title: 'Shared settings', description: 'Share plugin settings, access, language and archive policy across named scopes.' } : {}),
       ...(page.id === 'whatsapp-accounts-providers' ? { title: 'Accounts' } : {}),
-      ...(page.id === 'chat-archive' ? {renderer:'conversations',title:'WhatsApp',description:'Conversations, WhatsApp settings and shared scope settings.',rendererOptions:{...page.rendererOptions,conversationFilters:[{id:'all',label:'All'},{id:'personal',label:'Private'},{id:'group',label:'Groups'},{id:'community',label:'Communities'}],conversationPanels:[{id:'chat',label:'Chat',targets:['personal','group','community']},{id:'whatsapp',label:'WhatsApp settings',targets:['personal','group','community']},{id:'scope',label:'Scope settings',targets:['group','community']}]}} : {}),
+      ...(page.id === 'chat-archive' ? {renderer:'conversations',title:'WhatsApp',description:'Conversations, WhatsApp settings and shared scope settings.',rendererOptions:{...page.rendererOptions,conversationFilters:[{id:'all',label:'All'},{id:'personal',label:'Private'},{id:'community',label:'Communities'},{id:'standalone',label:'Standalone groups'}],conversationPanels:[{id:'chat',label:'Chat',targets:['personal','group','community']},{id:'whatsapp',label:'WhatsApp settings',targets:['personal','group','community']},{id:'scope',label:'Scope settings',targets:['group','community']}]}} : {}),
       ...(page.id === 'plugin-catalog' ? { title: 'Plugins' } : {})
     } satisfies OperatorConsolePageDescriptor;
   });

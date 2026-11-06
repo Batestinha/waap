@@ -2773,3 +2773,10 @@ select {
  .operator-content:has(.conversation-workspace) { padding:0; }
  .conversation-workspace { margin:0; border:0; }
 }
+
+.conversation-community-children { margin-left:25px; border-left:1px solid #30493f; }
+.conversation-community-children .conversation-row { padding-left:14px; }
+.conversation-community-children .conversation-row .ant-avatar { width:32px !important; height:32px !important; }
+
+.conversation-section-title { padding:12px 14px 6px; color:#a1b8ab; font-size:12px; font-weight:600; }
+.conversation-retired .conversation-row { opacity:.8; }

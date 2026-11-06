@@ -14,7 +14,7 @@ import { ScopeDetail } from '../groups/ScopesPage';
 import { ContactSettingsPanel } from './ContactsPage';
 import { MessageComposer } from './MessageComposer';
 import { ProviderOperationsPanel } from './ProviderOperationsPanel';
-import { conversationDirectory, type ConversationEntry } from './conversationDirectory';
+import { conversationSections, conversationDirectory, type ConversationEntry } from './conversationDirectory';
 
 interface ArchiveChats { items: Array<{ id: string; title: string; kind: 'group' | 'personal'; messageCount: number; lastMessageAt: string | null; retired: boolean }>; pageInfo: { hasNextPage: boolean; nextCursor: string | null } }
 
@@ -71,7 +71,7 @@ export function ConversationsPage(props: RoutedPageProps) {
     return conversationDirectory([archived, people, physical]);
   }, [contacts.data, groups.data, history.data, earlierChats]);
   const selected: ConversationEntry | null = entries.find(entry => entry.id === chatId) ?? (chatId ? { id: chatId, title: chatId, kind: chatId.endsWith('@g.us') ? 'group' as const : 'personal' as const, messageCount: 0, lastMessageAt: null, searchText: chatId } : null);
-  const visible = entries.filter(entry => (filter === 'all' || entry.kind === filter) && (!search || entry.searchText.toLocaleLowerCase().includes(search.toLocaleLowerCase()) || history.data?.items.some(chat => chat.id === entry.id)));
+  const visible = entries.filter(entry => (filter === 'all' || (filter === 'community' ? entry.kind === 'community' || Boolean(entry.parentId) : filter === 'standalone' ? entry.kind === 'group' && !entry.parentId : entry.kind === filter)) && (!search || entry.searchText.toLocaleLowerCase().includes(search.toLocaleLowerCase()) || history.data?.items.some(chat => chat.id === entry.id)));
   const select = (id: string) => {
     const next = new URLSearchParams({ runtimeBindingId, chatId: id });
     setParams(next);
@@ -106,6 +106,11 @@ export function ConversationsPage(props: RoutedPageProps) {
   const children = communityChildren ? [...communityChildren.announcementGroups, ...communityChildren.childGroups] : [];
   const tabs = asArray(options.conversationPanels).map(asRecord).filter(item => asArray(item.targets).includes(selected?.kind));
   const filters = asArray(options.conversationFilters).map(asRecord);
+  const renderConversation = (entry: ConversationEntry) => <button type="button" className={`conversation-row${entry.id === chatId ? ' selected' : ''}`} key={entry.id} aria-current={entry.id === chatId ? 'true' : undefined} onClick={() => select(entry.id)}>
+          <Avatar size={42} icon={entry.kind === 'community' ? <GitBranch size={21}/> : entry.kind === 'group' ? <Users size={21}/> : <User size={21}/>}/>
+          <span className="conversation-row-copy"><span className="conversation-row-heading"><strong>{entry.title}</strong>{entry.lastMessageAt ? <time>{new Date(entry.lastMessageAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}</time> : null}</span><span className="conversation-row-context">{entry.retired ? 'Past conversation' : entry.parentName ?? (entry.kind === 'community' ? 'Community' : entry.kind === 'group' ? 'Group' : 'Private conversation')}</span></span>
+        </button>;
+
   return <div className={`conversation-workspace${selected ? ' has-conversation' : ''}`}>
     <aside className="conversation-rail" aria-label="Conversations">
       <header className="conversation-rail-header"><Typography.Title level={4}>Chats</Typography.Title><Space size={4}>
@@ -116,10 +121,11 @@ export function ConversationsPage(props: RoutedPageProps) {
       <div className="conversation-filters">{filters.map(item => <Button size="small" type={filter === item.id ? 'primary' : 'text'} key={stringValue(item.id)} onClick={() => setFilter(stringValue(item.id))}>{stringValue(item.label)}</Button>)}</div>
       {[contacts.error, groups.error, history.error].filter(Boolean).map(error => <Alert key={error} type="error" message={error}/>)}
       <div className="conversation-list" role="list">
-        {visible.map(entry => <button type="button" className={`conversation-row${entry.id === chatId ? ' selected' : ''}`} key={entry.id} aria-current={entry.id === chatId ? 'true' : undefined} onClick={() => select(entry.id)}>
-          <Avatar size={42} icon={entry.kind === 'community' ? <GitBranch size={21}/> : entry.kind === 'group' ? <Users size={21}/> : <User size={21}/>}/>
-          <span className="conversation-row-copy"><span className="conversation-row-heading"><strong>{entry.title}</strong>{entry.lastMessageAt ? <time>{new Date(entry.lastMessageAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}</time> : null}</span><span className="conversation-row-context">{entry.retired ? 'Past conversation' : entry.parentName ?? (entry.kind === 'community' ? 'Community' : entry.kind === 'group' ? 'Group' : 'Private conversation')}</span></span>
-        </button>)}
+        {conversationSections(visible, entries).map(section => <div className="conversation-section" key={section.id}>
+          {section.entry ? renderConversation(section.entry) : <div className="conversation-section-title">Retired standalone groups</div>}
+          {section.children.length ? <div className="conversation-community-children" role="group" aria-label={section.title}>{section.children.map(renderConversation)}</div> : null}
+          {section.retiredChildren.length ? <div className="conversation-community-children conversation-retired" role="group" aria-label={`Retired · ${section.title}`}><div className="conversation-section-title">Retired</div>{section.retiredChildren.map(renderConversation)}</div> : null}
+        </div>)}
         {!visible.length && !history.loading && !contacts.loading && !groups.loading ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No matching conversations"/> : null}
         {history.loading || contacts.loading || groups.loading ? <Spin className="conversation-list-loading"/> : null}
         {history.data?.pageInfo.hasNextPage ? <Button block loading={history.loading} onClick={() => { setEarlierChats(current => [...current, ...(history.data?.items ?? [])]); setCursor(history.data?.pageInfo.nextCursor ?? ''); }}>Load more conversations</Button> : null}

@@ -23,11 +23,12 @@ provenance entry, dependency path, and contract tests.
 
 ## Shared archive browser
 
-Current: `topomare-archive-ui-0.1.7.3773ee78230b.tgz`, built without source
-changes from Platform commit `f44bd273ea8162f7732019059e4efa31d5841079`.
-SHA-256: `3773ee78230b985a5ee5c1b6901ae8a527ccc68382a1a4afbda0c672acbd52d3`.
+Current: `topomare-archive-ui-0.1.8.f846f3cbb101.tgz`, built without source
+changes from Platform commit `90a073604bb43355c60977a1481230d888061531`.
+SHA-256: `f846f3cbb1013b56503e1ad9104e78c044ac42fea113a6e87bc76c7d3af3cb08`.
 The shared reader uses the workspace palette for controls and sandboxed message
-HTML, including light/dark theme changes. Mobile history retains its compact
+HTML, including light/dark theme changes. Community and retired conversation
+nesting is shared by both applications. Mobile history retains its compact
 pagination and action toolbar.
 
 `topomare-archive-ui-0.1.0.cb2d5c2280df.tgz` is built from
