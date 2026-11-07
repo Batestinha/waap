@@ -17,6 +17,14 @@ import {
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../src/platform/transport/transportFileLoader';
 
 describe('ChatArchiveExportService', () => {
+  it('attaches operator context only when the owner renderer explicitly supplies it',async()=>{
+    const service=new ChatArchiveExportService({} as never,{} as never);const row=message('Owner context',{searchDocumentId:'doc-owner'});
+    const base={chatId:'group@g.us',chatTitle:'Menu',format:'html' as const,presentation:'embedded' as const,deferredMedia:true,messages:[row]};
+    const publicHtml=(await service.exportAuthorizedMessages(base)).buffer.toString();expect(publicHtml).not.toContain('data-archive-menu-context=');
+    const html=(await service.exportAuthorizedMessages({...base,operatorMessageContexts:new Map([['doc-owner',{providerMessageId:'private-provider-id',sender:'private-person@lid',senderName:'Ana',fromMe:false}]])})).buffer.toString();
+    await withArchiveHtmlPage(html,async page=>{expect(await page.$eval('[data-archive-menu-context]',node=>JSON.parse(node.getAttribute('data-archive-menu-context')!))).toMatchObject({providerMessageId:'private-provider-id',senderName:'Ana'});});
+  });
+
   it('exports message IDs and progressive context controls for text-only messages',async()=>{
     const service=new ChatArchiveExportService({} as never,{} as never);
     const html=(await service.exportAuthorizedMessages({chatId:'group@g.us',chatTitle:'Menu',format:'html',presentation:'embedded',deferredMedia:true,messages:[message('Text-only',{searchDocumentId:'doc-menu',reactions:[{sourceMessageId:'reaction-activity',reactorWid:'bob@c.us',emoji:'👍',removed:false,timestamp:new Date('2026-11-06T18:42:00Z')}]})]})).buffer.toString();

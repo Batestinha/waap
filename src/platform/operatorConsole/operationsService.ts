@@ -3044,6 +3044,7 @@ export class OperatorConsoleOperationsService {
       avatarDataUrls,
       chatId: parsed.chatId, chatTitle: chat?.chatDisplayName || chat?.groupDisplayName || parsed.chatId,
       format: 'html', messages: renderedDetails,
+      operatorMessageContexts: new Map(renderedDetails.map(detail=>[detail.searchDocumentId,{providerMessageId:detail.waMsgId,fromMe:detail.fromMe,senderName:detail.authorIdentity?.displayName || (detail.fromMe?'This account':'Unknown participant'),...((detail.authorIdentity?.referenceWid || detail.authorWid)?{sender:(detail.authorIdentity?.referenceWid || detail.authorWid)!}:{})}])),
       presentation: 'embedded', order: parsed.order ?? 'desc', locale, maxBytes: 50 * 1024 * 1024,
       mediaBrowser: parsed.mediaOnly, deferredMedia: parsed.deferredMedia, generatedAt: new Date(page.pageInfo.asOf)
     });

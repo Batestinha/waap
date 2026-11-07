@@ -1,3 +1,4 @@
+import { conversationCapabilities } from './conversationCapabilities';
 import { useCallback, useRef } from 'react';
 import { App, Input, Select, Space } from 'antd';
 import type { MessageMenuLoader } from '@topomare/archive-ui';
@@ -8,9 +9,19 @@ interface Menu { text:string; actions:Array<{id:string;label:string;danger?:bool
 export function useMessageMenu(props:{runtimeBindingId:string;entries:ConversationEntry[];open:(chatId:string,label?:string)=>void;reply:(reply:ReplySelection)=>void;changed:()=>void}):MessageMenuLoader {
   const {modal,message}=App.useApp();
   const current=useRef(props);current.current=props;
-  return useCallback(async(chatId,id)=>{
+  return useCallback(async(chatId,id,context)=>{
     const props=current.current;
-    const data=await api<Menu>(withQueryParams('/api/v1/whatsapp/message-menu',{runtimeBindingId:props.runtimeBindingId,chatId,messageId:id}));
+    let data:Menu;
+    if(context){
+      const caps=await conversationCapabilities(props.runtimeBindingId,chatId);const actions:Menu['actions']=[];
+      if(caps.canSend)actions.push({id:'reply',label:'Reply'});
+      if(context.sender&&!context.fromMe&&chatId.endsWith('@g.us'))actions.push({id:'reply-private',label:'Reply privately'},{id:'message-user',label:`Message ${context.senderName}`});
+      if(caps.chatActions)actions.push({id:'react',label:'React'},{id:'forward',label:'Forward'});
+      if(caps.messageActions?.includes('message:pin-message'))actions.push({id:'pin-message',label:'Pin'});
+      if(caps.chatActions)actions.push({id:'star',label:'Star'},{id:'delete-local',label:'Delete for me',danger:true});
+      if(caps.messageActions?.includes('message:delete-everyone')&&(context.fromMe||caps.group?.canDeleteMessages))actions.push({id:'delete-everyone',label:'Delete for everyone',danger:true});
+      data={text:context.text,actions,message:{...context,chatId}};
+    }else data=await api<Menu>(withQueryParams('/api/v1/whatsapp/message-menu',{runtimeBindingId:props.runtimeBindingId,chatId,messageId:id}));
     const run=async(action:string,value:Record<string,unknown>={})=>{
       try {await api('/api/v1/whatsapp/chat-actions',{method:'POST',bodyJson:{runtimeBindingId:props.runtimeBindingId,chatId,confirm:action.startsWith('delete-'),operation:{kind:'message',messageId:data.message.providerMessageId,action,...value}}});props.changed();}
       catch(error){message.error(errorMessage(error));throw error;}

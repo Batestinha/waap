@@ -1,3 +1,4 @@
+import { conversationCapabilities, type ConversationCapabilities as Capability } from "./conversationCapabilities";
 import { FavoriteStickerPicker } from "./FavoriteStickerPicker";
 import type { ReplySelection } from "./useMessageMenu";
 import { sessionDrafts } from '../../app/sessionDrafts';
@@ -9,7 +10,6 @@ import { asArray, asRecord, stringValue } from '../../components/value';
 import { StringListInput } from '../../components/SchemaForm';
 import { useOperatorDraftActivity } from '../../app/editActivity';
 
-interface Capability {mentionOptions:Array<{value:string;label:string}>;refreshIntervalMs:number;canSend:boolean;messageKinds:string[];chatActions:boolean;contactActions:boolean}
 interface Attachment {id:string;filename:string;mimeType:string;sizeBytes:number}
 interface Delivery {id:string;status:string;lastError:string|null;providerMessageId:string|null}
 const LABELS:Record<string,string> = {text:'Text',media:'Photo, video or audio',document:'Document',sticker:'Sticker', 'sticker-pack':'Sticker pack',poll:'Poll',event:'Event',location:'Location',contacts:'Contact cards'};
@@ -62,7 +62,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     if(saved){setEventStarts(saved.eventStarts??'');setEventEnds(saved.eventEnds??'');setEventDescription(saved.eventDescription??'');setReplyContext(saved.replyContext ?? null);setKind(saved.kind);setReplyTo(saved.replyTo);setText(saved.text);setMentions(saved.mentions);setMentionAll(saved.mentionAll);setMultipleAnswers(saved.multipleAnswers);setPackAttachments(saved.packAttachments);setOptions(saved.options);setLatitude(saved.latitude);setLongitude(saved.longitude);setVoice(saved.voice);setViewOnce(saved.viewOnce);setGif(saved.gif);setAttachment(saved.attachment);}
     const controller = new AbortController();
     let timer:number|undefined;
-    void api<Capability>(withQueryParams('/api/v1/whatsapp/capabilities',{runtimeBindingId:props.runtimeBindingId,chatId:props.chatId}),{signal:controller.signal}).then(value => {setCapability(value);if(value.refreshIntervalMs > 0)timer=window.setInterval(() => {if(document.visibilityState === 'visible')void load();},value.refreshIntervalMs);}).catch(error => {if(!controller.signal.aborted)setFailure(errorMessage(error));});
+    void conversationCapabilities(props.runtimeBindingId,props.chatId).then(value => {if(controller.signal.aborted)return;setCapability(value);if(value.refreshIntervalMs > 0)timer=window.setInterval(() => {if(document.visibilityState === 'visible')void load();},value.refreshIntervalMs);}).catch(error => {if(!controller.signal.aborted)setFailure(errorMessage(error));});
     void api<{items:unknown[]}>(withQueryParams('/api/v1/chat/archive/messages',{runtimeBindingId:props.runtimeBindingId,chatId:props.chatId,pageSize:100}),{signal:controller.signal}).then(data => setMessageOptions(asArray(data.items).map(asRecord).map(row => ({value:stringValue(row.waMsgId),label:`${stringValue(row.bodyPreview,stringValue(row.messageType,'Message'))} · ${stringValue(row.timestamp)}`})))).catch(() => {});
     const load = () => api<Delivery[]>(withQueryParams('/api/v1/whatsapp/delivery',{runtimeBindingId:props.runtimeBindingId,chatId:props.chatId}),{signal:controller.signal}).then(rows => {if(!controller.signal.aborted)setDelivery(rows);}).catch(() => {});
     void load();

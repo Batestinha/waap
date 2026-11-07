@@ -240,6 +240,8 @@ export function isChatArchiveExportPartLimitError(error: unknown): error is Chat
   return error instanceof ChatArchiveExportPartLimitError;
 }
 
+/** Owner-console extension; never supplied to public archive exports. */
+export interface OperatorArchiveMessageContext { providerMessageId:string; sender?:string; senderName:string; fromMe:boolean }
 export class ChatArchiveExportService {
   constructor(
     private readonly archive: ChatArchiveService,
@@ -251,6 +253,7 @@ export class ChatArchiveExportService {
   /** Render an already authorized, sanitized selection. This path performs no archive
    * selection or identity authorization and cannot broaden the supplied rows. */
   async exportAuthorizedMessages(input: {
+    operatorMessageContexts?: ReadonlyMap<string,OperatorArchiveMessageContext> | undefined;
     chatId: string; chatTitle: string; format: 'html' | 'pdf';
     messages: ChatArchiveSearchResult[]; maxBytes?: number | undefined;
     avatarDataUrls?: Map<string, string> | undefined;
@@ -299,7 +302,7 @@ export class ChatArchiveExportService {
         snippet: input.snippet,
         order: input.order, presentation: input.presentation, locale: input.locale, mediaBrowser: input.mediaBrowser,
         viewerIdentityIds, privateViewerPerspective: input.privateViewerPerspective,
-        generatedAt: input.generatedAt ?? new Date(), messageCount: messages.length, coverage, messages: transcript, embeddedMedia,
+        operatorMessageContexts: input.operatorMessageContexts, generatedAt: input.generatedAt ?? new Date(), messageCount: messages.length, coverage, messages: transcript, embeddedMedia,
         ...(deferred ? { linkedMediaUrlForId: (id: string) => `archive-deferred:${id}` } : {}) },
       transcriptWithoutAvatars, avatarDataUrls, includedMessages: messages, filename
     };
@@ -1168,6 +1171,7 @@ interface ArchiveRenderPart extends ChatArchiveExportDocumentPart {
 }
 
 interface ArchiveRenderInput {
+  operatorMessageContexts?: ReadonlyMap<string,OperatorArchiveMessageContext> | undefined;
   snippet?: ArchiveSnippetPresentation | undefined;
   order?: 'asc' | 'desc' | undefined;
   presentation?: 'document' | 'embedded' | undefined;
@@ -1585,6 +1589,7 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
       ${renderSnippetGap(input, 'before')}
       <div class="archive-message-pages" id="archive-message-pages" data-page-size="${DEFAULT_CHAT_ARCHIVE_HTML_TIMELINE_ENTRIES_PER_PAGE}">
       ${messagePages.map((messages, index) => renderHtmlMessagePage({
+        operatorMessageContexts: input.operatorMessageContexts,
         messages,
         pageNumber: index + 1,
         pageCount: messagePages.length,
@@ -1664,6 +1669,7 @@ function renderHtmlAgeOrderControls(timelineEntryCount: number, locale?: 'en' | 
 }
 
 function renderHtmlMessagePage(input: {
+  operatorMessageContexts?: ReadonlyMap<string,OperatorArchiveMessageContext> | undefined;
   locale?: 'en' | 'pt-PT' | undefined;
   messages: ChatArchiveTranscriptMessage[];
   pageNumber: number;
@@ -1684,6 +1690,7 @@ function renderHtmlMessagePage(input: {
     ${navigation}
     <div class="archive-message-page-entries">
       ${input.messages.map((message, pageIndex) => renderHtmlTimelineEntry({
+        operatorMessageContexts: input.operatorMessageContexts,
         message,
         showDay: pageIndex === 0
           || input.messages[pageIndex - 1]?.timestamp.toISOString().slice(0, 10)
@@ -1700,6 +1707,7 @@ function renderHtmlMessagePage(input: {
 }
 
 function renderHtmlTimelineEntry(input: {
+  operatorMessageContexts?: ReadonlyMap<string,OperatorArchiveMessageContext> | undefined;
   message: ChatArchiveTranscriptMessage;
   showDay: boolean;
   timelineIndex: number;
@@ -1709,7 +1717,8 @@ function renderHtmlTimelineEntry(input: {
   locale?: 'en' | 'pt-PT' | undefined;
 }): string {
   const day = input.message.timestamp.toISOString().slice(0, 10);
-  return `<div class="archive-timeline-entry"${input.linkedMediaUrlForId ? ` data-archive-message-id="${escapeHtml(input.message.id)}" data-archive-message-kind="${input.message.kind}"${input.message.kind === 'message' ? ` data-archive-copy-text="${escapeHtml(input.message.text)}"` : ''}` : ''} data-archive-index="${input.timelineIndex}" data-archive-timestamp="${input.message.timestamp.getTime()}" data-archive-day="${day}" tabindex="-1">
+  const operatorContext=input.message.kind==='message'?input.operatorMessageContexts?.get(input.message.id):undefined;
+  return `<div class="archive-timeline-entry"${input.linkedMediaUrlForId ? ` data-archive-message-id="${escapeHtml(input.message.id)}" data-archive-message-kind="${input.message.kind}"${operatorContext ? ` data-archive-menu-context="${escapeHtml(JSON.stringify(operatorContext))}"` : ''}${input.message.kind === 'message' ? ` data-archive-copy-text="${escapeHtml(input.message.text)}"` : ''}` : ''} data-archive-index="${input.timelineIndex}" data-archive-timestamp="${input.message.timestamp.getTime()}" data-archive-day="${day}" tabindex="-1">
     <div class="day"${input.showDay ? '' : ' hidden'}>${escapeHtml(archiveDate(new Date(`${day}T00:00:00Z`), input.locale, true))}</div>
     ${renderHtmlMessage(
       input.message,
