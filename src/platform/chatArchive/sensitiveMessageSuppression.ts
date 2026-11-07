@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
-import type { Prisma, PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 import type { NormalizedMessage } from '../transport/transportTypes';
 
-type SuppressionDatabase = Pick<PrismaClient, 'sensitiveMessageSuppression'> & Partial<Pick<PrismaClient, 'topomareMfaWhatsappReceipt'>>;
+type SuppressionDatabase = Pick<PrismaClient, 'sensitiveMessageSuppression'> & Partial<Pick<PrismaClient, 'topomareMfaWhatsappReceipt' | '$queryRaw'>>;
 type LegacyOtpReceipt = { purpose: string; challengeHmac: string };
 const OTP_PREFIXES: Readonly<Record<string, string>> = {
   TOPOMARE_LOGIN_OTP: 'topomare-login-otp',
@@ -21,6 +21,36 @@ export function sensitiveArchiveMessageExclusion(providerIds: Iterable<string>):
     ...ids.map(id => ({ waMsgId: { contains: id } })),
     { reply: { is: { OR: ids.map(id => ({ targetWaMsgId: { contains: id } })) } } }
   ] } };
+}
+
+/** Archived rows that carry a suppressed provider id, or quote one. A WhatsApp
+ * message id is serialized as `<fromMe>_<chat>_<providerId>[_<participant>]`
+ * (see providerId below); bot outbox rows use their own opaque ids. Matching
+ * the provider segment exactly lets Postgres hash-join the suppressed ids
+ * instead of evaluating one `LIKE '%id%'` per suppression for every archived
+ * message, which made every archive listing pay seconds for nothing. Each
+ * chunk stays well under the 32767-parameter limit. */
+export async function suppressedArchiveMessageIds(db: SuppressionDatabase, runtimeBindingId: string, providerIds: Iterable<string>): Promise<string[]> {
+  const ids = [...new Set(providerIds)];
+  if (!ids.length) return [];
+  if (!db.$queryRaw) throw new Error('Suppressed archive message lookup requires raw SQL access.');
+  const found = new Set<string>();
+  for (let offset = 0; offset < ids.length; offset += 2000) {
+    const suppressed = Prisma.sql`SELECT unnest(ARRAY[${Prisma.join(ids.slice(offset, offset + 2000))}]::text[]) AS id`;
+    const rows = await db.$queryRaw<Array<{ id: string }>>`WITH s AS (${suppressed})
+      SELECT m.id FROM "WaMessage" m JOIN s ON s.id = split_part(m."waMsgId", '_', 3) WHERE m."runtimeBindingId" = ${runtimeBindingId}
+      UNION SELECT m.id FROM "WaMessage" m JOIN s ON s.id = m."waMsgId" WHERE m."runtimeBindingId" = ${runtimeBindingId}
+      UNION SELECT r."waMessageId" FROM "WaMessageReply" r JOIN "WaMessage" m ON m.id = r."waMessageId" JOIN s ON s.id = split_part(r."targetWaMsgId", '_', 3) WHERE m."runtimeBindingId" = ${runtimeBindingId}
+      UNION SELECT r."waMessageId" FROM "WaMessageReply" r JOIN "WaMessage" m ON m.id = r."waMessageId" JOIN s ON s.id = r."targetWaMsgId" WHERE m."runtimeBindingId" = ${runtimeBindingId}`;
+    for (const row of rows) found.add(row.id);
+  }
+  return [...found];
+}
+
+/** Exclude already resolved archived rows by primary key. */
+export function archivedMessageIdExclusion(messageIds: Iterable<string>): Prisma.WaMessageWhereInput {
+  const ids = [...new Set(messageIds)];
+  return ids.length ? { id: { notIn: ids } } : {};
 }
 
 function privateChatId(chatId: string): string | undefined {
@@ -94,6 +124,7 @@ function providerId(messageId: string): string {
 
 export class SensitiveMessageSuppressionService {
   private legacy: Promise<LegacyOtpReceipt[]> | undefined;
+  private exclusion: Promise<Prisma.WaMessageWhereInput> | undefined;
   constructor(
     private readonly db: SuppressionDatabase,
     private readonly runtimeBindingId: string,
@@ -135,6 +166,26 @@ export class SensitiveMessageSuppressionService {
       where: { runtimeBindingId: this.runtimeBindingId }, select: { providerMessageId: true }
     });
     return new Set(rows.map(row => row.providerMessageId));
+  }
+
+  /** WaMessage predicate hiding suppressed messages and their quotes from archive reads.
+   * Concurrent callers of one read share a single resolution; nothing is kept
+   * between reads so a message archived later is excluded on the next read. */
+  async archiveExclusion(): Promise<Prisma.WaMessageWhereInput> {
+    if (this.exclusion) return this.exclusion;
+    const pending = this.resolveArchiveExclusion().finally(() => { if (this.exclusion === pending) this.exclusion = undefined; });
+    this.exclusion = pending;
+    return pending;
+  }
+
+  private async resolveArchiveExclusion(): Promise<Prisma.WaMessageWhereInput> {
+    const suppressed = await this.suppressedProviderIds();
+    if (!suppressed.size) return {};
+    // Stores without raw SQL (unit fakes) keep the pattern predicate.
+    if (!this.db.$queryRaw) return sensitiveArchiveMessageExclusion(suppressed);
+    const ids = await suppressedArchiveMessageIds(this.db, this.runtimeBindingId, suppressed);
+    // A very large resolved set would bloat every query; the pattern predicate is slower but bounded.
+    return ids.length > 5000 ? sensitiveArchiveMessageExclusion(suppressed) : archivedMessageIdExclusion(ids);
   }
 
   async sanitize(message: NormalizedMessage): Promise<NormalizedMessage | null> {
