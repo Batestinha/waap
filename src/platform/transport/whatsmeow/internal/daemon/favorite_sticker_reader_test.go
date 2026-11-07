@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"go.mau.fi/whatsmeow/appstate"
 	"go.mau.fi/whatsmeow/proto/waSyncAction"
+	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 	"strings"
 	"testing"
@@ -50,5 +51,13 @@ func TestPrivateQuoteAllowsOnlyOriginalGroupSender(t *testing.T) {
 	source.fromMe = true
 	if server.privateQuoteDestinationMatches(source, author) {
 		t.Fatal("own group message treated as an incoming private-reply target")
+	}
+}
+
+func TestVerifiedRecoveryCompletesFavouriteHydration(t *testing.T) {
+	server := NewServer(Config{})
+	server.noteAppStateSync(&events.AppStateSyncComplete{Name: appstate.WAPatchRegularLow, Version: 64, Recovery: true})
+	if !server.favoriteStickersLoaded {
+		t.Fatal("verified recovery left favourites unavailable")
 	}
 }

@@ -3,9 +3,11 @@ package daemon
 import (
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"sort"
 	"strconv"
+	"time"
 
 	"go.mau.fi/whatsmeow/appstate"
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -43,10 +45,44 @@ func (s *Server) handleFavoriteStickerList(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	s.favoriteStickerLoadMu.Lock()
-	if !s.favoriteStickersLoaded {
+	s.favoriteStickerMu.Lock()
+	loaded := s.favoriteStickersLoaded
+	s.favoriteStickerMu.Unlock()
+	if !loaded {
 		err = client.FetchAppState(r.Context(), appstate.WAPatchRegularLow, true, false)
+		if errors.Is(err, appstate.ErrMismatchingLTHash) {
+			_, recoveryErr := s.requestAppStateRecovery(appstate.WAPatchRegularLow, false, sendAppStateRecoveryRequest(r.Context(), client, appstate.WAPatchRegularLow))
+			if recoveryErr == nil || errors.Is(recoveryErr, errAppStateRecoveryPending) {
+				// Recovery is a peer protocol sync with our own primary device.
+				// Its verified snapshot emits the full favourite collection.
+				deadline := time.NewTimer(40 * time.Second)
+				ticker := time.NewTicker(250 * time.Millisecond)
+			waiting:
+				for {
+					s.favoriteStickerMu.Lock()
+					ready := s.favoriteStickersLoaded
+					s.favoriteStickerMu.Unlock()
+					if ready {
+						err = nil
+						break
+					}
+					select {
+					case <-r.Context().Done():
+						err = r.Context().Err()
+						break waiting
+					case <-deadline.C:
+						break waiting
+					case <-ticker.C:
+					}
+				}
+				ticker.Stop()
+				deadline.Stop()
+			}
+		}
 		if err == nil {
+			s.favoriteStickerMu.Lock()
 			s.favoriteStickersLoaded = true
+			s.favoriteStickerMu.Unlock()
 		}
 	}
 	s.favoriteStickerLoadMu.Unlock()
