@@ -321,6 +321,9 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
       }
     });
   }
+  const dismissMessageMenu = () => { if (embedded && hostedControls) window.parent.postMessage({channel:'topomare.archive',version:1,type:'dismiss-menu'}, '*'); };
+  document.addEventListener('pointerdown', event => { if (!(event.target instanceof Element) || !event.target.closest('.message-menu-button')) dismissMessageMenu(); });
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') dismissMessageMenu(); });
   function messageMenu(entry, x, y) {
     if (!embedded || !hostedControls || !entry.dataset.archiveMessageId) return;
     window.parent.postMessage({ channel:'topomare.archive', version:1, type:'message-menu', messageId:entry.dataset.archiveMessageId, x, y }, '*');
