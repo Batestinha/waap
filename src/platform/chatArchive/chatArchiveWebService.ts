@@ -10,7 +10,7 @@ import { chatArchiveBackendRequestSchema, chatArchiveWebRequestSchema, type Chat
 import { logger } from '../logging/logger';
 import { canReadCommunityArchiveGroup } from './chatArchiveGroupAccess';
 import { browserArchivePage } from './chatArchiveBrowserPage';
-import { sensitiveArchiveMessageExclusion } from './sensitiveMessageSuppression';
+import { SensitiveMessageSuppressionService } from './sensitiveMessageSuppression';
 
 const MAX_BINARY_BYTES = 50 * 1024 * 1024;
 const MAX_STORED_MEDIA_BYTES = 25 * 1024 * 1024;
@@ -38,6 +38,7 @@ export class ChatArchiveWebService {
   private readonly issuer: string;
   private readonly allowedScopeIds: string[];
   private readonly identityAddresses: IdentityAddressService;
+  private readonly sensitiveMessages: SensitiveMessageSuppressionService;
   constructor(private readonly options: {
     db: PrismaClient;
     archive: Pick<ChatArchiveService, 'getMessageDetail' | 'getMessageDetails' | 'getMediaDownload' | 'avatarDataUrlsForMessages' | 'messagePreviewsById' | 'conversationAvatarDataUrls'>;
@@ -51,6 +52,7 @@ export class ChatArchiveWebService {
     this.issuer = parseCanonicalHttpsIssuer(options.issuer);
     this.allowedScopeIds = [...new Set(options.allowedScopeIds)];
     this.identityAddresses = new IdentityAddressService(options.db);
+    this.sensitiveMessages = new SensitiveMessageSuppressionService(options.db, options.runtimeBindingId || 'unbound');
     if (!options.runtimeBindingId || !options.whatsAppAccountId || !this.allowedScopeIds.length) throw new Error('Archive requires an explicit account, runtime and workspace scope allowlist.');
   }
 
@@ -292,8 +294,7 @@ export class ChatArchiveWebService {
   }
 
   private async predicate(windows: Window[], now: Date): Promise<Prisma.WaMessageSearchDocumentWhereInput> {
-    const suppressed = await this.options.db.sensitiveMessageSuppression.findMany({ where: { runtimeBindingId: this.options.runtimeBindingId }, select: { providerMessageId: true } });
-    const sensitive = sensitiveArchiveMessageExclusion(suppressed.map(row => row.providerMessageId));
+    const sensitive = await this.sensitiveMessages.archiveExclusion();
     return { runtimeBindingId: this.options.runtimeBindingId, redactedAt: null, AND: [
       { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
       { OR: windows.map(window => ({ chatId: window.chatId, timestamp: { ...(window.validFrom ? { gte: window.validFrom } : {}), ...(window.validUntil ? { lt: window.validUntil } : {}) } })) },

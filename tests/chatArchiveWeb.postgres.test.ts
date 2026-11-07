@@ -7,7 +7,7 @@ import { ChatArchiveExportService } from '../src/platform/chatArchive/chatArchiv
 import { ChatArchiveAccessService } from '../src/platform/chatArchive/chatArchiveAccessService';
 import { backfillChatArchiveScopeHistory } from '../src/platform/chatArchive/chatArchiveScopeHistory';
 import { chatArchiveWebMessagesSchema, chatArchiveWebChatsSchema, chatArchiveWebViewSchema } from '../src/platform/chatArchive/chatArchiveWebContracts';
-import { backfillLegacySensitiveMessages, sensitiveProviderMessageId } from '../src/platform/chatArchive/sensitiveMessageSuppression';
+import { backfillLegacySensitiveMessages, sensitiveProviderMessageId, suppressedArchiveMessageIds } from '../src/platform/chatArchive/sensitiveMessageSuppression';
 import { PrismaTopomareMfaWhatsappReceiptStore } from '../src/platform/integrations/topomareMfaWhatsapp/receiptStore';
 
 const url = process.env.WABP_ARCHIVE_POSTGRES_TEST_DATABASE_URL;
@@ -324,6 +324,28 @@ database('archive scope and read isolation with PostgreSQL', () => {
     expect(document.buffer.toString()).not.toContain('87654321');
     await db.identityAccessRecord.update({ where: { id: f.membership.id }, data: { active: false } });
     await expect(f.service.read(f.request({ op: 'messages' }))).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it('resolves suppressed rows by provider id segment once instead of pattern-matching every archived message', async () => {
+    const f = await fixture();
+    await f.message({ text: 'visible message', timestamp: new Date('2021-01-01T00:00:00.000Z') });
+    const otp = await f.message({ text: '87654321 OTP', waMsgId: `true_recipient@c.us_3EB0${f.id.slice(-8).toUpperCase()}_participant@lid`, timestamp: new Date('2022-01-01T00:00:00.000Z') });
+    const quote = await f.message({ text: '87654321 quoted OTP', reply: `false_recipient@c.us_3EB0${f.id.slice(-8).toUpperCase()}`, timestamp: new Date('2023-01-01T00:00:00.000Z') });
+    const outbox = await f.message({ text: 'outbox copy', waMsgId: `archive-outbox:${f.id}`, timestamp: new Date('2024-01-01T00:00:00.000Z') });
+    const providerId = `3EB0${f.id.slice(-8).toUpperCase()}`;
+    await db.sensitiveMessageSuppression.createMany({ data: [
+      { runtimeBindingId: f.id, providerMessageId: providerId, purpose: 'registration' },
+      { runtimeBindingId: f.id, providerMessageId: `archive-outbox:${f.id}`, purpose: 'registration' },
+      { runtimeBindingId: f.id, providerMessageId: '3EB0UNRELATED', purpose: 'registration' }
+    ] });
+    const resolved = await suppressedArchiveMessageIds(db, f.id, [providerId, `archive-outbox:${f.id}`, '3EB0UNRELATED']);
+    expect(resolved.sort()).toEqual([otp.waMessageId, quote.waMessageId, outbox.waMessageId].sort());
+    expect(await suppressedArchiveMessageIds(db, `${f.id}-other`, [providerId])).toEqual([]);
+    const chats = await f.service.read(f.request({ op: 'chats', chatId: undefined }));
+    expect(chats).toMatchObject({ kind: 'json', body: { items: [{ messageCount: 1, lastMessage: { text: 'visible message' } }] } });
+    const page = await f.service.read(f.request({ op: 'messages' }));
+    expect(JSON.stringify(page)).not.toContain('87654321');
+    expect(JSON.stringify(page)).not.toContain('outbox copy');
   });
 
   it.each([

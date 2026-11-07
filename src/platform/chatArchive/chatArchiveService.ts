@@ -2,7 +2,7 @@ import { publicMessageText } from './chatArchiveMessagePreview';
 import { ChatArchiveSkipReason, ChatArchiveScopePolicy, ChatArchivePolicy, ChatArchiveReplayResult } from '../../../packages/plugin-sdk/src/archive-policy';
 export { type ChatArchiveSkipReason, type ChatArchiveScopePolicy, type ChatArchivePolicy, type ChatArchiveReplayResult } from '../../../packages/plugin-sdk/src/archive-policy';
 import { createHash, randomUUID } from 'node:crypto';
-import { SensitiveMessageSuppressionService, sensitiveArchiveMessageExclusion } from './sensitiveMessageSuppression';
+import { SensitiveMessageSuppressionService } from './sensitiveMessageSuppression';
 import { ChatContext as PrismaChatContext, EnrollmentStatus, Prisma, ScopeKind, type PrismaClient, type Scope } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import {
@@ -1648,9 +1648,8 @@ export class ChatArchiveService {
   }
 
   private async sensitiveMessageExclusion(): Promise<Prisma.WaMessageSearchDocumentWhereInput> {
-    const suppressed = await this.sensitiveMessages.suppressedProviderIds();
-    if (suppressed.size === 0) return {};
-    return { message: { is: sensitiveArchiveMessageExclusion(suppressed) } };
+    const exclusion = await this.sensitiveMessages.archiveExclusion();
+    return Object.keys(exclusion).length ? { message: { is: exclusion } } : {};
   }
 
   private async searchWhere(
@@ -2547,7 +2546,7 @@ export class ChatArchiveService {
               archiveDisposition: { notIn: ['technical_hidden', 'unsupported_diagnostic'] },
               searchDocument: { is: { redactedAt: null, ...notExpired } }
             },
-            sensitiveArchiveMessageExclusion(await this.sensitiveMessages.suppressedProviderIds())
+            await this.sensitiveMessages.archiveExclusion()
           ]
         } }
       },
