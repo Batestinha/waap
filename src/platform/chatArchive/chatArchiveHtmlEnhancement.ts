@@ -321,6 +321,26 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
       }
     });
   }
+  const dismissMessageMenu = () => { if (embedded && hostedControls) window.parent.postMessage({channel:'topomare.archive',version:1,type:'dismiss-menu'}, '*'); };
+  document.addEventListener('pointerdown', event => { if (!(event.target instanceof Element) || !event.target.closest('.message-menu-button')) dismissMessageMenu(); });
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') dismissMessageMenu(); });
+  function messageMenu(entry, x, y) {
+    if (!embedded || !hostedControls || !entry.dataset.archiveMessageId) return;
+    window.parent.postMessage({ channel:'topomare.archive', version:1, type:'message-menu', messageId:entry.dataset.archiveMessageId, copyText:entry.dataset.archiveCopyText, context:entry.dataset.archiveMenuContext ? JSON.parse(entry.dataset.archiveMenuContext) : undefined, x, y }, '*');
+  }
+  for (const entry of document.querySelectorAll('.archive-timeline-entry[data-archive-message-id][data-archive-message-kind="message"]')) {
+    const bubble = entry.querySelector('.message');
+    if (!(bubble instanceof HTMLElement)) continue;
+    const button = document.createElement('button'); button.type='button'; button.className='message-menu-button'; const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    for (const [name, value] of Object.entries({ viewBox:'0 0 24 24', width:'16', height:'16', 'aria-hidden':'true' })) icon.setAttribute(name, value);
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    for (const [name, value] of Object.entries({ d:'m6 9 6 6 6-6', fill:'none', stroke:'currentColor', 'stroke-width':'2' })) path.setAttribute(name, value);
+    icon.append(path); button.append(icon);
+    button.setAttribute('aria-label', document.documentElement.lang === 'pt-PT' ? 'Ações da mensagem' : 'Message actions');
+    button.addEventListener('click', event => { const rect=button.getBoundingClientRect(); messageMenu(entry,rect.right,rect.bottom); event.stopPropagation(); });
+    bubble.append(button);
+    bubble.addEventListener('contextmenu', event => { if (!embedded || !hostedControls) return; event.preventDefault(); messageMenu(entry,event.clientX,event.clientY); });
+  }
   window.addEventListener('hashchange', () => {
     initialPositionPending = false;
     state = stateFromHash();

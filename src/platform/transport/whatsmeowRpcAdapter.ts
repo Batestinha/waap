@@ -1137,6 +1137,14 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     await this.postOk('/v1/contacts/save', { wid, contactName });
   }
 
+  async listFavoriteStickers(offset=0) {
+    return this.request<{items:Array<{id:string;mimeType:string;width:number;height:number}>;hasMore:boolean;nextOffset:number;total:number}>('GET',`/v1/stickers/favorites?offset=${Math.max(0,Math.floor(offset))}`,undefined,90000);
+  }
+  async getFavoriteSticker(id:string):Promise<DownloadedMedia> {
+    if(!/^[a-f0-9]{64}$/u.test(id))throw new Error('Invalid sticker ID.');
+    const value=await this.request<{mimeType:string;filename:string;dataBase64:string}>('GET',`/v1/stickers/favorites/${id}`,undefined,90000);
+    return {buffer:Buffer.from(value.dataBase64,'base64'),mimeType:value.mimeType,filename:value.filename};
+  }
   async setFavoriteStickers(files: TransportFile[], favorite: boolean): Promise<{ count: number }> {
     if (!files.length || files.length > MAX_FAVORITE_STICKERS_PER_REQUEST) {
       throw new Error(`Favourite 1-${MAX_FAVORITE_STICKERS_PER_REQUEST} stickers per request.`);
@@ -1288,6 +1296,15 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       botWid: snapshot.botWid,
       metadata: snapshot.metadata
     };
+  }
+
+  getGroupMembershipRequests(chatId: string): Promise<Array<{wid:string;requestedAt:string}>> {
+    return this.request('GET', `/v1/groups/${encodeURIComponent(chatId)}/requests`, undefined, WHATSMEOW_GROUP_READ_REQUEST_TIMEOUT_MS);
+  }
+
+  async joinGroupByInvite(inviteLink: string): Promise<{chatId:string;status:'joined'|'requested'}> {
+    const nativeMutationPacing=await this.nativeGroupMutationPolicy();
+    return this.request('POST', '/v1/groups/join', {inviteLink,nativeMutationPacing},30000,false,'joinGroupByInvite');
   }
 
   getGroupCapabilities(
@@ -1681,6 +1698,9 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       mimeType: whatsappOutboundMimeType(file.mimeType),
       dataBase64,
       caption: options?.caption,
+      voice: options?.voice,
+      gif: options?.gif,
+      viewOnce: options?.viewOnce,
       forceDocument: options?.forceDocument,
       ...(options?.sticker && !options.forceDocument ? { sticker: true } : {}),
       ...rpcSendContext(options)

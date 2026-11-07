@@ -30,6 +30,7 @@ export function categoryForDomain(domain: OperatorConsoleNotificationDomain): No
 }
 
 const FAILURE_RULES: Record<string, { category: NotificationCategory; domain: OperatorConsoleNotificationDomain; title: string }> = {
+  'operator_console.message.failed': {category:'whatsapp-problems',domain:'whatsapp',title:'Manual WhatsApp send needs attention'},
   'plugin.hook.failed': { category: 'plugin-problems', domain: 'plugins', title: 'Plugin action failed' },
   'plugin.externalAction.failed': { category: 'plugin-problems', domain: 'plugins', title: 'Plugin external action failed' },
   'assistant.failed': { category: 'plugin-problems', domain: 'plugins', title: 'Assistant action failed' },
@@ -44,7 +45,7 @@ export function classifyNotificationAudit(event: AuditEventRecord): {
 } | null {
   const target = record(event.targetJson);
   const metadata = record(event.metadataJson);
-  const resourceId = [target.runtimeBindingId, target.pluginId, metadata.pluginId, event.scopeId, event.groupId, target.targetWid, target.wid, target.id, target.controlId]
+  const resourceId = [target.runtimeBindingId, target.chatId, target.pluginId, metadata.pluginId, event.scopeId, event.groupId, target.targetWid, target.wid, target.id, target.controlId]
     .filter((value) => typeof value === 'string' && value).join(':') || 'platform';
   const targetLabel = [target.displayName, target.label, target.name, event.groupDisplayName, event.scopeName, target.pluginId, target.targetWid, target.wid]
     .find((value) => typeof value === 'string' && value) as string | undefined;

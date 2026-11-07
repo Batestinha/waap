@@ -1,0 +1,40 @@
+import { useEffect, useState } from 'react';
+import { Alert, App, Button, Select, Space, Typography } from 'antd';
+import { api, errorMessage, withQueryParams } from '../../api/client';
+import { SchemaValueInput } from '../../components/SchemaForm';
+import { ResourceView } from '../../components/ResourceView';
+import { asArray, asRecord, stringValue } from '../../components/value';
+import type { ControlSchemaMetadata } from '../../types';
+interface Control {id:string;label:string;description:string;dangerous:boolean;schema:ControlSchemaMetadata;operation?:Record<string,unknown>}
+export function ProviderOperationsPanel(props:{runtimeBindingId:string;chatId:string;target:'contact'|'chat'|'group'}) {
+  const {modal} = App.useApp();
+  const [controls,setControls] = useState<Control[]>([]);
+  const [selected,setSelected] = useState('');
+  const [value,setValue] = useState<unknown>({});
+  const [result,setResult] = useState<unknown>();
+  const [error,setError] = useState('');
+  const [messageOptions,setMessageOptions] = useState<Array<{value:string;label:string}>>([]);
+  const [busy,setBusy] = useState(false);
+  useEffect(() => {
+    setSelected('');setValue({});setResult(undefined);setError('');
+    const controller = new AbortController();
+    void api<{contactControls:Control[];chatControls:Control[];groupControls:Control[]}>(withQueryParams('/api/v1/whatsapp/capabilities',{runtimeBindingId:props.runtimeBindingId,chatId:props.chatId}),{signal:controller.signal}).then(data => setControls(props.target === 'contact' ? data.contactControls : props.target === 'group' ? data.groupControls : data.chatControls)).catch(error => {if(!controller.signal.aborted)setError(errorMessage(error));});
+    if(props.target === 'chat')void api<{items:unknown[]}>(withQueryParams('/api/v1/chat/archive/messages',{runtimeBindingId:props.runtimeBindingId,chatId:props.chatId,pageSize:100}),{signal:controller.signal}).then(data => setMessageOptions(asArray(data.items).map(asRecord).map(row => ({value:stringValue(row.waMsgId),label:`${stringValue(row.bodyPreview,stringValue(row.messageType,'Message'))} · ${stringValue(row.timestamp)}`})))).catch(() => {});
+    return () => controller.abort();
+  },[props.runtimeBindingId,props.chatId,props.target]);
+  const control=controls.find(control => control.id === selected);
+  const run = async () => {
+    if(!control)return;
+    setBusy(true);setError('');
+    try {
+      const data = await api(`/api/v1/whatsapp/${props.target === 'group' ? 'chat' : props.target}-actions`,{method:'POST',bodyJson:{runtimeBindingId:props.runtimeBindingId,chatId:props.chatId,confirm:control.dangerous,operation:{...(control.operation ?? {kind:control.id}),...(value as object)}}});
+      setResult(data);if(control.id === 'group-requests')setMessageOptions(asArray(data).map(asRecord).map(row=>({value:stringValue(row.wid),label:`${stringValue(row.wid)} · ${stringValue(row.requestedAt)}`})));
+    } catch(error) {setError(errorMessage(error));} finally {setBusy(false);}
+  };
+  return <Space direction="vertical" size="middle" className="full-width">
+    {error ? <Alert showIcon type="error" message={error} /> : null}
+    <Select aria-label="WhatsApp operation" showSearch optionFilterProp="label" placeholder="Choose a WhatsApp operation" value={selected || undefined} onChange={id => {setSelected(id ?? '');setValue({});setResult(undefined);}} options={controls.map(control => ({value:control.id,label:control.label}))} style={{minWidth:260}} />
+    {control ? <><Typography.Paragraph>{control.description}</Typography.Paragraph><SchemaValueInput schema={control.schema} stringOptionsByPath={{messageId:messageOptions,participantWid:messageOptions}} value={value} onChange={setValue} onCommit={setValue} /><Button loading={busy} danger={control.dangerous} onClick={() => control.dangerous ? modal.confirm({title:control.label,content:control.description,okButtonProps:{danger:true},onOk:run}) : void run()}>{control.label}</Button></> : null}
+    {result !== undefined ? <ResourceView value={result} /> : null}
+  </Space>;
+}

@@ -1,3 +1,9 @@
+import { cleanupOperatorAttachments } from './operatorAttachmentStore';
+import { operatorGroupJoinSchema } from './whatsappOperations';
+import { isDeepStrictEqual } from 'node:util';
+import { operatorSendSchema, operatorChatIdSchema, operatorTargetSchema, chatOperationSchema, contactOperationSchema } from './whatsappOperations';
+import { storeOperatorAttachment } from './operatorAttachmentStore';
+import type { Readable } from 'node:stream';
 import { MAX_EMBEDDED_AVATAR_DATA_URL_CHARS } from '../chatArchive/chatArchiveExportService';
 import { chatArchiveNoticeTemplateSchema } from '../chatArchive/chatArchiveNoticeTemplate';
 import { browserArchivePage } from '../chatArchive/chatArchiveBrowserPage';
@@ -666,6 +672,7 @@ const DURABLE_NATIVE_CONTROL_IDS = new Set([
 ]);
 
 export class OperatorConsoleOperationsService {
+  private menuCapabilities?: Map<string,{at:number;value:unknown;refreshing?:boolean}>;
   private readonly groups: GroupManager;
   private readonly scopes: ScopeManager;
   private readonly permissions: PermissionManager;
@@ -760,6 +767,157 @@ export class OperatorConsoleOperationsService {
         error
       })
     });
+  }
+
+  private attachmentCleanupTimer:ReturnType<typeof setInterval>|undefined;
+  startMaintenance() {
+    if(this.attachmentCleanupTimer)return;
+    const clean=()=>void cleanupOperatorAttachments(this.db).catch(error=>logger.warn({error},'Operator attachment cleanup failed'));
+    clean();this.attachmentCleanupTimer=setInterval(clean,60*60*1000);this.attachmentCleanupTimer.unref();
+  }
+  stopMaintenance() {clearInterval(this.attachmentCleanupTimer);this.attachmentCleanupTimer=undefined;}
+
+  async operatorContactAccessDetail(input:unknown) {
+    const body=operatorTargetSchema.parse(input);
+    const context=await this.runtimeContextFromBody(body);
+    return this.accountManagerForRuntime(context).contactAccessDetail(body.chatId,this.cachedContactTransport(context.whatsAppAccountId));
+  }
+
+  async operatorContacts(input: unknown) {
+    const context = await this.runtimeContextFromBody(input);
+    // Listing an address book must not resolve governance or refresh contacts per entry.
+    const contacts = await this.db.whatsAppAccountContact.findMany({
+      where: { whatsAppAccountId: context.whatsAppAccountId, active: true },
+      select: { wid: true, displayName: true },
+      orderBy: [{ displayName: 'asc' }, { wid: 'asc' }]
+    });
+    return { rows: contacts.map(contact => ({ ...contact, botContact: true })) };
+  }
+
+  async operatorContactAccess(input:unknown,operatorPrincipalId:string) {
+    const body = operatorTargetSchema.extend({plane:z.enum(['bot_admin','group_admin','group_member']),grant:z.boolean(),confirm:z.literal(true)}).strict().parse(input);
+    const context = await this.runtimeContextFromBody(body);
+    await this.accountManagerForRuntime(context).setManualAccess({wid:body.chatId,plane:body.plane,grant:body.grant});
+    await this.auditOperatorConsoleSystemAction('operator_console.contact.access.changed',{...body,operatorPrincipalId});
+    return {completed:true};
+  }
+
+  async operatorJoinGroup(input:unknown,operatorPrincipalId:string) {
+    const body=operatorGroupJoinSchema.parse(input);
+    const context=await this.runtimeContextFromBody(body);
+    await this.auditOperatorConsoleSystemAction('operator_console.group.join.requested',{runtimeBindingId:context.runtimeBindingId,operatorPrincipalId});
+    return this.executeRuntimeBridgeActionForBinding('operator.groupJoin',{inviteLink:body.inviteLink},context.runtimeBindingId,{requireWhatsappReady:true});
+  }
+
+  async operatorCapabilities(input:unknown) {
+    const body = operatorTargetSchema.parse(input);
+    const context = await this.runtimeContextFromBody(body);
+    const value=await this.executeRuntimeBridgeActionForBinding('operator.capabilities',{chatId:body.chatId},context.runtimeBindingId);
+    const cache=this.menuCapabilities??=new Map();cache.set(`${context.runtimeBindingId}:${body.chatId}`,{at:Date.now(),value});
+    if(cache.size>128)cache.delete(cache.keys().next().value!);
+    return value;
+  }
+
+  async operatorMessageMenu(input:unknown) {
+    const body=operatorTargetSchema.extend({messageId:z.string().min(1).max(160)}).parse(input);
+    const detail=await this.chatArchiveMessageDetail({runtimeBindingId:body.runtimeBindingId,chatId:body.chatId,searchDocumentId:body.messageId});
+    const key=`${body.runtimeBindingId}:${body.chatId}`;
+    const cached=this.menuCapabilities?.get(key);
+    if(cached&&Date.now()-cached.at>30000&&!cached.refreshing){cached.refreshing=true;void this.operatorCapabilities(body).catch(()=>{}).finally(()=>{cached.refreshing=false;});}
+    const capabilities=(cached?.value??await this.operatorCapabilities(body)) as {canSend:boolean;chatActions:boolean;messageActions?:string[];group?:{canDeleteMessages?:boolean}};
+    const sender=detail.authorIdentity?.referenceWid || detail.authorWid;
+    const senderName=detail.authorIdentity?.displayName || 'Unknown participant';
+    const actions:Array<{id:string;label:string;danger?:boolean}>=[];
+    if(capabilities.canSend)actions.push({id:'reply',label:'Reply'});
+    if(sender && !detail.fromMe && body.chatId.endsWith('@g.us'))actions.push({id:'reply-private',label:'Reply privately'},{id:'message-user',label:`Message ${senderName}`});
+    if(capabilities.chatActions)actions.push({id:'react',label:'React'},{id:'forward',label:'Forward'},{id:'star',label:'Star'},{id:'delete-local',label:'Delete for me',danger:true});
+    if(capabilities.messageActions?.includes('message:pin-message'))actions.push({id:'pin-message',label:'Pin'});
+    if(capabilities.messageActions?.includes('message:delete-everyone')&&(detail.fromMe || capabilities.group?.canDeleteMessages))actions.push({id:'delete-everyone',label:'Delete for everyone',danger:true});
+    return {text:detail.bodyText,actions,message:{id:detail.searchDocumentId,providerMessageId:detail.waMsgId,chatId:body.chatId,sender,senderName,text:detail.bodyText,fromMe:detail.fromMe}};
+  }
+
+  async operatorFavoriteStickers(input:unknown) {
+    const body=z.object({runtimeBindingId:z.string().min(1),offset:z.coerce.number().int().min(0).default(0)}).parse(input);
+    const context=await this.runtimeContextFromBody(body);
+    return this.executeRuntimeBridgeActionForBinding('operator.favoriteStickers',{offset:body.offset},context.runtimeBindingId,{requireWhatsappReady:true});
+  }
+  async operatorFavoriteStickerImage(input:unknown) {
+    const body=z.object({runtimeBindingId:z.string().min(1),stickerId:z.string().regex(/^[a-f0-9]{64}$/)}).parse(input);
+    const context=await this.runtimeContextFromBody(body);
+    return parsePluginInlineImage(await this.executeRuntimeBridgeActionForBinding('operator.favoriteStickerImage',{id:body.stickerId},context.runtimeBindingId,{requireWhatsappReady:true}));
+  }
+  async operatorFavoriteStickerAttachment(input:unknown) {
+    const body=z.object({runtimeBindingId:z.string().min(1),stickerId:z.string().regex(/^[a-f0-9]{64}$/)}).parse(input);
+    const image=await this.operatorFavoriteStickerImage(body);
+    const {Readable}=await import('node:stream');
+    return storeOperatorAttachment(this.db,body.runtimeBindingId,Readable.from(image.buffer),'favorite-sticker.webp',image.mimeType,false,true);
+  }
+
+  async operatorContactAction(input:unknown,operatorPrincipalId:string) {
+    const body = z.object({runtimeBindingId:z.string().min(1),chatId:operatorChatIdSchema,operation:contactOperationSchema,confirm:z.boolean().optional()}).strict().parse(input);
+    const context = await this.runtimeContextFromBody(body);
+    if(['block','unblock','remove'].includes(body.operation.kind) && body.confirm !== true)throw httpError(409,'Confirm this WhatsApp contact operation.');
+    if(body.operation.kind !== 'inspect') await this.auditOperatorConsoleSystemAction('operator_console.contact.requested',{runtimeBindingId:context.runtimeBindingId,chatId:body.chatId,kind:body.operation.kind,operatorPrincipalId});
+    return this.executeRuntimeBridgeActionForBinding('operator.contact', {chatId:body.chatId,operation:body.operation},context.runtimeBindingId,{requireWhatsappReady:true});
+  }
+
+  async operatorChatAction(input:unknown,operatorPrincipalId:string) {
+    const body = operatorTargetSchema.extend({operation:chatOperationSchema,confirm:z.boolean().optional()}).strict().parse(input);
+    const context = await this.runtimeContextFromBody(body);
+    if((['clear','delete','reject-request'].includes(body.operation.kind) || body.operation.kind === 'message' && ['delete-local','delete-everyone'].includes(body.operation.action)) && body.confirm !== true)throw httpError(409,'Confirm this WhatsApp conversation operation.');
+    await this.auditOperatorConsoleSystemAction('operator_console.chat.requested',{runtimeBindingId:context.runtimeBindingId,chatId:body.chatId,kind:body.operation.kind,operatorPrincipalId});
+    return this.executeRuntimeBridgeActionForBinding('operator.chat',{chatId:body.chatId,operation:body.operation},context.runtimeBindingId,{requireWhatsappReady:true});
+  }
+
+  async operatorUpload(input:unknown,stream:Readable) {
+    const body = z.object({runtimeBindingId:z.string().min(1),filename:z.string().min(1).max(255),mimeType:z.string().regex(/^[a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+-]+$/),voice:z.enum(['true','false']).optional(),sticker:z.enum(['true','false']).optional()}).parse(input);
+    const context = await this.runtimeContextFromBody(body);
+    return storeOperatorAttachment(this.db,context.runtimeBindingId,stream,body.filename,body.mimeType,body.voice === 'true',body.sticker === 'true');
+  }
+
+  async operatorSend(input:unknown,operatorPrincipalId:string) {
+    const body = operatorSendSchema.parse(input);
+    const context = await this.runtimeContextFromBody(body);
+    await this.executeRuntimeBridgeActionForBinding('operator.canSend',{chatId:body.chatId},context.runtimeBindingId,{requireWhatsappReady:true});
+    if('attachmentId' in body.content && !await this.db.operatorConsoleAttachment.findFirst({where:{id:body.content.attachmentId,runtimeBindingId:context.runtimeBindingId,sizeBytes:{gt:0},expiresAt:{gt:new Date()}}})) throw httpError(404,'Attachment expired or belongs to another account.');
+    if('quotedMessageId' in body.content && body.content.quotedMessageId) {
+      const sourceChatId=body.content.quotedChatId ?? body.chatId;
+      const source=await this.db.waMessage.findFirst({where:{runtimeBindingId:context.runtimeBindingId,chatId:sourceChatId,waMsgId:body.content.quotedMessageId},select:{id:true,authorWid:true,fromMe:true}});
+      if(!source)throw httpError(404,'The quoted message is unavailable.');
+      if(sourceChatId!==body.chatId) {
+        if(!sourceChatId.endsWith('@g.us') || body.chatId.endsWith('@g.us') || source.fromMe || !source.authorWid)throw httpError(403,'Private replies must go to the original group message sender.');
+        if(source.authorWid!==body.chatId) {
+          const resolved=await new IdentityAddressService(this.db).resolvePersistedStableIdentities([source.authorWid,body.chatId]);
+          if(resolved.length!==2 || resolved[0]!.resolution.identityId!==resolved[1]!.resolution.identityId)throw httpError(403,'Private replies must go to the original group message sender.');
+        }
+      }
+    }
+    if(body.content.kind === 'text' && body.content.mentionAll && !body.chatId.endsWith('@g.us'))throw httpError(400,'All-members mentions require a group.');
+    if(body.content.kind === 'sticker-pack') {
+      const found=await this.db.operatorConsoleAttachment.count({where:{id:{in:body.content.attachmentIds},runtimeBindingId:context.runtimeBindingId,sizeBytes:{gt:0},mimeType:'image/webp',expiresAt:{gt:new Date()}}});
+      if(found !== new Set(body.content.attachmentIds).size)throw httpError(404,'A sticker attachment expired or belongs to another account.');
+    }
+    const dedupeKey = `console:${context.runtimeBindingId}:${body.requestId}`;
+    const payload = {kind:'operator-message' as const,content:body.content,operatorPrincipalId,requestId:body.requestId};
+    const existing = await this.db.outboxMessage.findUnique({where:{dedupeKey}});
+    if(existing && (existing.chatId !== body.chatId || JSON.stringify(existing.payloadJson) !== JSON.stringify(payload))) {
+      // JSON object ordering is irrelevant for an idempotency comparison.
+      const prior = existing.payloadJson as {content?:unknown;operatorPrincipalId?:string};
+      if(existing.chatId !== body.chatId || prior.operatorPrincipalId !== operatorPrincipalId || !isDeepStrictEqual(prior.content,payload.content)) throw httpError(409,'This send request ID was already used for different content.');
+    }
+    const queue = createOutboxDeliveryQueue(this.configForRuntime(context));
+    try {
+      const outboxId = await new OutboxService(this.db,new PrismaAuditLogger(this.db),context.runtimeBindingId,{wake:createOutboxWakeCallback(queue)}).enqueue({dedupeKey,chatId:body.chatId,payload,deliveryClass:'INTERACTIVE'});
+      await this.db.outboxMessage.update({where:{id:outboxId},data:{operatorPrincipalId}});
+      await this.auditOperatorConsoleSystemAction('operator_console.message.queued',{runtimeBindingId:context.runtimeBindingId,chatId:body.chatId,outboxId,operatorPrincipalId,kind:body.content.kind});
+      return {outboxId,status:'queued'};
+    } finally { await queue.close(); }
+  }
+
+  async operatorDelivery(input:unknown) {
+    const body = operatorTargetSchema.parse(input);
+    const context = await this.runtimeContextFromBody(body);
+    return this.db.outboxMessage.findMany({where:{runtimeBindingId:context.runtimeBindingId,chatId:body.chatId,operatorPrincipalId:{not:null}},orderBy:{createdAt:'desc'},take:20,select:{id:true,status:true,createdAt:true,sentAt:true,lastError:true,providerMessageId:true}});
   }
 
   async providerMethodCatalog(): Promise<unknown> {
@@ -1658,7 +1816,7 @@ export class OperatorConsoleOperationsService {
         const input = actionSchemas.accountTarget.parse(body);
         return this.accountManagerForRuntime(context).profile({
           wid: input.wid,
-          transport: this.cachedContactTransport(),
+          transport: this.cachedContactTransport(context.whatsAppAccountId),
           ...(input.scopeId ? { scopeId: input.scopeId } : {}),
           ...(input.groupId ? { groupId: input.groupId } : {})
         });
@@ -1674,7 +1832,7 @@ export class OperatorConsoleOperationsService {
         return {
           text: await this.accountManagerForRuntime(context).explain({
             wid: input.wid,
-            transport: this.cachedContactTransport(),
+            transport: this.cachedContactTransport(context.whatsAppAccountId),
             ...(input.scopeId ? { scopeId: input.scopeId } : {}),
             ...(input.groupId ? { groupId: input.groupId } : {})
           })
@@ -1685,14 +1843,14 @@ export class OperatorConsoleOperationsService {
         const accountManager = this.accountManagerForRuntime(context);
         const input = actionSchemas.accountList.parse(body);
         if (!input.mode) {
-          return accountManager.listKnownAccountInventory(this.cachedContactTransport());
+          return accountManager.listKnownAccountInventory(this.cachedContactTransport(context.whatsAppAccountId));
         }
         if (input.mode === 'known-type') {
           const value = parseKnownType(input.value);
           if (!value) {
             throw httpError(400, 'Expected value to be one of bot_admin, bot_group, or bot_contact.');
           }
-          return accountManager.listKnownType(value, this.cachedContactTransport());
+          return accountManager.listKnownType(value, this.cachedContactTransport(context.whatsAppAccountId));
         }
         const accessPlane = parseAccessPlane(input.value);
         if (!accessPlane) {
@@ -2831,7 +2989,21 @@ export class OperatorConsoleOperationsService {
     const page = remaining.slice(0, parsed.pageSize ?? 50);
     const last = page.at(-1);
     const hasNextPage = remaining.length > page.length;
-    return { schemaVersion: 1, items: page, pageInfo: { hasNextPage,
+    const previews = await archive.latestMessagePreviews({ ...dates, chatIds: page.map(item => item.id), includeExpired: false });
+    const byChat = new Map(previews.map(preview => [preview.chatId, preview]));
+    const avatarIds = [...new Set(page.flatMap(item => [item.id, chats.find(chat => chat.chatId === item.id)?.communityChatId ?? ''].filter(Boolean)))];
+    const avatars = await archive.conversationAvatarDataUrls(avatarIds);
+    const enriched = page.map(item => {
+      const preview = byChat.get(item.id);
+      const avatarDataUrl = avatars.get(item.id);
+      const parent = chats.find(chat => chat.chatId === item.id)?.communityChatId;
+      const enriched = { ...item, ...(avatarDataUrl ? { avatarDataUrl } : {}),
+        ...(parent ? { community: { id: parent, avatarDataUrl: avatars.get(parent) } } : {}) };
+      if (!preview) return enriched;
+      const { searchDocumentId: _id, chatId: _chatId, ...lastMessage } = preview;
+      return { ...enriched, lastMessage };
+    });
+    return { schemaVersion: 1, items: enriched, pageInfo: { hasNextPage,
       nextCursor: hasNextPage && last ? Buffer.from(JSON.stringify({ hash: fingerprint, id: last.id, t: last.lastMessageAt ?? '' })).toString('base64url') : null } };
   }
 
@@ -2872,6 +3044,7 @@ export class OperatorConsoleOperationsService {
       avatarDataUrls,
       chatId: parsed.chatId, chatTitle: chat?.chatDisplayName || chat?.groupDisplayName || parsed.chatId,
       format: 'html', messages: renderedDetails,
+      operatorMessageContexts: new Map(renderedDetails.map(detail=>[detail.searchDocumentId,{providerMessageId:detail.waMsgId,fromMe:detail.fromMe,senderName:detail.authorIdentity?.displayName || (detail.fromMe?'This account':'Unknown participant'),...((detail.authorIdentity?.referenceWid || detail.authorWid)?{sender:(detail.authorIdentity?.referenceWid || detail.authorWid)!}:{})}])),
       presentation: 'embedded', order: parsed.order ?? 'desc', locale, maxBytes: 50 * 1024 * 1024,
       mediaBrowser: parsed.mediaOnly, deferredMedia: parsed.deferredMedia, generatedAt: new Date(page.pageInfo.asOf)
     });
@@ -3402,11 +3575,11 @@ export class OperatorConsoleOperationsService {
     return ownerIdentityId;
   }
 
-  private cachedContactTransport(): TransportAdapter {
+  private cachedContactTransport(whatsAppAccountId: string): TransportAdapter {
     return {
       getKnownContacts: async () => {
-        const contacts = await this.db.waContactSnapshot.findMany({
-          where: { active: true },
+        const contacts = await this.db.whatsAppAccountContact.findMany({
+          where: { whatsAppAccountId, active: true },
           select: { wid: true, displayName: true },
           orderBy: { wid: 'asc' }
         });
@@ -3416,8 +3589,8 @@ export class OperatorConsoleOperationsService {
         }));
       },
       isKnownContact: async (wid: string) => Boolean(
-        await this.db.waContactSnapshot.findFirst({
-          where: { wid, active: true },
+        await this.db.whatsAppAccountContact.findFirst({
+          where: { whatsAppAccountId, wid, active: true },
           select: { wid: true }
         })
       )
@@ -3502,8 +3675,9 @@ export class OperatorConsoleOperationsService {
         }
       }),
       privateChatIds.length > 0
-        ? this.db.waContactSnapshot.findMany({
+        ? this.db.whatsAppAccountContact.findMany({
           where: {
+            whatsAppAccountId: context.whatsAppAccountId,
             wid: { in: privateChatIds },
             active: true
           },

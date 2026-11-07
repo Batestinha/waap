@@ -17,16 +17,18 @@ export interface KnownAccountClassification {
 }
 
 export class KnownAccountService {
+  private readonly contacts: ContactCacheService;
   private readonly access: IdentityAccessService;
   private readonly identityAddresses: IdentityAddressService;
 
   constructor(
     private readonly db: PrismaClient = prisma,
     access?: IdentityAccessService,
-    private readonly contacts: ContactCacheService = new ContactCacheService(db),
+    contacts: ContactCacheService | undefined = undefined,
     private readonly whatsAppAccountId: string = resolveWhatsAppAccountId(),
     private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId)
   ) {
+    this.contacts = contacts ?? new ContactCacheService(db,whatsAppAccountId);
     this.access = access ?? new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
     this.identityAddresses = new IdentityAddressService(db);
   }

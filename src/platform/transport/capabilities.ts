@@ -7,6 +7,8 @@ export type TransportMethodName = {
 }[keyof TransportAdapter] & string;
 
 export const TRANSPORT_METHOD_NAMES = [
+  'getGroupMembershipRequests', 'joinGroupByInvite',
+  'operateContact', 'operateChat',
   'start',
   'stop',
   'requestPairingCode',
@@ -50,7 +52,7 @@ export const TRANSPORT_METHOD_NAMES = [
   'getKnownChats',
   'isKnownContact',
   'saveContactToAddressBook',
-  'setFavoriteStickers',
+  'setFavoriteStickers', 'listFavoriteStickers', 'getFavoriteSticker',
   'getAppStateStatus',
   'createGroup',
   'createCommunitySubgroupCandidate',
@@ -137,6 +139,8 @@ void TRANSPORT_METHOD_CLASSIFICATION_IS_EXHAUSTIVE;
 void TRANSPORT_METHOD_CLASSIFICATION_HAS_NO_OVERLAP;
 
 export const OPTIONAL_TRANSPORT_METHOD_NAMES = [
+  'getGroupMembershipRequests', 'joinGroupByInvite',
+  'operateContact', 'operateChat',
   'markMessageRead',
   'editMessage',
   'requestPairingCode',
@@ -156,7 +160,7 @@ export const OPTIONAL_TRANSPORT_METHOD_NAMES = [
   'deleteArchiveShadows',
   'pruneArchiveShadows',
   'sendStickerPack',
-  'setFavoriteStickers',
+  'setFavoriteStickers', 'listFavoriteStickers', 'getFavoriteSticker',
   'getAppStateStatus'
 ] as const satisfies readonly TransportMethodName[];
 
@@ -166,6 +170,7 @@ export const TRANSPORT_LIFECYCLE_METHOD_NAMES = [
 ] as const satisfies readonly TransportMethodName[];
 
 export const WEB_FEATURE_TRANSPORT_METHOD_NAMES = [
+  'operateContact', 'operateChat',
   'start',
   'stop',
   'getPrivateProbeStatuses',
@@ -246,6 +251,7 @@ export const WHATSMEOW_BOOTSTRAP_TRANSPORT_METHOD_NAMES = [
 ] as const satisfies readonly TransportMethodName[];
 
 export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES = [
+  'getGroupMembershipRequests', 'joinGroupByInvite',
   'start',
   'stop',
   'requestPairingCode',
@@ -285,7 +291,7 @@ export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES = [
   'getUserProfileNames',
   'isKnownContact',
   'saveContactToAddressBook',
-  'setFavoriteStickers',
+  'setFavoriteStickers', 'listFavoriteStickers', 'getFavoriteSticker',
   'getAppStateStatus',
   'createGroup',
   'createCommunity',
@@ -317,6 +323,7 @@ export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES = [
 ] as const satisfies readonly TransportMethodName[];
 
 export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES = [
+  'getGroupMembershipRequests', 'joinGroupByInvite',
   'start',
   'stop',
   'requestPairingCode',
@@ -356,7 +363,7 @@ export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES = [
   'getUserProfileNames',
   'isKnownContact',
   'saveContactToAddressBook',
-  'setFavoriteStickers',
+  'setFavoriteStickers', 'listFavoriteStickers', 'getFavoriteSticker',
   'getAppStateStatus',
   'createGroup',
   'createCommunity',
@@ -388,6 +395,7 @@ export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES = [
 ] as const satisfies readonly TransportMethodName[];
 
 export const WHATSMEOW_TARGET_TRANSPORT_METHOD_NAMES = [
+  'getGroupMembershipRequests', 'joinGroupByInvite',
   'start',
   'stop',
   'requestPairingCode',
@@ -427,7 +435,7 @@ export const WHATSMEOW_TARGET_TRANSPORT_METHOD_NAMES = [
   'getUserProfileNames',
   'isKnownContact',
   'saveContactToAddressBook',
-  'setFavoriteStickers',
+  'setFavoriteStickers', 'listFavoriteStickers', 'getFavoriteSticker',
   'getAppStateStatus',
   'createGroup',
   'createCommunity',
@@ -484,6 +492,7 @@ export const BAILEYS_OWNED_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodNa
 );
 
 export const WHATSMEOW_OWNED_TRANSPORT_METHOD_NAMES = [
+  'getGroupMembershipRequests', 'joinGroupByInvite',
   'getCommunityLinkedGroups',
   'getUserProfileNames',
   'getGroupMetadataSnapshot',

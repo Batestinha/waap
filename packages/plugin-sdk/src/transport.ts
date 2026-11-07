@@ -1,3 +1,4 @@
+import type { ChatOperation, ContactOperation } from './operator-whatsapp';
 import { z } from 'zod';
 import type { GroupParticipantIdentityEvidence } from './participant-evidence';
 
@@ -107,6 +108,9 @@ export type MessageDeletionResult =
   | { status: 'rejected'; reason: string; provider?: string | undefined };
 
 export interface SendMediaOptions extends SendTextOptions {
+  voice?: boolean | undefined;
+  gif?: boolean | undefined;
+  viewOnce?: boolean | undefined;
   caption?: string | undefined;
   waitUntilMsgSent?: boolean | undefined;
   /** Deliver an image/webp file as a native sticker. Captions are not allowed. */
@@ -1156,6 +1160,8 @@ export interface TransportPairingCode {
 }
 
 export interface TransportAdapter {
+  operateContact?(wid: string, operation: ContactOperation): Promise<unknown>;
+  operateChat?(chatId: string, operation: ChatOperation): Promise<unknown>;
   start(handlers: TransportEventHandlers): Promise<void>;
   stop(): Promise<void>;
   getTransportStatus?(): Promise<TransportStatusSnapshot>;
@@ -1250,6 +1256,8 @@ export interface TransportAdapter {
    * Adds (or removes) 1–30 WebP stickers to the bot account's favourite stickers,
    * the sticker collection WhatsApp syncs to all of the account's devices (whatsmeow only).
    */
+  listFavoriteStickers?(offset?:number):Promise<{items:Array<{id:string;mimeType:string;width:number;height:number}>;hasMore:boolean;nextOffset:number;total:number}>;
+  getFavoriteSticker?(id:string):Promise<DownloadedMedia>;
   setFavoriteStickers?(files: TransportFile[], favorite: boolean): Promise<{ count: number }>;
   /**
    * Core API 0.3.21: reports one WhatsApp app state collection (for example `regular_low`,
@@ -1271,6 +1279,8 @@ export interface TransportAdapter {
     chatId: string,
     options?: GroupParticipantSnapshotOptions
   ): Promise<GroupParticipantSnapshot>;
+  getGroupMembershipRequests?(chatId: string): Promise<Array<{wid: string; requestedAt: string}>>;
+  joinGroupByInvite?(inviteLink: string): Promise<{chatId: string; status: 'joined' | 'requested'}>;
   getGroupCapabilities(chatId: string, options?: GroupControlReadOptions): Promise<GroupCapabilities>;
   canSendGroupHistoryBundle(chatId: string): Promise<boolean>;
   getKnownChats?(): Promise<KnownChat[]>;

@@ -17,6 +17,47 @@ import {
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../src/platform/transport/transportFileLoader';
 
 describe('ChatArchiveExportService', () => {
+  it('attaches operator context only when the owner renderer explicitly supplies it',async()=>{
+    const service=new ChatArchiveExportService({} as never,{} as never);const row=message('Owner context',{searchDocumentId:'doc-owner'});
+    const base={chatId:'group@g.us',chatTitle:'Menu',format:'html' as const,presentation:'embedded' as const,deferredMedia:true,messages:[row]};
+    const publicHtml=(await service.exportAuthorizedMessages(base)).buffer.toString();expect(publicHtml).not.toContain('data-archive-menu-context=');
+    const html=(await service.exportAuthorizedMessages({...base,operatorMessageContexts:new Map([['doc-owner',{providerMessageId:'private-provider-id',sender:'private-person@lid',senderName:'Ana',fromMe:false}]])})).buffer.toString();
+    await withArchiveHtmlPage(html,async page=>{expect(await page.$eval('[data-archive-menu-context]',node=>JSON.parse(node.getAttribute('data-archive-menu-context')!))).toMatchObject({providerMessageId:'private-provider-id',senderName:'Ana'});});
+  });
+
+  it('exports message IDs and progressive context controls for text-only messages',async()=>{
+    const service=new ChatArchiveExportService({} as never,{} as never);
+    const html=(await service.exportAuthorizedMessages({chatId:'group@g.us',chatTitle:'Menu',format:'html',presentation:'embedded',deferredMedia:true,messages:[message('Text-only',{searchDocumentId:'doc-menu',reactions:[{sourceMessageId:'reaction-activity',reactorWid:'bob@c.us',emoji:'👍',removed:false,timestamp:new Date('2026-11-06T18:42:00Z')}]})]})).buffer.toString();
+    expect(html).toContain('data-archive-message-id="doc-menu"');
+    await withArchiveHtmlPage(html,async page=>{
+      await page.waitForSelector('.message-menu-button');
+      expect(await page.$$eval('.message-menu-button',nodes=>nodes.length)).toBe(1);
+      expect(await page.$eval('.message-menu-button',node=>node.getAttribute('aria-label'))).toBe('Message actions');
+      expect(await page.$eval('.message-menu-button',node=>node.closest('[data-archive-copy-text]')?.getAttribute('data-archive-copy-text'))).toBe('Text-only');
+    });
+  });
+
+  it.each(['html', 'pdf'] as const)('uses the workspace palette in rendered %s messages', async format => {
+    const service = new ChatArchiveExportService({} as never, {} as never, async html => Buffer.from(html));
+    const html = (await service.exportAuthorizedMessages({ chatId: 'group', chatTitle: 'Palette', format,
+      messages: [message('Incoming https://example.test'), message('Outgoing', { fromMe: true })] })).buffer.toString();
+    await withArchiveHtmlPage(html, async page => {
+      const colors = await page.evaluate(() => ({
+        background: getComputedStyle(document.querySelector('main')!).backgroundColor,
+        page: getComputedStyle(document.body).backgroundColor,
+        incoming: getComputedStyle(document.querySelector('.message-row:not(.outgoing) .message')!).backgroundColor,
+        outgoing: getComputedStyle(document.querySelector('.outgoing .message')!).backgroundColor,
+        link: getComputedStyle(document.querySelector('.message a')!).color,
+        day: getComputedStyle(document.querySelector('.day')!).backgroundColor,
+      }));
+      expect(colors.page).toBe(format === 'html' ? 'rgb(13, 21, 18)' : 'rgb(16, 27, 23)');
+      expect(colors.incoming).toBe('rgb(22, 35, 30)');
+      expect(colors.outgoing).toBe('rgb(37, 67, 54)');
+      expect(colors.link).toBe('rgb(135, 215, 180)');
+      expect(colors.day).toBe('rgb(28, 46, 37)');
+    });
+  });
+
   it.each(['html', 'pdf'] as const)('renders a bounded %s snippet with its query, match and omission markers', async format => {
     const before = message('Earlier context');
     const hit = message('The special needle');
@@ -1955,7 +1996,7 @@ describe('ChatArchiveExportService', () => {
     expect(document.buffer.toString('utf8')).toContain('%PDF-FAKE');
     expect(pdfRenderer).toHaveBeenCalledWith(expect.stringContaining('<h1>Launch Group</h1>'));
     expect(pdfRenderer).toHaveBeenCalledWith(expect.stringContaining('Alice Display'));
-    expect(pdfRenderer).toHaveBeenCalledWith(expect.stringContaining('background: #0b141a'));
+    expect(pdfRenderer).toHaveBeenCalledWith(expect.stringContaining('background: #101b17'));
     expect(pdfRenderer).toHaveBeenCalledWith(expect.stringContaining('one'));
     expect(pdfRenderer).toHaveBeenCalledWith(expect.stringContaining('two'));
     expect(access.canReadChat).toHaveBeenCalledWith('member@c.us', 'group@g.us', undefined);
@@ -2114,7 +2155,7 @@ describe('ChatArchiveExportService', () => {
     });
     expect(document.buffer.toString('utf8')).toContain('<h1>Launch Group</h1>');
     expect(document.buffer.toString('utf8')).toContain('Alice Display');
-    expect(document.buffer.toString('utf8')).toContain('--incoming: #202c33');
+    expect(document.buffer.toString('utf8')).toContain('--incoming: #16231e');
     expect(document.buffer.toString('utf8')).not.toContain('alice-device@lid');
     expect(document.buffer.toString('utf8')).toContain('one');
     expect(document.buffer.toString('utf8')).toContain('two');

@@ -1,3 +1,4 @@
+import { useLocation, useNavigate } from 'react-router-dom';
 import type { ReactElement } from 'react';
 import { Select, Space, Typography } from 'antd';
 import type { RuntimeContextBot, RuntimeContextSelection } from '../types';
@@ -15,19 +16,18 @@ interface RuntimeSelectOption {
 export function RuntimeContextControls(props: {
   runtimeContext: RuntimeContextSelection;
 }): ReactElement {
+  const navigate=useNavigate();
+  const location=useLocation();
+  const selectRuntime=(value:string) => {
+    const params=new URLSearchParams(location.search);
+    ['chatId','scopeId','cursor','messageSnapshot','mediaCursor','mediaSnapshot','focusMessage'].forEach(key => params.delete(key));
+    value ? params.set('runtimeBindingId',value) : params.delete('runtimeBindingId');
+    props.runtimeContext.setSelectedRuntimeBindingId(value);
+    navigate({pathname:location.pathname,search:params.toString()});
+  };
   const context = props.runtimeContext.state;
   const bots = context?.bots ?? [];
   const selectedBot = selectedRuntimeBot(bots, props.runtimeContext.selectedRuntimeBindingId);
-
-  if (bots.length === 1 && selectedBot) {
-    return (
-      <Space wrap className="operator-runtime-controls">
-        <Typography.Text type="secondary">Bot:</Typography.Text>
-        <Typography.Text strong>{selectedBot.label}</Typography.Text>
-        <StatusTag value={runtimeBotStatus(selectedBot)} positive={['running']} negative={['stopped']} />
-      </Space>
-    );
-  }
 
   const options = bots.map(runtimeSelectOption);
 
@@ -56,7 +56,7 @@ export function RuntimeContextControls(props: {
             </Space>
           );
         }}
-        onChange={(value) => props.runtimeContext.setSelectedRuntimeBindingId(value ?? '')}
+        onChange={(value) => selectRuntime(value ?? '')}
       />
       {selectedBot ? <StatusTag value={runtimeBotStatus(selectedBot)} positive={['running']} negative={['stopped']} /> : null}
     </Space>

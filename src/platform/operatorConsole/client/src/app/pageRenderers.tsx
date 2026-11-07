@@ -1,3 +1,4 @@
+import { ConversationsPage } from '../pages/whatsapp/ConversationsPage';
 import { PluginSettingsWorkspace } from '../pages/runtime/PluginSettingsWorkspace';
 import type { ReactElement } from 'react';
 import { ArchivePage } from '../pages/archive/ArchivePage';
@@ -20,6 +21,8 @@ import type { RoutedPageProps } from './routes';
 export type OperatorPageRenderer = (props: RoutedPageProps) => ReactElement;
 
 const PAGE_RENDERERS = {
+  contacts:props => <ConversationsPage {...props} />,
+  conversations:props => <ConversationsPage {...props} />,
   overview: (props) => <OverviewPage {...props} />,
   notifications: (props) => <NotificationCenterPage {...props} />,
   controls: (props) => <ControlsPage {...props} />,

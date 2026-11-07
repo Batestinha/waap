@@ -1,3 +1,4 @@
+import { ProviderOperationsPanel } from '../whatsapp/ProviderOperationsPanel';
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, App, Badge, Button, Card, Collapse, Descriptions, Drawer, Empty, Form, Input, Popconfirm, Segmented, Select, Space, Switch, Tabs, Tag, Tooltip, Typography } from 'antd';
@@ -14,7 +15,7 @@ import type { ControlSchemaMetadata, ControlUiHint } from '../../types';
 import { LatestRequestController } from './latestRequest';
 import { memberDisplayName, memberOptionPathsForNativeControl, memberOptionsForNativeControl, type WidSelectOption } from './memberOptions';
 
-type GroupKind = 'community' | 'announcement' | 'child' | 'standalone' | 'orphan';
+export type GroupKind = 'community' | 'announcement' | 'child' | 'standalone' | 'orphan';
 type GroupInventoryView = 'current' | 'managed' | 'discovered' | 'ignored' | 'left' | 'all';
 
 interface GroupBindingOption {
@@ -25,7 +26,7 @@ interface GroupBindingOption {
   label: string;
 }
 
-interface GroupSummary {
+export interface GroupSummary {
   id: string;
   chatId: string;
   displayName: string;
@@ -65,7 +66,7 @@ interface CommunityNode {
   childGroups: GroupSummary[];
 }
 
-interface GroupTreeState {
+export interface GroupTreeState {
   ok: boolean;
   groups: GroupSummary[];
   communities: CommunityNode[];
@@ -228,6 +229,13 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
             <Button disabled={!runtimeBindingId} icon={<RefreshCw size={16} />} onClick={() => void run(() => api('/api/v1/groups/discover', { method: 'POST', bodyJson: { runtimeBindingId } }), 'WhatsApp groups refreshed.')}>Refresh from WhatsApp</Button>
             <Button disabled={!runtimeBindingId} type="primary" icon={<Plus size={16} />} onClick={() => setCreateGroupOpen(true)}>Create group</Button>
             <Button disabled={!runtimeBindingId} icon={<GitBranch size={16} />} onClick={() => setCreateCommunityOpen(true)}>Create community</Button>
+            <Button disabled={!runtimeBindingId} onClick={() => {
+              let inviteLink='';
+              modal.confirm({title:'Join by WhatsApp invite link',content:<Space direction="vertical" className="full-width"><Typography.Paragraph>This joins as the selected WhatsApp account. Group administrators may need to approve the request. Bot enrollment is separate.</Typography.Paragraph><Input aria-label="WhatsApp invite link" placeholder="https://chat.whatsapp.com/…" onChange={event=>{inviteLink=event.target.value;}} /></Space>,okText:'Join / request access',onOk:async()=>{
+                const result=await api<{status:string}>('/api/v1/whatsapp/group-join',{method:'POST',bodyJson:{runtimeBindingId,inviteLink,confirm:true}});
+                message.success(result.status === 'joined' ? 'WhatsApp membership confirmed. Refresh groups to open it.' : 'Join submitted. Membership is awaiting confirmation or administrator approval.');tree.reload();
+              }});
+            }}>Join by invite</Button>
             <Segmented
               value={inventoryView}
               options={[
@@ -279,6 +287,7 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
                   )}
                   workspace={(
                     <GroupDetailWorkspace
+                      conversationPath={props.manifest.modules.flatMap(module => module.pages).find(page => page.renderer === 'chatArchive')?.path}
                       selected={effectiveSelected}
                       runtimeBindingId={runtimeBindingId}
                       scopes={scopeChoices}
@@ -1205,7 +1214,9 @@ function widOptionsForNativeControl(control: NativeControlDescriptor, live: Live
   return memberOptionsForNativeControl(control, live, draft, path);
 }
 
-function GroupDetailWorkspace(props: {
+export function GroupDetailWorkspace(props: {
+  embedded?: boolean;
+  conversationPath?: string | undefined;
   selected: { group: GroupSummary; kind: GroupKind } | null;
   runtimeBindingId?: string | undefined;
   scopes: ScopeOption[];
@@ -1298,8 +1309,10 @@ function GroupDetailWorkspace(props: {
     >
       {group ? (
         <WorkspaceStack>
+          {props.conversationPath && props.selected?.kind !== 'community' ? <Button href={`${props.conversationPath}?${new URLSearchParams({runtimeBindingId:props.runtimeBindingId ?? '',chatId:group.chatId})}`}>Open conversation & archive</Button> : null}
           <LiveDetailFeedback live={live} loading={loading} onRetry={loadLive} />
           <Tabs
+            defaultActiveKey={props.embedded ? 'settings' : 'overview'}
             items={[
               {
                 key: 'overview',
@@ -1308,13 +1321,18 @@ function GroupDetailWorkspace(props: {
               },
               {
                 key: 'management',
-                label: 'Management',
+                label: 'Bot enrollment',
                 children: <ManagementTab group={group} kind={props.selected?.kind ?? 'standalone'} runtimeBindingId={props.runtimeBindingId} run={run} />
               },
               {
                 key: 'members',
                 label: 'Members',
                 children: <MembersTab group={group} runtimeBindingId={props.runtimeBindingId} live={live} loading={loading} nativeCatalogControls={props.nativeCatalogControls} modal={props.modal} run={run} />
+              },
+              {
+                key: 'requests',
+                label: 'Join requests',
+                children: props.runtimeBindingId ? <ProviderOperationsPanel runtimeBindingId={props.runtimeBindingId} chatId={group.chatId} target="group" /> : null
               },
               {
                 key: 'settings',
@@ -1328,7 +1346,7 @@ function GroupDetailWorkspace(props: {
               },
               {
                 key: 'scopes',
-                label: 'Scopes',
+                label: 'Shared settings',
                 children: <ScopesTab group={group} scopes={props.scopes} runtimeBindingId={props.runtimeBindingId} run={run} />
               },
               {
@@ -1336,7 +1354,7 @@ function GroupDetailWorkspace(props: {
                 label: 'Danger Zone',
                 children: <DangerTab group={group} kind={props.selected?.kind ?? 'standalone'} runtimeBindingId={props.runtimeBindingId} live={live} nativeCatalogControls={props.nativeCatalogControls} modal={props.modal} run={run} />
               }
-            ]}
+            ].filter(tab => !props.embedded || !['overview', 'scopes'].includes(tab.key))}
           />
         </WorkspaceStack>
       ) : null}
@@ -1591,7 +1609,6 @@ function SettingsTab(props: {
 }): ReactElement {
   return (
     <Space direction="vertical" size="middle" className="full-width">
-      <Alert type="info" showIcon message="Controls are shown according to the selected chat type, live bot role, runtime capabilities, and experimental feature support." />
       <NativeControlsPanel
         chatId={props.group.chatId}
         runtimeBindingId={props.runtimeBindingId}
@@ -1602,9 +1619,7 @@ function SettingsTab(props: {
         modal={props.modal}
         run={props.run}
       />
-      <Card title="Current Live Settings">
-        <ResourceView value={props.live?.metadata ?? {}} />
-      </Card>
+      <Collapse items={[{key:'details',label:'WhatsApp details',children:<ResourceView value={props.live?.metadata ?? {}}/>}]}/>
     </Space>
   );
 }
@@ -1643,7 +1658,7 @@ function CommunityLinksTab(props: {
   );
 }
 
-function ScopesTab(props: {
+export function ScopesTab(props: {
   group: GroupSummary;
   scopes: ScopeOption[];
   runtimeBindingId?: string | undefined;
@@ -1756,7 +1771,7 @@ function DangerTab(props: {
   );
 }
 
-function CreateGroupDrawer(props: {
+export function CreateGroupDrawer(props: {
   open: boolean;
   scopes: Array<{ value: string; label: string }>;
   runtimeBindingId?: string | undefined;
@@ -1799,7 +1814,7 @@ function CreateGroupDrawer(props: {
   );
 }
 
-function CreateCommunityChildGroupDrawer(props: {
+export function CreateCommunityChildGroupDrawer(props: {
   open: boolean;
   parentCommunity?: GroupSummary | undefined;
   scopes: Array<{ value: string; label: string }>;
@@ -1944,7 +1959,7 @@ function uniqueCommunityMemberOptions(live: LiveDetail | null): Array<{
   return [...byIdentity.values()].sort((left, right) => left.label.localeCompare(right.label));
 }
 
-function CreateCommunityDrawer(props: {
+export function CreateCommunityDrawer(props: {
   open: boolean;
   runtimeBindingId?: string | undefined;
   onClose: () => void;
@@ -1999,7 +2014,7 @@ function flattenScopeOptions(nodes: ScopeNode[]): ScopeOption[] {
   return options.sort((left, right) => left.label.localeCompare(right.label));
 }
 
-function groupSelectionForChatId(tree: GroupTreeState, chatId: string): { group: GroupSummary; kind: GroupKind } | null {
+export function groupSelectionForChatId(tree: GroupTreeState, chatId: string): { group: GroupSummary; kind: GroupKind } | null {
   for (const node of tree.communities) {
     if (node.community.chatId === chatId) {
       return { group: node.community, kind: 'community' };

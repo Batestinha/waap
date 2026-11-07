@@ -24,7 +24,14 @@ export function PageRouter(props: {
   const location = useLocation();
   const redirect = props.pages.flatMap((page) => (page.routeAliases ?? []).map((alias) => ({ page, alias })))
     .find(({ alias }) => alias.path === location.pathname.replace(/\/+$/, ''));
-  if (redirect) return <Navigate replace to={redirect.page.path + (redirect.alias.search ?? location.search)} />;
+  if (redirect) {
+    const params=new URLSearchParams(location.search);
+    new URLSearchParams(redirect.alias.search).forEach((value,key) => params.set(key,value));
+    return <Navigate replace to={redirect.page.path + (params.size ? `?${params}` : '')} />;
+  }
+  const requestedRuntime=new URLSearchParams(location.search).get('runtimeBindingId');
+  if(requestedRuntime && props.runtimeContext.state && !props.runtimeContext.state.bots.some(bot => bot.runtimeBindingId === requestedRuntime))return <Result status="404" title="WhatsApp account unavailable" subTitle="Choose an available bot from the account selector." />;
+  if(requestedRuntime && props.runtimeContext.selectedRuntimeBindingId !== requestedRuntime)return <Result status="info" title="Selecting WhatsApp account" />;
   const pageId = pageIdForPath(location.pathname, props.pages);
   const page = props.pages.find((candidate) => candidate.id === pageId)
     ?? props.pages[0];

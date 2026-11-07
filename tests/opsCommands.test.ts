@@ -347,6 +347,8 @@ function outboxRow(input: Partial<OutboxMessage> = {}): OutboxMessage {
     lastError: 'Bearer abc.def.ghi',
     createdAt: new Date('2026-06-11T00:00:00.000Z'),
     sentAt: null,
+    operatorPrincipalId: null,
+    providerMessageId: null,
     ...input
   };
 }

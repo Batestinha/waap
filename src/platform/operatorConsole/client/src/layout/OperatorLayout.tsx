@@ -1,9 +1,12 @@
 import { authCopy } from "../api/browser-auth";
+import PeopleIcon from '@mui/icons-material/People';
+import ExtensionIcon from '@mui/icons-material/Extension';
+import { WabpMark, WhatsAppIcon } from '../components/WabpMark';
 import type { ReactElement, ReactNode } from 'react';
 import { useCallback, useMemo, useState } from 'react';
 import { Button, Divider, Drawer, Grid, Layout, Menu, Space, Typography } from 'antd';
 import type { MenuProps } from 'antd';
-import { Bot, Code2, Database, Home, LogOut, Menu as MenuIcon, Package, Server, Shield } from 'lucide-react';
+import { Activity, Bot, Code2, Database, Home, LogOut, Menu as MenuIcon, Package, Server, MessageCircle, Settings } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { OperatorConsoleManifest, OperatorConsoleNavIcon, OperatorConsolePageDescriptor, RuntimeContextSelection } from '../types';
 import { pageIdForPath, routeForPage } from '../app/paths';
@@ -29,12 +32,13 @@ export function OperatorLayout(props: {
   const navigate = useNavigate();
   const activePageId = pageIdForPath(location.pathname, props.pages) || props.pages[0]?.id || '';
   const activePage = props.pages.find((page) => page.id === activePageId);
+  const localPages=props.pages.filter(page => page.workspace?.id === activePage?.workspace?.id && !page.navHidden).sort(pageSort);
   const navigateToPage = useCallback((page: OperatorConsolePageDescriptor) => {
     const query = new URLSearchParams();
-    if (page.renderer === 'pluginSettings') {
+    if (page.runtimeContext === 'single-required') {
       if (props.runtimeContext.selectedRuntimeBindingId) query.set('runtimeBindingId', props.runtimeContext.selectedRuntimeBindingId);
       const scopeId = new URLSearchParams(location.search).get('scopeId');
-      if (scopeId) query.set('scopeId', scopeId);
+      if (scopeId && page.renderer === 'pluginSettings') query.set('scopeId', scopeId);
     }
     navigate(routeForPage(page) + (query.size ? `?${query}` : ''));
     setMobileNavOpen(false);
@@ -54,11 +58,10 @@ export function OperatorLayout(props: {
   const nav = (
     <>
       <div className="operator-brand">
-        <Shield size={24} />
+        <WabpMark size={30} />
         {!collapsed || isMobile ? (
           <div>
             <Typography.Text strong>{props.manifest.product.name}</Typography.Text>
-            <Typography.Text type="secondary">{props.manifest.remote.mode === 'private' ? 'Private remote' : 'Local only'}</Typography.Text>
           </div>
         ) : null}
       </div>
@@ -66,7 +69,7 @@ export function OperatorLayout(props: {
         className="operator-nav-menu"
         theme="dark"
         mode="inline"
-        selectedKeys={[activePageId]}
+        selectedKeys={[activePage?.workspace?.id ?? activePageId]}
         defaultOpenKeys={defaultOpenKeys(activePageId, props.pages)}
         items={menuItems}
         onClick={onMenuClick}
@@ -78,7 +81,7 @@ export function OperatorLayout(props: {
     <Layout className="operator-shell">
       {!isMobile ? (
         <Sider
-          width={304}
+          width={232}
           collapsedWidth={72}
           collapsed={collapsed}
           className="operator-sider"
@@ -108,16 +111,20 @@ export function OperatorLayout(props: {
             <TopContextBar pages={props.pages} activePageId={activePageId} manifest={props.manifest} />
           </Space>
           <Space wrap className="operator-header-actions">
-            {activePage?.runtimeContext === 'single-required' ? (
+            {props.runtimeContext.state?.bots.length ? (
               <RuntimeContextControls runtimeContext={props.runtimeContext} />
             ) : null}
             <NotificationBell pages={props.pages} />
             <Divider type="vertical" className="operator-header-divider" />
-            <Button type="text" icon={<Home size={18} />} href="/api/v1/auth/hub">{authCopy().hub}</Button>
-            <Button type="text" icon={<LogOut size={18} />} onClick={props.logout}>{authCopy().logout}</Button>
+            <Button type="text" icon={<Home size={18} />} href="/api/v1/auth/hub" aria-label={authCopy().hub}>{isMobile ? null : authCopy().hub}</Button>
+            <Button type="text" icon={<LogOut size={18} />} onClick={props.logout} aria-label={authCopy().logout}>{isMobile ? null : authCopy().logout}</Button>
           </Space>
         </Header>
         <Content className="operator-content">
+          {activePage?.workspace && (localPages.length > 1 || activePage.navHidden) ? <nav className="operator-local-nav" aria-label={`${activePage.workspace.label} navigation`}>
+            {localPages.map(page =>
+              <Button key={page.id} type={page.id === activePageId ? 'primary' : 'text'} onClick={() => navigateToPage(page)} aria-current={page.id === activePageId ? 'page' : undefined}>{page.navLabel}</Button>)}
+          </nav> : null}
           {props.children}
         </Content>
       </Layout>
@@ -130,141 +137,16 @@ function navigationItems(
   runtimeContext: RuntimeContextSelection,
   navigateToPage: (page: OperatorConsolePageDescriptor) => void
 ): NonNullable<MenuProps['items']> {
-  const standalone = pages
-    .filter((page) => !page.navGroup)
-    .sort(pageSort)
-    .map(pageMenuItem);
-  const groups = uniqueBy(
-    pages
-      .flatMap((page) => page.navGroup ? [page.navGroup] : [])
-      .sort((left, right) => left.order - right.order || left.label.localeCompare(right.label)),
-    (group) => group.id
-  );
-  const grouped = groups.map((group) => ({
-    type: 'group' as const,
-    key: navGroupKey(group.id),
-    label: navSeparatorLabel(
-      group.id === 'bot' ? selectedBotGroupLabel(group.label, runtimeContext) : group.label,
-      group.icon
-    ),
-    children: groupChildren(group.id, pages, runtimeContext, navigateToPage)
-  }));
-  return [...standalone, ...grouped] as NonNullable<MenuProps['items']>;
-}
-
-function selectedBotGroupLabel(fallback: string, runtimeContext: RuntimeContextSelection): string {
-  const bots = runtimeContext.state?.bots ?? [];
-  const selected = runtimeContext.selectedRuntimeBindingId
-    ? bots.find((bot) => bot.runtimeBindingId === runtimeContext.selectedRuntimeBindingId)
-    : undefined;
-  const bot = selected ?? (bots.length === 1 ? bots[0] : undefined);
-  return bot?.label ? `Bot ${bot.label}` : fallback;
-}
-
-function groupChildren(
-  groupId: string,
-  pages: OperatorConsolePageDescriptor[],
-  runtimeContext: RuntimeContextSelection,
-  navigateToPage: (page: OperatorConsolePageDescriptor) => void
-): NonNullable<MenuProps['items']> {
-  const groupPages = pages
-    .filter((page) => page.navGroup?.id === groupId)
-    .sort(pageSort);
-  const parentPageIds = new Set(groupPages.map((page) => page.navParentId).filter((id): id is string => Boolean(id)));
-  const parentPages = groupPages.filter((page) => parentPageIds.has(page.id));
-  const sections = uniqueBy(
-    groupPages
-      .filter((page) => page.navSection && !page.navParentId)
-      .flatMap((page) => page.navSection ? [page.navSection] : [])
-      .sort((left, right) => left.order - right.order || left.label.localeCompare(right.label)),
-    (section) => section.id
-  );
-  const directPages = groupPages.filter((page) => !page.navParentId && !page.navSection && !parentPageIds.has(page.id));
-  return [
-    ...[...parentPages, ...directPages].sort(pageSort).map((page) => parentPageIds.has(page.id) ? ({
-      ...parentPageMenuItem(page, navigateToPage),
-      children: parentChildren(groupId, page.id, groupPages, runtimeContext)
-    }) : pageMenuItem(page)),
-    ...sections.map((section) => sectionMenuItem(groupId, section, groupPages, runtimeContext))
-  ] as NonNullable<MenuProps['items']>;
-}
-
-function parentChildren(
-  groupId: string,
-  parentId: string,
-  groupPages: OperatorConsolePageDescriptor[],
-  runtimeContext: RuntimeContextSelection
-): NonNullable<MenuProps['items']> {
-  const childPages = groupPages
-    .filter((page) => page.navParentId === parentId)
-    .sort(pageSort);
-  const directPages = childPages.filter((page) => !page.navSection);
-  const sections = uniqueBy(
-    childPages
-      .filter((page) => page.navSection)
-      .flatMap((page) => page.navSection ? [page.navSection] : [])
-      .sort((left, right) => left.order - right.order || left.label.localeCompare(right.label)),
-    (section) => section.id
-  );
-  return [
-    ...directPages.map(pageMenuItem),
-    ...sections.map((section) => sectionMenuItem(groupId, section, childPages, runtimeContext, parentId))
-  ] as NonNullable<MenuProps['items']>;
-}
-
-function sectionMenuItem(
-  groupId: string,
-  section: NonNullable<OperatorConsolePageDescriptor['navSection']>,
-  pages: OperatorConsolePageDescriptor[],
-  runtimeContext: RuntimeContextSelection,
-  parentId?: string | undefined
-): NonNullable<MenuProps['items']>[number] {
-  return {
-    type: 'group' as const,
-    key: navSectionKey(groupId, section.id, parentId),
-    label: navSeparatorLabel(
-      section.id === 'account-bot' ? selectedBotGroupLabel(section.label, runtimeContext) : section.label,
-      section.icon
-    ),
-    children: pages
-      .filter((page) => page.navSection?.id === section.id)
-      .sort(pageSort)
-      .map(pageMenuItem)
-  };
+  const groups = uniqueBy(pages.flatMap(page => page.workspace ? [page.workspace] : []).sort((a,b) => a.order-b.order), group => group.id);
+  if (groups.length) return groups.map(group => {
+    const target = pages.filter(page => page.workspace?.id === group.id && !page.navHidden).sort(pageSort)[0];
+    return { key: group.id, icon: navIcon(group.icon), label: group.label, onClick: () => target && navigateToPage(target) };
+  });
+  return pages.filter(page => !page.navHidden).sort(pageSort).map(pageMenuItem);
 }
 
 function pageMenuItem(page: OperatorConsolePageDescriptor): NonNullable<MenuProps['items']>[number] {
-  return { key: page.id, label: page.navLabel };
-}
-
-function parentPageMenuItem(
-  page: OperatorConsolePageDescriptor,
-  navigateToPage: (page: OperatorConsolePageDescriptor) => void
-): NonNullable<MenuProps['items']>[number] {
-  return {
-    key: page.id,
-    label: (
-      <span
-        className="operator-nav-parent-label"
-        role="link"
-        tabIndex={0}
-        onClick={(event) => {
-          event.stopPropagation();
-          navigateToPage(page);
-        }}
-        onKeyDown={(event) => {
-          if (event.key !== 'Enter' && event.key !== ' ') {
-            return;
-          }
-          event.preventDefault();
-          event.stopPropagation();
-          navigateToPage(page);
-        }}
-      >
-        {page.navLabel}
-      </span>
-    )
-  };
+  return { key:page.id, label:page.navLabel };
 }
 
 function pageSort(left: OperatorConsolePageDescriptor, right: OperatorConsolePageDescriptor): number {
@@ -286,12 +168,17 @@ function uniqueBy<T>(values: T[], keyFor: (value: T) => string): T[] {
 
 function navIcon(icon: OperatorConsoleNavIcon | undefined): ReactNode {
   switch (icon) {
+    case 'people': return <PeopleIcon sx={{fontSize:20}}/>;
+    case 'extension': return <ExtensionIcon sx={{fontSize:19}}/>;
+    case 'activity': return <Activity size={18}/>;
+    case 'messages': return <MessageCircle size={18} />;
+    case 'settings': return <Settings size={18} />;
     case 'home':
       return <Home size={16} />;
     case 'runtime':
       return <Server size={16} />;
     case 'whatsapp':
-      return <Shield size={16} />;
+      return <WhatsAppIcon size={18} />;
     case 'bot':
       return <Bot size={16} />;
     case 'database':

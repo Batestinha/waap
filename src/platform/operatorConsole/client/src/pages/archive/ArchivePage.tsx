@@ -1,4 +1,7 @@
-import { ArchiveBrowser, archiveCopy, type ArchiveAdapter, type ArchiveLanguage } from '@topomare/archive-ui';
+import { ConversationUpdates } from '../whatsapp/ConversationUpdates';
+import { MessageComposer } from '../whatsapp/MessageComposer';
+import { ProviderOperationsPanel } from '../whatsapp/ProviderOperationsPanel';
+import { ArchiveBrowser, archiveCopy, type ArchiveAdapter, type ArchiveLanguage, type MessageMenuLoader } from '@topomare/archive-ui';
 import '@topomare/archive-ui/styles.css';
 import { z } from 'zod';
 import type { ReactElement, ReactNode } from 'react';
@@ -71,10 +74,12 @@ const archiveViewPageSchema = z.union([
 const archiveLocationSchema = z.object({ schemaVersion: z.literal(1), messageId: z.string(), cursor: z.string().nullable(), page: z.number().int().positive(), snapshot: z.string().datetime() });
 const archivePageLocationSchema = z.object({ schemaVersion: z.literal(1), cursor: z.string().nullable(), page: z.number().int().positive(), pageCount: z.number().int().positive(), snapshot: z.string().datetime() });
 
-export function ArchivePage(props: RoutedPageProps): ReactElement {
+export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: MessageMenuLoader; conversation?: { id: string; title: string; messageCount: number; lastMessageAt: string | null } }): ReactElement {
   const location = useLocation();
   const navigate = useNavigate();
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId;
+  const [conversationRefresh,setConversationRefresh]=useState(0);
+  const [chatLabels,setChatLabels]=useState<Record<string,string>>({});
   const [language, setLanguage] = useState<ArchiveLanguage>(() => navigator.language.startsWith('pt') ? 'pt' : 'en');
   const text = archiveCopy[language];
   const options = asRecord(props.page.rendererOptions);
@@ -88,6 +93,7 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
     features: { chatWideMediaPagination: true, deferredMedia: true },
     async read(body, signal) {
       if (body.op === 'catalog') return Response.json({ scopes: [{ id: runtimeBindingId, name: 'Selected bot' }], personal: { available: false } });
+      if (body.op === 'chats' && props.conversation) return Response.json({ schemaVersion: 1, items: [{ ...props.conversation, kind: props.conversation.id.endsWith('@g.us') ? 'group' : 'personal', retired: false, firstMessageAt: null }], pageInfo: { nextCursor: null, hasNextPage: false } });
       const { op, selection: _selection, presentation: _presentation, ...criteria } = body;
       const params = Object.fromEntries(Object.entries({ ...criteria, runtimeBindingId, ...(op === 'media-view' ? { mediaOnly: true } : {}) })
         .map(([key, value]) => [key, typeof value === 'boolean' ? String(value) : value])) as Record<string, string | number | undefined>;
@@ -99,18 +105,31 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
         if (response.status === 401) props.onAuthLost();
         return response;
       }
+      if(op === 'message') {
+        const value=await api<{bodyText:string}>(withQueryParams(`/api/v1/chat/archive/messages/${encodeURIComponent(String(body.messageId))}`,{runtimeBindingId,chatId:String(body.chatId)}),signal?{signal}:{});
+        return Response.json({text:value.bodyText});
+      }
       try {
         const path = op === 'chats' ? chatsPath : op === 'locate-message' ? locationPath : op === 'locate-page' ? pageLocationPath : viewPath;
         const payload = await api(withQueryParams(path, params), { ...(signal ? { signal } : {}) });
         const schema = op === 'chats' ? archiveChatPageSchema : op === 'locate-message' ? archiveLocationSchema : op === 'locate-page' ? archivePageLocationSchema : archiveViewPageSchema;
-        return Response.json(schema.parse(payload));
+        const parsed=schema.parse(payload);
+        if(op === 'chats') {
+          const chats=archiveChatPageSchema.parse(parsed).items;
+          setChatLabels(current=>{
+            if(chats.every(chat=>current[`${runtimeBindingId}:${chat.id}`] === chat.title))return current;
+            return {...current,...Object.fromEntries(chats.map(chat=>[`${runtimeBindingId}:${chat.id}`,chat.title]))};
+          });
+        }
+        return Response.json(parsed);
       } catch (cause) {
         if (cause instanceof ApiError) { if (cause.status === 401) props.onAuthLost(); return Response.json({ error: cause.message }, { status: cause.status }); }
         throw cause;
       }
     }
-  }), [runtimeBindingId, chatsPath, viewPath, locationPath, pageLocationPath, mediaPath, exportPath, props.onAuthLost]);
+  }), [runtimeBindingId, chatsPath, viewPath, locationPath, pageLocationPath, mediaPath, exportPath, props.onAuthLost, props.conversation?.id, props.conversation?.title, props.conversation?.messageCount, props.conversation?.lastMessageAt]);
   const onNavigate = useCallback((params: URLSearchParams, state?: Record<string, unknown>, replace = false) => {
+    if (props.conversation) params.set('chatId', props.conversation.id);
     const target = { pathname: location.pathname, search: `?${params}`, hash: location.hash };
     const navigationState = { ...locationStateRecord(location.state), ...state };
     if (replace) {
@@ -122,20 +141,32 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
       return;
     }
     navigate(target, { state: navigationState });
-  }, [navigate, location.pathname, location.hash, location.state]);
+  }, [navigate, location.pathname, location.hash, location.state, props.conversation?.id]);
   if (!runtimeBindingId) return <Alert type="info" showIcon message="Select a bot in the header to browse chat archive data and retention policy." />;
-  const management = new URLSearchParams(location.search).has('manage') || new URLSearchParams(location.search).get('tab') === 'policy';
+  const conversationId = new URLSearchParams(location.search).get('chatId') ?? '';
+  const management = !props.conversation && (options.management === true || new URLSearchParams(location.search).has('manage') || new URLSearchParams(location.search).get('tab') === 'policy');
+  const refreshConversation=() => {
+    const params=new URLSearchParams(location.search);
+    ['cursor','page','messageSnapshot','mediaCursor','mediaPage','mediaSnapshot','focusMessage'].forEach(key=>params.delete(key));
+    navigate({pathname:location.pathname,search:params.toString()},{replace:true,state:{}});
+    setConversationRefresh(value=>value+1);
+  };
   return <>
+    {!management && conversationId ? <ConversationUpdates runtimeBindingId={runtimeBindingId} chatId={conversationId} refreshIntervalMs={props.page.refreshIntervalMs ?? 0} onRefresh={refreshConversation}/> : null}
     {management && <Space className="full-width" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
       <Button icon={<ChevronLeft size={16} />} onClick={() => {
         const params = new URLSearchParams(location.search); ['manage', 'tab', 'cursor', 'authorWid', 'pageSize'].forEach(key => params.delete(key)); onNavigate(params);
       }}>{text.back}</Button>
       <Select aria-label="Language / Idioma" value={language} onChange={setLanguage} options={[{ value: 'pt', label: 'Português' }, { value: 'en', label: 'English' }]} />
     </Space>}
-    {management ? <ArchiveManagementPage {...props} /> : <ArchiveBrowser key={runtimeBindingId} adapter={adapter} language={language} hideContext locationSearch={location.search} pageState={locationStateRecord(location.state)} onNavigate={onNavigate}
-      actions={<><Select aria-label="Language / Idioma" style={{ minWidth: 100 }} value={language} onChange={setLanguage} options={[{ value: 'pt', label: 'Português' }, { value: 'en', label: 'English' }]} /><Tooltip title={text.manage}><Button aria-label={text.manage} icon={<Settings size={16} />} onClick={() => { const params = new URLSearchParams(location.search); params.set('manage', 'archive'); params.delete('tab'); onNavigate(params); }} /></Tooltip></>}
-      onInspect={(chat, filters) => { const params = new URLSearchParams(location.search); params.set('manage', 'inspect'); params.set('tab', 'transcript'); params.set('chatId', chat.id); for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value); params.delete('cursor'); onNavigate(params); }}
+    {management ? <ArchiveManagementPage {...props} /> : <ArchiveBrowser key={`${runtimeBindingId}:${conversationRefresh}`} adapter={adapter} language={language} loadMessageMenu={props.loadMessageMenu} hideContext locationSearch={location.search} pageState={locationStateRecord(location.state)} onNavigate={onNavigate}
+      actions={!props.conversation ? <><Select aria-label="Language / Idioma" style={{ minWidth: 100 }} value={language} onChange={setLanguage} options={[{ value: 'pt', label: 'Português' }, { value: 'en', label: 'English' }]} /><Tooltip title={text.manage}><Button aria-label={text.manage} icon={<Settings size={16} />} onClick={() => { const params = new URLSearchParams(location.search); params.set('manage', 'archive'); params.delete('tab'); onNavigate(params); }} /></Tooltip></> : undefined}
+      {...(!props.conversation ? { onInspect: (chat: {id:string}, filters: Record<string,string>) => { const params = new URLSearchParams(location.search); params.set('manage', 'inspect'); params.set('tab', 'transcript'); params.set('chatId', chat.id); for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value); params.delete('cursor'); onNavigate(params); } } : {})}
     />}
+    {!props.conversation && !management && conversationId ? <Space direction="vertical" size="large" className="full-width" style={{marginTop:20}}>
+      <MessageComposer key={`${runtimeBindingId}:${conversationId}`} runtimeBindingId={runtimeBindingId} chatId={conversationId} label={chatLabels[`${runtimeBindingId}:${conversationId}`] ?? conversationId} />
+      <Card title="WhatsApp conversation actions"><ProviderOperationsPanel runtimeBindingId={runtimeBindingId} chatId={conversationId} target="chat" /></Card>
+    </Space> : null}
   </>;
 }
 

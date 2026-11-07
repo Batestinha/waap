@@ -98,7 +98,7 @@ export class AccountManager {
     private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId)
   ) {
     this.access = new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
-    this.contacts = new ContactCacheService(db);
+    this.contacts = new ContactCacheService(db, whatsAppAccountId);
     this.knownAccounts = new KnownAccountService(db, this.access, this.contacts);
     this.userLabels = new UserLabelService(db);
     this.identityAddresses = new IdentityAddressService(db);
@@ -300,6 +300,22 @@ export class AccountManager {
     return rows.sort();
   }
 
+  /** Resolve governance only for the contact the operator is inspecting. */
+  async contactAccessDetail(wid: string, transport: TransportAdapter) {
+    const address = await this.identityAddresses.resolve(wid);
+    const [profile, sources, scopesAndRoles] = await Promise.all([
+      this.profile({ wid, transport }),
+      this.sourceLines(wid),
+      address.identityId ? this.scopesAndRoles(address.identityId) : Promise.resolve([])
+    ]);
+    return {
+      ...profile,
+      ...(address.phoneNumber ? { phoneNumber: address.phoneNumber } : {}),
+      sources,
+      scopesAndRoles
+    };
+  }
+
   async listKnownAccountInventory(transport: TransportAdapter): Promise<KnownAccountInventory> {
     await this.contacts.refresh(transport);
     const contacts = await this.contacts.activeContacts(transport);
@@ -359,6 +375,21 @@ export class AccountManager {
       groupParticipantSync,
       rows: rows.sort(compareInventoryRows)
     };
+  }
+
+  async forgetSavedContact(wid:string):Promise<void> {
+    const address=await this.identityAddresses.resolve(wid);
+    await this.db.whatsAppAccountContact.updateMany({where:{whatsAppAccountId:this.whatsAppAccountId,wid:{in:this.identityAddresses.contactLookupAddresses(address)}},data:{active:false,lastRefreshAt:new Date()}});
+  }
+
+  /** Manual grants are additive; derived roles, ownership and scoped access are preserved. */
+  async setManualAccess(input:{wid:string;plane:AccessPlaneFilter;grant:boolean}):Promise<void> {
+    const identity = await this.identityAddresses.ensureIdentity(input.wid);
+    await ensureRuntimeBinding(this.db,this.runtimeBindingId,undefined,this.whatsAppAccountId);
+    const where = {identityId:identity.id,runtimeBindingId:this.runtimeBindingId,sourceKind:KnownAccessSourceKind.MANUAL,plane:toDbPlane(input.plane)};
+    if(!input.grant) { await this.db.identityAccessRecord.updateMany({where,data:{active:false,lastSeenAt:new Date()}}); return; }
+    if(await this.db.identityAccessRecord.findFirst({where:{...where,active:true}})) return;
+    await this.db.identityAccessRecord.create({data:{...where,active:true,lastSeenAt:new Date()}});
   }
 
   async setKnownType(input: { wid: string; knownType: KnownTypeFilter }): Promise<AccessProfile> {

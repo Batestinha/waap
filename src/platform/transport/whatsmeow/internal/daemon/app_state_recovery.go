@@ -92,6 +92,11 @@ func sendAppStateRecoveryRequest(ctx context.Context, client *whatsmeow.Client, 
 
 func (s *Server) noteAppStateSync(event *events.AppStateSyncComplete) {
 	fmt.Fprintf(os.Stderr, "app state %s synced to v%d (recovery=%v)\n", event.Name, event.Version, event.Recovery)
+	if event.Name == appstate.WAPatchRegularLow {
+		s.favoriteStickerMu.Lock()
+		s.favoriteStickersLoaded = true
+		s.favoriteStickerMu.Unlock()
+	}
 	if !event.Recovery {
 		return
 	}

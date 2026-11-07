@@ -10,6 +10,38 @@ import type { NormalizedMessage, NormalizedMessagePayload, ObjectStateUpdate, Po
 import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
 describe('ChatArchiveService', () => {
+  it('projects bounded chat previews with readable identities and safe mention text', async () => {
+    const findMany = vi.fn(async () => [{ id: 'last', chatId: 'group@g.us', timestamp: new Date('2026-11-06T18:42:00Z'),
+      authorWid: '111@c.us', fromMe: false, bodyText: 'Hello @222\n' + '🙂'.repeat(170), messageType: 'chat',
+      mentions: [{ mentionedWid: '222@c.us', token: '@222', startOffset: 6, length: 4 }] }]);
+    const identityAddresses = new IdentityAddressTestDouble([{ wid: '111@c.us', displayName: 'Ana' }, { wid: '222@c.us', displayName: 'Diogo' }]);
+    const service = new ChatArchiveService({ waMessageSearchDocument: { findMany }, sensitiveMessageSuppression: { findMany: vi.fn(async () => []) } } as never,
+      'test', { runtimeBindingId: 'runtime', identityAddresses });
+    const previews = await service.messagePreviewsById({ searchDocumentIds: ['last'] });
+    expect(previews[0]).toMatchObject({ authorName: 'Ana', sentAt: '2026-11-06T18:42:00.000Z', type: 'chat' });
+    expect(previews[0]!.text).toContain('Hello @Diogo ');
+    expect(previews[0]!.text).not.toContain('@222');
+    expect(Array.from(previews[0]!.text)).toHaveLength(161);
+    expect(previews[0]!.text.endsWith('…')).toBe(true);
+    expect(findMany.mock.calls[0]![0]).toMatchObject({ where: { runtimeBindingId: 'runtime', redactedAt: null,
+      AND: expect.arrayContaining([{ message: { is: { archiveDisposition: { notIn: ['technical_hidden', 'unsupported_diagnostic'] } } } }]) } });
+    await expect(service.messagePreviewsById({ searchDocumentIds: Array(101).fill('id') })).rejects.toThrow('100');
+  });
+
+  it('loads cached group and private thumbnails through persisted aliases without downloading', async () => {
+    const read = vi.fn(async () => Buffer.from('photo'));
+    const findMany = vi.fn(async () => [{ wid: '111@c.us', mimeType: 'image/jpeg', storageKey: 'private-photo' }, { wid: 'group@g.us', mimeType: 'image/png', storageKey: 'group-photo' }]);
+    const service = new ChatArchiveService({ waArchiveAvatar: { findMany } } as never, 'test', { runtimeBindingId: 'runtime',
+      identityAddresses: new IdentityAddressTestDouble([{ wid: '111@c.us', aliases: ['111@c.us', '111@lid'] }]),
+      mediaStore: { read, write: vi.fn(), delete: vi.fn() } });
+    const photos = await service.conversationAvatarDataUrls(['111@lid', 'group@g.us', 'missing@g.us']);
+    expect(photos.get('111@lid')).toBe('data:image/jpeg;base64,cGhvdG8=');
+    expect(photos.get('group@g.us')).toBe('data:image/png;base64,cGhvdG8=');
+    expect(photos.has('missing@g.us')).toBe(false);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(findMany.mock.calls[0]?.[0]).toMatchObject({ where: { runtimeBindingId: 'runtime', wid: { in: expect.arrayContaining(['111@lid', '111@c.us', 'group@g.us']) } } });
+  });
+
   it.each([0, 2, 50])('does not build a snippet for %i matches', async matchCount => {
     const findFirst = vi.fn();
     const findMany = vi.fn();
@@ -1941,6 +1973,7 @@ describe('ChatArchiveService', () => {
     }));
     const avatarUpsert = vi.fn(async () => ({ id: 'avatar-row' }));
     const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      groupCommunityMetadata: { findFirst: vi.fn(async () => ({ linkedParentChatId: 'community@g.us' })) },
       waMessage: {
         findMany: vi.fn(async () => [{
           authorWid: 'alice@lid',
@@ -1951,7 +1984,7 @@ describe('ChatArchiveService', () => {
           }
         }])
       },
-      waContactSnapshot: {
+      whatsAppAccountContact: {
         findMany: vi.fn(async () => [])
       },
       waArchiveAvatar: {
@@ -1993,12 +2026,12 @@ describe('ChatArchiveService', () => {
     });
 
     expect(downloadProfilePicture.mock.calls.map(([wid]) => wid)).toEqual([
-      'alice@c.us',
+      'group@g.us', 'community@g.us', 'alice@c.us',
       'bob@c.us',
       'carol@lid',
       'david@c.us'
     ]);
-    expect(avatarUpsert).toHaveBeenCalledTimes(4);
+    expect(avatarUpsert).toHaveBeenCalledTimes(6);
   });
 
   it('indexes retained avatars by stable identity id without probing sibling addresses', async () => {
@@ -2908,7 +2941,7 @@ describe('ChatArchiveService', () => {
       waMessageSearchDocument: { findMany },
       waMessageReaction: { findMany: vi.fn(async () => []) },
       waIdentity: { findMany: directIdentityFindMany },
-      waContactSnapshot: { findMany: vi.fn(async () => []) }
+      whatsAppAccountContact: { findMany: vi.fn(async () => []) }
     } as never, undefined, {
       identityAddresses
     });
@@ -3014,7 +3047,7 @@ describe('ChatArchiveService', () => {
           removed: false
         }])
       },
-      waContactSnapshot: { findMany: vi.fn(async () => []) }
+      whatsAppAccountContact: { findMany: vi.fn(async () => []) }
     } as never, 'test-bot', {
       runtimeBindingId: 'test-bot',
       identityAddresses: new IdentityAddressTestDouble([{ wid: 'bot@c.us' }, { wid: 'alice@c.us' }])
@@ -3477,7 +3510,7 @@ describe('ChatArchiveService', () => {
       groupCommunityMetadata: {
         findMany: vi.fn(async () => [{ linkedParentChatId: 'community@g.us' }])
       },
-      waContactSnapshot: {
+      whatsAppAccountContact: {
         findMany: vi.fn(async () => [{ wid: 'alice@c.us', displayName: 'Alice Example' }])
       }
     } as never, undefined, {

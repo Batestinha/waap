@@ -153,5 +153,8 @@ func (s *Server) handleFavoriteStickers(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	for _, mutation := range patch.Mutations {
+		s.noteFavoriteSticker(mutation.Index, mutation.Value.GetStickerAction())
+	}
 	writeJSON(w, http.StatusOK, rpc.FavoriteStickersResponse{Count: len(patch.Mutations), Favorite: request.Favorite})
 }

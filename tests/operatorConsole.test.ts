@@ -221,9 +221,11 @@ describe('operator console', () => {
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).toEqual([
       'operator-overview',
       'operator-notifications',
+      'operator-activity',
       'platform-messages',
       'platform-language',
       'chat-archive',
+      'archive-settings',
       'whatsapp-accounts-providers',
       'group-control-traffic',
       'container-runtime',
@@ -231,10 +233,11 @@ describe('operator console', () => {
       'scopes',
       'groups',
       'access-permissions',
+      'access-administration',
       'plugin-catalog',
     ]);
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'operator-overview')).toMatchObject({
-      title: 'Overview',
+      title: 'Diagnostics',
       renderer: 'overview',
       apiPath: '/api/v1/operator-console/overview',
       path: '/operator-console/overview',
@@ -254,11 +257,11 @@ describe('operator console', () => {
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('app-bootstrap');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('database-settings');
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'plugin-catalog')).toMatchObject({
-      title: 'WABS',
+      title: 'Plugins',
       description: 'WhatsApp Bot Store. Discover, inspect, install, update, and manage plugin registry sources.',
       apiPath: '/api/v1/plugin-store',
       path: '/plugins/wabs',
-      navGroup: { label: 'Platform' },
+      workspace: { label: 'Plugins' },
       order: 20
     });
     expect(manifest.modules.flatMap((module) => module.pages).flatMap((page) => page.navGroup ? [page.navGroup.label] : [])).not.toContain('Plugins');
@@ -270,38 +273,17 @@ describe('operator console', () => {
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'platform-language')).toMatchObject({
       title: 'Language',
       renderer: 'language',
-      navParentId: 'whatsapp-accounts-providers',
-      navSection: { id: 'account-bot' }
+      workspace: { id:'settings' }
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'whatsapp-web')).toMatchObject({
       title: 'WhatsApp Web',
       renderer: 'whatsAppWeb',
-      navParentId: 'whatsapp-accounts-providers',
-      navSection: { id: 'account-bot' }
+      workspace: { id:'accounts' }
     });
     expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Operator Console').map((page) => page.title)).toEqual([]);
-    expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Platform').map((page) => page.title)).toEqual(expect.arrayContaining([
-      'Bot containers',
-      'WhatsApp Accounts & Providers',
-      'WhatsApp Web',
-      'Groups & Communities',
-      'Chat Archive',
-      'Language',
-      'Scopes',
-      'Access & Permissions'
-    ]));
-    expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Bot').map((page) => page.title)).toEqual([]);
-    expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navParentId === 'whatsapp-accounts-providers').map((page) => page.title)).toEqual([
-      'Bot messages',
-      'Language',
-      'Chat Archive',
-      'Traffic policy',
-      'Bot containers',
-      'WhatsApp Web',
-      'Scopes',
-      'Groups & Communities',
-      'Access & Permissions'
-    ]);
+    const workspaces = [...new Set(manifest.modules.flatMap(module => module.pages).map(page => page.workspace?.label))];
+    expect(workspaces.sort()).toEqual(['Accounts','Operations','Plugins','Settings','WhatsApp']);
+    expect(manifest.modules.flatMap(module => module.pages).filter(page => page.navParentId)).toEqual([]);
     expect(manifest.modules.find((module) => module.id === 'container-runtime')?.actions).toEqual([]);
     expect(manifest.modules.find((module) => module.id === 'platform-settings')?.actions).not.toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'chatArchive.replay' })
@@ -333,12 +315,13 @@ describe('operator console', () => {
       expect.objectContaining({ id: 'official.community-permanent-member-tag.applyScope' })
     ]));
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'whatsapp-accounts-providers')).toMatchObject({
-      title: 'WhatsApp Accounts & Providers',
+      title: 'Accounts',
       apiPath: '/api/v1/accounts',
       renderer: 'whatsAppAccountsProviders',
       rendererOptions: { mode: 'sessions' },
       path: '/platform/whatsapp-accounts-providers',
-      navGroup: { label: 'Platform' },
+      workspace: {label:'Accounts'},
+      defaultPage:false,
       refreshIntervalMs: 5000
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'group-control-traffic')).toMatchObject({
@@ -357,7 +340,7 @@ describe('operator console', () => {
         ])
       },
       runtimeContext: 'single-required',
-      navParentId: 'whatsapp-accounts-providers'
+      workspace: {id:'settings'}
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'group-control-governor-status')).toBeUndefined();
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('whatsapp-sessions');
@@ -367,8 +350,7 @@ describe('operator console', () => {
       title: 'Groups & Communities',
       apiPath: '/api/v1/groups/tree',
       renderer: 'groups',
-      navParentId: 'whatsapp-accounts-providers',
-      navSection: { id: 'account-bot' },
+      workspace:{id:'whatsapp'},
       refreshIntervalMs: 15000
     });
     const pages = manifest.modules.flatMap((module) => module.pages);
@@ -919,7 +901,7 @@ describe('operator console', () => {
     expect(unauthenticated.statusCode).toBe(401);
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({
-      product: { name: 'WA Bot Operator Console' },
+      product: { name: 'WABP' },
       modules: expect.arrayContaining([
         expect.objectContaining({ id: 'whatsapp-accounts-providers' })
       ])
@@ -2183,7 +2165,7 @@ describe('operator console', () => {
     expect(app).toContain("key: 'roles'");
     expect(app).toContain("key: 'assignments'");
     expect(app).toContain("key: 'overrides'");
-    expect(app).toContain('Known Accounts');
+    expect(app).toContain('Effective access');
     expect(app).toContain('readableDisplayNameForRecord(account)');
     expect(app).not.toContain('Raw Inventory');
     expect(app).not.toContain('<ActionRunner actions={props.actions}');
@@ -3601,10 +3583,10 @@ describe('operator console', () => {
     expect(app).toContain('/api/v1/plugin-store');
     expect(app).toContain('function PluginsPage');
     expect(app).toContain("mode: 'catalog' | 'installed'");
-    expect(app).toContain('Plugin Catalog');
-    expect(app).toContain('Installed Plugins');
+    expect(app).toContain('Plugin store');
+    expect(app).toContain('Installed (');
     expect(app).toContain('Registries');
-    expect(app).toContain('Plugin Registries');
+    expect(app).toContain('Sources');
     expect(app).toContain('function RegistriesPanel');
     expect(app).toContain('/api/v1/plugin-store/registries');
     expect(app).toContain('Add registry');
@@ -3629,13 +3611,12 @@ describe('operator console', () => {
     expect(app).not.toContain('/api/v1/plugins/scopes/enable');
     expect(app).not.toContain('/api/v1/plugins/scopes/disable');
     expect(pluginsPage).toContain("result.kind === 'removing'");
-    expect(pluginsPage).toContain('Inspect the plugin for exact blockers.');
     expect(pluginsPage).toContain('/api/v1/plugins/removal/abandon-batch');
     expect(pluginsPage).toContain('Removal drain blockers');
     expect(pluginsPage).toContain('Search consumer or process ID');
     expect(pluginsPage).toContain('Abandon drain proof');
     expect(pluginsPage).toContain("props.plugin.removalPending === true ? 'Continue plugin removal' : 'Remove plugin'");
-    expect(pluginsPage).toContain('purgeData: props.plugin.removalPurgeData === true');
+    expect(pluginsPage).toContain('purgeData: props.plugin.removalPending === true ? props.plugin.removalPurgeData === true : purgeData');
     expect(app).toContain('function PluginConfigEditor');
     expect(app).toContain("withQueryParams('/api/v1/operator-console/controls'");
     expect(app).toContain('runtimeBindingId: props.runtimeBindingId');
@@ -3850,7 +3831,7 @@ describe('operator console', () => {
     expect(css).toContain('overflow-wrap: anywhere;');
     expect(css).toContain('.ant-drawer-content-wrapper');
     expect(css).toContain('grid-template-columns: minmax(0, 1fr);');
-    expect(css).toContain('background: #000 !important;');
+    expect(css).toContain('background: #101b17 !important;');
     expect(css).toContain('.ant-drawer-content');
     expect(css).toContain('.ant-menu-dark');
     expect(css).toContain('.resource-list-item');
@@ -3884,9 +3865,9 @@ describe('operator console', () => {
     const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
 
     expect(layout).toContain('navigationItems(props.pages, props.runtimeContext, navigateToPage)');
-    expect(layout).toContain("type: 'group' as const");
+    expect(layout).toContain('page.workspace');
     expect(layout).toContain('navSeparatorLabel(');
-    expect(layout).toContain('...parentPageIds');
+    expect(layout).toContain('operator-local-nav');
     expect(layout).not.toContain('page?.navGroup ? navGroupKey(page.navGroup.id) : undefined');
     expect(layout).not.toContain('page?.navGroup && page.navSection ? navSectionKey(page.navGroup.id, page.navSection.id, page.navParentId) : undefined');
     expect(layout).not.toContain("pageItem('database')");
@@ -5768,7 +5749,7 @@ describe('operator console', () => {
           }
         ])
       },
-      waContactSnapshot: {
+      whatsAppAccountContact: {
         findMany: vi.fn(async () => [{ wid: 'alice@c.us', displayName: 'Alice Example' }])
       },
       waIdentity: {

@@ -1,0 +1,56 @@
+import type { LastMessagePreview } from "@topomare/archive-ui";
+export interface ConversationEntry {
+  id: string;
+  title: string;
+  kind: 'personal' | 'group' | 'community';
+  parentId?: string | undefined;
+  parentName?: string | undefined;
+  avatarDataUrl?: string | undefined;
+  lastMessage?: LastMessagePreview | undefined;
+  messageCount: number;
+  lastMessageAt: string | null;
+  retired?: boolean | undefined;
+  searchText: string;
+}
+
+/** Merge physical chats by address. A subgroup remains a chat, never a new scope. */
+export function conversationDirectory(sources: ReadonlyArray<ReadonlyArray<ConversationEntry>>): ConversationEntry[] {
+  const found = new Map<string, ConversationEntry>();
+  for (const source of sources) for (const candidate of source) {
+    // Retained discovery rows can contain private addresses. Their WhatsApp
+    // address, rather than an old registry category, determines the chat kind.
+    const item = { ...candidate, kind: candidate.id.endsWith('@g.us') ? candidate.kind === 'community' ? 'community' as const : 'group' as const : 'personal' as const };
+    const previous = found.get(item.id);
+    found.set(item.id, previous ? {
+      ...previous, ...item,
+      title: item.title === item.id ? previous.title : item.title,
+      messageCount: Math.max(previous.messageCount, item.messageCount),
+      avatarDataUrl: item.avatarDataUrl ?? previous.avatarDataUrl,
+      lastMessage: !item.lastMessage || (previous.lastMessage && previous.lastMessage.sentAt > item.lastMessage.sentAt) ? previous.lastMessage : item.lastMessage,
+      lastMessageAt: [previous.lastMessageAt, item.lastMessageAt].filter((date): date is string => Boolean(date)).sort().at(-1) ?? null,
+      searchText: `${previous.searchText} ${item.searchText}`
+    } : item);
+  }
+  return [...found.values()].sort((a, b) => (b.lastMessageAt ?? '').localeCompare(a.lastMessageAt ?? '') || a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+}
+
+/** Preserve community and retirement hierarchy even in filtered/search results. */
+export function conversationSections(visible: ConversationEntry[], directory = visible) {
+  type Section = { id: string; title: string; entry: ConversationEntry | null; children: ConversationEntry[]; retiredChildren: ConversationEntry[] };
+  const roots = new Map<string, Section>();
+  const retired: Section = { id: 'retired-standalone', title: 'Retired', entry: null, children: [], retiredChildren: [] };
+  for (const item of visible) {
+    if (item.kind === 'group' && item.retired && !item.parentId) { retired.children.push(item); continue; }
+    const id = item.parentId ?? item.id;
+    let section = roots.get(id);
+    if (!section) {
+      const entry = directory.find(candidate => candidate.id === id) ?? { ...item, id,
+        lastMessage: undefined, messageCount: 0, lastMessageAt: null, title: item.parentName ?? 'Community', kind: 'community' as const, parentId: undefined, parentName: undefined };
+      section = { id, title: entry.title, entry, children: [], retiredChildren: [] }; roots.set(id, section);
+    }
+    if (item.parentId) (item.retired ? section.retiredChildren : section.children).push(item);
+  }
+  const latest = (section: Section) =>
+    [...(section.entry ? [section.entry] : []), ...section.children, ...section.retiredChildren].map(item => item.lastMessageAt ?? '').sort().at(-1) ?? '';
+  return [...roots.values()].sort((a, b) => latest(b).localeCompare(latest(a)) || a.title.localeCompare(b.title)).concat(retired.children.length ? [retired] : []);
+}

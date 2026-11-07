@@ -119,6 +119,15 @@ export interface StorePluginRow {
   pluginId: string;
   name: string;
   description: string;
+  author?: RegistryPluginEntry['author'] | undefined;
+  category?: string | undefined;
+  tags?: string[] | undefined;
+  iconUrl?: string | undefined;
+  screenshots?: string[] | undefined;
+  homepageUrl?: string | undefined;
+  docsUrl?: string | undefined;
+  changelogUrl?: string | undefined;
+  supportUrl?: string | undefined;
   sourceSummary: SourceSummary;
   registryNames: string[];
   latestVersion?: string | undefined;
@@ -956,6 +965,15 @@ function buildPluginRows(input: {
       pluginId,
       name: manifestSummary.name,
       description: manifestSummary.description,
+      author: selectedRegistry?.plugin.author,
+      category: selectedRegistry?.plugin.category,
+      tags: selectedRegistry?.plugin.tags,
+      iconUrl: consoleHttpUrl(selectedRegistry?.plugin.iconUrl),
+      screenshots: selectedRegistry?.plugin.screenshots?.map(consoleHttpUrl).filter((url):url is string => Boolean(url)),
+      homepageUrl: consoleHttpUrl(selectedRegistry?.plugin.homepageUrl),
+      docsUrl: consoleHttpUrl(selectedRegistry?.plugin.docsUrl),
+      changelogUrl: consoleHttpUrl(selectedRegistry?.plugin.changelogUrl),
+      supportUrl: consoleHttpUrl(selectedRegistry?.plugin.supportUrl),
       sourceSummary,
       registryNames: unique(selections.map((entry) => entry.registry.registryName)),
       latestVersion: latest?.version.version ?? bundled?.version ?? packageManifest?.version ?? installed?.version,
@@ -1180,4 +1198,9 @@ function groupBy<T>(values: T[], keyFor: (value: T) => string): Map<string, T[]>
 
 function unique<T>(values: T[]): T[] {
   return [...new Set(values)];
+}
+
+function consoleHttpUrl(value:string|undefined):string|undefined {
+  if(!value)return undefined;
+  try {const url=new URL(value);return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : undefined;} catch {return undefined;}
 }

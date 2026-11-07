@@ -18,7 +18,7 @@ function harness(
     scope: { findMany: vi.fn(async () => [{ id: 'scope', name: 'Community' }]) },
     waChatArchiveScopeLink: { findMany: vi.fn(async () => access.windows ?? [{ chatId: 'retired@g.us', validFrom: null, validUntil: new Date('2026-09-01T00:00:00Z') }]) },
     groupRegistry: { findMany: vi.fn(async () => access.groups ?? []) },
-    waChat: { findFirst: vi.fn(async () => ({ id: 'retired', chatId: 'retired@g.us', context: 'GROUP', displayName: 'Old chat', group: null })) },
+    waChat: { findMany: vi.fn(async () => [] as Array<Record<string, unknown>>), findFirst: vi.fn(async () => ({ id: 'retired', chatId: 'retired@g.us', context: 'GROUP', displayName: 'Old chat', group: null })) },
     waMessageSearchDocument: { findFirst: vi.fn(async () => null), findMany: vi.fn(async (_input: unknown) => []), count: vi.fn(async (_input: unknown) => 0), groupBy: vi.fn(async () => []) },
     sensitiveMessageSuppression: { findMany: vi.fn(async () => []) },
     waMessageMedia: { findFirst: vi.fn(async () => null), findMany: vi.fn(async () => []) }
@@ -26,6 +26,8 @@ function harness(
   const archive = { getMessageDetail: vi.fn(), getMediaDownload: vi.fn() };
   const batchArchive = {
     ...archive,
+    conversationAvatarDataUrls: vi.fn(async (_ids: string[]) => new Map<string,string>()),
+    messagePreviewsById: vi.fn(async (_input: unknown) => [] as Array<{searchDocumentId:string;chatId:string;sentAt:string;authorName:string;text:string;type:string}>),
     getMessageDetails: vi.fn(async (input: { searchDocumentIds: string[] }) => Promise.all(input.searchDocumentIds.map(searchDocumentId => archive.getMessageDetail({ ...input, searchDocumentId })))),
     avatarDataUrlsForMessages: vi.fn(async () => new Map<string, string>())
   };
@@ -34,6 +36,28 @@ function harness(
   return { db, archive: batchArchive, exporter, service };
 }
 describe('archive web service authorization', () => {
+  it('returns community labels only for authorized chat rows without exposing WhatsApp addresses', async () => {
+    const { db, archive, service } = harness(undefined, { groups: [{ chatId: 'retired@g.us', displayName: 'Old chat',
+      communityMetadata: { linkedParentChatId: 'community@g.us', isHidden: false, visibilityObservedAt: new Date() }, accessRecords: [] },
+      { chatId: 'community@g.us', displayName: 'Neighbours' }] });
+    db.waChat.findMany.mockResolvedValue([{ id: 'retired', chatId: 'retired@g.us', context: 'GROUP', displayName: 'Old chat',
+      group: { displayName: 'Old chat', enrollmentStatus: 'LEFT', communityMetadata: { linkedParentChatId: 'community@g.us' } } }]);
+    db.waMessageSearchDocument.groupBy.mockResolvedValue([{ chatId: 'retired@g.us', _count: { _all: 2 },
+      _min: { timestamp: new Date('2026-08-01') }, _max: { timestamp: new Date('2026-08-02') } }] as never);
+    db.waMessageSearchDocument.findFirst.mockResolvedValue({ id: 'visible-last' } as never);
+    archive.messagePreviewsById.mockResolvedValue([{ searchDocumentId: 'visible-last', chatId: 'retired@g.us', sentAt: '2026-08-02T18:42:00.000Z', authorName: 'Ana', text: 'A safe preview', type: 'chat' }]);
+    const result = await service.read(request({ op: 'chats', selection: { scopeId: 'scope' } }));
+    expect(result).toMatchObject({ body: { items: [{ lastMessage: { authorName: 'Ana', text: 'A safe preview', sentAt: '2026-08-02T18:42:00.000Z' } }] } });
+    expect(archive.messagePreviewsById).toHaveBeenCalledWith(expect.objectContaining({ searchDocumentIds: ['visible-last'] }));
+    expect(db.waMessageSearchDocument.findFirst.mock.calls[0]?.[0]).toMatchObject({ where: { AND: expect.arrayContaining([expect.objectContaining({ runtimeBindingId: 'runtime' }), { chatId: 'retired@g.us' }]) }, orderBy: [{ timestamp: 'desc' }, { id: 'desc' }] });
+
+    expect(result).toMatchObject({ body: { items: [{ id: 'retired', retired: true, community: { title: 'Neighbours' } }] } });
+    expect(JSON.stringify(result)).not.toContain('@g.us');
+    const body = (result as { body: { items: Array<{ community: { id: string } }> } }).body;
+    expect(body.items[0]!.community.id).toMatch(/^community_[a-f0-9]{32}$/);
+    expect(db.groupRegistry.findMany.mock.calls.map(call => call[0])).toEqual(expect.arrayContaining([expect.objectContaining({ where: { runtimeBindingId: 'runtime', chatId: { in: ['community@g.us'] } } })]));
+  });
+
   it.each(['view', 'media-view'] as const)('loads avatars only for the authorized %s page', async op => {
     const { db, archive, exporter, service } = harness();
     const timestamp = new Date('2026-08-03T10:00:00Z');

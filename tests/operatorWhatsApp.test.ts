@@ -1,0 +1,106 @@
+import {OperatorConsoleOperationsService} from '../src/platform/operatorConsole/operationsService';
+import {notificationSourceFromAudit} from '../src/platform/operatorConsole/notificationCenterService';
+import { describe,expect,it,vi } from 'vitest';
+import { operatorChatIdSchema,operatorSendSchema,chatOperationSchema,operatorGroupJoinSchema } from '../src/platform/operatorConsole/whatsappOperations';
+import { OutboxService } from '../src/platform/outbox/outboxService';
+import { buildProviderMethodCatalog } from '../src/platform/transport/providerMethodCatalog';
+import { workspacePresentation } from '../src/platform/operatorConsole/workspacePresentation';
+import { createDefaultOperatorConsoleModules } from '../src/platform/operatorConsole/defaultModules';
+
+const requestId='57958ee1-7f68-4406-94e9-9e4166d793ab';
+describe('operator WhatsApp boundaries',() => {
+  it('uses already loaded account/chat capabilities for message menus',async()=>{
+    const service=Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
+    const bridge=vi.fn(async()=>({canSend:true,chatActions:true,messageActions:[]}));
+    Object.assign(service,{runtimeContextFromBody:vi.fn(async()=>({runtimeBindingId:'runtime'})),executeRuntimeBridgeActionForBinding:bridge,chatArchiveMessageDetail:vi.fn(async()=>({waMsgId:'msg',bodyText:'Hello',fromMe:false,authorWid:'123@lid'}))});
+    await service.operatorCapabilities({runtimeBindingId:'runtime',chatId:'group@g.us'});
+    await service.operatorMessageMenu({runtimeBindingId:'runtime',chatId:'group@g.us',messageId:'doc'});
+    await service.operatorMessageMenu({runtimeBindingId:'runtime',chatId:'group@g.us',messageId:'doc2'});
+    expect(bridge).toHaveBeenCalledTimes(1);
+  });
+  it('gates message actions by the provider and sender without changing WhatsApp',async()=>{
+    const service=Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
+    const detail={searchDocumentId:'doc',waMsgId:'provider-id',bodyText:'Hello',authorWid:'123@lid',authorIdentity:{referenceWid:'123@lid',displayName:'Ana'},fromMe:false};
+    Object.assign(service,{chatArchiveMessageDetail:vi.fn(async()=>detail),operatorCapabilities:vi.fn(async()=>({canSend:true,chatActions:true,messageActions:['message:pin-message','message:delete-everyone'],group:{canDeleteMessages:false}}))});
+    const menu=await service.operatorMessageMenu({runtimeBindingId:'runtime',chatId:'group@g.us',messageId:'doc'});
+    expect(menu.actions.map(action=>action.id)).toEqual(['reply','reply-private','message-user','react','forward','star','delete-local','pin-message']);
+    expect(menu.message).toMatchObject({providerMessageId:'provider-id',sender:'123@lid',senderName:'Ana'});
+    Object.assign(service,{operatorCapabilities:vi.fn(async()=>({canSend:false,chatActions:false,messageActions:[]}))});
+    expect((await service.operatorMessageMenu({runtimeBindingId:'runtime',chatId:'123@lid',messageId:'doc'})).actions).toEqual([]);
+  });
+  it('rejects private replies to anyone except the incoming group message sender before enqueue',async()=>{
+    const service=Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
+    const findFirst=vi.fn(async()=>({id:'row',authorWid:'123@lid',fromMe:true}));
+    Object.assign(service,{db:{waMessage:{findFirst}},runtimeContextFromBody:vi.fn(async()=>({runtimeBindingId:'runtime'})),executeRuntimeBridgeActionForBinding:vi.fn(async()=>undefined)});
+    await expect(service.operatorSend({runtimeBindingId:'runtime',chatId:'123@lid',requestId,content:{kind:'text',text:'Reply',quotedMessageId:'original',quotedChatId:'group@g.us'}},'owner')).rejects.toThrow('original group message sender');
+    expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({where:{runtimeBindingId:'runtime',chatId:'group@g.us',waMsgId:'original'}}));
+  });
+  it('lists contacts with one account-scoped read and no per-contact governance lookups',async()=>{
+    const contacts=Array.from({length:100},(_,index)=>({wid:`${index}@s.whatsapp.net`,displayName:`Contact ${index}`}));
+    const findMany=vi.fn(async()=>contacts);
+    const manager=vi.fn(()=>{throw Error('Directory listing must not resolve governance.');});
+    const service=Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
+    Object.assign(service,{db:{whatsAppAccountContact:{findMany}},runtimeContextFromBody:vi.fn(async()=>({whatsAppAccountId:'account-a'})),accountManagerForRuntime:manager});
+    const result=await service.operatorContacts({runtimeBindingId:'runtime-a'});
+    expect(result.rows).toHaveLength(100);
+    expect(result.rows[0]).toMatchObject({displayName:'Contact 0',botContact:true});
+    expect(findMany).toHaveBeenCalledTimes(1);
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({where:{whatsAppAccountId:'account-a',active:true}}));
+    expect(manager).not.toHaveBeenCalled();
+  });
+  it('resolves access only for the selected contact in the selected account',async()=>{
+    const detail={accessPlanes:['group_member'],sources:['Manual grant'],scopesAndRoles:[]};
+    const contactAccessDetail=vi.fn(async()=>detail);
+    const transport={};
+    const service=Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
+    Object.assign(service,{runtimeContextFromBody:vi.fn(async()=>({whatsAppAccountId:'account-b'})),accountManagerForRuntime:vi.fn(()=>({contactAccessDetail})),cachedContactTransport:vi.fn(()=>transport)});
+    await expect(service.operatorContactAccessDetail({runtimeBindingId:'runtime-b',chatId:'123@s.whatsapp.net'})).resolves.toBe(detail);
+    expect(contactAccessDetail).toHaveBeenCalledWith('123@s.whatsapp.net',transport);
+  });
+  it('rejects non-chat addresses and arbitrary provider operations',() => {
+    for(const id of ['status@broadcast','user@newsletter','../../auth','a@evil','@g.us'])expect(operatorChatIdSchema.safeParse(id).success).toBe(false);
+    expect(chatOperationSchema.safeParse({kind:'evaluate',javascript:'danger'}).success).toBe(false);
+    expect(chatOperationSchema.safeParse({kind:'message',messageId:'message',action:'forward'}).success).toBe(false);
+    expect(chatOperationSchema.safeParse({kind:'message',messageId:'message',action:'edit'}).success).toBe(false);
+  });
+  it('links send failures to their exact account and conversation',()=>{
+    const notice=notificationSourceFromAudit({id:'failed-send',action:'operator_console.message.failed',createdAt:new Date(),targetJson:{runtimeBindingId:'account-a',chatId:'123@s.whatsapp.net'},metadataJson:{error:'Inspect before retrying'}} as never);
+    expect(notice?.severity).toBe('warning');
+    expect(notice?.actions[0]).toMatchObject({kind:'navigate',path:'/whatsapp/archive?runtimeBindingId=account-a&chatId=123%40s.whatsapp.net'});
+  });
+  it('accepts only explicit WhatsApp group invite joins',()=>{
+    expect(operatorGroupJoinSchema.safeParse({runtimeBindingId:'a',inviteLink:'https://chat.whatsapp.com/ABC123',confirm:true}).success).toBe(true);
+    for(const inviteLink of ['https://evil.test/ABC','http://chat.whatsapp.com/ABC','https://chat.whatsapp.com/ABC/../../status'])expect(operatorGroupJoinSchema.safeParse({runtimeBindingId:'a',inviteLink,confirm:true}).success).toBe(false);
+    expect(operatorGroupJoinSchema.safeParse({runtimeBindingId:'a',inviteLink:'https://chat.whatsapp.com/ABC'}).success).toBe(false);
+  });
+  it('validates structured message content and uses opaque attachment IDs',() => {
+    const base={runtimeBindingId:'account-a',chatId:'contact@s.whatsapp.net',requestId};
+    expect(operatorSendSchema.safeParse({...base,content:{kind:'text',text:'Hello'}}).success).toBe(true);
+    expect(operatorSendSchema.safeParse({...base,content:{kind:'media',attachmentId:'../../secrets'}}).success).toBe(false);
+    expect(operatorSendSchema.safeParse({...base,content:{kind:'poll',question:'Choose',options:['Only one']}}).success).toBe(false);
+    expect(operatorSendSchema.safeParse({...base,content:{kind:'location',latitude:95,longitude:0}}).success).toBe(false);
+  });
+  it('rejects a reused manual send key with another destination or payload before waking delivery',async () => {
+    const payload={kind:'operator-message' as const,operatorPrincipalId:'owner',requestId,content:{kind:'text' as const,text:'First'}};
+    const wake=vi.fn();
+    const db={outboxMessage:{upsert:vi.fn(async()=>({id:'queued',chatId:'other@s.whatsapp.net',payloadJson:payload,status:'PENDING'}))}};
+    const service=new OutboxService(db as never,{} as never,'account-a',{wake});
+    await expect(service.enqueue({dedupeKey:'key',chatId:'contact@s.whatsapp.net',payload})).rejects.toThrow('different content');
+    expect(wake).not.toHaveBeenCalled();
+  });
+  it('keeps the five workspaces and one conversation landing page while retaining all original routes',() => {
+    const modules=createDefaultOperatorConsoleModules();
+    const original=modules.flatMap(module => module.manifest.pages);
+    const pages=modules.map(module => workspacePresentation(module.manifest)).flatMap(module => module.pages);
+    expect(new Set(pages.map(page=>page.workspace?.id))).toEqual(new Set(['accounts','whatsapp','plugins','settings','operations']));
+    expect(pages.filter(page=>page.defaultPage).map(page=>page.id)).toEqual(['chat-archive']);
+    for(const page of original)expect(pages.find(candidate=>candidate.id === page.id)?.path).toBe(page.path);
+    expect(pages.some(page=>page.navParentId)).toBe(false);
+  });
+  it('distinguishes chat and message operations and discovers provider entity interfaces',() => {
+    const web=buildProviderMethodCatalog(process.cwd()).providers.find(provider=>provider.providerId === 'web')!;
+    for(const name of ['pinChat','archiveChat','Contact.block','Chat.archive','Message.react'])expect(web.methods.find(method=>method.upstreamMethod === name)?.platformMethods).toContain(name.includes('Contact') ? 'operateContact' : 'operateChat');
+    expect(web.methods.find(method=>method.upstreamMethod === 'pinChat')?.platformMethods).not.toContain('pinMessage');
+    expect(web.methods.find(method=>method.upstreamMethod === 'archiveChat')?.platformMethods).not.toContain('deleteChat');
+  });
+});

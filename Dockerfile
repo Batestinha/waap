@@ -2,6 +2,7 @@
 FROM docker.io/library/golang@sha256:6ef6e30f0ea5c384f6d111cf856e024e3086bbdcb1779da3f3b3fbba0aea53d2 AS whatsmeow-daemon
 
 WORKDIR /src
+ENV GOMAXPROCS=2 GOFLAGS=-p=2
 
 COPY src/platform/transport/whatsmeow/go.mod src/platform/transport/whatsmeow/go.sum ./
 COPY src/platform/transport/whatsmeow/internal/third_party/whatsmeow ./internal/third_party/whatsmeow
@@ -63,6 +64,7 @@ RUN set -eux; \
     ca-certificates=20250419~deb12u1 \
     chromium=151.0.7922.137-1~deb12u1 \
     dumb-init=1.2.5-2 \
+    ffmpeg \
     fonts-liberation=1:1.07.4-11 \
     fonts-noto-color-emoji=2.042-0+deb12u1 \
     libjemalloc2=5.3.0-1 \

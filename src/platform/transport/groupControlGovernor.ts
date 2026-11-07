@@ -22,6 +22,8 @@ const GROUP_READ = { lane: 'group_control', priority: 'read' } as const;
  * requires deciding here whether it competes for WhatsApp group-control IO.
  */
 export const TRANSPORT_GROUP_CONTROL_POLICIES = {
+  operateContact: GROUP_MUTATION,
+  operateChat: GROUP_MUTATION,
   start: BYPASS,
   stop: BYPASS,
   requestPairingCode: BYPASS,
@@ -65,6 +67,8 @@ export const TRANSPORT_GROUP_CONTROL_POLICIES = {
   isKnownContact: BYPASS,
   saveContactToAddressBook: BYPASS,
   setFavoriteStickers: BYPASS,
+  listFavoriteStickers: BYPASS,
+  getFavoriteSticker: BYPASS,
   getAppStateStatus: BYPASS,
   getUserProfileNames: BYPASS,
   createGroup: GROUP_MUTATION,
@@ -75,6 +79,8 @@ export const TRANSPORT_GROUP_CONTROL_POLICIES = {
   getGroupParticipants: GROUP_READ,
   getGroupParticipantSnapshot: GROUP_READ,
   getGroupCapabilities: GROUP_READ,
+  getGroupMembershipRequests: GROUP_READ,
+  joinGroupByInvite: GROUP_MUTATION,
   // This only checks a local WhatsApp Web feature flag. It must not occupy the
   // stable socket group-control lane while Web is starting or degraded.
   canSendGroupHistoryBundle: BYPASS,

@@ -10,14 +10,17 @@ describe('shared operator archive browser', () => {
       { chatId: 'new@g.us', chatDisplayName: 'New trip', context: 'group', retired: false, lastMessageAt: new Date('2026-09-01') },
       { chatId: 'hidden@g.us', chatDisplayName: 'Diagnostic', context: 'group', retired: false }
     ]);
+    const latestMessagePreviews = vi.fn(async () => [{ searchDocumentId: 'last', chatId: 'new@g.us', sentAt: '2026-09-01T18:42:00.000Z', authorName: 'Ana', text: 'See you tomorrow', type: 'chat' }]);
     const messageCountsByChat = vi.fn(async () => [{ chatId: 'old@g.us', count: 2 }, { chatId: 'new@g.us', count: 5 }]);
     const internals = operations as unknown as { resolveRuntimeContext(input: unknown): Promise<unknown>; chatArchiveForRuntime(context: unknown): unknown };
     vi.spyOn(operations, 'databaseStatus').mockResolvedValue({ ok: true } as never);
     vi.spyOn(internals, 'resolveRuntimeContext').mockResolvedValue({ runtimeBindingId: 'binding-a' });
-    vi.spyOn(internals, 'chatArchiveForRuntime').mockReturnValue({ listChats, messageCountsByChat });
+    vi.spyOn(internals, 'chatArchiveForRuntime').mockReturnValue({ listChats, messageCountsByChat, latestMessagePreviews, conversationAvatarDataUrls: vi.fn(async () => new Map()) });
     const input = { runtimeBindingId: 'binding-a', status: 'all', pageSize: 1, since: '2026-07-01T00:00:00.000Z' };
     const first = await operations.chatArchiveChats(input);
     expect(first.items.map(item => item.id)).toEqual(['new@g.us']);
+    expect(first.items[0]).toMatchObject({ lastMessage: { authorName: 'Ana', text: 'See you tomorrow' } });
+    expect(latestMessagePreviews).toHaveBeenCalledWith(expect.objectContaining({ chatIds: ['new@g.us'], since: new Date(input.since) }));
     expect(first.pageInfo.hasNextPage).toBe(true);
     expect(messageCountsByChat).toHaveBeenCalledWith({ since: new Date(input.since) });
     const next = await operations.chatArchiveChats({ ...input, cursor: first.pageInfo.nextCursor });

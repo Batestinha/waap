@@ -90,6 +90,8 @@ const WHATSMEOW_PLATFORM_METHODS: MethodMatcher = {
     'promoteParticipant',
     'demoteParticipant'
   ],
+  GetGroupRequestParticipants: ['getGroupMembershipRequests'],
+  JoinGroupWithLink: ['joinGroupByInvite'],
   UpdateGroupRequestParticipants: ['approveMembershipRequest', 'rejectMembershipRequest'],
   SetGroupAnnounce: ['setGroupMessagesAdminsOnly', 'reconcileGroupSettings'],
   SetGroupLocked: ['setGroupInfoAdminsOnly', 'reconcileGroupSettings'],
@@ -169,6 +171,10 @@ const BAILEYS_PLATFORM_METHODS: MethodMatcher = {
 };
 
 const WEB_PLATFORM_METHODS: MethodMatcher = {
+  'Contact.block':['operateContact'], 'Contact.unblock':['operateContact'], 'Contact.getAbout':['operateContact'], 'Contact.getCommonGroups':['operateContact'],
+  'Chat.archive':['operateChat'], 'Chat.unarchive':['operateChat'], 'Chat.pin':['operateChat'], 'Chat.unpin':['operateChat'], 'Chat.mute':['operateChat'], 'Chat.unmute':['operateChat'],
+  'Chat.clearMessages':['operateChat'], 'Chat.delete':['operateChat'], 'Chat.sendSeen':['operateChat'], 'Chat.markUnread':['operateChat'], 'Chat.changeLabels':['operateChat'], 'Chat.getPinnedMessages':['operateChat'],
+  'Message.react':['operateChat'], 'Message.forward':['operateChat'], 'Message.star':['operateChat'], 'Message.unstar':['operateChat'], 'Message.getInfo':['operateChat'], 'Message.getReactions':['operateChat'], 'Message.vote':['operateChat'],
   requestPairingCode: ['requestPairingCode'],
   logout: ['unpair'],
   sendMessage: ['sendText', 'sendPoll', 'sendMedia', 'sendDocument', 'sendScheduledEvent'],
@@ -186,10 +192,10 @@ const WEB_PLATFORM_METHODS: MethodMatcher = {
   getGroupMembershipRequests: [],
   approveGroupMembershipRequests: ['approveMembershipRequest'],
   rejectGroupMembershipRequests: ['rejectMembershipRequest'],
-  pinChat: ['pinMessage'],
-  unpinChat: ['unpinMessage'],
-  archiveChat: ['deleteChat'],
-  unarchiveChat: [],
+  pinChat: ['operateChat'],
+  unpinChat: ['operateChat'],
+  archiveChat: ['operateChat'],
+  unarchiveChat: ['operateChat'],
   sendResponseToScheduledEvent: ['sendScheduledEvent']
 };
 
@@ -356,25 +362,17 @@ function parseWhatsappWebJsClientMethods(repoRoot: string): ProviderUpstreamMeth
     return [];
   }
   const lines = readFileSync(sourcePath, 'utf8').split(/\r?\n/);
-  let inClient = false;
+  let owner = '';
   const methods: ProviderUpstreamMethod[] = [];
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index] ?? '';
-    if (/^\s*export class Client extends EventEmitter \{/.test(line)) {
-      inClient = true;
-      continue;
-    }
-    if (inClient && /^    \}/.test(line)) {
-      break;
-    }
-    if (!inClient) {
-      continue;
-    }
-    const match = line.match(/^\s{8}([A-Za-z_][A-Za-z0-9_]*)\(/);
-    if (!match?.[1] || match[1] === 'constructor' || match[1] === 'on') {
-      continue;
-    }
-    methods.push(methodEntry('web', match[1], line.trim(), sourcePath, index + 1));
+  for (let index=0;index<lines.length;index++) {
+    const line=lines[index] ?? '';
+    const header=line.match(/^    export (?:abstract )?(?:class|interface) (Client|Contact|Chat|GroupChat|Message)\b/);
+    if(header){owner=header[1] ?? '';continue;}
+    if(owner && /^    }/.test(line)){owner='';continue;}
+    if(!owner)continue;
+    const match=line.match(/^\s{8}([A-Za-z_][A-Za-z0-9_]*)(?:\(|:\s*\()/);
+    if(!match?.[1] || match[1] === 'constructor' || match[1] === 'on')continue;
+    methods.push(methodEntry('web',owner === 'Client' ? match[1] : `${owner}.${match[1]}`,line.trim(),sourcePath,index+1));
   }
   return uniqueMethods(methods);
 }

@@ -662,6 +662,7 @@ export interface OperatorConsoleNotificationListResponse {
 }
 
 export interface OperatorConsoleNotificationSummary {
+  actionable?: number | undefined;
   collection?: { lastSuccessAt: string | null; stale: boolean; message: string | null } | undefined;
   generatedAt: string;
   active: number;
@@ -767,6 +768,9 @@ export interface OperatorConsolePageDescriptor {
   navGroup?: OperatorConsoleNavGroup | undefined;
   navSection?: OperatorConsoleNavSection | undefined;
   navParentId?: string | undefined;
+  workspace?: OperatorConsoleNavGroup | undefined;
+  navHidden?: boolean | undefined;
+  defaultPage?: boolean | undefined;
   refreshIntervalMs?: number | undefined;
   mutation?: 'none' | 'cache' | 'durable' | undefined;
   dangerous?: boolean | undefined;
@@ -796,7 +800,7 @@ export interface OperatorConsoleNavSection {
   icon?: OperatorConsoleNavIcon | undefined;
 }
 
-export type OperatorConsoleNavIcon = 'home' | 'runtime' | 'whatsapp' | 'bot' | 'database' | 'plugins' | 'developer';
+export type OperatorConsoleNavIcon = 'home' | 'runtime' | 'whatsapp' | 'bot' | 'database' | 'plugins' | 'developer' | 'messages' | 'settings' | 'people' | 'extension' | 'activity';
 
 export type OperatorConsolePageRenderer =
   | 'overview'
@@ -810,6 +814,8 @@ export type OperatorConsolePageRenderer =
   | 'groups'
   | 'scopes'
   | 'pluginCatalog'
+  | 'contacts'
+  | 'conversations'
   | 'permissions'
   | 'language'
   | 'chatArchive'

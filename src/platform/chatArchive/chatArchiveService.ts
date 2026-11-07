@@ -1,3 +1,4 @@
+import { publicMessageText } from './chatArchiveMessagePreview';
 import { ChatArchiveSkipReason, ChatArchiveScopePolicy, ChatArchivePolicy, ChatArchiveReplayResult } from '../../../packages/plugin-sdk/src/archive-policy';
 export { type ChatArchiveSkipReason, type ChatArchiveScopePolicy, type ChatArchivePolicy, type ChatArchiveReplayResult } from '../../../packages/plugin-sdk/src/archive-policy';
 import { createHash, randomUUID } from 'node:crypto';
@@ -1321,7 +1322,7 @@ export class ChatArchiveService {
         await this.mediaStore.delete(writtenStorageKey).catch(() => undefined);
       }
       if (result.archived && options.downloadProfilePicture) {
-        await this.refreshAuthorAvatar(message.authorWid, options.downloadProfilePicture).catch(() => undefined);
+        await Promise.all([message.authorWid, message.chatId].map(wid => this.refreshAuthorAvatar(wid, options.downloadProfilePicture!).catch(() => undefined)));
       }
       return result;
     } catch (error) {
@@ -1566,6 +1567,44 @@ export class ChatArchiveService {
       by: ['chatId'], where, _count: { chatId: true }, orderBy: { chatId: 'asc' }
     });
     return rows.map(row => ({ chatId: row.chatId, count: row._count.chatId }));
+  }
+
+  /** Bounded list projections, without attachments, replies or raw transport metadata. */
+  async messagePreviewsById(input: { searchDocumentIds: string[]; now?: Date | undefined }) {
+    if (input.searchDocumentIds.length > 100) throw new TypeError('At most 100 chat previews are supported.');
+    if (!input.searchDocumentIds.length) return [];
+    const rows = await this.db.waMessageSearchDocument.findMany({
+      where: { runtimeBindingId: this.runtimeBindingId, id: { in: uniqueStrings(input.searchDocumentIds) }, redactedAt: null,
+        AND: [expirationPredicate({ now: input.now }), await this.sensitiveMessageExclusion(),
+          { message: { is: { archiveDisposition: { notIn: ['technical_hidden', 'unsupported_diagnostic'] } } } }] },
+      select: { id: true, chatId: true, timestamp: true, authorWid: true, fromMe: true, bodyText: true, messageType: true,
+        mentions: { select: { mentionedWid: true, token: true, startOffset: true, length: true } } }
+    });
+    const addresses = uniqueStrings(rows.flatMap(row => [row.authorWid ?? '', ...row.mentions.map(mention => mention.mentionedWid)]));
+    const identities = addresses.length ? await this.authorIdentities(addresses) : new Map<string, ChatArchiveAuthorIdentity>();
+    return rows.map(row => {
+      const authorName = identities.get(row.authorWid ?? '')?.displayName || (row.fromMe ? 'Topo & Maré' : 'Unknown participant');
+      const text = publicMessageText(row.bodyText, row.mentions.map(mention => ({ wid: mention.mentionedWid, token: mention.token,
+        start: mention.startOffset, length: mention.length, identity: identities.get(mention.mentionedWid) }))).replace(/\s+/gu, ' ').trim();
+      const characters = Array.from(text);
+      return { searchDocumentId: row.id, chatId: row.chatId, sentAt: row.timestamp.toISOString(), authorName,
+        text: characters.slice(0, 160).join('') + (characters.length > 160 ? '…' : ''), type: row.messageType };
+    });
+  }
+
+  async latestMessagePreviews(input: ChatArchiveListMessagesInput & { chatIds: string[] }) {
+    if (input.chatIds.length > 100) throw new TypeError('At most 100 chats are supported.');
+    if (!input.chatIds.length) return [];
+    const where = await this.messageListWhere(input, { excludeHidden: true });
+    if (!where) return [];
+    const ids: string[] = [];
+    for (let offset = 0; offset < input.chatIds.length; offset += 8) {
+      const rows = await Promise.all(input.chatIds.slice(offset, offset + 8).map(chatId => this.db.waMessageSearchDocument.findFirst({
+        where: { AND: [where, { chatId }] }, orderBy: [{ timestamp: 'desc' }, { id: 'desc' }], select: { id: true }
+      })));
+      ids.push(...rows.flatMap(row => row ? [row.id] : []));
+    }
+    return this.messagePreviewsById({ searchDocumentIds: ids, now: input.now });
   }
 
   /** A single literal match plus at most 15 visible neighbours on either side.
@@ -2645,6 +2684,29 @@ export class ChatArchiveService {
     return avatars;
   }
 
+  /** Cached thumbnails only: reading a list never contacts WhatsApp. */
+  async conversationAvatarDataUrls(chatIds: string[]): Promise<Map<string, string>> {
+    if (chatIds.length > 200) throw new TypeError('At most 200 conversation thumbnails are supported.');
+    const ids = uniqueStrings(chatIds);
+    if (!ids.length) return new Map();
+    const identities = await this.identityAddresses.resolvePersistedStableIdentities(ids.filter(id => !id.endsWith('@g.us')));
+    const aliases = new Map(identities.map(({ wid, resolution }) => [wid, this.identityAddresses.contactLookupAddresses(resolution)]));
+    const addresses = uniqueStrings(ids.flatMap(id => [id, ...(aliases.get(id) ?? [])]));
+    const rows = await this.db.waArchiveAvatar.findMany({ where: { runtimeBindingId: this.runtimeBindingId, wid: { in: addresses }, storageKey: { not: null }, mimeType: { not: null } },
+      select: { wid: true, storageKey: true, mimeType: true }, orderBy: { refreshedAt: 'desc' } });
+    const byAddress = new Map(rows.map(row => [row.wid, row]));
+    const loaded = new Map<string, string>(); const result = new Map<string, string>(); let budget = 2 * 1024 * 1024;
+    for (const id of ids) {
+      const row = [id, ...(aliases.get(id) ?? [])].map(address => byAddress.get(address)).find(Boolean);
+      if (!row?.storageKey || !row.mimeType || !/^image\/(jpeg|png|webp|gif)$/u.test(row.mimeType)) continue;
+      let data = loaded.get(row.storageKey);
+      if (!data) { const buffer = await this.mediaStore.read(row.storageKey); if (!buffer || buffer.length > MAX_ARCHIVE_AVATAR_BYTES) continue;
+        data = `data:${row.mimeType};base64,${buffer.toString('base64')}`; if (data.length > budget) continue; budget -= data.length; loaded.set(row.storageKey, data); }
+      result.set(id, data);
+    }
+    return result;
+  }
+
   private async refreshArchivedChatAvatars(
     chatId: string,
     downloadProfilePicture: (wid: string) => Promise<DownloadedMedia | null>
@@ -2687,9 +2749,11 @@ export class ChatArchiveService {
     const identitiesById = new Map(
       [...identities.values()].map((identity) => [identity.identityId, identity])
     );
-    const wids = uniqueStrings(
-      [...identitiesById.values()].map((identity) => identity.referenceWid ?? '')
-    );
+    const parent = chatId.endsWith('@g.us') ? await this.db.groupCommunityMetadata.findFirst({
+      where: { group: { runtimeBindingId: this.runtimeBindingId, chatId } }, select: { linkedParentChatId: true }
+    }) : null;
+    const wids = uniqueStrings([chatId, parent?.linkedParentChatId ?? '',
+      ...[...identitiesById.values()].map((identity) => identity.referenceWid ?? '')]);
     for (let offset = 0; offset < wids.length; offset += ARCHIVE_AVATAR_DOWNLOAD_CONCURRENCY) {
       await Promise.all(
         wids
@@ -3326,14 +3390,6 @@ export class ChatArchiveService {
   }
 
   private async authorIdentities(authorWids: string[]): Promise<Map<string, ChatArchiveAuthorIdentity>> {
-    const db = this.db as unknown as {
-      waContactSnapshot?: {
-        findMany(args: Prisma.WaContactSnapshotFindManyArgs): Promise<Array<{
-          wid: string;
-          displayName: string | null;
-        }>>;
-      };
-    };
     const addresses = uniqueStrings(authorWids);
     // Rendering consumes persisted identity evidence. Discovery/alias refresh is
     // owned by capture; doing it here caused hundreds of transactions per page.
@@ -3342,9 +3398,10 @@ export class ChatArchiveService {
     const contactWids = uniqueStrings(resolved.flatMap(({ address }) =>
       this.identityAddresses.contactLookupAddresses(address)
     ));
-    const contacts = db.waContactSnapshot?.findMany
-      ? await db.waContactSnapshot.findMany({
+    const contacts = this.db.whatsAppAccountContact?.findMany
+      ? await this.db.whatsAppAccountContact.findMany({
           where: {
+            whatsAppAccountId: this.whatsAppAccountId,
             wid: { in: contactWids },
             active: true
           },

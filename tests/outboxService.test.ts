@@ -529,6 +529,7 @@ function sendDb(
 
 function outboxRow(input: Partial<OutboxMessage> = {}): OutboxMessage {
   return {
+    operatorPrincipalId:null,providerMessageId:null,
     id: 'outbox-1',
     runtimeBindingId: 'runtime-1',
     dedupeKey: 'dedupe-1',
