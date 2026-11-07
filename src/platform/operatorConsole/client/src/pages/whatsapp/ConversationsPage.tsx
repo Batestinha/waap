@@ -1,5 +1,5 @@
 import { useMessageMenu, type ReplySelection } from "./useMessageMenu";
-import { ConversationAvatar, ConversationPreview, ConversationSplitPane, type LastMessagePreview } from "@topomare/archive-ui";
+import { ConversationAvatar, ConversationPreview, ConversationSplitPane, ConversationBranch, type LastMessagePreview } from "@topomare/archive-ui";
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Alert, App, Avatar, Button, Collapse, Dropdown, Empty, Input, List, Select, Space, Spin, Tag, Typography } from 'antd';
@@ -131,11 +131,11 @@ export function ConversationsPage(props: RoutedPageProps) {
       <div className="conversation-filters">{filters.map(item => <Button size="small" type={filter === item.id ? 'primary' : 'text'} key={stringValue(item.id)} onClick={() => setFilter(stringValue(item.id))}>{stringValue(item.label)}</Button>)}</div>
       {[contacts.error, groups.error, history.error].filter(Boolean).map(error => <Alert key={error} type="error" message={error}/>)}
       <div className="conversation-list" role="list">
-        {conversationSections(visible, entries).map(section => <div className="conversation-section" key={section.id}>
-          {section.entry ? renderConversation(section.entry) : <div className="conversation-section-title">Retired standalone groups</div>}
-          {section.children.length ? <div className="conversation-community-children" role="group" aria-label={section.title}>{section.children.map(renderConversation)}</div> : null}
-          {section.retiredChildren.length ? <div className="conversation-community-children conversation-retired" role="group" aria-label={`Retired · ${section.title}`}><div className="conversation-section-title">Retired</div>{section.retiredChildren.map(renderConversation)}</div> : null}
-        </div>)}
+        {conversationSections(visible, entries).map(section => {
+          const header=section.entry?renderConversation(section.entry):<div className="conversation-section-title">Retired standalone groups</div>;
+          const content=<>{section.children.length>0&&<div className="conversation-community-children" role="group" aria-label={section.title}>{section.children.map(renderConversation)}</div>}{section.retiredChildren.length>0&&<ConversationBranch className="conversation-community-children conversation-retired" key={`${runtimeBindingId}:${section.id}:retired`} storageKey={`wabp-branch:${runtimeBindingId}:${section.id}:retired`} label={`Retired · ${section.title}`} forceOpen={Boolean(search)} header={<div className="conversation-section-title">Retired</div>}>{section.retiredChildren.map(renderConversation)}</ConversationBranch>}</>;
+          return section.children.length||section.retiredChildren.length ? <ConversationBranch className="conversation-section" key={`${runtimeBindingId}:${section.id}`} storageKey={`wabp-branch:${runtimeBindingId}:${section.id}`} label={section.title} forceOpen={Boolean(search)} header={header}>{content}</ConversationBranch>:<div className="conversation-section" key={section.id}>{header}</div>;
+        })}
         {!visible.length && !history.loading && !contacts.loading && !groups.loading ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No matching conversations"/> : null}
         {history.loading || contacts.loading || groups.loading ? <Spin className="conversation-list-loading"/> : null}
         {history.data?.pageInfo.hasNextPage ? <Button block loading={history.loading} onClick={() => { setEarlierChats(current => [...current, ...(history.data?.items ?? [])]); setCursor(history.data?.pageInfo.nextCursor ?? ''); }}>Load more conversations</Button> : null}

@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 import { App, Input, Select, Space } from 'antd';
 import type { MessageMenuLoader } from '@topomare/archive-ui';
 import { api, errorMessage, withQueryParams } from '../../api/client';
@@ -7,7 +7,9 @@ export interface ReplySelection { messageId:string; sourceChatId:string; targetC
 interface Menu { text:string; actions:Array<{id:string;label:string;danger?:boolean}>; message:{providerMessageId:string;chatId:string;sender?:string;senderName:string;text:string} }
 export function useMessageMenu(props:{runtimeBindingId:string;entries:ConversationEntry[];open:(chatId:string,label?:string)=>void;reply:(reply:ReplySelection)=>void;changed:()=>void}):MessageMenuLoader {
   const {modal,message}=App.useApp();
+  const current=useRef(props);current.current=props;
   return useCallback(async(chatId,id)=>{
+    const props=current.current;
     const data=await api<Menu>(withQueryParams('/api/v1/whatsapp/message-menu',{runtimeBindingId:props.runtimeBindingId,chatId,messageId:id}));
     const run=async(action:string,value:Record<string,unknown>={})=>{
       try {await api('/api/v1/whatsapp/chat-actions',{method:'POST',bodyJson:{runtimeBindingId:props.runtimeBindingId,chatId,confirm:action.startsWith('delete-'),operation:{kind:'message',messageId:data.message.providerMessageId,action,...value}}});props.changed();}
@@ -25,5 +27,5 @@ export function useMessageMenu(props:{runtimeBindingId:string;entries:Conversati
       if(action.danger){modal.confirm({title:action.label,content:'Remove this message from WhatsApp? Retained archive copies follow the archive policy.',okButtonProps:{danger:true},onOk:()=>run(action.id)});return;}
       return run(action.id);
     }}))};
-  },[props.runtimeBindingId,props.entries,props.open,props.reply,props.changed,modal,message]);
+  },[modal,message]);
 }

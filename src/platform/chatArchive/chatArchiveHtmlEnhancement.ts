@@ -326,12 +326,12 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
   document.addEventListener('keydown', event => { if (event.key === 'Escape') dismissMessageMenu(); });
   function messageMenu(entry, x, y) {
     if (!embedded || !hostedControls || !entry.dataset.archiveMessageId) return;
-    window.parent.postMessage({ channel:'topomare.archive', version:1, type:'message-menu', messageId:entry.dataset.archiveMessageId, x, y }, '*');
+    window.parent.postMessage({ channel:'topomare.archive', version:1, type:'message-menu', messageId:entry.dataset.archiveMessageId, copyText:entry.dataset.archiveCopyText, x, y }, '*');
   }
-  for (const entry of document.querySelectorAll('.archive-timeline-entry[data-archive-message-id]')) {
+  for (const entry of document.querySelectorAll('.archive-timeline-entry[data-archive-message-id][data-archive-message-kind="message"]')) {
     const bubble = entry.querySelector('.message');
     if (!(bubble instanceof HTMLElement)) continue;
-    const button = document.createElement('button'); button.type='button'; button.className='message-menu-button'; button.textContent='⌄';
+    const button = document.createElement('button'); button.type='button'; button.className='message-menu-button'; button.innerHTML='<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2"/></svg>';
     button.setAttribute('aria-label', document.documentElement.lang === 'pt-PT' ? 'Ações da mensagem' : 'Message actions');
     button.addEventListener('click', event => { const rect=button.getBoundingClientRect(); messageMenu(entry,rect.right,rect.bottom); event.stopPropagation(); });
     bubble.append(button);

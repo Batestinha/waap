@@ -672,6 +672,7 @@ const DURABLE_NATIVE_CONTROL_IDS = new Set([
 ]);
 
 export class OperatorConsoleOperationsService {
+  private menuCapabilities?: Map<string,{at:number;value:unknown;refreshing?:boolean}>;
   private readonly groups: GroupManager;
   private readonly scopes: ScopeManager;
   private readonly permissions: PermissionManager;
@@ -811,13 +812,19 @@ export class OperatorConsoleOperationsService {
   async operatorCapabilities(input:unknown) {
     const body = operatorTargetSchema.parse(input);
     const context = await this.runtimeContextFromBody(body);
-    return this.executeRuntimeBridgeActionForBinding('operator.capabilities',{chatId:body.chatId},context.runtimeBindingId);
+    const value=await this.executeRuntimeBridgeActionForBinding('operator.capabilities',{chatId:body.chatId},context.runtimeBindingId);
+    const cache=this.menuCapabilities??=new Map();cache.set(`${context.runtimeBindingId}:${body.chatId}`,{at:Date.now(),value});
+    if(cache.size>128)cache.delete(cache.keys().next().value!);
+    return value;
   }
 
   async operatorMessageMenu(input:unknown) {
     const body=operatorTargetSchema.extend({messageId:z.string().min(1).max(160)}).parse(input);
     const detail=await this.chatArchiveMessageDetail({runtimeBindingId:body.runtimeBindingId,chatId:body.chatId,searchDocumentId:body.messageId});
-    const capabilities=await this.operatorCapabilities(body) as {canSend:boolean;chatActions:boolean;messageActions?:string[];group?:{canDeleteMessages?:boolean}};
+    const key=`${body.runtimeBindingId}:${body.chatId}`;
+    const cached=this.menuCapabilities?.get(key);
+    if(cached&&Date.now()-cached.at>30000&&!cached.refreshing){cached.refreshing=true;void this.operatorCapabilities(body).catch(()=>{}).finally(()=>{cached.refreshing=false;});}
+    const capabilities=(cached?.value??await this.operatorCapabilities(body)) as {canSend:boolean;chatActions:boolean;messageActions?:string[];group?:{canDeleteMessages?:boolean}};
     const sender=detail.authorIdentity?.referenceWid || detail.authorWid;
     const senderName=detail.authorIdentity?.displayName || 'Unknown participant';
     const actions:Array<{id:string;label:string;danger?:boolean}>=[];

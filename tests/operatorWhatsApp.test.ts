@@ -9,6 +9,15 @@ import { createDefaultOperatorConsoleModules } from '../src/platform/operatorCon
 
 const requestId='57958ee1-7f68-4406-94e9-9e4166d793ab';
 describe('operator WhatsApp boundaries',() => {
+  it('uses already loaded account/chat capabilities for message menus',async()=>{
+    const service=Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
+    const bridge=vi.fn(async()=>({canSend:true,chatActions:true,messageActions:[]}));
+    Object.assign(service,{runtimeContextFromBody:vi.fn(async()=>({runtimeBindingId:'runtime'})),executeRuntimeBridgeActionForBinding:bridge,chatArchiveMessageDetail:vi.fn(async()=>({waMsgId:'msg',bodyText:'Hello',fromMe:false,authorWid:'123@lid'}))});
+    await service.operatorCapabilities({runtimeBindingId:'runtime',chatId:'group@g.us'});
+    await service.operatorMessageMenu({runtimeBindingId:'runtime',chatId:'group@g.us',messageId:'doc'});
+    await service.operatorMessageMenu({runtimeBindingId:'runtime',chatId:'group@g.us',messageId:'doc2'});
+    expect(bridge).toHaveBeenCalledTimes(1);
+  });
   it('gates message actions by the provider and sender without changing WhatsApp',async()=>{
     const service=Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
     const detail={searchDocumentId:'doc',waMsgId:'provider-id',bodyText:'Hello',authorWid:'123@lid',authorIdentity:{referenceWid:'123@lid',displayName:'Ana'},fromMe:false};

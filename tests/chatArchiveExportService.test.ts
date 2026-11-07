@@ -19,11 +19,13 @@ import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../src/platform/transport/transport
 describe('ChatArchiveExportService', () => {
   it('exports message IDs and progressive context controls for text-only messages',async()=>{
     const service=new ChatArchiveExportService({} as never,{} as never);
-    const html=(await service.exportAuthorizedMessages({chatId:'group@g.us',chatTitle:'Menu',format:'html',presentation:'embedded',deferredMedia:true,messages:[message('Text-only',{searchDocumentId:'doc-menu'})]})).buffer.toString();
+    const html=(await service.exportAuthorizedMessages({chatId:'group@g.us',chatTitle:'Menu',format:'html',presentation:'embedded',deferredMedia:true,messages:[message('Text-only',{searchDocumentId:'doc-menu',reactions:[{sourceMessageId:'reaction-activity',reactorWid:'bob@c.us',emoji:'👍',removed:false,timestamp:new Date('2026-11-06T18:42:00Z')}]})]})).buffer.toString();
     expect(html).toContain('data-archive-message-id="doc-menu"');
     await withArchiveHtmlPage(html,async page=>{
       await page.waitForSelector('.message-menu-button');
+      expect(await page.$$eval('.message-menu-button',nodes=>nodes.length)).toBe(1);
       expect(await page.$eval('.message-menu-button',node=>node.getAttribute('aria-label'))).toBe('Message actions');
+      expect(await page.$eval('.message-menu-button',node=>node.closest('[data-archive-copy-text]')?.getAttribute('data-archive-copy-text'))).toBe('Text-only');
     });
   });
 
