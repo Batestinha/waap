@@ -4,9 +4,11 @@ import type { SVGProps } from 'react';
 export function WabpMark({ size = 28, ...props }: SVGProps<SVGSVGElement> & { size?: number }) {
   return <svg width={size} height={size} viewBox="0 0 32 32" fill="none" aria-hidden="true" {...props}>
     <path d="M16 2.5a12.5 12.5 0 0 1 0 25 12.4 12.4 0 0 1-6.1-1.6L3.5 29l1.8-6.5A12.5 12.5 0 0 1 16 2.5Z" stroke="currentColor" strokeWidth="2.5" strokeLinejoin="round"/>
-    <path d="M16 7.5v4" stroke="currentColor" strokeWidth="2"/>
-    <circle cx="16" cy="7" r="1.7" fill="currentColor"/>
-    <path fill="currentColor" fillRule="evenodd" d="M12.5 11h7a4.5 4.5 0 0 1 4.5 4.5v.3h.7a1.3 1.3 0 0 1 1.3 1.3v1.8a1.3 1.3 0 0 1-1.3 1.3H24v.3a4.5 4.5 0 0 1-4.5 4.5h-7A4.5 4.5 0 0 1 8 20.5v-.3h-.7A1.3 1.3 0 0 1 6 18.9v-1.8a1.3 1.3 0 0 1 1.3-1.3H8v-.3a4.5 4.5 0 0 1 4.5-4.5Zm0 4a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6Zm7 0a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6Z"/>
+    <g transform="translate(3.2 1.1) scale(.8)">
+      <path d="M16 7.5v4" stroke="currentColor" strokeWidth="2"/>
+      <circle cx="16" cy="7" r="1.7" fill="currentColor"/>
+      <path fill="currentColor" fillRule="evenodd" d="M12.5 11h7a4.5 4.5 0 0 1 4.5 4.5v.3h.7a1.3 1.3 0 0 1 1.3 1.3v1.8a1.3 1.3 0 0 1-1.3 1.3H24v.3a4.5 4.5 0 0 1-4.5 4.5h-7A4.5 4.5 0 0 1 8 20.5v-.3h-.7A1.3 1.3 0 0 1 6 18.9v-1.8a1.3 1.3 0 0 1 1.3-1.3H8v-.3a4.5 4.5 0 0 1 4.5-4.5Zm0 4a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6Zm7 0a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6Z"/>
+    </g>
   </svg>;
 }
 
