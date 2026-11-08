@@ -3,7 +3,7 @@ import { ConversationAvatar, ConversationPreview, ConversationSplitPane, Convers
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Alert, App, Avatar, Button, Collapse, Dropdown, Empty, Input, List, Select, Space, Spin, Tag, Typography } from 'antd';
-import { ArrowLeft, ChevronRight, GitBranch, MessageCircle, Plus, RefreshCw, Settings, User, Users } from 'lucide-react';
+import { ArrowLeft, ChevronRight, GitBranch, MessageCircle, Plus, RefreshCw, Settings, Smartphone, User, Users } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
@@ -146,11 +146,11 @@ export function ConversationsPage(props: RoutedPageProps) {
         <header className="conversation-header">
           <Button className="conversation-back" type="text" aria-label="Back to conversations" icon={<ArrowLeft size={20}/>} onClick={() => setParams({ runtimeBindingId })}/>
           <ConversationAvatar size={40} src={selected.avatarDataUrl} kind={selected.kind} label={selected.title}/>
-          <div className="conversation-title"><Typography.Text strong>{selected.title}</Typography.Text><Space size={4} wrap>
+          <div className="conversation-title"><Typography.Text strong ellipsis title={selected.title}>{selected.title}</Typography.Text><Space className="conversation-title-context" size={4} wrap>
             {selected.parentId ? <Button type="link" size="small" onClick={() => select(selected.parentId!)}>{selected.parentName ?? 'Community'} <ChevronRight size={12}/></Button> : <Typography.Text type="secondary">{selected.kind === 'personal' ? 'Private conversation' : selected.kind === 'community' ? 'Community' : 'Group'}</Typography.Text>}
             {linkedScopes.map(scope => <Tag key={scope.id} onClick={() => selectPanel('scope')} className="conversation-scope-tag">{scope.name}</Tag>)}
           </Space></div>
-          <div className="conversation-header-actions">{tabs.map(item => <Button key={stringValue(item.id)} type={panel === item.id ? 'primary' : 'text'} icon={item.id === 'chat' ? <MessageCircle size={16}/> : <Settings size={16}/>} onClick={() => selectPanel(stringValue(item.id))}>{stringValue(item.label)}</Button>)}</div>
+          <div className="conversation-header-actions">{tabs.map(item => <Button key={stringValue(item.id)} type={panel === item.id ? 'primary' : 'text'} aria-label={stringValue(item.label)} title={stringValue(item.label)} icon={item.id === 'chat' ? <MessageCircle size={16}/> : item.id === 'whatsapp' ? <Smartphone size={16}/> : <Settings size={16}/>} onClick={() => selectPanel(stringValue(item.id))}><span className="conversation-panel-label">{stringValue(item.label)}</span></Button>)}</div>
         </header>
         <div className="conversation-body">
           <section className="conversation-chat" hidden={panel !== 'chat'}>
