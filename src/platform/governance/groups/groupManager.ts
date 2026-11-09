@@ -987,9 +987,7 @@ export class GroupManager {
     for (const group of visibleGroups) {
       try {
         const capabilities = await transport.getGroupCapabilities(group.chatId);
-        await this.db.groupCapabilitySnapshot.create({
-          data: { groupId: group.id, ...capabilities }
-        });
+        await this.storeCapabilitySnapshot(group.id, capabilities);
         snapshotCount += 1;
       } catch (error) {
         failures.push({
@@ -1002,13 +1000,37 @@ export class GroupManager {
     return { groupCount: visibleGroups.length, snapshotCount, failures };
   }
 
+  async refreshCapabilitySnapshot(chatId: string, transport: TransportAdapter): Promise<GroupCapabilities> {
+    const capabilities = await transport.getGroupCapabilities(chatId);
+    await this.recordCapabilitySnapshot(chatId, capabilities);
+    return capabilities;
+  }
+
   private async recordCapabilitySnapshot(chatId: string, capabilities: GroupCapabilities): Promise<void> {
     const group = await this.db.groupRegistry.findUnique({ where: this.groupChatWhere(chatId) });
     if (group) {
-      await this.db.groupCapabilitySnapshot.create({
-        data: { groupId: group.id, ...capabilities }
-      });
+      await this.storeCapabilitySnapshot(group.id, capabilities);
     }
+  }
+
+  // Every reader uses only the newest snapshot of a group. An unchanged check moves that
+  // snapshot's checkedAt instead of adding a row, so the table records changes, not polls.
+  private async storeCapabilitySnapshot(groupId: string, capabilities: GroupCapabilities): Promise<void> {
+    const next = pickGroupCapabilities(capabilities);
+    const latest = await this.db.groupCapabilitySnapshot.findFirst({
+      where: { groupId },
+      orderBy: { checkedAt: 'desc' }
+    });
+    if (latest && GROUP_CAPABILITY_FIELDS.every((field) => latest[field] === next[field])) {
+      await this.db.groupCapabilitySnapshot.update({
+        where: { id: latest.id },
+        data: { checkedAt: new Date() }
+      });
+      return;
+    }
+    await this.db.groupCapabilitySnapshot.create({
+      data: { groupId, ...next }
+    });
   }
 
   async markLeft(chatId: string): Promise<number> {
@@ -2114,4 +2136,26 @@ function compareScopes(left: GroupScopeSummary, right: GroupScopeSummary): numbe
   return left.name.localeCompare(right.name) ||
     left.kind.localeCompare(right.kind) ||
     left.id.localeCompare(right.id);
+}
+
+const GROUP_CAPABILITY_FIELDS = [
+  'botIsMember',
+  'botIsAdmin',
+  'botIsSuperAdmin',
+  'canSend',
+  'canChangeInfo',
+  'canAddMembers',
+  'canRemoveMembers',
+  'canPromoteDemote',
+  'canDeleteMessages',
+  'canApproveMembers',
+  'canManageInvite',
+  'canSetSubject',
+  'canSetDescription'
+] as const satisfies ReadonlyArray<keyof GroupCapabilities>;
+
+function pickGroupCapabilities(capabilities: GroupCapabilities): GroupCapabilities {
+  return Object.fromEntries(
+    GROUP_CAPABILITY_FIELDS.map((field) => [field, capabilities[field] === true])
+  ) as unknown as GroupCapabilities;
 }

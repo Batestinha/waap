@@ -243,7 +243,9 @@ import {
 import { resolveWorkspaceOtpMessageSettings } from '../../platform/integrations/topomareMfaWhatsapp/messageSettings';
 
 const PRIMARY_TRANSPORT_PROVIDER_REFRESH_INTERVAL_MS = 10_000;
-const GROUP_CAPABILITY_REFRESH_INTERVAL_MS = 60_000;
+// Participant changes (join, leave, add, remove, promote, demote) refresh the affected group at once;
+// this sweep only catches settings changes the transports do not report (for example announce mode).
+const GROUP_CAPABILITY_REFRESH_INTERVAL_MS = 10 * 60 * 1000;
 const GROUP_PARTICIPANT_REFRESH_INTERVAL_MS = 15 * 60 * 1000;
 const OBJECT_STATE_ARCHIVE_RECOVERY_INTERVAL_MS = 30_000;
 const OBJECT_STATE_ARCHIVE_RECOVERY_BATCH_SIZE = 250;
@@ -1813,6 +1815,11 @@ async function main(): Promise<void> {
       await groupManager.syncCurrentGroupMembers(event.chatId, transport);
     } catch (error) {
       logger.warn({ eventId: event.id, action: event.action, chatId: event.chatId, error }, 'Participant lifecycle membership sync failed');
+    }
+    try {
+      await groupManager.refreshCapabilitySnapshot(event.chatId, transport);
+    } catch (error) {
+      logger.debug({ eventId: event.id, action: event.action, chatId: event.chatId, error }, 'Participant lifecycle capability refresh failed');
     }
   };
 

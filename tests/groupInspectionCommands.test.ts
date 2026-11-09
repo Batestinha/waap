@@ -778,6 +778,7 @@ describe('group inspection commands', () => {
         findMany: vi.fn(async () => [{ chatId: suppressedChatId }])
       },
       groupCapabilitySnapshot: {
+        findFirst: vi.fn(async () => null),
         create: createSnapshot
       }
     };
@@ -821,6 +822,47 @@ describe('group inspection commands', () => {
         botIsAdmin: false
       })
     });
+  });
+
+  it('moves the latest snapshot forward when capabilities are unchanged and adds a row only on change', async () => {
+    const unchangedChatId = '120363000000000011@g.us';
+    const changedChatId = '120363000000000012@g.us';
+    const previous = new Date('2026-11-09T10:00:00.000Z');
+    const latestByGroup: Record<string, Record<string, unknown>> = {
+      unchanged: { id: 'snapshot-unchanged', groupId: 'unchanged', checkedAt: previous, ...groupCapabilities({ botIsAdmin: false }) },
+      changed: { id: 'snapshot-changed', groupId: 'changed', checkedAt: previous, ...groupCapabilities({ botIsAdmin: false }) }
+    };
+    const findFirst = vi.fn(async ({ where }: { where: { groupId: string } }) => latestByGroup[where.groupId] ?? null);
+    const update = vi.fn(async () => ({}));
+    const create = vi.fn(async () => ({}));
+    const db = {
+      groupRegistry: {
+        findMany: vi.fn(async () => [
+          { id: 'unchanged', chatId: unchangedChatId },
+          { id: 'changed', chatId: changedChatId }
+        ])
+      },
+      groupDiscoverySuppression: { findMany: vi.fn(async () => []) },
+      groupCapabilitySnapshot: { findFirst, update, create }
+    };
+    const transport = {
+      getGroupCapabilities: vi.fn(async (chatId: string) => ({
+        ...groupCapabilities({ botIsAdmin: chatId === changedChatId }),
+        unexpectedTransportField: true
+      }))
+    };
+    const manager = new GroupManager(db as never, undefined, 'test-bot', 'test-bot');
+
+    await expect(manager.refreshCapabilitySnapshots(transport as never)).resolves.toEqual({
+      groupCount: 2,
+      snapshotCount: 2,
+      failures: []
+    });
+    expect(findFirst).toHaveBeenCalledWith({ where: { groupId: 'unchanged' }, orderBy: { checkedAt: 'desc' } });
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update).toHaveBeenCalledWith({ where: { id: 'snapshot-unchanged' }, data: { checkedAt: expect.any(Date) } });
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create).toHaveBeenCalledWith({ data: { groupId: 'changed', ...groupCapabilities({ botIsAdmin: true }) } });
   });
 
   it('reads the latest capability through one bounded lookup for inspection', async () => {
