@@ -114,9 +114,14 @@ services:
           - ${WABP_POSTGRES_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-postgres}
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U wa_bot -d wa_bot"]
-      interval: 5s
+      # Each probe costs ~35 ms of containerd/dockerd CPU. Probe every 2 s until
+      # the first success (dependants start quickly), then every 30 s; four misses
+      # (~2 min) still mark it unhealthy.
+      interval: 30s
       timeout: 5s
-      retries: 20
+      retries: 4
+      start_period: 120s
+      start_interval: 2s
     restart: unless-stopped
 
   redis:
@@ -131,9 +136,12 @@ services:
           - ${WABP_REDIS_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-redis}
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
+      # Same cadence as postgres: fast until healthy, then every 30 s.
+      interval: 30s
       timeout: 5s
-      retries: 20
+      retries: 4
+      start_period: 120s
+      start_interval: 2s
     restart: unless-stopped
 
   migrate:
