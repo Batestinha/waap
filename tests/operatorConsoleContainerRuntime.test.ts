@@ -374,12 +374,16 @@ describe('operator console container runtime catalog', () => {
       source: 'default',
       descriptor: { ui: { widget: 'toggle' } }
     });
+    // Saved wording is a localized configured-text value edited with the builder (since 2026-10-15).
     expect(initialNoticeTemplate).toMatchObject({
-      effectiveValue: expect.stringContaining('guided event setup'),
+      effectiveValue: {
+        $text: { en: expect.stringContaining('guided event setup') },
+        defaultLocale: 'en'
+      },
       source: 'default',
       descriptor: {
-        schema: { type: 'string', max: 1000, required: true },
-        ui: { widget: 'text', multiline: true }
+        schema: { type: 'object' },
+        ui: { widget: 'builder' }
       }
     });
     await service.patchControl(noticeEnabledControlId, {
@@ -400,8 +404,16 @@ describe('operator console container runtime catalog', () => {
         subgroupSuggestionConversion: {
           policy: 'auto_convert',
           preFlowNotice: {
+            textVersion: 1,
             enabled: false,
-            template: 'I will guide you through event setup now.'
+            // Stored as localized configured text; the test provider copies the source wording.
+            template: {
+              $text: {
+                en: 'I will guide you through event setup now.',
+                'pt-PT': 'I will guide you through event setup now.'
+              },
+              defaultLocale: 'en'
+            }
           }
         }
       })
@@ -2489,6 +2501,12 @@ function fixture(input: {
   }
   return {
     service: new ControlCatalogService(config, db as never, appConfig, {
+      // Offline, deterministic saved-text translation: every locale receives the source wording.
+      translationProvider: {
+        name: 'test-copy',
+        translateBatch: async ({ entries }) =>
+          entries.map((entry) => ({ namespace: entry.namespace, key: entry.key, translated: entry.source }))
+      },
       ...(input.runtimeBridgeTarget
         ? {
             operations: new OperatorConsoleOperationsService(db as never, appConfig, repoRoot, {
@@ -2734,6 +2752,7 @@ function fakeDb(seed: {
       installedAt: Date;
     }>;
     pluginInstances: Array<{
+      id: string;
       pluginId: string;
       scopeId: string;
       enabled: boolean;
@@ -2776,7 +2795,7 @@ function fakeDb(seed: {
       removalStateJson: installation.removalStateJson ?? null,
       installedAt: installation.installedAt ?? new Date('2026-06-16T10:00:00Z')
     })),
-    pluginInstances: seed.pluginInstances ?? [],
+    pluginInstances: (seed.pluginInstances ?? []).map((instance, index) => ({ id: `plugin-instance-${index + 1}`, ...instance })),
     mfaEvidenceAccountIds: seed.mfaEvidenceAccountIds ?? []
   };
   const db = {
@@ -3187,6 +3206,7 @@ function fakeDb(seed: {
           return existing;
         }
         const created = {
+          id: `plugin-instance-${state.pluginInstances.length + 1}`,
           pluginId: input.create.pluginId,
           scopeId: input.create.scopeId,
           enabled: input.create.enabled,
@@ -3195,7 +3215,44 @@ function fakeDb(seed: {
         };
         state.pluginInstances.push(created);
         return created;
+      },
+      // Control catalog saves use optimistic concurrency (updateMany on id + updatedAt) and create
+      // for new scopes, as in ControlCatalogService.patchPluginScopeConfig since 2026-10-15.
+      updateMany: async (input: {
+        where: { id?: string; updatedAt?: Date; pluginId?: string; scopeId?: string };
+        data: { enabled?: boolean; configJson?: Record<string, unknown> };
+      }) => {
+        const matches = state.pluginInstances.filter((instance) =>
+          (input.where.id === undefined || instance.id === input.where.id) &&
+          (input.where.pluginId === undefined || instance.pluginId === input.where.pluginId) &&
+          (input.where.scopeId === undefined || instance.scopeId === input.where.scopeId) &&
+          (input.where.updatedAt === undefined || instance.updatedAt.getTime() === input.where.updatedAt.getTime()));
+        for (const instance of matches) {
+          if (input.data.enabled !== undefined) instance.enabled = input.data.enabled;
+          if (input.data.configJson !== undefined) instance.configJson = input.data.configJson;
+          instance.updatedAt = new Date(instance.updatedAt.getTime() + 1_000);
+        }
+        return { count: matches.length };
+      },
+      create: async (input: {
+        data: { pluginId: string; scopeId: string; enabled: boolean; configJson: Record<string, unknown> };
+      }) => {
+        if (state.pluginInstances.some((instance) =>
+          instance.pluginId === input.data.pluginId && instance.scopeId === input.data.scopeId)) {
+          throw Object.assign(new Error('Unique constraint failed'), { code: 'P2002' });
+        }
+        const created = { id: `plugin-instance-${state.pluginInstances.length + 1}`, ...input.data,
+          updatedAt: new Date('2026-06-16T12:00:00Z') };
+        state.pluginInstances.push(created);
+        return created;
       }
+    },
+    // Configured-text translation resolves the scope locale (no stored preference, no installed packs).
+    languagePackInstallation: {
+      findMany: async () => []
+    },
+    localePreference: {
+      findUnique: async () => null
     },
     pluginInstallation: {
       findFirst: async (input: { where?: { pluginId?: string | undefined; status?: string | undefined }; orderBy?: unknown }) =>
