@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Prisma, PrismaClient, WaIdentity } from '@prisma/client';
 import { IdentityAddressService } from '../src/platform/identity/identityAddressService';
+import {
+  ALIAS_TOUCH_INTERVAL_MS,
+  IdentityAddressConflictError,
+  IdentityRepository
+} from '../src/platform/identity/identityRepository';
 
 describe('IdentityAddressService repository integration', () => {
   it('finds identities by primary wid or alias wid', async () => {
@@ -182,6 +187,59 @@ describe('IdentityAddressService repository integration', () => {
   });
 });
 
+describe('IdentityRepository.rememberAliases write avoidance', () => {
+  const now = new Date('2026-11-10T01:00:00.000Z');
+
+  function spiedDb(aliasLastSeenAt: Date, extra: { primaryOfOther?: boolean } = {}) {
+    const db = identityDb({
+      identities: [
+        identity({ id: 'member-id', wid: '351900000002@c.us' }),
+        ...(extra.primaryOfOther ? [identity({ id: 'other-id', wid: '219606660714620@lid' })] : [])
+      ],
+      aliases: [
+        { identityId: 'member-id', wid: '351900000002@c.us', kind: 'c.us', lastSeenAt: aliasLastSeenAt },
+        { identityId: 'member-id', wid: '219606660714620@lid', kind: 'lid', lastSeenAt: aliasLastSeenAt }
+      ]
+    }) as unknown as {
+      $executeRaw: (...args: unknown[]) => Promise<number>;
+      waIdentityAlias: { update: (...args: unknown[]) => Promise<unknown> };
+    };
+    const locks = vi.spyOn(db, '$executeRaw');
+    const updates = vi.spyOn(db.waIdentityAlias, 'update');
+    return { db: db as unknown as PrismaClient, locks, updates };
+  }
+  const aliases = [
+    { wid: '351900000002@c.us', kind: 'c.us' },
+    { wid: '219606660714620@lid', kind: 'lid' }
+  ];
+
+  it('skips the locked transaction when every alias is already current', async () => {
+    const { db, locks, updates } = spiedDb(new Date(now.getTime() - 5 * 60_000));
+    await new IdentityRepository(db).rememberAliases('member-id', aliases, now);
+    expect(locks).not.toHaveBeenCalled();
+    expect(updates).not.toHaveBeenCalled();
+  });
+
+  it('still refreshes aliases whose lastSeenAt is older than the touch interval', async () => {
+    const { db, locks, updates } = spiedDb(new Date(now.getTime() - ALIAS_TOUCH_INTERVAL_MS - 1));
+    await new IdentityRepository(db).rememberAliases('member-id', aliases, now);
+    expect(locks).toHaveBeenCalled();
+    expect(updates).toHaveBeenCalledTimes(2);
+  });
+
+  it('takes the locked path when the kind would change', async () => {
+    const { db, updates } = spiedDb(new Date(now.getTime() - 60_000));
+    await new IdentityRepository(db).rememberAliases('member-id', [{ wid: '219606660714620@lid', kind: 'lid-device' }], now);
+    expect(updates).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps failing closed when another identity owns an address as its primary wid', async () => {
+    const { db } = spiedDb(new Date(now.getTime() - 60_000), { primaryOfOther: true });
+    await expect(new IdentityRepository(db).rememberAliases('member-id', aliases, now))
+      .rejects.toBeInstanceOf(IdentityAddressConflictError);
+  });
+});
+
 function identity(input: { id: string; wid: string; displayName?: string | null }): WaIdentity {
   return {
     id: input.id,
@@ -194,7 +252,7 @@ function identity(input: { id: string; wid: string; displayName?: string | null 
 
 function identityDb(input: {
   identities: WaIdentity[];
-  aliases: Array<{ identityId: string; wid: string }>;
+  aliases: Array<{ identityId: string; wid: string; kind?: string | null; source?: string | null; lastSeenAt?: Date }>;
 }): PrismaClient {
   const aliases = input.aliases.map((alias, index) => ({ ...alias, id: `alias-${index + 1}` }));
   const db = {
@@ -265,7 +323,13 @@ function identityDb(input: {
       findMany: async (args: { where: { wid: { in: string[] } } }) => {
         return aliases
           .filter((row) => args.where.wid.in.includes(row.wid))
-          .map((row) => ({ identityId: row.identityId }));
+          .map((row) => ({
+            wid: row.wid,
+            identityId: row.identityId,
+            kind: row.kind ?? null,
+            source: row.source ?? null,
+            lastSeenAt: row.lastSeenAt
+          }));
       },
       findUnique: async (args: { where: { wid: string } }) => {
         return aliases.find((row) => row.wid === args.where.wid) ?? null;

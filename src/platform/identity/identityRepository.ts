@@ -9,6 +9,13 @@ export interface IdentityAddressInput {
 
 export type IdentityWithAliases = WaIdentity & { aliases: Array<{ wid: string }> };
 
+/**
+ * Alias lastSeenAt is bookkeeping that nothing reads. Refreshing it at most this often lets
+ * repeated resolutions of unchanged addresses (every community member, every minute, from
+ * Community Events' suggestion reconcile) skip the locked write transaction entirely.
+ */
+export const ALIAS_TOUCH_INTERVAL_MS = 60 * 60 * 1000;
+
 export class IdentityAddressConflictError extends Error {
   readonly addresses: string[];
   readonly identityIds: string[];
@@ -103,6 +110,9 @@ export class IdentityRepository {
     if (cleanAliases.length === 0) {
       return;
     }
+    if (await this.aliasesAlreadyCurrent(identityId, cleanAliases, now)) {
+      return;
+    }
     await this.db.$transaction(async (tx) => {
       await lockAddresses(tx, cleanAliases.map((alias) => alias.wid));
       const identity = await tx.waIdentity.findUnique({ where: { id: identityId }, select: { id: true } });
@@ -111,6 +121,39 @@ export class IdentityRepository {
       }
       await assertAddressesOwnedByAtMost(tx, identityId, cleanAliases.map((alias) => alias.wid));
       await rememberAliasesInTransaction(tx, identityId, cleanAliases, now);
+    });
+  }
+
+  /**
+   * Read-only fast path: true only when every address is already an alias of this identity with
+   * the same kind and source, no other identity owns any of them as its primary wid, and every
+   * alias was touched within ALIAS_TOUCH_INTERVAL_MS. Anything else takes the locked transaction,
+   * which keeps every write and every conflict check exactly as before.
+   */
+  private async aliasesAlreadyCurrent(identityId: string, aliases: IdentityAddressInput[], now: Date): Promise<boolean> {
+    const wids = aliases.map((alias) => alias.wid);
+    const [existing, primaries] = await Promise.all([
+      this.db.waIdentityAlias.findMany({
+        where: { wid: { in: wids } },
+        select: { wid: true, identityId: true, kind: true, source: true, lastSeenAt: true }
+      }),
+      this.db.waIdentity.findMany({
+        where: { wid: { in: wids } },
+        select: { id: true }
+      })
+    ]);
+    if (existing.length !== wids.length || primaries.some((primary) => primary.id !== identityId)) {
+      return false;
+    }
+    const byWid = new Map(existing.map((row) => [row.wid, row]));
+    return aliases.every((alias) => {
+      const row = byWid.get(alias.wid);
+      return row !== undefined
+        && row.identityId === identityId
+        && (!alias.kind || row.kind === alias.kind)
+        && (!alias.source || row.source === alias.source)
+        && row.lastSeenAt instanceof Date
+        && now.getTime() - row.lastSeenAt.getTime() < ALIAS_TOUCH_INTERVAL_MS;
     });
   }
 }
