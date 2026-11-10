@@ -6,6 +6,9 @@ services:
     image: ${ASSISTANT_SUBSCRIPTION_IMAGE:?set the exact image digest}
     pull_policy: never
     restart: unless-stopped
+    # Inside the WABP memory and CPU boundary rather than system.slice, so host
+    # accounting, the topomare.slice CPU quota and the pressure guard cover it.
+    cgroup_parent: topomare-wabp.slice
     read_only: true
     tmpfs:
       - /tmp:size=64m,mode=1777
