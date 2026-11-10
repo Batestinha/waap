@@ -147,3 +147,54 @@ func TestDurableInboundReplayAndRestartLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestSettledInboundRowsArePrunedAndReviewRowsKept(t *testing.T) {
+	dsn := strings.TrimSpace(os.Getenv("WABP_TEST_POSTGRES_DSN"))
+	if dsn == "" {
+		t.Skip("WABP_TEST_POSTGRES_DSN is not configured")
+	}
+	ctx := context.Background()
+	registry, err := openSQLPollRegistry(ctx, "postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = registry.db.Close() })
+	account := fmt.Sprintf("retention-test-%d@c.us", time.Now().UnixNano())
+	rows := []struct {
+		id, status string
+		age        time.Duration
+	}{{"old-completed", "completed", 40 * 24 * time.Hour}, {"old-suppressed", "suppressed", 40 * 24 * time.Hour},
+		{"recent-completed", "completed", 2 * 24 * time.Hour}, {"old-review", "review", 40 * 24 * time.Hour}, {"pending", "pending", 0}}
+	for _, row := range rows {
+		if _, err := registry.db.ExecContext(ctx, `INSERT INTO wabp_inbound_messages(account_id, delivery_id, event_json, status, received_at, finished_at)
+			VALUES ($1, $2, '{}', $3, clock_timestamp() - make_interval(secs => $4), CASE WHEN $3 IN ('completed','suppressed','review') THEN clock_timestamp() - make_interval(secs => $4) END)`,
+			account, row.id, row.status, row.age.Seconds()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	removed, err := registry.pruneSettledInbound(ctx, account, inboundSettledRetention)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if removed != 2 {
+		t.Fatalf("removed %d rows, want the 2 old settled ones", removed)
+	}
+	kept := map[string]bool{}
+	result, err := registry.db.QueryContext(ctx, `SELECT delivery_id FROM wabp_inbound_messages WHERE account_id = $1`, account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer result.Close()
+	for result.Next() {
+		var id string
+		if err := result.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		kept[id] = true
+	}
+	for _, id := range []string{"recent-completed", "old-review", "pending"} {
+		if !kept[id] {
+			t.Fatalf("%s was removed; only old completed or suppressed rows may go", id)
+		}
+	}
+}

@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -135,6 +136,7 @@ type StartOptions struct {
 const healthDisplayNameFallbackTimeout = 250 * time.Millisecond
 
 type Server struct {
+	inboundPrunedAt        atomic.Int64 // when settled inbound rows were last pruned (unix nanoseconds)
 	favoriteStickerMu      sync.Mutex
 	favoriteStickerLoadMu  sync.Mutex
 	favoriteStickers       map[string]*waSyncAction.StickerAction

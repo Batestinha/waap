@@ -56,6 +56,10 @@ func (s *sqlPollRegistry) migrateInbound(ctx context.Context) error {
 		`CREATE INDEX IF NOT EXISTS wabp_inbound_messages_pending_arrival_idx
 			ON wabp_inbound_messages(account_id, arrival_order)
 			WHERE status = 'pending'`,
+		// The drain polls every 2 s and counts what waits for review; without this every poll read the whole table.
+		`CREATE INDEX IF NOT EXISTS wabp_inbound_messages_review_arrival_idx
+			ON wabp_inbound_messages(account_id, arrival_order)
+			WHERE status IN ('started','review')`,
 		`CREATE TABLE IF NOT EXISTS wabp_stream_watchdog_incidents (
 			id BIGSERIAL PRIMARY KEY,
 			account_id TEXT NOT NULL,
@@ -192,11 +196,34 @@ func (s *Server) recordIngestionFailure(event rpc.Event, cause error) {
 	}
 }
 
+// Settled inbound rows (completed or suppressed) are kept this long, far beyond any redelivery of the same
+// delivery id that their primary key deduplicates; rows waiting for review are never removed here.
+const inboundSettledRetention = 30 * 24 * time.Hour
+
+// inboundPruneInterval bounds how often the 2 s drain also removes old settled rows.
+const inboundPruneInterval = time.Hour
+
+// pruneSettledInbound removes this account's settled rows finished before the retention window.
+func (s *sqlPollRegistry) pruneSettledInbound(ctx context.Context, accountID string, retention time.Duration) (int64, error) {
+	result, err := s.db.ExecContext(ctx, `DELETE FROM wabp_inbound_messages
+		WHERE account_id = $1 AND status IN ('completed','suppressed')
+		AND coalesce(finished_at, received_at) < clock_timestamp() - make_interval(secs => $2)`, accountID, retention.Seconds())
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 func (s *Server) handlePendingMessages(w http.ResponseWriter, r *http.Request) {
 	store, accountID, err := s.inboundRegistry()
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 		return
+	}
+	// One Load for both the interval test and the swap, so exactly one concurrent drain prunes.
+	if now, last := time.Now().UnixNano(), s.inboundPrunedAt.Load(); now-last >= int64(inboundPruneInterval) && s.inboundPrunedAt.CompareAndSwap(last, now) {
+		// Retention never blocks the drain: a failure is retried at the next interval.
+		_, _ = store.pruneSettledInbound(r.Context(), accountID, inboundSettledRetention)
 	}
 	if _, err = store.db.ExecContext(r.Context(), `
 		UPDATE wabp_inbound_messages SET status = 'review', review_reason = 'older than replay window'
