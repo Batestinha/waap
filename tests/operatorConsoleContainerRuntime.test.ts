@@ -26,6 +26,12 @@ const RELEASE_SOURCE_COMMIT = 'd'.repeat(40);
 const DOCKER_COMMAND = process.platform === 'win32' ? 'docker.exe' : 'docker';
 type SpawnProcess = NonNullable<ConstructorParameters<typeof OperatorConsoleAccountRuntimeService>[1]>['spawnProcess'];
 
+// Loading verified official plugin packages makes some cases slow on loaded hosts (CI included):
+// keep a per-file budget above vitest's 5 s default, and give the cases that cold-load a package
+// (the first catalog read alone took ~13.5 s at load average 10) a larger one.
+vi.setConfig({ testTimeout: 20_000 });
+const PLUGIN_PACKAGE_LOAD_TIMEOUT_MS = 60_000;
+
 describe('operator console container runtime catalog', () => {
   beforeEach(() => {
     // Runtime fixtures own their env files; the test runner's URLs must not override them.
@@ -226,7 +232,7 @@ describe('operator console container runtime catalog', () => {
     const afterRemoval = await nextRead(descriptor);
     expect(load).toHaveBeenCalledTimes(1);
     expect(afterRemoval.effectiveValue).toBeUndefined();
-  }, 30_000);
+  }, PLUGIN_PACKAGE_LOAD_TIMEOUT_MS);
 
   it('retries a failed plugin verification in a new controls request', async () => {
     const db = fakeDb({
@@ -245,7 +251,7 @@ describe('operator console container runtime catalog', () => {
     const retried = await service.createReadSession(SELECTED_RUNTIME)(descriptor);
     expect(load).toHaveBeenCalledTimes(2);
     expect(retried.effectiveValue).toBeTypeOf('number');
-  }, 30_000);
+  }, PLUGIN_PACKAGE_LOAD_TIMEOUT_MS);
 
   it('restores the read-only Events panel only while its installed plugin declares the scoped events operation', async () => {
     const metadata = JSON.parse(readFileSync(path.resolve('.cache/official-plugin-tests/community-events/wa-plugin.json'), 'utf8'));
@@ -294,7 +300,7 @@ describe('operator console container runtime catalog', () => {
         maxFileBytes: 1024
       })
     });
-  }, 30_000);
+  }, PLUGIN_PACKAGE_LOAD_TIMEOUT_MS);
 
   it('persists the strict Community Events subgroup suggestion conversion policy per scope', async () => {
     const fetchMock = vi.fn(async (url: URL) => new Response(JSON.stringify(
@@ -432,7 +438,7 @@ describe('operator console container runtime catalog', () => {
       value: 'legacy_enabled',
       confirm: true
     })).rejects.toThrow(/one of: off, auto_convert/i);
-  }, 30_000);
+  }, PLUGIN_PACKAGE_LOAD_TIMEOUT_MS);
 
   it('reads top-level plugin enabled controls from runtime enablement state', async () => {
     const db = fakeDb({
@@ -595,7 +601,7 @@ describe('operator console container runtime catalog', () => {
     ]));
     expect(archiveSendOnJoin).toMatchObject({ effectiveValue: true, source: 'default' });
     expect(piwigoAnnouncementGroup).toMatchObject({ effectiveValue: '', source: 'default' });
-  }, 30_000);
+  }, PLUGIN_PACKAGE_LOAD_TIMEOUT_MS);
 
   it('defaults Piwigo announcement group to the scoped community announcement group', async () => {
     const db = fakeDb({
