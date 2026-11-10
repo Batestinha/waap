@@ -220,7 +220,8 @@ func (s *Server) handlePendingMessages(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
-	if now := time.Now().UnixNano(); now-s.inboundPrunedAt.Load() >= int64(inboundPruneInterval) && s.inboundPrunedAt.CompareAndSwap(s.inboundPrunedAt.Load(), now) {
+	// One Load for both the interval test and the swap, so exactly one concurrent drain prunes.
+	if now, last := time.Now().UnixNano(), s.inboundPrunedAt.Load(); now-last >= int64(inboundPruneInterval) && s.inboundPrunedAt.CompareAndSwap(last, now) {
 		// Retention never blocks the drain: a failure is retried at the next interval.
 		_, _ = store.pruneSettledInbound(r.Context(), accountID, inboundSettledRetention)
 	}
