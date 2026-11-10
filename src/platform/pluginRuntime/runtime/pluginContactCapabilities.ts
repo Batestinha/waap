@@ -23,6 +23,8 @@ export function createPluginContactCapabilities(input: {
   scopes: Pick<PluginScopeResolver, 'resolveGroupScopes' | 'resolveEffectiveScopeIds'>;
   enabledFor(scopeId: string): Promise<boolean>;
   resolve(wid: string): Promise<StableIdentityAddressResolution>;
+  /** The identity service's ranked addresses for passive contact metadata (IdentityAddressService.contactLookupAddresses). */
+  contactLookupAddresses(identity: StableIdentityAddressResolution): string[];
   transport: Pick<TransportAdapter, 'getKnownContacts' | 'getGroupParticipants' | 'getCurrentBotWid'>;
   actions: Pick<PluginActionExecutor, 'execute'>;
 }): PluginContactCapabilities {
@@ -42,7 +44,7 @@ export function createPluginContactCapabilities(input: {
     ]);
     const byWid = new Map(contacts.map(contact => [contact.wid, contact]));
     return identities.map(identity => {
-      const contact = [identity.addressBookWid, ...identity.aliases].map(wid => byWid.get(wid)).find(contact => contact?.displayName?.trim());
+      const contact = input.contactLookupAddresses(identity).map(wid => byWid.get(wid)).find(contact => contact?.displayName?.trim());
       const name = contact?.displayName?.trim(), firstName = contact?.firstName?.trim();
       return { identityId: identity.identityId, wid: identity.addressBookWid, ...(name ? { contactName: name } : {}),
         ...(firstName ? { firstName } : {}) };

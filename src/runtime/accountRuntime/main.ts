@@ -1092,7 +1092,8 @@ async function main(): Promise<void> {
       db: prisma, accountId: config.WHATSAPP_ACCOUNT_ID, manifest: plugin.manifest,
       scopes: pluginScopeResolver, transport, actions: pluginActionExecutor,
       enabledFor: scopeId => pluginManager.isEnabled(plugin.manifest.pluginId, scopeId),
-      resolve: wid => identityAddresses.resolveStableIdentity(wid)
+      resolve: wid => identityAddresses.resolveStableIdentity(wid),
+      contactLookupAddresses: identity => identityAddresses.contactLookupAddresses(identity)
     }),
     identityAccessFactory: (pluginId) => new AccountPluginIdentityAccess(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, pluginId, config.TOPOMARE_OIDC_ISSUER),
     plugins: loadedPlugins,
@@ -2664,7 +2665,8 @@ async function main(): Promise<void> {
         db: prisma, accountId: config.WHATSAPP_ACCOUNT_ID, manifest: plugin.manifest,
         scopes: pluginScopeResolver, transport, actions: pluginActionExecutor,
         enabledFor: scopeId => pluginManager.isEnabled(plugin.manifest.pluginId, scopeId),
-        resolve: wid => identityAddresses.resolveStableIdentity(wid)
+        resolve: wid => identityAddresses.resolveStableIdentity(wid),
+      contactLookupAddresses: identity => identityAddresses.contactLookupAddresses(identity)
       }),
       sendText: (chatId, text, options) => transport.sendText(chatId, text, options),
       deleteMessage: (messageId) => transport.deleteMessage(messageId),
