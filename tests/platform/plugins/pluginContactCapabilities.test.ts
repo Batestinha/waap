@@ -24,7 +24,8 @@ function fixture() {
     manifest: { pluginId: 'official.address-book-sync', dangerousActions: ['contact.saveToAddressBook'] } as PluginManifest,
     scopes: { resolveGroupScopes: async () => state.covered ? [{ scopeId: 'child', groupId: 'group', groupWid: 'group@g.us', managementMode: state.managementMode }] : [],
       resolveEffectiveScopeIds: async () => ['scope', 'child'] },
-    enabledFor: async () => state.enabled, resolve: (value: string) => identities.resolveStableIdentity(value), transport, actions: { execute } as never };
+    enabledFor: async () => state.enabled, resolve: (value: string) => identities.resolveStableIdentity(value),
+    contactLookupAddresses: (identity: Parameters<typeof identities.contactLookupAddresses>[0]) => identities.contactLookupAddresses(identity), transport, actions: { execute } as never };
   const contacts = createPluginContactCapabilities(input);
   const request = { scopeId: 'scope', groupWid: 'group@g.us', wid, contactName: 'Fixture Person (Escalada)', expectedName: null, reason: 'fixture' };
   return { state, contacts, input, request, execute, scope, auditLog, lid };
