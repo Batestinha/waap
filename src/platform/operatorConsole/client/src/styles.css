@@ -3125,3 +3125,32 @@ button.m-row-main { cursor:pointer; }
   .access-page .m-row { flex-wrap:wrap; }
   .access-page .m-row-trailing { padding:0 12px 10px 66px; }
 }
+
+/* Accounts: list + detail with Connection, Bot and WhatsApp Web tabs */
+.accounts-split { min-height:calc(100dvh - 190px); }
+.active-linking { display:grid; grid-template-columns:auto minmax(0,1fr); gap:22px; align-items:start; padding:16px; border:1px solid var(--m-border-strong); border-radius:var(--m-radius); background:var(--m-surface-2); }
+.active-linking-qr .provider-link-qr { margin:0; }
+.active-linking-steps { display:flex; flex-direction:column; gap:12px; min-width:0; }
+.active-linking-steps h4 { margin:0; font-size:15px; }
+.active-linking-steps ol { margin:0; padding-left:20px; color:var(--m-text-soft); font-size:13px; line-height:1.6; }
+.pairing-code-display { display:flex; flex-direction:column; gap:2px; padding:12px 14px; border-radius:10px; background:var(--m-accent-soft); }
+.pairing-code-display.empty { background:var(--m-surface); border:1px dashed var(--m-border-strong); }
+.pairing-code-label { font-size:12px; color:var(--m-text-muted); }
+.pairing-code-value { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:26px; font-weight:700; letter-spacing:.12em; color:#d6f5e8; }
+.pairing-code-display.empty .pairing-code-value { font-family:inherit; font-size:14px; font-weight:500; letter-spacing:0; color:var(--m-text-faint); }
+.pairing-code-meta { font-size:12px; color:var(--m-text-muted); }
+.link-account-form { display:flex; flex-direction:column; gap:12px; }
+.link-account-form .m-setting-row { border-top:0; padding:4px 0; }
+.whatsapp-web-section .whatsapp-web-frame { border-radius:10px; }
+.whatsapp-web-hint { font-size:12px; }
+.runtime-panel .m-toolbar { padding-bottom:4px; }
+@media (max-width:900px) {
+  .active-linking { grid-template-columns:minmax(0,1fr); justify-items:stretch; }
+  .active-linking-qr { display:flex; justify-content:center; }
+}
+@media (max-width:760px) {
+  .accounts-split .m-rail-title .ant-btn { padding-inline:10px; }
+  .runtime-panel .m-toolbar-end { width:100%; }
+  .pairing-code-value { font-size:22px; }
+  .active-linking-qr canvas { max-width:100%; height:auto !important; }
+}

@@ -1,11 +1,12 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, App, Button, Card, Descriptions, Empty, Input, Space, Switch, Typography } from 'antd';
-import { Play, RotateCw, Search, Settings, Square } from 'lucide-react';
+import { Alert, App, Button, Input, Space, Switch, Typography } from 'antd';
+import { Play, RotateCw, Search, Server, Settings, Square } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { usePageData } from '../../app/hooks';
+import type { RuntimeContextSelection } from '../../types';
 import { AsyncBoundary } from '../../components/AsyncState';
-import { StatusTag } from '../../components/StatusTag';
+import { EmptyState, FactList, Section, SettingRow, SettingsSection, StatusLabel, Toolbar, formatWhen, type Tone } from '../../components/modern';
 import type { BotContainerStatus, ContainerRuntimeAccountState, ContainerRuntimeState } from '../../types';
 import { api, errorMessage } from '../../api/client';
 import { readableDisplayNameForRecord } from '../../components/value';
@@ -22,43 +23,77 @@ export function ContainerRuntimePage(props: RoutedPageProps): ReactElement {
       {(data) => {
         const accounts = filterAccounts(data.accounts, query);
         return (
-          <Space direction="vertical" size="middle" className="full-width">
+          <div className="m-page m-page-narrow">
             <Input
               allowClear
               prefix={<Search size={15} />}
-              placeholder="Search bot containers"
+              placeholder="Find a bot"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
-            {accounts.length ? (
-              <div className="entity-card-grid">
-                {accounts.map((account) => (
-                  <AccountBotCard
-                    key={account.whatsAppAccountId}
-                    account={account}
-                    lifecycleActionsAvailable={data.lifecycleActionsAvailable}
-                    onManage={props.runtimeContext.setSelectedRuntimeBindingId}
-                    onChanged={() => {
-                      void state.reload();
-                      void props.runtimeContext.reload();
-                    }}
-                  />
-                ))}
-              </div>
-            ) : (
-              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={query.trim() ? 'No matching bot containers' : 'No bot containers'} />
+            {accounts.length ? accounts.map((account) => (
+              <AccountBotCard
+                key={account.whatsAppAccountId}
+                account={account}
+                lifecycleActionsAvailable={data.lifecycleActionsAvailable}
+                runtimeContext={props.runtimeContext}
+                onChanged={() => {
+                  void state.reload();
+                  void props.runtimeContext.reload();
+                }}
+              />
+            )) : (
+              <EmptyState icon={<Server size={22} />} title={query.trim() ? 'No bot matches' : 'No bots yet'} />
             )}
-          </Space>
+          </div>
         );
       }}
     </AsyncBoundary>
   );
 }
 
+/** One account's bot, for the Runtime tab of an account. */
+export function AccountRuntimePanel(props: {
+  apiPath: string;
+  whatsAppAccountId: string | null;
+  runtimeBindingId?: string | undefined;
+  refreshKey: number;
+  onAuthLost: () => void;
+  runtimeContext: RuntimeContextSelection;
+}): ReactElement {
+  const state = usePageData<ContainerRuntimeState>(props.apiPath, props.refreshKey, props.onAuthLost);
+  return <AsyncBoundary state={state}>
+    {(data) => {
+      const account = data.accounts.find(candidate => candidate.whatsAppAccountId === props.whatsAppAccountId)
+        ?? data.accounts.find(candidate => props.runtimeBindingId && candidate.runtime?.runtimeBindingId === props.runtimeBindingId);
+      return account
+        ? <AccountBotCard account={account} lifecycleActionsAvailable={data.lifecycleActionsAvailable} runtimeContext={props.runtimeContext}
+            onChanged={() => { void state.reload(); void props.runtimeContext.reload(); }} />
+        : <EmptyState icon={<Server size={22} />} title="No bot for this account" description="A bot is set up for an account when its phone is linked." />;
+    }}
+  </AsyncBoundary>;
+}
+
+function statusTone(status: BotContainerStatus): Tone {
+  return status === 'running' ? 'ok' : status === 'stopped' ? 'critical' : 'neutral';
+}
+
+function recoveryText(runtime: NonNullable<ContainerRuntimeAccountState['runtime']>): string {
+  if (!runtime.autoRecoverEnabled) return 'Off';
+  if (runtime.recovery?.incident) return `Needs help: ${runtime.recovery.incident}`;
+  if (runtime.recovery?.lastOutcome) return `${sentence(runtime.recovery.lastOutcome)}${runtime.recovery.lastReason ? ` (${runtime.recovery.lastReason})` : ''}`;
+  return 'Watching';
+}
+
+function sentence(value: string): string {
+  const text = value.replace(/[_-]+/g, ' ').trim();
+  return text ? text.charAt(0).toUpperCase() + text.slice(1).toLowerCase() : text;
+}
+
 function AccountBotCard(props: {
   account: ContainerRuntimeAccountState;
   lifecycleActionsAvailable: boolean;
-  onManage: (runtimeBindingId: string) => void;
+  runtimeContext: RuntimeContextSelection;
   onChanged: () => void;
 }): ReactElement {
   const { message } = App.useApp();
@@ -143,96 +178,48 @@ function AccountBotCard(props: {
     }
   };
 
+  const selectedInConsole = Boolean(runtime && props.runtimeContext.selectedRuntimeBindingId === runtime.runtimeBindingId);
   return (
-    <Card
-      size="small"
-      title={props.account.label}
-      extra={<StatusTag value={statusLabel(status)} positive={['running']} negative={['stopped', 'not configured']} />}
-    >
-      <Space direction="vertical" size="middle" className="full-width">
-        <AccountReference account={props.account} />
+    <div className="m-sections runtime-panel">
+      <Section
+        title={runtimeBotLabel(props.account)}
+        description={props.lifecycleActionsAvailable ? 'Start, stop or restart this account\'s bot.' : 'This bot is started and stopped by the host release.'}
+      >
+        <Toolbar
+          start={<>
+            <StatusLabel tone={statusTone(status)}>{status === 'running' ? 'Running' : status === 'stopped' ? 'Stopped' : 'Not set up'}</StatusLabel>
+            {runtime?.bot.startedAt ? <Typography.Text type="secondary">Started {formatWhen(runtime.bot.startedAt)}</Typography.Text> : null}
+            {runtime && runtime.desiredRunning !== runtime.bot.running ? <StatusLabel tone="warning">{runtime.desiredRunning ? 'Should be running' : 'Should be stopped'}</StatusLabel> : null}
+          </>}
+          end={props.lifecycleActionsAvailable ? <Space wrap size={6}>
+            <Button type="primary" icon={<Play size={15} />} disabled={!canStart} loading={busyAction === 'start' || pendingAction === 'start'} onClick={() => void requestRuntimeAction('start')}>Start</Button>
+            <Button icon={<Square size={15} />} disabled={!canStop} loading={busyAction === 'stop' || pendingAction === 'stop'} onClick={() => void requestRuntimeAction('stop')}>Stop</Button>
+            <Button icon={<RotateCw size={15} />} disabled={!canRestart} loading={busyAction === 'restart' || pendingAction === 'restart'} onClick={() => void requestRuntimeAction('restart')}>Restart</Button>
+          </Space> : undefined}
+        />
         {runtime?.bot.lifecycle ? <LifecycleNotice lifecycle={runtime.bot.lifecycle} /> : null}
-        <Descriptions bordered size="small" column={1}>
-          <Descriptions.Item label="Bot">{runtimeBotLabel(props.account)}</Descriptions.Item>
-          <Descriptions.Item label="Container"><StatusTag value={statusLabel(status)} positive={['running']} negative={['stopped', 'not configured']} /></Descriptions.Item>
-          <Descriptions.Item label="Env file">{runtime?.envFile ?? 'None'}</Descriptions.Item>
-          <Descriptions.Item label="Endpoint">{runtime?.appBaseUrl ?? 'None'}</Descriptions.Item>
-          <Descriptions.Item label="Last start">{runtime?.bot.startedAt ?? 'Never'}</Descriptions.Item>
-          <Descriptions.Item label="Desired state">{runtime?.desiredRunning ? 'Running' : 'Stopped'}</Descriptions.Item>
-          <Descriptions.Item label="Recovery">{runtime?.autoRecoverEnabled
-            ? runtime.recovery?.incident ? `Critical: ${runtime.recovery.incident}`
-              : runtime.recovery?.lastOutcome ? `${runtime.recovery.lastOutcome}${runtime.recovery.lastReason ? ` (${runtime.recovery.lastReason})` : ''}`
-              : 'Watching'
-            : 'Off'}</Descriptions.Item>
-          {runtime?.recovery?.lastAttemptAt ? <Descriptions.Item label="Last recovery attempt">{new Date(runtime.recovery.lastAttemptAt).toLocaleString()}</Descriptions.Item> : null}
-        </Descriptions>
-        <Space wrap className="runtime-action-row">
-          {runtime && props.lifecycleActionsAvailable ? (
-            <Space className="runtime-boot-action" size={8}>
-              <Typography.Text strong>Always on</Typography.Text>
-              <Switch checked={alwaysOnEnabled} loading={savingAlwaysOn} checkedChildren="On" unCheckedChildren="Off"
-                aria-label={`Always on recovery for ${runtimeBotLabel(props.account)}`}
-                onChange={(enabled) => void setAlwaysOn(enabled)} />
-            </Space>
-          ) : null}
-          {runtime && props.lifecycleActionsAvailable ? (
-            <Space className="runtime-boot-action" size={8}>
-              <Typography.Text strong>Start on Operator Console boot</Typography.Text>
-              <Switch
-                checked={bootStartEnabled}
-                loading={savingBootStart}
-                checkedChildren="On"
-                unCheckedChildren="Off"
-                aria-label={`Start ${runtimeBotLabel(props.account)} on Operator Console boot`}
-                onChange={(enabled) => void setStartOnOperatorConsoleBoot(enabled)}
-              />
-            </Space>
-          ) : null}
-          <Button
-            icon={<Settings size={15} />}
-            disabled={!runtime}
-            onClick={() => {
-              if (!runtime) return;
-              props.onManage(runtime.runtimeBindingId);
-              message.success(`${runtimeBotLabel(props.account)} selected.`);
-            }}
-          >
-            Manage bot
-          </Button>
-          {props.lifecycleActionsAvailable ? (
-            <>
-              <Button
-                type="primary"
-                icon={<Play size={15} />}
-                disabled={!canStart}
-                loading={busyAction === 'start' || pendingAction === 'start'}
-                onClick={() => void requestRuntimeAction('start')}
-              >
-                Start
-              </Button>
-              <Button
-                icon={<Square size={15} />}
-                disabled={!canStop}
-                loading={busyAction === 'stop' || pendingAction === 'stop'}
-                onClick={() => void requestRuntimeAction('stop')}
-              >
-                Stop
-              </Button>
-              <Button
-                icon={<RotateCw size={15} />}
-                disabled={!canRestart}
-                loading={busyAction === 'restart' || pendingAction === 'restart'}
-                onClick={() => void requestRuntimeAction('restart')}
-              >
-                Restart
-              </Button>
-            </>
-          ) : (
-            <Typography.Text type="secondary">Lifecycle is managed by the reviewed host release.</Typography.Text>
-          )}
-        </Space>
-      </Space>
-    </Card>
+        <FactList facts={[
+          { label: 'Automatic recovery', value: runtime ? recoveryText(runtime) : null },
+          { label: 'Last recovery attempt', value: runtime?.recovery?.lastAttemptAt ? formatWhen(runtime.recovery.lastAttemptAt) : null },
+          { label: 'Phone', value: props.account.formattedPhoneNumber },
+          { label: 'Settings file', value: null, copy: runtime?.envFile, technical: true },
+          { label: 'Address', value: null, copy: runtime?.appBaseUrl, technical: true },
+          { label: 'Bot ID', value: null, copy: runtime?.runtimeBindingId, technical: true },
+          { label: 'Account ID', value: null, copy: props.account.whatsAppAccountId, technical: true },
+          { label: 'WhatsApp ID', value: null, copy: props.account.wid ?? undefined, technical: true }
+        ]} />
+      </Section>
+      {runtime && props.lifecycleActionsAvailable ? <SettingsSection title="When the bot runs">
+        <SettingRow label="Always on" help="Start the bot again by itself if it stops unexpectedly.">
+          <Switch checked={alwaysOnEnabled} loading={savingAlwaysOn} aria-label={`Always on recovery for ${runtimeBotLabel(props.account)}`} onChange={(enabled) => void setAlwaysOn(enabled)} />
+        </SettingRow>
+        <SettingRow label="Start with the console" help="Start this bot whenever the operator console starts.">
+          <Switch checked={bootStartEnabled} loading={savingBootStart} aria-label={`Start ${runtimeBotLabel(props.account)} on Operator Console boot`} onChange={(enabled) => void setStartOnOperatorConsoleBoot(enabled)} />
+        </SettingRow>
+      </SettingsSection> : null}
+      {runtime && !selectedInConsole ? <Alert type="info" showIcon message="The console is showing another bot."
+        action={<Button size="small" icon={<Settings size={15} />} onClick={() => { props.runtimeContext.setSelectedRuntimeBindingId(runtime.runtimeBindingId); message.success(`${runtimeBotLabel(props.account)} selected.`); }}>Use this bot</Button>} /> : null}
+    </div>
   );
 }
 
@@ -254,17 +241,21 @@ function LifecycleNotice(props: {
     <Alert
       showIcon
       type={type}
-      message={`${lifecycleActionLabel(lifecycle.action)} ${lifecycle.status}`}
+      message={`${lifecycleActionLabel(lifecycle.action)}: ${lifecycleStatusLabel(lifecycle.status)}`}
       description={(
         <Space direction="vertical" size={0}>
           <Typography.Text>{lifecycle.message}</Typography.Text>
           <Typography.Text type="secondary">
-            Requested {new Date(lifecycle.requestedAt).toLocaleString()}
+            Requested {formatWhen(lifecycle.requestedAt)}
           </Typography.Text>
         </Space>
       )}
     />
   );
+}
+
+function lifecycleStatusLabel(status: string): string {
+  return status === 'pending' ? 'in progress' : status === 'succeeded' ? 'done' : status === 'failed' ? 'failed' : status === 'blocked' ? 'blocked' : status;
 }
 
 function lifecycleActionLabel(action: LifecycleAction): string {
@@ -273,20 +264,6 @@ function lifecycleActionLabel(action: LifecycleAction): string {
   return 'Start';
 }
 
-function AccountReference(props: { account: ContainerRuntimeAccountState }): ReactElement {
-  const secondary = [
-    props.account.formattedPhoneNumber,
-    props.account.wid
-  ].filter((value): value is string => Boolean(value?.trim()));
-  return (
-    <Space direction="vertical" size={2} className="full-width">
-      {secondary.slice(0, 2).map((value) => (
-        <Typography.Text key={value} type="secondary">{value}</Typography.Text>
-      ))}
-      <Typography.Text type="secondary" copyable>{props.account.whatsAppAccountId}</Typography.Text>
-    </Space>
-  );
-}
 
 function lifecycleSuccessMessage(action: LifecycleAction): string {
   if (action === 'start') {
