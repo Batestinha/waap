@@ -36,6 +36,21 @@ describe('account manager command parsing', () => {
     });
     expect(inventory.rows.map((row) => row.wid)).not.toContain(groupWid);
   });
+
+  it('lists the same people without rewriting the contact cache when asked not to refresh', async () => {
+    const runtimeBindingId = 'runtime-1';
+    const groupWid = '120363408037641721@g.us';
+    const memberWid = '351911111111@c.us';
+    const db = knownAccountInventoryDb({ runtimeBindingId, groupWid, memberWid });
+    const manager = new AccountManager(db as never, 'bot-1', runtimeBindingId);
+    const transport = new MockTransportAdapter('bot@c.us', [], [{ wid: memberWid, displayName: 'Alice Member' }]);
+    const refresh = vi.spyOn((manager as unknown as { contacts: { refresh: (...args: unknown[]) => Promise<number> } }).contacts, 'refresh');
+
+    const inventory = await manager.listKnownAccountInventory(transport, { refreshContacts: false, concurrency: 3 });
+
+    expect(refresh).not.toHaveBeenCalled();
+    expect(inventory.rows.map((row) => row.wid)).toEqual([memberWid]);
+  });
 });
 
 function knownAccountInventoryDb(input: { runtimeBindingId: string; groupWid: string; memberWid: string }) {
@@ -132,6 +147,11 @@ function knownAccountInventoryDb(input: { runtimeBindingId: string; groupWid: st
       findMany: vi.fn(async () => [])
     },
     waIdentity: {
+      findMany: vi.fn(async (args: { where?: { wid?: { in?: string[] } | string } } = {}) => {
+        const filter = args.where?.wid;
+        const wids = typeof filter === 'string' ? [filter] : filter?.in;
+        return identities.filter((identity) => !wids || wids.includes(identity.wid)).map((identity) => ({ id: identity.id }));
+      }),
       findUnique: vi.fn(async (args: { where: { id?: string; wid?: string }; include?: Record<string, unknown>; select?: Record<string, unknown> }) => {
         const identity = args.where.id ? identityById(args.where.id) : args.where.wid ? identityByWid(args.where.wid) : null;
         if (args.select?.displayName) {
@@ -142,6 +162,7 @@ function knownAccountInventoryDb(input: { runtimeBindingId: string; groupWid: st
     },
     waIdentityAlias: {
       findUnique: vi.fn(async () => null),
+      findMany: vi.fn(async () => []),
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({ id: 'alias-1', ...data })),
       update: vi.fn(async () => ({}))
     },

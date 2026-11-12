@@ -1636,7 +1636,7 @@ function NlAssistantAccessPanel(props: {
   };
 
   return (
-    <Card title="Assistant Access">
+    <Card title="Assistant access">
       <Space direction="vertical" size="middle" className="full-width">
         <Typography.Text type="secondary">{ASSISTANT_ALLOWED_PERMISSION}</Typography.Text>
         {inventoryError ? <Alert type="error" showIcon message="Unable to load accounts" description={inventoryError} /> : null}
@@ -1753,14 +1753,14 @@ function PiwigoGalleryAccessPanel(props: {
   };
 
   return (
-    <Card title="Gallery Access">
+    <Card title="Gallery access">
       <Space direction="vertical" size="large" className="full-width">
         {inventoryError ? <Alert type="error" showIcon message="Unable to load accounts" description={inventoryError} /> : null}
         <AsyncBoundary state={permissions}>
           {() => (
             <>
               <PiwigoPermissionSelector
-                title="Upload Access"
+                title="Upload access"
                 description="People who may start and finalize gallery uploads."
                 permissionAction={PIWIGO_UPLOAD_PERMISSION}
                 reason="Piwigo gallery upload access"
@@ -2254,7 +2254,7 @@ function OfficialEventsAdoptionPanel(props: {
 
         {selectedProfile && !isCompletionMode ? (
           <BuilderSection
-            title="Event Answers"
+            title="Event answers"
             description="Values to store on the adopted event. These answers fill event templates, calendar fields, and subgroup titles for the imported poll or group."
           >
             <div className="page-grid two-column">
@@ -3189,7 +3189,7 @@ function SendGroupHistoryPreparePanel(props: {
   };
 
   return (
-    <Card title="Prepare History" extra={<StatusTag value={policyActive ? 'archive policy active' : 'archive policy inactive'} positive={['archive policy active']} />}>
+    <Card title="Prepare history" extra={<StatusTag value={policyActive ? 'archive policy active' : 'archive policy inactive'} positive={['archive policy active']} />}>
       <AsyncBoundary state={state}>
         {(data) => {
           const warnings = asArray(data.warnings).map((warning) => stringValue(warning)).filter(Boolean);
@@ -3204,7 +3204,7 @@ function SendGroupHistoryPreparePanel(props: {
                 description="Use Check sizes for a group to render only its configured formats. Oversized or failed formats are omitted independently during delivery."
               />
               <BuilderSection
-                title="Delivery Settings"
+                title="Delivery settings"
                 description="Controls whether group history delivery is enabled, which archive formats and caption are sent, which groups are exempt, and how many days of history are included."
               >
                 <Checkbox checked={enabled} disabled={savingSettings} onChange={(event) => saveEnabled(event.target.checked)}>
@@ -4021,7 +4021,7 @@ function OfficialEventsProfileBuilder(props: {
         }
       }}
     >
-      <Card title="Event Profiles">
+      <Card title="Event profiles">
         <Space direction="vertical" size="large" className="full-width">
           <Space wrap>
             <Select
@@ -4118,7 +4118,7 @@ function OfficialEventsProfileBuilder(props: {
               mentionSupport={!draft.questions.some(question => question.type === 'choice' && !question.required)} templateActivation="when-used" onChange={optionalPromptSuffix => setDraft(current => ({ ...current, optionalPromptSuffix }))} />
 
             <BuilderSection
-              title="Start-Time Agreement"
+              title="Start-time agreement"
               description="When the organizer omits the optional start time, Poll Assistant privately sends ballots to event-group participants, coalesces the result, and updates the group and calendar. Existing and adopted events are not enrolled retroactively."
             >
               <Space direction="vertical" size="middle" className="full-width">
@@ -4206,7 +4206,7 @@ function OfficialEventsProfileBuilder(props: {
             <ConfiguredTextSlot slotId="start-time" />
 
             <BuilderSection
-              title="Event Location"
+              title="Event location"
               description="Defines the canonical place used for the calendar and all event weather requests. Question answers are geocoded and confirmed by the event creator."
             >
               <div className="page-grid two-column">
@@ -4292,7 +4292,7 @@ function OfficialEventsProfileBuilder(props: {
             </div>
 
             <BuilderSection
-              title="Poll Behavior"
+              title="Poll behaviour"
               description="Controls when the poll closes before the event starts, when event subgroups are cleaned up after the event ends, and whether voters may select more than one option."
             >
               <div className="page-grid two-column">
@@ -4323,7 +4323,7 @@ function OfficialEventsProfileBuilder(props: {
             />
 
             <BuilderSection
-              title="Event Group Hint"
+              title="Event group hint"
               description="Optional join message sent to the announcement group when an event group is created or adopted."
             >
               <Space direction="vertical" size="middle" className="full-width">
@@ -4367,7 +4367,7 @@ function OfficialEventsProfileBuilder(props: {
             <ConfiguredTextSlot slotId="group" />
 
             <BuilderSection
-              title="Event Edit Announcement"
+              title="Event edit announcement"
               description="Optionally announces confirmed event changes in the event's persisted announcement group. Each edit is delivered at most once."
             >
               <Space direction="vertical" size="middle" className="full-width">
@@ -4831,7 +4831,7 @@ function EventsResponseClassBuilder(props: {
   };
   return (
     <BuilderSection
-      title="Response Classes"
+      title="Response classes"
       description="Reusable meaning buckets for poll options. Event group classes add voters to the event subgroup; attendance count classes count voters as attendees."
       extra={
         <Button
@@ -4887,7 +4887,7 @@ function EventsOptionBuilder(props: {
   return (
     <>
       <BuilderSection
-        title="Poll Options"
+        title="Poll options"
         description="The exact WhatsApp poll choices. IDs are stable internal names used by vote counting and automation; labels are what voters see in WhatsApp."
         extra={
           <Button
@@ -4965,7 +4965,7 @@ function EventsPollCountingBuilder(props: {
   };
   return (
     <BuilderSection
-      title="Poll Vote Counting"
+      title="Poll vote counting"
       description="Shortcut for assigning the typed poll option IDs above to going or not-going behavior without manually editing response classes."
     >
       <div className="page-grid two-column">
@@ -5037,7 +5037,7 @@ function EventsCalendarHintBuilder(props: {
   };
   return (
     <BuilderSection
-      title="Calendar Hint"
+      title="Calendar hint"
       description="When enabled, sends the hint for every event, whether or not it has a poll."
     >
       <Space direction="vertical" size="middle" className="full-width">

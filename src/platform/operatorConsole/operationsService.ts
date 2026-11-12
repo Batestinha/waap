@@ -1843,7 +1843,8 @@ export class OperatorConsoleOperationsService {
         const accountManager = this.accountManagerForRuntime(context);
         const input = actionSchemas.accountList.parse(body);
         if (!input.mode) {
-          return accountManager.listKnownAccountInventory(this.cachedContactTransport(context.whatsAppAccountId));
+          // The cached transport reads the contact table itself; there is nothing to refresh.
+          return accountManager.listKnownAccountInventory(this.cachedContactTransport(context.whatsAppAccountId), { refreshContacts: false });
         }
         if (input.mode === 'known-type') {
           const value = parseKnownType(input.value);
