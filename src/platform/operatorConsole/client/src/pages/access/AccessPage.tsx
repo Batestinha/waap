@@ -46,9 +46,10 @@ export function AccessPage(props: RoutedPageProps): ReactElement {
   return (
     <>
       <AsyncBoundary state={permissions}>
-        {(data) => workflow.loading && !Object.keys(workflow.inventory).length ? <Skeleton active paragraph={{ rows: 8 }} />
-          : workflow.error ? <Alert type="error" showIcon message="People and access could not be loaded" description={workflow.error} />
-          : <AccessWorkspace data={data} workflow={workflow} scopes={scopeOptions} runAction={actions.runAction} />}
+        {(data) => <>
+          {workflow.error ? <Alert type="error" showIcon message="People and access could not be loaded" description={workflow.error} className="access-error" /> : null}
+          <AccessWorkspace data={data} workflow={workflow} scopes={scopeOptions} runAction={actions.runAction} />
+        </>}
       </AsyncBoundary>
       <ActionResultDrawer result={actions.result} onClose={() => actions.setResult(null)} />
     </>
@@ -90,7 +91,9 @@ function AccessWorkspace(props: { data: Record<string, unknown>; workflow: Retur
             primary={<Select size="small" value={filter} onChange={setFilter} options={FILTERS} aria-label="Show" className="access-filter" />} />
         </RailHeader>
         <RailList label="People">
-          {visible.length ? visible.map((row, index) => {
+          {props.workflow.inventoryLoading && !rows.length ? <div className="access-loading"><Skeleton active avatar paragraph={{ rows: 1 }} /><Skeleton active avatar paragraph={{ rows: 1 }} /><Skeleton active avatar paragraph={{ rows: 1 }} />
+            <Typography.Text type="secondary">Collecting contacts and group members. This can take up to a minute.</Typography.Text></div>
+          : visible.length ? visible.map((row, index) => {
             const key = personKey(row);
             const roleCount = asArray(row.scopesAndRoles).map(asRecord).filter(scope => stringValue(scope.roleName) && scope.roleName !== 'none').length;
             return <EntityRow key={key || rowKey(row, index)} selected={Boolean(selected && key === personKey(selected))} onClick={() => select(key)}
@@ -103,6 +106,7 @@ function AccessWorkspace(props: { data: Record<string, unknown>; workflow: Retur
       </>}
       detail={selected ? <PersonDetail key={personKey(selected)} row={selected} roles={roles} scopes={props.scopes} data={props.data}
         subowner={isSubowner(selected)} runAction={props.runAction} onBack={phone ? () => select(null) : undefined} />
+        : props.workflow.loading ? <Skeleton active paragraph={{ rows: 6 }} className="access-overview-loading" />
         : <AccessOverview data={props.data} subowners={props.workflow.subowners} subownerChanges={props.workflow.subownerAudit} roles={roles} />}
     />
   </div>;
@@ -263,6 +267,7 @@ function useAccessWorkflowData(refreshKey: number, onAuthLost: () => void, runti
   subowners: unknown[];
   subownerAudit: unknown[];
   loading: boolean;
+  inventoryLoading: boolean;
   error: string;
   reload: () => void;
 } {
@@ -270,6 +275,7 @@ function useAccessWorkflowData(refreshKey: number, onAuthLost: () => void, runti
   const [subowners, setSubowners] = useState<unknown[]>([]);
   const [subownerAudit, setSubownerAudit] = useState<unknown[]>([]);
   const [loading, setLoading] = useState(true);
+  const [inventoryLoading, setInventoryLoading] = useState(true);
   const [error, setError] = useState('');
   const [localRefresh, setLocalRefresh] = useState(0);
   const reload = useCallback(() => setLocalRefresh((value) => value + 1), []);
@@ -280,40 +286,44 @@ function useAccessWorkflowData(refreshKey: number, onAuthLost: () => void, runti
       setSubowners([]);
       setSubownerAudit([]);
       setLoading(false);
+      setInventoryLoading(false);
       setError('');
       return;
     }
     let cancelled = false;
     setLoading(true);
+    setInventoryLoading(true);
     setError('');
+    const fail = (nextError: unknown) => {
+      if (nextError instanceof ApiError && nextError.status === 401) {
+        onAuthLost();
+        return;
+      }
+      if (!cancelled) setError(errorMessage(nextError));
+    };
+    // Subowners are quick; the people inventory reads every contact and group member and can take a while.
     void Promise.all([
       runOperatorAction<unknown[]>('subowner.list', { runtimeBindingId }),
-      runOperatorAction<unknown[]>('subowner.audit', { limit: 20, runtimeBindingId }),
-      runOperatorAction<JsonRecord>('account.list', { runtimeBindingId })
+      runOperatorAction<unknown[]>('subowner.audit', { limit: 20, runtimeBindingId })
     ])
-      .then(([nextSubowners, nextAudit, nextInventory]) => {
+      .then(([nextSubowners, nextAudit]) => {
         if (cancelled) return;
         setSubowners(asArray(nextSubowners));
         setSubownerAudit(asArray(nextAudit));
-        setInventory(asRecord(nextInventory));
       })
-      .catch((nextError) => {
-        if (nextError instanceof ApiError && nextError.status === 401) {
-          onAuthLost();
-          return;
-        }
-        if (!cancelled) setError(errorMessage(nextError));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+      .catch(fail)
+      .finally(() => { if (!cancelled) setLoading(false); });
+    void runOperatorAction<JsonRecord>('account.list', { runtimeBindingId })
+      .then((nextInventory) => { if (!cancelled) setInventory(asRecord(nextInventory)); })
+      .catch(fail)
+      .finally(() => { if (!cancelled) setInventoryLoading(false); });
 
     return () => {
       cancelled = true;
     };
   }, [refreshKey, localRefresh, onAuthLost, runtimeBindingId]);
 
-  return { inventory, subowners, subownerAudit, loading, error, reload };
+  return { inventory, subowners, subownerAudit, loading, inventoryLoading, error, reload };
 }
 
 function roleNames(data: Record<string, unknown>, inventory: JsonRecord): string[] {

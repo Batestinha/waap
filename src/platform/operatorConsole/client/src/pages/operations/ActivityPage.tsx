@@ -129,12 +129,17 @@ export function activityContext(event: ActivityEvent): string[] {
   const pluginId = stringValue(target.pluginId) || (/^plugin\.([^.]+\.[^.]+)\./.exec(controlId)?.[1] ?? '');
   if (pluginId) parts.push(pluginLabel(pluginId));
   const label = [target.displayName, target.label, target.name, target.title].map(value => stringValue(value).trim()).find(Boolean);
-  if (label && !parts.includes(label) && !/@/.test(label)) parts.push(label);
+  if (label && !parts.includes(label) && !looksLikeId(label)) parts.push(label);
   const scope = stringValue(event.scopeName).trim();
   if (scope) parts.push(scope);
   const group = stringValue(event.groupDisplayName).trim();
   if (group) parts.push(group);
   return parts;
+}
+
+/** Addresses, UUIDs and database IDs are not shown in activity rows. */
+function looksLikeId(value: string): boolean {
+  return /@/.test(value) || /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(value) || /^c[a-z0-9]{20,}$/.test(value) || (!/\s/.test(value) && /\d/.test(value) && value.length > 20);
 }
 
 function iconFor(event: ActivityEvent): ReactElement {
