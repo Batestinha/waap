@@ -3667,9 +3667,9 @@ describe('operator console', () => {
     expect(guidedBuilder).toContain("activation !== 'when-condition-used'");
     expect(guidedBuilder).toContain('No output — runtime rejects this result');
     expect(builderHost).toContain('conditionVariables={[...EVENT_SPAN_CONDITION_VARIABLES, ...variables]}');
-    expect(builderHost).toContain('Response Classes');
-    expect(builderHost).toContain('Poll Options');
-    expect(builderHost).toContain('Poll Vote Counting');
+    expect(builderHost).toContain('Response classes');
+    expect(builderHost).toContain('Poll options');
+    expect(builderHost).toContain('Poll vote counting');
     expect(builderHost).toContain('Counts as going');
     expect(builderHost).toContain('Counts as not going');
     expect(builderHost).toContain('eventPollOptionSelectOptions');
@@ -3889,9 +3889,11 @@ describe('operator console', () => {
     const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
     const scopesPage = readFileSync(path.resolve('src/platform/operatorConsole/client/src/pages/groups/ScopesPage.tsx'), 'utf8');
 
-    expect(app).toContain('function GroupsPage');
+    expect(app).not.toContain('function GroupsPage');
+    expect(app).toContain('function GroupsMovedToChats');
     expect(app).toContain('function ScopesPage');
-    expect(app).toContain('function GroupHierarchy');
+    expect(app).not.toContain('function GroupHierarchy');
+    expect(app).not.toContain('function BulkNativeControlsCard');
     expect(app).toContain('function GroupDetailWorkspace');
     expect(app).not.toContain('function GroupDetailDrawer');
     expect(app).toContain("/api/v1/groups/tree");
@@ -3908,10 +3910,8 @@ describe('operator console', () => {
     expect(app).toContain("api('/api/v1/operator-console/actions/group.communityInherit'");
     expect(app).toContain('Inherited from');
     expect(app).not.toContain('group.communityMap');
-    expect(app).toContain('bulkMemberLiveDetails');
-    expect(app).toContain('Loading member options...');
+    expect(app).not.toContain('bulkMemberLiveDetails');
     expect(app).toContain('stringOptionsByPath={nativeControlStringOptions(descriptor, props.live, draft)}');
-    expect(app).toContain('stringOptionsByPath={nativeControlStringOptions(selectedControl, bulkMemberLiveDetails, draft)}');
     expect(app).toContain('nativeControlStatesWithCatalogDescriptors(props.nativeControls?.controls ?? [], props.catalogControls)');
     expect(app).toContain('nativeCatalogControls={nativeCatalog.data?.controls}');
     expect(app).toContain('catalogControls={props.nativeCatalogControls}');
@@ -3934,7 +3934,6 @@ describe('operator console', () => {
     expect(modules).toContain('/api/v1/groups/:chatId/scopes/:scopeId');
     expect(app).toContain("/api/v1/scopes");
     expect(app).toContain("/api/v1/scopes/tree");
-    expect(app).toContain('function GroupsPage');
     expect(app).toContain('WorkbenchLayout');
     expect(app).toContain('EntityWorkspace');
     expect(app).toContain('function ScopeDetail');
@@ -4004,8 +4003,8 @@ describe('operator console', () => {
     expect(app).toContain('function SendGroupHistoryPreparePanel');
     expect(app).toContain("official.send-group-history.prepare-history.v1");
     expect(app).toContain('Fetch older messages');
-    expect(app).toContain('Prepare History');
-    expect(app).toContain('Delivery Settings');
+    expect(app).toContain('Prepare history');
+    expect(app).toContain('Delivery settings');
     expect(app).toContain('Archive caption');
     expect(app).toContain('Archive formats');
     expect(app).toContain('SEND_GROUP_HISTORY_FORMAT_OPTIONS');
@@ -4028,7 +4027,7 @@ describe('operator console', () => {
     expect(app).toContain('Private messages');
     expect(app).not.toContain('Unscoped conversations');
     expect(app).toContain('function ArchiveChatRow');
-    expect(app).toContain('Groups & Communities');
+    expect(app).toContain('archive-chat-sections');
     expect(app).toContain('filterArchiveSections');
     expect(app).toContain('chatQuery');
     expect(app).toContain('sameArchiveFilters');

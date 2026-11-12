@@ -316,8 +316,15 @@ export class AccountManager {
     };
   }
 
-  async listKnownAccountInventory(transport: TransportAdapter): Promise<KnownAccountInventory> {
-    await this.contacts.refresh(transport);
+  async listKnownAccountInventory(
+    transport: TransportAdapter,
+    options: { refreshContacts?: boolean | undefined; concurrency?: number | undefined } = {}
+  ): Promise<KnownAccountInventory> {
+    // A transport that already reads the contact cache has nothing to refresh: re-upserting every
+    // contact it returned only rewrote the same rows (and cost seconds) on every console visit.
+    if (options.refreshContacts !== false) {
+      await this.contacts.refresh(transport);
+    }
     const contacts = await this.contacts.activeContacts(transport);
     const contactNames = new Map(contacts.map((contact) => [contact.wid, contact.displayName]));
     const contactWids = new Set(contacts.map((contact) => contact.wid));
@@ -325,48 +332,55 @@ export class AccountManager {
       getKnownContacts: async () => contacts,
       isKnownContact: async (wid: string) => contactWids.has(wid)
     } as TransportAdapter;
-    const candidates = [
+    const candidateWids = [...new Set([
       ...(await this.knownTypeCandidates('bot_admin', cachedContactTransport)),
       ...(await this.knownTypeCandidates('bot_group', cachedContactTransport)),
       ...contacts.map((contact) => ({ wid: contact.wid }))
-    ];
+    ].map((candidate) => candidate.wid).filter(Boolean))];
     const roles = await this.db.role.findMany({
       select: { name: true },
       orderBy: { name: 'asc' }
     });
     const groupParticipantSync = await this.groupParticipantSyncSummary();
-    const rows: KnownAccountInventoryRow[] = [];
-    const seen = new Set<string>();
+    const concurrency = Math.max(1, Math.min(options.concurrency ?? 6, 16));
 
-    for (const candidate of candidates) {
-      const profile = await this.profile({ wid: candidate.wid, transport: cachedContactTransport });
+    // Profiles are independent reads; resolve them a few at a time, then keep the first row per
+    // identity in candidate order, exactly as the sequential walk did.
+    const resolved = await mapWithConcurrency(candidateWids, concurrency, async (wid) => {
+      const profile = await this.profile({ wid, transport: cachedContactTransport });
       if (!profile.known || !profile.strongestKnownType) {
-        continue;
+        return null;
       }
-
       const identityAddress = await this.identityAddresses.resolve(profile.wid);
-      if (!identityAddress.identityId || seen.has(identityAddress.identityId)) {
+      if (!identityAddress.identityId) {
+        return null;
+      }
+      return { profile, identityAddress };
+    });
+    const seen = new Set<string>();
+    const unique: Array<NonNullable<(typeof resolved)[number]>> = [];
+    for (const entry of resolved) {
+      if (!entry || seen.has(entry.identityAddress.identityId!)) {
         continue;
       }
-      seen.add(identityAddress.identityId);
-
-      const accountWids = this.identityAddresses.contactLookupAddresses(identityAddress);
-      if (accountWids.length === 0) {
+      seen.add(entry.identityAddress.identityId!);
+      if (this.identityAddresses.contactLookupAddresses(entry.identityAddress).length === 0) {
         continue;
       }
-      rows.push({
-        identityId: identityAddress.identityId,
-        displayName: accountInventoryDisplayName(profile.displayName, profile.wid, accountWids, contactNames),
-        ...(identityAddress.phoneNumber ? { phoneNumber: identityAddress.phoneNumber } : {}),
-        wid: identityAddress.addressBookWid,
-        lid: identityAddress.lidWid ?? '',
-        knownType: profile.strongestKnownType,
-        accessPlane: strongestAccessPlane(profile.accessPlanes),
-        accessPlanes: profile.accessPlanes,
-        scopesAndRoles: await this.scopesAndRoles(identityAddress.identityId),
-        botContact: profile.isBotContact
-      });
+      unique.push(entry);
     }
+    const rows: KnownAccountInventoryRow[] = await mapWithConcurrency(unique, concurrency, async ({ profile, identityAddress }) => ({
+      identityId: identityAddress.identityId!,
+      displayName: accountInventoryDisplayName(profile.displayName, profile.wid, this.identityAddresses.contactLookupAddresses(identityAddress), contactNames),
+      ...(identityAddress.phoneNumber ? { phoneNumber: identityAddress.phoneNumber } : {}),
+      wid: identityAddress.addressBookWid,
+      lid: identityAddress.lidWid ?? '',
+      knownType: profile.strongestKnownType!,
+      accessPlane: strongestAccessPlane(profile.accessPlanes),
+      accessPlanes: profile.accessPlanes,
+      scopesAndRoles: await this.scopesAndRoles(identityAddress.identityId!),
+      botContact: profile.isBotContact
+    }));
 
     return {
       knownTypes: [...KNOWN_TYPES],
@@ -874,4 +888,18 @@ function fromDbPlane(plane: KnownAccessPlane): AccessPlane {
 
 function formatSourceKind(sourceKind: KnownAccessSourceKind): string {
   return sourceKind.toLowerCase();
+}
+
+/** Runs `work` over `items` with at most `limit` in flight; results keep the input order. */
+async function mapWithConcurrency<T, R>(items: readonly T[], limit: number, work: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await work(items[index]!, index);
+    }
+  });
+  await Promise.all(runners);
+  return results;
 }

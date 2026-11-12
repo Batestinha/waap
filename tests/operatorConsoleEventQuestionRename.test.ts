@@ -92,7 +92,8 @@ describe('operator-console event question key rename', () => {
       eventDate: '2026-08-10'
     });
     expect(getEvent(fixture.db, 'matching-event')?.answers).not.toHaveProperty('startDate');
-    expect(fixture.currentConfig().eventProfiles[0]).toEqual(dateRename.profile);
+    // The stored config keeps wording as localized text; the plugin reads it back resolved.
+    expect(parseEventsConfig(fixture.currentConfig()).eventProfiles[0]).toEqual(dateRename.profile);
     expect(fixture.updateMany).toHaveBeenCalledTimes(2);
     expect(fixture.auditCreate).toHaveBeenCalledTimes(2);
   });

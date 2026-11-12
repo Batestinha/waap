@@ -358,7 +358,7 @@ function PluginPackagePanel(props: { plugin: JsonRecord; detail: JsonRecord; onC
           <Descriptions.Item label="Commands">{asArray(props.plugin.commands).map((item) => <Tag key={String(item)}>{String(item)}</Tag>)}</Descriptions.Item>
         </Descriptions>
       </Card>
-      <Card title="Package Actions">
+      <Card title="Package actions">
         <Space direction="vertical" className="full-width">
           <Space wrap>
             <Button icon={<Download size={15} />} disabled={props.plugin.installed === true || props.plugin.compatible === false || Boolean(props.plugin.installBlockedReason)} onClick={() => void run('/api/v1/plugins/install', { pluginId }, 'Plugin installed.')}>Install</Button>

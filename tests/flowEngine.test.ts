@@ -6,7 +6,7 @@ import type { FlowDefinition, FlowState } from '../src/adminBot/flows/flowTypes'
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 import { IdentityAddressTestDouble, testMessageActor } from './identityAddressTestDouble';
 import { parseEventsConfig } from '../.cache/official-plugin-tests/community-events/src/config';
-import { createEventFlowDefinition, eventFlowAnswers, eventInitialFlowData } from '../.cache/official-plugin-tests/community-events/src/flow';
+import { createEventFlowDefinition, eventEditFieldIds, eventFlowAnswers, eventInitialFlowData } from '../.cache/official-plugin-tests/community-events/src/flow';
 import { eventsMessages } from '../.cache/official-plugin-tests/community-events/src/messages';
 import { initializeFlowNavigationData, resolveFlowStepInputForEngine } from '../packages/plugin-sdk/src/flow-input';
 
@@ -820,6 +820,8 @@ describe('flow step resolution', () => {
     const initialData = eventInitialFlowData([profile], prefill, { timezone: 'Europe/Lisbon', locale: 'en', now: new Date() });
     const editDefinition = createEventFlowDefinition({
       t: eventT, profiles: [profile], prefill, initialData, askPrefilledQuestions: true,
+      // Since Community Events 0.20 an edit first asks what to change; "all" reviews every answer.
+      editFields: [eventEditFieldIds().all],
       flowTypePrefix: 'official.community-events.update', timezone: 'Europe/Lisbon', locale: 'en', completeMessageKey: false
     });
     await fixture.engine.startFlow({ definition: editDefinition, message: message('/event edit'), initialData });
