@@ -130,7 +130,7 @@ function WhatsAppAccountsWorkspace(props: RoutedPageProps): ReactElement {
             <SplitWorkspace
               className="accounts-split"
               railWidth={330}
-              hasDetail={Boolean(phone && selectedAccount && (requested || requestedRuntime || params.get('tab')))}
+              hasDetail={Boolean(phone && selectedAccount && (requested || params.get('tab')))}
               rail={<>
                 <RailHeader title="WhatsApp accounts" actions={<Button type="primary" size="small" icon={<Plus size={15} />} onClick={() => setLinkOpen(true)}>Link a phone</Button>}>
                   {accounts.length >= 6 ? <FilterBar query={query} onQuery={setQuery} placeholder="Find an account" /> : null}

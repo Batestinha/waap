@@ -1202,7 +1202,6 @@ function ScopeHierarchyTitle(props: { scope: JsonRecord; selected: boolean }): R
   const pluginCount = numberValue(props.scope.pluginCount, asArray(props.scope.pluginInstances).length);
   const roleCount = numberValue(props.scope.roleAssignmentCount, asArray(props.scope.roleAssignments).length);
   const meta = [
-    scopeId,
     countLabel(groupCount, 'group'),
     pluginCount ? countLabel(pluginCount, 'plugin') : '',
     roleCount ? countLabel(roleCount, 'role') : ''
@@ -1211,7 +1210,7 @@ function ScopeHierarchyTitle(props: { scope: JsonRecord; selected: boolean }): R
     <div className={['scope-hierarchy-row', props.selected ? 'selected' : ''].filter(Boolean).join(' ')}>
       <div className="scope-hierarchy-row-main">
         <Typography.Text strong>{stringValue(props.scope.name, scopeId || 'Scope')}</Typography.Text>
-        <Tag>{titleCase(stringValue(props.scope.kind, 'scope'))}</Tag>
+        <Tag>{scopeKindLabel(props.scope.kind)}</Tag>
       </div>
       <Typography.Text type="secondary" className="scope-hierarchy-row-meta">{meta.join(' / ')}</Typography.Text>
     </div>

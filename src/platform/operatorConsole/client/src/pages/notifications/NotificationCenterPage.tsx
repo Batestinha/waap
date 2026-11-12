@@ -156,7 +156,8 @@ function NotificationCenterContent(props: {
           </RailList>
         </>}
         detail={selected ? <NotificationDetail notification={selected} reload={props.reload} onBack={phone ? () => select(null) : undefined} />
-          : <EmptyState icon={<Eye size={22} />} title="Pick an item" description="Select a notification to see what happened and what to do next." />}
+          : props.data.notifications.length ? <EmptyState icon={<Eye size={22} />} title="Pick an item" description="Select a notification to see what happened and what to do next." />
+          : <EmptyState icon={<Check size={22} />} title="All clear" description="When something needs you, it shows up here with the next step." />}
       />
       <Drawer title="Notification settings" open={preferencesOpen} onClose={() => setPreferencesOpen(false)} width={phone ? '100%' : 560} destroyOnClose>
         <NotificationPreferences apiPath={props.preferencesApiPath} />

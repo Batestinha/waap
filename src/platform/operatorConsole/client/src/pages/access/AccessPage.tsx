@@ -103,12 +103,12 @@ function AccessWorkspace(props: { data: Record<string, unknown>; workflow: Retur
       </>}
       detail={selected ? <PersonDetail key={personKey(selected)} row={selected} roles={roles} scopes={props.scopes} data={props.data}
         subowner={isSubowner(selected)} runAction={props.runAction} onBack={phone ? () => select(null) : undefined} />
-        : <AccessOverview data={props.data} subowners={props.workflow.subowners} audit={props.workflow.subownerAudit} roles={roles} />}
+        : <AccessOverview data={props.data} subowners={props.workflow.subowners} subownerChanges={props.workflow.subownerAudit} roles={roles} />}
     />
   </div>;
 }
 
-function AccessOverview(props: { data: Record<string, unknown>; subowners: unknown[]; audit: unknown[]; roles: string[] }): ReactElement {
+function AccessOverview(props: { data: Record<string, unknown>; subowners: unknown[]; subownerChanges: unknown[]; roles: string[] }): ReactElement {
   const assignments = asArray(props.data.assignments).map(asRecord);
   const overrides = asArray(props.data.overrides).map(asRecord);
   return <>
@@ -127,8 +127,8 @@ function AccessOverview(props: { data: Record<string, unknown>; subowners: unkno
           return <span key={role} className="m-chip">{role}{count ? ` · ${count}` : ''}</span>;
         })}</div> : <Typography.Text type="secondary">No roles are defined.</Typography.Text>}
       </Section>
-      {props.audit.length ? <Section title="Recent subowner changes">
-        <div className="m-list">{props.audit.slice(0, 8).map((row, index) => {
+      {props.subownerChanges.length ? <Section title="Recent subowner changes">
+        <div className="m-list">{props.subownerChanges.slice(0, 8).map((row, index) => {
           const record = asRecord(row);
           const granted = stringValue(record.action).includes('grant');
           return <EntityRow key={rowKey(record, index)} leading={<RowIcon tone={granted ? 'ok' : 'warning'}><KeyRound size={16} /></RowIcon>}

@@ -66,7 +66,7 @@ function OverviewContent(props: { data: OperatorConsoleOverviewState; reload: ()
       />
       <MetricGrid label="Health summary">
         <MetricTile icon={<Smartphone size={15} />} label="WhatsApp accounts" value={summary.totalAccounts}
-          detail={`${summary.whatsappReadyRuntimes} of ${summary.totalRuntimes} connected`}
+          detail={`${summary.whatsappReadyRuntimes} of ${summary.totalRuntimes} ${summary.totalRuntimes === 1 ? 'bot' : 'bots'} connected`}
           tone={summary.whatsappReadyRuntimes < summary.totalRuntimes ? 'warning' : 'ok'} onClick={() => navigate(CONNECTIONS_PATH)} />
         <MetricTile icon={<Server size={15} />} label="Bots running" value={`${summary.runningRuntimes} of ${summary.totalRuntimes}`}
           detail={summary.runningRuntimes < summary.totalRuntimes ? 'Some bots are stopped' : 'All bots are running'}

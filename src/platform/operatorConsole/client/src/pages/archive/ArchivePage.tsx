@@ -8,7 +8,7 @@ import type { ReactElement, ReactNode } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, App, Button, Card, DatePicker, Descriptions, Drawer, Form, Input, InputNumber, Modal, Select, Skeleton, Space, Statistic, Switch, Tag, Tabs, Tooltip, Typography } from 'antd';
 import { CheckSquare, ChevronLeft, Download, ExternalLink, Eye, History, MessageCircle, RefreshCw, Search, Settings, Trash2, UserRound, Users, X } from 'lucide-react';
-import { EmptyState, EntityRow, FilterBar, RowIcon, Section, StatusLabel, Toolbar, formatWhen } from '../../components/modern';
+import { EmptyState, EntityRow, FilterBar, RowIcon, Section, StatusLabel, Toolbar, formatWhen, sentenceCase } from '../../components/modern';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
@@ -637,7 +637,7 @@ function ArchiveChatSectionView(props: {
   const visible = showAll || props.expanded ? entries : entries.slice(0, ARCHIVE_SECTION_PREVIEW);
   return (
     <section className={`archive-chat-section archive-chat-section-depth-${Math.min(props.depth, 2)}`}>
-      <h4 className="archive-chat-section-title">{props.section.title}<span>{entries.length ? ` · ${entries.length}` : ''}</span></h4>
+      <h4 className="archive-chat-section-title">{sentenceCase(props.section.title)}<span>{entries.length ? ` · ${entries.length}` : ''}</span></h4>
       {props.section.children?.length ? (
         <div className="archive-chat-section-children">
           {props.section.children.map((section) => (

@@ -226,6 +226,7 @@ describe('operator console', () => {
       'platform-language',
       'chat-archive',
       'archive-settings',
+      'language-packs',
       'whatsapp-accounts-providers',
       'group-control-traffic',
       'container-runtime',
@@ -325,7 +326,7 @@ describe('operator console', () => {
       refreshIntervalMs: 5000
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'group-control-traffic')).toMatchObject({
-      title: 'Traffic policy',
+      title: 'Delivery',
       renderer: 'controls',
       controlFilter: { domains: ['whatsapp-accounts-providers'] },
       rendererOptions: {
@@ -2021,9 +2022,9 @@ describe('operator console', () => {
     expect(app).toContain('/api/v1/whatsapp-sessions/link');
     expect(app).toContain('/pairing-code');
     expect(app).toContain("method: 'DELETE'");
-    expect(app).toContain('Link Primary Provider');
-    expect(app).toContain('WhatsAppAccountRailList');
-    expect(app).toContain('WhatsApp Accounts');
+    expect(app).toContain('Link a phone');
+    expect(app).toContain('function AccountDetail');
+    expect(app).toContain('WhatsApp accounts');
     expect(app).toContain('whatsAppAccountGroups');
     expect(app).toContain('visibleWhatsAppAccount');
     expect(app).toContain('selectActiveLinkSession');
@@ -2032,10 +2033,10 @@ describe('operator console', () => {
     expect(app).toContain('accountReadiness');
     expect(app).toContain('accountHasPriorLinkedIdentity');
     expect(app).toContain('WhatsApp is not ready for this account.');
-    expect(app).toContain('Primary WhatsApp provider is linked.');
-    expect(app).toContain('Relink primary provider');
+    expect(app).toContain('The phone is linked.');
+    expect(app).toContain('Link the phone again');
     expect(app).toContain('AdditionalProvidersPanel');
-    expect(app).toContain('Additional Providers');
+    expect(app).toContain('Extra connections');
     expect(app).not.toContain('SecondaryProvidersPanel');
     expect(app).not.toContain('Secondary Providers');
     expect(app).not.toContain('providerTypeLabel');
@@ -2044,8 +2045,8 @@ describe('operator console', () => {
     expect(app).not.toContain('/api/v1/whatsapp-accounts\', {');
     expect(app).not.toContain('Create runtime');
     expect(app).not.toContain('/api/v1/runtimes/templates');
-    expect(app).toContain('WorkbenchLayout');
-    expect(app).toContain('EntityWorkspace');
+    expect(app).toContain('SplitWorkspace');
+    expect(app).toContain('DetailHeader');
     expect(app).toContain('function SessionWorkspace');
     expect(app).not.toContain('function WhatsAppAccountDrawer');
     expect(app).not.toContain('function AccountDrawer');
@@ -2062,9 +2063,9 @@ describe('operator console', () => {
     expect(app).toContain('waitForResult: false');
     expect(app).toContain('loading={requesting || Boolean(props.pending)}');
     expect(app).toContain('Pairing code request accepted. The code will appear here automatically.');
-    expect(app).toContain('pairing code received.');
+    expect(app).toContain('Pairing code received.');
     expect(app).not.toContain('pairing code requested.');
-    expect(app).toContain('Pairing code request failed');
+    expect(app).toContain('The pairing code could not be requested');
     expect(app).toContain('/api/v1/whatsapp-sessions/${encodeURIComponent(props.account.whatsAppSessionId)}/providers/${providerId}');
     expect(app).not.toContain('Runtime QR Code');
     expect(app).not.toContain('providerSupportsPairingCode');
@@ -2100,8 +2101,8 @@ describe('operator console', () => {
     expect(app).toContain('Stop ${botText} for ${action}?');
     expect(app).not.toContain('Stop bot and ${action}?');
     expect(app).toContain('stopRunningRuntime: true');
-    expect(app).toContain('This account link is not running.');
-    expect(app).toContain('Primary WhatsApp account is linked and ready.');
+    expect(app).toContain('Linking stopped before it finished.');
+    expect(app).toContain('Linked and connected to WhatsApp.');
     expect(app).not.toContain('Provider rows below show');
     expect(app).toContain('saved auth only');
     expect(app).toContain("provider.message ?? (linked ? 'Linked' : 'Not linked')");
@@ -2109,11 +2110,11 @@ describe('operator console', () => {
     expect(app).toContain('/providers/${providerId}');
     expect(app).not.toContain('No WhatsApp WID is bound, so deletion happens immediately.');
     expect(app).not.toContain('Provider Routing');
-    expect(app).toContain('Primary Provider');
-    expect(app).toContain('Waiting for WhatsApp QR update');
+    expect(app).toContain('Phone link');
+    expect(app).toContain('Waiting for WhatsApp to send a QR code');
     expect(css.replace(/\r\n/g, '\n')).toContain('.whatsapp-web-overlay-launcher {\n    display: none;');
     expect(app).not.toContain("data.account.wid ?? 'Unlinked'");
-    expect(app).toContain('Request code');
+    expect(app).toContain('Get pairing code');
     expect(app).not.toContain('Forget account');
     expect(app).not.toContain('Stop bots and forget account');
     expect(app).not.toContain('Forgetting this account will unlink WhatsApp first');
@@ -2162,10 +2163,10 @@ describe('operator console', () => {
 
     expect(app).toContain('AccessPage');
     expect(app).toContain("useOptionalPageData<Record<string, unknown>>");
-    expect(app).toContain("key: 'roles'");
-    expect(app).toContain("key: 'assignments'");
-    expect(app).toContain("key: 'overrides'");
-    expect(app).toContain('Effective access');
+    expect(app).toContain('Roles in shared settings');
+    expect(app).toContain('Exceptions');
+    expect(app).toContain('Check access');
+    expect(app).toContain('What can they do?');
     expect(app).toContain('readableDisplayNameForRecord(account)');
     expect(app).not.toContain('Raw Inventory');
     expect(app).not.toContain('<ActionRunner actions={props.actions}');
@@ -3501,20 +3502,20 @@ describe('operator console', () => {
     expect(page).toContain('function AccountBotCard');
     expect(page).toContain('function runtimeBotLabel');
     expect(page).toContain('readableDisplayNameForRecord');
-    expect(page).toContain('Search bot containers');
+    expect(page).toContain('Find a bot');
     expect(page).toContain('data.accounts');
     expect(page).toContain('/api/v1/runtimes/');
-    expect(page).toContain('Start on Operator Console boot');
+    expect(page).toContain('Start with the console');
     expect(page).toContain('runtimeBinding.START_ON_OPERATOR_CONSOLE_BOOT');
     expect(page).toContain('/api/v1/operator-console/controls/');
-    expect(page).toContain('runtime-action-row');
-    expect(page).toContain('runtime-boot-action');
+    expect(page).toContain('runtime-panel');
+    expect(page).toContain('When the bot runs');
     expect(page).toContain('function LifecycleNotice');
     expect(page).toContain("bot.lifecycle?.status === 'pending'");
     expect(page).toContain('<Switch');
-    expect(page).toContain('Manage bot');
-    expect(page).toContain('onManage={props.runtimeContext.setSelectedRuntimeBindingId}');
-    expect(page).toContain('props.onManage(runtime.runtimeBindingId)');
+    expect(page).toContain('Use this bot');
+    expect(page).toContain('props.runtimeContext.setSelectedRuntimeBindingId(runtime.runtimeBindingId)');
+    expect(page).toContain('export function AccountRuntimePanel');
     expect(page).not.toContain('useNavigate');
     expect(page).not.toContain('routeForPage');
     expect(page).not.toContain('bot-overview');
@@ -3623,7 +3624,7 @@ describe('operator console', () => {
     expect(app).toContain('SchemaForm');
     expect(app).toContain('inlineBuilderControlsFor');
     expect(app).toContain('pluginSettingsSections(pluginControls.map');
-    expect(app).toContain('No UI controls are registered for this plugin scope.');
+    expect(app).toContain('This plugin has no settings here.');
     expect(scopesPage).toContain('function PluginSettingsLink');
     expect(pluginsPage).not.toContain('OperatorControlBuilderHost');
     expect(pluginsPage).not.toContain('builderControlsFor');
@@ -3831,7 +3832,7 @@ describe('operator console', () => {
     expect(css).toContain('overflow-wrap: anywhere;');
     expect(css).toContain('.ant-drawer-content-wrapper');
     expect(css).toContain('grid-template-columns: minmax(0, 1fr);');
-    expect(css).toContain('background: #101b17 !important;');
+    expect(css).toContain('background: var(--m-bg) !important;');
     expect(css).toContain('.ant-drawer-content');
     expect(css).toContain('.ant-menu-dark');
     expect(css).toContain('.resource-list-item');
@@ -3900,10 +3901,10 @@ describe('operator console', () => {
     expect(app).toContain('label="Post-link attendees"');
     expect(app).not.toContain('name="parentCommunityChatId"');
     expect(app).toContain('function ManagementTab');
-    expect(app).toContain('Remove from management');
-    expect(app).toContain('Enroll in management');
+    expect(app).toContain('Stop managing');
+    expect(app).toContain('Start managing');
     expect(app).toContain('/management-mode');
-    expect(app).toContain('Inherit attached community scopes');
+    expect(app).toContain('Share settings with its groups');
     expect(app).toContain("api('/api/v1/operator-console/actions/group.communityInherit'");
     expect(app).toContain('Inherited from');
     expect(app).not.toContain('group.communityMap');
@@ -3920,9 +3921,9 @@ describe('operator console', () => {
     expect(app).toContain('memberOptionPathsForNativeControl(control)');
     expect(app).toContain('optionsByPath[path] = options');
     expect(app).toContain('optionFilterProp="label"');
-    expect(app).toContain('Required live WhatsApp evidence is unavailable');
-    expect(app).toContain('Some optional WhatsApp details are unavailable');
-    expect(app).toContain('Loading live WhatsApp details...');
+    expect(app).toContain('WhatsApp did not answer');
+    expect(app).toContain('Some details could not be read from WhatsApp');
+    expect(app).toContain('Getting the latest details from WhatsApp…');
     expect(app).toContain('description={props.live.liveError}');
     expect(app).toContain('action={retry}');
     expect(app).toContain('{ signal: request.signal }');
@@ -3941,15 +3942,15 @@ describe('operator console', () => {
     expect(scopesPage).toContain('className="full-width scope-hierarchy-panel"');
     expect(scopesPage).toContain('selectedKeys={props.selectedScopeId ? [props.selectedScopeId] : []}');
     expect(scopesPage).toContain('onSelect={(keys) =>');
-    expect(scopesPage).toContain('Edit name');
+    expect(scopesPage).toContain('aria-label="Rename"');
     expect(scopesPage).toContain('function RenameScopeDrawer');
     expect(scopesPage).toContain("actionId: 'scope.rename'");
     expect(scopesPage).toContain('Save name');
     expect(scopesPage).toContain('disabled={!trimmedName || trimmedName === scopeName}');
-    expect(scopesPage).toContain('Delete selected');
-    expect(scopesPage).toContain('Type scope ID to delete');
+    expect(scopesPage).toContain('Delete this shared setting');
+    expect(scopesPage).toContain('label={`Type ${scopeName} to confirm`}');
     expect(scopesPage).toContain('body: { scopeId, confirm: true }');
-    expect(scopesPage).toContain('disabled={confirmationText !== scopeId}');
+    expect(scopesPage).toContain('disabled={confirmationText.trim() !== scopeName.trim()}');
     expect(scopesPage).not.toContain('<Card title="Scope Tree">');
     expect(scopesPage).not.toContain("preferredColumns={['id', 'kind', 'name'");
     expect(scopesPage).not.toContain("setFieldValue('scopeId'");
@@ -3961,7 +3962,7 @@ describe('operator console', () => {
     expect(app).toContain('Leave blank for indefinite message/search retention.');
     expect(scopesPage).toContain('pluginSettingsPath(props.pluginId)');
     expect(scopesPage).not.toContain('function PluginConfigEditor');
-    expect(scopesPage).toContain("confirmTitle: 'Enable plugin for scope'");
+    expect(scopesPage).toContain("actionId: 'plugin.enable', body: { pluginId, scopeId }, confirm: true");
     expect(app).toContain('function PluginRelatedActions');
     expect(app).toContain('body: { ...(action.defaultInput ?? {}), scopeId: props.scopeId }');
     expect(app).toContain('function relatedControlActions');
@@ -4002,7 +4003,7 @@ describe('operator console', () => {
     expect(app).toContain('function ArchiveHistoryBackfillCard');
     expect(app).toContain('function SendGroupHistoryPreparePanel');
     expect(app).toContain("official.send-group-history.prepare-history.v1");
-    expect(app).toContain('Conversation History Backfill');
+    expect(app).toContain('Fetch older messages');
     expect(app).toContain('Prepare History');
     expect(app).toContain('Delivery Settings');
     expect(app).toContain('Archive caption');
@@ -4023,13 +4024,13 @@ describe('operator console', () => {
     expect(app).toContain('Fetch private messages');
     expect(app).toContain('onReplayKnownPrivate');
     expect(app).toContain('await runHistoryReplay(');
-    expect(app).toContain('Scoped groups');
+    expect(app).toContain('Groups in shared settings');
     expect(app).toContain('Private messages');
     expect(app).not.toContain('Unscoped conversations');
-    expect(app).toContain('function ArchiveChatCard');
+    expect(app).toContain('function ArchiveChatRow');
     expect(app).toContain('Groups & Communities');
-    expect(app).toContain('draftFilters');
-    expect(app).toContain('appliedFilters');
+    expect(app).toContain('filterArchiveSections');
+    expect(app).toContain('chatQuery');
     expect(app).toContain('sameArchiveFilters');
     expect(app).toContain("actionId: 'chatArchive.replayNow'");
     expect(app).toContain("type HistoryReplayMode = 'allKnownNonEmptyChats' | 'knownPrivateChats'");
@@ -4042,7 +4043,7 @@ describe('operator console', () => {
     expect(app).toContain('archive-history-candidate-section');
     expect(app).toContain('<StringListInput');
     expect(app).toContain('archiveChatSections(groupTree.data, chats)');
-    expect(app).toContain('archiveChatSelectOptions(sections)');
+    expect(app).toContain('sortArchiveChatSections(archiveChatSections(groupTree.data, chats), chatSort)');
     expect(app).toContain('Retired Children Groups');
     expect(app).toContain('Retired Standalone Groups');
     expect(actions).toContain("id: 'official.send-group-history.ensureArchivePolicy'");
@@ -4213,7 +4214,7 @@ describe('operator console', () => {
     expect(exportChatSet).not.toHaveBeenCalled();
   });
 
-  it('uses the paginated transcript workbench and preserves the rich HTML view', () => {
+  it('keeps archive policy, downloads and the rich HTML view without the old transcript browser', () => {
     const app = operatorClientSource();
     const css = operatorClientStyles();
     const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
@@ -4222,38 +4223,18 @@ describe('operator console', () => {
     expect(modules).toContain("pageLocationApiPath: '/api/v1/chat/archive/page-location'");
     expect(modules).toContain("server.get('/api/v1/chat/archive/page-location'");
     expect(app).toContain("'/api/v1/chat/archive/messages'");
-    expect(app).toContain("'/api/v1/chat/archive/messages/:searchDocumentId'");
-    expect(app).toContain('function ArchiveTranscriptWorkbench');
-    expect(app).toContain('View transcript');
-    expect(app).toContain('Load earlier');
-    expect(app).toContain('Newer page');
-    expect(app).toContain('Show complete message');
-    expect(app).toContain('bodyPreview');
-    expect(app).toContain('previousCursor');
-    expect(app).toContain('byteLimitReached');
+    expect(app).not.toContain('function ArchiveTranscriptWorkbench');
+    expect(app).not.toContain('View transcript');
+    expect(app).toContain('Open in Chats');
     expect(app).toContain('archiveCursorStack');
     expect(app).toContain('useLocation');
-    expect(app).toContain('archiveDateInputValue(props.filters.since)');
-    expect(app).toContain('archiveDateInputValue(props.filters.until)');
-    expect(app).toContain('aria-label="Archive since date"');
-    expect(app).toContain('aria-label="Archive until date"');
-    expect(app).toContain('previousRuntimeBindingIdRef');
-    expect(app).toContain('!runtimeBindingChanged');
-    expect(app).toContain('archiveUrlStateAfterRuntimeChange(currentUrlState)');
     expect(app).toContain('useState<ArchiveChatSort>(DEFAULT_ARCHIVE_CHAT_SORT)');
     expect(app).toContain('aria-label="Sort archived chats"');
     expect(app).toContain("{ value: 'last-message-desc', label: 'Most recently updated' }");
     expect(app).toContain("{ value: 'last-message-asc', label: 'Least recently updated' }");
-    expect(app).toContain("(currentUrlState.filters.chatId || currentUrlState.filters.query)");
-    expect(app).toContain("crossChatSearch ? 'Search all conversations' : 'Open transcript'");
-    expect(app).toContain('Choose a conversation or search across all conversations.');
-    expect(app).toContain('showConversation={props.crossChat}');
-    expect(app).toContain('Browsing snapshot started');
-    expect(app).toContain('later redaction or content enrichment can still change which messages match');
     expect(app).toContain('archiveRichHtmlUrl({');
     expect(app).toContain('const exportApiPath = normalizeArchiveExportApiPath(rendererOptions.exportApiPath);');
     expect(app).toContain('exportApiPath={exportApiPath}');
-    expect(app).toContain('props.exportApiPath ? (');
     expect(app).toContain('archiveExportUrl({');
     expect(app).toContain('aria-label="Open rich HTML archive"');
     expect(app).toContain('Open rich HTML');
@@ -4276,11 +4257,11 @@ describe('operator console', () => {
     expect(app).toContain('aria-label="Download chat archive"');
     expect(app).toContain('function ArchivePolicy');
     expect(app).toContain("api('/api/v1/chat/archive-policy'");
-    expect(app).toContain('Turn on chat archiving for all group scopes');
-    expect(app).toContain('Turn on community member access for all managed community scopes');
+    expect(app).toContain('Archive every managed group');
+    expect(app).toContain('Let community members read their groups');
     expect(app).toContain('scopePolicies: asRecord(record.scopePolicies)');
     expect(app).toContain('Leave blank for indefinite message/search retention.');
-    expect(app).toContain('Manual scope IDs');
+    expect(app).toContain('Also archive these shared settings');
     expect(app).not.toContain('data-chat-archive-download-open');
     expect(app).not.toContain('downloadAndOpenChatArchive');
     expect(modules).toContain("server.get('/api/v1/chat/archive/messages'");
@@ -4539,8 +4520,8 @@ describe('operator console', () => {
 
     expect(app).toContain('function OverviewPage');
     expect(app).toContain('overview: (props) => <OverviewPage');
-    expect(app).toContain('/api/v1/runtimes/${encodeURIComponent(props.runtime.envFile)}');
-    expect(app).toContain("props.runtime.running ? 'restart' : 'start'");
+    expect(app).toContain('/api/v1/runtimes/${encodeURIComponent(runtime.envFile)}');
+    expect(app).toContain("runtime.running ? 'restart' : 'start'");
     expect(modules).toContain("id: 'operator-overview'");
     expect(modules).toContain("path: '/operator-console/overview'");
     expect(modules).toContain("renderer: 'overview'");
@@ -4599,7 +4580,7 @@ describe('operator console', () => {
     expect(app).toContain('<NotificationBell pages={props.pages} />');
     expect(app).toContain('function OperatorConsoleActions');
     expect(app).toContain('<Segmented');
-    expect(app).toContain('notification-source-actions');
+    expect(app).toContain('attention-source-actions');
     expect(app).not.toContain('Notification JSON');
     expect(css).toContain('.notification-list');
     expect(css).toContain('.notification-popover');

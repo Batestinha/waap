@@ -11,6 +11,7 @@ import type { ControlSchemaMetadata, ControlUiHint, ControlValueOption, ControlV
 import { api, errorMessage } from '../api/client';
 import { useOperatorDraftActivity } from '../app/editActivity';
 import { BuilderTokenTemplateInput } from './GuidedBuilder';
+import { sentenceCase } from './modern';
 
 export function SchemaForm(props: {
   controls: ControlValueResponse[];
@@ -44,7 +45,7 @@ export function SchemaForm(props: {
     <Space direction="vertical" size="large" className="full-width">
       {[...sections.entries()].map(([section, controls]) => (
         <section key={section}>
-          {props.showSectionTitles !== false ? <h3 className="schema-form-section-title">{section}</h3> : null}
+          {props.showSectionTitles !== false ? <h3 className="schema-form-section-title">{sentenceCase(section)}</h3> : null}
           <Space direction="vertical" size="middle" className="full-width">
             {controls.map((control) => (
               <Fragment key={control.descriptor.id}>
