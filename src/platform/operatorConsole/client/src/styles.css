@@ -3154,3 +3154,27 @@ button.m-row-main { cursor:pointer; }
   .pairing-code-value { font-size:22px; }
   .active-linking-qr canvas { max-width:100%; height:auto !important; }
 }
+
+/* Chats panels: group, contact and scope settings */
+.group-settings, .contact-settings { display:flex; flex-direction:column; gap:16px; min-width:0; }
+.group-section-nav { margin-top:4px; }
+.group-settings .member-list { max-height:420px; overflow:auto; }
+.group-settings .member-list .m-row-main { min-height:52px; padding:8px 12px; }
+.group-settings .native-control-collapse { background:transparent; border-color:var(--m-border); }
+.group-settings .native-control-collapse > .ant-collapse-item { border-color:var(--m-border); }
+.group-settings .raw-details .ant-collapse-header { color:var(--m-text-faint) !important; font-size:12px; padding-inline:0 !important; }
+.group-settings .m-danger .m-danger-rows { gap:12px; }
+.conversation-settings .group-settings > .m-section, .conversation-settings .contact-settings > .m-section { background:var(--m-surface); }
+.contact-access-sources { margin:0; padding-left:18px; font-size:13px; color:var(--m-text-soft); }
+.scope-summary-panel { margin-bottom:4px; }
+.conversation-settings .scope-summary-panel { display:none; }
+.scope-plugin-list .m-row-subtitle { -webkit-line-clamp:1; }
+.shared-settings-split { min-height:calc(100dvh - 190px); }
+.shared-settings-split .m-rail-header .m-section-description { font-size:12px; }
+.shared-settings-split .scope-hierarchy-panel { padding:10px 12px; }
+.shared-settings-split .scope-hierarchy-panel .ant-tree { background:transparent; }
+@media (max-width:760px) {
+  .scope-plugin-list .m-row, .scope-role-list .m-row { flex-wrap:wrap; }
+  .scope-plugin-list .m-row-trailing, .scope-role-list .m-row-trailing { padding:0 12px 10px 64px; }
+  .group-settings .member-list { max-height:none; }
+}
