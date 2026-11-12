@@ -162,7 +162,10 @@ describe('operator console control catalog coverage', () => {
       path.join(process.cwd(), '.cache/official-plugin-tests/index.json'),
       'utf8'
     )));
-    expect(index.plugins.map((plugin) => plugin.pluginId).sort()).toEqual(
+    // Sticker Thief publishes its console controls as package metadata (wa-plugin.json); it has no
+    // curated descriptors, so it is the one registry plugin outside this fixture set.
+    const packageMetadataOnly = new Set(['official.sticker-thief']);
+    expect(index.plugins.map((plugin) => plugin.pluginId).filter((pluginId) => !packageMetadataOnly.has(pluginId)).sort()).toEqual(
       OFFICIAL_CATALOG_PLUGINS.map((plugin) => plugin.manifest.pluginId).sort()
     );
 

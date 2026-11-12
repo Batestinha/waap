@@ -380,7 +380,7 @@ describe('operator console container runtime catalog', () => {
       source: 'default',
       descriptor: { ui: { widget: 'toggle' } }
     });
-    // Saved wording is a localized configured-text value edited with the builder (since 2026-10-15).
+    // Saved wording is a localized configured-text value with its own editor (Community Events 0.20+).
     expect(initialNoticeTemplate).toMatchObject({
       effectiveValue: {
         $text: { en: expect.stringContaining('guided event setup') },
@@ -389,7 +389,7 @@ describe('operator console container runtime catalog', () => {
       source: 'default',
       descriptor: {
         schema: { type: 'object' },
-        ui: { widget: 'builder' }
+        ui: { widget: 'localized-text' }
       }
     });
     await service.patchControl(noticeEnabledControlId, {
