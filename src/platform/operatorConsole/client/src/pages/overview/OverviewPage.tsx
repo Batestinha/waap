@@ -1,18 +1,22 @@
-import type { ReactElement, ReactNode } from 'react';
-import { Alert, Button, Empty, Space, Tag, Typography } from 'antd';
-import { RefreshCw } from 'lucide-react';
+import type { ReactElement } from 'react';
+import { Button, Typography } from 'antd';
+import { Activity, AlertTriangle, Bell, Database, Puzzle, RefreshCw, Server, Smartphone, Unplug } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
 import { usePageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { OperatorConsoleActions } from '../../components/OperatorConsoleActions';
-import { StatusTag } from '../../components/StatusTag';
+import { EmptyState, EntityRow, MetricGrid, MetricTile, RowIcon, Section, StatusLabel, Toolbar, formatWhen, type Tone } from '../../components/modern';
 import type {
   OperatorConsoleOverviewAction,
-  OperatorConsoleOverviewAuditEvent,
-  OperatorConsoleOverviewIncident,
   OperatorConsoleOverviewRuntime,
   OperatorConsoleOverviewState
 } from '../../types';
+
+const ATTENTION_PATH = '/operator-console/notifications';
+const ACTIVITY_PATH = '/operations/activity';
+const CONNECTIONS_PATH = '/platform/whatsapp-accounts-providers';
+const PLUGINS_PATH = '/plugins/wabs';
 
 export function OverviewPage(props: RoutedPageProps): ReactElement {
   const state = usePageData<OperatorConsoleOverviewState>(props.page.apiPath, props.refreshKey, props.onAuthLost);
@@ -31,244 +35,137 @@ export function OverviewPage(props: RoutedPageProps): ReactElement {
   );
 }
 
+function overallTone(status: OperatorConsoleOverviewState['overallStatus']): Tone {
+  return status === 'ok' ? 'ok' : status === 'critical' ? 'critical' : status === 'warning' ? 'warning' : 'info';
+}
+
+function overallLabel(status: OperatorConsoleOverviewState['overallStatus']): string {
+  return status === 'ok' ? 'Everything is working' : status === 'critical' ? 'Something is down' : status === 'warning' ? 'Something needs attention' : 'Checking';
+}
+
 function OverviewContent(props: { data: OperatorConsoleOverviewState; reload: () => void }): ReactElement {
+  const navigate = useNavigate();
+  const { data } = props;
+  const summary = data.summary;
+  const database = data.health.database;
+  const bridge = data.health.runtimeBridge;
   return (
-    <Space direction="vertical" size="large" className="overview-page full-width">
-      <div className="overview-toolbar">
-        <Space wrap size="small">
-          <StatusTag value={statusLabel(props.data.overallStatus)} positive={['healthy']} negative={['critical']} />
-          <Typography.Text type="secondary">Updated {formatTimestamp(props.data.generatedAt)}</Typography.Text>
-        </Space>
-        <Button icon={<RefreshCw size={15} />} onClick={props.reload}>Refresh</Button>
-      </div>
-      <OverviewMetrics data={props.data} />
-      <OverviewIncidents incidents={props.data.incidents} reload={props.reload} />
-      <div className="overview-grid overview-grid-two">
-        <OverviewRuntimes runtimes={props.data.runtimes} reload={props.reload} />
-        <OverviewPlugins data={props.data} />
-      </div>
-      <OverviewActivity events={props.data.recentActivity} />
-    </Space>
-  );
-}
-
-function OverviewMetrics(props: { data: OperatorConsoleOverviewState }): ReactElement {
-  const databaseStatus = props.data.health.database.ok ? 'ready' : props.data.health.database.reason;
-  return (
-    <section className="overview-metric-grid" aria-label="Overview summary">
-      <Metric label="Accounts" value={props.data.summary.totalAccounts} detail={`${props.data.summary.totalRuntimes} runtimes`} />
-      <Metric label="Running" value={`${props.data.summary.runningRuntimes}/${props.data.summary.totalRuntimes}`} detail={`${props.data.summary.whatsappReadyRuntimes} WhatsApp ready`} />
-      <Metric label="Action Required" value={props.data.summary.actionRequired} detail={`${props.data.incidents.length} total signals`} tone={props.data.summary.actionRequired ? 'warning' : 'ok'} />
-      <Metric label="Plugins" value={props.data.summary.installedPlugins} detail={`${props.data.summary.pluginUpdates} updates`} tone={props.data.summary.pluginUpdates ? 'info' : 'default'} />
-      <Metric label="Database" value={databaseStatus} detail={props.data.health.database.connected ? 'connected' : 'unreachable'} tone={props.data.health.database.ok ? 'ok' : 'critical'} />
-      <Metric label="Bridge" value={props.data.health.runtimeBridge.available} detail={`${props.data.health.runtimeBridge.unavailable} unavailable`} tone={props.data.health.runtimeBridge.unavailable ? 'warning' : 'ok'} />
-    </section>
-  );
-}
-
-function Metric(props: { label: string; value: ReactNode; detail: string; tone?: 'default' | 'ok' | 'info' | 'warning' | 'critical' }): ReactElement {
-  return (
-    <div className={`overview-metric overview-metric-${props.tone ?? 'default'}`}>
-      <Typography.Text type="secondary">{props.label}</Typography.Text>
-      <div className="overview-metric-value">{props.value}</div>
-      <Typography.Text type="secondary">{props.detail}</Typography.Text>
+    <div className="m-page diagnostics-page">
+      <Toolbar
+        start={<>
+          <StatusLabel tone={overallTone(data.overallStatus)}>{overallLabel(data.overallStatus)}</StatusLabel>
+          <Typography.Text type="secondary">Checked {formatWhen(data.generatedAt)}</Typography.Text>
+        </>}
+        end={<>
+          <Button icon={<Bell size={15} />} onClick={() => navigate(ATTENTION_PATH)}>
+            <span className="m-label">Attention</span>{data.incidents.length ? ` (${data.incidents.length})` : ''}
+          </Button>
+          <Button icon={<Activity size={15} />} onClick={() => navigate(ACTIVITY_PATH)} aria-label="Activity"><span className="m-label">Activity</span></Button>
+          <Button icon={<RefreshCw size={15} />} onClick={props.reload} aria-label="Refresh" />
+        </>}
+      />
+      <MetricGrid label="Health summary">
+        <MetricTile icon={<Smartphone size={15} />} label="WhatsApp accounts" value={summary.totalAccounts}
+          detail={`${summary.whatsappReadyRuntimes} of ${summary.totalRuntimes} ${summary.totalRuntimes === 1 ? 'bot' : 'bots'} connected`}
+          tone={summary.whatsappReadyRuntimes < summary.totalRuntimes ? 'warning' : 'ok'} onClick={() => navigate(CONNECTIONS_PATH)} />
+        <MetricTile icon={<Server size={15} />} label="Bots running" value={`${summary.runningRuntimes} of ${summary.totalRuntimes}`}
+          detail={summary.runningRuntimes < summary.totalRuntimes ? 'Some bots are stopped' : 'All bots are running'}
+          tone={summary.runningRuntimes < summary.totalRuntimes ? 'warning' : 'ok'} />
+        <MetricTile icon={<AlertTriangle size={15} />} label="Needs attention" value={summary.actionRequired}
+          detail={summary.actionRequired ? 'Open Attention for the next step' : 'Nothing to do'}
+          tone={summary.actionRequired ? 'warning' : 'ok'} onClick={() => navigate(ATTENTION_PATH)} />
+        <MetricTile icon={<Puzzle size={15} />} label="Plugins" value={summary.installedPlugins}
+          detail={summary.pluginUpdates ? `${summary.pluginUpdates} ${summary.pluginUpdates === 1 ? 'update' : 'updates'} available` : 'All up to date'}
+          tone={summary.pluginUpdates ? 'info' : 'ok'} onClick={() => navigate(PLUGINS_PATH)} />
+        <MetricTile icon={<Database size={15} />} label="Database" value={database.ok ? 'Ready' : database.connected ? 'Degraded' : 'Unreachable'}
+          detail={database.ok ? 'Connected' : database.reason} tone={database.ok ? 'ok' : 'critical'} />
+        <MetricTile icon={<Unplug size={15} />} label="Bot connection" value={bridge.unavailable ? `${bridge.unavailable} offline` : 'Online'}
+          detail={`${bridge.available} of ${bridge.available + bridge.unavailable} bots reachable`} tone={bridge.unavailable ? 'warning' : 'ok'} />
+      </MetricGrid>
+      <OverviewRuntimes runtimes={data.runtimes} reload={props.reload} />
+      <OverviewPlugins data={data} />
     </div>
-  );
-}
-
-function OverviewIncidents(props: { incidents: OperatorConsoleOverviewIncident[]; reload: () => void }): ReactElement {
-  return (
-    <section className="overview-section">
-      <SectionHeader title="Needs Attention" detail={`${props.incidents.length} items`} />
-      {props.incidents.length ? (
-        <div className="overview-incident-list">
-          {props.incidents.map((incident) => <IncidentItem key={incident.id} incident={incident} reload={props.reload} />)}
-        </div>
-      ) : (
-        <Alert type="success" showIcon message="No attention items detected." />
-      )}
-    </section>
-  );
-}
-
-function IncidentItem(props: { incident: OperatorConsoleOverviewIncident; reload: () => void }): ReactElement {
-  return (
-    <article className={`overview-incident overview-incident-${props.incident.severity}`}>
-      <div className="overview-item-main">
-        <Space size="small" wrap>
-          <SeverityTag severity={props.incident.severity} />
-          <Tag>{props.incident.domain}</Tag>
-          {props.incident.primaryLabel ? <Typography.Text strong>{props.incident.primaryLabel}</Typography.Text> : null}
-        </Space>
-        <Typography.Title level={5}>{props.incident.title}</Typography.Title>
-        <Typography.Paragraph type="secondary">{props.incident.detail}</Typography.Paragraph>
-        {props.incident.referenceId ? <Typography.Text code copyable>{props.incident.referenceId}</Typography.Text> : null}
-      </div>
-      <OperatorConsoleActions actions={props.incident.actions} reload={props.reload} />
-    </article>
   );
 }
 
 function OverviewRuntimes(props: { runtimes: OperatorConsoleOverviewRuntime[]; reload: () => void }): ReactElement {
   return (
-    <section className="overview-section">
-      <SectionHeader title="Bot Runtimes" detail={`${props.runtimes.length} configured`} />
+    <Section title="Bots" description="Each WhatsApp account runs its own bot. Restart one here, or open its account for linking and settings.">
       {props.runtimes.length ? (
-        <div className="overview-runtime-list">
+        <div className="m-list">
           {props.runtimes.map((runtime) => <RuntimeRow key={runtime.runtimeBindingId} runtime={runtime} reload={props.reload} />)}
         </div>
       ) : (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No runtimes configured" />
+        <EmptyState compact icon={<Server size={22} />} title="No bots yet" description="Link a WhatsApp account under Accounts to start a bot." />
       )}
-    </section>
+    </Section>
   );
 }
 
 function RuntimeRow(props: { runtime: OperatorConsoleOverviewRuntime; reload: () => void }): ReactElement {
+  const runtime = props.runtime;
   const actions: OperatorConsoleOverviewAction[] = [
-    ...(props.runtime.lifecycleActionsAvailable ? [{
+    ...(runtime.lifecycleActionsAvailable ? [{
       kind: 'request',
-      label: props.runtime.running ? 'Restart' : 'Start',
+      label: runtime.running ? 'Restart' : 'Start',
       method: 'POST',
-      path: `/api/v1/runtimes/${encodeURIComponent(props.runtime.envFile)}/${props.runtime.running ? 'restart' : 'start'}`,
-      icon: props.runtime.running ? 'restart' : 'play',
-      confirm: props.runtime.running
+      path: `/api/v1/runtimes/${encodeURIComponent(runtime.envFile)}/${runtime.running ? 'restart' : 'start'}`,
+      icon: runtime.running ? 'restart' : 'play',
+      confirm: runtime.running
     } satisfies OperatorConsoleOverviewAction] : []),
-    {
-      kind: 'navigate',
-      label: 'Inspect',
-      path: '/platform/whatsapp-accounts-providers',
-      icon: 'eye'
-    }
+    { kind: 'navigate', label: 'Open', path: `${CONNECTIONS_PATH}?${new URLSearchParams({ runtimeBindingId: runtime.runtimeBindingId })}`, icon: 'eye' }
   ];
+  const whatsapp = runtime.whatsappReady === null ? { tone: 'neutral' as const, label: 'WhatsApp unknown' }
+    : runtime.whatsappReady ? { tone: 'ok' as const, label: 'WhatsApp connected' } : { tone: 'warning' as const, label: 'WhatsApp not connected' };
   return (
-    <article className="overview-runtime-row">
-      <div className="overview-item-main">
-        <Typography.Text strong>{props.runtime.label}</Typography.Text>
-        <Typography.Text type="secondary">{props.runtime.whatsAppAccountLabel}</Typography.Text>
-        <Space size={[4, 4]} wrap>
-          <StatusTag value={props.runtime.running ? 'running' : 'stopped'} />
-          <StatusTag
-            value={props.runtime.whatsappReady === null ? 'readiness unknown' : props.runtime.whatsappReady ? 'ready' : 'not ready'}
-            positive={['ready']}
-            negative={['not ready', 'stopped']}
-          />
-          <StatusTag value={props.runtime.bridgeActionsAvailable ? 'bridge available' : 'bridge unavailable'} positive={['bridge available']} negative={['bridge unavailable']} />
-        </Space>
-        {props.runtime.lastError ? <Typography.Text type="danger">{props.runtime.lastError}</Typography.Text> : null}
-        {!props.runtime.lifecycleActionsAvailable ? <Typography.Text type="secondary">Lifecycle is managed by the reviewed host release.</Typography.Text> : null}
-        <Typography.Text code copyable>{props.runtime.runtimeBindingId}</Typography.Text>
-      </div>
-      <OperatorConsoleActions actions={actions} reload={props.reload} />
-    </article>
-  );
-}
-
-function OverviewPlugins(props: { data: OperatorConsoleOverviewState }): ReactElement {
-  const rows = props.data.plugins.rows.slice(0, 6);
-  return (
-    <section className="overview-section">
-      <SectionHeader
-        title="Plugins"
-        detail={`${props.data.plugins.installed} installed, ${props.data.plugins.updatesAvailable} updates`}
-        action={{ kind: 'navigate', label: 'Open plugins', path: '/plugins/wabs', icon: 'settings' }}
-      />
-      <div className="overview-plugin-summary">
-        <CountTag count={props.data.plugins.registryIssues} singular="registry issue" plural="registry issues" negative />
-        <CountTag count={props.data.plugins.incompatible} singular="incompatible" plural="incompatible" negative />
-        <CountTag count={props.data.plugins.skippedRuntimePlugins} singular="skipped" plural="skipped" negative />
-        <CountTag count={props.data.plugins.dangerousInstalled} singular="elevated" plural="elevated" />
-      </div>
-      {rows.length ? (
-        <div className="overview-plugin-list">
-          {rows.map((plugin) => (
-            <div key={plugin.pluginId} className="overview-plugin-row">
-              <div className="overview-item-main">
-                <Typography.Text strong>{plugin.name}</Typography.Text>
-                <Typography.Text code copyable>{plugin.pluginId}</Typography.Text>
-              </div>
-              <Space size={[4, 4]} wrap>
-                <StatusTag value={plugin.installed ? 'installed' : 'available'} positive={['installed']} />
-                {plugin.updateAvailable ? <StatusTag value="update" /> : null}
-                {!plugin.compatible ? <StatusTag value="incompatible" negative={['incompatible']} /> : null}
-              </Space>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No plugin signals" />
-      )}
-    </section>
-  );
-}
-
-function OverviewActivity(props: { events: OperatorConsoleOverviewAuditEvent[] }): ReactElement {
-  return (
-    <section className="overview-section">
-      <SectionHeader title="Recent Operator Activity" detail={`${props.events.length} events`} />
-      {props.events.length ? (
-        <div className="overview-activity-list">
-          {props.events.map((event) => (
-            <article key={event.id} className="overview-activity-row">
-              <div className="overview-item-main">
-                <Typography.Text strong>{event.action}</Typography.Text>
-                <Typography.Text type="secondary">{event.actorLabel} · {formatTimestamp(event.createdAt)}</Typography.Text>
-                {[event.targetLabel, event.scopeLabel, event.groupLabel].filter(Boolean).length ? (
-                  <Space size={[4, 4]} wrap>
-                    {[event.targetLabel, event.scopeLabel, event.groupLabel].filter(Boolean).map((label) => <Tag key={String(label)}>{label}</Tag>)}
-                  </Space>
-                ) : null}
-              </div>
-              <Typography.Text code copyable>{event.id}</Typography.Text>
-            </article>
-          ))}
-        </div>
-      ) : (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No recent activity" />
-      )}
-    </section>
-  );
-}
-
-function SectionHeader(props: { title: string; detail: string; action?: OperatorConsoleOverviewAction | undefined }): ReactElement {
-  return (
-    <div className="overview-section-header">
-      <div>
-        <Typography.Title level={4}>{props.title}</Typography.Title>
-        <Typography.Text type="secondary">{props.detail}</Typography.Text>
-      </div>
-      {props.action ? <OperatorConsoleActions actions={[props.action]} reload={() => undefined} /> : null}
-    </div>
-  );
-}
-
-function SeverityTag(props: { severity: OperatorConsoleOverviewIncident['severity'] }): ReactElement {
-  const color = props.severity === 'critical' ? 'red' : props.severity === 'warning' ? 'gold' : 'blue';
-  return <Tag color={color}>{props.severity}</Tag>;
-}
-
-function CountTag(props: { count: number; singular: string; plural: string; negative?: boolean | undefined }): ReactElement {
-  const label = `${props.count} ${props.count === 1 ? props.singular : props.plural}`;
-  return (
-    <StatusTag
-      value={label}
-      positive={[`0 ${props.plural}`]}
-      negative={props.negative && props.count > 0 ? [label] : []}
+    <EntityRow
+      leading={<RowIcon tone={runtime.running ? 'neutral' : 'warning'}><Smartphone size={18} /></RowIcon>}
+      title={runtime.whatsAppAccountLabel || runtime.label}
+      subtitle={runtime.lastError ? <span className="m-text-critical">{runtime.lastError}</span>
+        : runtime.relinkRequired ? 'The phone needs to be linked again'
+        : runtime.lastReadyAt ? `Last connected ${formatWhen(runtime.lastReadyAt)}`
+        : !runtime.lifecycleActionsAvailable ? 'Started and stopped by the host release' : undefined}
+      meta={<>
+        <StatusLabel tone={runtime.running ? 'ok' : 'critical'}>{runtime.running ? 'Running' : 'Stopped'}</StatusLabel>
+        <StatusLabel tone={whatsapp.tone}>{whatsapp.label}</StatusLabel>
+        {!runtime.bridgeActionsAvailable ? <StatusLabel tone="warning">Unreachable</StatusLabel> : null}
+      </>}
+      trailing={<OperatorConsoleActions actions={actions} reload={props.reload} confirmationDescription="The bot disconnects for a few seconds while it restarts." />}
     />
   );
 }
 
-function statusLabel(status: OperatorConsoleOverviewState['overallStatus']): string {
-  if (status === 'ok') {
-    return 'healthy';
-  }
-  return status;
-}
-
-function formatTimestamp(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.valueOf())) {
-    return value;
-  }
-  return date.toLocaleString();
+function OverviewPlugins(props: { data: OperatorConsoleOverviewState }): ReactElement {
+  const navigate = useNavigate();
+  const plugins = props.data.plugins;
+  const rows = plugins.rows.filter(plugin => plugin.updateAvailable || !plugin.compatible).slice(0, 8);
+  const issues = [
+    plugins.registryIssues ? `${plugins.registryIssues} store ${plugins.registryIssues === 1 ? 'problem' : 'problems'}` : null,
+    plugins.incompatible ? `${plugins.incompatible} incompatible` : null,
+    plugins.skippedRuntimePlugins ? `${plugins.skippedRuntimePlugins} not loaded` : null
+  ].filter(Boolean);
+  return (
+    <Section
+      title="Plugins"
+      description={issues.length ? issues.join(' · ') : `${plugins.installed} installed. ${plugins.updatesAvailable ? `${plugins.updatesAvailable} can be updated.` : 'Nothing to update.'}`}
+      actions={<Button icon={<Puzzle size={15} />} onClick={() => navigate(PLUGINS_PATH)}>Open plugins</Button>}
+    >
+      {rows.length ? (
+        <div className="m-list">
+          {rows.map((plugin) => (
+            <EntityRow
+              key={plugin.pluginId}
+              leading={<RowIcon tone={plugin.compatible ? 'info' : 'critical'}><Puzzle size={18} /></RowIcon>}
+              title={plugin.name}
+              meta={<>
+                {plugin.updateAvailable ? <StatusLabel tone="info">Update available</StatusLabel> : null}
+                {!plugin.compatible ? <StatusLabel tone="critical">Incompatible</StatusLabel> : null}
+                {plugin.dangerousActions ? <StatusLabel tone="warning">Extra permissions</StatusLabel> : null}
+              </>}
+            />
+          ))}
+        </div>
+      ) : null}
+    </Section>
+  );
 }

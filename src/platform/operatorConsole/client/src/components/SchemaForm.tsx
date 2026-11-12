@@ -11,6 +11,7 @@ import type { ControlSchemaMetadata, ControlUiHint, ControlValueOption, ControlV
 import { api, errorMessage } from '../api/client';
 import { useOperatorDraftActivity } from '../app/editActivity';
 import { BuilderTokenTemplateInput } from './GuidedBuilder';
+import { sentenceCase } from './modern';
 
 export function SchemaForm(props: {
   controls: ControlValueResponse[];
@@ -44,7 +45,7 @@ export function SchemaForm(props: {
     <Space direction="vertical" size="large" className="full-width">
       {[...sections.entries()].map(([section, controls]) => (
         <section key={section}>
-          {props.showSectionTitles !== false ? <h3>{section}</h3> : null}
+          {props.showSectionTitles !== false ? <h3 className="schema-form-section-title">{sentenceCase(section)}</h3> : null}
           <Space direction="vertical" size="middle" className="full-width">
             {controls.map((control) => (
               <Fragment key={control.descriptor.id}>
@@ -149,9 +150,9 @@ function ControlField(props: {
   return (
     <Form.Item
       label={<ControlLabel label={descriptor.label} tooltip={tooltip} />}
-      className="schema-form-item"
+      className={`schema-form-item${inlineControl(props.control) ? ' schema-form-item-inline' : ''}`}
       validateStatus={saveError ? 'error' : props.control.validationWarnings.length ? 'warning' : ''}
-      help={saveError || (saving ? 'Savingâ€¦' : saved && !dirty ? 'Saved' : undefined)}
+      help={saveError || (saving ? 'Saving…' : saved && !dirty ? 'Saved' : undefined)}
       {...(help ? { extra: <Typography.Text type="secondary">{help}</Typography.Text> } : {})}
     >
       <div
@@ -171,6 +172,15 @@ function ControlField(props: {
       </div>
     </Form.Item>
   );
+}
+
+/** Short values sit beside their label like a settings row; lists, editors and builders keep the full width. */
+function inlineControl(control: ControlValueResponse): boolean {
+  const { schema, ui } = control.descriptor;
+  if (ui.widget === 'builder' || ui.widget === 'localized-text' || ui.widget === 'tags' || ui.widget === 'json' || ui.multiline) return false;
+  if (schema.type === 'array' || schema.type === 'object' || (schema.type === 'secret' && schema.format === 'json')) return false;
+  if (ui.templateVariables?.length || ui.templateMentions) return false;
+  return true;
 }
 
 function renderControlInput(input: {

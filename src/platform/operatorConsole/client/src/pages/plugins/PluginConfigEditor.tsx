@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { App, Button, Select, Space, Tabs, Typography } from 'antd';
-import { Play, ShieldAlert } from 'lucide-react';
+import { Play, Search, ShieldAlert } from 'lucide-react';
+import { sentenceCase, useIsPhone } from '../../components/modern';
 import { pluginSettingsSections } from '../../../../pluginSettingsLayout';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
 import { hasConfigPath, mergeConfigPaths, mergeTranslatedTextField, valueAtConfigPath } from '../../app/pluginConfigAutosave';
@@ -21,6 +22,7 @@ export function PluginConfigEditor(props: { pluginId: string; scopeId: string; a
   const pluginControls = useMemo(() => pluginScopeControls(props.controls, props.pluginId), [props.controls, props.pluginId]);
   const sections = useMemo(() => pluginSettingsSections(pluginControls.map(row => row.descriptor), props.sections), [pluginControls, props.sections]);
   const [search, setSearch] = useState('');
+  const phone = useIsPhone();
   const textDrafts = useRef(new Map<string, TextDraft>());
   const relatedActions = relatedControlActions(pluginControls, props.actions);
   const serverConfig = useMemo(() => pluginConfigFromControls(pluginControls), [pluginControls]);
@@ -43,7 +45,7 @@ export function PluginConfigEditor(props: { pluginId: string; scopeId: string; a
   }, [serverConfig]);
 
   if (!pluginControls.length) {
-    return <Typography.Text type="secondary">No UI controls are registered for this plugin scope.</Typography.Text>;
+    return <Typography.Text type="secondary">This plugin has no settings here.</Typography.Text>;
   }
   const builderChanged = () => {
     props.reloadControls();
@@ -168,7 +170,7 @@ export function PluginConfigEditor(props: { pluginId: string; scopeId: string; a
   const active = sections.find(section => section.id === settingsParams.get('section') || section.title === settingsParams.get('section'))?.id ?? sections[0]?.id ?? '';
   const seenBuilders = new Set<string>();
   const tabItems = sections.filter(section => section.controlIds.some(id => pluginControls.some(control => control.descriptor.id === id)) || pluginControls.some(control => control.descriptor.ui.textDefinitions?.some(definition => definition.placement?.sectionId === section.id))).map(section => {
-    return { key: section.id, label: section.title, children: <Space direction="vertical" className="full-width" size="large">
+    return { key: section.id, label: sentenceCase(section.title), children: <Space direction="vertical" className="full-width" size="large">
       {section.controlIds.flatMap(id => {
         const control = pluginControls.find(row => row.descriptor.id === id);
         if (!control) return [];
@@ -183,8 +185,8 @@ export function PluginConfigEditor(props: { pluginId: string; scopeId: string; a
   });
   return <ConfiguredTextContext.Provider value={{ config, controls: props.controls, communityLocale: props.communityLocale,
     target: settingsParams.get('text') ?? '', drafts: textDrafts.current, save: saveBuilderConfig }}>
-    <Space direction="vertical" size="middle" className="full-width">
-      <Select showSearch aria-label="Search plugin settings" placeholder="Find a setting or message…" className="full-width"
+    <Space direction="vertical" size="middle" className="full-width plugin-config-editor">
+      <Select showSearch aria-label="Search plugin settings" placeholder="Find a setting or message…" className="full-width plugin-config-search" suffixIcon={<Search size={15} />}
         searchValue={search} onSearch={setSearch} value={undefined} filterOption={false}
         options={search.trim() ? results.filter(row => row.search.toLowerCase().includes(search.toLowerCase())).slice(0, 50) : []}
         onSelect={value => {
@@ -195,9 +197,9 @@ export function PluginConfigEditor(props: { pluginId: string; scopeId: string; a
           window.setTimeout(() => document.getElementById(`${row.text ? 'text' : 'control'}-${row.value}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 150);
         }} />
       <PluginRelatedActions actions={relatedActions} scopeId={props.scopeId} runAction={props.runAction} />
-      {tabItems.length > 1 ? <Tabs items={tabItems} activeKey={active} onChange={key => {
+      {tabItems.length > 1 ? <Tabs className="plugin-config-tabs" tabPosition={phone ? 'top' : 'left'} items={tabItems} activeKey={active} onChange={key => {
         const next = new URLSearchParams(settingsParams); next.set('section', key); next.delete('text'); setSettingsParams(next, { replace: true });
-      }} /> : tabItems[0]?.children ?? null}
+      }} /> : <div className="plugin-config-single">{tabItems[0]?.children ?? null}</div>}
     </Space>
   </ConfiguredTextContext.Provider>;
 }

@@ -1,17 +1,23 @@
-import { Alert, Select, Space, Typography } from 'antd';
+import { Alert, Button, Select } from 'antd';
+import { Info, Package } from 'lucide-react';
+import type { ReactElement } from 'react';
 import { useEffect, useRef } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
 import { withQueryParams } from '../../api/client';
 import { asArray, asRecord, stringValue } from '../../components/value';
 import { AsyncBoundary } from '../../components/AsyncState';
+import { EmptyState, SettingRow } from '../../components/modern';
 import type { ControlValueResponse } from '../../types';
 import { PluginConfigEditor } from '../plugins/PluginConfigEditor';
 
+const CORE_PLUGIN_ID = 'core';
+
 /** Plugin metadata supplies the owner and ordered sections; no product branching. */
 export function PluginSettingsWorkspace(props: RoutedPageProps) {
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const requestedRuntime = params.get('runtimeBindingId') || '';
   const runtimeBindingId = requestedRuntime || props.runtimeContext.selectedRuntimeBindingId;
@@ -37,23 +43,46 @@ export function PluginSettingsWorkspace(props: RoutedPageProps) {
   const allowAccountDefault = options.allowAccountDefault === true;
   const pluginId = stringValue(options.pluginId);
   const scopes = useOptionalPageData<unknown[]>(runtimeBindingId ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
-  const validScope = !scopeId && allowAccountDefault || Boolean(scopeId && asArray(scopes.data).map(asRecord).some(scope => scope.id === scopeId));
+  const store = useOptionalPageData<Record<string, unknown>>(pluginId && pluginId !== CORE_PLUGIN_ID ? '/api/v1/plugin-store' : null, props.refreshKey, props.onAuthLost);
+  const scopeRows = asArray(scopes.data).map(asRecord);
+  const validScope = !scopeId && allowAccountDefault || Boolean(scopeId && scopeRows.some(scope => scope.id === scopeId));
+  // With a single shared setting there is nothing to choose: open it straight away.
+  useEffect(() => {
+    if (!runtimeBindingId || scopeId || allowAccountDefault || !scopes.data) return;
+    const choices = scopeRows.filter(scope => stringValue(scope.kind) !== 'GLOBAL');
+    const only = choices.length === 1 ? choices[0] : scopeRows.length === 1 ? scopeRows[0] : undefined;
+    if (only) setParams({ runtimeBindingId, scopeId: stringValue(only.id) }, { replace: true });
+  }, [runtimeBindingId, scopeId, allowAccountDefault, scopes.data]);
   const controls = useOptionalPageData<{ controls: ControlValueResponse[]; locale?: string }>(runtimeBindingId && validScope
     ? withQueryParams('/api/v1/operator-console/controls', { runtimeBindingId, ...(scopeId ? { scopeId } : {}), pluginId }) : null, props.refreshKey, props.onAuthLost);
   const actions = useOperatorActionRunner(controls.reload, runtimeBindingId);
   const sections = asArray(options.settingsSections).map(asRecord).map(section => ({ id: stringValue(section.id, stringValue(section.title).toLowerCase().replace(/[^a-z0-9]+/g, '-')), title: stringValue(section.title), controlIds: asArray(section.controlIds).map(String) }));
-  return <Space direction="vertical" size="large" className="full-width">
-    <Typography.Text>{props.page.description}</Typography.Text>
-    {!runtimeBindingId ? <Alert type="info" message="Select a bot in the header." /> : <>
-      <Select aria-label="Community or group" showSearch optionFilterProp="label" value={scopeId || (allowAccountDefault ? '' : undefined)}
-        placeholder="Select a community or group" style={{ minWidth: 300 }}
-        options={[...(allowAccountDefault ? [{ value: '', label: 'Bot defaults · all conversations' }] : []), ...asArray(scopes.data).map(asRecord).map(scope => ({ value: stringValue(scope.id), label: `${stringValue(scope.name, stringValue(scope.id))} · ${stringValue(scope.id)}` }))]}
-        onChange={value => setParams({ runtimeBindingId, scopeId: value ?? '' })} />
-      {scopeId && scopes.data && !validScope ? <Alert type="warning" message="Select a scope belonging to this bot." /> : null}
+  const plugin = asArray(asRecord(store.data).plugins).map(asRecord).find(row => stringValue(row.pluginId) === pluginId);
+  const scopeOptions = [...(allowAccountDefault ? [{ value: '', label: 'Bot defaults · all chats' }] : []),
+    ...scopeRows.map(scope => ({ value: stringValue(scope.id), label: stringValue(scope.name, 'Unnamed shared setting') }))];
+  return <div className="m-page plugin-config-page">
+    {plugin ? <header className="plugin-config-header">
+      <span className="plugin-store-icon"><Package size={26} />{plugin.iconUrl ? <img src={stringValue(plugin.iconUrl)} alt="" referrerPolicy="no-referrer" onError={event => { event.currentTarget.style.display = 'none'; }} /> : null}</span>
+      <div className="plugin-config-identity">
+        <strong>{stringValue(plugin.name, props.page.title)}</strong>
+        <span>{[plugin.installedVersion ? `Version ${stringValue(plugin.installedVersion)}` : '', stringValue(plugin.description)].filter(Boolean).join(' · ')}</span>
+      </div>
+      <Button icon={<Info size={15} />} onClick={() => navigate(withQueryParams('/plugins/wabs', { plugin: pluginId }))}>About</Button>
+    </header> : null}
+    {!runtimeBindingId ? <Alert type="info" showIcon message="Choose a bot at the top of the page." /> : <>
+      <div className="plugin-config-scope m-setting-rows">
+        <SettingRow label="Settings for" help={allowAccountDefault ? 'Bot defaults apply everywhere unless a shared setting changes them.' : 'Each shared setting keeps its own plugin settings.'}>
+          <Select aria-label="Community or group" showSearch optionFilterProp="label" value={scopeId || (allowAccountDefault ? '' : undefined)}
+            placeholder="Choose a shared setting" options={scopeOptions}
+            onChange={value => setParams({ runtimeBindingId, scopeId: value ?? '' })} />
+        </SettingRow>
+      </div>
+      {scopeId && scopes.data && !validScope ? <Alert type="warning" showIcon message="That shared setting belongs to another bot. Choose one of this bot's." /> : null}
       {validScope ? <AsyncBoundary state={controls}>{data => <PluginConfigEditor key={`${pluginId}:${runtimeBindingId}:${scopeId}`}
         pluginId={pluginId} scopeId={scopeId} runtimeBindingId={runtimeBindingId} sections={sections}
         communityLocale={data.locale ?? 'en'} actions={props.manifest.modules.flatMap(module => module.actions ?? [])} runAction={actions.runAction} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}
-        onChanged={() => {}} controls={data.controls} reloadControls={controls.reload} />}</AsyncBoundary> : null}
+        onChanged={() => {}} controls={data.controls} reloadControls={controls.reload} />}</AsyncBoundary>
+        : !scopeId ? <EmptyState icon={<Package size={22} />} title="Choose where these settings apply" description="Plugins are set up separately for each shared setting, so each community can work its own way." /> : null}
     </>}
-  </Space>;
+  </div>;
 }

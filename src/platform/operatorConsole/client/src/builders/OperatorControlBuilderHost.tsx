@@ -5772,13 +5772,18 @@ function eventAccountLabel(account: JsonRecord): string {
   if (displayName) {
     return displayName;
   }
-  return displayNameForRecord(account, eventAccountWid(account) || 'Unknown account');
+  const phone = /^(\d{6,15})(?::\d+)?@(s\.whatsapp\.net|c\.us)$/.exec(eventAccountWid(account))?.[1];
+  if (phone) return `+${phone}`;
+  const fallback = displayNameForRecord(account, 'Unknown person');
+  return /@(lid|s\.whatsapp\.net|c\.us)$/.test(fallback) ? 'Unknown person' : fallback;
 }
 
 function eventAccountSelectLabel(account: JsonRecord): string {
   const label = eventAccountLabel(account);
-  const reference = eventAccountReferenceAddresses(account).join(' / ');
-  return reference && reference !== label ? `${label} (${reference})` : label;
+  // People see a phone number, never a raw WhatsApp address; search still matches the addresses.
+  const phone = eventAccountReferenceAddresses(account).map(address => /^(\d{6,15})(?::\d+)?@(s\.whatsapp\.net|c\.us)$/.exec(address)?.[1]).find(Boolean);
+  const reference = phone ? `+${phone}` : '';
+  return reference && reference !== label && !label.includes(reference) ? `${label} (${reference})` : label;
 }
 
 function eventAccountSearchText(account: JsonRecord): string {

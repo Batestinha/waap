@@ -10,7 +10,30 @@ export interface ConversationEntry {
   messageCount: number;
   lastMessageAt: string | null;
   retired?: boolean | undefined;
+  /** The operator chose to ignore this group; it only shows under the Hidden filter. */
+  hidden?: boolean | undefined;
   searchText: string;
+}
+
+/** A chat title for people: WhatsApp addresses become phone numbers or a plain placeholder. */
+export function readableChatTitle(title: string, id: string): string {
+  const text = title.trim();
+  if (text && text !== id && !/^[^\s@]+@(s\.whatsapp\.net|c\.us|lid|g\.us)$/.test(text)) return text;
+  const [user = '', server = ''] = (text || id).split('@');
+  if (server === 's.whatsapp.net' || server === 'c.us') return `+${user.split(':')[0]}`;
+  if (server === 'g.us') return 'Unnamed group';
+  if (server === 'lid') return 'Unknown contact';
+  return text || id;
+}
+
+/** Hidden shows ignored and left groups; every other filter leaves ignored groups out. */
+export function conversationMatchesFilter(entry: ConversationEntry, filter: string): boolean {
+  if (filter === 'hidden') return Boolean(entry.hidden || entry.retired);
+  if (entry.hidden) return false;
+  if (filter === 'all') return true;
+  if (filter === 'community') return entry.kind === 'community' || Boolean(entry.parentId);
+  if (filter === 'standalone') return entry.kind === 'group' && !entry.parentId;
+  return entry.kind === filter;
 }
 
 /** Merge physical chats by address. A subgroup remains a chat, never a new scope. */

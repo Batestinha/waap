@@ -1,7 +1,8 @@
 import { ProviderOperationsPanel } from '../whatsapp/ProviderOperationsPanel';
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, App, Badge, Button, Card, Collapse, Descriptions, Drawer, Empty, Form, Input, Popconfirm, Segmented, Select, Space, Switch, Tabs, Tag, Tooltip, Typography } from 'antd';
+import { Alert, App, Avatar, Badge, Button, Card, Collapse, Descriptions, Drawer, Empty, Form, Input, Popconfirm, Segmented, Select, Space, Switch, Tabs, Tag, Tooltip, Typography } from 'antd';
+import { DangerRow, DangerZone, EntityRow, FactList, Section, SettingRow, StatusLabel, sentenceCase } from '../../components/modern';
 import { GitBranch, Play, Plus, RefreshCw, Settings, ShieldAlert, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
@@ -688,13 +689,13 @@ function NativeControlsPanel(props: {
         type="info"
         showIcon
         message={props.live?.liveError
-          ? 'Native controls are unavailable because required live WhatsApp evidence failed.'
-          : 'Loading native WhatsApp controls...'}
+          ? 'These settings need WhatsApp to answer first.'
+          : 'Loading WhatsApp settings…'}
       />
     );
   }
   if (!controls.length) {
-    return <Alert type="info" showIcon message="No native controls apply to this chat section." />;
+    return <Typography.Text type="secondary">Nothing to change here.</Typography.Text>;
   }
   const bySection = new Map<string, NativeControlState[]>();
   for (const control of controls) {
@@ -708,7 +709,7 @@ function NativeControlsPanel(props: {
       defaultActiveKey={[...bySection.keys()].slice(0, 2)}
       items={[...bySection.entries()].map(([section, rows]) => ({
         key: section,
-        label: section,
+        label: sentenceCase(section),
         children: (
           <Space direction="vertical" size="middle" className="full-width">
             {rows.map((control) => (
@@ -1301,6 +1302,12 @@ export function GroupDetailWorkspace(props: {
     }
   };
 
+  if (props.embedded && group) {
+    const kind = props.selected?.kind ?? 'standalone';
+    return <EmbeddedGroupSettings group={group} kind={kind} live={live} loading={loading} loadLive={loadLive} run={run}
+      runtimeBindingId={props.runtimeBindingId} nativeCatalogControls={props.nativeCatalogControls} modal={props.modal} />;
+  }
+
   return (
     <EntityWorkspace
       title={group?.displayName ?? 'Group'}
@@ -1362,13 +1369,86 @@ export function GroupDetailWorkspace(props: {
   );
 }
 
+const GROUP_SECTIONS = [
+  { id: 'members', label: 'Members' },
+  { id: 'settings', label: 'Group settings' },
+  { id: 'bot', label: 'Bot' },
+  { id: 'community', label: 'Community' },
+  { id: 'actions', label: 'More actions' },
+  { id: 'danger', label: 'Danger zone' }
+];
+
+const ENROLLMENT_LABELS: Record<string, string> = {
+  ENROLLED: 'Managed by the bot', DISCOVERED: 'Seen, not managed', IGNORED: 'Ignored', LEFT: 'The bot left this group'
+};
+const MODE_LABELS: Record<string, string> = { OBSERVE: 'Only watch', ASSIST: 'Help when asked', MANAGE: 'Fully manage' };
+
+/** The group's WhatsApp settings inside Chats: one scrolling page, like WhatsApp's own group info. */
+function EmbeddedGroupSettings(props: {
+  group: GroupSummary;
+  kind: GroupKind;
+  live: LiveDetail | null;
+  loading: boolean;
+  loadLive: () => Promise<void>;
+  run: (work: () => Promise<unknown>, success: string) => Promise<unknown | undefined>;
+  runtimeBindingId?: string | undefined;
+  nativeCatalogControls?: NativeControlDescriptor[] | undefined;
+  modal: ReturnType<typeof App.useApp>['modal'];
+}): ReactElement {
+  const [showActions, setShowActions] = useState(false);
+  useEffect(() => { setShowActions(false); }, [props.group.chatId]);
+  const participants = props.live?.participants ?? [];
+  const admins = participants.filter((participant) => participant.isAdmin || participant.isSuperAdmin).length;
+  const jump = (id: string) => document.getElementById(`group-section-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const isCommunity = Boolean(props.group.communityMetadata?.isCommunity);
+  return <div className="group-settings">
+    <LiveDetailFeedback live={props.live} loading={props.loading} onRetry={props.loadLive} />
+    <Section>
+      <FactList facts={[
+        { label: 'Type', value: kindLabel(props.kind) },
+        { label: 'Members', value: props.live ? `${participants.length}${admins ? ` · ${admins} ${admins === 1 ? 'admin' : 'admins'}` : ''}` : props.loading ? 'Loading…' : 'Unknown' },
+        { label: 'Bot', value: ENROLLMENT_LABELS[props.group.enrollmentStatus] ?? props.group.enrollmentStatus },
+        { label: 'What the bot does', value: MODE_LABELS[props.group.managementMode] ?? props.group.managementMode },
+        { label: 'WhatsApp ID', value: null, copy: props.group.chatId, technical: true },
+        { label: 'Parent community', value: null, copy: props.group.communityMetadata?.linkedParentChatId ?? undefined, technical: true }
+      ]} />
+      <Space wrap size={6} className="group-section-nav">
+        {GROUP_SECTIONS.filter((section) => section.id !== 'community' || isCommunity || props.group.communityMetadata?.linkedParentChatId || props.kind !== 'standalone')
+          .map((section) => <Button key={section.id} size="small" onClick={() => jump(section.id)}>{section.label}</Button>)}
+        <Button size="small" type="text" icon={<RefreshCw size={14} />} loading={props.loading} onClick={() => void props.loadLive()}>Refresh from WhatsApp</Button>
+      </Space>
+    </Section>
+    <Section id="group-section-members" title="Members" description="People in this group and their WhatsApp roles. Add, remove or promote members here.">
+      <MembersTab group={props.group} runtimeBindingId={props.runtimeBindingId} live={props.live} loading={props.loading} nativeCatalogControls={props.nativeCatalogControls} modal={props.modal} run={props.run} />
+    </Section>
+    <Section id="group-section-settings" title="Group settings" description="WhatsApp's own settings for this group, changed through the bot's account.">
+      <SettingsTab group={props.group} runtimeBindingId={props.runtimeBindingId} live={props.live} nativeCatalogControls={props.nativeCatalogControls} modal={props.modal} run={props.run} />
+    </Section>
+    <Section id="group-section-bot" title="Bot" description="Whether the bot looks after this group, and how much it does.">
+      <ManagementTab group={props.group} kind={props.kind} runtimeBindingId={props.runtimeBindingId} run={props.run} />
+    </Section>
+    <Section id="group-section-community" title="Community" description="How this group fits into its WhatsApp community.">
+      <CommunityLinksTab group={props.group} runtimeBindingId={props.runtimeBindingId} live={props.live} nativeCatalogControls={props.nativeCatalogControls} modal={props.modal} run={props.run} />
+    </Section>
+    <Section id="group-section-actions" title="Join requests and more actions" description="Approve join requests and run other WhatsApp actions for this group."
+      actions={showActions ? undefined : <Button size="small" onClick={() => setShowActions(true)}>Show</Button>}>
+      {showActions && props.runtimeBindingId ? <ProviderOperationsPanel runtimeBindingId={props.runtimeBindingId} chatId={props.group.chatId} target="group" /> : null}
+    </Section>
+    <div id="group-section-danger">
+      <DangerZone description="These change WhatsApp itself through the bot's account.">
+        <DangerTab group={props.group} kind={props.kind} runtimeBindingId={props.runtimeBindingId} live={props.live} nativeCatalogControls={props.nativeCatalogControls} modal={props.modal} run={props.run} />
+      </DangerZone>
+    </div>
+  </div>;
+}
+
 function LiveDetailFeedback(props: {
   live: LiveDetail | null;
   loading: boolean;
   onRetry: () => Promise<void>;
 }): ReactElement | null {
   if (props.loading) {
-    return <Alert type="info" showIcon message="Loading live WhatsApp details..." />;
+    return <Alert type="info" showIcon message="Getting the latest details from WhatsApp…" />;
   }
   const retry = <Button size="small" icon={<RefreshCw size={14} />} onClick={() => void props.onRetry()}>Retry</Button>;
   if (props.live?.liveError) {
@@ -1376,7 +1456,7 @@ function LiveDetailFeedback(props: {
       <Alert
         type="error"
         showIcon
-        message="Required live WhatsApp evidence is unavailable"
+        message="WhatsApp did not answer"
         description={props.live.liveError}
         action={retry}
       />
@@ -1387,7 +1467,7 @@ function LiveDetailFeedback(props: {
       <Alert
         type="warning"
         showIcon
-        message="Some optional WhatsApp details are unavailable"
+        message="Some details could not be read from WhatsApp"
         description={(
           <ul>
             {props.live.liveWarnings.map((warning, index) => <li key={`${index}:${warning}`}>{warning}</li>)}
@@ -1485,56 +1565,55 @@ function ManagementTab(props: {
     );
   return (
     <Space direction="vertical" size="middle" className="full-width">
-      <Descriptions bordered column={1} size="small">
-        <Descriptions.Item label="Enrollment">{props.group.enrollmentStatus}</Descriptions.Item>
-        <Descriptions.Item label="Management mode">
+      <div className="m-setting-rows">
+        <SettingRow label="Status" help="Managed groups get the bot's plugins and settings.">
+          <StatusLabel tone={props.group.enrollmentStatus === 'ENROLLED' ? 'ok' : props.group.enrollmentStatus === 'LEFT' ? 'critical' : 'neutral'}>{ENROLLMENT_LABELS[props.group.enrollmentStatus] ?? props.group.enrollmentStatus}</StatusLabel>
+        </SettingRow>
+        <SettingRow label="What the bot does here" help="Only watch keeps the archive; help when asked answers commands; fully manage also runs plugins on its own.">
           <Select
             value={props.group.managementMode}
             style={{ minWidth: 180 }}
-            options={['OBSERVE', 'ASSIST', 'MANAGE'].map((mode) => ({ value: mode, label: mode }))}
+            aria-label="What the bot does here"
+            options={['OBSERVE', 'ASSIST', 'MANAGE'].map((mode) => ({ value: mode, label: MODE_LABELS[mode] ?? mode }))}
             onChange={(mode) => void props.run(
               () => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/management-mode`, {
                 method: 'PATCH',
                 bodyJson: { ...target, mode }
               }),
-              'Management mode updated.'
+              'Saved.'
             )}
           />
-        </Descriptions.Item>
+        </SettingRow>
         {isCommunity ? (
-          <Descriptions.Item label="Inherit attached community scopes">
-            <Space direction="vertical" size="small">
+          <SettingRow label="Share settings with its groups" help={inheritedScopes.length
+            ? `The community's groups use: ${inheritedScopes.map((scope) => scope.name).join(', ')}.`
+            : 'Attach a community shared setting to this community first.'}>
               <Switch
                 checked={inheritanceEnabled}
                 loading={savingInheritance}
                 disabled={savingInheritance || (!inheritanceEnabled && inheritedScopes.length === 0)}
                 onChange={confirmCommunityInheritance}
+                aria-label="Share settings with its groups"
               />
-              <Typography.Text type="secondary">
-                {inheritedScopes.length
-                  ? `Child groups inherit: ${inheritedScopes.map((scope) => scope.name).join(', ')}.`
-                  : 'Attach a COMMUNITY_LIKE scope directly to this community before enabling inheritance.'}
-              </Typography.Text>
-            </Space>
-          </Descriptions.Item>
+          </SettingRow>
         ) : null}
-      </Descriptions>
+      </div>
       <Space wrap>
         {props.group.enrollmentStatus === 'ENROLLED' ? (
           <Popconfirm
-            title="Remove from bot management?"
-            description="This detaches scope links and returns the group to discovered state without leaving WhatsApp."
+            title="Stop managing this group?"
+            description="The bot stops running plugins here and the group leaves its shared settings. The bot stays in the WhatsApp group."
             okText="Remove"
             okButtonProps={{ danger: true }}
             onConfirm={() => void patchEnrollment('unenroll', 'Group removed from bot management.')}
           >
-            <Button danger>Remove from management</Button>
+            <Button danger>Stop managing</Button>
           </Popconfirm>
         ) : (
-          <Button type="primary" onClick={() => void patchEnrollment('enroll', 'Group enrolled in bot management.')}>Enroll in management</Button>
+          <Button type="primary" onClick={() => void patchEnrollment('enroll', 'Group enrolled in bot management.')}>Start managing</Button>
         )}
         {props.group.enrollmentStatus === 'IGNORED' ? (
-          <Button onClick={() => void patchEnrollment('unignore', 'Group restored from ignored state.')}>Unignore</Button>
+          <Button onClick={() => void patchEnrollment('unignore', 'Group restored from ignored state.')}>Stop ignoring</Button>
         ) : (
           <Button onClick={() => void patchEnrollment('ignore', 'Group ignored.')}>Ignore</Button>
         )}
@@ -1542,13 +1621,13 @@ function ManagementTab(props: {
           <Button onClick={() => void patchEnrollment('restore', 'Group restored to discovered state.')}>Restore</Button>
         ) : null}
         <Popconfirm
-          title="Mark group left?"
-          description="This only changes platform state. It does not make the bot leave WhatsApp."
+          title="Mark this group as left?"
+          description="Only WABP's records change. The bot does not leave the WhatsApp group."
           okText="Mark left"
           okButtonProps={{ danger: true }}
           onConfirm={() => void patchEnrollment('markLeft', 'Group marked left.')}
         >
-          <Button danger>Mark left</Button>
+          <Button danger>Mark as left</Button>
         </Popconfirm>
       </Space>
     </Space>
@@ -1578,23 +1657,21 @@ function MembersTab(props: {
         run={props.run}
       />
       {participants.length ? (
-        <div className="member-list">
+        <div className="m-list member-list">
           {participants.map((participant) => {
             const displayName = memberDisplayName(participant, props.live?.contacts);
+            const phone = /@(s\.whatsapp\.net|c\.us)$/.test(participant.wid) ? `+${participant.wid.split('@')[0]?.split(':')[0]}` : '';
+            const named = displayName !== participant.wid;
             return (
-              <article className="member-row" key={participant.identityId}>
-                <div>
-                  <Typography.Text strong>{displayName}</Typography.Text>
-                  {displayName !== participant.wid ? <Typography.Text type="secondary">{participant.wid}</Typography.Text> : null}
-                </div>
-                <Space wrap>
-                  {participant.isSuperAdmin ? <Tag color="gold">super admin</Tag> : participant.isAdmin ? <Tag color="green">admin</Tag> : <Tag>member</Tag>}
-                </Space>
-              </article>
+              <EntityRow key={participant.identityId}
+                leading={<Avatar size={34}>{named ? displayName.replace(/[^\p{L}]/gu, '').slice(0, 1).toUpperCase() : '?'}</Avatar>}
+                title={named ? displayName : phone || 'Unknown member'}
+                subtitle={named && phone ? phone : undefined}
+                meta={participant.isSuperAdmin ? <StatusLabel tone="warning">Owner</StatusLabel> : participant.isAdmin ? <StatusLabel tone="ok">Admin</StatusLabel> : null} />
             );
           })}
         </div>
-      ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={props.loading ? 'Loading members' : 'No live member data'} />}
+      ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={props.loading ? 'Loading members…' : 'WhatsApp did not send the member list'} />}
     </Space>
   );
 }
@@ -1619,7 +1696,7 @@ function SettingsTab(props: {
         modal={props.modal}
         run={props.run}
       />
-      <Collapse items={[{key:'details',label:'WhatsApp details',children:<ResourceView value={props.live?.metadata ?? {}}/>}]}/>
+      <Collapse ghost className="raw-details" items={[{key:'details',label:'Everything WhatsApp reports about this group',children:<ResourceView value={props.live?.metadata ?? {}}/>}]}/>
     </Space>
   );
 }
@@ -1635,11 +1712,12 @@ function CommunityLinksTab(props: {
   const parent = props.group.communityMetadata?.linkedParentChatId;
   return (
     <Space direction="vertical" size="middle" className="full-width">
-      <Descriptions bordered column={1} size="small">
-        <Descriptions.Item label="Parent community">{parent ?? 'None'}</Descriptions.Item>
-        <Descriptions.Item label="Is community">{String(Boolean(props.group.communityMetadata?.isCommunity))}</Descriptions.Item>
-        <Descriptions.Item label="Announcement group">{String(Boolean(props.group.communityMetadata?.isCommunityAnnounce))}</Descriptions.Item>
-      </Descriptions>
+      <FactList facts={[
+        { label: 'Part of a community', value: parent ? 'Yes' : 'No' },
+        { label: 'Is a community', value: props.group.communityMetadata?.isCommunity ? 'Yes' : 'No' },
+        { label: 'Announcement group', value: props.group.communityMetadata?.isCommunityAnnounce ? 'Yes' : 'No' },
+        { label: 'Parent community', value: null, copy: parent ?? undefined, technical: true }
+      ]} />
       <NativeControlsPanel
         chatId={props.group.chatId}
         runtimeBindingId={props.runtimeBindingId}
@@ -1653,7 +1731,7 @@ function CommunityLinksTab(props: {
         modal={props.modal}
         run={props.run}
       />
-      {!parent && !props.group.communityMetadata?.isCommunity ? <Alert type="info" showIcon message="This group is not linked to a parent community." /> : null}
+      {!parent && !props.group.communityMetadata?.isCommunity ? <Typography.Text type="secondary">This group is not part of a community.</Typography.Text> : null}
     </Space>
   );
 }
@@ -1750,13 +1828,12 @@ function DangerTab(props: {
   };
   return (
     <Space direction="vertical" size="middle" className="full-width">
-      <Alert type="warning" showIcon message="These actions mutate WhatsApp state through the selected WhatsApp session." />
-      <Button danger icon={<Trash2 size={15} />} onClick={() => confirm(
+      <DangerRow title="Leave this group" description="The bot's WhatsApp account leaves the group." action={<Button danger icon={<Trash2 size={15} />} onClick={() => confirm(
         'Leave group',
-        'The WhatsApp session will leave this group and the platform will mark it LEFT.',
+        'The bot\'s WhatsApp account leaves this group. You can add it back from WhatsApp.',
         () => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/leave`, { method: 'POST', bodyJson: { runtimeBindingId: props.runtimeBindingId } }),
         'Group left.'
-      )}>Leave group</Button>
+      )}>Leave group</Button>} />
       <NativeControlsPanel
         chatId={props.group.chatId}
         runtimeBindingId={props.runtimeBindingId}

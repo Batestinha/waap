@@ -1,12 +1,17 @@
 import type { ReactElement } from 'react';
 import { useEffect, useRef, useState } from 'react';
-import { App, Alert, Button, Card, Descriptions, Empty, Input, List, Select, Space, Typography } from 'antd';
-import { Eye, Play, RefreshCw, RotateCw, ShieldAlert, Square, Trash2 } from 'lucide-react';
+import { App, Alert, Avatar, Button, Drawer, Empty, Input, Select, Space, Typography } from 'antd';
+import { Globe, Link2, Play, Plus, RefreshCw, RotateCw, Server, ShieldAlert, Smartphone, Square, Trash2 } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
 import { AsyncBoundary, type AsyncState } from '../../components/AsyncState';
-import { StatusTag } from '../../components/StatusTag';
-import { EntityRail, EntityWorkspace, WorkbenchLayout, WorkspaceStack } from '../../components/WorkbenchLayout';
+import {
+  DangerRow, DangerZone, DetailBody, DetailHeader, EmptyState, EntityRow, FactList, FilterBar, RailHeader, RailList, Section, SettingRow,
+  SplitWorkspace, StatusLabel, formatWhen, useIsPhone, type Tone
+} from '../../components/modern';
+import { AccountRuntimePanel } from '../runtime/ContainerRuntimePage';
+import { WhatsAppWebPanel } from '../whatsappWeb/WhatsAppWebPage';
 import type {
   WhatsAppSessionSummary,
   AccountRuntimeState,
@@ -61,57 +66,109 @@ const TRANSPORT_LIFECYCLE_METHOD_NAMES = new Set(['start', 'stop']);
 
 export function WhatsAppAccountsProvidersPage(props: RoutedPageProps): ReactElement {
   return (
-    <div className="whatsapp-accounts-providers-page">
+    <div className="m-page whatsapp-accounts-providers-page">
       <WhatsAppAccountsWorkspace {...props} />
     </div>
   );
 }
 
+type AccountTab = 'connection' | 'runtime' | 'web';
+const ACCOUNT_TABS: Array<{ id: AccountTab; label: string; icon: ReactElement }> = [
+  { id: 'connection', label: 'Connection', icon: <Link2 size={16} /> },
+  { id: 'runtime', label: 'Bot', icon: <Server size={16} /> },
+  { id: 'web', label: 'WhatsApp Web', icon: <Globe size={16} /> }
+];
+
+function accountTone(account: WhatsAppAccountGroup): { tone: Tone; label: string } {
+  const primary = primaryLinkForAccount(account);
+  if (primary && (primary.status === 'MISMATCHED' || primary.status === 'ERROR')) return { tone: 'critical', label: 'Needs attention' };
+  if (!account.whatsAppAccountWid && !account.wid) return { tone: 'warning', label: 'Not linked' };
+  const state = whatsAppAccountOperationalState({ sessionState: account.state, runtimeCount: account.runtimeCount, runningRuntimeCount: account.runningRuntimes });
+  if (state === 'ready') return { tone: 'ok', label: 'Connected' };
+  if (state === 'runtime_stopped') return { tone: 'critical', label: 'Bot stopped' };
+  if (state === 'runtime_missing') return { tone: 'warning', label: 'No bot' };
+  return { tone: 'warning', label: 'Not connected' };
+}
+
+function primaryLinkForAccount(account: WhatsAppAccountGroup): WhatsAppProviderLinkSummary | undefined {
+  const links = account.providerLinks ?? [];
+  const configured = primaryProviderIdForAccount(account);
+  return links.find((link) => link.providerId === configured)
+    ?? links.find((link) => link.role === 'primary' && link.status === 'LINKED')
+    ?? links.find((link) => link.role === 'primary');
+}
+
 function WhatsAppAccountsWorkspace(props: RoutedPageProps): ReactElement {
   const state = usePageData<LauncherState>('/api/v1/accounts', props.refreshKey, props.onAuthLost);
-  const [selectedAccountId, setSelectedAccountId] = useState('');
+  const phone = useIsPhone();
+  const [params, setParams] = useSearchParams();
+  const [query, setQuery] = useState('');
+  const [linkOpen, setLinkOpen] = useState(false);
+  const runtimePage = props.manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'container-runtime');
 
   return (
     <AsyncBoundary state={state}>
       {(data) => {
         const accounts = whatsAppAccountGroups(data.accounts ?? [], data.runtimes, data.sessions ?? []);
-        const selectedAccount = accounts.find((account) => account.id === selectedAccountId) ?? accounts[0] ?? null;
+        const requestedRuntime = params.get('runtimeBindingId');
+        const requested = params.get('account');
+        const selectedAccount = accounts.find((account) => account.id === requested)
+          ?? (requested ? null : accounts.find((account) => requestedRuntime && account.runtimes.some((runtime) => runtime.runtimeBindingId === requestedRuntime)))
+          ?? (!phone ? accounts[0] ?? null : null);
+        const tab = (ACCOUNT_TABS.some((item) => item.id === params.get('tab')) ? params.get('tab') : 'connection') as AccountTab;
+        const select = (account: WhatsAppAccountGroup | null, nextTab?: AccountTab) => {
+          const next = new URLSearchParams(params);
+          if (account) next.set('account', account.id); else next.delete('account');
+          if (nextTab) next.set('tab', nextTab); else if (!account) next.delete('tab');
+          setParams(next);
+        };
+        const normalized = query.trim().toLowerCase();
+        const visible = normalized ? accounts.filter((account) => accountSearchText(account).toLowerCase().includes(normalized)) : accounts;
+        const transportProviders = data.transportProviders ?? defaultTransportProviders();
         return (
           <>
-            <WorkspaceStack>
-              <WorkbenchLayout
-                rail={(
-                  <EntityRail
-                    title="WhatsApp Accounts"
-                  >
-                    <LinkPrimaryProviderForm
-                      transportProviders={data.transportProviders ?? defaultTransportProviders()}
-                      onStarted={() => {
-                        setSelectedAccountId('');
-                        state.reload();
-                      }}
-                    />
-                    <WhatsAppAccountRailList
-                      accounts={accounts}
-                      selectedAccountId={selectedAccount?.id ?? ''}
-                      onInspect={(account) => setSelectedAccountId(account.id)}
-                      actions={(account) => (
-                        <AccountRailActions account={account} onChanged={state.reload} />
-                      )}
-                    />
-                  </EntityRail>
-                )}
-                workspace={(
-                  <SessionWorkspace
-                    account={selectedAccount}
-                    transportProviders={data.transportProviders ?? defaultTransportProviders()}
-                    onChanged={state.reload}
-                    refreshKey={props.refreshKey}
-                    onAuthLost={props.onAuthLost}
-                  />
-                )}
+            <SplitWorkspace
+              className="accounts-split"
+              railWidth={330}
+              hasDetail={Boolean(phone && selectedAccount && (requested || params.get('tab')))}
+              rail={<>
+                <RailHeader title="WhatsApp accounts" actions={<Button type="primary" size="small" icon={<Plus size={15} />} onClick={() => setLinkOpen(true)}>Link a phone</Button>}>
+                  {accounts.length >= 6 ? <FilterBar query={query} onQuery={setQuery} placeholder="Find an account" /> : null}
+                </RailHeader>
+                <RailList label="WhatsApp accounts">
+                  {visible.length ? visible.map((account) => {
+                    const status = accountTone(account);
+                    return <EntityRow key={account.id} selected={account.id === selectedAccount?.id} onClick={() => select(account, tab)}
+                      leading={<Avatar icon={<Smartphone size={17} />} />}
+                      title={account.displayLabel}
+                      subtitle={account.whatsAppAccountFormattedPhoneNumber ?? account.whatsAppAccountPhoneNumber ?? 'No phone number yet'}
+                      meta={<StatusLabel tone={status.tone}>{status.label}</StatusLabel>} />;
+                  }) : <EmptyState compact icon={<Smartphone size={22} />} title={accounts.length ? 'No account matches' : 'No WhatsApp accounts yet'}
+                    description={accounts.length ? undefined : 'Link a phone to give the bot a WhatsApp account.'}
+                    action={accounts.length ? undefined : <Button type="primary" icon={<Plus size={15} />} onClick={() => setLinkOpen(true)}>Link a phone</Button>} />}
+                </RailList>
+              </>}
+              detail={selectedAccount ? <AccountDetail
+                account={selectedAccount}
+                tab={tab}
+                onTab={(next) => select(selectedAccount, next)}
+                onBack={phone ? () => select(null) : undefined}
+                transportProviders={transportProviders}
+                runtimeApiPath={runtimePage?.apiPath ?? '/api/v1/container-runtime'}
+                routed={props}
+                onChanged={state.reload}
+                onDeleted={() => { select(null); state.reload(); }}
+              /> : <EmptyState icon={<Smartphone size={22} />} title="Pick an account" description="Select a WhatsApp account to see its connection, its bot and WhatsApp Web." />}
+            />
+            <Drawer title="Link a phone" open={linkOpen} onClose={() => setLinkOpen(false)} width={phone ? '100%' : 480} destroyOnClose>
+              <LinkPrimaryProviderForm
+                transportProviders={transportProviders}
+                onStarted={() => {
+                  setLinkOpen(false);
+                  state.reload();
+                }}
               />
-            </WorkspaceStack>
+            </Drawer>
           </>
         );
       }}
@@ -119,79 +176,49 @@ function WhatsAppAccountsWorkspace(props: RoutedPageProps): ReactElement {
   );
 }
 
-function WhatsAppAccountRailList(props: {
-  accounts: WhatsAppAccountGroup[];
-  selectedAccountId: string;
-  actions: (account: WhatsAppAccountGroup) => ReactElement;
-  onInspect: (account: WhatsAppAccountGroup) => void;
+function AccountDetail(props: {
+  account: WhatsAppAccountGroup;
+  tab: AccountTab;
+  onTab: (tab: AccountTab) => void;
+  onBack?: (() => void) | undefined;
+  transportProviders: TransportProviderMetadata[];
+  runtimeApiPath: string;
+  routed: RoutedPageProps;
+  onChanged: () => void;
+  onDeleted: () => void;
 }): ReactElement {
-  const [query, setQuery] = useState('');
-  const normalizedQuery = query.trim().toLowerCase();
-  const filteredAccounts = normalizedQuery
-    ? props.accounts.filter((account) => accountSearchText(account).toLowerCase().includes(normalizedQuery))
-    : props.accounts;
-  if (!props.accounts.length) {
-    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No WhatsApp accounts" />;
-  }
-  return (
-    <Space direction="vertical" size="middle" className="full-width resource-list-frame">
-      {props.accounts.length >= 8 ? (
-        <Input.Search
-          allowClear
-          value={query}
-          placeholder="Search by name, phone, or WID"
-          onChange={(event) => setQuery(event.target.value)}
+  const status = accountTone(props.account);
+  const runtime = selectAccountRuntime(props.account.runtimes);
+  return <>
+    <DetailHeader
+      onBack={props.onBack}
+      backLabel="Back to accounts"
+      leading={<Avatar size={40} icon={<Smartphone size={18} />} />}
+      title={props.account.displayLabel}
+      subtitle={<><StatusLabel tone={status.tone}>{status.label}</StatusLabel><span>{props.account.whatsAppAccountFormattedPhoneNumber ?? props.account.whatsAppAccountPhoneNumber ?? ''}</span></>}
+      tabs={ACCOUNT_TABS}
+      activeTab={props.tab}
+      onTab={(id) => props.onTab(id as AccountTab)}
+    />
+    <DetailBody>
+      {props.tab === 'connection' ? <>
+        <SessionWorkspace
+          account={props.account}
+          transportProviders={props.transportProviders}
+          onChanged={props.onChanged}
+          refreshKey={props.routed.refreshKey}
+          onAuthLost={props.routed.onAuthLost}
         />
-      ) : null}
-      {filteredAccounts.length ? (
-        <div className="resource-list">
-          {filteredAccounts.map((account) => {
-            const selected = account.id === props.selectedAccountId;
-            return (
-              <article className="resource-list-item" key={account.id} aria-current={selected ? 'true' : undefined}>
-                <div className="resource-list-heading">
-                  <div className="resource-list-title">
-                    <Typography.Text strong>{account.displayLabel}</Typography.Text>
-                    <Typography.Text type="secondary">{accountSubtitle(account)}</Typography.Text>
-                  </div>
-                  <Space size={4} wrap>
-                    <Button
-                      type={selected ? 'primary' : 'text'}
-                      size="small"
-                      icon={<Eye size={16} />}
-                      aria-label={`Inspect ${account.displayLabel}`}
-                      onClick={() => props.onInspect(account)}
-                    />
-                    {props.actions(account)}
-                  </Space>
-                </div>
-                <dl className="resource-list-fields">
-                  <div className="resource-list-field">
-                    <dt>Phone</dt>
-                    <dd>{account.whatsAppAccountFormattedPhoneNumber ?? account.whatsAppAccountPhoneNumber ?? 'Unset'}</dd>
-                  </div>
-                  <div className="resource-list-field">
-                    <dt>WhatsApp WID</dt>
-                    <dd>{account.whatsAppAccountWid ?? 'Unset'}</dd>
-                  </div>
-                  <div className="resource-list-field">
-                    <dt>Runtime</dt>
-                    <dd>{runtimeSummary(account)}</dd>
-                  </div>
-                  <div className="resource-list-field">
-                    <dt>Last ready</dt>
-                    <dd>{account.lastReadyAt ?? 'Never'}</dd>
-                  </div>
-                </dl>
-              </article>
-            );
-          })}
-        </div>
-      ) : (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No matching WhatsApp accounts" />
-      )}
-    </Space>
-  );
+        {props.account.whatsAppAccountId ? <DangerZone>
+          <DangerRow title="Delete this account" description="Removes the account, its phone links and its bot from WABP. The phone keeps WhatsApp." action={<DeleteAccountButton account={props.account} onDeleted={props.onDeleted} />} />
+        </DangerZone> : null}
+      </> : null}
+      {props.tab === 'runtime' ? <AccountRuntimePanel apiPath={props.runtimeApiPath} whatsAppAccountId={props.account.whatsAppAccountId}
+        runtimeBindingId={runtime?.runtimeBindingId} refreshKey={props.routed.refreshKey} onAuthLost={props.routed.onAuthLost} runtimeContext={props.routed.runtimeContext} /> : null}
+      {props.tab === 'web' ? <WhatsAppWebPanel whatsAppSessionId={props.account.whatsAppSessionId} label={props.account.displayLabel}
+        refreshKey={props.routed.refreshKey} onAuthLost={props.routed.onAuthLost} /> : null}
+    </DetailBody>
+  </>;
 }
 
 function LinkPrimaryProviderForm(props: {
@@ -201,65 +228,66 @@ function LinkPrimaryProviderForm(props: {
   const { message } = App.useApp();
   const [primaryProviderId, setPrimaryProviderId] = useState(DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID);
   const [phoneNumber, setPhoneNumber] = useState('');
+  const [starting, setStarting] = useState(false);
   return (
-    <Space direction="vertical" size="small" className="full-width account-save-form">
-      <Select
-        className="full-width"
-        showSearch
-        optionFilterProp="label"
-        value={primaryProviderId}
-        options={primaryProviderOptions(props.transportProviders, primaryProviderId)}
-        onChange={setPrimaryProviderId}
-      />
-      <div className="pairing-code-request-row">
-        <Input
-          value={phoneNumber}
-          onChange={(event) => setPhoneNumber(event.target.value)}
-          placeholder="Phone number with country code"
+    <div className="link-account-form">
+      <Typography.Paragraph type="secondary">Give the bot its own WhatsApp account by linking a phone, the same way you link WhatsApp Web. After you start, a QR code and a pairing code appear on the account's Connection tab.</Typography.Paragraph>
+      <SettingRow label="Phone number" help="With country code. Needed for a pairing code; leave empty to scan a QR code instead." stacked>
+        <Input value={phoneNumber} onChange={(event) => setPhoneNumber(event.target.value)} placeholder="+351 912 345 678" inputMode="tel" aria-label="Phone number" />
+      </SettingRow>
+      <SettingRow label="Connection method" help="How the bot talks to WhatsApp. Keep the default unless told otherwise." stacked>
+        <Select
+          className="full-width"
+          showSearch
+          optionFilterProp="label"
+          value={primaryProviderId}
+          options={primaryProviderOptions(props.transportProviders, primaryProviderId)}
+          onChange={setPrimaryProviderId}
+          aria-label="Connection method"
         />
-        <Button
-          type="primary"
-          icon={<Play size={15} />}
-          onClick={async () => {
-            try {
-              const linked = await api<WhatsAppSessionLinkState>('/api/v1/whatsapp-sessions/link', {
-                method: 'POST',
-                bodyJson: {
-                  primaryProviderId,
-                  ...(phoneNumber.trim() ? { phoneNumber: phoneNumber.trim() } : {})
-                }
-              });
-              message.success('Primary provider linking started.');
-              props.onStarted(linked.session.whatsAppSessionId);
-            } catch (error) {
-              message.error(errorMessage(error));
-            }
-          }}
-        >
-          Link Primary Provider
-        </Button>
-      </div>
-    </Space>
+      </SettingRow>
+      <Button
+        type="primary"
+        block
+        icon={<Play size={15} />}
+        loading={starting}
+        onClick={async () => {
+          setStarting(true);
+          try {
+            const linked = await api<WhatsAppSessionLinkState>('/api/v1/whatsapp-sessions/link', {
+              method: 'POST',
+              bodyJson: {
+                primaryProviderId,
+                ...(phoneNumber.trim() ? { phoneNumber: phoneNumber.trim() } : {})
+              }
+            });
+            message.success('Linking started. Open the new account to finish on your phone.');
+            props.onStarted(linked.session.whatsAppSessionId);
+          } catch (error) {
+            message.error(errorMessage(error));
+          } finally {
+            setStarting(false);
+          }
+        }}
+      >
+        Start linking
+      </Button>
+    </div>
   );
 }
 
-function AccountRailActions(props: { account: WhatsAppAccountGroup; onChanged: () => void }): ReactElement {
+function DeleteAccountButton(props: { account: WhatsAppAccountGroup; onDeleted: () => void }): ReactElement {
   const { message, modal } = App.useApp();
-  const providerLinks = props.account.providerLinks ?? [];
-  const configuredPrimaryProviderId = primaryProviderIdForAccount(props.account);
-  const primary = providerLinks.find((link) => link.providerId === configuredPrimaryProviderId)
-    ?? providerLinks.find((link) => link.role === 'primary' && link.status === 'LINKED')
-    ?? providerLinks.find((link) => link.role === 'primary');
   const deleteAccount = () => {
     if (!props.account.whatsAppAccountId) {
       return;
     }
     const label = props.account.displayLabel;
     modal.confirm({
-      title: 'Delete WhatsApp account',
+      title: `Delete ${label}?`,
       content: props.account.runningRuntimes > 0
-        ? `Delete ${label}? The running bot for this account will be stopped first.`
-        : `Delete ${label}? This removes the account, linked sessions, provider links, and bot binding.`,
+        ? `The running bot for ${label} is stopped first. Its phone links and settings are removed from WABP.`
+        : `This removes ${label}, its phone links and its bot from WABP.`,
       okText: 'Delete account',
       okType: 'danger',
       async onOk() {
@@ -269,75 +297,37 @@ function AccountRailActions(props: { account: WhatsAppAccountGroup; onChanged: (
             bodyJson: { confirm: true, stopRunningRuntime: props.account.runningRuntimes > 0 }
           });
           message.success('WhatsApp account deleted.');
-          props.onChanged();
+          props.onDeleted();
         } catch (error) {
           message.error(errorMessage(error));
         }
       }
     });
   };
-  return (
-    <Space size={4} wrap>
-      {primary ? (
-        <StatusTag
-          value={primary.status === 'LINKED' ? primary.providerLabel : 'primary unlinked'}
-          positive={[primary.providerLabel.toLowerCase()]}
-          negative={['primary unlinked']}
-        />
-      ) : <StatusTag value="primary missing" negative={['primary missing']} />}
-      {providerLinks.some((link) => link.role === 'primary' && (link.status === 'MISMATCHED' || link.status === 'ERROR')) ? (
-        <StatusTag value="attention" negative={['attention']} />
-      ) : null}
-      {props.account.whatsAppAccountId ? (
-        <Button
-          size="small"
-          danger
-          icon={<Trash2 size={14} />}
-          aria-label="Delete WhatsApp account"
-          onClick={deleteAccount}
-        />
-      ) : null}
-    </Space>
-  );
+  return <Button danger icon={<Trash2 size={14} />} onClick={deleteAccount}>Delete account</Button>;
 }
 
 function SessionWorkspace(props: {
-  account: WhatsAppAccountGroup | null;
+  account: WhatsAppAccountGroup;
   transportProviders: TransportProviderMetadata[];
   onChanged: () => void;
   refreshKey: number;
   onAuthLost: () => void;
-}): ReactElement | null {
-  const account = props.account;
+}): ReactElement {
   const linkState = useOptionalPageData<WhatsAppSessionLinkState>(
-    account ? `/api/v1/whatsapp-sessions/${encodeURIComponent(account.whatsAppSessionId)}/link` : null,
+    `/api/v1/whatsapp-sessions/${encodeURIComponent(props.account.whatsAppSessionId)}/link`,
     props.refreshKey,
     props.onAuthLost
   );
-
-  if (!account) {
-    return (
-      <EntityWorkspace
-        title="WhatsApp Account"
-        emptyDescription="Select or link a WhatsApp account to manage its bot."
-      />
-    );
-  }
-
   return (
-    <EntityWorkspace
-      title={account.displayLabel}
-      description={account.whatsAppAccountWid ?? account.wid ?? account.whatsAppAccountFormattedPhoneNumber ?? 'Not linked'}
-    >
-      <SessionLinkingPanel
-        account={account}
-        transportProviders={props.transportProviders}
-        linkState={linkState}
-        refreshKey={props.refreshKey}
-        onAuthLost={props.onAuthLost}
-        onChanged={props.onChanged}
-      />
-    </EntityWorkspace>
+    <SessionLinkingPanel
+      account={props.account}
+      transportProviders={props.transportProviders}
+      linkState={linkState}
+      refreshKey={props.refreshKey}
+      onAuthLost={props.onAuthLost}
+      onChanged={props.onChanged}
+    />
   );
 }
 
@@ -646,106 +636,112 @@ function PrimaryWhatsAppLinkPanel(props: {
   }) : null;
   const hasPriorPrimaryLink = accountHasPriorLinkedIdentity(props.account) || linked || Boolean(providerWid);
   const canStartPrimaryLink = props.provider.canLink || hasPriorPrimaryLink;
-  const primaryLinkLabel = hasPriorPrimaryLink ? 'Relink primary provider' : 'Start linking';
+  const statusTone: Tone = linked ? 'ok' : providerActive ? 'info' : props.provider.status === 'mismatched' || props.provider.status === 'error' ? 'critical' : 'warning';
   return (
-    <Card
-      title="Primary Provider"
-      size="small"
-      extra={<StatusTag value={providerStatusLabel(props.provider.status)} positive={['linked']} negative={['unlinked', 'unlinking', 'mismatched', 'error']} />}
+    <Section
+      title="Phone link"
+      description="The phone whose WhatsApp account the bot uses."
+      actions={<StatusLabel tone={statusTone}>{providerActive ? 'Linking now' : linked ? 'Linked' : sentenceLabel(providerStatusLabel(props.provider.status))}</StatusLabel>}
     >
-      <Space direction="vertical" size="middle" className="full-width">
-        <Descriptions bordered size="small" column={1}>
-          <Descriptions.Item label="Primary Provider">
-            <Select
-              className="full-width"
-              showSearch
-              optionFilterProp="label"
-              value={props.primaryProviderId}
-              options={primaryProviderOptions(props.transportProviders, props.primaryProviderId)}
-              onChange={props.onPrimaryProviderChange}
+      <FactList facts={[
+        { label: 'Account', value: props.account.displayLabel },
+        { label: 'Phone', value: props.account.whatsAppAccountFormattedPhoneNumber ?? props.account.whatsAppAccountPhoneNumber ?? (linked && providerWid ? `+${providerWid.split('@')[0]?.split(':')[0]}` : 'Not linked') },
+        { label: 'Last connected', value: props.session.session.readyAt ? formatWhen(props.session.session.readyAt) : 'Never' },
+        { label: 'Last QR code', value: providerActive && props.session.session.lastQrAt ? formatWhen(props.session.session.lastQrAt) : null },
+        { label: 'WhatsApp ID', value: null, copy: linked && providerWid ? providerWid : undefined, technical: true },
+        { label: 'Connection method', value: providerLabel, technical: true },
+        { label: 'Session', value: null, copy: props.session.session.whatsAppSessionId, technical: true }
+      ]} />
+      <SettingRow label="Connection method" help="How the bot talks to WhatsApp. Changing it needs the phone to be linked again.">
+        <Select
+          showSearch
+          optionFilterProp="label"
+          value={props.primaryProviderId}
+          options={primaryProviderOptions(props.transportProviders, props.primaryProviderId)}
+          onChange={props.onPrimaryProviderChange}
+          aria-label="Connection method"
+        />
+      </SettingRow>
+      {props.stale ? (
+        <Alert
+          type="warning"
+          showIcon
+          message="Linking stopped before it finished."
+          description={props.session.session.lastError ?? 'Start linking again to get a fresh QR code.'}
+        />
+      ) : null}
+      {props.provider.status === 'saved_credentials' && !linked ? (
+        <Alert
+          type="warning"
+          showIcon
+          message="Saved sign-in found, but the connection is not confirmed."
+          description="Request a new pairing code to replace the old sign-in."
+        />
+      ) : null}
+      {linked && !providerActive ? (
+        <>
+          {ready ? (
+            <Alert type="success" showIcon message="Linked and connected to WhatsApp." />
+          ) : (
+            <Alert
+              type="info"
+              showIcon
+              message="The phone is linked."
+              description={linkedPrimaryProviderDescription(props.account, props.session.session.active)}
             />
-          </Descriptions.Item>
-          <Descriptions.Item label="Account">{props.account.displayLabel}</Descriptions.Item>
-          <Descriptions.Item label="WhatsApp WID">{linked && providerWid ? providerWid : 'Not linked'}</Descriptions.Item>
-          <Descriptions.Item label="Last ready">{props.session.session.readyAt ?? 'Never'}</Descriptions.Item>
-          {providerActive ? <Descriptions.Item label="Last QR">{props.session.session.lastQrAt ?? 'Unset'}</Descriptions.Item> : null}
-        </Descriptions>
-        {props.stale ? (
-          <Alert
-            type="warning"
-            showIcon
-            message="This account link is not running."
-            description={props.session.session.lastError ?? 'Start linking again to request a fresh WhatsApp QR code.'}
-          />
-        ) : null}
-        {props.provider.status === 'saved_credentials' && !linked ? (
-          <Alert
-            type="warning"
-            showIcon
-            message={`${providerLabel} has saved credentials but is not confirmed connected.`}
-            description="The live runtime provider must be ready before this provider is treated as linked. Request a new pairing code to replace stale credentials."
-          />
-        ) : null}
-        {linked && !providerActive ? (
-          <>
-            {ready ? (
-              <Alert type="success" showIcon message="Primary WhatsApp account is linked and ready." />
-            ) : (
-              <Alert
-                type="info"
-                showIcon
-                message="Primary WhatsApp provider is linked."
-                description={linkedPrimaryProviderDescription(props.account, props.session.session.active)}
-              />
-            )}
-            <Space wrap>
-              {recoveryAction ? (
-                <Button
-                  type="primary"
-                  icon={recoveryAction === 'start' ? <Play size={15} /> : <RotateCw size={15} />}
-                  loading={props.runtimeRecoveryAction === recoveryAction}
-                  disabled={props.runtimeRecoveryAction !== null}
-                  onClick={() => void props.onRuntimeRecovery(recoveryAction)}
-                >
-                  {recoveryAction === 'start' ? 'Start bot' : 'Restart bot'}
-                </Button>
-              ) : null}
-              <Button icon={<RefreshCw size={15} />} onClick={props.onRefresh}>Refresh</Button>
-              {props.provider.canUnlink ? (
-                <Button danger icon={<ShieldAlert size={15} />} onClick={props.onUnlinkProvider}>Unlink account</Button>
-              ) : null}
-            </Space>
-          </>
-        ) : null}
-        {!linked && !providerActive ? (
+          )}
           <Space wrap>
-            {canStartPrimaryLink ? (
-              <Button type="primary" icon={<Play size={15} />} onClick={() => void props.onStartLink()}>{primaryLinkLabel}</Button>
+            {recoveryAction ? (
+              <Button
+                type="primary"
+                icon={recoveryAction === 'start' ? <Play size={15} /> : <RotateCw size={15} />}
+                loading={props.runtimeRecoveryAction === recoveryAction}
+                disabled={props.runtimeRecoveryAction !== null}
+                onClick={() => void props.onRuntimeRecovery(recoveryAction)}
+              >
+                {recoveryAction === 'start' ? 'Start bot' : 'Restart bot'}
+              </Button>
             ) : null}
             <Button icon={<RefreshCw size={15} />} onClick={props.onRefresh}>Refresh</Button>
+            {props.provider.canUnlink ? (
+              <Button danger icon={<ShieldAlert size={15} />} onClick={props.onUnlinkProvider}>Unlink phone</Button>
+            ) : null}
           </Space>
-        ) : null}
-        {providerActive ? (
-          <ActiveLinkingPanel
-            title="Primary account linking"
-            provider={props.provider}
-            qrCode={qrCodeForProvider(props.session.session.qrCode, props.provider.providerId)}
-            pairingCode={pairingCodeForProvider(props.session.session.pairingCode, props.provider.providerId)}
-            pairingCodePending={props.session.session.pairingCodePending}
-            stale={props.stale}
-            canCancel={props.canCancel}
-            qrEmptyDescription="Waiting for WhatsApp QR update"
-            successMessage={`${providerLabel} pairing code received.`}
-            error={props.session.session.lastError}
-            phoneNumber={props.accountPhoneNumber}
-            onCancelLinking={props.onCancelLinking}
-            onRefresh={props.onRefresh}
-            onRequestPairingCode={props.onRequestPairingCode}
-          />
-        ) : null}
-      </Space>
-    </Card>
+        </>
+      ) : null}
+      {!linked && !providerActive ? (
+        <Space wrap>
+          {canStartPrimaryLink ? (
+            <Button type="primary" icon={<Play size={15} />} onClick={() => void props.onStartLink()}>{hasPriorPrimaryLink ? 'Link the phone again' : 'Start linking'}</Button>
+          ) : null}
+          <Button icon={<RefreshCw size={15} />} onClick={props.onRefresh}>Refresh</Button>
+        </Space>
+      ) : null}
+      {providerActive ? (
+        <ActiveLinkingPanel
+          title="Link the phone"
+          provider={props.provider}
+          qrCode={qrCodeForProvider(props.session.session.qrCode, props.provider.providerId)}
+          pairingCode={pairingCodeForProvider(props.session.session.pairingCode, props.provider.providerId)}
+          pairingCodePending={props.session.session.pairingCodePending}
+          stale={props.stale}
+          canCancel={props.canCancel}
+          qrEmptyDescription="Waiting for WhatsApp to send a QR code"
+          successMessage="Pairing code received."
+          error={props.session.session.lastError}
+          phoneNumber={props.accountPhoneNumber}
+          onCancelLinking={props.onCancelLinking}
+          onRefresh={props.onRefresh}
+          onRequestPairingCode={props.onRequestPairingCode}
+        />
+      ) : null}
+    </Section>
   );
+}
+
+function sentenceLabel(value: string): string {
+  const text = value.replace(/[_-]+/g, ' ').trim();
+  return text ? text.charAt(0).toUpperCase() + text.slice(1).toLowerCase() : text;
 }
 
 function AdditionalProvidersPanel(props: {
@@ -767,100 +763,51 @@ function AdditionalProvidersPanel(props: {
   const activeProvider = props.providers.find((provider) => provider.active);
   const linkedCount = props.providers.filter(providerIsConfirmedLinked).length;
   return (
-    <Card
-      title="Additional Providers"
-      size="small"
-      extra={(
-        <Space size="small">
-          <StatusTag value={`${linkedCount} of ${props.providers.length} linked`} positive={[`${props.providers.length} of ${props.providers.length} linked`]} />
-          <Button
-            type="text"
-            size="small"
-            icon={<RefreshCw size={14} />}
-            aria-label="Refresh additional providers"
-            onClick={props.onRefresh}
-          />
-        </Space>
-      )}
+    <Section
+      title="Extra connections"
+      description="Additional WhatsApp clients the bot uses for features its main connection lacks."
+      actions={<Space size="small">
+        <StatusLabel tone={linkedCount === props.providers.length ? 'ok' : 'warning'}>{linkedCount} of {props.providers.length} linked</StatusLabel>
+        <Button type="text" size="small" icon={<RefreshCw size={14} />} aria-label="Refresh extra connections" onClick={props.onRefresh} />
+      </Space>}
     >
-      <Space direction="vertical" size="middle" className="full-width">
-        <List
-          size="small"
-          dataSource={props.providers}
-          renderItem={(provider) => {
-            const linked = providerIsConfirmedLinked(provider);
-            const providerLabel = transportProviderLabel(provider.providerId, props.transportProviders);
-            return (
-              <List.Item
-                actions={[
-                  !provider.active && !linked ? (
-                    <Button
-                      key="link"
-                      size="small"
-                      type="primary"
-                      icon={<Play size={14} />}
-                      disabled={props.session.session.active || !provider.canLink}
-                      onClick={() => void props.onStartLink(provider.providerId)}
-                    >
-                      Link
-                    </Button>
-                  ) : null,
-                  !provider.active && linked && provider.canUnlink ? (
-                    <Button
-                      key="unlink"
-                      size="small"
-                      danger
-                      icon={<ShieldAlert size={14} />}
-                      disabled={props.session.session.active}
-                      onClick={() => props.onUnlinkProvider(provider.providerId)}
-                    >
-                      Unlink
-                    </Button>
-                  ) : null
-                ].filter((action): action is ReactElement => Boolean(action))}
-              >
-                <List.Item.Meta
-                  title={(
-                    <Space size="small" wrap>
-                      <Typography.Text strong>{providerLabel}</Typography.Text>
-                      <StatusTag
-                        value={providerStatusLabel(provider.status)}
-                        positive={['linked', 'on demand']}
-                        negative={['unlinked', 'unlinking', 'mismatched', 'error']}
-                      />
-                    </Space>
-                  )}
-                  description={(
-                    <Space direction="vertical" size={0}>
-                      {provider.userWid ? <Typography.Text>{provider.userWid}</Typography.Text> : null}
-                      <Typography.Text type="secondary">{provider.message ?? (linked ? 'Linked' : 'Not linked')}</Typography.Text>
-                    </Space>
-                  )}
-                />
-              </List.Item>
-            );
-          }}
+      <div className="m-list">
+        {props.providers.map((provider) => {
+          const linked = providerIsConfirmedLinked(provider);
+          const providerLabel = transportProviderLabel(provider.providerId, props.transportProviders);
+          const tone: Tone = linked ? 'ok' : provider.status === 'on_demand' ? 'info' : provider.status === 'mismatched' || provider.status === 'error' ? 'critical' : 'warning';
+          return <EntityRow
+            key={provider.providerId}
+            leading={<Avatar shape="square" icon={<Link2 size={16} />} />}
+            title={providerLabel}
+            subtitle={provider.message ?? (linked ? 'Linked' : 'Not linked')}
+            meta={<StatusLabel tone={tone}>{sentenceLabel(providerStatusLabel(provider.status))}</StatusLabel>}
+            trailing={<>
+              {!provider.active && !linked ? <Button size="small" type="primary" icon={<Play size={14} />} disabled={props.session.session.active || !provider.canLink} onClick={() => void props.onStartLink(provider.providerId)}>Link</Button> : null}
+              {!provider.active && linked && provider.canUnlink ? <Button size="small" danger icon={<ShieldAlert size={14} />} disabled={props.session.session.active} onClick={() => props.onUnlinkProvider(provider.providerId)}>Unlink</Button> : null}
+            </>}
+          />;
+        })}
+      </div>
+      {activeProvider && !providerIsConfirmedLinked(activeProvider) ? (
+        <ActiveLinkingPanel
+          title={`Link ${transportProviderLabel(activeProvider.providerId, props.transportProviders)}`}
+          provider={activeProvider}
+          qrCode={qrCodeForProvider(props.session.session.qrCode, activeProvider.providerId)}
+          pairingCode={pairingCodeForProvider(props.session.session.pairingCode, activeProvider.providerId)}
+          pairingCodePending={props.session.session.pairingCodePending}
+          stale={props.stale}
+          canCancel={props.canCancel}
+          qrEmptyDescription="Waiting for WhatsApp to send a QR code"
+          successMessage="Pairing code received."
+          error={props.session.session.lastError}
+          phoneNumber={props.accountPhoneNumber}
+          onCancelLinking={props.onCancelLinking}
+          onRefresh={props.onRefresh}
+          onRequestPairingCode={(phoneNumber) => props.onRequestPairingCode(activeProvider.providerId, phoneNumber)}
         />
-        {activeProvider && !providerIsConfirmedLinked(activeProvider) ? (
-          <ActiveLinkingPanel
-            title={`${transportProviderLabel(activeProvider.providerId, props.transportProviders)} linking`}
-            provider={activeProvider}
-            qrCode={qrCodeForProvider(props.session.session.qrCode, activeProvider.providerId)}
-            pairingCode={pairingCodeForProvider(props.session.session.pairingCode, activeProvider.providerId)}
-            pairingCodePending={props.session.session.pairingCodePending}
-            stale={props.stale}
-            canCancel={props.canCancel}
-            qrEmptyDescription="Waiting for WhatsApp QR update"
-            successMessage={`${transportProviderLabel(activeProvider.providerId, props.transportProviders)} pairing code received.`}
-            error={props.session.session.lastError}
-            phoneNumber={props.accountPhoneNumber}
-            onCancelLinking={props.onCancelLinking}
-            onRefresh={props.onRefresh}
-            onRequestPairingCode={(phoneNumber) => props.onRequestPairingCode(activeProvider.providerId, phoneNumber)}
-          />
-        ) : null}
-      </Space>
-    </Card>
+      ) : null}
+    </Section>
   );
 }
 
@@ -881,30 +828,39 @@ function ActiveLinkingPanel(props: {
   onRequestPairingCode: (phoneNumber: string) => Promise<PairingCodeRequestResult | void>;
 }): ReactElement {
   return (
-    <Space direction="vertical" size="middle" className="full-width">
-      <Typography.Text strong>{props.title}</Typography.Text>
-      <div className="provider-link-qr">
-        {props.qrCode?.matrix?.length && !props.stale
-          ? <QrMatrixCanvas matrix={props.qrCode.matrix} />
-          : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={props.qrEmptyDescription} />}
+    <div className="active-linking">
+      <div className="active-linking-qr">
+        <div className="provider-link-qr">
+          {props.qrCode?.matrix?.length && !props.stale
+            ? <QrMatrixCanvas matrix={props.qrCode.matrix} />
+            : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={props.qrEmptyDescription} />}
+        </div>
       </div>
-      <PairingCodeRequestForm
-        id={`active:${props.provider.providerId}`}
-        pairingCode={props.pairingCode}
-        pending={props.pairingCodePending}
-        successMessage={props.successMessage}
-        phoneNumber={props.phoneNumber}
-        disabled={!props.provider.canRequestPairingCode}
-        onRequestPairingCode={props.onRequestPairingCode}
-      />
-      {props.error ? <Alert type="error" showIcon message="Pairing code request failed" description={props.error} /> : null}
-      <Space wrap>
-        {props.canCancel ? (
-          <Button icon={<Square size={15} />} onClick={() => void props.onCancelLinking()}>Cancel linking</Button>
-        ) : null}
-        <Button icon={<RefreshCw size={15} />} onClick={props.onRefresh}>Refresh</Button>
-      </Space>
-    </Space>
+      <div className="active-linking-steps">
+        <h4>{props.title}</h4>
+        <ol>
+          <li>On the phone, open WhatsApp → Settings → Linked devices.</li>
+          <li>Tap <strong>Link a device</strong> and scan this QR code.</li>
+          <li>Or tap <strong>Link with phone number instead</strong> and type the pairing code below.</li>
+        </ol>
+        <PairingCodeRequestForm
+          id={`active:${props.provider.providerId}`}
+          pairingCode={props.pairingCode}
+          pending={props.pairingCodePending}
+          successMessage={props.successMessage}
+          phoneNumber={props.phoneNumber}
+          disabled={!props.provider.canRequestPairingCode}
+          onRequestPairingCode={props.onRequestPairingCode}
+        />
+        {props.error ? <Alert type="error" showIcon message="The pairing code could not be requested" description={props.error} /> : null}
+        <Space wrap>
+          {props.canCancel ? (
+            <Button icon={<Square size={15} />} onClick={() => void props.onCancelLinking()}>Cancel linking</Button>
+          ) : null}
+          <Button icon={<RefreshCw size={15} />} onClick={props.onRefresh}>Refresh</Button>
+        </Space>
+      </div>
+    </div>
   );
 }
 
@@ -1277,7 +1233,7 @@ function PairingCodeRequestForm(props: {
       setRequesting(false);
     }
   };
-  const visibleCode = requestedCode || props.pairingCode?.code || 'Unset';
+  const visibleCode = requestedCode || props.pairingCode?.code || '';
   return (
     <Space direction="vertical" className="full-width">
       <div className="pairing-code-request-row">
@@ -1293,14 +1249,14 @@ function PairingCodeRequestForm(props: {
           loading={requesting || Boolean(props.pending)}
           disabled={requesting || props.pending || props.disabled || !phoneNumber.trim()}
         >
-          Request code
+          Get pairing code
         </Button>
       </div>
-      <Descriptions bordered size="small" column={1}>
-        <Descriptions.Item label="Pairing code">{visibleCode}</Descriptions.Item>
-        {props.pairingCode?.receivedAt ? <Descriptions.Item label="Received">{props.pairingCode.receivedAt}</Descriptions.Item> : null}
-        {props.pairingCode?.expiresAt ? <Descriptions.Item label="Expires">{props.pairingCode.expiresAt}</Descriptions.Item> : null}
-      </Descriptions>
+      <div className={`pairing-code-display ${visibleCode ? '' : 'empty'}`} aria-live="polite">
+        <span className="pairing-code-label">Pairing code</span>
+        <span className="pairing-code-value">{visibleCode || 'Request a code'}</span>
+        {props.pairingCode?.expiresAt ? <span className="pairing-code-meta">Expires {formatWhen(props.pairingCode.expiresAt)}</span> : null}
+      </div>
     </Space>
   );
 }

@@ -6,8 +6,9 @@ import '@topomare/archive-ui/styles.css';
 import { z } from 'zod';
 import type { ReactElement, ReactNode } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, App, Button, Card, DatePicker, Descriptions, Drawer, Form, Input, InputNumber, Modal, Select, Space, Statistic, Switch, Tag, Tabs, Tooltip, Typography } from 'antd';
-import { CheckSquare, ChevronLeft, Download, Eye, History, RefreshCw, Search, Settings, Trash2, X } from 'lucide-react';
+import { Alert, App, Button, Card, DatePicker, Descriptions, Drawer, Form, Input, InputNumber, Modal, Select, Skeleton, Space, Statistic, Switch, Tag, Tabs, Tooltip, Typography } from 'antd';
+import { CheckSquare, ChevronLeft, Download, ExternalLink, Eye, History, MessageCircle, RefreshCw, Search, Settings, Trash2, UserRound, Users, X } from 'lucide-react';
+import { EmptyState, EntityRow, FilterBar, RowIcon, Section, StatusLabel, Toolbar, formatWhen, sentenceCase } from '../../components/modern';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
@@ -171,18 +172,12 @@ export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: Message
 }
 
 function ArchiveManagementPage(props: RoutedPageProps): ReactElement {
-  const location = useLocation();
-  const navigate = useNavigate();
-  const currentUrlState = useMemo(() => archiveUrlState(location.search), [location.search]);
-  const [draftFilters, setDraftFilters] = useState<ArchiveFilters>(currentUrlState.filters);
-  const [appliedFilters, setAppliedFilters] = useState<ArchiveFilters>(currentUrlState.filters);
   const [selectedHistoryChatIds, setSelectedHistoryChatIds] = useState<string[]>([]);
   const [historyReplayOptions, setHistoryReplayOptions] = useState<HistoryReplayOptions>({ limit: 500, since: '', until: '' });
   const [historyReplayRunning, setHistoryReplayRunning] = useState(false);
   const [chatSort, setChatSort] = useState<ArchiveChatSort>(DEFAULT_ARCHIVE_CHAT_SORT);
+  const [chatQuery, setChatQuery] = useState('');
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
-  const previousRuntimeBindingIdRef = useRef(runtimeBindingId);
-  const runtimeBindingChanged = archiveRuntimeBindingChanged(previousRuntimeBindingIdRef.current, runtimeBindingId);
   const archive = useOptionalPageData<ChatArchiveState>(
     runtimeBindingId ? withQueryParams('/api/v1/chat/archive', { runtimeBindingId }) : null,
     props.refreshKey,
@@ -193,25 +188,9 @@ function ArchiveManagementPage(props: RoutedPageProps): ReactElement {
     props.refreshKey,
     props.onAuthLost
   );
+  const scopes = useOptionalPageData<unknown[]>(runtimeBindingId ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
   const rendererOptions = asRecord(props.page.rendererOptions);
-  const transcriptApiPath = stringValue(rendererOptions.transcriptApiPath, '/api/v1/chat/archive/messages');
   const exportApiPath = normalizeArchiveExportApiPath(rendererOptions.exportApiPath);
-  const transcriptPath = runtimeBindingId && !runtimeBindingChanged && currentUrlState.tab === 'transcript'
-    && (currentUrlState.filters.chatId || currentUrlState.filters.query)
-    ? withQueryParams(transcriptApiPath, {
-        runtimeBindingId,
-        chatId: currentUrlState.filters.chatId,
-        query: currentUrlState.filters.query,
-        authorWid: currentUrlState.filters.authorWid,
-        since: currentUrlState.filters.since,
-        until: currentUrlState.filters.until,
-        pageSize: currentUrlState.filters.pageSize,
-        cursor: currentUrlState.cursor
-      })
-    : null;
-  // Transcript pages are snapshot-backed. Routine page refreshes must not move the operator
-  // to a different set of messages; the explicit refresh control starts a fresh newest snapshot.
-  const transcript = useOptionalPageData<ChatArchiveMessagePage>(transcriptPath, 0, props.onAuthLost);
   const historyConversations = useMemo(
     () => archiveHistoryCandidates(archive.data?.historyCandidates, groupTree.data),
     [archive.data, groupTree.data]
@@ -219,90 +198,6 @@ function ArchiveManagementPage(props: RoutedPageProps): ReactElement {
   const archiveActions = useOperatorActionRunner(() => {
     archive.reload();
   }, runtimeBindingId);
-  const [selectedMessage, setSelectedMessage] = useState<unknown | null>(null);
-  const selectedMessageRecord = asRecord(selectedMessage);
-  const selectedSearchDocumentId = stringValue(selectedMessageRecord.searchDocumentId);
-  const selectedMessageChatId = stringValue(selectedMessageRecord.chatId, appliedFilters.chatId);
-  const transcriptDetailApiPath = stringValue(
-    rendererOptions.transcriptDetailApiPath,
-    '/api/v1/chat/archive/messages/:searchDocumentId'
-  );
-  const messageDetailPath = runtimeBindingId && !runtimeBindingChanged && selectedSearchDocumentId && selectedMessageChatId
-    ? withQueryParams(
-        transcriptDetailApiPath.replace(':searchDocumentId', encodeURIComponent(selectedSearchDocumentId)),
-        { runtimeBindingId, chatId: selectedMessageChatId }
-      )
-    : null;
-  const messageDetail = useOptionalPageData<unknown>(messageDetailPath, 0, props.onAuthLost);
-
-  const navigateArchive = (
-    next: ArchiveUrlState,
-    options: { cursorStack?: string[]; replace?: boolean } = {}
-  ): void => {
-    const params = archiveSearchParams(location.search, next);
-    const search = params.toString();
-    const currentState = locationStateRecord(location.state);
-    navigate({
-      pathname: location.pathname,
-      search: search ? `?${search}` : '',
-      hash: location.hash
-    }, {
-      ...(options.replace !== undefined ? { replace: options.replace } : {}),
-      state: {
-        ...currentState,
-        archiveCursorStack: options.cursorStack ?? archiveCursorStack(location.state)
-      }
-    });
-  };
-  const applyFilters = (nextFilters: ArchiveFilters = draftFilters): void => {
-    const nextState: ArchiveUrlState = { tab: 'transcript', filters: nextFilters, cursor: '' };
-    const nextSearch = archiveSearchParams(location.search, nextState).toString();
-    if (
-      sameArchiveFilters(appliedFilters, nextFilters) &&
-      currentUrlState.tab === 'transcript' &&
-      !currentUrlState.cursor &&
-      nextSearch === new URLSearchParams(location.search).toString()
-    ) {
-      transcript.reload();
-      return;
-    }
-    setDraftFilters(nextFilters);
-    setAppliedFilters(nextFilters);
-    navigateArchive(nextState, { cursorStack: [] });
-  };
-  const clearFilters = (): void => {
-    setDraftFilters(DEFAULT_ARCHIVE_FILTERS);
-    setAppliedFilters(DEFAULT_ARCHIVE_FILTERS);
-    navigateArchive({ tab: 'transcript', filters: DEFAULT_ARCHIVE_FILTERS, cursor: '' }, { cursorStack: [] });
-  };
-
-  useEffect(() => {
-    setDraftFilters(currentUrlState.filters);
-    setAppliedFilters(currentUrlState.filters);
-    setSelectedMessage(null);
-  }, [currentUrlState]);
-
-  useEffect(() => {
-    const previousRuntimeBindingId = previousRuntimeBindingIdRef.current;
-    if (!archiveRuntimeBindingChanged(previousRuntimeBindingId, runtimeBindingId)) {
-      previousRuntimeBindingIdRef.current = runtimeBindingId;
-      return;
-    }
-
-    const nextUrlState = archiveUrlStateAfterRuntimeChange(currentUrlState);
-    setDraftFilters(nextUrlState.filters);
-    setAppliedFilters(nextUrlState.filters);
-    setSelectedMessage(null);
-    if (
-      sameArchiveFilters(currentUrlState.filters, nextUrlState.filters) &&
-      !currentUrlState.cursor &&
-      archiveCursorStack(location.state).length === 0
-    ) {
-      previousRuntimeBindingIdRef.current = runtimeBindingId;
-      return;
-    }
-    navigateArchive(nextUrlState, { cursorStack: [], replace: true });
-  }, [currentUrlState, runtimeBindingId]);
 
   useEffect(() => {
     setSelectedHistoryChatIds([]);
@@ -340,9 +235,9 @@ function ArchiveManagementPage(props: RoutedPageProps): ReactElement {
     }
     await runHistoryReplay(
       selectedHistoryChatIds,
-      'Fetch selected history',
-      `Fetch existing WhatsApp messages for ${selectedHistoryChatIds.length} selected conversation${selectedHistoryChatIds.length === 1 ? '' : 's'}?`,
-      'History fetch completed.'
+      'Fetch older messages?',
+      `Ask WhatsApp for older messages in ${selectedHistoryChatIds.length} selected conversation${selectedHistoryChatIds.length === 1 ? '' : 's'}?`,
+      'Older messages fetched.'
     );
   };
   const replayKnownPrivateHistory = async (chatIds: string[]): Promise<void> => {
@@ -351,173 +246,90 @@ function ArchiveManagementPage(props: RoutedPageProps): ReactElement {
     }
     await runHistoryReplay(
       chatIds,
-      'Fetch private messages',
-      `Fetch existing WhatsApp messages for ${chatIds.length} known private conversation${chatIds.length === 1 ? '' : 's'} with this bot?`,
-      'Private message fetch completed.',
+      'Fetch private messages?',
+      `Ask WhatsApp for older messages in ${chatIds.length} private conversation${chatIds.length === 1 ? '' : 's'} with this bot?`,
+      'Private messages fetched.',
       'knownPrivateChats'
     );
   };
 
   if (!runtimeBindingId) {
-    return <Alert type="info" showIcon message="Select a bot in the header to browse chat archive data and retention policy." />;
+    return <Alert type="info" showIcon message="Choose a bot at the top of the page to manage what its archive keeps." />;
   }
 
   return (
     <AsyncBoundary state={archive}>
       {(data) => {
         const chats = asArray(data.chats).map(asRecord);
+        const query = chatQuery.trim().toLocaleLowerCase();
         const sections = groupTree.data
-          ? sortArchiveChatSections(archiveChatSections(groupTree.data, chats), chatSort)
+          ? filterArchiveSections(sortArchiveChatSections(archiveChatSections(groupTree.data, chats), chatSort), query)
           : [];
-        const chatOptions = archiveChatSelectOptions(sections);
         return (
-          <>
-            <Tabs
-              activeKey={currentUrlState.tab}
-              onChange={(key) => navigateArchive({
-                tab: archiveTabKey(key),
-                filters: appliedFilters,
-                cursor: currentUrlState.cursor
-              })}
-              items={[
-                {
-                  key: 'conversations',
-                  label: 'Overview & history',
-                  children: (
-                    <Space direction="vertical" size="large" className="full-width">
-                      <ArchiveSummary data={data} />
-                      <ArchiveHistoryBackfillCard
-                        groups={historyConversations}
-                        loading={groupTree.loading}
-                        error={groupTree.error}
-                        selectedChatIds={selectedHistoryChatIds}
-                        options={historyReplayOptions}
-                        replayResult={archiveActions.result}
-                        running={historyReplayRunning}
-                        onSelectionChange={setSelectedHistoryChatIds}
-                        onOptionsChange={setHistoryReplayOptions}
-                        onReloadGroups={groupTree.reload}
-                        onReplay={() => void replaySelectedHistory()}
-                        onReplayKnownPrivate={(chatIds) => void replayKnownPrivateHistory(chatIds)}
-                      />
-                      <Card
-                        title="Archived Chats"
-                        extra={(
-                          <Select
-                            aria-label="Sort archived chats"
-                            value={chatSort}
-                            options={ARCHIVE_CHAT_SORT_OPTIONS}
-                            style={{ minWidth: 230 }}
-                            onChange={setChatSort}
-                          />
-                        )}
-                      >
-                        <ArchiveChatGroups
-                          sections={sections}
-                          hierarchyLoading={groupTree.loading}
-                          hierarchyError={groupTree.error}
-                          filters={appliedFilters}
-                          runtimeBindingId={runtimeBindingId}
-                          exportApiPath={exportApiPath}
-                          onDeleted={archive.reload}
-                          onSelectChat={(chatId) => {
-                            const nextFilters = { ...DEFAULT_ARCHIVE_FILTERS, chatId };
-                            applyFilters(nextFilters);
-                          }}
-                        />
-                      </Card>
-                    </Space>
-                  )
-                },
-                {
-                  key: 'transcript',
-                  label: 'Transcript',
-                  children: (
-                    <ArchiveTranscriptWorkbench
-                      chatOptions={chatOptions}
-                      filters={draftFilters}
-                      appliedFilters={appliedFilters}
-                      cursor={currentUrlState.cursor}
-                      cursorDepth={archiveCursorStack(location.state).length}
-                      page={transcript}
-                      runtimeBindingId={runtimeBindingId}
-                      setFilters={setDraftFilters}
-                      onApply={() => applyFilters()}
-                      onClear={clearFilters}
-                      onInspect={setSelectedMessage}
-                      onLoadEarlier={(cursor) => navigateArchive({
-                        tab: 'transcript',
-                        filters: appliedFilters,
-                        cursor
-                      }, {
-                        cursorStack: [...archiveCursorStack(location.state), currentUrlState.cursor]
-                      })}
-                      onLoadNewer={(cursor) => {
-                        const cursorStack = archiveCursorStack(location.state);
-                        const stackedCursor = cursorStack.at(-1);
-                        navigateArchive({
-                          tab: 'transcript',
-                          filters: appliedFilters,
-                          cursor: stackedCursor !== undefined ? stackedCursor : cursor
-                        }, {
-                          cursorStack: cursorStack.slice(0, -1)
-                        });
-                      }}
-                      onRefresh={() => {
-                        if (currentUrlState.cursor) {
-                          navigateArchive({ tab: 'transcript', filters: appliedFilters, cursor: '' }, { cursorStack: [] });
-                          return;
-                        }
-                        transcript.reload();
-                      }}
-                    />
-                  )
-                },
-                {
-                  key: 'policy',
-                  label: 'Retention & Capture Policy',
-                  children: <ArchivePolicy policy={data.policy} runtimeBindingId={runtimeBindingId} onChanged={archive.reload} />
-                }
-              ]}
+          <div className="m-page m-page-narrow archive-policy-page">
+            <ArchiveSummary data={data} onRefresh={() => { archive.reload(); groupTree.reload(); }} />
+            <ArchivePolicy policy={data.policy} runtimeBindingId={runtimeBindingId} onChanged={archive.reload}
+              scopes={asArray(scopes.data).map(asRecord).map(scope => ({ value: stringValue(scope.id), label: stringValue(scope.name, 'Unnamed shared setting') }))} />
+            <ArchiveHistoryBackfillCard
+              groups={historyConversations}
+              loading={groupTree.loading}
+              error={groupTree.error}
+              selectedChatIds={selectedHistoryChatIds}
+              options={historyReplayOptions}
+              replayResult={archiveActions.result}
+              running={historyReplayRunning}
+              onSelectionChange={setSelectedHistoryChatIds}
+              onOptionsChange={setHistoryReplayOptions}
+              onReloadGroups={groupTree.reload}
+              onReplay={() => void replaySelectedHistory()}
+              onReplayKnownPrivate={(chatIds) => void replayKnownPrivateHistory(chatIds)}
             />
-            <Drawer title="Message Detail" open={selectedMessage !== null} onClose={() => setSelectedMessage(null)} width={720}>
-              <AsyncBoundary state={messageDetail}>
-                {(detail) => (
-                  <Space direction="vertical" size="large" className="full-width">
-                    <MessageBodyDetail message={detail} />
-                    <ArchiveObjectView message={detail} />
-                    <MessageMediaLinks message={detail} runtimeBindingId={runtimeBindingId} />
-                    <ResourceView value={detail} />
-                  </Space>
-                )}
-              </AsyncBoundary>
-            </Drawer>
-          </>
+            <Section
+              title="Archived chats"
+              description="Download a chat or delete what the archive keeps for it. Read chats in WhatsApp → Chats."
+              actions={<Select aria-label="Sort archived chats" value={chatSort} options={ARCHIVE_CHAT_SORT_OPTIONS} style={{ minWidth: 200 }} onChange={setChatSort} />}
+            >
+              <FilterBar query={chatQuery} onQuery={setChatQuery} placeholder="Find a chat" />
+              <ArchiveChatGroups
+                sections={sections}
+                hierarchyLoading={groupTree.loading}
+                hierarchyError={groupTree.error}
+                runtimeBindingId={runtimeBindingId}
+                exportApiPath={exportApiPath}
+                onDeleted={archive.reload}
+                searching={Boolean(query)}
+              />
+            </Section>
+          </div>
         );
       }}
     </AsyncBoundary>
   );
 }
 
-function ArchiveSummary(props: { data: ChatArchiveState }): ReactElement {
+function filterArchiveSections(sections: ArchiveChatSection[], query: string): ArchiveChatSection[] {
+  if (!query) return sections;
+  return sections.flatMap((section) => {
+    const entries = (section.entries ?? []).filter(entry => `${entry.displayName} ${section.title}`.toLocaleLowerCase().includes(query));
+    const children = filterArchiveSections(section.children ?? [], query);
+    return entries.length || children.length ? [{ ...section, entries, children }] : [];
+  });
+}
+
+function ArchiveSummary(props: { data: ChatArchiveState; onRefresh: () => void }): ReactElement {
   const chats = asArray(props.data.chats).map(asRecord);
   const database = asRecord(props.data.database);
   const totalMessages = chats.reduce((sum, chat) => sum + Number(chat.archivedMessageCount ?? chat.messageCount ?? 0), 0);
   const retired = chats.filter((chat) => chat.retired === true).length;
+  const databaseOk = database.ok !== false;
   return (
-    <div className="page-grid three-column">
-      <Card>
-        <Statistic title="Archived Chats" value={chats.length} />
-        <Typography.Text type="secondary">{retired} retired</Typography.Text>
-      </Card>
-      <Card><Statistic title="Archived Messages" value={totalMessages} /></Card>
-      <Card>
-        <Descriptions size="small" column={1}>
-          <Descriptions.Item label="Database"><StatusTag value={database.ok === false ? 'attention' : 'ok'} /></Descriptions.Item>
-          <Descriptions.Item label="Message">{stringValue(database.message ?? database.error, 'healthy')}</Descriptions.Item>
-        </Descriptions>
-      </Card>
-    </div>
+    <Toolbar
+      start={<>
+        <StatusLabel tone={databaseOk ? 'ok' : 'critical'}>{databaseOk ? 'Archive working' : `Archive problem: ${stringValue(database.message ?? database.error, 'database unavailable')}`}</StatusLabel>
+        <Typography.Text type="secondary">{chats.length.toLocaleString()} chats{retired ? ` (${retired} left)` : ''} · {totalMessages.toLocaleString()} messages</Typography.Text>
+      </>}
+      end={<Button icon={<RefreshCw size={15} />} aria-label="Refresh" onClick={props.onRefresh} />}
+    />
   );
 }
 
@@ -551,9 +363,10 @@ function ArchiveHistoryBackfillCard(props: {
   };
 
   return (
-    <Card
-      title="Conversation History Backfill"
-      extra={<Button size="small" icon={<RefreshCw size={15} />} loading={props.loading} onClick={props.onReloadGroups}>Refresh</Button>}
+    <Section
+      title="Fetch older messages"
+      description="Ask WhatsApp for messages sent before the bot started archiving a chat. Choose chats, how many messages and, optionally, a time window."
+      actions={<Button size="small" icon={<RefreshCw size={15} />} loading={props.loading} onClick={props.onReloadGroups} aria-label="Refresh chat list" />}
     >
       <Space direction="vertical" size="middle" className="full-width">
         {props.error ? <Alert type="error" showIcon message={props.error} /> : null}
@@ -591,7 +404,7 @@ function ArchiveHistoryBackfillCard(props: {
           />
         </Space>
         <ArchiveHistorySelectionSection
-          title="Scoped groups"
+          title="Groups in shared settings"
           groups={scopedGroups}
           placeholder="Select groups"
           selectedChatIds={props.selectedChatIds}
@@ -599,7 +412,7 @@ function ArchiveHistoryBackfillCard(props: {
         />
         {unscopedManagedGroups.length > 0 ? (
           <ArchiveHistorySelectionSection
-            title="Unscoped managed groups"
+            title="Managed groups without shared settings"
             groups={unscopedManagedGroups}
             placeholder="Select groups"
             selectedChatIds={props.selectedChatIds}
@@ -608,7 +421,7 @@ function ArchiveHistoryBackfillCard(props: {
         ) : null}
         {unmanagedGroups.length > 0 ? (
           <ArchiveHistorySelectionSection
-            title="Unmanaged group chats"
+            title="Groups the bot only observes"
             groups={unmanagedGroups}
             placeholder="Select groups"
             selectedChatIds={props.selectedChatIds}
@@ -630,7 +443,7 @@ function ArchiveHistoryBackfillCard(props: {
             disabled={!props.selectedChatIds.length}
             onClick={props.onReplay}
           >
-            Fetch history
+            Fetch for selected chats
           </Button>
           <Button
             icon={<History size={15} />}
@@ -638,7 +451,7 @@ function ArchiveHistoryBackfillCard(props: {
             disabled={!privateChats.length}
             onClick={() => props.onReplayKnownPrivate(privateChats.map((chat) => chat.chatId))}
           >
-            Fetch private messages
+            Fetch all private chats
           </Button>
         </Space>
 
@@ -650,7 +463,7 @@ function ArchiveHistoryBackfillCard(props: {
         ) : null}
         <ArchiveReplaySummary result={props.replayResult} />
       </Space>
-    </Card>
+    </Section>
   );
 }
 
@@ -724,306 +537,6 @@ function ArchiveReplaySummary(props: { result: unknown }): ReactElement | null {
   );
 }
 
-function ArchiveSearchCard(props: {
-  chatOptions: Array<{ value: string; label: string }>;
-  filters: ArchiveFilters;
-  setFilters: (updater: (current: ArchiveFilters) => ArchiveFilters) => void;
-  onSearch: () => void;
-  onClear: () => void;
-}): ReactElement {
-  const crossChatSearch = !props.filters.chatId;
-  return (
-    <Card title="Transcript filters">
-      <Space wrap className="archive-transcript-filters">
-        <Input.Search
-          placeholder={crossChatSearch ? 'Search all conversations' : 'Search this conversation'}
-          value={props.filters.query}
-          onChange={(event) => props.setFilters((current) => ({ ...current, query: event.target.value }))}
-          onSearch={props.onSearch}
-        />
-        <Select
-          allowClear
-          showSearch
-          placeholder="Choose a conversation"
-          style={{ minWidth: 260 }}
-          value={props.filters.chatId || undefined}
-          options={props.chatOptions}
-          optionFilterProp="label"
-          onChange={(value) => props.setFilters((current) => ({ ...current, chatId: value ?? '' }))}
-        />
-        <Input placeholder="Author WID" value={props.filters.authorWid} onChange={(event) => props.setFilters((current) => ({ ...current, authorWid: event.target.value }))} />
-        <InputNumber min={1} max={100} value={Number(props.filters.pageSize || 50)} onChange={(value) => props.setFilters((current) => ({ ...current, pageSize: value ? String(value) : '' }))} addonAfter="per page" />
-        <Input
-          aria-label="Archive since date"
-          type="date"
-          value={archiveDateInputValue(props.filters.since)}
-          onChange={(event) => props.setFilters((current) => ({ ...current, since: event.target.value }))}
-        />
-        <Input
-          aria-label="Archive until date"
-          type="date"
-          value={archiveDateInputValue(props.filters.until)}
-          onChange={(event) => props.setFilters((current) => ({ ...current, until: event.target.value }))}
-        />
-        <Button
-          type="primary"
-          icon={<Search size={15} />}
-          disabled={crossChatSearch && !props.filters.query.trim()}
-          onClick={props.onSearch}
-        >
-          {crossChatSearch ? 'Search all conversations' : 'Open transcript'}
-        </Button>
-        <Button onClick={props.onClear}>Clear</Button>
-      </Space>
-    </Card>
-  );
-}
-
-function ArchiveTranscriptWorkbench(props: {
-  chatOptions: Array<{ value: string; label: string }>;
-  filters: ArchiveFilters;
-  appliedFilters: ArchiveFilters;
-  cursor: string;
-  cursorDepth: number;
-  page: AsyncState<ChatArchiveMessagePage>;
-  runtimeBindingId: string;
-  setFilters: (updater: (current: ArchiveFilters) => ArchiveFilters) => void;
-  onApply: () => void;
-  onClear: () => void;
-  onInspect: (message: unknown) => void;
-  onLoadEarlier: (cursor: string) => void;
-  onLoadNewer: (cursor: string) => void;
-  onRefresh: () => void;
-}): ReactElement {
-  const selectedChat = props.chatOptions.find((option) => option.value === props.appliedFilters.chatId);
-  const crossChatSearch = !props.appliedFilters.chatId && Boolean(props.appliedFilters.query.trim());
-  return (
-    <Space direction="vertical" size="large" className="full-width">
-      <ArchiveSearchCard
-        chatOptions={props.chatOptions}
-        filters={props.filters}
-        setFilters={props.setFilters}
-        onSearch={props.onApply}
-        onClear={props.onClear}
-      />
-      {!props.appliedFilters.chatId ? (
-        crossChatSearch ? (
-          <ArchiveMessagePage
-            title={`Search results for “${props.appliedFilters.query}”`}
-            crossChat
-            {...props}
-          />
-        ) : (
-          <Alert
-            type="info"
-            showIcon
-            message="Choose a conversation or search across all conversations."
-            description="Messages are loaded in bounded pages; browsing or searching does not truncate the stored archive."
-          />
-        )
-      ) : (
-        <ArchiveMessagePage
-          title={selectedChat?.label ?? props.appliedFilters.chatId}
-          crossChat={false}
-          {...props}
-        />
-      )}
-    </Space>
-  );
-}
-
-function ArchiveMessagePage(props: {
-  title: string;
-  crossChat: boolean;
-  appliedFilters: ArchiveFilters;
-  cursor: string;
-  cursorDepth: number;
-  page: AsyncState<ChatArchiveMessagePage>;
-  runtimeBindingId: string;
-  onInspect: (message: unknown) => void;
-  onLoadEarlier: (cursor: string) => void;
-  onLoadNewer: (cursor: string) => void;
-  onRefresh: () => void;
-}): ReactElement {
-  return (
-    <AsyncBoundary state={props.page}>
-          {(page) => {
-            const pageInfo = asRecord(page.pageInfo);
-            const nextCursor = stringValue(pageInfo.nextCursor);
-            const previousCursor = stringValue(pageInfo.previousCursor);
-            const rows = chronologicalArchiveMessages(page.items);
-            const total = numberOrNull(pageInfo.total);
-            return (
-              <Card
-                title={props.title}
-                extra={(
-                  <Button size="small" icon={<RefreshCw size={15} />} onClick={props.onRefresh}>
-                    Refresh page
-                  </Button>
-                )}
-              >
-                <Space direction="vertical" size="middle" className="full-width">
-                  <div className="archive-transcript-heading">
-                    <Space wrap>
-                      <Tag>{Number(pageInfo.returnedCount ?? rows.length)} messages</Tag>
-                      {total !== null ? <Tag>{total} matching total</Tag> : null}
-                      {props.cursor ? <Tag>{props.cursorDepth > 0 ? `Older page ${props.cursorDepth + 1}` : 'Older page'}</Tag> : <Tag>Newest page</Tag>}
-                    </Space>
-                    <div className="archive-transcript-snapshot">
-                      <Typography.Text type="secondary">
-                        Browsing snapshot started {formatCell(pageInfo.asOf)} · displayed oldest to newest
-                      </Typography.Text>
-                      <Typography.Text type="secondary">
-                        New rows and ordering are held stable; later redaction or content enrichment can still change which messages match.
-                      </Typography.Text>
-                    </div>
-                  </div>
-                  <ArchiveTranscriptPager
-                    cursor={props.cursor}
-                    cursorDepth={props.cursorDepth}
-                    hasNextPage={pageInfo.hasNextPage === true}
-                    nextCursor={nextCursor}
-                    hasPreviousPage={pageInfo.hasPreviousPage === true}
-                    previousCursor={previousCursor}
-                    onLoadEarlier={props.onLoadEarlier}
-                    onLoadNewer={props.onLoadNewer}
-                  />
-                  {pageInfo.byteLimitReached === true ? (
-                    <Alert
-                      type="info"
-                      showIcon
-                      message="This page stopped at the safe response-size limit."
-                      description="Load earlier to continue; no stored archive messages were truncated or removed."
-                    />
-                  ) : null}
-                  {rows.length > 0 ? (
-                    <div className="archive-transcript-list">
-                      {rows.map((message, index) => (
-                        <ArchiveTranscriptMessage
-                          key={archiveMessageKey(message, index)}
-                          message={message}
-                          showConversation={props.crossChat}
-                          runtimeBindingId={props.runtimeBindingId}
-                          onInspect={() => props.onInspect(message)}
-                        />
-                      ))}
-                    </div>
-                  ) : (
-                    <Typography.Text type="secondary">No archived messages match these filters.</Typography.Text>
-                  )}
-                  {rows.length > 0 ? (
-                    <ArchiveTranscriptPager
-                      cursor={props.cursor}
-                      cursorDepth={props.cursorDepth}
-                      hasNextPage={pageInfo.hasNextPage === true}
-                      nextCursor={nextCursor}
-                      hasPreviousPage={pageInfo.hasPreviousPage === true}
-                      previousCursor={previousCursor}
-                      onLoadEarlier={props.onLoadEarlier}
-                      onLoadNewer={props.onLoadNewer}
-                    />
-                  ) : null}
-                </Space>
-              </Card>
-            );
-          }}
-    </AsyncBoundary>
-  );
-}
-
-function ArchiveTranscriptPager(props: {
-  cursor: string;
-  cursorDepth: number;
-  hasNextPage: boolean;
-  nextCursor: string;
-  hasPreviousPage: boolean;
-  previousCursor: string;
-  onLoadEarlier: (cursor: string) => void;
-  onLoadNewer: (cursor: string) => void;
-}): ReactElement {
-  return (
-    <Space wrap className="archive-transcript-pager">
-      {props.cursor && props.hasPreviousPage && props.previousCursor ? (
-        <Button icon={<ChevronLeft size={15} />} onClick={() => props.onLoadNewer(props.previousCursor)}>Newer page</Button>
-      ) : null}
-      <Button
-        disabled={!props.hasNextPage || !props.nextCursor}
-        icon={<History size={15} />}
-        onClick={() => props.onLoadEarlier(props.nextCursor)}
-      >
-        Load earlier
-      </Button>
-      {props.cursorDepth > 0 ? (
-        <Typography.Text type="secondary">Browser Back also returns to the newer page.</Typography.Text>
-      ) : null}
-    </Space>
-  );
-}
-
-function ArchiveTranscriptMessage(props: {
-  message: unknown;
-  showConversation: boolean;
-  runtimeBindingId: string;
-  onInspect: () => void;
-}): ReactElement {
-  const message = asRecord(props.message);
-  const identity = asRecord(message.authorIdentity);
-  const authorWid = stringValue(message.authorWid);
-  const author = stringValue(
-    identity.displayName,
-    message.fromMe === true ? 'Bot' : authorWid || 'Unknown participant'
-  );
-  const preview = archiveBodyPreview(message.bodyPreview ?? message.bodyText);
-  const bodyTruncated = message.bodyTruncated === true || preview.truncated;
-  const media = archiveMessageMedia(message);
-  const chatId = stringValue(message.chatId);
-  const chatDisplayName = stringValue(message.chatDisplayName, chatId || 'Unknown conversation');
-  return (
-    <article className={`archive-transcript-message${message.fromMe === true ? ' archive-transcript-message-outbound' : ''}`}>
-      {props.showConversation ? (
-        <div className="archive-transcript-conversation">
-          <Typography.Text strong>{chatDisplayName}</Typography.Text>
-          {chatId && chatDisplayName !== chatId ? <Typography.Text type="secondary" copyable>{chatId}</Typography.Text> : null}
-        </div>
-      ) : null}
-      <div className="archive-transcript-message-heading">
-        <div className="archive-transcript-author">
-          <Space wrap size={6}>
-            <Typography.Text strong>{author}</Typography.Text>
-            <Tag>{stringValue(message.messageType, 'message')}</Tag>
-            {message.fromMe === true ? <Tag color="blue">Sent by bot</Tag> : null}
-          </Space>
-          {authorWid && author !== authorWid ? <Typography.Text type="secondary" copyable>{authorWid}</Typography.Text> : null}
-        </div>
-        <Typography.Text type="secondary">{formatCell(message.timestamp)}</Typography.Text>
-      </div>
-      {preview.text ? (
-        <Typography.Paragraph className="archive-transcript-body">{preview.text}</Typography.Paragraph>
-      ) : (
-        <Typography.Text type="secondary">No text body</Typography.Text>
-      )}
-      {media.length > 0 ? (
-        <ArchiveMessageMediaMetadata media={media} runtimeBindingId={props.runtimeBindingId} compact />
-      ) : null}
-      <Button size="small" type="text" icon={<Eye size={15} />} onClick={props.onInspect}>
-        {bodyTruncated ? 'Show complete message' : 'Message details'}
-      </Button>
-    </article>
-  );
-}
-
-function MessageBodyDetail(props: { message: unknown | null }): ReactElement | null {
-  const bodyText = stringValue(asRecord(props.message).bodyText);
-  if (!bodyText) {
-    return null;
-  }
-  return (
-    <Card title="Complete message">
-      <Typography.Paragraph className="archive-message-full-body" copyable>{bodyText}</Typography.Paragraph>
-    </Card>
-  );
-}
-
 interface HistoryReplayOptions {
   limit: number;
   since: string;
@@ -1085,121 +598,95 @@ function ArchiveChatGroups(props: {
   sections: ArchiveChatSection[];
   hierarchyLoading: boolean;
   hierarchyError: string;
-  filters: ArchiveFilters;
   runtimeBindingId: string;
   exportApiPath: string | null;
   onDeleted: () => void;
-  onSelectChat: (chatId: string) => void;
+  searching: boolean;
 }): ReactElement {
   if (props.hierarchyError) {
-    return <Alert type="error" showIcon message="Group hierarchy is unavailable." description={props.hierarchyError} />;
+    return <Alert type="error" showIcon message="The group list could not be loaded." description={props.hierarchyError} />;
   }
   if (props.hierarchyLoading && !props.sections.length) {
-    return <Typography.Text type="secondary">Loading group hierarchy...</Typography.Text>;
+    return <Skeleton active paragraph={{ rows: 4 }} />;
   }
   if (!props.sections.length) {
-    return <Typography.Text type="secondary">No archived chats yet.</Typography.Text>;
+    return <EmptyState compact icon={<History size={22} />} title={props.searching ? 'No chat matches' : 'Nothing archived yet'} description={props.searching ? undefined : 'Chats appear here once the bot keeps their messages.'} />;
   }
   return (
-    <Space direction="vertical" size="large" className="full-width archive-community-list">
+    <div className="archive-chat-sections">
       {props.sections.map((section) => (
-        <ArchiveChatSectionView
-          key={section.key}
-          section={section}
-          depth={0}
-          filters={props.filters}
-          runtimeBindingId={props.runtimeBindingId}
-          exportApiPath={props.exportApiPath}
-          onDeleted={props.onDeleted}
-          onSelectChat={props.onSelectChat}
-        />
+        <ArchiveChatSectionView key={section.key} section={section} depth={0} runtimeBindingId={props.runtimeBindingId}
+          exportApiPath={props.exportApiPath} onDeleted={props.onDeleted} expanded={props.searching} />
       ))}
-    </Space>
+    </div>
   );
 }
+
+const ARCHIVE_SECTION_PREVIEW = 6;
 
 function ArchiveChatSectionView(props: {
   section: ArchiveChatSection;
   depth: number;
-  filters: ArchiveFilters;
   runtimeBindingId: string;
   exportApiPath: string | null;
   onDeleted: () => void;
-  onSelectChat: (chatId: string) => void;
+  expanded: boolean;
 }): ReactElement {
-  const titleLevel = props.depth === 0 ? 5 : undefined;
+  const [showAll, setShowAll] = useState(false);
+  const entries = props.section.entries ?? [];
+  const visible = showAll || props.expanded ? entries : entries.slice(0, ARCHIVE_SECTION_PREVIEW);
   return (
     <section className={`archive-chat-section archive-chat-section-depth-${Math.min(props.depth, 2)}`}>
-      {titleLevel ? (
-        <Typography.Title className="archive-chat-section-title" level={titleLevel}>{props.section.title}</Typography.Title>
-      ) : (
-        <Typography.Text className="archive-chat-section-title" strong>{props.section.title}</Typography.Text>
-      )}
+      <h4 className="archive-chat-section-title">{sentenceCase(props.section.title)}<span>{entries.length ? ` · ${entries.length}` : ''}</span></h4>
       {props.section.children?.length ? (
         <div className="archive-chat-section-children">
           {props.section.children.map((section) => (
-            <ArchiveChatSectionView
-              key={section.key}
-              section={section}
-              depth={props.depth + 1}
-              filters={props.filters}
-              runtimeBindingId={props.runtimeBindingId}
-              exportApiPath={props.exportApiPath}
-              onDeleted={props.onDeleted}
-              onSelectChat={props.onSelectChat}
-            />
+            <ArchiveChatSectionView key={section.key} section={section} depth={props.depth + 1} runtimeBindingId={props.runtimeBindingId}
+              exportApiPath={props.exportApiPath} onDeleted={props.onDeleted} expanded={props.expanded} />
           ))}
         </div>
       ) : null}
-      {props.section.entries?.length ? (
-        <div className="archive-chat-list">
-          {props.section.entries.map((entry) => (
-            <ArchiveChatCard
-              key={entry.key}
-              entry={entry}
-              filters={props.filters}
-              runtimeBindingId={props.runtimeBindingId}
-              exportApiPath={props.exportApiPath}
-              onDeleted={props.onDeleted}
-              onSelectChat={props.onSelectChat}
-            />
+      {entries.length ? (
+        <div className="m-list archive-chat-list">
+          {visible.map((entry) => (
+            <ArchiveChatRow key={entry.key} entry={entry} runtimeBindingId={props.runtimeBindingId} exportApiPath={props.exportApiPath} onDeleted={props.onDeleted} />
           ))}
+          {entries.length > visible.length ? <button type="button" className="archive-show-more" onClick={() => setShowAll(true)}>Show {entries.length - visible.length} more</button> : null}
         </div>
       ) : null}
-      {!props.section.children?.length && !props.section.entries?.length ? (
-        <Typography.Text type="secondary">No archived chats in this section yet.</Typography.Text>
+      {!props.section.children?.length && !entries.length ? (
+        <Typography.Text type="secondary" className="archive-section-empty">Nothing archived here yet.</Typography.Text>
       ) : null}
     </section>
   );
 }
 
-function ArchiveChatCard(props: {
+function ArchiveChatRow(props: {
   entry: ArchiveChatEntry;
-  filters: ArchiveFilters;
   runtimeBindingId: string;
   exportApiPath: string | null;
   onDeleted: () => void;
-  onSelectChat: (chatId: string) => void;
 }): ReactElement {
   const { message, modal } = App.useApp();
+  const navigate = useNavigate();
   const [deleting, setDeleting] = useState(false);
   const chatId = props.entry.chatId;
   const displayName = props.entry.displayName;
-  const fields = archiveChatFields(props.entry);
+  const chat = props.entry.chat;
+  const count = Number(chat.archivedMessageCount ?? chat.messageCount ?? 0);
+  const lastMessageAt = stringValue(chat.lastMessageAt);
+  const isPrivate = props.entry.kind === 'Private chat';
   const deleteArchive = (): void => {
     modal.confirm({
-      title: 'Delete archived chat',
+      title: `Delete the archive of ${displayName}?`,
       content: deleteArchiveConfirmationText(props.entry, displayName),
       okText: 'Delete archive',
       okType: 'danger',
       async onOk() {
         setDeleting(true);
         try {
-          await api(withQueryParams('/api/v1/chat/archive', {
-            runtimeBindingId: props.runtimeBindingId,
-            chatId
-          }), { method: 'DELETE' });
-          message.success('Archived chat deleted.');
+          await api(withQueryParams('/api/v1/chat/archive', { runtimeBindingId: props.runtimeBindingId, chatId }), { method: 'DELETE' });
+          message.success('Archive deleted.');
           props.onDeleted();
         } catch (error) {
           message.error(errorMessage(error));
@@ -1210,81 +697,26 @@ function ArchiveChatCard(props: {
     });
   };
   return (
-    <article className="archive-chat-card">
-      <div className="archive-chat-card-heading">
-        <div className="archive-chat-title">
-          <Space size={6} wrap>
-            <Typography.Text type="secondary">{archiveChatCategoryLabel(props.entry)}</Typography.Text>
-            <Tag>{props.entry.kind}</Tag>
-            {props.entry.group?.enrollmentStatus ? <Tag>{props.entry.group.enrollmentStatus}</Tag> : null}
-          </Space>
-          <Typography.Title level={4}>{displayName}</Typography.Title>
-          <Typography.Text type="secondary">{chatId}</Typography.Text>
-        </div>
-        <Space size={4} wrap>
-          <Button size="small" type="text" icon={<Eye size={15} />} onClick={() => props.onSelectChat(chatId)}>View transcript</Button>
-          {props.exportApiPath ? (
-            <ArchiveExportButtons
-              chatId={chatId}
-              filters={props.filters}
-              runtimeBindingId={props.runtimeBindingId}
-              exportApiPath={props.exportApiPath}
-            />
-          ) : null}
-          <Tooltip title="Delete archived chat">
-            <Button
-              aria-label="Delete archived chat"
-              danger
-              disabled={!chatId}
-              icon={<Trash2 size={15} />}
-              loading={deleting}
-              size="small"
-              type="text"
-              onClick={deleteArchive}
-            />
-          </Tooltip>
-        </Space>
-      </div>
-      <dl className="archive-chat-fields">
-        {fields.map((field) => (
-          <div className="archive-chat-field" key={field.label}>
-            <dt>{field.label}</dt>
-            <dd>{field.value}</dd>
-          </div>
-        ))}
-      </dl>
-    </article>
+    <EntityRow
+      leading={<RowIcon>{isPrivate ? <UserRound size={17} /> : <Users size={17} />}</RowIcon>}
+      title={displayName}
+      subtitle={[`${count.toLocaleString()} ${count === 1 ? 'message' : 'messages'}`, lastMessageAt ? `last ${formatWhen(lastMessageAt)}` : '', props.entry.scopes.length ? props.entry.scopes.join(', ') : ''].filter(Boolean).join(' · ')}
+      meta={chat.retired === true ? <StatusLabel tone="neutral">Left</StatusLabel> : null}
+      trailing={<Space size={2} wrap={false}>
+        <Tooltip title="Open in Chats"><Button size="small" type="text" icon={<MessageCircle size={15} />} aria-label={`Open ${displayName} in Chats`}
+          onClick={() => navigate(`/whatsapp/archive?${new URLSearchParams({ runtimeBindingId: props.runtimeBindingId, chatId })}`)} /></Tooltip>
+        {props.exportApiPath ? <ArchiveExportButtons chatId={chatId} filters={DEFAULT_ARCHIVE_FILTERS} runtimeBindingId={props.runtimeBindingId} exportApiPath={props.exportApiPath} /> : null}
+        <Tooltip title="Delete archive"><Button aria-label={`Delete the archive of ${displayName}`} danger disabled={!chatId} icon={<Trash2 size={15} />} loading={deleting} size="small" type="text" onClick={deleteArchive} /></Tooltip>
+      </Space>}
+    />
   );
-}
-
-function archiveChatCategoryLabel(entry: ArchiveChatEntry): string {
-  return entry.kind === 'Private chat' ? 'Private Messages' : 'Groups & Communities';
 }
 
 function deleteArchiveConfirmationText(entry: ArchiveChatEntry, displayName: string): string {
   const suffix = entry.kind === 'Private chat'
-    ? 'This does not delete messages from WhatsApp.'
-    : 'This does not delete the WhatsApp group.';
-  return `Delete archived messages and media for ${displayName}? ${suffix}`;
-}
-
-function archiveChatFields(entry: ArchiveChatEntry): Array<{ label: string; value: ReactNode }> {
-  const chat = entry.chat;
-  const entries: Array<[string, unknown]> = [
-    ['Chat ID', entry.chatId],
-    ['Archived Messages', chat.archivedMessageCount ?? chat.messageCount],
-    ['Ledger Messages', chat.ledgerMessageCount],
-    ['First Message', chat.firstMessageAt],
-    ['Last Message', chat.lastMessageAt],
-    ['Retired', chat.retired === true ? 'Yes' : 'No'],
-    ['Context', chat.context],
-    ['Group ID', chat.groupId],
-    ['Inventory Section', entry.kind],
-    ['Scopes', entry.scopes.join(', ')]
-  ];
-  return entries
-    .filter(([, value]) => value !== undefined && value !== null && value !== '')
-    .map(([label, value]) => ({ label, value: formatCell(value) }));
+    ? 'Nothing is deleted from WhatsApp.'
+    : 'The WhatsApp group itself is not touched.';
+  return `The archived messages and media of ${displayName} are deleted from the bot's archive. ${suffix}`;
 }
 
 function ArchiveExportButtons(props: {
@@ -1316,24 +748,22 @@ function ArchiveExportButtons(props: {
   });
   return (
     <>
-      <Button
+      <Tooltip title="Open as a web page"><Button
         aria-label="Open rich HTML archive"
         size="small"
         type="text"
         href={richHtmlUrl}
         target="_blank"
         rel="noopener noreferrer"
-        icon={<Eye size={15} />}
-      >
-        Open rich HTML
-      </Button>
-      <Button
+        icon={<ExternalLink size={15} />}
+      /></Tooltip>
+      <Tooltip title="Download"><Button
         aria-label="Download chat archive"
         size="small"
         type="text"
         icon={<Download size={15} />}
         onClick={() => setOpen(true)}
-      />
+      /></Tooltip>
       <Modal
         title="Download chat archive"
         open={open}
@@ -1405,19 +835,23 @@ function archiveExportOverflowStrategy(mode: ChatArchiveDownloadMode): 'reject' 
   return 'reject';
 }
 
-function ArchivePolicy(props: { policy: unknown; runtimeBindingId: string; onChanged: () => void }): ReactElement {
+function ArchivePolicy(props: { policy: unknown; runtimeBindingId: string; onChanged: () => void; scopes: Array<{ value: string; label: string }> }): ReactElement {
   const { message } = App.useApp();
   const record = asRecord(props.policy);
+  const scopeIds = asArray(record.scopeIds).map(String);
+  const scopeOptions = [...props.scopes, ...scopeIds.filter(id => !props.scopes.some(scope => scope.value === id)).map(id => ({ value: id, label: 'A shared setting that no longer exists' }))];
   return (
-    <Card>
+    <Section title="What the bot keeps" description="Which conversations the archive stores, who can read them, and for how long. Changes save straight away.">
       <Form
         layout="vertical"
+        component="div"
+        className="settings-form archive-policy-form"
         initialValues={{
           archiveAllManagedGroups: record.archiveAllManagedGroups !== false,
           archivePrivateChats: record.archivePrivateChats !== false,
           communityMemberAccess: record.communityMemberAccess !== false,
           retentionDays: typeof record.retentionDays === 'number' ? record.retentionDays : null,
-          scopeIds: asArray(record.scopeIds).map(String)
+          scopeIds
         }}
         onValuesChange={async (_changed, values) => {
           try {
@@ -1434,142 +868,36 @@ function ArchivePolicy(props: { policy: unknown; runtimeBindingId: string; onCha
                 runtimeBindingId: props.runtimeBindingId
               }
             });
+            message.success('Archive settings saved.');
             props.onChanged();
           } catch (error) {
             message.error(errorMessage(error));
           }
         }}
       >
-        <Form.Item
-          name="archiveAllManagedGroups"
-          label="Turn on chat archiving for all group scopes"
-          valuePropName="checked"
-          extra="When enabled, every enrolled managed group is archived even if its scope is turned off below."
-        >
+        <Form.Item className="schema-form-item schema-form-item-inline" name="archiveAllManagedGroups" label="Archive every managed group" valuePropName="checked"
+          extra="Keeps messages from every group the bot manages, even when a shared setting has archiving turned off.">
           <Switch />
         </Form.Item>
-        <Form.Item
-          name="archivePrivateChats"
-          label="Turn on chat archiving for private chats"
-          valuePropName="checked"
-          extra="When enabled, both sides of private conversations are archived. Command capture still follows its separate include flag."
-        >
+        <Form.Item className="schema-form-item schema-form-item-inline" name="archivePrivateChats" label="Archive private chats" valuePropName="checked"
+          extra="Keeps both sides of private conversations with the bot. Commands follow their own setting.">
           <Switch />
         </Form.Item>
-        <Form.Item
-          name="communityMemberAccess"
-          label="Turn on community member access for all managed community scopes"
-          valuePropName="checked"
-          extra="When enabled, community members can read child-group archives even if that access is turned off in an individual scope."
-        >
+        <Form.Item className="schema-form-item schema-form-item-inline" name="communityMemberAccess" label="Let community members read their groups" valuePropName="checked"
+          extra="Community members can read the archives of the community's groups, even where a shared setting turns this off.">
           <Switch />
         </Form.Item>
-        <Form.Item
-          name="retentionDays"
-          label="Retention days"
-          extra="Leave blank for indefinite message/search retention. Large media keeps the separate bulky-media retention rule."
-        >
-          <InputNumber min={1} max={3650} addonAfter="days" />
+        <Form.Item className="schema-form-item schema-form-item-inline" name="retentionDays" label="Keep messages for"
+          extra="Leave empty to keep messages forever. Large media follows its own, shorter rule.">
+          <InputNumber min={1} max={3650} addonAfter="days" placeholder="Forever" />
         </Form.Item>
-        <Form.Item name="scopeIds" label="Manual scope IDs"><StringListInput tokenSeparators={[',', '\n']} /></Form.Item>
+        <Form.Item className="schema-form-item schema-form-item-inline" name="scopeIds" label="Also archive these shared settings"
+          extra="Groups in these shared settings are archived even when the switches above are off.">
+          <Select mode="multiple" allowClear placeholder="None" options={scopeOptions} optionFilterProp="label" />
+        </Form.Item>
       </Form>
-    </Card>
+    </Section>
   );
-}
-
-function MessageMediaLinks(props: { message: unknown | null; runtimeBindingId: string }): ReactElement | null {
-  const record = asRecord(props.message);
-  const mediaRows = archiveMessageMedia(record);
-  if (!mediaRows.length) return null;
-  return (
-    <Card title="Media">
-      <ArchiveMessageMediaMetadata media={mediaRows} runtimeBindingId={props.runtimeBindingId} />
-    </Card>
-  );
-}
-
-function ArchiveMessageMediaMetadata(props: {
-  media: Record<string, unknown>[];
-  runtimeBindingId: string;
-  compact?: boolean;
-}): ReactElement {
-  return (
-    <Space direction="vertical" size="small" className="full-width archive-message-media-list">
-      {props.media.map((media, index) => {
-        const mediaId = stringValue(media.mediaId ?? media.id);
-        const filename = stringValue(media.filename ?? media.name ?? mediaId, `Attachment ${index + 1}`);
-        const mimeType = stringValue(media.mimeType, 'unknown type');
-        const sizeBytes = numberOrNull(media.sizeBytes);
-        const hasBinary = media.hasBinary !== false;
-        return (
-          <div className="archive-message-media" key={mediaId || `${filename}-${index}`}>
-            <div className="archive-message-media-label">
-              <Typography.Text>{filename}</Typography.Text>
-              <Typography.Text type="secondary">
-                {[mimeType, sizeBytes === null ? '' : formatArchiveBytes(sizeBytes)].filter(Boolean).join(' · ')}
-                {media.expiresAt ? ` · retained until ${formatCell(media.expiresAt)}` : ''}
-              </Typography.Text>
-            </div>
-            {hasBinary && mediaId ? (
-              <Button
-                size={props.compact ? 'small' : 'middle'}
-                href={withQueryParams(`/api/v1/chat/archive/media/${encodeURIComponent(mediaId)}/download`, {
-                  runtimeBindingId: props.runtimeBindingId
-                })}
-                icon={<Download size={15} />}
-              >
-                Download
-              </Button>
-            ) : (
-              <Tag>Metadata only</Tag>
-            )}
-          </div>
-        );
-      })}
-    </Space>
-  );
-}
-
-function archiveMessageMedia(message: Record<string, unknown>): Record<string, unknown>[] {
-  return [
-    ...asArray(message.media),
-    ...asArray(message.mediaItems),
-    ...(message.mediaId ? [{ mediaId: message.mediaId, filename: message.mediaFilename }] : [])
-  ].map(asRecord);
-}
-
-function chronologicalArchiveMessages(items: unknown[]): Record<string, unknown>[] {
-  return items.map(asRecord).sort((left, right) => {
-    const timestampOrder = archiveTimestamp(left.timestamp) - archiveTimestamp(right.timestamp);
-    if (timestampOrder !== 0) {
-      return timestampOrder;
-    }
-    return archiveMessageKey(left, 0).localeCompare(archiveMessageKey(right, 0));
-  });
-}
-
-function archiveTimestamp(value: unknown): number {
-  const timestamp = Date.parse(stringValue(value));
-  return Number.isFinite(timestamp) ? timestamp : 0;
-}
-
-function archiveMessageKey(message: unknown, index: number): string {
-  const record = asRecord(message);
-  return stringValue(
-    record.searchDocumentId ?? record.waMessageId ?? record.waMsgId,
-    `${stringValue(record.timestamp)}-${index}`
-  );
-}
-
-function formatArchiveBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
-}
-
-function numberOrNull(value: unknown): number | null {
-  const number = typeof value === 'number' ? value : Number(value);
-  return Number.isFinite(number) ? number : null;
 }
 
 function archiveCursorStack(value: unknown): string[] {
@@ -1581,6 +909,3 @@ function locationStateRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
-function archiveTabKey(value: string): ArchiveTab {
-  return value === 'transcript' || value === 'policy' ? value : 'conversations';
-}

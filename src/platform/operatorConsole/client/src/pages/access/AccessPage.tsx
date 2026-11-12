@@ -1,19 +1,36 @@
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Card, Checkbox, Empty, Form, Input, Select, Space, Spin, Tabs, Typography } from 'antd';
-import { RefreshCw } from 'lucide-react';
+import { Alert, AutoComplete, Avatar, Button, Form, Input, Select, Skeleton, Space, Switch, Typography } from 'antd';
+import { KeyRound, RefreshCw, Search, ShieldCheck, UserRound, Users } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
 import { ApiError, errorMessage, runOperatorAction, withQueryParams } from '../../api/client';
 import { ActionResultDrawer } from '../../components/ActionResultDrawer';
 import { AsyncBoundary } from '../../components/AsyncState';
-import { ResourceList } from '../../components/ResourceList';
-import { asArray, asRecord, displayNameForRecord, readableDisplayNameForRecord, rowKey, searchableText, stringValue, type JsonRecord } from '../../components/value';
+import {
+  DetailBody, DetailHeader, EmptyState, EntityRow, FactList, FilterBar, RailHeader, RailList, RowIcon, Section, SettingRow, SettingsSection,
+  SplitWorkspace, StatusLabel, formatWhen, useIsPhone
+} from '../../components/modern';
+import { asArray, asRecord, displayNameForRecord, readableDisplayNameForRecord, rowKey, stringValue, type JsonRecord } from '../../components/value';
+
+type RunAction = ReturnType<typeof useOperatorActionRunner>['runAction'];
+type ScopeOption = { value: string; label: string };
+
+const KNOWN_TYPE_LABELS: Record<string, string> = { bot_admin: 'Bot administrator', bot_group: 'Group', bot_contact: 'Contact' };
+const ACCESS_PLANE_LABELS: Record<string, string> = { bot_admin: 'Bot administrator', group_admin: 'Group administrator', group_member: 'Group member' };
+const FILTERS = [
+  { value: 'all', label: 'Everyone' },
+  { value: 'roles', label: 'Has a role' },
+  { value: 'subowners', label: 'Subowners' },
+  { value: 'admins', label: 'Administrators' }
+];
 
 export function AccessPage(props: RoutedPageProps): ReactElement {
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
   const permissions = useOptionalPageData<Record<string, unknown>>(runtimeBindingId ? withQueryParams(props.page.apiPath, { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
+  const scopes = useOptionalPageData<unknown[]>(runtimeBindingId ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
   const workflow = useAccessWorkflowData(props.refreshKey, props.onAuthLost, runtimeBindingId);
   const rerender = useCallback(() => {
     permissions.reload();
@@ -22,58 +39,227 @@ export function AccessPage(props: RoutedPageProps): ReactElement {
   const actions = useOperatorActionRunner(rerender, runtimeBindingId);
 
   if (!runtimeBindingId) {
-    return <Alert type="info" showIcon message="Select a bot in the header to manage access and permissions." />;
+    return <Alert type="info" showIcon message="Choose a bot at the top of the page to manage who can use it." />;
   }
+  const scopeOptions: ScopeOption[] = asArray(scopes.data).map(asRecord).map(scope => ({ value: stringValue(scope.id), label: stringValue(scope.name, 'Unnamed shared setting') }));
 
   return (
     <>
       <AsyncBoundary state={permissions}>
-        {(data) => {
-          const roles = roleNames(data, workflow.inventory);
-          return (
-            <Tabs
-              items={[
-                {
-                  key: 'known-accounts',
-                  label: 'Effective access',
-                  children: (
-                    <AccessWorkflowFrame workflow={workflow}>
-                      <KnownAccountsPanel inventory={workflow.inventory} roles={roles} runAction={actions.runAction} />
-                    </AccessWorkflowFrame>
-                  )
-                },
-                {
-                  key: 'subowners',
-                  label: 'Subowners',
-                  children: (
-                    <AccessWorkflowFrame workflow={workflow}>
-                      <SubownerPanel
-                        rows={workflow.subowners}
-                        auditRows={workflow.subownerAudit}
-                        inventory={workflow.inventory}
-                        runAction={actions.runAction}
-                      />
-                    </AccessWorkflowFrame>
-                  )
-                },
-                {
-                  key: 'tools',
-                  label: 'Permission Tools',
-                  children: <PermissionToolsPanel roles={roles} runAction={actions.runAction} />
-                },
-                {
-                  key: 'inventory',
-                  label: 'Inventory',
-                  children: <InventoryTabs data={data} inventory={workflow.inventory} />
-                }
-              ]}
-            />
-          );
-        }}
+        {(data) => <>
+          {workflow.error ? <Alert type="error" showIcon message="People and access could not be loaded" description={workflow.error} className="access-error" /> : null}
+          <AccessWorkspace data={data} workflow={workflow} scopes={scopeOptions} runAction={actions.runAction} />
+        </>}
       </AsyncBoundary>
       <ActionResultDrawer result={actions.result} onClose={() => actions.setResult(null)} />
     </>
   );
+}
+
+function AccessWorkspace(props: { data: Record<string, unknown>; workflow: ReturnType<typeof useAccessWorkflowData>; scopes: ScopeOption[]; runAction: RunAction }): ReactElement {
+  const phone = useIsPhone();
+  const [params, setParams] = useSearchParams();
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState('all');
+  const rows = asArray(props.workflow.inventory.rows).map(asRecord);
+  const roles = roleNames(props.data, props.workflow.inventory);
+  const subownerIds = useMemo(() => new Set(props.workflow.subowners.map(row => accountIdentityId(asRecord(row))).filter(Boolean)), [props.workflow.subowners]);
+  const subownerWids = useMemo(() => new Set(props.workflow.subowners.map(row => accountWid(asRecord(row))).filter(Boolean)), [props.workflow.subowners]);
+  const isSubowner = (row: JsonRecord) => Boolean((accountIdentityId(row) && subownerIds.has(accountIdentityId(row))) || (accountWid(row) && subownerWids.has(accountWid(row))));
+  const visible = rows.filter(row => {
+    if (filter === 'roles' && !asArray(row.scopesAndRoles).map(asRecord).some(scope => stringValue(scope.roleName) && scope.roleName !== 'none')) return false;
+    if (filter === 'subowners' && !isSubowner(row)) return false;
+    if (filter === 'admins' && !['bot_admin', 'group_admin'].includes(stringValue(row.accessPlane)) && row.knownType !== 'bot_admin') return false;
+    return accountMatchesFilter(row, query);
+  }).sort((left, right) => accountDisplayLabel(left).localeCompare(accountDisplayLabel(right)));
+  const selectedKey = params.get('person');
+  const selected = rows.find(row => personKey(row) === selectedKey);
+  const select = (key: string | null) => {
+    const next = new URLSearchParams(params);
+    if (key) next.set('person', key); else next.delete('person');
+    setParams(next);
+  };
+  return <div className="m-page access-page">
+    <SplitWorkspace
+      className="access-split"
+      railWidth={360}
+      hasDetail={Boolean(phone && selected)}
+      rail={<>
+        <RailHeader title="People" actions={<Button type="text" icon={<RefreshCw size={16} />} aria-label="Refresh contacts and group members" title="Refresh contacts and group members"
+          onClick={() => void props.runAction<JsonRecord>({ actionId: 'account.refreshKnownAccounts', successMessage: 'Contacts and group members refreshed.' })} />}>
+          <FilterBar query={query} onQuery={setQuery} placeholder="Find a person"
+            primary={<Select size="small" value={filter} onChange={setFilter} options={FILTERS} aria-label="Show" className="access-filter" />} />
+        </RailHeader>
+        <RailList label="People">
+          {props.workflow.inventoryLoading && !rows.length ? <div className="access-loading"><Skeleton active avatar paragraph={{ rows: 1 }} /><Skeleton active avatar paragraph={{ rows: 1 }} /><Skeleton active avatar paragraph={{ rows: 1 }} />
+            <Typography.Text type="secondary">Collecting contacts and group members. This can take up to a minute.</Typography.Text></div>
+          : visible.length ? visible.map((row, index) => {
+            const key = personKey(row);
+            const roleCount = asArray(row.scopesAndRoles).map(asRecord).filter(scope => stringValue(scope.roleName) && scope.roleName !== 'none').length;
+            return <EntityRow key={key || rowKey(row, index)} selected={Boolean(selected && key === personKey(selected))} onClick={() => select(key)}
+              leading={<Avatar icon={<UserRound size={16} />}>{initials(accountDisplayLabel(row))}</Avatar>}
+              title={accountDisplayLabel(row)}
+              subtitle={[phoneLabel(row.phoneNumber) !== accountDisplayLabel(row) ? phoneLabel(row.phoneNumber) : '', accessLabel(row), roleCount ? `${roleCount} ${roleCount === 1 ? 'role' : 'roles'}` : ''].filter(Boolean).join(' · ')}
+              meta={isSubowner(row) ? <StatusLabel tone="info">Subowner</StatusLabel> : null} />;
+          }) : <EmptyState compact icon={<Search size={22} />} title="Nobody matches" description="Contacts and group members appear here after the bot syncs them." />}
+        </RailList>
+      </>}
+      detail={selected ? <PersonDetail key={personKey(selected)} row={selected} roles={roles} scopes={props.scopes} data={props.data}
+        subowner={isSubowner(selected)} runAction={props.runAction} onBack={phone ? () => select(null) : undefined} />
+        : props.workflow.loading ? <Skeleton active paragraph={{ rows: 6 }} className="access-overview-loading" />
+        : <AccessOverview data={props.data} subowners={props.workflow.subowners} subownerChanges={props.workflow.subownerAudit} roles={roles} />}
+    />
+  </div>;
+}
+
+function AccessOverview(props: { data: Record<string, unknown>; subowners: unknown[]; subownerChanges: unknown[]; roles: string[] }): ReactElement {
+  const assignments = asArray(props.data.assignments).map(asRecord);
+  const overrides = asArray(props.data.overrides).map(asRecord);
+  return <>
+    <DetailHeader leading={<RowIcon><ShieldCheck size={18} /></RowIcon>} title="Bot access" subtitle="Who can manage the bot, and what they may do in each shared setting." />
+    <DetailBody>
+      <Section title="Subowners" description="People who can manage this bot like an owner. Make someone a subowner from their page.">
+        {props.subowners.length ? <div className="m-list">{props.subowners.map((row, index) => {
+          const record = asRecord(row);
+          return <EntityRow key={rowKey(record, index)} leading={<Avatar icon={<UserRound size={16} />}>{initials(accountDisplayLabel(record))}</Avatar>}
+            title={accountDisplayLabel(record)} subtitle={record.createdAt ? `Since ${formatWhen(stringValue(record.createdAt))}` : undefined} />;
+        })}</div> : <EmptyState compact icon={<Users size={20} />} title="No subowners" />}
+      </Section>
+      <Section title="Roles" description={`${assignments.length} ${assignments.length === 1 ? 'person has' : 'people have'} a role and ${overrides.length} ${overrides.length === 1 ? 'exception is' : 'exceptions are'} set. Pick a person to change theirs.`}>
+        {props.roles.length ? <div className="access-role-chips">{props.roles.map(role => {
+          const count = assignments.filter(row => stringValue(row.roleName ?? asRecord(row.role).name) === role).length;
+          return <span key={role} className="m-chip">{role}{count ? ` · ${count}` : ''}</span>;
+        })}</div> : <Typography.Text type="secondary">No roles are defined.</Typography.Text>}
+      </Section>
+      {props.subownerChanges.length ? <Section title="Recent subowner changes">
+        <div className="m-list">{props.subownerChanges.slice(0, 8).map((row, index) => {
+          const record = asRecord(row);
+          const granted = stringValue(record.action).includes('grant');
+          return <EntityRow key={rowKey(record, index)} leading={<RowIcon tone={granted ? 'ok' : 'warning'}><KeyRound size={16} /></RowIcon>}
+            title={`${granted ? 'Made subowner' : 'No longer subowner'}: ${stringValue(record.targetDisplayName ?? record.displayName, phoneLabel(stringValue(record.targetWid).split('@')[0]) ?? 'someone')}`}
+            meta={record.createdAt ? formatWhen(stringValue(record.createdAt)) : null} />;
+        })}</div>
+      </Section> : null}
+    </DetailBody>
+  </>;
+}
+
+function PersonDetail(props: {
+  row: JsonRecord;
+  roles: string[];
+  scopes: ScopeOption[];
+  data: Record<string, unknown>;
+  subowner: boolean;
+  runAction: RunAction;
+  onBack?: (() => void) | undefined;
+}): ReactElement {
+  const wid = accountWid(props.row);
+  const name = accountDisplayLabel(props.row);
+  const scopeRoles = asArray(props.row.scopesAndRoles).map(asRecord);
+  const personOverrides = asArray(props.data.overrides).map(asRecord).filter(row => [row.targetWid, row.principalWid, row.wid].map(String).includes(wid));
+  const permissionOptions = useMemo(() => permissionNames(props.data).map(value => ({ value })), [props.data]);
+  const [roleForm] = Form.useForm();
+  const [overrideForm] = Form.useForm();
+  const [checkForm] = Form.useForm();
+  const confirmFor = (title: string, content: string) => ({ confirm: true, confirmTitle: title, confirmContent: content });
+  const scopeLabel = (id: unknown) => props.scopes.find(scope => scope.value === id)?.label ?? (id ? 'A shared setting' : 'Everywhere');
+  const setScopedRole = (scopeId: string, roleName: string) => void props.runAction({
+    actionId: 'account.setScopedRole', body: { wid, scopeId, roleName, confirm: true },
+    ...confirmFor(`Change ${name}'s role?`, `${name} becomes ${roleName === 'none' ? 'a person without a role' : roleName} in ${scopeLabel(scopeId)}.`), successMessage: 'Role saved.'
+  });
+  const grantRole = async (actionId: 'permission.grant' | 'permission.revoke') => {
+    const values = await roleForm.validateFields();
+    await props.runAction({ actionId, body: compactBody({ targetWid: wid, roleName: values.roleName, scopeId: values.scopeId }),
+      ...confirmFor(actionId === 'permission.grant' ? 'Give this role?' : 'Take this role away?', `${name}: ${values.roleName} in ${scopeLabel(values.scopeId)}.`),
+      successMessage: actionId === 'permission.grant' ? 'Role given.' : 'Role removed.' });
+  };
+  const override = async (actionId: 'permission.allow' | 'permission.deny' | 'permission.clearOverride') => {
+    const values = await overrideForm.validateFields();
+    const verb = actionId === 'permission.allow' ? 'Always allow' : actionId === 'permission.deny' ? 'Never allow' : 'Remove the exception for';
+    await props.runAction({ actionId, body: compactBody({ targetWid: wid, action: values.action, scopeId: values.scopeId, reason: values.reason }),
+      ...confirmFor(`${verb} “${values.action}”?`, `For ${name} in ${scopeLabel(values.scopeId)}.`), successMessage: 'Exception saved.' });
+  };
+  const check = async (actionId: 'permission.effective' | 'permission.whoCan' | 'permission.why' | 'permission.simulate') => {
+    const values = compactBody(checkForm.getFieldsValue());
+    if (actionId !== 'permission.effective' && !values.action) {
+      await checkForm.validateFields(['action']);
+      return;
+    }
+    const body = actionId === 'permission.effective' ? compactBody({ targetWid: wid, scopeId: values.scopeId })
+      : actionId === 'permission.whoCan' ? compactBody({ action: values.action, scopeId: values.scopeId })
+      : compactBody({ actorWid: wid, action: values.action, scopeId: values.scopeId });
+    await props.runAction({ actionId, body, successMessage: 'Checked.' });
+  };
+  const toggleSubowner = (next: boolean) => void props.runAction({
+    actionId: next ? 'subowner.grant' : 'subowner.revoke', body: { targetWids: [wid] },
+    ...confirmFor(next ? `Make ${name} a subowner?` : `Stop ${name} being a subowner?`, next ? 'Subowners can manage this bot like an owner.' : `${name} keeps any roles given below.`),
+    successMessage: next ? 'Subowner added.' : 'Subowner removed.'
+  });
+  const canBeSubowner = isSubownerTargetWid(wid);
+  return <>
+    <DetailHeader onBack={props.onBack} backLabel="Back to people" leading={<Avatar size={40} icon={<UserRound size={18} />}>{initials(name)}</Avatar>}
+      title={name} subtitle={<>{accessLabel(props.row) ? <span>{accessLabel(props.row)}</span> : null}{props.subowner ? <StatusLabel tone="info">Subowner</StatusLabel> : null}</>} />
+    <DetailBody>
+      <Section>
+        <FactList facts={[
+          { label: 'Phone', value: phoneLabel(props.row.phoneNumber) },
+          { label: 'Known as', value: KNOWN_TYPE_LABELS[stringValue(props.row.knownType)] ?? (props.row.knownType ? sentence(stringValue(props.row.knownType)) : null) },
+          { label: 'Access comes from', value: ACCESS_PLANE_LABELS[stringValue(props.row.accessPlane)] ?? (props.row.accessPlane ? sentence(stringValue(props.row.accessPlane)) : 'Contacts and group membership') },
+          { label: 'WhatsApp ID', value: null, copy: stringValue(props.row.wid) || undefined, technical: true },
+          { label: 'Linked ID', value: null, copy: stringValue(props.row.lid) || undefined, technical: true },
+          { label: 'Identity', value: null, copy: accountIdentityId(props.row) || undefined, technical: true }
+        ]} />
+      </Section>
+      <SettingsSection title="Managing the bot" description="Access from contacts, ownership and group roles is worked out automatically. Grant extra access here.">
+        <SettingRow label="Subowner" help={canBeSubowner ? 'Can manage this bot like an owner.' : 'Only people can be subowners.'}>
+          <Switch checked={props.subowner} disabled={!canBeSubowner} onChange={toggleSubowner} aria-label="Subowner" />
+        </SettingRow>
+      </SettingsSection>
+      <Section title="Roles in shared settings" description="What this person may do in each shared setting they belong to.">
+        {scopeRoles.length ? <div className="m-list">{scopeRoles.map((scope, index) => <EntityRow key={`${stringValue(scope.scopeId, String(index))}:${stringValue(scope.roleName)}`}
+          leading={<RowIcon><Users size={16} /></RowIcon>} title={stringValue(scope.scopeName, scopeLabel(scope.scopeId))}
+          trailing={<Select size="small" disabled={!wid || !props.roles.length} value={stringValue(scope.roleName, 'none')} style={{ minWidth: 160 }} aria-label={`Role in ${stringValue(scope.scopeName, 'shared setting')}`}
+            options={[{ value: 'none', label: 'No role' }, ...props.roles.map(role => ({ value: role, label: role }))]} onChange={(roleName) => setScopedRole(stringValue(scope.scopeId), roleName)} />} />)}</div>
+          : <Typography.Text type="secondary">Not part of any shared setting yet.</Typography.Text>}
+        <Form form={roleForm} layout="inline" className="access-inline-form" initialValues={{ roleName: props.roles[0] }}>
+          <Form.Item name="roleName" rules={[{ required: true, message: 'Choose a role' }]}><Select showSearch placeholder="Role" options={props.roles.map(role => ({ value: role, label: role }))} style={{ minWidth: 150 }} aria-label="Role" /></Form.Item>
+          <Form.Item name="scopeId"><Select allowClear placeholder="Everywhere" options={props.scopes} style={{ minWidth: 190 }} aria-label="Shared setting" /></Form.Item>
+          <Space size={6}><Button onClick={() => void grantRole('permission.grant')}>Give role</Button><Button danger onClick={() => void grantRole('permission.revoke')}>Take away</Button></Space>
+        </Form>
+      </Section>
+      <Section title="Exceptions" description="Always allow or never allow one permission, whatever their role says.">
+        {personOverrides.length ? <div className="m-list">{personOverrides.map((row, index) => {
+          const allow = String(row.effect ?? row.mode ?? row.allow).toLowerCase();
+          const allowed = allow === 'allow' || allow === 'true';
+          return <EntityRow key={rowKey(row, index)} leading={<RowIcon tone={allowed ? 'ok' : 'critical'}><KeyRound size={16} /></RowIcon>}
+            title={stringValue(row.action ?? row.permission, 'Permission')} subtitle={[scopeLabel(row.scopeId), stringValue(row.reason)].filter(Boolean).join(' · ')}
+            meta={<StatusLabel tone={allowed ? 'ok' : 'critical'}>{allowed ? 'Always allowed' : 'Never allowed'}</StatusLabel>} />;
+        })}</div> : null}
+        <Form form={overrideForm} layout="vertical" className="access-override-form">
+          <div className="access-form-grid">
+            <Form.Item name="action" label="Permission" rules={[{ required: true, message: 'Name a permission' }]}><AutoComplete options={permissionOptions} filterOption placeholder="For example plugin.configure" /></Form.Item>
+            <Form.Item name="scopeId" label="Where"><Select allowClear placeholder="Everywhere" options={props.scopes} /></Form.Item>
+            <Form.Item name="reason" label="Why (optional)"><Input /></Form.Item>
+          </div>
+          <Space wrap><Button onClick={() => void override('permission.allow')}>Always allow</Button><Button danger onClick={() => void override('permission.deny')}>Never allow</Button><Button type="text" onClick={() => void override('permission.clearOverride')}>Remove exception</Button></Space>
+        </Form>
+      </Section>
+      <Section title="Check access" description="See what this person may do, and why.">
+        <Form form={checkForm} layout="vertical">
+          <div className="access-form-grid">
+            <Form.Item name="action" label="Permission"><AutoComplete options={permissionOptions} filterOption placeholder="Optional for “What can they do”" /></Form.Item>
+            <Form.Item name="scopeId" label="Where"><Select allowClear placeholder="Everywhere" options={props.scopes} /></Form.Item>
+          </div>
+          <Space wrap>
+            <Button type="primary" onClick={() => void check('permission.effective')}>What can they do?</Button>
+            <Button onClick={() => void check('permission.why')}>Why?</Button>
+            <Button onClick={() => void check('permission.simulate')}>Try it</Button>
+            <Button type="text" onClick={() => void check('permission.whoCan')}>Who else can?</Button>
+          </Space>
+        </Form>
+      </Section>
+    </DetailBody>
+  </>;
 }
 
 function useAccessWorkflowData(refreshKey: number, onAuthLost: () => void, runtimeBindingId: string | undefined): {
@@ -81,6 +267,7 @@ function useAccessWorkflowData(refreshKey: number, onAuthLost: () => void, runti
   subowners: unknown[];
   subownerAudit: unknown[];
   loading: boolean;
+  inventoryLoading: boolean;
   error: string;
   reload: () => void;
 } {
@@ -88,6 +275,7 @@ function useAccessWorkflowData(refreshKey: number, onAuthLost: () => void, runti
   const [subowners, setSubowners] = useState<unknown[]>([]);
   const [subownerAudit, setSubownerAudit] = useState<unknown[]>([]);
   const [loading, setLoading] = useState(true);
+  const [inventoryLoading, setInventoryLoading] = useState(true);
   const [error, setError] = useState('');
   const [localRefresh, setLocalRefresh] = useState(0);
   const reload = useCallback(() => setLocalRefresh((value) => value + 1), []);
@@ -98,287 +286,62 @@ function useAccessWorkflowData(refreshKey: number, onAuthLost: () => void, runti
       setSubowners([]);
       setSubownerAudit([]);
       setLoading(false);
+      setInventoryLoading(false);
       setError('');
       return;
     }
     let cancelled = false;
     setLoading(true);
+    setInventoryLoading(true);
     setError('');
+    const fail = (nextError: unknown) => {
+      if (nextError instanceof ApiError && nextError.status === 401) {
+        onAuthLost();
+        return;
+      }
+      if (!cancelled) setError(errorMessage(nextError));
+    };
+    // Subowners are quick; the people inventory reads every contact and group member and can take a while.
     void Promise.all([
       runOperatorAction<unknown[]>('subowner.list', { runtimeBindingId }),
-      runOperatorAction<unknown[]>('subowner.audit', { limit: 20, runtimeBindingId }),
-      runOperatorAction<JsonRecord>('account.list', { runtimeBindingId })
+      runOperatorAction<unknown[]>('subowner.audit', { limit: 20, runtimeBindingId })
     ])
-      .then(([nextSubowners, nextAudit, nextInventory]) => {
+      .then(([nextSubowners, nextAudit]) => {
         if (cancelled) return;
         setSubowners(asArray(nextSubowners));
         setSubownerAudit(asArray(nextAudit));
-        setInventory(asRecord(nextInventory));
       })
-      .catch((nextError) => {
-        if (nextError instanceof ApiError && nextError.status === 401) {
-          onAuthLost();
-          return;
-        }
-        if (!cancelled) setError(errorMessage(nextError));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+      .catch(fail)
+      .finally(() => { if (!cancelled) setLoading(false); });
+    void runOperatorAction<JsonRecord>('account.list', { runtimeBindingId })
+      .then((nextInventory) => { if (!cancelled) setInventory(asRecord(nextInventory)); })
+      .catch(fail)
+      .finally(() => { if (!cancelled) setInventoryLoading(false); });
 
     return () => {
       cancelled = true;
     };
   }, [refreshKey, localRefresh, onAuthLost, runtimeBindingId]);
 
-  return { inventory, subowners, subownerAudit, loading, error, reload };
-}
-
-function AccessWorkflowFrame(props: { workflow: ReturnType<typeof useAccessWorkflowData>; children: ReactElement }): ReactElement {
-  if (props.workflow.loading && !Object.keys(props.workflow.inventory).length) {
-    return <Card><Spin /></Card>;
-  }
-  if (props.workflow.error) {
-    return <Alert type="error" showIcon message="Unable to load access workflow data" description={props.workflow.error} />;
-  }
-  return props.children;
-}
-
-function SubownerPanel(props: {
-  rows: unknown[];
-  auditRows: unknown[];
-  inventory: JsonRecord;
-  runAction: ReturnType<typeof useOperatorActionRunner>['runAction'];
-}): ReactElement {
-  const accounts = asArray(props.inventory.rows).map(asRecord).filter((account) => isSubownerTargetWid(accountWid(account)));
-  const [filter, setFilter] = useState('');
-  const [selectedWids, setSelectedWids] = useState<string[]>([]);
-  const activeSubownerIdentityIds = useMemo(() => new Set(
-    props.rows.map((row) => accountIdentityId(asRecord(row))).filter(Boolean)
-  ), [props.rows]);
-  const filteredAccounts = accounts.filter((account) => accountMatchesFilter(account, filter));
-
-  const toggle = (wid: string, checked: boolean) => {
-    setSelectedWids((current) => checked ? uniqueStrings([...current, wid]) : current.filter((value) => value !== wid));
-  };
-  const run = async (actionId: 'subowner.grant' | 'subowner.revoke') => {
-    if (!selectedWids.length) return;
-    const verb = actionId === 'subowner.grant' ? 'Make' : 'Revoke';
-    const result = await props.runAction<JsonRecord>({
-      actionId,
-      body: { targetWids: selectedWids },
-      confirm: true,
-      confirmTitle: `${verb} subowner`,
-      confirmContent: `${verb} ${selectedWids.length} selected account${selectedWids.length === 1 ? '' : 's'}?`,
-      successMessage: `${verb} subowner completed.`
-    });
-    if (result) setSelectedWids([]);
-  };
-
-  return (
-    <div className="page-stack">
-      <div className="page-grid two-column access-summary-grid">
-        <Card title="Active Subowners"><ResourceList rows={props.rows} preferredColumns={['displayName', 'wid', 'lid', 'createdAt']} /></Card>
-        <Card title="Recent Subowner Audit"><ResourceList rows={props.auditRows} preferredColumns={['action', 'targetWid', 'actorWid', 'createdAt']} /></Card>
-      </div>
-      <Card title="Account Picker">
-        <Space direction="vertical" size="middle" className="full-width">
-          <Input.Search placeholder="Display name, WID, or LID" value={filter} onChange={(event) => setFilter(event.target.value)} allowClear />
-          <div className="account-picker-list">
-            {filteredAccounts.map((account, index) => {
-              const wid = accountWid(account);
-              const identityId = accountIdentityId(account);
-              const label = accountDisplayLabel(account);
-              const reference = accountReference(account);
-              return (
-                <label className="account-picker-row" key={identityId || wid || rowKey(account, index)}>
-                  <Checkbox disabled={!wid} checked={Boolean(wid && selectedWids.includes(wid))} onChange={(event) => wid ? toggle(wid, event.target.checked) : undefined} />
-                  <span className="account-picker-main">
-                    <Typography.Text strong>{label}</Typography.Text>
-                    {reference && reference !== label ? <Typography.Text type="secondary">{reference}</Typography.Text> : null}
-                  </span>
-                  <Space wrap size={4}>
-                    {account.knownType ? <Typography.Text code>{stringValue(account.knownType)}</Typography.Text> : null}
-                    {account.accessPlane ? <Typography.Text code>{stringValue(account.accessPlane)}</Typography.Text> : null}
-                    {identityId && activeSubownerIdentityIds.has(identityId) ? <Typography.Text type="success">subowner</Typography.Text> : null}
-                  </Space>
-                </label>
-              );
-            })}
-            {!filteredAccounts.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No matching accounts" /> : null}
-          </div>
-          <Space wrap>
-            <Button type="primary" disabled={!selectedWids.length} onClick={() => void run('subowner.grant')}>Make subowner</Button>
-            <Button danger disabled={!selectedWids.length} onClick={() => void run('subowner.revoke')}>Revoke subowner</Button>
-          </Space>
-        </Space>
-      </Card>
-    </div>
-  );
-}
-
-function KnownAccountsPanel(props: { inventory: JsonRecord; roles: string[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction'] }): ReactElement {
-  const rows = asArray(props.inventory.rows).map(asRecord);
-  const knownTypes = stringList(props.inventory.knownTypes);
-  const accessPlanes = stringList(props.inventory.accessPlanes);
-  const [filter, setFilter] = useState('');
-  const normalizedFilter = filter.trim().toLowerCase();
-  const filteredRows = normalizedFilter
-    ? rows.filter((account) => searchableText(account).toLowerCase().includes(normalizedFilter))
-    : rows;
-  const runKnownAccountAction = (actionId: string, body: Record<string, unknown>, label: string) => props.runAction({
-    actionId,
-    body,
-    confirm: true,
-    confirmTitle: `Change ${label}`,
-    confirmContent: `Apply ${label} change for ${stringValue(body.wid, 'this account')}?`,
-    successMessage: `${label} saved.`
-  });
-
-  return (
-    <Card title="Effective access" extra={<Button icon={<RefreshCw size={16} />} onClick={() => void props.runAction<JsonRecord>({ actionId: 'account.refreshKnownAccounts', successMessage: 'Known accounts refreshed.' })}>Refresh contacts & group members</Button>}>
-      <Space direction="vertical" size="middle" className="full-width">
-        <Input.Search placeholder="Search by display name, WID, LID, scope, or role" value={filter} onChange={(event) => setFilter(event.target.value)} allowClear />
-        {filteredRows.length ? (
-          <div className="resource-list known-account-list">
-            {filteredRows.map((row, index) => (
-              <KnownAccountCard
-                key={rowKey(row, index)}
-                row={row}
-                roles={props.roles}
-                knownTypes={knownTypes}
-                accessPlanes={accessPlanes}
-                runKnownAccountAction={runKnownAccountAction}
-              />
-            ))}
-          </div>
-        ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No matching accounts" />}
-      </Space>
-    </Card>
-  );
-}
-
-function KnownAccountCard(props: {
-  row: JsonRecord;
-  roles: string[];
-  knownTypes: string[];
-  accessPlanes: string[];
-  runKnownAccountAction: (actionId: string, body: Record<string, unknown>, label: string) => Promise<unknown>;
-}): ReactElement {
-  const wid = accountWid(props.row);
-  const scopes = asArray(props.row.scopesAndRoles).map(asRecord);
-  return (
-    <article className="resource-list-item known-account-card">
-      <div className="resource-list-heading">
-        <div className="resource-list-title">
-          <Typography.Text strong>{accountDisplayLabel(props.row)}</Typography.Text>
-          <Typography.Text type="secondary">{accountReference(props.row) || 'No account ID'}</Typography.Text>
-        </div>
-        <Space wrap size={4}>
-          {props.row.knownType ? <Typography.Text code>{stringValue(props.row.knownType)}</Typography.Text> : null}
-          {props.row.accessPlane ? <Typography.Text code>{stringValue(props.row.accessPlane)}</Typography.Text> : null}
-        </Space>
-      </div>
-      <Typography.Paragraph type="secondary">Classification and effective access are derived from address-book state, ownership, explicit grants and group roles. Manage manual grants from the contact’s Bot access panel.</Typography.Paragraph>
-      <div className="known-account-scopes">
-        <Typography.Text type="secondary">Scopes & Roles</Typography.Text>
-        {scopes.length ? (
-          <Space direction="vertical" size={8} className="full-width">
-            {scopes.map((scope, index) => (
-              <Space key={`${stringValue(scope.scopeId, String(index))}:${stringValue(scope.roleName)}`} wrap className="known-account-scope-row">
-                <span className="known-account-scope-label">
-                  <Typography.Text>{stringValue(scope.scopeName ?? scope.scopeId, 'Scope')}</Typography.Text>
-                  {scope.scopeName && scope.scopeId ? <Typography.Text type="secondary">{stringValue(scope.scopeId)}</Typography.Text> : null}
-                </span>
-                <Select
-                  disabled={!wid || !props.roles.length}
-                  value={stringValue(scope.roleName, 'none')}
-                  className="known-account-role-select"
-                  options={[{ value: 'none', label: 'none' }, ...props.roles.map((role) => ({ value: role, label: role }))]}
-                  onChange={(roleName) => void props.runKnownAccountAction('account.setScopedRole', { wid, scopeId: stringValue(scope.scopeId), roleName, confirm: true }, 'scoped role')}
-                />
-              </Space>
-            ))}
-          </Space>
-        ) : <Typography.Text type="secondary">None</Typography.Text>}
-      </div>
-    </article>
-  );
-}
-
-function PermissionToolsPanel(props: { roles: string[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction'] }): ReactElement {
-  const [roleForm] = Form.useForm();
-  const [overrideForm] = Form.useForm();
-  const [inspectForm] = Form.useForm();
-  const roleOptions = props.roles.map((role) => ({ value: role, label: role }));
-
-  const runRole = async (actionId: 'permission.grant' | 'permission.revoke') => {
-    const values = await roleForm.validateFields();
-    await props.runAction({ actionId, body: compactBody(values), confirm: true, confirmTitle: actionId === 'permission.grant' ? 'Grant role' : 'Revoke role', confirmContent: `${actionId === 'permission.grant' ? 'Grant' : 'Revoke'} ${values.roleName} for ${values.targetWid}?`, successMessage: 'Permission role action completed.' });
-  };
-  const runOverride = async (actionId: 'permission.allow' | 'permission.deny' | 'permission.clearOverride') => {
-    const values = await overrideForm.validateFields();
-    await props.runAction({ actionId, body: compactBody(values), confirm: true, confirmTitle: actionId.replace('permission.', ''), confirmContent: `Apply ${values.action} override for ${values.targetWid}?`, successMessage: 'Permission override action completed.' });
-  };
-  const runInspect = async (actionId: 'permission.effective' | 'permission.whoCan' | 'permission.why' | 'permission.simulate') => {
-    const values = compactBody(await inspectForm.validateFields());
-    const body = actionId === 'permission.effective'
-      ? compactBody({ targetWid: values.targetWid, scopeId: values.scopeId })
-      : actionId === 'permission.whoCan'
-        ? compactBody({ action: values.action, scopeId: values.scopeId })
-        : values;
-    await props.runAction({ actionId, body, successMessage: 'Permission lookup completed.' });
-  };
-
-  return (
-    <div className="page-grid three-column">
-      <Card title="Roles">
-        <Form layout="vertical" form={roleForm} initialValues={{ roleName: props.roles[0] ?? '' }}>
-          <Form.Item name="targetWid" label="Target WID" rules={[{ required: true }]}><Input placeholder="351...@c.us" /></Form.Item>
-          <Form.Item name="roleName" label="Role" rules={[{ required: true }]}><Select showSearch options={roleOptions} /></Form.Item>
-          <Form.Item name="scopeId" label="Scope ID"><Input placeholder="optional" /></Form.Item>
-          <Space wrap><Button type="primary" onClick={() => void runRole('permission.grant')}>Grant role</Button><Button danger onClick={() => void runRole('permission.revoke')}>Revoke role</Button></Space>
-        </Form>
-      </Card>
-      <Card title="Overrides">
-        <Form layout="vertical" form={overrideForm}>
-          <Form.Item name="targetWid" label="Target WID" rules={[{ required: true }]}><Input /></Form.Item>
-          <Form.Item name="action" label="Permission" rules={[{ required: true }]}><Input placeholder="plugin.configure" /></Form.Item>
-          <Form.Item name="scopeId" label="Scope ID"><Input placeholder="optional" /></Form.Item>
-          <Form.Item name="reason" label="Reason"><Input placeholder="optional" /></Form.Item>
-          <Space wrap><Button type="primary" onClick={() => void runOverride('permission.allow')}>Allow</Button><Button danger onClick={() => void runOverride('permission.deny')}>Deny</Button><Button onClick={() => void runOverride('permission.clearOverride')}>Clear</Button></Space>
-        </Form>
-      </Card>
-      <Card title="Inspect">
-        <Form layout="vertical" form={inspectForm}>
-          <Form.Item name="actorWid" label="Actor WID"><Input /></Form.Item>
-          <Form.Item name="targetWid" label="Target WID"><Input /></Form.Item>
-          <Form.Item name="action" label="Permission"><Input /></Form.Item>
-          <Form.Item name="scopeId" label="Scope ID"><Input /></Form.Item>
-          <Space wrap><Button onClick={() => void runInspect('permission.effective')}>Effective</Button><Button onClick={() => void runInspect('permission.whoCan')}>Who can</Button><Button onClick={() => void runInspect('permission.why')}>Why</Button><Button onClick={() => void runInspect('permission.simulate')}>Simulate</Button></Space>
-        </Form>
-      </Card>
-    </div>
-  );
-}
-
-function InventoryTabs(props: { data: Record<string, unknown>; inventory: JsonRecord }): ReactElement {
-  return (
-    <Tabs items={[
-      { key: 'roles', label: 'Roles', children: <Card><ResourceList rows={asArray(props.data.roles)} /></Card> },
-      { key: 'assignments', label: 'Assignments', children: <Card><ResourceList rows={asArray(props.data.assignments)} /></Card> },
-      { key: 'overrides', label: 'Overrides', children: <Card><ResourceList rows={asArray(props.data.overrides)} /></Card> },
-      { key: 'accounts', label: 'Effective access', children: <Card><ResourceList rows={asArray(props.inventory.rows)} /></Card> }
-    ]} />
-  );
+  return { inventory, subowners, subownerAudit, loading, inventoryLoading, error, reload };
 }
 
 function roleNames(data: Record<string, unknown>, inventory: JsonRecord): string[] {
   return uniqueStrings([...asArray(inventory.roles).map(String), ...asArray(data.roles).map((role) => stringValue(asRecord(role).name)).filter(Boolean)]);
 }
 
+function permissionNames(data: Record<string, unknown>): string[] {
+  const fromRoles = asArray(data.roles).flatMap(role => asArray(asRecord(role).permissions).map(permission => typeof permission === 'string' ? permission : stringValue(asRecord(permission).action ?? asRecord(permission).name)));
+  const fromOverrides = asArray(data.overrides).map(row => stringValue(asRecord(row).action ?? asRecord(row).permission));
+  return uniqueStrings([...fromRoles, ...fromOverrides]).sort();
+}
+
 function compactBody(input: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined && value !== null && String(value).trim() !== ''));
+}
+
+function personKey(account: JsonRecord): string {
+  return accountIdentityId(account) || accountWid(account);
 }
 
 function accountWid(account: JsonRecord): string {
@@ -389,14 +352,15 @@ function accountIdentityId(account: JsonRecord): string {
   return stringValue(account.identityId || account.principalIdentityId);
 }
 
-function accountReference(account: JsonRecord): string {
-  return [account.wid, account.lid].filter(Boolean).map(String).join(' / ');
+function accessLabel(account: JsonRecord): string {
+  return ACCESS_PLANE_LABELS[stringValue(account.accessPlane)] ?? KNOWN_TYPE_LABELS[stringValue(account.knownType)] ?? '';
 }
 
 function accountMatchesFilter(account: JsonRecord, filter: string): boolean {
   const query = filter.trim().toLowerCase();
   if (!query) return true;
-  return [accountDisplayLabel(account), account.displayName, account.phoneNumber, account.wid, account.lid, account.knownType, account.accessPlane].filter(Boolean).some((value) => String(value).toLowerCase().includes(query));
+  return [accountDisplayLabel(account), account.displayName, account.phoneNumber, account.wid, account.lid, accessLabel(account),
+    ...asArray(account.scopesAndRoles).map(asRecord).flatMap(scope => [scope.scopeName, scope.roleName])].filter(Boolean).some((value) => String(value).toLowerCase().includes(query));
 }
 
 function accountDisplayLabel(account: JsonRecord): string {
@@ -404,7 +368,17 @@ function accountDisplayLabel(account: JsonRecord): string {
   if (displayName) {
     return displayName;
   }
-  return phoneLabel(account.phoneNumber) ?? groupLabelFromWid(accountWid(account)) ?? displayNameForRecord(account, 'Unknown account');
+  return phoneLabel(account.phoneNumber) ?? groupLabelFromWid(accountWid(account)) ?? displayNameForRecord(account, 'Unknown person');
+}
+
+function initials(name: string): string {
+  const letters = name.replace(/[^\p{L}\s]/gu, ' ').trim().split(/\s+/).filter(Boolean).slice(0, 2).map(word => word[0]?.toUpperCase() ?? '');
+  return letters.join('');
+}
+
+function sentence(value: string): string {
+  const text = value.replace(/[_-]+/g, ' ').trim();
+  return text ? text.charAt(0).toUpperCase() + text.slice(1).toLowerCase() : text;
 }
 
 function phoneLabel(value: unknown): string | undefined {
@@ -417,16 +391,12 @@ function groupLabelFromWid(wid: string): string | undefined {
   if (server !== 'g.us' || !user) {
     return undefined;
   }
-  return `WhatsApp group ${user.slice(-6)}`;
+  return 'A WhatsApp group';
 }
 
 function isSubownerTargetWid(wid: string): boolean {
   const server = wid.split('@', 2)[1];
   return server === 'c.us' || server === 'lid';
-}
-
-function stringList(value: unknown): string[] {
-  return asArray(value).map(String).filter(Boolean);
 }
 
 function uniqueStrings(values: string[]): string[] {
