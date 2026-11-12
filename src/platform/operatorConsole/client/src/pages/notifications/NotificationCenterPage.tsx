@@ -1,7 +1,8 @@
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, App, Button, Drawer, Empty, Input, Select, Segmented, Space, Tag, Typography } from 'antd';
-import { Eye, RefreshCw, RotateCw, Search, Settings, Trash2 } from 'lucide-react';
+import { Alert, App, Button, Drawer, Segmented, Select, Space, Typography } from 'antd';
+import { AlertTriangle, BellOff, Check, CheckCheck, Database, Eye, KeyRound, Puzzle, RefreshCw, RotateCw, Server, Settings, Smartphone, Trash2 } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
 import { NOTIFICATIONS_CHANGED, notificationsChanged } from '../../api/notificationEvents';
 import { NotificationPreferences } from './NotificationPreferences';
@@ -9,7 +10,7 @@ import type { AsyncState } from '../../components/AsyncState';
 import { ApiError, api, errorMessage } from '../../api/client';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { OperatorConsoleActions } from '../../components/OperatorConsoleActions';
-import { StatusTag } from '../../components/StatusTag';
+import { DetailBody, DetailHeader, EmptyState, EntityRow, FactList, FilterBar, RailHeader, RailList, RowIcon, SplitWorkspace, StatusLabel, Toolbar, formatWhen, toneForSeverity, useIsPhone } from '../../components/modern';
 import type {
   OperatorConsoleNotification,
   OperatorConsoleNotificationDomain,
@@ -19,8 +20,8 @@ import type {
 } from '../../types';
 
 const STATUS_OPTIONS: Array<{ label: string; value: OperatorConsoleNotificationStatus }> = [
+  { label: 'Open', value: 'active' },
   { label: 'Unread', value: 'unread' },
-  { label: 'Active', value: 'active' },
   { label: 'Dismissed', value: 'dismissed' },
   { label: 'Resolved', value: 'resolved' },
   { label: 'All', value: 'all' }
@@ -92,7 +93,17 @@ function NotificationCenterContent(props: {
   reload: () => void;
 }): ReactElement {
   const { message } = App.useApp();
+  const phone = useIsPhone();
+  const [params, setParams] = useSearchParams();
   const [preferencesOpen, setPreferencesOpen] = useState(false);
+  const requested = params.get('notification');
+  const selected = props.data.notifications.find(item => item.id === requested)
+    ?? (!phone ? props.data.notifications[0] : undefined);
+  const select = (id: string | null) => {
+    const next = new URLSearchParams(params);
+    if (id) next.set('notification', id); else next.delete('notification');
+    setParams(next);
+  };
   const markAllRead = async () => {
     try {
       await api('/api/v1/operator-console/notifications/read-all', { method: 'POST', bodyJson: {} });
@@ -102,132 +113,137 @@ function NotificationCenterContent(props: {
       message.error(errorMessage(error));
     }
   };
+  const summary = props.data.summary;
+  const moreFilters = (props.severity ? 1 : 0) + (props.domain ? 1 : 0);
   return (
-    <Space direction="vertical" size="large" className="full-width notification-center-page">
-      {props.data.summary.collection?.stale ? <Alert type="warning" showIcon message="Notification sources are delayed" description={props.data.summary.collection.message} /> : null}
-      <div className="notification-toolbar">
-        <Space wrap size="small">
-          <StatusTag value={`${props.data.summary.unread} unread`} positive={['0 unread']} negative={props.data.summary.unread ? [`${props.data.summary.unread} unread`] : []} />
-          <StatusTag value={`${props.data.summary.critical} critical`} positive={['0 critical']} negative={props.data.summary.critical ? [`${props.data.summary.critical} critical`] : []} />
-          <StatusTag value={`${props.data.summary.warning} warnings`} positive={['0 warnings']} />
-          <Typography.Text type="secondary">Updated {formatTimestamp(props.data.generatedAt)}</Typography.Text>
-        </Space>
-        <Space wrap size="small" className="notification-toolbar-actions">
-          {props.preferencesApiPath ? <Button icon={<Settings size={15} />} onClick={() => setPreferencesOpen(true)}>Notification settings</Button> : null}
-          <Button icon={<Eye size={15} />} onClick={() => void markAllRead()} disabled={!props.data.summary.unread}>Mark all read</Button>
-          <Button icon={<RefreshCw size={15} />} onClick={props.reload}>Refresh</Button>
-        </Space>
-      </div>
-      <div className="notification-filter-bar">
-        <Segmented
-          value={props.status}
-          options={STATUS_OPTIONS}
-          onChange={(value) => props.setStatus(value as OperatorConsoleNotificationStatus)}
-        />
-        <Input
-          allowClear
-          prefix={<Search size={15} />}
-          value={props.query}
-          onChange={(event) => props.setQuery(event.target.value)}
-          placeholder="Search notifications"
-          className="notification-search"
-        />
-        <Select
-          allowClear
-          value={props.severity}
-          onChange={(value) => props.setSeverity(value)}
-          options={SEVERITY_OPTIONS}
-          placeholder="Severity"
-          className="notification-filter-select"
-        />
-        <Select
-          allowClear
-          value={props.domain}
-          onChange={(value) => props.setDomain(value)}
-          options={DOMAIN_OPTIONS}
-          placeholder="Domain"
-          className="notification-filter-select"
-        />
-      </div>
-      <NotificationList notifications={props.data.notifications} reload={props.reload} />
-      {props.data.nextCursor ? <Button onClick={props.loadMore}>Load more</Button> : null}
-      <Drawer title="Notification settings" open={preferencesOpen} onClose={() => setPreferencesOpen(false)} width={560} destroyOnClose>
+    <div className="m-page attention-page">
+      {summary.collection?.stale ? <Alert type="warning" showIcon message="Some sources are delayed" description={summary.collection.message} /> : null}
+      <Toolbar
+        start={<>
+          <StatusLabel tone={summary.critical ? 'critical' : 'ok'}>{summary.critical ? `${summary.critical} critical` : 'Nothing critical'}</StatusLabel>
+          <StatusLabel tone={summary.warning ? 'warning' : 'neutral'}>{summary.warning} {summary.warning === 1 ? 'warning' : 'warnings'}</StatusLabel>
+          <StatusLabel tone={summary.unread ? 'info' : 'neutral'}>{summary.unread} unread</StatusLabel>
+          <Typography.Text type="secondary">Updated {formatWhen(props.data.generatedAt)}</Typography.Text>
+        </>}
+        end={<>
+          {props.preferencesApiPath ? <Button icon={<Settings size={15} />} onClick={() => setPreferencesOpen(true)} aria-label="Notification settings"><span className="m-label">Notification settings</span></Button> : null}
+          <Button icon={<CheckCheck size={15} />} onClick={() => void markAllRead()} disabled={!summary.unread} aria-label="Mark all read"><span className="m-label">Mark all read</span></Button>
+          <Button icon={<RefreshCw size={15} />} onClick={props.reload} aria-label="Refresh" />
+        </>}
+      />
+      <SplitWorkspace
+        className="attention-split"
+        railWidth={400}
+        hasDetail={Boolean(phone && selected)}
+        rail={<>
+          <RailHeader title="Attention">
+            <FilterBar
+              query={props.query}
+              onQuery={props.setQuery}
+              placeholder="Search"
+              primary={<Segmented size="small" value={props.status} options={STATUS_OPTIONS} onChange={(value) => props.setStatus(value as OperatorConsoleNotificationStatus)} />}
+              activeMore={moreFilters}
+              more={<>
+                <Select allowClear size="small" value={props.severity} onChange={(value) => props.setSeverity(value)} options={SEVERITY_OPTIONS} placeholder="Any severity" aria-label="Severity" />
+                <Select allowClear size="small" value={props.domain} onChange={(value) => props.setDomain(value)} options={DOMAIN_OPTIONS} placeholder="Any area" aria-label="Area" />
+              </>}
+            />
+          </RailHeader>
+          <RailList label="Notifications">
+            {props.data.notifications.length ? props.data.notifications.map(item => <NotificationRow key={item.id} notification={item} selected={item.id === selected?.id} onSelect={() => select(item.id)} />)
+              : <EmptyState compact icon={<BellOff size={22} />} title={props.status === 'active' || props.status === 'unread' ? 'Nothing needs your attention' : 'Nothing matches this view'} description="Problems with accounts, chats and plugins appear here with the next step to take." />}
+            {props.data.nextCursor ? <div className="attention-more"><Button block onClick={props.loadMore}>Load more</Button></div> : null}
+          </RailList>
+        </>}
+        detail={selected ? <NotificationDetail notification={selected} reload={props.reload} onBack={phone ? () => select(null) : undefined} />
+          : <EmptyState icon={<Eye size={22} />} title="Pick an item" description="Select a notification to see what happened and what to do next." />}
+      />
+      <Drawer title="Notification settings" open={preferencesOpen} onClose={() => setPreferencesOpen(false)} width={phone ? '100%' : 560} destroyOnClose>
         <NotificationPreferences apiPath={props.preferencesApiPath} />
       </Drawer>
-    </Space>
-  );
-}
-
-function NotificationList(props: { notifications: OperatorConsoleNotification[]; reload: () => void }): ReactElement {
-  if (!props.notifications.length) {
-    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No notifications match this view" />;
-  }
-  return (
-    <div className="notification-list">
-      {props.notifications.map((notification) => (
-        <NotificationItem key={notification.id} notification={notification} reload={props.reload} />
-      ))}
     </div>
   );
 }
 
-function NotificationItem(props: { notification: OperatorConsoleNotification; reload: () => void }): ReactElement {
+const DOMAIN_ICONS: Record<OperatorConsoleNotificationDomain, ReactElement> = {
+  database: <Database size={18} />,
+  runtime: <Server size={18} />,
+  whatsapp: <Smartphone size={18} />,
+  plugins: <Puzzle size={18} />,
+  security: <KeyRound size={18} />,
+  system: <AlertTriangle size={18} />
+};
+
+function domainLabel(domain: OperatorConsoleNotificationDomain): string {
+  return DOMAIN_OPTIONS.find(option => option.value === domain)?.label ?? domain;
+}
+
+function stateLabel(notification: OperatorConsoleNotification): string {
+  if (notification.dismissedAt) return 'Dismissed';
+  if (notification.resolvedAt) return 'Resolved';
+  if (notification.archivedAt) return 'Archived';
+  return notification.readAt ? 'Read' : 'Unread';
+}
+
+function NotificationRow(props: { notification: OperatorConsoleNotification; selected: boolean; onSelect: () => void }): ReactElement {
+  const item = props.notification;
+  const tone = toneForSeverity(item.severity);
+  return <EntityRow
+    selected={props.selected}
+    tone={tone}
+    onClick={props.onSelect}
+    className={item.readAt ? 'attention-read' : 'attention-unread'}
+    leading={<RowIcon tone={tone}>{DOMAIN_ICONS[item.domain] ?? <AlertTriangle size={18} />}</RowIcon>}
+    title={item.title}
+    meta={<time dateTime={item.lastOccurredAt || item.occurredAt}>{formatWhen(item.lastOccurredAt || item.occurredAt)}</time>}
+    subtitle={[item.primaryLabel, domainLabel(item.domain), item.occurrenceCount > 1 ? `${item.occurrenceCount} times` : null].filter(Boolean).join(' · ')}
+  />;
+}
+
+function NotificationDetail(props: { notification: OperatorConsoleNotification; reload: () => void; onBack?: (() => void) | undefined }): ReactElement {
   const { message } = App.useApp();
-  const update = async (body: Record<string, unknown>, _success: string) => {
+  const item = props.notification;
+  const update = async (body: Record<string, unknown>) => {
     try {
-      await api(`/api/v1/operator-console/notifications/${encodeURIComponent(props.notification.id)}`, {
-        method: 'PATCH',
-        bodyJson: body
-      });
+      await api(`/api/v1/operator-console/notifications/${encodeURIComponent(item.id)}`, { method: 'PATCH', bodyJson: body });
       notificationsChanged();
       props.reload();
     } catch (error) {
       message.error(errorMessage(error));
     }
   };
-  const read = Boolean(props.notification.readAt);
-  const dismissed = Boolean(props.notification.dismissedAt);
-  const resolved = Boolean(props.notification.resolvedAt);
-  return (
-    <article className={`notification-item notification-item-${props.notification.severity}`}>
-      <div className="notification-item-main">
-        <Space size={[4, 4]} wrap>
-          <SeverityTag severity={props.notification.severity} />
-          <Tag>{props.notification.domain}</Tag>
-          <StatusTag value={dismissed ? 'dismissed' : resolved ? 'resolved' : read ? 'read' : 'unread'} positive={['read', 'resolved']} negative={['unread']} />
-          {props.notification.primaryLabel ? <Typography.Text strong>{props.notification.primaryLabel}</Typography.Text> : null}
+  const read = Boolean(item.readAt);
+  const closed = Boolean(item.dismissedAt || item.resolvedAt);
+  const tone = toneForSeverity(item.severity);
+  return <>
+    <DetailHeader
+      onBack={props.onBack}
+      backLabel="Back to attention"
+      leading={<RowIcon tone={tone}>{DOMAIN_ICONS[item.domain] ?? <AlertTriangle size={18} />}</RowIcon>}
+      title={item.title}
+      subtitle={<><StatusLabel tone={tone}>{item.severity === 'critical' ? 'Critical' : item.severity === 'warning' ? 'Warning' : 'Information'}</StatusLabel><span>{domainLabel(item.domain)}</span><span>{stateLabel(item)}</span></>}
+    />
+    <DetailBody>
+      <section className="attention-detail">
+        <p className="attention-detail-text">{item.detail}</p>
+        <Space wrap size="small" className="attention-detail-actions">
+          <OperatorConsoleActions actions={item.actions} reload={props.reload} size="middle" className="attention-source-actions" />
+          {!read && !closed ? <Button icon={<Check size={15} />} onClick={() => void update({ read: true })}>Mark read</Button> : null}
+          {closed ? <Button icon={<RotateCw size={15} />} onClick={() => void update({ dismissed: false, resolved: false })}>Restore</Button>
+            : <Button icon={<Trash2 size={15} />} onClick={() => void update({ dismissed: true })}>Dismiss</Button>}
         </Space>
-        <Typography.Title level={4}>{props.notification.title}</Typography.Title>
-        {props.notification.occurrenceCount > 1 ? <Tag>{props.notification.occurrenceCount} occurrences</Tag> : null}
-        {props.notification.archivedAt ? <Tag>Archived</Tag> : null}
-        <Typography.Paragraph type="secondary">{props.notification.detail}</Typography.Paragraph>
-        <Space size={[4, 4]} wrap>
-          <Typography.Text type="secondary">{formatTimestamp(props.notification.occurredAt)}</Typography.Text>
-          {props.notification.referenceId ? <Typography.Text code copyable>{props.notification.referenceId}</Typography.Text> : null}
-        </Space>
-      </div>
-      <Space wrap size="small" className="notification-item-actions">
-        <OperatorConsoleActions
-          actions={props.notification.actions}
-          reload={props.reload}
-          className="notification-source-actions"
-        />
-        {!read && !dismissed && !resolved ? (
-          <Button size="small" icon={<Eye size={15} />} onClick={() => void update({ read: true }, 'Notification marked read.')}>Mark read</Button>
-        ) : null}
-        {dismissed || resolved ? (
-          <Button size="small" icon={<RotateCw size={15} />} onClick={() => void update({ dismissed: false, resolved: false }, 'Notification restored.')}>Restore</Button>
-        ) : (
-          <Button size="small" icon={<Trash2 size={15} />} onClick={() => void update({ dismissed: true }, 'Notification dismissed.')}>Dismiss</Button>
-        )}
-      </Space>
-    </article>
-  );
-}
-
-function SeverityTag(props: { severity: OperatorConsoleNotificationSeverity }): ReactElement {
-  const color = props.severity === 'critical' ? 'red' : props.severity === 'warning' ? 'gold' : 'blue';
-  return <Tag color={color}>{props.severity}</Tag>;
+      </section>
+      <FactList facts={[
+        { label: 'Affects', value: item.primaryLabel },
+        { label: 'First seen', value: formatWhen(item.firstSeenAt || item.occurredAt) },
+        { label: 'Last seen', value: formatWhen(item.lastSeenAt || item.lastOccurredAt) },
+        { label: 'Times seen', value: item.occurrenceCount > 1 ? String(item.occurrenceCount) : null },
+        { label: 'Reference', value: null, copy: item.referenceId ?? undefined, technical: true },
+        { label: 'Source', value: null, copy: [item.sourceKind, item.sourceId].filter(Boolean).join(':') || undefined, technical: true },
+        { label: 'Notification ID', value: null, copy: item.id, technical: true }
+      ]} />
+    </DetailBody>
+  </>;
 }
 
 function notificationPath(basePath: string, input: {
@@ -251,13 +267,6 @@ function notificationPath(basePath: string, input: {
   return `${basePath}?${params.toString()}`;
 }
 
-function formatTimestamp(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.valueOf())) {
-    return value;
-  }
-  return date.toLocaleString();
-}
 
 function useNotificationPages(path: string, refreshKey: number, onAuthLost: () => void): AsyncState<OperatorConsoleNotificationListResponse> & { loadMore: () => void } {
   const [pagination, setPagination] = useState({ path, count: 1 });

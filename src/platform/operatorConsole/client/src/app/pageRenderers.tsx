@@ -1,4 +1,5 @@
 import { ConversationsPage } from '../pages/whatsapp/ConversationsPage';
+import { ActivityPage } from '../pages/operations/ActivityPage';
 import { PluginSettingsWorkspace } from '../pages/runtime/PluginSettingsWorkspace';
 import type { ReactElement } from 'react';
 import { ArchivePage } from '../pages/archive/ArchivePage';
@@ -37,7 +38,8 @@ const PAGE_RENDERERS = {
   permissions: (props) => <AccessPage {...props} />,
   language: (props) => <LanguagePage {...props} />,
   chatArchive: (props) => <ArchivePage {...props} />,
-  whatsAppWeb: (props) => <WhatsAppWebPage {...props} />
+  whatsAppWeb: (props) => <WhatsAppWebPage {...props} />,
+  activity: (props) => <ActivityPage {...props} />
 } satisfies Record<OperatorConsolePageRenderer, OperatorPageRenderer>;
 
 export function renderOperatorConsolePage(props: RoutedPageProps): ReactElement {

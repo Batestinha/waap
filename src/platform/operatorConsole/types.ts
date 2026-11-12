@@ -819,4 +819,5 @@ export type OperatorConsolePageRenderer =
   | 'permissions'
   | 'language'
   | 'chatArchive'
-  | 'whatsAppWeb';
+  | 'whatsAppWeb'
+  | 'activity';

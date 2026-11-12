@@ -1,0 +1,223 @@
+import type { ReactElement } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { Alert, Button, Segmented, Select, Skeleton, Typography } from 'antd';
+import { AlertTriangle, Bot, History, MessageSquare, Puzzle, RefreshCw, Settings, Smartphone, UserRound } from 'lucide-react';
+import type { RoutedPageProps } from '../../app/routes';
+import { errorMessage, runOperatorAction } from '../../api/client';
+import { asRecord, stringValue } from '../../components/value';
+import { EmptyState, EntityRow, FilterBar, RowIcon, Timeline, Toolbar, dayLabel, formatWhen, type Tone } from '../../components/modern';
+
+/** One audit row as `audit.recent` returns it (dates arrive as ISO strings). */
+export interface ActivityEvent {
+  id: string;
+  createdAt: string;
+  action: string;
+  actorWid?: string | null;
+  actorDisplayName?: string | null;
+  scopeId?: string | null;
+  scopeName?: string | null;
+  groupId?: string | null;
+  groupChatId?: string | null;
+  groupDisplayName?: string | null;
+  targetJson?: unknown;
+  metadataJson?: unknown;
+}
+
+type View = 'console' | 'bot' | 'problems';
+
+/** `audit.recent` filters by action prefix; console changes are spread over these prefixes. */
+const CONSOLE_PREFIXES = ['operator_console.', 'scope.', 'plugin.installed', 'plugin.updated', 'plugin.uninstalled', 'plugin.sideloaded', 'plugin.config', 'chat.archive', 'identity.'];
+const PER_PREFIX = 80;
+const ALL_LIMIT = 200;
+
+const PHRASES: Array<[RegExp, string]> = [
+  [/^operator_console\.plugin_config\.update$/, 'changed plugin settings'],
+  [/^operator_console\.control/, 'changed a setting'],
+  [/^operator_console\.traffic\.preset$/, 'changed delivery speed'],
+  [/^operator_console\.machine\.requested$/, 'requested a test sign-in'],
+  [/^operator_console\.whatsapp_web\.started$/, 'opened WhatsApp Web'],
+  [/^operator_console\.whatsapp_web\.stopped$/, 'closed WhatsApp Web'],
+  [/^operator_console\.whatsapp_web\.control\.acquired$/, 'took control of WhatsApp Web'],
+  [/^operator_console\.whatsapp_web\.control\.released$/, 'gave back WhatsApp Web control'],
+  [/^operator_console\.assistant_account\.created$/, 'added an assistant account'],
+  [/^operator_console\.assistant_account\.updated$/, 'edited an assistant account'],
+  [/^operator_console\.assistant_account\.removed$/, 'removed an assistant account'],
+  [/^operator_console\.assistant_account\.reordered$/, 'reordered assistant accounts'],
+  [/^operator_console\.assistant_account\.deactivated$/, 'turned off an assistant account'],
+  [/^operator_console\.assistant_account\.sign_in_started$/, 'started an assistant sign-in'],
+  [/^operator_console\.runtime\.always_on_enabled$/, 'kept a bot always on'],
+  [/^operator_console\.runtime\.always_on_disabled$/, 'stopped keeping a bot always on'],
+  [/^scope\.created$/, 'created a scope'],
+  [/^scope\.duplicated$/, 'duplicated a scope'],
+  [/^scope\.renamed$/, 'renamed a scope'],
+  [/^scope\.deleted$/, 'deleted a scope'],
+  [/^plugin\.installed$/, 'installed a plugin'],
+  [/^plugin\.updated$/, 'updated a plugin'],
+  [/^plugin\.uninstalled$/, 'removed a plugin'],
+  [/^plugin\.sideloaded$/, 'sideloaded a plugin'],
+  [/^plugin\.config\.updated$/, 'changed plugin settings'],
+  [/^plugin\.action\.executed$/, 'ran a plugin task'],
+  [/^plugin\.action\.failed$/, 'a plugin task failed'],
+  [/^plugin\.service\.called$/, 'used a plugin service'],
+  [/^plugin\.service\.failed$/, 'a plugin service failed'],
+  [/^plugin\.hook\.failed$/, 'a plugin could not handle a message'],
+  [/^plugin\.externalAction\.called$/, 'ran a plugin action'],
+  [/^plugin\.archive\.stickers\.listed$/, 'read stickers from the archive'],
+  [/^plugin\.account\.stickers\.favorited$/, 'favourited a sticker'],
+  [/^flow_prompt\.created$/, 'asked a question in a chat'],
+  [/^flow_prompt\.locked$/, 'closed a chat question'],
+  [/^topomare\.mfaWhatsapp\.delivered$/, 'delivered a sign-in code'],
+  [/^assistant\.interaction$/, 'answered with the assistant'],
+  [/^assistant\.quota\.recorded$/, 'recorded assistant usage'],
+  [/^assistant\.tool\.executed$/, 'used an assistant tool'],
+  [/^assistant\.failed$/, 'the assistant failed'],
+  [/^group\.community\.auto_enrolled$/, 'started managing a community group'],
+  [/^group\.authoritative_absence\.reconciled$/, 'noticed the bot left a group'],
+  [/^chat\.archive/, 'changed archive settings'],
+  [/^identity\./, 'linked a sign-in identity']
+];
+
+const ACTION_PHRASES: Record<string, string> = {
+  'operator_console.message.queued': 'sent a message',
+  'operator_console.message.retry': 'retried a message'
+};
+
+export function isConsoleChange(action: string): boolean {
+  return CONSOLE_PREFIXES.some(prefix => action.startsWith(prefix));
+}
+
+export function isProblem(action: string): boolean {
+  return /(^|[._])(failed|failure|error|skipped|deferred)$/.test(action) || action.includes('.failed');
+}
+
+export function activityPhrase(event: Pick<ActivityEvent, 'action' | 'targetJson'>): string {
+  if (event.action === 'operator_console.action') {
+    const actionId = stringValue(asRecord(event.targetJson).actionId);
+    return ACTION_PHRASES[actionId] ?? (actionId ? `ran “${humanize(actionId.replace(/^operator_console\./, ''))}”` : 'ran a console action');
+  }
+  for (const [pattern, phrase] of PHRASES) if (pattern.test(event.action)) return phrase;
+  const parts = event.action.split('.');
+  const subject = parts.length > 1 ? humanize(parts[0] ?? '') : '';
+  const rest = humanize(parts.slice(1).join(' ') || event.action);
+  return subject ? `${subject}: ${rest}` : rest;
+}
+
+function humanize(value: string): string {
+  return value.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[._-]+/g, ' ').trim().toLowerCase();
+}
+
+export function pluginLabel(pluginId: string): string {
+  const name = pluginId.replace(/^(official|topomare|community)\./, '').replace(/^plugin\./, '').replace(/[._-]+/g, ' ').trim();
+  return name ? name.charAt(0).toUpperCase() + name.slice(1) : pluginId;
+}
+
+export function activityActor(event: ActivityEvent): { label: string; kind: 'person' | 'bot' } {
+  const name = stringValue(event.actorDisplayName).trim();
+  if (name) return { label: name, kind: 'person' };
+  const wid = stringValue(event.actorWid).trim();
+  if (wid) return { label: wid.endsWith('@s.whatsapp.net') ? `+${wid.split('@')[0]?.split(':')[0]}` : 'A WhatsApp user', kind: 'person' };
+  const metadata = asRecord(event.metadataJson);
+  if (stringValue(metadata.source) === 'operator-console' || stringValue(metadata.source) === 'page' || event.action.startsWith('operator_console.')) return { label: 'Console operator', kind: 'person' };
+  return { label: 'Bot', kind: 'bot' };
+}
+
+/** Where the change happened, in words: "Weather · Climbing PT · Bouldering group". */
+export function activityContext(event: ActivityEvent): string[] {
+  const target = asRecord(event.targetJson);
+  const parts: string[] = [];
+  const controlId = stringValue(target.controlId);
+  const pluginId = stringValue(target.pluginId) || (/^plugin\.([^.]+\.[^.]+)\./.exec(controlId)?.[1] ?? '');
+  if (pluginId) parts.push(pluginLabel(pluginId));
+  const label = [target.displayName, target.label, target.name, target.title].map(value => stringValue(value).trim()).find(Boolean);
+  if (label && !parts.includes(label) && !/@/.test(label)) parts.push(label);
+  const scope = stringValue(event.scopeName).trim();
+  if (scope) parts.push(scope);
+  const group = stringValue(event.groupDisplayName).trim();
+  if (group) parts.push(group);
+  return parts;
+}
+
+function iconFor(event: ActivityEvent): ReactElement {
+  if (isProblem(event.action)) return <AlertTriangle size={17} />;
+  if (event.action.startsWith('operator_console.whatsapp_web') || event.action.startsWith('group.')) return <Smartphone size={17} />;
+  if (event.action === 'operator_console.action' || event.action.startsWith('flow_prompt')) return <MessageSquare size={17} />;
+  if (event.action.startsWith('plugin') || event.action.includes('-')) return <Puzzle size={17} />;
+  if (isConsoleChange(event.action)) return <Settings size={17} />;
+  return <Bot size={17} />;
+}
+
+function toneFor(event: ActivityEvent): Tone {
+  return isProblem(event.action) ? (/(failed|failure|error)/.test(event.action) ? 'critical' : 'warning') : 'neutral';
+}
+
+async function loadActivity(view: View): Promise<ActivityEvent[]> {
+  if (view === 'console') {
+    const batches = await Promise.all(CONSOLE_PREFIXES.map(prefix => runOperatorAction<ActivityEvent[]>('audit.recent', { action: prefix, limit: PER_PREFIX })));
+    const byId = new Map<string, ActivityEvent>();
+    for (const row of batches.flat()) byId.set(row.id, row);
+    return [...byId.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, ALL_LIMIT);
+  }
+  const rows = await runOperatorAction<ActivityEvent[]>('audit.recent', { limit: ALL_LIMIT });
+  return view === 'problems' ? rows.filter(row => isProblem(row.action)) : rows;
+}
+
+export function ActivityPage(_props: RoutedPageProps): ReactElement {
+  const [view, setView] = useState<View>('console');
+  const [rows, setRows] = useState<ActivityEvent[] | null>(null);
+  const [error, setError] = useState('');
+  const [refresh, setRefresh] = useState(0);
+  const [query, setQuery] = useState('');
+  const [actor, setActor] = useState<string | undefined>();
+  useEffect(() => {
+    let cancelled = false;
+    setError('');
+    loadActivity(view).then(result => { if (!cancelled) setRows(result); }).catch(reason => { if (!cancelled) { setRows([]); setError(errorMessage(reason)); } });
+    return () => { cancelled = true; };
+  }, [view, refresh]);
+  const actors = useMemo(() => [...new Set((rows ?? []).map(row => activityActor(row).label))].sort(), [rows]);
+  const visible = useMemo(() => (rows ?? []).filter(row => {
+    if (actor && activityActor(row).label !== actor) return false;
+    if (!query.trim()) return true;
+    const haystack = [activityActor(row).label, activityPhrase(row), ...activityContext(row), row.action].join(' ').toLocaleLowerCase();
+    return haystack.includes(query.trim().toLocaleLowerCase());
+  }), [rows, actor, query]);
+  const groups = useMemo(() => {
+    const byDay = new Map<string, ReactElement[]>();
+    for (const row of visible) {
+      const label = dayLabel(row.createdAt);
+      const who = activityActor(row);
+      const context = activityContext(row);
+      const items = byDay.get(label) ?? [];
+      items.push(<EntityRow
+        key={row.id}
+        tone={toneFor(row) === 'neutral' ? undefined : toneFor(row)}
+        leading={<RowIcon tone={toneFor(row)}>{iconFor(row)}</RowIcon>}
+        title={<><span className="activity-actor">{who.kind === 'bot' ? <Bot size={13} /> : <UserRound size={13} />}{who.label}</span> {activityPhrase(row)}</>}
+        subtitle={context.length ? context.join(' · ') : undefined}
+        meta={<time dateTime={row.createdAt} title={new Date(row.createdAt).toLocaleString()}>{formatWhen(row.createdAt)}</time>}
+      />);
+      byDay.set(label, items);
+    }
+    return [...byDay.entries()].map(([label, items]) => ({ label, items }));
+  }, [visible]);
+  return <div className="m-page m-page-narrow activity-page">
+    <Toolbar
+      start={<Segmented value={view} onChange={value => { setRows(null); setActor(undefined); setView(value as View); }} options={[
+        { value: 'console', label: 'Console changes' },
+        { value: 'bot', label: 'Everything' },
+        { value: 'problems', label: 'Problems' }
+      ]} />}
+      end={<Button icon={<RefreshCw size={15} />} aria-label="Refresh" onClick={() => setRefresh(value => value + 1)} />}
+    />
+    <FilterBar query={query} onQuery={setQuery} placeholder="Search activity"
+      activeMore={actor ? 1 : 0}
+      more={<Select allowClear showSearch value={actor} onChange={setActor} placeholder="Anyone" aria-label="Person" options={actors.map(value => ({ value, label: value }))} />} />
+    {error ? <Alert type="error" showIcon message="Activity could not be loaded" description={error} /> : null}
+    {rows === null ? <Skeleton active paragraph={{ rows: 8 }} />
+      : groups.length ? <Timeline groups={groups} />
+      : <EmptyState icon={<History size={22} />} title={view === 'problems' ? 'No problems recorded recently' : 'No activity yet'} description={view === 'console' ? 'Changes made in this console appear here: settings, plugins, scopes, messages and WhatsApp Web sessions.' : 'Recent bot and plugin activity appears here.'} />}
+    {rows?.length ? <Typography.Text type="secondary" className="activity-footnote">
+      {view === 'console' ? `Showing the latest ${Math.min(rows.length, ALL_LIMIT)} console changes.` : `Showing the latest ${rows.length} events${view === 'problems' ? ' that went wrong' : ''}.`}
+    </Typography.Text> : null}
+  </div>;
+}

@@ -1,6 +1,8 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, App, Card, Collapse, Form, Select, Space, Typography } from 'antd';
+import { Alert, App, Form } from 'antd';
+import { Check, ChevronDown, ChevronRight } from 'lucide-react';
+import { Section } from '../../components/modern';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';
@@ -21,14 +23,14 @@ export function ControlsPage(props: RoutedPageProps): ReactElement {
   const controlsPath = requiresRuntime && !runtimeBindingId ? null
     : withQueryParams('/api/v1/operator-console/controls', { runtimeBindingId });
   const state = useOptionalPageData<{ controls: ControlValueResponse[] }>(controlsPath, props.refreshKey, props.onAuthLost);
-  return <Card title={props.page.title}>
+  return <div className="m-page m-page-narrow controls-page">
     {requiresRuntime && !runtimeBindingId
-      ? <Alert type="info" showIcon message="Select a bot in the header to edit these settings." />
+      ? <Alert type="info" showIcon message="Choose a bot at the top of the page to edit these settings." />
       : <AsyncBoundary state={state}>{(data) => <ConfiguredControls key={runtimeBindingId ?? 'console'}
           controls={data.controls.filter((control) => controlMatchesFilter(control, props.page.controlFilter))}
           layout={props.page.rendererOptions as ControlLayout | undefined}
           runtimeBindingId={runtimeBindingId} />}</AsyncBoundary>}
-  </Card>;
+  </div>;
 }
 
 function ConfiguredControls(props: { controls: ControlValueResponse[]; layout?: ControlLayout | undefined; runtimeBindingId?: string | undefined }): ReactElement {
@@ -53,26 +55,41 @@ function ConfiguredControls(props: { controls: ControlValueResponse[]; layout?: 
     } catch (nextError) { setError(errorMessage(nextError)); }
     finally { setSaving(false); }
   };
-  const form = (rows: ControlValueResponse[]) => <Form layout="vertical" component="div"><SchemaForm controls={rows}
+  const form = (rows: ControlValueResponse[]) => <Form layout="vertical" component="div" className="settings-form"><SchemaForm controls={rows}
     {...(props.runtimeBindingId ? { runtimeBindingId: props.runtimeBindingId } : {})}
     showSectionTitles={!props.layout?.groups} onSaved={saved} onChanged={() => undefined} onMessage={(type, text) => void message[type](text)} /></Form>;
   const groups = props.layout?.groups;
-  return <Space direction="vertical" size="large" className="full-width">
-    {presets.length ? <Space direction="vertical" className="full-width">
-      <Typography.Text strong>Preset</Typography.Text>
-      <Select aria-label="Preset" value={selected?.id ?? 'custom'} disabled={saving} loading={saving}
-        style={{ minWidth: 240 }} onChange={(value) => void selectPreset(value)}
-        options={[...presets.map(({ id, label }) => ({ value: id, label })), { value: 'custom', label: 'Custom', disabled: true }]} />
-      <Typography.Text type="secondary">{selected?.description ?? 'Your saved timing values. Choose a preset to replace all timing values.'}</Typography.Text>
+  return <>
+    {presets.length ? <Section title="Speed" description={selected ? selected.description : 'You have changed individual values below. Pick a preset to replace them all.'}>
+      <div className="preset-cards" role="radiogroup" aria-label="Preset">
+        {presets.map((preset) => {
+          const active = preset.id === selected?.id;
+          return <button key={preset.id} type="button" role="radio" aria-checked={active} disabled={saving}
+            className={`preset-card ${active ? 'selected' : ''}`} onClick={() => { if (!active) void selectPreset(preset.id); }}>
+            <span className="preset-card-title">{active ? <Check size={15} /> : null}{preset.label}</span>
+            <span className="preset-card-description">{preset.description}</span>
+          </button>;
+        })}
+        {!selected ? <div className="preset-card selected custom" aria-checked role="radio"><span className="preset-card-title"><Check size={15} />Custom</span><span className="preset-card-description">Your own values.</span></div> : null}
+      </div>
       {error ? <Alert type="error" showIcon message={error} /> : null}
-    </Space> : null}
+    </Section> : null}
     {groups ? groups.map((group) => {
       const rows = controls.filter((control) => group.ids.includes(control.descriptor.id));
       return group.collapsed
-        ? <Collapse key={group.title} items={[{ key: group.title, label: group.title, children: form(rows) }]} />
-        : <section key={group.title}><Typography.Title level={4}>{group.title}</Typography.Title>{form(rows)}</section>;
-    }) : form(controls)}
-  </Space>;
+        ? <CollapsibleSection key={group.title} title={group.title}>{form(rows)}</CollapsibleSection>
+        : <Section key={group.title} title={group.title}>{form(rows)}</Section>;
+    }) : <Section>{form(controls)}</Section>}
+  </>;
+}
+
+function CollapsibleSection(props: { title: string; children: ReactElement }): ReactElement {
+  const [open, setOpen] = useState(false);
+  return <Section className="collapsible-section" title={<button type="button" className="section-toggle" aria-expanded={open} onClick={() => setOpen(value => !value)}>
+    {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}{props.title}
+  </button>} description={open ? undefined : 'Fine-tuning for unusual cases. The presets above set these for you.'}>
+    {open ? props.children : null}
+  </Section>;
 }
 
 function controlMatchesFilter(control: ControlValueResponse, filter: OperatorConsoleControlFilter | undefined): boolean {
