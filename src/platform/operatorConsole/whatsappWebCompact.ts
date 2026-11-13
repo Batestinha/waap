@@ -3,6 +3,7 @@ import type { CDPSession, Page } from 'puppeteer';
 export interface CompactLayoutHealth {
   state: 'loading' | 'ready' | 'unavailable';
   chatOpen: boolean;
+  backAvailable?: boolean;
   navAvailable: boolean;
 }
 
@@ -94,16 +95,24 @@ export const WHATSAPP_WEB_COMPACT_SOURCE = String.raw`
     scrim.setAttribute('data-wabp-scrim', '');
     scrim.setAttribute('aria-label', 'Close WhatsApp navigation');
     scrim.type = 'button';
-    const closeNav = () => root.removeAttribute('data-wabp-nav-open');
+    const closeNav = () => {
+      if (!root.hasAttribute('data-wabp-nav-open')) return false;
+      root.removeAttribute('data-wabp-nav-open'); schedule(); return true;
+    };
+    window.__wabpCompactCloseNav = closeNav;
     scrim.addEventListener('click', closeNav);
     document.body.append(scrim);
-    window.__wabpCompactToggleNav = () => { if (nav && root.getAttribute('data-wabp-compact') === 'ready') root.toggleAttribute('data-wabp-nav-open'); };
+    window.__wabpCompactToggleNav = () => { if (nav && root.getAttribute('data-wabp-compact') === 'ready') { root.toggleAttribute('data-wabp-nav-open'); schedule(); } };
     document.addEventListener('click', event => {
       if (nav && nav.contains(event.target)) setTimeout(closeNav, 0);
     }, true);
     document.addEventListener('keydown', event => { if (event.key === 'Escape') closeNav(); }, true);
     const send = (state, chatOpen = false) => {
-      const health = JSON.stringify({state, chatOpen, navAvailable: Boolean(nav && nav.isConnected)});
+      const visible = node => node.isConnected && node.getClientRects().length > 0 && getComputedStyle(node).visibility !== 'hidden';
+      const backAvailable = state === 'ready' && (chatOpen || root.hasAttribute('data-wabp-nav-open') ||
+        [...tagged].some(([node, part]) => ['drawer','dialog'].includes(part) && visible(node)) ||
+        [...document.querySelectorAll('[role="menu"], [role="listbox"]')].some(visible));
+      const health = JSON.stringify({state, chatOpen, backAvailable, navAvailable: Boolean(nav && nav.isConnected)});
       if (lastHealth === health) return;
       lastHealth = health;
       window.${BINDING}(health);
@@ -214,7 +223,7 @@ export class WhatsAppWebCompactAdapter {
       adapter.contextId = undefined;
       if (!adapter.closed) {
         adapter.armWatchdog(45000);
-        onHealth({state:'loading', chatOpen:false, navAvailable:false});
+        onHealth({state:'loading', chatOpen:false, backAvailable:false, navAvailable:false});
       }
     });
     cdp.on('Runtime.bindingCalled', event => {
@@ -224,7 +233,7 @@ export class WhatsAppWebCompactAdapter {
         if (['loading','ready','unavailable'].includes(value.state ?? '') && typeof value.chatOpen === 'boolean' && typeof value.navAvailable === 'boolean') {
           if (value.state === 'loading') { if (!adapter.watchdog) adapter.armWatchdog(15000); }
           else { clearTimeout(adapter.watchdog); adapter.watchdog = undefined; }
-          onHealth({state: value.state as CompactLayoutHealth['state'], chatOpen:value.chatOpen, navAvailable:value.navAvailable});
+          onHealth({state: value.state as CompactLayoutHealth['state'], chatOpen:value.chatOpen, backAvailable:typeof value.backAvailable === 'boolean' ? value.backAvailable : value.chatOpen, navAvailable:value.navAvailable});
         }
       } catch { /* A malformed beacon cannot affect the browser. */ }
     });
@@ -247,6 +256,14 @@ export class WhatsAppWebCompactAdapter {
     return Boolean(result && !result.exceptionDetails);
   }
 
+  async closeNavigation(): Promise<boolean> {
+    if (this.closed || this.contextId === undefined) return false;
+    const result = await this.cdp.send('Runtime.evaluate', {
+      expression: 'window.__wabpCompactCloseNav?.() === true', contextId: this.contextId, returnByValue: true
+    }).catch(() => null);
+    return result?.result.value === true;
+  }
+
   close(): void {
     this.closed = true;
     clearTimeout(this.watchdog);
@@ -257,7 +274,7 @@ export class WhatsAppWebCompactAdapter {
     clearTimeout(this.watchdog);
     this.watchdog = setTimeout(() => {
       this.watchdog = undefined;
-      if (!this.closed) this.onHealth({state:'unavailable',chatOpen:false,navAvailable:false});
+      if (!this.closed) this.onHealth({state:'unavailable',chatOpen:false,backAvailable:false,navAvailable:false});
     }, delay);
     this.watchdog.unref();
   }

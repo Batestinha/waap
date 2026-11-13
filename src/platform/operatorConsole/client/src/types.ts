@@ -609,6 +609,7 @@ export interface WhatsAppWebStatus {
   settings: WhatsAppWebSettings;
   compactLayout?: 'desktop' | 'loading' | 'active' | 'unavailable';
   chatOpen?: boolean;
+  backAvailable?: boolean;
   navAvailable?: boolean;
 }
 

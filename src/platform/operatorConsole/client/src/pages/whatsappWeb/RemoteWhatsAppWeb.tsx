@@ -7,6 +7,7 @@ import { api, errorMessage, withQueryParams } from '../../api/client';
 import { remotePoint } from './remoteInput';
 import { RemoteTouch } from './remoteTouch';
 import { RemoteCommands } from './remoteCommands';
+import { useWhatsAppWebBack } from './WhatsAppWebBackNavigation';
 import { StatusTag } from '../../components/StatusTag';
 import type { WhatsAppWebControlMode, WhatsAppWebFrame, WhatsAppWebStatus, WhatsAppWebSurface } from '../../types';
 
@@ -74,6 +75,9 @@ export function RemoteWhatsAppWeb(props: {
   const [mode, setModeState] = useState<WhatsAppWebControlMode>(() => readMode(props.defaultMode));
   const controlledHere = status?.controllerViewerId === viewerId;
   const canSendInput = !props.paused && mode === 'interactive' && controlledHere && status?.running === true;
+
+  const backAvailable = status?.backAvailable ?? status?.chatOpen ?? false;
+  useWhatsAppWebBack(viewerId, canSendInput && status?.compactLayout === 'active' && backAvailable, () => sendInput({ kind: 'compactBack' }));
 
   const updateStatus = useCallback((next: WhatsAppWebStatus) => {
     setStatus(next);
@@ -265,7 +269,7 @@ export function RemoteWhatsAppWeb(props: {
     <div className="whatsapp-web-mode-group">
       {status?.compactLayout === 'active' ? <>
         {status.navAvailable ? <Tooltip title="WhatsApp navigation"><Button type="text" size="small" icon={<Menu size={16} />} aria-label="WhatsApp navigation" disabled={!canSendInput} onClick={() => void sendInput({kind:'compactNav'})} /></Tooltip> : null}
-        {status.chatOpen ? <Tooltip title="Back to chats"><Button type="text" size="small" icon={<ArrowLeft size={16} />} aria-label="Back to chats" disabled={!canSendInput} onClick={() => pressKey('Escape')} /></Tooltip> : null}
+        {backAvailable ? <Tooltip title="Back in WhatsApp"><Button type="text" size="small" icon={<ArrowLeft size={16} />} aria-label="Back in WhatsApp" disabled={!canSendInput} onClick={() => sendInput({ kind: 'compactBack' })} /></Tooltip> : null}
       </> : null}
       <Segmented
         className="whatsapp-web-mode-switch"

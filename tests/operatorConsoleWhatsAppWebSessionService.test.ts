@@ -109,6 +109,23 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     await service.shutdown();
   });
 
+  it('uses WhatsApp Back only for the controller and closes the navigation rail before Escape', async () => {
+    const { service, cdp } = browserFixture();
+    await service.start({whatsAppSessionId:'session-a'});
+    await service.setControl({whatsAppSessionId:'session-a',viewerId:'phone',mode:'interactive'});
+    const closeNavigation = vi.spyOn((service as any).compactAdapter,'closeNavigation').mockResolvedValue(true);
+    await expect(service.dispatchInput({viewerId:'outsider',kind:'compactBack'})).resolves.toEqual({accepted:false});
+    expect(closeNavigation).not.toHaveBeenCalled();
+    cdp.send.mockClear();
+    await expect(service.dispatchInput({viewerId:'phone',kind:'compactBack'})).resolves.toEqual({accepted:true});
+    expect(cdp.send).not.toHaveBeenCalledWith('Input.dispatchKeyEvent',expect.anything());
+    closeNavigation.mockResolvedValue(false);
+    await service.dispatchInput({viewerId:'phone',kind:'compactBack'});
+    expect(cdp.send).toHaveBeenCalledWith('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27,nativeVirtualKeyCode:27});
+    expect(cdp.send).toHaveBeenLastCalledWith('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27,nativeVirtualKeyCode:27});
+    await service.shutdown();
+  });
+
   it('isolates the compact beacon, falls back on anchor loss, and rejects navigation from non-controllers', async () => {
     const { service, cdp, page } = browserFixture();
     await service.start({whatsAppSessionId:'session-a'}, 'manual', {width:380,height:780});

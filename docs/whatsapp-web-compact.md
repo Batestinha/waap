@@ -5,8 +5,15 @@ and Desktop; Phone windows resize freely from all four corners. Minimizing keeps
 the viewer connected. On phones, use Accounts → WhatsApp Web: canvases up to
 760 CSS pixels wide select the compact layout automatically.
 
-In Interact mode, the menu opens WhatsApp's navigation rail and Back sends Escape
-to WhatsApp. Tap clicks, dragging follows the finger, and flicks use Chromium's native
+In Interact mode, the menu opens WhatsApp's navigation rail. The phone/browser
+Back button and the viewer's Back arrow close that rail first, or send Escape to
+WhatsApp to close its current menu, drawer, or chat. At the chat list, browser
+Back leaves the workspace normally. View/Locked mode, losing control, closing the
+viewer, and explicit workspace navigation release this interception. A single
+same-URL history entry is reused; Back never pushes another entry, remounts the
+viewer, or grows history. Reload and forward navigation skip retired entries.
+
+Tap clicks, dragging follows the finger, and flicks use Chromium's native
 momentum scrolling. Touching the list stops momentum; a long press opens
 WhatsApp's context menu. The keyboard button opens the local keyboard. View and Locked modes do not
 forward these actions. One browser serves all viewers: its size follows the
@@ -57,6 +64,8 @@ PUPPETEER_EXECUTABLE_PATH=/path/to/chromium npx tsx scripts/test-whatsapp-web-co
 PUPPETEER_EXECUTABLE_PATH=/path/to/chromium npx tsx scripts/test-whatsapp-web-touch.ts
 PUPPETEER_EXECUTABLE_PATH=/path/to/chromium node scripts/test-whatsapp-web-workspace.cjs
 PUPPETEER_EXECUTABLE_PATH=/path/to/firefox node scripts/test-whatsapp-web-workspace.cjs --firefox
+PUPPETEER_EXECUTABLE_PATH=/path/to/chromium node scripts/test-whatsapp-web-back.cjs
+PUPPETEER_EXECUTABLE_PATH=/path/to/firefox node scripts/test-whatsapp-web-back.cjs --firefox
 ```
 
 The browser test intercepts every request and uses synthetic chats. It checks
@@ -68,5 +77,8 @@ there is no workspace scrolling, and holds a resize response to check client
 backpressure. The touch test sends real mobile pointer gestures through the
 production viewer and service into a second browser with synthetic content. It
 checks taps, long presses, flick momentum, stopping inertia, cancellation, IME
-text, and a delayed connection without workspace scrolling. Live probes should
+text, and a delayed connection without workspace scrolling. The Back test uses
+the real BrowserRouter and browser history to check nested Back, exit at the chat
+list, sidebar navigation, Forward, reload, and releasing control without duplicate
+history stops. Live probes should
 only report structure and dimensions; do not retain message text or credentials.
