@@ -21,8 +21,10 @@ export function mergeTranslatedTextField(current: ConfigRecord, rootPath: string
       if (typeof value === 'string') set([...root, 'catalogs', locale, fieldPath[2]!], value);
     }
   } else if (fieldPath.at(-2) === '$text') {
-    const variantsPath = fieldPath.slice(0, -1);
-    set([...root, ...variantsPath], at(savedControl, variantsPath));
+    // The source locale and its text must arrive together after a language
+    // correction. Keep sibling template edits outside this object untouched.
+    const textPath = fieldPath.slice(0, -2);
+    set([...root, ...textPath], at(savedControl, textPath));
   }
   return next;
 }

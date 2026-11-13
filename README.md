@@ -641,6 +641,15 @@ Long settings workflows can use the shared `workbench` renderer with `rendererOp
 
 The Messages workspace edits one source value per message. Other languages are read-only generated copies, persisted with the source in the same optimistic write. Source edits update the scope language and all previously saved languages using the platform OpenAI translation provider (Model Provider Credentials). Templates, conditions, mentions, commands and URLs are protected; translation or schema failures keep the draft and leave the stored configuration unchanged. Changes through structural configuration controls also regenerate changed source fields. Changing a scope or global language prepares and validates missing translations before committing the preference. Existing translations remain intact until their source is edited or the operator chooses Update translations.
 
+Authored localized templates expose **Original language** beside their editor.
+Select the language the text was written in; you can search existing languages
+or enter another language tag. Correcting a mislabeled original keeps its exact
+text, replaces the conflicting generated copy for that language, and regenerates
+only other languages. It never promotes the old translation to the original.
+The source language is excluded from translation previews; a community using it
+receives the original unchanged. Save an active wording draft before correcting
+its language. Language and text changes use the same guarded, atomic save.
+
 The message list has its own scroll region beside the editor on desktop and tablet. Small screens use list/detail navigation with Back to messages; drafts and selection survive navigation and resizing. A save response merges only the edited source and its generated translations, without reloading the control catalog or remounting the custom text editor.
 
 ### Operator workspaces

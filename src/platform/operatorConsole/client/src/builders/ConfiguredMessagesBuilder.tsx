@@ -8,6 +8,7 @@ import { EntityRail, EntityWorkspace, WorkbenchLayout } from '../components/Work
 import { asArray, asRecord, stringValue, type JsonRecord } from '../components/value';
 import { errorMessage } from '../api/client';
 import { useOperatorDraftActivity } from '../app/editActivity';
+import { OriginalLanguageControl, TranslationPreview } from '../components/ConfiguredTextContext';
 import type { OperatorControlBuilderProps } from './operatorControlBuilderRegistry';
 
 export interface TextEditorCapabilities { variables: BuilderTemplateVariable[]; mentions?: TemplateMentionCapabilities | undefined; dialect?: 'token-substitution-v1' | 'conditional-values-v2' | undefined; activation?: 'always' | 'when-used' | undefined; maxLength?: number | undefined; }
@@ -47,7 +48,7 @@ export function ConfiguredMessagesBuilder(props: OperatorControlBuilderProps & {
   const capabilities: TextEditorCapabilities = selected && !selected.catalogKey && props.textCapabilities
     ? props.textCapabilities(rawProfile, selected.path) : { variables: (selected?.variables ?? []).map(token => ({ token, label: humanize(token), sampleValue: `[${humanize(token)}]` })), dialect: selected?.dialect };
   return <Space direction="vertical" className="full-width configured-messages-builder" size="middle">
-    <Typography.Text type="secondary">Write in {languageName(locale)}. Saving automatically updates translations; the bot uses the selected conversation or recipient language. Updates keep your saved wording.</Typography.Text>
+    <Typography.Text type="secondary">Write in the message's original language. Saving automatically updates other languages; the bot uses the selected conversation or recipient language. Updates keep your saved wording.</Typography.Text>
     <WorkbenchLayout className={`configured-messages-workbench${showEditor ? ' is-editing' : ''}`}
       rail={<div ref={pickerRef} tabIndex={-1} className="configured-messages-picker"><EntityRail title={`${visible.length} messages`}>
         <Space direction="vertical" className="full-width" size="middle">
@@ -87,7 +88,6 @@ function SavedTextEditor(props: OperatorControlBuilderProps & { entry: TextEntry
   const saved = useRef(entry.values[locale]);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-  const [previewLocale, setPreviewLocale] = useState(props.communityLocale);
   const pending = useRef(false);
   const dirty = draft !== (saved.current ?? entry.values[fallback] ?? '');
   useOperatorDraftActivity({ dirty, saving });
@@ -133,16 +133,10 @@ function SavedTextEditor(props: OperatorControlBuilderProps & { entry: TextEntry
       preview={draft.replace(/\{([A-Za-z0-9_]+)\}/gu, (match, token: string) => props.capabilities.variables.find(variable => variable.token === token)?.sampleValue ?? match)} />
     {error ? <Alert type="error" message="Draft kept; text has not been saved" description={error} action={<Button onClick={() => { setError(''); void save(true, true); }}>Retry</Button>} />
       : <Typography.Text type="secondary" role="status">{saving ? 'Saving and translating…' : dirty ? 'Unsaved changes' : 'Saved'}</Typography.Text>}
-    <Space wrap><Typography.Text strong>Translated wording</Typography.Text>
-      <Select aria-label="Translation preview language" value={previewLocale} style={{ minWidth: 200 }}
-        options={[...new Set([props.communityLocale, ...Object.keys(entry.values)])].map(value => ({ value, label: `${languageName(value)}${value === props.communityLocale ? ' · Community language' : ''}` }))}
-        onChange={setPreviewLocale} />
-      <Button icon={<RefreshCw size={15} />} disabled={saving || dirty || Boolean(error)} onClick={() => void save(true)}>Update translations</Button>
-    </Space>
+    {!entry.catalogKey ? <OriginalLanguageControl path={entry.path.slice(0, -1)} disabled={saving || dirty} /> : null}
+    <TranslationPreview values={entry.values} source={entry.defaultLocale} communityLocale={props.communityLocale} />
+    <Button icon={<RefreshCw size={15} />} disabled={saving || dirty || Boolean(error)} onClick={() => void save(true)}>Update translations</Button>
     {saving || dirty ? <Typography.Text type="secondary">This is the last saved wording. The translation updates when saving finishes.</Typography.Text> : null}
-    <Typography.Paragraph className="configured-message-translation" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-      {entry.values[previewLocale] ?? entry.values[previewLocale.split('-')[0]!] ?? entry.values[entry.defaultLocale]}
-    </Typography.Paragraph>
   </Space>;
 }
 

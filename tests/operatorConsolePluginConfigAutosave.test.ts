@@ -52,3 +52,11 @@ it('merges generated authored text without replacing sibling profile settings', 
     id: 'one', enabled: false, label: response[0]!.label
   }] });
 });
+
+it('merges an original-language correction atomically without replacing sibling edits', () => {
+  const current = { profiles: [{ id: 'one', enabled: false, label: { defaultLocale: 'en', $text: { en: 'Bonjour', fr: 'Salut' } } }] };
+  const response = [{ id: 'one', enabled: true, label: { defaultLocale: 'fr', $text: { en: 'Hello', fr: 'Bonjour' } } }];
+  expect(mergeTranslatedTextField(current, 'profiles', [0, 'label', '$text', 'en'], response)).toEqual({ profiles: [{
+    id: 'one', enabled: false, label: response[0]!.label
+  }] });
+});
