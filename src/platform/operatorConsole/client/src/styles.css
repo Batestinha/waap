@@ -899,10 +899,8 @@ select {
 }
 .whatsapp-web-floating.layout-phone .whatsapp-web-floating-heading strong { font-size: 12px; }
 .whatsapp-web-frame-shell.interactive { touch-action: none; }
-.whatsapp-web-section .whatsapp-web-frame-shell { flex: 0 0 auto; height: clamp(420px, 68dvh, 1000px); }
 .whatsapp-web-floating .whatsapp-web-frame-shell { flex: 1 1 auto; }
 @media (max-width: 767px) {
-  .whatsapp-web-section .whatsapp-web-frame-shell { height: max(360px, calc(100dvh - 270px)); }
   .whatsapp-web-toolbar-main { gap: 4px; }
   .whatsapp-web-mode-group { flex-wrap: wrap; }
 }
@@ -3215,8 +3213,38 @@ button.m-row-main { cursor:pointer; }
 .pairing-code-meta { font-size:12px; color:var(--m-text-muted); }
 .link-account-form { display:flex; flex-direction:column; gap:12px; }
 .link-account-form .m-setting-row { border-top:0; padding:4px 0; }
-.whatsapp-web-section .whatsapp-web-frame { border-radius:10px; }
-.whatsapp-web-hint { font-size:12px; }
+.operator-shell:has(.whatsapp-web-workspace) { height:var(--whatsapp-web-viewport-height, 100dvh); min-height:0; overflow:hidden; }
+.operator-shell:has(.whatsapp-web-workspace) > .ant-layout { min-height:0; min-width:0; }
+.operator-shell:has(.whatsapp-web-workspace) .operator-content { display:flex; flex-direction:column; flex:1; min-height:0; padding:0; overflow:hidden; }
+.operator-shell:has(.whatsapp-web-workspace) .operator-content > .m-page { display:flex; flex-direction:column; flex:1; min-height:0; overflow:hidden; }
+.operator-shell:has(.whatsapp-web-workspace) .operator-header { flex-shrink:0; }
+.operator-shell:has(.whatsapp-web-workspace) .top-context-description { display:none; }
+.whatsapp-web-workspace.m-split { flex:1; min-height:0; margin:0; border:0; border-radius:0; }
+.whatsapp-web-workspace .m-split-detail, .whatsapp-web-workspace .m-detail-body { min-height:0; overflow:hidden; }
+.whatsapp-web-workspace .m-detail-body { padding:0; gap:0; }
+.whatsapp-web-section { display:flex; flex-direction:column; flex:1; min-height:0; min-width:0; overflow:hidden; }
+.whatsapp-web-section .whatsapp-web-remote.compact { flex:1; height:auto; min-height:0; gap:0; }
+.whatsapp-web-section .whatsapp-web-frame-shell { flex:1; height:auto; min-height:0; border:0; border-radius:0; box-shadow:none; }
+.whatsapp-web-section .whatsapp-web-frame { border-radius:0; }
+.whatsapp-web-workspace-toolbar { display:flex; flex-shrink:0; align-items:center; gap:8px; min-height:40px; padding:4px 10px; border-bottom:1px solid var(--m-border); }
+.whatsapp-web-workspace-label { flex:1; font-size:13px; font-weight:600; }
+.whatsapp-web-workspace-controls, .whatsapp-web-workspace-actions { display:flex; align-items:center; gap:4px; }
+.whatsapp-web-workspace-toolbar .whatsapp-web-mode-group { flex-wrap:nowrap; }
+.whatsapp-web-session-info { display:flex; flex-direction:column; align-items:flex-start; gap:8px; max-width:260px; }
+.whatsapp-web-session-info p { margin:0; }
+.whatsapp-web-section > .m-empty { flex:1; min-height:0; }
+@media (max-width:767px) {
+  .operator-shell:has(.whatsapp-web-workspace) .operator-header { min-height:44px; height:44px; padding:4px 8px; flex-wrap:nowrap; align-items:center; line-height:1.2; gap:4px; }
+  .operator-shell:has(.whatsapp-web-workspace) .operator-header-main { flex:1; max-width:none; align-items:center; }
+  .operator-shell:has(.whatsapp-web-workspace) .operator-header-actions { flex:0 0 auto; width:auto; flex-wrap:nowrap; }
+  .operator-shell:has(.whatsapp-web-workspace) .operator-header-actions > .ant-space-item:has(.operator-runtime-controls),
+  .operator-shell:has(.whatsapp-web-workspace) .operator-header-actions > .ant-space-item:has(.operator-header-divider) { display:none; }
+  .whatsapp-web-workspace .m-detail-header { min-height:48px; padding:4px 8px; }
+  .whatsapp-web-workspace .m-detail-leading .ant-avatar { width:32px; height:32px; }
+  .whatsapp-web-workspace-toolbar { gap:4px; padding:4px 8px; }
+  .whatsapp-web-workspace-label { display:none; }
+  .whatsapp-web-workspace-controls { flex:1; }
+}
 .runtime-panel .m-toolbar { padding-bottom:4px; }
 @media (max-width:900px) {
   .active-linking { grid-template-columns:minmax(0,1fr); justify-items:stretch; }

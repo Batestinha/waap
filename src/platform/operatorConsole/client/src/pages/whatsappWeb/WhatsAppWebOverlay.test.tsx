@@ -17,11 +17,19 @@ describe('WhatsApp Web floating launcher', () => {
     expect(whatsAppWebLauncherPlacement('/settings/archive')).toBe('default');
   });
 
-  it('shows only on the account WhatsApp Web tab when the overlay is disabled', () => {
+  it('omits the launcher only on the dedicated viewer when enabled', () => {
+    expect(visible('/platform/whatsapp-accounts-providers', true, '?account=a&tab=web')).toBe(false);
+    expect(visible('/platform/whatsapp-accounts-providers/', true, '?tab=web')).toBe(false);
+    expect(visible('/platform/whatsapp-web', true)).toBe(false);
+    expect(visible('/platform/whatsapp-accounts-providers', true, '?tab=connection')).toBe(true);
+    expect(visible('/platform/whatsapp-accounts-providers', true, '?tab=runtime')).toBe(true);
+  });
+
+  it('honors the overlay setting and preserves an existing floating window', () => {
     expect(visible('/operator-console/overview', false)).toBe(false);
     expect(visible('/platform/whatsapp-accounts-providers', false, '?tab=connection')).toBe(false);
-    expect(visible('/platform/whatsapp-accounts-providers', false, '?account=a&tab=web')).toBe(true);
-    expect(visible('/platform/whatsapp-web', false)).toBe(true);
+    expect(visible('/platform/whatsapp-accounts-providers', false, '?account=a&tab=web')).toBe(false);
+    expect(visible('/platform/whatsapp-web', false)).toBe(false);
     expect(visible('/operator-console/overview', false, '', true)).toBe(true);
   });
 

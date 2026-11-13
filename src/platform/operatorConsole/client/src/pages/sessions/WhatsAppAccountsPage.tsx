@@ -128,7 +128,7 @@ function WhatsAppAccountsWorkspace(props: RoutedPageProps): ReactElement {
         return (
           <>
             <SplitWorkspace
-              className="accounts-split"
+              className={`accounts-split ${selectedAccount && tab === 'web' ? 'whatsapp-web-workspace' : ''}`}
               railWidth={330}
               hasDetail={Boolean(phone && selectedAccount && (requested || params.get('tab')))}
               rail={<>

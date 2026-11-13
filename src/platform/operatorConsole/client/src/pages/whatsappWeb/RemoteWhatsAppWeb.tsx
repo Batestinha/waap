@@ -60,6 +60,9 @@ export function RemoteWhatsAppWeb(props: {
     void sendInput({kind:'key', type:'up', key, code:key});
   };
   const lastResizeRef = useRef<{ width: number; height: number; layout?: string } | null>(null);
+  const layoutRef = useRef(props.layout ?? 'auto');
+  layoutRef.current = props.layout ?? 'auto';
+  const scheduleResizeRef = useRef<(() => void) | null>(null);
   const [status, setStatus] = useState<WhatsAppWebStatus | null>(null);
   const [frame, setFrame] = useState<WhatsAppWebFrame | null>(null);
   const pausedRef = useRef(Boolean(props.paused));
@@ -125,17 +128,29 @@ export function RemoteWhatsAppWeb(props: {
       return;
     }
     let animationFrame = 0;
+    let disposed = false;
+    let inFlight = false;
+    let pending: { width: number; height: number; layout: string } | null = null;
+    const flush = () => {
+      if (disposed || inFlight || !pending) return;
+      const size = pending;
+      pending = null;
+      inFlight = true;
+      lastResizeRef.current = size;
+      void api('/api/v1/whatsapp-web/input', {
+        method: 'POST', bodyJson: { viewerId, kind: 'resize', ...size }
+      }).catch(() => undefined).finally(() => { inFlight = false; flush(); });
+    };
     const sendResize = () => {
       animationFrame = 0;
       const nextSize = viewportSizeFromElement(element);
-      if (!nextSize || (lastResizeRef.current?.layout === (props.layout ?? 'auto') && !viewportSizeChanged(lastResizeRef.current, nextSize))) {
+      if (!nextSize) return;
+      if (lastResizeRef.current?.layout === layoutRef.current && !viewportSizeChanged(lastResizeRef.current, nextSize)) {
+        pending = null;
         return;
       }
-      lastResizeRef.current = { ...nextSize, layout: props.layout ?? 'auto' };
-      void api('/api/v1/whatsapp-web/input', {
-        method: 'POST',
-        bodyJson: { viewerId, kind: 'resize', width: nextSize.width, height: nextSize.height, layout: props.layout ?? 'auto' }
-      }).catch(() => undefined);
+      pending = { ...nextSize, layout: layoutRef.current };
+      flush();
     };
     const scheduleResize = () => {
       if (animationFrame) {
@@ -144,17 +159,23 @@ export function RemoteWhatsAppWeb(props: {
       animationFrame = window.requestAnimationFrame(sendResize);
     };
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(scheduleResize);
+    scheduleResizeRef.current = scheduleResize;
     observer?.observe(element);
     window.addEventListener('resize', scheduleResize);
     scheduleResize();
     return () => {
+      disposed = true;
+      pending = null;
+      scheduleResizeRef.current = null;
       if (animationFrame) {
         window.cancelAnimationFrame(animationFrame);
       }
       observer?.disconnect();
       window.removeEventListener('resize', scheduleResize);
     };
-  }, [viewerId, props.layout]);
+  }, [viewerId]);
+
+  useEffect(() => { scheduleResizeRef.current?.(); }, [props.layout]);
 
   useEffect(() => {
     if (mode === 'interactive') {

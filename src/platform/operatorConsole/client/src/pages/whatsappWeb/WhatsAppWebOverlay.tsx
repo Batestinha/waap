@@ -62,14 +62,14 @@ export function whatsAppWebLauncherPlacement(pathname: string): 'chats' | 'defau
 
 /**
  * Where the floating launcher shows: on every page when the overlay setting is
- * on; only on the WhatsApp Web tab when it is off; always while the window is
- * open. Phones hide it with CSS.
+ * on, except the dedicated WhatsApp Web tab, which already has a viewer.
+ * Keep an existing floating window mounted while navigating.
  */
 export function whatsAppWebLauncherVisible(input: { pathname: string; search: string; overlayEnabled: boolean; open: boolean }): boolean {
   if (input.open) return true;
   const path = input.pathname.replace(/\/+$/, '');
   const onWhatsAppWebTab = path === WHATSAPP_WEB_PAGE_ALIAS || (path === ACCOUNTS_PAGE_PATH && new URLSearchParams(input.search).get('tab') === 'web');
-  return input.overlayEnabled || onWhatsAppWebTab;
+  return input.overlayEnabled && !onWhatsAppWebTab;
 }
 
 export function whatsAppWebPagePath(runtimeBindingId: string): string {
