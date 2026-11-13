@@ -85,7 +85,7 @@ async function main() {
     await idle();
     assert.equal(await remote.evaluate(() => (window as any).menus), 1, 'hold opens the remote context menu');
     // Simulate a mobile link: movement arrives faster than HTTP round trips.
-    delay = 45;
+    delay = Number(process.env.WABP_TOUCH_DELAY_MS ?? 100);
     peak = 0;
     inputs.length = 0;
     await touch('touchStart', 200, 540);
@@ -99,6 +99,7 @@ async function main() {
     await sleep(220);
     const coasted = await remote.$eval('#list', n => n.scrollTop);
     assert.ok(released > 100, 'drag scrolls the remote list');
+    if (coasted <= released + 20) console.log(JSON.stringify({ browser: await remoteBrowser.version(), delay, released, coasted, inputs }));
     assert.ok(coasted > released + 20, `native flick coasts: ${released} -> ${coasted}`);
     assert.equal(peak, 1, 'at most one mobile input request is active');
     assert.ok(inputs.filter(i => i.type === 'move').length < 8, 'slow network replaces obsolete motion');
@@ -129,6 +130,7 @@ async function main() {
     await idle();
     await client.evaluate(() => { const f = (window as any).fixture; f.status.controllerViewerId = null; for (const stream of f.streams)
         stream.emit('status', f.status); });
+    await client.waitForSelector('.whatsapp-web-frame-shell:not(.interactive)');
     await idle();
     await touch('touchEnd');
     assert.equal(service.touch, null, 'losing control releases an active gesture');

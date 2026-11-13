@@ -126,6 +126,7 @@ const inputBodySchema = z.object({
   kind: z.enum(['touch', 'mouse', 'wheel', 'key', 'insertText', 'resize', 'copySelection', 'compactNav']),
   type: z.string().trim().optional(),
   elapsed: z.number().finite().min(0).max(3600000).optional(),
+  samples: z.array(z.object({ x: z.number().finite(), y: z.number().finite(), elapsed: z.number().finite().min(0).max(3600000) }).strict()).max(2).optional(),
   x: z.number().finite().optional(),
   y: z.number().finite().optional(),
   button: z.enum(['left', 'middle', 'right', 'none']).optional(),
@@ -149,7 +150,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
   private browser: Browser | null = null;
   private page: Page | null = null;
   private cdp: CDPSession | null = null;
-  private touch: { viewerId: string; started: number; elapsed: number } | null = null;
+  private touch: { viewerId: string; elapsed: number } | null = null;
   private starting: Promise<void> | null = null;
   private controllerViewerId: string | null = null;
   private interactiveSurface: WhatsAppWebSurface | null = null;
@@ -517,9 +518,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     if (input.type === 'start') {
       await this.cancelTouch();
       if (this.cdp !== cdp || this.controllerViewerId !== input.viewerId) return false;
-      // Rebase relative finger timestamps onto this browser's clock. Network
-      // jitter must not change fling velocity, and client clocks may be skewed.
-      this.touch = { viewerId: input.viewerId, started: Date.now() / 1000, elapsed: 0 };
+      this.touch = { viewerId: input.viewerId, elapsed: 0 };
     }
     const touch = this.touch;
     if (!touch || touch.viewerId !== input.viewerId || elapsed < touch.elapsed) return false;
@@ -533,13 +532,26 @@ export class OperatorConsoleWhatsAppWebSessionService {
       finally { await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point }); }
       return true;
     }
-    touch.elapsed = elapsed;
     const ended = input.type === 'end';
+    const samples = ended ? input.samples ?? [] : [];
+    if (samples.some((sample, i) => sample.elapsed < (samples[i - 1]?.elapsed ?? touch.elapsed) || sample.elapsed > elapsed)) return false;
+    // Stamp a packet on arrival, preserving the spacing inside its final motion
+    // samples. Chromium drops fling for stale input even with client timestamps.
+    const timestamp = Date.now() / 1000;
+    for (const sample of samples) {
+      if (this.touch !== touch || this.cdp !== cdp || this.controllerViewerId !== input.viewerId) return false;
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove', touchPoints: [{ x: sample.x, y: sample.y, id: 0 }],
+        timestamp: timestamp - (elapsed - sample.elapsed) / 1000
+      });
+    }
+    if (this.touch !== touch || this.cdp !== cdp || this.controllerViewerId !== input.viewerId) return false;
+    touch.elapsed = elapsed;
     if (ended) this.touch = null;
     await cdp.send('Input.dispatchTouchEvent', {
       type: input.type === 'start' ? 'touchStart' : ended ? 'touchEnd' : 'touchMove',
       touchPoints: ended ? [] : [{ x: input.x!, y: input.y!, id: 0 }],
-      timestamp: touch.started + elapsed / 1000
+      timestamp
     });
     return true;
   }

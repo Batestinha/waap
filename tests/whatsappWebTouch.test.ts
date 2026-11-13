@@ -21,8 +21,26 @@ describe('mobile touch transport', () => {
     release();
     await vi.waitFor(() => expect(sent).toHaveLength(3));
     expect(sent.map(e => e.type)).toEqual(['start', 'move', 'end']);
-    expect(sent[1]).toMatchObject({ y: 100, elapsed: 1000 });
-    expect(sent[2]).toMatchObject({ elapsed: 1010 });
+    expect(sent[1]).toMatchObject({ y: 101, elapsed: 998 });
+    expect(sent[2]).toMatchObject({ elapsed: 1010, samples: [{x:100,y:100.5,elapsed:999},{x:100,y:100,elapsed:1000}] });
+  });
+
+  it('delivers the final held position when the finger rests, without leaving a timer after cancel', async () => {
+    vi.useFakeTimers();
+    try {
+      const send = vi.fn().mockResolvedValue(undefined);
+      const touch = new RemoteTouch(send);
+      touch.start(point);
+      await vi.advanceTimersByTimeAsync(1);
+      touch.move({x:100,y:400},20);
+      expect(send).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(send.mock.calls.at(-1)?.[0]).toMatchObject({type:'move',y:400});
+      touch.move({x:100,y:350},80);
+      touch.cancel();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(send.mock.calls.map(c => c[0].type)).toEqual(['start','move','cancel']);
+    } finally { vi.useRealTimers(); }
   });
 
   it('preserves consecutive tap boundaries but bounds repeated taps on a blocked connection', async () => {

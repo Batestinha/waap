@@ -23,9 +23,10 @@ Resize work is coalesced on both sides: one request/browser operation may be
 active, with only the latest pending size retained. A controller change replaces
 any pending size from the previous surface.
 
-Mobile input forwards native touch gestures with the original finger timing,
-rebased onto the server clock. One request is active and only the latest unsent
-movement is retained; gesture boundaries remain ordered. Cancellation, losing
+Mobile input forwards native touch gestures. The last two motion samples travel
+with finger release, preserving their timing on the server clock so a slow
+round trip cannot suppress the flick. These samples flush within 50 ms when the
+finger rests. One request is active and unsent movement stays bounded; gesture boundaries remain ordered. Cancellation, losing
 control, and hiding the viewer release the remote touch. Ordered text/key input
 has a finite queue and visibly pauses control on connection failure or overload;
 key-down/key-up pairs stay together. Slow video streams retain the latest frame

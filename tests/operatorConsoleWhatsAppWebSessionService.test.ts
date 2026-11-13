@@ -50,8 +50,13 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     const events = cdp.send.mock.calls.filter(c => c[0] === 'Input.dispatchTouchEvent') as any[];
     expect(events[0][1]).toMatchObject({type:'touchStart',touchPoints:[{x:100,y:600,id:0}]});
     expect(events[1][1]).toMatchObject({type:'touchMove',touchPoints:[{x:100,y:300,id:0}]});
-    expect(events[1][1].timestamp - events[0][1].timestamp).toBeCloseTo(0.15, 4);
+    await service.dispatchInput({viewerId:'phone',kind:'touch',type:'end',elapsed:180,samples:[{x:100,y:280,elapsed:160},{x:100,y:260,elapsed:175}]});
+    const ending = cdp.send.mock.calls.filter(c => c[0] === 'Input.dispatchTouchEvent').slice(-3) as any[];
+    expect(ending.map(c=>c[1].type)).toEqual(['touchMove','touchMove','touchEnd']);
+    expect(ending[1][1].timestamp - ending[0][1].timestamp).toBeCloseTo(0.015,4);
+    expect(ending[2][1].timestamp - ending[1][1].timestamp).toBeCloseTo(0.005,4);
     await expect(service.dispatchInput({viewerId:'phone',kind:'touch',type:'move',x:100,y:290,elapsed:100})).resolves.toEqual({accepted:false});
+    await service.dispatchInput({viewerId:'phone',kind:'touch',type:'start',x:100,y:600,elapsed:0});
     await service.setControl({ whatsAppSessionId:'session-a',viewerId:'desktop',mode:'interactive' });
     expect(cdp.send).toHaveBeenLastCalledWith('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]});
     await expect(service.dispatchInput({viewerId:'phone',kind:'touch',type:'end',elapsed:160})).resolves.toEqual({accepted:false});
