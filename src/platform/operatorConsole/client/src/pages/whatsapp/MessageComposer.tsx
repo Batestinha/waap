@@ -2,9 +2,12 @@ import { conversationCapabilities, type ConversationCapabilities as Capability }
 import { FavoriteStickerPicker } from "./FavoriteStickerPicker";
 import type { ReplySelection } from "./useMessageMenu";
 import { sessionDrafts } from '../../app/sessionDrafts';
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from 'react';
 import { Alert, App, Button, Card, Checkbox, Collapse, Dropdown, Form, Input, InputNumber, Popover, Segmented, Select, Space, Tag, Typography } from 'antd';
-import { Mic, Square, Send, Upload, Paperclip, Smile, MoreHorizontal, X } from 'lucide-react';
+import { Mic, Square, Send, Upload, Paperclip, Smile, MoreHorizontal, X, Bold, Italic, Strikethrough, Code, CodeXml, TextQuote, List, ListOrdered } from 'lucide-react';
+import type { TextAreaRef } from 'antd/es/input/TextArea';
+import { WhatsAppText, whatsAppPlainText } from '@topomare/archive-ui';
+import { applyComposerFormat, composerShortcut, type ComposerFormat } from './composerFormatting';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { asArray, asRecord, stringValue } from '../../components/value';
 import { StringListInput } from '../../components/SchemaForm';
@@ -12,6 +15,16 @@ import { useOperatorDraftActivity } from '../../app/editActivity';
 
 interface Attachment {id:string;filename:string;mimeType:string;sizeBytes:number}
 interface Delivery {id:string;status:string;lastError:string|null;providerMessageId:string|null}
+const FORMATS:Array<{format:ComposerFormat;label:string;icon:ReactElement}> = [
+  {format:'bold',label:'Bold (Ctrl+B)',icon:<Bold size={16}/>},
+  {format:'italic',label:'Italic (Ctrl+I)',icon:<Italic size={16}/>},
+  {format:'strike',label:'Strikethrough (Ctrl+Shift+X)',icon:<Strikethrough size={16}/>},
+  {format:'monospace',label:'Monospace (Ctrl+Shift+M)',icon:<CodeXml size={16}/>},
+  {format:'code',label:'Inline code',icon:<Code size={16}/>},
+  {format:'quote',label:'Quote',icon:<TextQuote size={16}/>},
+  {format:'bullet',label:'Bulleted list',icon:<List size={16}/>},
+  {format:'numbered',label:'Numbered list',icon:<ListOrdered size={16}/>}
+];
 const LABELS:Record<string,string> = {text:'Text',media:'Photo, video or audio',document:'Document',sticker:'Sticker', 'sticker-pack':'Sticker pack',poll:'Poll',event:'Event',location:'Location',contacts:'Contact cards'};
 
 export function MessageComposer(props:{runtimeBindingId:string;chatId:string;label?:string;onQueued?:()=>void;compact?:boolean;reply?:ReplySelection|null;onReplyConsumed?:()=>void}):ReactElement {
@@ -49,6 +62,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
   const [recording,setRecording] = useState(false);
   const recorder = useRef<MediaRecorder|null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const textArea = useRef<TextAreaRef|null>(null);
   const request = useRef<{body:string;id:string}|null>(null);
   const activeKey = useRef(key);activeKey.current = key;
 
@@ -63,7 +77,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     const controller = new AbortController();
     let timer:number|undefined;
     void conversationCapabilities(props.runtimeBindingId,props.chatId).then(value => {if(controller.signal.aborted)return;setCapability(value);if(value.refreshIntervalMs > 0)timer=window.setInterval(() => {if(document.visibilityState === 'visible')void load();},value.refreshIntervalMs);}).catch(error => {if(!controller.signal.aborted)setFailure(errorMessage(error));});
-    void api<{items:unknown[]}>(withQueryParams('/api/v1/chat/archive/messages',{runtimeBindingId:props.runtimeBindingId,chatId:props.chatId,pageSize:100}),{signal:controller.signal}).then(data => setMessageOptions(asArray(data.items).map(asRecord).map(row => ({value:stringValue(row.waMsgId),label:`${stringValue(row.bodyPreview,stringValue(row.messageType,'Message'))} · ${stringValue(row.timestamp)}`})))).catch(() => {});
+    void api<{items:unknown[]}>(withQueryParams('/api/v1/chat/archive/messages',{runtimeBindingId:props.runtimeBindingId,chatId:props.chatId,pageSize:100}),{signal:controller.signal}).then(data => setMessageOptions(asArray(data.items).map(asRecord).map(row => ({value:stringValue(row.waMsgId),label:`${whatsAppPlainText(stringValue(row.bodyPreview,stringValue(row.messageType,'Message')))} · ${stringValue(row.timestamp)}`})))).catch(() => {});
     const load = () => api<Delivery[]>(withQueryParams('/api/v1/whatsapp/delivery',{runtimeBindingId:props.runtimeBindingId,chatId:props.chatId}),{signal:controller.signal}).then(rows => {if(!controller.signal.aborted)setDelivery(rows);}).catch(() => {});
     void load();
     return () => {controller.abort();window.clearInterval(timer);};
@@ -73,6 +87,20 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     setReplyTo(props.reply.messageId);setReplyContext(props.reply);setKind('text');props.onReplyConsumed?.();
   },[props.reply?.messageId,key]);
   const updateText = (value:string) => {setText(value);sessionDrafts.set(key,value);};
+  // WhatsApp formats text and captions itself; the composer only edits the markers.
+  const formattable = kind === 'text' || kind === 'media' || kind === 'document';
+  const format = (choice:ComposerFormat) => {
+    const element = textArea.current?.resizableTextArea?.textArea;
+    const edit = applyComposerFormat(text, element?.selectionStart ?? text.length, element?.selectionEnd ?? text.length, choice);
+    updateText(edit.value);
+    requestAnimationFrame(() => {const node=textArea.current?.resizableTextArea?.textArea;if(node){node.focus();node.setSelectionRange(edit.selectionStart,edit.selectionEnd);}});
+  };
+  const formatShortcut = (event:KeyboardEvent<HTMLTextAreaElement>) => {
+    const choice = formattable ? composerShortcut(event) : undefined;
+    if(!choice)return false;
+    event.preventDefault();format(choice);return true;
+  };
+  const formatBar = <div className="composer-format-bar" role="toolbar" aria-label="Text formatting">{FORMATS.map(item => <Button key={item.format} type="text" size="small" icon={item.icon} aria-label={item.label} title={item.label} onMouseDown={event => event.preventDefault()} onClick={() => format(item.format)}/>)}</div>;
   const upload = async (file:File,recorded=false) => {
     const startedKey=key;setBusy(true);setFailure('');if(kind !== 'sticker-pack')setAttachment(null);
     try {
@@ -122,7 +150,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
   if(props.compact)return <Card className="message-composer compact-composer whatsapp-composer">
     {failure&&<Alert showIcon type="error" message={failure}/>}
     {capability&&!capability.canSend&&<Alert showIcon type="warning" message="This account cannot send to this conversation."/>}
-    {replyTo&&<div className="composer-reply"><div><strong>{replyContext?.author??'Reply'}</strong><span>{replyContext?.text??messageOptions.find(item=>item.value===replyTo)?.label??'Selected message'}</span></div><Button type="text" aria-label="Cancel reply" icon={<X size={16}/>} onClick={()=>{setReplyTo(undefined);setReplyContext(null);}}/></div>}
+    {replyTo&&<div className="composer-reply"><div><strong>{replyContext?.author??'Reply'}</strong><span>{replyContext?.text!==undefined?<WhatsAppText inline links={false} text={replyContext.text}/>:messageOptions.find(item=>item.value===replyTo)?.label??'Selected message'}</span></div><Button type="text" aria-label="Cancel reply" icon={<X size={16}/>} onClick={()=>{setReplyTo(undefined);setReplyContext(null);}}/></div>}
     {kind!=='text'&&<div className="composer-content-editor"><Tag closable onClose={()=>{setKind('text');setAttachment(null);setPackAttachments([]);}}>{LABELS[kind]}</Tag>
       {fileKind&&(attachment?<Tag closable onClose={()=>setAttachment(null)}>{attachment.filename}</Tag>:<Button onClick={()=>fileInput.current?.click()}>Choose file</Button>)}
       {kind==='poll'&&<><StringListInput value={options} onChange={setOptions} placeholder="Poll option"/><Checkbox checked={multipleAnswers} onChange={event=>setMultipleAnswers(event.target.checked)}>Allow multiple answers</Checkbox></>}
@@ -134,8 +162,8 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     <div className="whatsapp-composer-bar">
       <Dropdown trigger={['click']} menu={{items:[{key:'document',label:'Document'},{key:'media',label:'Photos & videos'},{key:'camera',label:'Camera'},{key:'audio',label:'Audio'},...(capability?.messageKinds.includes('contacts')?[{key:'contacts',label:'Contact'}]:[]),{key:'poll',label:'Poll'},...(capability?.messageKinds.includes('event')?[{key:'event',label:'Event'}]:[]),...(capability?.messageKinds.includes('location')?[{key:'location',label:'Location'}]:[]),{key:'sticker',label:'New sticker'}],onClick:({key})=>chooseAttachment(key)}}><Button type="text" aria-label="Attach" icon={<Paperclip size={22}/>} disabled={busy}/></Dropdown>
       <Popover open={picker} onOpenChange={setPicker} trigger="click" placement="topLeft" content={<div className="composer-picker"><Segmented value={pickerTab} onChange={setPickerTab} options={[{value:'emoji',label:'Emoji'},{value:'gif',label:'GIF'},{value:'stickers',label:'Stickers'}]}/>{pickerTab==='stickers'?<FavoriteStickerPicker runtimeBindingId={props.runtimeBindingId} onPick={favorite}/>:pickerTab==='gif'?<div className="composer-gif-upload"><p>Choose a GIF or short video.</p><Button onClick={()=>{chooseAttachment('media');setGif(true);setPicker(false);}}>Upload GIF or video</Button></div>:<div className="composer-emoji-grid">{['😀','😃','😄','😁','😂','🤣','😊','😍','🥰','😘','😎','🤔','😮','😢','😭','😡','👍','👎','👏','🙏','💪','❤️','🔥','🎉','✅','🤝','👀','🙌','🧗','🏔️','☀️','🌧️'].map(emoji=><button type="button" aria-label={`Insert ${emoji}`} key={emoji} onClick={()=>updateText(text+emoji)}>{emoji}</button>)}</div>}</div>}><Button type="text" aria-label="Emoji, GIFs and stickers" icon={<Smile size={22}/>}/></Popover>
-      <Input.TextArea aria-label={kind==='poll'?'Poll question':'Message'} placeholder={recording?'Recording…':kind==='poll'?'Ask a question':kind==='sticker'?'Sticker selected':kind==='event'?'Event title':'Type a message'} autoSize={{minRows:1,maxRows:6}} disabled={recording||kind==='sticker'||kind==='contacts'} value={text} onChange={event=>updateText(event.target.value)} onKeyDown={event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.nativeEvent.isComposing&&kind==='text'&&text.trim()){event.preventDefault();if(!busy&&capability?.canSend)void submit();}}}/>
-      <Popover trigger="click" placement="topRight" content={<Space direction="vertical" style={{maxWidth:320}}>{capability?.mentionOptions?.length?<><StringListInput value={mentions} options={capability.mentionOptions} mode="multiple" placeholder="Mention group members" onChange={setMentions}/><Checkbox checked={mentionAll} onChange={event=>setMentionAll(event.target.checked)}>Mention all</Checkbox></>:null}{kind==='media'&&attachment?.mimeType.startsWith('video/')?<Checkbox checked={gif} onChange={event=>setGif(event.target.checked)}>Send as GIF</Checkbox>:null}{kind==='media'&&/^(image|video)\//.test(attachment?.mimeType??'')?<Checkbox checked={viewOnce} onChange={event=>setViewOnce(event.target.checked)}>View once</Checkbox>:null}{delivery.slice(0,5).map(row=><span key={row.id}>{row.status}{row.lastError?` · ${row.lastError}`:''}</span>)}</Space>}><Button type="text" aria-label="Message options" icon={<MoreHorizontal size={20}/>}/></Popover>
+      <Input.TextArea ref={textArea} aria-label={kind==='poll'?'Poll question':'Message'} placeholder={recording?'Recording…':kind==='poll'?'Ask a question':kind==='sticker'?'Sticker selected':kind==='event'?'Event title':'Type a message'} autoSize={{minRows:1,maxRows:6}} disabled={recording||kind==='sticker'||kind==='contacts'} value={text} onChange={event=>updateText(event.target.value)} onKeyDown={event=>{if(formatShortcut(event))return;if(event.key==='Enter'&&!event.shiftKey&&!event.nativeEvent.isComposing&&kind==='text'&&text.trim()){event.preventDefault();if(!busy&&capability?.canSend)void submit();}}}/>
+      <Popover trigger="click" placement="topRight" content={<Space direction="vertical" style={{maxWidth:320}}>{formattable&&!recording?formatBar:null}{capability?.mentionOptions?.length?<><StringListInput value={mentions} options={capability.mentionOptions} mode="multiple" placeholder="Mention group members" onChange={setMentions}/><Checkbox checked={mentionAll} onChange={event=>setMentionAll(event.target.checked)}>Mention all</Checkbox></>:null}{kind==='media'&&attachment?.mimeType.startsWith('video/')?<Checkbox checked={gif} onChange={event=>setGif(event.target.checked)}>Send as GIF</Checkbox>:null}{kind==='media'&&/^(image|video)\//.test(attachment?.mimeType??'')?<Checkbox checked={viewOnce} onChange={event=>setViewOnce(event.target.checked)}>View once</Checkbox>:null}{delivery.slice(0,5).map(row=><span key={row.id}>{row.status}{row.lastError?` · ${row.lastError}`:''}</span>)}</Space>}><Button type="text" aria-label="Message options" icon={<MoreHorizontal size={20}/>}/></Popover>
       {(recording||(!text.trim()&&kind==='text'&&typeof MediaRecorder!=='undefined'))?<Button type="text" danger={recording} aria-label={recording?'Stop recording':'Record voice message'} icon={recording?<Square size={21}/>:<Mic size={22}/>} disabled={busy} onClick={()=>void record()}/>:<Button type="primary" shape="circle" aria-label="Send" title="Send" icon={<Send size={20}/>} loading={busy} disabled={!capability?.canSend||(fileKind&&!attachment)||(kind==='text'&&!text.trim())||(kind==='poll'&&(!text.trim()||options.length<2))||(kind==='event'&&(!text.trim()||!eventStarts||(Boolean(eventEnds)&&new Date(eventEnds)<=new Date(eventStarts))))||(kind==='contacts'&&!options.length)||(kind==='location'&&(latitude===null||longitude===null))} onClick={()=>void submit()}/>}
     </div>
   </Card>;
@@ -144,7 +172,8 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       {!props.compact ? <Typography.Text type="secondary">Send as the selected WhatsApp account.</Typography.Text> : null}
       {failure ? <Alert showIcon type="error" message={failure} /> : null}
       {capability && !capability.canSend ? <Alert showIcon type="warning" message="This account cannot send to this conversation." /> : null}
-      {kind !== 'sticker' && kind !== 'contacts' ? <Input.TextArea aria-label={kind === 'poll' ? 'Poll question' : kind === 'sticker-pack' ? 'Sticker pack name' : 'Message'} placeholder={kind === 'sticker-pack' ? 'Sticker pack name' : kind === 'poll' ? 'Ask a question' : kind === 'location' ? 'Location name' : 'Write a message or caption'} autoSize={{minRows:2,maxRows:8}} value={text} onChange={event => updateText(event.target.value)} /> : null}
+      {formattable ? formatBar : null}
+      {kind !== 'sticker' && kind !== 'contacts' ? <Input.TextArea ref={textArea} onKeyDown={event => {formatShortcut(event);}} aria-label={kind === 'poll' ? 'Poll question' : kind === 'sticker-pack' ? 'Sticker pack name' : 'Message'} placeholder={kind === 'sticker-pack' ? 'Sticker pack name' : kind === 'poll' ? 'Ask a question' : kind === 'location' ? 'Location name' : 'Write a message or caption'} autoSize={{minRows:2,maxRows:8}} value={text} onChange={event => updateText(event.target.value)} /> : null}
       {fileKind ? <Space wrap><input hidden ref={fileInput} type="file" multiple={kind === 'sticker-pack'} accept={['sticker','sticker-pack'].includes(kind) ? 'image/*' : undefined} onChange={event => {const files=Array.from(event.target.files ?? []);void (async()=>{for(const file of files.slice(0,kind === 'sticker-pack' ? Math.max(0,60-packAttachments.length) : 1))await upload(file);})();event.target.value='';}} />{packAttachments.map(item=><Tag key={item.id} closable onClose={()=>setPackAttachments(current=>current.filter(value=>value.id!==item.id))}>{item.filename}</Tag>)}<Button icon={<Upload size={16} />} loading={busy} onClick={() => fileInput.current?.click()}>Attach file</Button>{attachment ? <Tag closable onClose={() => setAttachment(null)}>{attachment.filename} · {Math.ceil(attachment.sizeBytes/1024)} KiB</Tag> : null}</Space> : null}
       {kind === 'media' && attachment ? <Space wrap>{attachment.mimeType.startsWith('video/') ? <Checkbox checked={gif} onChange={event=>setGif(event.target.checked)}>Send as GIF</Checkbox> : null}{attachment.mimeType === 'audio/ogg' ? <Checkbox checked={voice} onChange={event => setVoice(event.target.checked)}>Voice note (OGG/Opus)</Checkbox> : null}{/^(image|video)\//.test(attachment.mimeType) ? <Checkbox checked={viewOnce} onChange={event => setViewOnce(event.target.checked)}>View once</Checkbox> : null}</Space> : null}
       {kind === 'poll' ? <><StringListInput value={options} onChange={setOptions} placeholder="Poll option"/><Checkbox checked={multipleAnswers} onChange={event=>setMultipleAnswers(event.target.checked)}>Allow multiple answers</Checkbox></> : null}

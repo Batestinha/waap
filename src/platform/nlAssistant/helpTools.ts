@@ -28,6 +28,7 @@ const assistantHelpTopicSchema = z.object({
   title: publicTextSchema,
   summary: publicTextSchema,
   instructions: z.array(publicTextSchema).max(24),
+  guide: z.array(publicTextSchema).max(24).optional(),
   examples: z.array(publicTextSchema).max(3),
   keywords: z.array(publicTextSchema).max(32),
   requiresConfirmation: z.boolean(),
@@ -139,6 +140,7 @@ const getOutputSchema = z.discriminatedUnion('found', [
     summary: publicTextSchema,
     usage: z.string().max(2_000).optional(),
     instructions: z.array(publicTextSchema).max(24),
+    guide: z.array(publicTextSchema).max(24).optional(),
     examples: z.array(publicTextSchema).max(3),
     requiresConfirmation: z.boolean(),
     dangerous: z.boolean(),
@@ -318,6 +320,7 @@ export function assistantHelpGetOutput(
     summary,
     ...(resolved.leaf ? { usage: resolved.leaf.usage } : {}),
     instructions: resolved.topic?.instructions ?? [],
+    ...(!resolved.leaf && resolved.topic?.guide?.length ? { guide: resolved.topic.guide } : {}),
     examples: uniqueStrings([
       ...(resolved.topic?.examples ?? []),
       ...(resolved.leaf?.examples ?? [])
@@ -415,6 +418,7 @@ function projectTopic(topic: HelpTopicNode): AssistantHelpTopic {
     title: topic.title,
     summary: topic.summary,
     instructions: uniqueStrings(topic.instructions),
+    ...(topic.guide?.length ? { guide: uniqueStrings(topic.guide) } : {}),
     examples: uniqueStrings(topic.examples).slice(0, 3),
     keywords: uniqueStrings(topic.keywords),
     requiresConfirmation: topic.requiresConfirmation,
@@ -481,6 +485,7 @@ function allSelections(snapshot: AssistantHelpSnapshot): SearchCandidate[] {
           topic.summary,
           ...topic.keywords,
           ...topic.instructions,
+          ...(topic.guide ?? []),
           ...topic.examples
         ])
       });

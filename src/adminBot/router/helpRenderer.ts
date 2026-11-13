@@ -67,6 +67,7 @@ export function helpNavigationPage(
         `${selection.feature.title} · ${selection.topic.title}${topicLabels(selection.topic, t)}`,
         selection.topic.summary
       ];
+      appendGuide(question, selection.topic.guide);
       appendSection(question, t('core.help.instructionsLabel'), selection.topic.instructions);
       appendSection(question, t('core.help.examplesLabel'), selection.topic.examples.slice(0, 3));
       return navigationPage(
@@ -134,6 +135,7 @@ function renderTopic(
 ): string {
   const page = paginate(topic.leaves, requestedPage);
   const lines = [`${feature.title} · ${topic.title}${topicLabels(topic, t)}`, topic.summary];
+  appendGuide(lines, topic.guide);
   appendSection(lines, t('core.help.instructionsLabel'), topic.instructions);
   if (page.entries.length > 0) {
     for (const [offset, leaf] of page.entries.entries()) {
@@ -206,6 +208,10 @@ function labels(dangerous: boolean, confirmation: boolean, t: TranslateFn): stri
     confirmation ? t('core.help.confirmationLabel') : undefined
   ].filter((value): value is string => Boolean(value));
   return values.length > 0 ? ` [${values.join(' · ')}]` : '';
+}
+
+function appendGuide(lines: string[], guide: readonly string[] | undefined): void {
+  lines.push(...unique((guide ?? []).filter(Boolean)).map((entry) => `• ${entry}`));
 }
 
 function appendSection(lines: string[], title: string, entries: readonly string[]): void {

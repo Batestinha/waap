@@ -105,6 +105,28 @@ describe('ChatArchiveExportService', () => {
     expect(archive.listMessages).toHaveBeenCalledWith(expect.objectContaining({ snapshotAt }));
   });
 
+  it.each(['html', 'pdf'] as const)('renders WhatsApp text formatting in %s messages without adding blank lines', async format => {
+    const service = new ChatArchiveExportService({} as never, {} as never, async html => Buffer.from(html));
+    const text = '*Saturday* _early_ ~late~ `08:00` ```npm *x*```\n> *quoted*\n- one\n- two\n1. first\nsee https://example.test/a_b?x=1&y=2.';
+    const html = (await service.exportAuthorizedMessages({ chatId: 'group', chatTitle: 'Formatting', format, messages: [message(text)] })).buffer.toString();
+    expect(html).toContain('<strong>Saturday</strong> <em>early</em> <s>late</s> <code class="wa-code">08:00</code> <code class="wa-mono">npm *x*</code>');
+    expect(html).toContain('href="https://example.test/a_b?x=1&amp;y=2"');
+    await withArchiveHtmlPage(html, async page => {
+      const layout = await page.evaluate(() => {
+        const items = [...document.querySelectorAll('.message .wa-quote, .message .wa-list-item')] as HTMLElement[];
+        const tops = items.map((item) => item.getBoundingClientRect().top);
+        const line = parseFloat(getComputedStyle(items[0]!).lineHeight) || 20;
+        return { count: items.length, steps: tops.slice(1).map((top, index) => top - tops[index]!), line,
+          markers: [...document.querySelectorAll('.message .wa-list-marker')].map((node) => node.textContent),
+          link: (document.querySelector('.message a') as HTMLAnchorElement).href };
+      });
+      expect(layout.count).toBe(4);
+      expect(layout.markers).toEqual(['•', '•', '1.']);
+      for (const step of layout.steps) expect(step).toBeLessThan(layout.line * 1.6);
+      expect(layout.link).toBe('https://example.test/a_b?x=1&y=2');
+    });
+  });
+
   it('keeps PDF text readable at phone width and constrains tall media without preformatted markup gaps', async () => {
     const attachment = retainedMedia('picture', 'photo.png', 'image/png', 1);
     const service = new ChatArchiveExportService({ getMediaDownload: vi.fn(async () => ({ media: attachment, buffer: Buffer.from('image') })) } as never,

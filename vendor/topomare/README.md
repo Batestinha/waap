@@ -23,9 +23,11 @@ provenance entry, dependency path, and contract tests.
 
 ## Shared archive browser
 
-Current: `topomare-archive-ui-0.1.13.5076d97f1e8b.tgz`, built without source changes from Platform
-commit `a930d61706498a7a926101256a79316284916d88` (phone filter toggle; the package version stays 0.1.13, the content hash changes).
-SHA-256: `5076d97f1e8bbca5038f37546be6dff614067b82d9eb122c7ba9d9af7514d3f7`.
+Current: `topomare-archive-ui-0.1.14.9c1aec9309d3.tgz`, built without source changes from Platform
+commit `3262b45f` on branch `feat/whatsapp-formatting-20261113` (WhatsApp text formatting: `WhatsAppText`,
+formatted conversation previews, and the CommonJS `@topomare/archive-ui/whatsapp-format` export the
+archive HTML renderer uses).
+SHA-256: `9c1aec9309d3a064ae562831332e5c91f8e15199549bc5d5424fc86eed4155ce`.
 The shared reader supplies message previews, cached conversation photos, and
 persisted pointer/keyboard resizing as well as community and retired nesting.
 

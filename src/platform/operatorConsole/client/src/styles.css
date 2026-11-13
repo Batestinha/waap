@@ -2817,6 +2817,8 @@ select {
 .composer-reply { display:flex; gap:10px; justify-content:space-between; border-left:4px solid var(--m-accent); background:#162b21; border-radius:8px; padding:8px 12px; margin-bottom:8px; }
 .composer-reply > div { display:flex; flex-direction:column; gap:3px; min-width:0; }
 .composer-reply span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.composer-format-bar { display:flex; flex-wrap:wrap; gap:2px; }
+.composer-format-bar .ant-btn { color:inherit; }
 .composer-content-editor { display:flex; flex-direction:column; gap:8px; margin-bottom:8px; max-height:36dvh; overflow:auto; }
 .composer-picker { width: min(410px,calc(100vw - 32px)); max-height:470px; overflow:auto; }
 .composer-picker > .ant-segmented { margin-bottom:10px; }

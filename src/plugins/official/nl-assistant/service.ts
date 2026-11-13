@@ -841,6 +841,7 @@ function renderAssistantHelpResult(
   if (details.usage) {
     lines.push(`${localizedHelpText(translate, 'core.help.usageLabel')}: ${details.usage}`);
   }
+  lines.push(...(details.guide ?? []).map((entry) => `• ${entry}`));
   appendLocalizedHelpSection(lines, localizedHelpText(translate, 'core.help.instructionsLabel'), details.instructions);
   appendLocalizedHelpSection(lines, localizedHelpText(translate, 'core.help.examplesLabel'), details.examples);
   if (details.children.length > 0) {
