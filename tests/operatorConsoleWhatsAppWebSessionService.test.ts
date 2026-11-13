@@ -93,6 +93,48 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     await service.shutdown();
   });
 
+  it('coalesces a resize burst into one active browser operation and the latest size', async () => {
+    const { service, page } = browserFixture();
+    await service.start({whatsAppSessionId:'session-a'}, 'manual', {width:380,height:780});
+    (service as any).viewers.set('phone', {viewerId:'phone',whatsAppSessionId:'session-a',surface:'overlay',viewport:{width:380,height:780,layout:'phone'},send:vi.fn()});
+    await service.setControl({whatsAppSessionId:'session-a',viewerId:'phone',mode:'interactive'});
+    page.setViewport.mockClear();
+    let release!: () => void;
+    page.setViewport.mockImplementationOnce(() => new Promise<undefined>(resolve => { release = () => resolve(undefined); }));
+    const first = service.dispatchInput({viewerId:'phone',kind:'resize',width:400,height:700});
+    await vi.waitFor(() => expect(page.setViewport).toHaveBeenCalledTimes(1));
+    const burst = Array.from({length:100}, (_, i) => service.dispatchInput({viewerId:'phone',kind:'resize',width:410+i,height:710+i}));
+    const last = service.dispatchInput({viewerId:'phone',kind:'resize',width:600,height:850});
+    expect(page.setViewport).toHaveBeenCalledTimes(1);
+    release();
+    await Promise.all([first, ...burst, last]);
+    expect(page.setViewport).toHaveBeenCalledTimes(2);
+    expect(page.setViewport).toHaveBeenLastCalledWith({width:600,height:850,deviceScaleFactor:2});
+    await service.shutdown();
+  });
+
+  it('uses the new controller when control changes during an active resize', async () => {
+    const { service, page } = browserFixture();
+    await service.start({whatsAppSessionId:'session-a'});
+    const viewers = (service as any).viewers;
+    viewers.set('phone', {viewerId:'phone',whatsAppSessionId:'session-a',surface:'overlay',viewport:{width:380,height:780,layout:'phone'},send:vi.fn()});
+    viewers.set('desktop', {viewerId:'desktop',whatsAppSessionId:'session-a',surface:'page',viewport:{width:1600,height:900},send:vi.fn()});
+    await service.setControl({whatsAppSessionId:'session-a',viewerId:'phone',mode:'interactive'});
+    page.setViewport.mockClear();
+    let release!: () => void;
+    page.setViewport.mockImplementationOnce(() => new Promise<undefined>(resolve => { release = () => resolve(undefined); }));
+    const first = service.dispatchInput({viewerId:'phone',kind:'resize',width:420,height:750});
+    await vi.waitFor(() => expect(page.setViewport).toHaveBeenCalledTimes(1));
+    const handoff = service.setControl({whatsAppSessionId:'session-a',viewerId:'desktop',mode:'interactive'});
+    await vi.waitFor(() => expect((service as any).controllerViewerId).toBe('desktop'));
+    const staleViewer = service.dispatchInput({viewerId:'phone',kind:'resize',width:450,height:800});
+    release();
+    await Promise.all([first, handoff, staleViewer]);
+    expect(page.setViewport).toHaveBeenCalledTimes(2);
+    expect(page.setViewport).toHaveBeenLastCalledWith({width:1600,height:900,deviceScaleFactor:1});
+    await service.shutdown();
+  });
+
   it('reports a renderer crash, releases control and stale frames, and retries with the saved profile', async () => {
     const { service, db, page, browser, cdp, launch, root } = browserFixture();
     await service.start({ whatsAppSessionId: 'session-a' });

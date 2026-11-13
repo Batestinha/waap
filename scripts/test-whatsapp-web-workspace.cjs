@@ -1,0 +1,79 @@
+const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
+const puppeteer = require('puppeteer');
+const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'wabp-workspace-browser-'));
+const out = process.env.WABP_WORKSPACE_EVIDENCE_DIR;
+if (out)
+    fs.mkdirSync(out, { recursive: true });
+(async () => {
+    let browser;
+    const firefox = process.argv.includes('--firefox');
+    try {
+        require('esbuild').buildSync({ entryPoints: ['tests/fixtures/whatsapp-web-workspace.tsx'], bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' }, outfile: path.join(root, 'client.js'), loader: { '.svg': 'dataurl' } });
+        fs.copyFileSync('src/platform/operatorConsole/client/src/styles.css', path.join(root, 'client.css'));
+        fs.copyFileSync('tests/fixtures/whatsapp-web-workspace-api.js', path.join(root, 'client-fixture.js'));
+        fs.writeFileSync(path.join(root, 'index.html'), '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/client.css"><div id="root"></div><script src="/client-fixture.js"></script><script src="/client.js"></script>');
+        browser = await puppeteer.launch({ browser: firefox ? 'firefox' : 'chrome', headless: true, userDataDir: path.join(root, 'profile'), ...(process.env.PUPPETEER_EXECUTABLE_PATH ? { executablePath: process.env.PUPPETEER_EXECUTABLE_PATH } : firefox ? { executablePath: '/usr/bin/firefox' } : {}), args: firefox ? [] : ['--no-sandbox'] });
+        const page = await browser.newPage(), errors = [], measurements = [];
+        page.on('pageerror', e => errors.push(e.message));
+        await page.setRequestInterception(true);
+        page.on('request', r => { const url = new URL(r.url()); const asset = ['/client.js', '/client-fixture.js', '/client.css'].includes(url.pathname); const file = path.join(root, asset ? url.pathname : 'index.html'); void r.respond({ status: 200, contentType: file.endsWith('.js') ? 'application/javascript' : file.endsWith('.css') ? 'text/css' : 'text/html', body: fs.readFileSync(file) }); });
+        for (const [width, height] of [[1440, 1000], [412, 915], [320, 600], [412, 480], [740, 360]]) {
+            await page.setViewport({ width, height, deviceScaleFactor: 2, ...(!firefox ? { isMobile: width < 768, hasTouch: width < 768 } : {}) });
+            await page.goto('http://127.0.0.1:18764/platform/whatsapp-accounts-providers?account=fixture&tab=web', { waitUntil: 'networkidle0' });
+            await page.waitForSelector('.whatsapp-web-section');
+            assert.equal(await page.$('.whatsapp-web-overlay-button'), null, 'no duplicate launcher on the dedicated tab');
+            await page.evaluate(() => [...document.querySelectorAll('button')].find(n => n.textContent === 'Open WhatsApp Web').click());
+            await page.waitForSelector('.whatsapp-web-frame');
+            await page.waitForFunction(() => { const n = document.querySelector('.whatsapp-web-frame-shell'); return Math.abs(n.getBoundingClientRect().bottom - innerHeight) < 2; }, { timeout: 5000 }).catch(() => { });
+            const m = await page.evaluate(() => { const r = document.querySelector('.whatsapp-web-frame-shell').getBoundingClientRect(); return { width: innerWidth, height: innerHeight, frame: { x: r.x, y: r.y, width: r.width, height: r.height, bottom: r.bottom }, documentOverflow: [document.documentElement.scrollWidth - innerWidth, document.documentElement.scrollHeight - innerHeight], scrollAreas: [...document.querySelectorAll('.operator-content,.m-split-detail,.m-detail-body')].map(n => ({ class: n.className, x: n.scrollWidth - n.clientWidth, y: n.scrollHeight - n.clientHeight })), toolbarOverflow: document.querySelector('.whatsapp-web-workspace-toolbar').scrollWidth - document.querySelector('.whatsapp-web-workspace-toolbar').clientWidth }; });
+            measurements.push(m);
+            console.log(JSON.stringify(m));
+            assert.deepEqual(m.documentOverflow, [0, 0], 'workspace has no page scrolling');
+            assert.ok(m.frame.bottom <= m.height + 1 && m.frame.bottom >= m.height - 1, 'viewer fills available height');
+            assert.ok(m.scrollAreas.every(s => s.x <= 1 && s.y <= 1), 'workspace ancestors do not scroll');
+            assert.equal(m.toolbarOverflow, 0, 'controls fit');
+            if (width < 768 && height >= 480)
+                assert.ok(m.frame.y <= 145, 'mobile chrome leaves room for the viewer');
+            if (out)
+                await page.screenshot({ path: path.join(out, (firefox ? 'firefox' : 'chromium') + '-workspace-' + width + 'x' + height + '.png') });
+        }
+        // Delay the first resize response: intermediate frames must stay client-side.
+        await page.evaluate(() => { fixture.resizeStarted = 0; fixture.resizePeak = 0; fixture.holdResize = true; });
+        await page.setViewport({ width: 600, height: 700, ...(!firefox ? { isMobile: true, hasTouch: true } : {}) });
+        await page.waitForFunction(() => fixture.resizeStarted === 1);
+        for (const width of [610, 620, 630, 640, 650]) {
+            await page.setViewport({ width, height: 700, ...(!firefox ? { isMobile: true, hasTouch: true } : {}) });
+            await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+        }
+        assert.equal(await page.evaluate(() => fixture.resizeStarted), 1, 'one resize request in flight');
+        await page.evaluate(() => fixture.releaseResize());
+        await page.waitForFunction(() => fixture.resizeStarted === 2 && fixture.resizeActive === 0);
+        assert.equal(await page.evaluate(() => fixture.resizePeak), 1, 'resize requests never overlap');
+        assert.equal(await page.evaluate(() => fixture.inputs.filter(n => n.kind === 'resize').at(-1).width), 650, 'latest size is delivered');
+        await page.setViewport({ width: 1440, height: 1000 });
+        await page.goto('http://127.0.0.1:18764/whatsapp/archive', { waitUntil: 'networkidle0' });
+        await page.waitForSelector('.whatsapp-web-overlay-button');
+        await page.click('.whatsapp-web-overlay-button');
+        await page.waitForSelector('.whatsapp-web-floating');
+        await page.click('[aria-label="Close WhatsApp Web overlay"]');
+        await page.click('a[href*="tab=web"]');
+        await page.waitForSelector('.whatsapp-web-workspace');
+        assert.equal(await page.$('.whatsapp-web-overlay-button'), null);
+        await page.evaluate(() => window.fixtureNavigate('/whatsapp/archive'));
+        await page.waitForSelector('.whatsapp-web-overlay-button');
+        assert.equal(await page.$('.whatsapp-web-workspace'), null, 'other account tabs regain normal layout');
+        assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue('--whatsapp-web-viewport-height')), '', 'viewport listener cleans up');
+        assert.deepEqual(errors, []);
+        if (out)
+            fs.writeFileSync(path.join(out, (firefox ? 'firefox' : 'chromium') + '-workspace-results.json'), JSON.stringify(measurements, null, 2));
+        console.log('PASS actual Accounts page and OperatorLayout: five viewports, full viewer, no workspace scroll, launcher scope, navigation cleanup');
+    }
+    finally {
+        try {
+            await browser?.close();
+        }
+        finally {
+            fs.rmSync(root, { recursive: true, force: true });
+        }
+    }
+})().catch(e => { console.error(e); process.exitCode = 1; });

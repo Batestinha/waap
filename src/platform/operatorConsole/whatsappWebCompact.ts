@@ -33,6 +33,26 @@ const CSS = String.raw`
   html[data-wabp-compact="ready"] [data-wabp-part="side"] { z-index: 3 !important; }
   html[data-wabp-compact="ready"] [data-wabp-part="main"] { z-index: 4 !important; }
   html[data-wabp-compact="ready"] [data-wabp-part="drawer"] { z-index: 6 !important; }
+  /* WhatsApp keeps empty animated columns above the chat panes. Their borders
+     otherwise draw vertical lines across the single-pane view. */
+  html[data-wabp-compact="ready"] [data-wabp-part="empty"] {
+    border: 0 !important; box-shadow: none !important; pointer-events: none !important;
+  }
+  html[data-wabp-compact="ready"] [data-wabp-part="dialog-host"] {
+    position: fixed !important; inset: 0 !important; width: 100% !important; height: 100% !important;
+    min-width: 0 !important; max-width: none !important; margin: 0 !important; transform: none !important;
+    display: flex !important; align-items: center !important; justify-content: center !important;
+    padding: 8px !important; box-sizing: border-box !important; z-index: 1000 !important;
+  }
+  html[data-wabp-compact="ready"] [data-wabp-part="dialog"] {
+    position: relative !important; inset: auto !important; transform: none !important; margin: 0 !important;
+    min-width: 0 !important; max-width: calc(100vw - 16px) !important;
+    max-height: calc(100dvh - 16px) !important; overflow: auto !important; flex-shrink: 1 !important;
+    box-sizing: border-box !important; overflow-wrap: anywhere;
+  }
+  html[data-wabp-compact="ready"] [data-wabp-part="dialog"] * {
+    min-width: 0 !important; max-width: 100% !important; box-sizing: border-box !important;
+  }
   html[data-wabp-compact="ready"][data-wabp-chat="true"] [data-wabp-part="side"],
   html[data-wabp-compact="ready"]:not([data-wabp-chat="true"]) [data-wabp-part="main"] {
     visibility: hidden !important; pointer-events: none !important;
@@ -98,6 +118,10 @@ export const WHATSAPP_WEB_COMPACT_SOURCE = String.raw`
       while (node.parentElement !== parent) node = node.parentElement;
       return node;
     };
+    // Only empty DIV/SPAN scaffolding, never inspect text or message content.
+    const emptyColumn = (node, depth = 0) => depth < 5 && ['DIV','SPAN'].includes(node.tagName) &&
+      !node.hasAttribute('role') && [...node.childNodes].every(child =>
+        child.nodeType === 8 || (child.nodeType === 1 && emptyColumn(child, depth + 1)));
     const inspect = () => {
       pending = null;
       const app = document.getElementById('app');
@@ -138,6 +162,20 @@ export const WHATSAPP_WEB_COMPACT_SOURCE = String.raw`
         if (keep.has(node)) continue;
         if (node.querySelector('header') && !node.querySelector('[role="dialog"]')) {
           tag(node, 'drawer'); keep.add(node);
+        } else {
+          for (const column of [node, ...node.children]) if (emptyColumn(column)) {
+            tag(column, 'empty'); keep.add(column);
+          }
+        }
+      }
+      // Modal portals retain desktop widths/offsets independently of the panes.
+      // Center their hosts and constrain the dialog itself to the viewport.
+      for (const dialog of document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"]')) {
+        if (dialog.contains(side) || dialog.contains(nav)) continue;
+        tag(dialog, 'dialog'); keep.add(dialog);
+        for (let host = dialog.parentElement; host && host !== document.body && host !== app && host !== panes && !host.contains(side); host = host.parentElement) {
+          if (host.matches('[role="dialog"], [role="alertdialog"], [aria-modal="true"]')) break;
+          tag(host, 'dialog-host'); keep.add(host);
         }
       }
       for (const [node] of tagged) if (!keep.has(node)) { node.removeAttribute('data-wabp-part'); tagged.delete(node); }

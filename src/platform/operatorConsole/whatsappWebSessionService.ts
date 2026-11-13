@@ -158,7 +158,8 @@ export class OperatorConsoleWhatsAppWebSessionService {
   private observedWidBySession = new Map<string, string>();
   private currentDisplayViewport: BrowserViewport | null = null;
   private currentViewport: ReturnType<typeof browserViewportForDisplay> | null = null;
-  private viewportUpdate: Promise<void> = Promise.resolve();
+  private viewportUpdate: Promise<void> | null = null;
+  private pendingViewport: { page: Page; display: BrowserViewport } | null = null;
   private compactAdapter: WhatsAppWebCompactAdapter | null = null;
   private compactHealth: CompactLayoutHealth = { state: 'loading', chatOpen: false, navAvailable: false };
   private compactUnavailable = false;
@@ -575,27 +576,35 @@ export class OperatorConsoleWhatsAppWebSessionService {
 
   private async applyViewport(viewport: ViewportPatch): Promise<void> {
     const page = this.page;
-    const apply = async () => {
-      if (!page || this.page !== page) return;
-      const current: BrowserViewport = this.currentDisplayViewport ?? DEFAULT_VIEWPORT;
-      const display: BrowserViewport = {
-        width: viewport.width ?? current.width,
-        height: viewport.height ?? current.height,
-        layout: viewport.layout ?? 'auto'
-      };
-      const next = browserViewportForDisplay(display, this.compactUnavailable);
-      this.currentDisplayViewport = display;
-      if (this.currentViewport && next.width === this.currentViewport.width && next.height === this.currentViewport.height && next.deviceScaleFactor === this.currentViewport.deviceScaleFactor) return;
-      const layoutChanged = this.currentViewport?.deviceScaleFactor !== next.deviceScaleFactor;
-      await page.setViewport(next);
-      if (this.page === page) {
-        this.currentViewport = next;
-        // Width-only drag frames need no database/status work. A layout switch
-        // must notify connected viewers so their Back/Menu controls follow it.
-        if (layoutChanged) this.broadcastStatus();
-      }
-    };
-    this.viewportUpdate = this.viewportUpdate.catch(() => undefined).then(apply);
+    if (!page) return;
+    const current = this.pendingViewport?.page === page ? this.pendingViewport.display : this.currentDisplayViewport ?? DEFAULT_VIEWPORT;
+    this.pendingViewport = { page, display: {
+      width: viewport.width ?? current.width,
+      height: viewport.height ?? current.height,
+      layout: viewport.layout ?? 'auto'
+    } };
+    // One Chromium operation plus one latest desired size, regardless of the
+    // number of drag frames/viewers. Replaced requests share this drain.
+    if (!this.viewportUpdate) this.viewportUpdate = Promise.resolve().then(async () => {
+      try {
+        while (this.pendingViewport) {
+          const { page: target, display } = this.pendingViewport;
+          this.pendingViewport = null;
+          if (this.page !== target) continue;
+          const next = browserViewportForDisplay(display, this.compactUnavailable);
+          this.currentDisplayViewport = display;
+          if (this.currentViewport && next.width === this.currentViewport.width && next.height === this.currentViewport.height && next.deviceScaleFactor === this.currentViewport.deviceScaleFactor) continue;
+          const layoutChanged = this.currentViewport?.deviceScaleFactor !== next.deviceScaleFactor;
+          try { await target.setViewport(next); }
+          catch (error) { if (!this.pendingViewport) throw error; else continue; }
+          if (this.page === target) {
+            this.currentViewport = next;
+            // Width-only drag frames need no database/status work.
+            if (layoutChanged) this.broadcastStatus();
+          }
+        }
+      } finally { this.viewportUpdate = null; }
+    });
     await this.viewportUpdate;
   }
 
@@ -648,6 +657,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     this.compactHealth = { state: 'loading', chatOpen: false, navAvailable: false };
     this.compactUnavailable = false;
     this.currentDisplayViewport = null;
+    this.pendingViewport = null;
     this.currentViewport = null;
     this.browserWhatsAppSessionId = null;
     return browser;

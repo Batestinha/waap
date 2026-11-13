@@ -17,14 +17,25 @@
   footer { padding:12px;display:flex;gap:8px;background:#202c33 } textarea { width:100%;resize:none }
   .drawer { width:0;overflow:hidden;background:#111b21 } .drawer.open { width:340px }
   .drawer p { padding:20px } h1 { margin:0;font-size:20px }
+  .animated-columns { position:absolute;inset:0;display:flex;padding-left:64px;pointer-events:none }
+  .empty-column { position:relative;z-index:300;border-left:1px solid #888;width:45%;height:100% }
+  .modal-host { position:absolute;inset:0;left:64px;min-width:700px;display:flex;align-items:center;justify-content:center;z-index:500;background:#0008 }
+  .notice { width:500px;padding:32px;background:#202c33;border-radius:18px }
+  .notice-content { width:436px } .notice p { line-height:1.5 }
 </style>
 <div id="app"><div class="shell"><div id="layout">
   <header id="rail"><nav><button data-navbar-item-index="0" aria-label="Chats">C</button><button data-navbar-item-index="1" aria-label="Status">S</button><button data-navbar-item-index="2" aria-label="Settings">⚙</button></nav></header>
-  <div class="side"><header><h1>Chats</h1><button aria-label="New chat">+</button></header><div id="side"><input aria-label="Search chats" placeholder="Search chats"><div id="pane-side"><button id="open-chat">Weekend walk<small>Synthetic conversation for layout testing</small></button></div></div></div>
+  <div class="animated-columns"><div class="empty-column"><span></span></div><div class="empty-column"><span></span></div></div>
+  <div class="side"><header><h1>Chats</h1><button id="show-notice" aria-label="Show update notice">+</button></header><div id="side"><input aria-label="Search chats" placeholder="Search chats"><div id="pane-side"><button id="open-chat">Weekend walk<small>Synthetic conversation for layout testing</small></button></div></div></div>
   <div class="conversation"></div><div class="drawer"></div>
 </div></div></div>
 <script>
   const pane = document.querySelector('.conversation'), drawer = document.querySelector('.drawer');
+  document.querySelector('#show-notice').onclick=()=>{
+    const host=document.createElement('div');host.className='modal-host';
+    host.innerHTML='<div class="notice" role="dialog" aria-modal="true" aria-label="Update notice"><div class="notice-content"><h1>What’s new</h1><p>Voice and video calls are now available.</p><p>This synthetic update dialog uses the same fixed desktop geometry that previously cropped its right edge on phones.</p><button id="continue">Continue</button></div></div>';
+    document.querySelector('#layout').append(host);host.querySelector('#continue').onclick=()=>host.remove();
+  };
   for (let n=0;n<20;n++) { const row=document.createElement('button');row.textContent='Example conversation '+(n+1);document.querySelector('#pane-side').append(row); }
   document.querySelector('#open-chat').onclick = () => {
     pane.innerHTML='<div id="main"><header><h1>Weekend walk</h1><button id="info">Info</button></header><div class="messages"><div class="bubble">Meet at the station at 10:00?<br>This is synthetic test content.</div><div class="bubble">Yes, see you there.</div></div><footer><textarea aria-label="Message" placeholder="Type a message"></textarea><button id="send">Send</button></footer></div>';

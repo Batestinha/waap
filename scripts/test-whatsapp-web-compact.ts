@@ -32,6 +32,15 @@ async function main(): Promise<void> {
     });
     assert.deepEqual(await bounds('[data-wabp-part="side"]'),{x:0,y:0,width:380,height:780,visible:'visible'});
     assert.equal((await bounds('#rail')).visible,'hidden');
+    assert.deepEqual(await page.$$eval('.empty-column', nodes => nodes.map(node => getComputedStyle(node).borderLeftWidth)),['0px','0px'],'closed animated columns leave no lines over chats');
+    await page.click('#show-notice');
+    await page.waitForSelector('[data-wabp-part="dialog"]');
+    const dialog = await bounds('[role="dialog"]');
+    assert.ok(dialog.x >= 8 && dialog.x + dialog.width <= 372 && dialog.y >= 0 && dialog.y + dialog.height <= 780,'desktop-sized modal fits the phone viewport');
+    assert.equal(await page.$eval('[role="dialog"]', n => n.scrollWidth-n.clientWidth),0,'dialog content wraps instead of cropping');
+    if (evidence) { mkdirSync(evidence,{recursive:true}); await page.screenshot({path:path.join(evidence,'compact-dialog.png')}); }
+    await page.click('#continue');
+    await page.waitForFunction(() => !document.querySelector('[role="dialog"]'));
     await adapter.toggleNavigation();
     assert.equal((await bounds('#rail')).visible,'visible');
     await page.click('[data-navbar-item-index="1"]');
@@ -56,6 +65,7 @@ async function main(): Promise<void> {
     await page.setViewport({width:1280,height:900,deviceScaleFactor:1});
     assert.equal((await bounds('#rail')).visible,'visible');
     assert.equal((await bounds('.side')).width,512,'desktop layout retains its own column sizes');
+    assert.deepEqual(await page.$$eval('.empty-column', nodes => nodes.map(node => getComputedStyle(node).borderLeftWidth)),['1px','1px'],'desktop keeps its panel geometry');
     await page.keyboard.press('Escape');
     await page.waitForSelector('html[data-wabp-chat="false"]');
     await page.setViewport({width:380,height:780,deviceScaleFactor:2});
@@ -66,7 +76,7 @@ async function main(): Promise<void> {
     assert.equal(health.at(-1)?.state,'unavailable','lost anchors trigger the server fallback beacon');
     assert.ok(health.every(value=>Object.keys(value).sort().join(',')==='chatOpen,navAvailable,state'),'beacons contain no content');
     adapter.close();
-    console.log('PASS compact list, chat, composer, navigation, drawer, Escape, portrait/landscape, desktop, isolated world, and anchor-loss fallback');
+    console.log('PASS compact list, no phantom borders, uncropped modal and action, chat, composer, navigation, drawer, Escape, portrait/landscape, desktop, isolated world, and anchor-loss fallback');
   } finally { await browser.close(); rmSync(profile,{recursive:true,force:true}); }
 }
 void main().catch(error=>{console.error(error);process.exitCode=1;});
