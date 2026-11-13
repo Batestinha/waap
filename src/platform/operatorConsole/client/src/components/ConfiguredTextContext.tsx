@@ -30,7 +30,7 @@ export function resolveSourceTextTree(value: unknown): unknown {
 export function TranslationPreview(props: { values: Record<string, string>; source: string; communityLocale: string }) {
   const [locale, setLocale] = useState(props.communityLocale);
   const languages = [...new Set([props.communityLocale, ...Object.keys(props.values)])].filter(value => value !== props.source);
-  const selected = languages.includes(locale) ? locale : languages[0];
+  const selected = languages.includes(locale) ? locale : languages[0] ?? props.source;
   return <Space direction="vertical" className="full-width">
     {props.communityLocale === props.source ? <Typography.Text type="secondary">The community uses your original wording unchanged.</Typography.Text> : null}
     {languages.length ? <Collapse size="small" items={[{ key: 'translation', label: 'Translated wording', children: <Space direction="vertical" className="full-width">
