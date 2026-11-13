@@ -35,12 +35,26 @@ async function main(): Promise<void> {
     assert.deepEqual(await page.$$eval('.empty-column', nodes => nodes.map(node => getComputedStyle(node).borderLeftWidth)),['0px','0px'],'closed animated columns leave no lines over chats');
     await page.click('#show-notice');
     await page.waitForSelector('[data-wabp-part="dialog"]');
+    assert.equal(health.at(-1)?.backAvailable,true,'modal participates in Back from the chat list');
     const dialog = await bounds('[role="dialog"]');
     assert.ok(dialog.x >= 8 && dialog.x + dialog.width <= 372 && dialog.y >= 0 && dialog.y + dialog.height <= 780,'desktop-sized modal fits the phone viewport');
     assert.equal(await page.$eval('[role="dialog"]', n => n.scrollWidth-n.clientWidth),0,'dialog content wraps instead of cropping');
     if (evidence) { mkdirSync(evidence,{recursive:true}); await page.screenshot({path:path.join(evidence,'compact-dialog.png')}); }
     await page.click('#continue');
     await page.waitForFunction(() => !document.querySelector('[role="dialog"]'));
+    await adapter.toggleNavigation();
+    await new Promise(resolve=>setTimeout(resolve,160));
+    assert.equal(health.at(-1)?.backAvailable,true,'navigation rail participates in Back');
+    assert.equal(await adapter.closeNavigation(),true);
+    assert.equal(await adapter.closeNavigation(),false,'closing navigation is idempotent');
+    await new Promise(resolve=>setTimeout(resolve,160));
+    assert.equal(health.at(-1)?.backAvailable,false,'chat list allows leaving the workspace');
+    await page.evaluate(() => { const menu = document.createElement('div'); menu.id = 'fixture-menu'; menu.setAttribute('role', 'menu'); menu.textContent = 'Synthetic menu'; document.body.append(menu); });
+    await new Promise(resolve=>setTimeout(resolve,160));
+    assert.equal(health.at(-1)?.backAvailable,true,'root menu participates in Back');
+    await page.$eval('#fixture-menu', menu => menu.remove());
+    await new Promise(resolve=>setTimeout(resolve,160));
+    assert.equal(health.at(-1)?.backAvailable,false);
     await adapter.toggleNavigation();
     assert.equal((await bounds('#rail')).visible,'visible');
     await page.click('[data-navbar-item-index="1"]');
@@ -49,6 +63,7 @@ async function main(): Promise<void> {
     await page.click('#open-chat');
     await page.waitForSelector('html[data-wabp-chat="true"]');
     assert.equal(health.at(-1)?.chatOpen,true);
+    assert.equal(health.at(-1)?.backAvailable,true);
     assert.equal((await bounds('[data-wabp-part="side"]')).visible,'hidden');
     assert.deepEqual(await bounds('[data-wabp-part="main"]'),{x:0,y:0,width:380,height:780,visible:'visible'});
     await page.type('textarea','Synthetic café test');
@@ -74,7 +89,7 @@ async function main(): Promise<void> {
     const deadline = Date.now()+18000;
     while(health.at(-1)?.state!=='unavailable' && Date.now()<deadline) await new Promise(resolve=>setTimeout(resolve,100));
     assert.equal(health.at(-1)?.state,'unavailable','lost anchors trigger the server fallback beacon');
-    assert.ok(health.every(value=>Object.keys(value).sort().join(',')==='chatOpen,navAvailable,state'),'beacons contain no content');
+    assert.ok(health.every(value=>Object.keys(value).sort().join(',')==='backAvailable,chatOpen,navAvailable,state'),'beacons contain no content');
     adapter.close();
     console.log('PASS compact list, no phantom borders, uncropped modal and action, chat, composer, navigation, drawer, Escape, portrait/landscape, desktop, isolated world, and anchor-loss fallback');
   } finally { await browser.close(); rmSync(profile,{recursive:true,force:true}); }

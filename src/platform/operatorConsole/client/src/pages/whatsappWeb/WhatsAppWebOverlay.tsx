@@ -7,6 +7,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { api, withQueryParams } from '../../api/client';
 import type { RuntimeContextBot, RuntimeContextSelection, WhatsAppWebStatus } from '../../types';
 import { RemoteWhatsAppWeb } from './RemoteWhatsAppWeb';
+import { WhatsAppWebBackNavigation } from './WhatsAppWebBackNavigation';
 
 const OVERLAY_STORAGE_KEY = 'operator-console.whatsapp-web.overlay.v2';
 const OVERLAY_FRAME_ASPECT = 16 / 9;
@@ -118,7 +119,7 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
 
   const tone = status ? STATUS_COPY[status.state]?.tone ?? 'off' : 'off';
   return (
-    <>
+    <WhatsAppWebBackNavigation>
       {props.children}
       {launcherVisible && status && selectedBot ? createPortal(
         <div className={`whatsapp-web-overlay-root placement-${whatsAppWebLauncherPlacement(location.pathname)}`}>
@@ -148,7 +149,7 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
         </div>,
         document.body
       ) : null}
-    </>
+    </WhatsAppWebBackNavigation>
   );
 }
 

@@ -44,6 +44,7 @@ export interface WhatsAppWebStatus {
   settings: WhatsAppWebSettings;
   compactLayout: 'desktop' | 'loading' | 'active' | 'unavailable';
   chatOpen: boolean;
+  backAvailable?: boolean;
   navAvailable: boolean;
 }
 
@@ -123,7 +124,7 @@ const requiredSessionSchema = z.object({
 
 const inputBodySchema = z.object({
   viewerId: z.string().trim().min(1).max(128),
-  kind: z.enum(['touch', 'mouse', 'wheel', 'key', 'insertText', 'resize', 'copySelection', 'compactNav']),
+  kind: z.enum(['touch', 'mouse', 'wheel', 'key', 'insertText', 'resize', 'copySelection', 'compactNav', 'compactBack']),
   type: z.string().trim().optional(),
   elapsed: z.number().finite().min(0).max(3600000).optional(),
   samples: z.array(z.object({ x: z.number().finite(), y: z.number().finite(), elapsed: z.number().finite().min(0).max(3600000) }).strict()).max(2).optional(),
@@ -324,6 +325,15 @@ export class OperatorConsoleWhatsAppWebSessionService {
     }
     if (this.controllerViewerId !== input.viewerId) {
       return { accepted: false };
+    }
+    if (input.kind === 'compactBack') {
+      if (await this.compactAdapter?.closeNavigation()) return { accepted: true };
+      const cdp = this.cdp;
+      if (!cdp || this.controllerViewerId !== input.viewerId) return { accepted: false };
+      const key = { key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 };
+      try { await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', ...key }); }
+      finally { await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...key }); }
+      return { accepted: true };
     }
     if (input.kind === 'compactNav') {
       return { accepted: await this.compactAdapter?.toggleNavigation() ?? false };
@@ -786,6 +796,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       ...identity,
       compactLayout: !running ? 'desktop' : this.compactUnavailable ? 'unavailable' : this.currentViewport?.deviceScaleFactor !== 2 ? 'desktop' : this.compactHealth.state === 'ready' ? 'active' : 'loading',
       chatOpen: running && this.compactHealth.chatOpen,
+      backAvailable: running && (this.compactHealth.backAvailable ?? this.compactHealth.chatOpen),
       navAvailable: running && this.compactHealth.navAvailable,
       settings
     };
