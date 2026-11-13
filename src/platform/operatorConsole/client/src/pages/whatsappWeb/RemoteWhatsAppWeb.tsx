@@ -5,6 +5,8 @@ import { Alert, App, Button, Segmented, Spin, Tooltip, Typography } from 'antd';
 import { ArrowLeft, Keyboard, Menu, Eye, Lock, MonitorOff, MousePointer2, TriangleAlert } from 'lucide-react';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { remotePoint } from './remoteInput';
+import { RemoteTouch } from './remoteTouch';
+import { RemoteCommands } from './remoteCommands';
 import { StatusTag } from '../../components/StatusTag';
 import type { WhatsAppWebControlMode, WhatsAppWebFrame, WhatsAppWebStatus, WhatsAppWebSurface } from '../../types';
 
@@ -45,20 +47,21 @@ export function RemoteWhatsAppWeb(props: {
   const mouseDownRef = useRef(false);
   const compositionRef = useRef(false);
   const ignoreMouseUntilRef = useRef(0);
-  const touchRef = useRef<{ id: number; startX: number; startY: number; lastX: number; lastY: number; moved: boolean; longPress: boolean; timer: number } | null>(null);
-  const inputQueue = useRef<Promise<unknown>>(Promise.resolve());
-  const sendInput = (body: Record<string, unknown>) => {
-    inputQueue.current = inputQueue.current.catch(() => undefined).then(() => api('/api/v1/whatsapp-web/input', { method: 'POST', bodyJson: { viewerId, ...body } })).catch(() => undefined);
-    return inputQueue.current;
-  };
-  const tap = (point: { x: number; y: number }, button = 'left') => {
-    void sendInput({kind:'mouse', type:'down', ...point, button, clickCount:1});
-    void sendInput({kind:'mouse', type:'up', ...point, button, clickCount:1});
-  };
-  const pressKey = (key: string) => {
-    void sendInput({kind:'key', type:'down', key, code:key});
-    void sendInput({kind:'key', type:'up', key, code:key});
-  };
+  const touchRef = useRef<{ id: number; started: number; startX: number; startY: number; timer: number } | null>(null);
+  const touchInput = useMemo(() => new RemoteTouch(event => api('/api/v1/whatsapp-web/input', {
+    method: 'POST', bodyJson: { viewerId, ...event }
+  })), [viewerId]);
+  const commands = useMemo(() => new RemoteCommands(body => api('/api/v1/whatsapp-web/input', {
+    method: 'POST', bodyJson: { viewerId, ...body }
+  }), () => {
+    setMode('view_only');
+    message.error('Input paused because the connection could not keep up. Check your text, then choose Interact to continue.');
+  }), [viewerId, message]);
+  const sendInput = (body: Record<string, unknown>) => commands.enqueue([body]);
+  const pressKey = (key: string) => commands.enqueue([
+    { kind: 'key', type: 'down', key, code: key },
+    { kind: 'key', type: 'up', key, code: key }
+  ]);
   const lastResizeRef = useRef<{ width: number; height: number; layout?: string } | null>(null);
   const layoutRef = useRef(props.layout ?? 'auto');
   layoutRef.current = props.layout ?? 'auto';
@@ -226,10 +229,24 @@ export function RemoteWhatsAppWeb(props: {
     };
   }, [canSendInput, viewerId]);
 
-  useEffect(() => () => {
-    if (touchRef.current) window.clearTimeout(touchRef.current.timer);
-    touchRef.current = null;
-  }, [canSendInput, viewerId]);
+  useEffect(() => {
+    if (!canSendInput) { commands.pause(); return; }
+    commands.resume();
+    const cancel = () => {
+      if (touchRef.current) window.clearTimeout(touchRef.current.timer);
+      touchRef.current = null;
+      touchInput.cancel();
+    };
+    const onVisibility = () => { if (document.hidden) cancel(); };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('blur', cancel);
+    return () => {
+      commands.pause();
+      cancel();
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('blur', cancel);
+    };
+  }, [canSendInput, touchInput, commands]);
 
   const setMode = (nextMode: WhatsAppWebControlMode) => {
     setModeState(nextMode);
@@ -292,16 +309,13 @@ export function RemoteWhatsAppWeb(props: {
         onPointerDown={(event) => {
           if (event.pointerType !== 'touch' || !canSendInput || touchRef.current) return;
           event.preventDefault();
-          event.currentTarget.setPointerCapture(event.pointerId);
           ignoreMouseUntilRef.current = Date.now() + 1000;
-          const element = event.currentTarget;
-          const point = imagePointFromElement(element, event.clientX, event.clientY);
-          if (!point) return;
-          const touch = { id:event.pointerId, startX:event.clientX, startY:event.clientY, lastX:event.clientX, lastY:event.clientY, moved:false, longPress:false, timer:0 };
+          const point = imagePointFromElement(event.currentTarget, event.clientX, event.clientY);
+          if (!point || !touchInput.start(point)) return;
+          event.currentTarget.setPointerCapture(event.pointerId);
+          const touch = { id: event.pointerId, started: performance.now(), startX: event.clientX, startY: event.clientY, timer: 0 };
           touch.timer = window.setTimeout(() => {
-            if (touchRef.current !== touch || touch.moved) return;
-            touch.longPress = true;
-            tap(point, 'right');
+            if (touchRef.current === touch) touchInput.context(point, performance.now() - touch.started);
           }, 550);
           touchRef.current = touch;
         }}
@@ -309,13 +323,9 @@ export function RemoteWhatsAppWeb(props: {
           const touch = touchRef.current;
           if (!touch || touch.id !== event.pointerId || !canSendInput) return;
           event.preventDefault();
-          if (Math.hypot(event.clientX - touch.startX, event.clientY - touch.startY) < 8 && !touch.moved) return;
-          window.clearTimeout(touch.timer);
-          touch.moved = true;
+          if (Math.hypot(event.clientX - touch.startX, event.clientY - touch.startY) >= 8) window.clearTimeout(touch.timer);
           const point = imagePointFromElement(event.currentTarget, event.clientX, event.clientY);
-          const previous = imagePointFromElement(event.currentTarget, touch.lastX, touch.lastY);
-          if (point && previous && !touch.longPress) void sendInput({kind:'wheel', ...point, deltaX:previous.x - point.x, deltaY:previous.y - point.y});
-          touch.lastX = event.clientX; touch.lastY = event.clientY;
+          if (point) touchInput.move(point, performance.now() - touch.started);
         }}
         onPointerUp={(event) => {
           const touch = touchRef.current;
@@ -324,13 +334,19 @@ export function RemoteWhatsAppWeb(props: {
           touchRef.current = null;
           ignoreMouseUntilRef.current = Date.now() + 1000;
           event.preventDefault();
-          if (!canSendInput || touch.moved || touch.longPress) return;
-          const point = imagePointFromElement(event.currentTarget, event.clientX, event.clientY);
-          if (point) tap(point);
+          touchInput.end(performance.now() - touch.started);
         }}
-        onPointerCancel={() => {
-          if (touchRef.current) window.clearTimeout(touchRef.current.timer);
+        onPointerCancel={(event) => {
+          if (touchRef.current?.id !== event.pointerId) return;
+          window.clearTimeout(touchRef.current.timer);
           touchRef.current = null;
+          touchInput.cancel();
+        }}
+        onLostPointerCapture={(event) => {
+          if (touchRef.current?.id !== event.pointerId) return;
+          window.clearTimeout(touchRef.current.timer);
+          touchRef.current = null;
+          touchInput.cancel();
         }}
         onMouseDown={(event) => {
           if (!canSendInput || Date.now() < ignoreMouseUntilRef.current) return;

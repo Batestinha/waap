@@ -40,6 +40,55 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     return { service, db, page, browser, cdp, launch, root };
   }
 
+  it('dispatches native touch with finger timing and cancels it on controller handoff', async () => {
+    const { service, cdp } = browserFixture();
+    await service.start({ whatsAppSessionId: 'session-a' });
+    await service.setControl({ whatsAppSessionId: 'session-a', viewerId: 'phone', mode: 'interactive' });
+    await expect(service.dispatchInput({viewerId:'other',kind:'touch',type:'start',x:10,y:20,elapsed:0})).resolves.toEqual({accepted:false});
+    await service.dispatchInput({viewerId:'phone',kind:'touch',type:'start',x:100,y:600,elapsed:0});
+    await service.dispatchInput({viewerId:'phone',kind:'touch',type:'move',x:100,y:300,elapsed:150});
+    const events = cdp.send.mock.calls.filter(c => c[0] === 'Input.dispatchTouchEvent') as any[];
+    expect(events[0][1]).toMatchObject({type:'touchStart',touchPoints:[{x:100,y:600,id:0}]});
+    expect(events[1][1]).toMatchObject({type:'touchMove',touchPoints:[{x:100,y:300,id:0}]});
+    expect(events[1][1].timestamp - events[0][1].timestamp).toBeCloseTo(0.15, 4);
+    await expect(service.dispatchInput({viewerId:'phone',kind:'touch',type:'move',x:100,y:290,elapsed:100})).resolves.toEqual({accepted:false});
+    await service.setControl({ whatsAppSessionId:'session-a',viewerId:'desktop',mode:'interactive' });
+    expect(cdp.send).toHaveBeenLastCalledWith('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]});
+    await expect(service.dispatchInput({viewerId:'phone',kind:'touch',type:'end',elapsed:160})).resolves.toEqual({accepted:false});
+    await expect(service.dispatchInput({viewerId:'desktop',kind:'touch',type:'move',x:50,y:50,elapsed:10})).resolves.toEqual({accepted:false});
+    await service.shutdown();
+  });
+
+  it.each(['close', 'error'])('detaches a viewer and stream listeners on response %s', async (event) => {
+    const { service } = browserFixture();
+    await service.start({whatsAppSessionId:'session-a'});
+    const request = {query:{viewerId:'phone',whatsAppSessionId:'session-a'},raw:new EventEmitter()};
+    const raw = Object.assign(new EventEmitter(), {writeHead:vi.fn(),write:vi.fn().mockReturnValue(false),destroyed:false,writableEnded:false});
+    await service.stream(request as never, {hijack:vi.fn(),raw} as never);
+    expect((service as any).viewers.size).toBe(1);
+    raw.emit(event);
+    expect((service as any).viewers.size).toBe(0);
+    expect(raw.listenerCount('drain')).toBe(0);
+    expect(raw.listenerCount('close')).toBe(0);
+    expect(raw.listenerCount('error')).toBe(0);
+    expect(request.raw.listenerCount('close')).toBe(0);
+    await service.shutdown();
+  });
+
+  it('cleans up a hijacked stream when its initial status fails', async () => {
+    const { service } = browserFixture();
+    vi.spyOn(service,'getSettings').mockRejectedValueOnce(new Error('database unavailable'));
+    const request = {query:{viewerId:'phone',whatsAppSessionId:'session-a'},raw:new EventEmitter()};
+    const raw = Object.assign(new EventEmitter(), {writeHead:vi.fn(),write:vi.fn(),end:vi.fn(),destroyed:false,writableEnded:false});
+    await expect(service.stream(request as never,{hijack:vi.fn(),raw} as never)).rejects.toThrow('database unavailable');
+    expect((service as any).viewers.size).toBe(0);
+    expect(raw.end).toHaveBeenCalledOnce();
+    expect(raw.listenerCount('drain')).toBe(0);
+    expect(raw.listenerCount('close')).toBe(0);
+    expect(request.raw.listenerCount('close')).toBe(0);
+    await service.shutdown();
+  });
+
   it('uses the controller viewport and restores the largest viewer on release', async () => {
     const { service, page } = browserFixture();
     await service.start({ whatsAppSessionId: 'session-a' });

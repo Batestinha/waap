@@ -12,6 +12,7 @@ import type { OperatorConsoleConfig } from './types';
 import { whatsappSessionLocalAuthPath } from './envFile';
 import { IdentityAddressService } from '../identity/identityAddressService';
 import { WhatsAppWebCompactAdapter, type CompactLayoutHealth } from './whatsappWebCompact';
+import { createWhatsAppWebStream } from './whatsappWebStream';
 import { browserViewportForDisplay, type WhatsAppWebViewport } from './whatsappWebViewport';
 
 export type WhatsAppWebControlMode = 'view_only' | 'interactive' | 'locked';
@@ -51,7 +52,7 @@ export interface WhatsAppWebInputResult {
   text?: string;
 }
 
-type StreamSend = (event: string, data: unknown) => void;
+type StreamSend = (event: 'status' | 'frame' | 'error' | 'heartbeat', data: unknown) => void;
 
 interface Viewer {
   viewerId: string;
@@ -122,8 +123,9 @@ const requiredSessionSchema = z.object({
 
 const inputBodySchema = z.object({
   viewerId: z.string().trim().min(1).max(128),
-  kind: z.enum(['mouse', 'wheel', 'key', 'insertText', 'resize', 'copySelection', 'compactNav']),
+  kind: z.enum(['touch', 'mouse', 'wheel', 'key', 'insertText', 'resize', 'copySelection', 'compactNav']),
   type: z.string().trim().optional(),
+  elapsed: z.number().finite().min(0).max(3600000).optional(),
   x: z.number().finite().optional(),
   y: z.number().finite().optional(),
   button: z.enum(['left', 'middle', 'right', 'none']).optional(),
@@ -147,6 +149,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
   private browser: Browser | null = null;
   private page: Page | null = null;
   private cdp: CDPSession | null = null;
+  private touch: { viewerId: string; started: number; elapsed: number } | null = null;
   private starting: Promise<void> | null = null;
   private controllerViewerId: string | null = null;
   private interactiveSurface: WhatsAppWebSurface | null = null;
@@ -290,20 +293,23 @@ export class OperatorConsoleWhatsAppWebSessionService {
       return this.status(input);
     }
     if (input.mode === 'interactive') {
+      const released = this.controllerViewerId !== input.viewerId ? this.cancelTouch() : Promise.resolve();
       this.controllerViewerId = input.viewerId;
       this.interactiveSurface = input.surface;
+      await released;
       await this.auditEvent('operator_console.whatsapp_web.control.acquired', {
         viewerId: input.viewerId,
         surface: input.surface
       });
     } else if (this.controllerViewerId === input.viewerId) {
+      this.controllerViewerId = null;
+      this.interactiveSurface = null;
+      await this.cancelTouch();
       await this.auditEvent('operator_console.whatsapp_web.control.released', {
         viewerId: input.viewerId,
         surface: input.surface,
         mode: input.mode
       });
-      this.controllerViewerId = null;
-      this.interactiveSurface = null;
     }
     await this.applyViewport(this.preferredViewportForSession(input.whatsAppSessionId));
     this.broadcastStatus();
@@ -331,6 +337,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     if (!this.page) {
       return { accepted: false };
     }
+    if (input.kind === 'touch') return { accepted: await this.dispatchTouch(input) };
     await this.dispatchCdpInput(input);
     return { accepted: true };
   }
@@ -345,13 +352,8 @@ export class OperatorConsoleWhatsAppWebSessionService {
       'x-accel-buffering': 'no'
     });
 
-    const send: StreamSend = (event, data) => {
-      if (reply.raw.destroyed || reply.raw.writableEnded) {
-        return;
-      }
-      reply.raw.write(`event: ${event}\n`);
-      reply.raw.write(`data: ${JSON.stringify(data)}\n\n`);
-    };
+    const stream = createWhatsAppWebStream(reply.raw);
+    const send = stream.send;
 
     const viewer: Viewer = {
       viewerId: query.viewerId,
@@ -361,17 +363,33 @@ export class OperatorConsoleWhatsAppWebSessionService {
       send
     };
     this.viewers.set(query.viewerId, viewer);
-    send('status', await this.statusWithSettings(await this.getSettings(), query.whatsAppSessionId));
+    const heartbeat = setInterval(() => send('heartbeat', { at: new Date().toISOString() }), 15000);
+    heartbeat.unref();
+    let closed = false;
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      clearInterval(heartbeat);
+      stream.close();
+      request.raw.off('close', close);
+      reply.raw.off('close', close);
+      reply.raw.off('error', close);
+      if (this.viewers.get(query.viewerId) === viewer) this.detachViewer(query.viewerId);
+    };
+    request.raw.on('close', close);
+    reply.raw.on('close', close);
+    reply.raw.on('error', close);
+    try {
+      send('status', await this.statusWithSettings(await this.getSettings(), query.whatsAppSessionId));
+    } catch (error) {
+      close();
+      reply.raw.end();
+      throw error;
+    }
+    if (closed) return;
     if (this.lastFrame && query.whatsAppSessionId === this.currentWhatsAppSessionId()) {
       send('frame', this.lastFrame);
     }
-
-    const heartbeat = setInterval(() => send('heartbeat', { at: new Date().toISOString() }), 15000);
-    heartbeat.unref();
-    request.raw.on('close', () => {
-      clearInterval(heartbeat);
-      this.detachViewer(query.viewerId);
-    });
 
     void this.start(
       { whatsAppSessionId: query.whatsAppSessionId },
@@ -482,6 +500,48 @@ export class OperatorConsoleWhatsAppWebSessionService {
       }
       viewer.send('frame', frame);
     }
+  }
+
+  private async cancelTouch(): Promise<void> {
+    if (!this.touch) return;
+    this.touch = null;
+    await this.cdp?.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] }).catch(() => undefined);
+  }
+
+  private async dispatchTouch(input: z.infer<typeof inputBodySchema>): Promise<boolean> {
+    const cdp = this.cdp;
+    if (!cdp || !['start', 'move', 'end', 'cancel', 'context'].includes(input.type ?? '')) return false;
+    if (input.type === 'cancel') { await this.cancelTouch(); return true; }
+    const elapsed = input.elapsed ?? 0;
+    if (['start', 'move', 'context'].includes(input.type ?? '') && (input.x === undefined || input.y === undefined)) return false;
+    if (input.type === 'start') {
+      await this.cancelTouch();
+      if (this.cdp !== cdp || this.controllerViewerId !== input.viewerId) return false;
+      // Rebase relative finger timestamps onto this browser's clock. Network
+      // jitter must not change fling velocity, and client clocks may be skewed.
+      this.touch = { viewerId: input.viewerId, started: Date.now() / 1000, elapsed: 0 };
+    }
+    const touch = this.touch;
+    if (!touch || touch.viewerId !== input.viewerId || elapsed < touch.elapsed) return false;
+    if (input.type === 'context') {
+      // Desktop WhatsApp does not consistently expose its menu for touch holds.
+      // Release the native gesture before forwarding the existing right-click.
+      await this.cancelTouch();
+      if (this.cdp !== cdp || this.controllerViewerId !== input.viewerId) return false;
+      const point = { x: input.x!, y: input.y!, button: 'right' as const, clickCount: 1 };
+      try { await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point }); }
+      finally { await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point }); }
+      return true;
+    }
+    touch.elapsed = elapsed;
+    const ended = input.type === 'end';
+    if (ended) this.touch = null;
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: input.type === 'start' ? 'touchStart' : ended ? 'touchEnd' : 'touchMove',
+      touchPoints: ended ? [] : [{ x: input.x!, y: input.y!, id: 0 }],
+      timestamp: touch.started + elapsed / 1000
+    });
+    return true;
   }
 
   private async dispatchCdpInput(input: z.infer<typeof inputBodySchema>): Promise<void> {
@@ -612,6 +672,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     const viewer = this.viewers.get(viewerId);
     this.viewers.delete(viewerId);
     if (this.controllerViewerId === viewerId) {
+      void this.cancelTouch();
       this.controllerViewerId = null;
       this.interactiveSurface = null;
       void this.auditEvent('operator_console.whatsapp_web.control.released', { viewerId, reason: 'viewer-disconnected' });
@@ -652,6 +713,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     this.browser = null;
     this.page = null;
     this.cdp = null;
+    this.touch = null;
     this.compactAdapter?.close();
     this.compactAdapter = null;
     this.compactHealth = { state: 'loading', chatOpen: false, navAvailable: false };

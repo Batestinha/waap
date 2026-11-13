@@ -6,8 +6,9 @@ the viewer connected. On phones, use Accounts → WhatsApp Web: canvases up to
 760 CSS pixels wide select the compact layout automatically.
 
 In Interact mode, the menu opens WhatsApp's navigation rail and Back sends Escape
-to WhatsApp. Tap clicks, swipe scrolls, and long-press opens the native context
-menu. The keyboard button opens the local keyboard. View and Locked modes do not
+to WhatsApp. Tap clicks, dragging follows the finger, and flicks use Chromium's native
+momentum scrolling. Touching the list stops momentum; a long press opens
+WhatsApp's context menu. The keyboard button opens the local keyboard. View and Locked modes do not
 forward these actions. One browser serves all viewers: its size follows the
 controller, or the largest connected viewer when nobody has control.
 
@@ -21,6 +22,14 @@ not leave desktop separator lines over the chat list.
 Resize work is coalesced on both sides: one request/browser operation may be
 active, with only the latest pending size retained. A controller change replaces
 any pending size from the previous surface.
+
+Mobile input forwards native touch gestures with the original finger timing,
+rebased onto the server clock. One request is active and only the latest unsent
+movement is retained; gesture boundaries remain ordered. Cancellation, losing
+control, and hiding the viewer release the remote touch. Ordered text/key input
+has a finite queue and visibly pauses control on connection failure or overload;
+key-down/key-up pairs stay together. Slow video streams retain the latest frame
+and status until the socket drains, with no backlog of obsolete JPEGs.
 
 `whatsappWebCompact.ts` is an original DOM adapter, installed with CDP in a named
 isolated world before navigation. It uses `#app`, `#side`, `#main`, and the
@@ -41,9 +50,10 @@ Validation:
 
 ```sh
 npx vitest run tests/operatorConsoleWhatsAppWebSessionService.test.ts \
-  tests/whatsappWebViewport.test.ts \
+  tests/whatsappWebViewport.test.ts tests/whatsappWebTouch.test.ts tests/whatsappWebStream.test.ts \
   src/platform/operatorConsole/client/src/pages/whatsappWeb/WhatsAppWebOverlay.test.tsx
 PUPPETEER_EXECUTABLE_PATH=/path/to/chromium npx tsx scripts/test-whatsapp-web-compact.ts
+PUPPETEER_EXECUTABLE_PATH=/path/to/chromium npx tsx scripts/test-whatsapp-web-touch.ts
 PUPPETEER_EXECUTABLE_PATH=/path/to/chromium node scripts/test-whatsapp-web-workspace.cjs
 PUPPETEER_EXECUTABLE_PATH=/path/to/firefox node scripts/test-whatsapp-web-workspace.cjs --firefox
 ```
@@ -54,5 +64,8 @@ landscape sizing, uncropped dialogs, empty panel borders, desktop layout, and
 anchor-loss fallback. The workspace test renders the actual Accounts page and
 console shell at desktop, phone, keyboard-height, and landscape sizes, verifies
 there is no workspace scrolling, and holds a resize response to check client
-backpressure. Live probes should
+backpressure. The touch test sends real mobile pointer gestures through the
+production viewer and service into a second browser with synthetic content. It
+checks taps, long presses, flick momentum, stopping inertia, cancellation, IME
+text, and a delayed connection without workspace scrolling. Live probes should
 only report structure and dimensions; do not retain message text or credentials.
