@@ -1,9 +1,10 @@
 import type { KeyboardEvent, MouseEvent, ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Alert, App, Segmented, Spin, Tooltip, Typography } from 'antd';
-import { Eye, Lock, MonitorOff, MousePointer2, TriangleAlert } from 'lucide-react';
+import { Alert, App, Button, Segmented, Spin, Tooltip, Typography } from 'antd';
+import { ArrowLeft, Keyboard, Menu, Eye, Lock, MonitorOff, MousePointer2, TriangleAlert } from 'lucide-react';
 import { api, errorMessage, withQueryParams } from '../../api/client';
+import { remotePoint } from './remoteInput';
 import { StatusTag } from '../../components/StatusTag';
 import type { WhatsAppWebControlMode, WhatsAppWebFrame, WhatsAppWebStatus, WhatsAppWebSurface } from '../../types';
 
@@ -35,13 +36,30 @@ export function RemoteWhatsAppWeb(props: {
   toolbarTarget?: HTMLElement | null | undefined;
   /** Minimized: stay connected (keeps WhatsApp Web running) but skip rendering frames. */
   paused?: boolean | undefined;
+  layout?: 'auto' | 'phone' | 'desktop' | undefined;
 }): ReactElement {
   const { message } = App.useApp();
   const viewerId = useMemo(() => `wa-web-${props.surface}-${props.whatsAppSessionId}-${randomId()}`, [props.surface, props.whatsAppSessionId]);
   const frameBoxRef = useRef<HTMLDivElement | null>(null);
   const keyboardBridgeRef = useRef<HTMLTextAreaElement | null>(null);
   const mouseDownRef = useRef(false);
-  const lastResizeRef = useRef<{ width: number; height: number } | null>(null);
+  const compositionRef = useRef(false);
+  const ignoreMouseUntilRef = useRef(0);
+  const touchRef = useRef<{ id: number; startX: number; startY: number; lastX: number; lastY: number; moved: boolean; longPress: boolean; timer: number } | null>(null);
+  const inputQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const sendInput = (body: Record<string, unknown>) => {
+    inputQueue.current = inputQueue.current.catch(() => undefined).then(() => api('/api/v1/whatsapp-web/input', { method: 'POST', bodyJson: { viewerId, ...body } })).catch(() => undefined);
+    return inputQueue.current;
+  };
+  const tap = (point: { x: number; y: number }, button = 'left') => {
+    void sendInput({kind:'mouse', type:'down', ...point, button, clickCount:1});
+    void sendInput({kind:'mouse', type:'up', ...point, button, clickCount:1});
+  };
+  const pressKey = (key: string) => {
+    void sendInput({kind:'key', type:'down', key, code:key});
+    void sendInput({kind:'key', type:'up', key, code:key});
+  };
+  const lastResizeRef = useRef<{ width: number; height: number; layout?: string } | null>(null);
   const [status, setStatus] = useState<WhatsAppWebStatus | null>(null);
   const [frame, setFrame] = useState<WhatsAppWebFrame | null>(null);
   const pausedRef = useRef(Boolean(props.paused));
@@ -49,7 +67,7 @@ export function RemoteWhatsAppWeb(props: {
   const [streamError, setStreamError] = useState('');
   const [mode, setModeState] = useState<WhatsAppWebControlMode>(() => readMode(props.defaultMode));
   const controlledHere = status?.controllerViewerId === viewerId;
-  const canSendInput = mode === 'interactive' && controlledHere && status?.running === true;
+  const canSendInput = !props.paused && mode === 'interactive' && controlledHere && status?.running === true;
 
   const updateStatus = useCallback((next: WhatsAppWebStatus) => {
     setStatus(next);
@@ -73,6 +91,7 @@ export function RemoteWhatsAppWeb(props: {
       viewerId,
       whatsAppSessionId: props.whatsAppSessionId,
       surface: props.surface,
+      layout: props.layout ?? 'auto',
       width: initialSize?.width,
       height: initialSize?.height
     }));
@@ -109,13 +128,13 @@ export function RemoteWhatsAppWeb(props: {
     const sendResize = () => {
       animationFrame = 0;
       const nextSize = viewportSizeFromElement(element);
-      if (!nextSize || !viewportSizeChanged(lastResizeRef.current, nextSize)) {
+      if (!nextSize || (lastResizeRef.current?.layout === (props.layout ?? 'auto') && !viewportSizeChanged(lastResizeRef.current, nextSize))) {
         return;
       }
-      lastResizeRef.current = nextSize;
+      lastResizeRef.current = { ...nextSize, layout: props.layout ?? 'auto' };
       void api('/api/v1/whatsapp-web/input', {
         method: 'POST',
-        bodyJson: { viewerId, kind: 'resize', width: nextSize.width, height: nextSize.height }
+        bodyJson: { viewerId, kind: 'resize', width: nextSize.width, height: nextSize.height, layout: props.layout ?? 'auto' }
       }).catch(() => undefined);
     };
     const scheduleResize = () => {
@@ -135,7 +154,7 @@ export function RemoteWhatsAppWeb(props: {
       observer?.disconnect();
       window.removeEventListener('resize', scheduleResize);
     };
-  }, [viewerId]);
+  }, [viewerId, props.layout]);
 
   useEffect(() => {
     if (mode === 'interactive') {
@@ -164,7 +183,7 @@ export function RemoteWhatsAppWeb(props: {
   }, [props.paused]);
 
   useEffect(() => {
-    if (canSendInput) {
+    if (canSendInput && !window.matchMedia?.('(pointer: coarse)').matches) {
       focusKeyboardBridge(keyboardBridgeRef.current);
     }
   }, [canSendInput]);
@@ -186,6 +205,11 @@ export function RemoteWhatsAppWeb(props: {
     };
   }, [canSendInput, viewerId]);
 
+  useEffect(() => () => {
+    if (touchRef.current) window.clearTimeout(touchRef.current.timer);
+    touchRef.current = null;
+  }, [canSendInput, viewerId]);
+
   const setMode = (nextMode: WhatsAppWebControlMode) => {
     setModeState(nextMode);
     try {
@@ -201,6 +225,10 @@ export function RemoteWhatsAppWeb(props: {
     : { value, icon, label };
   const modeSwitch = (
     <div className="whatsapp-web-mode-group">
+      {status?.compactLayout === 'active' ? <>
+        {status.navAvailable ? <Tooltip title="WhatsApp navigation"><Button type="text" size="small" icon={<Menu size={16} />} aria-label="WhatsApp navigation" disabled={!canSendInput} onClick={() => void sendInput({kind:'compactNav'})} /></Tooltip> : null}
+        {status.chatOpen ? <Tooltip title="Back to chats"><Button type="text" size="small" icon={<ArrowLeft size={16} />} aria-label="Back to chats" disabled={!canSendInput} onClick={() => pressKey('Escape')} /></Tooltip> : null}
+      </> : null}
       <Segmented
         className="whatsapp-web-mode-switch"
         size="small"
@@ -212,6 +240,7 @@ export function RemoteWhatsAppWeb(props: {
           modeOption('locked', <Lock size={14} />, 'Locked', 'Locked: nobody can interact')
         ]}
       />
+      {canSendInput ? <Tooltip title="Show keyboard"><Button type="text" size="small" icon={<Keyboard size={16} />} aria-label="Show WhatsApp keyboard" onClick={() => focusKeyboardBridge(keyboardBridgeRef.current)} /></Tooltip> : null}
       {controlledElsewhere ? (
         props.compact
           ? <Tooltip title={`Controlled by ${status?.interactiveSurface ?? 'another surface'}`}><span className="whatsapp-web-control-elsewhere" role="status" aria-label={`Controlled by ${status?.interactiveSurface ?? 'another surface'}`}><TriangleAlert size={14} /></span></Tooltip>
@@ -222,7 +251,7 @@ export function RemoteWhatsAppWeb(props: {
   const inlineToolbar = props.toolbarTarget === undefined;
 
   return (
-    <div className={`whatsapp-web-remote ${props.compact ? 'compact' : ''}`}>
+    <div className={`whatsapp-web-remote layout-${props.layout ?? 'auto'} ${props.compact ? 'compact' : ''}`}>
       {inlineToolbar ? (
         <div className="whatsapp-web-toolbar">
           <div className="whatsapp-web-toolbar-main">
@@ -231,14 +260,59 @@ export function RemoteWhatsAppWeb(props: {
           </div>
         </div>
       ) : props.toolbarTarget ? createPortal(modeSwitch, props.toolbarTarget) : null}
+      {status?.compactLayout === 'unavailable' ? <Alert className="whatsapp-web-alert" type="warning" showIcon message="Compact layout needs an update; showing desktop layout." /> : null}
       {status?.lastError ? <Alert className="whatsapp-web-alert" type="error" showIcon message={status.lastError} /> : null}
       {streamError ? <Alert className="whatsapp-web-alert" type="warning" showIcon message={streamError} /> : null}
       <div
         ref={frameBoxRef}
         className={`whatsapp-web-frame-shell ${canSendInput ? 'interactive' : ''}`}
         tabIndex={0}
+        onContextMenu={(event) => { if (canSendInput) event.preventDefault(); }}
+        onPointerDown={(event) => {
+          if (event.pointerType !== 'touch' || !canSendInput || touchRef.current) return;
+          event.preventDefault();
+          event.currentTarget.setPointerCapture(event.pointerId);
+          ignoreMouseUntilRef.current = Date.now() + 1000;
+          const element = event.currentTarget;
+          const point = imagePointFromElement(element, event.clientX, event.clientY);
+          if (!point) return;
+          const touch = { id:event.pointerId, startX:event.clientX, startY:event.clientY, lastX:event.clientX, lastY:event.clientY, moved:false, longPress:false, timer:0 };
+          touch.timer = window.setTimeout(() => {
+            if (touchRef.current !== touch || touch.moved) return;
+            touch.longPress = true;
+            tap(point, 'right');
+          }, 550);
+          touchRef.current = touch;
+        }}
+        onPointerMove={(event) => {
+          const touch = touchRef.current;
+          if (!touch || touch.id !== event.pointerId || !canSendInput) return;
+          event.preventDefault();
+          if (Math.hypot(event.clientX - touch.startX, event.clientY - touch.startY) < 8 && !touch.moved) return;
+          window.clearTimeout(touch.timer);
+          touch.moved = true;
+          const point = imagePointFromElement(event.currentTarget, event.clientX, event.clientY);
+          const previous = imagePointFromElement(event.currentTarget, touch.lastX, touch.lastY);
+          if (point && previous && !touch.longPress) void sendInput({kind:'wheel', ...point, deltaX:previous.x - point.x, deltaY:previous.y - point.y});
+          touch.lastX = event.clientX; touch.lastY = event.clientY;
+        }}
+        onPointerUp={(event) => {
+          const touch = touchRef.current;
+          if (!touch || touch.id !== event.pointerId) return;
+          window.clearTimeout(touch.timer);
+          touchRef.current = null;
+          ignoreMouseUntilRef.current = Date.now() + 1000;
+          event.preventDefault();
+          if (!canSendInput || touch.moved || touch.longPress) return;
+          const point = imagePointFromElement(event.currentTarget, event.clientX, event.clientY);
+          if (point) tap(point);
+        }}
+        onPointerCancel={() => {
+          if (touchRef.current) window.clearTimeout(touchRef.current.timer);
+          touchRef.current = null;
+        }}
         onMouseDown={(event) => {
-          if (!canSendInput) return;
+          if (!canSendInput || Date.now() < ignoreMouseUntilRef.current) return;
           mouseDownRef.current = true;
           focusKeyboardBridge(keyboardBridgeRef.current);
           event.preventDefault();
@@ -246,14 +320,14 @@ export function RemoteWhatsAppWeb(props: {
           void postMouse(viewerId, event, 'down');
         }}
         onMouseUp={(event) => {
-          if (!canSendInput) return;
+          if (!canSendInput || Date.now() < ignoreMouseUntilRef.current) return;
           mouseDownRef.current = false;
           event.preventDefault();
           event.stopPropagation();
           void postMouse(viewerId, event, 'up');
         }}
         onMouseMove={(event) => {
-          if (!canSendInput || !mouseDownRef.current) return;
+          if (!canSendInput || !mouseDownRef.current || Date.now() < ignoreMouseUntilRef.current) return;
           event.preventDefault();
           event.stopPropagation();
           void postMouse(viewerId, event, 'move');
@@ -261,6 +335,7 @@ export function RemoteWhatsAppWeb(props: {
         onKeyDown={(event) => {
           if (!canSendInput) return;
           event.stopPropagation();
+          if (compositionRef.current || event.nativeEvent.isComposing || event.key === 'Process' || event.key === 'Unidentified') return;
           focusKeyboardBridge(keyboardBridgeRef.current);
           if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
             event.preventDefault();
@@ -312,10 +387,28 @@ export function RemoteWhatsAppWeb(props: {
           autoCorrect="off"
           spellCheck={false}
           tabIndex={-1}
-          onChange={(event) => clearKeyboardBridge(event.currentTarget)}
+          defaultValue={'\u200b'}
+          onCompositionStart={() => { compositionRef.current = true; }}
+          onCompositionEnd={(event) => {
+            compositionRef.current = false;
+            const text = event.currentTarget.value.replace(/\u200b/g, '');
+            if (canSendInput && text) void sendInput({kind:'insertText', text});
+            clearKeyboardBridge(event.currentTarget);
+          }}
+          onInput={(event) => {
+            if (!canSendInput || compositionRef.current) return;
+            const input = event.nativeEvent as InputEvent;
+            if (input.isComposing) return;
+            const text = event.currentTarget.value.replace(/\u200b/g, '');
+            if (input.inputType === 'deleteContentBackward') pressKey('Backspace');
+            else if (input.inputType === 'deleteContentForward') pressKey('Delete');
+            else if (input.inputType === 'insertLineBreak') pressKey('Enter');
+            else if (text) void sendInput({kind:'insertText', text});
+            clearKeyboardBridge(event.currentTarget);
+          }}
         />
         {frame ? (
-          <img src={frame.dataUrl} alt="WhatsApp Web remote browser" className="whatsapp-web-frame" draggable={false} />
+          <img data-viewport-width={frame.width} data-viewport-height={frame.height} src={frame.dataUrl} alt="WhatsApp Web remote browser" className="whatsapp-web-frame" draggable={false} />
         ) : (
           <div className="whatsapp-web-frame-empty" role="status">
             {status?.state === 'stopped' || status?.state === 'failed' ? <MonitorOff size={28} /> : <Spin />}
@@ -431,12 +524,10 @@ function imagePointFromElement(element: HTMLElement, clientX: number, clientY: n
   const image = element.querySelector('img.whatsapp-web-frame') as HTMLImageElement | null;
   if (!image) return null;
   const rect = image.getBoundingClientRect();
-  const naturalWidth = image.naturalWidth || rect.width;
-  const naturalHeight = image.naturalHeight || rect.height;
-  return {
-    x: Math.max(0, Math.min(naturalWidth, (clientX - rect.left) * (naturalWidth / rect.width))),
-    y: Math.max(0, Math.min(naturalHeight, (clientY - rect.top) * (naturalHeight / rect.height)))
-  };
+  return remotePoint(rect, {
+    width: Number(image.dataset.viewportWidth) || image.naturalWidth,
+    height: Number(image.dataset.viewportHeight) || image.naturalHeight
+  }, {x:clientX, y:clientY});
 }
 
 function mouseButton(button: number): 'left' | 'middle' | 'right' {
@@ -458,6 +549,7 @@ function focusKeyboardBridge(element: HTMLTextAreaElement | null): void {
 
 function clearKeyboardBridge(element: HTMLTextAreaElement | null): void {
   if (element) {
-    element.value = '';
+    element.value = '\u200b';
+    element.setSelectionRange(1, 1);
   }
 }

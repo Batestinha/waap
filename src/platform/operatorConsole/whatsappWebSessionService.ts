@@ -11,6 +11,8 @@ import { BotSettingsService } from '../settings';
 import type { OperatorConsoleConfig } from './types';
 import { whatsappSessionLocalAuthPath } from './envFile';
 import { IdentityAddressService } from '../identity/identityAddressService';
+import { WhatsAppWebCompactAdapter, type CompactLayoutHealth } from './whatsappWebCompact';
+import { browserViewportForDisplay, type WhatsAppWebViewport } from './whatsappWebViewport';
 
 export type WhatsAppWebControlMode = 'view_only' | 'interactive' | 'locked';
 export type WhatsAppWebSurface = 'page' | 'overlay';
@@ -39,6 +41,9 @@ export interface WhatsAppWebStatus {
   observedWid?: string | null | undefined;
   identityStatus?: 'unknown' | 'matched' | 'mismatched' | undefined;
   settings: WhatsAppWebSettings;
+  compactLayout: 'desktop' | 'loading' | 'active' | 'unavailable';
+  chatOpen: boolean;
+  navAvailable: boolean;
 }
 
 export interface WhatsAppWebInputResult {
@@ -83,23 +88,14 @@ const DEFAULT_VIEWPORT = {
   width: 1280,
   height: 900
 };
-type BrowserViewport = typeof DEFAULT_VIEWPORT;
+type BrowserViewport = WhatsAppWebViewport;
 type ViewportPatch = Partial<BrowserViewport>;
-
-const WHATSAPP_WEB_MIN_VIEWPORT: BrowserViewport = {
-  width: 1280,
-  height: 720
-};
-
-const MAX_BROWSER_VIEWPORT: BrowserViewport = {
-  width: 3840,
-  height: 2160
-};
 
 const streamQuerySchema = z.object({
   viewerId: z.string().trim().min(1).max(128),
   whatsAppSessionId: z.preprocess(stringQueryValue, z.string().trim().min(1).max(128)),
   surface: z.enum(['page', 'overlay']).default('page'),
+  layout: z.enum(['auto', 'phone', 'desktop']).default('auto'),
   width: z.preprocess(numberQueryValue, z.number().int().min(320).max(3840).optional()),
   height: z.preprocess(numberQueryValue, z.number().int().min(240).max(2160).optional())
 });
@@ -126,7 +122,7 @@ const requiredSessionSchema = z.object({
 
 const inputBodySchema = z.object({
   viewerId: z.string().trim().min(1).max(128),
-  kind: z.enum(['mouse', 'wheel', 'key', 'insertText', 'resize', 'copySelection']),
+  kind: z.enum(['mouse', 'wheel', 'key', 'insertText', 'resize', 'copySelection', 'compactNav']),
   type: z.string().trim().optional(),
   x: z.number().finite().optional(),
   y: z.number().finite().optional(),
@@ -138,6 +134,7 @@ const inputBodySchema = z.object({
   code: z.string().optional(),
   text: z.string().max(2000).optional(),
   modifiers: z.number().int().min(0).max(15).optional(),
+  layout: z.enum(['auto', 'phone', 'desktop']).optional(),
   width: z.number().int().min(320).max(3840).optional(),
   height: z.number().int().min(240).max(2160).optional()
 }).strict();
@@ -160,7 +157,11 @@ export class OperatorConsoleWhatsAppWebSessionService {
   private browserWhatsAppSessionId: string | null = null;
   private observedWidBySession = new Map<string, string>();
   private currentDisplayViewport: BrowserViewport | null = null;
-  private currentViewport: BrowserViewport | null = null;
+  private currentViewport: ReturnType<typeof browserViewportForDisplay> | null = null;
+  private viewportUpdate: Promise<void> = Promise.resolve();
+  private compactAdapter: WhatsAppWebCompactAdapter | null = null;
+  private compactHealth: CompactLayoutHealth = { state: 'loading', chatOpen: false, navAvailable: false };
+  private compactUnavailable = false;
 
   constructor(
     private readonly config: OperatorConsoleConfig,
@@ -303,6 +304,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       this.controllerViewerId = null;
       this.interactiveSurface = null;
     }
+    await this.applyViewport(this.preferredViewportForSession(input.whatsAppSessionId));
     this.broadcastStatus();
     return this.status(input);
   }
@@ -310,10 +312,13 @@ export class OperatorConsoleWhatsAppWebSessionService {
   async dispatchInput(rawInput: unknown): Promise<WhatsAppWebInputResult> {
     const input = inputBodySchema.parse(rawInput ?? {});
     if (input.kind === 'resize') {
-      return { accepted: await this.resizeViewer(input.viewerId, viewportPatch(input.width, input.height)) };
+      return { accepted: await this.resizeViewer(input.viewerId, { ...viewportPatch(input.width, input.height), ...(input.layout ? { layout: input.layout } : {}) }) };
     }
     if (this.controllerViewerId !== input.viewerId) {
       return { accepted: false };
+    }
+    if (input.kind === 'compactNav') {
+      return { accepted: await this.compactAdapter?.toggleNavigation() ?? false };
     }
     if (input.kind === 'copySelection') {
       const text = await this.readSelectionText();
@@ -351,7 +356,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       viewerId: query.viewerId,
       surface: query.surface,
       whatsAppSessionId: query.whatsAppSessionId,
-      viewport: viewportPatch(query.width, query.height),
+      viewport: { ...viewportPatch(query.width, query.height), layout: query.layout },
       send
     };
     this.viewers.set(query.viewerId, viewer);
@@ -408,6 +413,21 @@ export class OperatorConsoleWhatsAppWebSessionService {
       this.failBrowser(browser, 'WhatsApp Web closed unexpectedly. Close and reopen the window to restart it.');
     });
     await configureWhatsAppWebUserAgent(page, browser);
+    this.compactHealth = { state: 'loading', chatOpen: false, navAvailable: false };
+    this.compactUnavailable = false;
+    this.compactAdapter = await WhatsAppWebCompactAdapter.install(page, (health) => {
+      if (this.page !== page) return;
+      const unavailable = health.state === 'unavailable';
+      const layoutChanged = unavailable !== this.compactUnavailable && health.state !== 'loading';
+      this.compactHealth = health;
+      if (health.state !== 'loading') this.compactUnavailable = unavailable;
+      if (layoutChanged) void this.applyViewport(this.currentDisplayViewport ?? DEFAULT_VIEWPORT).then(() => this.broadcastStatus()).catch(() => undefined);
+      else this.broadcastStatus();
+    }).catch(() => {
+      this.compactUnavailable = true;
+      this.compactHealth = { state: 'unavailable', chatOpen: false, navAvailable: false };
+      return null;
+    });
     await this.applyViewport(this.preferredViewportForSession(whatsAppSessionId, viewport));
     await page.goto('https://web.whatsapp.com', { waitUntil: 'domcontentloaded', timeout: 60000 }).catch((error) => {
       if (this.page === page) {
@@ -449,8 +469,8 @@ export class OperatorConsoleWhatsAppWebSessionService {
     const frame: LastFrame = {
       seq: ++this.frameSeq,
       dataUrl: `data:image/jpeg;base64,${event.data}`,
-      width: event.metadata?.deviceWidth ?? DEFAULT_VIEWPORT.width,
-      height: event.metadata?.deviceHeight ?? DEFAULT_VIEWPORT.height,
+      width: this.currentViewport?.width ?? event.metadata?.deviceWidth ?? DEFAULT_VIEWPORT.width,
+      height: this.currentViewport?.height ?? event.metadata?.deviceHeight ?? DEFAULT_VIEWPORT.height,
       receivedAt: new Date().toISOString()
     };
     this.lastFrame = frame;
@@ -555,30 +575,28 @@ export class OperatorConsoleWhatsAppWebSessionService {
 
   private async applyViewport(viewport: ViewportPatch): Promise<void> {
     const page = this.page;
-    if (!page) {
-      return;
-    }
-    const currentDisplayViewport = this.currentDisplayViewport ?? DEFAULT_VIEWPORT;
-    const nextDisplayViewport: BrowserViewport = {
-      width: viewport.width ?? currentDisplayViewport.width,
-      height: viewport.height ?? currentDisplayViewport.height
+    const apply = async () => {
+      if (!page || this.page !== page) return;
+      const current: BrowserViewport = this.currentDisplayViewport ?? DEFAULT_VIEWPORT;
+      const display: BrowserViewport = {
+        width: viewport.width ?? current.width,
+        height: viewport.height ?? current.height,
+        layout: viewport.layout ?? 'auto'
+      };
+      const next = browserViewportForDisplay(display, this.compactUnavailable);
+      this.currentDisplayViewport = display;
+      if (this.currentViewport && next.width === this.currentViewport.width && next.height === this.currentViewport.height && next.deviceScaleFactor === this.currentViewport.deviceScaleFactor) return;
+      const layoutChanged = this.currentViewport?.deviceScaleFactor !== next.deviceScaleFactor;
+      await page.setViewport(next);
+      if (this.page === page) {
+        this.currentViewport = next;
+        // Width-only drag frames need no database/status work. A layout switch
+        // must notify connected viewers so their Back/Menu controls follow it.
+        if (layoutChanged) this.broadcastStatus();
+      }
     };
-    const nextViewport = browserViewportForDisplay(nextDisplayViewport);
-    if (
-      this.currentViewport &&
-      nextViewport.width === this.currentViewport.width &&
-      nextViewport.height === this.currentViewport.height
-    ) {
-      this.currentDisplayViewport = nextDisplayViewport;
-      return;
-    }
-    await page.setViewport({
-      width: nextViewport.width,
-      height: nextViewport.height,
-      deviceScaleFactor: 1
-    });
-    this.currentDisplayViewport = nextDisplayViewport;
-    this.currentViewport = nextViewport;
+    this.viewportUpdate = this.viewportUpdate.catch(() => undefined).then(apply);
+    await this.viewportUpdate;
   }
 
   private detachViewer(viewerId: string): void {
@@ -625,6 +643,10 @@ export class OperatorConsoleWhatsAppWebSessionService {
     this.browser = null;
     this.page = null;
     this.cdp = null;
+    this.compactAdapter?.close();
+    this.compactAdapter = null;
+    this.compactHealth = { state: 'loading', chatOpen: false, navAvailable: false };
+    this.compactUnavailable = false;
     this.currentDisplayViewport = null;
     this.currentViewport = null;
     this.browserWhatsAppSessionId = null;
@@ -642,7 +664,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
 
   private broadcastStatus(): void {
     void this.getSettings().then((settings) => {
-      void Promise.all([...this.viewers.values()].map(async (viewer) => {
+      return Promise.all([...this.viewers.values()].map(async (viewer) => {
         const status = await this.statusWithSettings(settings, viewer.whatsAppSessionId);
         viewer.send('status', status);
       }));
@@ -678,6 +700,9 @@ export class OperatorConsoleWhatsAppWebSessionService {
       title: null,
       profilePath: selectedWhatsAppSessionId ? await this.profilePath(selectedWhatsAppSessionId) : null,
       ...identity,
+      compactLayout: !running ? 'desktop' : this.compactUnavailable ? 'unavailable' : this.currentViewport?.deviceScaleFactor !== 2 ? 'desktop' : this.compactHealth.state === 'ready' ? 'active' : 'loading',
+      chatOpen: running && this.compactHealth.chatOpen,
+      navAvailable: running && this.compactHealth.navAvailable,
       settings
     };
   }
@@ -712,6 +737,8 @@ export class OperatorConsoleWhatsAppWebSessionService {
   }
 
   private preferredViewportForSession(whatsAppSessionId: string, fallback: ViewportPatch = {}): ViewportPatch {
+    const controller = this.controllerViewerId ? this.viewers.get(this.controllerViewerId) : undefined;
+    if (controller?.whatsAppSessionId === whatsAppSessionId && completeViewport(controller.viewport)) return controller.viewport;
     const candidates = [...this.viewers.values()]
       .filter((viewer) => viewer.whatsAppSessionId === whatsAppSessionId)
       .map((viewer) => viewer.viewport)
@@ -1039,19 +1066,6 @@ function viewportPatch(width: number | undefined, height: number | undefined): V
     patch.height = height;
   }
   return patch;
-}
-
-function browserViewportForDisplay(displayViewport: BrowserViewport): BrowserViewport {
-  const scale = Math.min(
-    1,
-    displayViewport.width / WHATSAPP_WEB_MIN_VIEWPORT.width,
-    displayViewport.height / WHATSAPP_WEB_MIN_VIEWPORT.height
-  );
-  const safeScale = scale > 0 ? scale : 1;
-  return {
-    width: clampInteger(Math.round(displayViewport.width / safeScale), WHATSAPP_WEB_MIN_VIEWPORT.width, MAX_BROWSER_VIEWPORT.width),
-    height: clampInteger(Math.round(displayViewport.height / safeScale), WHATSAPP_WEB_MIN_VIEWPORT.height, MAX_BROWSER_VIEWPORT.height)
-  };
 }
 
 function completeViewport(viewport: ViewportPatch): viewport is BrowserViewport {

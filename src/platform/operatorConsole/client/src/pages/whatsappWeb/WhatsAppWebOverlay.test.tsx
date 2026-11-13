@@ -59,4 +59,15 @@ describe('resizing the floating window from any corner', () => {
     expect(grown.y).toBeGreaterThanOrEqual(8);
     expect([right(grown), bottom(grown)]).toEqual([right(origin), bottom(origin)]);
   });
+
+  it('resizes phone windows freely while keeping each opposite corner fixed', () => {
+    const phone: OverlayState = {x:400,y:100,width:398,height:700,minimized:false,layout:'phone'};
+    for (const corner of ['nw','ne','sw','se'] as const) {
+      const resized = resizeOverlayFromCorner(phone, corner, corner.endsWith('e') ? 50 : -50, corner.startsWith('s') ? 80 : -80);
+      expect(resized.width).toBe(448);
+      expect(resized.height).toBe(780);
+      expect(corner.endsWith('e') ? resized.x : right(resized)).toBe(corner.endsWith('e') ? phone.x : right(phone));
+      expect(corner.startsWith('s') ? resized.y : bottom(resized)).toBe(corner.startsWith('s') ? phone.y : bottom(phone));
+    }
+  });
 });

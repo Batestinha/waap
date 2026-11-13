@@ -890,6 +890,23 @@ select {
 
 .whatsapp-web-floating-body[hidden] { display: none; }
 
+/* Phone windows keep their text at native size and resize independently on both axes. */
+.whatsapp-web-floating.layout-phone:not(.minimized) .whatsapp-web-floating-titlebar {
+  flex: 0 0 92px; height: 92px; flex-wrap: wrap; align-content: center; gap: 4px 8px;
+}
+.whatsapp-web-floating.layout-phone:not(.minimized) .whatsapp-web-floating-tools {
+  order: 3; flex: 1 0 100%; justify-content: flex-end;
+}
+.whatsapp-web-floating.layout-phone .whatsapp-web-floating-heading strong { font-size: 12px; }
+.whatsapp-web-frame-shell.interactive { touch-action: none; }
+.whatsapp-web-section .whatsapp-web-frame-shell { flex: 0 0 auto; height: clamp(420px, 68dvh, 1000px); }
+.whatsapp-web-floating .whatsapp-web-frame-shell { flex: 1 1 auto; }
+@media (max-width: 767px) {
+  .whatsapp-web-section .whatsapp-web-frame-shell { height: max(360px, calc(100dvh - 270px)); }
+  .whatsapp-web-toolbar-main { gap: 4px; }
+  .whatsapp-web-mode-group { flex-wrap: wrap; }
+}
+
 .whatsapp-web-floating-resize-grip {
   position: absolute;
   z-index: 3;

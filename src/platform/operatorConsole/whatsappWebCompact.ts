@@ -1,0 +1,226 @@
+import type { CDPSession, Page } from 'puppeteer';
+
+export interface CompactLayoutHealth {
+  state: 'loading' | 'ready' | 'unavailable';
+  chatOpen: boolean;
+  navAvailable: boolean;
+}
+
+const WORLD = 'wabp-whatsapp-compact-v1';
+const BINDING = '__wabpCompactHealth';
+
+// Original implementation. No third-party extension code, generated class names,
+// network requests, message text, storage, or WhatsApp application globals.
+const CSS = String.raw`
+@media (max-width: 760px) {
+  html[data-wabp-compact="ready"], html[data-wabp-compact="ready"] body {
+    min-width: 0 !important; width: 100% !important; height: 100% !important; overflow: hidden !important;
+  }
+  html[data-wabp-compact="ready"] [data-wabp-shell] {
+    min-width: 0 !important; max-width: none !important; width: 100% !important; height: 100% !important;
+    margin: 0 !important; top: 0 !important; left: 0 !important;
+  }
+  html[data-wabp-compact="ready"] [data-wabp-part="panes"] {
+    position: relative !important; min-width: 0 !important; width: 100% !important; height: 100% !important;
+  }
+  html[data-wabp-compact="ready"] [data-wabp-part="side"],
+  html[data-wabp-compact="ready"] [data-wabp-part="main"],
+  html[data-wabp-compact="ready"] [data-wabp-part="drawer"] {
+    position: absolute !important; inset: 0 !important; width: 100% !important;
+    min-width: 0 !important; max-width: none !important; height: 100% !important;
+    flex: none !important; margin: 0 !important; transform: none !important;
+  }
+  html[data-wabp-compact="ready"] [data-wabp-part="side"] { z-index: 3 !important; }
+  html[data-wabp-compact="ready"] [data-wabp-part="main"] { z-index: 4 !important; }
+  html[data-wabp-compact="ready"] [data-wabp-part="drawer"] { z-index: 6 !important; }
+  html[data-wabp-compact="ready"][data-wabp-chat="true"] [data-wabp-part="side"],
+  html[data-wabp-compact="ready"]:not([data-wabp-chat="true"]) [data-wabp-part="main"] {
+    visibility: hidden !important; pointer-events: none !important;
+  }
+  html[data-wabp-compact="ready"] [data-wabp-part="nav"] {
+    position: absolute !important; inset: 0 auto 0 0 !important; width: 64px !important;
+    min-width: 64px !important; height: 100% !important; z-index: 31 !important;
+    transform: translateX(-100%) !important; visibility: hidden !important;
+  }
+  html[data-wabp-compact="ready"][data-wabp-nav-open] [data-wabp-part="nav"] {
+    transform: none !important; visibility: visible !important;
+  }
+  [data-wabp-scrim] { display: none; }
+  html[data-wabp-compact="ready"][data-wabp-nav-open] [data-wabp-scrim] {
+    display: block; position: fixed; inset: 0; z-index: 30; background: #0008; border: 0; width: 100%; height: 100%;
+  }
+  html[data-wabp-compact="ready"] [data-wabp-login] {
+    min-width: 0 !important; max-width: 100% !important; width: auto !important;
+    margin-inline: 0 !important; padding-inline: 12px !important; box-sizing: border-box !important;
+  }
+}
+[data-wabp-scrim] { display: none; }
+`;
+
+/** A string on purpose: bundler helpers and Node closures must never leak into the browser. */
+export const WHATSAPP_WEB_COMPACT_SOURCE = String.raw`
+(() => {
+  if (window.top !== window || location.origin !== 'https://web.whatsapp.com' || window.__wabpCompactInstalled) return;
+  window.__wabpCompactInstalled = true;
+  const start = () => {
+    const root = document.documentElement;
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(${JSON.stringify(CSS)});
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    let sidePane, panes, nav, mainPane, lastHealth = '', timer, pending, hadAnchors = false;
+    const tagged = new Map();
+    const shells = new Set();
+    const scrim = document.createElement('button');
+    scrim.setAttribute('data-wabp-scrim', '');
+    scrim.setAttribute('aria-label', 'Close WhatsApp navigation');
+    scrim.type = 'button';
+    const closeNav = () => root.removeAttribute('data-wabp-nav-open');
+    scrim.addEventListener('click', closeNav);
+    document.body.append(scrim);
+    window.__wabpCompactToggleNav = () => { if (nav && root.getAttribute('data-wabp-compact') === 'ready') root.toggleAttribute('data-wabp-nav-open'); };
+    document.addEventListener('click', event => {
+      if (nav && nav.contains(event.target)) setTimeout(closeNav, 0);
+    }, true);
+    document.addEventListener('keydown', event => { if (event.key === 'Escape') closeNav(); }, true);
+    const send = (state, chatOpen = false) => {
+      const health = JSON.stringify({state, chatOpen, navAvailable: Boolean(nav && nav.isConnected)});
+      if (lastHealth === health) return;
+      lastHealth = health;
+      window.${BINDING}(health);
+    };
+    const tag = (node, name) => {
+      if (!node) return;
+      if (node.getAttribute('data-wabp-part') !== name) node.setAttribute('data-wabp-part', name);
+      tagged.set(node, name);
+    };
+    const childOf = (parent, node) => {
+      if (!parent || !node || !parent.contains(node)) return null;
+      while (node.parentElement !== parent) node = node.parentElement;
+      return node;
+    };
+    const inspect = () => {
+      pending = null;
+      const app = document.getElementById('app');
+      const side = document.getElementById('side');
+      const main = document.getElementById('main');
+      const navItem = app && app.querySelector('[data-navbar-item-index]');
+      const nextNav = navItem && navItem.closest('header, [role="navigation"]');
+      // The rail and both columns are siblings. This survives a different
+      // number of wrappers inside the columns and translated button labels.
+      if (nextNav && side && nextNav.parentElement.contains(side)) {
+        nav = nextNav; panes = nav.parentElement; sidePane = childOf(panes, side);
+        mainPane = childOf(panes, main) || sidePane.nextElementSibling;
+      }
+      const valid = app && panes && panes.isConnected && nav && nav.isConnected &&
+        sidePane && sidePane.isConnected && panes.contains(sidePane) && mainPane && mainPane.isConnected &&
+        sidePane !== nav && mainPane !== nav && sidePane !== mainPane && panes.contains(mainPane);
+      const qr = !valid && app && app.querySelector('[data-ref] canvas, [data-testid="qrcode"], canvas[aria-label]');
+      if (!valid && !qr) {
+        root.removeAttribute('data-wabp-compact');
+        closeNav();
+        send('loading');
+        if (!timer) timer = setTimeout(() => { timer = null; send('unavailable'); }, hadAnchors ? 15000 : 45000);
+        return;
+      }
+      if (timer) { clearTimeout(timer); timer = null; }
+      hadAnchors = true;
+      if (qr) {
+        for (let node = qr.parentElement; node && node !== app; node = node.parentElement) node.setAttribute('data-wabp-login', '');
+        root.setAttribute('data-wabp-compact', 'ready');
+        send('ready');
+        return;
+      }
+      const keep = new Set([panes, nav, sidePane, mainPane]);
+      tag(panes, 'panes'); tag(nav, 'nav'); tag(sidePane, 'side'); tag(mainPane, 'main');
+      // Closed drawers have no header. Do not stretch their empty animation
+      // wrappers, background layers, portals, or dialogs into opaque sheets.
+      for (const node of panes.children) {
+        if (keep.has(node)) continue;
+        if (node.querySelector('header') && !node.querySelector('[role="dialog"]')) {
+          tag(node, 'drawer'); keep.add(node);
+        }
+      }
+      for (const [node] of tagged) if (!keep.has(node)) { node.removeAttribute('data-wabp-part'); tagged.delete(node); }
+      const nextShells = new Set();
+      for (let node = panes.parentElement; node && node !== document.body; node = node.parentElement) {
+        nextShells.add(node); if (!shells.has(node)) node.setAttribute('data-wabp-shell', '');
+      }
+      for (const node of shells) if (!nextShells.has(node)) node.removeAttribute('data-wabp-shell');
+      shells.clear(); for (const node of nextShells) shells.add(node);
+      root.setAttribute('data-wabp-chat', String(Boolean(main)));
+      root.setAttribute('data-wabp-compact', 'ready');
+      send('ready', Boolean(main));
+    };
+    const schedule = () => { if (!pending) pending = setTimeout(inspect, 120); };
+    new MutationObserver(schedule).observe(document.body, {subtree:true, childList:true, attributes:true, attributeFilter:['id','data-navbar-item-index','role']});
+    inspect();
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, {once:true}); else start();
+})();
+`;
+
+export class WhatsAppWebCompactAdapter {
+  private contextId: number | undefined;
+  private mainFrameId: string | undefined;
+  private watchdog: ReturnType<typeof setTimeout> | undefined;
+  private closed = false;
+  private constructor(private readonly cdp: CDPSession, private readonly onHealth: (health: CompactLayoutHealth) => void) {}
+
+  static async install(page: Page, onHealth: (health: CompactLayoutHealth) => void): Promise<WhatsAppWebCompactAdapter> {
+    const cdp = await page.createCDPSession();
+    const adapter = new WhatsAppWebCompactAdapter(cdp, onHealth);
+    cdp.on('Runtime.executionContextCreated', ({ context }) => {
+      if (context.name === WORLD && context.auxData?.isDefault === false && context.auxData?.frameId === adapter.mainFrameId) adapter.contextId = context.id;
+    });
+    cdp.on('Runtime.executionContextsCleared', () => {
+      adapter.contextId = undefined;
+      if (!adapter.closed) {
+        adapter.armWatchdog(45000);
+        onHealth({state:'loading', chatOpen:false, navAvailable:false});
+      }
+    });
+    cdp.on('Runtime.bindingCalled', event => {
+      if (adapter.closed || event.name !== BINDING || event.executionContextId !== adapter.contextId || event.payload.length > 256) return;
+      try {
+        const value = JSON.parse(event.payload) as Partial<CompactLayoutHealth>;
+        if (['loading','ready','unavailable'].includes(value.state ?? '') && typeof value.chatOpen === 'boolean' && typeof value.navAvailable === 'boolean') {
+          if (value.state === 'loading') { if (!adapter.watchdog) adapter.armWatchdog(15000); }
+          else { clearTimeout(adapter.watchdog); adapter.watchdog = undefined; }
+          onHealth({state: value.state as CompactLayoutHealth['state'], chatOpen:value.chatOpen, navAvailable:value.navAvailable});
+        }
+      } catch { /* A malformed beacon cannot affect the browser. */ }
+    });
+    try {
+      await cdp.send('Page.enable');
+      adapter.mainFrameId = (await cdp.send('Page.getFrameTree')).frameTree.frame.id;
+      await cdp.send('Runtime.enable');
+      adapter.armWatchdog(45000);
+      await cdp.send('Runtime.addBinding', {name:BINDING, executionContextName:WORLD});
+      await cdp.send('Page.addScriptToEvaluateOnNewDocument', {source:WHATSAPP_WEB_COMPACT_SOURCE, worldName:WORLD, runImmediately:true});
+      return adapter;
+    } catch (error) { adapter.close(); throw error; }
+  }
+
+  async toggleNavigation(): Promise<boolean> {
+    if (this.closed || this.contextId === undefined) return false;
+    const result = await this.cdp.send('Runtime.evaluate', {
+      expression:'window.__wabpCompactToggleNav?.()', contextId:this.contextId
+    }).catch(() => null);
+    return Boolean(result && !result.exceptionDetails);
+  }
+
+  close(): void {
+    this.closed = true;
+    clearTimeout(this.watchdog);
+    void this.cdp.detach().catch(() => undefined);
+  }
+
+  private armWatchdog(delay: number): void {
+    clearTimeout(this.watchdog);
+    this.watchdog = setTimeout(() => {
+      this.watchdog = undefined;
+      if (!this.closed) this.onHealth({state:'unavailable',chatOpen:false,navAvailable:false});
+    }, delay);
+    this.watchdog.unref();
+  }
+}

@@ -2,13 +2,13 @@ import type { CSSProperties, ReactElement, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, Tooltip } from 'antd';
-import { ChevronUp, ExternalLink, Maximize2, MessageCircle, Minimize2, Minus, MoveDiagonal, MoveDiagonal2, X } from 'lucide-react';
+import { ChevronUp, ExternalLink, Maximize2, MessageCircle, Minimize2, Minus, MoveDiagonal, MoveDiagonal2, Monitor, Smartphone, X } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api, withQueryParams } from '../../api/client';
 import type { RuntimeContextBot, RuntimeContextSelection, WhatsAppWebStatus } from '../../types';
 import { RemoteWhatsAppWeb } from './RemoteWhatsAppWeb';
 
-const OVERLAY_STORAGE_KEY = 'operator-console.whatsapp-web.overlay';
+const OVERLAY_STORAGE_KEY = 'operator-console.whatsapp-web.overlay.v2';
 const OVERLAY_FRAME_ASPECT = 16 / 9;
 const OVERLAY_MIN_FRAME_WIDTH = 640;
 const OVERLAY_BORDER_SIZE = 2;
@@ -31,14 +31,16 @@ export interface OverlayState {
   width: number;
   height: number;
   minimized: boolean;
+  layout?: 'phone' | 'desktop';
 }
 
 const DEFAULT_OVERLAY: OverlayState = {
   x: 72,
   y: 96,
-  width: 982,
-  height: 640,
-  minimized: false
+  width: 398,
+  height: 850,
+  minimized: false,
+  layout: 'phone'
 };
 
 const STATUS_COPY: Record<WhatsAppWebStatus['state'], { label: string; tone: 'ok' | 'busy' | 'off' | 'error' }> = {
@@ -217,7 +219,9 @@ function WhatsAppWebFloatingWindow(props: {
       return;
     }
     setRestore(overlay);
-    const fitted = normalizeOverlayFrameWidth({ ...overlay, minimized: false }, Number.MAX_SAFE_INTEGER);
+    const fitted = overlay.layout === 'phone'
+      ? normalizePhoneOverlay({ ...overlay, width: 538, height: window.innerHeight, minimized: false })
+      : normalizeOverlayFrameWidth({ ...overlay, minimized: false }, Number.MAX_SAFE_INTEGER);
     setOverlay(normalizeOverlayState({
       ...fitted,
       x: Math.round((window.innerWidth - fitted.width) / 2),
@@ -232,7 +236,7 @@ function WhatsAppWebFloatingWindow(props: {
 
   return (
     <section
-      className={`whatsapp-web-floating ${overlay.minimized ? 'minimized' : ''} ${moving ? 'moving' : ''}`}
+      className={`whatsapp-web-floating layout-${overlay.layout ?? 'desktop'} ${overlay.minimized ? 'minimized' : ''} ${moving ? 'moving' : ''}`}
       style={style}
       role="dialog"
       aria-label="WhatsApp Web"
@@ -266,6 +270,10 @@ function WhatsAppWebFloatingWindow(props: {
         </span>
         <div className="whatsapp-web-floating-tools" ref={setToolbarTarget} hidden={overlay.minimized} />
         <div className="whatsapp-web-floating-controls">
+          {!overlay.minimized ? control(overlay.layout === 'phone' ? 'Switch to desktop layout' : 'Switch to phone layout', overlay.layout === 'phone' ? <Monitor size={15} /> : <Smartphone size={15} />, () => {
+            setRestore(null);
+            setOverlay(normalizeOverlayState({ ...overlay, layout: overlay.layout === 'phone' ? 'desktop' : 'phone', width: overlay.layout === 'phone' ? 982 : 398, height: overlay.layout === 'phone' ? 640 : 850 }));
+          }) : null}
           {!overlay.minimized ? control('Open full page', <ExternalLink size={15} />, () => { props.onClose(); navigate(whatsAppWebPagePath(props.selectedBot.runtimeBindingId)); }) : null}
           {!overlay.minimized ? control(restore ? 'Restore size' : 'Fit to screen', restore ? <Minimize2 size={15} /> : <Maximize2 size={15} />, toggleFit) : null}
           {control(overlay.minimized ? 'Restore WhatsApp Web overlay' : 'Minimize WhatsApp Web overlay', overlay.minimized ? <ChevronUp size={16} /> : <Minus size={16} />, toggleMinimized, '', overlay.minimized ? 'Restore' : 'Minimize (WhatsApp Web keeps running)')}
@@ -278,6 +286,7 @@ function WhatsAppWebFloatingWindow(props: {
             surface="overlay"
             compact
             paused={overlay.minimized}
+            layout={overlay.layout ?? 'desktop'}
             toolbarTarget={toolbarTarget}
             whatsAppSessionId={props.selectedBot.whatsAppSessionId}
             defaultMode={props.status.settings.defaultMode}
@@ -314,6 +323,12 @@ const CORNER_NAMES: Record<OverlayCorner, string> = { nw: 'top-left', ne: 'top-r
 export function resizeOverlayFromCorner(origin: OverlayState, corner: OverlayCorner, deltaX: number, deltaY: number): OverlayState {
   const right = corner.endsWith('e');
   const bottom = corner.startsWith('s');
+  if (origin.layout === 'phone') {
+    const maxWidth = right ? window.innerWidth - OVERLAY_MARGIN - origin.x : origin.x + origin.width - OVERLAY_MARGIN;
+    const maxHeight = bottom ? window.innerHeight - OVERLAY_MARGIN - origin.y : origin.y + origin.height - OVERLAY_MARGIN;
+    const sized = normalizePhoneOverlay({ ...origin, width: Math.min(maxWidth, origin.width + (right ? deltaX : -deltaX)), height: Math.min(maxHeight, origin.height + (bottom ? deltaY : -deltaY)) });
+    return normalizePhoneOverlay({ ...sized, x: right ? origin.x : origin.x + origin.width - sized.width, y: bottom ? origin.y : origin.y + origin.height - sized.height });
+  }
   const dx = right ? deltaX : -deltaX;
   const dy = bottom ? deltaY : -deltaY;
   const deltaFrameWidth = Math.abs(dx) >= Math.abs(dy * OVERLAY_FRAME_ASPECT) ? dx : dy * OVERLAY_FRAME_ASPECT;
@@ -350,7 +365,8 @@ function readOverlayState(): OverlayState {
       y: numberOr(parsed.y, DEFAULT_OVERLAY.y),
       width: numberOr(parsed.width, DEFAULT_OVERLAY.width),
       height: numberOr(parsed.height, DEFAULT_OVERLAY.height),
-      minimized: parsed.minimized === true
+      minimized: parsed.minimized === true,
+      layout: parsed.layout === 'desktop' ? 'desktop' : 'phone'
     });
   } catch {
     return normalizeOverlayState(DEFAULT_OVERLAY);
@@ -371,6 +387,7 @@ function numberOr(value: unknown, fallback: number): number {
 }
 
 function normalizeOverlayState(state: OverlayState): OverlayState {
+  if (state.layout === 'phone') return normalizePhoneOverlay(state);
   const requestedFrameWidth = Math.max(
     frameWidthFromOverlayWidth(state.width),
     frameWidthFromOverlayHeight(state.height)
@@ -401,8 +418,21 @@ function normalizeOverlayFrameWidth(state: OverlayState, requestedFrameWidth: nu
     y: clamp(Math.round(state.y), OVERLAY_MARGIN, maxY),
     width,
     height,
-    minimized: state.minimized
+    minimized: state.minimized,
+    ...(state.layout ? { layout: state.layout } : {})
   };
+}
+
+function normalizePhoneOverlay(state: OverlayState): OverlayState {
+  const screenWidth = typeof window === 'undefined' ? 1280 : window.innerWidth;
+  const screenHeight = typeof window === 'undefined' ? 900 : window.innerHeight;
+  const maxWidth = Math.max(0, Math.min(778, screenWidth - 16));
+  const maxHeight = Math.max(0, screenHeight - 16);
+  const width = clamp(Math.round(state.width), Math.min(358, maxWidth), maxWidth);
+  const height = clamp(Math.round(state.height), Math.min(400, maxHeight), maxHeight);
+  return { ...state, width, height,
+    x: clamp(Math.round(state.x), 8, Math.max(8, screenWidth - (state.minimized ? 320 : width) - 8)),
+    y: clamp(Math.round(state.y), 8, Math.max(8, screenHeight - (state.minimized ? 54 : height) - 8)) };
 }
 
 function frameWidthFromOverlayWidth(width: number): number {
