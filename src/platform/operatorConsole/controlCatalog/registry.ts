@@ -47,6 +47,7 @@ import type {
 
 const controlPatchSchema = z.object({
   translateFromSource: z.boolean().optional(),
+  sourceLocale: z.string().regex(/^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/u).optional(),
   fieldPath: z.array(z.union([z.string().min(1).refine(value => !['__proto__', 'prototype', 'constructor'].includes(value)), z.number().int().nonnegative()])).min(1).max(24).optional(),
   expectedValue: z.unknown().optional(),
   fieldGuards: z.array(z.object({ path: z.array(z.union([z.string().refine(value => !['__proto__', 'prototype', 'constructor'].includes(value)), z.number().int().nonnegative()])).min(1).max(24), expectedValue: z.string() }).strict()).max(12).optional(),
@@ -196,6 +197,9 @@ export class ControlCatalogService {
     }
     const patch = controlPatchSchema.parse(body) satisfies PatchControlInput;
     if (patch.translateFromSource && !patch.fieldPath) throw httpError(400, 'Automatic translation requires a source text field edit.');
+    if (patch.sourceLocale && (!patch.translateFromSource || !patch.fieldPath || descriptor.storage.kind !== 'plugin-scope-config')) {
+      throw httpError(400, 'An original language requires a saved template field edit.');
+    }
     if (descriptor.dangerous && patch.confirm !== true) {
       throw httpError(409, `Confirmation required for ${id}.`);
     }
@@ -899,6 +903,7 @@ export class ControlCatalogService {
       };
       if (context.fieldPath) {
         await translateConfiguredText({ ...translation,
+          sourceLocale: context.sourceLocale,
           fieldPath: [...descriptor.storage.path.split('.'), ...context.fieldPath] });
       } else {
         await translateChangedConfiguredText({ ...translation,

@@ -6,7 +6,7 @@ import type { ControlValueResponse } from '../types';
 import { errorMessage } from '../api/client';
 import { useOperatorDraftActivity } from '../app/editActivity';
 import { BuilderTokenTemplateInput, type BuilderTemplateVariable } from './GuidedBuilder';
-import { ConfiguredTextContext, ConfiguredTextOwnerContext, TranslationPreview, textAt, type TextPath } from './ConfiguredTextContext';
+import { ConfiguredTextContext, ConfiguredTextOwnerContext, OriginalLanguageControl, TranslationPreview, textAt, type TextPath } from './ConfiguredTextContext';
 import { asRecord, stringValue } from './value';
 
 export function ConfiguredTextControl({ control }: { control: ControlValueResponse }) {
@@ -117,6 +117,7 @@ function SavedTextEditor(props: { id: string; label: string; control: ControlVal
     {error ? <Alert type="error" message="Draft kept; text has not been saved" description={error}
       action={<Button onClick={() => void save(true)}>Retry</Button>} />
       : <Typography.Text role="status" type="secondary">{saving ? 'Saving and translating…' : dirty ? 'Unsaved changes' : 'Saved'}</Typography.Text>}
+    {props.path.at(-2) === '$text' ? <OriginalLanguageControl path={props.path.slice(0, -2)} disabled={dirty || saving} /> : null}
     <TranslationPreview values={props.values} source={props.locale} communityLocale={context.communityLocale} />
   </Space>;
 }

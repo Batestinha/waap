@@ -104,7 +104,7 @@ export function BuilderTokenTemplateInput(props: BuilderTokenTemplateInputProps)
     {(props.templateDialect ?? capabilities.dialect) === 'conditional-values-v2'
       ? <ValueTemplateBuilder {...props} mentions={props.mentions ?? (props.mentionSupport ? capabilities.mentions : undefined)} />
       : <LegacyTokenTemplateInput {...props} />}
-    <ConfiguredTextPreview path={props.textPath} />
+    <ConfiguredTextPreview path={props.textPath} sourceText={props.value} />
   </Space></div>;
 }
 

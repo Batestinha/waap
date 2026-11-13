@@ -6,6 +6,7 @@ import { BotSettingsService, OPENAI_API_KEY_SETTING_KEY } from '../settings';
 import { SecretStore } from '../security/secretStore';
 import { OpenAiTranslationProvider } from './openAiTranslationProvider';
 import { buildTranslationEntry, sourceTextHash, validateTranslatedValue, type TranslationProvider } from './languagePackTranslation';
+import { normalizeLocale } from './locale';
 
 type FieldPath = Array<string | number>;
 interface TextField {
@@ -15,6 +16,7 @@ interface TextField {
   sourceLocale: string;
   values: Record<string, string>;
   write(locale: string, text: string): void;
+  setSourceLocale?(locale: string): void;
 }
 export type ConfiguredTextTranslationProvider = () => Promise<TranslationProvider>;
 
@@ -47,6 +49,7 @@ function textFields(config: Record<string, unknown>, namespace: string): TextFie
       localizedTextSchema.parse(value);
       fields.push({ id: JSON.stringify(identity), path: [...path, '$text', value.defaultLocale],
         source: value.$text[value.defaultLocale]!, sourceLocale: value.defaultLocale, values: value.$text,
+        setSourceLocale: locale => { value.defaultLocale = locale; },
         write: (locale, text) => { value.$text[locale] = text; } });
     } else if (Array.isArray(value)) value.forEach((item, index) => {
       const key = item && typeof item === 'object' ? item.id ?? item.key ?? index : index;
@@ -67,11 +70,24 @@ export async function translateConfiguredText(input: {
   fieldPath: FieldPath;
   namespace: string;
   scopeLocale: string;
+  sourceLocale?: string | undefined;
   provider: ConfiguredTextTranslationProvider;
 }): Promise<void> {
   const field = textFields(input.config, input.namespace).find(field => JSON.stringify(field.path) === JSON.stringify(input.fieldPath));
   if (!field) throw Object.assign(new Error('Edit the source wording; translations are maintained automatically.'), { statusCode: 400 });
-  await translateFields([{ field, targets: translationLocales(input.config, field, input.scopeLocale) }], input.namespace, input.provider);
+  const sourceLocale = input.sourceLocale === undefined ? field.sourceLocale : normalizeLocale(input.sourceLocale);
+  if (sourceLocale !== field.sourceLocale && !field.setSourceLocale) {
+    throw Object.assign(new Error('This message shares its original language with its catalog.'), { statusCode: 400 });
+  }
+  // The language describes the authored text, not the existing translation at
+  // that key. Keep it byte-for-byte and change metadata only after all outputs
+  // succeed. Never send the original through a same-language translation.
+  const source = { ...field, sourceLocale };
+  await translateFields([{ field: source, targets: translationLocales(input.config, source, input.scopeLocale) }], input.namespace, input.provider);
+  if (sourceLocale !== field.sourceLocale) {
+    field.write(sourceLocale, field.source);
+    field.setSourceLocale!(sourceLocale);
+  }
 }
 
 /** Structural editors also pass through this boundary, so new or changed
