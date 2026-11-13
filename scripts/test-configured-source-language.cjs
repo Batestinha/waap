@@ -19,8 +19,7 @@ const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'wabp-source-
     async function chooseFrench() {
       await page.click('[aria-label="Original language"]');
       const option = '.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option[title="French (fr)"]';
-      await page.waitForSelector(option, { visible: true });
-      await page.click(option);
+      await page.locator(option).click();
     }
     await page.evaluate(() => { fixture.fail = true; });
     await chooseFrench();

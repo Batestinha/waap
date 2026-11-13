@@ -14,7 +14,7 @@ const drafts = new Map();
 function Fixture() {
   const [config, setConfig] = useState(initial);
   const [draft, setDraft] = useState(original);
-  return <ConfigProvider><ConfiguredTextContext.Provider value={{ config, drafts, controls: [control], communityLocale: 'fr', target: '', save: async (_config, _message, options) => {
+  return <ConfigProvider theme={{ token: { motion: false } }}><ConfiguredTextContext.Provider value={{ config, drafts, controls: [control], communityLocale: 'fr', target: '', save: async (_config, _message, options) => {
     const edit = options!.fieldEdit!;
     fixture.requests.push(edit);
     await new Promise(resolve => setTimeout(resolve, 30));
