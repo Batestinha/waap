@@ -398,6 +398,7 @@ export function RemoteWhatsAppWeb(props: {
           onInput={(event) => {
             if (!canSendInput || compositionRef.current) return;
             const input = event.nativeEvent as InputEvent;
+            if (input.isComposing) return;
             const text = event.currentTarget.value.replace(/\u200b/g, '');
             if (input.inputType === 'deleteContentBackward') pressKey('Backspace');
             else if (input.inputType === 'deleteContentForward') pressKey('Delete');

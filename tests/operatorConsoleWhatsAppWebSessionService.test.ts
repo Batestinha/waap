@@ -80,6 +80,19 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     await service.shutdown();
   });
 
+  it('notifies viewers when a layout toggle changes the remote controls', async () => {
+    const { service } = browserFixture();
+    await service.start({whatsAppSessionId:'session-a'}, 'manual', {width:380,height:780});
+    const send = vi.fn();
+    (service as any).viewers.set('phone', {viewerId:'phone',whatsAppSessionId:'session-a',surface:'overlay',viewport:{width:380,height:780,layout:'phone'},send});
+    await service.dispatchInput({viewerId:'phone',kind:'resize',width:640,height:360,layout:'desktop'});
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith('status', expect.objectContaining({compactLayout:'desktop'})));
+    send.mockClear();
+    await service.dispatchInput({viewerId:'phone',kind:'resize',width:380,height:780,layout:'phone'});
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith('status', expect.objectContaining({compactLayout:'loading'})));
+    await service.shutdown();
+  });
+
   it('reports a renderer crash, releases control and stale frames, and retries with the saved profile', async () => {
     const { service, db, page, browser, cdp, launch, root } = browserFixture();
     await service.start({ whatsAppSessionId: 'session-a' });
@@ -227,7 +240,7 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     const internals = service as unknown as {
       activeWhatsAppSessionId: string | null;
       currentViewport: { width: number; height: number } | null;
-      page: { setViewport: typeof setViewport } | null;
+      page: { setViewport: typeof setViewport; url: () => string } | null;
       viewers: Map<string, {
         viewerId: string;
         surface: 'page' | 'overlay';
@@ -238,7 +251,7 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     };
     internals.activeWhatsAppSessionId = 'session-a';
     internals.currentViewport = null;
-    internals.page = { setViewport };
+    internals.page = { setViewport, url: () => 'https://web.whatsapp.com/' };
     internals.viewers.set('overlay-viewer', {
       viewerId: 'overlay-viewer',
       surface: 'overlay',
@@ -258,7 +271,7 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     const internals = service as unknown as {
       activeWhatsAppSessionId: string | null;
       currentViewport: { width: number; height: number } | null;
-      page: { setViewport: typeof setViewport } | null;
+      page: { setViewport: typeof setViewport; url: () => string } | null;
       viewers: Map<string, {
         viewerId: string;
         surface: 'page' | 'overlay';
@@ -269,7 +282,7 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     };
     internals.activeWhatsAppSessionId = 'session-a';
     internals.currentViewport = null;
-    internals.page = { setViewport };
+    internals.page = { setViewport, url: () => 'https://web.whatsapp.com/' };
     internals.viewers.set('page-viewer', {
       viewerId: 'page-viewer',
       surface: 'page',
@@ -289,7 +302,7 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     const internals = service as unknown as {
       activeWhatsAppSessionId: string | null;
       currentViewport: { width: number; height: number } | null;
-      page: { setViewport: typeof setViewport } | null;
+      page: { setViewport: typeof setViewport; url: () => string } | null;
       viewers: Map<string, {
         viewerId: string;
         surface: 'page' | 'overlay';
@@ -300,7 +313,7 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     };
     internals.activeWhatsAppSessionId = 'session-a';
     internals.currentViewport = null;
-    internals.page = { setViewport };
+    internals.page = { setViewport, url: () => 'https://web.whatsapp.com/' };
     internals.viewers.set('page-viewer', {
       viewerId: 'page-viewer',
       surface: 'page',

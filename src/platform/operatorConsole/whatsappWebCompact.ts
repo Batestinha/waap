@@ -112,7 +112,8 @@ export const WHATSAPP_WEB_COMPACT_SOURCE = String.raw`
         mainPane = childOf(panes, main) || sidePane.nextElementSibling;
       }
       const valid = app && panes && panes.isConnected && nav && nav.isConnected &&
-        sidePane && sidePane.isConnected && panes.contains(sidePane) && mainPane && mainPane.isConnected;
+        sidePane && sidePane.isConnected && panes.contains(sidePane) && mainPane && mainPane.isConnected &&
+        sidePane !== nav && mainPane !== nav && sidePane !== mainPane && panes.contains(mainPane);
       const qr = !valid && app && app.querySelector('[data-ref] canvas, [data-testid="qrcode"], canvas[aria-label]');
       if (!valid && !qr) {
         root.removeAttribute('data-wabp-compact');

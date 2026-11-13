@@ -586,8 +586,14 @@ export class OperatorConsoleWhatsAppWebSessionService {
       const next = browserViewportForDisplay(display, this.compactUnavailable);
       this.currentDisplayViewport = display;
       if (this.currentViewport && next.width === this.currentViewport.width && next.height === this.currentViewport.height && next.deviceScaleFactor === this.currentViewport.deviceScaleFactor) return;
+      const layoutChanged = this.currentViewport?.deviceScaleFactor !== next.deviceScaleFactor;
       await page.setViewport(next);
-      if (this.page === page) this.currentViewport = next;
+      if (this.page === page) {
+        this.currentViewport = next;
+        // Width-only drag frames need no database/status work. A layout switch
+        // must notify connected viewers so their Back/Menu controls follow it.
+        if (layoutChanged) this.broadcastStatus();
+      }
     };
     this.viewportUpdate = this.viewportUpdate.catch(() => undefined).then(apply);
     await this.viewportUpdate;
@@ -658,7 +664,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
 
   private broadcastStatus(): void {
     void this.getSettings().then((settings) => {
-      void Promise.all([...this.viewers.values()].map(async (viewer) => {
+      return Promise.all([...this.viewers.values()].map(async (viewer) => {
         const status = await this.statusWithSettings(settings, viewer.whatsAppSessionId);
         viewer.send('status', status);
       }));
