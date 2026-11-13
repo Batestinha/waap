@@ -2,7 +2,7 @@ import type { CSSProperties, ReactElement, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, Tooltip } from 'antd';
-import { ChevronUp, ExternalLink, Maximize2, MessageCircle, Minimize2, Minus, MoveDiagonal2, X } from 'lucide-react';
+import { ChevronUp, ExternalLink, Maximize2, MessageCircle, Minimize2, Minus, MoveDiagonal, MoveDiagonal2, X } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api, withQueryParams } from '../../api/client';
 import type { RuntimeContextBot, RuntimeContextSelection, WhatsAppWebStatus } from '../../types';
@@ -22,8 +22,10 @@ const OVERLAY_MIN_HEIGHT = Math.round(OVERLAY_MIN_FRAME_WIDTH / OVERLAY_FRAME_AS
 const OVERLAY_MARGIN = 8;
 const OVERLAY_MINIMIZED_WIDTH = 320;
 const OVERLAY_MINIMIZED_HEIGHT = OVERLAY_TITLEBAR_HEIGHT + OVERLAY_BORDER_SIZE;
+const OVERLAY_CORNERS = ['nw', 'ne', 'sw', 'se'] as const;
+export type OverlayCorner = typeof OVERLAY_CORNERS[number];
 
-interface OverlayState {
+export interface OverlayState {
   x: number;
   y: number;
   width: number;
@@ -49,18 +51,21 @@ const STATUS_COPY: Record<WhatsAppWebStatus['state'], { label: string; tone: 'ok
 /** Account workspace tab that hosts WhatsApp Web; the old page path redirects there. */
 const WHATSAPP_WEB_PAGE_ALIAS = '/platform/whatsapp-web';
 const ACCOUNTS_PAGE_PATH = '/platform/whatsapp-accounts-providers';
-/** The Chats page has its own composer in the bottom-right corner. */
+/** Chats has its own composer in the bottom-right corner, so the launcher sits above it there. */
 const CHATS_PAGE_PATH = '/whatsapp/archive';
 
+export function whatsAppWebLauncherPlacement(pathname: string): 'chats' | 'default' {
+  return pathname.replace(/\/+$/, '') === CHATS_PAGE_PATH ? 'chats' : 'default';
+}
+
 /**
- * Where the floating launcher shows: everywhere except Chats when the overlay
- * setting is on; only on the WhatsApp Web tab when it is off; always while the
- * window is open. Phones hide it with CSS.
+ * Where the floating launcher shows: on every page when the overlay setting is
+ * on; only on the WhatsApp Web tab when it is off; always while the window is
+ * open. Phones hide it with CSS.
  */
 export function whatsAppWebLauncherVisible(input: { pathname: string; search: string; overlayEnabled: boolean; open: boolean }): boolean {
   if (input.open) return true;
   const path = input.pathname.replace(/\/+$/, '');
-  if (path === CHATS_PAGE_PATH) return false;
   const onWhatsAppWebTab = path === WHATSAPP_WEB_PAGE_ALIAS || (path === ACCOUNTS_PAGE_PATH && new URLSearchParams(input.search).get('tab') === 'web');
   return input.overlayEnabled || onWhatsAppWebTab;
 }
@@ -114,7 +119,7 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
     <>
       {props.children}
       {launcherVisible && status && selectedBot ? createPortal(
-        <div className="whatsapp-web-overlay-root">
+        <div className={`whatsapp-web-overlay-root placement-${whatsAppWebLauncherPlacement(location.pathname)}`}>
           {!open ? (
             <div className="whatsapp-web-overlay-launcher">
               <Tooltip title="Open WhatsApp Web floating window" placement="left">
@@ -125,7 +130,7 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
                   onClick={() => setOpen(true)}
                 >
                   <span className="whatsapp-web-overlay-button-icon" aria-hidden="true"><MessageCircle size={18} /></span>
-                  <span>WhatsApp Web</span>
+                  <span className="whatsapp-web-overlay-button-label">WhatsApp Web</span>
                   <span className={`whatsapp-web-status-dot ${tone}`} aria-hidden="true" />
                 </button>
               </Tooltip>
@@ -157,7 +162,7 @@ function WhatsAppWebFloatingWindow(props: {
   const [moving, setMoving] = useState(false);
   const [restore, setRestore] = useState<OverlayState | null>(null);
   const dragRef = useRef<{ startX: number; startY: number; originX: number; originY: number } | null>(null);
-  const resizeRef = useRef<{ startX: number; startY: number; originWidth: number } | null>(null);
+  const resizeRef = useRef<{ startX: number; startY: number; corner: OverlayCorner; origin: OverlayState } | null>(null);
   const status = STATUS_COPY[props.status.state] ?? STATUS_COPY.stopped;
   const account = props.selectedBot.whatsAppAccountDisplayName ?? props.selectedBot.whatsAppSessionDisplayName ?? props.selectedBot.label;
   const mismatched = props.status.identityStatus === 'mismatched';
@@ -176,13 +181,8 @@ function WhatsAppWebFloatingWindow(props: {
     const onPointerMove = (event: PointerEvent) => {
       const resize = resizeRef.current;
       if (resize) {
-        const deltaX = event.clientX - resize.startX;
-        const deltaY = event.clientY - resize.startY;
-        const deltaFrameWidth = Math.abs(deltaX) >= Math.abs(deltaY * OVERLAY_FRAME_ASPECT)
-          ? deltaX
-          : deltaY * OVERLAY_FRAME_ASPECT;
         setRestore(null);
-        setOverlay((current) => normalizeOverlayFrameWidth(current, frameWidthFromOverlayWidth(resize.originWidth) + deltaFrameWidth));
+        setOverlay(resizeOverlayFromCorner(resize.origin, resize.corner, event.clientX - resize.startX, event.clientY - resize.startY));
         return;
       }
       const drag = dragRef.current;
@@ -224,8 +224,8 @@ function WhatsAppWebFloatingWindow(props: {
       y: Math.round((window.innerHeight - fitted.height) / 2)
     }));
   };
-  const control = (label: string, icon: ReactElement, onClick: () => void, className = '') => (
-    <Tooltip title={label} placement="bottom">
+  const control = (label: string, icon: ReactElement, onClick: () => void, className = '', hint = label) => (
+    <Tooltip title={hint} placement="bottom">
       <Button type="text" size="small" className={`whatsapp-web-window-control ${className}`} icon={icon} aria-label={label} onClick={(event) => { event.stopPropagation(); onClick(); }} />
     </Tooltip>
   );
@@ -268,43 +268,68 @@ function WhatsAppWebFloatingWindow(props: {
         <div className="whatsapp-web-floating-controls">
           {!overlay.minimized ? control('Open full page', <ExternalLink size={15} />, () => { props.onClose(); navigate(whatsAppWebPagePath(props.selectedBot.runtimeBindingId)); }) : null}
           {!overlay.minimized ? control(restore ? 'Restore size' : 'Fit to screen', restore ? <Minimize2 size={15} /> : <Maximize2 size={15} />, toggleFit) : null}
-          {control(overlay.minimized ? 'Restore WhatsApp Web overlay' : 'Minimize WhatsApp Web overlay', overlay.minimized ? <ChevronUp size={16} /> : <Minus size={16} />, toggleMinimized)}
-          {control('Close WhatsApp Web overlay', <X size={16} />, props.onClose, 'close')}
+          {control(overlay.minimized ? 'Restore WhatsApp Web overlay' : 'Minimize WhatsApp Web overlay', overlay.minimized ? <ChevronUp size={16} /> : <Minus size={16} />, toggleMinimized, '', overlay.minimized ? 'Restore' : 'Minimize (WhatsApp Web keeps running)')}
+          {control('Close WhatsApp Web overlay', <X size={16} />, props.onClose, 'close', 'Close (stops WhatsApp Web when no other view is open)')}
         </div>
       </header>
-      {!overlay.minimized ? (
-        <div className="whatsapp-web-floating-body">
+      {/* Stays mounted while minimized: the server stops WhatsApp Web when its last viewer disconnects. */}
+      <div className="whatsapp-web-floating-body" hidden={overlay.minimized}>
           <RemoteWhatsAppWeb
             surface="overlay"
             compact
+            paused={overlay.minimized}
             toolbarTarget={toolbarTarget}
             whatsAppSessionId={props.selectedBot.whatsAppSessionId}
             defaultMode={props.status.settings.defaultMode}
             onStatus={props.onStatus}
           />
-        </div>
-      ) : null}
-      {!overlay.minimized ? (
+      </div>
+      {!overlay.minimized ? OVERLAY_CORNERS.map((corner) => (
         <button
+          key={corner}
           type="button"
-          className="whatsapp-web-floating-resize-grip"
-          aria-label="Resize WhatsApp Web overlay"
+          className={`whatsapp-web-floating-resize-grip corner-${corner}`}
+          aria-label={corner === 'se' ? 'Resize WhatsApp Web overlay' : `Resize WhatsApp Web overlay from the ${CORNER_NAMES[corner]} corner`}
           onPointerDown={(event) => {
             event.preventDefault();
             event.stopPropagation();
-            resizeRef.current = {
-              startX: event.clientX,
-              startY: event.clientY,
-              originWidth: overlay.width
-            };
+            resizeRef.current = { startX: event.clientX, startY: event.clientY, corner, origin: overlay };
             setMoving(true);
           }}
         >
-          <MoveDiagonal2 size={13} />
+          {corner === 'nw' || corner === 'se' ? <MoveDiagonal2 size={13} /> : <MoveDiagonal size={13} />}
         </button>
-      ) : null}
+      )) : null}
     </section>
   );
+}
+
+const CORNER_NAMES: Record<OverlayCorner, string> = { nw: 'top-left', ne: 'top-right', sw: 'bottom-left', se: 'bottom-right' };
+
+/**
+ * Resize keeping the opposite corner where it was. The frame keeps 16:9, so the
+ * larger of the two drag distances decides the size, and growth stops at the
+ * viewport edge on the dragged side.
+ */
+export function resizeOverlayFromCorner(origin: OverlayState, corner: OverlayCorner, deltaX: number, deltaY: number): OverlayState {
+  const right = corner.endsWith('e');
+  const bottom = corner.startsWith('s');
+  const dx = right ? deltaX : -deltaX;
+  const dy = bottom ? deltaY : -deltaY;
+  const deltaFrameWidth = Math.abs(dx) >= Math.abs(dy * OVERLAY_FRAME_ASPECT) ? dx : dy * OVERLAY_FRAME_ASPECT;
+  let requested = frameWidthFromOverlayWidth(origin.width) + deltaFrameWidth;
+  if (typeof window !== 'undefined') {
+    const availableWidth = right ? window.innerWidth - OVERLAY_MARGIN - origin.x : origin.x + origin.width - OVERLAY_MARGIN;
+    const availableHeight = bottom ? window.innerHeight - OVERLAY_MARGIN - origin.y : origin.y + origin.height - OVERLAY_MARGIN;
+    requested = Math.min(requested, Math.max(OVERLAY_MIN_FRAME_WIDTH, Math.min(frameWidthFromOverlayWidth(availableWidth), frameWidthFromOverlayHeight(availableHeight))));
+  }
+  const sized = normalizeOverlayFrameWidth({ ...origin, minimized: false }, requested);
+  // Re-clamp with the same frame width; deriving it again from the rounded height drifts by a pixel.
+  return normalizeOverlayFrameWidth({
+    ...sized,
+    x: right ? origin.x : origin.x + origin.width - sized.width,
+    y: bottom ? origin.y : origin.y + origin.height - sized.height
+  }, frameWidthFromOverlayWidth(sized.width));
 }
 
 function selectedRuntimeBot(runtimeContext: RuntimeContextSelection): RuntimeContextBot | null {

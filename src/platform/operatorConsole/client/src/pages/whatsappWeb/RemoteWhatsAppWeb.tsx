@@ -33,6 +33,8 @@ export function RemoteWhatsAppWeb(props: {
   onStatus?: (status: WhatsAppWebStatus) => void;
   /** Floating window title bar: the mode switch renders there instead of above the frame. */
   toolbarTarget?: HTMLElement | null | undefined;
+  /** Minimized: stay connected (keeps WhatsApp Web running) but skip rendering frames. */
+  paused?: boolean | undefined;
 }): ReactElement {
   const { message } = App.useApp();
   const viewerId = useMemo(() => `wa-web-${props.surface}-${props.whatsAppSessionId}-${randomId()}`, [props.surface, props.whatsAppSessionId]);
@@ -42,6 +44,8 @@ export function RemoteWhatsAppWeb(props: {
   const lastResizeRef = useRef<{ width: number; height: number } | null>(null);
   const [status, setStatus] = useState<WhatsAppWebStatus | null>(null);
   const [frame, setFrame] = useState<WhatsAppWebFrame | null>(null);
+  const pausedRef = useRef(Boolean(props.paused));
+  const pendingFrameRef = useRef<WhatsAppWebFrame | null>(null);
   const [streamError, setStreamError] = useState('');
   const [mode, setModeState] = useState<WhatsAppWebControlMode>(() => readMode(props.defaultMode));
   const controlledHere = status?.controllerViewerId === viewerId;
@@ -74,7 +78,12 @@ export function RemoteWhatsAppWeb(props: {
     }));
     source.addEventListener('status', (event) => updateStatus(JSON.parse((event as MessageEvent).data) as WhatsAppWebStatus));
     source.addEventListener('frame', (event) => {
-      setFrame(JSON.parse((event as MessageEvent).data) as WhatsAppWebFrame);
+      const next = JSON.parse((event as MessageEvent).data) as WhatsAppWebFrame;
+      if (pausedRef.current) {
+        pendingFrameRef.current = next;
+        return;
+      }
+      setFrame(next);
       setStreamError('');
     });
     source.addEventListener('error', (event) => {
@@ -144,6 +153,15 @@ export function RemoteWhatsAppWeb(props: {
       bodyJson: { viewerId, whatsAppSessionId: props.whatsAppSessionId, surface: props.surface, mode }
     }).then(updateStatus).catch(() => undefined);
   }, [message, mode, props.surface, props.whatsAppSessionId, updateStatus, viewerId]);
+
+  useEffect(() => {
+    pausedRef.current = Boolean(props.paused);
+    if (!props.paused && pendingFrameRef.current) {
+      setFrame(pendingFrameRef.current);
+      setStreamError('');
+      pendingFrameRef.current = null;
+    }
+  }, [props.paused]);
 
   useEffect(() => {
     if (canSendInput) {
