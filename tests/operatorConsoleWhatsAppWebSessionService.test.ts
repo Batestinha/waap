@@ -21,7 +21,7 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     const db = whatsappWebDbFixture({ localAuthPaths: { 'session-a': root } });
     const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);
     const cdp = Object.assign(new EventEmitter(), {
-      send: vi.fn(async () => undefined),
+      send: vi.fn(async (method?: string) => method === 'Page.getFrameTree' ? {frameTree:{frame:{id:'main-frame'}}} : undefined),
       detach: vi.fn(async () => undefined)
     });
     const page = Object.assign(new EventEmitter(), {
@@ -39,6 +39,46 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     const launch = vi.spyOn(puppeteer, 'launch').mockResolvedValue(browser as never);
     return { service, db, page, browser, cdp, launch, root };
   }
+
+  it('uses the controller viewport and restores the largest viewer on release', async () => {
+    const { service, page } = browserFixture();
+    await service.start({ whatsAppSessionId: 'session-a' });
+    const viewers = (service as any).viewers;
+    viewers.set('large', { viewerId:'large', whatsAppSessionId:'session-a', surface:'page', viewport:{width:1600,height:900}, send:vi.fn() });
+    viewers.set('phone', { viewerId:'phone', whatsAppSessionId:'session-a', surface:'overlay', viewport:{width:380,height:780,layout:'phone'}, send:vi.fn() });
+    await service.setControl({whatsAppSessionId:'session-a', viewerId:'phone', mode:'interactive'});
+    expect(page.setViewport).toHaveBeenLastCalledWith({width:380,height:780,deviceScaleFactor:2});
+    await service.dispatchInput({viewerId:'large',kind:'resize',width:1800,height:1000});
+    expect(page.setViewport).toHaveBeenLastCalledWith({width:380,height:780,deviceScaleFactor:2});
+    await service.setControl({whatsAppSessionId:'session-a', viewerId:'phone', mode:'view_only'});
+    expect(page.setViewport).toHaveBeenLastCalledWith({width:1800,height:1000,deviceScaleFactor:1});
+    await service.shutdown();
+  });
+
+  it('isolates the compact beacon, falls back on anchor loss, and rejects navigation from non-controllers', async () => {
+    const { service, cdp, page } = browserFixture();
+    await service.start({whatsAppSessionId:'session-a'}, 'manual', {width:380,height:780});
+    expect(cdp.send).toHaveBeenCalledWith('Page.addScriptToEvaluateOnNewDocument', expect.objectContaining({worldName:'wabp-whatsapp-compact-v1'}));
+    cdp.emit('Runtime.executionContextCreated', {context:{id:7,name:'wabp-whatsapp-compact-v1',auxData:{isDefault:false,frameId:'main-frame'}}});
+    const beacon = (context: number, state: string) => cdp.emit('Runtime.bindingCalled', {name:'__wabpCompactHealth',executionContextId:context,payload:JSON.stringify({state,chatOpen:true,navAvailable:true})});
+    beacon(99, 'unavailable');
+    expect((await service.status()).compactLayout).toBe('loading');
+    beacon(7, 'ready');
+    expect((await service.status()).compactLayout).toBe('active');
+    await expect(service.dispatchInput({viewerId:'outsider',kind:'compactNav'})).resolves.toEqual({accepted:false});
+    beacon(7, 'unavailable');
+    await vi.waitFor(() => expect(page.setViewport).toHaveBeenLastCalledWith({width:1280,height:2160,deviceScaleFactor:1}));
+    expect((await service.status()).compactLayout).toBe('unavailable');
+    await service.shutdown();
+  });
+
+  it('reports frame dimensions in CSS pixels even when the JPEG has twice as many pixels', async () => {
+    const { service, cdp } = browserFixture();
+    await service.start({whatsAppSessionId:'session-a'}, 'manual', {width:380,height:780});
+    cdp.emit('Page.screencastFrame', {data:'AA==',sessionId:1,metadata:{deviceWidth:760,deviceHeight:1560}});
+    expect((service as any).lastFrame).toMatchObject({width:380,height:780});
+    await service.shutdown();
+  });
 
   it('reports a renderer crash, releases control and stale frames, and retries with the saved profile', async () => {
     const { service, db, page, browser, cdp, launch, root } = browserFixture();
@@ -180,7 +220,7 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     });
   });
 
-  it('maps the compact overlay display to a WhatsApp Web desktop viewport', async () => {
+  it('renders a narrow canvas at native CSS size with high-density frames', async () => {
     const db = whatsappWebDbFixture();
     const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);
     const setViewport = vi.fn(async () => undefined);
@@ -208,7 +248,7 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     });
 
     await expect(service.dispatchInput({ viewerId: 'overlay-viewer', kind: 'resize', width: 640, height: 360 })).resolves.toEqual({ accepted: true });
-    expect(setViewport).toHaveBeenCalledWith({ width: 1280, height: 720, deviceScaleFactor: 1 });
+    expect(setViewport).toHaveBeenCalledWith({ width: 640, height: 360, deviceScaleFactor: 2 });
   });
 
   it('keeps a large page display viewport at native size', async () => {

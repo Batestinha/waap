@@ -607,6 +607,9 @@ export interface WhatsAppWebStatus {
   observedWid?: string | null;
   identityStatus?: 'unknown' | 'matched' | 'mismatched';
   settings: WhatsAppWebSettings;
+  compactLayout?: 'desktop' | 'loading' | 'active' | 'unavailable';
+  chatOpen?: boolean;
+  navAvailable?: boolean;
 }
 
 export interface WhatsAppWebFrame {
