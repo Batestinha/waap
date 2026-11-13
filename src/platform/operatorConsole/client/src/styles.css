@@ -888,27 +888,34 @@ select {
   background: var(--m-bg);
 }
 
+.whatsapp-web-floating-body[hidden] { display: none; }
+
 .whatsapp-web-floating-resize-grip {
   position: absolute;
-  right: 3px;
-  bottom: 3px;
+  z-index: 3;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   padding: 0;
   color: var(--m-text-faint);
   background: transparent;
   border: 0;
   border-radius: 8px;
-  cursor: nwse-resize;
   pointer-events: auto;
-  opacity: 0.55;
+  opacity: 0;
   touch-action: none;
   transition: opacity 0.15s ease;
 }
-.whatsapp-web-floating:hover .whatsapp-web-floating-resize-grip { opacity: 1; }
+.whatsapp-web-floating-resize-grip.corner-nw { top: 0; left: 0; width: 12px; height: 12px; cursor: nwse-resize; }
+.whatsapp-web-floating-resize-grip.corner-ne { top: 0; right: 0; width: 12px; height: 12px; cursor: nesw-resize; }
+.whatsapp-web-floating-resize-grip.corner-sw { bottom: 3px; left: 3px; cursor: nesw-resize; }
+.whatsapp-web-floating-resize-grip.corner-se { bottom: 3px; right: 3px; cursor: nwse-resize; opacity: 0.55; }
+.whatsapp-web-floating-resize-grip.corner-nw svg,
+.whatsapp-web-floating-resize-grip.corner-ne svg { display: none; }
+.whatsapp-web-floating:hover .whatsapp-web-floating-resize-grip.corner-sw,
+.whatsapp-web-floating:hover .whatsapp-web-floating-resize-grip.corner-se { opacity: 1; }
 .whatsapp-web-floating-resize-grip:hover,
 .whatsapp-web-floating-resize-grip:focus-visible {
   color: var(--m-text);
@@ -916,6 +923,14 @@ select {
   outline: none;
   opacity: 1;
 }
+.whatsapp-web-floating-resize-grip.corner-nw:hover,
+.whatsapp-web-floating-resize-grip.corner-ne:hover { background: transparent; }
+
+/* Chats: icon-only launcher above the conversation composer. */
+.whatsapp-web-overlay-root.placement-chats .whatsapp-web-overlay-launcher { bottom: 104px; right: 26px; }
+.whatsapp-web-overlay-root.placement-chats .whatsapp-web-overlay-button { position: relative; gap: 0; padding: 0 5px; }
+.whatsapp-web-overlay-root.placement-chats .whatsapp-web-overlay-button-label { display: none; }
+.whatsapp-web-overlay-root.placement-chats .whatsapp-web-overlay-button .whatsapp-web-status-dot { position: absolute; right: 3px; top: 3px; border: 2px solid var(--m-raised); width: 11px; height: 11px; }
 
 @media (prefers-reduced-motion: reduce) {
   .whatsapp-web-floating,

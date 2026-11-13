@@ -1,15 +1,20 @@
-import { describe, expect, it } from 'vitest';
-import { whatsAppWebLauncherVisible, whatsAppWebPagePath } from './WhatsAppWebOverlay';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { resizeOverlayFromCorner, whatsAppWebLauncherPlacement, whatsAppWebLauncherVisible, whatsAppWebPagePath, type OverlayState } from './WhatsAppWebOverlay';
 
 const visible = (pathname: string, overlayEnabled: boolean, search = '', open = false) => whatsAppWebLauncherVisible({ pathname, search, overlayEnabled, open });
 
 describe('WhatsApp Web floating launcher', () => {
-  it('shows on every page except Chats when the overlay is enabled', () => {
+  it('shows on every page, Chats included, when the overlay is enabled', () => {
     expect(visible('/operator-console/overview', true)).toBe(true);
     expect(visible('/settings/archive', true)).toBe(true);
-    expect(visible('/whatsapp/archive', true)).toBe(false);
-    expect(visible('/whatsapp/archive/', true)).toBe(false);
-    expect(visible('/whatsapp/archive', true, '', true)).toBe(true);
+    expect(visible('/whatsapp/archive', true)).toBe(true);
+    expect(visible('/whatsapp/archive/', true)).toBe(true);
+  });
+
+  it('sits above the composer on Chats', () => {
+    expect(whatsAppWebLauncherPlacement('/whatsapp/archive')).toBe('chats');
+    expect(whatsAppWebLauncherPlacement('/whatsapp/archive/')).toBe('chats');
+    expect(whatsAppWebLauncherPlacement('/settings/archive')).toBe('default');
   });
 
   it('shows only on the account WhatsApp Web tab when the overlay is disabled', () => {
@@ -17,9 +22,41 @@ describe('WhatsApp Web floating launcher', () => {
     expect(visible('/platform/whatsapp-accounts-providers', false, '?tab=connection')).toBe(false);
     expect(visible('/platform/whatsapp-accounts-providers', false, '?account=a&tab=web')).toBe(true);
     expect(visible('/platform/whatsapp-web', false)).toBe(true);
+    expect(visible('/operator-console/overview', false, '', true)).toBe(true);
   });
 
   it('opens the full page through the route alias for the current bot', () => {
     expect(whatsAppWebPagePath('bot-wa-1')).toBe('/platform/whatsapp-web?runtimeBindingId=bot-wa-1');
+  });
+});
+
+describe('resizing the floating window from any corner', () => {
+  const globalWindow = globalThis as unknown as { window?: unknown };
+  beforeEach(() => { globalWindow.window = { innerWidth: 1600, innerHeight: 1000 }; });
+  afterEach(() => { delete globalWindow.window; });
+  // 640 px frame at 16:9 plus 18 px of chrome across and 70 px down.
+  const origin: OverlayState = { x: 400, y: 300, width: 658, height: 430, minimized: false };
+  const right = (state: OverlayState) => state.x + state.width;
+  const bottom = (state: OverlayState) => state.y + state.height;
+
+  it('keeps the opposite corner fixed and the frame at 16:9', () => {
+    const se = resizeOverlayFromCorner(origin, 'se', 160, 0);
+    expect(se).toMatchObject({ x: 400, y: 300, width: 818 });
+    expect(se.height).toBe(Math.round(800 / (16 / 9)) + 70);
+    const nw = resizeOverlayFromCorner(origin, 'nw', -160, 0);
+    expect([right(nw), bottom(nw), nw.width]).toEqual([right(origin), bottom(origin), 818]);
+    const ne = resizeOverlayFromCorner(origin, 'ne', 160, 0);
+    expect([ne.x, bottom(ne), ne.width]).toEqual([origin.x, bottom(origin), 818]);
+    const sw = resizeOverlayFromCorner(origin, 'sw', 0, 90);
+    expect([right(sw), sw.y]).toEqual([right(origin), origin.y]);
+    expect(sw.width).toBe(658 + 160);
+  });
+
+  it('shrinks no smaller than the minimum and stops at the viewport edge', () => {
+    expect(resizeOverlayFromCorner(origin, 'nw', 300, 300)).toMatchObject({ width: 658, height: 430, x: 400, y: 300 });
+    const grown = resizeOverlayFromCorner(origin, 'nw', -2000, -2000);
+    expect(grown.x).toBeGreaterThanOrEqual(8);
+    expect(grown.y).toBeGreaterThanOrEqual(8);
+    expect([right(grown), bottom(grown)]).toEqual([right(origin), bottom(origin)]);
   });
 });
