@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PluginManifest } from '../src/platform/pluginRuntime/manifest';
-import type { TranslateFn } from '../src/platform/i18n';
+import { collectDefaultLanguageCatalogs, type TranslateFn } from '../src/platform/i18n';
 import { resolveCommandMetadata, type CommandMetadata } from '../src/adminBot/router/commandMetadata';
 import type { RegisteredCommand } from '../src/adminBot/router/commandRouter';
 import { buildHelpCatalog } from '../src/adminBot/router/helpCatalog';
@@ -199,6 +199,9 @@ describe('hierarchical help catalog', () => {
       choices: [{
         label: 'Do As — Audited group administration.',
         query: '--feature doas'
+      }, {
+        label: 'core.help.formatting.title — core.help.formatting.summary',
+        query: '--feature formatting'
       }]
     });
     expect(resolveHelpQuery(catalog, '--feature doas')).toMatchObject({
@@ -281,6 +284,7 @@ describe('hierarchical help catalog', () => {
           label: 'Feature 8 — Summary 8',
           query: expect.stringMatching(/^--feature /)
         }),
+        { label: 'core.help.formatting.title — core.help.formatting.summary', query: '--feature formatting' },
         { label: 'Previous page (1)', query: '--page 1' }
       ]
     });
@@ -410,4 +414,26 @@ describe('help availability', () => {
     expect(catalog.features.flatMap((feature) => feature.topics).flatMap((topic) => topic.leaves)
       .map((leaf) => leaf.route)).not.toContain('/doas remove');
   });
+});
+
+describe('text formatting help', () => {
+  const english = collectDefaultLanguageCatalogs().core!;
+  const translate: TranslateFn = (key) => english[key.replace(/^core\./, '')] ?? key;
+
+  it('teaches WhatsApp formatting to everyone who can see help, with markers shown as typed', async () => {
+    const catalog = await buildHelpCatalog({ commands: [], manifests: [], t: translate, availability: availability() });
+    const root = renderHelpSelection(catalog, resolveHelpQuery(catalog, ''), translate);
+    expect(root).toContain('Text formatting — Bold, italics, lists and quotes in WhatsApp messages');
+    expect(root).toContain('/help formatting');
+
+    const styles = renderHelpSelection(catalog, resolveHelpQuery(catalog, 'formatting styles'), translate);
+    expect(styles).toContain('• Bold: ```*text*``` → *text*');
+    expect(styles).toContain('• Monospace: 3 backticks on each side → ```text```');
+    expect(styles).not.toContain('Requirements');
+    expect(styles).toContain('Examples:\n• Type ```*Saturday* at _9:00_, not ~Sunday~```');
+    expect(renderHelpSelection(catalog, resolveHelpQuery(catalog, 'formatting lists'), translate)).toContain('• Quote: ```> text```');
+    expect(renderHelpSelection(catalog, resolveHelpQuery(catalog, 'formatting shortcuts'), translate)).toContain('Ctrl+Shift+X strikethrough');
+    expect(resolveHelpQuery(catalog, 'formatação')).toMatchObject({ kind: 'feature', feature: { featureId: 'core.formatting' } });
+  });
+
 });

@@ -1,4 +1,5 @@
 import { archiveCopy } from '@topomare/archive-ui/copy';
+import { whatsAppFormattingCss, whatsAppTextHtml } from '@topomare/archive-ui/whatsapp-format';
 import type { ChatArchiveExportFormat, ChatArchiveExportOverflowStrategy, ChatArchiveExportCompleteness, ChatArchiveExportMessageRange, ChatArchiveExportCoverage, ChatArchiveExportDocument, ChatArchiveExportDocumentPart, ChatArchiveExportDocumentSet, ChatArchiveExportSummary, ChatArchiveExportTooLargeDetails } from '../../../packages/plugin-sdk/src/chat-archive';
 export type { ChatArchiveExportFormat, ChatArchiveExportOverflowStrategy, ChatArchiveExportCompleteness, ChatArchiveExportMessageRange, ChatArchiveExportCoverage, ChatArchiveExportDocument, ChatArchiveExportDocumentPart, ChatArchiveExportDocumentSet, ChatArchiveExportSummary, ChatArchiveExportTooLargeDetails } from '../../../packages/plugin-sdk/src/chat-archive';
 import { ChatArchiveExportTooLargeError, isChatArchiveExportTooLargeError } from '../../../packages/plugin-sdk/src/chat-archive';
@@ -1485,6 +1486,7 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .quote-text { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .quote-object-text { white-space: pre-wrap; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
     .body { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
+    ${whatsAppFormattingCss.trim().split('\n').join('\n    ')}
     .message-kind { color: var(--muted); font-style: italic; }
     .reactions { display: flex; flex-wrap: wrap; gap: 4px; margin: 5px 0 -12px 4px; }
     .reaction { padding: 2px 7px; border: 1px solid #30493f; border-radius: 999px; background: #1c2e25; font-size: 13px; cursor: help; }
@@ -1803,6 +1805,7 @@ function renderPdfHtmlExport(input: ArchiveRenderInput): string {
     .quote-object-text { white-space: pre-wrap; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
     .body { white-space: normal; overflow-wrap: anywhere; }
     .message-text { white-space: pre-wrap; }
+    ${whatsAppFormattingCss.trim().split('\n').join('\n    ')}
     .message-kind { color: #a1b8ab; font-style: italic; }
     .reactions { margin: 4px 0 -10px 3px; }
     .reaction { display: inline-block; margin-right: 3px; padding: 1px 5px; border: 1px solid #30493f; border-radius: 999px; background: #1c2e25; }
@@ -1878,7 +1881,7 @@ function renderHtmlMessageBody(
   locale?: 'en' | 'pt-PT'
 ): string {
   const blocks = message.text
-    ? [linkify(escapeHtml(message.text))]
+    ? [whatsAppTextHtml(message.text)]
     : message.media.length === 0
       ? [`<span class="message-kind">${escapeHtml(message.typeLabel)}</span>`]
       : [];
@@ -1916,7 +1919,7 @@ function renderPdfMessage(
 
 function renderPdfMessageBody(message: ChatArchiveTranscriptMessage, embeddedMedia: Map<string, EmbeddedArchiveMedia>): string {
   const blocks = message.text
-    ? [`<div class="message-text">${linkify(escapeHtml(message.text))}</div>`]
+    ? [`<div class="message-text">${whatsAppTextHtml(message.text)}</div>`]
     : message.media.length === 0
       ? [`<span class="message-kind">${escapeHtml(message.typeLabel)}</span>`]
       : [];
@@ -1940,7 +1943,7 @@ function renderReply(message: ChatArchiveTranscriptMessage, hosted = false): str
     : ' class="quote"';
   return `<${tag}${attributes}>
     <div class="quote-author">${escapeHtml(author)}</div>
-    <div class="quote-text">${escapeHtml(replyText(message.reply))}</div>
+    <div class="quote-text">${whatsAppTextHtml(replyText(message.reply), { inline: true, links: false })}</div>
   </${tag}>`;
 }
 
@@ -1991,7 +1994,7 @@ function renderEventTargetQuote(
     : '';
   return `<${tag}${attributes}>
       <div class="quote-author">${escapeHtml(target.author.name)}</div>
-      <div class="quote-text${objectView ? ' quote-object-text' : ''}">${objectView ? linkify(escapeHtml(text)) : escapeHtml(text)}</div>
+      <div class="quote-text${objectView ? ' quote-object-text' : ''}">${objectView ? linkify(escapeHtml(text)) : whatsAppTextHtml(text, { inline: true, links: false })}</div>
       ${objectView}
     </${tag}>`;
 }
@@ -2337,7 +2340,7 @@ function renderHtmlMediaItem(
     <div class="message-head"><span class="author">${escapeHtml(entry.message.author.name)}</span>${archiveTime(entry.message.timestamp, locale)}</div>
     <div>${escapeHtml(mediaDisplayName(entry.media))}</div>
     <div class="media-actions">${showMessage}${download}</div>
-    ${entry.message.text ? `<div class="meta">${text.caption}: ${escapeHtml(entry.message.text)}</div>` : ''}
+    ${entry.message.text ? `<div class="meta">${text.caption}: ${whatsAppTextHtml(entry.message.text, { inline: true })}</div>` : ''}
   </article>`;
 }
 
@@ -2536,8 +2539,9 @@ function escapeHtml(value: unknown): string {
     .replace(/'/g, '&#39;');
 }
 
-function linkify(value: string): string {
-  return value.replace(/\bhttps?:\/\/[^\s<]+/gi, (url) =>
-    `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer">${escapeHtml(url)}</a>`
+/** Links URLs in already-escaped text (object cards); message text goes through whatsAppTextHtml. */
+function linkify(escaped: string): string {
+  return escaped.replace(/\bhttps?:\/\/[^\s<]+/gi, (url) =>
+    `<a href="${url}" target="_blank" rel="noreferrer">${url}</a>`
   );
 }

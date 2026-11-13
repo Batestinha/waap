@@ -31,6 +31,8 @@ export interface HelpTopicNode {
   keywords: string[];
   queryName: string;
   instructions: string[];
+  /** Tutorial lines shown right under the summary, without the requirements heading. */
+  guide?: string[] | undefined;
   examples: string[];
   leaves: HelpLeafNode[];
   requiresConfirmation: boolean;
@@ -83,6 +85,7 @@ export async function buildHelpCatalog(input: BuildHelpCatalogInput): Promise<He
 
   const remaining = availableCommands.filter((command) => !assignedRoutes.has(commandRoute(command)));
   features.push(...fallbackFeatures(remaining, input.t));
+  features.push(formattingHelpFeature(input.t));
 
   const sortedFeatures = features
     .filter((feature) => feature.topics.length > 0)
@@ -300,6 +303,58 @@ function fallbackTopic(
     requiresConfirmation: leaves.some((leaf) => leaf.requiresConfirmation),
     dangerous: leaves.some((leaf) => leaf.dangerous),
     searchText: searchable([topicId, title, summary, ...leaves.map((leaf) => leaf.searchText)])
+  };
+}
+
+/**
+ * WhatsApp's own text formatting is barely documented in the apps, so help
+ * carries a short tutorial for everyone who can see help. The guide shows each
+ * marker inside ```monospace```, where WhatsApp leaves it as typed, next to the
+ * formatted result.
+ */
+export const FORMATTING_HELP_FEATURE_ID = 'core.formatting';
+const formattingHelpTopics = [
+  { topicId: 'styles', guideLines: 7, examples: 1, keywords: ['bold', 'italic', 'strikethrough', 'monospace', 'code', 'negrito', 'itálico', 'riscado'] },
+  { topicId: 'lists', guideLines: 4, examples: 0, keywords: ['list', 'bullet', 'numbered', 'quote', 'lista', 'citação'] },
+  { topicId: 'shortcuts', guideLines: 2, examples: 0, keywords: ['shortcut', 'keyboard', 'ctrl', 'atalho', 'teclado'] }
+] as const;
+
+function formattingHelpFeature(t: TranslateFn): HelpFeatureNode {
+  const title = t('core.help.formatting.title');
+  const summary = t('core.help.formatting.summary');
+  const topics = formattingHelpTopics.map((topic, index): HelpTopicNode => {
+    const key = `core.help.formatting.${topic.topicId}`;
+    const topicTitle = t(`${key}.title`);
+    const topicSummary = t(`${key}.summary`);
+    const guide = Array.from({ length: topic.guideLines }, (_, line) => t(`${key}.guide${line + 1}`));
+    const examples = Array.from({ length: topic.examples }, (_, line) => t(`${key}.example${line + 1}`));
+    const keywords = uniqueStrings([topic.topicId, topicTitle, ...topic.keywords]);
+    return {
+      topicId: topic.topicId,
+      title: topicTitle,
+      summary: topicSummary,
+      order: index,
+      keywords,
+      queryName: topic.topicId,
+      instructions: [],
+      guide,
+      examples,
+      leaves: [],
+      requiresConfirmation: false,
+      dangerous: false,
+      searchText: searchable([FORMATTING_HELP_FEATURE_ID, topic.topicId, topicTitle, topicSummary, ...keywords, ...guide, ...examples])
+    };
+  });
+  const aliases = uniqueStrings(['formatting', 'format', 'formatação', 'formatar', 'markdown', title]);
+  return {
+    featureId: FORMATTING_HELP_FEATURE_ID,
+    title,
+    summary,
+    order: Number.MAX_SAFE_INTEGER - 1,
+    aliases,
+    queryName: 'formatting',
+    topics,
+    searchText: searchable([FORMATTING_HELP_FEATURE_ID, title, summary, ...aliases, ...topics.map((topic) => topic.searchText)])
   };
 }
 

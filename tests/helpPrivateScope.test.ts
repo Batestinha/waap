@@ -126,6 +126,9 @@ describe('private scoped help target selection', () => {
         choices: [{
           label: 'Estado — Ver o estado.',
           query: '--feature status'
+        }, {
+          label: 'core.help.formatting.title — core.help.formatting.summary',
+          query: '--feature formatting'
         }]
       }
     }));
@@ -194,7 +197,10 @@ describe('private scoped help target selection', () => {
 
     expect(rootPrompt).toMatchObject({
       question: 'Ajuda\nFuncionalidades disponíveis aqui:',
-      options: [{ id: '--feature status', label: 'Estado — Ver o estado.' }]
+      options: [
+        { id: '--feature status', label: 'Estado — Ver o estado.' },
+        { id: '--feature formatting', label: 'core.help.formatting.title — core.help.formatting.summary' }
+      ]
     });
     persistedLock = {
       flowPromptId: 'help-prompt-1',

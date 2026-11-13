@@ -12,6 +12,7 @@ import {
   ASSISTANT_HELP_SEARCH_TOOL,
   isAssistantHelpModelContext
 } from './helpTools';
+import { whatsAppTextFromMarkdown } from '../whatsapp/whatsAppMarkdown';
 
 export interface AssistantModelInput {
   question: string;
@@ -930,6 +931,7 @@ function assistantDeveloperPrompt(input: AssistantModelInput): string {
     "For other planes, answer in the language of the user's latest question when that language is clear.",
     "If the user's language is ambiguous, mixed, or too short to identify reliably, prefer context.responseLocale.locale when present.",
     'Long final text may be split into multiple WhatsApp messages by the runtime; prioritize a complete answer and never stop mid-sentence.',
+    'Format user-visible text with WhatsApp formatting only: *bold*, _italic_, ~strikethrough~, ```monospace```, `inline code`, lines starting with "- " or "1. " for lists and "> " for quotes. Never use Markdown headings, **double asterisks**, tables or [label](url) links; write URLs in full.',
     'Do not translate command names, URLs, or tool/API output values. Technical identifiers may appear only in platform-admin answers.',
     'Request tool calls only from the supplied tool descriptors, with JSON inputs matching the descriptor schemas.',
     'Prefer a plugin-specific read-only tool over command.execute when both can satisfy the request; use command.execute for command-driven workflows that have no dedicated tool.',
@@ -1033,11 +1035,11 @@ function normalizeProviderAssistantTurn(value: unknown): unknown {
   }
   switch (value.kind) {
     case 'final':
-      return { kind: 'final', text: value.text };
+      return { kind: 'final', text: whatsAppModelText(value.text) };
     case 'clarify':
-      return { kind: 'clarify', question: value.question };
+      return { kind: 'clarify', question: whatsAppModelText(value.question) };
     case 'refusal':
-      return { kind: 'refusal', reason: value.reason };
+      return { kind: 'refusal', reason: whatsAppModelText(value.reason) };
     case 'tool_calls':
       return {
         kind: 'tool_calls',
@@ -1046,6 +1048,11 @@ function normalizeProviderAssistantTurn(value: unknown): unknown {
     default:
       return value;
   }
+}
+
+/** Model text goes to WhatsApp; Markdown-only syntax would show as raw symbols there. */
+function whatsAppModelText(value: unknown): unknown {
+  return typeof value === 'string' ? whatsAppTextFromMarkdown(value) : value;
 }
 
 function normalizeProviderToolCall(value: unknown): unknown {

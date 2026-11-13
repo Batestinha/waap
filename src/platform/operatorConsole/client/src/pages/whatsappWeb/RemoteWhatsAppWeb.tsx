@@ -1,7 +1,8 @@
 import type { KeyboardEvent, MouseEvent, ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, App, Empty, Segmented, Typography } from 'antd';
-import { Eye, Lock, MousePointer2 } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Alert, App, Segmented, Spin, Tooltip, Typography } from 'antd';
+import { Eye, Lock, MonitorOff, MousePointer2, TriangleAlert } from 'lucide-react';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { StatusTag } from '../../components/StatusTag';
 import type { WhatsAppWebControlMode, WhatsAppWebFrame, WhatsAppWebStatus, WhatsAppWebSurface } from '../../types';
@@ -30,6 +31,8 @@ export function RemoteWhatsAppWeb(props: {
   whatsAppSessionId: string;
   defaultMode: WhatsAppWebControlMode;
   onStatus?: (status: WhatsAppWebStatus) => void;
+  /** Floating window title bar: the mode switch renders there instead of above the frame. */
+  toolbarTarget?: HTMLElement | null | undefined;
 }): ReactElement {
   const { message } = App.useApp();
   const viewerId = useMemo(() => `wa-web-${props.surface}-${props.whatsAppSessionId}-${randomId()}`, [props.surface, props.whatsAppSessionId]);
@@ -174,30 +177,44 @@ export function RemoteWhatsAppWeb(props: {
     }
   };
 
+  const controlledElsewhere = mode === 'interactive' && Boolean(status?.controllerViewerId) && !controlledHere;
+  const modeOption = (value: WhatsAppWebControlMode, icon: ReactElement, label: string, hint: string) => props.compact
+    ? { value, label: <Tooltip title={hint}><span className="whatsapp-web-mode-icon">{icon}<span className="whatsapp-web-sr-only">{label}</span></span></Tooltip> }
+    : { value, icon, label };
+  const modeSwitch = (
+    <div className="whatsapp-web-mode-group">
+      <Segmented
+        className="whatsapp-web-mode-switch"
+        size="small"
+        value={mode}
+        onChange={(value) => setMode(value as WhatsAppWebControlMode)}
+        options={[
+          modeOption('view_only', <Eye size={14} />, 'View', 'View only'),
+          modeOption('interactive', <MousePointer2 size={14} />, 'Interact', 'Interact: click and type in WhatsApp Web'),
+          modeOption('locked', <Lock size={14} />, 'Locked', 'Locked: nobody can interact')
+        ]}
+      />
+      {controlledElsewhere ? (
+        props.compact
+          ? <Tooltip title={`Controlled by ${status?.interactiveSurface ?? 'another surface'}`}><span className="whatsapp-web-control-elsewhere" role="status" aria-label={`Controlled by ${status?.interactiveSurface ?? 'another surface'}`}><TriangleAlert size={14} /></span></Tooltip>
+          : <Typography.Text type="secondary">Controlled by {status?.interactiveSurface ?? 'another surface'}</Typography.Text>
+      ) : null}
+    </div>
+  );
+  const inlineToolbar = props.toolbarTarget === undefined;
+
   return (
     <div className={`whatsapp-web-remote ${props.compact ? 'compact' : ''}`}>
-      <div className="whatsapp-web-toolbar">
-        <div className="whatsapp-web-toolbar-main">
-          <StatusTag value={status?.state ?? 'loading'} positive={['running']} negative={['stopped', 'failed']} />
-          <Segmented
-            className="whatsapp-web-mode-switch"
-            size="small"
-            value={mode}
-            onChange={(value) => setMode(value as WhatsAppWebControlMode)}
-            options={[
-              { value: 'view_only', icon: <Eye size={14} />, label: props.compact ? '' : 'View' },
-              { value: 'interactive', icon: <MousePointer2 size={14} />, label: props.compact ? '' : 'Interact' },
-              { value: 'locked', icon: <Lock size={14} />, label: props.compact ? '' : 'Locked' }
-            ]}
-          />
-          {mode === 'interactive' && status?.controllerViewerId && !controlledHere ? (
-            <Typography.Text type="secondary">Controlled by {status.interactiveSurface ?? 'another surface'}</Typography.Text>
-          ) : null}
-          {canSendInput ? <Typography.Text type="success">Input captured</Typography.Text> : null}
+      {inlineToolbar ? (
+        <div className="whatsapp-web-toolbar">
+          <div className="whatsapp-web-toolbar-main">
+            <StatusTag value={status?.state ?? 'loading'} positive={['running']} negative={['stopped', 'failed']} />
+            {modeSwitch}
+          </div>
         </div>
-      </div>
-      {status?.lastError ? <Alert type="error" showIcon message={status.lastError} /> : null}
-      {streamError ? <Alert type="warning" showIcon message={streamError} /> : null}
+      ) : props.toolbarTarget ? createPortal(modeSwitch, props.toolbarTarget) : null}
+      {status?.lastError ? <Alert className="whatsapp-web-alert" type="error" showIcon message={status.lastError} /> : null}
+      {streamError ? <Alert className="whatsapp-web-alert" type="warning" showIcon message={streamError} /> : null}
       <div
         ref={frameBoxRef}
         className={`whatsapp-web-frame-shell ${canSendInput ? 'interactive' : ''}`}
@@ -282,8 +299,12 @@ export function RemoteWhatsAppWeb(props: {
         {frame ? (
           <img src={frame.dataUrl} alt="WhatsApp Web remote browser" className="whatsapp-web-frame" draggable={false} />
         ) : (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={status?.starting ? 'Starting WhatsApp Web' : 'Waiting for WhatsApp Web frame'} />
+          <div className="whatsapp-web-frame-empty" role="status">
+            {status?.state === 'stopped' || status?.state === 'failed' ? <MonitorOff size={28} /> : <Spin />}
+            <span>{status?.state === 'stopped' ? 'WhatsApp Web is stopped' : status?.state === 'failed' ? 'WhatsApp Web failed to start' : status?.starting ? 'Starting WhatsApp Web' : 'Waiting for WhatsApp Web frame'}</span>
+          </div>
         )}
+        {canSendInput ? <span className="whatsapp-web-capture-chip"><MousePointer2 size={12} />Input captured</span> : null}
       </div>
     </div>
   );

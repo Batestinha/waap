@@ -1,9 +1,9 @@
 import type { CSSProperties, ReactElement, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Button, Space, Tooltip } from 'antd';
-import { Minus, MoveDiagonal2, X } from 'lucide-react';
-import { useLocation } from 'react-router-dom';
+import { Button, Tooltip } from 'antd';
+import { ChevronUp, ExternalLink, Maximize2, MessageCircle, Minimize2, Minus, MoveDiagonal2, X } from 'lucide-react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { api, withQueryParams } from '../../api/client';
 import type { RuntimeContextBot, RuntimeContextSelection, WhatsAppWebStatus } from '../../types';
 import { RemoteWhatsAppWeb } from './RemoteWhatsAppWeb';
@@ -12,16 +12,16 @@ const OVERLAY_STORAGE_KEY = 'operator-console.whatsapp-web.overlay';
 const OVERLAY_FRAME_ASPECT = 16 / 9;
 const OVERLAY_MIN_FRAME_WIDTH = 640;
 const OVERLAY_BORDER_SIZE = 2;
-const OVERLAY_BODY_PADDING_X = 20;
-const OVERLAY_BODY_PADDING_Y = 20;
-const OVERLAY_TITLEBAR_HEIGHT = 44;
-const OVERLAY_COMPACT_TOOLBAR_HEIGHT = 26;
-const OVERLAY_REMOTE_GAP = 8;
+const OVERLAY_BODY_PADDING_X = 16;
+const OVERLAY_BODY_PADDING_Y = 16;
+const OVERLAY_TITLEBAR_HEIGHT = 52;
 const OVERLAY_CHROME_WIDTH = OVERLAY_BORDER_SIZE + OVERLAY_BODY_PADDING_X;
-const OVERLAY_CHROME_HEIGHT = OVERLAY_BORDER_SIZE + OVERLAY_TITLEBAR_HEIGHT + OVERLAY_BODY_PADDING_Y + OVERLAY_COMPACT_TOOLBAR_HEIGHT + OVERLAY_REMOTE_GAP;
+const OVERLAY_CHROME_HEIGHT = OVERLAY_BORDER_SIZE + OVERLAY_TITLEBAR_HEIGHT + OVERLAY_BODY_PADDING_Y;
 const OVERLAY_MIN_WIDTH = OVERLAY_MIN_FRAME_WIDTH + OVERLAY_CHROME_WIDTH;
 const OVERLAY_MIN_HEIGHT = Math.round(OVERLAY_MIN_FRAME_WIDTH / OVERLAY_FRAME_ASPECT) + OVERLAY_CHROME_HEIGHT;
 const OVERLAY_MARGIN = 8;
+const OVERLAY_MINIMIZED_WIDTH = 320;
+const OVERLAY_MINIMIZED_HEIGHT = OVERLAY_TITLEBAR_HEIGHT + OVERLAY_BORDER_SIZE;
 
 interface OverlayState {
   x: number;
@@ -37,6 +37,13 @@ const DEFAULT_OVERLAY: OverlayState = {
   width: 982,
   height: 640,
   minimized: false
+};
+
+const STATUS_COPY: Record<WhatsAppWebStatus['state'], { label: string; tone: 'ok' | 'busy' | 'off' | 'error' }> = {
+  running: { label: 'Live', tone: 'ok' },
+  starting: { label: 'Starting', tone: 'busy' },
+  stopped: { label: 'Stopped', tone: 'off' },
+  failed: { label: 'Failed', tone: 'error' }
 };
 
 export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtimeContext: RuntimeContextSelection }): ReactElement {
@@ -76,31 +83,35 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
     setOpen(false);
   }, [whatsAppSessionId]);
 
+  const tone = status ? STATUS_COPY[status.state]?.tone ?? 'off' : 'off';
   return (
     <>
       {props.children}
       {launcherVisible && status && selectedBot ? createPortal(
         <div className="whatsapp-web-overlay-root">
-          <div className="whatsapp-web-overlay-launcher">
-            <Tooltip title="Open WhatsApp Web floating window">
-              <Button
-                className="whatsapp-web-overlay-button"
-                type="primary"
-                aria-label="Open WhatsApp Web overlay"
-                onClick={() => setOpen(true)}
-              >
-                WhatsApp Web
-              </Button>
-            </Tooltip>
-          </div>
-          {open ? (
+          {!open ? (
+            <div className="whatsapp-web-overlay-launcher">
+              <Tooltip title="Open WhatsApp Web floating window" placement="left">
+                <button
+                  type="button"
+                  className="whatsapp-web-overlay-button"
+                  aria-label="Open WhatsApp Web overlay"
+                  onClick={() => setOpen(true)}
+                >
+                  <span className="whatsapp-web-overlay-button-icon" aria-hidden="true"><MessageCircle size={18} /></span>
+                  <span>WhatsApp Web</span>
+                  <span className={`whatsapp-web-status-dot ${tone}`} aria-hidden="true" />
+                </button>
+              </Tooltip>
+            </div>
+          ) : (
             <WhatsAppWebFloatingWindow
               status={status}
               selectedBot={selectedBot}
               onClose={() => setOpen(false)}
               onStatus={setStatus}
             />
-          ) : null}
+          )}
         </div>,
         document.body
       ) : null}
@@ -114,15 +125,21 @@ function WhatsAppWebFloatingWindow(props: {
   onClose: () => void;
   onStatus: (status: WhatsAppWebStatus) => void;
 }): ReactElement {
+  const navigate = useNavigate();
   const [overlay, setOverlay] = useState<OverlayState>(() => readOverlayState());
+  const [toolbarTarget, setToolbarTarget] = useState<HTMLDivElement | null>(null);
+  const [moving, setMoving] = useState(false);
+  const [restore, setRestore] = useState<OverlayState | null>(null);
   const dragRef = useRef<{ startX: number; startY: number; originX: number; originY: number } | null>(null);
   const resizeRef = useRef<{ startX: number; startY: number; originWidth: number } | null>(null);
-  const windowRef = useRef<HTMLElement | null>(null);
+  const status = STATUS_COPY[props.status.state] ?? STATUS_COPY.stopped;
+  const account = props.selectedBot.whatsAppAccountDisplayName ?? props.selectedBot.whatsAppSessionDisplayName ?? props.selectedBot.label;
+  const mismatched = props.status.identityStatus === 'mismatched';
   const style: CSSProperties = {
     left: overlay.x,
     top: overlay.y,
-    width: overlay.width,
-    height: overlay.minimized ? 48 : overlay.height
+    width: overlay.minimized ? OVERLAY_MINIMIZED_WIDTH : overlay.width,
+    height: overlay.minimized ? OVERLAY_MINIMIZED_HEIGHT : overlay.height
   };
 
   useEffect(() => {
@@ -138,6 +155,7 @@ function WhatsAppWebFloatingWindow(props: {
         const deltaFrameWidth = Math.abs(deltaX) >= Math.abs(deltaY * OVERLAY_FRAME_ASPECT)
           ? deltaX
           : deltaY * OVERLAY_FRAME_ASPECT;
+        setRestore(null);
         setOverlay((current) => normalizeOverlayFrameWidth(current, frameWidthFromOverlayWidth(resize.originWidth) + deltaFrameWidth));
         return;
       }
@@ -152,57 +170,88 @@ function WhatsAppWebFloatingWindow(props: {
     const onPointerUp = () => {
       dragRef.current = null;
       resizeRef.current = null;
+      setMoving(false);
     };
+    const onWindowResize = () => setOverlay((current) => normalizeOverlayState(current));
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('resize', onWindowResize);
     return () => {
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('resize', onWindowResize);
     };
   }, []);
 
+  const toggleMinimized = () => setOverlay((current) => normalizeOverlayState({ ...current, minimized: !current.minimized }));
+  const toggleFit = () => {
+    if (restore) {
+      setOverlay(normalizeOverlayState({ ...restore, minimized: false }));
+      setRestore(null);
+      return;
+    }
+    setRestore(overlay);
+    const fitted = normalizeOverlayFrameWidth({ ...overlay, minimized: false }, Number.MAX_SAFE_INTEGER);
+    setOverlay(normalizeOverlayState({
+      ...fitted,
+      x: Math.round((window.innerWidth - fitted.width) / 2),
+      y: Math.round((window.innerHeight - fitted.height) / 2)
+    }));
+  };
+  const control = (label: string, icon: ReactElement, onClick: () => void, className = '') => (
+    <Tooltip title={label} placement="bottom">
+      <Button type="text" size="small" className={`whatsapp-web-window-control ${className}`} icon={icon} aria-label={label} onClick={(event) => { event.stopPropagation(); onClick(); }} />
+    </Tooltip>
+  );
+
   return (
-    <section ref={windowRef} className={`whatsapp-web-floating ${overlay.minimized ? 'minimized' : ''}`} style={style}>
-      <div
+    <section
+      className={`whatsapp-web-floating ${overlay.minimized ? 'minimized' : ''} ${moving ? 'moving' : ''}`}
+      style={style}
+      role="dialog"
+      aria-label="WhatsApp Web"
+    >
+      <header
         className="whatsapp-web-floating-titlebar"
         onPointerDown={(event) => {
+          if (event.button !== 0 || (event.target as HTMLElement).closest('button, .ant-segmented')) return;
           dragRef.current = {
             startX: event.clientX,
             startY: event.clientY,
             originX: overlay.x,
             originY: overlay.y
           };
+          setMoving(true);
+        }}
+        onDoubleClick={(event) => {
+          if ((event.target as HTMLElement).closest('button, .ant-segmented')) return;
+          toggleMinimized();
         }}
       >
-        <span>WhatsApp Web</span>
-        <Space size={4}>
-          <Button
-            type="text"
-            size="small"
-            icon={<Minus size={14} />}
-            aria-label={overlay.minimized ? 'Restore WhatsApp Web overlay' : 'Minimize WhatsApp Web overlay'}
-            onClick={(event) => {
-              event.stopPropagation();
-              setOverlay((current) => ({ ...current, minimized: !current.minimized }));
-            }}
-          />
-          <Button
-            type="text"
-            size="small"
-            icon={<X size={14} />}
-            aria-label="Close WhatsApp Web overlay"
-            onClick={(event) => {
-              event.stopPropagation();
-              props.onClose();
-            }}
-          />
-        </Space>
-      </div>
+        <span className="whatsapp-web-floating-app" aria-hidden="true"><MessageCircle size={18} /></span>
+        <span className="whatsapp-web-floating-heading">
+          <strong>WhatsApp Web</strong>
+          <span className="whatsapp-web-floating-subtitle">
+            <span className={`whatsapp-web-status-dot ${status.tone}`} aria-hidden="true" />
+            <span>{status.label}</span>
+            {account ? <span className="whatsapp-web-floating-account">· {account}</span> : null}
+            {mismatched ? <span className="whatsapp-web-floating-warning">· different account</span> : null}
+          </span>
+        </span>
+        <div className="whatsapp-web-floating-tools" ref={setToolbarTarget} hidden={overlay.minimized} />
+        <div className="whatsapp-web-floating-controls">
+          {!overlay.minimized ? control('Open full page', <ExternalLink size={15} />, () => { props.onClose(); navigate('/whatsapp/web'); }) : null}
+          {!overlay.minimized ? control(restore ? 'Restore size' : 'Fit to screen', restore ? <Minimize2 size={15} /> : <Maximize2 size={15} />, toggleFit) : null}
+          {control(overlay.minimized ? 'Restore WhatsApp Web overlay' : 'Minimize WhatsApp Web overlay', overlay.minimized ? <ChevronUp size={16} /> : <Minus size={16} />, toggleMinimized)}
+          {control('Close WhatsApp Web overlay', <X size={16} />, props.onClose, 'close')}
+        </div>
+      </header>
       {!overlay.minimized ? (
         <div className="whatsapp-web-floating-body">
           <RemoteWhatsAppWeb
             surface="overlay"
             compact
+            toolbarTarget={toolbarTarget}
             whatsAppSessionId={props.selectedBot.whatsAppSessionId}
             defaultMode={props.status.settings.defaultMode}
             onStatus={props.onStatus}
@@ -222,9 +271,10 @@ function WhatsAppWebFloatingWindow(props: {
               startY: event.clientY,
               originWidth: overlay.width
             };
+            setMoving(true);
           }}
         >
-          <MoveDiagonal2 size={14} />
+          <MoveDiagonal2 size={13} />
         </button>
       ) : null}
     </section>
@@ -291,8 +341,9 @@ function normalizeOverlayFrameWidth(state: OverlayState, requestedFrameWidth: nu
   const frameWidth = clamp(Math.round(requestedFrameWidth), OVERLAY_MIN_FRAME_WIDTH, maxFrameWidth);
   const width = frameWidth + OVERLAY_CHROME_WIDTH;
   const height = Math.round(frameWidth / OVERLAY_FRAME_ASPECT) + OVERLAY_CHROME_HEIGHT;
-  const renderedHeight = state.minimized ? 48 : height;
-  const maxX = typeof window === 'undefined' ? state.x : Math.max(OVERLAY_MARGIN, window.innerWidth - width - OVERLAY_MARGIN);
+  const renderedHeight = state.minimized ? OVERLAY_MINIMIZED_HEIGHT : height;
+  const renderedWidth = state.minimized ? OVERLAY_MINIMIZED_WIDTH : width;
+  const maxX = typeof window === 'undefined' ? state.x : Math.max(OVERLAY_MARGIN, window.innerWidth - renderedWidth - OVERLAY_MARGIN);
   const maxY = typeof window === 'undefined' ? state.y : Math.max(OVERLAY_MARGIN, window.innerHeight - renderedHeight - OVERLAY_MARGIN);
   return {
     x: clamp(Math.round(state.x), OVERLAY_MARGIN, maxX),
