@@ -46,15 +46,41 @@ const STATUS_COPY: Record<WhatsAppWebStatus['state'], { label: string; tone: 'ok
   failed: { label: 'Failed', tone: 'error' }
 };
 
+/** Account workspace tab that hosts WhatsApp Web; the old page path redirects there. */
+const WHATSAPP_WEB_PAGE_ALIAS = '/platform/whatsapp-web';
+const ACCOUNTS_PAGE_PATH = '/platform/whatsapp-accounts-providers';
+/** The Chats page has its own composer in the bottom-right corner. */
+const CHATS_PAGE_PATH = '/whatsapp/archive';
+
+/**
+ * Where the floating launcher shows: everywhere except Chats when the overlay
+ * setting is on; only on the WhatsApp Web tab when it is off; always while the
+ * window is open. Phones hide it with CSS.
+ */
+export function whatsAppWebLauncherVisible(input: { pathname: string; search: string; overlayEnabled: boolean; open: boolean }): boolean {
+  if (input.open) return true;
+  const path = input.pathname.replace(/\/+$/, '');
+  if (path === CHATS_PAGE_PATH) return false;
+  const onWhatsAppWebTab = path === WHATSAPP_WEB_PAGE_ALIAS || (path === ACCOUNTS_PAGE_PATH && new URLSearchParams(input.search).get('tab') === 'web');
+  return input.overlayEnabled || onWhatsAppWebTab;
+}
+
+export function whatsAppWebPagePath(runtimeBindingId: string): string {
+  return `${WHATSAPP_WEB_PAGE_ALIAS}?${new URLSearchParams({ runtimeBindingId })}`;
+}
+
 export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtimeContext: RuntimeContextSelection }): ReactElement {
   const [status, setStatus] = useState<WhatsAppWebStatus | null>(null);
   const [open, setOpen] = useState(false);
   const location = useLocation();
   const selectedBot = selectedRuntimeBot(props.runtimeContext);
   const whatsAppSessionId = selectedBot?.whatsAppSessionId ?? '';
-  const onWhatsAppWebPage = location.pathname.replace(/\/+$/, '') === '/whatsapp/web';
-  const inConversation = location.pathname.replace(/\/+$/, '') === '/whatsapp/archive';
-  const launcherVisible = Boolean((!inConversation || open) && status && selectedBot && (status.settings.overlayEnabled || onWhatsAppWebPage || open));
+  const launcherVisible = Boolean(status && selectedBot && whatsAppWebLauncherVisible({
+    pathname: location.pathname,
+    search: location.search,
+    overlayEnabled: status.settings.overlayEnabled,
+    open
+  }));
 
   useEffect(() => {
     if (!whatsAppSessionId) {
@@ -240,7 +266,7 @@ function WhatsAppWebFloatingWindow(props: {
         </span>
         <div className="whatsapp-web-floating-tools" ref={setToolbarTarget} hidden={overlay.minimized} />
         <div className="whatsapp-web-floating-controls">
-          {!overlay.minimized ? control('Open full page', <ExternalLink size={15} />, () => { props.onClose(); navigate('/whatsapp/web'); }) : null}
+          {!overlay.minimized ? control('Open full page', <ExternalLink size={15} />, () => { props.onClose(); navigate(whatsAppWebPagePath(props.selectedBot.runtimeBindingId)); }) : null}
           {!overlay.minimized ? control(restore ? 'Restore size' : 'Fit to screen', restore ? <Minimize2 size={15} /> : <Maximize2 size={15} />, toggleFit) : null}
           {control(overlay.minimized ? 'Restore WhatsApp Web overlay' : 'Minimize WhatsApp Web overlay', overlay.minimized ? <ChevronUp size={16} /> : <Minus size={16} />, toggleMinimized)}
           {control('Close WhatsApp Web overlay', <X size={16} />, props.onClose, 'close')}
