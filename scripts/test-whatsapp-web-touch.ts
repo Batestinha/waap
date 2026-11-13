@@ -131,9 +131,12 @@ async function main() {
     await client.evaluate(() => { const f = (window as any).fixture; f.status.controllerViewerId = null; for (const stream of f.streams)
         stream.emit('status', f.status); });
     await client.waitForSelector('.whatsapp-web-frame-shell:not(.interactive)');
-    await idle();
-    await touch('touchEnd');
+    // React's passive cleanup can run after the frame has painted. Wait for
+    // cancellation itself, rather than assuming an idle HTTP sender implies it.
+    for (let i = 0; i < 100 && service.touch !== null; i++) await sleep(20);
     assert.equal(service.touch, null, 'losing control releases an active gesture');
+    await touch('touchEnd');
+    await idle();
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({ passed: true, released, coasted, peakRequests: peak, touchMoves: inputs.filter(i => i.type === 'move').length, tap: true, longPress: true, cancel: true, ime: true, noWorkspaceScroll: true }));
 }
