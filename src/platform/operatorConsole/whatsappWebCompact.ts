@@ -179,10 +179,14 @@ export const WHATSAPP_WEB_COMPACT_SOURCE = String.raw`
       }
       // Modal portals retain desktop widths/offsets independently of the panes.
       // Center their hosts and constrain the dialog itself to the viewport.
+      const contentPanes = [sidePane, mainPane, nav, ...[...tagged].filter(([, part]) => part === 'drawer').map(([node]) => node)];
       for (const dialog of document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"]')) {
-        if (dialog.contains(side) || dialog.contains(nav)) continue;
+        if (dialog.contains(side) || dialog.contains(main) || dialog.contains(nav)) continue;
+        // WhatsApp's inline pinned-message strip also has role="dialog".
+        // Only explicit modals/alerts inside content panes need modal sizing.
+        if (contentPanes.some(pane => pane.contains(dialog)) && !dialog.matches('[aria-modal="true"], [role="alertdialog"]')) continue;
         tag(dialog, 'dialog'); keep.add(dialog);
-        for (let host = dialog.parentElement; host && host !== document.body && host !== app && host !== panes && !host.contains(side); host = host.parentElement) {
+        for (let host = dialog.parentElement; host && host !== document.body && host !== app && host !== panes && !host.contains(side) && !host.contains(main) && !contentPanes.includes(host); host = host.parentElement) {
           if (host.matches('[role="dialog"], [role="alertdialog"], [aria-modal="true"]')) break;
           tag(host, 'dialog-host'); keep.add(host);
         }
@@ -199,7 +203,7 @@ export const WHATSAPP_WEB_COMPACT_SOURCE = String.raw`
       send('ready', Boolean(main));
     };
     const schedule = () => { if (!pending) pending = setTimeout(inspect, 120); };
-    new MutationObserver(schedule).observe(document.body, {subtree:true, childList:true, attributes:true, attributeFilter:['id','data-navbar-item-index','role']});
+    new MutationObserver(schedule).observe(document.body, {subtree:true, childList:true, attributes:true, attributeFilter:['id','data-navbar-item-index','role','aria-modal']});
     inspect();
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, {once:true}); else start();

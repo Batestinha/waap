@@ -66,6 +66,23 @@ async function main(): Promise<void> {
     assert.equal(health.at(-1)?.backAvailable,true);
     assert.equal((await bounds('[data-wabp-part="side"]')).visible,'hidden');
     assert.deepEqual(await bounds('[data-wabp-part="main"]'),{x:0,y:0,width:380,height:780,visible:'visible'});
+    assert.equal(await page.$eval('#main', element => element.hasAttribute('data-wabp-part')),false,'inline pinned-message dialog must not turn the conversation into a modal host');
+    assert.equal(await page.$eval('#pinned-message', element => element.hasAttribute('data-wabp-part')),false,'non-modal pinned-message dialog keeps its native layout');
+    assert.equal((await bounds('#pinned-message')).y,64,'pinned strip stays below the chat header');
+    assert.equal((await bounds('#pinned-message')).height,49);
+    assert.ok((await bounds('.messages')).height>300,'message history retains the conversation space');
+    assert.equal(await page.$eval('textarea', element => {
+      const rect=element.getBoundingClientRect();
+      return document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2)===element;
+    }),true,'pinned-message wrappers do not cover the composer');
+    await page.click('#chat-notice');
+    await page.waitForSelector('#main [data-wabp-part="dialog"]');
+    assert.equal(await page.$eval('#main', element => element.hasAttribute('data-wabp-part')),false,'a true nested modal must not restyle the conversation root');
+    assert.deepEqual(await bounds('[data-wabp-part="main"]'),{x:0,y:0,width:380,height:780,visible:'visible'});
+    const nestedDialog=await bounds('#main [data-wabp-part="dialog"]');
+    assert.ok(nestedDialog.x>=8 && nestedDialog.x+nestedDialog.width<=372 && nestedDialog.y>=0 && nestedDialog.y+nestedDialog.height<=780,'true nested modal still fits the viewport');
+    await page.click('#continue');
+    await page.waitForFunction(() => !document.querySelector('.modal-host'));
     await page.type('textarea','Synthetic café test');
     assert.equal(await page.$eval('textarea', element => (element as HTMLTextAreaElement).value),'Synthetic café test');
     await page.click('#info');
@@ -91,7 +108,7 @@ async function main(): Promise<void> {
     assert.equal(health.at(-1)?.state,'unavailable','lost anchors trigger the server fallback beacon');
     assert.ok(health.every(value=>Object.keys(value).sort().join(',')==='backAvailable,chatOpen,navAvailable,state'),'beacons contain no content');
     adapter.close();
-    console.log('PASS compact list, no phantom borders, uncropped modal and action, chat, composer, navigation, drawer, Escape, portrait/landscape, desktop, isolated world, and anchor-loss fallback');
+    console.log('PASS compact list, no phantom borders, uncropped portal and nested modals, inline pinned message, chat, composer, navigation, drawer, Escape, portrait/landscape, desktop, isolated world, and anchor-loss fallback');
   } finally { await browser.close(); rmSync(profile,{recursive:true,force:true}); }
 }
 void main().catch(error=>{console.error(error);process.exitCode=1;});
