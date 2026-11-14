@@ -40,3 +40,10 @@ compiled English/Portuguese catalog. Authentication and response validation
 remain in each application's adapter.
 
 SHA-256: `cb2d5c2280dfa4efb9335e8db77a55fd2e38daf2510fb81e8f4a7cf622b4f84f`.
+
+## Archive UI 0.1.16
+
+- Artifact: `topomare-archive-ui-0.1.16.dbde8ad002db.tgz`
+- SHA-256: `dbde8ad002dbd16603572145132e9da84f3982e02f92f9b21caa95c82b34b6e2`
+- Upstream: `Batestinha/topomare-platform` at `8a27460abb5b11ef87ccb2f3a6f594d89db9d22d`
+- Automatic row insertion preserves the current document and visible message; the new-message button only scrolls.

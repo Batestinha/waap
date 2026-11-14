@@ -73,7 +73,7 @@ const archiveViewPageSchema = z.union([
 ]);
 const archiveLocationSchema = z.object({ schemaVersion: z.literal(1), messageId: z.string(), cursor: z.string().nullable(), page: z.number().int().positive(), snapshot: z.string().datetime() });
 const archivePageLocationSchema = z.object({ schemaVersion: z.literal(1), cursor: z.string().nullable(), page: z.number().int().positive(), pageCount: z.number().int().positive(), snapshot: z.string().datetime() });
-const archiveUpdatePageSchema = z.object({ items: z.array(z.object({ searchDocumentId: z.string() })) });
+const archiveUpdatePageSchema = z.object({ items: z.array(z.object({ searchDocumentId: z.string(), timestamp: z.string().datetime() })) });
 
 export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: MessageMenuLoader; conversation?: { id: string; title: string; messageCount: number; lastMessageAt: string | null } }): ReactElement {
   const location = useLocation();
@@ -114,7 +114,7 @@ export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: Message
       try {
         if (op === 'messages') {
           const page = archiveUpdatePageSchema.parse(await api(withQueryParams('/api/v1/chat/archive/messages', params), signal ? { signal } : {}));
-          return Response.json({ items: page.items.map(item => ({ id: item.searchDocumentId })) });
+          return Response.json({ items: page.items.map(item => ({ id: item.searchDocumentId, sentAt: item.timestamp })) });
         }
         const path = op === 'chats' ? chatsPath : op === 'locate-message' ? locationPath : op === 'locate-page' ? pageLocationPath : viewPath;
         const payload = await api(withQueryParams(path, params), { ...(signal ? { signal } : {}) });

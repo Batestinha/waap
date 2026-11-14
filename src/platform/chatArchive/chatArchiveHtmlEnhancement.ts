@@ -47,13 +47,15 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
   const observer = typeof IntersectionObserver === 'function' ? new IntersectionObserver(records => {
     for (const record of records) if (record.isIntersecting) requestMedia(record.target);
   }, { rootMargin: '180px' }) : undefined;
-  const watchImages = () => {
-    for (const element of document.querySelectorAll('img[data-archive-media-id]')) {
+  const watchImages = (scope = document) => {
+    for (const element of scope.querySelectorAll('img[data-archive-media-id]')) {
       if (observer) observer.observe(element);
       else if (element.getClientRects().length) requestMedia(element);
     }
   };
-  for (const button of document.querySelectorAll('[data-archive-load-media]')) button.addEventListener('click', () => {
+  document.addEventListener('click', event => {
+    const button = event.target instanceof Element && event.target.closest('[data-archive-load-media]');
+    if (!button) return;
     const element = button.parentElement.querySelector('[data-archive-media-id]');
     if (element) { button.disabled = true; requestMedia(element); }
   });
@@ -306,9 +308,9 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
       positionCurrentView(true);
     });
   }
-  for (const control of document.querySelectorAll('[data-archive-host-action]')) {
-    if (!(control instanceof HTMLButtonElement)) continue;
-    control.addEventListener('click', () => {
+  document.addEventListener('click', event => {
+      const control = event.target instanceof Element && event.target.closest('[data-archive-host-action]');
+      if (!(control instanceof HTMLButtonElement)) return;
       if (!embedded || !hostedControls) return;
       const action = control.dataset.archiveHostAction;
       if (action === 'show-message' && control.dataset.archiveMessageId) {
@@ -319,8 +321,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
         window.parent.postMessage({ channel: 'topomare.archive', version: 1,
           type: 'download-media', mediaId: control.dataset.archiveMediaId }, '*');
       }
-    });
-  }
+  });
   const dismissMessageMenu = () => { if (embedded && hostedControls) window.parent.postMessage({channel:'topomare.archive',version:1,type:'dismiss-menu'}, '*'); };
   document.addEventListener('pointerdown', event => { if (!(event.target instanceof Element) || !event.target.closest('.message-menu-button')) dismissMessageMenu(); });
   document.addEventListener('keydown', event => { if (event.key === 'Escape') dismissMessageMenu(); });
@@ -328,9 +329,10 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     if (!embedded || !hostedControls || !entry.dataset.archiveMessageId) return;
     window.parent.postMessage({ channel:'topomare.archive', version:1, type:'message-menu', messageId:entry.dataset.archiveMessageId, copyText:entry.dataset.archiveCopyText, context:entry.dataset.archiveMenuContext ? JSON.parse(entry.dataset.archiveMenuContext) : undefined, x, y }, '*');
   }
-  for (const entry of document.querySelectorAll('.archive-timeline-entry[data-archive-message-id][data-archive-message-kind="message"]')) {
+  const enhanceEntries = items => { for (const entry of items) {
+    if (entry.dataset.archiveMessageKind !== 'message' || !entry.dataset.archiveMessageId) continue;
     const bubble = entry.querySelector('.message');
-    if (!(bubble instanceof HTMLElement)) continue;
+    if (!(bubble instanceof HTMLElement) || bubble.querySelector('.message-menu-button')) continue;
     const button = document.createElement('button'); button.type='button'; button.className='message-menu-button'; const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     for (const [name, value] of Object.entries({ viewBox:'0 0 24 24', width:'16', height:'16', 'aria-hidden':'true' })) icon.setAttribute(name, value);
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
@@ -340,7 +342,65 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     button.addEventListener('click', event => { const rect=button.getBoundingClientRect(); messageMenu(entry,rect.right,rect.bottom); event.stopPropagation(); });
     bubble.append(button);
     bubble.addEventListener('contextmenu', event => { if (!embedded || !hostedControls) return; event.preventDefault(); messageMenu(entry,event.clientX,event.clientY); });
-  }
+  } };
+  enhanceEntries(entries);
+  let liveDivider, latestLiveEntry, liveUnread = false;
+  let liveIndex = embedded ? entries.reduce((max, entry) => Math.max(max, Number(entry.dataset.archiveIndex) || 0), 0) : 0;
+  const entryKey = entry => entry.dataset.archiveMessageKind + ':' + entry.dataset.archiveMessageId;
+  const knownEntries = new Set(embedded ? entries.map(entryKey) : []);
+  const appendLive = message => {
+    const reply = (count, error) => window.parent.postMessage({ channel:'topomare.archive', version:1,
+      type:'live-appended', requestId:message.requestId, count, unread:liveUnread, ...(error ? {error} : {}) }, '*');
+    const container = pages[state.page - 1]?.querySelector('.archive-message-page-entries');
+    if (!Number.isSafeInteger(message.requestId) || typeof message.html !== 'string'
+      || message.html.length > 8 * 1024 * 1024 || !container || state.view !== 'messages') {
+      reply(0, 'Invalid live archive page'); return;
+    }
+    const parsed = new DOMParser().parseFromString(message.html, 'text/html');
+    const added = [];
+    for (const source of parsed.querySelectorAll('#archive-message-pages .archive-timeline-entry[data-archive-message-id]')) {
+      const key = entryKey(source);
+      if (source.dataset.archiveMessageId === message.previousHeadId || knownEntries.has(key)
+        || !Number.isFinite(Number(source.dataset.archiveTimestamp))) continue;
+      const entry = document.importNode(source, true);
+      // Only inert message markup crosses the frame bridge. The document's
+      // original CSP and enhancement script remain in force.
+      for (const node of entry.querySelectorAll('script, iframe, object, embed')) node.remove();
+      entry.dataset.archiveIndex = String(++liveIndex);
+      knownEntries.add(key); added.push(entry);
+    }
+    if (!added.length) { reply(0); return; }
+    const anchor = Array.from(container.querySelectorAll('.archive-timeline-entry')).find(entry => {
+      const box = entry.getBoundingClientRect(); return box.bottom > 0 && box.top < innerHeight;
+    });
+    const anchorTop = anchor?.getBoundingClientRect().top;
+    const scrollTop = window.scrollY;
+    const overflowAnchor = root.style.overflowAnchor;
+    root.style.overflowAnchor = 'none';
+    initialPositionPending = false;
+    const direction = state.start === 'newest' ? -1 : 1;
+    added.sort((a,b) => direction * (Number(a.dataset.archiveTimestamp) - Number(b.dataset.archiveTimestamp)
+      || Number(a.dataset.archiveIndex) - Number(b.dataset.archiveIndex)));
+    if (!liveDivider) {
+      liveDivider = document.createElement('div'); liveDivider.className = 'day archive-live-divider';
+      liveDivider.textContent = root.lang === 'pt-PT' ? 'Novas mensagens' : 'New messages';
+      if (direction < 0) container.prepend(liveDivider); else container.append(liveDivider);
+    }
+    const fragment = document.createDocumentFragment();
+    for (const entry of added) fragment.append(entry);
+    if (direction < 0) container.prepend(fragment); else container.append(fragment);
+    entries.push(...added);
+    enhanceEntries(added);
+    for (const entry of added) watchImages(entry);
+    latestLiveEntry = direction < 0 ? added[0] : added[added.length - 1];
+    liveUnread = true;
+    // Keep the same visible message at the same pixel, even when prepending.
+    // Existing nodes, selections, media playback and message focus survive.
+    if (anchor && anchorTop !== undefined) window.scrollBy(0, anchor.getBoundingClientRect().top - anchorTop);
+    else window.scrollTo(0, scrollTop);
+    requestAnimationFrame(() => { root.style.overflowAnchor = overflowAnchor; });
+    reply(added.length);
+  };
   window.addEventListener('hashchange', () => {
     initialPositionPending = false;
     state = stateFromHash();
@@ -356,6 +416,15 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
       root.classList.add('archive-hosted-controls');
       render();
       watchImages();
+      return;
+    }
+    if (hostedControls && message.type === 'append-live') { appendLive(message); return; }
+    if (hostedControls && message.type === 'jump-to-live') {
+      if (latestLiveEntry?.isConnected) {
+        initialPositionPending = false;
+        latestLiveEntry.scrollIntoView({ block: 'center' });
+        liveUnread = false;
+      }
       return;
     }
     if (hostedControls && message.type === 'focus-message' && typeof message.messageId === 'string') {
@@ -419,7 +488,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
   root.classList.add('archive-enhanced');
   state = stateFromHash();
   render();
-  if (embedded) window.parent.postMessage({ channel: 'topomare.archive', version: 1, type: 'ready' }, '*');
+  if (embedded) window.parent.postMessage({ channel: 'topomare.archive', version: 1, type: 'ready', liveUpdates: true }, '*');
   requestAnimationFrame(() => { if (initialPositionPending) positionCurrentView(false); });
   window.addEventListener('load', () => {
     if (initialPositionPending) positionCurrentView(false);
