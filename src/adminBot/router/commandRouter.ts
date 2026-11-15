@@ -29,8 +29,16 @@ interface CommandRegistration {
   dynamicAliasOwner?: string | undefined;
 }
 
+export interface AcceptedCommand {
+  message: NormalizedMessage;
+  actor: MessageActor;
+  command: ParsedCommand;
+  kind: 'command' | 'target-selection';
+}
+
 export class CommandRouter {
   private readonly handlers = new Map<string, CommandRegistration>();
+  private readonly acceptanceHandlers = new Set<(input: AcceptedCommand) => Promise<boolean | void>>();
   private registrationSequence = 0;
   constructor(
     private readonly guard: CommandGuard = new CommandGuard(),
@@ -39,6 +47,12 @@ export class CommandRouter {
     private readonly i18n: I18nService = new I18nService(),
     private readonly identityAddresses: IdentityAddressService = new IdentityAddressService()
   ) {}
+
+  /** Runs after recognition/authorization, before a handler or target-selection flow. */
+  onAccepted(handler: (input: AcceptedCommand) => Promise<boolean | void>): () => void {
+    this.acceptanceHandlers.add(handler);
+    return () => { this.acceptanceHandlers.delete(handler); };
+  }
 
   register(namespace: string, subcommand: string | '*', handler: CommandHandler): void;
   register(namespace: string, subcommand: string | '*', metadata: CommandMetadata, handler: CommandHandler): void;
@@ -200,6 +214,18 @@ export class CommandRouter {
       locale: scopedLocale.locale,
       t: scopedT
     };
+    if (decision.allowed || decision.privateManagedTargetSelection) {
+      throwIfAborted(context.signal);
+      for (const handler of this.acceptanceHandlers) {
+        const accepted = await handler({
+          message: actorContext.message, actor, command: routeCommand,
+          kind: decision.privateManagedTargetSelection ? 'target-selection' : 'command'
+        });
+        if (accepted === false) {
+          return { metadata: registration.metadata, handled: true, response: { kind: 'none' } };
+        }
+      }
+    }
     if (decision.privateManagedTargetSelection) {
       await this.auditCommand(registration, actorContext, effectiveScopeId, decision.groupId, 'deferred', 'private_managed_target_selection');
       return {

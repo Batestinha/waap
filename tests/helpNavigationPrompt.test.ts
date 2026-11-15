@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import { CommandRouter } from '../src/adminBot/router/commandRouter';
+import { parseCommand } from '../src/adminBot/router/commandParser';
 import { PollSelectionRule } from '@prisma/client';
 import {
   HelpNavigationPrompt,
@@ -35,10 +37,10 @@ describe('HelpNavigationPrompt', () => {
       privateManagedTargetId: 'scope-topo:topo@g.us'
     });
 
-    expect(fixture.cancelPromptBySubject).toHaveBeenCalledWith({
+    expect(fixture.listActiveStandalonePrompts).toHaveBeenCalledWith({
       purpose: HELP_NAVIGATION_PROMPT_PURPOSE,
-      subjectId: expect.any(String),
-      includeLocked: true
+      subjectType: expect.any(String),
+      identityId: 'identity:owner@c.us'
     });
     const prompt = fixture.promptChoice.mock.calls[0]?.[0];
     expect(prompt).toMatchObject({
@@ -171,7 +173,7 @@ describe('HelpNavigationPrompt', () => {
       t: translate
     });
 
-    expect(fixture.cancelPromptBySubject).toHaveBeenCalledTimes(2);
+    expect(fixture.cancelPromptBySubject).toHaveBeenCalledTimes(1);
     expect(fixture.promptChoice).toHaveBeenCalledTimes(2);
     expect(fixture.promptChoice.mock.calls[1]?.[0]).toMatchObject({
       presentation: 'text',
@@ -366,94 +368,128 @@ describe('HelpNavigationPrompt', () => {
     expect(fixture.promptChoice.mock.calls[1]?.[0]).toMatchObject({
       question: 'Fresh page'
     });
-    expect(fixture.cancelPromptBySubject).toHaveBeenLastCalledWith({
-      purpose: HELP_NAVIGATION_PROMPT_PURPOSE,
-      subjectId: prompt?.subjectId,
-      includeLocked: true
-    });
+    expect(fixture.cancelStandalonePromptIds).toHaveBeenCalledWith(expect.objectContaining({
+      ids: expect.arrayContaining(['locked-help-old'])
+    }));
   });
 
-  it('recancels after an already-started stale continuation finishes creating its prompt', async () => {
+  it('retires a menu whose delivery finishes after another command starts without cancelling its replacement', async () => {
     const fixture = flowEngineStub();
-    const staleCancellationEntered = deferred<void>();
-    const releaseStaleCancellation = deferred<void>();
-    fixture.cancelPromptBySubject.mockImplementation(async (input: {
-      purpose: string;
-      subjectId: string;
-      includeLocked?: boolean | undefined;
-    }) => {
-      if (!input.includeLocked) {
-        staleCancellationEntered.resolve();
-        await releaseStaleCancellation.promise;
-      }
-      return 0;
+    const entered = deferred<void>();
+    const release = deferred<void>();
+    fixture.promptChoice.mockImplementationOnce(async () => {
+      entered.resolve();
+      await release.promise;
+      return { flowPromptId: 'slow-menu', messageIds: ['slow-message'] };
     });
+    const navigation = new HelpNavigationPrompt(fixture.engine, vi.fn(), 'runtime-1', resolveStableIdentityById);
+    const initial = navigation.start(menu());
+    await entered.promise;
+    await navigation.acceptCommand({ message: message('/events create'), actor: actor() });
+    await navigation.start(menu({ id: 'replacement' }));
+    release.resolve();
+    await initial;
+    expect(fixture.cancelStandalonePromptIds).toHaveBeenLastCalledWith(expect.objectContaining({ ids: ['slow-menu'] }));
+    expect(fixture.activePrompts.size).toBe(1);
+  });
+
+  it.each(['stickers', 'events', 'core'])('retires help before an accepted %s command runs, even if it fails', async (namespace) => {
+    const fixture = flowEngineStub();
+    const navigation = new HelpNavigationPrompt(fixture.engine, vi.fn(), 'runtime-1', resolveStableIdentityById);
+    await navigation.start(menu());
+    const router = new CommandRouter({ authorize: async () => ({ allowed: true }) } as never);
+    router.onAccepted(input => navigation.acceptCommand(input));
+    const entered = deferred<void>();
+    const release = deferred<void>();
+    router.register(namespace, '*', async () => {
+      expect(fixture.activePrompts.size).toBe(0);
+      entered.resolve();
+      await release.promise;
+      throw new Error('command failed after handoff');
+    });
+    const running = route(router, `/${namespace} run`);
+    await entered.promise;
+    expect(fixture.activePrompts.size).toBe(0);
+    release.resolve();
+    await running;
+    expect(fixture.activePrompts.size).toBe(0);
+  });
+
+  it('keeps help available after unknown or denied commands and retires it before target selection', async () => {
+    const fixture = flowEngineStub();
+    const navigation = new HelpNavigationPrompt(fixture.engine, vi.fn(), 'runtime-1', resolveStableIdentityById);
+    await navigation.start(menu());
+    const authorize = vi.fn().mockResolvedValue({ allowed: false });
+    const router = new CommandRouter({ authorize } as never);
+    router.onAccepted(input => navigation.acceptCommand(input));
+    router.register('events', '*', vi.fn());
+    await route(router, '/unknown');
+    await route(router, '/events create');
+    expect(fixture.activePrompts.size).toBe(1);
+    authorize.mockResolvedValue({ allowed: false, privateManagedTargetSelection: { candidates: [] } });
+    expect((await route(router, '/events create')).privateManagedTargetSelection).toBeDefined();
+    expect(fixture.activePrompts.size).toBe(0);
+  });
+
+  it('fresh help replaces older navigation across scope and locale changes; a leaf ends navigation', async () => {
+    const fixture = flowEngineStub();
+    const navigation = new HelpNavigationPrompt(fixture.engine, vi.fn(), 'runtime-1', resolveStableIdentityById);
+    await navigation.start(menu());
+    await navigation.start({ ...menu({ id: 'new-locale' }), privateManagedTargetId: 'other-scope', t: () => 'Portuguese' });
+    expect(fixture.activePrompts.size).toBe(1);
+    const router = new CommandRouter({ authorize: async () => ({ allowed: true }) } as never);
+    router.onAccepted(input => navigation.acceptCommand(input));
+    router.register('help', '*', async () => ({ handled: true, text: 'Final command instructions' }));
+    await route(router, '/help events create');
+    expect(fixture.activePrompts.size).toBe(0);
+  });
+
+  it('keeps the next page when a parent selection retries after delivery but before acknowledgement', async () => {
+    const fixture = flowEngineStub();
     let navigation!: HelpNavigationPrompt;
-    const execute = vi.fn(async (input) => navigation.start({
-      message: input.message,
-      actor: input.actor,
-      page: {
-        question: 'Stale page',
-        choices: [
-          { label: 'Stale A', query: 'stale-a' },
-          { label: 'Stale B', query: 'stale-b' }
-        ]
-      },
-      t: translate
-    }));
+    let failOnce = true;
+    const execute = vi.fn(async (input) => {
+      await navigation.start({ ...menu(), message: input.message, actor: input.actor });
+      if (failOnce) { failOnce = false; throw new Error('interrupted after delivery'); }
+    });
     navigation = new HelpNavigationPrompt(fixture.engine, execute, 'runtime-1', resolveStableIdentityById);
-    const initialInput = {
-      message: message('/help'),
-      actor: actor(),
-      page: {
-        question: 'Initial page',
-        choices: [
-          { label: 'Assistant', query: 'assistant' },
-          { label: 'Events', query: 'events' }
-        ]
-      },
-      t: translate
-    };
-    await navigation.start(initialInput);
-    const prompt = fixture.promptChoice.mock.calls[0]?.[0];
+    await navigation.start(menu());
+    const prompt = fixture.promptChoice.mock.calls[0]![0];
     const lock: FlowPromptLock = {
-      flowPromptId: 'locked-help-overlap',
-      purpose: HELP_NAVIGATION_PROMPT_PURPOSE,
-      subjectType: prompt?.subjectType,
-      subjectId: prompt?.subjectId,
-      voterIdentityId: 'identity:owner@c.us',
-      voterWid: 'owner@c.us',
-      selectedOptions: [{ id: 'assistant', label: 'Assistant', number: 1 }],
-      selectionRule: PollSelectionRule.SINGLE
+      flowPromptId: 'help-prompt-1', purpose: HELP_NAVIGATION_PROMPT_PURPOSE,
+      subjectType: prompt.subjectType, subjectId: prompt.subjectId,
+      voterIdentityId: 'identity:owner@c.us', voterWid: 'owner@c.us',
+      selectedOptions: [{ id: 'events', label: 'Events', number: 1 }], selectionRule: PollSelectionRule.SINGLE
     };
     fixture.persistLock(lock);
-    const oldDispatch = fixture.promptHandler?.(lock, new MockTransportAdapter());
-    await staleCancellationEntered.promise;
-
-    const freshStart = navigation.start({
-      ...initialInput,
-      message: message('/help', { id: 'fresh-overlap-message' }),
-      page: {
-        question: 'Fresh page',
-        choices: [
-          { label: 'Fresh A', query: 'fresh-a' },
-          { label: 'Fresh B', query: 'fresh-b' }
-        ]
-      }
-    });
-    releaseStaleCancellation.resolve();
-    await oldDispatch;
-    await freshStart;
-
-    expect(fixture.promptChoice).toHaveBeenCalledTimes(3);
-    expect(fixture.promptChoice.mock.calls[1]?.[0]).toMatchObject({ question: 'Stale page' });
-    expect(fixture.promptChoice.mock.calls[2]?.[0]).toMatchObject({ question: 'Fresh page' });
-    expect(fixture.cancelPromptBySubject).toHaveBeenLastCalledWith({
-      purpose: HELP_NAVIGATION_PROMPT_PURPOSE,
-      subjectId: prompt?.subjectId,
-      includeLocked: true
-    });
+    await expect(fixture.promptHandler?.(lock, new MockTransportAdapter())).rejects.toThrow('interrupted');
+    // Recover using a new runtime-local handler, as on process restart.
+    navigation = new HelpNavigationPrompt(fixture.engine, execute, 'runtime-1', resolveStableIdentityById);
+    await fixture.promptHandler?.(lock, new MockTransportAdapter());
+    expect(fixture.promptChoice).toHaveBeenCalledTimes(2);
+    expect(fixture.activePrompts.size).toBe(1);
   });
+
+  it('does not resurrect a retired selection after a restart or delayed callback', async () => {
+    const fixture = flowEngineStub();
+    const execute = vi.fn();
+    const navigation = new HelpNavigationPrompt(fixture.engine, execute, 'runtime-1', resolveStableIdentityById);
+    await navigation.start(menu());
+    const prompt = fixture.promptChoice.mock.calls[0]![0];
+    const lock: FlowPromptLock = {
+      flowPromptId: 'help-prompt-1', purpose: HELP_NAVIGATION_PROMPT_PURPOSE,
+      subjectType: prompt.subjectType, subjectId: prompt.subjectId,
+      voterIdentityId: 'identity:owner@c.us', voterWid: 'owner@c.us',
+      selectedOptions: [{ id: 'events', label: 'Events', number: 1 }], selectionRule: PollSelectionRule.SINGLE
+    };
+    fixture.persistLock(lock);
+    await navigation.acceptCommand({ message: message('/events create'), actor: actor() });
+    new HelpNavigationPrompt(fixture.engine, execute, 'runtime-1', resolveStableIdentityById);
+    await fixture.promptHandler?.(lock, new MockTransportAdapter());
+    expect(execute).not.toHaveBeenCalled();
+    expect(fixture.activePrompts.size).toBe(0);
+  });
+
 });
 
 function flowEngineStub() {
@@ -461,9 +497,12 @@ function flowEngineStub() {
     lock: FlowPromptLock,
     transport: MockTransportAdapter
   ) => Promise<boolean | void> | boolean | void) | undefined;
-  const promptChoice = vi.fn().mockResolvedValue({
-    flowPromptId: 'help-prompt-1',
-    messageIds: ['help-message-1']
+  const activePrompts = new Map<string, any>();
+  let nextId = 0;
+  const promptChoice = vi.fn(async (input: any) => {
+    const id = `help-prompt-${++nextId}`;
+    activePrompts.set(id, input);
+    return { flowPromptId: id, messageIds: [`message-${id}`] };
   });
   const persistedLocks = new Map<string, FlowPromptLock>();
   const cancelPromptBySubject = vi.fn(async (input: {
@@ -480,10 +519,25 @@ function flowEngineStub() {
     }
     return 0;
   });
+  const listActiveStandalonePrompts = vi.fn(async (input: any) => {
+    const rows = new Map([...activePrompts].filter(([, prompt]) => prompt.purpose === input.purpose
+      && prompt.subjectType === input.subjectType && prompt.eligibleVoterIdentityIds.includes(input.identityId)));
+    for (const [id, lock] of persistedLocks) {
+      if (lock.purpose === input.purpose && lock.subjectType === input.subjectType && lock.voterIdentityId === input.identityId) rows.set(id, lock);
+    }
+    return [...rows].map(([id, prompt]) => ({ id, subjectId: prompt.subjectId }));
+  });
+  const cancelStandalonePromptIds = vi.fn(async (input: any) => {
+    for (const id of input.ids) { activePrompts.delete(id); persistedLocks.delete(id); }
+    return input.ids.length;
+  });
   const listOpenPromptIds = vi.fn().mockResolvedValue([]);
   const listLockedPromptLocks = vi.fn().mockResolvedValue([]);
   const getLockedPromptLock = vi.fn(async (flowPromptId: string) => persistedLocks.get(flowPromptId));
-  const acknowledgePromptLock = vi.fn(async (flowPromptId: string) => persistedLocks.delete(flowPromptId));
+  const acknowledgePromptLock = vi.fn(async (flowPromptId: string) => {
+    activePrompts.delete(flowPromptId);
+    return persistedLocks.delete(flowPromptId);
+  });
   const reconcilePrompt = vi.fn().mockResolvedValue([]);
   const dispatchPromptObservationResults = vi.fn().mockResolvedValue(undefined);
   const engine: Partial<FlowEngine> = {
@@ -492,6 +546,8 @@ function flowEngineStub() {
     }),
     promptChoice,
     cancelPromptBySubject,
+    listActiveStandalonePrompts,
+    cancelStandalonePromptIds,
     listOpenPromptIds,
     listLockedPromptLocks,
     getLockedPromptLock,
@@ -505,8 +561,11 @@ function flowEngineStub() {
   };
   return {
     engine: engine as FlowEngine,
+    activePrompts,
     promptChoice,
     cancelPromptBySubject,
+    listActiveStandalonePrompts,
+    cancelStandalonePromptIds,
     listOpenPromptIds,
     listLockedPromptLocks,
     getLockedPromptLock,
@@ -561,4 +620,13 @@ function deferred<T>() {
     reject = rejectPromise;
   });
   return { promise, resolve, reject };
+}
+
+function menu(overrides: Partial<NormalizedMessage> = {}) {
+  return { message: message('/help', overrides), actor: actor(),
+    page: { question: 'Help', choices: [{ label: 'Events', query: 'events' }, { label: 'Stickers', query: 'stickers' }] }, t: translate };
+}
+
+function route(router: CommandRouter, body: string) {
+  return router.route({ message: message(body), actor: actor(), command: parseCommand(body)!, transport: new MockTransportAdapter() });
 }

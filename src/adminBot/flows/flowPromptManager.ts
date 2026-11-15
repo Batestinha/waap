@@ -3,6 +3,7 @@ import type { TemplateMessageMentions } from '../../../packages/plugin-sdk/src/t
 import type { FlowPromptOptionInput, FlowPromptOption, FlowPromptFreeTextOptionInput, FlowPromptPromptInput, FlowPromptPromptResult, FlowPromptExpirationResult, FlowPromptLock, FlowPromptObservationResult } from '../../../packages/plugin-sdk/src/flow-prompts';
 export type { FlowPromptOptionInput, FlowPromptOption, FlowPromptFreeTextOptionInput, FlowPromptPromptInput, FlowPromptPromptResult, FlowPromptExpirationResult, FlowPromptLock, FlowPromptObservationResult } from '../../../packages/plugin-sdk/src/flow-prompts';
 import { randomUUID } from 'node:crypto';
+import { silentlyExpires } from './promptLifecyclePolicy';
 import { workflowDigest } from '../../platform/workflows/contracts';
 import { ASSISTANT_FLOW_OWNER, assistantFlowOwner, sameAssistantFlowOwner, type AssistantFlowInput, type AssistantFlowOwner } from './assistantFlow';
 import {
@@ -622,6 +623,34 @@ export class FlowPromptManager {
     return result.count;
   }
 
+  /** Snapshot IDs before retiring navigation, so a late cancellation cannot close its replacement. */
+  async listActiveStandalonePrompts(input: { purpose: string; subjectType: string; identityId: string }): Promise<Array<{ id: string; subjectId: string | null }>> {
+    if (!promptSubjectBelongsToRuntime(input.subjectType, this.runtimeBindingId)) return [];
+    return this.db.flowPrompt.findMany({
+      where: {
+        purpose: input.purpose,
+        subjectType: input.subjectType,
+        flowSessionId: null,
+        eligibleVoterIdentityIdsJson: { array_contains: [input.identityId] },
+        status: { in: [FlowPromptStatus.PENDING_DELIVERY, FlowPromptStatus.OPEN, FlowPromptStatus.LOCKED] }
+      },
+      select: { id: true, subjectId: true }
+    });
+  }
+
+  async cancelStandalonePromptIds(input: { purpose: string; subjectType: string; ids: string[] }): Promise<number> {
+    if (!input.ids.length || !promptSubjectBelongsToRuntime(input.subjectType, this.runtimeBindingId)) return 0;
+    const result = await this.db.flowPrompt.updateMany({
+      where: {
+        id: { in: input.ids }, purpose: input.purpose, subjectType: input.subjectType,
+        flowSessionId: null,
+        status: { in: [FlowPromptStatus.PENDING_DELIVERY, FlowPromptStatus.OPEN, FlowPromptStatus.LOCKED] }
+      },
+      data: { status: FlowPromptStatus.CANCELLED }
+    });
+    return result.count;
+  }
+
   /**
    * Cancels the open menus that are not part of a flow (help navigation,
    * confirmations) addressed to this actor in this chat, so `/cancel` frees the
@@ -728,7 +757,9 @@ export class FlowPromptManager {
     if (flowPrompt.status !== FlowPromptStatus.EXPIRED) {
       return { status: 'inactive', flowPromptId };
     }
-    if (flowPrompt.expirationNoticeSentAt || !flowPrompt.expirationNoticeText) {
+    // Apply the policy at dispatch time too: old menus and queued jobs may still
+    // contain the former generic workflow-expired text after an upgrade.
+    if (silentlyExpires(flowPrompt.purpose) || flowPrompt.expirationNoticeSentAt || !flowPrompt.expirationNoticeText) {
       return {
         status: 'expired',
         flowPromptId,
@@ -1386,7 +1417,7 @@ function resolvedExpirationNoticeText(
   input: NormalizedFlowPromptPromptInput,
   fallbackT: TranslateFn
 ): string | undefined {
-  if (!input.expiresAt || input.flowSessionId || input.expirationNoticeText === false) {
+  if (!input.expiresAt || input.flowSessionId || input.expirationNoticeText === false || silentlyExpires(input.purpose)) {
     return undefined;
   }
   return nonBlankExactText(

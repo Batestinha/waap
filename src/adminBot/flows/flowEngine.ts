@@ -986,6 +986,14 @@ export class FlowEngine {
     return this.prompts.cancelBySubject(input);
   }
 
+  listActiveStandalonePrompts(input: { purpose: string; subjectType: string; identityId: string }): Promise<Array<{ id: string; subjectId: string | null }>> {
+    return this.prompts.listActiveStandalonePrompts(input);
+  }
+
+  cancelStandalonePromptIds(input: { purpose: string; subjectType: string; ids: string[] }): Promise<number> {
+    return this.prompts.cancelStandalonePromptIds(input);
+  }
+
   /** Open menus outside any flow (help navigation, confirmations) that `/cancel` should close. */
   cancelOpenStandalonePrompts(input: { chatId: string; voterWid: string; fromMe?: boolean | undefined }): Promise<number> {
     return this.prompts.cancelOpenStandalonePrompts(input);
