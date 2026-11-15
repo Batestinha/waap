@@ -1776,6 +1776,49 @@ describe('PluginActionExecutor', () => {
     expect(audit.record).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.failed' }));
   });
 
+  it.each([false, true])('waits for a pinned private introduction before packs and follow-up jobs (failure=%s)', async (fail) => {
+    const transport = new MockTransportAdapter();
+    const queue = { add: vi.fn().mockResolvedValue(undefined) };
+    const outbox = { enqueue: vi.fn().mockResolvedValue(undefined) };
+    const executor = executorFor({ transport, audit: auditMock(), queue, outbox });
+    let release!: () => void;
+    let entered!: () => void;
+    const ready = new Promise<void>(resolve => { entered = resolve; });
+    const blocked = new Promise<void>(resolve => { release = resolve; });
+    vi.spyOn(transport, 'sendText').mockImplementation(async () => {
+      entered();
+      await blocked;
+      if (fail) throw new Error('announcement failed');
+      return { messageId: 'introduction' };
+    });
+    const sendPack = vi.spyOn(transport, 'sendStickerPack');
+    const delivery = executor.executeMany({
+      ...baseInput([], ['deliver']),
+      actions: [
+        { type: 'message.sendText', chatId: 'subscriber@c.us', requiredRemoteChatId: 'subscriber@c.us',
+          abortBatchOnFailure: true, text: 'Sending 114 stickers in 2 packs.' },
+        { type: 'message.sendStickerPack', chatId: 'subscriber@c.us', abortBatchOnFailure: true,
+          pack: { id: 'delivery-1', name: 'Stickers (1/2)', stickers: [{ file: { filename: 'a.webp', mimeType: 'image/webp', buffer: Buffer.from('webp') } }] } },
+        { type: 'plugin.enqueueJob', pluginId: 'test.plugin', jobName: 'deliver', runAt: new Date(), payload: {} }
+      ]
+    });
+    await ready;
+    expect(outbox.enqueue).not.toHaveBeenCalled();
+    expect(sendPack).not.toHaveBeenCalled();
+    expect(queue.add).not.toHaveBeenCalled();
+    release();
+    if (fail) {
+      await expect(delivery).rejects.toThrow('announcement failed');
+      expect(sendPack).not.toHaveBeenCalled();
+      expect(queue.add).not.toHaveBeenCalled();
+    } else {
+      await delivery;
+      expect(sendPack).toHaveBeenCalledOnce();
+      expect(queue.add).toHaveBeenCalledOnce();
+      expect(sendPack.mock.invocationCallOrder[0]).toBeLessThan(queue.add.mock.invocationCallOrder[0]!);
+    }
+  });
+
   it('validates declared plugin job names', async () => {
     const queue = { add: vi.fn().mockResolvedValue(undefined) };
     const audit = auditMock();

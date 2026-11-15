@@ -309,6 +309,49 @@ describe('FlowPromptManager', () => {
     ))).toHaveLength(1);
   });
 
+  it('retires only the snapshotted help prompts for this runtime and identity', async () => {
+    const fixture = createFlowPromptFixture(undefined, 'runtime-1');
+    const subjectType = runtimeBoundPromptSubjectType({ runtimeBindingId: 'runtime-1', subjectType: 'HelpNavigation', reconciliation: 'local' });
+    const otherRuntime = runtimeBoundPromptSubjectType({ runtimeBindingId: 'runtime-2', subjectType: 'HelpNavigation', reconciliation: 'local' });
+    const base = { purpose: 'core.help.navigation', subjectType, subjectId: 'legacy-subject', flowSessionId: null,
+      eligibleVoterIdentityIdsJson: ['alice'], status: FlowPromptStatus.OPEN };
+    fixture.flowPrompts.push(
+      { ...base, id: 'old-help' },
+      { ...base, id: 'locked-help', status: FlowPromptStatus.LOCKED },
+      { ...base, id: 'other-identity', eligibleVoterIdentityIdsJson: ['bob'] },
+      { ...base, id: 'other-runtime', subjectType: otherRuntime },
+      { ...base, id: 'confirmation', purpose: 'events.confirm' },
+      { ...base, id: 'actual-flow', flowSessionId: 'flow-session-1' }
+    );
+    const snapshot = await fixture.manager.listActiveStandalonePrompts({ purpose: base.purpose, subjectType, identityId: 'alice' });
+    expect(snapshot.map(prompt => prompt.id)).toEqual(['old-help', 'locked-help']);
+    fixture.flowPrompts.push({ ...base, id: 'replacement-help' });
+    await fixture.manager.cancelStandalonePromptIds({ purpose: base.purpose, subjectType, ids: snapshot.map(prompt => prompt.id) });
+    expect(fixture.flowPrompts.filter(prompt => prompt.status === FlowPromptStatus.CANCELLED).map(prompt => prompt.id))
+      .toEqual(['old-help', 'locked-help']);
+    expect(await fixture.manager.listActiveStandalonePrompts({ purpose: base.purpose, subjectType: otherRuntime, identityId: 'alice' })).toEqual([]);
+  });
+
+  it.each([false, true])('expires help silently, including legacy persisted notices (%s)', async (legacy) => {
+    const fixture = createFlowPromptFixture();
+    const transport = new MockTransportAdapter();
+    const expiresAt = new Date(Date.now() + 60_000);
+    const prompt = await fixture.manager.prompt({
+      purpose: 'core.help.navigation', question: 'Help', options: numberedOptions(2),
+      recipientWids: ['owner@c.us'], eligibleVoterIdentityIds: ['identity:owner@c.us'], expiresAt,
+      t: () => 'O fluxo expirou.'
+    }, transport);
+    expect(fixture.flowPrompts[0].expirationNoticeText).toBeNull();
+    if (legacy) fixture.flowPrompts[0].expirationNoticeText = 'O fluxo expirou.';
+    const sent = transport.sentMessages.length;
+    for (let retry = 0; retry < 2; retry++) {
+      await expect(fixture.manager.expireIfDue(prompt.flowPromptId, transport, expiresAt))
+        .resolves.toEqual({ status: 'expired', flowPromptId: prompt.flowPromptId, noticeSent: false });
+    }
+    expect(fixture.flowPrompts[0].status).toBe(FlowPromptStatus.EXPIRED);
+    expect(transport.sentMessages).toHaveLength(sent);
+  });
+
   it('leaves session-owned prompt expiry to its FlowSession', async () => {
     const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter();
@@ -2618,7 +2661,10 @@ function createFlowPromptFixture(
             && (!flowSessionFilter.status || owningSession.status === flowSessionFilter.status)
             && (!flowSessionFilter.runtimeBindingId || owningSession.runtimeBindingId === flowSessionFilter.runtimeBindingId)
           );
-          return (!where.id || row.id === where.id) && statusMatches && routeMatches && completedMatches && noticeSentMatches && expiresAtMatches && relationMatches && flowSessionMatches;
+          const scopeMatches = (!where.purpose || row.purpose === where.purpose)
+            && (!where.subjectType || row.subjectType === where.subjectType)
+            && (where.flowSessionId !== null || row.flowSessionId == null);
+          return (!where.id || (where.id.in ? where.id.in.includes(row.id) : row.id === where.id)) && scopeMatches && statusMatches && routeMatches && completedMatches && noticeSentMatches && expiresAtMatches && relationMatches && flowSessionMatches;
         });
         for (const row of rows) {
           Object.assign(row, args.data);
@@ -2661,7 +2707,9 @@ function createFlowPromptFixture(
             return (
               (!where.purpose || row.purpose === where.purpose) &&
               (!where.subjectType || row.subjectType === where.subjectType) &&
-              (!where.status || row.status === where.status)
+              (!where.status || (where.status.in ? where.status.in.includes(row.status) : row.status === where.status)) &&
+              (where.flowSessionId !== null || row.flowSessionId == null) &&
+              (!where.eligibleVoterIdentityIdsJson?.array_contains || where.eligibleVoterIdentityIdsJson.array_contains.every((id: string) => row.eligibleVoterIdentityIdsJson.includes(id)))
             );
           })
           .sort((left, right) => {
