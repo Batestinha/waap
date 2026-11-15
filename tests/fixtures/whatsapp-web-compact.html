@@ -13,6 +13,7 @@
   #pane-side { overflow:auto;flex:1;min-height:0 } #pane-side button { display:block;width:100%;height:84px;text-align:left;border-radius:0;border-width:0 0 1px;background:#111b21 }
   #pane-side small { display:block;color:#aebac1;margin-top:5px }
   .conversation { flex:1;background:#0b141a;min-width:400px } #main { height:100%;display:flex;flex-direction:column }
+  .pinned-host { display:block;flex:none;background:#202c33 } #pinned-message { height:49px } #pinned-message button { width:100%;height:49px;padding:8px;text-align:left }
   .messages { flex:1;overflow:auto;padding:20px } .bubble { background:#005c4b;margin:10px 0 18px 20px;padding:12px;border-radius:10px;line-height:1.5 }
   footer { padding:12px;display:flex;gap:8px;background:#202c33 } textarea { width:100%;resize:none }
   .drawer { width:0;overflow:hidden;background:#111b21 } .drawer.open { width:340px }
@@ -31,14 +32,16 @@
 </div></div></div>
 <script>
   const pane = document.querySelector('.conversation'), drawer = document.querySelector('.drawer');
-  document.querySelector('#show-notice').onclick=()=>{
+  function showNotice(parent){
     const host=document.createElement('div');host.className='modal-host';
     host.innerHTML='<div class="notice" role="dialog" aria-modal="true" aria-label="Update notice"><div class="notice-content"><h1>What’s new</h1><p>Voice and video calls are now available.</p><p>This synthetic update dialog uses the same fixed desktop geometry that previously cropped its right edge on phones.</p><button id="continue">Continue</button></div></div>';
-    document.querySelector('#layout').append(host);host.querySelector('#continue').onclick=()=>host.remove();
-  };
+    parent.append(host);host.querySelector('#continue').onclick=()=>host.remove();
+  }
+  document.querySelector('#show-notice').onclick=()=>showNotice(document.querySelector('#layout'));
   for (let n=0;n<20;n++) { const row=document.createElement('button');row.textContent='Example conversation '+(n+1);document.querySelector('#pane-side').append(row); }
   document.querySelector('#open-chat').onclick = () => {
-    pane.innerHTML='<div id="main"><header><h1>Weekend walk</h1><button id="info">Info</button></header><div class="messages"><div class="bubble">Meet at the station at 10:00?<br>This is synthetic test content.</div><div class="bubble">Yes, see you there.</div></div><footer><textarea aria-label="Message" placeholder="Type a message"></textarea><button id="send">Send</button></footer></div>';
+    pane.innerHTML='<div id="main"><header><h1>Weekend walk</h1><button id="chat-notice">Notice</button><button id="info">Info</button></header><span class="pinned-host"><div id="pinned-message" role="dialog" aria-label="Pinned message"><button>📌 Meeting point: the station</button></div></span><div class="messages"><div class="bubble">Meet at the station at 10:00?<br>This is synthetic test content.</div><div class="bubble">Yes, see you there.</div></div><footer><textarea aria-label="Message" placeholder="Type a message"></textarea><button id="send">Send</button></footer></div>';
+    document.querySelector('#chat-notice').onclick=()=>showNotice(document.querySelector('#main'));
     document.querySelector('#info').onclick=()=>{drawer.classList.add('open');drawer.innerHTML='<header><h1>Contact info</h1><button id="close-info">Close</button></header><p>Example contact</p>';document.querySelector('#close-info').onclick=closeDrawer;};
     document.querySelector('#send').onclick=()=>{document.body.dataset.sent=document.querySelector('textarea').value;};
   };
