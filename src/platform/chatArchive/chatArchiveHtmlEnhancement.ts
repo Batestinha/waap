@@ -345,6 +345,37 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
   } };
   enhanceEntries(entries);
   let liveDivider, latestLiveEntry, liveUnread = false;
+  let liveReadObserver, latestLiveVisible = false;
+  const stopWatchingLiveRead = () => {
+    liveReadObserver?.disconnect(); liveReadObserver = undefined;
+    window.removeEventListener('resize', watchLiveRead);
+    document.removeEventListener('visibilitychange', markLiveRead);
+  };
+  const markLiveRead = () => {
+    if (!liveUnread || !latestLiveVisible || document.hidden || state.view !== 'messages') return;
+    liveUnread = false;
+    stopWatchingLiveRead();
+    window.parent.postMessage({ channel:'topomare.archive', version:1, type:'live-read' }, '*');
+  };
+  const watchLiveRead = () => {
+    liveReadObserver?.disconnect(); latestLiveVisible = false;
+    if (!liveUnread || !latestLiveEntry || typeof IntersectionObserver === 'undefined') return;
+    const target = latestLiveEntry;
+    // A short message must be at least half visible; long messages need half
+    // the viewport. Observe only the newest arrival, including parent clipping.
+    const threshold = Math.min(0.5, innerHeight / (2 * Math.max(1, target.getBoundingClientRect().height)));
+    const observer = new IntersectionObserver(changes => {
+      if (liveReadObserver !== observer || latestLiveEntry !== target) return;
+      const entry = changes.find(change => change.target === target);
+      if (!entry) return;
+      latestLiveVisible = entry.isIntersecting && entry.intersectionRatio + 0.0001 >= threshold;
+      markLiveRead();
+    }, { threshold });
+    liveReadObserver = observer;
+    observer.observe(target);
+    window.addEventListener('resize', watchLiveRead);
+    document.addEventListener('visibilitychange', markLiveRead);
+  };
   let liveIndex = embedded ? entries.reduce((max, entry) => Math.max(max, Number(entry.dataset.archiveIndex) || 0), 0) : 0;
   const entryKey = entry => entry.dataset.archiveMessageKind + ':' + entry.dataset.archiveMessageId;
   const knownEntries = new Set(embedded ? entries.map(entryKey) : []);
@@ -400,6 +431,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     else window.scrollTo(0, scrollTop);
     requestAnimationFrame(() => { root.style.overflowAnchor = overflowAnchor; });
     reply(added.length);
+    watchLiveRead();
   };
   window.addEventListener('hashchange', () => {
     initialPositionPending = false;
@@ -423,7 +455,6 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
       if (latestLiveEntry?.isConnected) {
         initialPositionPending = false;
         latestLiveEntry.scrollIntoView({ block: 'center' });
-        liveUnread = false;
       }
       return;
     }

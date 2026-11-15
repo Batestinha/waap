@@ -23,10 +23,10 @@ provenance entry, dependency path, and contract tests.
 
 ## Shared archive browser
 
-Current: `topomare-archive-ui-0.1.15.7b8b2acafd25.tgz`, built from Platform
-`a718199cf02d5395e10356482f7a408729bedd79` (quiet new-message indicators).
+Current: `topomare-archive-ui-0.1.17.0804ce2b6f10.tgz`, built from Platform
+`b62936d8a86f29aaf330bfda5c955b11971f46e3` (clear new-message indicators when read).
 
-SHA-256: `7b8b2acafd25ebfe4bed6708bc385df150574f621dd5d246d8bfd59add16e8f3`.
+SHA-256: `0804ce2b6f108e003f9ef4ff82758facfe8ae42f85471028f05964e066b76f91`.
 The shared reader supplies message previews, cached conversation photos, and
 persisted pointer/keyboard resizing as well as community and retired nesting.
 
@@ -47,3 +47,10 @@ SHA-256: `cb2d5c2280dfa4efb9335e8db77a55fd2e38daf2510fb81e8f4a7cf622b4f84f`.
 - SHA-256: `dbde8ad002dbd16603572145132e9da84f3982e02f92f9b21caa95c82b34b6e2`
 - Upstream: `Batestinha/topomare-platform` at `8a27460abb5b11ef87ccb2f3a6f594d89db9d22d`
 - Automatic row insertion preserves the current document and visible message; the new-message button only scrolls.
+
+## Archive UI 0.1.17
+
+- Artifact: `topomare-archive-ui-0.1.17.0804ce2b6f10.tgz`
+- SHA-256: `0804ce2b6f108e003f9ef4ff82758facfe8ae42f85471028f05964e066b76f91`
+- Upstream: `Batestinha/topomare-platform` at `b62936d8a86f29aaf330bfda5c955b11971f46e3`
+- The arrival indicator clears when the newest message becomes visible in an active reader, whether reached by scrolling or the jump control. No additional requests are made.

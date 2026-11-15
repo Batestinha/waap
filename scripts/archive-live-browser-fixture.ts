@@ -11,6 +11,8 @@ const fixture = {
   initial:html(initial),
   update:html(row('one',0,'2026-11-14T00:00:19.000Z','Retained message 19')+row('two',1,'2026-11-14T00:01:00.000Z','Automatically arrived message')),
   continuation:html(row('three',0,'2026-11-14T00:01:01.000Z','Second automatic arrival')),
+  arrival:html(row('four',0,'2026-11-14T00:02:00.000Z','Another unread arrival')),
+  longArrival:html(row('four',0,'2026-11-14T00:02:00.000Z','A message taller than the viewport').replace('class="archive-timeline-entry"','class="archive-timeline-entry" style="min-height:1500px"')),
 };
 if (!process.argv[2]) throw new Error('Expected an output JSON path');
 writeFileSync(process.argv[2],JSON.stringify(fixture));
