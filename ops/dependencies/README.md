@@ -1,5 +1,17 @@
 # Upstream dependencies with maintained patches
 
+`whatsapp-web.js` 1.34.7 retains its npm integrity and receives the identifier
+compatibility fix from upstream [PR #201832](https://github.com/wwebjs/whatsapp-web.js/pull/201832),
+merged on 2026-09-26. Current WhatsApp Web message keys expose `$1` where the
+published package expects `_serialized`; without the fallback, even reading a
+group with messages fails with an IndexedDB missing-key error. The patch keeps
+legacy identifiers working and normalizes IDs at the page and Node boundaries.
+It omits the unrelated declaration formatting and a Contact method hunk absent
+from the npm baseline. The downloaded upstream diff SHA-256 was
+`cb84d5fc7088b707bbb274adfa1aa3bf602db7fc5b2420d4428a63f539e5abf2`.
+`npm run deps:verify:whatsapp-web` exercises both identifier formats and missing
+last-message keys against the installed package, offline, during postinstall.
+
 WABP installs `@whiskeysockets/baileys` from npm with its registry integrity in
 `package-lock.json`. `npm ci` applies the checked-in `patch-package` patch and
 runs offline regression checks. The Dockerfile copies both inputs before the

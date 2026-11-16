@@ -32,6 +32,11 @@ USER 0:0
 WORKDIR /app
 COPY package-lock.json /tmp/candidate-package-lock.json
 RUN cmp package-lock.json /tmp/candidate-package-lock.json
+COPY package.json ./
+COPY patches patches
+COPY ops/dependencies ops/dependencies
+RUN node node_modules/patch-package/index.js --error-on-fail \
+  && node --test ops/dependencies/whatsapp-web-regression.test.mjs
 COPY src src
 COPY tests tests
 COPY tsconfig.json tsconfig.build.json tsconfig.operator-console.json vite.operator-console.config.ts vitest.config.ts ./
@@ -52,6 +57,10 @@ ARG WABP_SOURCE_COMMIT
 ARG WABP_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${WABP_SOURCE_COMMIT} de.topomare.source.tree=${WABP_SOURCE_TREE}
 COPY src /app/src
+COPY package.json /app/package.json
+COPY patches /app/patches
+COPY ops/dependencies /app/ops/dependencies
+COPY --from=compiler /app/node_modules/whatsapp-web.js /app/node_modules/whatsapp-web.js
 COPY docker-compose.yml docker-compose.production.yml docker-compose.topomare-mfa.yml .env.docker.example /app/
 COPY ops/release/image_manifest.py /app/ops/release/image_manifest.py
 COPY docs/docker.md /app/docs/docker.md
