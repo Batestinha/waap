@@ -37,7 +37,7 @@ jobs:
       - name: Install upstream dependencies, apply patches, and verify pairing behavior
         run: npm ci
       - run: npm run prisma:generate
-      - run: npm run plugin-sdk:build
-      - run: npm run typecheck
+      - name: Build WABP backend, plugin SDK, and operator console
+        run: npm run build
       - name: Check WABP Baileys adapters
         run: ./node_modules/.bin/vitest run tests/wa/baileysAdapter.test.ts tests/wa/baileysCommunityCandidateCreate.test.ts tests/wa/baileysCommunityLinks.test.ts tests/wa/baileysCommunitySuggestions.test.ts tests/wa/baileysTrustedContactToken.test.ts --maxWorkers=2
