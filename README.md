@@ -119,6 +119,8 @@ This governor reduces bot-generated bursts; it cannot guarantee zero 429 respons
 
 One provider-specific visibility limit remains: the upstream Baileys generic `groupCreate` API does not expose participant-row status attributes after parsing its create response. The platform still paces that operation and handles top-level structured throttles, but it cannot open cooldown from a participant-only 429 that Baileys did not return. Community-subgroup candidate creation uses the platform's strict response boundary and does preserve those rows.
 
+For repeatable real-phone linking tests over ADB, use the [phone UI test driver](docs/phone-ui-testing.md). It verifies the selected phone and WhatsApp account before entering the linked-device flow and supports private pairing-code input from the browser test context.
+
 The operator console also includes a plain `https://web.whatsapp.com` browser surface under WhatsApp > WhatsApp Web. It is separate from the bot transport stack and starts Chromium lazily only when the page or optional floating overlay requests it. The floating overlay is enabled by default and can be set to view-only, interactive, or locked mode from that page. Messages sent through this browser are ordinary WhatsApp Web actions and bypass bot plugin governance, bot rate limits, and command auditing.
 
 Production allows up to 2 GiB RAM and 2 CPU cores for the console backend and this Chromium browser, with up to 512 MiB additional swap. Size the enclosing host service budget for the console plus the bot, PostgreSQL, and Redis; a smaller parent limit still constrains the browser. Browser crashes clear the displayed frame and report a failed session. Close and reopen the page or overlay to retry with the saved WhatsApp profile.
