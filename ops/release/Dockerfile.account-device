@@ -38,6 +38,7 @@ COPY ops/dependencies ops/dependencies
 RUN node node_modules/patch-package/index.js --error-on-fail \
   && node --test ops/dependencies/whatsapp-web-regression.test.mjs
 COPY src src
+COPY packages/plugin-sdk/src packages/plugin-sdk/src
 COPY tests tests
 COPY tsconfig.json tsconfig.build.json tsconfig.operator-console.json vite.operator-console.config.ts vitest.config.ts ./
 COPY docker-compose*.yml ./
@@ -49,7 +50,7 @@ RUN NODE_OPTIONS=--max-old-space-size=3072 node node_modules/typescript/bin/tsc 
   && NODE_OPTIONS=--max-old-space-size=2048 node node_modules/vite/bin/vite.js build --config vite.operator-console.config.ts
 RUN node --test scripts/tests/account-compose.test.mjs scripts/tests/whatsapp-web-keyboard.test.mjs scripts/tests/chromium-environment.test.mjs
 COPY --from=whatsmeow-daemon /out/wabp-whatsmeow-daemon /tmp/qualified-whatsmeow-daemon
-RUN BOT_ENV_FILE=/dev/null NODE_ENV=test DATABASE_URL=postgresql://test:test@127.0.0.1:1/test REDIS_URL=redis://127.0.0.1:1 SECRET_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef NODE_OPTIONS=--max-old-space-size=2048 node node_modules/vitest/vitest.mjs run --maxWorkers=1 --minWorkers=1 tests/operatorConsoleLib.test.ts tests/operatorConsoleWhatsAppWebSessionService.test.ts tests/whatsappWebTouch.test.ts tests/nativeControls.test.ts tests/accountRuntimeGroupLiveDetail.test.ts tests/conversationDirectory.test.ts tests/chatArchiveService.test.ts tests/i18n.test.ts tests/whatsappClientFactory.test.ts
+RUN BOT_ENV_FILE=/dev/null NODE_ENV=test DATABASE_URL=postgresql://test:test@127.0.0.1:1/test REDIS_URL=redis://127.0.0.1:1 SECRET_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef NODE_OPTIONS=--max-old-space-size=2048 node node_modules/vitest/vitest.mjs run --maxWorkers=1 --minWorkers=1 tests/operatorConsoleLib.test.ts tests/operatorConsoleWhatsAppWebSessionService.test.ts tests/whatsappWebTouch.test.ts tests/nativeControls.test.ts tests/accountRuntimeGroupLiveDetail.test.ts tests/conversationDirectory.test.ts tests/chatArchiveService.test.ts tests/i18n.test.ts tests/whatsappClientFactory.test.ts src/platform/operatorConsole/client/src/components/SchemaForm.test.tsx
 RUN BOT_ENV_FILE=/dev/null NODE_ENV=test DATABASE_URL=postgresql://test:test@127.0.0.1:1/test REDIS_URL=redis://127.0.0.1:1 SECRET_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef NODE_OPTIONS=--max-old-space-size=2048 node node_modules/vitest/vitest.mjs run --maxWorkers=1 --minWorkers=1 tests/operatorConsoleContainerRuntime.test.ts --testNamePattern="grants the configured|reconciles shared token|keeps receiver-only|restores.*runtime.*env|restores.*env.*file|creates a stopped bot|skips host ports"
 
 FROM ${WABP_BASE_IMAGE} AS app
@@ -57,6 +58,7 @@ ARG WABP_SOURCE_COMMIT
 ARG WABP_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${WABP_SOURCE_COMMIT} de.topomare.source.tree=${WABP_SOURCE_TREE}
 COPY src /app/src
+COPY packages/plugin-sdk/src /app/packages/plugin-sdk/src
 COPY package.json /app/package.json
 COPY patches /app/patches
 COPY ops/dependencies /app/ops/dependencies

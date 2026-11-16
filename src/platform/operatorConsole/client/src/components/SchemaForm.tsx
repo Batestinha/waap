@@ -335,7 +335,7 @@ export function SchemaValueInput(props: {
       />
     );
   }
-  if (props.ui?.widget === 'entity-picker' && props.schema.type === 'string') {
+  if ((props.ui?.widget === 'entity-picker' || stringOptions !== undefined) && props.schema.type === 'string') {
     const current = String(props.value ?? '').trim();
     const values = current ? [current] : [];
     return (
@@ -346,7 +346,7 @@ export function SchemaValueInput(props: {
         allowClear
         maxCount={1}
         options={stringOptionsWithCurrent(stringOptions, current)}
-        placeholder={props.ui.placeholder ?? `Select ${props.ui.label?.toLowerCase() ?? 'item'}`}
+        placeholder={props.ui?.placeholder ?? `Select ${(props.ui?.label ?? props.schema.label)?.toLowerCase() ?? 'item'}`}
         onChange={(value) => props.onChange(value[0] ?? '')}
         onCommit={(value) => props.onCommit(value[0] ?? '')}
       />
@@ -615,6 +615,7 @@ function ObjectInput(props: {
   const properties = props.schema.properties ?? {};
   const propertyEntries = Object.entries(properties);
   if (!propertyEntries.length) {
+    if (props.schema.properties !== undefined) return <Typography.Text type="secondary">No fields.</Typography.Text>;
     return <KeyValueObjectInput value={props.value} disabled={Boolean(props.disabled)} onChange={props.onChange} onCommit={props.onCommit} />;
   }
   const update = (key: string, value: unknown, commit = false) => {
@@ -626,7 +627,7 @@ function ObjectInput(props: {
     <div className="schema-object-grid">
       {propertyEntries.map(([key, schema]) => (
         <label className="events-field" key={key}>
-          <span>{key}</span>
+          <span>{schema.label ?? key}</span>
           <SchemaValueInput
             schema={schema}
             value={props.value[key] ?? defaultForSchema(schema)}
