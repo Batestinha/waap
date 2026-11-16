@@ -17,6 +17,10 @@ func buildDeleteChatPatch(chatID string, cutoff time.Time) (appstate.PatchInfo, 
 	if err != nil {
 		return appstate.PatchInfo{}, err
 	}
+	chat = chat.ToNonAD()
+	if chat.Server == types.LegacyUserServer {
+		chat.Server = types.DefaultUserServer
+	}
 	if chat.User == "" || (chat.Server != types.GroupServer && chat.Server != types.DefaultUserServer && chat.Server != types.HiddenUserServer) {
 		return appstate.PatchInfo{}, errors.New("chatId must identify a group or private conversation")
 	}

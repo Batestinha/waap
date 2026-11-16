@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import type { ChatOperation, GroupCapabilities, TransportAdapter, TransportStatusSnapshot } from '../transport/transportTypes';
+import type { GroupCapabilities, TransportAdapter, TransportStatusSnapshot } from '../transport/transportTypes';
+import type { ChatOperation } from '../../../packages/plugin-sdk/src/operator-whatsapp';
 import { isTransportGroupNotFoundError } from '../transport/transportErrors';
 
 // A deactivated group can still have a local WhatsApp chat to clear or delete.

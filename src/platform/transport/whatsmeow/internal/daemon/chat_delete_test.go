@@ -10,17 +10,21 @@ import (
 
 func TestDeleteChatPatchTargetsOnlyRequestedConversationAndCutoff(t *testing.T) {
 	cutoff := time.Unix(1700000000, 0)
-	for _, chatID := range []string{"fixture@g.us", "123@c.us", "123@lid"} {
-		patch, err := buildDeleteChatPatch(chatID, cutoff)
+	for _, target := range []struct{ input, expected string }{
+		{"fixture@g.us", "fixture@g.us"},
+		{"123@c.us", "123@s.whatsapp.net"},
+		{"123@lid", "123@lid"},
+		{"123:4@s.whatsapp.net", "123@s.whatsapp.net"},
+	} {
+		patch, err := buildDeleteChatPatch(target.input, cutoff)
 		if err != nil {
 			t.Fatal(err)
 		}
-		chat, _ := parseJID(chatID)
 		if patch.Type != appstate.WAPatchRegularHigh || len(patch.Mutations) != 1 {
 			t.Fatalf("unexpected delete patch: %#v", patch)
 		}
 		mutation := patch.Mutations[0]
-		if !reflect.DeepEqual(mutation.Index, []string{appstate.IndexDeleteChat, chat.String(), "0"}) {
+		if !reflect.DeepEqual(mutation.Index, []string{appstate.IndexDeleteChat, target.expected, "0"}) {
 			t.Fatalf("delete target or media retention changed: %#v", mutation.Index)
 		}
 		rangeValue := mutation.Value.GetDeleteChatAction().GetMessageRange()
