@@ -12,11 +12,11 @@ import { StatusTag } from '../../components/StatusTag';
 import type { WhatsAppWebControlMode, WhatsAppWebFrame, WhatsAppWebStatus, WhatsAppWebSurface } from '../../types';
 
 const MODE_STORAGE_KEY = 'operator-console.whatsapp-web.mode';
-const RESIZE_EPSILON_PX = 8;
+const RESIZE_EPSILON_PX = 1;
 const VIEWPORT_LIMITS = {
-  minWidth: 320,
+  minWidth: 240,
   maxWidth: 3840,
-  minHeight: 240,
+  minHeight: 160,
   maxHeight: 2160
 };
 
@@ -63,13 +63,14 @@ export function RemoteWhatsAppWeb(props: {
     { kind: 'key', type: 'down', key, code: key },
     { kind: 'key', type: 'up', key, code: key }
   ]);
-  const lastResizeRef = useRef<{ width: number; height: number; layout?: string } | null>(null);
+  const lastResizeRef = useRef<{ width: number; height: number; layout?: string; visible?: boolean } | null>(null);
   const layoutRef = useRef(props.layout ?? 'auto');
   layoutRef.current = props.layout ?? 'auto';
   const scheduleResizeRef = useRef<(() => void) | null>(null);
   const [status, setStatus] = useState<WhatsAppWebStatus | null>(null);
   const [frame, setFrame] = useState<WhatsAppWebFrame | null>(null);
   const pausedRef = useRef(Boolean(props.paused));
+  pausedRef.current = Boolean(props.paused);
   const pendingFrameRef = useRef<WhatsAppWebFrame | null>(null);
   const [streamError, setStreamError] = useState('');
   const [mode, setModeState] = useState<WhatsAppWebControlMode>(() => readMode(props.defaultMode));
@@ -102,6 +103,7 @@ export function RemoteWhatsAppWeb(props: {
       whatsAppSessionId: props.whatsAppSessionId,
       surface: props.surface,
       layout: props.layout ?? 'auto',
+      visible: !props.paused,
       width: initialSize?.width,
       height: initialSize?.height
     }));
@@ -137,7 +139,7 @@ export function RemoteWhatsAppWeb(props: {
     let animationFrame = 0;
     let disposed = false;
     let inFlight = false;
-    let pending: { width: number; height: number; layout: string } | null = null;
+    let pending: { width: number; height: number; layout: string; visible: boolean } | null = null;
     const flush = () => {
       if (disposed || inFlight || !pending) return;
       const size = pending;
@@ -150,13 +152,14 @@ export function RemoteWhatsAppWeb(props: {
     };
     const sendResize = () => {
       animationFrame = 0;
-      const nextSize = viewportSizeFromElement(element);
+      const nextSize = viewportSizeFromElement(element) ?? lastResizeRef.current;
       if (!nextSize) return;
-      if (lastResizeRef.current?.layout === layoutRef.current && !viewportSizeChanged(lastResizeRef.current, nextSize)) {
+      const visible = !pausedRef.current;
+      if (lastResizeRef.current?.layout === layoutRef.current && lastResizeRef.current?.visible === visible && !viewportSizeChanged(lastResizeRef.current, nextSize)) {
         pending = null;
         return;
       }
-      pending = { ...nextSize, layout: layoutRef.current };
+      pending = { ...nextSize, layout: layoutRef.current, visible };
       flush();
     };
     const scheduleResize = () => {
@@ -182,10 +185,10 @@ export function RemoteWhatsAppWeb(props: {
     };
   }, [viewerId]);
 
-  useEffect(() => { scheduleResizeRef.current?.(); }, [props.layout]);
+  useEffect(() => { scheduleResizeRef.current?.(); }, [props.layout, props.paused]);
 
   useEffect(() => {
-    if (mode === 'interactive') {
+    if (mode === 'interactive' && !props.paused) {
       void api<WhatsAppWebStatus>('/api/v1/whatsapp-web/control', {
         method: 'POST',
         bodyJson: { viewerId, whatsAppSessionId: props.whatsAppSessionId, surface: props.surface, mode }
@@ -197,9 +200,9 @@ export function RemoteWhatsAppWeb(props: {
     }
     void api<WhatsAppWebStatus>('/api/v1/whatsapp-web/control', {
       method: 'POST',
-      bodyJson: { viewerId, whatsAppSessionId: props.whatsAppSessionId, surface: props.surface, mode }
+      bodyJson: { viewerId, whatsAppSessionId: props.whatsAppSessionId, surface: props.surface, mode: props.paused ? 'view_only' : mode }
     }).then(updateStatus).catch(() => undefined);
-  }, [message, mode, props.surface, props.whatsAppSessionId, updateStatus, viewerId]);
+  }, [message, mode, props.paused, props.surface, props.whatsAppSessionId, updateStatus, viewerId]);
 
   useEffect(() => {
     pausedRef.current = Boolean(props.paused);
@@ -450,7 +453,6 @@ export function RemoteWhatsAppWeb(props: {
             <span>{status?.state === 'stopped' ? 'WhatsApp Web is stopped' : status?.state === 'failed' ? 'WhatsApp Web failed to start' : status?.starting ? 'Starting WhatsApp Web' : 'Waiting for WhatsApp Web frame'}</span>
           </div>
         )}
-        {canSendInput ? <span className="whatsapp-web-capture-chip"><MousePointer2 size={12} />Input captured</span> : null}
       </div>
     </div>
   );
@@ -475,13 +477,14 @@ function randomId(): string {
 }
 
 function viewportSizeFromElement(element: HTMLElement | null): { width: number; height: number } | null {
-  const rect = element?.getBoundingClientRect();
-  if (!rect || rect.width <= 0 || rect.height <= 0) {
+  // client dimensions exclude borders and entry-animation transforms. The
+  // image fills precisely this box; intrinsic JPEG size must not size the box.
+  if (!element || element.clientWidth <= 0 || element.clientHeight <= 0) {
     return null;
   }
   return {
-    width: clamp(Math.round(rect.width), VIEWPORT_LIMITS.minWidth, VIEWPORT_LIMITS.maxWidth),
-    height: clamp(Math.round(rect.height), VIEWPORT_LIMITS.minHeight, VIEWPORT_LIMITS.maxHeight)
+    width: clamp(element.clientWidth, VIEWPORT_LIMITS.minWidth, VIEWPORT_LIMITS.maxWidth),
+    height: clamp(element.clientHeight, VIEWPORT_LIMITS.minHeight, VIEWPORT_LIMITS.maxHeight)
   };
 }
 

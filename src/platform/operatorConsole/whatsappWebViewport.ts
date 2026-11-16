@@ -11,17 +11,12 @@ export const WHATSAPP_WEB_COMPACT_BREAKPOINT = 760;
 export function browserViewportForDisplay(display: WhatsAppWebViewport, compactUnavailable = false): {
   width: number; height: number; deviceScaleFactor: number;
 } {
-  if (!compactUnavailable && display.layout !== 'desktop' && (display.layout === 'phone' || display.width <= WHATSAPP_WEB_COMPACT_BREAKPOINT)) {
-    return {
-      width: Math.round(Math.max(320, Math.min(WHATSAPP_WEB_COMPACT_BREAKPOINT, display.width))),
-      height: Math.round(Math.max(240, Math.min(2160, display.height))),
-      deviceScaleFactor: 2
-    };
-  }
-  const scale = Math.min(1, display.width / 1280, display.height / 720) || 1;
+  // The window presets choose its shape. Content always reflows at the actual
+  // display size; rendering a larger desktop then shrinking it makes text tiny
+  // and introduces letterboxing when either dimension reaches a limit.
   return {
-    width: Math.max(1280, Math.min(3840, Math.round(display.width / scale))),
-    height: Math.max(720, Math.min(2160, Math.round(display.height / scale))),
-    deviceScaleFactor: 1
+    width: Math.round(Math.max(240, Math.min(3840, display.width))),
+    height: Math.round(Math.max(160, Math.min(2160, display.height))),
+    deviceScaleFactor: !compactUnavailable && display.width <= WHATSAPP_WEB_COMPACT_BREAKPOINT ? 2 : 1
   };
 }

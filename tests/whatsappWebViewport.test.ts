@@ -3,12 +3,13 @@ import { browserViewportForDisplay } from '../src/platform/operatorConsole/whats
 import { remotePoint } from '../src/platform/operatorConsole/client/src/pages/whatsappWeb/remoteInput';
 
 describe('WhatsApp Web viewport and input coordinates', () => {
-  it('uses native phone dimensions, with an explicit desktop override and fallback', () => {
-    expect(browserViewportForDisplay({width:380,height:780})).toEqual({width:380,height:780,deviceScaleFactor:2});
-    expect(browserViewportForDisplay({width:380,height:780,layout:'desktop'})).toEqual({width:1280,height:2160,deviceScaleFactor:1});
-    expect(browserViewportForDisplay({width:380,height:780}, true)).toEqual({width:1280,height:2160,deviceScaleFactor:1});
-    expect(browserViewportForDisplay({width:1600,height:900})).toEqual({width:1600,height:900,deviceScaleFactor:1});
-    expect(browserViewportForDisplay({width:1000,height:700,layout:'phone'})).toEqual({width:760,height:700,deviceScaleFactor:2});
+  it.each([
+    [284, 234, 'phone'], [338, 288, 'phone'], [378, 738, 'phone'],
+    [758, 872, 'phone'], [638, 358, 'desktop'], [962, 568, 'desktop'],
+    [1404, 914, 'desktop'], [1000, 700, 'phone'], [1600, 900, 'auto']
+  ] as const)('renders %s × %s (%s) without scaling or changing its aspect ratio', (width, height, layout) => {
+    expect(browserViewportForDisplay({width,height,layout})).toEqual({width,height,deviceScaleFactor:width <= 760 ? 2 : 1});
+    expect(browserViewportForDisplay({width,height,layout}, true)).toEqual({width,height,deviceScaleFactor:1});
   });
 
   it('maps a high-density image to CSS coordinates and ignores the letterbox', () => {

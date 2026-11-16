@@ -13,6 +13,15 @@ export class RemoteCommands {
 
   enqueue(commands: Command[]): void {
     if (this.paused) return;
+    // Combine only adjacent unsent text, never across a click or editing key.
+    // This also handles fast typing/IME input over a high-latency connection.
+    const previous = this.pending.at(-1);
+    const text = commands.length === 1 && commands[0]?.kind === 'insertText' ? commands[0].text : undefined;
+    const tail = previous?.length === 1 && previous[0]?.kind === 'insertText' ? previous[0] : undefined;
+    if (tail && typeof tail.text === 'string' && typeof text === 'string' && tail.text.length + text.length <= 2000) {
+      tail.text += text;
+      return;
+    }
     if (this.pending.length >= 32) { this.fail(); return; }
     this.pending.push(commands);
     void this.flush();

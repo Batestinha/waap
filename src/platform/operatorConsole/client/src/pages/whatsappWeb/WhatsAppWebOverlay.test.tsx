@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { resizeOverlayFromCorner, whatsAppWebLauncherPlacement, whatsAppWebLauncherVisible, whatsAppWebPagePath, type OverlayState } from './WhatsAppWebOverlay';
+import { normalizeOverlayState, resizeOverlayFromCorner, whatsAppWebLauncherPlacement, whatsAppWebLauncherVisible, whatsAppWebPagePath, type OverlayState } from './WhatsAppWebOverlay';
 
 const visible = (pathname: string, overlayEnabled: boolean, search = '', open = false) => whatsAppWebLauncherVisible({ pathname, search, overlayEnabled, open });
 
@@ -42,22 +42,23 @@ describe('resizing the floating window from any corner', () => {
   const globalWindow = globalThis as unknown as { window?: unknown };
   beforeEach(() => { globalWindow.window = { innerWidth: 1600, innerHeight: 1000 }; });
   afterEach(() => { delete globalWindow.window; });
-  // 640 px frame at 16:9 plus 18 px of chrome across and 70 px down.
+  // Window size includes the title bar, padding and borders.
   const origin: OverlayState = { x: 400, y: 300, width: 658, height: 430, minimized: false };
   const right = (state: OverlayState) => state.x + state.width;
   const bottom = (state: OverlayState) => state.y + state.height;
 
-  it('keeps the opposite corner fixed and the frame at 16:9', () => {
+  it('keeps the opposite corner fixed while resizing each axis independently', () => {
     const se = resizeOverlayFromCorner(origin, 'se', 160, 0);
     expect(se).toMatchObject({ x: 400, y: 300, width: 818 });
-    expect(se.height).toBe(Math.round(800 / (16 / 9)) + 70);
+    expect(se.height).toBe(origin.height);
     const nw = resizeOverlayFromCorner(origin, 'nw', -160, 0);
     expect([right(nw), bottom(nw), nw.width]).toEqual([right(origin), bottom(origin), 818]);
     const ne = resizeOverlayFromCorner(origin, 'ne', 160, 0);
     expect([ne.x, bottom(ne), ne.width]).toEqual([origin.x, bottom(origin), 818]);
     const sw = resizeOverlayFromCorner(origin, 'sw', 0, 90);
     expect([right(sw), sw.y]).toEqual([right(origin), origin.y]);
-    expect(sw.width).toBe(658 + 160);
+    expect(sw.width).toBe(origin.width);
+    expect(sw.height).toBe(origin.height + 90);
   });
 
   it('shrinks no smaller than the minimum and stops at the viewport edge', () => {
@@ -78,4 +79,17 @@ describe('resizing the floating window from any corner', () => {
       expect(corner.startsWith('s') ? resized.y : bottom(resized)).toBe(corner.startsWith('s') ? phone.y : bottom(phone));
     }
   });
+  it.each([[320, 600], [390, 844], [740, 360]])('fits both presets and minimized windows inside a %s × %s screen', (width, height) => {
+    globalWindow.window = { innerWidth: width, innerHeight: height };
+    for (const layout of ['phone', 'desktop'] as const) {
+      const fitted = normalizeOverlayState({...origin, width: 1920, height: 1080, layout});
+      expect(fitted.width).toBeLessThanOrEqual(width - 16);
+      expect(fitted.height).toBeLessThanOrEqual(height - 16);
+      expect(fitted.x + fitted.width).toBeLessThanOrEqual(width - 8);
+      expect(fitted.y + fitted.height).toBeLessThanOrEqual(height - 8);
+      const minimized = normalizeOverlayState({...fitted, minimized: true, x: 2000});
+      expect(minimized.x + Math.min(320, width - 16)).toBeLessThanOrEqual(width - 8);
+    }
+  });
+
 });
