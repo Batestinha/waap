@@ -1,5 +1,5 @@
 # golang:1.26.7-bookworm, reviewed 2026-08-20.
-FROM docker.io/library/golang@sha256:6ef6e30f0ea5c384f6d111cf856e024e3086bbdcb1779da3f3b3fbba0aea53d2 AS whatsmeow-daemon
+FROM docker.io/library/golang:1.26.7-bookworm@sha256:6ef6e30f0ea5c384f6d111cf856e024e3086bbdcb1779da3f3b3fbba0aea53d2 AS whatsmeow-daemon
 
 WORKDIR /src
 ENV GOMAXPROCS=2 GOFLAGS=-p=2
@@ -26,10 +26,10 @@ RUN go test ./... \
     -o /out/wabp-lifecycle-broker ./cmd/wabp-lifecycle-broker
 
 # docker:29.7.2-cli (Docker CLI 29.7.2, Compose 5.4.0), reviewed 2026-08-20.
-FROM docker.io/library/docker@sha256:000bb62ff495f986c9f5578eb67cc2cb98b91138eda81d7762d5371eb8a497fe AS docker-cli
+FROM docker.io/library/docker:29.7.2-cli@sha256:000bb62ff495f986c9f5578eb67cc2cb98b91138eda81d7762d5371eb8a497fe AS docker-cli
 
 # node:22-bookworm-slim, reviewed 2026-08-20.
-FROM docker.io/library/node@sha256:d649c27dae7ba0137b3cef5dd75baa422c08dc3d9e3fc0c23dfb172dc3cc6436 AS app
+FROM docker.io/library/node:22-bookworm-slim@sha256:d649c27dae7ba0137b3cef5dd75baa422c08dc3d9e3fc0c23dfb172dc3cc6436 AS app
 
 ENV PUPPETEER_SKIP_DOWNLOAD=true \
     WA_BOT_CONTAINER_RUNTIME=docker \
