@@ -56,15 +56,11 @@ describe('operator console container runtime catalog', () => {
     const supplementalGroup = '- "${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for Gallery integration secret-file access}"';
 
     expect(compose).toContain(
-      `      TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS: \${TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS:-2500}\n`
-      + `      ACCOUNT_RUNTIME_HOST_PORT: \${ACCOUNT_RUNTIME_HOST_PORT:?ACCOUNT_RUNTIME_HOST_PORT is required for the loopback account-runtime listener}\n`
+      `      ACCOUNT_RUNTIME_HOST_PORT: \${ACCOUNT_RUNTIME_HOST_PORT:?ACCOUNT_RUNTIME_HOST_PORT is required for the loopback account-runtime listener}\n`
       + `    group_add:\n      ${supplementalGroup}`
     );
     expect(compose).toContain(`  worker:\n    <<: *wa-bot-app\n    group_add:\n      ${supplementalGroup}`);
-    expect(compose).toContain(
-      '- "${TOPOMARE_MFA_WHATSAPP_CONFIG_GID:?TOPOMARE_MFA_WHATSAPP_CONFIG_GID is required}"'
-    );
-    expect(compose.match(/^.*TOPOMARE_MFA_WHATSAPP_CONFIG_GID.*$/gm)).toHaveLength(2);
+    expect(compose).not.toContain('TOPOMARE_MFA_WHATSAPP_');
   });
 
   it('keeps receiver-only MFA configuration out of the rendered operator console service', () => {
@@ -1984,7 +1980,7 @@ describe('operator console container runtime catalog', () => {
     expect(readFileSync(envPath, 'utf8')).toContain('APP_PORT=3210');
     expect(readFileSync(envPath, 'utf8')).toContain('ACCOUNT_RUNTIME_HOST_PORT=3210');
     expect(readFileSync(envPath, 'utf8')).toContain('PIWIGO_WABP_NETWORK=wabp-integration');
-    expect(readFileSync(envPath, 'utf8')).toContain('WABP_BOT_NETWORK_ALIAS=wabp-whatsapp-bot-platform-bot');
+    expect(readFileSync(envPath, 'utf8')).toContain('WABP_BOT_NETWORK_ALIAS=wabp-binding-a-bot');
     expect(readFileSync(envPath, 'utf8')).toContain('WABP_POSTGRES_NETWORK_ALIAS=wabp-whatsapp-bot-platform-postgres');
     expect(readFileSync(envPath, 'utf8')).toContain('WABP_REDIS_NETWORK_ALIAS=wabp-whatsapp-bot-platform-redis');
     expect(readFileSync(envPath, 'utf8')).toContain('PIWIGO_WABP_CONFIG_DIR=/var/lib/piwigo/local/config');
@@ -2166,6 +2162,7 @@ describe('operator console container runtime catalog', () => {
       envText: [
         'WHATSAPP_ACCOUNT_ID=operator-console',
         'APP_PORT=3000',
+        'ACCOUNT_RUNTIME_HOST_PORT=3220',
         'APP_BASE_URL=http://localhost:3000',
         'PIWIGO_WABP_NETWORK=wabp-integration',
         'WABP_BOT_NETWORK_ALIAS=wabp-whatsapp-bot-platform-bot',
@@ -2206,18 +2203,18 @@ describe('operator console container runtime catalog', () => {
       whatsAppAccountId: 'wa-15551234567-c-us',
       displayName: 'Support WA',
       envFile: '.env.bot-account-a',
-      appPort: 3220,
-      appBaseUrl: 'http://host.docker.internal:3220'
+      appPort: 3221,
+      appBaseUrl: 'http://wabp-bot-account-a-bot:3221'
     })]);
     expect(readFileSync(path.join(repoRoot, '.env'), 'utf8')).not.toContain('WHATSAPP_SESSION_ID=');
     const botEnv = readFileSync(path.join(repoRoot, '.env.bot-account-a'), 'utf8');
     expect(botEnv).toContain('WHATSAPP_SESSION_ID=account-a');
     expect(botEnv).toContain('RUNTIME_BINDING_ID=bot-account-a');
     expect(botEnv).toContain('WHATSAPP_ACCOUNT_ID=wa-15551234567-c-us');
-    expect(botEnv).toContain('APP_PORT=3220');
-    expect(botEnv).toContain('ACCOUNT_RUNTIME_HOST_PORT=3220');
+    expect(botEnv).toContain('APP_PORT=3221');
+    expect(botEnv).toContain('ACCOUNT_RUNTIME_HOST_PORT=3221');
     expect(botEnv).toContain('PIWIGO_WABP_NETWORK=wabp-integration');
-    expect(botEnv).toContain('WABP_BOT_NETWORK_ALIAS=wabp-whatsapp-bot-platform-bot');
+    expect(botEnv).toContain('WABP_BOT_NETWORK_ALIAS=wabp-bot-account-a-bot');
     expect(botEnv).toContain('WABP_POSTGRES_NETWORK_ALIAS=wabp-whatsapp-bot-platform-postgres');
     expect(botEnv).toContain('WABP_REDIS_NETWORK_ALIAS=wabp-whatsapp-bot-platform-redis');
     expect(botEnv).toContain('PIWIGO_WABP_CONFIG_DIR=/var/lib/piwigo/local/config');
@@ -2297,12 +2294,12 @@ describe('operator console container runtime catalog', () => {
     expect(state).toMatchObject({
       envFile: '.env.bot-account-a',
       appPort: 3221,
-      appBaseUrl: 'http://host.docker.internal:3221'
+      appBaseUrl: 'http://wabp-bot-account-a-bot:3221'
     });
     expect(db.state.runtimeBindings).toEqual([expect.objectContaining({
       id: 'bot-account-a',
       appPort: 3221,
-      appBaseUrl: 'http://host.docker.internal:3221'
+      appBaseUrl: 'http://wabp-bot-account-a-bot:3221'
     })]);
     expect(probes).toContainEqual({ host: 'host.docker.internal', port: 3220 });
   });

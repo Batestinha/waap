@@ -353,3 +353,9 @@ allocator. Its library engine loads with `RTLD_DEEPBIND`, which bypasses
 `LD_PRELOAD` and would retain the same glibc allocation problem inside Node.
 This generator setting changes the client runtime only; no database migration
 or data reset is needed.
+
+Named account launches select `docker-compose.topomare-mfa.yml` only when the
+account descriptor supplies all seven MFA identity and file settings. Ordinary
+accounts receive no MFA file mounts or supplemental MFA group. Partial sender
+configuration fails before Compose runs; host sender settings are never inherited
+by another account. Local sender rehearsals can opt in with the same overlay.

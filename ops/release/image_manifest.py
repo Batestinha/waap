@@ -101,7 +101,8 @@ COMPOSE_PROJECT_NAME = "whatsapp-bot-platform"
 COMPOSE_FILES = ("docker-compose.yml", "docker-compose.production.yml")
 ACCOUNT_BASE_COMPOSE_FILES = (*COMPOSE_FILES, "docker-compose.external-infra.yml")
 WORKSPACE_CONNECTOR_COMPOSE_FILE = "docker-compose.workspace-connector.yml"
-ACCOUNT_COMPOSE_FILES = (*ACCOUNT_BASE_COMPOSE_FILES, WORKSPACE_CONNECTOR_COMPOSE_FILE)
+MFA_COMPOSE_FILE = "docker-compose.topomare-mfa.yml"
+ACCOUNT_COMPOSE_FILES = (*ACCOUNT_BASE_COMPOSE_FILES, WORKSPACE_CONNECTOR_COMPOSE_FILE, MFA_COMPOSE_FILE)
 COMPOSE_PROFILES = ("tools", "account-runtime", "worker", "backup")
 COMPOSE_SERVICES = {
     "postgres",
@@ -970,7 +971,8 @@ def account_compose_environment(
     account_values: dict[str, str],
 ) -> dict[str, str]:
     environment = base_environment.copy()
-    interpolation_names: set[str] = set()
+    # Drop host sender settings even when this account does not select its overlay.
+    interpolation_names: set[str] = set(TOPOMARE_MFA_RUNTIME_DEPLOYMENT_KEYS)
     for file_name in account_compose_files(account_values):
         try:
             source = canonical_compose_path(repo_root, file_name).read_text(encoding="utf-8")
@@ -992,6 +994,14 @@ def account_compose_environment(
     )
     environment.update(release_values)
     return environment
+
+
+def account_mfa_enabled(values: dict[str, str]) -> bool:
+    # The seven identity/file settings opt in together; default rate limits do not.
+    present = [bool(values.get(name, "").strip()) for name in TOPOMARE_MFA_RUNTIME_DEPLOYMENT_KEYS[:7]]
+    if any(present) and not all(present):
+        fail("Topomare MFA account configuration must be complete or absent.")
+    return all(present)
 
 
 def account_compose_files(values: dict[str, str]) -> tuple[str, ...]:
@@ -1021,6 +1031,7 @@ def account_compose_files(values: dict[str, str]) -> tuple[str, ...]:
     return (
         *ACCOUNT_BASE_COMPOSE_FILES,
         *([WORKSPACE_CONNECTOR_COMPOSE_FILE] if connector_enabled else []),
+        *([MFA_COMPOSE_FILE] if account_mfa_enabled(values) else []),
     )
 
 

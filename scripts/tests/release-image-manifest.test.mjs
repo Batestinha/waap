@@ -91,6 +91,8 @@ if os.environ.get("WORKSPACE_CONNECTOR_BASE_URL"):
         "--file",
         os.path.join(os.getcwd(), "docker-compose.workspace-connector.yml"),
     ])
+if os.environ.get("TOPOMARE_MFA_WHATSAPP_CONFIG_GID"):
+    account_prefix.extend(["--file", os.path.join(os.getcwd(), "docker-compose.topomare-mfa.yml")])
 account_prefix.extend([
     "--env-file",
     os.path.join(os.getcwd(), ".env.bot-account-a"),
@@ -194,7 +196,7 @@ if "config" in remaining:
         "bot": {
             "image": application,
             "environment": bot_environment,
-            "group_add": [os.environ.get("TOPOMARE_MFA_WHATSAPP_CONFIG_GID", "1000")],
+            "group_add": [os.environ.get("TOPOMARE_MFA_WHATSAPP_CONFIG_GID", "1000") if account_render else "1000"],
             "pull_policy": "never",
             "volumes": bot_volumes,
         },
@@ -372,6 +374,7 @@ raise SystemExit("unexpected fake compose command: " + " ".join(arguments))
       ''
     ].join('\n')),
     writeFile(path.join(repo, 'docker-compose.production.yml'), 'services: {}\n'),
+    writeFile(path.join(repo, 'docker-compose.topomare-mfa.yml'), 'services: {}\n'),
     writeFile(path.join(repo, 'docker-compose.external-infra.yml'), 'services: {}\n'),
     writeFile(path.join(repo, 'docker-compose.workspace-connector.yml'), [
       'services: {}',
@@ -801,6 +804,28 @@ test('runs named production account lifecycle only through a reviewed env file',
     mode: 'release',
     session: 'session-a'
   });
+
+  // A host may run another account as the MFA sender. Its settings must not
+  // select this account's overlay or leak into its Compose interpolation.
+  const inheritedSender = invoke(f, [
+    'account-run', '--manifest', f.manifest, '--manifest-sha256', detachedDigest,
+    '--mode', 'local-rehearsal', '--repo-root', f.repo,
+    '--env-file', '.env.bot-account-a', '--action', 'status'
+  ], {
+    TOPOMARE_MFA_WHATSAPP_CONFIG_GID: '62101',
+    TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_HOST_FILE: '/private/another-account'
+  });
+  assert.equal(inheritedSender.status, 0, inheritedSender.stderr);
+
+  await writeFile(envPath, `${validEnv}TOPOMARE_MFA_WHATSAPP_CONFIG_GID=62101\n`);
+  const partialSender = invoke(f, [
+    'account-run', '--manifest', f.manifest, '--manifest-sha256', detachedDigest,
+    '--mode', 'local-rehearsal', '--repo-root', f.repo,
+    '--env-file', '.env.bot-account-a', '--action', 'status'
+  ]);
+  assert.notEqual(partialSender.status, 0);
+  assert.match(partialSender.stderr, /MFA account configuration must be complete or absent/u);
+  await writeFile(envPath, validEnv);
 
   const connectorEnv = [
     validEnv.trimEnd(),

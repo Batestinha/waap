@@ -1,6 +1,6 @@
 ARG WABP_BASE_IMAGE
 # golang:1.26.7-bookworm, reviewed 2026-08-20.
-FROM docker.io/library/golang:1.26.7-bookworm@sha256:6ef6e30f0ea5c384f6d111cf856e024e3086bbdcb1779da3f3b3fbba0aea53d2 AS whatsmeow-daemon
+FROM docker.io/library/golang@sha256:6ef6e30f0ea5c384f6d111cf856e024e3086bbdcb1779da3f3b3fbba0aea53d2 AS whatsmeow-daemon
 
 WORKDIR /src
 ENV GOMAXPROCS=2 GOFLAGS=-p=2
@@ -26,7 +26,7 @@ RUN go test ./... \
   && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w -buildid=' \
     -o /out/wabp-lifecycle-broker ./cmd/wabp-lifecycle-broker
 
-# Reuse production dependencies and frontend; compile changed account isolation code.
+# Reuse production dependencies; compile and qualify account provisioning and UI fixes.
 FROM ${WABP_BASE_IMAGE} AS compiler
 USER 0:0
 WORKDIR /app
@@ -34,19 +34,31 @@ COPY package-lock.json /tmp/candidate-package-lock.json
 RUN cmp package-lock.json /tmp/candidate-package-lock.json
 COPY src src
 COPY tests tests
-COPY tsconfig.json tsconfig.build.json vitest.config.ts ./
-RUN NODE_OPTIONS=--max-old-space-size=3072 node node_modules/typescript/bin/tsc -p tsconfig.build.json
+COPY tsconfig.json tsconfig.build.json tsconfig.operator-console.json vite.operator-console.config.ts vitest.config.ts ./
+COPY docker-compose*.yml ./
+COPY scripts/operator-console-lib.mjs scripts/operator-console-lib.mjs
+COPY scripts/tests/account-compose.test.mjs scripts/tests/account-compose.test.mjs
+COPY ops/release/image_manifest.py ops/release/image_manifest.py
+RUN NODE_OPTIONS=--max-old-space-size=3072 node node_modules/typescript/bin/tsc -p tsconfig.build.json \
+  && NODE_OPTIONS=--max-old-space-size=3072 node node_modules/typescript/bin/tsc -p tsconfig.operator-console.json --noEmit \
+  && NODE_OPTIONS=--max-old-space-size=2048 node node_modules/vite/bin/vite.js build --config vite.operator-console.config.ts
+RUN node --test scripts/tests/account-compose.test.mjs
 COPY --from=whatsmeow-daemon /out/wabp-whatsmeow-daemon /tmp/qualified-whatsmeow-daemon
-RUN NODE_ENV=test DATABASE_URL=postgresql://test:test@127.0.0.1:1/test REDIS_URL=redis://127.0.0.1:1 SECRET_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef NODE_OPTIONS=--max-old-space-size=2048 node node_modules/vitest/vitest.mjs run --maxWorkers=1 --minWorkers=1 tests/operatorConsoleWhatsAppLinkService.test.ts tests/wa/whatsmeowRpcAdapter.test.ts
+RUN NODE_ENV=test DATABASE_URL=postgresql://test:test@127.0.0.1:1/test REDIS_URL=redis://127.0.0.1:1 SECRET_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef NODE_OPTIONS=--max-old-space-size=2048 node node_modules/vitest/vitest.mjs run --maxWorkers=1 --minWorkers=1 tests/operatorConsoleLib.test.ts
+RUN NODE_ENV=test DATABASE_URL=postgresql://test:test@127.0.0.1:1/test REDIS_URL=redis://127.0.0.1:1 SECRET_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef NODE_OPTIONS=--max-old-space-size=2048 node node_modules/vitest/vitest.mjs run --maxWorkers=1 --minWorkers=1 tests/operatorConsoleContainerRuntime.test.ts tests/operatorConsole.test.ts --testNamePattern="grants the configured|keeps receiver-only|restores.*runtime.*env|restores.*env.*file|creates a stopped bot|skips host ports"
 
 FROM ${WABP_BASE_IMAGE} AS app
 ARG WABP_SOURCE_COMMIT
 ARG WABP_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${WABP_SOURCE_COMMIT} de.topomare.source.tree=${WABP_SOURCE_TREE}
 COPY src /app/src
+COPY docker-compose.yml docker-compose.production.yml docker-compose.topomare-mfa.yml /app/
+COPY ops/release/image_manifest.py /app/ops/release/image_manifest.py
+COPY docs/docker.md /app/docs/docker.md
 COPY README.md /app/README.md
 COPY docs/phone-ui-testing.md /app/docs/phone-ui-testing.md
 COPY scripts/phone-ui /app/scripts/phone-ui
+COPY scripts/operator-console-lib.mjs /app/scripts/operator-console-lib.mjs
 COPY ops/release/Dockerfile.account-device ops/release/Dockerfile.account-device.dockerignore /app/ops/release/
 COPY --from=compiler /app/dist /app/dist
 COPY --from=whatsmeow-daemon /out/wabp-whatsmeow-daemon /usr/local/bin/wabp-whatsmeow-daemon

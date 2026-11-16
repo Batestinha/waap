@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { writeEnvFile as writeRuntimeEnvFile } from '../src/platform/operatorConsole/envFile';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -143,6 +144,8 @@ describe('operator console wrapper helpers', () => {
       ]
     );
 
+    expect(statSync(envPath).mode & 0o777).toBe(0o600);
+
     expect(readFileSync(envPath, 'utf8')).toBe([
       'WHATSAPP_ACCOUNT_ID=docker-local',
       'APP_PORT=3000',
@@ -150,6 +153,27 @@ describe('operator console wrapper helpers', () => {
       'WA_LINK_METHOD=qr',
       ''
     ].join('\n'));
+  });
+
+  it.each(['wrapper', 'runtime'])('repairs an existing descriptor mode before updating its settings (%s)', (implementation) => {
+    const write = implementation === 'wrapper' ? lib.writeEnvFile : writeRuntimeEnvFile;
+    const envPath = path.join(makeTempDir(), '.env.bot-test');
+    writeFileSync(envPath, 'APP_PORT=3200\n');
+    chmodSync(envPath, 0o644);
+    write(envPath, 'APP_PORT=3200\n', { APP_PORT: '3220' }, ['APP_PORT']);
+    expect(statSync(envPath).mode & 0o777).toBe(0o600);
+    expect(readFileSync(envPath, 'utf8')).toBe('APP_PORT=3220\n');
+  });
+
+  it.each(['wrapper', 'runtime'])('refuses a descriptor symlink without changing its target (%s)', (implementation) => {
+    const write = implementation === 'wrapper' ? lib.writeEnvFile : writeRuntimeEnvFile;
+    const dir = makeTempDir();
+    const target = path.join(dir, 'other.env');
+    const descriptor = path.join(dir, '.env.bot-test');
+    writeFileSync(target, 'APP_PORT=3200\n');
+    symlinkSync(target, descriptor);
+    expect(() => write(descriptor, '', { APP_PORT: '3220' }, ['APP_PORT'])).toThrow();
+    expect(readFileSync(target, 'utf8')).toBe('APP_PORT=3200\n');
   });
 
   it('detects an app already responding on /health', async () => {

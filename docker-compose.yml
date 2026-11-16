@@ -158,18 +158,9 @@ services:
     <<: *wa-bot-app
     environment:
       <<: *wa-bot-environment
-      TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE: ${TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE:-}
-      TOPOMARE_MFA_WHATSAPP_CONFIG_GID: ${TOPOMARE_MFA_WHATSAPP_CONFIG_GID:-}
-      TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE: ${TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE:-}
-      TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE: ${TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE:-}
-      TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT: ${TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT:-5}
-      TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT: ${TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT:-60}
-      TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS: ${TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS:-600}
-      TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS: ${TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS:-2500}
       ACCOUNT_RUNTIME_HOST_PORT: ${ACCOUNT_RUNTIME_HOST_PORT:?ACCOUNT_RUNTIME_HOST_PORT is required for the loopback account-runtime listener}
     group_add:
       - "${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for Gallery integration secret-file access}"
-      - "${TOPOMARE_MFA_WHATSAPP_CONFIG_GID:?TOPOMARE_MFA_WHATSAPP_CONFIG_GID is required}"
     command: ["node", "scripts/account-runtime-supervisor.mjs"]
     restart: unless-stopped
     profiles:
@@ -191,24 +182,6 @@ services:
       - app-tmp:/app/tmp
       - backups:/app/backups
       - ${PIWIGO_WABP_CONFIG_DIR:?PIWIGO_WABP_CONFIG_DIR is required for Piwigo integration}:/run/piwigo-wabp:ro
-      - type: bind
-        source: ${TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_HOST_FILE:-/dev/null}
-        target: /run/wabp-topomare-mfa/bearer-token
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ${TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_HOST_FILE:-/dev/null}
-        target: /run/wabp-topomare-mfa/fingerprint-key
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ${TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE:-/dev/null}
-        target: /run/wabp-topomare-mfa/runtime-release-receipt.json
-        read_only: true
-        bind:
-          create_host_path: false
     healthcheck:
       test: ["CMD-SHELL", 'node -e "const p=process.env.APP_PORT||3000; fetch(''http://127.0.0.1:''+p+''/ready'').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"']
       # Each probe starts a Node process (~0.1 s CPU). Probe every 5 s while starting, then once a minute.
