@@ -1,7 +1,7 @@
 import { createHash as favoriteStickerHash } from 'node:crypto';
 import { operatorGroupControls,operatorGroupJoinSchema } from '../../platform/operatorConsole/whatsappOperations';
 import { matchesOperatorMessageEcho } from '../../platform/outbox/operatorMessageEcho';
-import { operatorChatIdSchema, chatOperationSchema, contactOperationSchema, operatorContactControls, operatorChatControlsForStatus, operatorAttachmentControls } from '../../platform/operatorConsole/whatsappOperations';
+import { operatorChatIdSchema, chatOperationSchema, contactOperationSchema, operatorContactControls, operatorChatControlsForStatus, operatorAttachmentControls, operatorGroupCapabilities } from '../../platform/operatorConsole/whatsappOperations';
 import type { ChatOperation } from '../../../packages/plugin-sdk/src/operator-whatsapp';
 import { configuredRegistrationScopes } from '../../platform/integrations/topomareBrowserRegistration/scopes';
 import { pluginCancellationSummary } from './pluginCancellationResults';
@@ -3503,7 +3503,7 @@ function createRuntimeAdminActions(input: {
       switch (actionId) {
         case 'operator.capabilities': {
           const {chatId} = z.object({chatId:operatorChatIdSchema}).parse(body);
-          const group = chatId.endsWith('@g.us') ? await input.transport.getGroupCapabilities(chatId) : null;
+          const group = await operatorGroupCapabilities(input.transport, chatId);
           const mentionOptions=group?.botIsMember ? (await input.transport.getGroupParticipants(chatId)).map(member=>({value:member.wid,label:member.displayName || member.wid})) : [];
           const status=await input.transport.getTransportStatus?.();
           const supports=(method:string)=>status?status.components.some(component=>component.state!=='unavailable'&&component.capabilities?.includes(method)):typeof (input.transport as unknown as Record<string,unknown>)[method]==='function';
