@@ -15,7 +15,10 @@ describe('recoverStartupJobs', () => {
     ] });
     await recover(fixture);
     expect(fixture.db.workflowRun.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
-      status: { in: ['preparing', 'awaiting_approval', 'ready', 'running', 'pending'] }
+      OR: [
+        { status: { in: ['preparing', 'awaiting_approval', 'ready', 'running', 'pending'] } },
+        { source: 'assistant', status: 'awaiting_input', stateJson: { path: ['continuation', 'question', 'delivered'], equals: false } }
+      ]
     }) }));
     expect(fixture.assistantQueue.add).toHaveBeenCalledTimes(2);
     expect(fixture.queue.add).toHaveBeenCalledTimes(1);

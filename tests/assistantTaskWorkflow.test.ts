@@ -31,7 +31,8 @@ function fixture() {
     inputs: waiting ? [{ id: 'question-1', type: 'session', purpose: 'test.create', stepId: 'question', kind: 'text', question: 'Question?', options: [], revision: 'revision-1' }] : [],
     sessions: waiting ? [{ id: 'flow', flowType: 'test', status: 'ACTIVE' }] : [{ id: 'flow', flowType: 'test', status: 'COMPLETED' }], pendingHandlers: 0
   }));
-  const engine = { workflowRuns: store, workflowRuntimeBindingId: 'runtime', promptChoice,
+  const engine = { commandConversations: { classify: vi.fn().mockResolvedValue(undefined), currentChat: vi.fn().mockResolvedValue('group@g.us') },
+    sendConversationResult: vi.fn().mockResolvedValue(undefined), workflowRuns: store, workflowRuntimeBindingId: 'runtime', promptChoice,
     withAssistantWorkflow: async (_owner: unknown, execute: () => Promise<unknown>) => execute(),
     inspectAssistantWorkflow: inspect, answerAssistantWorkflow: answer };
   const context = {
@@ -63,6 +64,23 @@ function fixture() {
 }
 
 describe('confirmed assistant tasks', () => {
+  it('recovers an unsent clarification without another model turn or a new delivery key', async () => {
+    const f = fixture();
+    f.promptChoice.mockRejectedValueOnce(new Error('delivery unavailable'));
+    await expect(f.run([{ kind: 'clarify', question: 'Which place?' }])).rejects.toThrow('delivery unavailable');
+    const saved = (await f.store.list())[0]!;
+    expect(saved.status).toBe('awaiting_input');
+    expect(taskContinuation(saved).question?.delivered).toBe(false);
+    const first = f.promptChoice.mock.calls[0]![0];
+    const decide = vi.fn();
+    await runConfirmedAssistant({ run: saved, workerPass: true, question: saved.state.request,
+      context: f.context.context, config: f.context.assistantConfig, toolContext: f.context,
+      registry: f.registry, tools: [], model: { decide }, executeTool: vi.fn(), executeApproved: vi.fn() });
+    expect(decide).not.toHaveBeenCalled();
+    expect(f.promptChoice.mock.lastCall?.[0]).toEqual(first);
+    expect(taskContinuation((await f.store.get(saved.id))!).question?.delivered).toBe(true);
+  });
+
   it('persists clarification answers and bounded context before queuing, and reuses them after a provider failure', async () => {
     const f = fixture();
     await f.run([{ kind: 'clarify', question: 'Which event and should I ask before applying the winner?' }]);
@@ -511,7 +529,8 @@ describe('confirmed assistant tasks', () => {
     await f.run([call('assistant.task.propose', specification)]);
     const saved = await f.approve();
     const response = await f.run([call('test.create', { target: 'Saturday' }), finish], saved);
-    expect(response.kind).toBe('stopped');
+    expect(response.kind).toBe('tool_response_dispatched');
+    expect(response.text).toBe('');
     expect((await f.store.get(saved!.id))?.status).toBe('awaiting_input');
   });
 

@@ -118,6 +118,7 @@ export interface AssistantPluginSummary {
 }
 
 export interface AssistantCommandSummary {
+  interactionPolicy?: import('../../../packages/plugin-sdk/src/command-metadata').CommandInteractionPolicy | undefined;
   route: CommandRouteIdentity;
   usage: string;
   pluginId?: string | undefined;
@@ -264,6 +265,7 @@ export function commandInventoryFromRouter(commands: RegisteredCommand[]): Assis
     ...(command.metadata.help ? { help: summarizeCommandHelp(command.metadata.help) } : {}),
     dangerous: Boolean(command.metadata.dangerous),
     mutation: command.metadata.mutation,
+    interactionPolicy: command.metadata.interactionPolicy,
     requiredBotCapabilities: [...(command.metadata.requiredBotCapabilities ?? [])]
   }));
 }
@@ -330,6 +332,7 @@ export async function commandInventoryForAssistant(input: {
       ...(command.metadata.assistant ? { assistant: command.metadata.assistant } : {}),
       dangerous: Boolean(command.metadata.dangerous),
       mutation: command.metadata.mutation,
+      interactionPolicy: command.metadata.interactionPolicy,
       requiredBotCapabilities: [...(command.metadata.requiredBotCapabilities ?? [])]
     });
   }

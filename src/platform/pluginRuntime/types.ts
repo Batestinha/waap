@@ -62,7 +62,7 @@ export interface PluginCommandContext {
   identityAccess?: import('../../../packages/plugin-sdk/src/identity-access').PluginIdentityAccess | undefined;
   logger?: Logger | undefined;
   clockFor?(scopeId: string, context?: ScopeClockContext): Promise<ScopeClock>;
-  router: CommandRouter;
+  router: import('../../../packages/plugin-sdk/src/commands').PluginCommandRouter;
   permissions: PermissionManager;
   config: AppConfig;
   flowEngine: FlowEngine;

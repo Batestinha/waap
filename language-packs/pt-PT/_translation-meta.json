@@ -2078,5 +2078,14 @@
     "status": "machine",
     "warnings": [],
     "model": "gpt-5.5"
+  },
+  "core.conversation.continuePrivate": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "c2089d7e291dfaf53046a41778fd5c4f35fe192076d8b6775d6c7c53851d169b",
+    "provider": "manual",
+    "translatedAt": "2026-11-16T14:30:00.000Z",
+    "status": "machine",
+    "warnings": []
   }
 }

@@ -60,6 +60,7 @@ import {
   getOutboxQueueName
 } from '../../platform/outbox/outboxDeliveryQueue';
 import { createRuntimeTransport } from '../../platform/transport/factory';
+import { commandConversationTransport } from '../../adminBot/router/commandConversationTransport';
 import {
   mentionsFromWids,
   type NormalizedMessage,
@@ -324,10 +325,10 @@ async function main(): Promise<void> {
     archiveShadowStore: runtimeTransport,
     identityAddresses
   });
-  const transport: TransportAdapter = createChatArchiveTransport(runtimeTransport, {
+  const transport: TransportAdapter = commandConversationTransport(createChatArchiveTransport(runtimeTransport, {
     archive: chatArchive,
     policy: () => runtimeConfig.cachedChatArchivePolicy(config)
-  });
+  }));
 
   const pluginMediaStore = new LocalPluginMediaStore({
     rootDir: config.MEDIA_STORAGE_DIR,
@@ -1008,6 +1009,7 @@ async function main(): Promise<void> {
       mentions: mentionsFromWids(command.mentions, input.body)
     };
     const result = await executeParsedCommand({
+      commandOrigin: input.commandOrigin ?? { chatId: input.message.chatId, context: input.message.context, messageId: input.message.id },
       message,
       command,
       commandRouter: router,
@@ -1024,6 +1026,7 @@ async function main(): Promise<void> {
     const responseText = commandResponseText(result.response);
     return {
       commandBody: input.body,
+      commandConversation: result.commandConversation,
       handled: result.handled,
       metadata: result.metadata,
       ...(result.scopeId ? { scopeId: result.scopeId } : {}),
@@ -2460,7 +2463,7 @@ async function main(): Promise<void> {
     const databases = databaseRegistryFor(plugin);
     return {
       logger: logger.child({ pluginId }),
-      router,
+      router: router.forPlugin(pluginId),
       permissions: permissionManager,
       config,
       flowEngine,

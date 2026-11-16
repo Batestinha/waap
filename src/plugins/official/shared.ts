@@ -1,7 +1,7 @@
 import { requireScopeId } from '../../../packages/plugin-sdk/src/commands';
 export { requireScopeId } from '../../../packages/plugin-sdk/src/commands';
 import { randomUUID } from 'node:crypto';
-import type { CommandMetadata, CommandTargetSpec } from '../../adminBot/router/commandMetadata';
+import type { PluginCommandMetadata, CommandMetadata, CommandTargetSpec } from '../../adminBot/router/commandMetadata';
 import type { CommandContext } from '../../adminBot/router/commandRouter';
 import type { PluginManifest } from '../../platform/pluginRuntime/manifest';
 import type { PluginDataStore } from '../../platform/pluginRuntime/manager/pluginDataStore';
@@ -69,12 +69,14 @@ export function groupPluginCommand(pluginId: string, input: {
   help?: CommandMetadata['help'] | undefined;
   assistant?: CommandMetadata['assistant'] | undefined;
   targets?: readonly CommandTargetSpec[] | undefined;
-} = {}): CommandMetadata {
+} = {}): PluginCommandMetadata {
   const namespace = pluginId;
   const mutation = input.mutation ?? 'durable';
   return {
     plane: 'group_operation',
     interaction: 'group_same_chat',
+    invocation: 'group_only',
+    interactionPolicy: { kind: 'immediate', conversationAudience: 'requester', resultAudience: 'invoking_chat' },
     pluginId,
     permission: input.permission ?? 'plugin.configure',
     requiresManagedGroup: true,

@@ -135,7 +135,10 @@ export async function recoverStartupJobs(
 
   if (db.workflowRun?.findMany) {
     const workflows = await db.workflowRun.findMany({ where: {
-      ...(runtimeBindingId ? { runtimeBindingId } : {}), status: { in: ['preparing', 'awaiting_approval', 'ready', 'running', 'pending'] }
+      ...(runtimeBindingId ? { runtimeBindingId } : {}), OR: [
+        { status: { in: ['preparing', 'awaiting_approval', 'ready', 'running', 'pending'] } },
+        { source: 'assistant', status: 'awaiting_input', stateJson: { path: ['continuation', 'question', 'delivered'], equals: false } }
+      ]
     }, select: { id: true, source: true } });
     for (const run of workflows) await enqueueJob(run.source === 'assistant' ? assistantQueue ?? queue : queue, 'workflow.reconcile', { runId: run.id }, { jobId: `startup:workflow:${run.id}:${now.getTime()}` });
   }

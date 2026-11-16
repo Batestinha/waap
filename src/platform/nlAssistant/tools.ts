@@ -16,6 +16,7 @@ import type { AssistantConfig } from './config';
 import type { AssistantContext, AssistantPlane } from './context';
 
 export interface AssistantToolContext {
+  commandOrigin?: PluginCommandExecutionInput['commandOrigin'];
   appConfig: AppConfig;
   assistantConfig: AssistantConfig;
   plane: AssistantPlane;

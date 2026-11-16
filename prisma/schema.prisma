@@ -1279,10 +1279,31 @@ model PermissionOverride {
   @@index([scopeId, effect])
 }
 
+model CommandConversation {
+  id                    String      @id
+  runtimeBindingId      String
+  actorIdentityId       String
+  originChatId          String
+  originContext         ChatContext
+  originMessageId       String?
+  targetGroupWid        String?
+  requesterChatId       String
+  requesterMentionWid   String?
+  policyJson            Json
+  groupPromptKeysJson   Json        @default("[]")
+  privateStarted        Boolean     @default(false)
+  noticeDeliveredAt     DateTime?
+  createdAt             DateTime    @default(now())
+
+  @@index([runtimeBindingId, actorIdentityId])
+  @@index([createdAt])
+}
+
 model FlowSession {
   id                     String            @id @default(cuid())
   runtimeBindingId       String
   externalIdempotencyKey String?
+  commandConversationId String?
   flowType               String
   chatId                 String
   originChatId           String?
@@ -1617,6 +1638,7 @@ model WaMessageMention {
 
 model FlowPrompt {
   id                           String              @id @default(cuid())
+  commandConversationId        String?
   flowSessionId                String?
   stepId                       String?
   purpose                      String

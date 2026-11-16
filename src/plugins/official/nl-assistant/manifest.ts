@@ -5,8 +5,8 @@ import { assistantMessages } from './messages';
 export const assistantManifest: PluginManifest = {
   pluginId: 'official.nl-assistant',
   kind: 'managed_group',
-  version: '0.2.0',
-  coreApiRange: '>=0.2.0',
+  version: '0.3.0',
+  coreApiRange: '^0.4.0',
   messageNamespace: 'official.nl-assistant',
   descriptionKey: 'official.nl-assistant.description',
   defaultMessages: assistantMessages,

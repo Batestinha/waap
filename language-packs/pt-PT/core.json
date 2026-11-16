@@ -464,5 +464,6 @@
   "archive.flow.fullOption": "1. Conversa(s) completa(s)",
   "archive.flow.snippetOptions": "2. Excerto(s) da pesquisa, com até 15 mensagens antes e depois da ocorrência\n3. Conversa(s) completa(s) e excertos",
   "archive.flow.refineHelp": "Para refinares a pesquisa, responde aqui com um texto mais específico, sem /chatarchive nem --search. Vou pesquisar apenas na(s) conversa(s) que já escolheste. Usa /back para voltares atrás ou /cancel para cancelares.",
-  "archive.search.noGroup": "Não há nenhum grupo arquivado a que tenhas acesso com o nome «{name}» neste âmbito de pesquisa."
+  "archive.search.noGroup": "Não há nenhum grupo arquivado a que tenhas acesso com o nome «{name}» neste âmbito de pesquisa.",
+  "conversation.continuePrivate": "Vou continuar contigo por mensagem privada."
 }

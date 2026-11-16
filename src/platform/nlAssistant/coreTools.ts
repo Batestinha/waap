@@ -328,6 +328,7 @@ function commandExecuteTool(): AssistantTool<z.infer<typeof commandExecuteInputS
         };
       }
       const result = await ctx.executeCommand({
+        commandOrigin: ctx.commandOrigin ?? { chatId: ctx.message.chatId, context: ctx.message.context, messageId: ctx.message.id },
         body: input.body,
         message: executionMessage(ctx, input.body),
         actor: ctx.actor,
@@ -448,8 +449,8 @@ function commandBlockedAuditAction(
 function executionMessage(ctx: AssistantToolContext, command: string) {
   return {
     ...ctx.message,
-    ...(ctx.workflowOperationId ? { id: ctx.workflowOperationId } : {}),
-    id: `${ctx.message.id}:assistant-tool-command:${Date.now()}`,
+    ...(ctx.commandOrigin ? { chatId: ctx.commandOrigin.chatId, context: ctx.commandOrigin.context } : {}),
+    id: ctx.workflowOperationId ?? `${ctx.message.id}:assistant-tool-command:${Date.now()}`,
     body: command,
     type: 'chat',
     hasMedia: false,

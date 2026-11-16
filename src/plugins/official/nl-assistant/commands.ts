@@ -1,3 +1,5 @@
+import { I18nService } from '../../../platform/i18n';
+import { prisma } from '../../../platform/db/prisma';
 import { z } from 'zod';
 import type { PluginCommandContext } from '../../../platform/pluginRuntime/types';
 import { groupPluginCommand, parseBoolean, parseUserReference, requireOfficialCommandRuntime, requireScopeId } from '../shared';
@@ -24,7 +26,7 @@ import {
   type PendingAssistantToolExecution
 } from './execution';
 import { summarizeOfficialPluginConfig } from './contextSummaries';
-import { ASSISTANT_TASK_APPROVAL_PURPOSE, recordAssistantTaskReply, registerAssistantTaskApproval, runConfirmedAssistant, taskContinuation } from './taskWorkflow';
+import { ASSISTANT_TASK_APPROVAL_PURPOSE, deliverAssistantTaskQuestion, recordAssistantTaskReply, registerAssistantTaskApproval, runConfirmedAssistant, taskContinuation } from './taskWorkflow';
 import { executeAssistantToolCall } from './execution';
 import { assistantMessages } from './messages';
 import { renderAssistantAcknowledgement } from './service';
@@ -50,6 +52,10 @@ export function registerAssistantCommands(
     const pending = taskContinuation(run).pending;
     pending.message.timestamp = new Date(pending.message.timestamp);
     const toolContext = await toolContextFromPending(context, runtime, pending);
+    const conversation = taskContinuation(run).conversation;
+    if (conversation?.originMessageId) toolContext.commandOrigin = {
+      chatId: conversation.originChatId, context: conversation.originContext, messageId: conversation.originMessageId
+    };
     const stopProgress = scheduleAssistantPreparationProgress(context.flowEngine, run, sender,
       () => renderAssistantAcknowledgement(toolContext.assistantConfig, toolContext.translate, {
         message: pending.message, actor: toolContext.actor, scopeId: pending.scopeId,
@@ -107,14 +113,22 @@ export function registerAssistantCommands(
         } else {
           await engine.cancelPromptBySubject({ purpose: ASSISTANT_TASK_APPROVAL_PURPOSE, subjectId: run.id, includeLocked: true });
           const failureText = toolContext.translate?.('official.nl-assistant.failed') ?? assistantMessages['official.nl-assistant.failed']!;
-          const sent = await sender.sendText(pending.chatId, failureText, { idempotencyKey: `${run.id}:failure:${pending.message.id}` });
-          if (sent.messageId) {
-            continuation.replyMessageIds = [...new Set([...(continuation.replyMessageIds ?? []), sent.messageId])].slice(-100);
-            claimed.state.continuation = JSON.parse(JSON.stringify(continuation));
-          }
           claimed.status = 'awaiting_input';
-          if (!await store.save(claimed)) throw error;
-          if (sent.messageId) await rememberAssistantTaskResponse(context, pending, failureText, sent.messageId);
+          if (continuation.conversation) {
+            continuation.question = { text: failureText, delivered: false, expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
+              deliveryKey: `${run.id}:failure:${pending.message.id}` };
+            claimed.state.continuation = JSON.parse(JSON.stringify(continuation));
+            if (!await store.save(claimed)) throw error;
+            await deliverAssistantTaskQuestion(engine, toolContext, claimed);
+          } else {
+            const sent = await sender.sendText(pending.chatId, failureText, { idempotencyKey: `${run.id}:failure:${pending.message.id}` });
+            if (sent.messageId) {
+              continuation.replyMessageIds = [...new Set([...(continuation.replyMessageIds ?? []), sent.messageId])].slice(-100);
+              claimed.state.continuation = JSON.parse(JSON.stringify(continuation));
+              await rememberAssistantTaskResponse(context, pending, failureText, sent.messageId);
+            }
+            if (!await store.save(claimed)) throw error;
+          }
         }
       } finally {
         await store.release(claimed);
@@ -293,9 +307,16 @@ export function scheduleAssistantPreparationProgress(
       if (current?.status !== 'preparing') return;
       const rendered = typeof text === 'string' ? { text, mentions } : await text();
       if (!rendered.text) return;
-      await sender.sendText(continuation.pending.chatId, rendered.text, {
+      const currentConversation = taskContinuation(current).conversation;
+      const chatId = currentConversation ? await engine.commandConversations.currentChat(currentConversation) : continuation.pending.chatId;
+      if (currentConversation?.originContext === 'group' && !chatId.endsWith('@g.us')) {
+        const t = await new I18nService({ db: prisma }).translatorForIdentity(currentConversation.actorIdentityId, run.state.principal.scopeId);
+        await engine.commandConversations.beforePrivateDelivery(currentConversation, chatId, sender, t);
+      }
+      await sender.sendText(chatId, rendered.text, {
         idempotencyKey: `${run.id}:acknowledgement${continuation.pending.message.id === run.state.sourceKey ? '' : `:${continuation.pending.message.id}`}`,
-        quotedMessageId: continuation.pending.message.id,
+        ...(chatId === run.state.principal.chatId ? { quotedMessageId: continuation.pending.message.id.startsWith('assistant-input:')
+          ? run.state.sourceKey : continuation.pending.message.id } : {}),
         ...rendered.mentions
       });
     })().catch((error) => logger.warn({ error, workflowId: run.id, messageId: run.state.sourceKey }, 'Unable to send assistant preparation update'));

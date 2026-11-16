@@ -3428,6 +3428,7 @@ export class OperatorConsoleOperationsService {
         plane: command.metadata.plane,
         invocation: command.metadata.invocation,
         conversation: command.metadata.conversation,
+        interactionPolicy: command.metadata.interactionPolicy,
         mutation: command.metadata.mutation,
         dangerous: command.metadata.dangerous ?? false,
         permission: command.metadata.permission,
@@ -3468,7 +3469,7 @@ export class OperatorConsoleOperationsService {
   }): PluginCommandContext {
     const pluginId = input.plugin.manifest.pluginId;
     return {
-      router: input.router,
+      router: input.router.forPlugin(pluginId),
       permissions: input.permissionManager,
       config: input.selectedConfig,
       flowEngine: input.flowEngine,

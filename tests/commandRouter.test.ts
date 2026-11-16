@@ -58,7 +58,8 @@ describe('CommandRouter', () => {
     expect(() => router.register('core', 'status', {
       plane: 'system',
       mutation: 'none',
-      pluginId: 'example.plugin'
+      pluginId: 'example.plugin',
+      invocation: 'either', interactionPolicy: { kind: 'immediate', conversationAudience: 'requester', resultAudience: 'invoking_chat' }
     }, async () => ({ handled: true, text: 'plugin' })))
       .toThrow('Duplicate command registration: core:status');
   });
@@ -69,7 +70,8 @@ describe('CommandRouter', () => {
     expect(() => router.register(namespace, '*', {
       plane: 'group_operation',
       mutation: 'durable',
-      pluginId: 'example.plugin'
+      pluginId: 'example.plugin',
+      invocation: 'either', interactionPolicy: { kind: 'immediate', conversationAudience: 'requester', resultAudience: 'invoking_chat' }
     }, async () => ({ handled: true, text: 'plugin' })))
       .toThrow(`reserved core command namespace: ${namespace}`);
   });
@@ -101,6 +103,7 @@ describe('CommandRouter', () => {
       plane: 'group_operation',
       interaction: 'either_same_chat',
       pluginId: 'example.gallery',
+      invocation: 'either', interactionPolicy: { kind: 'immediate', conversationAudience: 'requester', resultAudience: 'invoking_chat' },
       privateScopeAuthorization: 'handler',
       permission: 'gallery.upload',
       requiresManagedGroup: true,

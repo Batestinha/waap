@@ -1,0 +1,102 @@
+import { describe, expect, it, vi } from 'vitest';
+import { commandConversationDatabase as database } from './support/commandConversationDatabase';
+import { CommandConversationService, conversationAudienceChat } from '../src/adminBot/router/commandConversation';
+import { validatePluginCommandMetadata, type CommandConversationContext, type CommandInteractionPolicy } from '../packages/plugin-sdk/src/command-metadata';
+import { assistantInteractionPolicy } from '../src/plugins/official/nl-assistant/taskWorkflow';
+import type { TransportAdapter } from '../src/platform/transport/transportTypes';
+import { commandConversationExecution } from '../src/adminBot/router/commandConversation';
+import { commandConversationTransport } from '../src/adminBot/router/commandConversationTransport';
+
+const policy: CommandInteractionPolicy = { kind: 'brief', conversationAudience: 'requester', resultAudience: 'invoking_chat' };
+const context: CommandConversationContext = {
+  id: 'conversation', runtimeBindingId: 'runtime', actorIdentityId: 'alice',
+  originChatId: 'origin@g.us', originContext: 'group', originMessageId: 'invocation',
+  targetGroupWid: 'target@g.us', requesterChatId: 'alice@lid', requesterMentionWid: 'alice@lid', policy
+};
+
+
+const t = () => 'Continue in PM';
+
+describe('command interaction policy', () => {
+  it('requires invocation and interaction declarations on plugin commands', () => {
+    expect(() => validatePluginCommandMetadata({ pluginId: 'test.plugin', plane: 'group_operation' })).toThrow();
+    expect(() => validatePluginCommandMetadata({ pluginId: 'test.plugin', plane: 'group_operation', invocation: 'either', interactionPolicy: policy })).not.toThrow();
+  });
+
+  it('spends at most two group rounds across child flows, retries and service restarts', async () => {
+    const db = database();
+    const first = new CommandConversationService(db);
+    expect(await first.question(context, 'scope-choice')).toBe(context.originChatId);
+    expect(await first.question(context, 'scope-choice')).toBe(context.originChatId);
+    const restarted = new CommandConversationService(db);
+    const restored = (await restarted.load(context.id, context.runtimeBindingId))!;
+    expect(await restarted.question(restored, 'place-choice')).toBe(context.originChatId);
+    expect(await restarted.question(restored, 'third-question')).toBe(context.requesterChatId);
+    expect(await restarted.question(restored, 'fourth-question')).toBe(context.requesterChatId);
+    expect(await restarted.question(restored, 'scope-choice')).toBe(context.originChatId);
+    expect(await restarted.load(context.id, 'different-runtime')).toBeUndefined();
+  });
+
+  it('moves personal guided flows immediately but keeps genuinely shared guided discussion in the group', async () => {
+    for (const [audience, expected] of [['requester', context.requesterChatId], ['invoking_chat', context.originChatId], ['target_group', context.targetGroupWid]] as const) {
+      const service = new CommandConversationService(database());
+      expect(await service.question({ ...context, policy: { ...policy, kind: 'guided', conversationAudience: audience } }, 'first')).toBe(expected);
+    }
+  });
+
+  it('keeps final audience independent of the private conversation', () => {
+    expect(conversationAudienceChat(context, 'requester')).toBe('alice@lid');
+    expect(conversationAudienceChat(context, 'invoking_chat')).toBe('origin@g.us');
+    expect(conversationAudienceChat(context, 'target_group')).toBe('target@g.us');
+    expect(() => conversationAudienceChat({ ...context, targetGroupWid: undefined }, 'target_group')).toThrow();
+  });
+
+  it('awaits group acceptance before permitting PM, and remembers the notice across restarts', async () => {
+    const db = database();
+    const service = new CommandConversationService(db);
+    let accept!: () => void;
+    const sendText = vi.fn((_chatId: string, _text: string, _options?: unknown) => new Promise<void>(resolve => { accept = resolve; }));
+    const transport = { sendText } as unknown as TransportAdapter;
+    let pmAllowed = false;
+    const delivery = service.beforePrivateDelivery(context, context.requesterChatId, transport, t).then(() => { pmAllowed = true; });
+    await vi.waitFor(() => expect(sendText).toHaveBeenCalledOnce());
+    expect(pmAllowed).toBe(false);
+    expect(sendText.mock.calls[0]?.[0]).toBe(context.originChatId);
+    accept(); await delivery;
+    await new CommandConversationService(db).beforePrivateDelivery(context, context.requesterChatId, transport, t);
+    expect(sendText).toHaveBeenCalledOnce();
+  });
+
+  it('blocks PM if the preceding notice fails, then retries with the same delivery key', async () => {
+    const service = new CommandConversationService(database());
+    const sendText = vi.fn().mockRejectedValueOnce(new Error('group unavailable')).mockResolvedValue({ messageId: 'notice' });
+    const transport = { sendText } as unknown as TransportAdapter;
+    await expect(service.beforePrivateDelivery(context, context.requesterChatId, transport, t)).rejects.toThrow('group unavailable');
+    await service.beforePrivateDelivery(context, context.requesterChatId, transport, t);
+    expect(sendText.mock.calls[0]?.[2].idempotencyKey).toBe(sendText.mock.calls[1]?.[2].idempotencyKey);
+  });
+
+  it('never announces a private-origin conversation to its target group', async () => {
+    const sendText = vi.fn();
+    await new CommandConversationService(database()).beforePrivateDelivery({ ...context, originContext: 'private', originChatId: 'alice@lid' }, 'alice@lid', { sendText } as unknown as TransportAdapter, t);
+    expect(sendText).not.toHaveBeenCalled();
+  });
+
+  it('gates plugin direct PM sends and removes private-to-group fallback', async () => {
+    const sendText = vi.fn().mockResolvedValue({ messageId: 'sent' });
+    const wrapped = commandConversationTransport({ sendText } as unknown as TransportAdapter,
+      new CommandConversationService(database()), async () => t);
+    await commandConversationExecution.run(context, () => wrapped.sendText('alice@lid', 'Private details', {
+      privateDeliveryFallback: { chatId: 'origin@g.us', mentionedWids: ['alice@lid'] }
+    }));
+    expect(sendText.mock.calls.map(call => call[0])).toEqual(['origin@g.us', 'alice@lid']);
+    expect(sendText.mock.calls[1]?.[2]?.privateDeliveryFallback).toBeUndefined();
+  });
+
+  it('uses command classification for assistant preparation and keeps a private task private', () => {
+    const guided: CommandInteractionPolicy = { kind: 'guided', conversationAudience: 'requester', resultAudience: 'requester' };
+    expect(assistantInteractionPolicy(undefined, guided)).toEqual(guided);
+    expect(assistantInteractionPolicy(guided, policy).kind).toBe('guided');
+    expect(assistantInteractionPolicy(undefined, { ...policy, kind: 'immediate' }).kind).toBe('brief');
+  });
+});

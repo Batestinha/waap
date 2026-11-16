@@ -3,6 +3,7 @@ import type { MessageActor } from '../../identity/messageActor';
 import type { NormalizedMessage } from '../../transport/transportTypes';
 
 export interface PluginCommandExecutionInput {
+  commandOrigin?: import('../../../../packages/plugin-sdk/src/commands').CommandRouteInput['commandOrigin'];
   body: string;
   message: NormalizedMessage;
   actor?: MessageActor | undefined;
@@ -12,6 +13,7 @@ export interface PluginCommandExecutionInput {
 }
 
 export interface PluginCommandExecutionResult {
+  commandConversation?: import('../../../../packages/plugin-sdk/src/command-interaction').CommandConversationContext | undefined;
   commandBody: string;
   handled: boolean;
   metadata: ResolvedCommandMetadata;

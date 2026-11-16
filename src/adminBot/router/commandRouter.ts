@@ -19,6 +19,10 @@ import { I18nService } from '../../platform/i18n';
 import { isAssistantCancellation, throwIfAborted } from '../../platform/nlAssistant/cancellation';
 import { isReservedCoreCommandNamespace } from '../../platform/commands/reservedCommands';
 import { commandRouteCandidates } from './commandRoute';
+import { requireStableIdentityAddress } from '../../platform/identity/messageActor';
+import { resolveRuntimeBindingId } from '../../platform/tenancy/accountTenant';
+import { validatePluginCommandMetadata, type CommandConversationContext } from './commandMetadata';
+import { commandConversationExecution, commandConversationId } from './commandConversation';
 
 interface CommandRegistration {
   namespace: string;
@@ -48,6 +52,24 @@ export class CommandRouter {
     private readonly identityAddresses: IdentityAddressService = new IdentityAddressService()
   ) {}
 
+  forPlugin(pluginId: string): import('../../../packages/plugin-sdk/src/commands').PluginCommandRouter {
+    const validate = (metadata: CommandMetadata) => {
+      if (!metadata || metadata.pluginId !== pluginId) throw new Error(`Commands registered by ${pluginId} must declare their owner.`);
+      validatePluginCommandMetadata(metadata);
+    };
+    return {
+      register: (namespace, subcommand, metadata, handler) => {
+        validate(metadata);
+        this.register(namespace, subcommand, metadata, handler);
+      },
+      replaceNamespaceAliasesAtomically: (owner, aliases) => {
+        for (const alias of aliases) validate(alias.metadata);
+        this.replaceNamespaceAliasesAtomically(owner, aliases);
+      },
+      listCommands: () => this.listCommands()
+    };
+  }
+
   /** Runs after recognition/authorization, before a handler or target-selection flow. */
   onAccepted(handler: (input: AcceptedCommand) => Promise<boolean | void>): () => void {
     this.acceptanceHandlers.add(handler);
@@ -72,6 +94,7 @@ export class CommandRouter {
       throw new Error(`Duplicate command registration: ${key}`);
     }
 
+    validatePluginCommandMetadata(metadata);
     const resolvedMetadata = resolveCommandMetadata(metadata);
     if (resolvedMetadata.pluginId && isReservedCoreCommandNamespace(namespace)) {
       throw new Error(`Plugin command cannot use reserved core command namespace: ${namespace}`);
@@ -102,6 +125,7 @@ export class CommandRouter {
     }
 
     const prepared = aliases.map((alias) => {
+      validatePluginCommandMetadata(alias.metadata);
       const namespace = alias.namespace.trim().toLowerCase();
       if (!/^[a-z][a-z0-9-]{0,47}$/u.test(namespace)) {
         throw new Error(`Dynamic command alias is malformed: ${alias.namespace}`);
@@ -260,9 +284,26 @@ export class CommandRouter {
 
     throwIfAborted(context.signal);
     let result: CommandResult;
+    const address = registration.metadata.interactionPolicy ? requireStableIdentityAddress(actor) : undefined;
+    const origin = context.commandOrigin ?? { chatId: context.message.chatId, context: context.message.context, messageId: context.message.id };
+    const inheritedConversation = commandConversationExecution.getStore();
+    if (inheritedConversation && address && inheritedConversation.actorIdentityId !== address.identityId) throw new Error('Command requester differs from its conversation.');
+    const commandConversation: CommandConversationContext | undefined = inheritedConversation ?? (registration.metadata.interactionPolicy && address ? {
+      id: commandConversationId(resolveRuntimeBindingId(), `${context.message.id}:${registration.namespace}:${registration.subcommand}`),
+      runtimeBindingId: resolveRuntimeBindingId(),
+      actorIdentityId: address.identityId,
+      originChatId: origin.chatId,
+      originContext: origin.context,
+      originMessageId: origin.messageId,
+      targetGroupWid: decision.groupWid,
+      requesterChatId: address.deliveryChatId,
+      requesterMentionWid: address.mentionWid,
+      policy: registration.metadata.interactionPolicy
+    } : undefined);
     try {
-      result = await withConfiguredTextLocale(effectiveScopeId, actorContext.locale, this.i18n.localeFallbackChain(scopedLocale.locale, scopedLocale.languagePackScopes), () => withScopeClockContext({ scopeId: effectiveScopeId, groupWid: decision.groupWid }, () => registration.handler({
+      const execute = () => withConfiguredTextLocale(effectiveScopeId, actorContext.locale, this.i18n.localeFallbackChain(scopedLocale.locale, scopedLocale.languagePackScopes), () => withScopeClockContext({ scopeId: effectiveScopeId, groupWid: decision.groupWid }, () => registration.handler({
         ...actorContext,
+        ...(commandConversation ? { commandConversation } : {}),
         ...(effectiveScopeId ? { scopeId: effectiveScopeId } : {}),
         ...(decision.groupId ? { groupId: decision.groupId } : {}),
         ...(decision.groupWid ? { groupWid: decision.groupWid } : {}),
@@ -270,6 +311,7 @@ export class CommandRouter {
         targets: decision.targets ?? {},
         remainingArgs: decision.remainingArgs ?? context.command.args
       })));
+      result = await (commandConversation ? commandConversationExecution.run(commandConversation, execute) : execute());
     } catch (error) {
       if (isAssistantCancellation(error)) {
         throw error;
@@ -302,6 +344,7 @@ export class CommandRouter {
     await this.auditCommand(registration, actorContext, effectiveScopeId, decision.groupId, 'allowed');
     return {
       ...result,
+      ...(commandConversation ? { commandConversation } : {}),
       metadata: registration.metadata,
       ...(effectiveScopeId ? { scopeId: effectiveScopeId } : {}),
       ...(decision.groupId ? { groupId: decision.groupId } : {}),

@@ -13,8 +13,11 @@ import { commandExecutionRejection } from '../../../platform/nlAssistant/coreToo
 import { parseCommand } from '../../../adminBot/router/commandParser';
 import { resolveCommandRoute } from '../../../adminBot/router/commandRoute';
 import type { NormalizedMessage } from '../../../platform/transport/transportTypes';
+import { commandConversationId, commandConversationExecution } from '../../../adminBot/router/commandConversation';
+import type { CommandConversationContext, CommandInteractionPolicy } from '../../../../packages/plugin-sdk/src/command-interaction';
 
 export const ASSISTANT_TASK_APPROVAL_PURPOSE = 'official.nl-assistant.task.confirm.v1';
+export const ASSISTANT_TASK_INPUT_PURPOSE = 'official.nl-assistant.task.input.v1';
 const fieldSchema = z.object({ field: z.string().min(1).max(300), sourceField: z.string().min(1).max(300).optional(), label: z.string().min(1).max(300), values: z.array(z.string().max(12000)).min(1).max(100) }).strict();
 export const assistantTaskSpecificationSchema = z.object({
   summary: z.string().min(1).max(12000),
@@ -33,6 +36,8 @@ export const assistantTaskSpecificationSchema = z.object({
 });
 type Specification = z.infer<typeof assistantTaskSpecificationSchema>;
 interface Continuation {
+  conversation?: CommandConversationContext | undefined;
+  question?: { text: string; deliveryKey: string; expiresAt: string; delivered?: boolean } | undefined;
   pending: PendingAssistantToolExecution;
   userInputs?: Array<{ messageId: string; text: string }> | undefined;
   specification?: Specification | undefined;
@@ -57,6 +62,16 @@ const answerSchema = z.object({
 }).strict();
 const objectSchema = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false });
 const stringSchema = { type: 'string' };
+/** Task approvals add a brief exchange even when the underlying command is immediate. */
+export function assistantInteractionPolicy(prior?: CommandInteractionPolicy, command?: CommandInteractionPolicy): CommandInteractionPolicy {
+  const selected = command ?? prior ?? { kind: 'brief', conversationAudience: 'requester', resultAudience: 'invoking_chat' };
+  const guided = [prior, command].find(policy => policy?.kind === 'guided' && policy.conversationAudience === 'requester')
+    ?? [prior, command].find(policy => policy?.kind === 'guided');
+  return { ...selected, kind: guided ? 'guided' : 'brief',
+    conversationAudience: guided?.conversationAudience ?? 'requester',
+    resultAudience: guided?.conversationAudience === 'requester' ? 'requester' : selected.resultAudience };
+}
+
 export const assistantTaskDescriptors: AssistantToolDescriptor[] = [
   ...assistantActionDescriptors,
   {
@@ -139,6 +154,27 @@ export function taskContinuation(run: WorkflowRunRecord): Continuation {
   return run.state.continuation as unknown as Continuation;
 }
 
+export async function deliverAssistantTaskQuestion(engine: FlowEngine, context: AssistantToolContext, run: WorkflowRunRecord): Promise<void> {
+  const continuation = taskContinuation(run);
+  const question = continuation.question;
+  if (!question || question.delivered) return;
+  if (!continuation.conversation) throw new Error('Assistant question has no conversation policy.');
+  await engine.enqueueWorkflowRun?.(run.id, 30000);
+  const prompt = await engine.promptChoice({
+    commandConversationId: continuation.conversation.id,
+    purpose: ASSISTANT_TASK_INPUT_PURPOSE, subjectType: 'AssistantTask', subjectId: run.id,
+    question: question.text, options: [], freeTextOption: { id: 'answer' },
+    recipientWids: [run.state.principal.chatId], eligibleVoterIdentityIds: [run.state.principal.actorIdentityId],
+    announceLock: false, expiresAt: new Date(question.expiresAt),
+    questionSendOptions: { idempotencyKey: question.deliveryKey },
+    ...(context.translate ? { t: context.translate } : {})
+  });
+  continuation.replyMessageIds = [...new Set([...(continuation.replyMessageIds ?? []), ...prompt.messageIds])].slice(-100);
+  question.delivered = true;
+  run.state.continuation = clean(continuation);
+  if (!await engine.workflowRuns.save(run)) throw new Error('Assistant task changed while recording question delivery.');
+}
+
 export async function findAssistantTask(context: AssistantToolContext): Promise<WorkflowRunRecord | undefined> {
   if (!context.flowEngine?.workflowRuns) return undefined;
   const runs = await context.flowEngine.workflowRuns.list({ actorIdentityId: requireStableIdentityAddress(context.actor).identityId, chatId: context.message.chatId });
@@ -168,12 +204,14 @@ async function deliverTaskProposal(engine: FlowEngine, context: AssistantToolCon
   if (!continuation.specification || !run.state.proposalDigest || !run.state.approvalExpiresAt) throw new Error('Saved task proposal is incomplete');
   const recoveredMessageIds = await engine.recoverAssistantProposalPrompt?.(ASSISTANT_TASK_APPROVAL_PURPOSE, run.id, run.state.proposalDigest);
   const prompt = recoveredMessageIds ? { messageIds: recoveredMessageIds } : await engine.promptChoice({
+    ...(continuation.conversation ? { commandConversationId: continuation.conversation.id } : {}),
     purpose: ASSISTANT_TASK_APPROVAL_PURPOSE, subjectType: 'AssistantTask', subjectId: run.id,
     question: renderTaskProposal(context, continuation),
     options: [
       { id: `confirm:${run.state.proposalDigest}`, label: taskText(context, 'confirm') },
       { id: `cancel:${run.state.proposalDigest}`, label: taskText(context, 'cancel') }
     ],
+    freeTextOption: { id: 'revise' },
     recipientWids: [run.state.principal.chatId],
     eligibleVoterIdentityIds: [run.state.principal.actorIdentityId],
     expiresAt: new Date(run.state.approvalExpiresAt),
@@ -233,7 +271,7 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
   }
   // A stale queue delivery must not answer its own clarification or replay a
   // request whose retry budget is exhausted. Only fresh user input resumes it.
-  if (input.workerPass && run.status === 'awaiting_input' && !run.state.approvedDigest) {
+  if (input.workerPass && run.status === 'awaiting_input' && !taskContinuation(run).question) {
     return { kind: 'stopped', text: '', history: taskContinuation(run).history };
   }
   const claimed = await store.claim(run.id);
@@ -246,10 +284,36 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
   }
   run = claimed;
   let continuation = taskContinuation(run);
+  const classifyCommand = async (body?: string, save = true) => {
+    const parsed = body ? parseCommand(body) : undefined;
+    const policy = parsed ? resolveCommandRoute(context.commandInventory?.() ?? [], parsed)?.metadata.interactionPolicy : undefined;
+    const address = requireStableIdentityAddress(context.actor);
+    const prior = continuation.conversation;
+    const nextPolicy = assistantInteractionPolicy(prior?.policy, policy);
+    continuation.conversation = { ...(prior ?? {
+      id: commandConversationId(engine.workflowRuntimeBindingId, `assistant:${run.id}`),
+      runtimeBindingId: engine.workflowRuntimeBindingId, actorIdentityId,
+      originChatId: run.state.principal.chatId,
+      originContext: run.state.principal.chatId.endsWith('@g.us') ? 'group' as const : 'private' as const,
+      originMessageId: run.state.sourceKey, targetGroupWid: context.groupWid,
+      requesterChatId: address.deliveryChatId, requesterMentionWid: address.mentionWid
+    }), policy: nextPolicy };
+    await engine.commandConversations.classify(continuation.conversation);
+    if (save) await persist();
+  };
   const persist = async (stage: string = run.status) => {
     updateTaskDiagnostics(run, continuation, stage);
     run.state.continuation = clean(continuation);
     if (!await store.save(run)) throw new Error('Task changed or was cancelled');
+  };
+  const pauseForInput = async (text: string): Promise<AssistantRunResult> => {
+    await classifyCommand(undefined, false);
+    run.status = 'awaiting_input';
+    continuation.question = { text, delivered: false, expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
+      deliveryKey: `${run.id}:question:${continuation.history.length}` };
+    await persist();
+    await deliverAssistantTaskQuestion(engine, context, run);
+    return { kind: 'tool_response_dispatched', text: '', history: continuation.history };
   };
   const owner = (step: string): AssistantFlowOwner => ({ runId: run.id, operationId: step,
     runtimeBindingId: engine.workflowRuntimeBindingId, scopeId: context.scopeId, actorIdentityId });
@@ -270,7 +334,8 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
     return response;
   };
   try {
-    if (input.workerPass && run.status === 'awaiting_input' && !run.state.approvedDigest) {
+    if (input.workerPass && run.status === 'awaiting_input') {
+      await deliverAssistantTaskQuestion(engine, context, run);
       return { kind: 'stopped', text: '', history: continuation.history };
     }
     if (input.workerPass && continuation.pending.message.id !== context.message.id) {
@@ -285,7 +350,7 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
         return { kind: 'continuing', text: '', history: continuation.history };
       }
       if ((continuation.userInputs?.length ?? 0) >= 128) {
-        return { kind: 'stopped', text: taskText(context, 'paused'), history: continuation.history };
+        return await pauseForInput(taskText(context, 'paused'));
       }
       const invalidateApproval = run.status === 'awaiting_approval';
       delete run.state.proposalDigest;
@@ -293,6 +358,7 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
       delete run.state.approvedDigest;
       continuation.userInputs = [...(continuation.userInputs ?? []), { messageId: context.message.id, text: input.question }];
       continuation.pending = pendingContext(context);
+      delete continuation.question;
       continuation.preparationStartedAt = new Date().toISOString();
       continuation.failureCount = 0;
       run.status = 'preparing';
@@ -374,17 +440,13 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
           await engine.enqueueWorkflowRun?.(run.id, 30000);
           return { kind: 'tool_response_dispatched', text: '', history: continuation.history };
         }
-        run.status = 'awaiting_input';
-        await persist();
-        return { kind: 'stopped', text: taskText(context, 'paused'), history: continuation.history };
+        return await pauseForInput(taskText(context, 'paused'));
       }
     }
     const resumed = continuation.history.length > 0;
     const remainingTurns = (input.config.maxWorkflowTurns ?? 32) - continuation.history.length;
     if (remainingTurns <= 0) {
-      run.status = 'awaiting_input';
-      await persist();
-      return { kind: 'stopped', text: taskText(context, 'paused'), history: continuation.history };
+      return await pauseForInput(taskText(context, 'paused'));
     }
     const response = await runAssistant({ ...input,
       diagnostics: { workflowId: run.id, inputMessageId: continuation.pending.message.id,
@@ -410,6 +472,7 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
             const { body, answers } = z.object({ body: z.string().min(1).max(2000), answers: z.record(z.string()).optional() }).strict().parse(call.input);
             const rejection = commandExecutionRejection(context, body);
             if (rejection) throw new Error(rejection.reason);
+            await classifyCommand(body);
             return result(call, 'ok', await engine.prepareAssistantCommand({ body, context, answers }));
           }
           if (call.name === 'assistant.task.propose') {
@@ -430,6 +493,7 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
               if (step.tool === 'command.execute') {
                 const rejection = commandExecutionRejection(context, String(step.input.body));
                 if (rejection) throw new Error(rejection.reason);
+                await classifyCommand(String(step.input.body));
               }
             }
             if (continuation.specification) for (const prior of continuation.specification.steps) {
@@ -497,7 +561,8 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
           if (receipt) return result(call, 'error', { error: 'The previous attempt has no conclusive receipt. Inspect its flow before retrying; this command will not be repeated automatically.' });
           continuation.receipts[step.id] = { status: 'running' };
           await persist();
-          const executed = await engine.withAssistantWorkflow(owner(step.id), () => input.executeApproved(call, { ...context, workflowOperationId: `${run.id}:${step.id}` }));
+          const execute = () => engine.withAssistantWorkflow(owner(step.id), () => input.executeApproved(call, { ...context, workflowOperationId: `${run.id}:${step.id}` }));
+          const executed = await (continuation.conversation ? commandConversationExecution.run(continuation.conversation, execute) : execute());
           continuation.receipts[step.id] = { status: executed.status === 'ok' ? 'completed' : 'uncertain', result: executed };
           await persist();
           return executed;
@@ -528,9 +593,21 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
       run.status = finished ? 'completed' : snapshots.some((snapshot) => snapshot.outcome?.status === 'pending')
         || Object.values(continuation.receipts).some((receipt) => receipt.status === 'pending') ? 'pending' : 'awaiting_input';
       if (run.status === 'pending') await engine.enqueueWorkflowRun?.(run.id, 30000);
-      if (!finished) { await persist(); return { ...response, kind: 'stopped', text: taskText(context, 'paused') }; }
+      if (!finished) { response.kind = 'stopped'; response.text = taskText(context, 'paused'); }
+    }
+    if (response.text && run.status === 'awaiting_input') {
+      await classifyCommand(undefined, false);
+      continuation.question = { text: response.text, delivered: false, expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
+        deliveryKey: `${run.id}:question:${continuation.history.length}` };
+      await persist();
+      await deliverAssistantTaskQuestion(engine, context, run);
+      return { ...response, kind: 'tool_response_dispatched', text: '' };
     }
     await persist();
+    if (response.text && continuation.conversation) {
+      await engine.sendConversationResult(continuation.conversation, response.text, `${run.id}:result:${run.revision}`, context.translate);
+      return { ...response, kind: 'tool_response_dispatched', text: '' };
+    }
     return response;
   } finally { await store.release(run); }
 }
@@ -543,7 +620,38 @@ export function registerAssistantTaskApproval(engine: FlowEngine | undefined, re
   taskResumers.set(engine, resume);
   if (registered) return;
   engine.registerWorkflowRunHandler?.('assistant', (run, transport) => taskResumers.get(engine)!(run, transport));
+  const acceptInput = async (lock: import('../../../../packages/plugin-sdk/src/flow-prompts').FlowPromptLock) => {
+    if (!lock.subjectId || lock.selectedOptions.length !== 1 || !lock.selectedOptions[0]?.isFreeText) return false;
+    const store = engine.workflowRuns;
+    const current = await store.get(lock.subjectId);
+    if (!current || current.state.kind !== 'assistant' || current.state.principal.actorIdentityId !== lock.voterIdentityId) return false;
+    const run = await store.claim(current.id);
+    if (!run) throw new Error('Assistant task is busy; retry the saved answer.');
+    try {
+      const continuation = taskContinuation(run);
+      const inputId = `assistant-input:${lock.flowPromptId}`;
+      if (!continuation.userInputs?.some(entry => entry.messageId === inputId)) {
+        if (!['awaiting_input', 'awaiting_approval'].includes(run.status)) return false;
+        if ((continuation.userInputs?.length ?? 0) >= 128) throw new Error('Assistant task input limit exceeded.');
+        continuation.userInputs = [...(continuation.userInputs ?? []), { messageId: inputId, text: lock.selectedOptions[0].label }];
+        continuation.pending.message = { ...continuation.pending.message, id: inputId };
+        delete continuation.question;
+        continuation.failureCount = 0;
+        delete run.state.proposalDigest;
+        delete run.state.approvedDigest;
+        delete run.state.approvalExpiresAt;
+        run.status = 'preparing';
+        run.state.continuation = clean(continuation);
+        if (!await store.save(run)) throw new Error('Assistant task changed while accepting the answer.');
+      }
+      await engine.enqueueWorkflowRun?.(run.id, 1000);
+      await engine.acknowledgePromptLock(lock.flowPromptId);
+      return true;
+    } finally { await store.release(run); }
+  };
+  engine.registerPromptHandler(ASSISTANT_TASK_INPUT_PURPOSE, acceptInput, { recoverLocked: true });
   engine.registerPromptHandler(ASSISTANT_TASK_APPROVAL_PURPOSE, async (lock) => {
+    if (lock.selectedOptions[0]?.isFreeText) return acceptInput(lock);
     if (!lock.subjectId || lock.selectedOptions.length !== 1) return false;
     const [decision, digest] = lock.selectedOptions[0]!.id.split(':');
     if (!digest || (decision !== 'confirm' && decision !== 'cancel')) return false;

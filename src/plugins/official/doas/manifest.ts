@@ -41,8 +41,8 @@ export const DOAS_PERMISSIONS = {
 export const doasManifest: PluginManifest = {
   pluginId: DOAS_PLUGIN_ID,
   kind: 'managed_group',
-  version: '0.4.0',
-  coreApiRange: '>=0.2.0',
+  version: '0.5.0',
+  coreApiRange: '^0.4.0',
   messageNamespace: 'official.doas',
   descriptionKey: 'official.doas.description',
   defaultMessages: doasMessages,

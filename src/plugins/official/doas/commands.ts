@@ -1,4 +1,4 @@
-import type { CommandMetadata, CommandTargetSpec } from '../../../adminBot/router/commandMetadata';
+import type { PluginCommandMetadata, CommandMetadata, CommandTargetSpec } from '../../../adminBot/router/commandMetadata';
 import type { CommandContext } from '../../../adminBot/router/commandRouter';
 import type { PluginCommandContext } from '../../../platform/pluginRuntime/types';
 import type { GroupCapabilities, GroupHistoryMessageCount, TransportFile } from '../../../platform/transport/transportTypes';
@@ -569,12 +569,14 @@ export function registerDoasCommands(context: PluginCommandContext): void {
   }
 }
 
-function doasCommand(permission: string, commandName: DoasCommandName): CommandMetadata {
+function doasCommand(permission: string, commandName: DoasCommandName): PluginCommandMetadata {
   const commandMetadata = DOAS_COMMAND_METADATA[commandName];
   const { mutation, requiresManagedGroup } = commandMetadata;
   return {
     plane: 'group_operation',
     interaction: 'either_same_chat',
+    invocation: 'either',
+    interactionPolicy: { kind: 'brief', conversationAudience: 'requester', resultAudience: 'invoking_chat' },
     pluginId: DOAS_PLUGIN_ID,
     permission,
     requiresManagedGroup,

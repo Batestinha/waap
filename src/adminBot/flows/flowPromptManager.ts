@@ -3,6 +3,7 @@ import type { TemplateMessageMentions } from '../../../packages/plugin-sdk/src/t
 import type { FlowPromptOptionInput, FlowPromptOption, FlowPromptFreeTextOptionInput, FlowPromptPromptInput, FlowPromptPromptResult, FlowPromptExpirationResult, FlowPromptLock, FlowPromptObservationResult } from '../../../packages/plugin-sdk/src/flow-prompts';
 export type { FlowPromptOptionInput, FlowPromptOption, FlowPromptFreeTextOptionInput, FlowPromptPromptInput, FlowPromptPromptResult, FlowPromptExpirationResult, FlowPromptLock, FlowPromptObservationResult } from '../../../packages/plugin-sdk/src/flow-prompts';
 import { randomUUID } from 'node:crypto';
+import { CommandConversationService, commandConversationExecution } from '../router/commandConversation';
 import { silentlyExpires } from './promptLifecyclePolicy';
 import { workflowDigest } from '../../platform/workflows/contracts';
 import { ASSISTANT_FLOW_OWNER, assistantFlowOwner, sameAssistantFlowOwner, type AssistantFlowInput, type AssistantFlowOwner } from './assistantFlow';
@@ -86,6 +87,7 @@ type FlowPromptMessageWithPoll = FlowPromptMessage & {
 };
 
 interface NormalizedFlowPromptPromptInput {
+  commandConversationId?: string | undefined;
   purpose: string;
   flowSessionId?: string | undefined;
   stepId?: string | undefined;
@@ -141,6 +143,8 @@ export class FlowPromptManager {
   }
 
   async promptForAssistant(input: FlowPromptPromptInput, owner: AssistantFlowOwner): Promise<FlowPromptPromptResult> {
+    const conversation = commandConversationExecution.getStore();
+    if (conversation) await new CommandConversationService(this.db).ensure(conversation);
     const normalized = normalizePromptInput({ ...input, announceLock: false, expirationNoticeText: false }, this.fallbackT, this.runtimeBindingId);
     if (owner.runtimeBindingId !== this.runtimeBindingId
       || normalized.eligibleVoterIdentityIds.length !== 1
@@ -152,6 +156,7 @@ export class FlowPromptManager {
     ])}`;
     const prompt = await this.db.flowPrompt.upsert({
       where: { deliveryKey }, update: {}, create: {
+        commandConversationId: input.commandConversationId ?? commandConversationExecution.getStore()?.id ?? null,
         purpose: normalized.purpose, question: normalized.question,
         flowSessionId: normalized.flowSessionId ?? null, stepId: normalized.stepId ?? null,
         subjectType: normalized.subjectType ?? null, subjectId: normalized.subjectId ?? null,
@@ -209,6 +214,23 @@ export class FlowPromptManager {
     const normalized = normalizePromptInput(input, this.fallbackT, this.runtimeBindingId);
     const expirationNoticeText = resolvedExpirationNoticeText(normalized, this.fallbackT);
     const deliveryKey = normalized.questionSendOptions?.idempotencyKey?.trim() || `flow-prompt:${randomUUID()}`;
+    const conversations = new CommandConversationService(this.db);
+    const conversation = input.commandConversationId
+      ? await conversations.load(input.commandConversationId, this.runtimeBindingId)
+      : commandConversationExecution.getStore();
+    if (input.commandConversationId && !conversation) throw new Error('Prompt command conversation is unavailable.');
+    if (input.interactionRole === 'result') normalized.commandConversationId = undefined;
+    if (conversation && input.interactionRole !== 'result') {
+      if (normalized.eligibleVoterIdentityIds.some(id => id !== conversation.actorIdentityId)) {
+        throw new Error('A command clarification must belong to its requester; declare shared participation as a result.');
+      }
+      normalized.commandConversationId = conversation.id;
+      normalized.recipientWids = [await conversations.question(conversation, deliveryKey)];
+      normalized.privateDeliveryFallback = undefined;
+      if (normalized.questionSendOptions) {
+        normalized.questionSendOptions = { ...normalized.questionSendOptions, privateDeliveryFallback: undefined };
+      }
+    }
     let flowPrompt: FlowPromptWithMessages;
     if (normalized.flowSessionId) {
       const backControlSubject = normalized.visibleOptions.some((option) => option.control)
@@ -336,6 +358,13 @@ export class FlowPromptManager {
         if (messagesByPart.has(part.key)) {
           continue;
         }
+        if (flowPrompt.commandConversationId) {
+          const conversations = new CommandConversationService(this.db);
+          const conversation = await conversations.load(flowPrompt.commandConversationId, this.runtimeBindingId);
+          if (!conversation) throw new Error('Prompt command conversation is unavailable.');
+          await conversations.beforePrivateDelivery(conversation, part.chatId, transport,
+            this.promptTranslators.get(flowPrompt.id) ?? this.fallbackT);
+        }
         const sent = await sendFlowPromptDeliveryPart(transport, part);
         if (!sent.messageId) {
           throw new TransportDeliveryError(
@@ -354,7 +383,7 @@ export class FlowPromptManager {
       await this.recordPromptDeliveryFailure(flowPrompt.id, error).catch(() => undefined);
       const primaryReceiptExists = plan.primaryParts.some((part) => messagesByPart.has(part.key));
       if (
-        allowRouteSwitch &&
+        allowRouteSwitch && !flowPrompt.commandConversationId &&
         route === 'primary' &&
         !primaryReceiptExists &&
         hasFlowPromptDeliveryFallback(plan) &&
@@ -1385,6 +1414,7 @@ function normalizePromptInput(
 
   return {
     purpose,
+    ...(input.commandConversationId ? { commandConversationId: input.commandConversationId } : {}),
     question,
     ...(prefaceText ? { prefaceText, prefaceMentions: input.prefaceMentions } : {}),
     options,
@@ -1435,6 +1465,7 @@ function pendingFlowPromptData(
 ): Prisma.FlowPromptUncheckedCreateInput {
   return {
     purpose: input.purpose,
+    ...(input.commandConversationId ? { commandConversationId: input.commandConversationId } : {}),
     ...(input.flowSessionId ? { flowSessionId: input.flowSessionId } : {}),
     ...(input.stepId ? { stepId: input.stepId } : {}),
     question: input.question,
@@ -1776,13 +1807,14 @@ function readNumberArray(value: unknown): number[] {
 }
 
 function buildLock(
-  flowPrompt: Pick<FlowPrompt, 'id' | 'purpose' | 'flowSessionId' | 'stepId' | 'subjectType' | 'subjectId' | 'selectionRule'> & { deliveryPlanJson?: unknown },
+  flowPrompt: Pick<FlowPrompt, 'id' | 'purpose' | 'flowSessionId' | 'stepId' | 'subjectType' | 'subjectId' | 'selectionRule'> & { deliveryPlanJson?: unknown; commandConversationId?: string | null },
   voterIdentityId: string,
   voterWid: string,
   selectedOptions: FlowPromptOption[]
 ): FlowPromptLock {
   return {
     flowPromptId: flowPrompt.id,
+    ...(flowPrompt.commandConversationId ? { commandConversationId: flowPrompt.commandConversationId } : {}),
     ...(assistantFlowOwner(flowPrompt.deliveryPlanJson) ? { assistantWorkflow: assistantFlowOwner(flowPrompt.deliveryPlanJson) } : {}),
     purpose: flowPrompt.purpose,
     voterIdentityId,
