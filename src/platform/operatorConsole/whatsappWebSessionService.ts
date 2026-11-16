@@ -1,3 +1,4 @@
+import { whatsAppWebKeyPayload } from './whatsappWebKeyboard';
 import { mkdirSync, readlinkSync, rmSync } from 'node:fs';
 import { hostname } from 'node:os';
 import path from 'node:path';
@@ -603,27 +604,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       return;
     }
     if (input.kind === 'key') {
-      const keyType = input.type === 'up' ? 'keyUp' : 'keyDown';
-      const payload: {
-        type: 'keyDown' | 'keyUp';
-        key?: string;
-        code?: string;
-        text?: string;
-        modifiers: number;
-      } = {
-        type: keyType,
-        modifiers: input.modifiers ?? 0
-      };
-      if (input.key !== undefined) {
-        payload.key = input.key;
-      }
-      if (input.code !== undefined) {
-        payload.code = input.code;
-      }
-      if (keyType === 'keyDown' && input.text) {
-        payload.text = input.text;
-      }
-      await cdp.send('Input.dispatchKeyEvent', payload);
+      await cdp.send('Input.dispatchKeyEvent', whatsAppWebKeyPayload(input));
     }
   }
 
