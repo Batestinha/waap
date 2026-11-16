@@ -46,6 +46,9 @@ another round. A question is a logical prompt, including its transport parts and
 validation feedback; a new question or follow-up consumes a new round. Once a
 conversation moves to PM, new questions stay private across child flows and
 process restarts. The original result audience remains available.
+Jobs enqueued by a command retain its conversation through delayed execution and
+child jobs. Recovered standalone prompts pass their stored `commandConversationId`
+back to the host so the same notice receipt and clarification budget apply.
 
 Before any PM follow-through from a group, the host awaits a notice in the
 original group. This includes direct command replies, prompt prefaces, plugin

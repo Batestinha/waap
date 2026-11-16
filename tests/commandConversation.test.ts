@@ -6,6 +6,8 @@ import { assistantInteractionPolicy } from '../src/plugins/official/nl-assistant
 import type { TransportAdapter } from '../src/platform/transport/transportTypes';
 import { commandConversationExecution } from '../src/adminBot/router/commandConversation';
 import { commandConversationTransport } from '../src/adminBot/router/commandConversationTransport';
+import { enqueuePluginJob } from '../src/platform/jobs/queue';
+import { processBotJob } from '../src/platform/jobs/botJobProcessor';
 
 const policy: CommandInteractionPolicy = { kind: 'brief', conversationAudience: 'requester', resultAudience: 'invoking_chat' };
 const context: CommandConversationContext = {
@@ -98,5 +100,35 @@ describe('command interaction policy', () => {
     expect(assistantInteractionPolicy(undefined, guided)).toEqual(guided);
     expect(assistantInteractionPolicy(guided, policy).kind).toBe('guided');
     expect(assistantInteractionPolicy(undefined, { ...policy, kind: 'immediate' }).kind).toBe('brief');
+  });
+
+  it('retains the origin through delayed plugin jobs and announces a first PM after restart', async () => {
+    const add = vi.fn().mockResolvedValue(undefined);
+    await commandConversationExecution.run(context, () => enqueuePluginJob({ add } as never,
+      { pluginId: 'test.plugin', jobName: 'later', payload: {}, delayMs: 1000 }));
+    const data = JSON.parse(JSON.stringify(add.mock.calls[0]?.[1]));
+    const service = new CommandConversationService(database());
+    const sendText = vi.fn().mockResolvedValue({ messageId: 'sent' });
+    const transport = commandConversationTransport({ sendText } as unknown as TransportAdapter, service, async () => t);
+    const next = vi.fn().mockResolvedValue(undefined);
+    await processBotJob({ data, timestamp: Date.now() } as never, {
+      flowEngine: { commandConversations: service, workflowRuntimeBindingId: context.runtimeBindingId },
+      pluginEvents: { dispatchPluginJob: async () => {
+        await transport.sendText(context.requesterChatId, 'Delayed continuation');
+        await enqueuePluginJob({ add: next } as never, { pluginId: 'test.plugin', jobName: 'child', payload: {} });
+      } }
+    } as never);
+    expect(sendText.mock.calls.map(call => call[0])).toEqual([context.originChatId, context.requesterChatId]);
+    expect(next.mock.calls[0]?.[1].payload.commandConversation.id).toBe(context.id);
+  });
+
+  it('rejects a delayed conversation delivered to another account runtime', async () => {
+    const dispatchPluginJob = vi.fn();
+    await expect(processBotJob({ data: { type: 'plugin.job', payload: {
+      pluginId: 'test.plugin', jobName: 'later', payload: {}, commandConversation: context
+    } }, timestamp: Date.now() } as never, {
+      flowEngine: { workflowRuntimeBindingId: 'another-runtime' }, pluginEvents: { dispatchPluginJob }
+    } as never)).rejects.toThrow('another runtime');
+    expect(dispatchPluginJob).not.toHaveBeenCalled();
   });
 });

@@ -1,6 +1,7 @@
 import { Queue, type ConnectionOptions, type JobsOptions } from 'bullmq';
 import type { AppConfig } from '../config/runtimeConfig';
 import type { BotJob, JobType } from './jobTypes';
+import { commandConversationExecution } from '../../adminBot/router/commandConversation';
 
 export type BotJobQueue = Queue<BotJob, void, JobType>;
 
@@ -95,6 +96,7 @@ export async function enqueuePluginJob(
     }
   }
   await enqueueJob(queue, 'plugin.job', {
+    ...(commandConversationExecution.getStore() ? { commandConversation: commandConversationExecution.getStore() } : {}),
     pluginId: input.pluginId,
     jobName: input.jobName,
     ...(input.scopeId ? { scopeId: input.scopeId } : {}),

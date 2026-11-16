@@ -10,6 +10,7 @@ import type { ContactCacheService } from '../governance/authz/contactCache';
 import type { PluginEventDispatcher } from '../pluginRuntime/runtime/pluginEventDispatcher';
 import type { BotJob, JobType } from './jobTypes';
 import { createRedisConnection, getBotQueueName, JOB_PRIORITIES } from './queue';
+import { commandConversationExecution } from '../../adminBot/router/commandConversation';
 
 export interface BotJobProcessorDeps {
   transport: TransportAdapter;
@@ -55,20 +56,32 @@ export async function processBotJob(job: Job<BotJob, void, JobType>, deps: BotJo
       }, 'Forwarded legacy outbox job to the dedicated delivery queue');
       break;
     }
-    case 'plugin.job':
+    case 'plugin.job': {
       if (!deps.pluginEvents) {
         throw new Error('Plugin job processor is not configured.');
       }
-      await deps.pluginEvents.dispatchPluginJob({
-        pluginId: job.data.payload.pluginId,
-        jobName: job.data.payload.jobName,
-        payload: job.data.payload.payload,
-        ...(job.data.payload.scopeId ? { scopeId: job.data.payload.scopeId } : {}),
-        ...(job.data.payload.groupId ? { groupId: job.data.payload.groupId } : {}),
-        ...(job.data.payload.groupWid ? { groupWid: job.data.payload.groupWid } : {}),
+      const payload = job.data.payload;
+      const dispatch = () => deps.pluginEvents!.dispatchPluginJob({
+        pluginId: payload.pluginId,
+        jobName: payload.jobName,
+        payload: payload.payload,
+        ...(payload.scopeId ? { scopeId: payload.scopeId } : {}),
+        ...(payload.groupId ? { groupId: payload.groupId } : {}),
+        ...(payload.groupWid ? { groupWid: payload.groupWid } : {}),
         runAt: new Date(job.timestamp)
       });
+      const queuedConversation = payload.commandConversation;
+      if (queuedConversation) {
+        if (queuedConversation.runtimeBindingId !== deps.flowEngine.workflowRuntimeBindingId) {
+          throw new Error('Plugin job command conversation belongs to another runtime.');
+        }
+        await deps.flowEngine.commandConversations.ensure(queuedConversation);
+        const conversation = await deps.flowEngine.commandConversations.load(queuedConversation.id, deps.flowEngine.workflowRuntimeBindingId);
+        if (!conversation) throw new Error('Plugin job command conversation is unavailable.');
+        await commandConversationExecution.run(conversation, dispatch);
+      } else await dispatch();
       break;
+    }
   }
 }
 

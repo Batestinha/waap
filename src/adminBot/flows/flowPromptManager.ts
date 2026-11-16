@@ -215,9 +215,10 @@ export class FlowPromptManager {
     const expirationNoticeText = resolvedExpirationNoticeText(normalized, this.fallbackT);
     const deliveryKey = normalized.questionSendOptions?.idempotencyKey?.trim() || `flow-prompt:${randomUUID()}`;
     const conversations = new CommandConversationService(this.db);
+    const inherited = commandConversationExecution.getStore();
     const conversation = input.commandConversationId
-      ? await conversations.load(input.commandConversationId, this.runtimeBindingId)
-      : commandConversationExecution.getStore();
+      ? inherited?.id === input.commandConversationId ? inherited : await conversations.load(input.commandConversationId, this.runtimeBindingId)
+      : inherited;
     if (input.commandConversationId && !conversation) throw new Error('Prompt command conversation is unavailable.');
     if (input.interactionRole === 'result') normalized.commandConversationId = undefined;
     if (conversation && input.interactionRole !== 'result') {
