@@ -2021,7 +2021,8 @@ describe('operator console container runtime catalog', () => {
       'RUNTIME_BINDING_ID=runtime-a',
       'WHATSAPP_ACCOUNT_ID=account-a',
       'APP_PORT=3210',
-      'APP_BASE_URL=http://host.docker.internal:3210',
+      'APP_BASE_URL=http://wabp-runtime-a-bot:3210',
+      'WABP_BOT_NETWORK_ALIAS=wabp-runtime-a-bot',
       'PIWIGO_WABP_CONFIG_GID=2000',
       'TOPOMARE_MFA_WHATSAPP_CONFIG_GID=',
       'TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_HOST_FILE=',
@@ -2036,6 +2037,7 @@ describe('operator console container runtime catalog', () => {
       'TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS=2500',
       ''
     ].join('\n'), 'utf8');
+    vi.stubEnv('WABP_BOT_NETWORK_ALIAS', 'wabp-other-account-bot');
     vi.stubEnv('BOT_INTERNAL_ADMIN_TOKEN', '');
     vi.stubEnv('BOT_INTERNAL_ADMIN_TOKEN_FILE', '/run/piwigo-wabp/wabp-bot-admin-token.txt');
     vi.stubEnv('PIWIGO_WABP_CONFIG_DIR', '/var/lib/piwigo/local/config');
@@ -2053,6 +2055,9 @@ describe('operator console container runtime catalog', () => {
     await expect(accountRuntimes.reconcileSharedRuntimeDeploymentEnvFiles()).resolves.toBe(1);
 
     const reconciled = readFileSync(path.join(repoRoot, envFile), 'utf8');
+    expect(reconciled).toContain('WABP_BOT_NETWORK_ALIAS=wabp-runtime-a-bot');
+    expect(reconciled).toContain('APP_BASE_URL=http://wabp-runtime-a-bot:3210');
+    expect(reconciled).not.toContain('wabp-other-account-bot');
     expect(reconciled).toContain('BOT_INTERNAL_ADMIN_TOKEN=');
     expect(reconciled).not.toContain('example-token-must-not-be-used');
     expect(reconciled).toContain('BOT_INTERNAL_ADMIN_TOKEN_FILE=/run/piwigo-wabp/wabp-bot-admin-token.txt');

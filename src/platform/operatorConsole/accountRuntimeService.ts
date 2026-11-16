@@ -2147,7 +2147,7 @@ export class OperatorConsoleAccountRuntimeService {
       )
     };
     for (const key of SHARED_RUNTIME_DEPLOYMENT_KEYS) {
-      if (key === 'WABP_BOT_NETWORK_ALIAS' || key === 'WABP_POSTGRES_NETWORK_ALIAS' || key === 'WABP_REDIS_NETWORK_ALIAS') {
+      if (key === 'WABP_POSTGRES_NETWORK_ALIAS' || key === 'WABP_REDIS_NETWORK_ALIAS') {
         continue;
       }
       const value = sharedRuntimeValue(envMap[key], process.env[key], sharedRuntimePlaceholderValue(key));
