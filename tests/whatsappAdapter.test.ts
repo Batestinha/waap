@@ -1891,6 +1891,31 @@ describe('WhatsappWebJsAdapter', () => {
     }
   });
 
+  it.each([true, false])('sets report-to-admin mode using the Web numeric state (%s)', async (enabled) => {
+    fake.client = new FakeWhatsappClient();
+    const metadata = { reportToAdminMode: !enabled, participants: [] };
+    fake.client.getChatByIdResult = { groupMetadata: metadata };
+    const chat = { id: 'group@g.us' };
+    const setGroupProperty = vi.fn(async (_chat: unknown, property: string, value: unknown) => {
+      expect(property).toBe('report_to_admin_mode');
+      expect(value).toBe(enabled ? 1 : 0);
+      metadata.reportToAdminMode = value === 1;
+    });
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    await withPageGlobals({
+      WWebJS: { getChat: vi.fn(async () => chat) },
+      require: (name: string) => {
+        if (name === 'WAWebSetPropertyGroupAction') return { setGroupProperty };
+        throw new Error('Unexpected module ' + name);
+      }
+    }, async () => {
+      await adapter.start({});
+      await expect(adapter.setGroupReportToAdminMode('group@g.us', enabled)).resolves.toBeUndefined();
+    });
+    expect(setGroupProperty).toHaveBeenCalledOnce();
+    expect(metadata.reportToAdminMode).toBe(enabled);
+  });
+
   it('fails private group property mutations when metadata verification does not change', async () => {
     vi.useFakeTimers();
     fake.client = new FakeWhatsappClient();

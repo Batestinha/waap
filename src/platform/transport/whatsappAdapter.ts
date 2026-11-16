@@ -1844,7 +1844,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       'setGroupReportToAdminMode',
       chatId,
       ['report_to_admin_mode'],
-      enabled,
+      enabled ? 1 : 0,
       (raw) => booleanLike(raw.reportToAdminMode) === enabled
     );
   }
