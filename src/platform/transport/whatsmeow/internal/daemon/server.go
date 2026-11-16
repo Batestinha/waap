@@ -5245,6 +5245,9 @@ func messageBody(message *waE2E.Message) string {
 	if event := message.GetEventMessage(); event != nil {
 		return firstNonEmpty(event.GetName(), event.GetDescription())
 	}
+	if pack := message.GetStickerPackMessage(); pack != nil {
+		return firstNonEmpty(pack.GetName(), pack.GetDescription())
+	}
 	if response := message.GetButtonsResponseMessage(); response != nil {
 		return firstNonEmpty(response.GetSelectedDisplayText(), response.GetSelectedButtonID())
 	}
@@ -5311,6 +5314,8 @@ func messageTypeForMessage(message *waE2E.Message) string {
 		return "document"
 	case message.GetStickerMessage() != nil:
 		return "sticker"
+	case message.GetStickerPackMessage() != nil:
+		return "sticker_pack"
 	case message.GetContactMessage() != nil:
 		return "vcard"
 	case message.GetContactsArrayMessage() != nil:
@@ -5512,6 +5517,9 @@ func messageContextInfo(message *waE2E.Message) *waE2E.ContextInfo {
 	}
 	if sticker := message.GetStickerMessage(); sticker != nil {
 		return sticker.GetContextInfo()
+	}
+	if pack := message.GetStickerPackMessage(); pack != nil {
+		return pack.GetContextInfo()
 	}
 	if album := message.GetAlbumMessage(); album != nil {
 		return album.GetContextInfo()
@@ -6550,6 +6558,7 @@ func (s *Server) handleSendStickerPack(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.observeAcceptedStickerPack(chat, response, message)
 	writeJSON(w, http.StatusOK, s.outboundSendResponse(chat, response))
 }
 
