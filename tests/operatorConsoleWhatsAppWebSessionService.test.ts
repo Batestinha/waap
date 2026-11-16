@@ -585,7 +585,7 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
       url: 'https://web.whatsapp.com/'
     });
     expect(internals.activeWhatsAppSessionId).toBe('session-a');
-    expect(setViewport).toHaveBeenCalledWith({ width: 1280, height: 800, deviceScaleFactor: 1 });
+    expect(setViewport).toHaveBeenCalledWith({ width: 1024, height: 640, deviceScaleFactor: 1 });
   });
 
   it('closes stale browser state before launching a different WhatsApp session', async () => {

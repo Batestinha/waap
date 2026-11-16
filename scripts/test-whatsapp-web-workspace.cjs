@@ -55,6 +55,36 @@ if (out)
         await page.waitForSelector('.whatsapp-web-overlay-button');
         await page.click('.whatsapp-web-overlay-button');
         await page.waitForSelector('.whatsapp-web-floating');
+        // Both presets reflow to the exact content box, including tiny final
+        // drag steps, narrow screens and short landscape screens.
+        for (const [width, height] of [[1440,1000], [320,600], [390,844], [740,360]]) {
+            await page.setViewport({width,height});
+            for (const preset of ['phone','desktop']) {
+                const toggle = await page.$(`[aria-label="Switch to ${preset} layout"]`);
+                if (toggle) await toggle.click();
+                await page.click('[aria-label="Fit to screen"]');
+                await page.waitForFunction(() => {
+                    const shell = document.querySelector('.whatsapp-web-floating .whatsapp-web-frame-shell');
+                    const img = shell?.querySelector('img');
+                    return img && +img.dataset.viewportWidth === shell.clientWidth && +img.dataset.viewportHeight === shell.clientHeight;
+                });
+                const box = await page.$eval('.whatsapp-web-floating', n => { const r=n.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}; });
+                assert.ok(box.x >= 8 && box.y >= 8 && box.x+box.width <= width-7 && box.y+box.height <= height-7, 'floating window fits screen');
+                await page.click('[aria-label="Restore size"]');
+                const grip=await page.$('.corner-se'), rect=await grip.boundingBox();
+                await page.mouse.move(rect.x+rect.width/2,rect.y+rect.height/2);
+                await page.mouse.down();await page.mouse.move(rect.x+rect.width/2-3,rect.y+rect.height/2-3);await page.mouse.up();
+                await page.waitForFunction(() => {
+                    const shell=document.querySelector('.whatsapp-web-floating .whatsapp-web-frame-shell'), img=shell?.querySelector('img');
+                    return img && +img.dataset.viewportWidth === shell.clientWidth && +img.dataset.viewportHeight === shell.clientHeight;
+                });
+            }
+        }
+        await page.click('[aria-label="Minimize WhatsApp Web overlay"]');
+        await page.waitForFunction(() => fixture.inputs.filter(n=>n.kind==='resize').at(-1)?.visible === false);
+        await page.click('[aria-label="Restore WhatsApp Web overlay"]');
+        await page.waitForFunction(() => fixture.inputs.filter(n=>n.kind==='resize').at(-1)?.visible === true);
+        await page.setViewport({width:1440,height:1000});
         await page.click('[aria-label="Close WhatsApp Web overlay"]');
         await page.click('a[href*="tab=web"]');
         await page.waitForSelector('.whatsapp-web-workspace');
