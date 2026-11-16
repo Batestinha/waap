@@ -638,6 +638,17 @@ function whatsAppAccountsProvidersModule(): OperatorConsoleModule {
         return deps.operations.saveProviderMethodPolicy(whatsAppAccountId, request.body ?? {});
       });
       server.get('/api/v1/accounts', async () => deps.accountRuntimes.launcherState());
+      server.get('/api/v1/whatsapp-accounts/:whatsAppAccountId/profile-picture', async (request, reply) => {
+        const { whatsAppAccountId } = whatsAppAccountIdParamsSchema.parse(request.params);
+        const picture = await deps.operations.accountProfilePicture(whatsAppAccountId);
+        reply.header('cache-control', 'private, max-age=300').header('x-content-type-options', 'nosniff');
+        if (!picture) return reply.code(404).send({ error: 'No WhatsApp profile picture available.' });
+        if (picture.etag) {
+          reply.header('etag', picture.etag);
+          if (request.headers['if-none-match'] === picture.etag) return reply.code(304).send();
+        }
+        return reply.type(picture.mimeType).send(picture.buffer);
+      });
       server.delete('/api/v1/whatsapp-accounts/:whatsAppAccountId', async (request) => {
         const { whatsAppAccountId } = whatsAppAccountIdParamsSchema.parse(request.params);
         const providerLogout = await deps.whatsappLinks.unlinkAccountProvidersForDeletion(whatsAppAccountId, request.body);

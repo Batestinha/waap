@@ -16,6 +16,7 @@ import { createPluginConsoleContext } from './pluginConsoleContext';
 import { validatePluginConfigurationMetadata } from '../../../packages/plugin-sdk/src/configuration';
 import { scopeTimezoneSchema } from '../governance/scopes/scopeClock';
 import type { Dirent } from 'node:fs';
+import { AccountProfilePictureService } from './accountProfilePicture';
 import {
   readdir,
   stat
@@ -672,6 +673,9 @@ const DURABLE_NATIVE_CONTROL_IDS = new Set([
 ]);
 
 export class OperatorConsoleOperationsService {
+  async accountProfilePicture(accountId: string) {
+    return new AccountProfilePictureService(this.db, new LocalChatArchiveMediaStore(this.config.MEDIA_STORAGE_DIR)).read(accountId);
+  }
   private menuCapabilities?: Map<string,{at:number;value:unknown;refreshing?:boolean}>;
   private readonly groups: GroupManager;
   private readonly scopes: ScopeManager;

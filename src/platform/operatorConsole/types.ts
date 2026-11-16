@@ -182,6 +182,7 @@ export interface WhatsAppProviderLinkSummary {
 
 export interface WhatsAppAccountSummary {
   whatsAppAccountId: string;
+  profilePictureUrl?: string | null;
   displayName: string | null;
   phoneNumber: string | null;
   formattedPhoneNumber: string | null;
@@ -771,6 +772,7 @@ export interface OperatorConsolePageDescriptor {
   navParentId?: string | undefined;
   workspace?: OperatorConsoleNavGroup | undefined;
   navHidden?: boolean | undefined;
+  accountNavigation?: { label: string; connectLabel: string } | undefined;
   defaultPage?: boolean | undefined;
   refreshIntervalMs?: number | undefined;
   mutation?: 'none' | 'cache' | 'durable' | undefined;

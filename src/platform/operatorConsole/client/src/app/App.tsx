@@ -1,3 +1,4 @@
+import { AccountContextProvider } from './AccountContext';
 import { sessionDrafts } from './sessionDrafts';
 import { AUTH_INVALID_EVENT, SIGNED_OUT_EVENT, resetLoginAttempt } from "../api/browser-auth";
 import type { ReactElement } from 'react';
@@ -273,21 +274,23 @@ function OperatorConsoleApp(): ReactElement {
       notificationProvider={operatorNotificationProvider}
       options={{ syncWithLocation: true, warnWhenUnsavedChanges: true, disableTelemetry: true }}
     >
-      <OperatorLayout
-        manifest={manifest}
-        pages={pages}
-        refresh={refreshAll}
-        logout={() => void authProvider.logout({})}
-        runtimeContext={runtimeSelection}
-      >
-        <WhatsAppWebOverlayProvider runtimeContext={runtimeSelection}>
-          <Routes>
-            <Route path="/" element={<Navigate to={defaultPage ? routeForPage(defaultPage) : '/'} replace />} />
-            <Route path="/login" element={<Navigate to={defaultPage ? routeForPage(defaultPage) : '/'} replace />} />
-            <Route path="*" element={<PageRouter manifest={manifest} pages={pages} refreshKey={refreshKey} runtimeContext={runtimeSelection} onAuthLost={onAuthLost} />} />
-          </Routes>
-        </WhatsAppWebOverlayProvider>
-      </OperatorLayout>
+      <AccountContextProvider pages={pages} runtimeContext={runtimeSelection} refreshKey={refreshKey} onAuthLost={onAuthLost}>
+        {accountRuntimeSelection => <OperatorLayout
+          manifest={manifest}
+          pages={pages}
+          refresh={refreshAll}
+          logout={() => void authProvider.logout({})}
+          runtimeContext={accountRuntimeSelection}
+        >
+          <WhatsAppWebOverlayProvider runtimeContext={accountRuntimeSelection}>
+            <Routes>
+              <Route path="/" element={<Navigate to={defaultPage ? routeForPage(defaultPage) : '/'} replace />} />
+              <Route path="/login" element={<Navigate to={defaultPage ? routeForPage(defaultPage) : '/'} replace />} />
+              <Route path="*" element={<PageRouter manifest={manifest} pages={pages} refreshKey={refreshKey} runtimeContext={accountRuntimeSelection} onAuthLost={onAuthLost} />} />
+            </Routes>
+          </WhatsAppWebOverlayProvider>
+        </OperatorLayout>}
+      </AccountContextProvider>
     </Refine>
   );
 }
