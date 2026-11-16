@@ -5246,7 +5246,7 @@ func messageBody(message *waE2E.Message) string {
 		return firstNonEmpty(event.GetName(), event.GetDescription())
 	}
 	if pack := message.GetStickerPackMessage(); pack != nil {
-		return firstNonEmpty(pack.GetName(), pack.GetDescription())
+		return firstNonEmpty(pack.GetName(), pack.GetPackDescription())
 	}
 	if response := message.GetButtonsResponseMessage(); response != nil {
 		return firstNonEmpty(response.GetSelectedDisplayText(), response.GetSelectedButtonID())
