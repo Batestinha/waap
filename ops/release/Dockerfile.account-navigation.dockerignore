@@ -1,5 +1,6 @@
 **
 !package-lock.json
+!README.md
 !tsconfig.json
 !tsconfig.build.json
 !tsconfig.operator-console.json
@@ -15,6 +16,8 @@
 !tests/**
 !scripts/
 !scripts/check-operator-console-string-list-input.mjs
+!scripts/test-whatsapp-web-workspace.cjs
+!scripts/test-whatsapp-web-back.cjs
 !ops/
 !ops/release/
 !ops/release/Dockerfile.account-navigation

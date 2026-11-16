@@ -3262,7 +3262,6 @@ button.m-row-main { cursor:pointer; }
   .active-linking-qr { display:flex; justify-content:center; }
 }
 @media (max-width:760px) {
-  .accounts-split .m-rail-title .ant-btn { padding-inline:10px; }
   .runtime-panel .m-toolbar-end { width:100%; }
   .pairing-code-value { font-size:22px; }
   .active-linking-qr canvas { max-width:100%; height:auto !important; }

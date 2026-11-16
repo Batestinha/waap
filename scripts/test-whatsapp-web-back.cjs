@@ -14,7 +14,7 @@ const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'wabp-back-br
         page.on('pageerror', e => errors.push(e.message));
         await page.setRequestInterception(true);
         page.on('request', r => { const [contentType, body] = assets[new URL(r.url()).pathname] || ['text/html', '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/client.css"><div id="root"></div><script src="/fixture.js"></script><script src="/client.js"></script>']; void r.respond({ status: 200, contentType, body }); });
-        const account = '/platform/whatsapp-accounts-providers?account=fixture&tab=web';
+        const account = '/platform/whatsapp-accounts-providers?account=fixture&tab=web&runtimeBindingId=fixture';
         await page.goto('http://127.0.0.1:18766/whatsapp/archive', { waitUntil: 'networkidle0' });
         await page.click('a[href*="tab=web"]');
         async function open() { await page.waitForSelector('.whatsapp-web-section'); await page.evaluate(() => [...document.querySelectorAll('button')].find(n => n.textContent === 'Open WhatsApp Web').click()); await page.waitForSelector('.whatsapp-web-frame'); await page.evaluate(() => [...document.querySelectorAll('.ant-segmented-item')].find(n => n.textContent.trim() === 'Interact').querySelector('input').click()); await page.waitForFunction(() => !!history.state?.wabpRemoteBack); }
