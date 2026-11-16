@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { accountNavigationParams, resolveAccountSelection } from '../src/platform/operatorConsole/client/src/app/accountSelection';
 import { whatsAppAccountGroups, type WhatsAppAccountGroup } from '../src/platform/operatorConsole/client/src/pages/sessions/accountModel';
-import type { AccountRuntimeState, WhatsAppSessionSummary } from '../src/platform/operatorConsole/client/src/types';
+import type { AccountRuntimeState, WhatsAppAccountSummary, WhatsAppSessionSummary } from '../src/platform/operatorConsole/client/src/types';
 import { workspacePresentation } from '../src/platform/operatorConsole/workspacePresentation';
 import type { OperatorConsoleModuleManifest } from '../src/platform/operatorConsole/types';
 
@@ -44,5 +44,22 @@ describe('account navigation', () => {
   it('declares account settings as the gear destination rather than a section menu entry', () => {
     const manifest = workspacePresentation({ id: 'accounts', pages: [{ id: 'whatsapp-accounts-providers', path: '/platform/whatsapp-accounts-providers' }] } as OperatorConsoleModuleManifest);
     expect(manifest.pages[0]).toMatchObject({ title: 'Account settings', navHidden: true, runtimeContext: 'hidden', accountNavigation: { label: 'Accounts', connectLabel: 'Connect account' } });
+  });
+  it('omits inactive identityless records and old orphan sessions from Accounts', () => {
+    const rows = [
+      { whatsAppAccountId: 'linked', displayName: 'Phone', wid: '351900000000@c.us', sessionIds: ['live'], providerLinks: [] },
+      { whatsAppAccountId: 'legacy', displayName: 'Phone', wid: null, sessionIds: ['legacy'], providerLinks: [{ status: 'LINKED' }] }
+    ] as WhatsAppAccountSummary[];
+    const sessions = [
+      { whatsAppSessionId: 'legacy', whatsAppAccountId: 'legacy', whatsAppSessionWid: '351900000000@c.us', whatsAppSessionState: 'DISCONNECTED' },
+      { whatsAppSessionId: 'old-orphan', whatsAppAccountId: null, whatsAppSessionWid: null, whatsAppSessionState: 'UNLINKED' }
+    ] as WhatsAppSessionSummary[];
+    expect(whatsAppAccountGroups(rows, [], sessions).map(row => row.id)).toEqual(['linked']);
+  });
+  it('keeps accounts with an active link or configured runtime before their identity is known', () => {
+    const rows = ['linking', 'configured'].map(id => ({ whatsAppAccountId: id, displayName: id, wid: null, sessionIds: [], providerLinks: [] })) as WhatsAppAccountSummary[];
+    const sessions = [{ whatsAppSessionId: 'new-link', whatsAppAccountId: 'linking', whatsAppSessionState: 'PAIRING_CODE_WAITING' }] as WhatsAppSessionSummary[];
+    const runtime = { ...account('configured', 'runtime-new').runtimes[0]!, whatsAppAccountId: 'configured' } as AccountRuntimeState;
+    expect(whatsAppAccountGroups(rows, [runtime], sessions).map(row => row.id)).toEqual(['configured', 'linking']);
   });
 });

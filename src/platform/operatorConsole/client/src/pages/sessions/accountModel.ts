@@ -40,7 +40,10 @@ export function whatsAppAccountGroups(
     ]);
   }
   const linked = accounts
-    .filter((account) => visibleWhatsAppAccount(account) || account.sessionIds.length > 0 || account.providerLinks.length > 0)
+    .filter((account) => visibleWhatsAppAccount(account) ||
+      runtimes.some(runtime => runtime.whatsAppAccountId === account.whatsAppAccountId) ||
+      account.providerLinks.some(link => link.status === 'LINKING') ||
+      sessions.some(session => (session.whatsAppAccountId === account.whatsAppAccountId || account.sessionIds.includes(session.whatsAppSessionId)) && sessionIsActiveLinkState(session.whatsAppSessionState)))
     .map((account) => {
       const accountRuntimes = runtimes.filter((runtime) => runtime.whatsAppAccountId === account.whatsAppAccountId);
       const accountSessions = uniqueSessionSummaries([
@@ -80,7 +83,7 @@ export function whatsAppAccountGroups(
     })
     .sort((left, right) => left.displayLabel.localeCompare(right.displayLabel) || left.id.localeCompare(right.id));
   const ownedSessions = new Set(linked.flatMap(account => account.sessions.map(session => session.whatsAppSessionId)));
-  const pending = sessions.filter(session => !session.whatsAppAccountId && !ownedSessions.has(session.whatsAppSessionId))
+  const pending = sessions.filter(session => !session.whatsAppAccountId && !ownedSessions.has(session.whatsAppSessionId) && sessionIsActiveLinkState(session.whatsAppSessionState))
     .map((session): WhatsAppAccountGroup => ({
       id: `session:${session.whatsAppSessionId}`,
       displayLabel: readableAccountDisplayName(session.whatsAppSessionDisplayName, [session.whatsAppSessionId]) || 'New account',
