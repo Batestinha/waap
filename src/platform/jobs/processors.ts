@@ -38,6 +38,7 @@ import { createRedisPluginEphemeralStoreFactory } from '../pluginRuntime/runtime
 import { LocalPluginMediaStore } from '../pluginRuntime/runtime/pluginMediaStore';
 import { PluginScopeResolver } from '../pluginRuntime/runtime/pluginScopeResolver';
 import { FlowEngine } from '../../adminBot/flows/flowEngine';
+import { commandConversationTransport } from '../../adminBot/router/commandConversationTransport';
 import { GroupManager } from '../governance/groups/groupManager';
 import { ContactCacheService } from '../governance/authz/contactCache';
 import { PolicyEngine } from '../governance/authz/policyEngine';
@@ -72,13 +73,13 @@ async function main(): Promise<void> {
     groupControlPolicy: () => runtimeConfig.cachedGroupControlGovernorPolicy()
   });
   identityAddresses.bindSource(runtimeTransport);
-  const transport: TransportAdapter = createChatArchiveTransport(
+  const transport: TransportAdapter = commandConversationTransport(createChatArchiveTransport(
     runtimeTransport,
     {
       archive: chatArchive,
       policy: () => runtimeConfig.cachedChatArchivePolicy(config)
     }
-  );
+  ));
 
   const i18n = new I18nService({ db: prisma, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID });
   const ownerManager = new OwnerManager(
