@@ -24,6 +24,8 @@ import { logger } from '../logging/logger';
 import { NativeGroupMutationPacer } from './nativeGroupMutationPacer';
 
 export interface CreateRuntimeTransportOptions {
+  expectedAccountPhoneNumber?: string | undefined;
+  createNewWhatsmeowDevice?: boolean | undefined;
   isIngressOpen?: (() => boolean) | undefined;
   groupControlPolicy: () => GroupControlGovernorPolicy | Promise<GroupControlGovernorPolicy>;
   webFeatureEventMode?: TransportProviderBinding['eventMode'] | undefined;
@@ -65,6 +67,8 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
   return createTransportRouter([
     createWhatsmeowTransportProvider(
       new WhatsmeowRpcAdapter(config, {
+        expectedAccountPhoneNumber: options.expectedAccountPhoneNumber,
+        createNewDevice: options.createNewWhatsmeowDevice,
         nativeGroupMutationPolicy,
         isIngressOpen: options.isIngressOpen
       }),

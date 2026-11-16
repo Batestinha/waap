@@ -370,6 +370,40 @@ describe('WhatsmeowRpcAdapter', () => {
     expect(onReady).toHaveBeenCalledWith('351920121402@s.whatsapp.net', { displayName: 'Magnelson' });
   });
 
+  it('selects the intended account when starting against a shared device store', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      providerId: 'whatsmeow', ready: false, connected: true
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), {
+      spawnDaemon: false, fetchImpl, expectedAccountPhoneNumber: '+351 900 000 002'
+    });
+    try {
+      await adapter.start({});
+      expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/start', expect.objectContaining({
+        body: JSON.stringify({ emitQr: true, accountPhoneNumber: '351900000002' })
+      }));
+    } finally {
+      await adapter.stop();
+    }
+  });
+
+  it('requests a fresh device for anonymous QR linking without resetting other credentials', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      providerId: 'whatsmeow', ready: false, connected: true
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), {
+      spawnDaemon: false, fetchImpl, createNewDevice: true
+    });
+    try {
+      await adapter.start({});
+      expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/start', expect.objectContaining({
+        body: JSON.stringify({ emitQr: true, createNewDevice: true })
+      }));
+    } finally {
+      await adapter.stop();
+    }
+  });
+
   it('requests one fresh auth reset when a primary relinker starts', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
       providerId: 'whatsmeow',

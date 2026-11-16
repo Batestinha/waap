@@ -857,7 +857,8 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     });
     await flushPromises();
 
-    expect(child.send).toHaveBeenCalledWith({ type: 'clearAuth', providerId: 'web' });
+    expect(child.send).toHaveBeenCalledWith({ type: 'stop' });
+    expect(child.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'clearAuth' }));
     expect(profiles.createBotForLinkedSession).not.toHaveBeenCalled();
     expect(db.rows.get('session-a')).toMatchObject({
       state: WhatsAppSessionState.FAILED,

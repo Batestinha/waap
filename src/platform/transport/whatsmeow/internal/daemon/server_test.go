@@ -439,6 +439,52 @@ func TestWhatsmeowJIDMatchesPhone(t *testing.T) {
 	}
 }
 
+func TestSelectWhatsmeowDeviceIsolatesAccounts(t *testing.T) {
+	firstJID := types.NewADJID("351900000001", 0, 1)
+	secondJID := types.NewADJID("351900000002", 0, 2)
+	first := &store.Device{ID: &firstJID}
+	second := &store.Device{ID: &secondJID}
+	tests := []struct {
+		name      string
+		devices   []*store.Device
+		phone     string
+		newDevice bool
+		want      *store.Device
+		wantError bool
+	}{
+		{name: "select second account", devices: []*store.Device{first, second}, phone: "+351 900 000 002", want: second},
+		{name: "new account does not borrow existing credentials", devices: []*store.Device{first}, phone: "351900000002"},
+		{name: "anonymous new link always gets fresh device", devices: []*store.Device{first}, newDevice: true},
+		{name: "legacy single account remains readable", devices: []*store.Device{first}, want: first},
+		{name: "multiple accounts require a selector", devices: []*store.Device{first, second}, wantError: true},
+		{name: "duplicate matching sessions fail closed", devices: []*store.Device{second, second}, phone: "351900000002", wantError: true},
+		{name: "empty store creates a device"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := selectWhatsmeowDevice(test.devices, test.phone, test.newDevice)
+			if (err != nil) != test.wantError || got != test.want {
+				t.Fatalf("selected wrong device: got %p, want %p, error %v", got, test.want, err)
+			}
+		})
+	}
+}
+
+func TestStartRefusesToReuseAnotherRunningAccount(t *testing.T) {
+	jid := types.NewADJID("351900000001", 0, 1)
+	server := NewServer(Config{})
+	server.started = true
+	server.client = whatsmeow.NewClient(&store.Device{ID: &jid}, nil)
+	for _, options := range []StartOptions{{AccountPhoneNumber: "351900000002"}, {CreateNewDevice: true}} {
+		if err := server.Start(context.Background(), options); err == nil || !strings.Contains(err.Error(), "refusing to reuse") {
+			t.Fatalf("expected account mismatch before touching storage or network; got %v", err)
+		}
+		if server.client.Store.ID != &jid || !server.started {
+			t.Fatal("another account's running device was modified")
+		}
+	}
+}
+
 func TestSupportedMethodsIncludesAccountDisplayName(t *testing.T) {
 	for _, method := range supportedMethods {
 		if method == "setAccountDisplayName" {

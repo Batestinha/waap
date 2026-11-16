@@ -276,7 +276,12 @@ async function main(): Promise<void> {
   const runtimeConfig = new RuntimeConfigService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const identityAddresses = new IdentityAddressService(prisma, config.WA_PRIMARY_TRANSPORT_PROVIDER, logger);
   const inboundIngress = new RuntimeIngressDrain(false);
+  const transportAccount = await prisma.whatsAppAccount.findUniqueOrThrow({
+    where: { id: config.WHATSAPP_ACCOUNT_ID },
+    select: { phoneNumber: true }
+  });
   const runtimeTransport = createRuntimeTransport(config, {
+    expectedAccountPhoneNumber: transportAccount.phoneNumber ?? undefined,
     isIngressOpen: () => inboundIngress.isOpen(),
     methodPolicy: await runtimeConfig.providerMethodPolicy(),
     groupControlPolicy: () => runtimeConfig.cachedGroupControlGovernorPolicy(),

@@ -93,6 +93,8 @@ async function main(): Promise<void> {
   pairingCodeIntervalMs = config.WA_PAIRING_CODE_INTERVAL_MS;
   const identityAddresses = new IdentityAddressService(undefined, config.WA_PRIMARY_TRANSPORT_PROVIDER);
   transport = createRuntimeTransport(config, {
+    expectedAccountPhoneNumber: config.WA_PAIRING_PHONE_NUMBER || undefined,
+    createNewWhatsmeowDevice: mode === 'link' && !targetAccountId,
     identityAddresses,
     groupControlPolicy: () => DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY,
     providerEventModes: {

@@ -133,6 +133,8 @@ import {
 const MAX_FAVORITE_STICKERS_PER_REQUEST = 30;
 
 interface WhatsmeowRpcAdapterOptions {
+  expectedAccountPhoneNumber?: string | undefined;
+  createNewDevice?: boolean | undefined;
   baseUrl?: string | undefined;
   command?: string | undefined;
   spawnDaemon?: boolean | undefined;
@@ -347,6 +349,8 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   private emittedPairingCode: string | undefined;
   private ready = false;
   private readinessKnown = false;
+  private readonly expectedAccountPhoneNumber: string | undefined;
+  private readonly createNewDevice: boolean;
 
   constructor(
     private readonly config: AppConfig,
@@ -356,6 +360,8 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     this.command = options.command ?? config.WA_WHATSMEOW_DAEMON_COMMAND;
     this.spawnDaemon = options.spawnDaemon ?? true;
     this.fetchImpl = options.fetchImpl ?? fetch;
+    this.expectedAccountPhoneNumber = options.expectedAccountPhoneNumber?.replace(/\D/g, '') || undefined;
+    this.createNewDevice = options.createNewDevice === true;
     this.nativeGroupMutationPolicy = options.nativeGroupMutationPolicy
       ?? defaultNativeGroupMutationPacingPolicy;
     this.isIngressOpen = options.isIngressOpen ?? (() => true);
@@ -368,6 +374,8 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     await this.startEventStream();
     const health = await this.request<HealthResponse>('POST', '/v1/start', {
       emitQr: true,
+      ...(this.expectedAccountPhoneNumber ? { accountPhoneNumber: this.expectedAccountPhoneNumber } : {}),
+      ...(this.createNewDevice ? { createNewDevice: true } : {}),
       ...(this.config.WA_WHATSMEOW_RESET_AUTH_ON_START ? {
         resetAuth: true,
         ...(this.config.WA_PAIRING_PHONE_NUMBER ? { resetPhoneNumber: this.config.WA_PAIRING_PHONE_NUMBER } : {})

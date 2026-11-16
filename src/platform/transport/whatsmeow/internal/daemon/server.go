@@ -31,6 +31,7 @@ import (
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waSyncAction"
+	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -129,8 +130,10 @@ type Config struct {
 }
 
 type StartOptions struct {
-	ResetAuth        bool
-	ResetPhoneNumber string
+	AccountPhoneNumber string
+	CreateNewDevice    bool
+	ResetAuth          bool
+	ResetPhoneNumber   string
 }
 
 const healthDisplayNameFallbackTimeout = 250 * time.Millisecond
@@ -373,8 +376,10 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.Start(r.Context(), StartOptions{
-		ResetAuth:        request.ResetAuth,
-		ResetPhoneNumber: request.ResetPhoneNumber,
+		AccountPhoneNumber: request.AccountPhoneNumber,
+		CreateNewDevice:    request.CreateNewDevice,
+		ResetAuth:          request.ResetAuth,
+		ResetPhoneNumber:   request.ResetPhoneNumber,
 	}); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -2573,6 +2578,13 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 		startOptions = options[0]
 	}
 	s.mu.Lock()
+	if s.started && s.client != nil && s.client.Store.ID != nil {
+		phone := digitsOnly(startOptions.AccountPhoneNumber)
+		if startOptions.CreateNewDevice || (phone != "" && !whatsmeowJIDMatchesPhone(s.client.Store.ID, phone)) {
+			s.mu.Unlock()
+			return errors.New("running whatsmeow device belongs to another account; refusing to reuse it")
+		}
+	}
 	if startOptions.ResetAuth {
 		client := s.client
 		container := s.container
@@ -2614,11 +2626,11 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 		return errors.New("WABP_WHATSMEOW_STORE_DSN or DATABASE_URL is required")
 	}
 
-	store := normalizeStoreDSN(s.config.StoreDSN)
-	if err := prepareStoreSchema(ctx, s.config.StoreDialect, store); err != nil {
+	storeConfig := normalizeStoreDSN(s.config.StoreDSN)
+	if err := prepareStoreSchema(ctx, s.config.StoreDialect, storeConfig); err != nil {
 		return err
 	}
-	container, err := sqlstore.New(ctx, s.config.StoreDialect, store.DSN, nil)
+	container, err := sqlstore.New(ctx, s.config.StoreDialect, storeConfig.DSN, nil)
 	if err != nil {
 		return fmt.Errorf("open whatsmeow store: %w", err)
 	}
@@ -2632,14 +2644,22 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 			fmt.Fprintf(os.Stderr, "deleted %d whatsmeow device(s) before fresh auth start\n", deleted)
 		}
 	}
-	polls, err := openSQLPollRegistry(ctx, s.config.StoreDialect, store.DSN)
+	polls, err := openSQLPollRegistry(ctx, s.config.StoreDialect, storeConfig.DSN)
 	if err != nil {
 		_ = container.Close()
 		return err
 	}
 	device := container.NewDevice()
 	if !startOptions.ResetAuth {
-		device, err = container.GetFirstDevice(ctx)
+		devices, loadErr := container.GetAllDevices(ctx)
+		if loadErr == nil {
+			var selected *store.Device
+			selected, loadErr = selectWhatsmeowDevice(devices, startOptions.AccountPhoneNumber, startOptions.CreateNewDevice)
+			if selected != nil {
+				device = selected
+			}
+		}
+		err = loadErr
 		if err != nil {
 			_ = polls.db.Close()
 			_ = container.Close()
@@ -2677,6 +2697,29 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 		return fmt.Errorf("connect whatsmeow client: %w", err)
 	}
 	return nil
+}
+
+// A shared store contains devices for several bot accounts. A new account must
+// get a new device instead of borrowing whichever row happened to be first.
+func selectWhatsmeowDevice(devices []*store.Device, phoneNumber string, createNew bool) (*store.Device, error) {
+	if createNew {
+		return nil, nil
+	}
+	phone := digitsOnly(phoneNumber)
+	var matched *store.Device
+	for _, device := range devices {
+		if device == nil || device.ID == nil {
+			continue
+		}
+		if phone != "" && !whatsmeowJIDMatchesPhone(device.ID, phone) {
+			continue
+		}
+		if matched != nil {
+			return nil, errors.New("multiple saved whatsmeow devices match; an unambiguous account device is required")
+		}
+		matched = device
+	}
+	return matched, nil
 }
 
 func (s *Server) Stop() {
