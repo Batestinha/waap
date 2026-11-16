@@ -34,6 +34,19 @@ export type OperatorContent = z.infer<typeof operatorContentSchema>;
 export const operatorSendSchema = z.object({runtimeBindingId:z.string().min(1),chatId:operatorChatIdSchema,requestId:z.string().uuid(),content:operatorContentSchema}).strict();
 export const operatorTargetSchema = z.object({runtimeBindingId:z.string().min(1),chatId:operatorChatIdSchema});
 
+export const operatorAttachmentControls = [
+  { key: 'document', label: 'Document', messageKind: 'document' },
+  { key: 'media', label: 'Photos & videos', messageKind: 'media' },
+  { key: 'camera', label: 'Camera', messageKind: 'media' },
+  { key: 'audio', label: 'Audio', messageKind: 'media' },
+  { key: 'contacts', label: 'Contact', messageKind: 'contacts' },
+  { key: 'poll', label: 'Poll', messageKind: 'poll' },
+  { key: 'event', label: 'Event', messageKind: 'event' },
+  { key: 'location', label: 'Location', messageKind: 'location' },
+  { key: 'sticker', label: 'New sticker', messageKind: 'sticker' },
+  { key: 'sticker-pack', label: 'Sticker pack', messageKind: 'sticker-pack' }
+];
+
 const string = {type:'string' as const};
 const action = (id:string,label:string,description:string,fields:Record<string,unknown> = {},dangerous=false) => ({id,label,description,schema:{type:'object',properties:fields},dangerous});
 export const operatorContactControls = [
