@@ -1,0 +1,22 @@
+.git
+.cache
+.env
+.env.*
+!.env.docker.example
+backups
+coverage
+data
+dist
+logs
+node_modules
+ops/identity-cutover
+tmp
+.DS_Store
+*.log
+tests
+!tests/fixtures/normalized-message-payloads.json
+ops/historical
+
+# Include regression tests in the compiler stage only.
+!tests
+!tests/**

@@ -36,7 +36,7 @@ COPY src src
 COPY tests tests
 COPY tsconfig.json tsconfig.build.json vitest.config.ts ./
 RUN NODE_OPTIONS=--max-old-space-size=3072 node node_modules/typescript/bin/tsc -p tsconfig.build.json
-RUN NODE_OPTIONS=--max-old-space-size=2048 node node_modules/vitest/vitest.mjs run tests/operatorConsoleWhatsAppLinkService.test.ts tests/wa/whatsmeowRpcAdapter.test.ts
+RUN NODE_OPTIONS=--max-old-space-size=2048 node node_modules/vitest/vitest.mjs run --maxWorkers=1 --minWorkers=1 tests/operatorConsoleWhatsAppLinkService.test.ts tests/wa/whatsmeowRpcAdapter.test.ts
 
 FROM ${WABP_BASE_IMAGE} AS app
 ARG WABP_SOURCE_COMMIT
@@ -46,6 +46,6 @@ COPY src /app/src
 COPY README.md /app/README.md
 COPY docs/phone-ui-testing.md /app/docs/phone-ui-testing.md
 COPY scripts/phone-ui /app/scripts/phone-ui
-COPY ops/release/Dockerfile.account-device /app/ops/release/Dockerfile.account-device
+COPY ops/release/Dockerfile.account-device ops/release/Dockerfile.account-device.dockerignore /app/ops/release/
 COPY --from=compiler /app/dist /app/dist
 COPY --from=whatsmeow-daemon /out/wabp-whatsmeow-daemon /usr/local/bin/wabp-whatsmeow-daemon
