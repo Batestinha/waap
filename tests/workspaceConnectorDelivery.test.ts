@@ -1,5 +1,5 @@
 import { I18nService } from '../src/platform/i18n';
-import { MemoryPluginEphemeralStore } from '../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
+import type { PluginDataStore } from '../packages/plugin-sdk/src/data-store';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { describe, expect, it, vi } from 'vitest';
@@ -13,6 +13,10 @@ import {
 } from '../.cache/official-plugin-tests/workspace-connector/src/hooks';
 
 const future = '2099-01-01T00:00:00.000Z';
+function emptyDataStore(): PluginDataStore {
+  return { get: vi.fn(async () => undefined), list: vi.fn(async () => []),
+    set: vi.fn(async () => undefined), delete: vi.fn(async () => 0) };
+}
 
 function delivery(
   target: WorkspaceConnectorDelivery['target'],
@@ -32,7 +36,7 @@ describe('Workspace connector outbound delivery', () => {
   it('delivers to an exact configured scope with a stable replay key', async () => {
     const sendText = vi.fn().mockResolvedValue({ messageId: 'wa-message-1' });
     const context = {
-      i18n: new I18nService(), dataStore: new MemoryPluginEphemeralStore(),
+      i18n: new I18nService(), dataStore: emptyDataStore(),
       configFor: vi.fn().mockResolvedValue({
         enabled: true,
         allowedCapabilities: [],
@@ -64,7 +68,7 @@ describe('Workspace connector outbound delivery', () => {
   it('fails closed for an unconfigured scope without sending', async () => {
     const sendText = vi.fn();
     const context = {
-      i18n: new I18nService(), dataStore: new MemoryPluginEphemeralStore(),
+      i18n: new I18nService(), dataStore: emptyDataStore(),
       configFor: vi.fn().mockResolvedValue({ enabled: true, allowedCapabilities: [] }),
       sendText
     };
@@ -91,7 +95,7 @@ describe('Workspace connector outbound delivery', () => {
       return { messageId: 'wa-gallery-preview-1' };
     });
     const context = {
-      i18n: new I18nService(), dataStore: new MemoryPluginEphemeralStore(),
+      i18n: new I18nService(), dataStore: emptyDataStore(),
       configFor: vi.fn().mockResolvedValue({ enabled: true, allowedCapabilities: [] }),
       coveredGroupsForScope: vi.fn().mockResolvedValue([{
         scopeId: 'scope-1',
@@ -122,7 +126,7 @@ describe('Workspace connector outbound delivery', () => {
     const expected = Buffer.from('expected');
     const sendMedia = vi.fn();
     const context = {
-      i18n: new I18nService(), dataStore: new MemoryPluginEphemeralStore(),
+      i18n: new I18nService(), dataStore: emptyDataStore(),
       configFor: vi.fn().mockResolvedValue({ enabled: true, allowedCapabilities: [] }),
       coveredGroupsForScope: vi.fn().mockResolvedValue([{
         scopeId: 'scope-1', groupId: 'group-1', groupWid: 'gallery@g.us', managementMode: 'MANAGE'

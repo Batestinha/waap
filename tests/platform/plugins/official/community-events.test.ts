@@ -14258,7 +14258,7 @@ function pendingUnplannedEvent(
 }
 
 function renderTestEventWeather(input: Omit<Parameters<typeof renderEventWeatherForecastDays>[0], 'presentation' | 'forecastDays'> & {
-  forecastDay?: WeatherForecastOutput['days'][number]; forecastDays?: WeatherForecastOutput['days']; t: (key: string, params?: Record<string, unknown>) => string;
+  forecastDay?: WeatherForecastOutput['days'][number]; forecastDays?: WeatherForecastOutput['days']; t: ReturnType<I18nService['translator']>;
 }) {
   const i18n = new I18nService();
   i18n.registerDefaultCatalog(i18n.getDefaultLocale(), weatherManifest.messageNamespace, weatherManifest.defaultMessages);

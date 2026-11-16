@@ -156,7 +156,7 @@ describe('HelpNavigationPrompt', () => {
       .mockRejectedValueOnce(new Error('poll unavailable'))
       .mockResolvedValueOnce({
         flowPromptId: 'help-text-prompt',
-        messageIds: ['help-text-message']
+        messageIds: ['help-text-message'], hasPollMessages: false, deliveryCompletedNow: true
       });
     const navigation = new HelpNavigationPrompt(fixture.engine, vi.fn(), 'runtime-1', resolveStableIdentityById);
 
@@ -380,7 +380,7 @@ describe('HelpNavigationPrompt', () => {
     fixture.promptChoice.mockImplementationOnce(async () => {
       entered.resolve();
       await release.promise;
-      return { flowPromptId: 'slow-menu', messageIds: ['slow-message'] };
+      return { flowPromptId: 'slow-menu', messageIds: ['slow-message'], hasPollMessages: false, deliveryCompletedNow: true };
     });
     const navigation = new HelpNavigationPrompt(fixture.engine, vi.fn(), 'runtime-1', resolveStableIdentityById);
     const initial = navigation.start(menu());

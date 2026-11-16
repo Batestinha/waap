@@ -19,5 +19,5 @@
     "exactOptionalPropertyTypes": true,
     "types": ["vite/client"]
   },
-  "include": ["src/platform/operatorConsole/client", "vite.operator-console.config.ts"]
+  "include": ["src/platform/operatorConsole/client", "vite.operator-console.config.ts", "tests/fixtures/*.tsx"]
 }

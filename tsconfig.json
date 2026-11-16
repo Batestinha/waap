@@ -29,8 +29,7 @@
       "@wabs/plugin-sdk/*": [
         "packages/plugin-sdk/src/*"
       ]
-    },
-    "jsx": "react-jsx"
+    }
   },
   "include": [
     "src",
@@ -42,6 +41,7 @@
   "exclude": [
     "node_modules",
     "dist",
-    "src/platform/operatorConsole/client"
+    "src/platform/operatorConsole/client",
+    "tests/fixtures/*.tsx"
   ]
 }
