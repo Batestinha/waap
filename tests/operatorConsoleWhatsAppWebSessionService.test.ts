@@ -487,11 +487,16 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     });
   });
 
-  it('extracts the browser identity without depending on server-module closures', async () => {
+  it.each(['injected Store', 'plain WhatsApp Web'])('extracts the browser identity from %s without server-module closures', async (source) => {
     const db = whatsappWebDbFixture();
     const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);
     const evaluate = vi.fn(async (callback: () => unknown) => {
-      const browserWindow = {
+      const browserWindow = source === 'plain WhatsApp Web' ? {
+        require: (name: string) => {
+          expect(name).toBe('WAWebUserPrefsMeUser');
+          return { getMaybeMePnUser: () => ({ user: '351912345678', server: 'c.us' }) };
+        }
+      } : {
         Store: {
           Conn: {
             wid: { user: '351912345678', server: 'c.us' }
@@ -507,6 +512,35 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     internals.page = { evaluate };
 
     await expect(internals.readCurrentWhatsAppWebWid()).resolves.toBe('351912345678@c.us');
+  });
+
+  it('persists a matched browser identity once across concurrent status reads', async () => {
+    const db = {
+      ...whatsappWebDbFixture(),
+      whatsAppAccount: { update: vi.fn(async () => ({})) },
+      whatsAppProviderLink: { upsert: vi.fn(async () => ({})) }
+    };
+    db.whatsAppSession.findUnique.mockResolvedValue({ account: {
+      id: 'account-a', identityId: 'identity-a', wid: '351912345678@c.us', phoneNumber: '351912345678'
+    } } as never);
+    const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);
+    const internals = service as unknown as {
+      readCurrentWhatsAppWebWid: () => Promise<string>;
+      identityAddresses: unknown;
+      identityStatusForSession: (sessionId: string, running: boolean) => Promise<{ identityStatus: string }>;
+    };
+    internals.readCurrentWhatsAppWebWid = async () => '351912345678@c.us';
+    internals.identityAddresses = {
+      resolveStableIdentityById: async () => ({ id: 'identity-a', addressBookWid: '351912345678@c.us' }),
+      findByWid: async () => ({ id: 'identity-a' })
+    };
+    const statuses = await Promise.all(Array.from({ length: 3 }, () => internals.identityStatusForSession('session-a', true)));
+    expect(statuses.every(status => status.identityStatus === 'matched')).toBe(true);
+    expect(db.whatsAppAccount.update).toHaveBeenCalledTimes(1);
+    expect(db.whatsAppProviderLink.upsert).toHaveBeenCalledTimes(1);
+    await service.shutdown();
+    await internals.identityStatusForSession('session-a', true);
+    expect(db.whatsAppAccount.update).toHaveBeenCalledTimes(2);
   });
 
   it('repairs an existing browser when active session state was cleared', async () => {
