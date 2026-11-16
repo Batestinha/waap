@@ -26,6 +26,12 @@ The Contact block/unblock implementation is backported from the upstream
 calls the removed `getContactToBlockOnlyUseIfNoAssociatedChat` helper reported
 in [issue #201866](https://github.com/wwebjs/whatsapp-web.js/issues/201866).
 Offline checks exercise block and unblock with both identifier formats.
+
+Address-book deletion also converts the documented digits-only phone number to
+its `@c.us` identifier before calling `WAWebWidFactory.createWid`. Live Web
+inspection on 2026-11-16 confirmed that the upstream bare-number call throws
+`InvalidWidError` before deletion. The dependency regression test checks the
+actual patched method against the required identifier shape.
 Missing LID mappings fail before mutation. Profile inspection separately reports
 unavailable optional fields instead of losing the usable contact information.
 

@@ -11,6 +11,23 @@ const Base = require(join(root, 'src/structures/Base.js'));
 const Contact = require(join(root, 'src/structures/Contact.js'));
 const utilsSource = readFileSync(join(root, 'src/util/Injected/Utils.js'), 'utf8');
 
+test('address-book deletion converts the documented phone number to a valid WhatsApp ID', async () => {
+  const source = readFileSync(join(root, 'src/Client.js'), 'utf8');
+  const method = source.match(/    async deleteAddressbookContact\(phoneNumber\) \{[\s\S]*?\n    \}/)?.[0];
+  assert(method, 'Installed dependency must contain the address-book deletion method');
+  const calls = [];
+  const wid = { _serialized: '351000000000@c.us' };
+  const modules = {
+    WAWebWidFactory: { createWid(id) { assert.equal(id, wid._serialized); return wid; } },
+    WAWebDeleteContactAction: { async deleteContactAction(input) { assert.equal(input.phoneNumber, wid); calls.push('delete'); } }
+  };
+  const window = { require: name => { assert(name in modules); return modules[name]; } };
+  const client = vm.runInNewContext(`new (class { ${method} })()`, { window });
+  client.pupPage = { evaluate: (fn, ...args) => fn(...args) };
+  await client.deleteAddressbookContact('351000000000');
+  assert.deepEqual(calls, ['delete']);
+});
+
 // Exercise the installed dependency's page functions with controlled WhatsApp
 // models. No browser, account, network connection, or message send is involved.
 function pageHarness(modules) {
