@@ -40,6 +40,22 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     return { service, db, page, browser, cdp, launch, root };
   }
 
+  it.each([
+    ['Backspace', 'Backspace', 8, 0], ['a', 'KeyA', 65, 2],
+    ['ArrowLeft', 'ArrowLeft', 37, 0], ['Tab', 'Tab', 9, 0]
+  ])('forwards editing key %s with its Chromium virtual key', async (key, code, virtualKey, modifiers) => {
+    const { service, cdp } = browserFixture();
+    await service.start({ whatsAppSessionId: 'session-a' });
+    await service.setControl({ whatsAppSessionId: 'session-a', viewerId: 'desktop', mode: 'interactive' });
+    for (const type of ['down', 'up']) {
+      await service.dispatchInput({ viewerId: 'desktop', kind: 'key', type, key, code, modifiers });
+      expect(cdp.send).toHaveBeenLastCalledWith('Input.dispatchKeyEvent', {
+        type: type === 'up' ? 'keyUp' : 'keyDown', key, code, modifiers, windowsVirtualKeyCode: virtualKey
+      });
+    }
+    await service.shutdown();
+  });
+
   it('dispatches native touch with finger timing and cancels it on controller handoff', async () => {
     const { service, cdp } = browserFixture();
     await service.start({ whatsAppSessionId: 'session-a' });

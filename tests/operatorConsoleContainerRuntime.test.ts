@@ -2162,7 +2162,6 @@ describe('operator console container runtime catalog', () => {
       envText: [
         'WHATSAPP_ACCOUNT_ID=operator-console',
         'APP_PORT=3000',
-        'ACCOUNT_RUNTIME_HOST_PORT=3220',
         'APP_BASE_URL=http://localhost:3000',
         'PIWIGO_WABP_NETWORK=wabp-integration',
         'WABP_BOT_NETWORK_ALIAS=wabp-whatsapp-bot-platform-bot',
@@ -2176,6 +2175,12 @@ describe('operator console container runtime catalog', () => {
       healthResponding: async () => false
     });
 
+    // The existing runtime's container port differs from its published host port.
+    writeFileSync(path.join(repoRoot, '.env.bot-existing'), [
+      'WHATSAPP_SESSION_ID=existing-session', 'RUNTIME_BINDING_ID=existing-bot',
+      'WHATSAPP_ACCOUNT_ID=existing-account', 'APP_PORT=3200',
+      'ACCOUNT_RUNTIME_HOST_PORT=3220', 'APP_BASE_URL=http://wabp-existing-bot:3200', ''
+    ].join('\n'));
     const state = await accountRuntimes.createBotForLinkedSession('account-a');
 
     expect(state).toMatchObject({

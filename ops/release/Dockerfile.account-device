@@ -44,8 +44,8 @@ RUN NODE_OPTIONS=--max-old-space-size=3072 node node_modules/typescript/bin/tsc 
   && NODE_OPTIONS=--max-old-space-size=2048 node node_modules/vite/bin/vite.js build --config vite.operator-console.config.ts
 RUN node --test scripts/tests/account-compose.test.mjs scripts/tests/whatsapp-web-keyboard.test.mjs
 COPY --from=whatsmeow-daemon /out/wabp-whatsmeow-daemon /tmp/qualified-whatsmeow-daemon
-RUN NODE_ENV=test DATABASE_URL=postgresql://test:test@127.0.0.1:1/test REDIS_URL=redis://127.0.0.1:1 SECRET_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef NODE_OPTIONS=--max-old-space-size=2048 node node_modules/vitest/vitest.mjs run --maxWorkers=1 --minWorkers=1 tests/operatorConsoleLib.test.ts
-RUN NODE_ENV=test DATABASE_URL=postgresql://test:test@127.0.0.1:1/test REDIS_URL=redis://127.0.0.1:1 SECRET_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef NODE_OPTIONS=--max-old-space-size=2048 node node_modules/vitest/vitest.mjs run --maxWorkers=1 --minWorkers=1 tests/operatorConsoleContainerRuntime.test.ts tests/operatorConsole.test.ts --testNamePattern="grants the configured|keeps receiver-only|restores.*runtime.*env|restores.*env.*file|creates a stopped bot|skips host ports"
+RUN NODE_ENV=test DATABASE_URL=postgresql://test:test@127.0.0.1:1/test REDIS_URL=redis://127.0.0.1:1 SECRET_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef NODE_OPTIONS=--max-old-space-size=2048 node node_modules/vitest/vitest.mjs run --maxWorkers=1 --minWorkers=1 tests/operatorConsoleLib.test.ts tests/operatorConsoleWhatsAppWebSessionService.test.ts tests/whatsappWebTouch.test.ts
+RUN NODE_ENV=test DATABASE_URL=postgresql://test:test@127.0.0.1:1/test REDIS_URL=redis://127.0.0.1:1 SECRET_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef NODE_OPTIONS=--max-old-space-size=2048 node node_modules/vitest/vitest.mjs run --maxWorkers=1 --minWorkers=1 tests/operatorConsoleContainerRuntime.test.ts --testNamePattern="grants the configured|keeps receiver-only|restores.*runtime.*env|restores.*env.*file|creates a stopped bot|skips host ports"
 
 FROM ${WABP_BASE_IMAGE} AS app
 ARG WABP_SOURCE_COMMIT
