@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/types"
 )
 
@@ -40,16 +41,16 @@ func membershipFixture() (communityMembershipFixture, *types.GroupInfo, *types.G
 
 func TestCommunityParticipantAddTargetsVerifiedAnnouncements(t *testing.T) {
 	f, parent, announcement := membershipFixture()
-	target, err := participantAddTarget(context.Background(), f, parent.JID)
+	target, err := participantChangeTarget(context.Background(), f, parent.JID, whatsmeow.ParticipantChangeAdd)
 	if err != nil || target != announcement.JID {
 		t.Fatalf("community add target = %v, %v", target, err)
 	}
-	target, err = participantAddTarget(context.Background(), f, announcement.JID)
+	target, err = participantChangeTarget(context.Background(), f, announcement.JID, whatsmeow.ParticipantChangeAdd)
 	if err != nil || target != announcement.JID {
 		t.Fatalf("ordinary group add target = %v, %v", target, err)
 	}
 	announcement.LinkedParentJID = types.NewJID("other", types.GroupServer)
-	if _, err = participantAddTarget(context.Background(), f, parent.JID); err == nil {
+	if _, err = participantChangeTarget(context.Background(), f, parent.JID, whatsmeow.ParticipantChangeAdd); err == nil {
 		t.Fatal("accepted an announcements group belonging to another community")
 	}
 }
@@ -57,12 +58,12 @@ func TestCommunityParticipantAddTargetsVerifiedAnnouncements(t *testing.T) {
 func TestCommunityMembershipRejectsMissingOrAmbiguousAnnouncements(t *testing.T) {
 	f, parent, _ := membershipFixture()
 	f.links = nil
-	if _, err := participantAddTarget(context.Background(), f, parent.JID); err == nil {
+	if _, err := participantChangeTarget(context.Background(), f, parent.JID, whatsmeow.ParticipantChangeAdd); err == nil {
 		t.Fatal("accepted missing announcements group")
 	}
 	f, parent, _ = membershipFixture()
 	f.links = append(f.links, &types.GroupLinkTarget{JID: types.NewJID("102", types.GroupServer), GroupIsDefaultSub: types.GroupIsDefaultSub{IsDefaultSubGroup: true}})
-	if _, err := participantAddTarget(context.Background(), f, parent.JID); err == nil {
+	if _, err := participantChangeTarget(context.Background(), f, parent.JID, whatsmeow.ParticipantChangeAdd); err == nil {
 		t.Fatal("accepted ambiguous announcements group")
 	}
 }
@@ -85,5 +86,19 @@ func TestCommunityMembershipPreservesOnlyParentAdminRoles(t *testing.T) {
 	}
 	if len(parent.Participants) != 1 || !announcement.Participants[1].IsAdmin {
 		t.Fatal("mutated provider evidence while composing community members")
+	}
+}
+
+func TestCommunityMemberRemovalUsesAnnouncementsButAdminRolesUseParent(t *testing.T) {
+	f, parent, announcement := membershipFixture()
+	for _, action := range []whatsmeow.ParticipantChange{whatsmeow.ParticipantChangeRemove, whatsmeow.ParticipantChangePromote, whatsmeow.ParticipantChangeDemote} {
+		target, err := participantChangeTarget(context.Background(), f, parent.JID, action)
+		expected := parent.JID
+		if action == whatsmeow.ParticipantChangeRemove {
+			expected = announcement.JID
+		}
+		if err != nil || target != expected {
+			t.Fatalf("%s target = %v, %v; want %v", action, target, err, expected)
+		}
 	}
 }

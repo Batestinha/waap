@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/types"
 )
 
@@ -12,7 +13,10 @@ type communityMembershipReader interface {
 	GetSubGroups(context.Context, types.JID) ([]*types.GroupLinkTarget, error)
 }
 
-func participantAddTarget(ctx context.Context, reader communityMembershipReader, chat types.JID) (types.JID, error) {
+func participantChangeTarget(ctx context.Context, reader communityMembershipReader, chat types.JID, action whatsmeow.ParticipantChange) (types.JID, error) {
+	if action != whatsmeow.ParticipantChangeAdd && action != whatsmeow.ParticipantChangeRemove {
+		return chat, nil
+	}
 	info, err := reader.GetGroupInfo(ctx, chat)
 	if err != nil {
 		return types.EmptyJID, err
@@ -27,7 +31,7 @@ func participantAddTarget(ctx context.Context, reader communityMembershipReader,
 	return announcement.JID, nil
 }
 
-// The parent holds community administrators. Membership additions belong to
+// The parent holds community administrators. Membership additions and removals belong to
 // its default announcements group, which WhatsApp creates with the parent.
 func communityAnnouncementGroup(ctx context.Context, reader communityMembershipReader, parent types.JID) (*types.GroupInfo, error) {
 	links, err := reader.GetSubGroups(ctx, parent)

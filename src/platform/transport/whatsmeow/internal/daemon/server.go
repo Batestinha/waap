@@ -5883,14 +5883,12 @@ func (s *Server) handleParticipantChange(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if action == whatsmeow.ParticipantChangeAdd {
-		target, readErr := participantAddTarget(r.Context(), client, chat)
-		if readErr != nil {
-			writeProviderError(w, readErr)
-			return
-		}
-		chat = target
+	target, readErr := participantChangeTarget(r.Context(), client, chat, action)
+	if readErr != nil {
+		writeProviderError(w, readErr)
+		return
 	}
+	chat = target
 	var participants []types.GroupParticipant
 	if action == whatsmeow.ParticipantChangeAdd && request.AutoSendInviteV4 {
 		if _, _, err := nativeGroupMutationPacingDurations(request.NativeMutationPacing); err != nil {
