@@ -96,7 +96,7 @@ export function runtimeContext(input: {
 }): PluginRuntimeContext {
   const i18n = new I18nService();
   i18n.registerDefaultCatalog(i18n.getDefaultLocale(), input.manifest.messageNamespace, input.manifest.defaultMessages);
-  const queue = { add: vi.fn().mockResolvedValue(undefined) } as never;
+  const queue = { add: vi.fn().mockResolvedValue(undefined), getJob: vi.fn().mockResolvedValue(undefined) } as never;
   return {
     pluginId: input.pluginId,
     manifest: input.manifest,

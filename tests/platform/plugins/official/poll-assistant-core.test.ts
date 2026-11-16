@@ -111,6 +111,8 @@ describe('official.poll-assistant v1 domain and calculators', () => {
 
   it('parses a strict configuration with greenfield close and quorum defaults', () => {
     expect(parsePollAssistantConfig({})).toEqual({
+      pinActivePolls: false,
+      editPublicationOnClose: false,
       messages: expect.objectContaining({ activationEnabled: false, templateVersion: 2, publication: '{{mention target "eligibleVoters" "Eligible voters"}}\n{{default}}' }),
       allowCreation: true,
       allowMemberCreation: true,
@@ -379,6 +381,7 @@ describe('official.poll-assistant account-scoped store', () => {
       'poll_lifecycle_actions',
       'poll_lifecycle_snapshots',
       'poll_membership_transitions',
+      'poll_message_lifecycle',
       'poll_options',
       'poll_outcome_configurations',
       'poll_outcome_handoffs',

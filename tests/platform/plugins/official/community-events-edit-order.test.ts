@@ -33,7 +33,7 @@ describe('Community Events duration-first editing', () => {
     };
     const initialData = eventInitialFlowData([profile], prefill, { timezone: 'Europe/Lisbon', locale: 'en', now: now() });
     const definition = createEventFlowDefinition({
-      t, profiles: [profile], prefill, initialData, askPrefilledQuestions: true,
+      t, profiles: [profile], prefill, initialData, askPrefilledQuestions: true, editFields: ['__all'],
       flowTypePrefix: 'official.community-events.update', timezone: 'Europe/Lisbon', locale: 'en', now
     });
     let state: FlowState = { currentStepId: definition.initialStepId, history: [], data: initialData };

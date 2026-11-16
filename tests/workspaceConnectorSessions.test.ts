@@ -254,13 +254,13 @@ describe('Workspace connector sessions', () => {
       testContext(dataStore),
       sessionClient({ continueSessionV2 }),
       'wabp-primary',
-      messageEvent({ id: 'legacy-compatible-text', body: 'continue' })
+      messageEvent({ id: 'legacy-compatible-text', body: 'continue', chatId: '351911111111@c.us', context: 'private' })
     );
 
     expect(continueSessionV2).toHaveBeenCalledWith(expect.objectContaining({
       capabilityId: 'workspace.gallery.upload.v2'
     }));
-    await expect(findWorkspaceMediaSession(dataStore, actor.identityId, 'group@g.us'))
+    await expect(findWorkspaceMediaSession(dataStore, actor.identityId, '351911111111@c.us'))
       .resolves.not.toHaveProperty('continuationCapabilityId');
   });
 
@@ -285,7 +285,7 @@ describe('Workspace connector sessions', () => {
       testContext(dataStore),
       sessionClient({ continueSessionV2 }),
       'wabp-primary',
-      messageEvent({ id: 'registration-text', body: 'continue' })
+      messageEvent({ id: 'registration-text', body: 'continue', chatId: '351911111111@c.us', context: 'private' })
     )).resolves.toEqual([expect.objectContaining({
       text: expect.stringContaining('temporarily unavailable')
     })]);
@@ -528,6 +528,7 @@ function testContext(
       manifest: workspaceConnectorManifest,
       dataStore
     }),
+    currentMemberIdentityIdsForScope: vi.fn().mockResolvedValue([actor.identityId]),
     logger: {
       warn: vi.fn(),
       info: vi.fn(),

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, afterEach } from 'vitest';
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { CommandRouter } from '../../../../src/adminBot/router/commandRouter';
 import { parseCommand } from '../../../../src/adminBot/router/commandParser';
 import { I18nService } from '../../../../src/platform/i18n';
@@ -10,6 +10,7 @@ import { parseWeatherRequest } from '../../../../.cache/official-plugin-tests/we
 import { presentWeather } from '../../../../.cache/official-plugin-tests/weather/src/presentation';
 import {
   WEATHER_QUERY_METHOD,
+  WEATHER_PRESENT_METHOD,
   WEATHER_SERVICE_ID,
   type WeatherQueryOutput
 } from '../../../../.cache/official-plugin-tests/weather/src/serviceApi';
@@ -17,8 +18,10 @@ import { normalizedMessage } from './testUtils';
 import { testMessageActor } from '../../../identityAddressTestDouble';
 
 describe('official.weather', () => {
+  beforeEach(() => { vi.setSystemTime(new Date('2026-07-27T12:00:00Z')); });
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
 
   it('exposes one command and one unified query service', () => {
@@ -27,13 +30,13 @@ describe('official.weather', () => {
     expect(weatherPlugin.registerAssistantTools).toBeTypeOf('function');
     expect(weatherPlugin.manifest.services).toEqual([{
       serviceId: WEATHER_SERVICE_ID,
-      methods: [{ name: WEATHER_QUERY_METHOD, access: 'read' }]
+      methods: [{ name: WEATHER_QUERY_METHOD, access: 'read' }, { name: WEATHER_PRESENT_METHOD, access: 'read' }]
     }]);
   });
 
   it('exposes a typed read-only assistant forecast tool with numeric day offsets', async () => {
-    const callMock = vi.fn(async (input: PluginServiceCallInput): Promise<WeatherQueryOutput> =>
-      forecastQueryOutput((input.input as { selection: { startDay: number; endDay: number } }).selection)
+    const callMock = vi.fn(async (input: PluginServiceCallInput) =>
+      presentedQueryOutput(forecastQueryOutput((input.input as { selection: { startDay: number; endDay: number } }).selection))
     );
     const { tool, toolContext } = assistantToolHarness({
       call: <Output = unknown>(input: PluginServiceCallInput): Promise<Output> =>
@@ -57,11 +60,11 @@ describe('official.weather', () => {
 
     expect(result.content).toMatchObject({
       ok: true,
-      text: expect.stringContaining('Forecast for Sintra, Portugal')
+      text: expect.stringContaining('*Sintra, Portugal* · forecast')
     });
     expect(callMock).toHaveBeenCalledWith(expect.objectContaining({
       serviceId: WEATHER_SERVICE_ID,
-      method: WEATHER_QUERY_METHOD,
+      method: WEATHER_PRESENT_METHOD,
       scopeId: 'scope-1',
       actorIdentityId: 'identity:user@c.us',
       groupId: 'group-1',
@@ -114,11 +117,11 @@ describe('official.weather', () => {
     expect(parseWeatherRequest('sintra 0-16')).toEqual({ ok: false, reason: 'invalid_selection' });
   });
 
-  it('routes current, single-day, and range commands through the same query service', async () => {
-    const callMock = vi.fn(async (input: PluginServiceCallInput): Promise<WeatherQueryOutput> =>
-      input.input && typeof input.input === 'object' && 'selection' in input.input
+  it('routes current, single-day, and range commands through the shared presentation service', async () => {
+    const callMock = vi.fn(async (input: PluginServiceCallInput) =>
+      presentedQueryOutput(input.input && typeof input.input === 'object' && 'selection' in input.input
         ? forecastQueryOutput(input.input.selection as { startDay: number; endDay: number })
-        : currentQueryOutput()
+        : currentQueryOutput())
     );
     const harness = commandHarness({
       call: <Output = unknown>(input: PluginServiceCallInput): Promise<Output> =>
@@ -127,42 +130,27 @@ describe('official.weather', () => {
 
     expect((await harness.run('/weather cascais')).response).toMatchObject({
       kind: 'text',
-      text: expect.stringContaining('Weather for Cascais, Portugal')
+      text: expect.stringContaining('*Cascais, Portugal* · now')
     });
     await harness.run('/weather sesimbra 2');
     await harness.run('/weather sintra 0-5');
 
     expect(callMock).toHaveBeenNthCalledWith(1, expect.objectContaining({
       serviceId: WEATHER_SERVICE_ID,
-      method: WEATHER_QUERY_METHOD,
+      method: WEATHER_PRESENT_METHOD,
       input: expect.objectContaining({
         location: 'cascais',
-        includeMarine: false
+        includeMarine: 'auto'
       })
     }));
     expect(callMock).toHaveBeenNthCalledWith(2, expect.objectContaining({
-      input: expect.objectContaining({
-        location: 'cascais',
-        selection: { startDay: 0, endDay: 0 },
-        includeMarine: 'auto',
-        metrics: expect.objectContaining({
-          temperature: false,
-          apparentTemperature: false,
-          relativeHumidity: false,
-          wind: false,
-          precipitation: false,
-          weatherCode: false
-        })
-      })
-    }));
-    expect(callMock).toHaveBeenNthCalledWith(3, expect.objectContaining({
       input: expect.objectContaining({
         location: 'sesimbra',
         selection: { startDay: 2, endDay: 2 },
         includeMarine: 'auto'
       })
     }));
-    expect(callMock).toHaveBeenNthCalledWith(4, expect.objectContaining({
+    expect(callMock).toHaveBeenNthCalledWith(3, expect.objectContaining({
       input: expect.objectContaining({
         location: 'sintra',
         selection: { startDay: 0, endDay: 5 },
@@ -172,10 +160,8 @@ describe('official.weather', () => {
   });
 
   it('appends coastal marine output to current weather commands', async () => {
-    const callMock = vi.fn(async (input: PluginServiceCallInput): Promise<WeatherQueryOutput> =>
-      input.input && typeof input.input === 'object' && 'selection' in input.input
-        ? coastalMarineForecastQueryOutput()
-        : currentQueryOutput()
+    const callMock = vi.fn(async () =>
+      presentedQueryOutput(currentQueryOutput(), coastalMarineForecastQueryOutput().report)
     );
     const harness = commandHarness({
       call: <Output = unknown>(input: PluginServiceCallInput): Promise<Output> =>
@@ -186,32 +172,34 @@ describe('official.weather', () => {
 
     expect(result.response).toMatchObject({
       kind: 'text',
-      text: expect.stringContaining('Weather for Cascais, Portugal')
+      text: expect.stringContaining('*Cascais, Portugal* · now')
     });
     if (!result.response || result.response.kind !== 'text') {
       throw new Error('Expected a text response.');
     }
-    expect(result.response.text).toContain('Tide times for Sesimbra, 27-07-2026:');
-    expect(result.response.text).toContain('High Tide 02h00 (2.73 m)');
+    expect(result.response.text).toContain('Tides');
+    expect(result.response.text).toContain('02:00');
+    expect(result.response.text).toContain('2.7 m');
   });
 
   it('resolves named locations through the geocoder before querying Open-Meteo', async () => {
+    const place = {
+      label: 'Sintra, Portugal', name: 'Sintra',
+      point: { latitude: 38.8029, longitude: -9.3817 },
+      address: { country: 'Portugal', countryCode: 'PT' },
+      attribution: { text: 'OpenStreetMap contributors', url: 'https://www.openstreetmap.org/' }
+    };
     const geocode = vi.fn(async (_input: PluginServiceCallInput) => ({
-      provider: 'nominatim',
-      fetchedAt: '2026-07-27T12:00:00.000Z',
-      results: [{
-        label: 'Sintra, Portugal',
-        name: 'Sintra',
-        point: { latitude: 38.8029, longitude: -9.3817 },
-        address: { country: 'Portugal', countryCode: 'PT' },
-        attribution: { text: 'OpenStreetMap contributors', url: 'https://www.openstreetmap.org/' }
-      }]
+      status: 'resolved', query: 'Sintra', searchQuery: 'Sintra', remembered: false,
+      provider: 'nominatim', fetchedAt: '2026-07-27T12:00:00.000Z',
+      candidates: [{ place, shortLabel: place.label, remembered: false, nameMatch: true }],
+      presentation: { optionLines: ['1. Sintra, Portugal'], optionLabels: ['Sintra, Portugal'] }
     }));
     const fetchMock = vi.fn(async (url: string) => {
       const parsed = new URL(url);
       expect(parsed.searchParams.get('latitude')).toBe('38.8029');
       expect(parsed.searchParams.get('longitude')).toBe('-9.3817');
-      expect(parsed.searchParams.get('timezone')).toBe('auto');
+      expect(parsed.searchParams.get('timezone')).toBe('UTC');
       return jsonResponse({
         current: { time: '2026-07-27T12:00', temperature_2m: 25 },
         current_units: { temperature_2m: '°C' }
@@ -235,12 +223,12 @@ describe('official.weather', () => {
           label: 'Sintra, Portugal',
           latitude: 38.8029,
           longitude: -9.3817,
-          timezone: 'auto'
+          timezone: 'UTC'
         }
       }
     });
     expect(geocode).toHaveBeenCalledWith(expect.objectContaining({
-      input: { query: 'Sintra', language: 'pt-PT', limit: 1 }
+      input: { query: 'Sintra', language: 'pt-PT', limit: 5 }
     }));
   });
 
@@ -411,13 +399,16 @@ describe('official.weather', () => {
     const fetchMock = vi.fn(async (url: string) => {
       const parsed = new URL(url);
       if (parsed.hostname === 'marine-api.open-meteo.com') {
-        expect(parsed.searchParams.get('minutely_15')).toBe('sea_level_height_msl');
-        expect(parsed.searchParams.get('daily')).toBe(
-          'wave_height_max,wave_direction_dominant,wave_period_max'
-        );
-        expect(parsed.searchParams.get('hourly')).toBe(
-          'ocean_current_velocity,ocean_current_direction,sea_surface_temperature'
-        );
+        if (parsed.searchParams.has('minutely_15')) {
+          expect(parsed.searchParams.get('minutely_15')).toBe('sea_level_height_msl');
+        } else {
+          expect(parsed.searchParams.get('daily')).toBe(
+            'wave_height_max,wave_direction_dominant,wave_period_max'
+          );
+          expect(parsed.searchParams.get('hourly')).toBe(
+            'ocean_current_velocity,ocean_current_direction,sea_surface_temperature'
+          );
+        }
         expect(parsed.searchParams.get('cell_selection')).toBe('sea');
         return jsonResponse({
           minutely_15: {
@@ -518,10 +509,10 @@ describe('official.weather', () => {
       requested: ['tide', 'wave', 'oceanCurrent', 'seaSurfaceTemperature'],
       unavailable: [],
       tideEvents: [
-        { type: 'high', time: '2026-07-27T02:00', height: { value: 2.73, unit: 'm' } },
-        { type: 'low', time: '2026-07-27T08:00', height: { value: 1.21, unit: 'm' } },
-        { type: 'high', time: '2026-07-27T14:15', height: { value: 2.99, unit: 'm' } },
-        { type: 'low', time: '2026-07-27T20:30', height: { value: 1.07, unit: 'm' } }
+        { type: 'high', time: '2026-07-27T02:00:00.000Z', height: { value: 2.73, unit: 'm' } },
+        { type: 'low', time: '2026-07-27T08:00:00.000Z', height: { value: 1.21, unit: 'm' } },
+        { type: 'high', time: '2026-07-27T14:15:00.000Z', height: { value: 2.99, unit: 'm' } },
+        { type: 'low', time: '2026-07-27T20:30:00.000Z', height: { value: 1.07, unit: 'm' } }
       ],
       waveHeightMax: { value: 1.4, unit: 'm' },
       oceanCurrentVelocityMax: { value: 1.8, unit: 'km/h' },
@@ -607,7 +598,7 @@ describe('official.weather', () => {
     expect(result.kind === 'forecast' && result.report.days[0]?.marine).toMatchObject({
       requested: ['tide'],
       unavailable: [],
-      tideEvents: [{ type: 'high', time: '2026-07-27T02:00', height: { value: 2.73, unit: 'm' } }]
+      tideEvents: [{ type: 'high', time: '2026-07-27T02:00:00.000Z', height: { value: 2.73, unit: 'm' } }]
     });
   });
 
@@ -655,6 +646,12 @@ describe('official.weather', () => {
   });
 
 });
+
+function presentedQueryOutput(output: WeatherQueryOutput, todayMarine?: Extract<WeatherQueryOutput, { kind: 'forecast' }>['report']) {
+  const i18n = new I18nService();
+  i18n.registerDefaultCatalog('en', weatherPlugin.manifest.messageNamespace, weatherPlugin.manifest.defaultMessages);
+  return { ...output, presentation: presentWeather(output, { t: i18n.translator('en'), locale: 'en', style: 'plain' }, todayMarine) };
+}
 
 function serviceMethod(
   config: Record<string, unknown> = {},
@@ -824,7 +821,7 @@ function forecastQueryOutput(selection: { startDay: number; endDay: number }): W
   };
 }
 
-function coastalMarineForecastQueryOutput(): WeatherQueryOutput {
+function coastalMarineForecastQueryOutput(): Extract<WeatherQueryOutput, { kind: 'forecast' }> {
   return {
     kind: 'forecast',
     selection: { startDay: 0, endDay: 0 },

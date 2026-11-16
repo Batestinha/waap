@@ -844,7 +844,7 @@ describe('official.poll-assistant command durability and authorization', () => {
     expect(JSON.parse(harness.flowEngine.promptChoice.mock.calls.at(-1)![0].subjectId)).toMatchObject({ pollId: 'poll-north' });
 
     await expect(close(commandContext(CREATOR_ID, ['poll-north', '--confirm'])))
-      .resolves.toMatchObject({ text: 'actor:official.poll-assistant.close.queued' });
+      .resolves.toEqual({ handled: true });
     expect(getPollAggregate(database.db, 'poll-north')?.rounds[0]?.closesAt).toBe(CREATED_AT);
 
     const singleCandidate = await close(commandContext(CREATOR_ID));

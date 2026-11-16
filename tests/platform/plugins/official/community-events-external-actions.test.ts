@@ -35,7 +35,7 @@ it('retains event recovery action URLs and scope fences through the generic host
     isPluginLoaded: () => loaded, pluginManager: { isEnabled: async () => false } });
   const actions = registerEventsExternalActions(registration);
   registry.register({ manifest: eventsManifest }, actions);
-  expect(actions).toHaveLength(9);
+  expect(actions).toHaveLength(10);
   await expect(registry.execute('official.community-events.terminate', { scopeId: 'other-scope', eventId: 'unknown' }))
     .resolves.toMatchObject({ status: 'not_found' });
   await expect(registry.execute('official.community-events.retryCancellationCleanup', { scopeId: 'retained', eventId: 'unknown' }))

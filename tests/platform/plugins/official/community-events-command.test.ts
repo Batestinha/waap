@@ -9,6 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CommandRouter } from '../../../../src/adminBot/router/commandRouter';
 import { parseCommand } from '../../../../src/adminBot/router/commandParser';
 import { resolveFlowStepInput } from '../../../../src/adminBot/flows/flowEngine';
+import { resolveFlowStepInputForEngine } from '../../../../packages/plugin-sdk/src/flow-input';
+import { createEventFlowDefinition, restoreEventFlowDefinition } from '../../../../.cache/official-plugin-tests/community-events/src/flow';
 import { I18nService } from '../../../../src/platform/i18n';
 import type { PluginServiceCallInput } from '../../../../src/platform/pluginRuntime/pluginServices';
 import {
@@ -67,9 +69,10 @@ import {
   type PollAssistantLifecycleEnsureInput
 } from '../../../../.cache/official-plugin-tests/poll-assistant/src/lifecycleServiceApi';
 import {
-  GEOCODER_GEOCODE_METHOD,
+  GEOCODER_RESOLVE_METHOD,
   GEOCODER_TIMEZONE_METHOD,
-  GEOCODER_SERVICE_ID
+  GEOCODER_SERVICE_ID,
+  type GeocodeOutput
 } from '../../../../.cache/official-plugin-tests/geocoder/src/serviceApi';
 import { MemoryPluginDataStore, normalizedMessage } from './testUtils';
 import { identityAddressResolution } from '../../../identityAddressTestDouble';
@@ -119,13 +122,42 @@ function testCandidateCreatorParticipant() {
 }
 
 describe('official.community-events command flow startup', () => {
+  it('completes the current private questionnaire with location selection before dates', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-current-location-'));
+    const harness = await createCreationHarness(rootDir, parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' }));
+    try {
+      const result = await harness.run('/event new', { chatId: 'group@g.us', senderWid: 'creator@lid', authorWid: 'creator@lid', context: 'group' });
+      expect(result.commandConversation?.policy).toEqual({ kind: 'guided', conversationAudience: 'requester', resultAudience: 'requester' });
+      const start = harness.flowEngine.startFlow.mock.calls[0]![0];
+      const definition = start.definition;
+      let state: Parameters<typeof resolveFlowStepInput>[1] = { currentStepId: definition.initialStepId, history: [], data: start.initialData };
+      const visited: string[] = [];
+      for (const answer of ['1', 'Sintra', '1', ...eventInputDateHoursFromNow(96), 'Bouldering', '1']) {
+        visited.push(state.currentStepId);
+        await definition.steps[state.currentStepId].promptMessageForState?.(state);
+        const result = await resolveFlowStepInputForEngine(definition, state, answer);
+        expect(['continue', 'complete'], JSON.stringify(result)).toContain(result.status);
+        state = result.state;
+      }
+      expect(visited.indexOf('location-climbing')).toBeLessThan(visited.indexOf('q-climbing-startDate'));
+      expect(state.currentStepId).toBe('confirm-climbing');
+      harness.flowEngine.getSessionSnapshot.mockResolvedValue({ id: 'flow-session-1', flowType: definition.flowType, scopeId: 'scope-1', chatId: 'creator@lid', state });
+      await flowCompletionHandler(harness.flowEngine, definition.flowType)({ flowSessionId: 'flow-session-1' }, harness.activeTransport);
+      await completePublicationChoice(harness.flowEngine, harness.activeTransport, 'poll');
+      expect(listCalendarEvents(eventsDatabase(harness.registry), 'scope-1', 'events')).toHaveLength(1);
+    } finally {
+      harness.registry.closeAll();
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('explains an expired poll deadline when the creator answers the final choice late', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-09-01T12:00:00Z'));
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-final-deadline-'));
     const harness = await createCreationHarness(rootDir, parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' }));
     try {
-      const { promptInput } = await harness.startEventFlowToLocationPrompt(48);
+      const { promptInput } = await harness.startLegacyEventFlowToLocationPrompt(48);
       await locationSelectionHandler(harness.flowEngine)({
         flowPromptId: 'location-prompt', purpose: 'official.community-events.location.select',
         subjectType: 'CommunityEventLocation', subjectId: promptInput.subjectId,
@@ -192,9 +224,9 @@ describe('official.community-events command flow startup', () => {
         if (request.serviceId === GEOCODER_SERVICE_ID && request.method === GEOCODER_TIMEZONE_METHOD) {
           return available ? { timezone: 'Europe/Lisbon', candidates: ['Europe/Lisbon'] } : { timezone: null, candidates: [] };
         }
-        if (request.serviceId === GEOCODER_SERVICE_ID && request.method === GEOCODER_GEOCODE_METHOD) {
+        if (request.serviceId === GEOCODER_SERVICE_ID && request.method === GEOCODER_RESOLVE_METHOD) {
           const result = sintraGeocodeOutput();
-          return { ...result, results: result.results.map(({ timezone: _timezone, ...place }) => place) };
+          return geocoderResolution(request, { ...result, results: result.results.map(({ timezone: _timezone, ...place }) => place) });
         }
         return originalCall(request);
       });
@@ -508,12 +540,13 @@ describe('official.community-events command flow startup', () => {
     expect(dataStore.values()[0]).not.toHaveProperty('actorAliases');
 
     const startInput = flowEngine.startFlow.mock.calls[0]?.[0];
-    const definition = startInput.definition;
+    const definition = deferredLocationQuestionnaire(startInput);
     let state: any = {
       currentStepId: definition.initialStepId,
       history: [],
       data: startInput.initialData
     };
+    state = selectAllEventEditFields(definition, state);
     for (const answer of ['1', 'Sintra', ...eventInputDateHoursFromNow(24), 'Bouldering', '1']) {
       const resolution = resolveFlowStepInput(definition, state, answer);
       expect(['continue', 'complete']).toContain(resolution.status);
@@ -744,13 +777,14 @@ describe('official.community-events command flow startup', () => {
         const enqueuePluginJob = vi.fn().mockResolvedValue(undefined);
         const createSubgroupServiceCall = vi.fn(successfulCommunitySubgroupServiceCall);
         const pluginServiceCall = vi.fn(async (request: PluginServiceCallInput) => {
-          if (request.serviceId === GEOCODER_SERVICE_ID && request.method === GEOCODER_GEOCODE_METHOD) {
-            return sintraGeocodeOutput();
+          if (request.serviceId === GEOCODER_SERVICE_ID && request.method === GEOCODER_RESOLVE_METHOD) {
+            return geocoderResolution(request, sintraGeocodeOutput() as GeocodeOutput);
           }
           if (request.serviceId === COMMUNITY_SUBGROUPS_SERVICE_ID) {
             return createSubgroupServiceCall(request as never);
           }
-          return pollAssistantLifecycleServiceCall(request);
+          if (request.serviceId === POLL_ASSISTANT_LIFECYCLE_SERVICE_ID) return pollAssistantLifecycleServiceCall(request);
+          return undefined;
         });
         const ensureChatArchivePolicyForScope = vi.fn().mockResolvedValue({ scopeIds: ['scope-1'] });
         const getGroupInviteCode = vi.fn().mockResolvedValue('invite-code');
@@ -816,12 +850,13 @@ describe('official.community-events command flow startup', () => {
         expect(result.response).toEqual({ kind: 'none' });
 
         const startInput = flowEngine.startFlow.mock.calls[0]?.[0];
-        const definition = startInput.definition;
+        const definition = deferredLocationQuestionnaire(startInput);
         let state: any = {
           currentStepId: definition.initialStepId,
           history: [],
           data: startInput.initialData
         };
+        state = selectAllEventEditFields(definition, state);
         for (const answer of ['1', 'Sintra', ...eventInputDateHoursFromNow(2), 'Bouldering', '1']) {
           const resolution = resolveFlowStepInput(definition, state, answer);
           expect(['continue', 'complete']).toContain(resolution.status);
@@ -1954,9 +1989,9 @@ describe('official.community-events command flow startup', () => {
     i18n.registerCatalog('pt-PT', EVENTS_PLUGIN_ID, { [key]: 'Bundled Portuguese must not replace saved wording' });
     const harness = await createCreationHarness(rootDir, eventsConfigWithCalendarHint({ enabled: false }), undefined, { i18n });
     try {
-      await harness.startEventFlowToLocationPrompt(24, { place: 'Merlin', expectedLocationQuestionTemplate: messages.catalogs['pt-PT'][key] });
+      await harness.startLegacyEventFlowToLocationPrompt(24, { place: 'Merlin', expectedLocationQuestionTemplate: messages.catalogs['pt-PT'][key] });
       messages.catalogs['pt-PT'][key] = 'Confirma o local: {displayPlace}. Pesquisa: {searchQuery}.';
-      const { promptInput } = await harness.startEventFlowToLocationPrompt(24, { place: 'Merlin', expectedLocationQuestionTemplate: messages.catalogs['pt-PT'][key] });
+      const { promptInput } = await harness.startLegacyEventFlowToLocationPrompt(24, { place: 'Merlin', expectedLocationQuestionTemplate: messages.catalogs['pt-PT'][key] });
       expect(promptInput.question).toBe('Confirma o local: Merlin. Pesquisa: Merlin.');
       expect(messages.catalogs.en[key]).toBe('Edited English location: {displayPlace} / {searchQuery}');
     } finally {
@@ -1973,7 +2008,7 @@ describe('official.community-events command flow startup', () => {
         eventsConfigWithCalendarHint({ enabled: false })
       );
       try {
-        await harness.startEventFlowToLocationPrompt(24, {
+        await harness.startLegacyEventFlowToLocationPrompt(24, {
           place: 'Nowhere',
           expectedLocationOptions: [],
           expectedLocationQuestionKey: 'official.community-events.location.noResults'
@@ -1993,7 +2028,7 @@ describe('official.community-events command flow startup', () => {
         expect(harness.pollAssistantLifecycleServiceCall).not.toHaveBeenCalled();
         expect(harness.pluginServiceCall).toHaveBeenCalledWith(expect.objectContaining({
           serviceId: GEOCODER_SERVICE_ID,
-          method: GEOCODER_GEOCODE_METHOD,
+          method: GEOCODER_RESOLVE_METHOD,
           input: expect.objectContaining({
             query: 'Sintra'
           })
@@ -2056,7 +2091,7 @@ describe('official.community-events command flow startup', () => {
         expect(harness.pollAssistantLifecycleServiceCall).not.toHaveBeenCalled();
         expect(harness.pluginServiceCall).toHaveBeenCalledWith(expect.objectContaining({
           serviceId: GEOCODER_SERVICE_ID,
-          method: GEOCODER_GEOCODE_METHOD,
+          method: GEOCODER_RESOLVE_METHOD,
           input: expect.objectContaining({
             query: 'Cascais'
           })
@@ -2117,7 +2152,7 @@ describe('official.community-events command flow startup', () => {
         eventsConfigWithCalendarHint({ enabled: false })
       );
       try {
-        const { promptInput } = await harness.startEventFlowToLocationPrompt(24);
+        const { promptInput } = await harness.startLegacyEventFlowToLocationPrompt(24);
         harness.pluginContext.resolveIdentityAddress.mockImplementation(async (wid: string) => wid === 'intruder@lid'
           ? {
               ...identityAddressResolution(wid, ['intruder@lid', 'creator@c.us']),
@@ -2183,7 +2218,7 @@ describe('official.community-events command flow startup', () => {
         eventsConfigWithCalendarHint({ enabled: false })
       );
       try {
-        const { promptInput } = await harness.startEventFlowToLocationPrompt(24, {
+        const { promptInput } = await harness.startLegacyEventFlowToLocationPrompt(24, {
           place: 'Baía do Mexilhoeiro'
         });
         const cancellation = harness.cancellationRegistrations.find((registration) =>
@@ -2236,7 +2271,7 @@ describe('official.community-events command flow startup', () => {
         }, harness.activeTransport)).resolves.toBe(false);
         expect(harness.pluginServiceCall.mock.calls.some(([request]) =>
           request.serviceId === GEOCODER_SERVICE_ID &&
-          request.method === GEOCODER_GEOCODE_METHOD &&
+          request.method === GEOCODER_RESOLVE_METHOD &&
           String((request.input as { query?: unknown } | undefined)?.query ?? '') === '/cancel'
         )).toBe(false);
         expect(harness.pollAssistantLifecycleServiceCall).not.toHaveBeenCalled();
@@ -2837,6 +2872,7 @@ describe('official.community-events command flow startup', () => {
           history: [],
           data: startInput.initialData
         };
+        state = selectAllEventEditFields(definition, state);
         for (const answer of ['1', 'Sintra', '2026-07-11', '10:30', 'Trad']) {
           const resolution = resolveFlowStepInput(definition, state, answer);
           expect(resolution.status).toBe('continue');
@@ -2994,6 +3030,7 @@ describe('official.community-events command flow startup', () => {
           history: [],
           data: startInput.initialData
         };
+        state = selectAllEventEditFields(definition, state);
         for (const answer of ['1', 'Sintra', '2026-08-22', '09:30', 'Trad']) {
           const resolution = resolveFlowStepInput(definition, state, answer);
           expect(resolution.status).toBe('continue');
@@ -3523,6 +3560,7 @@ describe('official.community-events command flow startup', () => {
             history: [],
             data: startInput.initialData
           };
+          state = selectAllEventEditFields(definition, state);
           for (const answer of ['1', 'Sintra', '2026-08-10', '09:30', style]) {
             const resolution = resolveFlowStepInput(definition, state, answer);
             expect(resolution.status).toBe('continue');
@@ -3638,7 +3676,7 @@ describe('official.community-events command flow startup', () => {
 
         expect(harness.pluginServiceCall).toHaveBeenCalledWith(expect.objectContaining({
           serviceId: GEOCODER_SERVICE_ID,
-          method: GEOCODER_GEOCODE_METHOD,
+          method: GEOCODER_RESOLVE_METHOD,
           scopeId: 'scope-1',
           actorIdentityId: 'identity-creator',
           groupId: 'group-1',
@@ -3769,7 +3807,7 @@ describe('official.community-events command flow startup', () => {
 
         expect(harness.pluginServiceCall).toHaveBeenCalledWith(expect.objectContaining({
           serviceId: GEOCODER_SERVICE_ID,
-          method: GEOCODER_GEOCODE_METHOD,
+          method: GEOCODER_RESOLVE_METHOD,
           input: expect.objectContaining({ query: 'Colares, sintra' })
         }));
         const refinedPromptInput = harness.flowEngine.promptChoice.mock.calls.at(-1)?.[0];
@@ -4029,6 +4067,7 @@ describe('official.community-events command flow startup', () => {
           history: [],
           data: startInput.initialData
         };
+        state = selectAllEventEditFields(definition, state);
         for (const answer of ['1', 'Sintra', '2026-07-11', '09:30', 'Trad']) {
           const resolution = resolveFlowStepInput(definition, state, answer);
           expect(resolution.status).toBe('continue');
@@ -4187,6 +4226,7 @@ describe('official.community-events command flow startup', () => {
           history: [],
           data: startInput.initialData
         };
+        state = selectAllEventEditFields(definition, state);
         for (const answer of ['=', '=', '=', '=', '=']) {
           const resolution = resolveFlowStepInput(definition, state, answer);
           expect(resolution.status).toBe('continue');
@@ -4239,6 +4279,7 @@ describe('official.community-events command flow startup', () => {
           history: [],
           data: completedStartInput.initialData
         };
+        completedState = selectAllEventEditFields(completedDefinition, completedState);
         for (const answer of ['1', 'Sintra', '2026-07-11', '09:30', 'Trad']) {
           const resolution = resolveFlowStepInput(completedDefinition, completedState, answer);
           expect(resolution.status).toBe('continue');
@@ -4320,6 +4361,7 @@ describe('official.community-events command flow startup', () => {
           history: [],
           data: startInput.initialData
         };
+        state = selectAllEventEditFields(definition, state);
         for (const answer of ['1', 'Sintra', '2026-08-03', '13:01', 'Bouldering']) {
           const resolution = resolveFlowStepInput(definition, state, answer);
           expect(resolution.status).toBe('continue');
@@ -4578,10 +4620,8 @@ describe('official.community-events command flow startup', () => {
           context: 'group'
         });
 
-        expect(result.response).toMatchObject({
-          kind: 'text',
-          text: eventsManifest.defaultMessages['official.community-events.edit.selectionStartedPrivate']
-        });
+        // The host sends the acknowledged handoff notice before this private selection prompt.
+        expect(result.response).toEqual({ kind: 'none' });
         expect(harness.flowEngine.startFlow).not.toHaveBeenCalled();
         const promptInput = harness.flowEngine.promptChoice.mock.calls.at(-1)?.[0];
         expect(promptInput.options.map((option: { id: string }) => option.id)).toEqual([
@@ -5014,6 +5054,7 @@ async function completeRegisteredOpenPollEdit(
     history: [],
     data: startInput.initialData
   };
+  state = selectAllEventEditFields(definition, state);
   for (const answer of ['1', 'Sintra', '2026-07-11', '10:30', 'Trad']) {
     const resolution = resolveFlowStepInput(definition, state, answer);
     expect(resolution.status).toBe('continue');
@@ -5248,19 +5289,25 @@ async function createCreationHarness(
   const createSubgroupServiceCall = options.subgroupServiceCall ??
     vi.fn(successfulCommunitySubgroupServiceCall);
   const pluginServiceCall = vi.fn(async (request: PluginServiceCallInput) => {
-    if (request.serviceId === GEOCODER_SERVICE_ID && request.method === GEOCODER_GEOCODE_METHOD) {
+    if (request.serviceId === GEOCODER_SERVICE_ID && request.method === 'choose') {
+      const input = request.input as { reply: string; candidates: GeocodeOutput['results'] };
+      const index = Number(input.reply) - 1;
+      return input.candidates[index] ? { status: 'selected', index, place: input.candidates[index] } : { status: 'invalid' };
+    }
+    if (request.serviceId === GEOCODER_SERVICE_ID && request.method === 'remember') return { places: 1, changed: true };
+    if (request.serviceId === GEOCODER_SERVICE_ID && request.method === GEOCODER_RESOLVE_METHOD) {
       const query = String((request.input as { query?: unknown } | undefined)?.query ?? '');
       const normalizedQuery = query.trim().toLowerCase();
       if (normalizedQuery === 'cascais') {
-        return cascaisGeocodeOutput();
+        return geocoderResolution(request, cascaisGeocodeOutput() as GeocodeOutput);
       }
       if (normalizedQuery === 'colares, sintra') {
-        return colaresGeocodeOutput();
+        return geocoderResolution(request, colaresGeocodeOutput() as GeocodeOutput);
       }
       if (normalizedQuery === 'nowhere') {
-        return noResultsGeocodeOutput();
+        return geocoderResolution(request, noResultsGeocodeOutput() as GeocodeOutput);
       }
-      return sintraGeocodeOutput();
+      return geocoderResolution(request, sintraGeocodeOutput() as GeocodeOutput);
     }
     if (request.serviceId === POLL_ASSISTANT_LIFECYCLE_SERVICE_ID) {
       return pollAssistantLifecycleServiceCall(request);
@@ -5318,7 +5365,7 @@ async function createCreationHarness(
   eventsPlugin.registerCommands?.(pluginContext as never);
   const cancellationRegistrations = eventsPlugin.registerCancellations?.(pluginContext as never) ?? [];
 
-  const startEventFlowToLocationPrompt = async (hours: number, options: {
+  const startLegacyEventFlowToLocationPrompt = async (hours: number, options: {
     spanKind?: 'day_trip' | 'multi_day' | undefined;
     pollPhase?: 'poll' | 'unplanned' | undefined;
     place?: string | undefined;
@@ -5348,13 +5395,16 @@ async function createCreationHarness(
     expect(result.response).toEqual({ kind: 'none' });
 
     const startInput = flowEngine.startFlow.mock.calls[0]?.[0];
-    const definition = startInput.definition;
+    // Exercise the retained deferred-location recovery path with a completed
+    // questionnaire from before location selection moved ahead of dates.
+    const definition = deferredLocationQuestionnaire(startInput, config);
     expect(definition.completionReply).toBe(false);
     let state: any = {
       currentStepId: definition.initialStepId,
       history: [],
       data: startInput.initialData
     };
+    state = selectAllEventEditFields(definition, state);
     const place = options.place ?? 'Sintra';
     const creationAnswers = options.spanKind === 'multi_day'
       ? ['2', place, eventInputDateHoursFromNow(hours)[0]!, 'Bouldering', ...eventInputDateHoursFromNow(hours + 48), '1']
@@ -5413,7 +5463,7 @@ async function createCreationHarness(
     expectedLocationOptions?: string[] | undefined;
     expectedLocationQuestionKey?: string | undefined;
   } = {}) => {
-    await startEventFlowToLocationPrompt(hours, options);
+    await startLegacyEventFlowToLocationPrompt(hours, options);
     await completeLocationSelection(flowEngine, activeTransport, options.locationSelectedOptions, {
       place: options.place,
       pollPhase: options.pollPhase ?? (options.spanKind === 'multi_day' ? 'unplanned' : 'poll'),
@@ -5436,7 +5486,7 @@ async function createCreationHarness(
     enqueuePluginJob,
     queueAdd,
     pluginContext,
-    startEventFlowToLocationPrompt,
+    startLegacyEventFlowToLocationPrompt,
     completeEventFlow,
     async run(body: string, messageOverrides: Parameters<typeof normalizedMessage>[0] = {}) {
       const message = normalizedMessage({ body, ...messageOverrides });
@@ -5605,12 +5655,21 @@ async function startTitleUpdateToLocationPrompt(
   });
 
   const startInput = harness.flowEngine.startFlow.mock.calls.at(-1)?.[0];
-  const definition = startInput.definition;
+  // Replay a completed older edit questionnaire to exercise deferred-location recovery.
+  const prefix = 'official.community-events.update';
+  const definition = createEventFlowDefinition({
+    t: startInput.definition.t!, profiles: parseEventsConfig({ enabled: true }).eventProfiles,
+    initialData: startInput.initialData, askPrefilledQuestions: true, editFields: ['__all'],
+    timezone: 'Europe/Lisbon', locale: 'en', flowVersion: 2,
+    flowTypePrefix: prefix, flowInstanceId: startInput.definition.flowType.slice(prefix.length + 1),
+    completeMessageKey: false
+  });
   let state: any = {
     currentStepId: definition.initialStepId,
     history: [],
     data: startInput.initialData
   };
+  state = selectAllEventEditFields(definition, state);
   for (const answer of ['1', input.place, input.localDate, input.localTime, input.style]) {
     const resolution = resolveFlowStepInput(definition, state, answer);
     expect(resolution.status).toBe('continue');
@@ -5746,6 +5805,35 @@ function eventEditSelectionHandler(flowEngine: {
   expect(handlerCall).toBeDefined();
   expect(handlerCall?.[2]).toEqual({ recoverLocked: true });
   return handlerCall?.[1] as (...args: any[]) => Promise<boolean>;
+}
+
+/** Rehydrate the older questionnaire whose location selection followed completion. */
+function deferredLocationQuestionnaire(start: { definition: Parameters<typeof resolveFlowStepInput>[0]; initialData: Record<string, unknown> },
+  config = parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' })) {
+  return restoreEventFlowDefinition({ flowType: start.definition.flowType, t: start.definition.t!,
+    profiles: config.eventProfiles, initialData: start.initialData, timezone: config.timezone, locale: 'en', flowVersion: 2 });
+}
+
+function selectAllEventEditFields(definition: Parameters<typeof resolveFlowStepInput>[0], state: Parameters<typeof resolveFlowStepInput>[1]) {
+  if (state.currentStepId !== 'edit-fields') return state;
+  const choices = definition.steps[state.currentStepId]!.options!;
+  const index = choices.findIndex(option => option.value === '__all');
+  expect(index).toBeGreaterThanOrEqual(0);
+  const result = resolveFlowStepInput(definition, state, String(index + 1));
+  expect(result.status).toBe('continue');
+  return result.state;
+}
+
+function geocoderResolution(request: PluginServiceCallInput, output: GeocodeOutput) {
+  const query = String((request.input as { query: string }).query);
+  const labels = output.results.map(place => place.label);
+  return {
+    status: output.results.length === 0 ? 'not_found' : output.results.length === 1 ? 'resolved' : 'ambiguous',
+    query, searchQuery: query, remembered: false,
+    provider: output.provider, fetchedAt: output.fetchedAt,
+    candidates: output.results.map(place => ({ place, shortLabel: place.label, remembered: false, nameMatch: false })),
+    presentation: { optionLabels: labels, optionLines: labels.map((label, index) => `${index + 1}. ${label}`) }
+  };
 }
 
 function sintraGeocodeOutput() {

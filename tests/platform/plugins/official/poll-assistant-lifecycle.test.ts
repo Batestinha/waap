@@ -2751,11 +2751,12 @@ function runtimeContext(
     resolveIdentityAddress: vi.fn(async (wid: string) => identity(wid)),
     pollVoteReadbackFor: options.readback,
     releasePollSendReceipt: options.releasePollSendReceipt ?? vi.fn().mockResolvedValue(true),
-    sendText: options.sendText,
+    // Current publications confirm their introduction before crossing the poll provider boundary.
+    sendText: options.sendText ?? vi.fn().mockResolvedValue({ messageId: 'wa-introduction-1' }),
     configFor: options.configFor ?? vi.fn().mockResolvedValue(options.config ?? {}),
     i18n: {
       translatorForScope: vi.fn().mockResolvedValue(options.translate ?? ((key: string) => key)),
-      resolveScopeLocale: vi.fn().mockResolvedValue({ locale: options.locale ?? 'en' })
+      resolveScopeLocale: vi.fn().mockResolvedValue({ locale: options.locale ?? 'en', languagePackScopes: [] })
     },
     logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn() },
     audit: { record: options.auditRecord ?? vi.fn().mockResolvedValue(undefined) }
@@ -2852,7 +2853,7 @@ function tallyOverflowDefinition(): PollDefinition {
     question: 'How many items?',
     purpose: 'count',
     options: [
-      { id: 'zero', label: 'None', ordinal: 1, numericValue: 0 },
+      { id: 'one', label: 'One', ordinal: 1, numericValue: 1 },
       { id: 'maximum', label: 'Maximum', ordinal: 2, numericValue: Number.MAX_SAFE_INTEGER }
     ],
     closing: { kind: 'deadline', deadline: { mode: 'at', closesAt: CLOSES_AT } },

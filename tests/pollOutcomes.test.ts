@@ -47,7 +47,7 @@ async function fixture(policy: 'automatic' | 'requester_confirmation' = 'automat
   roots.push({ path: root, registry });
   const db = registry.open('polls');
   const definition = pollDefinitionSchema.parse({ schemaVersion: 1, id: 'poll', purpose, question: 'Crashpads for Saturday?',
-    options: [{ id: 'zero', label: 'None', ordinal: 1, ...(purpose === 'count' ? { numericValue: 0 } : {}) },
+    options: [{ id: purpose === 'count' ? 'one' : 'zero', label: purpose === 'count' ? 'One' : 'None', ordinal: 1, ...(purpose === 'count' ? { numericValue: 1 } : {}) },
       { id: 'two', label: 'Two', ordinal: 2, ...(purpose === 'count' ? { numericValue: 2 } : {}) }],
     rule: purpose === 'count' ? { kind: 'sum', unit: 'crashpads' } : { kind: 'plurality' },
     ...(purpose === 'decide' ? { tiePolicy: { kind: 'authorized_choice' } } : {}),
@@ -112,7 +112,7 @@ describe('configured poll consequences', () => {
     const step = definition.steps['outcome-review']!;
     const saved = { version: 1, nodes: [{ ...f.config.program.nodes[0]!, id: 'custom', input: { target: 'custom' } }] };
     const state: FlowState = { currentStepId: step.id, history: [], data: { ...initialData, 'count-question': 'How many crashpads?',
-      'count-options': [{ label: 'None', numericValue: 0 }, { label: 'Two', numericValue: 2 }], 'outcome-enabled': ['preset'], 'outcome-save': saved } };
+      'count-options': [{ label: 'One', numericValue: 1 }, { label: 'Two', numericValue: 2 }], 'outcome-enabled': ['preset'], 'outcome-save': saved } };
     const review = () => step.resolveInputAsync!({ definition, step, state, input: t('official.poll-assistant.outcome.continue') });
     expect((await review())?.status).toBe('error');
     state.data['outcome-policy'] = ['automatic'];
@@ -148,7 +148,7 @@ describe('configured poll consequences', () => {
     expect(f.db.all('SELECT id FROM polls')).toHaveLength(2);
     const row = f.db.get<{ poll_id: string }>('SELECT poll_id FROM poll_workflow_operations WHERE operation_id = ?', request.operationId)!;
     expect(getPollAggregate(f.db, row.poll_id)?.poll.definition).toMatchObject({ purpose: 'count', rule: { kind: 'sum', unit: 'crashpads' },
-      options: [{ numericValue: 0 }, { numericValue: 2 }] });
+      options: [{ numericValue: 1 }, { numericValue: 2 }] });
     f.db.run('UPDATE poll_rounds SET published_at = ?, poll_wa_message_id = ? WHERE poll_id = ?', timestamp, 'native-poll', row.poll_id);
     expect((await invoke<WorkflowActionResult>('inspect', { operationId: request.operationId })).status).toBe('completed');
   });

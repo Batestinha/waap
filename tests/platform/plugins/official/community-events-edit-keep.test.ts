@@ -36,7 +36,7 @@ function edit(prefill = dayPrefill, selectedProfile = profile, locale = 'en') {
   );
   const initialData = eventInitialFlowData([selectedProfile], prefill, { timezone: 'Europe/Lisbon', locale, now: now() });
   const definition = createEventFlowDefinition({
-    t, profiles: [selectedProfile], prefill, initialData, askPrefilledQuestions: true,
+    t, profiles: [selectedProfile], prefill, initialData, askPrefilledQuestions: true, editFields: ['__all'],
     flowTypePrefix: 'official.community-events.update', timezone: 'Europe/Lisbon', locale, now
   });
   return { definition, initialData: initializeFlowNavigationData(definition, initialData), t };
