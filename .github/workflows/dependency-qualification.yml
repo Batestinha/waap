@@ -1,0 +1,46 @@
+name: Dependency qualification
+
+on:
+  pull_request:
+    paths:
+      - package.json
+      - package-lock.json
+      - patches/**
+      - ops/dependencies/**
+      - src/platform/transport/baileys*
+      - tests/wa/baileys*
+      - .github/workflows/dependency-qualification.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-qualification-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+      NODE_OPTIONS: --max-old-space-size=6144
+      DATABASE_URL: postgresql://fixture:fixture@127.0.0.1:1/fixture
+      REDIS_URL: redis://127.0.0.1:1
+      SECRET_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install upstream dependencies, apply patches, and verify pairing behavior
+        run: npm ci
+      - run: npm run prisma:generate
+      - name: Build WABP backend, plugin SDK, and operator console
+        run: npm run build
+      - name: Check WABP Baileys adapters
+        run: ./node_modules/.bin/vitest run tests/wa/baileysAdapter.test.ts tests/wa/baileysCommunityCandidateCreate.test.ts tests/wa/baileysCommunityLinks.test.ts tests/wa/baileysCommunitySuggestions.test.ts tests/wa/baileysTrustedContactToken.test.ts --maxWorkers=2
