@@ -1159,13 +1159,26 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     await this.waitForReady('operateContact');
     const client = this.requireClient() as unknown as OperatorWebClient;
     const contact = await client.getContactById(wid);
+    // Web contact.userid can remain a LID even when contact.id is normalized to PN.
+    const phoneNumber = async () => {
+      const pn = contact.id.server === 'c.us' ? contact.id._serialized
+        : (await client.getContactLidAndPhone([wid]))[0]?.pn;
+      if (!pn || !/^\d+@(c\.us|s\.whatsapp\.net)$/.test(pn)) throw new Error('A verified phone number is required for address-book changes.');
+      return pn.split('@')[0]!;
+    };
     switch(operation.kind) {
-      case 'inspect': return { name:contact.name || contact.pushname, number:contact.number, saved:contact.isMyContact, blocked:contact.isBlocked,
-        about:await contact.getAbout(), commonGroups:await contact.getCommonGroups(), profilePictureUrl:await contact.getProfilePicUrl().catch(() => null) };
+      case 'inspect': {
+        const fields = ['about', 'commonGroups', 'profilePictureUrl'] as const;
+        const details = await Promise.allSettled([contact.getAbout(), contact.getCommonGroups(), contact.getProfilePicUrl()]);
+        const values = Object.fromEntries(details.map((result, index) => [fields[index], result.status === 'fulfilled' ? result.value : null]));
+        return { name:contact.name || contact.pushname, number:contact.id.server === 'c.us' ? contact.id.user : undefined,
+          saved:contact.isMyContact, blocked:contact.isBlocked, ...values,
+          unavailableFields:details.flatMap((result,index)=>result.status === 'rejected' ? [fields[index]] : []) };
+      }
       case 'block': return { completed:await contact.block() };
       case 'unblock': return { completed:await contact.unblock() };
-      case 'remove': await client.deleteAddressbookContact(contact.number); return { completed:true };
-      case 'save': await client.saveOrEditAddressbookContact(contact.number, operation.name, ''); return { completed:true };
+      case 'remove': await client.deleteAddressbookContact(await phoneNumber()); return { completed:true };
+      case 'save': await client.saveOrEditAddressbookContact(await phoneNumber(), operation.name, ''); return { completed:true };
     }
   }
 

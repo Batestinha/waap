@@ -21,6 +21,29 @@ vi.mock('../src/platform/transport/clientFactory', () => ({
 }));
 
 describe('WhatsappWebJsAdapter', () => {
+  it('keeps contact information usable when an optional upstream profile lookup fails', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.getContactByIdResult = { id: { server: 'c.us', user: '351920121402', _serialized: '351920121402@c.us' },
+      number: '219606660714619', name: 'Test bot', isMyContact: true, isBlocked: false,
+      getAbout: async () => { throw new Error('Removed upstream API'); }, getCommonGroups: async () => [], getProfilePicUrl: async () => undefined };
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig); await adapter.start({});
+    await expect(adapter.operateContact('219606660714619@lid', { kind: 'inspect' })).resolves.toMatchObject({
+      name: 'Test bot', number: '351920121402', saved: true, blocked: false, about: null, commonGroups: [], unavailableFields: ['about']
+    });
+  });
+
+  it('uses a verified phone identity rather than the contact LID for address-book removal', async () => {
+    fake.client = new FakeWhatsappClient();
+    const remove = vi.fn(async () => undefined);
+    Object.assign(fake.client, { deleteAddressbookContact: remove });
+    fake.client.getContactByIdResult = { id: { server: 'c.us', user: '351920121402', _serialized: '351920121402@c.us' }, number: '219606660714619' };
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig); await adapter.start({});
+    await adapter.operateContact('219606660714619@lid', { kind: 'remove' });
+    expect(remove).toHaveBeenCalledWith('351920121402');
+    fake.client.getContactByIdResult = { id: { server: 'lid', user: '219606660714619', _serialized: '219606660714619@lid' }, number: '219606660714619' };
+    await expect(adapter.operateContact('219606660714619@lid', { kind: 'remove' })).rejects.toThrow('verified phone number');
+    expect(remove).toHaveBeenCalledTimes(1);
+  });
   it.each(['android', 'smba', 'smbi'])('gates conversation labels for account platform %s', async (platform) => {
     fake.client = new FakeWhatsappClient();
     fake.client.info.platform = platform;

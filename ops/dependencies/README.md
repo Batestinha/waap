@@ -20,6 +20,15 @@ bounds the load to ten seconds, and fails before sending if the module remains
 unavailable. Offline checks cover already-loaded, lazy-loaded and missing modules;
 the unrelated upstream changes to group creation, profiles and events are omitted.
 
+The Contact block/unblock implementation is backported from the upstream
+[1.34.8 source](https://docs.wwebjs.dev/structures_Contact.js.html), reviewed on
+2026-11-16. It resolves the LID before calling the block action and no longer
+calls the removed `getContactToBlockOnlyUseIfNoAssociatedChat` helper reported
+in [issue #201866](https://github.com/wwebjs/whatsapp-web.js/issues/201866).
+Offline checks exercise block and unblock with both identifier formats.
+Missing LID mappings fail before mutation. Profile inspection separately reports
+unavailable optional fields instead of losing the usable contact information.
+
 WABP installs `@whiskeysockets/baileys` from npm with its registry integrity in
 `package-lock.json`. `npm ci` applies the checked-in `patch-package` patch and
 runs offline regression checks. The Dockerfile copies both inputs before the

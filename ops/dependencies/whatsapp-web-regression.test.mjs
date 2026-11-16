@@ -8,6 +8,7 @@ import vm from 'node:vm';
 const require = createRequire(import.meta.url);
 const root = process.env.WABP_WEB_TEST_PACKAGE_ROOT ?? dirname(require.resolve('whatsapp-web.js/package.json'));
 const Base = require(join(root, 'src/structures/Base.js'));
+const Contact = require(join(root, 'src/structures/Contact.js'));
 const utilsSource = readFileSync(join(root, 'src/util/Injected/Utils.js'), 'utf8');
 
 // Exercise the installed dependency's page functions with controlled WhatsApp
@@ -96,3 +97,28 @@ test('a missing feature module fails before forwarding', async () => {
   api.getChat = async () => ({});
   await assert.rejects(api.forwardMessage('fixture@g.us', 'fixture-message'), /WAWebChatForwardMessage is unavailable/);
 });
+
+for (const field of ['_serialized', '$1']) {
+  for (const action of ['block', 'unblock']) {
+    test(`${action} resolves the contact LID using ${field} without the removed helper`, async () => {
+      const pn = { _serialized: '351000000000@c.us', isLid: () => false };
+      const lid = { [field]: 'fixture@lid', isLid: () => true };
+      const contact = { id: lid };
+      const calls = [];
+      const modules = {
+        WAWebCollections: { Contact: { find: async id => id === 'fixture@lid' ? contact : { id: pn } } },
+        WAWebApiContact: { getAlternateUserWid: () => lid },
+        WAWebBlockContactAction: {
+          blockContact: async input => { assert.equal(input.contact.id, lid); assert.equal(input.blockEntryPoint, 'ChatListBlock'); calls.push('block'); },
+          unblockContact: async (input, entry) => { assert.equal(input, contact); assert.equal(entry, 'ChatListBlock'); calls.push('unblock'); }
+        }
+      };
+      const window = { require: name => { assert(name in modules, `Unexpected module ${name}`); return modules[name]; } };
+      const client = { pupPage: { evaluate: (fn, ...args) => vm.runInNewContext(`(${fn.toString()})(...args)`, { window, args }) } };
+      const model = new Contact(client, { id: pn });
+      assert.equal(await model[action](), true);
+      assert.deepEqual(calls, [action]);
+      assert.equal(model.isBlocked, action === 'block');
+    });
+  }
+}
