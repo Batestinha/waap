@@ -193,12 +193,34 @@ class Phone:
         if not re.fullmatch(r'[A-Z0-9]{8}', code):
             raise UiError('Expected an eight-character WhatsApp pairing code on stdin.')
         self.wait_for_link_code()
-        self.tap({'desc': 'Enter 8-character code, 1 of 8', 'package': 'com.whatsapp'})
-        nodes = self.snapshot()
-        if any(n['package'] == 'com.x8bit.bitwarden' for n in nodes):
-            self.key('KEYCODE_BACK')
-        self.type_private(code)
-        return {'codeEntered': True, 'linked': 'Verify completion on the phone and in the operator console.'}
+        if any(n['text'] for n in self.snapshot() if 'Enter 8-character code' in n['desc']):
+            raise UiError('Pairing inputs are not empty. Run prepare-link again before entering a fresh code.')
+        # WhatsApp moves focus between eight separate inputs. Fast bulk key
+        # injection can lose a character during that focus change.
+        for index, character in enumerate(code, 1):
+            selector = {'desc': f'Enter 8-character code, {index} of 8', 'package': 'com.whatsapp'}
+            self.tap(selector)
+            self.type_private(character)
+            time.sleep(0.3)
+            node = select_node(self.snapshot(), selector)
+            if node is None and index == 8:
+                break  # Completing the final field can navigate immediately.
+            if node is None or node['text'].upper() != character:
+                raise UiError(f'Phone did not accept pairing position {index}; stopped without retrying.')
+        return {'codeEntered': True, **self.finish_whatsapp_link()}
+
+    def finish_whatsapp_link(self):
+        node = self.wait([
+            {'text': 'Linked devices', 'package': 'com.whatsapp'},
+            {'text': 'No, thanks'},
+        ], timeout=45)
+        if node['text'] == 'No, thanks':
+            if not any(n['text'] == 'Save password to Bitwarden' for n in self.snapshot()):
+                raise UiError('Unexpected save dialog; stopped without dismissing it.')
+            self.tap({'text': 'No, thanks'})
+            self.wait([{'text': 'Linked devices', 'package': 'com.whatsapp'}], timeout=45)
+        devices = [n['text'] for n in self.snapshot() if n['id'] == 'com.whatsapp:id/name']
+        return {'phoneLinkedDevices': devices, 'consoleVerificationRequired': True}
 
     def screenshot(self, target):
         nodes = self.snapshot()

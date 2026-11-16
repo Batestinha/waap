@@ -31,7 +31,7 @@ python3 scripts/phone-ui/driver.py --serial PHONE_IP:5555 \
   --param accountName=TEST_ACCOUNT_NAME --param accountPhone=TEST_PHONE_NUMBER
 ```
 
-Request the provider's pairing code in the operator console. Pipe that code from the private browser context into `enter-link-code`; never include the code in a command argument, transcript, screenshot, or saved scenario. The command reads stdin and prints only whether it entered the code. Then verify that the phone and the console both report the intended provider linked. Repeat the same preparation for each secondary provider and WhatsApp Web.
+Request the provider's pairing code in the operator console. Pipe that code from the private browser context into `enter-link-code`; never include the code in a command argument, transcript, screenshot, or saved scenario. The command reads stdin, verifies each of the eight input fields, dismisses the known Bitwarden save prompt, and waits for the phone to return to Linked devices. It prints device labels without the code. Verify that the console also reports the intended provider linked. Repeat the same preparation for each secondary provider and WhatsApp Web.
 
 Other supported actions:
 
