@@ -506,7 +506,7 @@ const CONTROL_INPUTS: NativeControlInput[] = [
 export const NATIVE_CONTROL_CATALOG: NativeControlDescriptor[] = CONTROL_INPUTS.map((entry) => ({
   ...entry,
   requiredCapabilities: entry.requiredCapabilities ?? [],
-  implementation: entry.runtimeActionId ? 'implemented' : entry.implementation ?? 'planned',
+  implementation: entry.implementation ?? (entry.runtimeActionId ? 'implemented' : 'planned'),
   bulkSupported: entry.bulkSupported ?? true,
   dangerous: entry.dangerous ?? false
 }));

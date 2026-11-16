@@ -297,9 +297,6 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     };
 
     on('qr', (qr: string) => {
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const qrcode = require('qrcode-terminal') as { generate(value: string, options?: Record<string, unknown>): void };
-      qrcode.generate(qr, { small: true });
       return this.runEventHandler('qr', async () => {
         logger.info('WhatsApp QR received. Scan it with the dedicated WhatsApp session.');
         await this.handlers.onQrCode?.(transportQrCode(qr));
@@ -308,7 +305,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
 
     on('code', (code: string) => {
       return this.runEventHandler('code', async () => {
-        logger.info({ code }, 'WhatsApp pairing code received. Enter it from the dedicated WhatsApp session linked-devices screen.');
+        logger.info('WhatsApp pairing code received. Enter it from the dedicated WhatsApp session linked-devices screen.');
         await this.handlers.onPairingCode?.(code);
       });
     });
@@ -470,7 +467,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     try {
       const code = await this.requestWebPairingCode(phoneNumber, showNotification);
       this.lastPairingCodeRequestAt = Date.now();
-      logger.info({ code }, 'WhatsApp pairing code received. Enter it from the dedicated WhatsApp session linked-devices screen.');
+      logger.info('WhatsApp pairing code received. Enter it from the dedicated WhatsApp session linked-devices screen.');
       await this.handlers.onPairingCode?.(code);
       return acceptedPairingCode(code, 'whatsapp-web.js:session.pairingCode.request');
     } catch (error) {

@@ -21,6 +21,21 @@ vi.mock('../src/platform/transport/clientFactory', () => ({
 }));
 
 describe('WhatsappWebJsAdapter', () => {
+  it('delivers pairing secrets to the handler without logging them', async () => {
+    fake.client = new FakeWhatsappClient();
+    const onPairingCode = vi.fn();
+    const log = vi.spyOn(logger, 'info').mockImplementation(() => undefined);
+    try {
+      const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+      await adapter.start({ onPairingCode });
+      await fake.client.emit('code', 'PRIVATE-PAIRING-CODE');
+      expect(onPairingCode).toHaveBeenCalledWith('PRIVATE-PAIRING-CODE');
+      expect(JSON.stringify(log.mock.calls)).not.toContain('PRIVATE-PAIRING-CODE');
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it.each([false, true])('reports unpin completion from the new pin state %s', async (pinned) => {
     fake.client = new FakeWhatsappClient();
     fake.client.getChatByIdResult = { unpin: vi.fn(async () => pinned) };
