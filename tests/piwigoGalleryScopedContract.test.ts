@@ -568,7 +568,7 @@ describe('Piwigo gallery scoped contract', () => {
       })
     }));
     expect(startFlow).toHaveBeenCalledOnce();
-    expect(startFlow.mock.calls[0]?.[0].privateDeliveryFallback).toBeUndefined();
+    expect(startFlow.mock.calls[0]?.[0]).not.toHaveProperty('privateDeliveryFallback');
     expect(serviceCall).toHaveBeenCalledWith(expect.objectContaining({
       serviceId: 'official.community-events.album-source.v1',
       method: 'listCandidates',
