@@ -13,6 +13,12 @@ const BINDING = '__wabpCompactHealth';
 // Original implementation. No third-party extension code, generated class names,
 // network requests, message text, storage, or WhatsApp application globals.
 const CSS = String.raw`
+/* WhatsApp's desktop shell has a 512px height floor. A short viewer still
+   needs its native header, scroll area and composer inside the viewport. */
+html[data-wabp-compact="ready"] [data-wabp-shell],
+html[data-wabp-compact="ready"] [data-wabp-part="panes"] {
+  min-height: 0 !important; height: 100% !important;
+}
 @media (max-width: 760px) {
   html[data-wabp-compact="ready"], html[data-wabp-compact="ready"] body {
     min-width: 0 !important; width: 100% !important; height: 100% !important; overflow: hidden !important;

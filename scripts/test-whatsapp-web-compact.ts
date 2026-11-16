@@ -94,6 +94,15 @@ async function main(): Promise<void> {
     if (evidence) await page.screenshot({path:path.join(evidence,'compact-chat.png')});
     await page.setViewport({width:740,height:360,deviceScaleFactor:2});
     assert.deepEqual(await bounds('[data-wabp-part="main"]'),{x:0,y:0,width:740,height:360,visible:'visible'});
+    for (const viewport of [{width:338,height:288}, {width:1280,height:318}]) {
+      await page.setViewport({...viewport,deviceScaleFactor:1});
+      const main = await bounds('#main'), composer = await bounds('textarea');
+      assert.equal(main.height,viewport.height,'native minimum height does not hide the composer in short viewers');
+      assert.ok(composer.y >= 0 && composer.y + composer.height <= viewport.height,'composer remains visible in short portrait and wide windows');
+      await page.click('textarea');
+      await page.type('textarea',' short');
+      assert.ok((await page.$eval('textarea', element => (element as HTMLTextAreaElement).value)).endsWith(' short'));
+    }
     await page.setViewport({width:1280,height:900,deviceScaleFactor:1});
     assert.equal((await bounds('#rail')).visible,'visible');
     assert.equal((await bounds('.side')).width,512,'desktop layout retains its own column sizes');

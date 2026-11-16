@@ -196,10 +196,12 @@ function WhatsAppWebFloatingWindow(props: {
     const onWindowResize = () => setOverlay((current) => normalizeOverlayState(current));
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
     window.addEventListener('resize', onWindowResize);
     return () => {
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
       window.removeEventListener('resize', onWindowResize);
     };
   }, []);
@@ -238,6 +240,7 @@ function WhatsAppWebFloatingWindow(props: {
         className="whatsapp-web-floating-titlebar"
         onPointerDown={(event) => {
           if (event.button !== 0 || (event.target as HTMLElement).closest('button, .ant-segmented')) return;
+          event.currentTarget.setPointerCapture(event.pointerId);
           dragRef.current = {
             startX: event.clientX,
             startY: event.clientY,
@@ -295,6 +298,9 @@ function WhatsAppWebFloatingWindow(props: {
           onPointerDown={(event) => {
             event.preventDefault();
             event.stopPropagation();
+            // Archive iframes otherwise swallow movement when the pointer
+            // outruns a growing window or crosses the underlying page.
+            event.currentTarget.setPointerCapture(event.pointerId);
             resizeRef.current = { startX: event.clientX, startY: event.clientY, corner, origin: overlay };
             setMoving(true);
           }}

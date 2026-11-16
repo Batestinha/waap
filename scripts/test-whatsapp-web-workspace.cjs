@@ -85,6 +85,27 @@ if (out)
         await page.click('[aria-label="Restore WhatsApp Web overlay"]');
         await page.waitForFunction(() => fixture.inputs.filter(n=>n.kind==='resize').at(-1)?.visible === true);
         await page.setViewport({width:1440,height:1000});
+        const desktopToggle = await page.$('[aria-label="Switch to desktop layout"]');
+        if (desktopToggle) await desktopToggle.click();
+        // The production archive uses an iframe behind the floating window.
+        // Pointer capture must keep a fast resize connected across that frame.
+        await page.evaluate(() => {
+            const frame=document.createElement('iframe');frame.id='resize-iframe-fixture';
+            frame.srcdoc='<body>Archive fixture</body>';
+            frame.style.cssText='position:fixed;inset:0;width:100%;height:100%;z-index:10';
+            document.body.append(frame);
+        });
+        const before=await page.$eval('.whatsapp-web-floating',n=>{const r=n.getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height};});
+        const resizeGrip=await (await page.$('.corner-se')).boundingBox();
+        const dx=Math.min(260,1432-before.x-before.width),dy=Math.min(190,992-before.y-before.height);
+        await page.mouse.move(resizeGrip.x+resizeGrip.width/2,resizeGrip.y+resizeGrip.height/2);
+        await page.mouse.down();
+        await page.mouse.move(resizeGrip.x+resizeGrip.width/2+dx,resizeGrip.y+resizeGrip.height/2+dy,{steps:4});
+        await page.mouse.up();
+        const after=await page.$eval('.whatsapp-web-floating',n=>{const r=n.getBoundingClientRect();return{width:r.width,height:r.height};});
+        assert.equal(after.width,before.width+dx,'resize crosses underlying archive iframe');
+        assert.equal(after.height,before.height+dy,'both resize axes reach the pointer');
+        await page.$eval('#resize-iframe-fixture',n=>n.remove());
         await page.click('[aria-label="Close WhatsApp Web overlay"]');
         await page.click('a[href*="tab=web"]');
         await page.waitForSelector('.whatsapp-web-workspace');
