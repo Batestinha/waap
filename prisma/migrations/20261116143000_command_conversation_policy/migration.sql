@@ -15,7 +15,5 @@ CREATE TABLE "CommandConversation" (
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT "CommandConversation_pkey" PRIMARY KEY ("id")
 );
-CREATE INDEX CONCURRENTLY "CommandConversation_runtimeBindingId_actorIdentityId_idx" ON "CommandConversation"("runtimeBindingId", "actorIdentityId");
-CREATE INDEX CONCURRENTLY "CommandConversation_createdAt_idx" ON "CommandConversation"("createdAt");
 ALTER TABLE "FlowSession" ADD COLUMN "commandConversationId" TEXT;
 ALTER TABLE "FlowPrompt" ADD COLUMN "commandConversationId" TEXT;

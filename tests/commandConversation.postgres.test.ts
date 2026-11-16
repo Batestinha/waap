@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { CommandConversationService } from '../src/adminBot/router/commandConversation';
@@ -24,16 +27,29 @@ integration('command conversation PostgreSQL concurrency and recovery', () => {
     await admin.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
     const url = new URL(databaseUrl!); url.searchParams.set('schema', schema);
     db = new PrismaClient({ datasourceUrl: url.toString() });
-    await db.$executeRawUnsafe(`CREATE TYPE "ChatContext" AS ENUM ('PRIVATE', 'GROUP')`);
-    await db.$executeRawUnsafe('CREATE TABLE "FlowSession" ("id" TEXT PRIMARY KEY)');
-    await db.$executeRawUnsafe('CREATE TABLE "FlowPrompt" ("id" TEXT PRIMARY KEY)');
-    const migration = readFileSync('prisma/migrations/20261116143000_command_conversation_policy/migration.sql', 'utf8');
-    for (const sql of migration.split(';').map(part => part.trim()).filter(Boolean)) await db.$executeRawUnsafe(sql);
+    // Use the real migration runner: splitting SQL statements here would hide
+    // concurrent-index failures caused by a multi-statement migration file.
+    const directory = mkdtempSync(join(tmpdir(), 'wabp-conversation-migration-'));
+    try {
+      const migrations = join(directory, 'migrations');
+      mkdirSync(join(migrations, '00000000000000_test_baseline'), { recursive: true });
+      writeFileSync(join(directory, 'schema.prisma'), 'datasource db {\n provider = "postgresql"\n url = env("DATABASE_URL")\n}\n');
+      writeFileSync(join(migrations, 'migration_lock.toml'), 'provider = "postgresql"\n');
+      writeFileSync(join(migrations, '00000000000000_test_baseline', 'migration.sql'),
+        'CREATE TYPE "ChatContext" AS ENUM (\'PRIVATE\', \'GROUP\');\nCREATE TABLE "FlowSession" ("id" TEXT PRIMARY KEY);\nCREATE TABLE "FlowPrompt" ("id" TEXT PRIMARY KEY);\n');
+      for (const name of ['20261116143000_command_conversation_policy', '20261116143001_command_conversation_owner_index', '20261116143002_command_conversation_created_index']) {
+        mkdirSync(join(migrations, name));
+        copyFileSync(join('prisma/migrations', name, 'migration.sql'), join(migrations, name, 'migration.sql'));
+      }
+      execFileSync(process.execPath, [resolve('node_modules/prisma/build/index.js'), 'migrate', 'deploy', '--schema', join(directory, 'schema.prisma')], {
+        env: { ...process.env, DATABASE_URL: url.toString() }, stdio: 'pipe', timeout: 30_000
+      });
+    } finally { rmSync(directory, { recursive: true, force: true }); }
     first = new CommandConversationService(db); second = new CommandConversationService(db);
-  });
+  }, 45_000);
   afterAll(async () => {
     await db?.$disconnect();
-    if (admin) { await admin.$executeRawUnsafe(`DROP SCHEMA "${schema}" CASCADE`); await admin.$disconnect(); }
+    if (admin) { await admin.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`); await admin.$disconnect(); }
   });
 
   it('reserves only two group questions under competing workers and preserves decisions after restart', async () => {
