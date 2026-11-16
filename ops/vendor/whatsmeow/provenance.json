@@ -33,7 +33,7 @@
       "reason": "Correct the v15 latest-schema marker and allow both legacy and partially upgraded v14 native contact stores to migrate without losing contact data."
     }
   ],
-  "vendoredTreeSha256": "a9e166787b57df56681061ed0180ad835b1fc3de4d90e8cad9765e65f8c74c99",
+  "vendoredTreeSha256": "5a0d40f9f608e72cfdc1fa0c248429ecaebed7361fd347bf7cf69f3a782298fc",
   "license": {
     "path": "LICENSE",
     "sha256": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85"
