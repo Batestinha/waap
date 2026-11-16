@@ -53,6 +53,20 @@ describe('command interaction policy', () => {
     expect(() => conversationAudienceChat({ ...context, targetGroupWid: undefined }, 'target_group')).toThrow();
   });
 
+  it('updates classification only when values change, regardless of JSONB key order', async () => {
+    const db = database();
+    const service = new CommandConversationService(db);
+    await service.ensure(context);
+    await db.commandConversation.update({ where: { id: context.id }, data: { policyJson: {
+      resultAudience: policy.resultAudience, kind: policy.kind, conversationAudience: policy.conversationAudience
+    } } });
+    vi.mocked(db.commandConversation.update).mockClear();
+    await service.classify(context);
+    expect(db.commandConversation.update).not.toHaveBeenCalled();
+    await service.classify({ ...context, policy: { ...policy, kind: 'guided' } });
+    expect(db.commandConversation.update).toHaveBeenCalledOnce();
+  });
+
   it('awaits group acceptance before permitting PM, and remembers the notice across restarts', async () => {
     const db = database();
     const service = new CommandConversationService(db);

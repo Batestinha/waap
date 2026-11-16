@@ -29,7 +29,10 @@ export class CommandConversationService {
   async classify(context: CommandConversationContext): Promise<void> {
     await this.ensure(context);
     const row = await this.db.commandConversation.findUniqueOrThrow({ where: { id: context.id } });
-    if (JSON.stringify(row.policyJson) !== JSON.stringify(context.policy)) {
+    const stored = commandInteractionPolicySchema.parse(row.policyJson);
+    // PostgreSQL JSONB can reorder keys; compare values to avoid no-op writes.
+    if (stored.kind !== context.policy.kind || stored.conversationAudience !== context.policy.conversationAudience
+      || stored.resultAudience !== context.policy.resultAudience) {
       await this.db.commandConversation.update({ where: { id: context.id }, data: { policyJson: context.policy } });
     }
   }
