@@ -1,0 +1,6 @@
+{
+  "steps": [
+    { "action": "wait", "selector": { "package": "com.whatsapp", "text": "${communityName}" } },
+    { "action": "wait", "selector": { "package": "com.whatsapp", "text": "${childName}" } }
+  ]
+}

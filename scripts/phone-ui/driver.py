@@ -250,9 +250,9 @@ class Phone:
         for index, step in enumerate(steps):
             action = step['action']
             if action == 'wait':
-                self.wait([step['selector']], min(45, max(1, step.get('timeout', 20))))
+                self.wait([{key: parameter(value) for key, value in step['selector'].items()}], min(45, max(1, step.get('timeout', 20))))
             elif action == 'tap':
-                self.tap(step['selector'])
+                self.tap({key: parameter(value) for key, value in step['selector'].items()})
             elif action == 'key':
                 self.key(step['key'])
             elif action == 'prepare-link':

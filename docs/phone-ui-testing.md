@@ -45,4 +45,14 @@ python3 -m unittest discover -s scripts/phone-ui -p 'test_*.py'
 
 Selectors use exact `id`, `text`, `desc`, `class`, or `package` values observed by `inspect`. Tap and wait steps refresh the UI hierarchy and use current bounds. An ambiguous selector fails without tapping. Each ADB command and UI wait has a deadline; mutations are never blindly retried. Scenario files support `wait`, `tap`, `key`, `prepare-link`, and `enter-link-code`. Supply `run --secret-stdin` only when a scenario needs the pairing code.
 
+Tap and wait selector values also accept `${parameterName}` placeholders. For example, open the disposable community on the phone and repeat this assertion after creating its subgroup in the operator console:
+
+```sh
+python3 scripts/phone-ui/driver.py --serial PHONE_IP:5555 \
+  run scripts/phone-ui/scenarios/verify-community-child.json \
+  --param communityName=TEST_COMMUNITY_NAME --param childName=TEST_CHILD_NAME
+```
+
+The assertion checks both exact labels in WhatsApp and reports only step results. Missing parameters fail before the affected UI action.
+
 The stock snapshot path removes its uniquely named phone XML file after every inspection, including failed inspections. The driver never kills the ADB server or disconnects another session. Password and pairing input fields are redacted from inspection output; screenshots of pairing/password screens are refused. Screenshots use exclusive creation and mode 0600. Keep the helper JAR and screenshots in a private task directory, track exact fixture IDs separately, and remove these artifacts and test groups/communities after the run. Persist only reviewed test evidence that contains no credentials.

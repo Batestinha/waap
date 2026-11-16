@@ -70,5 +70,22 @@ class PhoneUiTests(unittest.TestCase):
         key.assert_called_once_with('KEYCODE_BACK')
         self.assertEqual(wait.call_count,2)
 
+    def test_scenario_selectors_use_private_run_parameters(self):
+        phone=Phone('adb','test:5555','Pixel 7a')
+        scenario={'steps':[{'action':'wait','selector':{'package':'com.whatsapp','text':'${fixture}'}},
+                           {'action':'tap','selector':{'text':'${fixture}'}}]}
+        with patch.object(phone,'wait') as wait, patch.object(phone,'tap') as tap:
+            result=phone.replay(scenario,'',{'fixture':'Disposable test group'})
+        wait.assert_called_once_with([{'package':'com.whatsapp','text':'Disposable test group'}],20)
+        tap.assert_called_once_with({'text':'Disposable test group'})
+        self.assertEqual(len(result['steps']),2)
+
+    def test_missing_selector_parameter_stops_before_tapping(self):
+        phone=Phone('adb','test:5555','Pixel 7a')
+        with patch.object(phone,'tap') as tap:
+            with self.assertRaises(UiError):
+                phone.replay({'steps':[{'action':'tap','selector':{'text':'${fixture}'}}]},'')
+        tap.assert_not_called()
+
 
 if __name__=='__main__': unittest.main()
