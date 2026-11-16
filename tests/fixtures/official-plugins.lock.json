@@ -102,8 +102,8 @@
       "pluginId": "official.workspace-connector",
       "directory": "workspace-connector",
       "repository": "https://github.com/Batestinha/wabp-plugin-workspace-connector.git",
-      "commit": "623f2bbf202432e540b725c24b534eb27480592b",
-      "tree": "dce464c9a5efa81f8f9285cf2096768204369f5a",
+      "commit": "25d78a3e9dbc49fa5b335e3d8e9d5d113ee16dcb",
+      "tree": "9b2a9ce4d09c611f6983defbbba0a1acb151b546",
       "version": "0.9.0",
       "packageLockSha256": "ca1b8af004b87dc7a4f58edfb6597e665aaf6afbd83521bc4647398364aff339",
       "buildFromSource": true

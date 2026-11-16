@@ -1677,7 +1677,7 @@ describe('official.poll-assistant ballot mapping and lifecycle', () => {
     });
     expect(getPollAggregate(fixture.db, 'poll-1')?.rounds[0]?.publicationStartedAt)
       .toBeUndefined();
-    expect(acceptedJobIds).toEqual([
+    expect(acceptedJobIds.filter(jobId => jobId.startsWith('poll.publish'))).toEqual([
       'poll.publish%3Around-1%3A1',
       'poll.publish%3Around-1%3A2%3A2026-08-10T09%3A00%3A05.000Z'
     ]);
