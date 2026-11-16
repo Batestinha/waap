@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { TransportStatusSnapshot } from '../transport/transportTypes';
 
 export const operatorChatIdSchema = z.string().trim().regex(/^[^\s@]+@(s\.whatsapp\.net|c\.us|lid|g\.us)$/);
 export const contactOperationSchema = z.discriminatedUnion('kind', [
@@ -50,8 +51,19 @@ export const operatorGroupControls = [
 export const operatorChatControls = [
   action('inspect','Conversation information','Read current WhatsApp chat settings.'),
   ...[['archive','Archive on WhatsApp'],['unarchive','Unarchive on WhatsApp'],['pin','Pin conversation'],['unpin','Unpin conversation'],['read','Mark read'],['unread','Mark unread'],['mute','Mute conversation'],['unmute','Unmute conversation'],['pinned-messages','Pinned messages']].map(([id,label]) => action(id!,label!,'Apply to this conversation in WhatsApp.')),
-  action('labels','Conversation labels','Set WhatsApp label IDs.',{labelIds:{type:'array',items:string,label:'Labels'}}),
+  {...action('labels','Conversation labels','Set WhatsApp Business label IDs.',{labelIds:{type:'array',items:string,label:'Labels'}}),requiredAccountFeature:'chatLabels',unavailableReason:'Requires a connected WhatsApp Business account.'},
   action('clear','Clear WhatsApp messages','Clear messages from this account’s WhatsApp conversation. Retained WABP archive data is managed separately.',{},true),
   action('delete','Delete WhatsApp conversation','Delete this account’s WhatsApp conversation. This does not dismantle a group or purge the WABP archive.',{},true),
   ...[['react','React to message'],['forward','Forward message'],['star','Star message'],['unstar','Unstar message'],['info','Delivery information'],['reactions','Message reactions'],['delete-local','Delete message for this account'],['vote','Vote in poll'],['edit','Edit sent message'],['pin-message','Pin message'],['unpin-message','Unpin message'],['delete-everyone','Delete message for everyone'],['favorite-sticker','Favorite sticker'],['unfavorite-sticker','Remove favorite sticker']].map(([id,label]) => ({...action(`message:${id}`,label!,'Select a message from this conversation.',{messageId:{...string,label:'Message',required:true},...(id === 'edit' ? {text:{...string,label:'New text',required:true}} : {}),...(id === 'pin-message' ? {durationSeconds:{type:'number',label:'Pin duration in seconds',required:true}} : {}),...(id === 'react' ? {emoji:{...string,label:'Reaction'}} : {}),...(id === 'forward' ? {destinationChatId:{...string,label:'Destination chat',required:true}} : {}),...(id === 'vote' ? {options:{type:'array',items:string,label:'Poll choices'}} : {})},id === 'delete-local' || id === 'delete-everyone'),providerMethod:id === 'pin-message' ? 'pinMessage' : id === 'unpin-message' ? 'unpinMessage' : id === 'delete-everyone' ? 'deleteMessage' : id === 'edit' ? 'editMessage' : id === 'favorite-sticker' || id === 'unfavorite-sticker' ? 'setFavoriteStickers' : 'operateChat',operation:{kind:'message',action:id}}))
 ];
+
+export function operatorChatControlsForStatus(status: TransportStatusSnapshot | undefined, supports: (method: string) => boolean) {
+  return operatorChatControls.filter(control => !('providerMethod' in control) || supports(String(control.providerMethod)))
+    .map(control => 'requiredAccountFeature' in control ? {
+      ...control,
+      availability: {
+        enabled: status?.components.some(component => component.ready && component.accountFeatures?.[control.requiredAccountFeature] === true) ?? false,
+        reason: control.unavailableReason
+      }
+    } : control);
+}

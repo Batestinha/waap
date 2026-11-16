@@ -21,6 +21,24 @@ vi.mock('../src/platform/transport/clientFactory', () => ({
 }));
 
 describe('WhatsappWebJsAdapter', () => {
+  it.each(['android', 'smba', 'smbi'])('gates conversation labels for account platform %s', async (platform) => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.info.platform = platform;
+    const changeLabels = vi.fn(async () => undefined);
+    fake.client.getChatByIdResult = { changeLabels };
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    await adapter.start({});
+    await fake.client.emit('ready');
+    const supported = platform !== 'android';
+    expect((await adapter.getTransportStatus()).components[0]?.accountFeatures?.chatLabels).toBe(supported);
+    if (supported) {
+      await expect(adapter.operateChat('group@g.us', { kind: 'labels', labelIds: [] })).resolves.toEqual({ completed: true });
+      expect(changeLabels).toHaveBeenCalledWith([]);
+    } else {
+      await expect(adapter.operateChat('group@g.us', { kind: 'labels', labelIds: [] })).rejects.toThrow('WhatsApp Business');
+      expect(changeLabels).not.toHaveBeenCalled();
+    }
+  });
   it('delivers pairing secrets to the handler without logging them', async () => {
     fake.client = new FakeWhatsappClient();
     const onPairingCode = vi.fn();
@@ -2773,7 +2791,7 @@ class FakeWhatsappClient {
     readinessTimeoutMs?: number;
   }> = [];
   readonly pairingCodeProbeResults: Array<string | Error> = [];
-  readonly info = { wid: { _serialized: 'owner@c.us' } };
+  readonly info = { wid: { _serialized: 'owner@c.us' }, platform: 'android' };
   initializeCalls = 0;
   destroyCalls = 0;
   logoutCalls = 0;

@@ -126,8 +126,21 @@ func TestReconcileLegacyCommunityDescriptionWithoutTopicID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(client.calls) != 1 || !reflect.DeepEqual(client.calls[0].value, []string{"", "new"}) {
-		t.Fatalf("description mutation = %#v; want missing previous topic token", client.calls)
+	if len(client.calls) != 1 || !reflect.DeepEqual(client.calls[0].value, []string{"undefined", "new"}) {
+		t.Fatalf("description mutation = %#v; want legacy previous topic token preserved", client.calls)
+	}
+}
+
+func TestPreviousGroupTopicID(t *testing.T) {
+	for _, test := range []struct{ id, topic, want string }{
+		{"", "", ""},
+		{"", "legacy topic", "undefined"},
+		{"undefined", "legacy topic", "undefined"},
+		{"real-id", "topic", "real-id"},
+	} {
+		if got := previousGroupTopicID(test.id, test.topic); got != test.want {
+			t.Errorf("previousGroupTopicID(%q, %q) = %q; want %q", test.id, test.topic, got, test.want)
+		}
 	}
 }
 

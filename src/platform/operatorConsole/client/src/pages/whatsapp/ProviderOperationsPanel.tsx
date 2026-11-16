@@ -6,7 +6,7 @@ import { defaultForSchema, SchemaValueInput } from '../../components/SchemaForm'
 import { ResourceView } from '../../components/ResourceView';
 import { asArray, asRecord, stringValue } from '../../components/value';
 import type { ControlSchemaMetadata } from '../../types';
-interface Control {id:string;label:string;description:string;dangerous:boolean;schema:ControlSchemaMetadata;operation?:Record<string,unknown>}
+interface Control {id:string;label:string;description:string;dangerous:boolean;schema:ControlSchemaMetadata;operation?:Record<string,unknown>;availability?:{enabled:boolean;reason?:string}}
 export function ProviderOperationsPanel(props:{runtimeBindingId:string;chatId:string;target:'contact'|'chat'|'group'}) {
   const {modal} = App.useApp();
   const [controls,setControls] = useState<Control[]>([]);
@@ -25,7 +25,7 @@ export function ProviderOperationsPanel(props:{runtimeBindingId:string;chatId:st
   },[props.runtimeBindingId,props.chatId,props.target]);
   const control=controls.find(control => control.id === selected);
   const run = async () => {
-    if(!control)return;
+    if(!control || control.availability?.enabled === false)return;
     setBusy(true);setError('');
     try {
       const data = await api(`/api/v1/whatsapp/${props.target === 'group' ? 'chat' : props.target}-actions`,{method:'POST',bodyJson:{runtimeBindingId:props.runtimeBindingId,chatId:props.chatId,confirm:control.dangerous,operation:{...(control.operation ?? {kind:control.id}),...(value as object)}}});
@@ -35,7 +35,7 @@ export function ProviderOperationsPanel(props:{runtimeBindingId:string;chatId:st
   return <Space direction="vertical" size="middle" className="full-width">
     {error ? <Alert showIcon type="error" message={error} /> : null}
     <Select aria-label="WhatsApp operation" showSearch optionFilterProp="label" placeholder="Choose a WhatsApp operation" value={selected || undefined} onChange={id => {setSelected(id ?? '');setError('');setValue(defaultForSchema(controls.find(control => control.id === id)?.schema ?? {type:'object'}));setResult(undefined);}} options={controls.map(control => ({value:control.id,label:control.label}))} style={{minWidth:260}} />
-    {control ? <><Typography.Paragraph>{control.description}</Typography.Paragraph><SchemaValueInput schema={control.schema} stringOptionsByPath={{messageId:messageOptions,participantWid:messageOptions}} value={value} onChange={setValue} onCommit={setValue} /><Button loading={busy} danger={control.dangerous} onClick={() => control.dangerous ? modal.confirm({title:control.label,content:control.description,okButtonProps:{danger:true},onOk:run}) : void run()}>{control.label}</Button></> : null}
+    {control ? <><Typography.Paragraph>{control.description}</Typography.Paragraph>{control.availability?.enabled === false ? <Alert type="info" message={control.availability.reason || 'Unavailable for this account.'} /> : null}<SchemaValueInput disabled={control.availability?.enabled === false} schema={control.schema} stringOptionsByPath={{messageId:messageOptions,participantWid:messageOptions}} value={value} onChange={setValue} onCommit={setValue} /><Button disabled={control.availability?.enabled === false} loading={busy} danger={control.dangerous} onClick={() => control.dangerous ? modal.confirm({title:control.label,content:control.description,okButtonProps:{danger:true},onOk:run}) : void run()}>{control.label}</Button></> : null}
     {result !== undefined ? <ResourceView value={result} /> : null}
   </Space>;
 }

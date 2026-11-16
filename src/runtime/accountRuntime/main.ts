@@ -1,7 +1,7 @@
 import { createHash as favoriteStickerHash } from 'node:crypto';
 import { operatorGroupControls,operatorGroupJoinSchema } from '../../platform/operatorConsole/whatsappOperations';
 import { matchesOperatorMessageEcho } from '../../platform/outbox/operatorMessageEcho';
-import { operatorChatIdSchema, chatOperationSchema, contactOperationSchema, operatorContactControls, operatorChatControls } from '../../platform/operatorConsole/whatsappOperations';
+import { operatorChatIdSchema, chatOperationSchema, contactOperationSchema, operatorContactControls, operatorChatControlsForStatus } from '../../platform/operatorConsole/whatsappOperations';
 import type { ChatOperation } from '../../../packages/plugin-sdk/src/operator-whatsapp';
 import { configuredRegistrationScopes } from '../../platform/integrations/topomareBrowserRegistration/scopes';
 import { pluginCancellationSummary } from './pluginCancellationResults';
@@ -3507,7 +3507,7 @@ function createRuntimeAdminActions(input: {
           const mentionOptions=group?.botIsMember ? (await input.transport.getGroupParticipants(chatId)).map(member=>({value:member.wid,label:member.displayName || member.wid})) : [];
           const status=await input.transport.getTransportStatus?.();
           const supports=(method:string)=>status?status.components.some(component=>component.state!=='unavailable'&&component.capabilities?.includes(method)):typeof (input.transport as unknown as Record<string,unknown>)[method]==='function';
-          const chatControls=operatorChatControls.filter(control=>!('providerMethod' in control)||supports(String(control.providerMethod)));
+          const chatControls=operatorChatControlsForStatus(status,supports);
           return {mentionOptions,refreshIntervalMs:5000,contactControls:operatorContactControls,chatControls,messageActions:chatControls.map(control=>control.id),groupControls:group?.canApproveMembers ? operatorGroupControls : [],canSend:group?.canSend ?? true,group,contactActions:Boolean(input.transport.operateContact),chatActions:supports('operateChat'),messageKinds:['text','media','document','sticker','poll',...(supports('sendScheduledEvent')?['event']:[]),...(input.transport.sendStickerPack ? ['sticker-pack'] : []),...(input.transport.operateChat ? ['location','contacts'] : [])]};
         }
         case 'operator.favoriteStickers': {

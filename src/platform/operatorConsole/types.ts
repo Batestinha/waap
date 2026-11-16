@@ -412,6 +412,7 @@ export interface TransportProviderStatus {
   effectiveFeatures?: string[] | undefined;
   coveredByHigherPriorityFeatures?: string[] | undefined;
   userWid?: string | undefined;
+  accountFeatures?: Record<string, boolean> | undefined;
   message?: string | undefined;
   ingestion?: { healthy: boolean; failureCount: number; lastFailureAt?: string | undefined } | undefined;
 }

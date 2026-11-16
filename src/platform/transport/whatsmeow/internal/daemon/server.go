@@ -2191,7 +2191,7 @@ func (s *Server) handleCreateCommunity(w http.ResponseWriter, r *http.Request) {
 			s.nativeGroupMutations,
 			request.NativeMutationPacing,
 			func() error {
-				return client.SetGroupTopicWithKnownPreviousID(r.Context(), info.JID, previousGroupTopicID(info.TopicID), "", request.Description)
+				return client.SetGroupTopicWithKnownPreviousID(r.Context(), info.JID, previousGroupTopicID(info.TopicID, info.Topic), "", request.Description)
 			},
 		); err != nil {
 			if observation := providerRateLimitObservation(err, "rejected"); observation != nil {
@@ -6290,12 +6290,12 @@ func (s *Server) reconcileGroupSettings(
 	)
 }
 
-// The former community creation path used SetGroupDescription, which omitted
-// the topic ID. WhatsApp Web exposes that legacy missing ID as "undefined".
-// It is not a usable compare-and-set token for a subsequent topic update.
-func previousGroupTopicID(id string) string {
-	if id == "undefined" {
-		return ""
+// The former community creation path omitted the topic ID. WhatsApp Web reads
+// that existing description's compare-and-set token as the literal "undefined".
+// An absent previous token is reserved for groups with no existing description.
+func previousGroupTopicID(id, topic string) string {
+	if id == "" && topic != "" {
+		return "undefined"
 	}
 	return id
 }
@@ -6337,7 +6337,7 @@ func reconcileGroupSettingsWithClient(
 				return client.SetGroupTopicWithKnownPreviousID(
 					ctx,
 					chat,
-					previousGroupTopicID(info.TopicID),
+					previousGroupTopicID(info.TopicID, info.Topic),
 					"",
 					*settings.Description,
 				)

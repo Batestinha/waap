@@ -155,6 +155,7 @@ type WhatsappClientLike = {
       user?: string;
     };
     pushname?: string;
+    platform?: string;
   };
 };
 
@@ -620,7 +621,10 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         : this.client
           ? 'starting' as const
           : 'disconnected' as const,
-      ...(this.readyDelivered ? { userWid: await this.getCurrentBotWid().catch(() => undefined) } : {})
+      ...(this.readyDelivered ? { userWid: await this.getCurrentBotWid().catch(() => undefined) } : {}),
+      ...(this.readyDelivered && this.client?.info?.platform ? {
+        accountFeatures: { chatLabels: ['smba', 'smbi'].includes(this.client.info.platform) }
+      } : {})
     };
     return {
       mode: 'hybrid',
@@ -1185,7 +1189,11 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       case 'typing': await chat.sendStateTyping(); break;
       case 'recording': await chat.sendStateRecording(); break;
       case 'clear-presence': await chat.clearState(); break;
-      case 'labels': await chat.changeLabels(operation.labelIds); break;
+      case 'labels':
+        if (!['smba', 'smbi'].includes(this.client?.info?.platform ?? '')) {
+          throw new Error('Conversation labels require a connected WhatsApp Business account.');
+        }
+        await chat.changeLabels(operation.labelIds); break;
       case 'pinned-messages': return (await chat.getPinnedMessages()).map(message => ({ id:message.id._serialized, body:message.body }));
       case 'location': {
         const sent = await chat.sendMessage(new WebLocation(operation.latitude, operation.longitude, { ...(operation.name ? {name:operation.name} : {}), ...(operation.address ? {address:operation.address} : {}) }));

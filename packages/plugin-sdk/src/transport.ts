@@ -363,6 +363,7 @@ export interface TransportProviderStatus {
   effectiveFeatures?: string[] | undefined;
   coveredByHigherPriorityFeatures?: string[] | undefined;
   userWid?: string | undefined;
+  accountFeatures?: Record<string, boolean> | undefined;
   message?: string | undefined;
   connectionEvidence?: { lastConnectedAt?: string | undefined; lastCallbackAt?: string | undefined } | undefined;
 }
