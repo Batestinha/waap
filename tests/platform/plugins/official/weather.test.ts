@@ -160,7 +160,7 @@ describe('official.weather', () => {
   });
 
   it('appends coastal marine output to current weather commands', async () => {
-    const callMock = vi.fn(async () =>
+    const callMock = vi.fn(async (_input: PluginServiceCallInput) =>
       presentedQueryOutput(currentQueryOutput(), coastalMarineForecastQueryOutput().report)
     );
     const harness = commandHarness({
