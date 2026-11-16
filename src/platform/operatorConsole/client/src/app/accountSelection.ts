@@ -19,8 +19,14 @@ export function accountNavigationParams(current: URLSearchParams, account: Whats
   if (changedAccount) {
     for (const key of ['chatId', 'scopeId', 'groupId', 'communityId', 'cursor', 'messageSnapshot', 'mediaCursor', 'mediaSnapshot', 'focusMessage', 'messageId', 'panel']) next.delete(key);
   }
-  next.delete('session');
-  next.set('account', account.id);
+  if (account.whatsAppAccountId) {
+    next.delete('session');
+    next.set('account', account.id);
+  } else {
+    // Pending links acquire their account ID only after WhatsApp confirms them.
+    next.delete('account');
+    next.set('session', account.whatsAppSessionId);
+  }
   const runtime = selectAccountRuntime(account.runtimes);
   if (runtime) next.set('runtimeBindingId', runtime.runtimeBindingId); else next.delete('runtimeBindingId');
   return next;

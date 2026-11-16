@@ -38,6 +38,8 @@ describe('account navigation', () => {
     const groups = whatsAppAccountGroups([], [], [{ whatsAppSessionId: 'wa-link-new', whatsAppSessionDisplayName: 'wa-link-new', whatsAppAccountId: null, whatsAppSessionState: 'QR_WAITING', whatsAppSessionWid: null } as WhatsAppSessionSummary]);
     expect(groups).toHaveLength(1);
     expect(groups[0]).toMatchObject({ id: 'session:wa-link-new', displayLabel: 'New account', runtimeCount: 0 });
+    const params = accountNavigationParams(new URLSearchParams('account=a&runtimeBindingId=runtime-a'), groups[0]!, true);
+    expect(Object.fromEntries(params)).toEqual({ session: 'wa-link-new' });
   });
   it('declares account settings as the gear destination rather than a section menu entry', () => {
     const manifest = workspacePresentation({ id: 'accounts', pages: [{ id: 'whatsapp-accounts-providers', path: '/platform/whatsapp-accounts-providers' }] } as OperatorConsoleModuleManifest);
