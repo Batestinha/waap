@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { loadConfig } from '../config/runtimeConfig';
 import { configuredTextTranslationProvider, translateMissingConfiguredLocale } from './configuredTextTranslation';
 import type { TranslationProvider } from './languagePackTranslation';
@@ -956,13 +957,27 @@ export class I18nService {
     const merged = mergeLanguagePackCatalogs({ current: pack.catalogsJson, previousSource: pack.sourceCatalogsJson,
       incoming: catalogs, previousConflicts: pack.refreshConflictsJson });
     const manifest = { ...definition.manifest, namespaces: Object.keys(merged.catalogs).sort() };
-    // Fence edits made while the source was read; a concurrent edit makes this refresh fail without overwriting it.
-    await this.requireDb().languagePackInstallation.update({
-      where: { id: pack.id, whatsAppAccountId: pack.whatsAppAccountId, updatedAt: pack.updatedAt },
-      data: { displayName: manifest.displayName, source: definition.source ?? pack.source,
-        manifestJson: toJsonInput(manifest), catalogsJson: toJsonInput(merged.catalogs),
-        sourceCatalogsJson: toJsonInput(merged.sourceCatalogs), sourceProvenanceJson: toJsonInput(provenance), refreshConflictsJson: toJsonInput(merged.conflicts) }
-    });
+    const data = { displayName: manifest.displayName, source: definition.source ?? pack.source,
+      manifestJson: toJsonInput(manifest), catalogsJson: toJsonInput(merged.catalogs),
+      sourceCatalogsJson: toJsonInput(merged.sourceCatalogs), sourceProvenanceJson: toJsonInput(provenance), refreshConflictsJson: toJsonInput(merged.conflicts) };
+    // PostgreSQL JSONB can reorder keys. Compare values so unchanged startup refreshes do not write.
+    const alreadyRefreshed = (row: LanguagePackInstallation | null): boolean => row !== null &&
+      (Object.keys(data) as Array<keyof typeof data>).every(key => isDeepStrictEqual(row[key], data[key]));
+    if (!alreadyRefreshed(pack)) {
+      try {
+        // Fence edits made while the source was read; never overwrite a concurrent custom edit.
+        await this.requireDb().languagePackInstallation.update({
+          where: { id: pack.id, whatsAppAccountId: pack.whatsAppAccountId, updatedAt: pack.updatedAt }, data
+        });
+      } catch (error) {
+        if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2025') throw error;
+        const current = await this.requireDb().languagePackInstallation.findFirst({
+          where: { id: pack.id, whatsAppAccountId: pack.whatsAppAccountId }
+        });
+        // Bot and worker may refresh the same pack together. Accept only an identical committed result.
+        if (!alreadyRefreshed(current)) throw error;
+      }
+    }
     return { ...definition, manifest, catalogs: merged.catalogs };
   }
 

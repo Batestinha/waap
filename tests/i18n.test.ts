@@ -1,8 +1,8 @@
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type { PrismaClient } from '@prisma/client';
-import { describe, expect, it, vi } from 'vitest';
+import { Prisma, type PrismaClient } from '@prisma/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { languageCatalogsSha256, type LanguageCatalogContribution } from '../src/platform/i18n/languagePackRefresh';
 import { I18nService } from '../src/platform/i18n';
 import type { LocalePreferenceSubjectKind } from '../src/platform/i18n';
@@ -12,6 +12,12 @@ import { identityAddressResolution } from './identityAddressTestDouble';
 
 const USER_IDENTITY_ID = 'identity-user';
 const MEMBER_IDENTITY_ID = 'identity-member';
+const temporaryPackDirectories = new Set<string>();
+
+afterEach(async () => {
+  for (const directory of temporaryPackDirectories) await rm(directory, { recursive: true, force: true });
+  temporaryPackDirectories.clear();
+});
 
 describe('I18nService', () => {
   it('ships login, recovery, and registration OTP messages in both Hub locales', () => {
@@ -251,6 +257,51 @@ describe('I18nService', () => {
     expect(otherRuntime.translate('pt', 'core.router.unknownCommand')).toBe('Comando atualizado.');
   });
 
+  it('does not rewrite unchanged catalogs, including JSONB key reordering', async () => {
+    const db = createI18nDb();
+    const sourcePath = await createLanguagePack({ packId: 'community.pt', locale: 'pt', displayName: 'Portuguese',
+      catalog: { 'router.unknownCommand': 'Unknown', 'router.commandFailed': 'Failed' } });
+    const i18n = new I18nService({ db });
+    await i18n.installFromDirectory(sourcePath);
+    await i18n.refreshSourceBackedLanguagePacks();
+    const [pack] = await db.languagePackInstallation.findMany();
+    const manifest = pack!.manifestJson as Record<string, Prisma.JsonValue>;
+    await db.languagePackInstallation.update({ where: { id: pack!.id }, data: {
+      manifestJson: Object.fromEntries(Object.entries(manifest).reverse()),
+      catalogsJson: { core: { 'router.commandFailed': 'Failed', 'router.unknownCommand': 'Unknown' } }
+    } });
+    const before = await db.languagePackInstallation.findMany();
+    vi.mocked(db.languagePackInstallation.update).mockClear();
+    await i18n.refreshSourceBackedLanguagePacks();
+    await i18n.refreshSourceBackedLanguagePacks();
+    expect(db.languagePackInstallation.update).not.toHaveBeenCalled();
+    expect(await db.languagePackInstallation.findMany()).toEqual(before);
+  });
+
+  it('accepts an identical refresh committed by another starting process', async () => {
+    const db = createI18nDb();
+    const sourcePath = await createLanguagePack({ packId: 'community.pt', locale: 'pt', displayName: 'Portuguese',
+      catalog: { 'router.unknownCommand': 'Old' } });
+    await new I18nService({ db }).installFromDirectory(sourcePath);
+    await writeFile(path.join(sourcePath, 'core.json'), JSON.stringify({ 'router.unknownCommand': 'New' }), 'utf8');
+    let release!: () => void;
+    const bothRead = new Promise<void>(resolve => { release = resolve; });
+    let arrivals = 0;
+    const catalogSources = async () => {
+      if (++arrivals === 2) release();
+      await bothRead;
+      return [];
+    };
+    const bot = new I18nService({ db, catalogSources });
+    const worker = new I18nService({ db, catalogSources });
+    await Promise.all([bot.refreshSourceBackedLanguagePacks(), worker.refreshSourceBackedLanguagePacks()]);
+    expect(db.languagePackInstallation.findFirst).toHaveBeenCalledTimes(1);
+    await bot.loadInstalledLanguagePacks();
+    await worker.loadInstalledLanguagePacks();
+    expect(bot.translate('pt', 'core.router.unknownCommand')).toBe('New');
+    expect(worker.translate('pt', 'core.router.unknownCommand')).toBe('New');
+  });
+
   it('preserves custom text and disabled state when source defaults advance, including reinstall', async () => {
     const db = createI18nDb();
     const sourcePath = await createLanguagePack({ packId: 'community.pt', locale: 'pt', displayName: 'Portuguese',
@@ -381,6 +432,7 @@ async function createLanguagePack(input: {
   catalog: Record<string, string>;
 }): Promise<string> {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'wa-language-pack-'));
+  temporaryPackDirectories.add(dir);
   await writeFile(path.join(dir, 'language-pack.json'), JSON.stringify({
     packId: input.packId,
     version: '1.0.0',
@@ -461,6 +513,8 @@ function createI18nDb(): PrismaClient {
         );
         return structuredClone(orderBy ? [...rows].sort((left, right) => left.locale.localeCompare(right.locale)) : rows);
       }),
+      findFirst: vi.fn(async ({ where }: { where: { id: string; whatsAppAccountId: string } }) =>
+        structuredClone(packs.find(pack => pack.id === where.id && pack.whatsAppAccountId === where.whatsAppAccountId) ?? null)),
       update: vi.fn(async ({ where, data }: {
         where: { id: string; whatsAppAccountId?: string; updatedAt?: Date };
         data: Partial<{
@@ -474,7 +528,9 @@ function createI18nDb(): PrismaClient {
           (where.whatsAppAccountId === undefined || pack.whatsAppAccountId === where.whatsAppAccountId) &&
           (where.updatedAt === undefined || pack.updatedAt.getTime() === where.updatedAt.getTime()));
         if (!existing) {
-          throw new Error(`Missing or changed language pack ${where.id}`);
+          throw new Prisma.PrismaClientKnownRequestError(`Missing or changed language pack ${where.id}`, {
+            code: 'P2025', clientVersion: 'test'
+          });
         }
         Object.assign(existing, data);
         existing.updatedAt = new Date(existing.updatedAt.getTime() + 1);
