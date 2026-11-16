@@ -52,7 +52,7 @@ ARG WABP_SOURCE_COMMIT
 ARG WABP_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${WABP_SOURCE_COMMIT} de.topomare.source.tree=${WABP_SOURCE_TREE}
 COPY src /app/src
-COPY docker-compose.yml docker-compose.production.yml docker-compose.topomare-mfa.yml /app/
+COPY docker-compose.yml docker-compose.production.yml docker-compose.topomare-mfa.yml .env.docker.example /app/
 COPY ops/release/image_manifest.py /app/ops/release/image_manifest.py
 COPY docs/docker.md /app/docs/docker.md
 COPY README.md /app/README.md
