@@ -80,6 +80,7 @@ export type FlowPromptExpirationResult =
   | { status: 'missing'; flowPromptId: string };
 
 export interface FlowPromptLock {
+  commandConversationId?: string | undefined;
   assistantWorkflow?: AssistantFlowOwner | undefined;
   flowPromptId: string;
   purpose: string;
