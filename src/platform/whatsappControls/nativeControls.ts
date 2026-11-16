@@ -262,13 +262,13 @@ const CONTROL_INPUTS: NativeControlInput[] = [
   }),
   control('community.members.add', 'Member growth', 'Invite/add members', 'Invite or add members to this community.', 'Community Members', 90, ['community'], 'community_admin', 'members', WID_ARRAY_SCHEMA, WID_TAGS_UI, {
     runtimeActionId: 'native.community.members.add',
+    dangerous: true,
     requiredCapabilities: ['canAddMembers'],
     memberOptionRules: memberOptionRules('known-non-participants'),
     unsupportedReason: 'Community-level member add uses the same verified participant transport as group add.'
   }),
   control('community.inviteLink.reset', 'Member growth', 'Reset community invite link', 'Revoke/reset the current community invite link.', 'Community Members', 100, ['community'], 'community_admin', 'action', { type: 'object', properties: {} }, { widget: 'action' }, {
     runtimeActionId: 'native.community.inviteLink.reset',
-    privateProbeId: 'group.invite.reset',
     requiredCapabilities: ['canManageInvite'],
     dangerous: true
   }),
@@ -342,9 +342,8 @@ const CONTROL_INPUTS: NativeControlInput[] = [
   }),
   control('community.generalChat.joinApproval', 'General chat', 'General-chat join approval', 'Turn general-chat approval for new members on or off.', 'General Chat', 200, ['general_chat'], 'community_admin', 'toggle', BOOLEAN_SCHEMA, TOGGLE_UI, {
     runtimeActionId: 'native.group.joinApproval.set',
-    privateProbeId: 'group.property.set',
     requiredCapabilities: ['canApproveMembers'],
-    currentValuePaths: ['raw.membershipApprovalMode']
+    currentValuePaths: ['raw.joinApprovalRequired', 'raw.membershipApprovalMode']
   }),
 
   control('group.subject', 'Group identity', 'Group name/subject', 'Set or edit the group visible name.', 'Group Identity', 300, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'text', STRING_SCHEMA, TEXTAREA_UI, {
@@ -361,6 +360,7 @@ const CONTROL_INPUTS: NativeControlInput[] = [
   }),
   control('group.members.add', 'Group membership', 'Add members', 'Add contacts, phone numbers, or WIDs to the group.', 'Group Members', 330, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'members', WID_ARRAY_SCHEMA, WID_TAGS_UI, {
     runtimeActionId: 'native.group.members.add',
+    dangerous: true,
     requiredCapabilities: ['canAddMembers'],
     memberOptionRules: memberOptionRules('known-non-participants')
   }),
@@ -376,18 +376,17 @@ const CONTROL_INPUTS: NativeControlInput[] = [
   }),
   control('group.inviteLink.reset', 'Invites', 'Reset/revoke invite link', 'Invalidate the previous invite link and create a new one.', 'Invites', 360, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'action', { type: 'object', properties: {} }, { widget: 'action' }, {
     runtimeActionId: 'native.group.inviteLink.reset',
-    privateProbeId: 'group.invite.reset',
     requiredCapabilities: ['canManageInvite'],
     dangerous: true
   }),
   control('group.joinApproval', 'Join control', 'Approve new members', 'Require admins to approve people requesting to join.', 'Join Control', 370, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'toggle', BOOLEAN_SCHEMA, TOGGLE_UI, {
     runtimeActionId: 'native.group.joinApproval.set',
-    privateProbeId: 'group.property.set',
     requiredCapabilities: ['canApproveMembers'],
-    currentValuePaths: ['raw.membershipApprovalMode']
+    currentValuePaths: ['raw.joinApprovalRequired', 'raw.membershipApprovalMode']
   }),
   control('group.messageHistoryOnAdd', 'Join control', 'Add members with history', 'Add members and send recent message history to newly added participants.', 'Join Control', 380, ['group', 'community_child', 'general_chat'], 'group_admin', 'members', ADD_WITH_HISTORY_SCHEMA, { widget: 'builder' }, {
     runtimeActionId: 'native.group.members.addWithHistory',
+    dangerous: true,
     privateProbeId: 'group.historyBundle.send',
     requiredCapabilities: ['canAddMembers'],
     memberOptionRules: memberOptionRules('known-non-participants', 'participantWids'),
@@ -402,7 +401,7 @@ const CONTROL_INPUTS: NativeControlInput[] = [
   ]), {
     runtimeActionId: 'native.group.infoEditPermission.set',
     requiredCapabilities: ['canChangeInfo'],
-    currentValuePaths: ['raw.restrict']
+    currentValuePaths: ['raw.isLocked', 'raw.restrict']
   }),
   control('group.sendMessagesPermission', 'Permissions', 'Send messages', 'Choose whether all members or only admins can send messages.', 'Permissions', 400, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'enum', enumSchema([
     ['all_members', 'All members'],
@@ -412,7 +411,7 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     ['admins_only', 'Only admins']
   ]), {
     runtimeActionId: 'native.group.sendMessagesPermission.set',
-    currentValuePaths: ['raw.announce']
+    currentValuePaths: ['raw.isAnnounce', 'raw.announce']
   }),
   control('group.memberAddPermission', 'Permissions', 'Add other members / send invite links', 'Choose whether members can add people and create/share invite links.', 'Permissions', 410, ['group', 'community_child', 'general_chat'], 'group_admin', 'enum', enumSchema([
     ['all_members', 'All members'],
@@ -449,8 +448,7 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     ['90d', '90 days']
   ]), {
     runtimeActionId: 'native.group.disappearingMessages.set',
-    privateProbeId: 'group.property.set',
-    currentValuePaths: ['raw.ephemeralDuration']
+    currentValuePaths: ['raw.disappearingTimer', 'raw.ephemeralDuration']
   }),
   control('group.keepMessagesPermission', 'Message retention', 'Keep messages permission', 'Choose who can keep messages in disappearing-message chats.', 'Retention & Privacy', 450, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'enum', enumSchema([
     ['all_members', 'All members'],

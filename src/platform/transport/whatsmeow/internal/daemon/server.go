@@ -1965,12 +1965,22 @@ func (s *Server) handleGroupParticipants(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
+	info, err := communityParticipantInfo(r.Context(), client, info)
+	if err != nil {
+		writeProviderError(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, groupParticipants(r.Context(), client, info))
 }
 
 func (s *Server) handleGroupParticipantSnapshot(w http.ResponseWriter, r *http.Request) {
 	info, client, ok := s.groupInfoResponse(w, r)
 	if !ok {
+		return
+	}
+	info, err := communityParticipantInfo(r.Context(), client, info)
+	if err != nil {
+		writeProviderError(w, err)
 		return
 	}
 	botWID := strings.TrimSpace(s.currentBotWid())
@@ -2196,11 +2206,14 @@ func (s *Server) handleCreateCommunity(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, rpc.CreatedCommunity{
-		ChatID:      info.JID.String(),
-		Title:       info.Name,
-		Description: request.Description,
-	})
+	created := rpc.CreatedCommunity{ChatID: info.JID.String(), Title: info.Name, Description: request.Description}
+	if announcement, readErr := communityAnnouncementGroup(r.Context(), client, info.JID); readErr == nil {
+		created.AnnouncementGroupChatID = announcement.JID.String()
+	} else {
+		// Preserve a successful creation if optional discovery is temporarily unavailable.
+		client.Log.Warnf("Created community announcements discovery failed: %v", readErr)
+	}
+	writeJSON(w, http.StatusOK, created)
 }
 
 func (s *Server) handleAddParticipant(w http.ResponseWriter, r *http.Request) {
@@ -5870,6 +5883,14 @@ func (s *Server) handleParticipantChange(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if action == whatsmeow.ParticipantChangeAdd {
+		target, readErr := participantAddTarget(r.Context(), client, chat)
+		if readErr != nil {
+			writeProviderError(w, readErr)
+			return
+		}
+		chat = target
+	}
 	var participants []types.GroupParticipant
 	if action == whatsmeow.ParticipantChangeAdd && request.AutoSendInviteV4 {
 		if _, _, err := nativeGroupMutationPacingDurations(request.NativeMutationPacing); err != nil {
@@ -7139,6 +7160,7 @@ func groupMetadataSnapshot(info *types.GroupInfo) rpc.GroupMetadataSnapshot {
 	raw := map[string]any{
 		"jid":                  info.JID.String(),
 		"name":                 info.Name,
+		"description":          info.Topic,
 		"participantCount":     len(info.Participants),
 		"addressingMode":       string(info.AddressingMode),
 		"isAnnounce":           info.IsAnnounce,
