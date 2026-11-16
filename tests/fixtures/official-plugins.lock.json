@@ -42,8 +42,8 @@
       "pluginId": "official.community-subgroups",
       "directory": "community-subgroups",
       "repository": "https://github.com/Batestinha/wabp-plugin-community-subgroups.git",
-      "commit": "fa4f9d8206e78759ebc79b405d644dcb89ae7186",
-      "tree": "7eef699b3ce6292d2d1c6640120a2d208966091e",
+      "commit": "ee7570a6035321877e022da595af63d6007afa12",
+      "tree": "0ffa76db9661dcc7b4dc4c70cd0c5820ff784cbe",
       "version": "0.2.0",
       "packageLockSha256": "e31c24dfeb40e6af4bd0f2fe7b73bbe313dffa23324acbb7d9bc9e9600a01f50",
       "buildFromSource": true
