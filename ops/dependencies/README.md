@@ -29,15 +29,25 @@ they never pair a live account or send WhatsApp messages.
 
 ## Updates
 
-`renovate.json` enables upstream Baileys update PRs, including release candidates,
-with a seven-day release age. Other dependencies are left for the wider Topomare
-policy. This configuration requires Renovate to be installed/authorized for the
-repository; committing the file alone does not start a bot.
+`.github/dependabot.yml` enables weekly update PRs for npm, Go modules, Docker
+base images, and GitHub Actions with a seven-day cooldown. Baileys and
+patch-package receive separate PRs; other compatible npm changes are grouped.
+The current Baileys release candidate remains an upstream npm dependency.
+First-party contract archives and the patched whatsmeow module stay under
+their existing release/provenance process. They are not registry dependencies.
+
+Dependabot is GitHub's built-in updater and runs when this configuration reaches
+the default branch. Its update jobs do not consume billed Actions minutes;
+ordinary PR qualification workflows remain subject to the account's CI limits.
+The active development and deployment branch is `main`.
 
 The dependency qualification workflow applies patches, verifies their behavior,
-typechecks WABP, and exercises the Baileys adapter tests. Automerge is disabled.
-Make this workflow a required check before enabling unattended merges, and use
-the existing guarded release path for production activation.
+typechecks WABP, and exercises the Baileys adapter tests. No automerge or
+automatic deployment is enabled. Review successful qualification before merge
+and use the existing guarded release path for production activation. Private
+repository branch protection is unavailable on the account's current plan;
+there is no claim that GitHub enforces a required check. Do not enable unattended
+merges until that enforcement and a working CI runner are commissioned.
 
 When a new upstream version changes patched code, review and refresh the patch
 against that version. A version-label warning from patch-package is not evidence
