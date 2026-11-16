@@ -1,4 +1,8 @@
 import { Buffer } from 'node:buffer';
+import { randomUUID } from 'node:crypto';
+import type { AcceptedCommand } from './commandRouter';
+import { HELP_NAVIGATION_PROMPT_PURPOSE } from '../flows/promptLifecyclePolicy';
+export { HELP_NAVIGATION_PROMPT_PURPOSE } from '../flows/promptLifecyclePolicy';
 import { PollSelectionRule } from '@prisma/client';
 import { z } from 'zod';
 import type { FlowEngine, FlowPromptLock, FlowPromptPromptInput } from '../flows/flowEngine';
@@ -15,12 +19,13 @@ import type { ParsedCommand } from './commandParser';
 import { parseCommand } from './commandParser';
 import type { HelpNavigationPage } from './helpRenderer';
 
-export const HELP_NAVIGATION_PROMPT_PURPOSE = 'core.help.navigation';
 const HELP_NAVIGATION_SUBJECT_TYPE = 'HelpNavigation';
 const HELP_NAVIGATION_TIMEOUT_MS = 10 * 60_000;
 
 const helpNavigationSubjectSchema = z.object({
   version: z.literal(2),
+  navigationId: z.string().optional(),
+  turnId: z.string().optional(),
   runtimeBindingId: z.string().min(1),
   chatId: z.string().min(1),
   context: z.enum(['private', 'group']),
@@ -52,11 +57,10 @@ export class HelpNavigationPrompt {
   private readonly subjectType: string;
   private readonly reconciliationTimers = new Map<string, Set<ReturnType<typeof setTimeout>>>();
   private readonly lockDispatches = new Map<string, Promise<boolean>>();
-  private readonly subjectLockDispatches = new Map<string, {
-    flowPromptId: string;
-    dispatch: Promise<boolean>;
-  }>();
-  private readonly supersededFlowPromptIds = new Set<string>();
+  // Help is always delivered to the actor's private conversation. Scope, locale,
+  // aliases and the original group are context, not separate navigation sessions.
+  private readonly currentTurns = new Map<string, string>();
+  private readonly messageTurns = new WeakMap<NormalizedMessage, string>();
 
   constructor(
     private readonly flowEngine: FlowEngine,
@@ -69,16 +73,69 @@ export class HelpNavigationPrompt {
       subjectType: HELP_NAVIGATION_SUBJECT_TYPE,
       reconciliation: 'local'
     });
-    // A help menu must never trap the chat: a typed command runs, the menu stays open until it expires or /cancel.
+    // Typed commands pass through; the router retires help only once a command is accepted.
     this.flowEngine.registerPromptHandler(HELP_NAVIGATION_PROMPT_PURPOSE, (lock, transport) =>
       this.handlePromptLock(lock, transport), { commandsPassThrough: true }
     );
   }
 
+  async acceptCommand(input: Pick<AcceptedCommand, 'message' | 'actor'>): Promise<boolean> {
+    const identityId = input.actor.identityAddress?.identityId;
+    if (!identityId) return true;
+    const parentId = navigationParentFlowPromptId(input.message.id);
+    if (parentId) {
+      // A late vote/retry must not revive a durably retired menu, including after restart.
+      const previousTurn = this.currentTurns.get(identityId);
+      const lock = await this.flowEngine.getLockedPromptLock(parentId);
+      const subject = decodeSubject(lock?.subjectId);
+      const turn = subject?.turnId ?? parentId; // Legacy menus remain resumable after an upgrade.
+      if (!lock || lock.purpose !== HELP_NAVIGATION_PROMPT_PURPOSE || lock.subjectType !== this.subjectType
+        || subject?.actorIdentityId !== identityId || this.currentTurns.get(identityId) !== previousTurn
+        || (previousTurn && previousTurn !== turn)) return false;
+      this.currentTurns.set(identityId, turn);
+      this.messageTurns.set(input.message, turn);
+      return true;
+    }
+    const turn = randomUUID();
+    this.currentTurns.set(identityId, turn);
+    this.messageTurns.set(input.message, turn);
+    const prompts = await this.flowEngine.listActiveStandalonePrompts({
+      purpose: HELP_NAVIGATION_PROMPT_PURPOSE, subjectType: this.subjectType, identityId
+    });
+    if (this.currentTurns.get(identityId) === turn) {
+      await this.cancelIds(prompts.map(prompt => prompt.id));
+    }
+    return true;
+  }
+
+  private async cancelIds(ids: string[]): Promise<void> {
+    await this.flowEngine.cancelStandalonePromptIds({
+      purpose: HELP_NAVIGATION_PROMPT_PURPOSE, subjectType: this.subjectType, ids
+    });
+    for (const id of ids) {
+      this.clearLocalReconciliation(id);
+    }
+  }
+
   async start(input: HelpNavigationPromptStartInput): Promise<void> {
     const actorAddress = requireStableIdentityAddress(input.actor);
+    if (!this.messageTurns.has(input.message) && !await this.acceptCommand(input)) return;
+    const turn = this.messageTurns.get(input.message);
+    const isCurrent = () => this.currentTurns.get(actorAddress.identityId) === turn;
+    if (!isCurrent()) return;
+    const parentId = navigationParentFlowPromptId(input.message.id);
+    if (parentId) {
+      const active = await this.flowEngine.listActiveStandalonePrompts({
+        purpose: HELP_NAVIGATION_PROMPT_PURPOSE, subjectType: this.subjectType, identityId: actorAddress.identityId
+      });
+      // A previous attempt may have delivered the next page before its parent
+      // lock was acknowledged. Preserve that page and finish the parent retry.
+      if (!isCurrent() || active.some(prompt => prompt.id !== parentId)) return;
+    }
     const subject = helpNavigationSubjectSchema.parse({
       version: 2,
+      navigationId: randomUUID(),
+      turnId: turn,
       runtimeBindingId: this.runtimeBindingId,
       chatId: input.message.chatId,
       context: input.message.context,
@@ -91,32 +148,6 @@ export class HelpNavigationPrompt {
       commandFailedText: input.t('core.router.commandFailed')
     });
     const subjectId = encodeSubject(subject);
-    const continuationFlowPromptId = navigationParentFlowPromptId(input.message.id);
-    if (
-      continuationFlowPromptId &&
-      this.supersededFlowPromptIds.has(continuationFlowPromptId)
-    ) {
-      return;
-    }
-    const pendingDispatch = continuationFlowPromptId
-      ? undefined
-      : this.subjectLockDispatches.get(subjectId);
-    if (pendingDispatch) {
-      this.supersededFlowPromptIds.add(pendingDispatch.flowPromptId);
-    }
-    await this.flowEngine.cancelPromptBySubject({
-      purpose: HELP_NAVIGATION_PROMPT_PURPOSE,
-      subjectId,
-      ...(continuationFlowPromptId ? {} : { includeLocked: true })
-    });
-    if (pendingDispatch) {
-      await pendingDispatch.dispatch.catch(() => undefined);
-      await this.flowEngine.cancelPromptBySubject({
-        purpose: HELP_NAVIGATION_PROMPT_PURPOSE,
-        subjectId,
-        includeLocked: true
-      });
-    }
     const recipientWid = actorAddress.deliveryChatId;
     const promptInput: FlowPromptPromptInput = {
       purpose: HELP_NAVIGATION_PROMPT_PURPOSE,
@@ -135,6 +166,7 @@ export class HelpNavigationPrompt {
       announceLock: false,
       scheduleReconciliation: false,
       expiresAt: new Date(Date.now() + HELP_NAVIGATION_TIMEOUT_MS),
+      expirationNoticeText: false,
       t: input.t
     };
     let prompt;
@@ -148,10 +180,17 @@ export class HelpNavigationPrompt {
         purpose: HELP_NAVIGATION_PROMPT_PURPOSE,
         subjectId
       });
+      if (!isCurrent()) return;
       prompt = await this.flowEngine.promptChoice({
         ...promptInput,
         presentation: 'text'
       });
+    }
+    // Delivery may have overlapped another accepted command. Cancel this exact
+    // prompt, never the newer navigation or a confirmation created by that command.
+    if (!isCurrent()) {
+      await this.cancelIds([prompt.flowPromptId]);
+      return;
     }
     if (prompt.hasPollMessages) {
       this.scheduleLocalReconciliation(prompt.flowPromptId);
@@ -208,22 +247,12 @@ export class HelpNavigationPrompt {
     }
     const dispatch = this.dispatchOwnedPromptLock(lock, transport);
     this.lockDispatches.set(lock.flowPromptId, dispatch);
-    if (lock.subjectId) {
-      this.subjectLockDispatches.set(lock.subjectId, {
-        flowPromptId: lock.flowPromptId,
-        dispatch
-      });
-    }
     try {
       return await dispatch;
     } finally {
       if (this.lockDispatches.get(lock.flowPromptId) === dispatch) {
         this.lockDispatches.delete(lock.flowPromptId);
       }
-      if (lock.subjectId && this.subjectLockDispatches.get(lock.subjectId)?.dispatch === dispatch) {
-        this.subjectLockDispatches.delete(lock.subjectId);
-      }
-      this.supersededFlowPromptIds.delete(lock.flowPromptId);
     }
   }
 
@@ -231,6 +260,8 @@ export class HelpNavigationPrompt {
     lock: FlowPromptLock,
     transport: Parameters<FlowEngine['dispatchPromptLock']>[1]
   ): Promise<boolean> {
+    const subjectIdentityId = decodeSubject(lock.subjectId)?.actorIdentityId;
+    const turn = subjectIdentityId ? this.currentTurns.get(subjectIdentityId) : undefined;
     try {
       const persistedLock = await this.flowEngine.getLockedPromptLock(lock.flowPromptId);
       if (!persistedLock) {
@@ -268,8 +299,20 @@ export class HelpNavigationPrompt {
         return true;
       }
 
+      if (this.currentTurns.get(subject.actorIdentityId) !== turn
+        || !await this.flowEngine.getLockedPromptLock(lock.flowPromptId)) {
+        await this.flowEngine.acknowledgePromptLock(lock.flowPromptId);
+        this.clearLocalReconciliation(lock.flowPromptId);
+        return true;
+      }
+      const message = navigationMessage(lock.flowPromptId, subject, actorAddress, command.rawBody);
+      if (!await this.acceptCommand({ message, actor })) {
+        await this.flowEngine.acknowledgePromptLock(lock.flowPromptId);
+        this.clearLocalReconciliation(lock.flowPromptId);
+        return true;
+      }
       await this.execute({
-        message: navigationMessage(lock.flowPromptId, subject, actorAddress, command.rawBody),
+        message,
         actor,
         command,
         ...(subject.privateManagedTargetId

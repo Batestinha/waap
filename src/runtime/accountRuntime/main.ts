@@ -1087,6 +1087,7 @@ async function main(): Promise<void> {
     (identityId) => identityAddresses.resolveStableIdentityById(identityId)
   );
   const assistantTools: AssistantTool[] = [];
+  router.onAccepted((input) => helpNavigationPrompt.acceptCommand(input));
   pluginEventDispatcher = new PluginEventDispatcher({
     contactCapabilitiesFor: plugin => createPluginContactCapabilities({
       db: prisma, accountId: config.WHATSAPP_ACCOUNT_ID, manifest: plugin.manifest,
