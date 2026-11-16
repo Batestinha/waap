@@ -50,6 +50,26 @@ function participantEvidence(
 }
 
 describe('BaileysAdapter', () => {
+  it.each([
+    ['lid', '219606660714619@lid'],
+    ['pn', '351111111111@c.us']
+  ])('includes the %s group sender in an event send receipt', async (addressingMode, expectedSender) => {
+    const module = fakeBaileysModule([{ connection: 'open' }], {
+      socketUser: { id: '351111111111:1@s.whatsapp.net', lid: '219606660714619:1@lid' },
+      groupMetadata: { id: 'fixture@g.us', addressingMode, participants: [] }
+    });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, { importBaileys: async () => module });
+    await adapter.start({});
+    try {
+      const socket = module.makeWASocket.mock.results[0]!.value as Record<string, unknown>;
+      socket.sendMessage = vi.fn(async () => ({ key: { fromMe: true, remoteJid: 'fixture@g.us', id: 'EVENT' } }));
+      const result = await adapter.sendScheduledEvent('fixture@g.us', { title: 'Fixture event', startsAt: new Date('2026-11-17T12:00:00Z'), timezone: 'UTC' });
+      expect(result?.messageId).toBe(`true_fixture@g.us_EVENT_${expectedSender}`);
+    } finally {
+      await adapter.stop();
+    }
+  });
+
   it('fails closed for historical poll vote readback', async () => {
     const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
       importBaileys: vi.fn()
