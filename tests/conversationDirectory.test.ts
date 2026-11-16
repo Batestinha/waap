@@ -3,6 +3,24 @@ import { conversationDirectory, conversationMatchesFilter, type ConversationEntr
 const entry = (id: string, extra: Partial<ConversationEntry> = {}): ConversationEntry => ({ id, title: id, kind: 'personal', messageCount: 0, lastMessageAt: null, searchText: id, ...extra });
 
 describe('operator conversation directory', () => {
+  it('joins persisted phone and LID addresses without inferring identities from names', () => {
+    const rows = conversationDirectory([
+      [entry('123@lid', { messageCount: 2, lastMessageAt: '2026-11-16T12:00:00Z' })],
+      [entry('123@lid', { title: 'Ana', aliases: ['123@lid', '351900000001@s.whatsapp.net', '351900000001@c.us'] }),
+        entry('351900000002@s.whatsapp.net', { title: 'Ana' })],
+      [entry('351900000001@s.whatsapp.net')]
+    ]);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ id: '123@lid', title: 'Ana', messageCount: 2 });
+    expect(rows[0]?.aliases).toContain('351900000001@s.whatsapp.net');
+    expect(rows[1]?.id).toBe('351900000002@s.whatsapp.net');
+  });
+
+  it('does not merge conflicting correlations or group addresses', () => {
+    const rows = conversationDirectory([[entry('one@lid', { aliases: ['shared@c.us', 'group@g.us'] }),
+      entry('two@lid', { aliases: ['shared@c.us'] }), entry('shared@c.us'), entry('group@g.us')]]);
+    expect(rows).toHaveLength(4);
+  });
   it('keeps archived history when contacts and group metadata supply names', () => {
     expect(conversationDirectory([
       [entry('person', { messageCount: 25, lastMessageAt: '2026-11-06T20:00:00Z' })],

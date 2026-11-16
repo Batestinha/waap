@@ -3050,7 +3050,7 @@ export class ChatArchiveService {
   }
 
   private async resolveSearchChatIds(input: ChatArchiveSearchInput): Promise<SearchChatIdFilter> {
-    const requestedChatIds = uniqueStrings(input.chatIds ?? []);
+    let requestedChatIds = uniqueStrings(input.chatIds ?? []);
     const scopeIds = uniqueStrings([
       ...(input.scopeId ? [input.scopeId] : []),
       ...(input.scopeIds ?? [])
@@ -3058,6 +3058,12 @@ export class ChatArchiveService {
     if (scopeIds.length === 0) {
       if (requestedChatIds.length === 0) {
         return input.chatIds === undefined ? { kind: 'all' } : { kind: 'none' };
+      }
+      const privateIds = requestedChatIds.filter(id => /@(c\.us|s\.whatsapp\.net|lid)$/.test(id));
+      if (privateIds.length) {
+        const matches = await this.identityAddresses.resolvePersistedStableIdentities(privateIds);
+        requestedChatIds = uniqueStrings([...requestedChatIds, ...matches.flatMap(match =>
+          match.resolution.aliases.filter(id => /@(c\.us|s\.whatsapp\.net|lid)$/.test(id)))]);
       }
       const chatIds = input.includeCommunityRootGroups === true
         ? requestedChatIds

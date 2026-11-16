@@ -13,6 +13,8 @@ export interface ConversationEntry {
   /** The operator chose to ignore this group; it only shows under the Hidden filter. */
   hidden?: boolean | undefined;
   searchText: string;
+  /** Correlations supplied by the persisted identity authority, never inferred from labels. */
+  aliases?: string[] | undefined;
 }
 
 /** A chat title for people: WhatsApp addresses become phone numbers or a plain placeholder. */
@@ -38,11 +40,24 @@ export function conversationMatchesFilter(entry: ConversationEntry, filter: stri
 
 /** Merge physical chats by address. A subgroup remains a chat, never a new scope. */
 export function conversationDirectory(sources: ReadonlyArray<ReadonlyArray<ConversationEntry>>): ConversationEntry[] {
+  const addresses = new Map<string, string>();
+  const conflicts = new Set<string>();
+  for (const source of sources) for (const entry of source) {
+    if (entry.id.endsWith('@g.us')) continue;
+    for (const alias of entry.aliases ?? []) {
+      if (alias.endsWith('@g.us')) continue;
+      const previous = addresses.get(alias);
+      if (previous && previous !== entry.id) conflicts.add(alias);
+      else addresses.set(alias, entry.id);
+    }
+  }
   const found = new Map<string, ConversationEntry>();
   for (const source of sources) for (const candidate of source) {
     // Retained discovery rows can contain private addresses. Their WhatsApp
     // address, rather than an old registry category, determines the chat kind.
-    const item = { ...candidate, kind: candidate.id.endsWith('@g.us') ? candidate.kind === 'community' ? 'community' as const : 'group' as const : 'personal' as const };
+    const id = candidate.id.endsWith('@g.us') || conflicts.has(candidate.id) ? candidate.id : addresses.get(candidate.id) ?? candidate.id;
+    const item = { ...candidate, id, title: candidate.title === candidate.id ? id : candidate.title,
+      kind: candidate.id.endsWith('@g.us') ? candidate.kind === 'community' ? 'community' as const : 'group' as const : 'personal' as const };
     const previous = found.get(item.id);
     found.set(item.id, previous ? {
       ...previous, ...item,
