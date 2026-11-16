@@ -60,7 +60,8 @@ describe('plugin package manifest', () => {
   it('reports core compatibility from the package manifest', () => {
     expect(isPackageCompatibleWithCore(packageManifest({ coreApiRange: '^0.4.0' }))).toBe(true);
     expect(isPackageCompatibleWithCore(packageManifest({ coreApiRange: '^0.3.0' }))).toBe(false);
-    expect(isPackageCompatibleWithCore(packageManifest({ coreApiRange: '^0.3.12' }))).toBe(true);
+    expect(isPackageCompatibleWithCore(packageManifest({ coreApiRange: '^0.4.1' }))).toBe(false);
+    expect(isPackageCompatibleWithCore(packageManifest({ coreApiRange: '>=0.3.12 <0.5.0' }))).toBe(true);
     expect(isPackageCompatibleWithCore(packageManifest({ coreApiRange: '^0.2.0' }))).toBe(false);
     expect(isPackageCompatibleWithCore(packageManifest({ coreApiRange: '^2.0.0' }))).toBe(false);
   });

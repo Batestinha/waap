@@ -824,19 +824,32 @@ describe('official.poll-assistant command durability and authorization', () => {
     const close = requiredRoute(harness, 'poll:close');
 
     const choices = await close(commandContext(CREATOR_ID));
-    expect(choices.text).toContain('Question poll-north:poll-north');
-    expect(choices.text).toContain('Question poll-south:poll-south');
+    expect(choices).toEqual({ handled: true });
+    expect(harness.flowEngine.promptChoice).toHaveBeenLastCalledWith(expect.objectContaining({
+      purpose: 'official.poll-assistant.close.select.v1',
+      eligibleVoterIdentityIds: [CREATOR_ID],
+      options: expect.arrayContaining([
+        { id: 'poll-north', label: 'Question poll-north' },
+        { id: 'poll-south', label: 'Question poll-south' }
+      ])
+    }));
 
     const confirmation = await close(commandContext(CREATOR_ID, ['Question', 'poll-north']));
-    expect(confirmation.text).toContain('Question poll-north');
-    expect(confirmation.text).toContain('/poll close poll-north --confirm');
+    expect(confirmation).toEqual({ handled: true });
+    expect(harness.flowEngine.promptChoice).toHaveBeenLastCalledWith(expect.objectContaining({
+      purpose: 'official.poll-assistant.close.confirm.v1',
+      eligibleVoterIdentityIds: [CREATOR_ID],
+      options: [expect.objectContaining({ id: 'confirm' }), expect.objectContaining({ id: 'cancel' })]
+    }));
+    expect(JSON.parse(harness.flowEngine.promptChoice.mock.calls.at(-1)![0].subjectId)).toMatchObject({ pollId: 'poll-north' });
 
     await expect(close(commandContext(CREATOR_ID, ['poll-north', '--confirm'])))
       .resolves.toMatchObject({ text: 'actor:official.poll-assistant.close.queued' });
     expect(getPollAggregate(database.db, 'poll-north')?.rounds[0]?.closesAt).toBe(CREATED_AT);
 
     const singleCandidate = await close(commandContext(CREATOR_ID));
-    expect(singleCandidate.text).toContain('/poll close poll-south --confirm');
+    expect(singleCandidate).toEqual({ handled: true });
+    expect(JSON.parse(harness.flowEngine.promptChoice.mock.calls.at(-1)![0].subjectId)).toMatchObject({ pollId: 'poll-south' });
 
     createOpenStoredPoll(database.db, 'poll-manager-stale', 'identity-other');
     harness.explainPermission
@@ -1187,6 +1200,7 @@ interface CommandHarness {
   snapshot?: FlowSessionSnapshot | undefined;
   flowEngine: {
     registerDefinitionResolver: ReturnType<typeof vi.fn>;
+    promptChoice: ReturnType<typeof vi.fn>;
     inspectIdentityFlowStart: ReturnType<typeof vi.fn>;
     startFlowForIdentity: ReturnType<typeof vi.fn>;
     getPromptLockDecision: ReturnType<typeof vi.fn>;
@@ -1265,6 +1279,7 @@ function commandHarness(registry?: PluginDatabaseRegistry): CommandHarness {
   };
   const flowEngine = {
     register: vi.fn(),
+    promptChoice: vi.fn().mockResolvedValue({ flowPromptId: 'close-prompt', messageIds: ['close-question'] }),
     registerDefinitionResolver: vi.fn(),
     registerPromptHandler: vi.fn((purpose: string, handler: (
       lock: ReturnType<typeof completionLock>,
