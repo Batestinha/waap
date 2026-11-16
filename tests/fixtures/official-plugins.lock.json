@@ -62,8 +62,8 @@
       "pluginId": "official.piwigo-gallery",
       "directory": "piwigo-gallery",
       "repository": "https://github.com/Batestinha/wabp-plugin-piwigo-gallery.git",
-      "commit": "1b48672a311c45f5c3883106512fe57a574e50fd",
-      "tree": "c8d496041119355faf76e85caa5b1afaba243620",
+      "commit": "c5b81fb73bbc6c5d82b0c6780f3ab77203a0ebfc",
+      "tree": "9bdd1c41502ece0afe599c5e23f8df4dcf4001b4",
       "version": "0.19.0",
       "packageLockSha256": "7491be811bbc992205784f118e8b092cc48e8d17cbc3b02200814cc90a484a4d",
       "buildFromSource": true

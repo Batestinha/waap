@@ -482,10 +482,7 @@ describe('official.community-events command flow startup', () => {
       actor: testActor('118000720031768@lid', actorAliases, actorIdentityId)
     });
 
-    expect(result.response).toMatchObject({
-      kind: 'text',
-      text: eventsManifest.defaultMessages['official.community-events.startedPrivate']
-    });
+    expect(result.response).toEqual({ kind: 'none' });
     expect(flowEngine.startFlow).toHaveBeenCalledWith(expect.objectContaining({
       scopeId: 'scope-1',
       actorIdentityId,
@@ -498,13 +495,10 @@ describe('official.community-events command flow startup', () => {
       }),
       definition: expect.objectContaining({
         initialStepId: 'event-span'
-      }),
-      privateDeliveryFallback: {
-        chatId: 'group@g.us',
-        mentionedWids: ['351900000001@c.us'],
-        quotedMessageId: 'msg-1'
-      }
+      })
     }));
+    expect(flowEngine.startFlow.mock.calls[0]?.[0].privateDeliveryFallback).toBeUndefined();
+    expect(result.commandConversation?.policy).toEqual({ kind: 'guided', conversationAudience: 'requester', resultAudience: 'requester' });
     expect(dataStore.values()[0]).toMatchObject({
       flowSessionId: 'flow-session-1',
       chatId: '118000720031768@lid',
@@ -634,7 +628,7 @@ describe('official.community-events command flow startup', () => {
     }
   });
 
-  it('acknowledges group fallback when private event setup cannot be delivered', async () => {
+  it('does not request or announce a legacy group fallback for personal event setup', async () => {
     const router = new CommandRouter({
       authorize: vi.fn().mockResolvedValue({
         allowed: true,
@@ -700,10 +694,8 @@ describe('official.community-events command flow startup', () => {
       actor: testActor('creator@c.us')
     });
 
-    expect(result.response).toMatchObject({
-      kind: 'text',
-      text: eventsManifest.defaultMessages['official.community-events.startedInGroupFallback']
-    });
+    expect(result.response).toEqual({ kind: 'none' });
+    expect(flowEngine.startFlow.mock.calls[0]?.[0].privateDeliveryFallback).toBeUndefined();
     expect(dataStore.values()[0]).toMatchObject({
       flowSessionId: 'flow-session-1',
       chatId: 'creator@c.us'
@@ -821,10 +813,7 @@ describe('official.community-events command flow startup', () => {
           transport: new MockTransportAdapter(),
           actor: testActor('creator@lid', ['creator@lid', 'creator@c.us'])
         });
-        expect(result.response).toMatchObject({
-          kind: 'text',
-          text: eventsManifest.defaultMessages['official.community-events.startedPrivate']
-        });
+        expect(result.response).toEqual({ kind: 'none' });
 
         const startInput = flowEngine.startFlow.mock.calls[0]?.[0];
         const definition = startInput.definition;
@@ -2752,10 +2741,7 @@ describe('official.community-events command flow startup', () => {
           context: 'group'
         });
 
-        expect(result.response).toMatchObject({
-          kind: 'text',
-          text: eventsManifest.defaultMessages['official.community-events.update.startedPrivate']
-        });
+        expect(result.response).toEqual({ kind: 'none' });
         expect(harness.pluginContext.explainPermission).not.toHaveBeenCalled();
         expect(harness.dataStore.values()[0]).toMatchObject({
           actorWid: 'creator@c.us',
@@ -2792,10 +2778,7 @@ describe('official.community-events command flow startup', () => {
           context: 'group'
         });
 
-        expect(result.response).toMatchObject({
-          kind: 'text',
-          text: eventsManifest.defaultMessages['official.community-events.update.startedPrivate']
-        });
+        expect(result.response).toEqual({ kind: 'none' });
         const definition = harness.flowEngine.startFlow.mock.calls[0]?.[0].definition;
         const confirmStep = Object.values(definition.steps as Record<string, { id: string; prompt: string }>)
           .find((step) => step.id.startsWith('confirm-'));
@@ -3686,11 +3669,7 @@ describe('official.community-events command flow startup', () => {
           eligibleVoterIdentityIds: ['identity-creator']
         });
         expect(promptInput).not.toHaveProperty('presentation');
-        expect(promptInput.privateDeliveryFallback).toEqual({
-          chatId: 'event-group@g.us',
-          mentionedWids: ['creator@c.us'],
-          quotedMessageId: 'msg-1'
-        });
+        expect(promptInput.privateDeliveryFallback).toBeUndefined();
         expect(await ephemeralStore.get(`event-location-selection:${promptInput.subjectId}`)).toMatchObject({
           kind: 'update',
           eventId,
@@ -3917,11 +3896,7 @@ describe('official.community-events command flow startup', () => {
         expect(promptInput.question).toContain('Enter a more specific search');
         expect(promptInput.question).toContain('does not change the name or location shown in the event');
         expect(promptInput).not.toHaveProperty('presentation');
-        expect(promptInput.privateDeliveryFallback).toEqual({
-          chatId: 'event-group@g.us',
-          mentionedWids: ['creator@c.us'],
-          quotedMessageId: 'msg-1'
-        });
+        expect(promptInput.privateDeliveryFallback).toBeUndefined();
         expect(await harness.ephemeralStore.get(`event-location-selection:${promptInput.subjectId}`)).toMatchObject({
           kind: 'update',
           eventId,
@@ -4497,12 +4472,9 @@ describe('official.community-events command flow startup', () => {
           origin: {
             chatId: 'creator@lid',
             context: 'private'
-          },
-          privateDeliveryFallback: {
-            chatId: 'group@g.us',
-            mentionedWids: ['creator@c.us']
           }
         }));
+        expect(harness.flowEngine.startFlow.mock.calls[0]?.[0].privateDeliveryFallback).toBeUndefined();
         expect(harness.dataStore.values()).toContainEqual(expect.objectContaining({
           eventId: 'evt-f8c47111'
         }));
@@ -5379,10 +5351,7 @@ async function createCreationHarness(
       transport: new MockTransportAdapter(),
       actor: testActor('creator@lid', ['creator@lid', 'creator@c.us'])
     });
-    expect(result.response).toMatchObject({
-      kind: 'text',
-      text: eventsManifest.defaultMessages['official.community-events.startedPrivate']
-    });
+    expect(result.response).toEqual({ kind: 'none' });
 
     const startInput = flowEngine.startFlow.mock.calls[0]?.[0];
     const definition = startInput.definition;
@@ -5433,11 +5402,7 @@ async function createCreationHarness(
       eligibleVoterIdentityIds: ['identity-creator']
     });
     expect(promptInput).not.toHaveProperty('presentation');
-    expect(promptInput.privateDeliveryFallback).toEqual({
-      chatId: 'group@g.us',
-      mentionedWids: ['creator@c.us'],
-      quotedMessageId: 'msg-1'
-    });
+    expect(promptInput.privateDeliveryFallback).toBeUndefined();
     return { promptInput };
   };
 
@@ -5642,10 +5607,7 @@ async function startTitleUpdateToLocationPrompt(
   });
   expect(started).toMatchObject({
     handled: true,
-    response: {
-      kind: 'text',
-      text: eventsManifest.defaultMessages['official.community-events.update.startedPrivate']
-    }
+    response: { kind: 'none' }
   });
 
   const startInput = harness.flowEngine.startFlow.mock.calls.at(-1)?.[0];

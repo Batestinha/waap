@@ -539,13 +539,10 @@ describe('Piwigo gallery scoped contract', () => {
       context: 'group'
     }, ['118000720031768@lid', '351900000001@c.us']);
 
-    expect(result.response).toMatchObject({
-      kind: 'text',
-      text: translatePiwigoMessage('official.piwigo-gallery.uploadStartedPrivate', { target: 'Target group' })
-    });
+    expect(result.response).toEqual({ kind: 'none' });
     expect(getDraft(galleryDb, 'scope-1', 'flow-1')).toMatchObject({
       chatId: 'group@g.us',
-      collectionChatId: 'group@g.us',
+      collectionChatId: '118000720031768@lid',
       groupId: 'group-1',
       groupWid: 'group@g.us',
       actorWid: '351900000001@c.us',
@@ -564,11 +561,6 @@ describe('Piwigo gallery scoped contract', () => {
       }),
       onSessionCreated: expect.any(Function),
       onSessionStartFailed: expect.any(Function),
-      privateDeliveryFallback: {
-        chatId: 'group@g.us',
-        mentionedWids: ['351900000001@c.us'],
-        quotedMessageId: 'msg-1'
-      },
       originMessage: expect.objectContaining({
         chatId: 'group@g.us',
         senderWid: '118000720031768@lid',
@@ -576,6 +568,7 @@ describe('Piwigo gallery scoped contract', () => {
       })
     }));
     expect(startFlow).toHaveBeenCalledOnce();
+    expect(startFlow.mock.calls[0]?.[0].privateDeliveryFallback).toBeUndefined();
     expect(serviceCall).toHaveBeenCalledWith(expect.objectContaining({
       serviceId: 'official.community-events.album-source.v1',
       method: 'listCandidates',
@@ -824,7 +817,7 @@ describe('Piwigo gallery scoped contract', () => {
     })]);
   });
 
-  it('finalizes a private collection with /gallery upload without requiring a physical group target', async () => {
+  it.each(['private', 'group'] as const)('finalizes a private collection from a %s command and keeps the receipt private', async (invocationContext) => {
     const privateChatId = '351900000001@c.us';
     createBatch(galleryDb, privateUploadBatch({
       id: 'batch-private-upload',
@@ -841,7 +834,8 @@ describe('Piwigo gallery scoped contract', () => {
     const enqueuePluginJob = vi.fn(async () => undefined);
     const explainPermission = vi.fn(async () => ({ allowed: true, reasons: [] }));
     const router = new CommandRouter(
-      { authorize: vi.fn(async () => ({ allowed: true })) } as never,
+      { authorize: vi.fn(async () => ({ allowed: true, ...(invocationContext === 'group'
+        ? { scopeId: 'scope-1', groupId: 'group-1', groupWid: 'group@g.us', managementMode: 'MANAGE' } : {}) })) } as never,
       undefined,
       false,
       new I18nService()
@@ -852,10 +846,10 @@ describe('Piwigo gallery scoped contract', () => {
     }));
 
     const result = await routePiwigoCommand(router, '/gallery upload', {
-      chatId: privateChatId,
+      chatId: invocationContext === 'group' ? 'group@g.us' : privateChatId,
       senderWid: privateChatId,
       authorWid: privateChatId,
-      context: 'private'
+      context: invocationContext
     }, ['118000720031768@lid', privateChatId]);
 
     expect(result.response).toBeUndefined();
@@ -865,7 +859,7 @@ describe('Piwigo gallery scoped contract', () => {
       groupWid: 'group@g.us',
       deadlineGeneration: 2
     });
-    expect(explainPermission).toHaveBeenCalledWith(expect.objectContaining({
+    if (invocationContext === 'private') expect(explainPermission).toHaveBeenCalledWith(expect.objectContaining({
       actorIdentityId: TEST_ACTOR_IDENTITY_ID,
       scopeId: 'scope-1',
       groupId: 'group-1',
@@ -891,6 +885,10 @@ describe('Piwigo gallery scoped contract', () => {
         abortBatchOnFailure: true
       })
     ]);
+    if (invocationContext === 'group') {
+      expect(result.pluginActions?.[0]).not.toHaveProperty('quotedMessageId');
+      expect(result.commandConversation).toMatchObject({ originChatId: 'group@g.us', requesterChatId: privateChatId });
+    }
     expect(enqueuePluginJob).not.toHaveBeenCalled();
 
     const repeated = await routePiwigoCommand(router, '/gallery upload', {

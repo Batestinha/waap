@@ -362,7 +362,7 @@ describe('official.poll-assistant command durability and authorization', () => {
     const response = await requiredRoute(harness, 'poll:*')(commandContext(CREATOR_ID));
     expect(response).toEqual({
       handled: true,
-      text: 'actor:official.poll-assistant.startedPrivate'
+      response: { kind: 'none' }
     });
     expect(harness.flowEngine.startFlowForIdentity).toHaveBeenCalledOnce();
     const recipe = harness.recipe()!;
