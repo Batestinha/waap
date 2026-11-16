@@ -37,7 +37,6 @@ integration('command conversation PostgreSQL concurrency and recovery', () => {
   });
 
   it('reserves only two group questions under competing workers and preserves decisions after restart', async () => {
-    await first.ensure(context);
     const keys = Array.from({ length: 8 }, (_, index) => `question-${index}`);
     const destinations = await Promise.all(keys.map((key, index) => (index % 2 ? first : second).question(context, key)));
     expect(destinations.filter(chat => chat === context.originChatId)).toHaveLength(2);

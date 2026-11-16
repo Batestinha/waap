@@ -43,7 +43,11 @@ export class CommandConversationService {
       originMessageId: context.originMessageId ?? null, targetGroupWid: context.targetGroupWid ?? null,
       requesterChatId: context.requesterChatId, requesterMentionWid: context.requesterMentionWid ?? null,
       policyJson: context.policy
-    } });
+    } }).catch(async error => {
+      // An empty-update Prisma upsert may use read/create; concurrent first prompts can race.
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error;
+      return this.db.commandConversation.findUniqueOrThrow({ where: { id: context.id } });
+    });
     if (row.runtimeBindingId !== context.runtimeBindingId || row.actorIdentityId !== context.actorIdentityId
       || row.originChatId !== context.originChatId) throw new Error('Command conversation ownership conflict.');
   }
