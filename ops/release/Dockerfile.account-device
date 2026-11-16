@@ -36,7 +36,8 @@ COPY src src
 COPY tests tests
 COPY tsconfig.json tsconfig.build.json vitest.config.ts ./
 RUN NODE_OPTIONS=--max-old-space-size=3072 node node_modules/typescript/bin/tsc -p tsconfig.build.json
-RUN NODE_OPTIONS=--max-old-space-size=2048 node node_modules/vitest/vitest.mjs run --maxWorkers=1 --minWorkers=1 tests/operatorConsoleWhatsAppLinkService.test.ts tests/wa/whatsmeowRpcAdapter.test.ts
+COPY --from=whatsmeow-daemon /out/wabp-whatsmeow-daemon /tmp/qualified-whatsmeow-daemon
+RUN NODE_ENV=test DATABASE_URL=postgresql://test:test@127.0.0.1:1/test REDIS_URL=redis://127.0.0.1:1 SECRET_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef NODE_OPTIONS=--max-old-space-size=2048 node node_modules/vitest/vitest.mjs run --maxWorkers=1 --minWorkers=1 tests/operatorConsoleWhatsAppLinkService.test.ts tests/wa/whatsmeowRpcAdapter.test.ts
 
 FROM ${WABP_BASE_IMAGE} AS app
 ARG WABP_SOURCE_COMMIT
