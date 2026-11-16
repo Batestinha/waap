@@ -1,7 +1,7 @@
 import { createHash as favoriteStickerHash } from 'node:crypto';
 import { operatorGroupControls,operatorGroupJoinSchema } from '../../platform/operatorConsole/whatsappOperations';
 import { matchesOperatorMessageEcho } from '../../platform/outbox/operatorMessageEcho';
-import { operatorChatIdSchema, chatOperationSchema, contactOperationSchema, operatorContactControls, operatorChatControlsForStatus, operatorAttachmentControls, operatorGroupCapabilities } from '../../platform/operatorConsole/whatsappOperations';
+import { operatorChatIdSchema, chatOperationSchema, contactOperationSchema, operatorContactControls, operatorChatControlsForStatus, operatorAttachmentControls, operatorGroupCapabilities, operateOperatorChat } from '../../platform/operatorConsole/whatsappOperations';
 import type { ChatOperation } from '../../../packages/plugin-sdk/src/operator-whatsapp';
 import { configuredRegistrationScopes } from '../../platform/integrations/topomareBrowserRegistration/scopes';
 import { pluginCancellationSummary } from './pluginCancellationResults';
@@ -3582,8 +3582,7 @@ function createRuntimeAdminActions(input: {
               return input.transport.deleteMessage(operation.messageId);
             }
           }
-          if(!input.transport.operateChat) throw new Error('This conversation operation requires a linked WhatsApp Web feature provider.');
-          return input.transport.operateChat(chatId,operation as ChatOperation);
+          return operateOperatorChat(input.transport,chatId,operation as ChatOperation);
         }
 
         case 'community.subgroupLink.probe':

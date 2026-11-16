@@ -70,6 +70,7 @@ var supportedMethods = []string{
 	"sendStickerPack",
 	"sendDocument",
 	"deleteMessage",
+	"deleteChat",
 	"markMessageRead",
 	"editMessage",
 	"pinMessage",
@@ -253,6 +254,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/messages/{messageId}/media-file", s.handleDownloadMediaFile)
 	mux.HandleFunc("GET /v1/contacts/{jid}/picture", s.handleProfilePicture)
 	mux.HandleFunc("POST /v1/chats/history-sync", s.handleSyncChatHistory)
+	mux.HandleFunc("POST /v1/chats/delete", s.handleDeleteChat)
 	mux.HandleFunc("GET /v1/chats/{jid}/messages", s.handleChatMessages)
 	mux.HandleFunc("GET /v1/chats/{jid}/archive-history", s.handleChatHistoryForArchive)
 	mux.HandleFunc("GET /v1/object-state/pending", s.handlePendingObjectStateUpdates)

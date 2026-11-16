@@ -121,6 +121,8 @@ One provider-specific visibility limit remains: the upstream Baileys generic `gr
 
 For repeatable real-phone linking tests over ADB, use the [phone UI test driver](docs/phone-ui-testing.md). It verifies the selected phone and WhatsApp account before entering the linked-device flow and supports private pairing-code input from the browser test context.
 
+The operator console deletes account-local WhatsApp conversations through whatsmeow's native app-state operation. It works without a linked Web secondary, including after a group has been dismantled. Deletion uses a fixed message cutoff, preserves WABP archive data, and does not retry through another provider after an uncertain response. Retained archive data has its own explicit delete action.
+
 The operator console also includes a plain `https://web.whatsapp.com` browser surface under WhatsApp > WhatsApp Web. It is separate from the bot transport stack and starts Chromium lazily only when the page or optional floating overlay requests it. The floating overlay is enabled by default and can be set to view-only, interactive, or locked mode from that page. Messages sent through this browser are ordinary WhatsApp Web actions and bypass bot plugin governance, bot rate limits, and command auditing.
 
 Production allows up to 2 GiB RAM and 2 CPU cores for the console backend and this Chromium browser, with up to 512 MiB additional swap. Size the enclosing host service budget for the console plus the bot, PostgreSQL, and Redis; a smaller parent limit still constrains the browser. Browser crashes clear the displayed frame and report a failed session. Close and reopen the page or overlay to retry with the saved WhatsApp profile.

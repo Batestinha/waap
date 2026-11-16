@@ -173,7 +173,7 @@ const BAILEYS_PLATFORM_METHODS: MethodMatcher = {
 const WEB_PLATFORM_METHODS: MethodMatcher = {
   'Contact.block':['operateContact'], 'Contact.unblock':['operateContact'], 'Contact.getAbout':['operateContact'], 'Contact.getCommonGroups':['operateContact'],
   'Chat.archive':['operateChat'], 'Chat.unarchive':['operateChat'], 'Chat.pin':['operateChat'], 'Chat.unpin':['operateChat'], 'Chat.mute':['operateChat'], 'Chat.unmute':['operateChat'],
-  'Chat.clearMessages':['operateChat'], 'Chat.delete':['operateChat'], 'Chat.sendSeen':['operateChat'], 'Chat.markUnread':['operateChat'], 'Chat.changeLabels':['operateChat'], 'Chat.getPinnedMessages':['operateChat'],
+  'Chat.clearMessages':['operateChat'], 'Chat.delete':['deleteChat'], 'Chat.sendSeen':['operateChat'], 'Chat.markUnread':['operateChat'], 'Chat.changeLabels':['operateChat'], 'Chat.getPinnedMessages':['operateChat'],
   'Message.react':['operateChat'], 'Message.forward':['operateChat'], 'Message.star':['operateChat'], 'Message.unstar':['operateChat'], 'Message.getInfo':['operateChat'], 'Message.getReactions':['operateChat'], 'Message.vote':['operateChat'],
   requestPairingCode: ['requestPairingCode'],
   logout: ['unpair'],

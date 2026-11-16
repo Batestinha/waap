@@ -1673,8 +1673,9 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     await this.postOk('/v1/groups/leave', { chatId }, 'leaveGroup');
   }
 
-  deleteChat(_chatId: string): Promise<boolean> {
-    return this.unsupported('deleteChat');
+  async deleteChat(chatId: string): Promise<boolean> {
+    await this.postOk('/v1/chats/delete', { chatId }, 'deleteChat');
+    return true;
   }
 
   sendScheduledEvent(_chatId: string, _event: ScheduledEventInput): Promise<OutboundSendResult | null> {

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { GroupCapabilities, TransportAdapter, TransportStatusSnapshot } from '../transport/transportTypes';
+import type { ChatOperation, GroupCapabilities, TransportAdapter, TransportStatusSnapshot } from '../transport/transportTypes';
 import { isTransportGroupNotFoundError } from '../transport/transportErrors';
 
 // A deactivated group can still have a local WhatsApp chat to clear or delete.
@@ -18,6 +18,12 @@ export async function operatorGroupCapabilities(transport: Pick<TransportAdapter
       canSetDescription: false
     };
   }
+}
+
+export async function operateOperatorChat(transport: Pick<TransportAdapter, 'deleteChat' | 'operateChat'>, chatId: string, operation: ChatOperation): Promise<unknown> {
+  if (operation.kind === 'delete') return { completed: await transport.deleteChat(chatId) };
+  if (!transport.operateChat) throw new Error('This conversation operation requires a linked WhatsApp Web feature provider.');
+  return transport.operateChat(chatId, operation);
 }
 
 export const operatorChatIdSchema = z.string().trim().regex(/^[^\s@]+@(s\.whatsapp\.net|c\.us|lid|g\.us)$/);
@@ -85,7 +91,7 @@ export const operatorChatControls = [
   ...[['archive','Archive on WhatsApp'],['unarchive','Unarchive on WhatsApp'],['pin','Pin conversation'],['unpin','Unpin conversation'],['read','Mark read'],['unread','Mark unread'],['mute','Mute conversation'],['unmute','Unmute conversation'],['pinned-messages','Pinned messages']].map(([id,label]) => action(id!,label!,'Apply to this conversation in WhatsApp.')),
   {...action('labels','Conversation labels','Set WhatsApp Business label IDs.',{labelIds:{type:'array',items:string,label:'Labels'}}),requiredAccountFeature:'chatLabels',unavailableReason:'Requires a connected WhatsApp Business account.'},
   action('clear','Clear WhatsApp messages','Clear messages from this account’s WhatsApp conversation. Retained WABP archive data is managed separately.',{},true),
-  action('delete','Delete WhatsApp conversation','Delete this account’s WhatsApp conversation. This does not dismantle a group or purge the WABP archive.',{},true),
+  {...action('delete','Delete WhatsApp conversation','Delete this account’s WhatsApp conversation. This does not dismantle a group or purge the WABP archive.',{},true),providerMethod:'deleteChat'},
   ...[['react','React to message'],['forward','Forward message'],['star','Star message'],['unstar','Unstar message'],['info','Delivery information'],['reactions','Message reactions'],['delete-local','Delete message for this account'],['vote','Vote in poll'],['edit','Edit sent message'],['pin-message','Pin message'],['unpin-message','Unpin message'],['delete-everyone','Delete message for everyone'],['favorite-sticker','Favorite sticker'],['unfavorite-sticker','Remove favorite sticker']].map(([id,label]) => ({...action(`message:${id}`,label!,'Select a message from this conversation.',{messageId:{...string,label:'Message',required:true},...(id === 'edit' ? {text:{...string,label:'New text',required:true}} : {}),...(id === 'pin-message' ? {durationSeconds:{type:'number',label:'Pin duration in seconds',required:true}} : {}),...(id === 'react' ? {emoji:{...string,label:'Reaction'}} : {}),...(id === 'forward' ? {destinationChatId:{...string,label:'Destination chat',required:true}} : {}),...(id === 'vote' ? {options:{type:'array',items:string,label:'Poll choices'}} : {})},id === 'delete-local' || id === 'delete-everyone'),providerMethod:id === 'pin-message' ? 'pinMessage' : id === 'unpin-message' ? 'unpinMessage' : id === 'delete-everyone' ? 'deleteMessage' : id === 'edit' ? 'editMessage' : id === 'favorite-sticker' || id === 'unfavorite-sticker' ? 'setFavoriteStickers' : 'operateChat',operation:{kind:'message',action:id}}))
 ];
 
