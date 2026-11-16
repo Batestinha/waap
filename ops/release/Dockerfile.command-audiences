@@ -1,0 +1,36 @@
+# Reuse a qualified image with the identical dependency lock and native binaries.
+ARG WABP_BASE_IMAGE
+FROM ${WABP_BASE_IMAGE} AS compiler
+USER 0:0
+WORKDIR /app
+RUN cp package-lock.json /tmp/wabp-command-audiences-base-lock.json
+COPY package.json package-lock.json tsconfig.json tsconfig.build.json ./
+RUN cmp package-lock.json /tmp/wabp-command-audiences-base-lock.json \
+    && rm /tmp/wabp-command-audiences-base-lock.json
+COPY src src
+COPY packages packages
+COPY prisma prisma
+COPY language-packs language-packs
+COPY scripts scripts
+COPY docs docs
+RUN npm run prisma:generate \
+    && npm run plugin-sdk:build \
+    && NODE_OPTIONS=--max-old-space-size=3072 ./node_modules/.bin/tsc -p tsconfig.build.json \
+    && rm -rf /app/.cache \
+    && node scripts/check-plugin-bundle.mjs --image
+
+FROM ${WABP_BASE_IMAGE}
+ARG WABP_SOURCE_COMMIT
+ARG WABP_SOURCE_TREE
+ARG WABP_RECIPE_SHA256
+LABEL org.opencontainers.image.revision=${WABP_SOURCE_COMMIT} de.topomare.source.tree=${WABP_SOURCE_TREE} de.topomare.build.recipe-sha256=${WABP_RECIPE_SHA256}
+COPY --from=compiler --chown=62003:62003 /app/dist /app/dist
+COPY --from=compiler --chown=62003 /app/src /app/src
+COPY --from=compiler --chown=62003 /app/packages /app/packages
+COPY --from=compiler --chown=62003 /app/prisma /app/prisma
+COPY --from=compiler --chown=62003 /app/node_modules/.prisma /app/node_modules/.prisma
+COPY --from=compiler --chown=62003 /app/language-packs /app/language-packs
+COPY --from=compiler --chown=62003 /app/scripts /app/scripts
+COPY --from=compiler --chown=62003 /app/docs /app/docs
+COPY --chown=62003:62003 package.json package-lock.json tsconfig.json tsconfig.build.json /app/
+COPY --chown=62003:62003 ops/release/Dockerfile.command-audiences /app/ops/release/Dockerfile.command-audiences
