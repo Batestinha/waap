@@ -26,9 +26,14 @@
       "path": "patches/0003-sticker-pack-upload-with-media-key.patch",
       "sha256": "707d95d082843734fca032d6379b4d2a81a2d69db1ac83c6705efbcd38996d45",
       "reason": "Add MediaStickerPackThumbnail and UploadWithMediaKey in a new file so a sticker pack thumbnail can be encrypted with the pack media key; no upstream file changes."
+    },
+    {
+      "path": "patches/0004-contact-username-bootstrap.patch",
+      "sha256": "28368f6764cda47329d7252b2eb0a529a34882e68a43673ee6b3aa355e27d97f",
+      "reason": "Correct the v15 latest-schema marker and allow both legacy and partially upgraded v14 native contact stores to migrate without losing contact data."
     }
   ],
-  "vendoredTreeSha256": "8305ad72c2c7dfda03ff8b97e4bea802033eb82f6351618cb8755b4fd4fd34c1",
+  "vendoredTreeSha256": "a9e166787b57df56681061ed0180ad835b1fc3de4d90e8cad9765e65f8c74c99",
   "license": {
     "path": "LICENSE",
     "sha256": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85"
