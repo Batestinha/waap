@@ -109,6 +109,7 @@ import {
   isTransportProviderUnavailableError,
   TransportDeliveryError,
   TransportGroupNotFoundError,
+  TransportGroupNotMemberError,
   TransportProviderUnavailableError,
   TransportRateLimitError,
   TransportIngressClosedError,
@@ -1834,7 +1835,8 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   private async waitForDaemon(): Promise<void> {
-    const deadline = Date.now() + 5000;
+    // Bootstrap may spend up to eight seconds refreshing the WhatsApp version.
+    const deadline = Date.now() + 15000;
     while (Date.now() < deadline) {
       if (await this.isDaemonHealthy()) {
         return;
@@ -2285,6 +2287,9 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
           : `Whatsmeow daemon request ${method} ${path} failed with HTTP ${response.status}.`;
         if (isRpcErrorResponse(parsed) && parsed.code === 'group_not_found') {
           throw new TransportGroupNotFoundError(message);
+        }
+        if (isRpcErrorResponse(parsed) && parsed.code === 'group_not_member') {
+          throw new TransportGroupNotMemberError(message);
         }
         if (isRpcErrorResponse(parsed) && parsed.code === 'rate_overlimit') {
           throw new TransportRateLimitError({

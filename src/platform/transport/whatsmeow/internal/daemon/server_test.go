@@ -1098,6 +1098,28 @@ func TestWriteGroupInfoErrorKeepsUnknownErrorsInternal(t *testing.T) {
 	}
 }
 
+func TestWriteGroupInfoErrorMapsOnlyTypedMembershipDenial(t *testing.T) {
+	for _, test := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{errors.Join(errors.New("group lookup failed"), whatsmeow.ErrNotInGroup), http.StatusForbidden, "group_not_member"},
+		{errors.New("forbidden"), http.StatusInternalServerError, ""},
+		{whatsmeow.ErrIQForbidden, http.StatusInternalServerError, ""},
+	} {
+		recorder := httptest.NewRecorder()
+		writeGroupInfoError(recorder, test.err)
+		var response rpc.ErrorResponse
+		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+			t.Fatal(err)
+		}
+		if recorder.Code != test.status || response.Code != test.code {
+			t.Fatalf("%v: status=%d code=%q", test.err, recorder.Code, response.Code)
+		}
+	}
+}
+
 func TestJIDAliasStringsIncludeNonDeviceForms(t *testing.T) {
 	jid, err := types.ParseJID("351920121402:25@s.whatsapp.net")
 	if err != nil {
