@@ -28,7 +28,8 @@ export function useMessageMenu(props:{runtimeBindingId:string;entries:Conversati
     };
     return {text:data.text,actions:data.actions.map(action=>({...action,run:()=>{
       if(action.id==='reply' || action.id==='reply-private'){
-        const target=action.id==='reply-private'?data.message.sender:chatId;if(!target)return;
+        const requestedTarget=action.id==='reply-private'?data.message.sender:chatId;if(!requestedTarget)return;
+        const target=props.entries.find(entry=>entry.id===requestedTarget||entry.aliases?.includes(requestedTarget))?.id??requestedTarget;
         props.reply({messageId:data.message.providerMessageId,sourceChatId:chatId,targetChatId:target,author:data.message.senderName,text:data.text});props.open(target,action.id==='reply-private'?data.message.senderName:undefined);return;
       }
       if(action.id==='message-user'){if(data.message.sender)props.open(data.message.sender,data.message.senderName);return;}
