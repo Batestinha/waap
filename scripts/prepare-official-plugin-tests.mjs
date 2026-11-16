@@ -54,7 +54,8 @@ for (const plugin of lock.plugins) {
 }
 assert.match(lock.registry.commit, /^[a-f0-9]{40}$/u);
 assert.equal(lock.registry.url, `https://raw.githubusercontent.com/Batestinha/wabs/${lock.registry.commit}/index.json`);
-const index = path.join(destination, 'index.json');
+// Keep the pinned registry distinct from development-only source-built candidates.
+const index = path.join(destination, lock.plugins.some(plugin => plugin.buildFromSource) ? 'registry-source.json' : 'index.json');
 let bytes;
 try { bytes = await readFile(index); } catch { /* First preparation. */ }
 if (!bytes || hash(bytes) !== lock.registry.sha256) {

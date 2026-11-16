@@ -17,9 +17,9 @@ function harness(
     waIdentity: { findUnique: vi.fn(async () => ({ id: 'identity', wid: '111@c.us', aliases: [{ wid: 'own@lid' }] })) },
     scope: { findMany: vi.fn(async () => [{ id: 'scope', name: 'Community' }]) },
     waChatArchiveScopeLink: { findMany: vi.fn(async () => access.windows ?? [{ chatId: 'retired@g.us', validFrom: null, validUntil: new Date('2026-09-01T00:00:00Z') }]) },
-    groupRegistry: { findMany: vi.fn(async () => access.groups ?? []) },
+    groupRegistry: { findMany: vi.fn(async (_input: unknown) => access.groups ?? []) },
     waChat: { findMany: vi.fn(async () => [] as Array<Record<string, unknown>>), findFirst: vi.fn(async () => ({ id: 'retired', chatId: 'retired@g.us', context: 'GROUP', displayName: 'Old chat', group: null })) },
-    waMessageSearchDocument: { findFirst: vi.fn(async () => null), findMany: vi.fn(async (_input: unknown) => []), count: vi.fn(async (_input: unknown) => 0), groupBy: vi.fn(async () => []) },
+    waMessageSearchDocument: { findFirst: vi.fn(async (_input: unknown) => null), findMany: vi.fn(async (_input: unknown) => []), count: vi.fn(async (_input: unknown) => 0), groupBy: vi.fn(async () => []) },
     sensitiveMessageSuppression: { findMany: vi.fn(async () => []) },
     waMessageMedia: { findFirst: vi.fn(async () => null), findMany: vi.fn(async () => []) }
   };

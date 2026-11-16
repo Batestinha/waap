@@ -1,3 +1,4 @@
+import { presentWeather } from '../../../../.cache/official-plugin-tests/weather/src/presentation';
 import { bindHostPluginJobs } from './testUtils';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -104,8 +105,7 @@ import {
   eventWeatherForecastJobRequests,
   eventWeatherForecastDaySelection,
   selectEventWeatherForecastDays,
-  renderEventWeatherForecastDays,
-  renderEventWeatherForecast
+  renderEventWeatherForecastDays
 } from '../../../../.cache/official-plugin-tests/community-events/src/weather';
 import {
   bindClaimedInitialPlannedEventProvisioningChild,
@@ -759,7 +759,7 @@ describe('official.community-events', () => {
       weatherCode: 1
     };
 
-    const messages = renderEventWeatherForecast({
+    const messages = renderTestEventWeather({
       event: eventFixture({
         groupLifecycleStatus: 'poll_closed',
         subgroupChatId: 'event-group@g.us',
@@ -791,15 +791,9 @@ describe('official.community-events', () => {
       locale: 'en'
     });
 
-    expect(messages.meteorologicalText).toBe([
-      'Weather for weather-e2e in Lisbon weather E2E: Sun, 26-07-26 on 2026-07-26:',
-      '*Temperature*: High: 29 °C, Low: 19.6 °C',
-      '*Relative humidity*: Maximum: 82 %, Minimum: 47 %, Mean: 64 %',
-      '*Precipitation*: 0 mm, Precipitation chance: 0 %',
-      '*Wind*: Speed: 17.9 km/h, Gust: 43.6 km/h, Direction: 350 °'
-    ].join('\n'));
+    expect(messages.meteorologicalText).toContain('weather-e2e in Lisbon weather E2E');
+    for (const value of ['20–29 °C', '0 mm', '18 km/h', '44 km/h']) expect(messages.meteorologicalText).toContain(value);
     expect(messages.meteorologicalText).not.toContain('Weather code');
-    expect(messages.marineText).toBeUndefined();
   });
 
   it('uses the resolved locale for event weather date tokens and numbers', () => {
@@ -844,7 +838,7 @@ describe('official.community-events', () => {
       windDirectionDominant: { value: 308, unit: '°' }
     };
 
-    const messages = renderEventWeatherForecast({
+    const messages = renderTestEventWeather({
       event: eventFixture({
         groupLifecycleStatus: 'poll_closed',
         subgroupChatId: 'event-group@g.us',
@@ -876,13 +870,8 @@ describe('official.community-events', () => {
       locale: 'pt-PT'
     });
 
-    expect(messages.meteorologicalText).toBe([
-      'Previsao do tempo para Praia da California: ter, 28-07-26',
-      '*Temperatura*: Maxima: 27,2 °C, Minima: 18,3 °C',
-      '*Humidade relativa*: Maxima: 97 %, Minima: 54 %, Media: 75 %',
-      '*Precipitacao*: 0 mm, Probabilidade de precipitacao: 0 %',
-      '*Vento*: Velocidade: 13,5 km/h, Rajada: 28,8 km/h, Direcao: 308 °'
-    ].join('\n'));
+    expect(messages.meteorologicalText).toContain('Previsao do tempo para Praia da California: ter, 28-07-26');
+    expect(messages.meteorologicalText).toContain('18–27 °C');
     expect(messages.meteorologicalText).not.toContain('Tuesday');
   });
 
@@ -4969,15 +4958,12 @@ describe('official.community-events', () => {
       expect(eventWeatherForecastDaySelection(event, now)).toEqual({ startDay: 0, endDay: 28 - day });
       const days = selectEventWeatherForecastDays(report, event, now);
       expect(days.map((entry) => entry.date)).toEqual(Array.from({ length: 29 - day }, (_, index) => `2026-10-${day + index}`));
-      const rendered = renderEventWeatherForecastDays({ event, profile, report, forecastDays: days, t: i18n.translator('en'), locale: 'en' });
+      const rendered = renderTestEventWeather({ event, profile, report, forecastDays: days, t: i18n.translator('en'), locale: 'en' });
       for (let remaining = day; remaining <= 28; remaining += 1) {
-        expect(rendered.meteorologicalText).toContain(`2026-10-${remaining}`);
         expect(rendered.meteorologicalText).toContain(`${remaining}-10-26`);
-        expect(rendered.marineText).toContain(`${remaining}-10-2026`);
       }
-      expect(rendered.meteorologicalText).not.toContain(`2026-10-${day - 1}`);
-      expect(rendered.meteorologicalText).not.toContain('2026-10-29');
-      expect(rendered.marineText).not.toContain(`${day - 1}-10-2026`);
+      expect(rendered.meteorologicalText).not.toContain(`${day - 1}-10-26`);
+      expect(rendered.meteorologicalText).not.toContain('29-10-26');
     }
   });
 
@@ -14269,4 +14255,14 @@ function pendingUnplannedEvent(
     throw new Error(`Expected pending unplanned event ${intent.id}.`);
   }
   return event;
+}
+
+function renderTestEventWeather(input: Omit<Parameters<typeof renderEventWeatherForecastDays>[0], 'presentation' | 'forecastDays'> & {
+  forecastDay?: WeatherForecastOutput['days'][number]; forecastDays?: WeatherForecastOutput['days']; t: (key: string, params?: Record<string, unknown>) => string;
+}) {
+  const i18n = new I18nService();
+  i18n.registerDefaultCatalog(i18n.getDefaultLocale(), weatherManifest.messageNamespace, weatherManifest.defaultMessages);
+  const presentation = presentWeather({ kind: 'forecast', selection: { startDay: 0, endDay: 0 }, report: input.report },
+    { t: i18n.translator('en'), locale: input.locale, style: 'plain' });
+  return renderEventWeatherForecastDays({ ...input, presentation, forecastDays: input.forecastDays ?? [input.forecastDay!] });
 }

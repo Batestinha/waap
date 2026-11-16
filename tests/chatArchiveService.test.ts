@@ -11,7 +11,7 @@ import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
 describe('ChatArchiveService', () => {
   it('projects bounded chat previews with readable identities and safe mention text', async () => {
-    const findMany = vi.fn(async () => [{ id: 'last', chatId: 'group@g.us', timestamp: new Date('2026-11-06T18:42:00Z'),
+    const findMany = vi.fn(async (_input: unknown) => [{ id: 'last', chatId: 'group@g.us', timestamp: new Date('2026-11-06T18:42:00Z'),
       authorWid: '111@c.us', fromMe: false, bodyText: 'Hello @222\n' + '🙂'.repeat(170), messageType: 'chat',
       mentions: [{ mentionedWid: '222@c.us', token: '@222', startOffset: 6, length: 4 }] }]);
     const identityAddresses = new IdentityAddressTestDouble([{ wid: '111@c.us', displayName: 'Ana' }, { wid: '222@c.us', displayName: 'Diogo' }]);
@@ -30,7 +30,7 @@ describe('ChatArchiveService', () => {
 
   it('loads cached group and private thumbnails through persisted aliases without downloading', async () => {
     const read = vi.fn(async () => Buffer.from('photo'));
-    const findMany = vi.fn(async () => [{ wid: '111@c.us', mimeType: 'image/jpeg', storageKey: 'private-photo' }, { wid: 'group@g.us', mimeType: 'image/png', storageKey: 'group-photo' }]);
+    const findMany = vi.fn(async (_input: unknown) => [{ wid: '111@c.us', mimeType: 'image/jpeg', storageKey: 'private-photo' }, { wid: 'group@g.us', mimeType: 'image/png', storageKey: 'group-photo' }]);
     const service = new ChatArchiveService({ waArchiveAvatar: { findMany } } as never, 'test', { runtimeBindingId: 'runtime',
       identityAddresses: new IdentityAddressTestDouble([{ wid: '111@c.us', aliases: ['111@c.us', '111@lid'] }]),
       mediaStore: { read, write: vi.fn(), delete: vi.fn() } });

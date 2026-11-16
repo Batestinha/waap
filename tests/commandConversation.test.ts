@@ -19,8 +19,8 @@ const t = () => 'Continue in PM';
 
 describe('command interaction policy', () => {
   it('requires invocation and interaction declarations on plugin commands', () => {
-    expect(() => validatePluginCommandMetadata({ pluginId: 'test.plugin', plane: 'group_operation' })).toThrow();
-    expect(() => validatePluginCommandMetadata({ pluginId: 'test.plugin', plane: 'group_operation', invocation: 'either', interactionPolicy: policy })).not.toThrow();
+    expect(() => validatePluginCommandMetadata({ pluginId: 'test.plugin', plane: 'group_operation', mutation: 'none' })).toThrow();
+    expect(() => validatePluginCommandMetadata({ pluginId: 'test.plugin', plane: 'group_operation', mutation: 'none', invocation: 'either', interactionPolicy: policy })).not.toThrow();
   });
 
   it('spends at most two group rounds across child flows, retries and service restarts', async () => {

@@ -502,7 +502,7 @@ function flowEngineStub() {
   const promptChoice = vi.fn(async (input: any) => {
     const id = `help-prompt-${++nextId}`;
     activePrompts.set(id, input);
-    return { flowPromptId: id, messageIds: [`message-${id}`] };
+    return { flowPromptId: id, messageIds: [`message-${id}`], hasPollMessages: false, deliveryCompletedNow: true };
   });
   const persistedLocks = new Map<string, FlowPromptLock>();
   const cancelPromptBySubject = vi.fn(async (input: {

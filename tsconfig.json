@@ -5,7 +5,8 @@
     "moduleResolution": "Node",
     "lib": [
       "ES2022",
-      "DOM"
+      "DOM",
+      "DOM.Iterable"
     ],
     "rootDir": ".",
     "outDir": "dist",
@@ -28,7 +29,8 @@
       "@wabs/plugin-sdk/*": [
         "packages/plugin-sdk/src/*"
       ]
-    }
+    },
+    "jsx": "react-jsx"
   },
   "include": [
     "src",

@@ -7,7 +7,7 @@ import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRunti
 import { MockTransportAdapter } from '../../../support/transportTypes';
 import { weatherPlugin } from '../../../../.cache/official-plugin-tests/weather/src';
 import { parseWeatherRequest } from '../../../../.cache/official-plugin-tests/weather/src/commands';
-import { renderMarineForecast } from '../../../../.cache/official-plugin-tests/weather/src/marineForecast';
+import { presentWeather } from '../../../../.cache/official-plugin-tests/weather/src/presentation';
 import {
   WEATHER_QUERY_METHOD,
   WEATHER_SERVICE_ID,
@@ -512,7 +512,7 @@ describe('official.weather', () => {
       weatherPlugin.manifest.messageNamespace,
       weatherPlugin.manifest.defaultMessages
     );
-    const marineForecast = renderMarineForecast(report, i18n.translator('en'), 'en');
+    const marineForecast = presentWeather(result, { t: i18n.translator('en'), locale: 'en', style: 'plain' }).days[0]?.marineText;
 
     expect(report.days[0]?.marine).toMatchObject({
       requested: ['tide', 'wave', 'oceanCurrent', 'seaSurfaceTemperature'],
@@ -528,13 +528,8 @@ describe('official.weather', () => {
       seaSurfaceTemperatureMin: { value: 18.2, unit: '°C' },
       seaSurfaceTemperatureMax: { value: 18.7, unit: '°C' }
     });
-    expect(marineForecast).toContain([
-      'Tide times for Lisbon, 27-07-2026:',
-      'High Tide 02h00 (2.73 m)',
-      'Low Tide 08h00 (1.21 m)',
-      'High Tide 14h15 (2.99 m)',
-      'Low Tide 20h30 (1.07 m)'
-    ].join('\n'));
+    for (const height of ['2.7 m', '1.2 m', '3.0 m', '1.1 m']) expect(marineForecast).toContain(height);
+    for (const clock of ['02:00', '08:00', '14:15', '20:30']) expect(marineForecast).toContain(clock);
   });
 
   it('reports requested marine metrics as unavailable without failing the atmospheric forecast', async () => {

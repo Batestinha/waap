@@ -4,7 +4,7 @@ import { MemoryWorkflowRunStore } from '../src/platform/workflows/memoryStore';
 import { parseAssistantConfig } from '../src/platform/nlAssistant/config';
 import { StaticAssistantToolRegistry, type AssistantToolContext } from '../src/platform/nlAssistant/tools';
 import { runAssistant, type AssistantModelTurn } from '../src/platform/nlAssistant/assistant';
-import { matchAssistantTask, normalizeAssistantProposalIds, runConfirmedAssistant, taskContinuation } from '../src/plugins/official/nl-assistant/taskWorkflow';
+import { matchAssistantTask, normalizeAssistantProposalIds, runConfirmedAssistant, taskContinuation, registerAssistantTaskApproval, ASSISTANT_TASK_INPUT_PURPOSE } from '../src/plugins/official/nl-assistant/taskWorkflow';
 import { scheduleAssistantPreparationProgress, rememberAssistantTaskResponse } from '../src/plugins/official/nl-assistant/commands';
 import { MemoryAssistantThreadStore } from '../src/platform/nlAssistant/quoteThread';
 import { renderAssistantAcknowledgement } from '../src/plugins/official/nl-assistant/service';
@@ -64,6 +64,31 @@ function fixture() {
 }
 
 describe('confirmed assistant tasks', () => {
+  it('accepts a private prompt reply without changing the original group authority', async () => {
+    const f = fixture();
+    const handlers = new Map<string, (lock: any) => Promise<boolean>>();
+    const enqueueWorkflowRun = vi.fn().mockResolvedValue(undefined);
+    const acknowledgePromptLock = vi.fn().mockResolvedValue(true);
+    Object.assign(f.context.flowEngine!, { registerPromptHandler: (purpose: string, handler: any) => handlers.set(purpose, handler),
+      registerWorkflowRunHandler: vi.fn(), enqueueWorkflowRun, acknowledgePromptLock });
+    registerAssistantTaskApproval(f.context.flowEngine, vi.fn());
+    await f.run([{ kind: 'clarify', question: 'Which place?' }]);
+    const run = (await f.store.list())[0]!;
+    const lock = { flowPromptId: 'private-reply', subjectId: run.id, voterIdentityId: 'requester', voterWid: 'requester@c.us',
+      selectedOptions: [{ id: 'answer', label: 'Sintra', isFreeText: true, number: 0 }] };
+    expect(await handlers.get(ASSISTANT_TASK_INPUT_PURPOSE)!({ ...lock, voterIdentityId: 'someone-else' })).toBe(false);
+    expect(await handlers.get(ASSISTANT_TASK_INPUT_PURPOSE)!(lock)).toBe(true);
+    const saved = (await f.store.get(run.id))!;
+    expect(saved.status).toBe('preparing');
+    expect(saved.state.principal.chatId).toBe('group@g.us');
+    expect(saved.state.principal.scopeId).toBe('scope');
+    expect(taskContinuation(saved).pending.chatId).toBe('group@g.us');
+    expect(taskContinuation(saved).userInputs).toEqual([{ messageId: 'assistant-input:private-reply', text: 'Sintra' }]);
+    expect(taskContinuation(saved).question).toBeUndefined();
+    expect(enqueueWorkflowRun).toHaveBeenLastCalledWith(run.id, 1000);
+    expect(acknowledgePromptLock).toHaveBeenCalledWith('private-reply');
+  });
+
   it('recovers an unsent clarification without another model turn or a new delivery key', async () => {
     const f = fixture();
     f.promptChoice.mockRejectedValueOnce(new Error('delivery unavailable'));

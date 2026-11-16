@@ -79,3 +79,16 @@ conversation private even if later steps are short.
 Deploy the new core and compatible plugin bundles together. Older plugin
 registrations without the required classification are rejected instead of
 silently acquiring a default interaction policy.
+
+## Coordinated development and release
+
+The external integration lock pins each migrated plugin's exact Git commit, tree,
+dependency lock and vendored SDK. Entries with `buildFromSource: true` build and
+checksum-verify development archives during `npm run test:fixtures` (Python 3 is
+required). Their generated registry uses `fixtures.invalid` URLs and stays in
+ignored `.cache`; it is never published or included in the runtime image. This
+lets the core and plugin pull requests be validated together before release.
+
+Publish the plugins through their canonical release workflows, then add the real
+archive checksums to WABS and switch the fixture lock to those published versions.
+Do not deploy SDK 0.4 core against the older 0.3 plugin bundles.
