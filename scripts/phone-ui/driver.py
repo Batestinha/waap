@@ -71,7 +71,8 @@ class Phone:
 
     def command(self, *args, input_text=None, binary=False):
         try:
-            result = subprocess.run([self.adb, '-s', self.serial, *args], input=input_text,
+            stdin = {'input': input_text} if input_text is not None else {'stdin': subprocess.DEVNULL}
+            result = subprocess.run([self.adb, '-s', self.serial, *args], **stdin,
                                     capture_output=True, text=not binary, timeout=self.timeout)
         except (subprocess.TimeoutExpired, OSError) as exc:
             raise UiError('ADB command failed or timed out; no action was retried.') from exc

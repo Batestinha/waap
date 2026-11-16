@@ -36,6 +36,14 @@ class PhoneUiTests(unittest.TestCase):
         self.assertEqual(command.call_args.args, ('shell',))
         self.assertEqual(command.call_args.kwargs['input_text'], 'input text ABCD1234\n')
 
+    def test_inspection_cannot_consume_pending_private_input(self):
+        import subprocess
+        phone=Phone('adb','test:5555','Pixel 7a')
+        with patch('driver.subprocess.run',return_value=subprocess.CompletedProcess([],0,'device','')) as run:
+            phone.command('get-state')
+        self.assertEqual(run.call_args.kwargs['stdin'],subprocess.DEVNULL)
+        self.assertNotIn('input',run.call_args.kwargs)
+
     def test_wrong_model_stops_before_ui_commands(self):
         phone=Phone('adb','test:5555','Pixel 7a')
         with patch.object(phone,'command',side_effect=['device','Different phone']) as command:
