@@ -9,10 +9,10 @@ COPY packages/plugin-sdk/src packages/plugin-sdk/src
 COPY tests tests
 COPY tsconfig.json tsconfig.build.json tsconfig.operator-console.json vite.operator-console.config.ts vitest.config.ts ./
 COPY scripts/check-operator-console-string-list-input.mjs scripts/check-operator-console-string-list-input.mjs
+RUN node scripts/check-operator-console-string-list-input.mjs
 RUN NODE_OPTIONS=--max-old-space-size=3072 node node_modules/typescript/bin/tsc -p tsconfig.build.json \
  && NODE_OPTIONS=--max-old-space-size=3072 node node_modules/typescript/bin/tsc -p tsconfig.operator-console.json --noEmit \
- && NODE_OPTIONS=--max-old-space-size=2048 node node_modules/vite/bin/vite.js build --config vite.operator-console.config.ts \
- && node scripts/check-operator-console-string-list-input.mjs
+ && NODE_OPTIONS=--max-old-space-size=2048 node node_modules/vite/bin/vite.js build --config vite.operator-console.config.ts
 RUN BOT_ENV_FILE=/dev/null NODE_ENV=test DATABASE_URL=postgresql://test:test@127.0.0.1:1/test REDIS_URL=redis://127.0.0.1:1 SECRET_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef NODE_OPTIONS=--max-old-space-size=2048 \
  node node_modules/vitest/vitest.mjs run --maxWorkers=1 --minWorkers=1 \
  tests/operatorConsoleAccountNavigation.test.ts tests/operatorConsoleAccountProfilePicture.test.ts \

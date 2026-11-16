@@ -893,7 +893,7 @@ function ArchivePolicy(props: { policy: unknown; runtimeBindingId: string; onCha
         </Form.Item>
         <Form.Item className="schema-form-item schema-form-item-inline" name="scopeIds" label="Also archive these shared settings"
           extra="Groups in these shared settings are archived even when the switches above are off.">
-          <Select mode="multiple" allowClear placeholder="None" options={scopeOptions} optionFilterProp="label" />
+          <StringListInput mode="multiple" allowClear placeholder="None" options={scopeOptions} optionFilterProp="label" />
         </Form.Item>
       </Form>
     </Section>
