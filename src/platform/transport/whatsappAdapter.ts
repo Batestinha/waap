@@ -1177,7 +1177,8 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       case 'archive': await chat.archive(); break;
       case 'unarchive': await chat.unarchive(); break;
       case 'pin': return { completed:await chat.pin() };
-      case 'unpin': return { completed:await chat.unpin() };
+      // whatsapp-web.js returns the new pin state, not a success flag.
+      case 'unpin': return { completed:!(await chat.unpin()) };
       case 'read': return { completed:await chat.sendSeen() };
       case 'unread': await chat.markUnread(); break;
       case 'mute': await chat.mute(operation.until ? new Date(operation.until) : undefined); break;

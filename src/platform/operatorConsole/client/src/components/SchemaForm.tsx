@@ -495,12 +495,12 @@ export function StringListInput(props: {
 }): ReactElement {
   const mode = props.mode ?? 'tags';
   const className = ['full-width', props.className].filter(Boolean).join(' ');
-  const optionFilterProp = props.optionFilterProp ?? (props.options?.some((option) => option.searchText) ? 'searchText' : 'label');
+  const optionFilterProp = props.optionFilterProp ?? 'searchText';
   const options = props.options?.map((option) => ({
     value: option.value,
     label: option.label,
     ...(option.reference ? { reference: option.reference } : {}),
-    ...(option.searchText ? { searchText: option.searchText } : {}),
+    searchText: [option.value, typeof option.label === 'string' ? option.label : '', option.reference, option.searchText].filter(Boolean).join(' '),
     ...(option.disabled !== undefined ? { disabled: option.disabled } : {})
   }));
   return (
@@ -750,7 +750,7 @@ function normalizeForSchema(value: unknown, schema: ControlSchemaMetadata): unkn
   return value ?? '';
 }
 
-function defaultForSchema(schema: ControlSchemaMetadata): unknown {
+export function defaultForSchema(schema: ControlSchemaMetadata): unknown {
   if (schema.type === 'array') return [];
   if (schema.type === 'object') {
     return Object.fromEntries(Object.entries(schema.properties ?? {}).map(([key, propertySchema]) => [key, defaultForSchema(propertySchema)]));

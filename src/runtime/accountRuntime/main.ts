@@ -3562,7 +3562,10 @@ function createRuntimeAdminActions(input: {
             if(operation.action === 'favorite-sticker' || operation.action === 'unfavorite-sticker') {
               if(!input.transport.setFavoriteStickers)throw new Error('Sticker favorites are unavailable.');
               if(archived.messageType !== 'sticker')throw new Error('Select a sticker message.');
-              const media=await input.transport.downloadMedia(operation.messageId);
+              // The provider's in-memory message journal is empty after a restart.
+              // Retained archive media remains subject to its visibility/expiry checks.
+              const stored=await input.chatArchive.getVisibleStickerMessageDownload(chatId,operation.messageId);
+              const media=stored ? {filename:stored.media.filename ?? 'sticker.webp',mimeType:stored.media.mimeType ?? 'image/webp',buffer:stored.buffer} : await input.transport.downloadMedia(operation.messageId);
               if(!media)throw new Error('Sticker media is unavailable.');
               return input.transport.setFavoriteStickers([{filename:media.filename ?? 'sticker.webp',mimeType:media.mimeType,buffer:media.buffer}],operation.action === 'favorite-sticker');
             }

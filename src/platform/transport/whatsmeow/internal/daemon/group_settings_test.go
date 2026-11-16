@@ -120,6 +120,17 @@ func ptr[T any](value T) *T {
 	return &value
 }
 
+func TestReconcileLegacyCommunityDescriptionWithoutTopicID(t *testing.T) {
+	client := &fakeGroupSettingsClient{info: &types.GroupInfo{GroupTopic: types.GroupTopic{Topic: "old", TopicID: "undefined"}}}
+	_, err := reconcileGroupSettingsWithClient(context.Background(), client, types.NewJID("fixture", types.GroupServer), rpc.GroupSettingsPatch{Description: ptr("new")}, runNativeGroupMutationImmediately)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(client.calls) != 1 || !reflect.DeepEqual(client.calls[0].value, []string{"", "new"}) {
+		t.Fatalf("description mutation = %#v; want missing previous topic token", client.calls)
+	}
+}
+
 func allGroupSettingsPatch() rpc.GroupSettingsPatch {
 	return rpc.GroupSettingsPatch{
 		Description:                 ptr("managed subgroup"),

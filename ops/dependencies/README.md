@@ -12,6 +12,14 @@ from the npm baseline. The downloaded upstream diff SHA-256 was
 `npm run deps:verify:whatsapp-web` exercises both identifier formats and missing
 last-message keys against the installed package, offline, during postinstall.
 
+The patch also adapts the forwarding portion of upstream
+[PR #201950](https://github.com/wwebjs/whatsapp-web.js/pull/201950), which was still
+open when reviewed on 2026-11-16. Current Web clients load the forwarding module
+only with its feature bundle. WABP loads that bundle before the first forward,
+bounds the load to ten seconds, and fails before sending if the module remains
+unavailable. Offline checks cover already-loaded, lazy-loaded and missing modules;
+the unrelated upstream changes to group creation, profiles and events are omitted.
+
 WABP installs `@whiskeysockets/baileys` from npm with its registry integrity in
 `package-lock.json`. `npm ci` applies the checked-in `patch-package` patch and
 runs offline regression checks. The Dockerfile copies both inputs before the

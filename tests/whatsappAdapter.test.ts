@@ -21,6 +21,16 @@ vi.mock('../src/platform/transport/clientFactory', () => ({
 }));
 
 describe('WhatsappWebJsAdapter', () => {
+  it.each([false, true])('reports unpin completion from the new pin state %s', async (pinned) => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.getChatByIdResult = { unpin: vi.fn(async () => pinned) };
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    await adapter.start({});
+
+    await expect(adapter.operateChat('group@g.us', { kind: 'unpin' }))
+      .resolves.toEqual({ completed: !pinned });
+  });
+
   it.each(['linkCommunityGroup', 'unlinkCommunityGroup'] as const)(
     'refuses Baileys-owned %s mutations',
     async (methodName) => {

@@ -39,7 +39,6 @@ describe('native WhatsApp controls', () => {
       'community.members.add',
       'community.members.remove',
       'community.groupCreatePermission',
-      'community.memberAddPermission',
       'community.generalChat.admins',
       'community.dismantle'
     ]));
@@ -49,6 +48,12 @@ describe('native WhatsApp controls', () => {
     for (const id of ['community.members.add', 'group.members.add', 'group.messageHistoryOnAdd']) {
       expect(nativeControlById(id)?.dangerous, id).toBe(true);
     }
+  });
+
+  it('does not advertise rejected community member-add permissions as implemented', () => {
+    expect(implementedNativeControlIds()).not.toContain('community.memberAddPermission');
+    expect(nativeControlById('community.memberAddPermission')?.unsupportedReason).toContain('WhatsApp currently rejects');
+    expect(implementedNativeControlIds()).toContain('group.memberAddPermission');
   });
 
   it('keeps native invite, join-approval and disappearing controls available without Web', () => {

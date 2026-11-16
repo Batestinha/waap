@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Alert, App, Button, Select, Space, Typography } from 'antd';
 import { whatsAppPlainText } from '@topomare/archive-ui';
 import { api, errorMessage, withQueryParams } from '../../api/client';
-import { SchemaValueInput } from '../../components/SchemaForm';
+import { defaultForSchema, SchemaValueInput } from '../../components/SchemaForm';
 import { ResourceView } from '../../components/ResourceView';
 import { asArray, asRecord, stringValue } from '../../components/value';
 import type { ControlSchemaMetadata } from '../../types';
@@ -20,7 +20,7 @@ export function ProviderOperationsPanel(props:{runtimeBindingId:string;chatId:st
     setSelected('');setValue({});setResult(undefined);setError('');
     const controller = new AbortController();
     void api<{contactControls:Control[];chatControls:Control[];groupControls:Control[]}>(withQueryParams('/api/v1/whatsapp/capabilities',{runtimeBindingId:props.runtimeBindingId,chatId:props.chatId}),{signal:controller.signal}).then(data => setControls(props.target === 'contact' ? data.contactControls : props.target === 'group' ? data.groupControls : data.chatControls)).catch(error => {if(!controller.signal.aborted)setError(errorMessage(error));});
-    if(props.target === 'chat')void api<{items:unknown[]}>(withQueryParams('/api/v1/chat/archive/messages',{runtimeBindingId:props.runtimeBindingId,chatId:props.chatId,pageSize:100}),{signal:controller.signal}).then(data => setMessageOptions(asArray(data.items).map(asRecord).map(row => ({value:stringValue(row.waMsgId),label:`${whatsAppPlainText(stringValue(row.bodyPreview,stringValue(row.messageType,'Message')))} · ${stringValue(row.timestamp)}`})))).catch(() => {});
+    if(props.target === 'chat')void api<{items:unknown[]}>(withQueryParams('/api/v1/chat/archive/messages',{runtimeBindingId:props.runtimeBindingId,chatId:props.chatId,pageSize:100}),{signal:controller.signal}).then(data => setMessageOptions(asArray(data.items).map(asRecord).map(row => ({value:stringValue(row.waMsgId),label:`${whatsAppPlainText(stringValue(row.bodyPreview) || stringValue(row.messageType,'Message'))} · ${stringValue(row.timestamp)}`})))).catch(() => {});
     return () => controller.abort();
   },[props.runtimeBindingId,props.chatId,props.target]);
   const control=controls.find(control => control.id === selected);
@@ -34,7 +34,7 @@ export function ProviderOperationsPanel(props:{runtimeBindingId:string;chatId:st
   };
   return <Space direction="vertical" size="middle" className="full-width">
     {error ? <Alert showIcon type="error" message={error} /> : null}
-    <Select aria-label="WhatsApp operation" showSearch optionFilterProp="label" placeholder="Choose a WhatsApp operation" value={selected || undefined} onChange={id => {setSelected(id ?? '');setValue({});setResult(undefined);}} options={controls.map(control => ({value:control.id,label:control.label}))} style={{minWidth:260}} />
+    <Select aria-label="WhatsApp operation" showSearch optionFilterProp="label" placeholder="Choose a WhatsApp operation" value={selected || undefined} onChange={id => {setSelected(id ?? '');setError('');setValue(defaultForSchema(controls.find(control => control.id === id)?.schema ?? {type:'object'}));setResult(undefined);}} options={controls.map(control => ({value:control.id,label:control.label}))} style={{minWidth:260}} />
     {control ? <><Typography.Paragraph>{control.description}</Typography.Paragraph><SchemaValueInput schema={control.schema} stringOptionsByPath={{messageId:messageOptions,participantWid:messageOptions}} value={value} onChange={setValue} onCommit={setValue} /><Button loading={busy} danger={control.dangerous} onClick={() => control.dangerous ? modal.confirm({title:control.label,content:control.description,okButtonProps:{danger:true},onOk:run}) : void run()}>{control.label}</Button></> : null}
     {result !== undefined ? <ResourceView value={result} /> : null}
   </Space>;

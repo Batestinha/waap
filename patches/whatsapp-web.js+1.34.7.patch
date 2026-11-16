@@ -355,7 +355,48 @@ diff --git a/node_modules/whatsapp-web.js/src/structures/Message.js b/node_modul
 diff --git a/node_modules/whatsapp-web.js/src/util/Injected/Utils.js b/node_modules/whatsapp-web.js/src/util/Injected/Utils.js
 --- a/node_modules/whatsapp-web.js/src/util/Injected/Utils.js
 +++ b/node_modules/whatsapp-web.js/src/util/Injected/Utils.js
-@@ -582,7 +582,7 @@
+@@ -110,6 +110,27 @@
+         },
+     );
+ 
++    // WhatsApp loads some feature modules only with their UI bundle.
++    window.WWebJS.requireLazy = async (moduleName, component) => {
++        let module = window.require(moduleName);
++        if (!module) {
++            let timer;
++            try {
++                await Promise.race([
++                    window.require('JSResourceForInteraction')(component).load(),
++                    new Promise((_, reject) => {
++                        timer = setTimeout(() => reject(new Error(`WhatsApp module ${moduleName} did not load in time`)), 10000);
++                    }),
++                ]);
++            } finally {
++                clearTimeout(timer);
++            }
++            module = window.require(moduleName);
++        }
++        if (!module) throw new Error(`WhatsApp module ${moduleName} is unavailable`);
++        return module;
++    };
++
+     window.WWebJS.forwardMessage = async (chatId, msgId) => {
+         const msg =
+             window.require('WAWebCollections').Msg.get(msgId) ||
+@@ -119,7 +140,11 @@
+                     .Msg.getMessagesById([msgId])
+             )?.messages?.[0];
+         const chat = await window.WWebJS.getChat(chatId, { getAsModel: false });
+-        return await window.require('WAWebChatForwardMessage').forwardMessages({
++        const { forwardMessages } = await window.WWebJS.requireLazy(
++            'WAWebChatForwardMessage',
++            'WAWebForwardMessageFlow.react',
++        );
++        return await forwardMessages({
+             chat: chat,
+             msgs: [msg],
+             multicast: true,
+@@ -582,7 +607,7 @@
  
          return window
              .require('WAWebCollections')
@@ -364,7 +405,7 @@ diff --git a/node_modules/whatsapp-web.js/src/util/Injected/Utils.js b/node_modu
      };
  
      window.WWebJS.editMessage = async (msg, content, options = {}) => {
-@@ -625,7 +625,9 @@
+@@ -625,7 +650,9 @@
          await window
              .require('WAWebSendMessageEditAction')
              .sendMessageEdit(msg, content, internalOptions);
@@ -375,7 +416,7 @@ diff --git a/node_modules/whatsapp-web.js/src/util/Injected/Utils.js b/node_modu
      };
  
      window.WWebJS.toStickerData = async (mediaInfo) => {
-@@ -830,8 +832,14 @@
+@@ -830,8 +857,14 @@
  
          if (typeof msg.id.remote === 'object') {
              msg.id = Object.assign({}, msg.id, {
@@ -391,7 +432,7 @@ diff --git a/node_modules/whatsapp-web.js/src/util/Injected/Utils.js b/node_modu
          }
  
          delete msg.pendingAckUpdate;
-@@ -953,7 +961,7 @@
+@@ -953,7 +986,7 @@
              model.isGroup = true;
              const chatWid = window
                  .require('WAWebWidFactory')
@@ -400,7 +441,7 @@ diff --git a/node_modules/whatsapp-web.js/src/util/Injected/Utils.js b/node_modu
              const groupMetadata =
                  window.require('WAWebCollections').GroupMetadata ||
                  window.require('WAWebCollections').WAWebGroupMetadataCollection;
-@@ -981,16 +989,17 @@
+@@ -981,16 +1014,17 @@
  
          model.lastMessage = null;
          if (model.msgs && model.msgs.length) {
@@ -423,7 +464,7 @@ diff --git a/node_modules/whatsapp-web.js/src/util/Injected/Utils.js b/node_modu
                    )?.messages?.[0]
                  : null;
              lastMessage &&
-@@ -1263,9 +1272,10 @@
+@@ -1263,9 +1297,10 @@
      };
  
      window.WWebJS.rejectCall = async (peerJid, id) => {
@@ -436,7 +477,7 @@ diff --git a/node_modules/whatsapp-web.js/src/util/Injected/Utils.js b/node_modu
  
          const stanza = window.require('WAWap').wap(
              'call',
-@@ -1575,9 +1585,12 @@
+@@ -1575,9 +1610,12 @@
                                        .membershipRequestsActionRejectParticipantMixins
                                        ?.value.error;
                              return {
@@ -452,7 +493,7 @@ diff --git a/node_modules/whatsapp-web.js/src/util/Injected/Utils.js b/node_modu
                                  ...(error
                                      ? {
                                            error: +error,
-@@ -1594,11 +1607,15 @@
+@@ -1594,11 +1632,15 @@
                      }
                  } else {
                      result.push({

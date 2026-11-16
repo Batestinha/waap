@@ -17,7 +17,7 @@ function pageHarness(modules) {
     assert(name in modules, `Unexpected WhatsApp module: ${name}`);
     return modules[name];
   } };
-  const context = vm.createContext({ window, exports: {} });
+  const context = vm.createContext({ window, exports: {}, setTimeout, clearTimeout });
   vm.runInContext(utilsSource, context, { timeout: 1000 });
   context.exports.LoadUtils();
   return window.WWebJS;
@@ -59,4 +59,40 @@ test('legacy identifiers take precedence and are not rewritten', () => {
   const id = { _serialized: 'legacy', $1: 'alternate' };
   assert.equal(Base._normalizeId(id), id);
   assert.equal(Base._normalizeId(undefined), undefined);
+});
+
+for (const loaded of [true, false]) {
+  test(`forwarding loads its feature bundle only when necessary (${loaded})`, async () => {
+    const message = { body: 'fixture' };
+    const chat = { id: 'destination@g.us' };
+    let loads = 0;
+    const calls = [];
+    const forwardModule = { async forwardMessages(input) { calls.push(input); return 'accepted'; } };
+    const modules = {
+      WAWebCollections: { Msg: { get: () => message } },
+      WAWebChatForwardMessage: loaded ? forwardModule : undefined,
+      JSResourceForInteraction(component) {
+        assert.equal(component, 'WAWebForwardMessageFlow.react');
+        return { async load() { loads++; modules.WAWebChatForwardMessage = forwardModule; } };
+      }
+    };
+    const api = pageHarness(modules);
+    api.getChat = async id => { assert.equal(id, chat.id); return chat; };
+    assert.equal(await api.forwardMessage(chat.id, 'fixture-message'), 'accepted');
+    assert.equal(loads, loaded ? 0 : 1);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].chat, chat);
+    assert.equal(calls[0].msgs[0], message);
+    assert.equal(calls[0].includeCaption, true);
+  });
+}
+
+test('a missing feature module fails before forwarding', async () => {
+  const api = pageHarness({
+    WAWebCollections: { Msg: { get: () => ({}) } },
+    WAWebChatForwardMessage: undefined,
+    JSResourceForInteraction: () => ({ load: async () => {} })
+  });
+  api.getChat = async () => ({});
+  await assert.rejects(api.forwardMessage('fixture@g.us', 'fixture-message'), /WAWebChatForwardMessage is unavailable/);
 });

@@ -280,6 +280,8 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     ['community_admins', 'Only community admins']
   ]), {
     runtimeActionId: 'native.community.memberAddPermission.set',
+    implementation: 'experimental',
+    unsupportedReason: 'WhatsApp currently rejects member-add permission changes for communities. Group member permissions remain available.',
     privateProbeId: 'community.memberAddPermission.set',
     requiredCapabilities: ['canAddMembers'],
     currentValuePaths: ['raw.memberAddMode']
