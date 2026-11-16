@@ -43,6 +43,6 @@ describe('account navigation', () => {
   });
   it('declares account settings as the gear destination rather than a section menu entry', () => {
     const manifest = workspacePresentation({ id: 'accounts', pages: [{ id: 'whatsapp-accounts-providers', path: '/platform/whatsapp-accounts-providers' }] } as OperatorConsoleModuleManifest);
-    expect(manifest.pages[0]).toMatchObject({ title: 'Account settings', navHidden: true, accountNavigation: { label: 'Accounts', connectLabel: 'Connect account' } });
+    expect(manifest.pages[0]).toMatchObject({ title: 'Account settings', navHidden: true, runtimeContext: 'hidden', accountNavigation: { label: 'Accounts', connectLabel: 'Connect account' } });
   });
 });
