@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -52,21 +52,26 @@ function participantEvidence(
 describe('BaileysAdapter', () => {
   it.each([
     ['lid', '219606660714619@lid'],
-    ['pn', '351111111111@c.us']
+    ['pn', '351111111111@s.whatsapp.net']
   ])('includes the %s group sender in an event send receipt', async (addressingMode, expectedSender) => {
-    const module = fakeBaileysModule([{ connection: 'open' }], {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-event-receipt-'));
+    const module = fakeBaileysModule([], {
+      connectionUpdates: [{ connection: 'open' }],
       socketUser: { id: '351111111111:1@s.whatsapp.net', lid: '219606660714619:1@lid' },
       groupMetadata: { id: 'fixture@g.us', addressingMode, participants: [] }
     });
-    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, { importBaileys: async () => module });
-    await adapter.start({});
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, { authPath, importBaileys: async () => module });
     try {
+      const onReady = vi.fn();
+      await adapter.start({ onReady });
+      await waitUntil(() => onReady.mock.calls.length > 0);
       const socket = module.makeWASocket.mock.results[0]!.value as Record<string, unknown>;
       socket.sendMessage = vi.fn(async () => ({ key: { fromMe: true, remoteJid: 'fixture@g.us', id: 'EVENT' } }));
       const result = await adapter.sendScheduledEvent('fixture@g.us', { title: 'Fixture event', startsAt: new Date('2026-11-17T12:00:00Z'), timezone: 'UTC' });
       expect(result?.messageId).toBe(`true_fixture@g.us_EVENT_${expectedSender}`);
     } finally {
       await adapter.stop();
+      rmSync(authPath, { recursive: true, force: true });
     }
   });
 
