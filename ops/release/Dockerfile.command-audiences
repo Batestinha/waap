@@ -4,7 +4,7 @@ FROM ${WABP_BASE_IMAGE} AS compiler
 USER 0:0
 WORKDIR /app
 RUN cp package-lock.json /tmp/wabp-command-audiences-base-lock.json
-COPY package.json package-lock.json tsconfig.json tsconfig.build.json ./
+COPY package.json package-lock.json tsconfig.json tsconfig.build.json tsconfig.operator-console.json ./
 RUN cmp package-lock.json /tmp/wabp-command-audiences-base-lock.json \
     && rm /tmp/wabp-command-audiences-base-lock.json
 COPY src src
@@ -32,5 +32,5 @@ COPY --from=compiler --chown=62003 /app/node_modules/.prisma /app/node_modules/.
 COPY --from=compiler --chown=62003 /app/language-packs /app/language-packs
 COPY --from=compiler --chown=62003 /app/scripts /app/scripts
 COPY --from=compiler --chown=62003 /app/docs /app/docs
-COPY --chown=62003:62003 package.json package-lock.json tsconfig.json tsconfig.build.json /app/
+COPY --chown=62003:62003 package.json package-lock.json tsconfig.json tsconfig.build.json tsconfig.operator-console.json /app/
 COPY --chown=62003:62003 ops/release/Dockerfile.command-audiences /app/ops/release/Dockerfile.command-audiences
