@@ -112,3 +112,14 @@ Core API 0.3.12 includes the saved structured `firstName` in contact snapshots
 when the provider supplies it. Repairs can also pass `expectedFirstName` to
 preserve intervening edits to that field. Both values belong to the same saved
 contact alias; a profile push name is never substituted for a saved first name.
+
+## Command interaction policy (0.4)
+
+Every plugin command requires explicit `invocation` and `interactionPolicy` metadata.
+Use `PluginCommandMetadata` for registration helpers. Choose `immediate`, `brief`,
+or `guided`, and declare `conversationAudience` and `resultAudience` independently
+as `requester`, `invoking_chat`, or `target_group`. Personal guided workflows start
+in PM; brief group clarification has a two-question allowance. The host awaits a
+group notice before private follow-through and prohibits private-to-group fallback.
+Use the host flow/prompt APIs so retries, child flows, and assistant execution share
+the policy. See [the full contract](../../docs/plugin-command-interactions.md).

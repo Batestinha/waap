@@ -1,6 +1,7 @@
 import type { TemplateMessageMentions, ResolvedTemplateMessage } from './templates';
 import type { NormalizedMessage, SendTextOptions } from './transport';
 import type { TranslateFn } from './i18n';
+import type { CommandInteractionPolicy } from './command-interaction';
 
 export type FlowContextRequirement = 'private' | 'group' | 'either';
 
@@ -112,6 +113,8 @@ export interface FlowScopeDisambiguation {
 
 export interface FlowDefinition {
   flowType: string;
+  /** Also required for plugin flows that can start outside a command handler. */
+  interactionPolicy?: CommandInteractionPolicy | undefined;
   /** Enables core skip/keep commands, reserved shortcuts and shared navigation help. */
   navigationControls?: true | undefined;
   t: TranslateFn;

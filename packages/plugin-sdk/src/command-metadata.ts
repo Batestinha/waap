@@ -1,4 +1,6 @@
 import type { AccessPlane, CurrentManagedGroupMembershipMode, KnownAccountType } from './access-types';
+import { commandInteractionPolicySchema, type CommandInteractionPolicy } from './command-interaction';
+export * from './command-interaction';
 
 export type CommandPlane = 'bot_admin' | 'group_operation' | 'system';
 export type InvocationMode = 'private_only' | 'group_only' | 'either';
@@ -109,6 +111,8 @@ export const INTERACTION_PROFILES: Record<InteractionProfileId, InteractionProfi
 
 export interface CommandMetadata {
   plane: CommandPlane;
+  /** Required for plugin commands. The host owns handoff and clarification budgets. */
+  interactionPolicy?: CommandInteractionPolicy | undefined;
   interaction?: InteractionProfileId | undefined;
   invocation?: InvocationMode | undefined;
   conversation?: ConversationMode | undefined;
@@ -140,6 +144,21 @@ export interface CommandMetadata {
   assistant?: CommandAssistantMetadata | undefined;
 }
 
+/** New plugin commands must classify each operation and declare invocation eligibility. */
+export interface PluginCommandMetadata extends CommandMetadata {
+  pluginId: string;
+  invocation: InvocationMode;
+  interactionPolicy: CommandInteractionPolicy;
+}
+
+export function validatePluginCommandMetadata(metadata: CommandMetadata): void {
+  if (!metadata.pluginId) return;
+  if (!metadata.invocation || !metadata.interactionPolicy) {
+    throw new Error(`Plugin ${metadata.pluginId} commands must declare invocation and interactionPolicy.`);
+  }
+  commandInteractionPolicySchema.parse(metadata.interactionPolicy);
+}
+
 export interface ResolvedCommandMetadata extends Omit<CommandMetadata, 'interaction'> {
   invocation: InvocationMode;
   conversation: ConversationMode;
@@ -162,6 +181,7 @@ const CORE_HELP_HIERARCHY: Readonly<Record<string, { featureId: string; topicId:
 };
 
 export function resolveCommandMetadata(metadata: CommandMetadata): ResolvedCommandMetadata {
+  if (metadata.interactionPolicy) commandInteractionPolicySchema.parse(metadata.interactionPolicy);
   if (metadata.privateScopeAuthorization === 'handler' && !metadata.pluginId?.trim()) {
     throw new Error('Handler-owned private scope authorization requires a pluginId.');
   }

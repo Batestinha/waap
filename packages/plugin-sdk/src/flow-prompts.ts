@@ -30,6 +30,10 @@ export interface FlowPromptFreeTextOptionInput {
 }
 
 export interface FlowPromptPromptInput {
+  /** Propagated by the host across prompts and recovered handlers. */
+  commandConversationId?: string | undefined;
+  /** Shared participation in the published result, rather than requester clarification. */
+  interactionRole?: 'conversation' | 'result' | undefined;
   purpose: string;
   flowSessionId?: string | undefined;
   stepId?: string | undefined;

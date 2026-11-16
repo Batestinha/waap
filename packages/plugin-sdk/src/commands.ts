@@ -6,6 +6,7 @@ import type { PluginAction } from './actions';
 import type { UserFacingText } from './user-text';
 import type { ResolvedCommandTargets } from './command-targets';
 import type { CommandMetadata, ResolvedCommandMetadata } from './command-metadata';
+import type { CommandAudience, CommandConversationContext } from './command-interaction';
 
 export function parseBoolean(input: string | undefined): boolean | undefined {
   if (!input) return undefined;
@@ -23,6 +24,8 @@ export type CommandResponse =
       chatId?: string | undefined;
       quotedMessageId?: string | undefined;
       disablePrivateDeliveryFallback?: boolean | undefined;
+      /** Defaults to the command's result audience; notices stay in the invoking chat. */
+      audience?: CommandAudience | undefined;
     }
   | { kind: 'multi'; responses: CommandResponse[] };
 
@@ -38,6 +41,8 @@ export interface PrivateManagedTargetSelection {
 }
 
 export interface CommandRouteInput {
+  /** Original user invocation, retained when an assistant synthesizes a command. */
+  commandOrigin?: { chatId: string; context: 'group' | 'private'; messageId: string } | undefined;
   message: NormalizedMessage;
   command: ParsedCommand;
   transport: TransportAdapter;
@@ -48,6 +53,7 @@ export interface CommandRouteInput {
 }
 
 export interface CommandContext extends CommandRouteInput {
+  commandConversation?: CommandConversationContext | undefined;
   locale: string;
   t: TranslateFn;
   groupId?: string | undefined;
@@ -68,6 +74,7 @@ export interface CommandResult {
 export type CommandHandler = (context: CommandContext) => Promise<CommandResult>;
 
 export interface RoutedCommandResult extends CommandResult {
+  commandConversation?: CommandConversationContext | undefined;
   metadata: ResolvedCommandMetadata;
   scopeId?: string | undefined;
   groupId?: string | undefined;
@@ -93,8 +100,7 @@ export interface AtomicCommandNamespaceAlias {
 
 /** Registration capabilities; routing and authorization belong to the host. */
 export interface PluginCommandRouter {
-  register(namespace: string, subcommand: string, handler: CommandHandler): void;
-  register(namespace: string, subcommand: string, metadata: CommandMetadata, handler: CommandHandler): void;
+  register(namespace: string, subcommand: string, metadata: import('./command-metadata').PluginCommandMetadata, handler: CommandHandler): void;
   replaceNamespaceAliasesAtomically(owner: string, aliases: readonly AtomicCommandNamespaceAlias[]): void;
   listCommands(): RegisteredCommand[];
 }
