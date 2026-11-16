@@ -105,7 +105,7 @@ function installation(installedPath: string) {
     packageManifestJson: {
       schemaVersion: 1, pluginId, version: '1.0.0', kind: 'managed_group',
       name: 'Locale fixture', description: 'A fixture without plugin-name-specific behavior',
-      coreApiRange: '^0.3.0', entrypoint: 'dist/index.cjs', messageNamespace: namespace,
+      coreApiRange: '^0.4.0', entrypoint: 'dist/index.cjs', messageNamespace: namespace,
       descriptionKey: `${namespace}.description`, commands: ['/fixture'], cancellation: { workflows: [] }
     }
   };

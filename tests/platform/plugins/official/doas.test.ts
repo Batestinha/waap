@@ -46,7 +46,7 @@ describe('official.doas', () => {
 
   it('validates its manifest and default config', () => {
     expect(() => validatePluginManifest(doasManifest)).not.toThrow();
-    expect(doasManifest.version).toBe('0.4.0');
+    expect(doasManifest.version).toBe('0.5.0');
     expect(doasManifest.services?.find(
       (service) => service.serviceId === 'official.doas.poll.v1'
     )?.methods).toEqual(expect.arrayContaining([

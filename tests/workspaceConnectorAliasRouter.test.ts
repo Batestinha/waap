@@ -4,6 +4,8 @@ import { CommandRouter } from '../src/adminBot/router/commandRouter';
 const metadata = {
   plane: 'group_operation' as const,
   interaction: 'either_same_chat' as const,
+  invocation: 'either' as const,
+  interactionPolicy: { kind: 'guided', conversationAudience: 'requester', resultAudience: 'requester' } as const,
   mutation: 'durable' as const,
   pluginId: 'official.workspace-connector',
   privateScopeAuthorization: 'handler' as const,

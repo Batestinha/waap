@@ -54,7 +54,7 @@ describe('official.community-subgroups', () => {
     const resolver = restarted.flowEngine.registerDefinitionResolver.mock.calls
       .map(([registration]) => registration).find((registration) => definition.flowType.startsWith(registration.flowTypePrefix))!;
     const snapshot: FlowSessionSnapshot = {
-      id: 'flow-1', flowType: definition.flowType, status: 'ACTIVE', chatId: 'group@g.us',
+      id: 'flow-1', flowType: definition.flowType, status: 'ACTIVE', chatId: kind === 'create' ? 'user@c.us' : 'group@g.us',
       identityId: 'identity:user@c.us', scopeId: 'scope-1',
       state: { currentStepId: definition.initialStepId, history: [], data: {} },
       expiresAt: new Date('2099-01-01T00:00:00Z')
@@ -75,7 +75,7 @@ describe('official.community-subgroups', () => {
     await restarted.dataStore.set('community-subgroup-draft:scope-1:flow-1', draft);
     const resolver = restarted.flowEngine.registerDefinitionResolver.mock.calls[0]![0];
     const snapshot: FlowSessionSnapshot = {
-      id: 'flow-1', flowType: definition.flowType, status: 'ACTIVE', chatId: 'group@g.us',
+      id: 'flow-1', flowType: definition.flowType, status: 'ACTIVE', chatId: 'user@c.us',
       identityId: 'identity:user@c.us', scopeId: 'scope-1',
       state: { currentStepId: 'title', history: [], data: {} }, expiresAt: new Date('2099-01-01T00:00:00Z')
     };

@@ -1314,7 +1314,7 @@ function commandHarness(registry?: PluginDatabaseRegistry): CommandHarness {
     flowEngine,
     queue,
     i18n: {
-      resolveScopeLocale: vi.fn().mockResolvedValue({ locale: 'en' }),
+      resolveScopeLocale: vi.fn().mockResolvedValue({ locale: 'en', languagePackScopes: [] }),
       resolveIdentityLocale: vi.fn().mockResolvedValue({ locale: 'en', languagePackScopes: [] }),
       translator: vi.fn((): TranslateFn => actorTranslator),
       translatorForScope: vi.fn(async (): Promise<TranslateFn> => groupTranslator)

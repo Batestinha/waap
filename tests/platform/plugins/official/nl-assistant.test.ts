@@ -1874,6 +1874,8 @@ describe('official.nl-assistant', () => {
     harness.router.register('event', 'status', {
       plane: 'group_operation',
       pluginId: 'vendor.hidden',
+      invocation: 'group_only',
+      interactionPolicy: { kind: 'immediate', conversationAudience: 'requester', resultAudience: 'invoking_chat' },
       mutation: 'none'
     }, async () => ({ handled: true, text: 'hidden exact route' }));
 

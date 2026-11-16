@@ -2435,10 +2435,7 @@ describe('official.community-events command flow startup', () => {
           authorWid: 'creator@c.us'
         });
 
-        expect(result.response).toMatchObject({
-          kind: 'text',
-          text: eventsManifest.defaultMessages['official.community-events.cancel.started']
-        });
+        expect(result.response).toEqual({ kind: 'none' });
         const startInput = harness.flowEngine.startFlow.mock.calls[0]?.[0];
         const lifecyclePrompt = startInput.definition.steps.confirm.promptForState({
           currentStepId: 'confirm',
@@ -2486,10 +2483,7 @@ describe('official.community-events command flow startup', () => {
           authorWid: 'creator@lid'
         }, testActor('creator@lid', ['creator@lid', 'creator@c.us']));
 
-        expect(result.response).toMatchObject({
-          kind: 'text',
-          text: eventsManifest.defaultMessages['official.community-events.cancel.started']
-        });
+        expect(result.response).toEqual({ kind: 'none' });
         expect(explainPermission).not.toHaveBeenCalled();
         expect(harness.dataStore.values()[0]).toMatchObject({
           actorWid: 'creator@c.us',
