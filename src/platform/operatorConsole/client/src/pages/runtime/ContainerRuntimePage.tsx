@@ -1,12 +1,12 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, App, Button, Input, Space, Switch, Typography } from 'antd';
+import { Alert, App, Button, Collapse, Input, Space, Switch, Typography } from 'antd';
 import { Play, RotateCw, Search, Server, Settings, Square } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { usePageData } from '../../app/hooks';
 import type { RuntimeContextSelection } from '../../types';
 import { AsyncBoundary } from '../../components/AsyncState';
-import { EmptyState, FactList, Section, SettingRow, SettingsSection, StatusLabel, Toolbar, formatWhen, type Tone } from '../../components/modern';
+import { EmptyState, FactList, Section, SettingRow, StatusLabel, Toolbar, formatWhen, type Tone } from '../../components/modern';
 import type { BotContainerStatus, ContainerRuntimeAccountState, ContainerRuntimeState } from '../../types';
 import { api, errorMessage } from '../../api/client';
 import { readableDisplayNameForRecord } from '../../components/value';
@@ -52,7 +52,7 @@ export function ContainerRuntimePage(props: RoutedPageProps): ReactElement {
   );
 }
 
-/** One account's bot, for the Runtime tab of an account. */
+/** One account's bot controls, embedded with its transport providers. */
 export function AccountRuntimePanel(props: {
   apiPath: string;
   whatsAppAccountId: string | null;
@@ -104,6 +104,11 @@ function AccountBotCard(props: {
   const [bootStartDraft, setBootStartDraft] = useState<boolean | null>(null);
   const runtime = props.account.runtime;
   const status: BotContainerStatus = runtime?.status ?? 'not-configured';
+  const lifecycle = runtime?.bot.lifecycle;
+  // Console startup can safely decline a duplicate start because the bot is
+  // already running. Keep that past attempt in details, beside successes.
+  const lifecycleResolved = lifecycle?.status === 'succeeded'
+    || (status === 'running' && lifecycle?.action === 'start' && lifecycle.status === 'blocked');
   const pendingAction = runtime?.bot.lifecycle?.status === 'pending' ? runtime.bot.lifecycle.action : null;
   const locallyBusy = busyAction !== null;
   const canStart = Boolean(runtime && !runtime.bot.running && !locallyBusy && !pendingAction);
@@ -182,8 +187,8 @@ function AccountBotCard(props: {
   return (
     <div className="m-sections runtime-panel">
       <Section
-        title={runtimeBotLabel(props.account)}
-        description={props.lifecycleActionsAvailable ? 'Start, stop or restart this account\'s bot.' : 'This bot is started and stopped by the host release.'}
+        title="Bot"
+        description={props.lifecycleActionsAvailable ? undefined : 'This bot is started and stopped by the host release.'}
       >
         <Toolbar
           start={<>
@@ -197,7 +202,16 @@ function AccountBotCard(props: {
             <Button icon={<RotateCw size={15} />} disabled={!canRestart} loading={busyAction === 'restart' || pendingAction === 'restart'} onClick={() => void requestRuntimeAction('restart')}>Restart</Button>
           </Space> : undefined}
         />
-        {runtime?.bot.lifecycle ? <LifecycleNotice lifecycle={runtime.bot.lifecycle} /> : null}
+        {lifecycle && !lifecycleResolved ? <LifecycleNotice lifecycle={lifecycle} /> : null}
+        {runtime && props.lifecycleActionsAvailable ? <div className="runtime-start-options">
+        <SettingRow label="Always on" help="Start the bot again by itself if it stops unexpectedly.">
+          <Switch checked={alwaysOnEnabled} loading={savingAlwaysOn} aria-label={`Always on recovery for ${runtimeBotLabel(props.account)}`} onChange={(enabled) => void setAlwaysOn(enabled)} />
+        </SettingRow>
+        <SettingRow label="Start with the console" help="Start this bot whenever the operator console starts.">
+          <Switch checked={bootStartEnabled} loading={savingBootStart} aria-label={`Start ${runtimeBotLabel(props.account)} on Operator Console boot`} onChange={(enabled) => void setStartOnOperatorConsoleBoot(enabled)} />
+        </SettingRow>
+        </div> : null}
+        <Collapse ghost size="small" className="runtime-details" items={[{ key: 'details', label: 'Runtime details', children: <>
         <FactList facts={[
           { label: 'Automatic recovery', value: runtime ? recoveryText(runtime) : null },
           { label: 'Last recovery attempt', value: runtime?.recovery?.lastAttemptAt ? formatWhen(runtime.recovery.lastAttemptAt) : null },
@@ -208,15 +222,9 @@ function AccountBotCard(props: {
           { label: 'Account ID', value: null, copy: props.account.whatsAppAccountId, technical: true },
           { label: 'WhatsApp ID', value: null, copy: props.account.wid ?? undefined, technical: true }
         ]} />
+          {lifecycle && lifecycleResolved ? <LifecycleNotice lifecycle={lifecycle} /> : null}
+        </> }]} />
       </Section>
-      {runtime && props.lifecycleActionsAvailable ? <SettingsSection title="When the bot runs">
-        <SettingRow label="Always on" help="Start the bot again by itself if it stops unexpectedly.">
-          <Switch checked={alwaysOnEnabled} loading={savingAlwaysOn} aria-label={`Always on recovery for ${runtimeBotLabel(props.account)}`} onChange={(enabled) => void setAlwaysOn(enabled)} />
-        </SettingRow>
-        <SettingRow label="Start with the console" help="Start this bot whenever the operator console starts.">
-          <Switch checked={bootStartEnabled} loading={savingBootStart} aria-label={`Start ${runtimeBotLabel(props.account)} on Operator Console boot`} onChange={(enabled) => void setStartOnOperatorConsoleBoot(enabled)} />
-        </SettingRow>
-      </SettingsSection> : null}
       {runtime && !selectedInConsole ? <Alert type="info" showIcon message="The console is showing another bot."
         action={<Button size="small" icon={<Settings size={15} />} onClick={() => { props.runtimeContext.setSelectedRuntimeBindingId(runtime.runtimeBindingId); message.success(`${runtimeBotLabel(props.account)} selected.`); }}>Use this bot</Button>} /> : null}
     </div>

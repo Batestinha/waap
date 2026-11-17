@@ -1,7 +1,8 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, Button, Popover, Tooltip } from 'antd';
-import { Globe, Info, RefreshCw, Square } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Alert, Button, Popover } from 'antd';
+import { Info, RefreshCw, Square } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { withQueryParams } from '../../api/client';
@@ -9,6 +10,7 @@ import { AsyncBoundary } from '../../components/AsyncState';
 import { EmptyState, StatusLabel } from '../../components/modern';
 import type { RuntimeContextBot, RuntimeContextSelection, WhatsAppWebStatus } from '../../types';
 import { RemoteWhatsAppWeb } from './RemoteWhatsAppWeb';
+import { WhatsAppQrIcon } from '../../components/AccountConnectionIcons';
 
 export function WhatsAppWebPage(props: RoutedPageProps): ReactElement {
   const selectedBot = selectedRuntimeBot(props.runtimeContext);
@@ -22,7 +24,7 @@ export function WhatsAppWebPage(props: RoutedPageProps): ReactElement {
  * WhatsApp Web for one account. Opening it starts a real browser session on the server,
  * so it starts only when the operator asks for it, not when the tab is shown.
  */
-export function WhatsAppWebPanel(props: { whatsAppSessionId: string; label: string; refreshKey: number; onAuthLost: () => void; autoOpen?: boolean | undefined }): ReactElement {
+export function WhatsAppWebPanel(props: { whatsAppSessionId: string; label: string; refreshKey: number; onAuthLost: () => void; autoOpen?: boolean | undefined; toolbarHost?: HTMLElement | null | undefined }): ReactElement {
   const [open, setOpen] = useState(Boolean(props.autoOpen));
   const [streamStatus, setStreamStatus] = useState<WhatsAppWebStatus | null>(null);
   const [toolbarTarget, setToolbarTarget] = useState<HTMLDivElement | null>(null);
@@ -51,29 +53,27 @@ export function WhatsAppWebPanel(props: { whatsAppSessionId: string; label: stri
           ? <StatusLabel tone="critical">Signed in as another number{status.observedWid ? ` (${status.observedWid.split('@')[0]})` : ''}</StatusLabel>
           : status.identityStatus === 'matched' ? <StatusLabel tone="ok">Signed in as this account</StatusLabel> : <StatusLabel tone="neutral">Not checked yet</StatusLabel>;
         const running = status.running === true;
+        const toolbar = <div className="whatsapp-web-workspace-toolbar">
+          <div className="whatsapp-web-workspace-controls" ref={setToolbarTarget} />
+          <Popover trigger="click" placement="bottomRight" title="WhatsApp Web" content={<div className="whatsapp-web-session-info">
+            {identity}
+            <span>{status.running ? 'Session open' : 'Session closed'}</span>
+            <p>Messages sent here skip the bot's plugins, rules and speed limits.</p>
+            <Button size="small" icon={<RefreshCw size={15} />} onClick={state.reload}>Refresh status</Button>
+            {open ? <Button size="small" icon={<Square size={15} />} aria-label="Close WhatsApp Web" onClick={() => { setOpen(false); setStreamStatus(null); }}>Close WhatsApp Web</Button> : null}
+          </div>}>
+            <Button type="text" size="small" icon={<Info size={16} />} aria-label="WhatsApp Web session information" />
+          </Popover>
+        </div>;
         return <section className="whatsapp-web-section" aria-label="WhatsApp Web">
-          <div className="whatsapp-web-workspace-toolbar">
-            <span className="whatsapp-web-workspace-label">WhatsApp Web</span>
-            <div className="whatsapp-web-workspace-controls" ref={setToolbarTarget} />
-            <div className="whatsapp-web-workspace-actions">
-              <Popover trigger="click" title="WhatsApp Web" content={<div className="whatsapp-web-session-info">
-                {identity}
-                <span>{status.running ? 'Session open' : 'Session closed'}</span>
-                <p>Messages sent here skip the bot's plugins, rules and speed limits.</p>
-                <Button size="small" icon={<RefreshCw size={15} />} onClick={state.reload}>Refresh status</Button>
-              </div>}>
-                <Button type="text" size="small" icon={<Info size={16} />} aria-label="WhatsApp Web session information" />
-              </Popover>
-              {open ? <Tooltip title="Close WhatsApp Web"><Button type="text" size="small" icon={<Square size={15} />} aria-label="Close WhatsApp Web" onClick={() => { setOpen(false); setStreamStatus(null); }} /></Tooltip> : null}
-            </div>
-          </div>
+          {props.toolbarHost === undefined ? toolbar : props.toolbarHost ? createPortal(toolbar, props.toolbarHost) : null}
           {status.identityStatus === 'mismatched' ? <Alert type="error" showIcon message="WhatsApp Web is signed in to a different number"
             description={`Expected ${status.expectedAccountPhoneNumber ?? props.label}. Sign out of WhatsApp Web and link it to this account again.`} /> : null}
           {open
             ? <RemoteWhatsAppWeb surface="page" compact whatsAppSessionId={props.whatsAppSessionId} defaultMode={status.settings.defaultMode} toolbarTarget={toolbarTarget} onStatus={setStreamStatus} />
-            : <EmptyState icon={<Globe size={22} />} title={running ? 'A WhatsApp Web session is already open' : 'WhatsApp Web is closed'}
+            : <EmptyState icon={<WhatsAppQrIcon size={26} />} title={running ? 'A WhatsApp Web session is already open' : 'WhatsApp Web is closed'}
                 description="Open it to look at this account the way WhatsApp Web shows it. You can watch first and take control when needed."
-                action={<Button type="primary" icon={<Globe size={15} />} onClick={() => setOpen(true)}>Open WhatsApp Web</Button>} />}
+                action={<Button type="primary" icon={<WhatsAppQrIcon size={20} />} onClick={() => setOpen(true)}>Open WhatsApp Web</Button>} />}
         </section>;
       }}
     </AsyncBoundary>

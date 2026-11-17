@@ -1,16 +1,17 @@
 import type { CSSProperties, ReactElement, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Button, Tooltip } from 'antd';
-import { ChevronUp, ExternalLink, Maximize2, MessageCircle, Minimize2, Minus, MoveDiagonal, MoveDiagonal2, Monitor, Smartphone, X } from 'lucide-react';
+import { Button, ConfigProvider, Dropdown, Tooltip } from 'antd';
+import { ChevronUp, ExternalLink, Maximize2, MessageCircle, Minimize2, Minus, MoreHorizontal, MoveDiagonal, MoveDiagonal2, Monitor, Smartphone, X } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api, withQueryParams } from '../../api/client';
 import type { RuntimeContextBot, RuntimeContextSelection, WhatsAppWebStatus } from '../../types';
 import { RemoteWhatsAppWeb } from './RemoteWhatsAppWeb';
+import { WhatsAppQrIcon } from '../../components/AccountConnectionIcons';
 import { WhatsAppWebBackNavigation } from './WhatsAppWebBackNavigation';
 
 const OVERLAY_STORAGE_KEY = 'operator-console.whatsapp-web.overlay.v2';
-const OVERLAY_TITLEBAR_HEIGHT = 52;
+const OVERLAY_TITLEBAR_HEIGHT = 48;
 const OVERLAY_BORDER_SIZE = 2;
 const OVERLAY_MARGIN = 8;
 const OVERLAY_MINIMIZED_WIDTH = 320;
@@ -229,8 +230,10 @@ function WhatsAppWebFloatingWindow(props: {
     </Tooltip>
   );
 
+  // The floating root is at z-index 4000. Portalled menus, tooltips and dialogs
+  // must stay above it so their visible controls receive pointer input.
   return (
-    <section
+    <ConfigProvider theme={{ token: { zIndexPopupBase: 4100 } }}><section
       className={`whatsapp-web-floating layout-${overlay.layout ?? 'desktop'} ${overlay.minimized ? 'minimized' : ''} ${moving ? 'moving' : ''}`}
       style={style}
       role="dialog"
@@ -239,7 +242,9 @@ function WhatsAppWebFloatingWindow(props: {
       <header
         className="whatsapp-web-floating-titlebar"
         onPointerDown={(event) => {
-          if (event.button !== 0 || (event.target as HTMLElement).closest('button, .ant-segmented')) return;
+          // Popup menus are portalled outside the title bar, but React still
+          // bubbles their events here. Capturing them would swallow menu clicks.
+          if (!event.currentTarget.contains(event.target as Node) || event.button !== 0 || (event.target as HTMLElement).closest('button, .ant-segmented')) return;
           event.currentTarget.setPointerCapture(event.pointerId);
           dragRef.current = {
             startX: event.clientX,
@@ -250,28 +255,30 @@ function WhatsAppWebFloatingWindow(props: {
           setMoving(true);
         }}
         onDoubleClick={(event) => {
-          if ((event.target as HTMLElement).closest('button, .ant-segmented')) return;
+          if (!event.currentTarget.contains(event.target as Node) || (event.target as HTMLElement).closest('button, .ant-segmented')) return;
           toggleMinimized();
         }}
       >
-        <span className="whatsapp-web-floating-app" aria-hidden="true"><MessageCircle size={18} /></span>
+        <span className="whatsapp-web-floating-app" aria-hidden="true"><WhatsAppQrIcon size={22} /></span>
         <span className="whatsapp-web-floating-heading">
-          <strong>WhatsApp Web</strong>
+          <strong>{account || 'WhatsApp Web'}</strong>
           <span className="whatsapp-web-floating-subtitle">
             <span className={`whatsapp-web-status-dot ${status.tone}`} aria-hidden="true" />
-            <span>{status.label}</span>
-            {account ? <span className="whatsapp-web-floating-account">· {account}</span> : null}
+            <span>WhatsApp Web · {status.label}</span>
             {mismatched ? <span className="whatsapp-web-floating-warning">· different account</span> : null}
           </span>
         </span>
         <div className="whatsapp-web-floating-tools" ref={setToolbarTarget} hidden={overlay.minimized} />
         <div className="whatsapp-web-floating-controls">
-          {!overlay.minimized ? control(overlay.layout === 'phone' ? 'Switch to desktop layout' : 'Switch to phone layout', overlay.layout === 'phone' ? <Monitor size={15} /> : <Smartphone size={15} />, () => {
-            setRestore(null);
-            setOverlay(normalizeOverlayState({ ...overlay, layout: overlay.layout === 'phone' ? 'desktop' : 'phone', width: overlay.layout === 'phone' ? 982 : 398, height: overlay.layout === 'phone' ? 640 : 850 }));
-          }) : null}
-          {!overlay.minimized ? control('Open full page', <ExternalLink size={15} />, () => { props.onClose(); navigate(whatsAppWebPagePath(props.selectedBot.runtimeBindingId)); }) : null}
-          {!overlay.minimized ? control(restore ? 'Restore size' : 'Fit to screen', restore ? <Minimize2 size={15} /> : <Maximize2 size={15} />, toggleFit) : null}
+          {!overlay.minimized ? <Dropdown trigger={['click']} menu={{ items: [
+            { key: 'layout', icon: overlay.layout === 'phone' ? <Monitor size={16} /> : <Smartphone size={16} />,
+              label: overlay.layout === 'phone' ? 'Switch to desktop layout' : 'Switch to phone layout',
+              onClick: () => { setRestore(null); setOverlay(normalizeOverlayState({ ...overlay, layout: overlay.layout === 'phone' ? 'desktop' : 'phone', width: overlay.layout === 'phone' ? 982 : 398, height: overlay.layout === 'phone' ? 640 : 850 })); } },
+            { key: 'fit', icon: restore ? <Minimize2 size={16} /> : <Maximize2 size={16} />, label: restore ? 'Restore size' : 'Fit to screen', onClick: toggleFit },
+            { key: 'page', icon: <ExternalLink size={16} />, label: 'Open full page', onClick: () => { props.onClose(); navigate(whatsAppWebPagePath(props.selectedBot.runtimeBindingId)); } }
+          ] }}>
+            <Button type="text" size="small" className="whatsapp-web-window-control" icon={<MoreHorizontal size={17} />} aria-label="WhatsApp Web window options" />
+          </Dropdown> : null}
           {control(overlay.minimized ? 'Restore WhatsApp Web overlay' : 'Minimize WhatsApp Web overlay', overlay.minimized ? <ChevronUp size={16} /> : <Minus size={16} />, toggleMinimized, '', overlay.minimized ? 'Restore' : 'Minimize (WhatsApp Web keeps running)')}
           {control('Close WhatsApp Web overlay', <X size={16} />, props.onClose, 'close', 'Close (stops WhatsApp Web when no other view is open)')}
         </div>
@@ -308,7 +315,7 @@ function WhatsAppWebFloatingWindow(props: {
           {corner === 'nw' || corner === 'se' ? <MoveDiagonal2 size={13} /> : <MoveDiagonal size={13} />}
         </button>
       )) : null}
-    </section>
+    </section></ConfigProvider>
   );
 }
 

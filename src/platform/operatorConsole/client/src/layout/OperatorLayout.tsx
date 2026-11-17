@@ -1,19 +1,18 @@
 import { authCopy } from '../api/browser-auth';
-import PeopleIcon from '@mui/icons-material/People';
-import ExtensionIcon from '@mui/icons-material/Extension';
-import { WabpMark, WhatsAppIcon } from '../components/WabpMark';
+import { WabpMark } from '../components/WabpMark';
 import type { ReactElement, ReactNode } from 'react';
 import { useState } from 'react';
 import { Button, Divider, Drawer, Grid, Layout, Menu, Space, Typography } from 'antd';
-import { Activity, ArrowLeft, Bot, Code2, Database, Home, LogOut, Menu as MenuIcon, Package, Server, MessageCircle, Settings } from 'lucide-react';
+import { ArrowLeft, Home, LogOut, Menu as MenuIcon } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import type { OperatorConsoleManifest, OperatorConsoleNavIcon, OperatorConsolePageDescriptor, RuntimeContextSelection } from '../types';
+import type { OperatorConsoleManifest, OperatorConsolePageDescriptor, RuntimeContextSelection } from '../types';
 import { pageIdForPath, routeForPage } from '../app/paths';
 import { useAccountContext } from '../app/AccountContext';
 import { TopContextBar } from './TopContextBar';
 import { NotificationBell } from './NotificationBell';
 import { AccountsRail } from './AccountsRail';
 import { AccountAvatar } from '../components/AccountAvatar';
+import { navIcon } from '../components/NavigationIcon';
 import { LinkPrimaryProviderForm } from '../pages/sessions/WhatsAppAccountsPage';
 
 const { Header, Sider, Content } = Layout;
@@ -57,7 +56,7 @@ export function OperatorLayout(props: {
     return { key: group.id, icon: navIcon(group.icon), label: group.label, onClick: () => navigateToPage(target) };
   }) : visiblePages.map(page => ({ key: page.id, label: page.navLabel, onClick: () => navigateToPage(page) }));
   const connect = () => { setMobileNav(null); setConnectOpen(true); };
-  const accountRail = (collapsed: boolean) => <AccountsRail collapsed={collapsed}
+  const accountRail = (collapsed: boolean) => <AccountsRail collapsed={collapsed} showTooltips={!isMobile}
     onCollapse={isMobile ? undefined : () => setAccountsCollapsed(value => !value)} onConnect={connect}
     onSelected={settings => setMobileNav(isMobile && !settings ? 'sections' : null)} />;
   const sections = <>
@@ -65,6 +64,9 @@ export function OperatorLayout(props: {
     <div className="operator-account-context">
       {selected ? <AccountAvatar name={selected.displayLabel} src={selected.profilePictureUrl} size={32} /> : null}
       {(!sectionsCollapsed || isMobile) ? <div><Typography.Text strong>{selected?.displayLabel ?? 'Accounts'}</Typography.Text><Typography.Text type="secondary">{selected ? 'Account workspace' : 'Choose an account'}</Typography.Text></div> : null}
+      {isMobile && selected ? <Button className="operator-account-context-settings" type="text" icon={navIcon(accounts.settingsPage?.accountNavigation?.icon)}
+          aria-label={`Account connections for ${selected.displayLabel}`} onClick={() => { accounts.selectAccount(selected, true); setMobileNav(null); }} />
+      : null}
     </div>
     <Menu className="operator-nav-menu" theme="dark" mode="inline" inlineCollapsed={!isMobile && sectionsCollapsed}
       selectedKeys={activePage?.accountNavigation ? [] : [activePage?.workspace?.id ?? activePageId]} items={menuItems} />
@@ -78,7 +80,7 @@ export function OperatorLayout(props: {
       <Sider width={196} collapsedWidth={64} collapsed={sectionsCollapsed} className="operator-sider operator-sections-sider">{sections}</Sider>
     </> : null}
     <Drawer className="operator-mobile-nav" placement="left" title={mobileNav === 'accounts' ? 'Accounts' : selected?.displayLabel ?? 'Account navigation'} open={mobileNav !== null}
-      onClose={() => setMobileNav(null)} width="min(360px, 100vw)" styles={{ body: { padding: 0 } }}>
+      onClose={() => setMobileNav(null)} width="min(360px, 100vw)" styles={{ body: { padding: 0 } }} destroyOnClose>
       {mobileNav === 'accounts' ? accountRail(false) : sections}
     </Drawer>
     <Drawer title={accounts.settingsPage?.accountNavigation?.connectLabel ?? 'Connect account'} placement="left" open={connectOpen} onClose={() => setConnectOpen(false)} width={isMobile ? 'min(480px, 100vw)' : 480} destroyOnClose>
@@ -111,30 +113,4 @@ export function OperatorLayout(props: {
 
 function pageSort(left: OperatorConsolePageDescriptor, right: OperatorConsolePageDescriptor): number {
   return left.order - right.order || left.navLabel.localeCompare(right.navLabel);
-}
-
-function navIcon(icon: OperatorConsoleNavIcon | undefined): ReactNode {
-  switch (icon) {
-    case 'people': return <PeopleIcon sx={{fontSize:20}}/>;
-    case 'extension': return <ExtensionIcon sx={{fontSize:19}}/>;
-    case 'activity': return <Activity size={18}/>;
-    case 'messages': return <MessageCircle size={18} />;
-    case 'settings': return <Settings size={18} />;
-    case 'home':
-      return <Home size={16} />;
-    case 'runtime':
-      return <Server size={16} />;
-    case 'whatsapp':
-      return <WhatsAppIcon size={18} />;
-    case 'bot':
-      return <Bot size={16} />;
-    case 'database':
-      return <Database size={16} />;
-    case 'plugins':
-      return <Package size={16} />;
-    case 'developer':
-      return <Code2 size={16} />;
-    default:
-      return undefined;
-  }
 }

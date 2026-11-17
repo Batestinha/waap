@@ -1,8 +1,8 @@
 import type { KeyboardEvent, MouseEvent, ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Alert, App, Button, Input, Modal, Segmented, Spin, Tooltip, Typography } from 'antd';
-import { ArrowLeft, Keyboard, Menu, Eye, Lock, MonitorOff, MousePointer2, TriangleAlert } from 'lucide-react';
+import { Alert, App, Button, Dropdown, Input, Modal, Segmented, Spin, Tooltip, Typography } from 'antd';
+import { ArrowLeft, ChevronDown, Keyboard, Menu, Eye, Lock, MonitorOff, MousePointer2, TriangleAlert } from 'lucide-react';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { remotePoint } from './remoteInput';
 import { RemoteTouch } from './remoteTouch';
@@ -275,26 +275,30 @@ export function RemoteWhatsAppWeb(props: {
   };
 
   const controlledElsewhere = mode === 'interactive' && Boolean(status?.controllerViewerId) && !controlledHere;
-  const modeOption = (value: WhatsAppWebControlMode, icon: ReactElement, label: string, hint: string) => props.compact
-    ? { value, label: <Tooltip title={hint}><span className="whatsapp-web-mode-icon">{icon}<span className="whatsapp-web-sr-only">{label}</span></span></Tooltip> }
-    : { value, icon, label };
+  const modeOptions = [
+    { key: 'view_only', icon: <Eye size={15} />, label: 'View only', description: 'Watch without sending input' },
+    { key: 'interactive', icon: <MousePointer2 size={15} />, label: 'Interact', description: 'Click and type in WhatsApp' },
+    { key: 'locked', icon: <Lock size={15} />, label: 'Locked', description: 'Prevent anyone from interacting' }
+  ];
+  const currentMode = modeOptions.find(option => option.key === mode)!;
   const modeSwitch = (
     <div className="whatsapp-web-mode-group">
       {status?.compactLayout === 'active' ? <>
         {status.navAvailable ? <Tooltip title="WhatsApp navigation"><Button type="text" size="small" icon={<Menu size={16} />} aria-label="WhatsApp navigation" disabled={!canSendInput} onClick={() => void sendInput({kind:'compactNav'})} /></Tooltip> : null}
         {backAvailable ? <Tooltip title="Back in WhatsApp"><Button type="text" size="small" icon={<ArrowLeft size={16} />} aria-label="Back in WhatsApp" disabled={!canSendInput} onClick={() => sendInput({ kind: 'compactBack' })} /></Tooltip> : null}
       </> : null}
-      <Segmented
-        className="whatsapp-web-mode-switch"
-        size="small"
-        value={mode}
-        onChange={(value) => setMode(value as WhatsAppWebControlMode)}
-        options={[
-          modeOption('view_only', <Eye size={14} />, 'View', 'View only'),
-          modeOption('interactive', <MousePointer2 size={14} />, 'Interact', 'Interact: click and type in WhatsApp Web'),
-          modeOption('locked', <Lock size={14} />, 'Locked', 'Locked: nobody can interact')
-        ]}
-      />
+      {props.compact ? <Dropdown trigger={['click']} menu={{
+        selectable: true, selectedKeys: [mode],
+        onClick: ({ key }) => setMode(key as WhatsAppWebControlMode),
+        items: modeOptions.map(option => ({ key: option.key, icon: option.icon,
+          label: <span className="whatsapp-web-mode-menu-item"><strong>{option.label}</strong><small>{option.description}</small></span> }))
+      }}>
+        <Button className="whatsapp-web-mode-button" type="text" size="small" icon={currentMode.icon} aria-label={`WhatsApp interaction mode: ${currentMode.label}`}>
+          {currentMode.label}<ChevronDown size={12} />
+        </Button>
+      </Dropdown> : <Segmented className="whatsapp-web-mode-switch" size="small" value={mode}
+        onChange={value => setMode(value as WhatsAppWebControlMode)}
+        options={modeOptions.map(option => ({ value: option.key, icon: option.icon, label: option.label }))} />}
       {canSendInput ? <Tooltip title="Show keyboard"><Button type="text" size="small" icon={<Keyboard size={16} />} aria-label="Show WhatsApp keyboard" onClick={() => focusKeyboardBridge(keyboardBridgeRef.current)} /></Tooltip> : null}
       <WhatsAppWebFileTransfer files={status?.files} viewerId={viewerId} enabled={canSendInput} />
       {controlledElsewhere ? (

@@ -1,13 +1,14 @@
 import { Button, Input, Space, Tag, Tooltip, Typography } from 'antd';
-import { PanelLeftClose, PanelLeftOpen, Plus, Search, Settings } from 'lucide-react';
+import { PanelLeftClose, PanelLeftOpen, Plus, Search } from 'lucide-react';
 import { useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useAccountContext } from '../app/AccountContext';
 import { AccountAvatar } from '../components/AccountAvatar';
+import { navIcon } from '../components/NavigationIcon';
 import { AsyncBoundary } from '../components/AsyncState';
 import { accountSearchText, selectAccountRuntime, sessionIsActiveLinkState, type WhatsAppAccountGroup } from '../pages/sessions/accountModel';
 
-export function AccountsRail(props: { collapsed: boolean; onCollapse?: (() => void) | undefined; onConnect: () => void; onSelected: (settings: boolean) => void }) {
+export function AccountsRail(props: { collapsed: boolean; showTooltips?: boolean; onCollapse?: (() => void) | undefined; onConnect: () => void; onSelected: (settings: boolean) => void }) {
   const context = useAccountContext();
   const [query, setQuery] = useState('');
   const location = useLocation();
@@ -49,8 +50,8 @@ export function AccountsRail(props: { collapsed: boolean; onCollapse?: (() => vo
                 </span> : <span className={`operator-account-dot ${runtime ? running ? 'is-running' : 'is-stopped' : ''}`} aria-label={status} />}
               </button>
             </Tooltip>
-            <Tooltip title={`Account settings for ${account.displayLabel}`} placement="right">
-              <Button className="operator-account-settings" type="text" size="small" icon={<Settings size={16} />} onClick={() => select(account, true)} aria-label={`Account settings for ${account.displayLabel}`} aria-pressed={selected && settingsOpen} />
+            <Tooltip title={props.showTooltips === false ? undefined : `${context.settingsPage?.accountNavigation?.settingsLabel ?? 'Account connections'} for ${account.displayLabel}`} placement="right">
+              <Button className="operator-account-settings" type="text" size="small" icon={navIcon(context.settingsPage?.accountNavigation?.icon)} onClick={() => select(account, true)} aria-label={`${context.settingsPage?.accountNavigation?.settingsLabel ?? 'Account connections'} for ${account.displayLabel}`} aria-pressed={selected && settingsOpen} />
             </Tooltip>
             {!props.collapsed && needsLink ? <Button className="operator-account-resume" type="link" size="small" onClick={() => select(account, true)}>Finish linking</Button> : null}
           </div>;

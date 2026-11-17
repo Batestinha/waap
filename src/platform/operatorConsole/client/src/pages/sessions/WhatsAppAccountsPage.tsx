@@ -1,10 +1,11 @@
 import { useAccountContext } from '../../app/AccountContext';
 import { AccountAvatar } from '../../components/AccountAvatar';
+import { navIcon } from '../../components/NavigationIcon';
 import { selectAccountRuntime, accountWhatsappReady, accountHasPriorLinkedIdentity, accountReadiness, linkedPrimaryProviderDescription, type WhatsAppAccountGroup } from './accountModel';
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { App, Alert, Avatar, Button, Empty, Input, Select, Space, Typography } from 'antd';
-import { Globe, Link2, Play, RefreshCw, RotateCw, Server, ShieldAlert, Smartphone, Square, Trash2 } from 'lucide-react';
+import { Link2, Play, RefreshCw, RotateCw, ShieldAlert, Smartphone, Square, Trash2 } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
@@ -52,12 +53,7 @@ export function WhatsAppAccountsProvidersPage(props: RoutedPageProps): ReactElem
   );
 }
 
-type AccountTab = 'connection' | 'runtime' | 'web';
-const ACCOUNT_TABS: Array<{ id: AccountTab; label: string; icon: ReactElement }> = [
-  { id: 'connection', label: 'Connection', icon: <Link2 size={16} /> },
-  { id: 'runtime', label: 'Runtime', icon: <Server size={16} /> },
-  { id: 'web', label: 'WhatsApp Web', icon: <Globe size={16} /> }
-];
+type AccountTab = 'connection' | 'web';
 
 function accountTone(account: WhatsAppAccountGroup): { tone: Tone; label: string } {
   const primary = primaryLinkForAccount(account);
@@ -82,11 +78,16 @@ function WhatsAppAccountsWorkspace(props: RoutedPageProps): ReactElement {
   const context = useAccountContext();
   const [params, setParams] = useSearchParams();
   const runtimePage = props.manifest.modules.flatMap(module => module.pages).find(page => page.renderer === 'containerRuntime');
-  const tab = (ACCOUNT_TABS.some(item => item.id === params.get('tab')) ? params.get('tab') : 'connection') as AccountTab;
+  const tabs = (context.settingsPage?.accountNavigation?.tabs ?? []).map(tab => ({ ...tab, icon: navIcon(tab.icon) }));
+  const tab: AccountTab = params.get('tab') === 'web' ? 'web' : 'connection';
+  useEffect(() => {
+    if (params.get('tab') !== 'runtime') return;
+    const next = new URLSearchParams(params); next.set('tab', 'connection'); setParams(next, { replace: true });
+  }, [params, setParams]);
   const account = context.selectedAccount;
   return <AsyncBoundary state={context.state}>
     {data => account ? <div className={`account-settings-workspace ${tab === 'web' ? 'whatsapp-web-workspace' : ''}`}>
-      <AccountDetail key={account.id} account={account} tab={tab}
+      <AccountDetail key={account.id} account={account} tab={tab} tabs={tabs}
         onTab={nextTab => { const next = new URLSearchParams(params); next.set('tab', nextTab); setParams(next); }}
         transportProviders={data.transportProviders ?? defaultTransportProviders()}
         runtimeApiPath={runtimePage?.apiPath ?? '/api/v1/container-runtime'} routed={props}
@@ -99,6 +100,7 @@ function WhatsAppAccountsWorkspace(props: RoutedPageProps): ReactElement {
 function AccountDetail(props: {
   account: WhatsAppAccountGroup;
   tab: AccountTab;
+  tabs: Array<{ id: AccountTab; label: string; icon: ReactNode }>;
   onTab: (tab: AccountTab) => void;
   onBack?: (() => void) | undefined;
   transportProviders: TransportProviderMetadata[];
@@ -107,6 +109,7 @@ function AccountDetail(props: {
   onChanged: () => void;
   onDeleted: () => void;
 }): ReactElement {
+  const [webToolbarTarget, setWebToolbarTarget] = useState<HTMLDivElement | null>(null);
   const status = accountTone(props.account);
   const runtime = selectAccountRuntime(props.account.runtimes);
   return <>
@@ -116,12 +119,15 @@ function AccountDetail(props: {
       leading={<AccountAvatar name={props.account.displayLabel} src={props.account.profilePictureUrl} size={40} />}
       title={props.account.displayLabel}
       subtitle={<><StatusLabel tone={status.tone}>{status.label}</StatusLabel><span>{props.account.whatsAppAccountFormattedPhoneNumber ?? props.account.whatsAppAccountPhoneNumber ?? ''}</span></>}
-      tabs={ACCOUNT_TABS}
+      tabs={props.tabs}
       activeTab={props.tab}
       onTab={(id) => props.onTab(id as AccountTab)}
+      actions={props.tab === 'web' ? <div className="account-viewer-tools" ref={setWebToolbarTarget} /> : undefined}
     />
     <DetailBody>
       {props.tab === 'connection' ? <>
+        {props.account.whatsAppAccountId ? <AccountRuntimePanel apiPath={props.runtimeApiPath} whatsAppAccountId={props.account.whatsAppAccountId}
+          runtimeBindingId={runtime?.runtimeBindingId} refreshKey={props.routed.refreshKey} onAuthLost={props.routed.onAuthLost} runtimeContext={props.routed.runtimeContext} /> : null}
         <SessionWorkspace
           account={props.account}
           transportProviders={props.transportProviders}
@@ -133,10 +139,8 @@ function AccountDetail(props: {
           <DangerRow title="Delete this account" description="Removes the account, its phone links and its bot from WABP. The phone keeps WhatsApp." action={<DeleteAccountButton account={props.account} onDeleted={props.onDeleted} />} />
         </DangerZone> : null}
       </> : null}
-      {props.tab === 'runtime' ? <AccountRuntimePanel apiPath={props.runtimeApiPath} whatsAppAccountId={props.account.whatsAppAccountId}
-        runtimeBindingId={runtime?.runtimeBindingId} refreshKey={props.routed.refreshKey} onAuthLost={props.routed.onAuthLost} runtimeContext={props.routed.runtimeContext} /> : null}
       {props.tab === 'web' ? <WhatsAppWebPanel whatsAppSessionId={props.account.whatsAppSessionId} label={props.account.displayLabel}
-        refreshKey={props.routed.refreshKey} onAuthLost={props.routed.onAuthLost} /> : null}
+        refreshKey={props.routed.refreshKey} onAuthLost={props.routed.onAuthLost} toolbarHost={webToolbarTarget} /> : null}
     </DetailBody>
   </>;
 }
@@ -152,7 +156,7 @@ export function LinkPrimaryProviderForm(props: {
   const [starting, setStarting] = useState(false);
   return (
     <div className="link-account-form">
-      <Typography.Paragraph type="secondary">Give the bot its own WhatsApp account by linking a phone, the same way you link WhatsApp Web. After you start, a QR code and a pairing code appear on the account's Connection tab.</Typography.Paragraph>
+      <Typography.Paragraph type="secondary">Give the bot its own WhatsApp account by linking a phone, the same way you link WhatsApp Web. After you start, a QR code and a pairing code appear on the account's Transport Providers tab.</Typography.Paragraph>
       <SettingRow label="Phone number" help="With country code. Needed for a pairing code; leave empty to scan a QR code instead." stacked>
         <Input value={phoneNumber} onChange={(event) => setPhoneNumber(event.target.value)} placeholder="+351 912 345 678" inputMode="tel" aria-label="Phone number" />
       </SettingRow>

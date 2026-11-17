@@ -36,6 +36,10 @@ window.fetch = async (url, opts) => {
         return new Response(JSON.stringify({ accounts: [{ whatsAppAccountId: 'fixture', displayName: 'Example account', phoneNumber: '000000000', wid: 'fixture', formattedPhoneNumber: '+000 000 000', sessionIds: ['fixture'], providerLinks: [] }], runtimes: [{runtimeBindingId:'fixture',whatsAppAccountId:'fixture',whatsAppSessionId:'fixture',whatsAppSessionState:'READY',whatsAppSessionWid:'fixture',whatsAppSessionLastReadyAt:null,settings:{waPrimaryTransportProvider:'whatsmeow'},bot:{running:true}}], sessions: [], transportProviders: [], launcher: {} }), { status: 200 });
     if (path.includes('/notifications'))
         return new Response(JSON.stringify({ unread: 0, active: 0, actionable: 0, notifications: [] }), { status: 200 });
+    if (path === '/api/v1/container-runtime')
+        return new Response(JSON.stringify({ accounts: [], lifecycleActionsAvailable: false }), { status: 200 });
+    if (path === '/api/v1/whatsapp-sessions/fixture/link')
+        return new Response(JSON.stringify({ session: { whatsAppSessionId: 'fixture', displayName: 'Example account', state: 'READY', active: false, wid: 'fixture', providers: [], qrCode: null, pairingCode: null, createdAt: '2026-01-01T00:00:00Z', lastQrAt: null, readyAt: '2026-01-01T00:00:00Z', disconnectedAt: null, lastError: null, logs: '' } }), { status: 200 });
     return remoteFetch(url, opts);
 };
 const previousFetch = window.fetch;

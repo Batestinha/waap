@@ -14,6 +14,15 @@ if (out)
         fs.writeFileSync(path.join(root, 'index.html'), '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/client.css"><div id="root"></div><script src="/client-fixture.js"></script><script src="/client.js"></script>');
         browser = await puppeteer.launch({ browser: firefox ? 'firefox' : 'chrome', headless: true, userDataDir: path.join(root, 'profile'), ...(process.env.PUPPETEER_EXECUTABLE_PATH ? { executablePath: process.env.PUPPETEER_EXECUTABLE_PATH } : firefox ? { executablePath: '/usr/bin/firefox' } : {}), args: firefox ? [] : ['--no-sandbox'] });
         const page = await browser.newPage(), errors = [], measurements = [];
+        async function windowOption(label) {
+            await page.click('[aria-label="WhatsApp Web window options"]');
+            await page.locator('::-p-aria(' + label + ')').click();
+        }
+        async function interactionMode(label) {
+            await page.click('.whatsapp-web-mode-button');
+            await page.locator('.whatsapp-web-mode-menu-item ::-p-text(' + label + ')').click();
+        }
+
         page.on('pageerror', e => { errors.push(e.message); console.error('Fixture page error:', e.message); });
         await page.setRequestInterception(true);
         page.on('request', r => { const url = new URL(r.url()); const asset = ['/client.js', '/client-fixture.js', '/client.css'].includes(url.pathname); const file = path.join(root, asset ? url.pathname : 'index.html'); void r.respond({ status: 200, contentType: file.endsWith('.js') ? 'application/javascript' : file.endsWith('.css') ? 'text/css' : 'text/html', body: fs.readFileSync(file) }); });
@@ -21,28 +30,53 @@ if (out)
             await page.setViewport({ width, height, deviceScaleFactor: 2, ...(!firefox ? { isMobile: width < 768, hasTouch: width < 768 } : {}) });
             await page.goto('http://127.0.0.1:18764/platform/whatsapp-accounts-providers?account=fixture&tab=web', { waitUntil: 'networkidle0' });
             await page.waitForSelector('.whatsapp-web-section');
+            if (!firefox && width < 768) {
+                // Touch navigation must not leave a tooltip floating over the
+                // page after its source drawer has closed.
+                for (const [opener, shortcut] of [
+                    ['[aria-label="Toggle navigation"]', '.operator-account-context-settings'],
+                    ['[aria-label="Open accounts"]', '.operator-account-settings']
+                ]) {
+                    await page.tap(opener);
+                    await page.waitForFunction(() => [...document.querySelectorAll('.ant-drawer-open .ant-drawer-content-wrapper')].some(n => n.getBoundingClientRect().x >= -0.1));
+                    await page.tap('.operator-mobile-nav ' + shortcut);
+                    await page.waitForSelector('.ant-drawer-mask', { hidden: true });
+                    await page.locator('.m-panel-tabs [aria-label="Transport Providers"]').click();
+                    await page.waitForFunction(() => !document.querySelector('.whatsapp-web-workspace'));
+                    const layout = await page.evaluate(() => ({
+                        header: document.querySelector('.operator-header').getBoundingClientRect().height,
+                        tooltips: [...document.querySelectorAll('[role="tooltip"]')].filter(n => n.textContent.includes('Account connections') && n.getBoundingClientRect().height && getComputedStyle(n).visibility !== 'hidden').length
+                    }));
+                    assert.equal(layout.tooltips, 0, 'closed touch drawer leaves no tooltip');
+                    assert.ok(layout.header <= 88, 'mobile Connections header stays compact');
+                }
+                await page.locator('.m-panel-tabs [aria-label="WhatsApp Web"]').click();
+                await page.waitForSelector('.whatsapp-web-section');
+            }
             assert.equal(await page.$('.whatsapp-web-overlay-button'), null, 'no duplicate launcher on the dedicated tab');
             await page.evaluate(() => [...document.querySelectorAll('button')].find(n => n.textContent === 'Open WhatsApp Web').click());
             await page.waitForSelector('.whatsapp-web-frame');
             await page.waitForFunction(() => { const n = document.querySelector('.whatsapp-web-frame-shell'); return Math.abs(n.getBoundingClientRect().bottom - innerHeight) < 2; }, { timeout: 5000 }).catch(() => { });
-            const m = await page.evaluate(() => { const r = document.querySelector('.whatsapp-web-frame-shell').getBoundingClientRect(); return { width: innerWidth, height: innerHeight, frame: { x: r.x, y: r.y, width: r.width, height: r.height, bottom: r.bottom }, documentOverflow: [document.documentElement.scrollWidth - innerWidth, document.documentElement.scrollHeight - innerHeight], scrollAreas: [...document.querySelectorAll('.operator-content,.m-split-detail,.m-detail-body')].map(n => ({ class: n.className, x: n.scrollWidth - n.clientWidth, y: n.scrollHeight - n.clientHeight })), toolbarOverflow: document.querySelector('.whatsapp-web-workspace-toolbar').scrollWidth - document.querySelector('.whatsapp-web-workspace-toolbar').clientWidth }; });
+            const m = await page.evaluate(() => { const r = document.querySelector('.whatsapp-web-frame-shell').getBoundingClientRect(); return { width: innerWidth, height: innerHeight, frame: { x: r.x, y: r.y, width: r.width, height: r.height, bottom: r.bottom }, documentOverflow: [document.documentElement.scrollWidth - innerWidth, document.documentElement.scrollHeight - innerHeight], scrollAreas: [...document.querySelectorAll('.operator-content,.m-split-detail,.m-detail-body')].map(n => ({ class: n.className, x: n.scrollWidth - n.clientWidth, y: n.scrollHeight - n.clientHeight })), headerHeight: document.querySelector('.account-settings-workspace .m-detail-header').getBoundingClientRect().height, headerContentOverlap: Math.max(0, document.querySelector('.operator-header-main .top-context').getBoundingClientRect().right - document.querySelector('.operator-header-actions').getBoundingClientRect().left), toolbarOverflow: document.querySelector('.whatsapp-web-workspace-toolbar').scrollWidth - document.querySelector('.whatsapp-web-workspace-toolbar').clientWidth }; });
             measurements.push(m);
             console.log(JSON.stringify(m));
             assert.deepEqual(m.documentOverflow, [0, 0], 'workspace has no page scrolling');
             assert.ok(m.frame.bottom <= m.height + 1 && m.frame.bottom >= m.height - 1, 'viewer fills available height');
             assert.ok(m.scrollAreas.every(s => s.x <= 1 && s.y <= 1), 'workspace ancestors do not scroll');
+            assert.ok(m.headerHeight <= 92, 'account and viewer controls stay compact');
+            assert.equal(m.headerContentOverlap, 0, 'page heading never overlaps the account and navigation controls');
             assert.equal(m.toolbarOverflow, 0, 'controls fit');
             if (width < 768 && height >= 480)
                 assert.ok(m.frame.y <= 145, 'mobile chrome leaves room for the viewer');
             if (out)
                 await page.screenshot({ path: path.join(out, (firefox ? 'firefox' : 'chromium') + '-workspace-' + width + 'x' + height + '.png') });
         }
-        await page.click('.whatsapp-web-mode-switch label:nth-child(2)');
+        await interactionMode('Interact');
         await page.waitForSelector('.whatsapp-web-frame-shell.interactive');
         const hoverBox=await (await page.$('.whatsapp-web-frame-shell')).boundingBox();
         await page.mouse.move(hoverBox.x+100,hoverBox.y+50);
         await page.waitForFunction(() => fixture.inputs.some(n=>n.kind==='mouse'&&n.type==='move'&&n.buttons===0&&n.button==='none'));
-        await page.click('.whatsapp-web-mode-switch label:first-of-type');
+        await interactionMode('View only');
         // Delay the first resize response: intermediate frames must stay client-side.
         await page.evaluate(() => { fixture.resizeStarted = 0; fixture.resizePeak = 0; fixture.holdResize = true; });
         await page.setViewport({ width: 600, height: 700, ...(!firefox ? { isMobile: true, hasTouch: true } : {}) });
@@ -66,9 +100,12 @@ if (out)
         for (const [width, height] of [[1440,1000], [320,600], [390,844], [740,360]]) {
             await page.setViewport({width,height});
             for (const preset of ['phone','desktop']) {
-                const toggle = await page.$(`[aria-label="Switch to ${preset} layout"]`);
-                if (toggle) await toggle.click();
-                await page.click('[aria-label="Fit to screen"]');
+                if (!await page.$(`.whatsapp-web-floating.layout-${preset}`)) await windowOption(`Switch to ${preset} layout`);
+                await interactionMode('Interact');
+                await page.waitForSelector('.whatsapp-web-floating .whatsapp-web-frame-shell.interactive');
+                await interactionMode('View only');
+                await page.waitForFunction(() => !document.querySelector('.whatsapp-web-floating .whatsapp-web-frame-shell.interactive'));
+                await windowOption('Fit to screen');
                 await page.waitForFunction(() => {
                     const shell = document.querySelector('.whatsapp-web-floating .whatsapp-web-frame-shell');
                     const img = shell?.querySelector('img');
@@ -76,7 +113,14 @@ if (out)
                 });
                 const box = await page.$eval('.whatsapp-web-floating', n => { const r=n.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}; });
                 assert.ok(box.x >= 8 && box.y >= 8 && box.x+box.width <= width-7 && box.y+box.height <= height-7, 'floating window fits screen');
-                await page.click('[aria-label="Restore size"]');
+                assert.ok(await page.$eval('.whatsapp-web-floating-titlebar', n => {
+                    const bar=n.getBoundingClientRect();
+                    return [...n.querySelectorAll('.whatsapp-web-floating-app,.whatsapp-web-floating-heading,.whatsapp-web-floating-controls,.whatsapp-web-floating-tools')].every(child => {
+                        const r=child.getBoundingClientRect();
+                        return r.top >= bar.top && r.bottom <= bar.bottom && r.left >= bar.left && r.right <= bar.right;
+                    });
+                }), 'floating identity and controls stay inside the title bar');
+                await windowOption('Restore size');
                 const grip=await page.$('.corner-se'), rect=await grip.boundingBox();
                 await page.mouse.move(rect.x+rect.width/2,rect.y+rect.height/2);
                 await page.mouse.down();await page.mouse.move(rect.x+rect.width/2-3,rect.y+rect.height/2-3);await page.mouse.up();
@@ -91,8 +135,7 @@ if (out)
         await page.click('[aria-label="Restore WhatsApp Web overlay"]');
         await page.waitForFunction(() => fixture.inputs.filter(n=>n.kind==='resize').at(-1)?.visible === true);
         await page.setViewport({width:1440,height:1000});
-        const desktopToggle = await page.$('[aria-label="Switch to desktop layout"]');
-        if (desktopToggle) await desktopToggle.click();
+        if (!await page.$('.whatsapp-web-floating.layout-desktop')) await windowOption('Switch to desktop layout');
         // The production archive uses an iframe behind the floating window.
         // Pointer capture must keep a fast resize connected across that frame.
         await page.evaluate(() => {

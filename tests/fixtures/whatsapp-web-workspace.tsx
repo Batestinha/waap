@@ -5,10 +5,11 @@ import { BrowserRouter, Routes, Route, Link, useNavigate } from 'react-router-do
 import { AccountContextProvider } from '../../src/platform/operatorConsole/client/src/app/AccountContext';
 import { OperatorLayout } from '../../src/platform/operatorConsole/client/src/layout/OperatorLayout';
 import { WhatsAppAccountsProvidersPage } from '../../src/platform/operatorConsole/client/src/pages/sessions/WhatsAppAccountsPage';
+import { workspacePresentation } from '../../src/platform/operatorConsole/workspacePresentation';
 import { WhatsAppWebOverlayProvider } from '../../src/platform/operatorConsole/client/src/pages/whatsappWeb/WhatsAppWebOverlay';
 function NavigationProbe() { (window as any).fixtureNavigate = useNavigate(); return null; }
 const accountPath = '/platform/whatsapp-accounts-providers';
-const pages: any = [{ id: 'whatsapp-accounts-providers', path: accountPath, title: 'Account settings', description: 'Phone connection, bot runtime and WhatsApp Web.', navLabel: 'Account settings', navHidden: true, accountNavigation: {label:'Accounts',connectLabel:'Connect account'}, apiPath: '/api/v1/accounts', navIcon: 'users', workspace: { id: 'accounts', label: 'Accounts', order: 1 }, runtimeContext: 'hidden' }, { id: 'chats', path: '/whatsapp/archive', title: 'WhatsApp', navLabel: 'WhatsApp', navIcon: 'message', workspace: { id: 'chats', label: 'WhatsApp', order: 2 } }];
+const pages: any = workspacePresentation({ id: 'accounts', pages: [{ id: 'whatsapp-accounts-providers', path: accountPath, title: 'Account settings', description: 'Phone connection, bot runtime and WhatsApp Web.', navLabel: 'Account settings', navHidden: true, accountNavigation: {label:'Accounts',connectLabel:'Connect account'}, apiPath: '/api/v1/accounts', navIcon: 'users', workspace: { id: 'accounts', label: 'Accounts', order: 1 }, runtimeContext: 'hidden' }, { id: 'chats', path: '/whatsapp/archive', title: 'WhatsApp', navLabel: 'WhatsApp', navIcon: 'message', workspace: { id: 'chats', label: 'WhatsApp', order: 2 } }] } as any).pages;
 const manifest: any = { product: { name: 'WABP', version: 'fixture' }, modules: [{ pages }], navigation: {} };
 const runtimeContext: any = { state: { bots: [{ runtimeBindingId: 'fixture', label: 'Example account', whatsAppSessionId: 'fixture', whatsAppAccountDisplayName: 'Example account', running: true }] }, selectedRuntimeBindingId: 'fixture', setSelectedRuntimeBindingId: () => { }, reload: async () => { }, loading: false };
 const props: any = { manifest, refreshKey: 0, onAuthLost: () => { }, runtimeContext };
