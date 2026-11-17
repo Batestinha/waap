@@ -485,6 +485,68 @@ func TestStartRefusesToReuseAnotherRunningAccount(t *testing.T) {
 	}
 }
 
+func TestRawQRBatchDoesNotOverwriteTimedCodes(t *testing.T) {
+	server := NewServer(Config{})
+	id, output := server.broker.Subscribe()
+	defer server.broker.Unsubscribe(id)
+	server.handleWhatsmeowEvent(&events.QR{Codes: []string{"first", "future"}})
+	select {
+	case event := <-output:
+		t.Fatalf("raw QR batch bypassed timed channel: %s", event.Type)
+	default:
+	}
+}
+
+func TestQRChannelForwardsActiveCodeAndExpires(t *testing.T) {
+	server := NewServer(Config{})
+	client := whatsmeow.NewClient(&store.Device{}, nil)
+	server.client, server.started = client, true
+	id, output := server.broker.Subscribe()
+	defer server.broker.Unsubscribe(id)
+	input := make(chan whatsmeow.QRChannelItem, 3)
+	input <- whatsmeow.QRChannelItem{Event: whatsmeow.QRChannelEventCode, Code: "active-code"}
+	input <- whatsmeow.QRChannelTimeout
+	close(input)
+	server.forwardQRChannel(context.Background(), client, input)
+	if event := <-output; event.Type != "qr" || event.QR != "active-code" {
+		t.Fatalf("active QR was lost: %+v", event)
+	}
+	if event := <-output; event.Type != "disconnected" || !strings.Contains(event.Reason, "expired") {
+		t.Fatalf("expiry was not reported: %+v", event)
+	}
+}
+
+func TestQRChannelDropsStoppedReplacedOrCancelledSession(t *testing.T) {
+	for _, scenario := range []string{"stopped", "replaced", "cancelled"} {
+		t.Run(scenario, func(t *testing.T) {
+			server := NewServer(Config{})
+			client := whatsmeow.NewClient(&store.Device{}, nil)
+			server.client, server.started = client, true
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			switch scenario {
+			case "stopped":
+				server.started = false
+			case "replaced":
+				server.client = whatsmeow.NewClient(&store.Device{}, nil)
+			case "cancelled":
+				cancel()
+			}
+			id, output := server.broker.Subscribe()
+			defer server.broker.Unsubscribe(id)
+			input := make(chan whatsmeow.QRChannelItem, 1)
+			input <- whatsmeow.QRChannelItem{Event: whatsmeow.QRChannelEventCode, Code: "stale-code"}
+			close(input)
+			server.forwardQRChannel(ctx, client, input)
+			select {
+			case event := <-output:
+				t.Fatalf("stale QR escaped: %s", event.Type)
+			default:
+			}
+		})
+	}
+}
+
 type authResetDeviceStore struct {
 	devices []*store.Device
 	deleted []string
