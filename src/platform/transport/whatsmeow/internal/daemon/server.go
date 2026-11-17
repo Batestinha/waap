@@ -2755,7 +2755,11 @@ func closePollRegistry(registry pollRegistry) {
 	}
 }
 
-func resetMatchingWhatsmeowDevices(ctx context.Context, container *sqlstore.Container, phoneNumber string) (int, error) {
+type whatsmeowDeviceLister interface {
+	GetAllDevices(context.Context) ([]*store.Device, error)
+}
+
+func resetMatchingWhatsmeowDevices(ctx context.Context, container whatsmeowDeviceLister, phoneNumber string) (int, error) {
 	normalizedPhone := digitsOnly(phoneNumber)
 	if normalizedPhone == "" {
 		return 0, errors.New("fresh auth reset requires the selected account phone number")
@@ -2774,9 +2778,9 @@ func resetMatchingWhatsmeowDevices(ctx context.Context, container *sqlstore.Cont
 		}
 		deleted++
 	}
-	if deleted == 0 && len(devices) > 0 {
-		return 0, errors.New("no whatsmeow device matches the selected account phone; refusing to reset another account")
-	}
+	// WhatsApp removes the saved device after revocation. In that case there is
+	// nothing left to reset for this phone; a fresh link must still be possible
+	// while other accounts retain their devices in the shared store.
 	return deleted, nil
 }
 
