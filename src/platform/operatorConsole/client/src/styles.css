@@ -856,7 +856,8 @@ select {
 .whatsapp-web-floating-app { flex: 0 0 26px; width: 26px; height: 26px; border-radius: 7px; }
 .whatsapp-web-floating-heading { display: flex; flex: 1 1 auto; flex-direction: column; gap: 2px; min-width: 0; line-height: 1.2; }
 .whatsapp-web-floating-heading strong { color: var(--m-text); font-size: 13.5px; font-weight: 650; }
-.whatsapp-web-floating-subtitle { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--m-text-soft); font-size: 12px; white-space: nowrap; }
+.whatsapp-web-floating-subtitle { display: flex; align-items: center; gap: 6px; min-width: 0; overflow:hidden; color: var(--m-text-soft); font-size: 12px; white-space: nowrap; }
+.whatsapp-web-floating-subtitle > span:not(.whatsapp-web-status-dot) { overflow:hidden; text-overflow:ellipsis; }
 .whatsapp-web-floating-account { overflow: hidden; text-overflow: ellipsis; }
 .whatsapp-web-floating-warning { color: var(--m-warning); }
 .whatsapp-web-floating-tools { display: flex; flex: 0 0 auto; align-items: center; }
@@ -880,18 +881,18 @@ select {
 
 /* Phone windows keep their text at native size and resize independently on both axes. */
 .whatsapp-web-floating.layout-phone:not(.minimized) .whatsapp-web-floating-titlebar {
-  flex: 0 0 76px; height: 76px; flex-wrap: wrap; align-content: center; gap: 4px 8px;
+  display:grid; grid-template-columns:26px minmax(0,1fr) auto; flex:0 0 76px; height:76px; align-content:center; gap:4px 8px;
 }
 .whatsapp-web-floating.layout-phone:not(.minimized) .whatsapp-web-floating-tools {
-  order: 3; flex: 1 0 100%; justify-content: flex-end;
+  order:3; grid-column:1 / -1; justify-content:flex-end;
 }
 .whatsapp-web-floating.layout-phone .whatsapp-web-floating-heading strong { font-size: 12px; }
 @container whatsapp-floating (max-width: 640px) {
   .whatsapp-web-floating:not(.minimized) .whatsapp-web-floating-titlebar {
-    flex: 0 0 76px; height: 76px; flex-wrap: wrap; align-content: center; gap: 4px 8px;
+    display:grid; grid-template-columns:26px minmax(0,1fr) auto; flex:0 0 76px; height:76px; align-content:center; gap:4px 8px;
   }
   .whatsapp-web-floating:not(.minimized) .whatsapp-web-floating-tools {
-    order: 3; flex: 1 0 100%; justify-content: flex-end;
+    order:3; grid-column:1 / -1; justify-content:flex-end;
   }
   .whatsapp-web-floating-heading strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }

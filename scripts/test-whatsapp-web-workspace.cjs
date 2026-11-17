@@ -41,6 +41,7 @@ if (out)
                     await page.waitForFunction(() => [...document.querySelectorAll('.ant-drawer-open .ant-drawer-content-wrapper')].some(n => n.getBoundingClientRect().x >= -0.1));
                     await page.tap('.operator-mobile-nav ' + shortcut);
                     await page.waitForSelector('.ant-drawer-mask', { hidden: true });
+                    await page.locator('.m-panel-tabs [aria-label="Transport Providers"]').click();
                     await page.waitForFunction(() => !document.querySelector('.whatsapp-web-workspace'));
                     const layout = await page.evaluate(() => ({
                         header: document.querySelector('.operator-header').getBoundingClientRect().height,
@@ -112,6 +113,13 @@ if (out)
                 });
                 const box = await page.$eval('.whatsapp-web-floating', n => { const r=n.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}; });
                 assert.ok(box.x >= 8 && box.y >= 8 && box.x+box.width <= width-7 && box.y+box.height <= height-7, 'floating window fits screen');
+                assert.ok(await page.$eval('.whatsapp-web-floating-titlebar', n => {
+                    const bar=n.getBoundingClientRect();
+                    return [...n.querySelectorAll('.whatsapp-web-floating-app,.whatsapp-web-floating-heading,.whatsapp-web-floating-controls,.whatsapp-web-floating-tools')].every(child => {
+                        const r=child.getBoundingClientRect();
+                        return r.top >= bar.top && r.bottom <= bar.bottom && r.left >= bar.left && r.right <= bar.right;
+                    });
+                }), 'floating identity and controls stay inside the title bar');
                 await windowOption('Restore size');
                 const grip=await page.$('.corner-se'), rect=await grip.boundingBox();
                 await page.mouse.move(rect.x+rect.width/2,rect.y+rect.height/2);
