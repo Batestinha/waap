@@ -772,7 +772,13 @@ export interface OperatorConsolePageDescriptor {
   navParentId?: string | undefined;
   workspace?: OperatorConsoleNavGroup | undefined;
   navHidden?: boolean | undefined;
-  accountNavigation?: { label: string; connectLabel: string } | undefined;
+  accountNavigation?: {
+    label: string;
+    connectLabel: string;
+    settingsLabel?: string;
+    icon?: OperatorConsoleNavIcon;
+    tabs?: Array<{ id: 'connection' | 'web'; label: string; icon: OperatorConsoleNavIcon }>;
+  } | undefined;
   defaultPage?: boolean | undefined;
   refreshIntervalMs?: number | undefined;
   mutation?: 'none' | 'cache' | 'durable' | undefined;
@@ -803,7 +809,7 @@ export interface OperatorConsoleNavSection {
   icon?: OperatorConsoleNavIcon | undefined;
 }
 
-export type OperatorConsoleNavIcon = 'home' | 'runtime' | 'whatsapp' | 'bot' | 'database' | 'plugins' | 'developer' | 'messages' | 'settings' | 'people' | 'extension' | 'activity';
+export type OperatorConsoleNavIcon = 'home' | 'runtime' | 'whatsapp' | 'bot' | 'database' | 'plugins' | 'developer' | 'messages' | 'settings' | 'people' | 'extension' | 'activity' | 'qr-code' | 'sync-alt' | 'whatsapp-qr';
 
 export type OperatorConsolePageRenderer =
   | 'overview'

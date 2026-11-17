@@ -26,7 +26,7 @@ const pages: Record<string, { workspace: keyof typeof workspaces; label: string;
 
 /** Runtime and WhatsApp Web are tabs of each account; their old pages redirect there. */
 const ACCOUNT_TAB_ALIASES = [
-  { path: '/runtime/services', search: '?tab=runtime' },
+  { path: '/runtime/services', search: '?tab=connection' },
   { path: '/platform/whatsapp-web', search: '?tab=web' }
 ];
 
@@ -45,8 +45,11 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
       ...(page.id === 'platform-messages' ? { title: 'Bot replies', description: 'The words the bot uses in its own replies and notices.' } : {}),
       ...(['access-permissions','groups','container-runtime','whatsapp-web'].includes(page.id) ? { navHidden: true } : {}),
       ...(page.id === 'scopes' ? { title: 'Shared settings', description: 'Share plugin settings, access, language and archive policy across named scopes.' } : {}),
-      ...(page.id === 'whatsapp-accounts-providers' ? { title: 'Account settings', navLabel: 'Account settings', description: 'Phone connection, bot runtime and WhatsApp Web for the selected account.',
-        navHidden: true, runtimeContext: 'hidden', accountNavigation: { label: 'Accounts', connectLabel: 'Connect account' },
+      ...(page.id === 'whatsapp-accounts-providers' ? { title: 'Connections', navLabel: 'Connections', description: 'Transport providers, bot controls and WhatsApp Web for this account.',
+        navHidden: true, runtimeContext: 'hidden', accountNavigation: { label: 'Accounts', connectLabel: 'Connect account', settingsLabel: 'Account connections', icon: 'qr-code', tabs: [
+          { id: 'connection', label: 'Transport Providers', icon: 'sync-alt' },
+          { id: 'web', label: 'WhatsApp Web', icon: 'whatsapp-qr' }
+        ] },
         routeAliases: [...(page.routeAliases ?? []), ...ACCOUNT_TAB_ALIASES] } : {}),
       ...(page.id === 'platform-language' ? { title: 'Language', description: 'The language the bot speaks by default and in each conversation.', rendererOptions: { ...page.rendererOptions, mode: 'settings' } } : {}),
       ...(page.id === 'chat-archive' ? {renderer:'conversations',title:'WhatsApp',description:'Conversations, WhatsApp settings and shared scope settings.',rendererOptions:{...page.rendererOptions,conversationFilters:[{id:'all',label:'All'},{id:'personal',label:'Private'},{id:'community',label:'Communities'},{id:'standalone',label:'Standalone groups'},{id:'hidden',label:'Hidden'}],conversationPanels:[{id:'chat',label:'Chat',targets:['personal','group','community']},{id:'whatsapp',label:'WhatsApp settings',targets:['personal','group','community']},{id:'scope',label:'Scope settings',targets:['group','community']}]}} : {}),

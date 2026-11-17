@@ -1,19 +1,18 @@
 import { authCopy } from '../api/browser-auth';
-import PeopleIcon from '@mui/icons-material/People';
-import ExtensionIcon from '@mui/icons-material/Extension';
-import { WabpMark, WhatsAppIcon } from '../components/WabpMark';
+import { WabpMark } from '../components/WabpMark';
 import type { ReactElement, ReactNode } from 'react';
 import { useState } from 'react';
-import { Button, Divider, Drawer, Grid, Layout, Menu, Space, Typography } from 'antd';
-import { Activity, ArrowLeft, Bot, Code2, Database, Home, LogOut, Menu as MenuIcon, Package, Server, MessageCircle, Settings } from 'lucide-react';
+import { Button, Divider, Drawer, Grid, Layout, Menu, Space, Tooltip, Typography } from 'antd';
+import { ArrowLeft, Home, LogOut, Menu as MenuIcon } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import type { OperatorConsoleManifest, OperatorConsoleNavIcon, OperatorConsolePageDescriptor, RuntimeContextSelection } from '../types';
+import type { OperatorConsoleManifest, OperatorConsolePageDescriptor, RuntimeContextSelection } from '../types';
 import { pageIdForPath, routeForPage } from '../app/paths';
 import { useAccountContext } from '../app/AccountContext';
 import { TopContextBar } from './TopContextBar';
 import { NotificationBell } from './NotificationBell';
 import { AccountsRail } from './AccountsRail';
 import { AccountAvatar } from '../components/AccountAvatar';
+import { navIcon } from '../components/NavigationIcon';
 import { LinkPrimaryProviderForm } from '../pages/sessions/WhatsAppAccountsPage';
 
 const { Header, Sider, Content } = Layout;
@@ -65,6 +64,10 @@ export function OperatorLayout(props: {
     <div className="operator-account-context">
       {selected ? <AccountAvatar name={selected.displayLabel} src={selected.profilePictureUrl} size={32} /> : null}
       {(!sectionsCollapsed || isMobile) ? <div><Typography.Text strong>{selected?.displayLabel ?? 'Accounts'}</Typography.Text><Typography.Text type="secondary">{selected ? 'Account workspace' : 'Choose an account'}</Typography.Text></div> : null}
+      {isMobile && selected ? <Tooltip title={`${accounts.settingsPage?.accountNavigation?.settingsLabel ?? 'Account connections'} for ${selected.displayLabel}`}>
+        <Button className="operator-account-context-settings" type="text" icon={navIcon(accounts.settingsPage?.accountNavigation?.icon)}
+          aria-label={`Account connections for ${selected.displayLabel}`} onClick={() => { accounts.selectAccount(selected, true); setMobileNav(null); }} />
+      </Tooltip> : null}
     </div>
     <Menu className="operator-nav-menu" theme="dark" mode="inline" inlineCollapsed={!isMobile && sectionsCollapsed}
       selectedKeys={activePage?.accountNavigation ? [] : [activePage?.workspace?.id ?? activePageId]} items={menuItems} />
@@ -111,30 +114,4 @@ export function OperatorLayout(props: {
 
 function pageSort(left: OperatorConsolePageDescriptor, right: OperatorConsolePageDescriptor): number {
   return left.order - right.order || left.navLabel.localeCompare(right.navLabel);
-}
-
-function navIcon(icon: OperatorConsoleNavIcon | undefined): ReactNode {
-  switch (icon) {
-    case 'people': return <PeopleIcon sx={{fontSize:20}}/>;
-    case 'extension': return <ExtensionIcon sx={{fontSize:19}}/>;
-    case 'activity': return <Activity size={18}/>;
-    case 'messages': return <MessageCircle size={18} />;
-    case 'settings': return <Settings size={18} />;
-    case 'home':
-      return <Home size={16} />;
-    case 'runtime':
-      return <Server size={16} />;
-    case 'whatsapp':
-      return <WhatsAppIcon size={18} />;
-    case 'bot':
-      return <Bot size={16} />;
-    case 'database':
-      return <Database size={16} />;
-    case 'plugins':
-      return <Package size={16} />;
-    case 'developer':
-      return <Code2 size={16} />;
-    default:
-      return undefined;
-  }
 }

@@ -14,6 +14,12 @@ if (out)
         fs.writeFileSync(path.join(root, 'index.html'), '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/client.css"><div id="root"></div><script src="/client-fixture.js"></script><script src="/client.js"></script>');
         browser = await puppeteer.launch({ browser: firefox ? 'firefox' : 'chrome', headless: true, userDataDir: path.join(root, 'profile'), ...(process.env.PUPPETEER_EXECUTABLE_PATH ? { executablePath: process.env.PUPPETEER_EXECUTABLE_PATH } : firefox ? { executablePath: '/usr/bin/firefox' } : {}), args: firefox ? [] : ['--no-sandbox'] });
         const page = await browser.newPage(), errors = [], measurements = [];
+        async function windowOption(label) {
+            await page.click('[aria-label="WhatsApp Web window options"]');
+            const item=await page.waitForSelector('::-p-aria('+label+')');
+            await item.click();
+        }
+
         page.on('pageerror', e => { errors.push(e.message); console.error('Fixture page error:', e.message); });
         await page.setRequestInterception(true);
         page.on('request', r => { const url = new URL(r.url()); const asset = ['/client.js', '/client-fixture.js', '/client.css'].includes(url.pathname); const file = path.join(root, asset ? url.pathname : 'index.html'); void r.respond({ status: 200, contentType: file.endsWith('.js') ? 'application/javascript' : file.endsWith('.css') ? 'text/css' : 'text/html', body: fs.readFileSync(file) }); });
@@ -25,12 +31,13 @@ if (out)
             await page.evaluate(() => [...document.querySelectorAll('button')].find(n => n.textContent === 'Open WhatsApp Web').click());
             await page.waitForSelector('.whatsapp-web-frame');
             await page.waitForFunction(() => { const n = document.querySelector('.whatsapp-web-frame-shell'); return Math.abs(n.getBoundingClientRect().bottom - innerHeight) < 2; }, { timeout: 5000 }).catch(() => { });
-            const m = await page.evaluate(() => { const r = document.querySelector('.whatsapp-web-frame-shell').getBoundingClientRect(); return { width: innerWidth, height: innerHeight, frame: { x: r.x, y: r.y, width: r.width, height: r.height, bottom: r.bottom }, documentOverflow: [document.documentElement.scrollWidth - innerWidth, document.documentElement.scrollHeight - innerHeight], scrollAreas: [...document.querySelectorAll('.operator-content,.m-split-detail,.m-detail-body')].map(n => ({ class: n.className, x: n.scrollWidth - n.clientWidth, y: n.scrollHeight - n.clientHeight })), toolbarOverflow: document.querySelector('.whatsapp-web-workspace-toolbar').scrollWidth - document.querySelector('.whatsapp-web-workspace-toolbar').clientWidth }; });
+            const m = await page.evaluate(() => { const r = document.querySelector('.whatsapp-web-frame-shell').getBoundingClientRect(); return { width: innerWidth, height: innerHeight, frame: { x: r.x, y: r.y, width: r.width, height: r.height, bottom: r.bottom }, documentOverflow: [document.documentElement.scrollWidth - innerWidth, document.documentElement.scrollHeight - innerHeight], scrollAreas: [...document.querySelectorAll('.operator-content,.m-split-detail,.m-detail-body')].map(n => ({ class: n.className, x: n.scrollWidth - n.clientWidth, y: n.scrollHeight - n.clientHeight })), headerHeight: document.querySelector('.account-settings-workspace .m-detail-header').getBoundingClientRect().height, toolbarOverflow: document.querySelector('.whatsapp-web-workspace-toolbar').scrollWidth - document.querySelector('.whatsapp-web-workspace-toolbar').clientWidth }; });
             measurements.push(m);
             console.log(JSON.stringify(m));
             assert.deepEqual(m.documentOverflow, [0, 0], 'workspace has no page scrolling');
             assert.ok(m.frame.bottom <= m.height + 1 && m.frame.bottom >= m.height - 1, 'viewer fills available height');
             assert.ok(m.scrollAreas.every(s => s.x <= 1 && s.y <= 1), 'workspace ancestors do not scroll');
+            assert.ok(m.headerHeight <= 92, 'account and viewer controls stay compact');
             assert.equal(m.toolbarOverflow, 0, 'controls fit');
             if (width < 768 && height >= 480)
                 assert.ok(m.frame.y <= 145, 'mobile chrome leaves room for the viewer');
@@ -66,9 +73,8 @@ if (out)
         for (const [width, height] of [[1440,1000], [320,600], [390,844], [740,360]]) {
             await page.setViewport({width,height});
             for (const preset of ['phone','desktop']) {
-                const toggle = await page.$(`[aria-label="Switch to ${preset} layout"]`);
-                if (toggle) await toggle.click();
-                await page.click('[aria-label="Fit to screen"]');
+                if (!await page.$(`.whatsapp-web-floating.layout-${preset}`)) await windowOption(`Switch to ${preset} layout`);
+                await windowOption('Fit to screen');
                 await page.waitForFunction(() => {
                     const shell = document.querySelector('.whatsapp-web-floating .whatsapp-web-frame-shell');
                     const img = shell?.querySelector('img');
@@ -76,7 +82,7 @@ if (out)
                 });
                 const box = await page.$eval('.whatsapp-web-floating', n => { const r=n.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}; });
                 assert.ok(box.x >= 8 && box.y >= 8 && box.x+box.width <= width-7 && box.y+box.height <= height-7, 'floating window fits screen');
-                await page.click('[aria-label="Restore size"]');
+                await windowOption('Restore size');
                 const grip=await page.$('.corner-se'), rect=await grip.boundingBox();
                 await page.mouse.move(rect.x+rect.width/2,rect.y+rect.height/2);
                 await page.mouse.down();await page.mouse.move(rect.x+rect.width/2-3,rect.y+rect.height/2-3);await page.mouse.up();
@@ -91,8 +97,7 @@ if (out)
         await page.click('[aria-label="Restore WhatsApp Web overlay"]');
         await page.waitForFunction(() => fixture.inputs.filter(n=>n.kind==='resize').at(-1)?.visible === true);
         await page.setViewport({width:1440,height:1000});
-        const desktopToggle = await page.$('[aria-label="Switch to desktop layout"]');
-        if (desktopToggle) await desktopToggle.click();
+        if (!await page.$('.whatsapp-web-floating.layout-desktop')) await windowOption('Switch to desktop layout');
         // The production archive uses an iframe behind the floating window.
         // Pointer capture must keep a fast resize connected across that frame.
         await page.evaluate(() => {

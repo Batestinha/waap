@@ -316,7 +316,7 @@ describe('operator console', () => {
       expect.objectContaining({ id: 'official.community-permanent-member-tag.applyScope' })
     ]));
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'whatsapp-accounts-providers')).toMatchObject({
-      title: 'Account settings',
+      title: 'Connections',
       navHidden: true,
       accountNavigation: { label: 'Accounts', connectLabel: 'Connect account' },
       apiPath: '/api/v1/accounts',

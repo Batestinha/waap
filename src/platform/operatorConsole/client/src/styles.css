@@ -840,10 +840,10 @@ select {
 
 .whatsapp-web-floating-titlebar {
   display: flex;
-  flex: 0 0 52px;
+  flex: 0 0 48px;
   align-items: center;
   gap: 10px;
-  height: 52px;
+  height: 48px;
   padding: 0 8px 0 10px;
   background: linear-gradient(180deg, var(--m-raised), var(--m-surface-2));
   border-bottom: 1px solid var(--m-divider);
@@ -853,7 +853,7 @@ select {
 }
 .whatsapp-web-floating.moving .whatsapp-web-floating-titlebar { cursor: grabbing; }
 .whatsapp-web-floating.minimized .whatsapp-web-floating-titlebar { border-bottom: 0; }
-.whatsapp-web-floating-app { flex: 0 0 32px; width: 32px; height: 32px; border-radius: 10px; }
+.whatsapp-web-floating-app { flex: 0 0 26px; width: 26px; height: 26px; border-radius: 7px; }
 .whatsapp-web-floating-heading { display: flex; flex: 1 1 auto; flex-direction: column; gap: 2px; min-width: 0; line-height: 1.2; }
 .whatsapp-web-floating-heading strong { color: var(--m-text); font-size: 13.5px; font-weight: 650; }
 .whatsapp-web-floating-subtitle { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--m-text-soft); font-size: 12px; white-space: nowrap; }
@@ -880,7 +880,7 @@ select {
 
 /* Phone windows keep their text at native size and resize independently on both axes. */
 .whatsapp-web-floating.layout-phone:not(.minimized) .whatsapp-web-floating-titlebar {
-  flex: 0 0 92px; height: 92px; flex-wrap: wrap; align-content: center; gap: 4px 8px;
+  flex: 0 0 76px; height: 76px; flex-wrap: wrap; align-content: center; gap: 4px 8px;
 }
 .whatsapp-web-floating.layout-phone:not(.minimized) .whatsapp-web-floating-tools {
   order: 3; flex: 1 0 100%; justify-content: flex-end;
@@ -888,7 +888,7 @@ select {
 .whatsapp-web-floating.layout-phone .whatsapp-web-floating-heading strong { font-size: 12px; }
 @container whatsapp-floating (max-width: 640px) {
   .whatsapp-web-floating:not(.minimized) .whatsapp-web-floating-titlebar {
-    flex: 0 0 92px; height: 92px; flex-wrap: wrap; align-content: center; gap: 4px 8px;
+    flex: 0 0 76px; height: 76px; flex-wrap: wrap; align-content: center; gap: 4px 8px;
   }
   .whatsapp-web-floating:not(.minimized) .whatsapp-web-floating-tools {
     order: 3; flex: 1 0 100%; justify-content: flex-end;
@@ -1133,7 +1133,7 @@ select {
 }
 
 .access-summary-grid .ant-card-head {
-  min-height: 52px;
+  min-height: 48px;
   padding-top: 10px;
   padding-bottom: 10px;
 }
@@ -3181,7 +3181,7 @@ button.m-row-main { cursor:pointer; }
   .access-page .m-row-trailing { padding:0 12px 10px 66px; }
 }
 
-/* Accounts: list + detail with Connection, Bot and WhatsApp Web tabs */
+/* Account connections: Transport Providers and WhatsApp Web. */
 .account-settings-workspace { min-height:calc(100dvh - 190px); border:1px solid var(--m-border); border-radius:var(--m-radius); overflow:hidden; }
 .account-settings-workspace.whatsapp-web-workspace { display:flex; flex-direction:column; flex:1; min-height:0; border:0; border-radius:0; }
 .operator-account-rail { display:flex; flex-direction:column; gap:12px; padding:12px 10px; }
@@ -3201,6 +3201,7 @@ button.m-row-main { cursor:pointer; }
 .operator-account-resume.ant-btn { margin:0 8px 8px 58px; }
 .operator-account-context { display:flex; align-items:center; gap:9px; padding:22px 14px; min-height:88px; }
 .operator-account-context > div { display:flex; flex-direction:column; min-width:0; overflow-wrap:anywhere; }
+.operator-account-context-settings.ant-btn { flex-shrink:0; margin-left:auto; width:40px; height:40px; }
 .operator-account-context .ant-typography-secondary { font-size:12px; }
 .operator-accounts-sider .operator-brand { gap:10px; }
 .operator-sections-sider { background:var(--m-surface) !important; }
@@ -3249,7 +3250,7 @@ button.m-row-main { cursor:pointer; }
 .whatsapp-web-section .whatsapp-web-remote.compact { flex:1; height:auto; min-height:0; gap:0; }
 .whatsapp-web-section .whatsapp-web-frame-shell { flex:1; height:auto; min-height:0; border:0; border-radius:0; box-shadow:none; }
 .whatsapp-web-section .whatsapp-web-frame { border-radius:0; }
-.whatsapp-web-workspace-toolbar { display:flex; flex-shrink:0; align-items:center; gap:8px; min-height:40px; padding:4px 10px; border-bottom:1px solid var(--m-border); }
+.whatsapp-web-workspace-toolbar { display:flex; flex-shrink:0; align-items:center; justify-content:flex-end; gap:4px; min-height:32px; }
 .whatsapp-web-workspace-label { flex:1; font-size:13px; font-weight:600; }
 .whatsapp-web-workspace-controls, .whatsapp-web-workspace-actions { display:flex; align-items:center; gap:4px; }
 .whatsapp-web-workspace-toolbar .whatsapp-web-mode-group { flex-wrap:nowrap; }
@@ -3263,9 +3264,9 @@ button.m-row-main { cursor:pointer; }
   .operator-shell:has(.whatsapp-web-workspace) .operator-header-actions > .ant-space-item:has(.operator-header-divider) { display:none; }
   .whatsapp-web-workspace .m-detail-header { min-height:48px; padding:4px 8px; }
   .whatsapp-web-workspace .m-detail-leading .ant-avatar { width:32px; height:32px; }
-  .whatsapp-web-workspace-toolbar { gap:4px; padding:4px 8px; }
+  .whatsapp-web-workspace-toolbar { gap:2px; padding:0; }
   .whatsapp-web-workspace-label { display:none; }
-  .whatsapp-web-workspace-controls { flex:1; }
+  .whatsapp-web-workspace-controls { flex:0 1 auto; }
 }
 .runtime-panel .m-toolbar { padding-bottom:4px; }
 @media (max-width:900px) {
@@ -3346,3 +3347,28 @@ button.m-row-main { cursor:pointer; }
 .access-loading { display:flex; flex-direction:column; gap:14px; padding:16px 14px; }
 .access-overview-loading { padding:22px; }
 .access-error { margin-bottom:12px; }
+
+/* Keep account identity, tab selection and viewer input in one compact header. */
+.account-settings-workspace { container: account-connections / inline-size; }
+.whatsapp-web-workspace .m-detail-header { min-height:56px; padding:6px 12px; gap:10px; }
+.whatsapp-web-workspace .m-detail-leading .ant-avatar { width:32px; height:32px; }
+.whatsapp-web-workspace .m-detail-subtitle { display:none; }
+.whatsapp-web-workspace .m-detail-title > .ant-typography { font-size:14px; }
+.account-viewer-tools { display:flex; align-items:center; min-width:0; }
+.whatsapp-web-mode-button.ant-btn { display:inline-flex; align-items:center; gap:5px; white-space:nowrap; padding-inline:7px; color:var(--m-text); background:var(--m-bg); border-radius:8px; }
+.whatsapp-web-mode-menu-item { display:flex; flex-direction:column; gap:2px; }
+.whatsapp-web-mode-menu-item small { color:var(--m-text-muted); font-size:12px; font-weight:400; }
+.whatsapp-web-floating .whatsapp-web-mode-group { flex-wrap:nowrap; gap:3px; }
+.whatsapp-web-floating-heading strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.runtime-start-options { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:24px; }
+.runtime-start-options .m-setting-row { padding:10px 0; }
+.runtime-details.ant-collapse > .ant-collapse-item > .ant-collapse-header { padding:8px 0 0; color:var(--m-text-muted); font-size:12px; }
+.runtime-details.ant-collapse .ant-collapse-content-box { padding-inline:0; }
+@container account-connections (max-width:800px) {
+  .whatsapp-web-workspace .m-detail-header { display:grid; grid-template-columns:32px minmax(0,1fr) auto; gap:4px 8px; padding:5px 8px; }
+  .whatsapp-web-workspace .m-panel-tabs .ant-btn { width:36px; min-width:36px; padding-inline:0; }
+  .whatsapp-web-workspace .m-panel-tab-label { display:none; }
+  .whatsapp-web-workspace .m-detail-actions { grid-column:1 / -1; justify-content:flex-end; }
+  .whatsapp-web-workspace .account-viewer-tools { flex:1; justify-content:flex-end; }
+  .runtime-start-options { grid-template-columns:minmax(0,1fr); }
+}
