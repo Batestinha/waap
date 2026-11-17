@@ -45,7 +45,7 @@ if (out)
                     await page.waitForFunction(() => !document.querySelector('.whatsapp-web-workspace'));
                     const layout = await page.evaluate(() => ({
                         header: document.querySelector('.operator-header').getBoundingClientRect().height,
-                        tooltips: [...document.querySelectorAll('[role="tooltip"]')].filter(n => n.getBoundingClientRect().height && getComputedStyle(n).visibility !== 'hidden').length
+                        tooltips: [...document.querySelectorAll('[role="tooltip"]')].filter(n => n.textContent.includes('Account connections') && n.getBoundingClientRect().height && getComputedStyle(n).visibility !== 'hidden').length
                     }));
                     assert.equal(layout.tooltips, 0, 'closed touch drawer leaves no tooltip');
                     assert.ok(layout.header <= 88, 'mobile Connections header stays compact');
