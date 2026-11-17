@@ -1429,7 +1429,8 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
             providerId: 'baileys',
             status: 'unlinked',
             linked: false,
-            effectiveFeatures: expect.arrayContaining(['setGroupMemberTag', 'deleteChat']),
+            effectiveFeatures: expect.arrayContaining(['setGroupMemberTag']),
+            coveredByHigherPriorityFeatures: expect.arrayContaining(['deleteChat']),
             authPath: '/app/data/baileys_auth/sessions/session-a'
           }),
           expect.objectContaining({
