@@ -16,8 +16,7 @@ if (out)
         const page = await browser.newPage(), errors = [], measurements = [];
         async function windowOption(label) {
             await page.click('[aria-label="WhatsApp Web window options"]');
-            const item=await page.waitForSelector('::-p-aria('+label+')', { visible: true });
-            await item.click();
+            await page.locator('::-p-aria(' + label + ')').click();
         }
         async function interactionMode(label) {
             await page.click('.whatsapp-web-mode-button');

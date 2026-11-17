@@ -86,7 +86,7 @@ const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'wabp-back-br
         await page.evaluate(account => window.fixtureNavigate(account), account);
         await route(account);
         await open();
-        await page.click('[aria-label="WhatsApp Web session information"]'); await page.click('[aria-label="Close WhatsApp Web"]');
+        await page.click('[aria-label="WhatsApp Web session information"]'); await page.locator('[aria-label="Close WhatsApp Web"]').click();
         await rootState();
         await back();
         await route('/settings/example');
