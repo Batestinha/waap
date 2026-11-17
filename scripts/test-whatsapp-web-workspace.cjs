@@ -19,6 +19,12 @@ if (out)
             const item=await page.waitForSelector('::-p-aria('+label+')');
             await item.click();
         }
+        async function interactionMode(label) {
+            await page.click('.whatsapp-web-mode-button');
+            await page.waitForSelector('.whatsapp-web-mode-menu-item');
+            const item = await page.evaluateHandle(label => [...document.querySelectorAll('[role="menuitem"]')].find(e => e.querySelector('strong')?.textContent === label && e.getBoundingClientRect().height > 0), label);
+            await item.click();
+        }
 
         page.on('pageerror', e => { errors.push(e.message); console.error('Fixture page error:', e.message); });
         await page.setRequestInterception(true);
@@ -44,12 +50,12 @@ if (out)
             if (out)
                 await page.screenshot({ path: path.join(out, (firefox ? 'firefox' : 'chromium') + '-workspace-' + width + 'x' + height + '.png') });
         }
-        await page.click('.whatsapp-web-mode-switch label:nth-child(2)');
+        await interactionMode('Interact');
         await page.waitForSelector('.whatsapp-web-frame-shell.interactive');
         const hoverBox=await (await page.$('.whatsapp-web-frame-shell')).boundingBox();
         await page.mouse.move(hoverBox.x+100,hoverBox.y+50);
         await page.waitForFunction(() => fixture.inputs.some(n=>n.kind==='mouse'&&n.type==='move'&&n.buttons===0&&n.button==='none'));
-        await page.click('.whatsapp-web-mode-switch label:first-of-type');
+        await interactionMode('View only');
         // Delay the first resize response: intermediate frames must stay client-side.
         await page.evaluate(() => { fixture.resizeStarted = 0; fixture.resizePeak = 0; fixture.holdResize = true; });
         await page.setViewport({ width: 600, height: 700, ...(!firefox ? { isMobile: true, hasTouch: true } : {}) });

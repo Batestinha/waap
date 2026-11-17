@@ -5,7 +5,7 @@ import { selectAccountRuntime, accountWhatsappReady, accountHasPriorLinkedIdenti
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { App, Alert, Avatar, Button, Empty, Input, Select, Space, Typography } from 'antd';
-import { Play, RefreshCw, RotateCw, ShieldAlert, Smartphone, Square, Trash2 } from 'lucide-react';
+import { Link2, Play, RefreshCw, RotateCw, ShieldAlert, Smartphone, Square, Trash2 } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
