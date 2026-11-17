@@ -3259,8 +3259,9 @@ button.m-row-main { cursor:pointer; }
 .whatsapp-web-section > .m-empty { flex:1; min-height:0; }
 @media (max-width:767px) {
   .operator-shell:has(.whatsapp-web-workspace) .operator-header { min-height:44px; height:44px; padding:4px 8px; flex-wrap:nowrap; align-items:center; line-height:1.2; gap:4px; }
-  .operator-shell:has(.whatsapp-web-workspace) .operator-header-main { flex:1; max-width:none; align-items:center; }
-  .operator-shell:has(.whatsapp-web-workspace) .operator-header-actions { flex:0 0 auto; width:auto; flex-wrap:nowrap; }
+  .operator-shell:has(.whatsapp-web-workspace) .operator-header-main { flex:0 0 auto; max-width:none; align-items:center; }
+  .operator-shell:has(.whatsapp-web-workspace) .top-context { display:none; }
+  .operator-shell:has(.whatsapp-web-workspace) .operator-header-actions { flex:1; width:auto; justify-content:flex-end; flex-wrap:nowrap !important; gap:4px !important; }
   .operator-shell:has(.whatsapp-web-workspace) .operator-header-actions > .ant-space-item:has(.operator-header-divider) { display:none; }
   .whatsapp-web-workspace .m-detail-header { min-height:48px; padding:4px 8px; }
   .whatsapp-web-workspace .m-detail-leading .ant-avatar { width:32px; height:32px; }
