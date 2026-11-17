@@ -46,7 +46,12 @@ and status until the socket drains, with no backlog of obsolete JPEGs.
 `whatsappWebCompact.ts` is an original DOM adapter, installed with CDP in a named
 isolated world before navigation. It uses `#app`, `#side`, `#main`, and the
 navigation buttons' `data-navbar-item-index` attributes to find the common
-column container. Its stylesheet targets only attributes it owns. Column layout
+column container. Calls can duplicate the side-pane IDs; the adapter preserves
+the chat column as its anchor. Nested navigation drawers fill the compact frame,
+and the drawer WhatsApp focuses stays above an existing inspector. Its stylesheet
+uses adapter-owned attributes and the Media hub’s semantic test attributes to
+keep native tab labels on a separate row. Checkbox and switch wrappers retain
+their native minimum widths and hit targets. Column layout
 changes apply below the compact breakpoint; the native 512-pixel minimum height
 is removed at every width so short windows keep the composer visible.
 It makes no network requests and never reads message
@@ -93,8 +98,9 @@ PUPPETEER_EXECUTABLE_PATH=/path/to/firefox node scripts/test-whatsapp-web-back.c
 
 The browser test intercepts every request and uses synthetic chats. It checks
 the isolated world, navigation, composer, contact drawer, Escape, portrait and
-landscape sizing, uncropped dialogs, empty panel borders, desktop layout, and
-anchor-loss fallback. The workspace test renders the actual Accounts page and
+landscape sizing, uncropped dialogs, nested settings scrolling, Calls duplicate
+IDs, focused-drawer stacking, Media tabs, switch hit targets, empty panel borders,
+desktop layout, and anchor-loss fallback. The workspace test renders the actual Accounts page and
 console shell at desktop, phone, keyboard-height, and landscape sizes, verifies
 there is no workspace scrolling, and holds a resize response to check client
 backpressure. The touch test sends real mobile pointer gestures through the
