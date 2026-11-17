@@ -17,7 +17,13 @@ const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'wabp-back-br
         const account = '/platform/whatsapp-accounts-providers?account=fixture&tab=web&runtimeBindingId=fixture';
         await page.goto('http://127.0.0.1:18766/whatsapp/archive', { waitUntil: 'networkidle0' });
         await page.click('a[href*="tab=web"]');
-        async function open() { await page.waitForSelector('.whatsapp-web-section'); await page.evaluate(() => [...document.querySelectorAll('button')].find(n => n.textContent === 'Open WhatsApp Web').click()); await page.waitForSelector('.whatsapp-web-frame'); await page.click('.whatsapp-web-mode-button'); await page.waitForSelector('.whatsapp-web-mode-menu-item'); await (await page.evaluateHandle(() => [...document.querySelectorAll('[role="menuitem"]')].find(e => e.querySelector('strong')?.textContent === 'Interact'))).click(); await page.waitForFunction(() => !!history.state?.wabpRemoteBack); }
+        async function interactionMode(label) {
+            await page.click('.whatsapp-web-mode-button');
+            const item = await page.waitForFunction(label => [...document.querySelectorAll('.whatsapp-web-mode-menu-item')].find(e => e.querySelector('strong')?.textContent === label && e.getBoundingClientRect().height > 0), {}, label);
+            await item.asElement().click();
+            await item.dispose();
+        }
+        async function open() { await page.waitForSelector('.whatsapp-web-section'); await page.evaluate(() => [...document.querySelectorAll('button')].find(n => n.textContent === 'Open WhatsApp Web').click()); await page.waitForSelector('.whatsapp-web-frame'); await interactionMode('Interact'); await page.waitForFunction(() => !!history.state?.wabpRemoteBack); }
         // Firefox's BiDi driver expects to remain on the traversed entry. Our Back
         // handler restores the guard before that check, so assert the resulting app
         // state below instead of treating this specific driver timeout as a failure.
@@ -66,7 +72,7 @@ const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'wabp-back-br
         await page.evaluate(account => window.fixtureNavigate(account), account);
         await route(account);
         await open();
-        await page.click('.whatsapp-web-mode-button'); await page.waitForSelector('.whatsapp-web-mode-menu-item'); await (await page.evaluateHandle(() => [...document.querySelectorAll('[role="menuitem"]')].find(e => e.querySelector('strong')?.textContent === 'View only'))).click();
+        await interactionMode('View only');
         await rootState();
         await back();
         await route('/settings/example');

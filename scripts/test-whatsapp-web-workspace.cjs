@@ -16,14 +16,14 @@ if (out)
         const page = await browser.newPage(), errors = [], measurements = [];
         async function windowOption(label) {
             await page.click('[aria-label="WhatsApp Web window options"]');
-            const item=await page.waitForSelector('::-p-aria('+label+')');
+            const item=await page.waitForSelector('::-p-aria('+label+')', { visible: true });
             await item.click();
         }
         async function interactionMode(label) {
             await page.click('.whatsapp-web-mode-button');
-            await page.waitForSelector('.whatsapp-web-mode-menu-item');
-            const item = await page.evaluateHandle(label => [...document.querySelectorAll('[role="menuitem"]')].find(e => e.querySelector('strong')?.textContent === label && e.getBoundingClientRect().height > 0), label);
-            await item.click();
+            const item = await page.waitForFunction(label => [...document.querySelectorAll('.whatsapp-web-mode-menu-item')].find(e => e.querySelector('strong')?.textContent === label && e.getBoundingClientRect().height > 0), {}, label);
+            await item.asElement().click();
+            await item.dispose();
         }
 
         page.on('pageerror', e => { errors.push(e.message); console.error('Fixture page error:', e.message); });
