@@ -92,6 +92,7 @@ const DEFAULT_SETTINGS: WhatsAppWebSettings = {
   defaultMode: 'view_only'
 };
 
+const SCREENCAST_OPTIONS = { format: 'jpeg' as const, quality: 72, everyNthFrame: 1 };
 const DEFAULT_VIEWPORT = {
   width: 1280,
   height: 900
@@ -528,11 +529,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
         void this.handleScreencastFrame(event as ScreencastFrameEvent);
       }
     });
-    await cdp.send('Page.startScreencast', {
-      format: 'jpeg',
-      quality: 72,
-      everyNthFrame: 1
-    });
+    await cdp.send('Page.startScreencast', SCREENCAST_OPTIONS);
   }
 
   private async handleScreencastFrame(event: ScreencastFrameEvent): Promise<void> {
@@ -704,6 +701,16 @@ export class OperatorConsoleWhatsAppWebSessionService {
           catch (error) { if (!this.pendingViewport) throw error; else continue; }
           if (this.page === target) {
             this.currentViewport = next;
+            // Chromium can leave an idle screencast frozen at its old size
+            // after setViewport. Restart the stream once the latest size lands,
+            // keeping the CDP session (and input, clipboard and files) intact.
+            const cdp = this.cdp;
+            if (!this.pendingViewport && cdp) {
+              await cdp.send('Page.stopScreencast');
+              if (this.cdp === cdp && this.page === target) {
+                await cdp.send('Page.startScreencast', SCREENCAST_OPTIONS);
+              }
+            }
             // Width-only drag frames need no database/status work.
             if (layoutChanged) this.broadcastStatus();
           }

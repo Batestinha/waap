@@ -226,6 +226,31 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     await service.shutdown();
   });
 
+  it('replaces an idle pre-resize frame and keeps the existing input session working', async () => {
+    const { service, cdp, launch } = browserFixture();
+    await service.start({ whatsAppSessionId: 'session-a' }, 'manual', { width: 380, height: 780 });
+    const send = vi.fn();
+    (service as any).viewers.set('phone', { viewerId: 'phone', whatsAppSessionId: 'session-a', surface: 'overlay', viewport: { width: 380, height: 780, layout: 'phone' }, send });
+    cdp.emit('Page.screencastFrame', { data: 'old-frame', sessionId: 1 });
+    send.mockClear();
+    // An idle Chromium surface emits no further damage frames until streaming
+    // is resumed. A resize must deliver its new image without a user click.
+    cdp.send.mockImplementation(async (method) => {
+      if (method === 'Page.startScreencast') cdp.emit('Page.screencastFrame', { data: 'resized-frame', sessionId: 2 });
+      return undefined;
+    });
+    await service.dispatchInput({ viewerId: 'phone', kind: 'resize', width: 376, height: 803 });
+    expect(send).toHaveBeenCalledWith('frame', expect.objectContaining({
+      dataUrl: 'data:image/jpeg;base64,resized-frame', width: 376, height: 803
+    }));
+    await service.setControl({ whatsAppSessionId: 'session-a', viewerId: 'phone', mode: 'interactive' });
+    await expect(service.dispatchInput({ viewerId: 'phone', kind: 'insertText', text: 'after resize' })).resolves.toEqual({ accepted: true });
+    expect(cdp.send).toHaveBeenLastCalledWith('Input.insertText', { text: 'after resize' });
+    expect(launch).toHaveBeenCalledOnce();
+    expect(cdp.detach).not.toHaveBeenCalled();
+    await service.shutdown();
+  });
+
   it('uses the new controller when control changes during an active resize', async () => {
     const { service, page } = browserFixture();
     await service.start({whatsAppSessionId:'session-a'});
