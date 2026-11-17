@@ -104,6 +104,11 @@ function AccountBotCard(props: {
   const [bootStartDraft, setBootStartDraft] = useState<boolean | null>(null);
   const runtime = props.account.runtime;
   const status: BotContainerStatus = runtime?.status ?? 'not-configured';
+  const lifecycle = runtime?.bot.lifecycle;
+  // Console startup can safely decline a duplicate start because the bot is
+  // already running. Keep that past attempt in details, beside successes.
+  const lifecycleResolved = lifecycle?.status === 'succeeded'
+    || (status === 'running' && lifecycle?.action === 'start' && lifecycle.status === 'blocked');
   const pendingAction = runtime?.bot.lifecycle?.status === 'pending' ? runtime.bot.lifecycle.action : null;
   const locallyBusy = busyAction !== null;
   const canStart = Boolean(runtime && !runtime.bot.running && !locallyBusy && !pendingAction);
@@ -197,7 +202,7 @@ function AccountBotCard(props: {
             <Button icon={<RotateCw size={15} />} disabled={!canRestart} loading={busyAction === 'restart' || pendingAction === 'restart'} onClick={() => void requestRuntimeAction('restart')}>Restart</Button>
           </Space> : undefined}
         />
-        {runtime?.bot.lifecycle && runtime.bot.lifecycle.status !== 'succeeded' ? <LifecycleNotice lifecycle={runtime.bot.lifecycle} /> : null}
+        {lifecycle && !lifecycleResolved ? <LifecycleNotice lifecycle={lifecycle} /> : null}
         {runtime && props.lifecycleActionsAvailable ? <div className="runtime-start-options">
         <SettingRow label="Always on" help="Start the bot again by itself if it stops unexpectedly.">
           <Switch checked={alwaysOnEnabled} loading={savingAlwaysOn} aria-label={`Always on recovery for ${runtimeBotLabel(props.account)}`} onChange={(enabled) => void setAlwaysOn(enabled)} />
@@ -217,7 +222,7 @@ function AccountBotCard(props: {
           { label: 'Account ID', value: null, copy: props.account.whatsAppAccountId, technical: true },
           { label: 'WhatsApp ID', value: null, copy: props.account.wid ?? undefined, technical: true }
         ]} />
-          {runtime?.bot.lifecycle?.status === 'succeeded' ? <LifecycleNotice lifecycle={runtime.bot.lifecycle} /> : null}
+          {lifecycle && lifecycleResolved ? <LifecycleNotice lifecycle={lifecycle} /> : null}
         </> }]} />
       </Section>
       {runtime && !selectedInConsole ? <Alert type="info" showIcon message="The console is showing another bot."
