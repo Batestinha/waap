@@ -16,6 +16,15 @@ export class RemoteCommands {
     // Combine only adjacent unsent text, never across a click or editing key.
     // This also handles fast typing/IME input over a high-latency connection.
     const previous = this.pending.at(-1);
+    const move = commands.length === 1 ? commands[0] : undefined;
+    const previousMove = previous?.length === 1 ? previous[0] : undefined;
+    if (move?.kind === 'mouse' && move.type === 'move' && move.buttons === 0 &&
+        previousMove?.kind === 'mouse' && previousMove.type === 'move' && previousMove.buttons === 0) {
+      // Hover needs only the latest position. Keep every pressed-button move
+      // and never coalesce across clicks, text or keys.
+      previous![0] = move;
+      return;
+    }
     const text = commands.length === 1 && commands[0]?.kind === 'insertText' ? commands[0].text : undefined;
     const tail = previous?.length === 1 && previous[0]?.kind === 'insertText' ? previous[0] : undefined;
     if (tail && typeof tail.text === 'string' && typeof text === 'string' && tail.text.length + text.length <= 2000) {

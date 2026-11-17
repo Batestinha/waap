@@ -15,6 +15,8 @@ import { IdentityAddressService } from '../identity/identityAddressService';
 import { WhatsAppWebCompactAdapter, type CompactLayoutHealth } from './whatsappWebCompact';
 import { createWhatsAppWebStream } from './whatsappWebStream';
 import { browserViewportForDisplay, type WhatsAppWebViewport } from './whatsappWebViewport';
+import { WhatsAppWebFiles, type WhatsAppWebFilesStatus } from './whatsappWebFiles';
+import { Readable } from 'node:stream';
 
 export type WhatsAppWebControlMode = 'view_only' | 'interactive' | 'locked';
 export type WhatsAppWebSurface = 'page' | 'overlay';
@@ -47,6 +49,7 @@ export interface WhatsAppWebStatus {
   chatOpen: boolean;
   backAvailable?: boolean;
   navAvailable: boolean;
+  files?: WhatsAppWebFilesStatus;
 }
 
 export interface WhatsAppWebInputResult {
@@ -134,6 +137,7 @@ const inputBodySchema = z.object({
   x: z.number().finite().optional(),
   y: z.number().finite().optional(),
   button: z.enum(['left', 'middle', 'right', 'none']).optional(),
+  buttons: z.number().int().min(0).max(31).optional(),
   clickCount: z.number().int().min(0).max(3).optional(),
   deltaX: z.number().finite().optional(),
   deltaY: z.number().finite().optional(),
@@ -173,6 +177,8 @@ export class OperatorConsoleWhatsAppWebSessionService {
   private compactAdapter: WhatsAppWebCompactAdapter | null = null;
   private compactHealth: CompactLayoutHealth = { state: 'loading', chatOpen: false, navAvailable: false };
   private compactUnavailable = false;
+  private files: WhatsAppWebFiles | null = null;
+  private filesCleanup: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly config: OperatorConsoleConfig,
@@ -318,6 +324,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
         mode: input.mode
       });
     }
+    this.files?.controlChanged();
     await this.applyViewport(this.preferredViewportForSession(input.whatsAppSessionId));
     this.broadcastStatus();
     return this.status(input);
@@ -356,6 +363,28 @@ export class OperatorConsoleWhatsAppWebSessionService {
     if (input.kind === 'touch') return { accepted: await this.dispatchTouch(input) };
     await this.dispatchCdpInput(input);
     return { accepted: true };
+  }
+
+  async uploadFile(query: unknown, body: unknown): Promise<{ accepted: true }> {
+    const input = z.object({ viewerId: z.string().min(1).max(128), requestId: z.string().uuid(), filename: z.string().min(1).max(512) }).parse(query);
+    if (!this.files || !(body instanceof Readable)) throw new Error('File selection is unavailable.');
+    await this.files.upload(input.viewerId, input.requestId, input.filename, body);
+    return { accepted: true };
+  }
+
+  async finishFiles(body: unknown): Promise<{ accepted: true }> {
+    const input = z.object({ viewerId: z.string().min(1).max(128), requestId: z.string().uuid(), cancel: z.boolean().default(false) }).parse(body);
+    if (!this.files) throw new Error('File selection is unavailable.');
+    await this.files.finish(input.viewerId, input.requestId, input.cancel);
+    return { accepted: true };
+  }
+
+  downloadFile(query: unknown, reply: FastifyReply): unknown {
+    const input = z.object({ viewerId: z.string().min(1).max(128), id: z.string().uuid() }).parse(query);
+    if (!this.files) throw new Error('Download is unavailable.');
+    const file = this.files.download(input.viewerId, input.id);
+    return reply.header('content-type', 'application/octet-stream').header('cache-control', 'no-store')
+      .header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(file.name).replace(/'/g, '%27')}`).send(file.body);
   }
 
   async stream(request: FastifyRequest, reply: FastifyReply): Promise<void> {
@@ -488,6 +517,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     }
     this.cdp = cdp;
     await cdp.send('Page.enable');
+    this.files = await WhatsAppWebFiles.attach(cdp, () => this.controllerViewerId, () => this.broadcastStatus());
     cdp.on('Page.screencastFrame', (event) => {
       if (this.cdp === cdp) {
         void this.handleScreencastFrame(event as ScreencastFrameEvent);
@@ -604,6 +634,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
         x: input.x ?? 0,
         y: input.y ?? 0,
         button: input.button ?? 'left',
+        ...(input.buttons !== undefined ? { buttons: input.buttons } : {}),
         clickCount: input.clickCount ?? (type === 'mouseMoved' ? 0 : 1)
       });
       return;
@@ -685,6 +716,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       this.controllerViewerId = null;
       this.interactiveSurface = null;
       void this.auditEvent('operator_console.whatsapp_web.control.released', { viewerId, reason: 'viewer-disconnected' });
+      this.files?.controlChanged();
     }
     this.broadcastStatus();
     if (!viewer || viewer.whatsAppSessionId !== this.currentWhatsAppSessionId()) {
@@ -719,6 +751,8 @@ export class OperatorConsoleWhatsAppWebSessionService {
 
   private detachBrowser(): Browser | null {
     this.identityPersistence.clear();
+    if (this.files) this.filesCleanup = this.files.close();
+    this.files = null;
     const browser = this.browser;
     this.browser = null;
     this.page = null;
@@ -742,6 +776,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
         this.lastError = errorMessage(error);
       });
     }
+    await this.filesCleanup;
   }
 
   private broadcastStatus(): void {
@@ -786,6 +821,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       chatOpen: running && this.compactHealth.chatOpen,
       backAvailable: running && (this.compactHealth.backAvailable ?? this.compactHealth.chatOpen),
       navAvailable: running && this.compactHealth.navAvailable,
+      ...(selectedSessionIsActive && this.files ? { files: this.files.status() } : {}),
       settings
     };
   }

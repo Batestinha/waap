@@ -80,6 +80,17 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     await service.shutdown();
   });
 
+  it('preserves the distinction between hover and a held mouse button', async () => {
+    const { service, cdp } = browserFixture();
+    await service.start({whatsAppSessionId:'session-a'});
+    await service.setControl({whatsAppSessionId:'session-a',viewerId:'desktop',mode:'interactive'});
+    for (const [button,buttons] of [['none',0],['left',1],['right',2]] as const) {
+      await service.dispatchInput({viewerId:'desktop',kind:'mouse',type:'move',x:30,y:40,button,buttons});
+      expect(cdp.send).toHaveBeenLastCalledWith('Input.dispatchMouseEvent',{type:'mouseMoved',x:30,y:40,button,buttons,clickCount:0});
+    }
+    await service.shutdown();
+  });
+
   it.each(['close', 'error'])('detaches a viewer and stream listeners on response %s', async (event) => {
     const { service } = browserFixture();
     await service.start({whatsAppSessionId:'session-a'});

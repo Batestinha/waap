@@ -7,6 +7,7 @@ import { api, errorMessage, withQueryParams } from '../../api/client';
 import { remotePoint } from './remoteInput';
 import { RemoteTouch } from './remoteTouch';
 import { RemoteCommands } from './remoteCommands';
+import { WhatsAppWebFileTransfer } from './WhatsAppWebFileTransfer';
 import { useWhatsAppWebBack } from './WhatsAppWebBackNavigation';
 import { StatusTag } from '../../components/StatusTag';
 import type { WhatsAppWebControlMode, WhatsAppWebFrame, WhatsAppWebStatus, WhatsAppWebSurface } from '../../types';
@@ -45,7 +46,6 @@ export function RemoteWhatsAppWeb(props: {
   const viewerId = useMemo(() => `wa-web-${props.surface}-${props.whatsAppSessionId}-${randomId()}`, [props.surface, props.whatsAppSessionId]);
   const frameBoxRef = useRef<HTMLDivElement | null>(null);
   const keyboardBridgeRef = useRef<HTMLTextAreaElement | null>(null);
-  const mouseDownRef = useRef(false);
   const compositionRef = useRef(false);
   const ignoreMouseUntilRef = useRef(0);
   const touchRef = useRef<{ id: number; started: number; startX: number; startY: number; timer: number } | null>(null);
@@ -286,6 +286,7 @@ export function RemoteWhatsAppWeb(props: {
         ]}
       />
       {canSendInput ? <Tooltip title="Show keyboard"><Button type="text" size="small" icon={<Keyboard size={16} />} aria-label="Show WhatsApp keyboard" onClick={() => focusKeyboardBridge(keyboardBridgeRef.current)} /></Tooltip> : null}
+      <WhatsAppWebFileTransfer files={status?.files} viewerId={viewerId} enabled={canSendInput} />
       {controlledElsewhere ? (
         props.compact
           ? <Tooltip title={`Controlled by ${status?.interactiveSurface ?? 'another surface'}`}><span className="whatsapp-web-control-elsewhere" role="status" aria-label={`Controlled by ${status?.interactiveSurface ?? 'another surface'}`}><TriangleAlert size={14} /></span></Tooltip>
@@ -357,7 +358,6 @@ export function RemoteWhatsAppWeb(props: {
         }}
         onMouseDown={(event) => {
           if (!canSendInput || Date.now() < ignoreMouseUntilRef.current) return;
-          mouseDownRef.current = true;
           focusKeyboardBridge(keyboardBridgeRef.current);
           event.preventDefault();
           event.stopPropagation();
@@ -365,13 +365,12 @@ export function RemoteWhatsAppWeb(props: {
         }}
         onMouseUp={(event) => {
           if (!canSendInput || Date.now() < ignoreMouseUntilRef.current) return;
-          mouseDownRef.current = false;
           event.preventDefault();
           event.stopPropagation();
           void postMouse(sendInput, event, 'up');
         }}
         onMouseMove={(event) => {
-          if (!canSendInput || !mouseDownRef.current || Date.now() < ignoreMouseUntilRef.current) return;
+          if (!canSendInput || Date.now() < ignoreMouseUntilRef.current) return;
           event.preventDefault();
           event.stopPropagation();
           void postMouse(sendInput, event, 'move');
@@ -529,7 +528,8 @@ function postMouse(send: (command: Record<string, unknown>) => void, event: Mous
       type,
       x: point.x,
       y: point.y,
-      button: mouseButton(event.button),
+      button: type === 'move' && event.buttons === 0 ? 'none' : mouseButton(event.button),
+      buttons: event.buttons,
       clickCount: type === 'move' ? 0 : clamp(event.detail || 1, 1, 3)
   });
 }

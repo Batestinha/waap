@@ -37,6 +37,12 @@ if (out)
             if (out)
                 await page.screenshot({ path: path.join(out, (firefox ? 'firefox' : 'chromium') + '-workspace-' + width + 'x' + height + '.png') });
         }
+        await page.click('.whatsapp-web-mode-switch label:nth-child(2)');
+        await page.waitForSelector('.whatsapp-web-frame-shell.interactive');
+        const hoverBox=await (await page.$('.whatsapp-web-frame-shell')).boundingBox();
+        await page.mouse.move(hoverBox.x+100,hoverBox.y+50);
+        await page.waitForFunction(() => fixture.inputs.some(n=>n.kind==='mouse'&&n.type==='move'&&n.buttons===0&&n.button==='none'));
+        await page.click('.whatsapp-web-mode-switch label:first-of-type');
         // Delay the first resize response: intermediate frames must stay client-side.
         await page.evaluate(() => { fixture.resizeStarted = 0; fixture.resizePeak = 0; fixture.holdResize = true; });
         await page.setViewport({ width: 600, height: 700, ...(!firefox ? { isMobile: true, hasTouch: true } : {}) });

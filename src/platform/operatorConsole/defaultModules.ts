@@ -8,6 +8,7 @@ import { operatorConsoleOverview } from './overviewService';
 import { OperatorConsoleNotificationCenterService } from './notificationCenterService';
 import { chatArchiveHtmlContentSecurityPolicy } from '../chatArchive/chatArchiveHtmlEnhancement';
 import { TRAFFIC_CONTROL_LAYOUT } from './trafficPolicy';
+import { WHATSAPP_WEB_FILE_LIMIT } from './whatsappWebFiles';
 
 const envFileParamsSchema = z.object({
   envFile: z.string().min(1)
@@ -565,6 +566,9 @@ function whatsAppWebModule(): OperatorConsoleModule {
       server.post('/api/v1/whatsapp-web/reload', async (request) => deps.whatsappWeb.reload(request.body ?? {}));
       server.post('/api/v1/whatsapp-web/control', async (request) => deps.whatsappWeb.setControl(request.body ?? {}));
       server.post('/api/v1/whatsapp-web/input', async (request) => deps.whatsappWeb.dispatchInput(request.body ?? {}));
+      server.post('/api/v1/whatsapp-web/files', { bodyLimit: WHATSAPP_WEB_FILE_LIMIT }, async (request) => deps.whatsappWeb.uploadFile(request.query, request.body));
+      server.post('/api/v1/whatsapp-web/files/complete', async (request) => deps.whatsappWeb.finishFiles(request.body));
+      server.get('/api/v1/whatsapp-web/files/download', async (request, reply) => deps.whatsappWeb.downloadFile(request.query, reply));
       server.delete('/api/v1/whatsapp-web/profile', async (request) => deps.whatsappWeb.clearProfile(request.body ?? {}));
       server.get('/api/v1/whatsapp-web/stream', async (request, reply) => deps.whatsappWeb.stream(request, reply));
     }

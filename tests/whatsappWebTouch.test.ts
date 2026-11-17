@@ -71,6 +71,20 @@ describe('mobile touch transport', () => {
 
 
 describe('ordered keyboard commands', () => {
+  it('bounds hover traffic without losing clicks or pressed-button movement', async () => {
+    let release!: () => void;
+    const send = vi.fn().mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; })).mockResolvedValue(undefined);
+    const failure = vi.fn(), queue = new RemoteCommands(send, failure);
+    queue.enqueue([{kind:'mouse',type:'move',buttons:0,x:0,y:0}]);
+    for (let x=1;x<=1000;x++) queue.enqueue([{kind:'mouse',type:'move',buttons:0,x,y:10}]);
+    queue.enqueue([{kind:'mouse',type:'down',buttons:1,x:1000,y:10}]);
+    for (const x of [1001,1002]) queue.enqueue([{kind:'mouse',type:'move',buttons:1,x,y:10}]);
+    queue.enqueue([{kind:'mouse',type:'up',buttons:0,x:1002,y:10}]);
+    expect(failure).not.toHaveBeenCalled(); release();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(6));
+    expect(send.mock.calls.map(call=>call[0].x)).toEqual([0,1000,1000,1001,1002,1002]);
+    expect(send.mock.calls.map(call=>call[0].type)).toEqual(['move','move','down','move','move','up']);
+  });
   it('bounds a stalled sender, reports overload, releases the key, and resumes explicitly', async () => {
     let release!: () => void;
     const held = new Promise<void>(resolve => { release = resolve; });
