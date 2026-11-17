@@ -132,6 +132,18 @@ async function main(): Promise<void> {
     assert.equal(await page.$eval('.side', n => n.getAttribute('data-wabp-part')), 'side', 'Calls duplicate IDs do not replace the chat anchor');
     assert.deepEqual(await bounds('.drawer [data-wabp-part="drawer-frame"]'),{x:0,y:0,width:338,height:288,visible:'visible'});
     await page.click('#new-call');
+    await page.evaluate(() => {
+      const inspector = document.createElement('div'); inspector.id='right-inspector'; inspector.tabIndex=-1;
+      inspector.innerHTML='<header>Group info</header><button>Inspector action</button>';
+      inspector.style.background='#111b21'; document.querySelector('#layout')!.append(inspector); inspector.focus();
+    });
+    await page.waitForSelector('#right-inspector[data-wabp-drawer-top]');
+    await page.$eval('.drawer', n => { (n as HTMLElement).tabIndex=-1; (n as HTMLElement).focus(); });
+    await page.waitForSelector('.drawer[data-wabp-drawer-top]');
+    await page.$eval('#new-call', n => { n.addEventListener('click', () => (n as HTMLElement).dataset.clicked='yes'); });
+    await page.click('#new-call');
+    assert.equal(await page.$eval('#new-call', n => (n as HTMLElement).dataset.clicked), 'yes', 'new left drawer is actionable above an existing right inspector');
+    await page.$eval('#right-inspector', n => n.remove());
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.querySelector('[data-wabp-part="drawer-frame"]'));
     await page.evaluate(() => {

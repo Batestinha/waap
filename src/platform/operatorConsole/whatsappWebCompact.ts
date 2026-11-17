@@ -42,6 +42,7 @@ html[data-wabp-compact="ready"] [data-wabp-part="panes"] {
   html[data-wabp-compact="ready"] [data-wabp-part="side"] { z-index: 3 !important; }
   html[data-wabp-compact="ready"] [data-wabp-part="main"] { z-index: 4 !important; }
   html[data-wabp-compact="ready"] [data-wabp-part="drawer"] { z-index: 6 !important; }
+  html[data-wabp-compact="ready"] [data-wabp-part="drawer"][data-wabp-drawer-top] { z-index: 7 !important; }
   /* WhatsApp keeps empty animated columns above the chat panes. Their borders
      otherwise draw vertical lines across the single-pane view. */
   html[data-wabp-compact="ready"] [data-wabp-part="empty"] {
@@ -113,7 +114,7 @@ export const WHATSAPP_WEB_COMPACT_SOURCE = String.raw`
     const sheet = new CSSStyleSheet();
     sheet.replaceSync(${JSON.stringify(CSS)});
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-    let sidePane, panes, nav, mainPane, lastHealth = '', timer, pending, hadAnchors = false;
+    let sidePane, panes, nav, mainPane, topDrawer, lastHealth = '', timer, pending, hadAnchors = false;
     const tagged = new Map();
     const shells = new Set();
     const scrim = document.createElement('button');
@@ -214,6 +215,17 @@ export const WHATSAPP_WEB_COMPACT_SOURCE = String.raw`
           }
         }
       }
+      // Desktop can show a new left-hand flow beside an existing right-hand
+      // inspector. In one pane, WhatsApp's focused drawer must be on top even
+      // when it precedes the inspector in DOM order.
+      const drawers = [...keep].filter(node => tagged.get(node) === 'drawer');
+      const focusedDrawer = drawers.find(node => node.contains(document.activeElement));
+      const nextTopDrawer = focusedDrawer || (drawers.includes(topDrawer) ? topDrawer : drawers.at(-1));
+      if (nextTopDrawer !== topDrawer) {
+        topDrawer?.removeAttribute('data-wabp-drawer-top');
+        topDrawer = nextTopDrawer;
+        topDrawer?.setAttribute('data-wabp-drawer-top', '');
+      }
       // Modal portals retain desktop widths/offsets independently of the panes.
       // Center their hosts and constrain the dialog itself to the viewport.
       const contentPanes = [sidePane, mainPane, nav, ...[...tagged].filter(([, part]) => part === 'drawer').map(([node]) => node)];
@@ -246,6 +258,7 @@ export const WHATSAPP_WEB_COMPACT_SOURCE = String.raw`
       send('ready', Boolean(main));
     };
     const schedule = () => { if (!pending) pending = setTimeout(inspect, 120); };
+    document.addEventListener('focusin', schedule, true);
     new MutationObserver(schedule).observe(document.body, {subtree:true, childList:true, attributes:true, attributeFilter:['id','data-navbar-item-index','role','aria-modal']});
     inspect();
   };
