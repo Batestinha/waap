@@ -4,6 +4,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import puppeteer from 'puppeteer';
 import { WhatsAppWebFiles } from '../src/platform/operatorConsole/whatsappWebFiles';
+import { attachWhatsAppWebClipboard } from '../src/platform/operatorConsole/whatsappWebClipboard';
 
 async function main(): Promise<void> {
 const browser = await puppeteer.launch({ headless: true, executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || '/usr/bin/chromium', args: ['--no-sandbox', '--disable-dev-shm-usage'] });
@@ -13,7 +14,13 @@ try {
   const cdp = await page.createCDPSession();
   await cdp.send('Page.enable');
   bridge = await WhatsAppWebFiles.attach(cdp, () => 'browser-test', () => undefined);
-  await page.setContent(`<input type="file" accept="text/plain" multiple onchange="document.querySelector('output').textContent=[...this.files].map(f=>f.name).join(',')"><output></output><a download="viewer-download.txt" href="data:text/plain,viewer%20download">Download</a>`);
+  let copied = '';
+  await attachWhatsAppWebClipboard(cdp, text => { copied = text; });
+  await page.setRequestInterception(true);
+  page.on('request', request => { void request.respond({ status: 200, contentType: 'text/html', body: `<input type="file" accept="text/plain" multiple onchange="document.querySelector('output').textContent=[...this.files].map(f=>f.name).join(',')"><output></output><a download="viewer-download.txt" href="data:text/plain,viewer%20download">Download</a><button id="copy" onclick="navigator.clipboard.writeText('viewer clipboard').catch(()=>{})">Copy</button>` }); });
+  await page.goto('https://web.whatsapp.com');
+  await page.click('#copy');
+  await until(() => copied === 'viewer clipboard');
   await page.click('input');
   await until(() => Boolean(bridge!.status().chooser?.accept));
   const choice = bridge.status().chooser!;
@@ -33,7 +40,7 @@ try {
   const root = path.dirname(path.dirname((d.body as any).path));
   await bridge.close();
   assert.equal(existsSync(root), false);
-  console.log('Chromium file chooser, attachment content, download and cleanup passed.');
+  console.log('Chromium native Copy, file chooser, attachment content, download and cleanup passed.');
 } finally { await browser.close(); await bridge?.close(); }
 }
 

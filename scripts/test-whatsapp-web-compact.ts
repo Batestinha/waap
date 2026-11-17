@@ -83,6 +83,20 @@ async function main(): Promise<void> {
     assert.ok(nestedDialog.x>=8 && nestedDialog.x+nestedDialog.width<=372 && nestedDialog.y>=0 && nestedDialog.y+nestedDialog.height<=780,'true nested modal still fits the viewport');
     await page.click('#continue');
     await page.waitForFunction(() => !document.querySelector('.modal-host'));
+    // Native WhatsApp portals its emoji reaction menu beside the message menu.
+    // Its role=dialog does not make it a full-screen modal or backdrop.
+    await page.evaluate(() => {
+      const portal = document.createElement('div');
+      portal.id = 'message-menu-fixture';
+      portal.style.cssText = 'position:fixed;left:150px;top:300px;z-index:200';
+      portal.innerHTML = '<div role="menu"><button id="fixture-reply" onclick="this.dataset.clicked=\'yes\'">Reply</button></div><div style="position:absolute;top:-50px;left:0"><div><div role="dialog"><div role="menu"><button>Reaction</button></div></div></div></div>';
+      document.body.append(portal);
+    });
+    await new Promise(resolve => setTimeout(resolve, 200));
+    assert.equal(await page.$eval('#message-menu-fixture [role="dialog"]', n => n.hasAttribute('data-wabp-part')), false, 'reaction menu keeps its native anchored layout');
+    await page.click('#fixture-reply');
+    assert.equal(await page.$eval('#fixture-reply', n => (n as HTMLElement).dataset.clicked), 'yes', 'reaction popup must not cover the message menu');
+    await page.$eval('#message-menu-fixture', n => n.remove());
     await page.type('textarea','Synthetic café test');
     assert.equal(await page.$eval('textarea', element => (element as HTMLTextAreaElement).value),'Synthetic café test');
     await page.click('#info');

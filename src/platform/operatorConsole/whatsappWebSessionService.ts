@@ -17,6 +17,7 @@ import { createWhatsAppWebStream } from './whatsappWebStream';
 import { browserViewportForDisplay, type WhatsAppWebViewport } from './whatsappWebViewport';
 import { WhatsAppWebFiles, type WhatsAppWebFilesStatus } from './whatsappWebFiles';
 import { Readable } from 'node:stream';
+import { attachWhatsAppWebClipboard } from './whatsappWebClipboard';
 
 export type WhatsAppWebControlMode = 'view_only' | 'interactive' | 'locked';
 export type WhatsAppWebSurface = 'page' | 'overlay';
@@ -57,7 +58,7 @@ export interface WhatsAppWebInputResult {
   text?: string;
 }
 
-type StreamSend = (event: 'status' | 'frame' | 'error' | 'heartbeat', data: unknown) => void;
+type StreamSend = (event: 'status' | 'frame' | 'error' | 'heartbeat' | 'clipboard', data: unknown) => void;
 
 interface Viewer {
   viewerId: string;
@@ -518,6 +519,10 @@ export class OperatorConsoleWhatsAppWebSessionService {
     this.cdp = cdp;
     await cdp.send('Page.enable');
     this.files = await WhatsAppWebFiles.attach(cdp, () => this.controllerViewerId, () => this.broadcastStatus());
+    await attachWhatsAppWebClipboard(cdp, text => {
+      const viewer = this.controllerViewerId ? this.viewers.get(this.controllerViewerId) : undefined;
+      if (this.cdp === cdp && viewer && viewer.visible !== false && viewer.whatsAppSessionId === this.currentWhatsAppSessionId()) viewer.send('clipboard', { text, at: Date.now() });
+    });
     cdp.on('Page.screencastFrame', (event) => {
       if (this.cdp === cdp) {
         void this.handleScreencastFrame(event as ScreencastFrameEvent);

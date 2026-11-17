@@ -188,6 +188,12 @@ export const WHATSAPP_WEB_COMPACT_SOURCE = String.raw`
       const contentPanes = [sidePane, mainPane, nav, ...[...tagged].filter(([, part]) => part === 'drawer').map(([node]) => node)];
       for (const dialog of document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"]')) {
         if (dialog.contains(side) || dialog.contains(main) || dialog.contains(nav)) continue;
+        // The message context menu's emoji strip is a non-modal role=dialog
+        // portal containing only a menu. Stretching its ancestors to the whole
+        // screen puts an invisible hit target above Reply/Edit/Delete.
+        if (!dialog.matches('[aria-modal="true"], [role="alertdialog"]') &&
+            dialog.querySelector('[role="menu"]') &&
+            !dialog.querySelector('input, textarea, [role="textbox"], [role="heading"], h1, h2, h3')) continue;
         // WhatsApp's inline pinned-message strip also has role="dialog".
         // Only explicit modals/alerts inside content panes need modal sizing.
         if (contentPanes.some(pane => pane.contains(dialog)) && !dialog.matches('[aria-modal="true"], [role="alertdialog"]')) continue;

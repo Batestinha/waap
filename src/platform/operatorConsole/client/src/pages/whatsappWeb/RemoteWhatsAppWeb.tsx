@@ -1,7 +1,7 @@
 import type { KeyboardEvent, MouseEvent, ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Alert, App, Button, Segmented, Spin, Tooltip, Typography } from 'antd';
+import { Alert, App, Button, Input, Modal, Segmented, Spin, Tooltip, Typography } from 'antd';
 import { ArrowLeft, Keyboard, Menu, Eye, Lock, MonitorOff, MousePointer2, TriangleAlert } from 'lucide-react';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { remotePoint } from './remoteInput';
@@ -76,6 +76,10 @@ export function RemoteWhatsAppWeb(props: {
   const [mode, setModeState] = useState<WhatsAppWebControlMode>(() => readMode(props.defaultMode));
   const controlledHere = status?.controllerViewerId === viewerId;
   const canSendInput = !props.paused && mode === 'interactive' && controlledHere && status?.running === true;
+  const canCopyRef = useRef(false);
+  canCopyRef.current = canSendInput;
+  const [copyText, setCopyText] = useState('');
+  useEffect(() => { if (!canSendInput) setCopyText(''); }, [canSendInput]);
 
   const backAvailable = status?.backAvailable ?? status?.chatOpen ?? false;
   useWhatsAppWebBack(viewerId, canSendInput && status?.compactLayout === 'active' && backAvailable, () => sendInput({ kind: 'compactBack' }));
@@ -108,6 +112,12 @@ export function RemoteWhatsAppWeb(props: {
       height: initialSize?.height
     }));
     source.addEventListener('status', (event) => updateStatus(JSON.parse((event as MessageEvent).data) as WhatsAppWebStatus));
+    source.addEventListener('clipboard', (event) => {
+      const copy = JSON.parse((event as MessageEvent).data) as { text: string; at: number };
+      if (!canCopyRef.current || typeof copy.text !== 'string' || copy.text.length > 65536 || Date.now() - copy.at > 5000) return;
+      if (!navigator.clipboard?.writeText) { setCopyText(copy.text); return; }
+      void navigator.clipboard.writeText(copy.text).catch(() => { if (canCopyRef.current) setCopyText(copy.text); });
+    });
     source.addEventListener('frame', (event) => {
       const next = JSON.parse((event as MessageEvent).data) as WhatsAppWebFrame;
       if (pausedRef.current) {
@@ -298,6 +308,11 @@ export function RemoteWhatsAppWeb(props: {
 
   return (
     <div className={`whatsapp-web-remote layout-${props.layout ?? 'auto'} ${props.compact ? 'compact' : ''}`}>
+      <Modal title="Copy from WhatsApp" open={Boolean(copyText)} onCancel={() => setCopyText('')} footer={null}>
+        <Typography.Paragraph>Select and copy this text, or use the Copy button.</Typography.Paragraph>
+        <Input.TextArea aria-label="Text copied from WhatsApp" readOnly value={copyText} autoSize={{ minRows: 2, maxRows: 8 }} />
+        <Button onClick={() => { void navigator.clipboard?.writeText(copyText).then(() => setCopyText('')).catch(error => message.error(errorMessage(error))); }}>Copy</Button>
+      </Modal>
       {inlineToolbar ? (
         <div className="whatsapp-web-toolbar">
           <div className="whatsapp-web-toolbar-main">

@@ -70,12 +70,17 @@ browser and controller, with opaque request IDs, streaming uploads, a 100 MB
 per-file limit, up to 10 selected files, and a 200 MB session limit. Private
 temporary files expire after 30 minutes or are removed when the viewer browser
 closes. Control handoff cancels a pending selection and revokes downloads.
+WhatsApp's native Copy actions forward text to the controlling operator browser.
+If that browser requires another gesture, a copy dialog provides the text and a
+button. The bridge does not poll or read the host clipboard, and copied text is
+not saved to the account profile or broadcast to other viewers. Anchored emoji
+menus retain their native positioning instead of becoming full-screen dialogs.
 
 Validation:
 
 ```sh
 npx vitest run tests/operatorConsoleWhatsAppWebSessionService.test.ts \
-  tests/whatsappWebViewport.test.ts tests/whatsappWebTouch.test.ts tests/whatsappWebStream.test.ts tests/whatsappWebFiles.test.ts \
+  tests/whatsappWebViewport.test.ts tests/whatsappWebTouch.test.ts tests/whatsappWebStream.test.ts tests/whatsappWebFiles.test.ts tests/whatsappWebClipboard.test.ts \
   src/platform/operatorConsole/client/src/pages/whatsappWeb/WhatsAppWebOverlay.test.tsx
 PUPPETEER_EXECUTABLE_PATH=/path/to/chromium npx tsx scripts/test-whatsapp-web-compact.ts
 PUPPETEER_EXECUTABLE_PATH=/path/to/chromium npx tsx scripts/test-whatsapp-web-touch.ts
