@@ -2981,10 +2981,25 @@ async function main(): Promise<void> {
         runtimeStatus.lastDisconnectedAt = new Date().toISOString();
         runtimeStatus.lastError = reason;
         delete runtimeStatus.botWid;
+        // Preserve the first provider reason even if a reconnect, QR event or
+        // container replacement overwrites the mutable session status.
+        await prisma.auditLog.create({
+          data: {
+            action: 'whatsapp.transport.disconnected',
+            targetJson: {
+              whatsAppSessionId: config.WHATSAPP_SESSION_ID,
+              runtimeBindingId: config.RUNTIME_BINDING_ID,
+              providerId: config.WA_PRIMARY_TRANSPORT_PROVIDER
+            },
+            metadataJson: { reason: String(reason).slice(0, 1024) }
+          }
+        }).catch((error) => logger.warn({ error: describeRuntimeError(error) }, 'Failed to audit WhatsApp disconnection'));
         await updateRuntimeWhatsAppSession({
           state: WhatsAppSessionState.DISCONNECTED,
           disconnectedAt: new Date(),
-          lastError: reason
+          lastError: reason,
+          qrCodeJson: Prisma.JsonNull,
+          pairingCodeJson: Prisma.JsonNull
         });
         stopCapabilityRefreshTimer();
         stopParticipantRefreshTimer();

@@ -1086,7 +1086,9 @@ export class OperatorConsoleWhatsAppLinkService {
       case 'disconnected':
         await this.setState(managed.sessionId, WhatsAppSessionState.DISCONNECTED, {
           disconnectedAt: new Date(),
-          lastError: message.reason
+          lastError: message.reason,
+          clearQr: true,
+          clearPairingCode: true
         });
         await this.appendLog(managed.sessionId, `WhatsApp linker disconnected: ${message.reason}`);
         return;

@@ -67,6 +67,23 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     expect(db.rows.get('session-a')?.logs).toContain('Recovered the primary WhatsApp session after an orphaned secondary-provider linker.');
   });
 
+  it('removes expired QR and pairing codes when the linker disconnects', async () => {
+    const child = new EventEmitter();
+    vi.mocked(fork).mockReturnValueOnce(child as never);
+    const db = linkDbFixture({ wid: null });
+    const profiles = { runningRuntimesForSession: vi.fn(async () => []), stopBot: vi.fn() };
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
+    await service.startSessionLink('session-a');
+    Object.assign(db.rows.get('session-a')!, {
+      qrCodeJson: { value: 'expired-qr' }, pairingCodeJson: { code: 'OLD12345' }, lastQrAt: new Date()
+    });
+    child.emit('message', { type: 'disconnected', reason: 'WhatsApp QR code expired; start linking again' });
+    await flushPromises();
+    expect(db.rows.get('session-a')).toMatchObject({ state: WhatsAppSessionState.DISCONNECTED, lastQrAt: null });
+    expect(db.rows.get('session-a')?.qrCodeJson).not.toEqual({ value: 'expired-qr' });
+    expect(db.rows.get('session-a')?.pairingCodeJson).not.toEqual({ code: 'OLD12345' });
+  });
+
   it('requires explicit runtime stop confirmation before linking a running session', async () => {
     vi.mocked(fork).mockClear();
     const db = linkDbFixture({ wid: null });

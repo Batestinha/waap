@@ -2919,6 +2919,25 @@ describe('WhatsmeowRpcAdapter', () => {
     expect(provider.capabilities.has('acknowledgeObjectStateUpdates')).toBe(true);
   });
 
+  it('defers durable polling until the phone is linked', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      if (String(input).endsWith('/v1/events')) return openSseResponse();
+      if (String(input).endsWith('/v1/messages/pending')) return jsonResponse({ messages: [] });
+      return jsonResponse({ providerId: 'whatsmeow', ready: false, connected: true });
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const internals = adapter as unknown as { wakePendingDrain(): void; handleEvent(event: unknown): Promise<void> };
+    try {
+      await adapter.start({});
+      internals.wakePendingDrain();
+      await Promise.resolve();
+      expect(fetchImpl.mock.calls.some(([url]) => String(url).endsWith('/v1/messages/pending'))).toBe(false);
+      await internals.handleEvent({ type: 'ready', botWid: '351900000001@s.whatsapp.net' });
+      internals.wakePendingDrain();
+      await vi.waitFor(() => expect(fetchImpl.mock.calls.some(([url]) => String(url).endsWith('/v1/messages/pending'))).toBe(true));
+    } finally { await adapter.stop(); }
+  });
+
   it('drains durable messages in order only after ingress opens and acknowledges suppression', async () => {
     let ingressOpen = false;
     const states = new Map([['first', 'pending'], ['second', 'pending']]);
