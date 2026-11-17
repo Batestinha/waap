@@ -240,7 +240,9 @@ function WhatsAppWebFloatingWindow(props: {
       <header
         className="whatsapp-web-floating-titlebar"
         onPointerDown={(event) => {
-          if (event.button !== 0 || (event.target as HTMLElement).closest('button, .ant-segmented')) return;
+          // Popup menus are portalled outside the title bar, but React still
+          // bubbles their events here. Capturing them would swallow menu clicks.
+          if (!event.currentTarget.contains(event.target as Node) || event.button !== 0 || (event.target as HTMLElement).closest('button, .ant-segmented')) return;
           event.currentTarget.setPointerCapture(event.pointerId);
           dragRef.current = {
             startX: event.clientX,
@@ -251,7 +253,7 @@ function WhatsAppWebFloatingWindow(props: {
           setMoving(true);
         }}
         onDoubleClick={(event) => {
-          if ((event.target as HTMLElement).closest('button, .ant-segmented')) return;
+          if (!event.currentTarget.contains(event.target as Node) || (event.target as HTMLElement).closest('button, .ant-segmented')) return;
           toggleMinimized();
         }}
       >
