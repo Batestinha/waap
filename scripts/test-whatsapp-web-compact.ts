@@ -147,6 +147,14 @@ async function main(): Promise<void> {
       assert.equal(await tab.evaluate(n => getComputedStyle(n).whiteSpace), 'nowrap', 'Media labels remain whole words');
       await tab.click();
     }
+    await page.$eval('#media-fixture', n => {
+      const row = document.createElement('div'); row.style.cssText='display:flex;width:100%';
+      row.innerHTML='<label for="poll-switch" style="width:100%">Allow multiple answers</label><div style="position:relative;min-width:40px;height:24px"><input id="poll-switch" type="checkbox" role="switch" style="position:absolute;inset:0;width:100%;height:100%;margin:0"></div>';
+      n.append(row);
+    });
+    assert.equal((await bounds('#poll-switch')).width, 40, 'native switch track and hit target do not collapse');
+    await page.click('#poll-switch');
+    assert.equal(await page.$eval('#poll-switch', n => (n as HTMLInputElement).checked), true);
     await page.$eval('#media-fixture', n => n.remove());
     if (evidence) await page.screenshot({path:path.join(evidence,'compact-chat.png')});
     await page.setViewport({width:740,height:360,deviceScaleFactor:2});

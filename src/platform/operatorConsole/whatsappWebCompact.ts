@@ -59,9 +59,11 @@ html[data-wabp-compact="ready"] [data-wabp-part="panes"] {
     max-height: calc(100dvh - 16px) !important; overflow: auto !important; flex-shrink: 1 !important;
     box-sizing: border-box !important; overflow-wrap: anywhere;
   }
-  html[data-wabp-compact="ready"] [data-wabp-part="dialog"] * {
+  html[data-wabp-compact="ready"] [data-wabp-part="dialog"] *:not(:has(> [role="switch"], > [role="checkbox"], > input[type="checkbox"])) {
     min-width: 0 !important; max-width: 100% !important; box-sizing: border-box !important;
   }
+  /* Keep the native minimum width on checkbox/switch wrappers. Their input
+     and visual track are absolute; removing that minimum collapses both. */
   /* The Media hub puts a title, tabs and actions in one desktop header. Keep
      native-sized tab labels on a second row instead of splitting words. */
   html[data-wabp-compact="ready"] [data-testid="media-hub-modal"] [data-testid="popup-contents"] > :first-child {
