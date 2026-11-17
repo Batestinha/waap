@@ -32,10 +32,12 @@ html[data-wabp-compact="ready"] [data-wabp-part="panes"] {
   }
   html[data-wabp-compact="ready"] [data-wabp-part="side"],
   html[data-wabp-compact="ready"] [data-wabp-part="main"],
+  html[data-wabp-compact="ready"] [data-wabp-part="drawer-frame"],
   html[data-wabp-compact="ready"] [data-wabp-part="drawer"] {
     position: absolute !important; inset: 0 !important; width: 100% !important;
-    min-width: 0 !important; max-width: none !important; height: 100% !important;
+    min-width: 0 !important; max-width: none !important; min-height: 0 !important; height: 100% !important;
     flex: none !important; margin: 0 !important; transform: none !important;
+    box-sizing: border-box !important;
   }
   html[data-wabp-compact="ready"] [data-wabp-part="side"] { z-index: 3 !important; }
   html[data-wabp-compact="ready"] [data-wabp-part="main"] { z-index: 4 !important; }
@@ -177,6 +179,14 @@ export const WHATSAPP_WEB_COMPACT_SOURCE = String.raw`
         if (keep.has(node)) continue;
         if (node.querySelector('header') && !node.querySelector('[role="dialog"]')) {
           tag(node, 'drawer'); keep.add(node);
+          // Navigation drawers have their own desktop columns and animation
+          // wrappers inside this pane. Expand the path to each native header,
+          // preserving the content's own scrolling and header/body flex layout.
+          for (const header of node.querySelectorAll('header')) {
+            for (let frame = header.parentElement; frame && frame !== node; frame = frame.parentElement) {
+              tag(frame, 'drawer-frame'); keep.add(frame);
+            }
+          }
         } else {
           for (const column of [node, ...node.children]) if (emptyColumn(column)) {
             tag(column, 'empty'); keep.add(column);

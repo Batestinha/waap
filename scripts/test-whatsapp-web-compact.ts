@@ -105,6 +105,24 @@ async function main(): Promise<void> {
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.querySelector('[data-wabp-part="drawer"]'));
     assert.ok(await page.$('#main'));
+    // Settings/navigation uses an additional desktop column behind several
+    // animation wrappers; expanding only the outer pane leaves a 170px strip.
+    await page.evaluate(() => {
+      const drawer = document.querySelector('.drawer')!;
+      drawer.innerHTML = '<div style="position:absolute;left:64px;width:45%;height:100%;border-left:1px solid"><div style="position:relative;height:0"><span style="display:block;position:absolute;width:100%;height:780px"><div style="position:absolute;inset:0;display:flex;flex-direction:column;background:#111b21"><header><h1>Settings</h1></header><div id="settings-scroll" style="flex:1;min-height:0;overflow:auto"><p>Settings stay legible at the native font size.</p><div style="height:800px"></div><button id="settings-action" style="width:100%" onclick="this.dataset.clicked=\'yes\'">Notifications</button></div></div></span></div></div>';
+    });
+    await page.waitForSelector('[data-wabp-part="drawer-frame"]');
+    for (const viewport of [{width:380,height:780}, {width:338,height:288}]) {
+      await page.setViewport({...viewport,deviceScaleFactor:2});
+      const body = await bounds('#settings-scroll');
+      assert.ok(body.width >= viewport.width-2 && body.x <= 1, 'nested settings column fills the compact window');
+      assert.ok(body.y + body.height <= viewport.height, 'settings scroll area fits short windows');
+      await page.click('#settings-action');
+      assert.equal(await page.$eval('#settings-action', n => (n as HTMLElement).dataset.clicked), 'yes', 'off-screen settings remain reachable by native scrolling');
+      assert.equal(await page.$eval('#settings-action', n => getComputedStyle(n).fontSize), '16px');
+    }
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('[data-wabp-part="drawer-frame"]'));
     if (evidence) await page.screenshot({path:path.join(evidence,'compact-chat.png')});
     await page.setViewport({width:740,height:360,deviceScaleFactor:2});
     assert.deepEqual(await bounds('[data-wabp-part="main"]'),{x:0,y:0,width:740,height:360,visible:'visible'});
