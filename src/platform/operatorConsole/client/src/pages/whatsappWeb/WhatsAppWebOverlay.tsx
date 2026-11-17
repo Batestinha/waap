@@ -1,7 +1,7 @@
 import type { CSSProperties, ReactElement, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Button, Dropdown, Tooltip } from 'antd';
+import { Button, ConfigProvider, Dropdown, Tooltip } from 'antd';
 import { ChevronUp, ExternalLink, Maximize2, MessageCircle, Minimize2, Minus, MoreHorizontal, MoveDiagonal, MoveDiagonal2, Monitor, Smartphone, X } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api, withQueryParams } from '../../api/client';
@@ -230,8 +230,10 @@ function WhatsAppWebFloatingWindow(props: {
     </Tooltip>
   );
 
+  // The floating root is at z-index 4000. Portalled menus, tooltips and dialogs
+  // must stay above it so their visible controls receive pointer input.
   return (
-    <section
+    <ConfigProvider theme={{ token: { zIndexPopupBase: 4100 } }}><section
       className={`whatsapp-web-floating layout-${overlay.layout ?? 'desktop'} ${overlay.minimized ? 'minimized' : ''} ${moving ? 'moving' : ''}`}
       style={style}
       role="dialog"
@@ -313,7 +315,7 @@ function WhatsAppWebFloatingWindow(props: {
           {corner === 'nw' || corner === 'se' ? <MoveDiagonal2 size={13} /> : <MoveDiagonal size={13} />}
         </button>
       )) : null}
-    </section>
+    </section></ConfigProvider>
   );
 }
 

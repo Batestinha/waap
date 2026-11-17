@@ -77,6 +77,10 @@ if (out)
             await page.setViewport({width,height});
             for (const preset of ['phone','desktop']) {
                 if (!await page.$(`.whatsapp-web-floating.layout-${preset}`)) await windowOption(`Switch to ${preset} layout`);
+                await interactionMode('Interact');
+                await page.waitForSelector('.whatsapp-web-floating .whatsapp-web-frame-shell.interactive');
+                await interactionMode('View only');
+                await page.waitForFunction(() => !document.querySelector('.whatsapp-web-floating .whatsapp-web-frame-shell.interactive'));
                 await windowOption('Fit to screen');
                 await page.waitForFunction(() => {
                     const shell = document.querySelector('.whatsapp-web-floating .whatsapp-web-frame-shell');
