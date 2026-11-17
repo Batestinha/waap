@@ -123,6 +123,31 @@ async function main(): Promise<void> {
     }
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.querySelector('[data-wabp-part="drawer-frame"]'));
+    await page.evaluate(() => {
+      const drawer = document.querySelector('.drawer')!;
+      document.querySelector('#layout')!.insertBefore(drawer, document.querySelector('.side'));
+      drawer.innerHTML = '<div style="position:absolute;left:64px;width:45%;height:100%;background:#111b21"><header><h1>Calls</h1></header><div id="side"><div id="pane-side"><button id="new-call">New call</button></div></div></div>';
+    });
+    await page.waitForSelector('.drawer [data-wabp-part="drawer-frame"]');
+    assert.equal(await page.$eval('.side', n => n.getAttribute('data-wabp-part')), 'side', 'Calls duplicate IDs do not replace the chat anchor');
+    assert.deepEqual(await bounds('.drawer [data-wabp-part="drawer-frame"]'),{x:0,y:0,width:338,height:288,visible:'visible'});
+    await page.click('#new-call');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('[data-wabp-part="drawer-frame"]'));
+    await page.evaluate(() => {
+      const modal = document.createElement('div');
+      modal.id = 'media-fixture'; modal.setAttribute('role','dialog'); modal.setAttribute('aria-modal','true');
+      modal.innerHTML = '<div data-testid="media-hub-modal"><div data-testid="popup-contents"><div style="display:flex;height:64px;width:600px"><div style="width:150px">Media from all chats</div><div style="width:100%"><div role="tablist" style="display:flex"><button role="tab">Media</button><button role="tab">Docs</button><button role="tab">Links</button></div></div><div style="display:flex"><button>Search</button><button>Close</button></div></div></div></div>';
+      document.body.append(modal);
+    });
+    await page.waitForSelector('#media-fixture[data-wabp-part="dialog"]');
+    for (const tab of await page.$$('#media-fixture [role="tab"]')) {
+      const rect = await tab.boundingBox();
+      assert.ok(rect && rect.x >= 0 && rect.x + rect.width <= 338, 'Media tabs stay within the compact dialog');
+      assert.equal(await tab.evaluate(n => getComputedStyle(n).whiteSpace), 'nowrap', 'Media labels remain whole words');
+      await tab.click();
+    }
+    await page.$eval('#media-fixture', n => n.remove());
     if (evidence) await page.screenshot({path:path.join(evidence,'compact-chat.png')});
     await page.setViewport({width:740,height:360,deviceScaleFactor:2});
     assert.deepEqual(await bounds('[data-wabp-part="main"]'),{x:0,y:0,width:740,height:360,visible:'visible'});

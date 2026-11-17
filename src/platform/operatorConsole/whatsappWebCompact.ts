@@ -62,6 +62,21 @@ html[data-wabp-compact="ready"] [data-wabp-part="panes"] {
   html[data-wabp-compact="ready"] [data-wabp-part="dialog"] * {
     min-width: 0 !important; max-width: 100% !important; box-sizing: border-box !important;
   }
+  /* The Media hub puts a title, tabs and actions in one desktop header. Keep
+     native-sized tab labels on a second row instead of splitting words. */
+  html[data-wabp-compact="ready"] [data-testid="media-hub-modal"] [data-testid="popup-contents"] > :first-child {
+    flex-wrap: wrap !important; height: auto !important; min-height: 64px !important;
+    gap: 4px !important; padding: 8px !important;
+  }
+  html[data-wabp-compact="ready"] [data-testid="media-hub-modal"] [data-testid="popup-contents"] > :first-child > :first-child {
+    flex: 1 !important; width: auto !important;
+  }
+  html[data-wabp-compact="ready"] [data-testid="media-hub-modal"] [data-testid="popup-contents"] > :first-child > :nth-child(2) {
+    flex: 1 0 100% !important; order: 3 !important;
+  }
+  html[data-wabp-compact="ready"] [data-testid="media-hub-modal"] [role="tab"] {
+    white-space: nowrap !important; overflow-wrap: normal !important; min-width: max-content !important;
+  }
   html[data-wabp-compact="ready"][data-wabp-chat="true"] [data-wabp-part="side"],
   html[data-wabp-compact="ready"]:not([data-wabp-chat="true"]) [data-wabp-part="main"] {
     visibility: hidden !important; pointer-events: none !important;
@@ -142,7 +157,11 @@ export const WHATSAPP_WEB_COMPACT_SOURCE = String.raw`
     const inspect = () => {
       pending = null;
       const app = document.getElementById('app');
-      const side = document.getElementById('side');
+      // Calls mounts another #side/#pane-side inside a drawer before the chat
+      // column. Preserve the known chat anchor; on first load it is the last
+      // column, after the navigation drawers.
+      const sideNodes = [...document.querySelectorAll('#side')];
+      const side = sideNodes.find(node => sidePane && sidePane.contains(node)) || sideNodes.at(-1);
       const main = document.getElementById('main');
       const navItem = app && app.querySelector('[data-navbar-item-index]');
       const nextNav = navItem && navItem.closest('header, [role="navigation"]');
