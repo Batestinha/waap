@@ -1,7 +1,7 @@
 import { createHash as favoriteStickerHash } from 'node:crypto';
 import { operatorGroupControls,operatorGroupJoinSchema } from '../../platform/operatorConsole/whatsappOperations';
 import { matchesOperatorMessageEcho } from '../../platform/outbox/operatorMessageEcho';
-import { operatorChatIdSchema, chatOperationSchema, contactOperationSchema, operatorContactControls, operatorChatControls } from '../../platform/operatorConsole/whatsappOperations';
+import { operatorChatIdSchema, chatOperationSchema, contactOperationSchema, operatorContactControls, operatorChatControlsForStatus, operatorAttachmentControls, operatorGroupCapabilities, operateOperatorChat } from '../../platform/operatorConsole/whatsappOperations';
 import type { ChatOperation } from '../../../packages/plugin-sdk/src/operator-whatsapp';
 import { configuredRegistrationScopes } from '../../platform/integrations/topomareBrowserRegistration/scopes';
 import { pluginCancellationSummary } from './pluginCancellationResults';
@@ -276,7 +276,12 @@ async function main(): Promise<void> {
   const runtimeConfig = new RuntimeConfigService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const identityAddresses = new IdentityAddressService(prisma, config.WA_PRIMARY_TRANSPORT_PROVIDER, logger);
   const inboundIngress = new RuntimeIngressDrain(false);
+  const transportAccount = await prisma.whatsAppAccount.findUniqueOrThrow({
+    where: { id: config.WHATSAPP_ACCOUNT_ID },
+    select: { phoneNumber: true }
+  });
   const runtimeTransport = createRuntimeTransport(config, {
+    expectedAccountPhoneNumber: transportAccount.phoneNumber ?? undefined,
     isIngressOpen: () => inboundIngress.isOpen(),
     methodPolicy: await runtimeConfig.providerMethodPolicy(),
     groupControlPolicy: () => runtimeConfig.cachedGroupControlGovernorPolicy(),
@@ -3498,12 +3503,13 @@ function createRuntimeAdminActions(input: {
       switch (actionId) {
         case 'operator.capabilities': {
           const {chatId} = z.object({chatId:operatorChatIdSchema}).parse(body);
-          const group = chatId.endsWith('@g.us') ? await input.transport.getGroupCapabilities(chatId) : null;
+          const group = await operatorGroupCapabilities(input.transport, chatId);
           const mentionOptions=group?.botIsMember ? (await input.transport.getGroupParticipants(chatId)).map(member=>({value:member.wid,label:member.displayName || member.wid})) : [];
           const status=await input.transport.getTransportStatus?.();
           const supports=(method:string)=>status?status.components.some(component=>component.state!=='unavailable'&&component.capabilities?.includes(method)):typeof (input.transport as unknown as Record<string,unknown>)[method]==='function';
-          const chatControls=operatorChatControls.filter(control=>!('providerMethod' in control)||supports(String(control.providerMethod)));
-          return {mentionOptions,refreshIntervalMs:5000,contactControls:operatorContactControls,chatControls,messageActions:chatControls.map(control=>control.id),groupControls:group?.canApproveMembers ? operatorGroupControls : [],canSend:group?.canSend ?? true,group,contactActions:Boolean(input.transport.operateContact),chatActions:supports('operateChat'),messageKinds:['text','media','document','sticker','poll',...(supports('sendScheduledEvent')?['event']:[]),...(input.transport.sendStickerPack ? ['sticker-pack'] : []),...(input.transport.operateChat ? ['location','contacts'] : [])]};
+          const chatControls=operatorChatControlsForStatus(status,supports);
+          const messageKinds=['text','media','document','sticker','poll',...(supports('sendScheduledEvent')?['event']:[]),...(input.transport.sendStickerPack ? ['sticker-pack'] : []),...(input.transport.operateChat ? ['location','contacts'] : [])];
+          return {mentionOptions,refreshIntervalMs:5000,contactControls:operatorContactControls,chatControls,messageActions:chatControls.map(control=>control.id),groupControls:group?.canApproveMembers ? operatorGroupControls : [],canSend:group?.canSend ?? true,group,contactActions:Boolean(input.transport.operateContact),chatActions:supports('operateChat'),messageKinds,attachmentControls:operatorAttachmentControls.filter(control=>messageKinds.includes(control.messageKind))};
         }
         case 'operator.favoriteStickers': {
           const {offset}=z.object({offset:z.number().int().min(0).default(0)}).parse(body);
@@ -3557,7 +3563,10 @@ function createRuntimeAdminActions(input: {
             if(operation.action === 'favorite-sticker' || operation.action === 'unfavorite-sticker') {
               if(!input.transport.setFavoriteStickers)throw new Error('Sticker favorites are unavailable.');
               if(archived.messageType !== 'sticker')throw new Error('Select a sticker message.');
-              const media=await input.transport.downloadMedia(operation.messageId);
+              // The provider's in-memory message journal is empty after a restart.
+              // Retained archive media remains subject to its visibility/expiry checks.
+              const stored=await input.chatArchive.getVisibleStickerMessageDownload(chatId,operation.messageId);
+              const media=stored ? {filename:stored.media.filename ?? 'sticker.webp',mimeType:stored.media.mimeType ?? 'image/webp',buffer:stored.buffer} : await input.transport.downloadMedia(operation.messageId);
               if(!media)throw new Error('Sticker media is unavailable.');
               return input.transport.setFavoriteStickers([{filename:media.filename ?? 'sticker.webp',mimeType:media.mimeType,buffer:media.buffer}],operation.action === 'favorite-sticker');
             }
@@ -3573,8 +3582,7 @@ function createRuntimeAdminActions(input: {
               return input.transport.deleteMessage(operation.messageId);
             }
           }
-          if(!input.transport.operateChat) throw new Error('This conversation operation requires a linked WhatsApp Web feature provider.');
-          return input.transport.operateChat(chatId,operation as ChatOperation);
+          return operateOperatorChat(input.transport,chatId,operation as ChatOperation);
         }
 
         case 'community.subgroupLink.probe':

@@ -1,5 +1,40 @@
 # Upstream dependencies with maintained patches
 
+`whatsapp-web.js` 1.34.7 retains its npm integrity and receives the identifier
+compatibility fix from upstream [PR #201832](https://github.com/wwebjs/whatsapp-web.js/pull/201832),
+merged on 2026-09-26. Current WhatsApp Web message keys expose `$1` where the
+published package expects `_serialized`; without the fallback, even reading a
+group with messages fails with an IndexedDB missing-key error. The patch keeps
+legacy identifiers working and normalizes IDs at the page and Node boundaries.
+It omits the unrelated declaration formatting and a Contact method hunk absent
+from the npm baseline. The downloaded upstream diff SHA-256 was
+`cb84d5fc7088b707bbb274adfa1aa3bf602db7fc5b2420d4428a63f539e5abf2`.
+`npm run deps:verify:whatsapp-web` exercises both identifier formats and missing
+last-message keys against the installed package, offline, during postinstall.
+
+The patch also adapts the forwarding portion of upstream
+[PR #201950](https://github.com/wwebjs/whatsapp-web.js/pull/201950), which was still
+open when reviewed on 2026-11-16. Current Web clients load the forwarding module
+only with its feature bundle. WABP loads that bundle before the first forward,
+bounds the load to ten seconds, and fails before sending if the module remains
+unavailable. Offline checks cover already-loaded, lazy-loaded and missing modules;
+the unrelated upstream changes to group creation, profiles and events are omitted.
+
+The Contact block/unblock implementation is backported from the upstream
+[1.34.8 source](https://docs.wwebjs.dev/structures_Contact.js.html), reviewed on
+2026-11-16. It resolves the LID before calling the block action and no longer
+calls the removed `getContactToBlockOnlyUseIfNoAssociatedChat` helper reported
+in [issue #201866](https://github.com/wwebjs/whatsapp-web.js/issues/201866).
+Offline checks exercise block and unblock with both identifier formats.
+
+Address-book deletion also converts the documented digits-only phone number to
+its `@c.us` identifier before calling `WAWebWidFactory.createWid`. Live Web
+inspection on 2026-11-16 confirmed that the upstream bare-number call throws
+`InvalidWidError` before deletion. The dependency regression test checks the
+actual patched method against the required identifier shape.
+Missing LID mappings fail before mutation. Profile inspection separately reports
+unavailable optional fields instead of losing the usable contact information.
+
 WABP installs `@whiskeysockets/baileys` from npm with its registry integrity in
 `package-lock.json`. `npm ci` applies the checked-in `patch-package` patch and
 runs offline regression checks. The Dockerfile copies both inputs before the

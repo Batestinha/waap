@@ -1,4 +1,5 @@
 import type { AppConfig } from '../config/runtimeConfig';
+import { chromiumEnvironment } from './chromiumEnvironment';
 
 type WhatsappWebJsModule = {
   Client: new (options: Record<string, unknown>) => unknown;
@@ -23,6 +24,8 @@ export function createPuppeteerOptions(config: Pick<AppConfig, 'PUPPETEER_ARGS' 
   const options: Record<string, unknown> = {
     headless: true
   };
+  const environment = chromiumEnvironment();
+  if (environment) options.env = environment;
   if (config.PUPPETEER_EXECUTABLE_PATH) {
     options.executablePath = config.PUPPETEER_EXECUTABLE_PATH;
   }

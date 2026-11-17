@@ -92,17 +92,17 @@ function OperatorConsoleApp(): ReactElement {
   useEffect(() => {if(authenticated === false)sessionDrafts.clear();},[authenticated]);
   const onAuthLost = useCallback(() => setAuthenticated(false), []);
 
-  const reloadRuntimeContext = useCallback(async () => {
+  const reloadRuntimeContext = useCallback(async (background = false) => {
     if (authenticated !== true) {
       return;
     }
-    setRuntimeContextLoading(true);
+    if (!background) setRuntimeContextLoading(true);
     try {
       applyRuntimeContext(await api<RuntimeContextState>('/api/v1/runtime-context'));
     } catch (error) {
       setBootstrapError(errorMessage(error));
     } finally {
-      setRuntimeContextLoading(false);
+      if (!background) setRuntimeContextLoading(false);
     }
   }, [authenticated, applyRuntimeContext]);
 
@@ -194,11 +194,13 @@ function OperatorConsoleApp(): ReactElement {
 
   useEffect(() => {
     if (authenticated === true) {
-      void reloadRuntimeContext();
+      // Follow the page's metadata-defined refresh cadence without disabling
+      // the account selector during background status updates.
+      void reloadRuntimeContext(refreshKey > 0);
       return;
     }
     setRuntimeContext(null);
-  }, [authenticated, reloadRuntimeContext]);
+  }, [authenticated, reloadRuntimeContext, refreshKey]);
 
   useEffect(() => {
     try { window.localStorage.setItem(RUNTIME_SELECTION_STORAGE_KEY, selectedRuntimeBindingId); } catch { /* Storage may be disabled. */ }
@@ -259,7 +261,6 @@ function OperatorConsoleApp(): ReactElement {
   };
   const refreshAll = () => {
     setRefreshKey((value) => value + 1);
-    void reloadRuntimeContext();
   };
 
   return (

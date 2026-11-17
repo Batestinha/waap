@@ -77,9 +77,11 @@ type WatchdogIncidentRequest struct {
 }
 
 type StartRequest struct {
-	EmitQR           bool   `json:"emitQr"`
-	ResetAuth        bool   `json:"resetAuth"`
-	ResetPhoneNumber string `json:"resetPhoneNumber,omitempty"`
+	AccountPhoneNumber string `json:"accountPhoneNumber,omitempty"`
+	CreateNewDevice    bool   `json:"createNewDevice,omitempty"`
+	EmitQR             bool   `json:"emitQr"`
+	ResetAuth          bool   `json:"resetAuth"`
+	ResetPhoneNumber   string `json:"resetPhoneNumber,omitempty"`
 }
 
 type PairingCodeRequest struct {

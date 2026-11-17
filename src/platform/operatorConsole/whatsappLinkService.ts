@@ -1208,13 +1208,15 @@ export class OperatorConsoleWhatsAppLinkService {
     expected: string,
     actual: string
   ): Promise<void> {
-    const message = `Linked WhatsApp identity ${actual} does not match selected account ${account.displayName ?? formattedPhoneNumber(account.phoneNumber) ?? account.id}; expected ${expected}. Local auth is being cleared.`;
+    const message = `Linked WhatsApp identity ${actual} does not match selected account ${account.displayName ?? formattedPhoneNumber(account.phoneNumber) ?? account.id}; expected ${expected}. Linking stopped; existing credentials were preserved.`;
     await this.setProviderLinkStatus(managed, WhatsAppProviderLinkStatus.MISMATCHED, {
       linkedWid: actual,
       lastError: message
     });
     managed.stopping = true;
-    managed.child.send?.({ type: 'clearAuth', providerId: managed.providerId });
+    // A mismatched device may belong to another live account in the shared store.
+    // Stopping this linker must never log out or delete that account's credentials.
+    managed.child.send?.({ type: 'stop' });
     await this.setState(managed.sessionId, WhatsAppSessionState.FAILED, {
       disconnectedAt: new Date(),
       lastError: message,

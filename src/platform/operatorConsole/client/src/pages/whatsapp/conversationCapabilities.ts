@@ -5,6 +5,7 @@ export interface ConversationCapabilities {
   refreshIntervalMs: number;
   canSend: boolean;
   messageKinds: string[];
+  attachmentControls?: Array<{ key: string; label: string }>;
   chatActions: boolean;
   contactActions: boolean;
   messageActions?: string[];

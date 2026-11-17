@@ -13,6 +13,21 @@ function service(db: Record<string, unknown>, read = vi.fn(async () => Buffer.fr
 }
 
 describe('archived sticker media for plugins', () => {
+  it('resolves an exact sticker message and retains archive visibility checks after a restart', async () => {
+    const findFirst = vi.fn(async () => ({ id: 'm1' }));
+    const { archive, read } = service({ waMessageMedia: { findFirst } });
+    const visibleDownload = vi.spyOn(archive, 'getVisibleStickerDownload').mockResolvedValue(null);
+    const now = new Date('2026-11-16T19:00:00Z');
+    await expect(archive.getVisibleStickerMessageDownload('group@g.us', 'message-id', now)).resolves.toBeNull();
+    expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
+      runtimeBindingId: 'runtime', message: { is: { chatId: 'group@g.us', waMsgId: 'message-id', messageType: 'sticker' } }
+    }) }));
+    expect(visibleDownload).toHaveBeenCalledWith('group@g.us', 'm1', now);
+    expect(read).not.toHaveBeenCalled();
+    visibleDownload.mockResolvedValue({ media: { mimeType: 'image/webp' }, chatId: 'group@g.us', messageId: 'message-id', buffer: Buffer.from('RIFF') } as never);
+    await expect(archive.getVisibleStickerMessageDownload('group@g.us', 'message-id', now)).resolves.toMatchObject({ buffer: Buffer.from('RIFF') });
+  });
+
   it('lists only stored, visible sticker media of one chat, paged by media id', async () => {
     const now = new Date('2026-11-01T00:00:00Z');
     const timestamp = new Date('2026-09-01T10:00:00Z');

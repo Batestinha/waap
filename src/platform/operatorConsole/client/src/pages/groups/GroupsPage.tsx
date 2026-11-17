@@ -1546,7 +1546,7 @@ export function CreateCommunityDrawer(props: {
   const [saving, setSaving] = useState(false);
   return (
     <Drawer title="Create Community" open={props.open} onClose={props.onClose} width={560} destroyOnClose>
-      <Alert type="warning" showIcon message="Community creation uses private WhatsApp Web feature-provider internals and may be rejected by that provider." />
+      <Alert type="info" showIcon message="Add groups and manage community members after creating the community." />
       <Form
         form={form}
         layout="vertical"

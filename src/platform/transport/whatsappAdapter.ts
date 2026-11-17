@@ -155,6 +155,7 @@ type WhatsappClientLike = {
       user?: string;
     };
     pushname?: string;
+    platform?: string;
   };
 };
 
@@ -297,9 +298,6 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     };
 
     on('qr', (qr: string) => {
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const qrcode = require('qrcode-terminal') as { generate(value: string, options?: Record<string, unknown>): void };
-      qrcode.generate(qr, { small: true });
       return this.runEventHandler('qr', async () => {
         logger.info('WhatsApp QR received. Scan it with the dedicated WhatsApp session.');
         await this.handlers.onQrCode?.(transportQrCode(qr));
@@ -308,7 +306,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
 
     on('code', (code: string) => {
       return this.runEventHandler('code', async () => {
-        logger.info({ code }, 'WhatsApp pairing code received. Enter it from the dedicated WhatsApp session linked-devices screen.');
+        logger.info('WhatsApp pairing code received. Enter it from the dedicated WhatsApp session linked-devices screen.');
         await this.handlers.onPairingCode?.(code);
       });
     });
@@ -470,7 +468,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     try {
       const code = await this.requestWebPairingCode(phoneNumber, showNotification);
       this.lastPairingCodeRequestAt = Date.now();
-      logger.info({ code }, 'WhatsApp pairing code received. Enter it from the dedicated WhatsApp session linked-devices screen.');
+      logger.info('WhatsApp pairing code received. Enter it from the dedicated WhatsApp session linked-devices screen.');
       await this.handlers.onPairingCode?.(code);
       return acceptedPairingCode(code, 'whatsapp-web.js:session.pairingCode.request');
     } catch (error) {
@@ -623,7 +621,10 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         : this.client
           ? 'starting' as const
           : 'disconnected' as const,
-      ...(this.readyDelivered ? { userWid: await this.getCurrentBotWid().catch(() => undefined) } : {})
+      ...(this.readyDelivered ? { userWid: await this.getCurrentBotWid().catch(() => undefined) } : {}),
+      ...(this.readyDelivered && this.client?.info?.platform ? {
+        accountFeatures: { chatLabels: ['smba', 'smbi'].includes(this.client.info.platform) }
+      } : {})
     };
     return {
       mode: 'hybrid',
@@ -1158,13 +1159,26 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     await this.waitForReady('operateContact');
     const client = this.requireClient() as unknown as OperatorWebClient;
     const contact = await client.getContactById(wid);
+    // Web contact.userid can remain a LID even when contact.id is normalized to PN.
+    const phoneNumber = async () => {
+      const pn = contact.id.server === 'c.us' ? contact.id._serialized
+        : (await client.getContactLidAndPhone([wid]))[0]?.pn;
+      if (!pn || !/^\d+@(c\.us|s\.whatsapp\.net)$/.test(pn)) throw new Error('A verified phone number is required for address-book changes.');
+      return pn.split('@')[0]!;
+    };
     switch(operation.kind) {
-      case 'inspect': return { name:contact.name || contact.pushname, number:contact.number, saved:contact.isMyContact, blocked:contact.isBlocked,
-        about:await contact.getAbout(), commonGroups:await contact.getCommonGroups(), profilePictureUrl:await contact.getProfilePicUrl().catch(() => null) };
+      case 'inspect': {
+        const fields = ['about', 'commonGroups', 'profilePictureUrl'] as const;
+        const details = await Promise.allSettled([contact.getAbout(), contact.getCommonGroups(), contact.getProfilePicUrl()]);
+        const values = Object.fromEntries(details.map((result, index) => [fields[index], result.status === 'fulfilled' ? result.value : null]));
+        return { name:contact.name || contact.pushname, number:contact.id.server === 'c.us' ? contact.id.user : undefined,
+          saved:contact.isMyContact, blocked:contact.isBlocked, ...values,
+          unavailableFields:details.flatMap((result,index)=>result.status === 'rejected' ? [fields[index]] : []) };
+      }
       case 'block': return { completed:await contact.block() };
       case 'unblock': return { completed:await contact.unblock() };
-      case 'remove': await client.deleteAddressbookContact(contact.number); return { completed:true };
-      case 'save': await client.saveOrEditAddressbookContact(contact.number, operation.name, ''); return { completed:true };
+      case 'remove': await client.deleteAddressbookContact(await phoneNumber()); return { completed:true };
+      case 'save': await client.saveOrEditAddressbookContact(await phoneNumber(), operation.name, ''); return { completed:true };
     }
   }
 
@@ -1177,7 +1191,8 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       case 'archive': await chat.archive(); break;
       case 'unarchive': await chat.unarchive(); break;
       case 'pin': return { completed:await chat.pin() };
-      case 'unpin': return { completed:await chat.unpin() };
+      // whatsapp-web.js returns the new pin state, not a success flag.
+      case 'unpin': return { completed:!(await chat.unpin()) };
       case 'read': return { completed:await chat.sendSeen() };
       case 'unread': await chat.markUnread(); break;
       case 'mute': await chat.mute(operation.until ? new Date(operation.until) : undefined); break;
@@ -1187,7 +1202,11 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       case 'typing': await chat.sendStateTyping(); break;
       case 'recording': await chat.sendStateRecording(); break;
       case 'clear-presence': await chat.clearState(); break;
-      case 'labels': await chat.changeLabels(operation.labelIds); break;
+      case 'labels':
+        if (!['smba', 'smbi'].includes(this.client?.info?.platform ?? '')) {
+          throw new Error('Conversation labels require a connected WhatsApp Business account.');
+        }
+        await chat.changeLabels(operation.labelIds); break;
       case 'pinned-messages': return (await chat.getPinnedMessages()).map(message => ({ id:message.id._serialized, body:message.body }));
       case 'location': {
         const sent = await chat.sendMessage(new WebLocation(operation.latitude, operation.longitude, { ...(operation.name ? {name:operation.name} : {}), ...(operation.address ? {address:operation.address} : {}) }));
@@ -1825,7 +1844,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       'setGroupReportToAdminMode',
       chatId,
       ['report_to_admin_mode'],
-      enabled,
+      enabled ? 1 : 0,
       (raw) => booleanLike(raw.reportToAdminMode) === enabled
     );
   }

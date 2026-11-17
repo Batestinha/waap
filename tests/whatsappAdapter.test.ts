@@ -21,6 +21,72 @@ vi.mock('../src/platform/transport/clientFactory', () => ({
 }));
 
 describe('WhatsappWebJsAdapter', () => {
+  it('keeps contact information usable when an optional upstream profile lookup fails', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.getContactByIdResult = { id: { server: 'c.us', user: '351920121402', _serialized: '351920121402@c.us' },
+      number: '219606660714619', name: 'Test bot', isMyContact: true, isBlocked: false,
+      getAbout: async () => { throw new Error('Removed upstream API'); }, getCommonGroups: async () => [], getProfilePicUrl: async () => undefined };
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig); await adapter.start({});
+    await expect(adapter.operateContact('219606660714619@lid', { kind: 'inspect' })).resolves.toMatchObject({
+      name: 'Test bot', number: '351920121402', saved: true, blocked: false, about: null, commonGroups: [], unavailableFields: ['about']
+    });
+  });
+
+  it('uses a verified phone identity rather than the contact LID for address-book removal', async () => {
+    fake.client = new FakeWhatsappClient();
+    const remove = vi.fn(async () => undefined);
+    Object.assign(fake.client, { deleteAddressbookContact: remove });
+    fake.client.getContactByIdResult = { id: { server: 'c.us', user: '351920121402', _serialized: '351920121402@c.us' }, number: '219606660714619' };
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig); await adapter.start({});
+    await adapter.operateContact('219606660714619@lid', { kind: 'remove' });
+    expect(remove).toHaveBeenCalledWith('351920121402');
+    fake.client.getContactByIdResult = { id: { server: 'lid', user: '219606660714619', _serialized: '219606660714619@lid' }, number: '219606660714619' };
+    await expect(adapter.operateContact('219606660714619@lid', { kind: 'remove' })).rejects.toThrow('verified phone number');
+    expect(remove).toHaveBeenCalledTimes(1);
+  });
+  it.each(['android', 'smba', 'smbi'])('gates conversation labels for account platform %s', async (platform) => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.info.platform = platform;
+    const changeLabels = vi.fn(async () => undefined);
+    fake.client.getChatByIdResult = { changeLabels };
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    await adapter.start({});
+    await fake.client.emit('ready');
+    const supported = platform !== 'android';
+    expect((await adapter.getTransportStatus()).components[0]?.accountFeatures?.chatLabels).toBe(supported);
+    if (supported) {
+      await expect(adapter.operateChat('group@g.us', { kind: 'labels', labelIds: [] })).resolves.toEqual({ completed: true });
+      expect(changeLabels).toHaveBeenCalledWith([]);
+    } else {
+      await expect(adapter.operateChat('group@g.us', { kind: 'labels', labelIds: [] })).rejects.toThrow('WhatsApp Business');
+      expect(changeLabels).not.toHaveBeenCalled();
+    }
+  });
+  it('delivers pairing secrets to the handler without logging them', async () => {
+    fake.client = new FakeWhatsappClient();
+    const onPairingCode = vi.fn();
+    const log = vi.spyOn(logger, 'info').mockImplementation(() => undefined);
+    try {
+      const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+      await adapter.start({ onPairingCode });
+      await fake.client.emit('code', 'PRIVATE-PAIRING-CODE');
+      expect(onPairingCode).toHaveBeenCalledWith('PRIVATE-PAIRING-CODE');
+      expect(JSON.stringify(log.mock.calls)).not.toContain('PRIVATE-PAIRING-CODE');
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it.each([false, true])('reports unpin completion from the new pin state %s', async (pinned) => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.getChatByIdResult = { unpin: vi.fn(async () => pinned) };
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    await adapter.start({});
+
+    await expect(adapter.operateChat('group@g.us', { kind: 'unpin' }))
+      .resolves.toEqual({ completed: !pinned });
+  });
+
   it.each(['linkCommunityGroup', 'unlinkCommunityGroup'] as const)(
     'refuses Baileys-owned %s mutations',
     async (methodName) => {
@@ -1825,6 +1891,31 @@ describe('WhatsappWebJsAdapter', () => {
     }
   });
 
+  it.each([true, false])('sets report-to-admin mode using the Web numeric state (%s)', async (enabled) => {
+    fake.client = new FakeWhatsappClient();
+    const metadata = { reportToAdminMode: !enabled, participants: [] };
+    fake.client.getChatByIdResult = { groupMetadata: metadata };
+    const chat = { id: 'group@g.us' };
+    const setGroupProperty = vi.fn(async (_chat: unknown, property: string, value: unknown) => {
+      expect(property).toBe('report_to_admin_mode');
+      expect(value).toBe(enabled ? 1 : 0);
+      metadata.reportToAdminMode = value === 1;
+    });
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    await withPageGlobals({
+      WWebJS: { getChat: vi.fn(async () => chat) },
+      require: (name: string) => {
+        if (name === 'WAWebSetPropertyGroupAction') return { setGroupProperty };
+        throw new Error('Unexpected module ' + name);
+      }
+    }, async () => {
+      await adapter.start({});
+      await expect(adapter.setGroupReportToAdminMode('group@g.us', enabled)).resolves.toBeUndefined();
+    });
+    expect(setGroupProperty).toHaveBeenCalledOnce();
+    expect(metadata.reportToAdminMode).toBe(enabled);
+  });
+
   it('fails private group property mutations when metadata verification does not change', async () => {
     vi.useFakeTimers();
     fake.client = new FakeWhatsappClient();
@@ -2748,7 +2839,7 @@ class FakeWhatsappClient {
     readinessTimeoutMs?: number;
   }> = [];
   readonly pairingCodeProbeResults: Array<string | Error> = [];
-  readonly info = { wid: { _serialized: 'owner@c.us' } };
+  readonly info = { wid: { _serialized: 'owner@c.us' }, platform: 'android' };
   initializeCalls = 0;
   destroyCalls = 0;
   logoutCalls = 0;

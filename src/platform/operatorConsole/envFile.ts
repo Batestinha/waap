@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, existsSync, fchmodSync, fstatSync, ftruncateSync, openSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import dotenv from 'dotenv';
 import type { AccountRuntimeMetadata, AccountRuntimeSettings, ComposeInfraMode, CreateAccountRuntimeInput } from './types';
@@ -11,7 +11,6 @@ export const SHARED_RUNTIME_DEPLOYMENT_KEYS = [
   'BOT_INTERNAL_ADMIN_TOKEN',
   'BOT_INTERNAL_ADMIN_TOKEN_FILE',
   'PIWIGO_WABP_NETWORK',
-  'WABP_BOT_NETWORK_ALIAS',
   'WABP_POSTGRES_NETWORK_ALIAS',
   'WABP_REDIS_NETWORK_ALIAS',
   'PIWIGO_WABP_CONFIG_DIR',
@@ -58,6 +57,7 @@ export const EDITABLE_ENV_KEYS = [
   'APP_PORT',
   'ACCOUNT_RUNTIME_HOST_PORT',
   'APP_BASE_URL',
+  'WABP_BOT_NETWORK_ALIAS',
   'WA_AUTH_STRATEGY',
   'WA_LOCAL_AUTH_PATH',
   'WA_LINK_METHOD',
@@ -198,7 +198,20 @@ export function writeEnvFile(
     }
   }
 
-  writeFileSync(envPath, `${lines.join('\n').replace(/\n+$/, '')}\n`, 'utf8');
+  // The production lifecycle broker requires private descriptors. Set the
+  // mode on both creation and update without following a replacement symlink.
+  const descriptor = openSync(envPath, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
+  try {
+    const metadata = fstatSync(descriptor);
+    if (!metadata.isFile() || metadata.nlink !== 1) {
+      throw new Error('Runtime descriptor must be a regular file with one link.');
+    }
+    fchmodSync(descriptor, 0o600);
+    ftruncateSync(descriptor, 0);
+    writeFileSync(descriptor, `${lines.join('\n').replace(/\n+$/, '')}\n`, 'utf8');
+  } finally {
+    closeSync(descriptor);
+  }
 }
 
 export function resolveAccountRuntimeMetadata(input: {
@@ -281,10 +294,16 @@ export function normalizeCreateAccountRuntimeInput(input: unknown): CreateAccoun
     ...(whatsAppAccountDisplayName !== undefined ? { whatsAppAccountDisplayName } : {}),
     envFile: value.envFile ? String(value.envFile).trim() : `.env.${safeBindingId}`,
     appPort,
-    appBaseUrl: String(value.appBaseUrl || `http://host.docker.internal:${appPort}`).trim(),
+    appBaseUrl: String(value.appBaseUrl || `http://${accountRuntimeNetworkAlias(runtimeBindingId)}:${appPort}`).trim(),
     waLocalAuthPath: String(value.waLocalAuthPath || whatsappSessionLocalAuthPath(whatsAppSessionId)).trim(),
     settings
   };
+}
+
+export function accountRuntimeNetworkAlias(runtimeBindingId: string): string {
+  const component = runtimeBindingId.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
+  if (!component) throw new Error('Runtime binding ID must produce a network alias.');
+  return `wabp-${component}-bot`;
 }
 
 export function optionalDisplayName(value: unknown): string | undefined {

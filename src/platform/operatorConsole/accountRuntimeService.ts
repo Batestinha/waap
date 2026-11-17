@@ -33,6 +33,7 @@ import type {
   WhatsappSessionState
 } from './types';
 import {
+  accountRuntimeNetworkAlias,
   whatsappSessionBaileysAuthPath,
   whatsappSessionLocalAuthPath,
   DEFAULT_BOT_ENV_FILE,
@@ -714,7 +715,6 @@ export class OperatorConsoleAccountRuntimeService {
       ...(normalizedAccountDisplayName ? { whatsAppAccountDisplayName: normalizedAccountDisplayName } : {}),
       envFile,
       appPort,
-      appBaseUrl: `http://host.docker.internal:${appPort}`,
       waLocalAuthPath: whatsappSessionLocalAuthPath(session.id),
       settings
     });
@@ -796,7 +796,8 @@ export class OperatorConsoleAccountRuntimeService {
       const dbConfig = await this.runtimeBindingConfig(binding.id);
       const fallbackSettings = defaultRuntimeSettings();
       const appPort = binding.appPort ?? positiveIntegerValue(dbConfig?.APP_PORT, 3000);
-      const appBaseUrl = binding.appBaseUrl ?? stringValue(dbConfig?.APP_BASE_URL, `http://host.docker.internal:${appPort}`);
+      const networkAlias = stringValue(dbConfig?.WABP_BOT_NETWORK_ALIAS, accountRuntimeNetworkAlias(binding.id));
+      const appBaseUrl = binding.appBaseUrl ?? stringValue(dbConfig?.APP_BASE_URL, `http://${networkAlias}:${appPort}`);
       const settings = {
         enableWhatsappRuntime: true,
         startOnOperatorConsoleBoot: parseDbBoolean(dbConfig?.[START_ON_OPERATOR_CONSOLE_BOOT_KEY], fallbackSettings.startOnOperatorConsoleBoot),
@@ -821,7 +822,8 @@ export class OperatorConsoleAccountRuntimeService {
           RUNTIME_BINDING_ID: binding.id,
           WHATSAPP_ACCOUNT_ID: binding.whatsAppAccountId,
           APP_PORT: String(appPort),
-          ACCOUNT_RUNTIME_HOST_PORT: String(appPort),
+          ACCOUNT_RUNTIME_HOST_PORT: String(positiveIntegerValue(dbConfig?.ACCOUNT_RUNTIME_HOST_PORT, appPort)),
+          WABP_BOT_NETWORK_ALIAS: networkAlias,
           APP_BASE_URL: appBaseUrl,
           WA_AUTH_STRATEGY: stringValue(dbConfig?.WA_AUTH_STRATEGY, binding.whatsAppSession.authStrategy || 'local'),
           WA_LOCAL_AUTH_PATH: stringValue(dbConfig?.WA_LOCAL_AUTH_PATH, binding.whatsAppSession.localAuthPath || whatsappSessionLocalAuthPath(binding.whatsAppSessionId)),
@@ -1383,8 +1385,8 @@ export class OperatorConsoleAccountRuntimeService {
 
   private async assertUniqueRuntimeConfig(input: CreateAccountRuntimeInput): Promise<void> {
     const requestedAuthPath = input.waLocalAuthPath ?? whatsappSessionLocalAuthPath(input.whatsAppSessionId);
-    const requestedAppBaseUrl = input.appBaseUrl ?? `http://host.docker.internal:${input.appPort}`;
     const requestedBindingId = input.runtimeBindingId ?? input.whatsAppAccountId;
+    const requestedAppBaseUrl = input.appBaseUrl ?? `http://${accountRuntimeNetworkAlias(requestedBindingId)}:${input.appPort}`;
     const requestedProjectName = composeProjectName(safeFileComponent(requestedBindingId));
     for (const envFile of this.listEnvFiles()) {
       const envMap = this.readEnvMap(envFile);
@@ -1394,6 +1396,9 @@ export class OperatorConsoleAccountRuntimeService {
       }
       if (metadata.appPort === input.appPort) {
         throw new Error(`APP_PORT ${input.appPort} is already used by ${metadata.runtimeBindingId} (${envFile}).`);
+      }
+      if (positiveIntegerValue(envMap.ACCOUNT_RUNTIME_HOST_PORT, metadata.appPort) === input.appPort) {
+        throw new Error(`ACCOUNT_RUNTIME_HOST_PORT ${input.appPort} is already used by ${metadata.runtimeBindingId} (${envFile}).`);
       }
       if (metadata.appBaseUrl === requestedAppBaseUrl) {
         throw new Error(`APP_BASE_URL ${requestedAppBaseUrl} is already used by ${metadata.runtimeBindingId} (${envFile}).`);
@@ -1430,6 +1435,7 @@ export class OperatorConsoleAccountRuntimeService {
       const envMap = this.readEnvMap(envFile);
       const metadata = this.metadataFor(envFile, this.envForFile(envFile), envMap);
       used.add(metadata.appPort);
+      used.add(positiveIntegerValue(envMap.ACCOUNT_RUNTIME_HOST_PORT, metadata.appPort));
     }
     const bindings = await this.db.runtimeBinding.findMany({
       where: { appPort: { not: null } },
@@ -1484,12 +1490,13 @@ export class OperatorConsoleAccountRuntimeService {
     const updates = {
       BOT_ENV_FILE: input.envFile,
       ...this.sharedRuntimeInfraEnv(this.readEnvMap(DEFAULT_BOT_ENV_FILE)),
+      WABP_BOT_NETWORK_ALIAS: accountRuntimeNetworkAlias(runtimeBindingId),
       WHATSAPP_SESSION_ID: input.whatsAppSessionId,
       RUNTIME_BINDING_ID: runtimeBindingId,
       WHATSAPP_ACCOUNT_ID: input.whatsAppAccountId,
       APP_PORT: String(input.appPort),
       ACCOUNT_RUNTIME_HOST_PORT: String(input.appPort),
-      APP_BASE_URL: input.appBaseUrl ?? `http://host.docker.internal:${input.appPort}`,
+      APP_BASE_URL: input.appBaseUrl ?? `http://${accountRuntimeNetworkAlias(runtimeBindingId)}:${input.appPort}`,
       WA_AUTH_STRATEGY: 'local',
       WA_LOCAL_AUTH_PATH: input.waLocalAuthPath ?? whatsappSessionLocalAuthPath(input.whatsAppSessionId),
       WA_BAILEYS_AUTH_PATH: whatsappSessionBaileysAuthPath(input.whatsAppSessionId),
@@ -1497,19 +1504,7 @@ export class OperatorConsoleAccountRuntimeService {
       ...settingsToEnvUpdates(input.settings)
     };
     await this.upsertRuntimeBindingConfig(input.whatsAppAccountId, input.whatsAppSessionId, runtimeBindingId, {
-      BOT_ENV_FILE: input.envFile,
-      ...this.sharedRuntimeInfraEnv(this.readEnvMap(DEFAULT_BOT_ENV_FILE)),
-      WHATSAPP_SESSION_ID: input.whatsAppSessionId,
-      RUNTIME_BINDING_ID: runtimeBindingId,
-      WHATSAPP_ACCOUNT_ID: input.whatsAppAccountId,
-      APP_PORT: String(input.appPort),
-      ACCOUNT_RUNTIME_HOST_PORT: String(input.appPort),
-      APP_BASE_URL: input.appBaseUrl ?? `http://host.docker.internal:${input.appPort}`,
-      WA_AUTH_STRATEGY: 'local',
-      WA_LOCAL_AUTH_PATH: input.waLocalAuthPath ?? whatsappSessionLocalAuthPath(input.whatsAppSessionId),
-      WA_BAILEYS_AUTH_PATH: whatsappSessionBaileysAuthPath(input.whatsAppSessionId),
-      ...topomareMfaRuntimeDeploymentEnv(),
-      ...settingsToEnvUpdates(input.settings),
+      ...updates,
       [START_ON_OPERATOR_CONSOLE_BOOT_KEY]: input.settings.startOnOperatorConsoleBoot
     });
     if (input.whatsAppSessionDisplayName !== undefined) {
@@ -2152,7 +2147,7 @@ export class OperatorConsoleAccountRuntimeService {
       )
     };
     for (const key of SHARED_RUNTIME_DEPLOYMENT_KEYS) {
-      if (key === 'WABP_BOT_NETWORK_ALIAS' || key === 'WABP_POSTGRES_NETWORK_ALIAS' || key === 'WABP_REDIS_NETWORK_ALIAS') {
+      if (key === 'WABP_POSTGRES_NETWORK_ALIAS' || key === 'WABP_REDIS_NETWORK_ALIAS') {
         continue;
       }
       const value = sharedRuntimeValue(envMap[key], process.env[key], sharedRuntimePlaceholderValue(key));

@@ -1,0 +1,31 @@
+# Selected by the release launcher only for a completely configured MFA sender.
+# Ordinary accounts receive no receiver files or supplemental MFA group.
+services:
+  bot:
+    environment:
+      TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE: ${TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE:-}
+      TOPOMARE_MFA_WHATSAPP_CONFIG_GID: ${TOPOMARE_MFA_WHATSAPP_CONFIG_GID:-}
+      TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE: ${TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE:-}
+      TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE: ${TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE:-}
+      TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT: ${TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT:-5}
+      TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT: ${TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT:-60}
+      TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS: ${TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS:-600}
+      TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS: ${TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS:-2500}
+    group_add:
+      - "${TOPOMARE_MFA_WHATSAPP_CONFIG_GID:?dedicated MFA group is required}"
+    volumes:
+      - type: bind
+        source: ${TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_HOST_FILE:?dedicated MFA bearer file is required}
+        target: /run/wabp-topomare-mfa/bearer-token
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_HOST_FILE:?dedicated MFA fingerprint file is required}
+        target: /run/wabp-topomare-mfa/fingerprint-key
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE:?exact MFA runtime receipt is required}
+        target: /run/wabp-topomare-mfa/runtime-release-receipt.json
+        read_only: true
+        bind: { create_host_path: false }

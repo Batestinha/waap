@@ -2570,6 +2570,17 @@ export class ChatArchiveService {
   }
 
   /** Downloads an archived sticker only when it is visible and belongs to the given chat. */
+  async getVisibleStickerMessageDownload(chatId: string, messageId: string, now: Date = new Date()): Promise<ChatArchiveMediaDownload | null> {
+    const media = await this.db.waMessageMedia.findFirst({
+      where: { runtimeBindingId: this.runtimeBindingId, storageKey: { not: null }, redactedAt: null,
+        message: { is: { chatId, waMsgId: messageId, messageType: 'sticker' } } },
+      orderBy: { id: 'asc' },
+      select: { id: true }
+    });
+    return media ? this.getVisibleStickerDownload(chatId, media.id, now) : null;
+  }
+
+  /** Downloads an archived sticker only when it is visible and belongs to the given chat. */
   async getVisibleStickerDownload(chatId: string, mediaId: string, now: Date = new Date()): Promise<(ChatArchiveMediaDownload & { messageId: string }) | null> {
     const owner = await this.db.waMessageMedia.findFirst({
       where: { id: mediaId, runtimeBindingId: this.runtimeBindingId, message: { is: { chatId, messageType: 'sticker' } } },
@@ -3050,7 +3061,7 @@ export class ChatArchiveService {
   }
 
   private async resolveSearchChatIds(input: ChatArchiveSearchInput): Promise<SearchChatIdFilter> {
-    const requestedChatIds = uniqueStrings(input.chatIds ?? []);
+    let requestedChatIds = uniqueStrings(input.chatIds ?? []);
     const scopeIds = uniqueStrings([
       ...(input.scopeId ? [input.scopeId] : []),
       ...(input.scopeIds ?? [])
@@ -3058,6 +3069,12 @@ export class ChatArchiveService {
     if (scopeIds.length === 0) {
       if (requestedChatIds.length === 0) {
         return input.chatIds === undefined ? { kind: 'all' } : { kind: 'none' };
+      }
+      const privateIds = requestedChatIds.filter(id => /@(c\.us|s\.whatsapp\.net|lid)$/.test(id));
+      if (privateIds.length) {
+        const matches = await this.identityAddresses.resolvePersistedStableIdentities(privateIds);
+        requestedChatIds = uniqueStrings([...requestedChatIds, ...matches.flatMap(match =>
+          match.resolution.aliases.filter(id => /@(c\.us|s\.whatsapp\.net|lid)$/.test(id)))]);
       }
       const chatIds = input.includeCommunityRootGroups === true
         ? requestedChatIds

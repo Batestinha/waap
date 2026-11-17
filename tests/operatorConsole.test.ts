@@ -2386,7 +2386,7 @@ describe('operator console', () => {
     expect(envText).not.toContain('/absolute/path/to/piwigo/local/config');
     expect(envText).toContain('@wabp-live-postgres:5432/custom_db');
     expect(envText).toContain('REDIS_URL=redis://wabp-live-redis:6379/2');
-    expect(envText).toContain('WABP_BOT_NETWORK_ALIAS=wabp-live-bot');
+    expect(envText).toContain('WABP_BOT_NETWORK_ALIAS=wabp-binding-a-bot');
     expect(envText).toContain('WABP_POSTGRES_NETWORK_ALIAS=wabp-live-postgres');
     expect(envText).toContain('WABP_REDIS_NETWORK_ALIAS=wabp-live-redis');
   });

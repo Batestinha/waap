@@ -1,3 +1,4 @@
+import { whatsAppWebKeyPayload } from './whatsappWebKeyboard';
 import { mkdirSync, readlinkSync, rmSync } from 'node:fs';
 import { hostname } from 'node:os';
 import path from 'node:path';
@@ -161,6 +162,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
   private activeWhatsAppSessionId: string | null = null;
   private browserWhatsAppSessionId: string | null = null;
   private observedWidBySession = new Map<string, string>();
+  private identityPersistence = new Map<string, Promise<void>>();
   private currentDisplayViewport: BrowserViewport | null = null;
   private currentViewport: ReturnType<typeof browserViewportForDisplay> | null = null;
   private viewportUpdate: Promise<void> | null = null;
@@ -603,27 +605,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       return;
     }
     if (input.kind === 'key') {
-      const keyType = input.type === 'up' ? 'keyUp' : 'keyDown';
-      const payload: {
-        type: 'keyDown' | 'keyUp';
-        key?: string;
-        code?: string;
-        text?: string;
-        modifiers: number;
-      } = {
-        type: keyType,
-        modifiers: input.modifiers ?? 0
-      };
-      if (input.key !== undefined) {
-        payload.key = input.key;
-      }
-      if (input.code !== undefined) {
-        payload.code = input.code;
-      }
-      if (keyType === 'keyDown' && input.text) {
-        payload.text = input.text;
-      }
-      await cdp.send('Input.dispatchKeyEvent', payload);
+      await cdp.send('Input.dispatchKeyEvent', whatsAppWebKeyPayload(input));
     }
   }
 
@@ -731,6 +713,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
   }
 
   private detachBrowser(): Browser | null {
+    this.identityPersistence.clear();
     const browser = this.browser;
     this.browser = null;
     this.page = null;
@@ -922,38 +905,51 @@ export class OperatorConsoleWhatsAppWebSessionService {
         identityStatus: 'mismatched'
       };
     }
-    const now = new Date();
-    await this.db.whatsAppAccount.update({
-      where: { id: account.id },
-      data: {
-        lastReadyAt: now
-      }
-    });
-    await this.db.whatsAppProviderLink.upsert({
-      where: {
-        whatsAppAccountId_providerId: {
-          whatsAppAccountId: account.id,
-          providerId: 'web'
-        }
-      },
-      create: {
-        whatsAppAccountId: account.id,
-        whatsAppSessionId,
-        providerId: 'web',
-        role: 'operator-console-browser',
-        status: WhatsAppProviderLinkStatus.LINKED,
-        linkedWid: expectedIdentity.addressBookWid,
-        lastReadyAt: now
-      },
-      update: {
-        whatsAppSessionId,
-        role: 'operator-console-browser',
-        status: WhatsAppProviderLinkStatus.LINKED,
-        linkedWid: expectedIdentity.addressBookWid,
-        lastReadyAt: now,
-        lastError: null
-      }
-    }).catch(() => undefined);
+    // Status is read frequently by every viewer. Persist a verified connection
+    // once, and share in-flight writes between concurrent status requests.
+    const identityKey = `${whatsAppSessionId}:${account.id}:${expectedIdentity.addressBookWid}`;
+    let persisted = this.identityPersistence.get(identityKey);
+    if (!persisted) {
+      persisted = (async () => {
+        const now = new Date();
+        await this.db.whatsAppAccount.update({
+          where: { id: account.id },
+          data: {
+            lastReadyAt: now
+          }
+        });
+        await this.db.whatsAppProviderLink.upsert({
+          where: {
+            whatsAppAccountId_providerId: {
+              whatsAppAccountId: account.id,
+              providerId: 'web'
+            }
+          },
+          create: {
+            whatsAppAccountId: account.id,
+            whatsAppSessionId,
+            providerId: 'web',
+            role: 'operator-console-browser',
+            status: WhatsAppProviderLinkStatus.LINKED,
+            linkedWid: expectedIdentity.addressBookWid,
+            lastReadyAt: now
+          },
+          update: {
+            whatsAppSessionId,
+            role: 'operator-console-browser',
+            status: WhatsAppProviderLinkStatus.LINKED,
+            linkedWid: expectedIdentity.addressBookWid,
+            lastReadyAt: now,
+            lastError: null
+          }
+        });
+      })().catch((error) => {
+        this.identityPersistence.delete(identityKey);
+        throw error;
+      });
+      this.identityPersistence.set(identityKey, persisted);
+    }
+    await persisted;
     return {
       expectedAccountWid: expectedIdentity.addressBookWid,
       expectedAccountPhoneNumber: expectedIdentity.phoneNumber ?? account.phoneNumber,
@@ -1037,6 +1033,15 @@ export class OperatorConsoleWhatsAppWebSessionService {
         store?.me,
         store?.MaybeMeUser
       ];
+      // A plain WhatsApp Web browser does not inject whatsapp-web.js's Store.
+      // Read the account identity from the app's own user-preferences module.
+      try {
+        const requireModule = source.require;
+        if (typeof requireModule === 'function') {
+          const me = requireModule('WAWebUserPrefsMeUser');
+          candidates.unshift(me?.getMaybeMePnUser?.(), me?.getMaybeMeUser?.());
+        }
+      } catch { /* The app may still be loading or logged out. */ }
       for (const candidate of candidates) {
         const wid = widString(candidate);
         if (wid) {

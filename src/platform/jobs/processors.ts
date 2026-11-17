@@ -67,7 +67,12 @@ async function main(): Promise<void> {
     runtimeBindingId: config.RUNTIME_BINDING_ID,
     identityAddresses
   });
+  const transportAccount = await prisma.whatsAppAccount.findUniqueOrThrow({
+    where: { id: config.WHATSAPP_ACCOUNT_ID },
+    select: { phoneNumber: true }
+  });
   const runtimeTransport = createRuntimeTransport(config, {
+    expectedAccountPhoneNumber: transportAccount.phoneNumber ?? undefined,
     identityAddresses,
     groupControlPolicy: () => runtimeConfig.cachedGroupControlGovernorPolicy()
   });

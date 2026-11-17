@@ -358,20 +358,20 @@ export function RemoteWhatsAppWeb(props: {
           focusKeyboardBridge(keyboardBridgeRef.current);
           event.preventDefault();
           event.stopPropagation();
-          void postMouse(viewerId, event, 'down');
+          void postMouse(sendInput, event, 'down');
         }}
         onMouseUp={(event) => {
           if (!canSendInput || Date.now() < ignoreMouseUntilRef.current) return;
           mouseDownRef.current = false;
           event.preventDefault();
           event.stopPropagation();
-          void postMouse(viewerId, event, 'up');
+          void postMouse(sendInput, event, 'up');
         }}
         onMouseMove={(event) => {
           if (!canSendInput || !mouseDownRef.current || Date.now() < ignoreMouseUntilRef.current) return;
           event.preventDefault();
           event.stopPropagation();
-          void postMouse(viewerId, event, 'move');
+          void postMouse(sendInput, event, 'move');
         }}
         onKeyDown={(event) => {
           if (!canSendInput) return;
@@ -380,16 +380,13 @@ export function RemoteWhatsAppWeb(props: {
           focusKeyboardBridge(keyboardBridgeRef.current);
           if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
             event.preventDefault();
-            void insertRemoteText(viewerId, event.key);
+            sendInput({ kind: 'insertText', text: event.key });
             return;
           }
           if (!event.ctrlKey && !event.metaKey) {
             event.preventDefault();
           }
-          void api('/api/v1/whatsapp-web/input', {
-            method: 'POST',
-            bodyJson: { viewerId, kind: 'key', type: 'down', key: event.key, code: event.code, modifiers: keyModifiers(event) }
-          }).catch(() => undefined);
+          sendInput({ kind: 'key', type: 'down', key: event.key, code: event.code, modifiers: keyModifiers(event) });
         }}
         onKeyUp={(event) => {
           if (!canSendInput) return;
@@ -398,10 +395,7 @@ export function RemoteWhatsAppWeb(props: {
           if (!event.ctrlKey && !event.metaKey) {
             event.preventDefault();
           }
-          void api('/api/v1/whatsapp-web/input', {
-            method: 'POST',
-            bodyJson: { viewerId, kind: 'key', type: 'up', key: event.key, code: event.code, modifiers: keyModifiers(event) }
-          }).catch(() => undefined);
+          sendInput({ kind: 'key', type: 'up', key: event.key, code: event.code, modifiers: keyModifiers(event) });
         }}
         onPaste={(event) => {
           if (!canSendInput) return;
@@ -410,7 +404,7 @@ export function RemoteWhatsAppWeb(props: {
           const text = event.clipboardData.getData('text');
           clearKeyboardBridge(keyboardBridgeRef.current);
           if (text) {
-            void insertRemoteText(viewerId, text);
+            sendInput({ kind: 'insertText', text });
           }
         }}
         onCopy={(event) => {
@@ -524,28 +518,17 @@ async function copyRemoteSelection(viewerId: string, message: MessageNotifier): 
   });
 }
 
-function insertRemoteText(viewerId: string, text: string): Promise<unknown> {
-  return api('/api/v1/whatsapp-web/input', {
-    method: 'POST',
-    bodyJson: { viewerId, kind: 'insertText', text }
-  }).catch(() => undefined);
-}
-
-function postMouse(viewerId: string, event: MouseEvent<HTMLElement>, type: 'down' | 'up' | 'move'): Promise<unknown> | void {
+function postMouse(send: (command: Record<string, unknown>) => void, event: MouseEvent<HTMLElement>, type: 'down' | 'up' | 'move'): void {
   const point = imagePoint(event);
   if (!point) return;
-  return api('/api/v1/whatsapp-web/input', {
-    method: 'POST',
-    bodyJson: {
-      viewerId,
+  send({
       kind: 'mouse',
       type,
       x: point.x,
       y: point.y,
       button: mouseButton(event.button),
       clickCount: type === 'move' ? 0 : clamp(event.detail || 1, 1, 3)
-    }
-  }).catch(() => undefined);
+  });
 }
 
 function postWheel(viewerId: string, element: HTMLElement, event: globalThis.WheelEvent): Promise<unknown> | void {

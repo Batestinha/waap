@@ -362,7 +362,7 @@ describe('createTransportRouter', () => {
       {
         id: 'whatsmeow',
         adapter: primary,
-        capabilities: transportCapabilitySet(['start', 'stop', 'sendText', 'getCurrentBotWid']),
+        capabilities: transportCapabilitySet(['start', 'stop', 'sendText', 'getCurrentBotWid', 'deleteChat']),
         eventMode: 'full'
       },
       {
@@ -377,13 +377,13 @@ describe('createTransportRouter', () => {
     await transport.start({ onReady });
     expect(webFeatures.calls).toEqual([]);
     await transport.sendText('chat@g.us', 'hello');
+    await transport.deleteChat('chat@g.us');
     expect(webFeatures.calls).toEqual([]);
     await transport.setGroupMemberTag('chat@g.us', 'speaker');
-    await transport.deleteChat('chat@g.us');
 
     expect(onReady).toHaveBeenCalledWith('primary@mock', { providerId: 'whatsmeow' });
-    expect(primary.calls).toEqual(['start', 'sendText:chat@g.us:hello']);
-    expect(webFeatures.calls).toEqual(['start', 'setGroupMemberTag:chat@g.us:speaker', 'deleteChat:chat@g.us']);
+    expect(primary.calls).toEqual(['start', 'sendText:chat@g.us:hello', 'deleteChat:chat@g.us']);
+    expect(webFeatures.calls).toEqual(['start', 'setGroupMemberTag:chat@g.us:speaker']);
   });
 
   it('does not let a never-settling Web history probe occupy the stable group-control lane', async () => {

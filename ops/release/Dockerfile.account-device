@@ -1,0 +1,77 @@
+ARG WABP_BASE_IMAGE
+# golang:1.26.7-bookworm, reviewed 2026-08-20.
+FROM docker.io/library/golang@sha256:6ef6e30f0ea5c384f6d111cf856e024e3086bbdcb1779da3f3b3fbba0aea53d2 AS whatsmeow-daemon
+
+WORKDIR /src
+ENV GOMAXPROCS=2 GOFLAGS=-p=2
+
+COPY src/platform/transport/whatsmeow/go.mod src/platform/transport/whatsmeow/go.sum ./
+COPY src/platform/transport/whatsmeow/internal/third_party/whatsmeow ./internal/third_party/whatsmeow
+COPY ops/vendor/whatsmeow /vendor-verification
+ADD --checksum=sha256:42d71e2e2d6e8caf80c611094916bc636726f5b761594ffec5ee7066ef59ffaf https://proxy.golang.org/go.mau.fi/whatsmeow/@v/v0.0.0-20260713112832-d8960d9575d2.zip /vendor-verification/upstream.zip
+RUN GOTOOLCHAIN=local go run /vendor-verification/verify.go --provenance /vendor-verification/provenance.json \
+    --upstream-zip /vendor-verification/upstream.zip --source /src/internal/third_party/whatsmeow
+RUN WABP_VENDOR_TEST_ARCHIVE=/vendor-verification/upstream.zip \
+    WABP_VENDOR_TEST_PROVENANCE=/vendor-verification/provenance.json \
+    WABP_VENDOR_TEST_SOURCE=/src/internal/third_party/whatsmeow GOTOOLCHAIN=local \
+    go test /vendor-verification/verify.go /vendor-verification/verify_test.go
+RUN go mod download
+
+COPY src/platform/transport/whatsmeow ./
+COPY tests/fixtures/normalized-message-payloads.json /tests/fixtures/normalized-message-payloads.json
+RUN go test ./... \
+  && (cd internal/third_party/whatsmeow && go test .) \
+  && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w -buildid=' \
+    -o /out/wabp-whatsmeow-daemon ./cmd/wabp-whatsmeow-daemon \
+  && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w -buildid=' \
+    -o /out/wabp-lifecycle-broker ./cmd/wabp-lifecycle-broker
+
+# Reuse production dependencies; compile and qualify account provisioning and UI fixes.
+FROM ${WABP_BASE_IMAGE} AS compiler
+USER 0:0
+WORKDIR /app
+COPY package-lock.json /tmp/candidate-package-lock.json
+RUN cmp package-lock.json /tmp/candidate-package-lock.json
+COPY package.json ./
+COPY patches patches
+COPY ops/dependencies ops/dependencies
+RUN node node_modules/patch-package/index.js --error-on-fail \
+  && node --test ops/dependencies/whatsapp-web-regression.test.mjs
+COPY src src
+COPY packages/plugin-sdk/src packages/plugin-sdk/src
+COPY tests tests
+COPY tsconfig.json tsconfig.build.json tsconfig.operator-console.json vite.operator-console.config.ts vitest.config.ts ./
+COPY docker-compose*.yml ./
+COPY scripts/operator-console-lib.mjs scripts/operator-console-lib.mjs
+COPY scripts/tests/account-compose.test.mjs scripts/tests/whatsapp-web-keyboard.test.mjs scripts/tests/chromium-environment.test.mjs scripts/tests/
+COPY ops/release/image_manifest.py ops/release/image_manifest.py
+RUN NODE_OPTIONS=--max-old-space-size=3072 node node_modules/typescript/bin/tsc -p tsconfig.build.json \
+  && NODE_OPTIONS=--max-old-space-size=3072 node node_modules/typescript/bin/tsc -p tsconfig.operator-console.json --noEmit \
+  && NODE_OPTIONS=--max-old-space-size=2048 node node_modules/vite/bin/vite.js build --config vite.operator-console.config.ts
+RUN node --test scripts/tests/account-compose.test.mjs scripts/tests/whatsapp-web-keyboard.test.mjs scripts/tests/chromium-environment.test.mjs
+COPY --from=whatsmeow-daemon /out/wabp-whatsmeow-daemon /tmp/qualified-whatsmeow-daemon
+RUN BOT_ENV_FILE=/dev/null NODE_ENV=test DATABASE_URL=postgresql://test:test@127.0.0.1:1/test REDIS_URL=redis://127.0.0.1:1 SECRET_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef NODE_OPTIONS=--max-old-space-size=2048 node node_modules/vitest/vitest.mjs run --maxWorkers=1 --minWorkers=1 tests/operatorConsoleLib.test.ts tests/operatorWhatsappCapabilities.test.ts tests/operatorConsoleWhatsAppWebSessionService.test.ts tests/whatsappWebTouch.test.ts tests/nativeControls.test.ts tests/accountRuntimeGroupLiveDetail.test.ts tests/conversationDirectory.test.ts tests/chatArchiveService.test.ts tests/chatArchiveStickerMedia.test.ts tests/i18n.test.ts tests/whatsappClientFactory.test.ts tests/whatsappAdapter.test.ts src/platform/operatorConsole/client/src/components/SchemaForm.test.tsx
+RUN BOT_ENV_FILE=/dev/null NODE_ENV=test DATABASE_URL=postgresql://test:test@127.0.0.1:1/test REDIS_URL=redis://127.0.0.1:1 SECRET_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef NODE_OPTIONS=--max-old-space-size=2048 node node_modules/vitest/vitest.mjs run --maxWorkers=1 --minWorkers=1 tests/operatorConsoleContainerRuntime.test.ts --testNamePattern="grants the configured|reconciles shared token|keeps receiver-only|restores.*runtime.*env|restores.*env.*file|creates a stopped bot|skips host ports"
+RUN BOT_ENV_FILE=/dev/null NODE_ENV=test DATABASE_URL=postgresql://test:test@127.0.0.1:1/test REDIS_URL=redis://127.0.0.1:1 SECRET_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef NODE_OPTIONS=--max-old-space-size=2048 node node_modules/vitest/vitest.mjs run --maxWorkers=1 --minWorkers=1 tests/wa/baileysAdapter.test.ts
+RUN BOT_ENV_FILE=/dev/null NODE_ENV=test DATABASE_URL=postgresql://test:test@127.0.0.1:1/test REDIS_URL=redis://127.0.0.1:1 SECRET_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef NODE_OPTIONS=--max-old-space-size=2048 node node_modules/vitest/vitest.mjs run --maxWorkers=1 --minWorkers=1 tests/wa/whatsmeowRpcAdapter.test.ts tests/wa/transportRouter.test.ts --testNamePattern="deletes a conversation|does not report native deletion|routes stable calls to the primary provider"
+
+FROM ${WABP_BASE_IMAGE} AS app
+ARG WABP_SOURCE_COMMIT
+ARG WABP_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${WABP_SOURCE_COMMIT} de.topomare.source.tree=${WABP_SOURCE_TREE}
+COPY src /app/src
+COPY packages/plugin-sdk/src /app/packages/plugin-sdk/src
+COPY package.json /app/package.json
+COPY patches /app/patches
+COPY ops/dependencies /app/ops/dependencies
+COPY --from=compiler /app/node_modules/whatsapp-web.js /app/node_modules/whatsapp-web.js
+COPY docker-compose.yml docker-compose.production.yml docker-compose.topomare-mfa.yml .env.docker.example /app/
+COPY ops/release/image_manifest.py /app/ops/release/image_manifest.py
+COPY docs/docker.md /app/docs/docker.md
+COPY README.md /app/README.md
+COPY docs/phone-ui-testing.md /app/docs/phone-ui-testing.md
+COPY scripts/phone-ui /app/scripts/phone-ui
+COPY scripts/operator-console-lib.mjs /app/scripts/operator-console-lib.mjs
+COPY ops/release/Dockerfile.account-device ops/release/Dockerfile.account-device.dockerignore /app/ops/release/
+COPY --from=compiler /app/dist /app/dist
+COPY --from=whatsmeow-daemon /out/wabp-whatsmeow-daemon /usr/local/bin/wabp-whatsmeow-daemon

@@ -791,7 +791,13 @@ export class OperatorConsoleOperationsService {
       select: { wid: true, displayName: true },
       orderBy: [{ displayName: 'asc' }, { wid: 'asc' }]
     });
-    return { rows: contacts.map(contact => ({ ...contact, botContact: true })) };
+    const matches = await new IdentityAddressService(this.db).resolvePersistedStableIdentities(contacts.map(contact => contact.wid), 'whatsmeow');
+    const addresses = new Map(matches.map(match => [match.wid, match.resolution]));
+    return { rows: contacts.map(contact => {
+      const address = addresses.get(contact.wid);
+      return { ...contact, botContact: true, chatId: address?.deliveryChatId ?? contact.wid,
+        aliases: address?.aliases ?? [contact.wid] };
+    }) };
   }
 
   async operatorContactAccess(input:unknown,operatorPrincipalId:string) {

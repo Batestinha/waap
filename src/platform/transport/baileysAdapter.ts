@@ -1479,10 +1479,22 @@ export class BaileysAdapter implements TransportAdapter {
       };
     }
     const quoted = quotedMessageForOptions(options, this.messages);
+    // Baileys omits key.participant on some own group sends (including events).
+    // Resolve the group's address mode before sending, so the receipt and the
+    // primary provider's echo identify the same message in the archive.
+    let ownGroupParticipant: string | undefined;
+    if (chatId.endsWith('@g.us')) {
+      const metadata = await socket.groupMetadata(requireBaileysJid(chatId));
+      ownGroupParticipant = metadata.addressingMode === 'lid' ? socket.user?.lid : socket.user?.id;
+      if (!ownGroupParticipant) throw new Error('The linked account has no sender address for this group.');
+    }
     const sent = await socket.sendMessage(requireBaileysJid(chatId), content, quoted ? { quoted } : undefined);
     if (sent) {
-      this.rememberMessages([sent]);
-      return outboundResultFromMessage(sent);
+      const addressed = sent.key.fromMe && !sent.key.participant && ownGroupParticipant
+        ? { ...sent, key: { ...sent.key, participant: requireBaileysJid(ownGroupParticipant) } }
+        : sent;
+      this.rememberMessages([addressed]);
+      return outboundResultFromMessage(addressed);
     }
     return {};
   }

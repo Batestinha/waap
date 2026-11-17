@@ -1,0 +1,10 @@
+{
+  "steps": [
+    {
+      "action": "prepare-link",
+      "expectedName": "${accountName}",
+      "expectedPhone": "${accountPhone}"
+    },
+    { "action": "wait", "selector": { "text": "Enter code" } }
+  ]
+}

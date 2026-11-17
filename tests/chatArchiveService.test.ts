@@ -10,6 +10,22 @@ import type { NormalizedMessage, NormalizedMessagePayload, ObjectStateUpdate, Po
 import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
 describe('ChatArchiveService', () => {
+  it('reads private history and quote targets across persisted phone/LID aliases within one runtime', async () => {
+    const findMany = vi.fn(async () => [{ id: 'document', message: { waMsgId: 'message' } }]);
+    const identities = new IdentityAddressTestDouble([{ wid: '351900000001@c.us',
+      aliases: ['351900000001@c.us', '351900000001@s.whatsapp.net', '123@lid', 'unrelated@g.us'] }]);
+    const service = new ChatArchiveService({
+      waMessageSearchDocument: { findMany },
+      topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) },
+      sensitiveMessageSuppression: { findMany: vi.fn(async () => []) }
+    } as never, 'account', { runtimeBindingId: 'runtime', identityAddresses: identities });
+    const result = await service.resolveMessageDocumentIds({ chatId: '351900000001@s.whatsapp.net', waMsgIds: ['message'] });
+    expect(result.get('message')).toBe('document');
+    const base = findMany.mock.calls[0]![0].where.AND[0];
+    expect(base).toMatchObject({ runtimeBindingId: 'runtime', redactedAt: null,
+      AND: expect.arrayContaining([{ chatId: { in: expect.arrayContaining(['351900000001@s.whatsapp.net', '351900000001@c.us', '123@lid']) } }]) });
+    expect(JSON.stringify(base)).not.toContain('unrelated@g.us');
+  });
   it('projects bounded chat previews with readable identities and safe mention text', async () => {
     const findMany = vi.fn(async () => [{ id: 'last', chatId: 'group@g.us', timestamp: new Date('2026-11-06T18:42:00Z'),
       authorWid: '111@c.us', fromMe: false, bodyText: 'Hello @222\n' + '🙂'.repeat(170), messageType: 'chat',

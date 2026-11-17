@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, existsSync, fchmodSync, fstatSync, ftruncateSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import path from 'node:path';
 import dotenv from 'dotenv';
@@ -70,7 +70,20 @@ export function writeEnvFile(envPath, sourceText, updates, editableKeys) {
     }
   }
 
-  writeFileSync(envPath, `${lines.join('\n').replace(/\n+$/, '')}\n`, 'utf8');
+  // The production lifecycle broker requires private descriptors. Set the
+  // mode on both creation and update without following a replacement symlink.
+  const descriptor = openSync(envPath, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
+  try {
+    const metadata = fstatSync(descriptor);
+    if (!metadata.isFile() || metadata.nlink !== 1) {
+      throw new Error('Runtime descriptor must be a regular file with one link.');
+    }
+    fchmodSync(descriptor, 0o600);
+    ftruncateSync(descriptor, 0);
+    writeFileSync(descriptor, `${lines.join('\n').replace(/\n+$/, '')}\n`, 'utf8');
+  } finally {
+    closeSync(descriptor);
+  }
 }
 
 export function unquoteEnvValue(value) {

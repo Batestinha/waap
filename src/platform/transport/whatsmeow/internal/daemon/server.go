@@ -31,6 +31,7 @@ import (
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waSyncAction"
+	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -69,6 +70,7 @@ var supportedMethods = []string{
 	"sendStickerPack",
 	"sendDocument",
 	"deleteMessage",
+	"deleteChat",
 	"markMessageRead",
 	"editMessage",
 	"pinMessage",
@@ -129,8 +131,10 @@ type Config struct {
 }
 
 type StartOptions struct {
-	ResetAuth        bool
-	ResetPhoneNumber string
+	AccountPhoneNumber string
+	CreateNewDevice    bool
+	ResetAuth          bool
+	ResetPhoneNumber   string
 }
 
 const healthDisplayNameFallbackTimeout = 250 * time.Millisecond
@@ -250,6 +254,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/messages/{messageId}/media-file", s.handleDownloadMediaFile)
 	mux.HandleFunc("GET /v1/contacts/{jid}/picture", s.handleProfilePicture)
 	mux.HandleFunc("POST /v1/chats/history-sync", s.handleSyncChatHistory)
+	mux.HandleFunc("POST /v1/chats/delete", s.handleDeleteChat)
 	mux.HandleFunc("GET /v1/chats/{jid}/messages", s.handleChatMessages)
 	mux.HandleFunc("GET /v1/chats/{jid}/archive-history", s.handleChatHistoryForArchive)
 	mux.HandleFunc("GET /v1/object-state/pending", s.handlePendingObjectStateUpdates)
@@ -373,8 +378,10 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.Start(r.Context(), StartOptions{
-		ResetAuth:        request.ResetAuth,
-		ResetPhoneNumber: request.ResetPhoneNumber,
+		AccountPhoneNumber: request.AccountPhoneNumber,
+		CreateNewDevice:    request.CreateNewDevice,
+		ResetAuth:          request.ResetAuth,
+		ResetPhoneNumber:   request.ResetPhoneNumber,
 	}); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1960,12 +1967,22 @@ func (s *Server) handleGroupParticipants(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
+	info, err := communityParticipantInfo(r.Context(), client, info)
+	if err != nil {
+		writeProviderError(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, groupParticipants(r.Context(), client, info))
 }
 
 func (s *Server) handleGroupParticipantSnapshot(w http.ResponseWriter, r *http.Request) {
 	info, client, ok := s.groupInfoResponse(w, r)
 	if !ok {
+		return
+	}
+	info, err := communityParticipantInfo(r.Context(), client, info)
+	if err != nil {
+		writeProviderError(w, err)
 		return
 	}
 	botWID := strings.TrimSpace(s.currentBotWid())
@@ -2176,7 +2193,7 @@ func (s *Server) handleCreateCommunity(w http.ResponseWriter, r *http.Request) {
 			s.nativeGroupMutations,
 			request.NativeMutationPacing,
 			func() error {
-				return client.SetGroupDescription(r.Context(), info.JID, request.Description)
+				return client.SetGroupTopicWithKnownPreviousID(r.Context(), info.JID, previousGroupTopicID(info.TopicID, info.Topic), "", request.Description)
 			},
 		); err != nil {
 			if observation := providerRateLimitObservation(err, "rejected"); observation != nil {
@@ -2191,11 +2208,14 @@ func (s *Server) handleCreateCommunity(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, rpc.CreatedCommunity{
-		ChatID:      info.JID.String(),
-		Title:       info.Name,
-		Description: request.Description,
-	})
+	created := rpc.CreatedCommunity{ChatID: info.JID.String(), Title: info.Name, Description: request.Description}
+	if announcement, readErr := communityAnnouncementGroup(r.Context(), client, info.JID); readErr == nil {
+		created.AnnouncementGroupChatID = announcement.JID.String()
+	} else {
+		// Preserve a successful creation if optional discovery is temporarily unavailable.
+		client.Log.Warnf("Created community announcements discovery failed: %v", readErr)
+	}
+	writeJSON(w, http.StatusOK, created)
 }
 
 func (s *Server) handleAddParticipant(w http.ResponseWriter, r *http.Request) {
@@ -2573,6 +2593,13 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 		startOptions = options[0]
 	}
 	s.mu.Lock()
+	if s.started && s.client != nil && s.client.Store.ID != nil {
+		phone := digitsOnly(startOptions.AccountPhoneNumber)
+		if startOptions.CreateNewDevice || (phone != "" && !whatsmeowJIDMatchesPhone(s.client.Store.ID, phone)) {
+			s.mu.Unlock()
+			return errors.New("running whatsmeow device belongs to another account; refusing to reuse it")
+		}
+	}
 	if startOptions.ResetAuth {
 		client := s.client
 		container := s.container
@@ -2614,11 +2641,11 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 		return errors.New("WABP_WHATSMEOW_STORE_DSN or DATABASE_URL is required")
 	}
 
-	store := normalizeStoreDSN(s.config.StoreDSN)
-	if err := prepareStoreSchema(ctx, s.config.StoreDialect, store); err != nil {
+	storeConfig := normalizeStoreDSN(s.config.StoreDSN)
+	if err := prepareStoreSchema(ctx, s.config.StoreDialect, storeConfig); err != nil {
 		return err
 	}
-	container, err := sqlstore.New(ctx, s.config.StoreDialect, store.DSN, nil)
+	container, err := sqlstore.New(ctx, s.config.StoreDialect, storeConfig.DSN, nil)
 	if err != nil {
 		return fmt.Errorf("open whatsmeow store: %w", err)
 	}
@@ -2632,14 +2659,22 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 			fmt.Fprintf(os.Stderr, "deleted %d whatsmeow device(s) before fresh auth start\n", deleted)
 		}
 	}
-	polls, err := openSQLPollRegistry(ctx, s.config.StoreDialect, store.DSN)
+	polls, err := openSQLPollRegistry(ctx, s.config.StoreDialect, storeConfig.DSN)
 	if err != nil {
 		_ = container.Close()
 		return err
 	}
 	device := container.NewDevice()
 	if !startOptions.ResetAuth {
-		device, err = container.GetFirstDevice(ctx)
+		devices, loadErr := container.GetAllDevices(ctx)
+		if loadErr == nil {
+			var selected *store.Device
+			selected, loadErr = selectWhatsmeowDevice(devices, startOptions.AccountPhoneNumber, startOptions.CreateNewDevice)
+			if selected != nil {
+				device = selected
+			}
+		}
+		err = loadErr
 		if err != nil {
 			_ = polls.db.Close()
 			_ = container.Close()
@@ -2677,6 +2712,29 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 		return fmt.Errorf("connect whatsmeow client: %w", err)
 	}
 	return nil
+}
+
+// A shared store contains devices for several bot accounts. A new account must
+// get a new device instead of borrowing whichever row happened to be first.
+func selectWhatsmeowDevice(devices []*store.Device, phoneNumber string, createNew bool) (*store.Device, error) {
+	if createNew {
+		return nil, nil
+	}
+	phone := digitsOnly(phoneNumber)
+	var matched *store.Device
+	for _, device := range devices {
+		if device == nil || device.ID == nil {
+			continue
+		}
+		if phone != "" && !whatsmeowJIDMatchesPhone(device.ID, phone) {
+			continue
+		}
+		if matched != nil {
+			return nil, errors.New("multiple saved whatsmeow devices match; an unambiguous account device is required")
+		}
+		matched = device
+	}
+	return matched, nil
 }
 
 func (s *Server) Stop() {
@@ -5189,6 +5247,9 @@ func messageBody(message *waE2E.Message) string {
 	if event := message.GetEventMessage(); event != nil {
 		return firstNonEmpty(event.GetName(), event.GetDescription())
 	}
+	if pack := message.GetStickerPackMessage(); pack != nil {
+		return firstNonEmpty(pack.GetName(), pack.GetPackDescription())
+	}
 	if response := message.GetButtonsResponseMessage(); response != nil {
 		return firstNonEmpty(response.GetSelectedDisplayText(), response.GetSelectedButtonID())
 	}
@@ -5255,6 +5316,8 @@ func messageTypeForMessage(message *waE2E.Message) string {
 		return "document"
 	case message.GetStickerMessage() != nil:
 		return "sticker"
+	case message.GetStickerPackMessage() != nil:
+		return "sticker_pack"
 	case message.GetContactMessage() != nil:
 		return "vcard"
 	case message.GetContactsArrayMessage() != nil:
@@ -5456,6 +5519,9 @@ func messageContextInfo(message *waE2E.Message) *waE2E.ContextInfo {
 	}
 	if sticker := message.GetStickerMessage(); sticker != nil {
 		return sticker.GetContextInfo()
+	}
+	if pack := message.GetStickerPackMessage(); pack != nil {
+		return pack.GetContextInfo()
 	}
 	if album := message.GetAlbumMessage(); album != nil {
 		return album.GetContextInfo()
@@ -5827,6 +5893,12 @@ func (s *Server) handleParticipantChange(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	target, readErr := participantChangeTarget(r.Context(), client, chat, action)
+	if readErr != nil {
+		writeProviderError(w, readErr)
+		return
+	}
+	chat = target
 	var participants []types.GroupParticipant
 	if action == whatsmeow.ParticipantChangeAdd && request.AutoSendInviteV4 {
 		if _, _, err := nativeGroupMutationPacingDurations(request.NativeMutationPacing); err != nil {
@@ -6228,6 +6300,16 @@ func (s *Server) reconcileGroupSettings(
 	)
 }
 
+// The former community creation path omitted the topic ID. WhatsApp Web reads
+// that existing description's compare-and-set token as the literal "undefined".
+// An absent previous token is reserved for groups with no existing description.
+func previousGroupTopicID(id, topic string) string {
+	if id == "" && topic != "" {
+		return "undefined"
+	}
+	return id
+}
+
 func reconcileGroupSettingsWithClient(
 	ctx context.Context,
 	client groupSettingsClient,
@@ -6265,7 +6347,7 @@ func reconcileGroupSettingsWithClient(
 				return client.SetGroupTopicWithKnownPreviousID(
 					ctx,
 					chat,
-					info.TopicID,
+					previousGroupTopicID(info.TopicID, info.Topic),
 					"",
 					*settings.Description,
 				)
@@ -6478,6 +6560,7 @@ func (s *Server) handleSendStickerPack(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.observeAcceptedStickerPack(chat, response, message)
 	writeJSON(w, http.StatusOK, s.outboundSendResponse(chat, response))
 }
 
@@ -7096,6 +7179,7 @@ func groupMetadataSnapshot(info *types.GroupInfo) rpc.GroupMetadataSnapshot {
 	raw := map[string]any{
 		"jid":                  info.JID.String(),
 		"name":                 info.Name,
+		"description":          info.Topic,
 		"participantCount":     len(info.Participants),
 		"addressingMode":       string(info.AddressingMode),
 		"isAnnounce":           info.IsAnnounce,

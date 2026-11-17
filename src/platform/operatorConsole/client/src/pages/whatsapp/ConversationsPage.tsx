@@ -45,7 +45,7 @@ export function ConversationsPage(props: RoutedPageProps) {
   const scopeOptions = asArray(scopeList.data).map(asRecord).map(scope => ({ value: stringValue(scope.id), label: stringValue(scope.name, stringValue(scope.id)), kind: stringValue(scope.kind) }));
   const nativeCatalog = useOptionalPageData<{ controls: Parameters<typeof GroupDetailWorkspace>[0]['nativeCatalogControls'] }>(runtimeBindingId && panel === 'whatsapp' && chatId.endsWith('@g.us') ? withQueryParams('/api/v1/whatsapp/native-controls', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
   const selectedGroup = groups.data && chatId.endsWith('@g.us') ? groupSelectionForChatId(groups.data, chatId) : null;
-  const contact = contacts.data?.rows.find(row => row.wid === chatId);
+  const contact = contacts.data?.rows.find(row => row.wid === chatId || row.chatId === chatId || asArray(row.aliases).includes(chatId));
   const linkedScopes = selectedGroup?.group.scopes ?? [];
   const requestedScope = params.get('scopeId');
   const selectedScopeId = linkedScopes.find(scope => scope.id === requestedScope)?.id ?? linkedScopes[0]?.id ?? '';
@@ -67,7 +67,7 @@ export function ConversationsPage(props: RoutedPageProps) {
 
   const entries = useMemo(() => {
     const archived: ConversationEntry[] = [...earlierChats, ...(history.data?.items ?? [])].map(chat => ({ ...chat, searchText: `${chat.title} ${chat.id}` }));
-    const people: ConversationEntry[] = (contacts.data?.rows ?? []).filter(row => !stringValue(row.wid).endsWith('@g.us')).map(row => ({ id: stringValue(row.wid), title: stringValue(row.displayName, stringValue(row.phoneNumber, stringValue(row.wid))), kind: 'personal', messageCount: 0, lastMessageAt: null, searchText: [row.displayName, row.phoneNumber, row.wid, row.lid].join(' ') }));
+    const people: ConversationEntry[] = (contacts.data?.rows ?? []).filter(row => !stringValue(row.wid).endsWith('@g.us')).map(row => ({ id: stringValue(row.chatId, stringValue(row.wid)), aliases: asArray(row.aliases).filter((value): value is string => typeof value === 'string'), title: stringValue(row.displayName, stringValue(row.phoneNumber, stringValue(row.wid))), kind: 'personal', messageCount: 0, lastMessageAt: null, searchText: [row.displayName, row.phoneNumber, row.wid, row.lid].join(' ') }));
     const physical: ConversationEntry[] = (groups.data?.groups ?? []).filter(group => group.chatId.endsWith('@g.us')).map(group => {
       const parentId = group.communityMetadata?.linkedParentChatId;
       const parentName = groups.data?.groups.find(parent => parent.chatId === parentId)?.displayName;
@@ -78,9 +78,10 @@ export function ConversationsPage(props: RoutedPageProps) {
     const opened:ConversationEntry[]=Object.entries(openedContacts).map(([id,title])=>({id,title,kind:'personal',messageCount:0,lastMessageAt:null,searchText:`${title} ${id}`}));
     return conversationDirectory([archived, people, physical, opened]);
   }, [contacts.data, groups.data, history.data, earlierChats,openedContacts]);
-  const selected: ConversationEntry | null = entries.find(entry => entry.id === chatId) ?? (chatId ? { id: chatId, title: chatId, kind: chatId.endsWith('@g.us') ? 'group' as const : 'personal' as const, messageCount: 0, lastMessageAt: null, searchText: chatId } : null);
+  const selected: ConversationEntry | null = entries.find(entry => entry.id === chatId || entry.aliases?.includes(chatId)) ?? (chatId ? { id: chatId, title: chatId, kind: chatId.endsWith('@g.us') ? 'group' as const : 'personal' as const, messageCount: 0, lastMessageAt: null, searchText: chatId } : null);
   const visible = entries.filter(entry => conversationMatchesFilter(entry, filter) && (!search || entry.searchText.toLocaleLowerCase().includes(search.toLocaleLowerCase()) || history.data?.items.some(chat => chat.id === entry.id)));
   const select = (id: string, label?:string) => {
+    id = entries.find(entry => entry.id === id || entry.aliases?.includes(id))?.id ?? id;
     if(label&&!id.endsWith('@g.us'))setOpenedContacts(current=>({...current,[id]:label}));
     const next = new URLSearchParams({ runtimeBindingId, chatId: id });
     setParams(next);

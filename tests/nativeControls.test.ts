@@ -39,10 +39,28 @@ describe('native WhatsApp controls', () => {
       'community.members.add',
       'community.members.remove',
       'community.groupCreatePermission',
-      'community.memberAddPermission',
       'community.generalChat.admins',
       'community.dismantle'
     ]));
+  });
+
+  it('requires confirmation before adding recipients or sharing history', () => {
+    for (const id of ['community.members.add', 'group.members.add', 'group.messageHistoryOnAdd']) {
+      expect(nativeControlById(id)?.dangerous, id).toBe(true);
+    }
+  });
+
+  it('does not advertise rejected community member-add permissions as implemented', () => {
+    expect(implementedNativeControlIds()).not.toContain('community.memberAddPermission');
+    expect(nativeControlById('community.memberAddPermission')?.unsupportedReason).toContain('WhatsApp currently rejects');
+    expect(implementedNativeControlIds()).toContain('group.memberAddPermission');
+  });
+
+  it('keeps native invite, join-approval and disappearing controls available without Web', () => {
+    for (const id of ['community.inviteLink.reset', 'group.inviteLink.reset', 'group.joinApproval',
+      'community.generalChat.joinApproval', 'group.disappearingMessages']) {
+      expect(nativeControlById(id)?.privateProbeId, id).toBeUndefined();
+    }
   });
 
   it('declares member option eligibility for every member-selector control', () => {
@@ -268,7 +286,7 @@ describe('native WhatsApp controls', () => {
       identity: identitySnapshot([participant('bot@c.us', true, false)]),
       capabilities: capabilities()
     });
-    const descriptor = nativeControlById('group.joinApproval');
+    const descriptor = nativeControlById('group.sendForAdminReview');
 
     expect(nativeControlAvailability(descriptor!, {
       targetKind: 'group',
@@ -384,6 +402,25 @@ describe('native WhatsApp controls', () => {
     expect(values.get('group.joinApproval')).toBe(true);
     expect(values.get('group.disappearingMessages')).toBe('7d');
     expect(values.get('group.sendForAdminReview')).toBe(false);
+  });
+
+  it('reads native metadata without replacing false settings with stale Web values', () => {
+    const states = nativeControlStates({
+      targetKind: 'group',
+      metadata: { chatId: 'group@g.us', metadataKeys: [], source: 'whatsmeow.GetGroupInfo', raw: {
+        isAnnounce: false, announce: true, isLocked: true, restrict: false,
+        joinApprovalRequired: false, membershipApprovalMode: true,
+        disappearingTimer: 86400, ephemeralDuration: 0, description: 'Native description'
+      } },
+      identity: identitySnapshot([participant('bot@c.us', true, false)]),
+      capabilities: capabilities()
+    });
+    const values = new Map(states.controls.map(state => [state.descriptor.id, state.currentValue]));
+    expect(values.get('group.sendMessagesPermission')).toBe('all_members');
+    expect(values.get('group.infoEditPermission')).toBe('admins_only');
+    expect(values.get('group.joinApproval')).toBe(false);
+    expect(values.get('group.disappearingMessages')).toBe('24h');
+    expect(values.get('group.description')).toBe('Native description');
   });
 
   it('classifies general chats before ordinary community children', () => {
