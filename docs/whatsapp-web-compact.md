@@ -1,7 +1,7 @@
 # Compact WhatsApp Web
 
 The floating window starts in Phone layout. Its title bar switches between Phone
-and Desktop; Phone windows resize freely from all four corners. Minimizing keeps
+and Desktop; both layouts resize freely from all four corners. Minimizing keeps
 the viewer connected. On phones, use Accounts → WhatsApp Web: canvases up to
 760 CSS pixels wide select the compact layout automatically.
 
@@ -17,7 +17,8 @@ Tap clicks, dragging follows the finger, and flicks use Chromium's native
 momentum scrolling. Touching the list stops momentum; a long press opens
 WhatsApp's context menu. The keyboard button opens the local keyboard. View and Locked modes do not
 forward these actions. One browser serves all viewers: its size follows the
-controller, or the largest connected viewer when nobody has control.
+controller, or the largest visible viewer when nobody has control. A minimized
+viewer releases control and does not resize Chromium until restored.
 
 The dedicated Accounts → WhatsApp Web workspace fills the available viewport,
 including when a phone keyboard reduces it. Its compact toolbar keeps session
@@ -36,14 +37,19 @@ round trip cannot suppress the flick. These samples flush within 50 ms when the
 finger rests. One request is active and unsent movement stays bounded; gesture boundaries remain ordered. Cancellation, losing
 control, and hiding the viewer release the remote touch. Ordered text/key input
 has a finite queue and visibly pauses control on connection failure or overload;
-key-down/key-up pairs stay together. Slow video streams retain the latest frame
+key-down/key-up pairs stay together. Adjacent unsent typing is combined without
+crossing clicks or editing keys. Mouse hover is forwarded too; only adjacent
+unsent hover positions are replaced, while dragging retains its full sequence.
+Slow video streams retain the latest frame
 and status until the socket drains, with no backlog of obsolete JPEGs.
 
 `whatsappWebCompact.ts` is an original DOM adapter, installed with CDP in a named
 isolated world before navigation. It uses `#app`, `#side`, `#main`, and the
 navigation buttons' `data-navbar-item-index` attributes to find the common
-column container. Its stylesheet targets only attributes it owns and only below
-the compact breakpoint. It makes no network requests and never reads message
+column container. Its stylesheet targets only attributes it owns. Column layout
+changes apply below the compact breakpoint; the native 512-pixel minimum height
+is removed at every width so short windows keep the composer visible.
+It makes no network requests and never reads message
 text, account storage, or WhatsApp's application globals. Health reports contain
 only state and navigation/chat booleans; only the main frame's isolated context
 is accepted. Missing anchors or a missing beacon fall back to desktop with a
@@ -51,17 +57,29 @@ notice in the console. Reloading retries injection; recognized anchors can also
 recover after a slow initial page load.
 
 Phone frames use device scale factor 2. Frame dimensions on the wire remain CSS
-pixels, and client input mapping accounts for both pixel density and letterbox
-space. Desktop mode retains the existing minimum browser size.
+pixels. Chromium uses the actual frame width and height, with no desktop minimum
+that would shrink the text or introduce letterboxing. The supported browser
+viewport range is 240–3840 by 160–2160 CSS pixels. Floating windows clamp to the
+available screen and keep the opposite corner fixed when resized; pointer
+capture keeps the drag working over embedded archive frames.
+
+Native attachment selection opens a file picker in the operator browser. Files
+then appear in WhatsApp's normal preview before sending. Native downloads appear
+under the viewer toolbar's download button. Transfers are scoped to the current
+browser and controller, with opaque request IDs, streaming uploads, a 100 MB
+per-file limit, up to 10 selected files, and a 200 MB session limit. Private
+temporary files expire after 30 minutes or are removed when the viewer browser
+closes. Control handoff cancels a pending selection and revokes downloads.
 
 Validation:
 
 ```sh
 npx vitest run tests/operatorConsoleWhatsAppWebSessionService.test.ts \
-  tests/whatsappWebViewport.test.ts tests/whatsappWebTouch.test.ts tests/whatsappWebStream.test.ts \
+  tests/whatsappWebViewport.test.ts tests/whatsappWebTouch.test.ts tests/whatsappWebStream.test.ts tests/whatsappWebFiles.test.ts \
   src/platform/operatorConsole/client/src/pages/whatsappWeb/WhatsAppWebOverlay.test.tsx
 PUPPETEER_EXECUTABLE_PATH=/path/to/chromium npx tsx scripts/test-whatsapp-web-compact.ts
 PUPPETEER_EXECUTABLE_PATH=/path/to/chromium npx tsx scripts/test-whatsapp-web-touch.ts
+PUPPETEER_EXECUTABLE_PATH=/path/to/chromium npx tsx scripts/test-whatsapp-web-files.ts
 PUPPETEER_EXECUTABLE_PATH=/path/to/chromium node scripts/test-whatsapp-web-workspace.cjs
 PUPPETEER_EXECUTABLE_PATH=/path/to/firefox node scripts/test-whatsapp-web-workspace.cjs --firefox
 PUPPETEER_EXECUTABLE_PATH=/path/to/chromium node scripts/test-whatsapp-web-back.cjs
@@ -82,3 +100,5 @@ the real BrowserRouter and browser history to check nested Back, exit at the cha
 list, sidebar navigation, Forward, reload, and releasing control without duplicate
 history stops. Live probes should
 only report structure and dimensions; do not retain message text or credentials.
+The file test drives real Chromium file inputs and downloads with tiny fixtures,
+checks their contents, and verifies removal of the exact temporary directory.
