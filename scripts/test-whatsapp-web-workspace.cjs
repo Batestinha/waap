@@ -21,9 +21,7 @@ if (out)
         }
         async function interactionMode(label) {
             await page.click('.whatsapp-web-mode-button');
-            const item = await page.waitForFunction(label => [...document.querySelectorAll('.whatsapp-web-mode-menu-item')].find(e => e.querySelector('strong')?.textContent === label && e.getBoundingClientRect().height > 0), {}, label);
-            await item.asElement().click();
-            await item.dispose();
+            await page.locator('.whatsapp-web-mode-menu-item ::-p-text(' + label + ')').click();
         }
 
         page.on('pageerror', e => { errors.push(e.message); console.error('Fixture page error:', e.message); });

@@ -19,9 +19,7 @@ const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'wabp-back-br
         await page.click('a[href*="tab=web"]');
         async function interactionMode(label) {
             await page.click('.whatsapp-web-mode-button');
-            const item = await page.waitForFunction(label => [...document.querySelectorAll('.whatsapp-web-mode-menu-item')].find(e => e.querySelector('strong')?.textContent === label && e.getBoundingClientRect().height > 0), {}, label);
-            await item.asElement().click();
-            await item.dispose();
+            await page.locator('.whatsapp-web-mode-menu-item ::-p-text(' + label + ')').click();
         }
         async function open() { await page.waitForSelector('.whatsapp-web-section'); await page.evaluate(() => [...document.querySelectorAll('button')].find(n => n.textContent === 'Open WhatsApp Web').click()); await page.waitForSelector('.whatsapp-web-frame'); await interactionMode('Interact'); await page.waitForFunction(() => !!history.state?.wabpRemoteBack); }
         // Firefox's BiDi driver expects to remain on the traversed entry. Our Back
