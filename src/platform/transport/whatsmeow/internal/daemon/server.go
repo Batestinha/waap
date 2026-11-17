@@ -2992,6 +2992,9 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 	}
 	s.mu.Unlock()
 	switch event := evt.(type) {
+	case *events.QR:
+		// The timed QR channel owns this batch. Never publish future codes.
+		return
 	case *events.PairSuccess:
 		s.mu.Lock()
 		s.pollAccountID = platformUserWid(event.ID)
