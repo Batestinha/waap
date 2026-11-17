@@ -13,6 +13,12 @@ const BINDING = '__wabpCompactHealth';
 // Original implementation. No third-party extension code, generated class names,
 // network requests, message text, storage, or WhatsApp application globals.
 const CSS = String.raw`
+/* WhatsApp's desktop shell has a 512px height floor. A short viewer still
+   needs its native header, scroll area and composer inside the viewport. */
+html[data-wabp-compact="ready"] [data-wabp-shell],
+html[data-wabp-compact="ready"] [data-wabp-part="panes"] {
+  min-height: 0 !important; height: 100% !important;
+}
 @media (max-width: 760px) {
   html[data-wabp-compact="ready"], html[data-wabp-compact="ready"] body {
     min-width: 0 !important; width: 100% !important; height: 100% !important; overflow: hidden !important;
@@ -26,14 +32,17 @@ const CSS = String.raw`
   }
   html[data-wabp-compact="ready"] [data-wabp-part="side"],
   html[data-wabp-compact="ready"] [data-wabp-part="main"],
+  html[data-wabp-compact="ready"] [data-wabp-part="drawer-frame"],
   html[data-wabp-compact="ready"] [data-wabp-part="drawer"] {
     position: absolute !important; inset: 0 !important; width: 100% !important;
-    min-width: 0 !important; max-width: none !important; height: 100% !important;
+    min-width: 0 !important; max-width: none !important; min-height: 0 !important; height: 100% !important;
     flex: none !important; margin: 0 !important; transform: none !important;
+    box-sizing: border-box !important;
   }
   html[data-wabp-compact="ready"] [data-wabp-part="side"] { z-index: 3 !important; }
   html[data-wabp-compact="ready"] [data-wabp-part="main"] { z-index: 4 !important; }
   html[data-wabp-compact="ready"] [data-wabp-part="drawer"] { z-index: 6 !important; }
+  html[data-wabp-compact="ready"] [data-wabp-part="drawer"][data-wabp-drawer-top] { z-index: 7 !important; }
   /* WhatsApp keeps empty animated columns above the chat panes. Their borders
      otherwise draw vertical lines across the single-pane view. */
   html[data-wabp-compact="ready"] [data-wabp-part="empty"] {
@@ -51,8 +60,25 @@ const CSS = String.raw`
     max-height: calc(100dvh - 16px) !important; overflow: auto !important; flex-shrink: 1 !important;
     box-sizing: border-box !important; overflow-wrap: anywhere;
   }
-  html[data-wabp-compact="ready"] [data-wabp-part="dialog"] * {
+  html[data-wabp-compact="ready"] [data-wabp-part="dialog"] *:not(:has(> [role="switch"], > [role="checkbox"], > input[type="checkbox"])) {
     min-width: 0 !important; max-width: 100% !important; box-sizing: border-box !important;
+  }
+  /* Keep the native minimum width on checkbox/switch wrappers. Their input
+     and visual track are absolute; removing that minimum collapses both. */
+  /* The Media hub puts a title, tabs and actions in one desktop header. Keep
+     native-sized tab labels on a second row instead of splitting words. */
+  html[data-wabp-compact="ready"] [data-testid="media-hub-modal"] [data-testid="popup-contents"] > :first-child {
+    flex-wrap: wrap !important; height: auto !important; min-height: 64px !important;
+    gap: 4px !important; padding: 8px !important;
+  }
+  html[data-wabp-compact="ready"] [data-testid="media-hub-modal"] [data-testid="popup-contents"] > :first-child > :first-child {
+    flex: 1 !important; width: auto !important;
+  }
+  html[data-wabp-compact="ready"] [data-testid="media-hub-modal"] [data-testid="popup-contents"] > :first-child > :nth-child(2) {
+    flex: 1 0 100% !important; order: 3 !important;
+  }
+  html[data-wabp-compact="ready"] [data-testid="media-hub-modal"] [role="tab"] {
+    white-space: nowrap !important; overflow-wrap: normal !important; min-width: max-content !important;
   }
   html[data-wabp-compact="ready"][data-wabp-chat="true"] [data-wabp-part="side"],
   html[data-wabp-compact="ready"]:not([data-wabp-chat="true"]) [data-wabp-part="main"] {
@@ -88,7 +114,7 @@ export const WHATSAPP_WEB_COMPACT_SOURCE = String.raw`
     const sheet = new CSSStyleSheet();
     sheet.replaceSync(${JSON.stringify(CSS)});
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-    let sidePane, panes, nav, mainPane, lastHealth = '', timer, pending, hadAnchors = false;
+    let sidePane, panes, nav, mainPane, topDrawer, lastHealth = '', timer, pending, hadAnchors = false;
     const tagged = new Map();
     const shells = new Set();
     const scrim = document.createElement('button');
@@ -134,7 +160,11 @@ export const WHATSAPP_WEB_COMPACT_SOURCE = String.raw`
     const inspect = () => {
       pending = null;
       const app = document.getElementById('app');
-      const side = document.getElementById('side');
+      // Calls mounts another #side/#pane-side inside a drawer before the chat
+      // column. Preserve the known chat anchor; on first load it is the last
+      // column, after the navigation drawers.
+      const sideNodes = [...document.querySelectorAll('#side')];
+      const side = sideNodes.find(node => sidePane && sidePane.contains(node)) || sideNodes.at(-1);
       const main = document.getElementById('main');
       const navItem = app && app.querySelector('[data-navbar-item-index]');
       const nextNav = navItem && navItem.closest('header, [role="navigation"]');
@@ -171,17 +201,42 @@ export const WHATSAPP_WEB_COMPACT_SOURCE = String.raw`
         if (keep.has(node)) continue;
         if (node.querySelector('header') && !node.querySelector('[role="dialog"]')) {
           tag(node, 'drawer'); keep.add(node);
+          // Navigation drawers have their own desktop columns and animation
+          // wrappers inside this pane. Expand the path to each native header,
+          // preserving the content's own scrolling and header/body flex layout.
+          for (const header of node.querySelectorAll('header')) {
+            for (let frame = header.parentElement; frame && frame !== node; frame = frame.parentElement) {
+              tag(frame, 'drawer-frame'); keep.add(frame);
+            }
+          }
         } else {
           for (const column of [node, ...node.children]) if (emptyColumn(column)) {
             tag(column, 'empty'); keep.add(column);
           }
         }
       }
+      // Desktop can show a new left-hand flow beside an existing right-hand
+      // inspector. In one pane, WhatsApp's focused drawer must be on top even
+      // when it precedes the inspector in DOM order.
+      const drawers = [...keep].filter(node => tagged.get(node) === 'drawer');
+      const focusedDrawer = drawers.find(node => node.contains(document.activeElement));
+      const nextTopDrawer = focusedDrawer || (drawers.includes(topDrawer) ? topDrawer : drawers.at(-1));
+      if (nextTopDrawer !== topDrawer) {
+        topDrawer?.removeAttribute('data-wabp-drawer-top');
+        topDrawer = nextTopDrawer;
+        topDrawer?.setAttribute('data-wabp-drawer-top', '');
+      }
       // Modal portals retain desktop widths/offsets independently of the panes.
       // Center their hosts and constrain the dialog itself to the viewport.
       const contentPanes = [sidePane, mainPane, nav, ...[...tagged].filter(([, part]) => part === 'drawer').map(([node]) => node)];
       for (const dialog of document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"]')) {
         if (dialog.contains(side) || dialog.contains(main) || dialog.contains(nav)) continue;
+        // The message context menu's emoji strip is a non-modal role=dialog
+        // portal containing only a menu. Stretching its ancestors to the whole
+        // screen puts an invisible hit target above Reply/Edit/Delete.
+        if (!dialog.matches('[aria-modal="true"], [role="alertdialog"]') &&
+            dialog.querySelector('[role="menu"]') &&
+            !dialog.querySelector('input, textarea, [role="textbox"], [role="heading"], h1, h2, h3')) continue;
         // WhatsApp's inline pinned-message strip also has role="dialog".
         // Only explicit modals/alerts inside content panes need modal sizing.
         if (contentPanes.some(pane => pane.contains(dialog)) && !dialog.matches('[aria-modal="true"], [role="alertdialog"]')) continue;
@@ -203,6 +258,7 @@ export const WHATSAPP_WEB_COMPACT_SOURCE = String.raw`
       send('ready', Boolean(main));
     };
     const schedule = () => { if (!pending) pending = setTimeout(inspect, 120); };
+    document.addEventListener('focusin', schedule, true);
     new MutationObserver(schedule).observe(document.body, {subtree:true, childList:true, attributes:true, attributeFilter:['id','data-navbar-item-index','role','aria-modal']});
     inspect();
   };

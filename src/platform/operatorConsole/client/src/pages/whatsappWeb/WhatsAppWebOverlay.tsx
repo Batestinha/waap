@@ -10,16 +10,8 @@ import { RemoteWhatsAppWeb } from './RemoteWhatsAppWeb';
 import { WhatsAppWebBackNavigation } from './WhatsAppWebBackNavigation';
 
 const OVERLAY_STORAGE_KEY = 'operator-console.whatsapp-web.overlay.v2';
-const OVERLAY_FRAME_ASPECT = 16 / 9;
-const OVERLAY_MIN_FRAME_WIDTH = 640;
-const OVERLAY_BORDER_SIZE = 2;
-const OVERLAY_BODY_PADDING_X = 16;
-const OVERLAY_BODY_PADDING_Y = 16;
 const OVERLAY_TITLEBAR_HEIGHT = 52;
-const OVERLAY_CHROME_WIDTH = OVERLAY_BORDER_SIZE + OVERLAY_BODY_PADDING_X;
-const OVERLAY_CHROME_HEIGHT = OVERLAY_BORDER_SIZE + OVERLAY_TITLEBAR_HEIGHT + OVERLAY_BODY_PADDING_Y;
-const OVERLAY_MIN_WIDTH = OVERLAY_MIN_FRAME_WIDTH + OVERLAY_CHROME_WIDTH;
-const OVERLAY_MIN_HEIGHT = Math.round(OVERLAY_MIN_FRAME_WIDTH / OVERLAY_FRAME_ASPECT) + OVERLAY_CHROME_HEIGHT;
+const OVERLAY_BORDER_SIZE = 2;
 const OVERLAY_MARGIN = 8;
 const OVERLAY_MINIMIZED_WIDTH = 320;
 const OVERLAY_MINIMIZED_HEIGHT = OVERLAY_TITLEBAR_HEIGHT + OVERLAY_BORDER_SIZE;
@@ -172,7 +164,7 @@ function WhatsAppWebFloatingWindow(props: {
   const style: CSSProperties = {
     left: overlay.x,
     top: overlay.y,
-    width: overlay.minimized ? OVERLAY_MINIMIZED_WIDTH : overlay.width,
+    width: overlay.minimized ? Math.min(OVERLAY_MINIMIZED_WIDTH, window.innerWidth - 16) : overlay.width,
     height: overlay.minimized ? OVERLAY_MINIMIZED_HEIGHT : overlay.height
   };
 
@@ -204,10 +196,12 @@ function WhatsAppWebFloatingWindow(props: {
     const onWindowResize = () => setOverlay((current) => normalizeOverlayState(current));
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
     window.addEventListener('resize', onWindowResize);
     return () => {
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
       window.removeEventListener('resize', onWindowResize);
     };
   }, []);
@@ -221,8 +215,8 @@ function WhatsAppWebFloatingWindow(props: {
     }
     setRestore(overlay);
     const fitted = overlay.layout === 'phone'
-      ? normalizePhoneOverlay({ ...overlay, width: 538, height: window.innerHeight, minimized: false })
-      : normalizeOverlayFrameWidth({ ...overlay, minimized: false }, Number.MAX_SAFE_INTEGER);
+      ? normalizeOverlayState({ ...overlay, width: 538, height: window.innerHeight, minimized: false })
+      : normalizeOverlayState({ ...overlay, width: window.innerWidth, height: window.innerHeight, minimized: false });
     setOverlay(normalizeOverlayState({
       ...fitted,
       x: Math.round((window.innerWidth - fitted.width) / 2),
@@ -246,6 +240,7 @@ function WhatsAppWebFloatingWindow(props: {
         className="whatsapp-web-floating-titlebar"
         onPointerDown={(event) => {
           if (event.button !== 0 || (event.target as HTMLElement).closest('button, .ant-segmented')) return;
+          event.currentTarget.setPointerCapture(event.pointerId);
           dragRef.current = {
             startX: event.clientX,
             startY: event.clientY,
@@ -303,6 +298,9 @@ function WhatsAppWebFloatingWindow(props: {
           onPointerDown={(event) => {
             event.preventDefault();
             event.stopPropagation();
+            // Archive iframes otherwise swallow movement when the pointer
+            // outruns a growing window or crosses the underlying page.
+            event.currentTarget.setPointerCapture(event.pointerId);
             resizeRef.current = { startX: event.clientX, startY: event.clientY, corner, origin: overlay };
             setMoving(true);
           }}
@@ -316,36 +314,22 @@ function WhatsAppWebFloatingWindow(props: {
 
 const CORNER_NAMES: Record<OverlayCorner, string> = { nw: 'top-left', ne: 'top-right', sw: 'bottom-left', se: 'bottom-right' };
 
-/**
- * Resize keeping the opposite corner where it was. The frame keeps 16:9, so the
- * larger of the two drag distances decides the size, and growth stops at the
- * viewport edge on the dragged side.
- */
+/** Resize both axes independently, keeping the opposite corner fixed. */
 export function resizeOverlayFromCorner(origin: OverlayState, corner: OverlayCorner, deltaX: number, deltaY: number): OverlayState {
   const right = corner.endsWith('e');
   const bottom = corner.startsWith('s');
-  if (origin.layout === 'phone') {
-    const maxWidth = right ? window.innerWidth - OVERLAY_MARGIN - origin.x : origin.x + origin.width - OVERLAY_MARGIN;
-    const maxHeight = bottom ? window.innerHeight - OVERLAY_MARGIN - origin.y : origin.y + origin.height - OVERLAY_MARGIN;
-    const sized = normalizePhoneOverlay({ ...origin, width: Math.min(maxWidth, origin.width + (right ? deltaX : -deltaX)), height: Math.min(maxHeight, origin.height + (bottom ? deltaY : -deltaY)) });
-    return normalizePhoneOverlay({ ...sized, x: right ? origin.x : origin.x + origin.width - sized.width, y: bottom ? origin.y : origin.y + origin.height - sized.height });
-  }
-  const dx = right ? deltaX : -deltaX;
-  const dy = bottom ? deltaY : -deltaY;
-  const deltaFrameWidth = Math.abs(dx) >= Math.abs(dy * OVERLAY_FRAME_ASPECT) ? dx : dy * OVERLAY_FRAME_ASPECT;
-  let requested = frameWidthFromOverlayWidth(origin.width) + deltaFrameWidth;
-  if (typeof window !== 'undefined') {
-    const availableWidth = right ? window.innerWidth - OVERLAY_MARGIN - origin.x : origin.x + origin.width - OVERLAY_MARGIN;
-    const availableHeight = bottom ? window.innerHeight - OVERLAY_MARGIN - origin.y : origin.y + origin.height - OVERLAY_MARGIN;
-    requested = Math.min(requested, Math.max(OVERLAY_MIN_FRAME_WIDTH, Math.min(frameWidthFromOverlayWidth(availableWidth), frameWidthFromOverlayHeight(availableHeight))));
-  }
-  const sized = normalizeOverlayFrameWidth({ ...origin, minimized: false }, requested);
-  // Re-clamp with the same frame width; deriving it again from the rounded height drifts by a pixel.
-  return normalizeOverlayFrameWidth({
+  const maxWidth = right ? window.innerWidth - OVERLAY_MARGIN - origin.x : origin.x + origin.width - OVERLAY_MARGIN;
+  const maxHeight = bottom ? window.innerHeight - OVERLAY_MARGIN - origin.y : origin.y + origin.height - OVERLAY_MARGIN;
+  const sized = normalizeOverlayState({
+    ...origin,
+    width: Math.min(maxWidth, origin.width + (right ? deltaX : -deltaX)),
+    height: Math.min(maxHeight, origin.height + (bottom ? deltaY : -deltaY))
+  });
+  return normalizeOverlayState({
     ...sized,
     x: right ? origin.x : origin.x + origin.width - sized.width,
     y: bottom ? origin.y : origin.y + origin.height - sized.height
-  }, frameWidthFromOverlayWidth(sized.width));
+  });
 }
 
 function selectedRuntimeBot(runtimeContext: RuntimeContextSelection): RuntimeContextBot | null {
@@ -387,61 +371,21 @@ function numberOr(value: unknown, fallback: number): number {
   return Number.isFinite(number) ? number : fallback;
 }
 
-function normalizeOverlayState(state: OverlayState): OverlayState {
-  if (state.layout === 'phone') return normalizePhoneOverlay(state);
-  const requestedFrameWidth = Math.max(
-    frameWidthFromOverlayWidth(state.width),
-    frameWidthFromOverlayHeight(state.height)
-  );
-  return normalizeOverlayFrameWidth(state, requestedFrameWidth);
-}
-
-function normalizeOverlayFrameWidth(state: OverlayState, requestedFrameWidth: number): OverlayState {
-  const maxWidth = typeof window === 'undefined'
-    ? DEFAULT_OVERLAY.width
-    : Math.max(OVERLAY_MIN_WIDTH, window.innerWidth - (OVERLAY_MARGIN * 2));
-  const maxHeight = typeof window === 'undefined'
-    ? DEFAULT_OVERLAY.height
-    : Math.max(OVERLAY_MIN_HEIGHT, window.innerHeight - (OVERLAY_MARGIN * 2));
-  const maxFrameWidth = Math.max(
-    OVERLAY_MIN_FRAME_WIDTH,
-    Math.min(frameWidthFromOverlayWidth(maxWidth), frameWidthFromOverlayHeight(maxHeight))
-  );
-  const frameWidth = clamp(Math.round(requestedFrameWidth), OVERLAY_MIN_FRAME_WIDTH, maxFrameWidth);
-  const width = frameWidth + OVERLAY_CHROME_WIDTH;
-  const height = Math.round(frameWidth / OVERLAY_FRAME_ASPECT) + OVERLAY_CHROME_HEIGHT;
-  const renderedHeight = state.minimized ? OVERLAY_MINIMIZED_HEIGHT : height;
-  const renderedWidth = state.minimized ? OVERLAY_MINIMIZED_WIDTH : width;
-  const maxX = typeof window === 'undefined' ? state.x : Math.max(OVERLAY_MARGIN, window.innerWidth - renderedWidth - OVERLAY_MARGIN);
-  const maxY = typeof window === 'undefined' ? state.y : Math.max(OVERLAY_MARGIN, window.innerHeight - renderedHeight - OVERLAY_MARGIN);
-  return {
-    x: clamp(Math.round(state.x), OVERLAY_MARGIN, maxX),
-    y: clamp(Math.round(state.y), OVERLAY_MARGIN, maxY),
-    width,
-    height,
-    minimized: state.minimized,
-    ...(state.layout ? { layout: state.layout } : {})
-  };
-}
-
-function normalizePhoneOverlay(state: OverlayState): OverlayState {
+export function normalizeOverlayState(state: OverlayState): OverlayState {
   const screenWidth = typeof window === 'undefined' ? 1280 : window.innerWidth;
   const screenHeight = typeof window === 'undefined' ? 900 : window.innerHeight;
-  const maxWidth = Math.max(0, Math.min(778, screenWidth - 16));
-  const maxHeight = Math.max(0, screenHeight - 16);
-  const width = clamp(Math.round(state.width), Math.min(358, maxWidth), maxWidth);
-  const height = clamp(Math.round(state.height), Math.min(400, maxHeight), maxHeight);
-  return { ...state, width, height,
-    x: clamp(Math.round(state.x), 8, Math.max(8, screenWidth - (state.minimized ? 320 : width) - 8)),
-    y: clamp(Math.round(state.y), 8, Math.max(8, screenHeight - (state.minimized ? 54 : height) - 8)) };
-}
-
-function frameWidthFromOverlayWidth(width: number): number {
-  return Math.max(0, width - OVERLAY_CHROME_WIDTH);
-}
-
-function frameWidthFromOverlayHeight(height: number): number {
-  return Math.max(0, (height - OVERLAY_CHROME_HEIGHT) * OVERLAY_FRAME_ASPECT);
+  const phone = state.layout === 'phone';
+  const maxWidth = Math.max(0, Math.min(phone ? 778 : 3860, screenWidth - OVERLAY_MARGIN * 2));
+  const maxHeight = Math.max(0, Math.min(2230, screenHeight - OVERLAY_MARGIN * 2));
+  const width = clamp(Math.round(state.width), Math.min(phone ? 358 : 658, maxWidth), maxWidth);
+  const height = clamp(Math.round(state.height), Math.min(phone ? 400 : 430, maxHeight), maxHeight);
+  const renderedWidth = state.minimized ? Math.min(OVERLAY_MINIMIZED_WIDTH, maxWidth) : width;
+  const renderedHeight = state.minimized ? OVERLAY_MINIMIZED_HEIGHT : height;
+  return {
+    ...state, width, height,
+    x: clamp(Math.round(state.x), OVERLAY_MARGIN, Math.max(OVERLAY_MARGIN, screenWidth - renderedWidth - OVERLAY_MARGIN)),
+    y: clamp(Math.round(state.y), OVERLAY_MARGIN, Math.max(OVERLAY_MARGIN, screenHeight - renderedHeight - OVERLAY_MARGIN))
+  };
 }
 
 function clamp(value: number, min: number, max: number): number {

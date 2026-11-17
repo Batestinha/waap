@@ -11,10 +11,24 @@ import (
 	"syscall"
 	"time"
 
+	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/store"
+
 	"whatsapp-bot-platform/src/platform/transport/whatsmeow/internal/daemon"
 )
 
 func main() {
+	// Set the process-wide payload before constructing any clients. The bundled
+	// protocol revision can expire independently of a WABP release.
+	versionCtx, cancelVersion := context.WithTimeout(context.Background(), 8*time.Second)
+	if err := refreshWAVersion(versionCtx, nil); err != nil {
+		// Upstream errors can contain an entire HTTP response; do not log it.
+		log.Printf("WhatsApp version lookup unavailable; using bundled version %s", store.GetWAVersion())
+	} else {
+		log.Printf("WhatsApp handshake version %s", store.GetWAVersion())
+	}
+	cancelVersion()
+
 	config := daemon.Config{
 		Addr:         envDefault("WABP_WHATSMEOW_ADDR", "127.0.0.1:32145"),
 		StoreDialect: envDefault("WABP_WHATSMEOW_STORE_DIALECT", "postgres"),
@@ -45,6 +59,18 @@ func main() {
 	if err := server.Shutdown(ctx); err != nil {
 		log.Printf("whatsmeow daemon shutdown failed: %v", err)
 	}
+}
+
+func refreshWAVersion(ctx context.Context, client *http.Client) error {
+	version, err := whatsmeow.GetLatestVersion(ctx, client)
+	if err != nil {
+		return err
+	}
+	if version == nil || version[2] == 0 {
+		return errors.New("invalid WhatsApp version")
+	}
+	store.SetWAVersion(*version)
+	return nil
 }
 
 func envDefault(key string, fallback string) string {

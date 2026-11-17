@@ -71,6 +71,20 @@ describe('mobile touch transport', () => {
 
 
 describe('ordered keyboard commands', () => {
+  it('bounds hover traffic without losing clicks or pressed-button movement', async () => {
+    let release!: () => void;
+    const send = vi.fn().mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; })).mockResolvedValue(undefined);
+    const failure = vi.fn(), queue = new RemoteCommands(send, failure);
+    queue.enqueue([{kind:'mouse',type:'move',buttons:0,x:0,y:0}]);
+    for (let x=1;x<=1000;x++) queue.enqueue([{kind:'mouse',type:'move',buttons:0,x,y:10}]);
+    queue.enqueue([{kind:'mouse',type:'down',buttons:1,x:1000,y:10}]);
+    for (const x of [1001,1002]) queue.enqueue([{kind:'mouse',type:'move',buttons:1,x,y:10}]);
+    queue.enqueue([{kind:'mouse',type:'up',buttons:0,x:1002,y:10}]);
+    expect(failure).not.toHaveBeenCalled(); release();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(6));
+    expect(send.mock.calls.map(call=>call[0].x)).toEqual([0,1000,1000,1001,1002,1002]);
+    expect(send.mock.calls.map(call=>call[0].type)).toEqual(['move','move','down','move','move','up']);
+  });
   it('bounds a stalled sender, reports overload, releases the key, and resumes explicitly', async () => {
     let release!: () => void;
     const held = new Promise<void>(resolve => { release = resolve; });
@@ -78,7 +92,7 @@ describe('ordered keyboard commands', () => {
     const onFailure = vi.fn();
     const queue = new RemoteCommands(send, onFailure);
     queue.enqueue([{kind:'key',type:'down',key:'Enter'}, {kind:'key',type:'up',key:'Enter'}]);
-    for (let i = 0; i < 1000; i++) queue.enqueue([{kind:'insertText',text:'a'}]);
+    for (let i = 0; i < 1000; i++) queue.enqueue([{kind:'key',type:'down',key:'ArrowLeft'}]);
     expect(send).toHaveBeenCalledTimes(1);
     expect(onFailure).toHaveBeenCalledTimes(1);
     release();
@@ -87,6 +101,26 @@ describe('ordered keyboard commands', () => {
     queue.resume(); queue.enqueue([{kind:'insertText',text:'retry'}]);
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(3));
     expect(send.mock.calls[2]?.[0]).toMatchObject({text:'retry'});
+  });
+
+  it('preserves fast typing and editing order while coalescing only adjacent text', async () => {
+    let release!: () => void;
+    const send = vi.fn().mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; })).mockResolvedValue(undefined);
+    const failure = vi.fn();
+    const queue = new RemoteCommands(send, failure);
+    queue.enqueue([{kind:'mouse',type:'down'}]);
+    const text = 'WABP viewer · café 🧪';
+    for (const char of text) queue.enqueue([{kind:'insertText',text:char}]);
+    queue.enqueue([{kind:'key',type:'down',key:'ArrowLeft'}, {kind:'key',type:'up',key:'ArrowLeft'}]);
+    queue.enqueue([{kind:'insertText',text:' edited'}]);
+    expect(failure).not.toHaveBeenCalled();
+    release();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(5));
+    expect(send.mock.calls.map(call => call[0])).toEqual([
+      {kind:'mouse',type:'down'}, {kind:'insertText',text},
+      {kind:'key',type:'down',key:'ArrowLeft'}, {kind:'key',type:'up',key:'ArrowLeft'},
+      {kind:'insertText',text:' edited'}
+    ]);
   });
 
   it('still releases a key when the down response fails', async () => {

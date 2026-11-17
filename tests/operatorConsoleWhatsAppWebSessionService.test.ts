@@ -80,6 +80,17 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     await service.shutdown();
   });
 
+  it('preserves the distinction between hover and a held mouse button', async () => {
+    const { service, cdp } = browserFixture();
+    await service.start({whatsAppSessionId:'session-a'});
+    await service.setControl({whatsAppSessionId:'session-a',viewerId:'desktop',mode:'interactive'});
+    for (const [button,buttons] of [['none',0],['left',1],['right',2]] as const) {
+      await service.dispatchInput({viewerId:'desktop',kind:'mouse',type:'move',x:30,y:40,button,buttons});
+      expect(cdp.send).toHaveBeenLastCalledWith('Input.dispatchMouseEvent',{type:'mouseMoved',x:30,y:40,button,buttons,clickCount:0});
+    }
+    await service.shutdown();
+  });
+
   it.each(['close', 'error'])('detaches a viewer and stream listeners on response %s', async (event) => {
     const { service } = browserFixture();
     await service.start({whatsAppSessionId:'session-a'});
@@ -154,8 +165,23 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     expect((await service.status()).compactLayout).toBe('active');
     await expect(service.dispatchInput({viewerId:'outsider',kind:'compactNav'})).resolves.toEqual({accepted:false});
     beacon(7, 'unavailable');
-    await vi.waitFor(() => expect(page.setViewport).toHaveBeenLastCalledWith({width:1280,height:2160,deviceScaleFactor:1}));
+    await vi.waitFor(() => expect(page.setViewport).toHaveBeenLastCalledWith({width:380,height:780,deviceScaleFactor:1}));
     expect((await service.status()).compactLayout).toBe('unavailable');
+    await service.shutdown();
+  });
+
+  it('keeps a minimized browser connected without letting it size the visible page', async () => {
+    const { service, page } = browserFixture();
+    await service.start({whatsAppSessionId:'session-a'}, 'manual', {width:380,height:780});
+    const viewers = (service as any).viewers;
+    viewers.set('page', {viewerId:'page',whatsAppSessionId:'session-a',surface:'page',viewport:{width:960,height:600},send:vi.fn()});
+    viewers.set('overlay', {viewerId:'overlay',whatsAppSessionId:'session-a',surface:'overlay',viewport:{width:1400,height:900},send:vi.fn()});
+    await service.setControl({viewerId:'overlay',whatsAppSessionId:'session-a',surface:'overlay',mode:'interactive'});
+    await service.dispatchInput({viewerId:'overlay',kind:'resize',visible:false});
+    expect(page.setViewport).toHaveBeenLastCalledWith({width:960,height:600,deviceScaleFactor:1});
+    expect(viewers.has('overlay')).toBe(true);
+    await service.dispatchInput({viewerId:'overlay',kind:'resize',visible:true});
+    expect(page.setViewport).toHaveBeenLastCalledWith({width:1400,height:900,deviceScaleFactor:1});
     await service.shutdown();
   });
 
@@ -172,7 +198,7 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     await service.start({whatsAppSessionId:'session-a'}, 'manual', {width:380,height:780});
     const send = vi.fn();
     (service as any).viewers.set('phone', {viewerId:'phone',whatsAppSessionId:'session-a',surface:'overlay',viewport:{width:380,height:780,layout:'phone'},send});
-    await service.dispatchInput({viewerId:'phone',kind:'resize',width:640,height:360,layout:'desktop'});
+    await service.dispatchInput({viewerId:'phone',kind:'resize',width:960,height:600,layout:'desktop'});
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith('status', expect.objectContaining({compactLayout:'desktop'})));
     send.mockClear();
     await service.dispatchInput({viewerId:'phone',kind:'resize',width:380,height:780,layout:'phone'});
@@ -459,7 +485,7 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     });
 
     await expect(service.dispatchInput({ viewerId: 'overlay-viewer', kind: 'resize', width: 640, height: 480 })).resolves.toEqual({ accepted: true });
-    expect(setViewport).toHaveBeenCalledWith({ width: 1280, height: 747, deviceScaleFactor: 1 });
+    expect(setViewport).toHaveBeenCalledWith({ width: 1200, height: 700, deviceScaleFactor: 1 });
 
     setViewport.mockClear();
     await expect(service.dispatchInput({ viewerId: 'overlay-viewer', kind: 'resize', width: 700, height: 500 })).resolves.toEqual({ accepted: true });
@@ -570,7 +596,7 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
       url: 'https://web.whatsapp.com/'
     });
     expect(internals.activeWhatsAppSessionId).toBe('session-a');
-    expect(setViewport).toHaveBeenCalledWith({ width: 1280, height: 800, deviceScaleFactor: 1 });
+    expect(setViewport).toHaveBeenCalledWith({ width: 1024, height: 640, deviceScaleFactor: 1 });
   });
 
   it('closes stale browser state before launching a different WhatsApp session', async () => {

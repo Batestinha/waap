@@ -612,6 +612,11 @@ export interface WhatsAppWebStatus {
   chatOpen?: boolean;
   backAvailable?: boolean;
   navAvailable?: boolean;
+  files?: {
+    chooser: { id: string; viewerId: string; multiple: boolean; accept: string } | null;
+    downloads: { id: string; viewerId: string; name: string; bytes: number; ready: boolean }[];
+    error: string | null;
+  };
 }
 
 export interface WhatsAppWebFrame {

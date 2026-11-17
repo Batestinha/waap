@@ -1,16 +1,17 @@
 import { z } from 'zod';
 import type { GroupCapabilities, TransportAdapter, TransportStatusSnapshot } from '../transport/transportTypes';
 import type { ChatOperation } from '../../../packages/plugin-sdk/src/operator-whatsapp';
-import { isTransportGroupNotFoundError } from '../transport/transportErrors';
+import { isTransportGroupNotFoundError, isTransportGroupNotMemberError } from '../transport/transportErrors';
 
-// A deactivated group can still have a local WhatsApp chat to clear or delete.
+// Discovered community children need not include this account as a member.
+// Absent/inaccessible groups can also retain local chats to clear or delete.
 // Keep those account-local controls while denying all group permissions.
 export async function operatorGroupCapabilities(transport: Pick<TransportAdapter, 'getGroupCapabilities'>, chatId: string): Promise<GroupCapabilities | null> {
   if (!chatId.endsWith('@g.us')) return null;
   try {
     return await transport.getGroupCapabilities(chatId);
   } catch (error) {
-    if (!isTransportGroupNotFoundError(error)) throw error;
+    if (!isTransportGroupNotFoundError(error) && !isTransportGroupNotMemberError(error)) throw error;
     return {
       botIsMember: false, botIsAdmin: false, botIsSuperAdmin: false,
       canSend: false, canChangeInfo: false, canAddMembers: false,

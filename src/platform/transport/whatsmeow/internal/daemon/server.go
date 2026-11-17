@@ -2921,6 +2921,8 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 		s.publish(rpc.Event{Type: "ready", BotWid: s.currentBotWid(), DisplayName: s.currentDisplayName(context.Background())})
 	case *events.Disconnected:
 		s.publish(rpc.Event{Type: "disconnected", Reason: "websocket disconnected"})
+	case *events.ClientOutdated:
+		s.publish(rpc.Event{Type: "disconnected", Reason: "WhatsApp rejected the client version (405); restart the runtime to refresh it"})
 	case *events.AppState:
 		s.noteFavoriteSticker(event.Index, event.GetStickerAction())
 	case *events.AppStateSyncComplete:
@@ -3351,6 +3353,10 @@ func (s *Server) groupInfoResponse(w http.ResponseWriter, r *http.Request) (*typ
 }
 
 func writeGroupInfoError(w http.ResponseWriter, err error) {
+	if errors.Is(err, whatsmeow.ErrNotInGroup) {
+		writeCodedError(w, http.StatusForbidden, "group_not_member", "This WhatsApp account is not a member of the group.")
+		return
+	}
 	if errors.Is(err, whatsmeow.ErrGroupNotFound) {
 		writeCodedError(w, http.StatusNotFound, "group_not_found", err.Error())
 		return

@@ -1,22 +1,23 @@
 import type { KeyboardEvent, MouseEvent, ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Alert, App, Button, Segmented, Spin, Tooltip, Typography } from 'antd';
+import { Alert, App, Button, Input, Modal, Segmented, Spin, Tooltip, Typography } from 'antd';
 import { ArrowLeft, Keyboard, Menu, Eye, Lock, MonitorOff, MousePointer2, TriangleAlert } from 'lucide-react';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { remotePoint } from './remoteInput';
 import { RemoteTouch } from './remoteTouch';
 import { RemoteCommands } from './remoteCommands';
+import { WhatsAppWebFileTransfer } from './WhatsAppWebFileTransfer';
 import { useWhatsAppWebBack } from './WhatsAppWebBackNavigation';
 import { StatusTag } from '../../components/StatusTag';
 import type { WhatsAppWebControlMode, WhatsAppWebFrame, WhatsAppWebStatus, WhatsAppWebSurface } from '../../types';
 
 const MODE_STORAGE_KEY = 'operator-console.whatsapp-web.mode';
-const RESIZE_EPSILON_PX = 8;
+const RESIZE_EPSILON_PX = 1;
 const VIEWPORT_LIMITS = {
-  minWidth: 320,
+  minWidth: 240,
   maxWidth: 3840,
-  minHeight: 240,
+  minHeight: 160,
   maxHeight: 2160
 };
 
@@ -45,7 +46,6 @@ export function RemoteWhatsAppWeb(props: {
   const viewerId = useMemo(() => `wa-web-${props.surface}-${props.whatsAppSessionId}-${randomId()}`, [props.surface, props.whatsAppSessionId]);
   const frameBoxRef = useRef<HTMLDivElement | null>(null);
   const keyboardBridgeRef = useRef<HTMLTextAreaElement | null>(null);
-  const mouseDownRef = useRef(false);
   const compositionRef = useRef(false);
   const ignoreMouseUntilRef = useRef(0);
   const touchRef = useRef<{ id: number; started: number; startX: number; startY: number; timer: number } | null>(null);
@@ -63,18 +63,23 @@ export function RemoteWhatsAppWeb(props: {
     { kind: 'key', type: 'down', key, code: key },
     { kind: 'key', type: 'up', key, code: key }
   ]);
-  const lastResizeRef = useRef<{ width: number; height: number; layout?: string } | null>(null);
+  const lastResizeRef = useRef<{ width: number; height: number; layout?: string; visible?: boolean } | null>(null);
   const layoutRef = useRef(props.layout ?? 'auto');
   layoutRef.current = props.layout ?? 'auto';
   const scheduleResizeRef = useRef<(() => void) | null>(null);
   const [status, setStatus] = useState<WhatsAppWebStatus | null>(null);
   const [frame, setFrame] = useState<WhatsAppWebFrame | null>(null);
   const pausedRef = useRef(Boolean(props.paused));
+  pausedRef.current = Boolean(props.paused);
   const pendingFrameRef = useRef<WhatsAppWebFrame | null>(null);
   const [streamError, setStreamError] = useState('');
   const [mode, setModeState] = useState<WhatsAppWebControlMode>(() => readMode(props.defaultMode));
   const controlledHere = status?.controllerViewerId === viewerId;
   const canSendInput = !props.paused && mode === 'interactive' && controlledHere && status?.running === true;
+  const canCopyRef = useRef(false);
+  canCopyRef.current = canSendInput;
+  const [copyText, setCopyText] = useState('');
+  useEffect(() => { if (!canSendInput) setCopyText(''); }, [canSendInput]);
 
   const backAvailable = status?.backAvailable ?? status?.chatOpen ?? false;
   useWhatsAppWebBack(viewerId, canSendInput && status?.compactLayout === 'active' && backAvailable, () => sendInput({ kind: 'compactBack' }));
@@ -102,10 +107,17 @@ export function RemoteWhatsAppWeb(props: {
       whatsAppSessionId: props.whatsAppSessionId,
       surface: props.surface,
       layout: props.layout ?? 'auto',
+      visible: !props.paused,
       width: initialSize?.width,
       height: initialSize?.height
     }));
     source.addEventListener('status', (event) => updateStatus(JSON.parse((event as MessageEvent).data) as WhatsAppWebStatus));
+    source.addEventListener('clipboard', (event) => {
+      const copy = JSON.parse((event as MessageEvent).data) as { text: string; at: number };
+      if (!canCopyRef.current || typeof copy.text !== 'string' || copy.text.length > 65536 || Date.now() - copy.at > 5000) return;
+      if (!navigator.clipboard?.writeText) { setCopyText(copy.text); return; }
+      void navigator.clipboard.writeText(copy.text).catch(() => { if (canCopyRef.current) setCopyText(copy.text); });
+    });
     source.addEventListener('frame', (event) => {
       const next = JSON.parse((event as MessageEvent).data) as WhatsAppWebFrame;
       if (pausedRef.current) {
@@ -137,7 +149,7 @@ export function RemoteWhatsAppWeb(props: {
     let animationFrame = 0;
     let disposed = false;
     let inFlight = false;
-    let pending: { width: number; height: number; layout: string } | null = null;
+    let pending: { width: number; height: number; layout: string; visible: boolean } | null = null;
     const flush = () => {
       if (disposed || inFlight || !pending) return;
       const size = pending;
@@ -150,13 +162,14 @@ export function RemoteWhatsAppWeb(props: {
     };
     const sendResize = () => {
       animationFrame = 0;
-      const nextSize = viewportSizeFromElement(element);
+      const nextSize = viewportSizeFromElement(element) ?? lastResizeRef.current;
       if (!nextSize) return;
-      if (lastResizeRef.current?.layout === layoutRef.current && !viewportSizeChanged(lastResizeRef.current, nextSize)) {
+      const visible = !pausedRef.current;
+      if (lastResizeRef.current?.layout === layoutRef.current && lastResizeRef.current?.visible === visible && !viewportSizeChanged(lastResizeRef.current, nextSize)) {
         pending = null;
         return;
       }
-      pending = { ...nextSize, layout: layoutRef.current };
+      pending = { ...nextSize, layout: layoutRef.current, visible };
       flush();
     };
     const scheduleResize = () => {
@@ -182,10 +195,10 @@ export function RemoteWhatsAppWeb(props: {
     };
   }, [viewerId]);
 
-  useEffect(() => { scheduleResizeRef.current?.(); }, [props.layout]);
+  useEffect(() => { scheduleResizeRef.current?.(); }, [props.layout, props.paused]);
 
   useEffect(() => {
-    if (mode === 'interactive') {
+    if (mode === 'interactive' && !props.paused) {
       void api<WhatsAppWebStatus>('/api/v1/whatsapp-web/control', {
         method: 'POST',
         bodyJson: { viewerId, whatsAppSessionId: props.whatsAppSessionId, surface: props.surface, mode }
@@ -197,9 +210,9 @@ export function RemoteWhatsAppWeb(props: {
     }
     void api<WhatsAppWebStatus>('/api/v1/whatsapp-web/control', {
       method: 'POST',
-      bodyJson: { viewerId, whatsAppSessionId: props.whatsAppSessionId, surface: props.surface, mode }
+      bodyJson: { viewerId, whatsAppSessionId: props.whatsAppSessionId, surface: props.surface, mode: props.paused ? 'view_only' : mode }
     }).then(updateStatus).catch(() => undefined);
-  }, [message, mode, props.surface, props.whatsAppSessionId, updateStatus, viewerId]);
+  }, [message, mode, props.paused, props.surface, props.whatsAppSessionId, updateStatus, viewerId]);
 
   useEffect(() => {
     pausedRef.current = Boolean(props.paused);
@@ -283,6 +296,7 @@ export function RemoteWhatsAppWeb(props: {
         ]}
       />
       {canSendInput ? <Tooltip title="Show keyboard"><Button type="text" size="small" icon={<Keyboard size={16} />} aria-label="Show WhatsApp keyboard" onClick={() => focusKeyboardBridge(keyboardBridgeRef.current)} /></Tooltip> : null}
+      <WhatsAppWebFileTransfer files={status?.files} viewerId={viewerId} enabled={canSendInput} />
       {controlledElsewhere ? (
         props.compact
           ? <Tooltip title={`Controlled by ${status?.interactiveSurface ?? 'another surface'}`}><span className="whatsapp-web-control-elsewhere" role="status" aria-label={`Controlled by ${status?.interactiveSurface ?? 'another surface'}`}><TriangleAlert size={14} /></span></Tooltip>
@@ -294,6 +308,11 @@ export function RemoteWhatsAppWeb(props: {
 
   return (
     <div className={`whatsapp-web-remote layout-${props.layout ?? 'auto'} ${props.compact ? 'compact' : ''}`}>
+      <Modal title="Copy from WhatsApp" open={Boolean(copyText)} onCancel={() => setCopyText('')} footer={null}>
+        <Typography.Paragraph>Select and copy this text, or use the Copy button.</Typography.Paragraph>
+        <Input.TextArea aria-label="Text copied from WhatsApp" readOnly value={copyText} autoSize={{ minRows: 2, maxRows: 8 }} />
+        <Button onClick={() => { void navigator.clipboard?.writeText(copyText).then(() => setCopyText('')).catch(error => message.error(errorMessage(error))); }}>Copy</Button>
+      </Modal>
       {inlineToolbar ? (
         <div className="whatsapp-web-toolbar">
           <div className="whatsapp-web-toolbar-main">
@@ -354,7 +373,6 @@ export function RemoteWhatsAppWeb(props: {
         }}
         onMouseDown={(event) => {
           if (!canSendInput || Date.now() < ignoreMouseUntilRef.current) return;
-          mouseDownRef.current = true;
           focusKeyboardBridge(keyboardBridgeRef.current);
           event.preventDefault();
           event.stopPropagation();
@@ -362,13 +380,12 @@ export function RemoteWhatsAppWeb(props: {
         }}
         onMouseUp={(event) => {
           if (!canSendInput || Date.now() < ignoreMouseUntilRef.current) return;
-          mouseDownRef.current = false;
           event.preventDefault();
           event.stopPropagation();
           void postMouse(sendInput, event, 'up');
         }}
         onMouseMove={(event) => {
-          if (!canSendInput || !mouseDownRef.current || Date.now() < ignoreMouseUntilRef.current) return;
+          if (!canSendInput || Date.now() < ignoreMouseUntilRef.current) return;
           event.preventDefault();
           event.stopPropagation();
           void postMouse(sendInput, event, 'move');
@@ -450,7 +467,6 @@ export function RemoteWhatsAppWeb(props: {
             <span>{status?.state === 'stopped' ? 'WhatsApp Web is stopped' : status?.state === 'failed' ? 'WhatsApp Web failed to start' : status?.starting ? 'Starting WhatsApp Web' : 'Waiting for WhatsApp Web frame'}</span>
           </div>
         )}
-        {canSendInput ? <span className="whatsapp-web-capture-chip"><MousePointer2 size={12} />Input captured</span> : null}
       </div>
     </div>
   );
@@ -475,13 +491,14 @@ function randomId(): string {
 }
 
 function viewportSizeFromElement(element: HTMLElement | null): { width: number; height: number } | null {
-  const rect = element?.getBoundingClientRect();
-  if (!rect || rect.width <= 0 || rect.height <= 0) {
+  // client dimensions exclude borders and entry-animation transforms. The
+  // image fills precisely this box; intrinsic JPEG size must not size the box.
+  if (!element || element.clientWidth <= 0 || element.clientHeight <= 0) {
     return null;
   }
   return {
-    width: clamp(Math.round(rect.width), VIEWPORT_LIMITS.minWidth, VIEWPORT_LIMITS.maxWidth),
-    height: clamp(Math.round(rect.height), VIEWPORT_LIMITS.minHeight, VIEWPORT_LIMITS.maxHeight)
+    width: clamp(element.clientWidth, VIEWPORT_LIMITS.minWidth, VIEWPORT_LIMITS.maxWidth),
+    height: clamp(element.clientHeight, VIEWPORT_LIMITS.minHeight, VIEWPORT_LIMITS.maxHeight)
   };
 }
 
@@ -526,7 +543,8 @@ function postMouse(send: (command: Record<string, unknown>) => void, event: Mous
       type,
       x: point.x,
       y: point.y,
-      button: mouseButton(event.button),
+      button: type === 'move' && event.buttons === 0 ? 'none' : mouseButton(event.button),
+      buttons: event.buttons,
       clickCount: type === 'move' ? 0 : clamp(event.detail || 1, 1, 3)
   });
 }

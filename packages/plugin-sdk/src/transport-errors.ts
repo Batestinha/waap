@@ -214,7 +214,8 @@ export type TransportDeliveryErrorCode =
   | 'delivery_rejected'
   | 'http_client_rejected'
   | 'delivery_unknown'
-  | 'group_not_found';
+  | 'group_not_found'
+  | 'group_not_member';
 
 export class TransportDeliveryError extends Error {
   static [Symbol.hasInstance](value: unknown): boolean { return hasPortableErrorKind(value, 'TransportDeliveryError'); }
@@ -264,6 +265,20 @@ export class TransportGroupNotFoundError extends TransportDeliveryError {
     markPortableError(this, 'TransportGroupNotFoundError');
     this.name = 'TransportGroupNotFoundError';
   }
+}
+
+export class TransportGroupNotMemberError extends TransportDeliveryError {
+  static [Symbol.hasInstance](value: unknown): boolean { return hasPortableErrorKind(value, 'TransportGroupNotMemberError'); }
+
+  constructor(message = 'This WhatsApp account is not a member of the group.') {
+    super(message, 'not_sent', 'group_not_member');
+    markPortableError(this, 'TransportGroupNotMemberError');
+    this.name = 'TransportGroupNotMemberError';
+  }
+}
+
+export function isTransportGroupNotMemberError(error: unknown): error is TransportGroupNotMemberError {
+  return error instanceof TransportGroupNotMemberError;
 }
 
 export interface TransportFileTooLargeDetails {

@@ -10,6 +10,7 @@ import {
   isPrivateAddressUnavailableTransportError,
   TransportDeliveryError,
   TransportGroupNotFoundError,
+  TransportGroupNotMemberError,
   TransportProviderUnavailableError,
   TransportRateLimitError
 } from '../../src/platform/transport/transportErrors';
@@ -49,6 +50,18 @@ const REQUIRED_CREATOR_PROVIDER_OBSERVATION = {
 } as const;
 
 describe('WhatsmeowRpcAdapter', () => {
+  it('uses the membership error code without interpreting arbitrary forbidden responses', async () => {
+    for (const code of ['group_not_member', undefined]) {
+      const fetchImpl = vi.fn<typeof fetch>(async () => new Response(
+        JSON.stringify({ code, message: 'forbidden' }), { status: 403 }
+      ));
+      const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+      const failure = await adapter.getGroupCapabilities('fixture@g.us').catch(error => error);
+      expect(failure).toBeInstanceOf(Error);
+      expect(failure instanceof TransportGroupNotMemberError).toBe(code === 'group_not_member');
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    }
+  });
   it('deletes a conversation through the native app-state RPC', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });

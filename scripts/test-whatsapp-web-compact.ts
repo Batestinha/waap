@@ -83,6 +83,20 @@ async function main(): Promise<void> {
     assert.ok(nestedDialog.x>=8 && nestedDialog.x+nestedDialog.width<=372 && nestedDialog.y>=0 && nestedDialog.y+nestedDialog.height<=780,'true nested modal still fits the viewport');
     await page.click('#continue');
     await page.waitForFunction(() => !document.querySelector('.modal-host'));
+    // Native WhatsApp portals its emoji reaction menu beside the message menu.
+    // Its role=dialog does not make it a full-screen modal or backdrop.
+    await page.evaluate(() => {
+      const portal = document.createElement('div');
+      portal.id = 'message-menu-fixture';
+      portal.style.cssText = 'position:fixed;left:150px;top:300px;z-index:200';
+      portal.innerHTML = '<div role="menu"><button id="fixture-reply" onclick="this.dataset.clicked=\'yes\'">Reply</button></div><div style="position:absolute;top:-50px;left:0"><div><div role="dialog"><div role="menu"><button>Reaction</button></div></div></div></div>';
+      document.body.append(portal);
+    });
+    await new Promise(resolve => setTimeout(resolve, 200));
+    assert.equal(await page.$eval('#message-menu-fixture [role="dialog"]', n => n.hasAttribute('data-wabp-part')), false, 'reaction menu keeps its native anchored layout');
+    await page.click('#fixture-reply');
+    assert.equal(await page.$eval('#fixture-reply', n => (n as HTMLElement).dataset.clicked), 'yes', 'reaction popup must not cover the message menu');
+    await page.$eval('#message-menu-fixture', n => n.remove());
     await page.type('textarea','Synthetic café test');
     assert.equal(await page.$eval('textarea', element => (element as HTMLTextAreaElement).value),'Synthetic café test');
     await page.click('#info');
@@ -91,9 +105,81 @@ async function main(): Promise<void> {
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.querySelector('[data-wabp-part="drawer"]'));
     assert.ok(await page.$('#main'));
+    // Settings/navigation uses an additional desktop column behind several
+    // animation wrappers; expanding only the outer pane leaves a 170px strip.
+    await page.evaluate(() => {
+      const drawer = document.querySelector('.drawer')!;
+      drawer.innerHTML = '<div style="position:absolute;left:64px;width:45%;height:100%;border-left:1px solid"><div style="position:relative;height:0"><span style="display:block;position:absolute;width:100%;height:780px"><div style="position:absolute;inset:0;display:flex;flex-direction:column;background:#111b21"><header><h1>Settings</h1></header><div id="settings-scroll" style="flex:1;min-height:0;overflow:auto"><p>Settings stay legible at the native font size.</p><div style="height:800px"></div><button id="settings-action" style="width:100%" onclick="this.dataset.clicked=\'yes\'">Notifications</button></div></div></span></div></div>';
+    });
+    await page.waitForSelector('[data-wabp-part="drawer-frame"]');
+    for (const viewport of [{width:380,height:780}, {width:338,height:288}]) {
+      await page.setViewport({...viewport,deviceScaleFactor:2});
+      const body = await bounds('#settings-scroll');
+      assert.ok(body.width >= viewport.width-2 && body.x <= 1, 'nested settings column fills the compact window');
+      assert.ok(body.y + body.height <= viewport.height, 'settings scroll area fits short windows');
+      await page.click('#settings-action');
+      assert.equal(await page.$eval('#settings-action', n => (n as HTMLElement).dataset.clicked), 'yes', 'off-screen settings remain reachable by native scrolling');
+      assert.equal(await page.$eval('#settings-action', n => getComputedStyle(n).fontSize), '16px');
+    }
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('[data-wabp-part="drawer-frame"]'));
+    await page.evaluate(() => {
+      const drawer = document.querySelector('.drawer')!;
+      document.querySelector('#layout')!.insertBefore(drawer, document.querySelector('.side'));
+      drawer.innerHTML = '<div style="position:absolute;left:64px;width:45%;height:100%;background:#111b21"><header><h1>Calls</h1></header><div id="side"><div id="pane-side"><button id="new-call">New call</button></div></div></div>';
+    });
+    await page.waitForSelector('.drawer [data-wabp-part="drawer-frame"]');
+    assert.equal(await page.$eval('.side', n => n.getAttribute('data-wabp-part')), 'side', 'Calls duplicate IDs do not replace the chat anchor');
+    assert.deepEqual(await bounds('.drawer [data-wabp-part="drawer-frame"]'),{x:0,y:0,width:338,height:288,visible:'visible'});
+    await page.click('#new-call');
+    await page.evaluate(() => {
+      const inspector = document.createElement('div'); inspector.id='right-inspector'; inspector.tabIndex=-1;
+      inspector.innerHTML='<header>Group info</header><button>Inspector action</button>';
+      inspector.style.background='#111b21'; document.querySelector('#layout')!.append(inspector); inspector.focus();
+    });
+    await page.waitForSelector('#right-inspector[data-wabp-drawer-top]');
+    await page.$eval('.drawer', n => { (n as HTMLElement).tabIndex=-1; (n as HTMLElement).focus(); });
+    await page.waitForSelector('.drawer[data-wabp-drawer-top]');
+    await page.$eval('#new-call', n => { n.addEventListener('click', () => (n as HTMLElement).dataset.clicked='yes'); });
+    await page.click('#new-call');
+    assert.equal(await page.$eval('#new-call', n => (n as HTMLElement).dataset.clicked), 'yes', 'new left drawer is actionable above an existing right inspector');
+    await page.$eval('#right-inspector', n => n.remove());
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('[data-wabp-part="drawer-frame"]'));
+    await page.evaluate(() => {
+      const modal = document.createElement('div');
+      modal.id = 'media-fixture'; modal.setAttribute('role','dialog'); modal.setAttribute('aria-modal','true');
+      modal.innerHTML = '<div data-testid="media-hub-modal"><div data-testid="popup-contents"><div style="display:flex;height:64px;width:600px"><div style="width:150px">Media from all chats</div><div style="width:100%"><div role="tablist" style="display:flex"><button role="tab">Media</button><button role="tab">Docs</button><button role="tab">Links</button></div></div><div style="display:flex"><button>Search</button><button>Close</button></div></div></div></div>';
+      document.body.append(modal);
+    });
+    await page.waitForSelector('#media-fixture[data-wabp-part="dialog"]');
+    for (const tab of await page.$$('#media-fixture [role="tab"]')) {
+      const rect = await tab.boundingBox();
+      assert.ok(rect && rect.x >= 0 && rect.x + rect.width <= 338, 'Media tabs stay within the compact dialog');
+      assert.equal(await tab.evaluate(n => getComputedStyle(n).whiteSpace), 'nowrap', 'Media labels remain whole words');
+      await tab.click();
+    }
+    await page.$eval('#media-fixture', n => {
+      const row = document.createElement('div'); row.style.cssText='display:flex;width:100%';
+      row.innerHTML='<label for="poll-switch" style="width:100%">Allow multiple answers</label><div style="position:relative;min-width:40px;height:24px"><input id="poll-switch" type="checkbox" role="switch" style="position:absolute;inset:0;width:100%;height:100%;margin:0"></div>';
+      n.append(row);
+    });
+    assert.equal((await bounds('#poll-switch')).width, 40, 'native switch track and hit target do not collapse');
+    await page.click('#poll-switch');
+    assert.equal(await page.$eval('#poll-switch', n => (n as HTMLInputElement).checked), true);
+    await page.$eval('#media-fixture', n => n.remove());
     if (evidence) await page.screenshot({path:path.join(evidence,'compact-chat.png')});
     await page.setViewport({width:740,height:360,deviceScaleFactor:2});
     assert.deepEqual(await bounds('[data-wabp-part="main"]'),{x:0,y:0,width:740,height:360,visible:'visible'});
+    for (const viewport of [{width:338,height:288}, {width:1280,height:318}]) {
+      await page.setViewport({...viewport,deviceScaleFactor:1});
+      const main = await bounds('#main'), composer = await bounds('textarea');
+      assert.equal(main.height,viewport.height,'native minimum height does not hide the composer in short viewers');
+      assert.ok(composer.y >= 0 && composer.y + composer.height <= viewport.height,'composer remains visible in short portrait and wide windows');
+      await page.click('textarea');
+      await page.type('textarea',' short');
+      assert.ok((await page.$eval('textarea', element => (element as HTMLTextAreaElement).value)).endsWith(' short'));
+    }
     await page.setViewport({width:1280,height:900,deviceScaleFactor:1});
     assert.equal((await bounds('#rail')).visible,'visible');
     assert.equal((await bounds('.side')).width,512,'desktop layout retains its own column sizes');
