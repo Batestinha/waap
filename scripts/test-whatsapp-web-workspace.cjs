@@ -30,6 +30,28 @@ if (out)
             await page.setViewport({ width, height, deviceScaleFactor: 2, ...(!firefox ? { isMobile: width < 768, hasTouch: width < 768 } : {}) });
             await page.goto('http://127.0.0.1:18764/platform/whatsapp-accounts-providers?account=fixture&tab=web', { waitUntil: 'networkidle0' });
             await page.waitForSelector('.whatsapp-web-section');
+            if (!firefox && width < 768) {
+                // Touch navigation must not leave a tooltip floating over the
+                // page after its source drawer has closed.
+                for (const [opener, shortcut] of [
+                    ['[aria-label="Toggle navigation"]', '.operator-account-context-settings'],
+                    ['[aria-label="Open accounts"]', '.operator-account-settings']
+                ]) {
+                    await page.tap(opener);
+                    await page.waitForFunction(() => [...document.querySelectorAll('.ant-drawer-open .ant-drawer-content-wrapper')].some(n => n.getBoundingClientRect().x >= -0.1));
+                    await page.tap('.operator-mobile-nav ' + shortcut);
+                    await page.waitForSelector('.ant-drawer-mask', { hidden: true });
+                    await page.waitForFunction(() => !document.querySelector('.whatsapp-web-workspace'));
+                    const layout = await page.evaluate(() => ({
+                        header: document.querySelector('.operator-header').getBoundingClientRect().height,
+                        tooltips: [...document.querySelectorAll('[role="tooltip"]')].filter(n => n.getBoundingClientRect().height && getComputedStyle(n).visibility !== 'hidden').length
+                    }));
+                    assert.equal(layout.tooltips, 0, 'closed touch drawer leaves no tooltip');
+                    assert.ok(layout.header <= 88, 'mobile Connections header stays compact');
+                }
+                await page.locator('.m-panel-tabs [aria-label="WhatsApp Web"]').click();
+                await page.waitForSelector('.whatsapp-web-section');
+            }
             assert.equal(await page.$('.whatsapp-web-overlay-button'), null, 'no duplicate launcher on the dedicated tab');
             await page.evaluate(() => [...document.querySelectorAll('button')].find(n => n.textContent === 'Open WhatsApp Web').click());
             await page.waitForSelector('.whatsapp-web-frame');

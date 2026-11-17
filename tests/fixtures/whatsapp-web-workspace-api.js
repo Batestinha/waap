@@ -36,6 +36,8 @@ window.fetch = async (url, opts) => {
         return new Response(JSON.stringify({ accounts: [{ whatsAppAccountId: 'fixture', displayName: 'Example account', phoneNumber: '000000000', wid: 'fixture', formattedPhoneNumber: '+000 000 000', sessionIds: ['fixture'], providerLinks: [] }], runtimes: [{runtimeBindingId:'fixture',whatsAppAccountId:'fixture',whatsAppSessionId:'fixture',whatsAppSessionState:'READY',whatsAppSessionWid:'fixture',whatsAppSessionLastReadyAt:null,settings:{waPrimaryTransportProvider:'whatsmeow'},bot:{running:true}}], sessions: [], transportProviders: [], launcher: {} }), { status: 200 });
     if (path.includes('/notifications'))
         return new Response(JSON.stringify({ unread: 0, active: 0, actionable: 0, notifications: [] }), { status: 200 });
+    if (path === '/api/v1/container-runtime')
+        return new Response(JSON.stringify({ accounts: [], lifecycleActionsAvailable: false }), { status: 200 });
     return remoteFetch(url, opts);
 };
 const previousFetch = window.fetch;

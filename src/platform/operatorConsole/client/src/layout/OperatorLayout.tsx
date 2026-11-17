@@ -2,7 +2,7 @@ import { authCopy } from '../api/browser-auth';
 import { WabpMark } from '../components/WabpMark';
 import type { ReactElement, ReactNode } from 'react';
 import { useState } from 'react';
-import { Button, Divider, Drawer, Grid, Layout, Menu, Space, Tooltip, Typography } from 'antd';
+import { Button, Divider, Drawer, Grid, Layout, Menu, Space, Typography } from 'antd';
 import { ArrowLeft, Home, LogOut, Menu as MenuIcon } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { OperatorConsoleManifest, OperatorConsolePageDescriptor, RuntimeContextSelection } from '../types';
@@ -56,7 +56,7 @@ export function OperatorLayout(props: {
     return { key: group.id, icon: navIcon(group.icon), label: group.label, onClick: () => navigateToPage(target) };
   }) : visiblePages.map(page => ({ key: page.id, label: page.navLabel, onClick: () => navigateToPage(page) }));
   const connect = () => { setMobileNav(null); setConnectOpen(true); };
-  const accountRail = (collapsed: boolean) => <AccountsRail collapsed={collapsed}
+  const accountRail = (collapsed: boolean) => <AccountsRail collapsed={collapsed} showTooltips={!isMobile}
     onCollapse={isMobile ? undefined : () => setAccountsCollapsed(value => !value)} onConnect={connect}
     onSelected={settings => setMobileNav(isMobile && !settings ? 'sections' : null)} />;
   const sections = <>
@@ -64,10 +64,9 @@ export function OperatorLayout(props: {
     <div className="operator-account-context">
       {selected ? <AccountAvatar name={selected.displayLabel} src={selected.profilePictureUrl} size={32} /> : null}
       {(!sectionsCollapsed || isMobile) ? <div><Typography.Text strong>{selected?.displayLabel ?? 'Accounts'}</Typography.Text><Typography.Text type="secondary">{selected ? 'Account workspace' : 'Choose an account'}</Typography.Text></div> : null}
-      {isMobile && selected ? <Tooltip title={`${accounts.settingsPage?.accountNavigation?.settingsLabel ?? 'Account connections'} for ${selected.displayLabel}`}>
-        <Button className="operator-account-context-settings" type="text" icon={navIcon(accounts.settingsPage?.accountNavigation?.icon)}
+      {isMobile && selected ? <Button className="operator-account-context-settings" type="text" icon={navIcon(accounts.settingsPage?.accountNavigation?.icon)}
           aria-label={`Account connections for ${selected.displayLabel}`} onClick={() => { accounts.selectAccount(selected, true); setMobileNav(null); }} />
-      </Tooltip> : null}
+      : null}
     </div>
     <Menu className="operator-nav-menu" theme="dark" mode="inline" inlineCollapsed={!isMobile && sectionsCollapsed}
       selectedKeys={activePage?.accountNavigation ? [] : [activePage?.workspace?.id ?? activePageId]} items={menuItems} />
@@ -81,7 +80,7 @@ export function OperatorLayout(props: {
       <Sider width={196} collapsedWidth={64} collapsed={sectionsCollapsed} className="operator-sider operator-sections-sider">{sections}</Sider>
     </> : null}
     <Drawer className="operator-mobile-nav" placement="left" title={mobileNav === 'accounts' ? 'Accounts' : selected?.displayLabel ?? 'Account navigation'} open={mobileNav !== null}
-      onClose={() => setMobileNav(null)} width="min(360px, 100vw)" styles={{ body: { padding: 0 } }}>
+      onClose={() => setMobileNav(null)} width="min(360px, 100vw)" styles={{ body: { padding: 0 } }} destroyOnClose>
       {mobileNav === 'accounts' ? accountRail(false) : sections}
     </Drawer>
     <Drawer title={accounts.settingsPage?.accountNavigation?.connectLabel ?? 'Connect account'} placement="left" open={connectOpen} onClose={() => setConnectOpen(false)} width={isMobile ? 'min(480px, 100vw)' : 480} destroyOnClose>
