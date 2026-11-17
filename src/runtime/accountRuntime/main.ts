@@ -1438,6 +1438,10 @@ async function main(): Promise<void> {
       }
       currentBotWid = normalizedBotWid;
       currentBotIdentityId = (await identityAddresses.resolveStableIdentity(normalizedBotWid)).identityId;
+      if (runtimeTransport.downloadProfilePicture) {
+        void chatArchive.refreshAccountProfilePicture(normalizedBotWid, wid => runtimeTransport.downloadProfilePicture!(wid))
+          .catch(error => logger.debug({ error: describeRuntimeError(error) }, 'Account profile picture refresh unavailable'));
+      }
       runtimeStatus.whatsappReady = true;
       runtimeStatus.state = 'ready';
       runtimeStatus.botWid = normalizedBotWid;

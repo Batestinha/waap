@@ -318,6 +318,7 @@ export interface WhatsAppProviderLinkSummary {
 
 export interface WhatsAppAccountSummary {
   whatsAppAccountId: string;
+  profilePictureUrl?: string | null;
   displayName: string | null;
   phoneNumber: string | null;
   formattedPhoneNumber: string | null;

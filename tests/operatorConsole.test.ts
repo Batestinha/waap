@@ -316,7 +316,9 @@ describe('operator console', () => {
       expect.objectContaining({ id: 'official.community-permanent-member-tag.applyScope' })
     ]));
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'whatsapp-accounts-providers')).toMatchObject({
-      title: 'Accounts',
+      title: 'Account settings',
+      navHidden: true,
+      accountNavigation: { label: 'Accounts', connectLabel: 'Connect account' },
       apiPath: '/api/v1/accounts',
       renderer: 'whatsAppAccountsProviders',
       rendererOptions: { mode: 'sessions' },
@@ -2018,13 +2020,13 @@ describe('operator console', () => {
     const css = operatorClientStyles();
 
     expect(app).toContain('WhatsAppAccountsProvidersPage');
-    expect(app).toContain("usePageData<LauncherState>('/api/v1/accounts'");
+    expect(app).toContain('useOptionalPageData<LauncherState>(settingsPage?.apiPath');
     expect(app).toContain('/api/v1/whatsapp-sessions/link');
     expect(app).toContain('/pairing-code');
     expect(app).toContain("method: 'DELETE'");
-    expect(app).toContain('Link a phone');
+    expect(app).toContain('Connect account');
     expect(app).toContain('function AccountDetail');
-    expect(app).toContain('WhatsApp accounts');
+    expect(app).toContain('aria-label="WhatsApp accounts"');
     expect(app).toContain('whatsAppAccountGroups');
     expect(app).toContain('visibleWhatsAppAccount');
     expect(app).toContain('selectActiveLinkSession');
@@ -2045,7 +2047,8 @@ describe('operator console', () => {
     expect(app).not.toContain('/api/v1/whatsapp-accounts\', {');
     expect(app).not.toContain('Create runtime');
     expect(app).not.toContain('/api/v1/runtimes/templates');
-    expect(app).toContain('SplitWorkspace');
+    expect(app).toContain('account-settings-workspace');
+    expect(app).not.toContain('SplitWorkspace');
     expect(app).toContain('DetailHeader');
     expect(app).toContain('function SessionWorkspace');
     expect(app).not.toContain('function WhatsAppAccountDrawer');
@@ -3859,15 +3862,16 @@ describe('operator console', () => {
     expect(css).toContain('.login-card');
   });
 
-  it('uses Runtime/WhatsApp/Bot navigation and omits page-title remote badges', () => {
+  it('uses account and section navigation and omits page-title remote badges', () => {
     const layout = readFileSync(path.resolve('src/platform/operatorConsole/client/src/layout/OperatorLayout.tsx'), 'utf8');
     const topContextBar = readFileSync(path.resolve('src/platform/operatorConsole/client/src/layout/TopContextBar.tsx'), 'utf8');
     const paths = readFileSync(path.resolve('src/platform/operatorConsole/client/src/app/paths.ts'), 'utf8');
     const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
 
-    expect(layout).toContain('navigationItems(props.pages, props.runtimeContext, navigateToPage)');
+    expect(layout).toContain('<AccountsRail');
+    expect(layout).not.toContain('RuntimeContextControls');
     expect(layout).toContain('page.workspace');
-    expect(layout).toContain('navSeparatorLabel(');
+    expect(layout).toContain('props.pages.filter(page => !page.navHidden)');
     expect(layout).toContain('operator-local-nav');
     expect(layout).not.toContain('page?.navGroup ? navGroupKey(page.navGroup.id) : undefined');
     expect(layout).not.toContain('page?.navGroup && page.navSection ? navSectionKey(page.navGroup.id, page.navSection.id, page.navParentId) : undefined');
@@ -6363,7 +6367,8 @@ function operatorClientSource(): string {
 }
 
 function whatsAppAccountsPageSource(): string {
-  return readFileSync(path.resolve('src/platform/operatorConsole/client/src/pages/sessions/WhatsAppAccountsPage.tsx'), 'utf8');
+  return ['pages/sessions/WhatsAppAccountsPage.tsx', 'pages/sessions/accountModel.ts', 'app/AccountContext.tsx', 'layout/AccountsRail.tsx']
+    .map(file => readFileSync(path.resolve('src/platform/operatorConsole/client/src', file), 'utf8')).join('\n');
 }
 
 function operatorClientStyles(): string {

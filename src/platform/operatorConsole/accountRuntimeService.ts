@@ -2189,6 +2189,7 @@ export class OperatorConsoleAccountRuntimeService {
       const runtime = runtimeByAccountId.get(row.id);
       return {
         whatsAppAccountId: row.id,
+        profilePictureUrl: row.wid ? `/api/v1/whatsapp-accounts/${encodeURIComponent(row.id)}/profile-picture?v=${encodeURIComponent(row.updatedAt.toISOString())}` : null,
         displayName: row.displayName,
         phoneNumber: row.phoneNumber,
         formattedPhoneNumber: formattedPhoneNumber(row.phoneNumber),

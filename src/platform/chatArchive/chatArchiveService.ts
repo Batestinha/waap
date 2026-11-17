@@ -2717,6 +2717,11 @@ export class ChatArchiveService {
     return result;
   }
 
+  /** Warm the same persistent avatar cache for the verified account identity. */
+  async refreshAccountProfilePicture(wid: string, downloadProfilePicture: (wid: string) => Promise<DownloadedMedia | null>): Promise<void> {
+    await this.refreshAuthorAvatar(wid, downloadProfilePicture);
+  }
+
   private async refreshArchivedChatAvatars(
     chatId: string,
     downloadProfilePicture: (wid: string) => Promise<DownloadedMedia | null>
@@ -2808,7 +2813,8 @@ export class ChatArchiveService {
       ? downloaded
       : null;
     const avatarId = existing?.id ?? randomUUID();
-    const storageKey = usable
+    const sha256 = usable ? createHash('sha256').update(usable.buffer).digest('hex') : existing?.sha256 ?? null;
+    const storageKey = usable && (!existing?.storageKey || existing.sha256 !== sha256)
       ? await this.mediaStore.write({
           whatsAppAccountId: this.whatsAppAccountId,
           mediaId: `avatar-${avatarId}`,
@@ -2816,9 +2822,6 @@ export class ChatArchiveService {
         })
       : existing?.storageKey ?? null;
     const mimeType = usable?.mimeType ?? existing?.mimeType ?? null;
-    const sha256 = usable
-      ? createHash('sha256').update(usable.buffer).digest('hex')
-      : existing?.sha256 ?? null;
     await this.db.waArchiveAvatar.upsert({
       where: {
         runtimeBindingId_wid: {
