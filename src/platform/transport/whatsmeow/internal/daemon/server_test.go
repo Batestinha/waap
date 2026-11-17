@@ -485,6 +485,128 @@ func TestStartRefusesToReuseAnotherRunningAccount(t *testing.T) {
 	}
 }
 
+func TestRawQRBatchDoesNotOverwriteTimedCodes(t *testing.T) {
+	server := NewServer(Config{})
+	id, output := server.broker.Subscribe()
+	defer server.broker.Unsubscribe(id)
+	server.handleWhatsmeowEvent(&events.QR{Codes: []string{"first", "future"}})
+	select {
+	case event := <-output:
+		t.Fatalf("raw QR batch bypassed timed channel: %s", event.Type)
+	default:
+	}
+}
+
+func TestQRChannelForwardsActiveCodeAndExpires(t *testing.T) {
+	server := NewServer(Config{})
+	client := whatsmeow.NewClient(&store.Device{}, nil)
+	server.client, server.started = client, true
+	id, output := server.broker.Subscribe()
+	defer server.broker.Unsubscribe(id)
+	input := make(chan whatsmeow.QRChannelItem, 3)
+	input <- whatsmeow.QRChannelItem{Event: whatsmeow.QRChannelEventCode, Code: "active-code"}
+	input <- whatsmeow.QRChannelTimeout
+	close(input)
+	server.forwardQRChannel(context.Background(), client, input)
+	if event := <-output; event.Type != "qr" || event.QR != "active-code" {
+		t.Fatalf("active QR was lost: %+v", event)
+	}
+	if event := <-output; event.Type != "disconnected" || !strings.Contains(event.Reason, "expired") {
+		t.Fatalf("expiry was not reported: %+v", event)
+	}
+}
+
+func TestQRChannelDropsStoppedReplacedOrCancelledSession(t *testing.T) {
+	for _, scenario := range []string{"stopped", "replaced", "cancelled"} {
+		t.Run(scenario, func(t *testing.T) {
+			server := NewServer(Config{})
+			client := whatsmeow.NewClient(&store.Device{}, nil)
+			server.client, server.started = client, true
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			switch scenario {
+			case "stopped":
+				server.started = false
+			case "replaced":
+				server.client = whatsmeow.NewClient(&store.Device{}, nil)
+			case "cancelled":
+				cancel()
+			}
+			id, output := server.broker.Subscribe()
+			defer server.broker.Unsubscribe(id)
+			input := make(chan whatsmeow.QRChannelItem, 1)
+			input <- whatsmeow.QRChannelItem{Event: whatsmeow.QRChannelEventCode, Code: "stale-code"}
+			close(input)
+			server.forwardQRChannel(ctx, client, input)
+			select {
+			case event := <-output:
+				t.Fatalf("stale QR escaped: %s", event.Type)
+			default:
+			}
+		})
+	}
+}
+
+type authResetDeviceStore struct {
+	devices []*store.Device
+	deleted []string
+	loadErr error
+}
+
+func (s *authResetDeviceStore) GetAllDevices(context.Context) ([]*store.Device, error) {
+	return s.devices, s.loadErr
+}
+
+func (s *authResetDeviceStore) PutDevice(context.Context, *store.Device) error { return nil }
+
+func (s *authResetDeviceStore) DeleteDevice(_ context.Context, device *store.Device) error {
+	s.deleted = append(s.deleted, device.ID.String())
+	return nil
+}
+
+func TestAuthResetPreservesOtherAccountsWhenRelinkingRevokedDevice(t *testing.T) {
+	otherJID := types.NewADJID("351900000001", 0, 1)
+	targetJID := types.NewADJID("351900000002", 0, 2)
+	for _, targetPresent := range []bool{false, true} {
+		t.Run(fmt.Sprintf("target_present_%v", targetPresent), func(t *testing.T) {
+			devices := &authResetDeviceStore{}
+			other := &store.Device{ID: &otherJID, Container: devices}
+			devices.devices = []*store.Device{nil, other, {Container: devices}}
+			if targetPresent {
+				devices.devices = append(devices.devices, &store.Device{ID: &targetJID, Container: devices})
+			}
+			deleted, err := resetMatchingWhatsmeowDevices(context.Background(), devices, "+351 900 000 002")
+			want := 0
+			if targetPresent {
+				want = 1
+			}
+			if err != nil || deleted != want || len(devices.deleted) != want {
+				t.Fatalf("reset selected phone: deleted=%d, recorded=%v, error=%v", deleted, devices.deleted, err)
+			}
+			if other.Deleted || other.ID != &otherJID {
+				t.Fatal("reset changed another account's device")
+			}
+			if targetPresent && devices.deleted[0] != targetJID.String() {
+				t.Fatalf("deleted wrong device: %v", devices.deleted)
+			}
+		})
+	}
+}
+
+func TestAuthResetRequiresSelectedPhoneAndSuccessfulStoreRead(t *testing.T) {
+	devices := &authResetDeviceStore{}
+	if _, err := resetMatchingWhatsmeowDevices(context.Background(), devices, ""); err == nil {
+		t.Fatal("reset accepted a missing phone selector")
+	}
+	devices.loadErr = errors.New("store unavailable")
+	if _, err := resetMatchingWhatsmeowDevices(context.Background(), devices, "351900000002"); !errors.Is(err, devices.loadErr) {
+		t.Fatalf("reset hid storage failure: %v", err)
+	}
+	if len(devices.deleted) != 0 {
+		t.Fatalf("reset deleted devices after preflight failure: %v", devices.deleted)
+	}
+}
+
 func TestSupportedMethodsIncludesAccountDisplayName(t *testing.T) {
 	for _, method := range supportedMethods {
 		if method == "setAccountDisplayName" {

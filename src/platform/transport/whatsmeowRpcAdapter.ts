@@ -2062,7 +2062,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   private wakePendingDrain(): void {
-    if (this.pendingDrainTask || this.streamHalted || !this.isIngressOpen() || !this.eventAbortController || this.eventAbortController.signal.aborted) return;
+    if (!this.ready || this.pendingDrainTask || this.streamHalted || !this.isIngressOpen() || !this.eventAbortController || this.eventAbortController.signal.aborted) return;
     const task = this.enqueueMessage(() => this.drainPendingMessages());
     this.pendingDrainTask = task;
     void task.catch((error) => logger.warn({ error }, 'Unable to drain durable whatsmeow messages')).finally(() => {

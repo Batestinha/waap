@@ -629,6 +629,27 @@ describe('WhatsappWebJsAdapter', () => {
     expect(onPairingCode).toHaveBeenCalledWith('ABCD1234');
   });
 
+  it('waits for Chromium to create its page before requesting a pairing code', async () => {
+    vi.useFakeTimers();
+    fake.client = new FakeWhatsappClient();
+    const page = fake.client.pupPage;
+    fake.client.pupPage = undefined;
+    const adapter = new WhatsappWebJsAdapter({ WA_PAIRING_PHONE_NUMBER: '+351 912 345 678' } as AppConfig);
+    try {
+      await adapter.start({});
+      const request = adapter.requestPairingCode();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(fake.client.pairingCodeProbeCalls).toHaveLength(0);
+      fake.client.pupPage = page;
+      await vi.advanceTimersByTimeAsync(100);
+      await expect(request).resolves.toMatchObject({ code: 'ABCD1234' });
+      expect(fake.client.pairingCodeProbeCalls).toHaveLength(1);
+    } finally {
+      await adapter.stop();
+      vi.useRealTimers();
+    }
+  });
+
   it('reports and rejects pairing code request failures', async () => {
     fake.client = new FakeWhatsappClient();
     fake.client.pairingCodeProbeResults.push(new Error('pairing unavailable'));

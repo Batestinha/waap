@@ -155,6 +155,7 @@ type Server struct {
 	polls                  pollRegistry
 	pollAccountID          string
 	client                 *whatsmeow.Client
+	qrCancel               context.CancelFunc
 	started                bool
 	messages               map[string][]journalMessage
 	messageObservations    map[string]*messageObservationState
@@ -2602,6 +2603,8 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 	}
 	if startOptions.ResetAuth {
 		client := s.client
+		qrCancel := s.qrCancel
+		s.qrCancel = nil
 		container := s.container
 		polls := s.polls
 		s.client = nil
@@ -2610,6 +2613,9 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 		s.pollAccountID = ""
 		s.started = false
 		s.mu.Unlock()
+		if qrCancel != nil {
+			qrCancel()
+		}
 		if client != nil {
 			client.Disconnect()
 		}
@@ -2626,6 +2632,9 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 		if s.started && s.client != nil {
 			client := s.client
 			s.mu.Unlock()
+			if err := s.prepareQRChannel(client); err != nil {
+				return err
+			}
 			if err := client.ConnectContext(ctx); err != nil && !errors.Is(err, whatsmeow.ErrAlreadyConnected) {
 				return fmt.Errorf("connect whatsmeow client: %w", err)
 			}
@@ -2699,17 +2708,26 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 	s.client = client
 	s.started = true
 	s.mu.Unlock()
-	if err := client.Connect(); err != nil {
+	connectErr := s.prepareQRChannel(client)
+	if connectErr == nil {
+		connectErr = client.Connect()
+	}
+	if connectErr != nil {
 		s.mu.Lock()
+		qrCancel := s.qrCancel
+		s.qrCancel = nil
 		s.container = nil
 		s.polls = nil
 		s.pollAccountID = ""
 		s.client = nil
 		s.started = false
 		s.mu.Unlock()
+		if qrCancel != nil {
+			qrCancel()
+		}
 		_ = polls.db.Close()
 		_ = container.Close()
-		return fmt.Errorf("connect whatsmeow client: %w", err)
+		return fmt.Errorf("connect whatsmeow client: %w", connectErr)
 	}
 	return nil
 }
@@ -2740,12 +2758,74 @@ func selectWhatsmeowDevice(devices []*store.Device, phoneNumber string, createNe
 func (s *Server) Stop() {
 	s.mu.Lock()
 	client := s.client
+	qrCancel := s.qrCancel
+	s.qrCancel = nil
 	s.started = false
 	s.mu.Unlock()
+	if qrCancel != nil {
+		qrCancel()
+	}
 	if client != nil {
 		client.Disconnect()
 	}
 	s.publish(rpc.Event{Type: "disconnected", Reason: "stopped"})
+}
+
+// WhatsApp supplies a batch of QR references, not simultaneously valid codes.
+// Let whatsmeow rotate and expire them; the HTTP request context is too short
+// lived to own a phone-linking session.
+func (s *Server) prepareQRChannel(client *whatsmeow.Client) error {
+	if client.Store.ID != nil || client.IsConnected() {
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	channel, err := client.GetQRChannel(ctx)
+	if err != nil {
+		cancel()
+		return fmt.Errorf("prepare WhatsApp QR channel: %w", err)
+	}
+	s.mu.Lock()
+	previousCancel := s.qrCancel
+	s.qrCancel = cancel
+	s.mu.Unlock()
+	if previousCancel != nil {
+		previousCancel()
+	}
+	go s.forwardQRChannel(ctx, client, channel)
+	return nil
+}
+
+func (s *Server) forwardQRChannel(ctx context.Context, client *whatsmeow.Client, channel <-chan whatsmeow.QRChannelItem) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case item, open := <-channel:
+			if !open {
+				return
+			}
+			s.mu.Lock()
+			if ctx.Err() != nil || s.client != client || !s.started {
+				s.mu.Unlock()
+				return
+			}
+			switch item.Event {
+			case whatsmeow.QRChannelEventCode:
+				if client.Store.ID != nil {
+					s.mu.Unlock()
+					return
+				}
+				s.publish(rpc.Event{Type: "qr", QR: item.Code})
+			case whatsmeow.QRChannelTimeout.Event:
+				s.publish(rpc.Event{Type: "disconnected", Reason: "WhatsApp QR code expired; start linking again"})
+			case whatsmeow.QRChannelEventError:
+				s.publish(rpc.Event{Type: "disconnected", Reason: fmt.Sprintf("WhatsApp pairing failed: %v", item.Error)})
+			case whatsmeow.QRChannelScannedWithoutMultidevice.Event:
+				s.publish(rpc.Event{Type: "disconnected", Reason: "Scan this code from WhatsApp Linked devices"})
+			}
+			s.mu.Unlock()
+		}
+	}
 }
 
 func closePollRegistry(registry pollRegistry) {
@@ -2755,7 +2835,11 @@ func closePollRegistry(registry pollRegistry) {
 	}
 }
 
-func resetMatchingWhatsmeowDevices(ctx context.Context, container *sqlstore.Container, phoneNumber string) (int, error) {
+type whatsmeowDeviceLister interface {
+	GetAllDevices(context.Context) ([]*store.Device, error)
+}
+
+func resetMatchingWhatsmeowDevices(ctx context.Context, container whatsmeowDeviceLister, phoneNumber string) (int, error) {
 	normalizedPhone := digitsOnly(phoneNumber)
 	if normalizedPhone == "" {
 		return 0, errors.New("fresh auth reset requires the selected account phone number")
@@ -2774,9 +2858,9 @@ func resetMatchingWhatsmeowDevices(ctx context.Context, container *sqlstore.Cont
 		}
 		deleted++
 	}
-	if deleted == 0 && len(devices) > 0 {
-		return 0, errors.New("no whatsmeow device matches the selected account phone; refusing to reset another account")
-	}
+	// WhatsApp removes the saved device after revocation. In that case there is
+	// nothing left to reset for this phone; a fresh link must still be possible
+	// while other accounts retain their devices in the shared store.
 	return deleted, nil
 }
 
@@ -2909,9 +2993,8 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 	s.mu.Unlock()
 	switch event := evt.(type) {
 	case *events.QR:
-		for _, code := range event.Codes {
-			s.publish(rpc.Event{Type: "qr", QR: code})
-		}
+		// The timed QR channel owns this batch. Never publish future codes.
+		return
 	case *events.PairSuccess:
 		s.mu.Lock()
 		s.pollAccountID = platformUserWid(event.ID)

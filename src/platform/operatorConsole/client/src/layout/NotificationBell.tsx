@@ -120,7 +120,7 @@ export function NotificationBell(props: { pages: OperatorConsolePageDescriptor[]
     >
       <Tooltip title="Notifications">
         <Button type="text" aria-label="Notifications">
-          <Badge count={summary?.actionable ?? summary?.active ?? 0} size="small" overflowCount={99}>
+          <Badge count={summary?.unread ?? 0} size="small" overflowCount={99}>
             <Bell size={18} />
           </Badge>
         </Button>

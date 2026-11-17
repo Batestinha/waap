@@ -485,6 +485,15 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
 
   private async requestWebPairingCode(phoneNumber: string, showNotification: boolean): Promise<string> {
     const deadline = Date.now() + 35000;
+    // A linker accepts commands while Chromium is still launching. Wait for
+    // its page before spending the bounded navigation-retry attempts.
+    const client = this.requireClient();
+    while (!client.pupPage?.evaluate) {
+      if (this.client !== client || Date.now() + 100 >= deadline) {
+        throw new Error('WhatsApp page runtime did not become ready for phone linking.');
+      }
+      await sleep(100);
+    }
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
         const readinessTimeoutMs = Math.max(1000, deadline - Date.now());
