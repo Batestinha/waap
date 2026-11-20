@@ -3,6 +3,7 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { describe, expect, it, afterEach } from 'vitest';
 import {
+  assertPluginPackageDeclaresIdentity,
   assertRuntimeManifestMatchesPackage,
   isPackageCompatibleWithCore,
   pluginPackageManifestSchema,
@@ -364,6 +365,52 @@ describe('plugin package manifest', () => {
     }))).toThrow('Help topic references undeclared command /vendor missing');
   });
 
+  it('makes schemaVersion 2 packages declare a human title and an author', () => {
+    const declared = pluginPackageManifestSchema.parse(declaredManifest());
+    expect(declared.author).toEqual({ name: 'Vendor Maintainers', url: 'https://github.com/vendor' });
+    expect(() => assertPluginPackageDeclaresIdentity(declared)).not.toThrow();
+    expect(pluginPackageManifestSchema.parse(declaredManifest({ author: { name: 'Vendor Maintainers' } })).author)
+      .toEqual({ name: 'Vendor Maintainers' });
+
+    const { author: _author, ...withoutAuthor } = declaredManifest();
+    expect(() => pluginPackageManifestSchema.parse(withoutAuthor)).toThrow('Plugin author is required');
+    for (const name of ['vendor.plugin', 'other.vendor-plugin', ' Vendor Plugin', '', 'x'.repeat(81)]) {
+      expect(() => pluginPackageManifestSchema.parse(declaredManifest({ name })), name).toThrow('Plugin title (name)');
+    }
+    for (const author of [{ name: '' }, { name: ' Vendor' }, { name: 'Vendor', url: 'http://vendor.example' },
+      { name: 'Vendor', url: 'not a url' }, { name: 'Vendor', email: 'v@vendor.example' }, 'Vendor']) {
+      expect(() => pluginPackageManifestSchema.parse(declaredManifest({ author })), JSON.stringify(author)).toThrow();
+    }
+  });
+
+  it('keeps schemaVersion 1 packages readable but never installable', () => {
+    const legacy = pluginPackageManifestSchema.parse(packageManifest());
+    expect(legacy.author).toBeUndefined();
+    expect(() => assertPluginPackageDeclaresIdentity(legacy))
+      .toThrow('vendor.plugin@1.2.3 does not declare its title and author');
+    // An author is only meaningful under the contract that requires it.
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({ author: { name: 'Vendor Maintainers' } })))
+      .toThrow('requires schemaVersion 2');
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({ schemaVersion: 3 }))).toThrow();
+  });
+
+  it('requires a runtime manifest that repeats its title or author to match the package', () => {
+    const safe = pluginPackageManifestSchema.parse(declaredManifest());
+    const runtime = {
+      pluginId: safe.pluginId, kind: safe.kind, version: safe.version, coreApiRange: safe.coreApiRange,
+      messageNamespace: safe.messageNamespace, descriptionKey: safe.descriptionKey,
+      defaultMessages: { [safe.descriptionKey]: safe.description }, commands: safe.commands,
+      eventSubscriptions: safe.eventSubscriptions, requiredPermissions: safe.requiredPermissions,
+      requiredBotCapabilities: safe.requiredBotCapabilities, configSchema: { parse: (value: unknown) => value },
+      dangerousActions: safe.dangerousActions, backgroundJobs: safe.backgroundJobs, cancellation: safe.cancellation,
+      services: safe.services, dependencies: safe.dependencies, databases: safe.databases, dataVersion: safe.dataVersion
+    };
+    expect(() => assertRuntimeManifestMatchesPackage(runtime as never, safe)).not.toThrow();
+    expect(() => assertRuntimeManifestMatchesPackage({ ...runtime, name: safe.name, author: { ...safe.author, url: undefined, ...safe.author } } as never, safe)).not.toThrow();
+    expect(() => assertRuntimeManifestMatchesPackage({ ...runtime, name: 'Other Title' } as never, safe)).toThrow('name');
+    expect(() => assertRuntimeManifestMatchesPackage({ ...runtime, author: { name: 'Someone Else' } } as never, safe)).toThrow('author');
+  });
+
   it('verifies runtime manifest fields against safe package metadata', () => {
     const safe = pluginPackageManifestSchema.parse(packageManifest());
     const runtime = {
@@ -457,6 +504,14 @@ function tempDir(): string {
   const dir = mkdtempSync(path.join(tmpdir(), 'wa-plugin-package-'));
   tempDirs.push(dir);
   return dir;
+}
+
+function declaredManifest(overrides: Record<string, unknown> = {}) {
+  return packageManifest({
+    schemaVersion: 2,
+    author: { name: 'Vendor Maintainers', url: 'https://github.com/vendor' },
+    ...overrides
+  });
 }
 
 function packageManifest(overrides: Record<string, unknown> = {}) {

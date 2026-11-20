@@ -35,7 +35,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
     const filtered = plugins.filter(plugin => (view !== 'installed' || plugin.installed === true)
       && (view !== 'updates' || plugin.updateAvailable === true)
       && (!category || plugin.category === category)
-      && [plugin.name, plugin.description, plugin.pluginId, ...asArray(plugin.tags)].join(' ').toLowerCase().includes(query.toLowerCase()));
+      && [plugin.name, asRecord(plugin.author).name, plugin.description, plugin.pluginId, ...asArray(plugin.tags)].join(' ').toLowerCase().includes(query.toLowerCase()));
     const categories = [...new Set(plugins.map(plugin => stringValue(plugin.category)).filter(Boolean))];
     if (selectedPluginId) return <Space direction="vertical" size="large" className="full-width">
       <Button icon={<ChevronLeft size={16} />} onClick={() => updateQuery({ plugin: null })}>Back to plugins</Button>
@@ -52,7 +52,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
         {view === 'store' ? <div><Typography.Title level={2}>Find your bot’s next capability</Typography.Title><Typography.Paragraph type="secondary">Explore plugins, review what they can do, and choose where to enable them.</Typography.Paragraph></div> : null}
         {data.runtimeActivation?.failed ? <Alert showIcon type="error" message="A plugin could not activate" description="Open runtime status below for details." /> : null}
         <div className="plugin-store-toolbar">
-          <Input allowClear prefix={<Search size={16} />} aria-label="Search plugins" placeholder="Search plugins by name, purpose or ID" value={query} onChange={event => setQuery(event.target.value)} />
+          <Input allowClear prefix={<Search size={16} />} aria-label="Search plugins" placeholder="Search plugins by name, author, purpose or ID" value={query} onChange={event => setQuery(event.target.value)} />
           <Select aria-label="Plugin category" allowClear placeholder="All categories" value={category} onChange={setCategory} options={categories.map(value => ({value,label:value}))} style={{minWidth:160}} />
           {sideloadQuery ? <Button icon={<Plus size={16} />} onClick={() => updateQuery({ [sideloadQuery]:'1' })}>Sideload</Button> : null}
         </div>
@@ -62,7 +62,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
           const workspacePages = props.manifest.modules.find(module => module.id === `plugin:${pluginId}`)?.pages ?? [];
           const target = settingsPage ?? workspacePages[0];
           return <Card className="plugin-store-card" key={pluginId}>
-            <div className="plugin-store-identity"><PluginIcon plugin={plugin} /><div><Typography.Title level={4} style={{margin:0}}>{stringValue(plugin.name,pluginId)}</Typography.Title><Typography.Text type="secondary">{stringValue(asRecord(plugin.author).name, stringValue(plugin.category,'Plugin'))}</Typography.Text></div></div>
+            <div className="plugin-store-identity"><PluginIcon plugin={plugin} /><div><Typography.Title level={4} style={{margin:0}}>{stringValue(plugin.name,pluginId)}</Typography.Title><PluginAuthorLine plugin={plugin} /></div></div>
             <Typography.Paragraph className="plugin-store-description" type="secondary">{stringValue(plugin.description)}</Typography.Paragraph>
             <Space wrap>{plugin.installed ? <Tag color="green">Installed · {stringValue(plugin.installedVersion)}</Tag> : <Tag>{stringValue(plugin.latestCompatibleVersion, stringValue(plugin.latestVersion))}</Tag>}{plugin.updateAvailable ? <Tag color="gold">Update available</Tag> : null}{plugin.compatible === false ? <Tag color="red">Incompatible</Tag> : null}</Space>
             <Space wrap><Button onClick={() => updateQuery({plugin:pluginId})}>View plugin</Button>{plugin.installed && target ? <Link to={`${target.path}?${new URLSearchParams({ ...(props.runtimeContext.selectedRuntimeBindingId ? {runtimeBindingId:props.runtimeContext.selectedRuntimeBindingId} : {}), ...(search.get('scopeId') ? {scopeId:search.get('scopeId')!} : {}) })}`}><Button type="primary">Open</Button></Link> : null}</Space>
@@ -254,13 +254,23 @@ function PluginRegistryCard(props: { registry: JsonRecord; onChanged: () => void
   );
 }
 
+/** The author a plugin declares about itself; WABP never substitutes anything else. */
+function PluginAuthorLine(props: { plugin: Record<string, unknown>; linked?: boolean; bare?: boolean }): ReactElement {
+  const author = asRecord(props.plugin.author);
+  const name = stringValue(author.name);
+  if (!name) return <Typography.Text type="warning">Author not declared</Typography.Text>;
+  const url = stringValue(author.url);
+  const shown = props.linked && url.startsWith('https://') ? <Typography.Link href={url} target="_blank" rel="noopener noreferrer">{name}</Typography.Link> : name;
+  return <Typography.Text type={props.bare ? undefined : 'secondary'}>{props.bare ? shown : <>by {shown}</>}</Typography.Text>;
+}
+
 function PluginDetailPage(props: { workspacePages: import('../../types').OperatorConsolePageDescriptor[]; runtimeBindingId:string; pluginId: string; store: Record<string, unknown>; refreshKey: number; onAuthLost: () => void; onChanged: () => void }): ReactElement {
   const detail = useOptionalPageData<Record<string, unknown>>(props.pluginId ? `/api/v1/plugin-store/${encodeURIComponent(props.pluginId)}` : null, props.refreshKey, props.onAuthLost);
   const storePlugin = pluginFromStore(props.store, props.pluginId);
   const title = stringValue(storePlugin.name ?? props.pluginId, 'Plugin');
   return (
     <section className="plugin-detail-page">
-      <div className="plugin-store-identity"><PluginIcon plugin={storePlugin} /><div><Typography.Title level={2}>{title}</Typography.Title><Typography.Paragraph>{stringValue(storePlugin.description)}</Typography.Paragraph></div></div>
+      <div className="plugin-store-identity"><PluginIcon plugin={storePlugin} /><div><Typography.Title level={2} style={{marginBottom:0}}>{title}</Typography.Title><PluginAuthorLine plugin={storePlugin} linked /><Typography.Paragraph>{stringValue(storePlugin.description)}</Typography.Paragraph></div></div>
       <Space wrap>{props.workspacePages.map(page => <Link key={page.id} to={`${page.path}?${new URLSearchParams({runtimeBindingId:props.runtimeBindingId})}`}><Button>{page.title}</Button></Link>)}</Space>
       <Space wrap>{['homepageUrl','docsUrl','changelogUrl','supportUrl'].filter(key => storePlugin[key]).map(key => <Typography.Link key={key} href={stringValue(storePlugin[key])} target="_blank" rel="noopener noreferrer">{({homepageUrl:'Website',docsUrl:'Documentation',changelogUrl:'Changelog',supportUrl:'Support'} as Record<string,string>)[key]}</Typography.Link>)}</Space>
       <div className="plugin-store-screenshots">{asArray(storePlugin.screenshots).map(url => <img key={String(url)} src={String(url)} alt={`${title} preview`} referrerPolicy="no-referrer" />)}</div>
@@ -353,6 +363,7 @@ function PluginPackagePanel(props: { plugin: JsonRecord; detail: JsonRecord; onC
       <Card title="Package" extra={<StatusTag value={props.plugin.installed ? 'installed' : 'not installed'} />}>
         <Descriptions bordered size="small" column={1}>
           <Descriptions.Item label="Plugin">{stringValue(props.plugin.name ?? pluginId)}</Descriptions.Item>
+          <Descriptions.Item label="Author"><PluginAuthorLine plugin={props.plugin} linked bare /></Descriptions.Item>
           <Descriptions.Item label="Version">{stringValue(props.plugin.installedVersion ?? props.plugin.latestCompatibleVersion ?? props.plugin.latestVersion)}</Descriptions.Item>
           <Descriptions.Item label="Compatible"><StatusTag value={props.plugin.compatible === false ? 'no' : 'yes'} /></Descriptions.Item>
           <Descriptions.Item label="Commands">{asArray(props.plugin.commands).map((item) => <Tag key={String(item)}>{String(item)}</Tag>)}</Descriptions.Item>

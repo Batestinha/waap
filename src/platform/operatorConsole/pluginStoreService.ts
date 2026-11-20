@@ -10,7 +10,7 @@ import {
 import { prisma } from '../db/prisma';
 import type { AppConfig } from '../config/runtimeConfig';
 import { PLUGIN_CORE_API_VERSION } from '../pluginRuntime/coreApiVersion';
-import type { PluginCancellationManifest, PluginDependency, PluginManifest } from '../pluginRuntime/manifest';
+import type { PluginAuthor, PluginCancellationManifest, PluginDependency, PluginManifest } from '../pluginRuntime/manifest';
 import { BUNDLED_PLUGIN_SOURCES, BUNDLED_PLUGINS } from '../pluginRuntime/registry';
 import { compareSemver, satisfiesSemverRange } from '../pluginRuntime/semver';
 import { PrismaAuditLogger } from '../audit/auditLog';
@@ -119,7 +119,8 @@ export interface StorePluginRow {
   pluginId: string;
   name: string;
   description: string;
-  author?: RegistryPluginEntry['author'] | undefined;
+  /** Declared by the plugin itself; undefined only for packages installed before declarations were required. */
+  author?: PluginAuthor | undefined;
   category?: string | undefined;
   tags?: string[] | undefined;
   iconUrl?: string | undefined;
@@ -961,11 +962,12 @@ function buildPluginRows(input: {
     const removal = installed?.status === PluginInstallationStatus.REMOVING
       ? pluginRemovalStateSchema.parse(installed.removalStateJson)
       : undefined;
+    const identity = declaredIdentityFor({ pluginId, packageManifest, manifest: runtime ?? bundled, registryPlugin: selectedRegistry?.plugin });
     return {
       pluginId,
-      name: manifestSummary.name,
+      name: identity.name,
       description: manifestSummary.description,
-      author: selectedRegistry?.plugin.author,
+      author: identity.author,
       category: selectedRegistry?.plugin.category,
       tags: selectedRegistry?.plugin.tags,
       iconUrl: consoleHttpUrl(selectedRegistry?.plugin.iconUrl),
@@ -1035,7 +1037,6 @@ function manifestSummaryFor(input: {
   const packageManifest = input.packageManifest;
   const registryVersion = input.registryVersion;
   return {
-    name: packageManifest?.name ?? input.registryPlugin?.name ?? manifest?.package?.name ?? manifest?.pluginId ?? input.installed?.pluginId ?? 'Unknown plugin',
     description: packageManifest?.description ?? input.registryPlugin?.description ?? (manifest ? manifest.defaultMessages[manifest.descriptionKey] ?? manifest.descriptionKey : ''),
     commands: packageManifest?.commands ?? manifest?.commands ?? registryManifestArray(registryVersion, 'commands'),
     eventSubscriptions: packageManifest?.eventSubscriptions ?? manifest?.eventSubscriptions ?? registryManifestArray(registryVersion, 'eventSubscriptions'),
@@ -1046,6 +1047,25 @@ function manifestSummaryFor(input: {
     cancellation: packageManifest?.cancellation ?? manifest?.cancellation ?? registryVersion?.cancellation,
     dependencies: packageManifest?.dependencies ?? registryVersion?.dependencies ?? manifest?.dependencies ?? []
   };
+}
+
+/**
+ * A plugin's title and author come only from its own declaration: the installed
+ * package's wa-plugin.json, the bundled or loaded manifest, or, for a plugin that
+ * isn't installed, the registry's copy of what its package declares. Both fields
+ * always come from the same declaration; nothing is borrowed from another source.
+ */
+function declaredIdentityFor(input: {
+  pluginId: string;
+  packageManifest?: PluginPackageManifest | undefined;
+  manifest?: PluginManifest | undefined;
+  registryPlugin?: RegistryPluginEntry | undefined;
+}): { name: string; author?: PluginAuthor | undefined } {
+  if (input.packageManifest) return { name: input.packageManifest.name, author: input.packageManifest.author };
+  if (input.manifest?.name) return { name: input.manifest.name, author: input.manifest.author };
+  if (input.registryPlugin) return { name: input.registryPlugin.name, author: input.registryPlugin.author };
+  // Unreadable installation metadata: there is no declaration to show.
+  return { name: input.pluginId };
 }
 
 function registryManifestArray(version: RegistryPluginVersion | undefined, key: string): string[] {

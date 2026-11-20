@@ -10,6 +10,7 @@ import type { PluginSourceKind as PrismaPluginSourceKind, PluginTrustLevel } fro
 import type { RegistryPluginVersion } from './pluginRegistryIndex';
 import {
   type PluginPackageManifest,
+  assertPluginPackageDeclaresIdentity,
   readPluginPackageManifest
 } from './pluginPackageManifest';
 import type { PluginLoadPolicy } from './pluginTrust';
@@ -179,6 +180,7 @@ export class PluginPackageSourceService {
     }
     const packageDir = await realpath(localPath(source.uri));
     const packageManifest = await readPluginPackageManifest(packageDir);
+    assertPluginPackageDeclaresIdentity(packageManifest);
     const checksumSha256 = await hashDirectory(packageDir, this.maxExpandedBytes);
     return {
       packageDir,
@@ -213,6 +215,7 @@ export class PluginPackageSourceService {
     await extractSafeTarGz(archivePath, extractionDir, this.maxExpandedBytes);
     const packageRoot = await findExtractedPackageRoot(extractionDir);
     const packageManifest = await readPluginPackageManifest(packageRoot);
+    assertPluginPackageDeclaresIdentity(packageManifest);
     const installedPackageDir = await this.installExtractedPackage(packageRoot, packageManifest, checksumSha256);
     return {
       packageDir: installedPackageDir,
@@ -234,6 +237,7 @@ export class PluginPackageSourceService {
   ): Promise<PreparedPluginPackage> {
     const sourceDir = await realpath(localPath(source.uri));
     const packageManifest = await readPluginPackageManifest(sourceDir);
+    assertPluginPackageDeclaresIdentity(packageManifest);
     // Validate the source first, copy privately, then hash the copy before publishing its path.
     const sourceSha256 = await hashDirectory(sourceDir, this.maxExpandedBytes);
     const staging = await this.makeTempDir();
