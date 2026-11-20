@@ -157,7 +157,7 @@ describe('confirmed assistant tasks', () => {
     expect(decide).not.toHaveBeenCalled();
     expect((await f.store.list())[0]?.status).toBe('preparing');
     expect(enqueueWorkflowRun).toHaveBeenCalledOnce();
-    expect(enqueueWorkflowRun).toHaveBeenCalledWith((await f.store.list())[0]!.id, 1000);
+    expect(enqueueWorkflowRun).toHaveBeenCalledWith((await f.store.list())[0]!.id, 0);
     expect(((await f.store.list())[0]!.state.continuation as { diagnostics: { sourceMessageId: string; workflowId: string; lastStage: string } }).diagnostics)
       .toMatchObject({ sourceMessageId: 'request', workflowId: (await f.store.list())[0]!.id, lastStage: 'queued' });
   });

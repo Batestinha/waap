@@ -15,7 +15,7 @@ export interface BotJobPayloads {
   'flowSession.expire': { flowSessionId: string };
   'flowPrompt.expire': { flowPromptId: string };
   'flowPrompt.reconcile': { flowPromptId: string };
-  'workflow.reconcile': { runId: string };
+  'workflow.reconcile': { runId: string; expectRevision?: number | undefined };
   'outbox.send': { limit?: number };
   'group.capabilityCheck': { chatId: string };
   'contacts.refresh': Record<string, never>;

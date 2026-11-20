@@ -16,7 +16,7 @@ import {
 } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { workflowDigest, type WorkflowActionResult } from '../../platform/workflows/contracts';
+import { workflowDigest, type WorkflowActionResult, type WorkflowPrincipal } from '../../platform/workflows/contracts';
 import { PrismaWorkflowRunStore } from '../../platform/workflows/store';
 import type { WorkflowRunRecord } from '../../platform/workflows/store';
 import { WorkflowActionCatalog, type WorkflowActionCatalogDeps } from '../../platform/workflows/actionCatalog';
@@ -137,6 +137,13 @@ interface FlowSessionStartInput extends FlowStartOptions {
   externalIdempotencyKey?: string | undefined;
 }
 
+/** A physical group an assistant task may act in from a private chat. */
+export interface AssistantTargetGroup {
+  groupId: string;
+  groupWid: string;
+  displayName: string;
+}
+
 export class FlowEngine {
   private readonly definitions = new Map<string, FlowDefinition>();
   private readonly definitionResolvers: FlowDefinitionResolverRegistration[] = [];
@@ -199,7 +206,8 @@ export class FlowEngine {
       fallbackT,
       this.runtimeBindingId,
       identityAddresses,
-      (flowSessionId) => this.translatorForPromptSession(flowSessionId)
+      (flowSessionId) => this.translatorForPromptSession(flowSessionId),
+      (prompt) => this.translatorForPromptSubject(prompt)
     );
   }
 
@@ -773,6 +781,8 @@ export class FlowEngine {
   workflowActions?: WorkflowActionCatalog | undefined;
   workflowExecutor?: WorkflowExecutor | undefined;
   assistantContinuationQueue?: BotJobQueue | undefined;
+  /** Groups a private-chat assistant task may act in, for the run's scope and community. */
+  assistantTargetGroups?: ((principal: WorkflowPrincipal) => Promise<AssistantTargetGroup[]>) | undefined;
   private readonly workflowRunHandlers = new Map<string, (run: WorkflowRunRecord, transport: TransportAdapter) => Promise<void>>();
 
   configureWorkflowActions(deps: WorkflowActionCatalogDeps): void {
@@ -785,19 +795,29 @@ export class FlowEngine {
     this.workflowRunHandlers.set(kind, handler);
   }
 
-  async enqueueWorkflowRun(runId: string, delayMs = 0): Promise<void> {
+  async enqueueWorkflowRun(runId: string, delayMs = 0, options: { expectRevision?: number | undefined } = {}): Promise<void> {
     if (!this.queue) throw new Error('Workflow job queue is unavailable');
     const run = await this.workflowRuns.get(runId);
     const queue = run?.state.kind === 'assistant' ? this.assistantContinuationQueue ?? this.queue : this.queue;
-    await enqueueJob(queue, 'workflow.reconcile', { runId }, {
-      delay: delayMs, jobId: `workflow:${runId}:${run?.revision ?? 0}:${Math.floor((Date.now() + delayMs) / 30000)}`
+    await enqueueJob(queue, 'workflow.reconcile', {
+      runId, ...(options.expectRevision !== undefined ? { expectRevision: options.expectRevision } : {})
+    }, {
+      delay: delayMs,
+      jobId: `workflow:${runId}:${run?.revision ?? 0}:${Math.floor((Date.now() + delayMs) / 30000)}${options.expectRevision !== undefined ? ':watch' : ''}`
     });
   }
 
-  async reconcileWorkflowRun(runId: string): Promise<void> {
+  async reconcileWorkflowRun(runId: string, expectRevision?: number | undefined): Promise<void> {
     const run = await this.workflowRuns.get(runId);
     if (!run || !['preparing', 'awaiting_approval', 'ready', 'running', 'pending'].includes(run.status)) return;
     if (run.status === 'awaiting_approval' && Date.parse(run.state.approvalExpiresAt ?? '') <= Date.now()) return;
+    // A watchdog only acts on a run that has not moved since it was scheduled:
+    // any progress means the active pass has already queued what comes next.
+    if (expectRevision !== undefined && run.revision !== expectRevision) return;
+    if (expectRevision !== undefined && await this.workflowRunLeased(runId)) {
+      await this.enqueueWorkflowRun(runId, 30000, { expectRevision: run.revision });
+      return;
+    }
     if (run.state.kind === 'actions') {
       if (!this.workflowExecutor) throw new Error('Workflow action executor is unavailable');
       await this.workflowExecutor.run(runId);
@@ -808,7 +828,17 @@ export class FlowEngine {
       await handler(run, this.transport);
     }
     const current = await this.workflowRuns.get(runId);
-    if (current && ['preparing', 'ready', 'running', 'pending'].includes(current.status)) await this.enqueueWorkflowRun(runId, 30000);
+    if (current && ['preparing', 'ready', 'running', 'pending'].includes(current.status)) {
+      await this.enqueueWorkflowRun(runId, 30000, { expectRevision: current.revision });
+    }
+  }
+
+  private async workflowRunLeased(runId: string): Promise<boolean> {
+    const row = await this.db.workflowRun.findFirst({
+      where: { id: runId, runtimeBindingId: this.runtimeBindingId },
+      select: { leaseToken: true, leaseExpiresAt: true }
+    });
+    return Boolean(row?.leaseToken && row.leaseExpiresAt && row.leaseExpiresAt > new Date());
   }
 
   async cancelAssistantWorkflow(runId: string, actorIdentityId: string): Promise<void> {
@@ -1014,6 +1044,7 @@ export class FlowEngine {
     fromMe?: boolean | undefined;
     transport?: TransportAdapter | undefined;
     t?: TranslateFn | undefined;
+    resolveT?: (() => Promise<TranslateFn | undefined>) | undefined;
   }): Promise<FlowPromptObservationResult> {
     return this.prompts.observeQuotedReply(input);
   }
@@ -1025,6 +1056,7 @@ export class FlowEngine {
     fromMe?: boolean | undefined;
     transport?: TransportAdapter | undefined;
     t?: TranslateFn | undefined;
+    resolveT?: (() => Promise<TranslateFn | undefined>) | undefined;
   }): Promise<FlowPromptObservationResult> {
     const commandPassthroughPurposes = [...this.promptHandlers].flatMap(([purpose, registrations]) =>
       registrations.some(registration => registration.options.commandsPassThrough) ? [purpose] : []);
@@ -3113,6 +3145,16 @@ export class FlowEngine {
       ...(input.definition ? { definition: input.definition } : {})
     });
     return scoped ?? input.definition?.t ?? input.fallback ?? this.fallbackT;
+  }
+
+  /** An assistant task's prompt speaks the task's language: its requester in its scope. */
+  private async translatorForPromptSubject(prompt: { subjectType: string | null; subjectId: string | null }): Promise<TranslateFn | undefined> {
+    if (prompt.subjectType !== 'AssistantTask' || !prompt.subjectId) return undefined;
+    const run = await this.workflowRuns.get(prompt.subjectId);
+    if (!run || run.state.kind !== 'assistant') return undefined;
+    const principal = run.state.principal;
+    return this.resolveSessionTranslator?.({ session: { id: run.id, flowType: 'assistant', chatId: principal.chatId,
+      identityId: principal.actorIdentityId, scopeId: principal.scopeId } });
   }
 
   private async translatorForPromptSession(flowSessionId: string): Promise<TranslateFn | undefined> {

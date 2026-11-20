@@ -130,6 +130,12 @@ export function registerAssistantCommands(
         await rememberAssistantTaskResponse(context, pending, result.text, sent.messageId);
       }
     }
+  }, {
+    revisionNotice: async (run) => {
+      const locale = await context.i18n.resolveScopeLocale(run.state.principal.scopeId).catch(() => undefined);
+      const t = locale ? context.i18n.translator(locale.locale, locale.languagePackScopes) : undefined;
+      return t?.('official.nl-assistant.task.revising') ?? assistantMessages['official.nl-assistant.task.revising'];
+    }
   });
   registerAssistantToolApprovalPromptHandler({
     flowEngine: context.flowEngine,
@@ -274,6 +280,9 @@ export async function rememberAssistantTaskResponse(context: Pick<PluginCommandC
       context: pending.message.context } });
 }
 
+const TASK_PROGRESS_NOTICE_SECONDS = 8;
+const TASK_PREPARATION_TOOL = /^(assistant\.actions\.|assistant\.commands\.|assistant\.task\.propose$|command\.execute$)/;
+
 export function scheduleAssistantPreparationProgress(
   engine: NonNullable<PluginCommandContext['flowEngine']>,
   run: Parameters<Parameters<typeof registerAssistantTaskApproval>[1]>[0],
@@ -286,6 +295,13 @@ export function scheduleAssistantPreparationProgress(
   const continuation = taskContinuation(run);
   const startedAt = Date.parse(continuation.preparationStartedAt ?? '');
   const elapsed = Number.isFinite(startedAt) ? Date.now() - startedAt : 0;
+  // Once the model has started preparing a task (rather than answering), say so
+  // early; a plain answer keeps the configured delay.
+  // A correction typed on the proposal was already acknowledged when it was saved.
+  const correctingProposal = continuation.userInputs?.at(-1)?.messageId.startsWith('prompt:') ?? false;
+  const preparingTask = !correctingProposal && continuation.history.some((entry) => entry.turn.kind === 'tool_calls'
+    && entry.turn.calls.some((call) => TASK_PREPARATION_TOOL.test(call.name)));
+  const noticeDelayMs = (preparingTask ? Math.min(delaySeconds, TASK_PROGRESS_NOTICE_SECONDS) : delaySeconds) * 1000;
   let progressTask: Promise<void> | undefined;
   const timer = setTimeout(() => {
     progressTask = (async () => {
@@ -299,7 +315,7 @@ export function scheduleAssistantPreparationProgress(
         ...rendered.mentions
       });
     })().catch((error) => logger.warn({ error, workflowId: run.id, messageId: run.state.sourceKey }, 'Unable to send assistant preparation update'));
-  }, Math.max(0, delaySeconds * 1000 - elapsed));
+  }, Math.max(0, noticeDelayMs - elapsed));
   return async () => { clearTimeout(timer); await progressTask; };
 }
 

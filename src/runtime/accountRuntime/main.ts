@@ -968,6 +968,13 @@ async function main(): Promise<void> {
     authorize: workflowAuthorizer({ explainPermission: explainPluginPermission, capabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid) })
   });
   flowEngine.assistantContinuationQueue = assistantContinuationQueue;
+  flowEngine.assistantTargetGroups = async (principal) => {
+    // The groups behind the private target this task was started for.
+    const targets = await resolveManagedPrivateAssistantTargetsForIdentity(principal.actorIdentityId);
+    const target = targets.find((candidate) => candidate.scopeId === principal.scopeId
+      && (candidate.memberGroups ?? []).some((group) => group.groupWid === principal.groupWid));
+    return (target?.memberGroups ?? []).map((group) => ({ ...group }));
+  };
   const executeAssistantToolPluginActions = async (input: {
         tool: AssistantTool;
         actorIdentityId: string;
@@ -2283,12 +2290,20 @@ async function main(): Promise<void> {
 
   const resolveManagedPrivateAssistantTargets = async (
     actor: MessageActor
+  ): Promise<ManagedPrivateAssistantTarget[]> =>
+    resolveManagedPrivateAssistantTargetsForIdentity(requireStableIdentityAddress(actor).identityId);
+
+  const resolveManagedPrivateAssistantTargetsForIdentity = async (
+    actorIdentityId: string
   ): Promise<ManagedPrivateAssistantTarget[]> => {
-    const actorAddress = requireStableIdentityAddress(actor);
+    const actorAddress = { identityId: actorIdentityId };
     const targets = await privateManagedTargetResolver.list({
       actorIdentityId: actorAddress.identityId,
       pluginId: assistantManifest.pluginId,
       collapseCommunities: true,
+      // A private request is about the community, not about whichever
+      // sibling group happens to sort first (often an event subgroup).
+      preferCommunityParent: true,
       enabledFor: (pluginId, scopeId) => pluginManager.isEnabled(pluginId, scopeId),
       available: async (target) => {
         const assistantConfig = parseAssistantConfig(
@@ -3050,6 +3065,10 @@ async function main(): Promise<void> {
             }
             await routeIncomingInteraction({
               message: actorMessage, flowLookup: flowEngine, transport,
+              resolveTranslator: async () => {
+                const locale = await i18n.resolveLocale({ message: actorMessage, actor });
+                return i18n.translator(locale.locale, locale.languagePackScopes);
+              },
               dispatchPromptLock: lock => dispatchFlowPromptLock(lock),
               onUnclaimed: async () => {
             if (actorMessage.fromMe && !ownerSelfMessage) {

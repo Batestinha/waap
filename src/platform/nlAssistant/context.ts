@@ -19,6 +19,18 @@ import type { AssistantHelpModelContext } from './helpTools';
 export type AssistantPlane = 'managed_group' | 'platform_admin';
 export type AssistantModelContext = AssistantContext | AssistantHelpModelContext;
 
+export interface AssistantWorkflowActionSummary {
+  actionId: string;
+  version: number;
+  pluginId: string;
+  inputSchema: Record<string, unknown>;
+}
+
+export interface AssistantTargetGroupSummary {
+  name: string;
+  groupWid: string;
+}
+
 export interface AssistantContext {
   plane: AssistantPlane;
   scope: {
@@ -45,6 +57,10 @@ export interface AssistantContext {
   responseLocale?: AssistantResponseLocale | undefined;
   botCapabilities?: PluginGroupCapabilities | undefined;
   platform?: AssistantPlatformContext | undefined;
+  /** Declared business operations available to a confirmed task (the assistant.actions.list result). */
+  workflowActions?: AssistantWorkflowActionSummary[] | undefined;
+  /** Groups a task requested from a private chat may act in. */
+  targetGroups?: AssistantTargetGroupSummary[] | undefined;
   tools: AssistantToolDescriptor[];
   plugins: AssistantPluginSummary[];
   commands: AssistantCommandSummary[];

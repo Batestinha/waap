@@ -32,6 +32,7 @@ export interface ActiveFlowLookup {
     fromMe?: boolean | undefined;
     transport?: TransportAdapter | undefined;
     t?: TranslateFn | undefined;
+    resolveT?: (() => Promise<TranslateFn | undefined>) | undefined;
   }): Promise<{ handled: false } | { handled: true; locked: false } | { handled: true; locked: true; lock: FlowPromptLock }>;
   observePlainReply(input: {
     chatId: string;
@@ -40,6 +41,7 @@ export interface ActiveFlowLookup {
     fromMe?: boolean | undefined;
     transport?: TransportAdapter | undefined;
     t?: TranslateFn | undefined;
+    resolveT?: (() => Promise<TranslateFn | undefined>) | undefined;
   }): Promise<{ handled: false } | { handled: true; locked: false } | { handled: true; locked: true; lock: FlowPromptLock }>;
   dispatchPromptLock(lock: FlowPromptLock, transport: TransportAdapter): Promise<boolean>;
 }
