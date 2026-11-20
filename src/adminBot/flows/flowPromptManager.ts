@@ -138,7 +138,9 @@ export class FlowPromptManager {
       IdentityAddressService,
       'contactLookupAddresses' | 'findByWid' | 'resolve' | 'resolveStableIdentity' | 'resolveStableIdentityById'
     > = new IdentityAddressService(db),
-    private readonly resolveFlowSessionTranslator?: FlowPromptTranslatorResolver | undefined
+    private readonly resolveFlowSessionTranslator?: FlowPromptTranslatorResolver | undefined,
+    /** The language of a prompt owned by a subject (for example an assistant task), after a restart. */
+    private readonly resolvePromptSubjectTranslator?: ((prompt: Pick<FlowPrompt, 'subjectType' | 'subjectId'>) => Promise<TranslateFn | undefined>) | undefined
   ) {
     this.userLabels = new UserLabelService(db, identityAddresses);
   }
@@ -296,7 +298,8 @@ export class FlowPromptManager {
     if (!plan) {
       throw new Error(`FlowPrompt ${flowPrompt.id} is missing a valid durable delivery plan.`);
     }
-    this.promptTranslators.set(flowPrompt.id, normalized.t);
+    // Remember only a language the caller chose; the default must not outrank the voter's.
+    if (input.t) this.promptTranslators.set(flowPrompt.id, input.t);
     const delivery = await this.dispatchDeliveryPlan(flowPrompt, plan, transport);
     if (delivery.completedNow) {
       await this.recordCompletedPromptDelivery(flowPrompt, plan, delivery).catch((error) => {
@@ -968,7 +971,8 @@ export class FlowPromptManager {
         voterIdentityId: voter.identityId,
         error: parsed.error,
         transport: input.transport,
-        t: await this.replyTranslator(input)
+        t: input.t,
+          resolveT: input.resolveT
       });
     }
     return this.consumeSelection({
@@ -984,7 +988,8 @@ export class FlowPromptManager {
       },
       source: 'quoted_reply',
       transport: input.transport,
-      t: await this.replyTranslator(input)
+      t: input.t,
+          resolveT: input.resolveT
     });
   }
 
@@ -1055,7 +1060,8 @@ export class FlowPromptManager {
           voterIdentityId: voter.identityId,
           error: parsed.error,
           transport: input.transport,
-          t: await this.replyTranslator(input)
+          t: input.t,
+          resolveT: input.resolveT
         });
       }
       return this.consumeSelection({
@@ -1071,7 +1077,8 @@ export class FlowPromptManager {
         },
         source: 'plain_reply',
         transport: input.transport,
-        t: await this.replyTranslator(input)
+        t: input.t,
+          resolveT: input.resolveT
       });
     }
 
@@ -1118,12 +1125,22 @@ export class FlowPromptManager {
     return unique([input.chatId, voter.deliveryChatId]);
   }
 
-  private async replyTranslator(input: {
-    t?: TranslateFn | undefined;
-    resolveT?: (() => Promise<TranslateFn | undefined>) | undefined;
-  }): Promise<TranslateFn | undefined> {
+  /**
+   * Feedback for a reply uses, in order: the caller's translator, the prompt's
+   * flow session, the language the prompt was sent in (in memory, or from its
+   * subject after a restart), the voter's own locale, then the default.
+   */
+  private async replyFeedbackTranslator(
+    flowPrompt: Pick<FlowPrompt, 'id' | 'flowSessionId' | 'subjectType' | 'subjectId'>,
+    input: { t?: TranslateFn | undefined; resolveT?: (() => Promise<TranslateFn | undefined>) | undefined }
+  ): Promise<TranslateFn> {
     if (input.t) return input.t;
-    return input.resolveT ? input.resolveT().catch(() => undefined) : undefined;
+    const sessionT = flowPrompt.flowSessionId ? await this.translatorForFlowSession(flowPrompt.flowSessionId) : undefined;
+    if (sessionT) return sessionT;
+    const promptT = this.promptTranslators.get(flowPrompt.id)
+      ?? await this.resolvePromptSubjectTranslator?.(flowPrompt).catch(() => undefined);
+    if (promptT) return promptT;
+    return (input.resolveT ? await input.resolveT().catch(() => undefined) : undefined) ?? this.fallbackT;
   }
 
   private async rejectInvalidReply(input: {
@@ -1133,6 +1150,7 @@ export class FlowPromptManager {
     error: ChoiceReplyError;
     transport?: TransportAdapter | undefined;
     t?: TranslateFn | undefined;
+    resolveT?: (() => Promise<TranslateFn | undefined>) | undefined;
   }): Promise<FlowPromptObservationResult> {
     if (input.flowPrompt.status !== FlowPromptStatus.OPEN) {
       return { handled: true, locked: false, reason: 'already_closed' };
@@ -1148,13 +1166,7 @@ export class FlowPromptManager {
       return { handled: true, locked: false, reason: 'ineligible_voter' };
     }
     if (input.transport) {
-      const sessionT = !input.t && input.flowPrompt.flowSessionId
-        ? await this.translatorForFlowSession(input.flowPrompt.flowSessionId)
-        : undefined;
-      const t = input.t
-        ?? sessionT
-        ?? this.promptTranslators.get(input.flowPrompt.id)
-        ?? this.fallbackT;
+      const t = await this.replyFeedbackTranslator(input.flowPrompt, input);
       const feedback = [
         renderChoiceReplyError(input.error, t),
         renderFlowPromptChoiceInstruction(input.flowPrompt, input.message, t)
@@ -1193,6 +1205,7 @@ export class FlowPromptManager {
     source: string;
     transport?: TransportAdapter | undefined;
     t?: TranslateFn | undefined;
+    resolveT?: (() => Promise<TranslateFn | undefined>) | undefined;
   }): Promise<FlowPromptObservationResult> {
     if (input.flowPrompt.status !== FlowPromptStatus.OPEN) {
       return { handled: true, locked: false, reason: 'already_closed' };
@@ -1241,15 +1254,14 @@ export class FlowPromptManager {
       input.voterWid,
       selectedOptions
     );
-    const sessionT = !input.t && lock.flowSessionId
-      ? await this.translatorForFlowSession(lock.flowSessionId)
-      : undefined;
+    const announcesLock = Boolean(input.transport) && !(lock.selectedOptions.length > 0
+      && lock.selectedOptions.every((option) => option.suppressLockNotice === true));
     await this.announceLock(
       persisted ?? input.flowPrompt,
       persisted?.messages ?? (input.message ? [input.message] : []),
       lock,
       input.transport,
-      input.t ?? sessionT ?? this.promptTranslators.get(lock.flowPromptId)
+      announcesLock ? await this.replyFeedbackTranslator(input.flowPrompt, input) : undefined
     );
     this.promptTranslators.delete(lock.flowPromptId);
     await this.audit.record({

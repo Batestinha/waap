@@ -206,7 +206,8 @@ export class FlowEngine {
       fallbackT,
       this.runtimeBindingId,
       identityAddresses,
-      (flowSessionId) => this.translatorForPromptSession(flowSessionId)
+      (flowSessionId) => this.translatorForPromptSession(flowSessionId),
+      (prompt) => this.translatorForPromptSubject(prompt)
     );
   }
 
@@ -3144,6 +3145,16 @@ export class FlowEngine {
       ...(input.definition ? { definition: input.definition } : {})
     });
     return scoped ?? input.definition?.t ?? input.fallback ?? this.fallbackT;
+  }
+
+  /** An assistant task's prompt speaks the task's language: its requester in its scope. */
+  private async translatorForPromptSubject(prompt: { subjectType: string | null; subjectId: string | null }): Promise<TranslateFn | undefined> {
+    if (prompt.subjectType !== 'AssistantTask' || !prompt.subjectId) return undefined;
+    const run = await this.workflowRuns.get(prompt.subjectId);
+    if (!run || run.state.kind !== 'assistant') return undefined;
+    const principal = run.state.principal;
+    return this.resolveSessionTranslator?.({ session: { id: run.id, flowType: 'assistant', chatId: principal.chatId,
+      identityId: principal.actorIdentityId, scopeId: principal.scopeId } });
   }
 
   private async translatorForPromptSession(flowSessionId: string): Promise<TranslateFn | undefined> {

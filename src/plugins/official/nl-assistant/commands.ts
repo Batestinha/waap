@@ -297,7 +297,9 @@ export function scheduleAssistantPreparationProgress(
   const elapsed = Number.isFinite(startedAt) ? Date.now() - startedAt : 0;
   // Once the model has started preparing a task (rather than answering), say so
   // early; a plain answer keeps the configured delay.
-  const preparingTask = continuation.history.some((entry) => entry.turn.kind === 'tool_calls'
+  // A correction typed on the proposal was already acknowledged when it was saved.
+  const correctingProposal = continuation.userInputs?.at(-1)?.messageId.startsWith('prompt:') ?? false;
+  const preparingTask = !correctingProposal && continuation.history.some((entry) => entry.turn.kind === 'tool_calls'
     && entry.turn.calls.some((call) => TASK_PREPARATION_TOOL.test(call.name)));
   const noticeDelayMs = (preparingTask ? Math.min(delaySeconds, TASK_PROGRESS_NOTICE_SECONDS) : delaySeconds) * 1000;
   let progressTask: Promise<void> | undefined;
