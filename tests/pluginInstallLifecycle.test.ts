@@ -50,6 +50,24 @@ describe('plugin install lifecycle', () => {
     expect(store.pluginInstances).toHaveLength(0);
   });
 
+  it('refuses to install or update a package that does not declare its own title and author', async () => {
+    const legacyDir = tempDir();
+    const installDir = tempDir();
+    createPluginPackage(legacyDir, { pluginId: 'vendor.legacy', version: '1.0.0', schemaVersion: 1, name: 'Legacy Plugin', author: undefined });
+    const store = createPluginDb();
+    const manager = new PluginManager(store.db, [], { record: async () => undefined }, {
+      installDir,
+      allowSideload: true,
+      allowLocalDev: true
+    });
+
+    await expect(manager.installSource('directory', legacyDir)).rejects.toThrow(
+      'vendor.legacy@1.0.0 does not declare its title and author'
+    );
+    expect(store.pluginInstallations).toHaveLength(0);
+    expect(store.pluginDefinitions).toHaveLength(0);
+  });
+
   it('requests durable runtime activation after each successful structural lifecycle change', async () => {
     const sourceDir = tempDir();
     const installDir = tempDir();
@@ -740,6 +758,8 @@ function removalLifecyclePlugin(
   return {
     manifest: validatePluginManifest({
       pluginId: 'official.removal-lifecycle',
+      name: 'Removal Lifecycle',
+      author: { name: 'Test Maintainers' },
       kind: 'managed_group',
       version: '1.0.0',
       coreApiRange: '>=0.1.0',

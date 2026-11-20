@@ -3,9 +3,9 @@
   "purpose": "Development-only integration sources; never fetched by WABP builds or runtime",
   "registry": {
     "repository": "https://github.com/Batestinha/wabs",
-    "commit": "c030103e302b6c669bf100a48441d649d5a48ea7",
-    "url": "https://raw.githubusercontent.com/Batestinha/wabs/c030103e302b6c669bf100a48441d649d5a48ea7/index.json",
-    "sha256": "b97632cc377dbd632ec9e51d0e58d2926dc71419f0482a56eb293bb6766a0249"
+    "commit": "d27e115c2df0adfc71222887ab2b005258eb0adb",
+    "url": "https://raw.githubusercontent.com/Batestinha/wabs/d27e115c2df0adfc71222887ab2b005258eb0adb/index.json",
+    "sha256": "4c6bc0fd8a57005835606ece129289add98f8fee1529d788d19eed452a13a836"
   },
   "plugins": [
     {
@@ -15,8 +15,7 @@
       "commit": "f3784e7e5c59003e725fdebf96575924ffb1ad7a",
       "tree": "12fbc95141bb723176da146c262ff659aca66960",
       "version": "0.2.2",
-      "packageLockSha256": "4d92bce079d6619e3e4db2153e899f0a3c5fa084ca5c73e224fd38799f52ed95",
-      "archiveVersion": "0.3.6"
+      "packageLockSha256": "4d92bce079d6619e3e4db2153e899f0a3c5fa084ca5c73e224fd38799f52ed95"
     },
     {
       "pluginId": "official.community-events",
@@ -25,8 +24,7 @@
       "commit": "b2ee87749bf2bb7358777186320fe25dcfaf0463",
       "tree": "ccb9bf019ce023479fefcd0201f5cc8343e9cfa1",
       "version": "0.20.2",
-      "packageLockSha256": "323cf527228e5ee400e6180a4b9f9c0d6f27e57426dfcc300024f9ab3c2e77d0",
-      "archiveVersion": "0.22.1"
+      "packageLockSha256": "323cf527228e5ee400e6180a4b9f9c0d6f27e57426dfcc300024f9ab3c2e77d0"
     },
     {
       "pluginId": "official.community-permanent-member-tag",
@@ -35,8 +33,7 @@
       "commit": "88c9c9faa94141783af802988fa7c09cffe43760",
       "tree": "c9e737c8521003df2ae9e71e44af91b31778a2b6",
       "version": "0.1.2",
-      "packageLockSha256": "5d718777f1ec21b0dcaa1e3943772f4cbfa99780d18f221f36cc2601b3413f7c",
-      "archiveVersion": "0.1.3"
+      "packageLockSha256": "5d718777f1ec21b0dcaa1e3943772f4cbfa99780d18f221f36cc2601b3413f7c"
     },
     {
       "pluginId": "official.community-subgroups",
@@ -45,8 +42,7 @@
       "commit": "3e7f257d73d08e9bda80d24fe113abd544ccf9e9",
       "tree": "5ed7a7579ea98091cd13a5ce1e51d23ae654d6ed",
       "version": "0.1.1",
-      "packageLockSha256": "b9904b4400cb44c226b08c406a8c114ac8f63e1024ed82cfa5aa6311cc59e829",
-      "archiveVersion": "0.1.2"
+      "packageLockSha256": "b9904b4400cb44c226b08c406a8c114ac8f63e1024ed82cfa5aa6311cc59e829"
     },
     {
       "pluginId": "official.geocoder",
@@ -55,8 +51,7 @@
       "commit": "9ceff00acfcba555a686deec1163c4c57a0770bc",
       "tree": "000096e6fed99e14ae9b577a155328a188771f80",
       "version": "0.2.0",
-      "packageLockSha256": "519df0c8ed92ccc31b49c7603105a45fc5b9079c6479ce676e06b7fbe53ceeb8",
-      "archiveVersion": "0.3.1"
+      "packageLockSha256": "519df0c8ed92ccc31b49c7603105a45fc5b9079c6479ce676e06b7fbe53ceeb8"
     },
     {
       "pluginId": "official.piwigo-gallery",
@@ -65,8 +60,7 @@
       "commit": "5cede54d460aa969bd8e9b64d11468e53a0dd1da",
       "tree": "a60c7557ec2eb3b7b64d5edbc2968591d2ce84a6",
       "version": "0.18.0",
-      "packageLockSha256": "ef09cb78ad2b2e4e76bfecf24b92aa0bafc8d7423938329b315aadc116d9769d",
-      "archiveVersion": "0.18.1"
+      "packageLockSha256": "ef09cb78ad2b2e4e76bfecf24b92aa0bafc8d7423938329b315aadc116d9769d"
     },
     {
       "pluginId": "official.poll-assistant",
@@ -75,8 +69,7 @@
       "commit": "710a7bc3e5f6ce5fe9bad3a47d17d0cd7a550603",
       "tree": "921db92c2d078a8b86b4b2dd49472a186c418450",
       "version": "0.7.12",
-      "packageLockSha256": "0c444affa08c13592e1ec8fd3a0d666af7aeeffbf6fad55d771cc2f3904c2c4b",
-      "archiveVersion": "0.7.14"
+      "packageLockSha256": "0c444affa08c13592e1ec8fd3a0d666af7aeeffbf6fad55d771cc2f3904c2c4b"
     },
     {
       "pluginId": "official.send-group-history",
@@ -85,8 +78,7 @@
       "commit": "960b8fc5afe7f28e54f4861d6856054374fbdead",
       "tree": "9570e46618bc2a3810bdbf998d14aebb2ce2e2c2",
       "version": "0.5.0",
-      "packageLockSha256": "b1de880727403787fe87102b2691db6090af2592024632922a1e0d28069e7b5d",
-      "archiveVersion": "0.5.2"
+      "packageLockSha256": "b1de880727403787fe87102b2691db6090af2592024632922a1e0d28069e7b5d"
     },
     {
       "pluginId": "official.weather",
@@ -95,8 +87,7 @@
       "commit": "a695330da1e1e92d1bf3edd2ed14380b2974241f",
       "tree": "3d4087c5bb27fd19c035083338e6502f3497d2a9",
       "version": "0.4.2",
-      "packageLockSha256": "8416581ec81bc6be8dd3996800df1959c6c6d0dee26f9de4142251c5d9f7f45d",
-      "archiveVersion": "0.6.3"
+      "packageLockSha256": "8416581ec81bc6be8dd3996800df1959c6c6d0dee26f9de4142251c5d9f7f45d"
     },
     {
       "pluginId": "official.workspace-connector",
@@ -105,8 +96,7 @@
       "commit": "8d3e10adf7ffd1b88639b85da1c709fb876cae3f",
       "tree": "41e6c7bd73c19860794de1af3adeb349f1b12606",
       "version": "0.7.1",
-      "packageLockSha256": "539b9f2008218c1e701abfee8e8f5aa6223605cbaad66d1f30da0a65759af07d",
-      "archiveVersion": "0.8.11"
+      "packageLockSha256": "539b9f2008218c1e701abfee8e8f5aa6223605cbaad66d1f30da0a65759af07d"
     }
   ]
 }

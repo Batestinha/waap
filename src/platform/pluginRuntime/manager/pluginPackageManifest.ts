@@ -509,7 +509,8 @@ export function packageManifestToStoredManifest(packageManifest: PluginPackageMa
 /**
  * Installs and updates accept only packages that declare their own title and
  * author (schemaVersion 2). WABP never derives either from a registry, a
- * category or the plugin ID.
+ * category or the plugin ID. Packages installed before the rule still load,
+ * and release adoption may re-prepare exactly those installed bytes.
  */
 export function assertPluginPackageDeclaresIdentity(packageManifest: PluginPackageManifest): void {
   if (packageManifest.schemaVersion !== PLUGIN_PACKAGE_SCHEMA_VERSION || !packageManifest.author) {

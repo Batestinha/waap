@@ -38,6 +38,7 @@ import { IdentityAddressService } from '../../identity/identityAddressService';
 import { satisfiesSemverRange } from '../semver';
 import { PLUGIN_CORE_API_VERSION } from '../coreApiVersion';
 import {
+  assertPluginPackageDeclaresIdentity,
   assertRuntimeManifestMatchesPackage,
   extractBotPlugin,
   isPackageCompatibleWithCore,
@@ -1390,6 +1391,9 @@ export class PluginManager {
   }
 
   private async installPreparedPackage(prepared: PreparedPluginPackage, actorIdentityId?: string | undefined): Promise<PluginLifecycleSummary> {
+    // Every install and update an operator chooses must declare its own title and author.
+    // Release adoption re-prepares already-installed packages through its own path.
+    assertPluginPackageDeclaresIdentity(prepared.packageManifest);
     if (await this.removingInstallation(prepared.packageManifest.pluginId)) {
       throw new Error(`Plugin ${prepared.packageManifest.pluginId} is currently being removed and cannot be installed or updated.`);
     }
