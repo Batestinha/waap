@@ -75,7 +75,7 @@ import { assistantAuditRecordToPluginAction, assistantAuditRecordsToPluginAction
 import { explainManagedAssistantAccess } from './accessPolicy';
 import { summarizeOfficialPluginConfig } from './contextSummaries';
 import { executeAssistantToolCall } from './execution';
-import { matchAssistantTask, runConfirmedAssistant, taskContinuation } from './taskWorkflow';
+import { matchAssistantTask, privateFollowUpTask, runConfirmedAssistant, taskContinuation } from './taskWorkflow';
 import { assistantMessages } from './messages';
 
 const pluginId = 'official.nl-assistant';
@@ -649,7 +649,8 @@ async function askAssistantWithSignal(
   const ownTasks = existingTasks.filter((run) => run.state.kind === 'assistant' && run.state.principal.scopeId === input.scopeId);
   const existingTask = (input.quotedAssistantTaskRunId
     ? ownTasks.find((run) => run.id === input.quotedAssistantTaskRunId) : undefined)
-    ?? matchAssistantTask(ownTasks, input.message, quoteThread?.messages.map((message) => message.waMsgId));
+    ?? matchAssistantTask(ownTasks, input.message, quoteThread?.messages.map((message) => message.waMsgId))
+    ?? (input.chatSurface === 'private' && !input.message.replyTo ? privateFollowUpTask(ownTasks) : undefined);
   const quota = existingTask && taskContinuation(existingTask).quotaReserved ? { kind: 'allowed' as const, auditRecords: [] } : await checkAssistantQuota({
     quotaKey: pluginId,
     config: assistantConfig,

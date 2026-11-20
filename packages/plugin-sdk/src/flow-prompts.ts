@@ -27,6 +27,8 @@ export interface FlowPromptOption {
 export interface FlowPromptFreeTextOptionInput {
   id: string;
   label?: string | undefined;
+  /** Typed answers lock silently; the prompt owner replies instead. */
+  suppressLockNotice?: true | undefined;
 }
 
 export interface FlowPromptPromptInput {

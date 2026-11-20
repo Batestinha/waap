@@ -121,6 +121,9 @@ interface FlowPromptDeliveryDispatchResult {
   completedNow: boolean;
 }
 
+/** The NL assistant's task confirmation; mirrors ASSISTANT_TASK_APPROVAL_PURPOSE. */
+const ASSISTANT_PROPOSAL_PURPOSE = 'official.nl-assistant.task.confirm.v1';
+
 export class FlowPromptManager {
   private readonly userLabels: UserLabelService;
   private readonly promptTranslators = new Map<string, TranslateFn>();
@@ -933,6 +936,8 @@ export class FlowPromptManager {
     fromMe?: boolean | undefined;
     transport?: TransportAdapter | undefined;
     t?: TranslateFn | undefined;
+    /** Resolved only when the reply reaches a prompt, for feedback in the voter's language. */
+    resolveT?: (() => Promise<TranslateFn | undefined>) | undefined;
   }): Promise<FlowPromptObservationResult> {
     if (coreFlowControlCommand(input.body)) {
       return { handled: false };
@@ -951,7 +956,7 @@ export class FlowPromptManager {
     const parsed = parseFlowPromptReply(input.body, options, message.flowPrompt);
     const voter = await this.identityAddresses.resolveStableIdentity(input.voterWid);
     if (!parsed.ok) {
-      if (message.flowPrompt.purpose === 'official.nl-assistant.task.confirm.v1'
+      if (message.flowPrompt.purpose === ASSISTANT_PROPOSAL_PURPOSE
         && message.flowPrompt.status === FlowPromptStatus.OPEN
         && isEligibleVoterIdentity(message.flowPrompt, voter.identityId)) {
         // A quoted free-form reply from the requester revises the proposal.
@@ -963,7 +968,7 @@ export class FlowPromptManager {
         voterIdentityId: voter.identityId,
         error: parsed.error,
         transport: input.transport,
-        t: input.t
+        t: await this.replyTranslator(input)
       });
     }
     return this.consumeSelection({
@@ -979,7 +984,7 @@ export class FlowPromptManager {
       },
       source: 'quoted_reply',
       transport: input.transport,
-      t: input.t
+      t: await this.replyTranslator(input)
     });
   }
 
@@ -990,6 +995,8 @@ export class FlowPromptManager {
     fromMe?: boolean | undefined;
     transport?: TransportAdapter | undefined;
     t?: TranslateFn | undefined;
+    /** Resolved only when the reply reaches a prompt, for feedback in the voter's language. */
+    resolveT?: (() => Promise<TranslateFn | undefined>) | undefined;
     /** Only the engine may route named navigation to its exact active session. */
     navigationSessionId?: string | undefined;
     /** Prompt purposes whose menus let typed commands through to the command router. */
@@ -1048,7 +1055,7 @@ export class FlowPromptManager {
           voterIdentityId: voter.identityId,
           error: parsed.error,
           transport: input.transport,
-          t: input.t
+          t: await this.replyTranslator(input)
         });
       }
       return this.consumeSelection({
@@ -1064,7 +1071,7 @@ export class FlowPromptManager {
         },
         source: 'plain_reply',
         transport: input.transport,
-        t: input.t
+        t: await this.replyTranslator(input)
       });
     }
 
@@ -1109,6 +1116,14 @@ export class FlowPromptManager {
   }): Promise<string[]> {
     const voter = await this.identityAddresses.resolveStableIdentity(input.voterWid);
     return unique([input.chatId, voter.deliveryChatId]);
+  }
+
+  private async replyTranslator(input: {
+    t?: TranslateFn | undefined;
+    resolveT?: (() => Promise<TranslateFn | undefined>) | undefined;
+  }): Promise<TranslateFn | undefined> {
+    if (input.t) return input.t;
+    return input.resolveT ? input.resolveT().catch(() => undefined) : undefined;
   }
 
   private async rejectInvalidReply(input: {
@@ -1534,7 +1549,8 @@ function normalizeFreeTextOption(
     id,
     label: input.label?.trim() || id,
     number: 0,
-    isFreeText: true
+    isFreeText: true,
+    ...(input.suppressLockNotice === true ? { suppressLockNotice: true as const } : {})
   };
 }
 
@@ -1857,6 +1873,7 @@ async function buildFlowPromptDeliveryPlan(
     };
     presentationDecisions.push(decision);
     const instruction = renderChoiceInstruction({
+      purpose: input.purpose,
       chatId: targetChatId,
       messageKind: decision.mode === 'text' ? 'text' : 'poll',
       splitPoll: optionChunks.length > 1,
@@ -1997,6 +2014,7 @@ async function buildFlowPromptDeliveryPlan(
               input.question,
               input.visibleOptions,
               renderChoiceInstruction({
+                purpose: input.purpose,
                 chatId: fallback.chatId,
                 messageKind: 'text',
                 splitPoll: false,
@@ -2205,12 +2223,13 @@ function renderTextEntriesWithInstruction(
 }
 
 function renderFlowPromptChoiceInstruction(
-  flowPrompt: Pick<FlowPrompt, 'deliveryPlanJson' | 'deliveryRoute' | 'selectionRule' | 'minSelections' | 'maxSelections' | 'optionsJson'>,
+  flowPrompt: Pick<FlowPrompt, 'purpose' | 'deliveryPlanJson' | 'deliveryRoute' | 'selectionRule' | 'minSelections' | 'maxSelections' | 'optionsJson'>,
   message: Pick<FlowPromptMessage, 'chatId' | 'messageKind'>,
   t: TranslateFn
 ): string {
   const options = readOptions(flowPrompt);
   return renderChoiceInstruction({
+    purpose: flowPrompt.purpose,
     chatId: message.chatId,
     messageKind: message.messageKind === FLOW_PROMPT_MESSAGE_KIND_POLL ? 'poll' : 'text',
     splitPoll: hasSplitPollDelivery(flowPrompt, message.chatId),
@@ -2223,6 +2242,7 @@ function renderFlowPromptChoiceInstruction(
 }
 
 function renderChoiceInstruction(input: {
+  purpose?: string | undefined;
   chatId: string;
   messageKind: 'poll' | 'text';
   splitPoll: boolean;
@@ -2244,6 +2264,7 @@ function renderChoiceInstruction(input: {
 }
 
 function renderBaseChoiceInstruction(input: {
+  purpose?: string | undefined;
   chatId: string;
   messageKind: 'poll' | 'text';
   splitPoll: boolean;
@@ -2253,6 +2274,11 @@ function renderBaseChoiceInstruction(input: {
   minSelections: number;
   maxSelections: number;
 }, t: TranslateFn): string {
+  if (input.purpose === ASSISTANT_PROPOSAL_PURPOSE && input.hasFreeText) {
+    // A proposal is confirmed, cancelled or corrected; it is not a ballot.
+    const context = input.chatId.endsWith('@g.us') ? 'group' : 'private';
+    return t(`core.flow.choice.instruction.assistantProposal.${input.messageKind}.${context}`);
+  }
   if (input.messageKind === 'poll') {
     if (input.hasFreeText) {
       return t(input.splitPoll

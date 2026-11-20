@@ -70,6 +70,26 @@ describe('PrivateManagedTargetResolver', () => {
       .not.toContain('@g.us');
   });
 
+  it('lists every member group of a collapsed community and can prefer its parent as the target', async () => {
+    const fixture = resolverFixture([
+      group('event', 'event@g.us', "Bloco em 'Setor'", 'scope-community', 'community@g.us'),
+      group('main', 'main@g.us', 'Topo & Maré - Principal', 'scope-community', 'community@g.us'),
+      group('community', 'community@g.us', 'Topo & Maré', 'scope-community')
+    ]);
+    // Access lists sort by display name, so an event subgroup comes first.
+    const sorted = await fixture.resolver.list({ actorIdentityId: 'identity-person', collapseCommunities: true });
+    expect(sorted).toHaveLength(1);
+    expect(sorted[0]).toMatchObject({ groupWid: 'event@g.us', displayName: 'Topo & Maré' });
+    expect(sorted[0]!.memberGroups).toEqual([
+      { groupId: 'event', groupWid: 'event@g.us', displayName: "Bloco em 'Setor'" },
+      { groupId: 'main', groupWid: 'main@g.us', displayName: 'Topo & Maré - Principal' },
+      { groupId: 'community', groupWid: 'community@g.us', displayName: 'Topo & Maré' }
+    ]);
+    const preferred = await fixture.resolver.list({ actorIdentityId: 'identity-person', collapseCommunities: true, preferCommunityParent: true });
+    expect(preferred[0]).toMatchObject({ id: 'scope-community:community@g.us', groupId: 'community', groupWid: 'community@g.us' });
+    expect(preferred[0]!.memberGroups).toHaveLength(3);
+  });
+
   it('keeps exact child targets and qualifies their labels with the community name', async () => {
     const fixture = resolverFixture([
       group('child-a', 'child-a@g.us', 'Announcements', 'scope-community', 'community@g.us'),

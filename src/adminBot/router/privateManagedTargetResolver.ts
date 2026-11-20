@@ -16,12 +16,25 @@ export interface PrivateManagedTarget {
   displayName: string;
   matchNames: string[];
   internalMatchIds: string[];
+  /** Every available physical group behind this target; one entry unless communities collapse. */
+  memberGroups?: PrivateManagedTargetGroup[] | undefined;
+}
+
+export interface PrivateManagedTargetGroup {
+  groupId: string;
+  groupWid: string;
+  displayName: string;
 }
 
 export interface PrivateManagedTargetListInput {
   actorIdentityId: string;
   pluginId?: string | undefined;
   collapseCommunities?: boolean | undefined;
+  /**
+   * A collapsed community is represented by its parent group when that group is
+   * available. Without this, the representative is whichever sibling sorts first.
+   */
+  preferCommunityParent?: boolean | undefined;
   qualifyWithCommunity?: boolean | undefined;
   enabledFor?: ((pluginId: string, scopeId: string) => Promise<boolean>) | undefined;
   available?: ((target: PrivateManagedTarget) => Promise<boolean>) | undefined;
@@ -93,13 +106,25 @@ export class PrivateManagedTargetResolver {
         // sibling groups only inside that scope; merging on the parent WID alone can accidentally
         // authorize or select a different scope with the same community parent.
         const logicalKey = target.id;
+        const member: PrivateManagedTargetGroup = {
+          groupId: target.groupId,
+          groupWid: target.groupWid,
+          displayName: physicalDisplayName
+        };
         const existing = targets.get(logicalKey);
         if (existing) {
           existing.matchNames = uniqueHumanNames([...existing.matchNames, ...target.matchNames]);
           existing.internalMatchIds = unique([...existing.internalMatchIds, ...target.internalMatchIds]);
+          existing.memberGroups = [...(existing.memberGroups ?? []), member];
+          if (input.preferCommunityParent && !parentChatId
+            && logicalKey === `${target.scopeId}:${target.groupWid}` && existing.groupWid !== target.groupWid) {
+            existing.groupId = target.groupId;
+            existing.groupWid = target.groupWid;
+            existing.managementMode = target.managementMode;
+          }
           continue;
         }
-        targets.set(logicalKey, target);
+        targets.set(logicalKey, { ...target, memberGroups: [member] });
       }
     }
     return [...targets.values()].sort((left, right) =>

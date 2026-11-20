@@ -1270,6 +1270,65 @@ describe('FlowPromptManager', () => {
     expect(transport.sentMessages).toHaveLength(1);
   });
 
+  it('explains how to confirm, cancel or correct an assistant proposal and takes typed corrections silently', async () => {
+    const fixture = createFlowPromptFixture();
+    const transport = new MockTransportAdapter();
+
+    await fixture.manager.prompt({
+      purpose: 'official.nl-assistant.task.confirm.v1',
+      subjectType: 'AssistantTask',
+      subjectId: 'workflow-1',
+      question: '*Pergunta*\nComo se vai chamar o gato?\n\nPosso avançar?',
+      options: [
+        { id: 'confirm:digest', label: 'Confirm and proceed', replyAliases: ['yes', 'ok'] },
+        { id: 'cancel:digest', label: 'Cancel', replyAliases: ['no'] }
+      ],
+      freeTextOption: { id: 'revise:digest', label: 'Correct the proposal', suppressLockNotice: true },
+      recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+    const delivered = transport.sentMessages.map((message) => JSON.stringify(message.payload)).join('\n');
+    expect(delivered).toContain('To change something, just write what should change.');
+    expect(delivered).not.toContain('Your first valid choice is final');
+
+    const sentBefore = transport.sentMessages.length;
+    const correction = await fixture.manager.observePlainReply({
+      chatId: 'owner@c.us', voterWid: 'owner@c.us', body: 'a pergunta deve ser sobre o gato do Diogo', transport
+    });
+    expect(correction).toMatchObject({ handled: true, locked: true,
+      lock: { selectedOptions: [{ id: 'revise:digest', label: 'a pergunta deve ser sobre o gato do Diogo', isFreeText: true }] } });
+    // The prompt owner answers; the manager does not echo the correction as a choice.
+    expect(transport.sentMessages).toHaveLength(sentBefore);
+  });
+
+  it('accepts reply aliases and answers invalid numbers in the voter language', async () => {
+    const fixture = createFlowPromptFixture();
+    const transport = new MockTransportAdapter();
+    await fixture.manager.prompt({
+      purpose: 'official.nl-assistant.task.confirm.v1',
+      subjectType: 'AssistantTask',
+      subjectId: 'workflow-1',
+      question: 'Posso avançar?',
+      options: [
+        { id: 'confirm:digest', label: 'Confirmar e avançar', replyAliases: ['sim', 'ok'] },
+        { id: 'cancel:digest', label: 'Cancelar', replyAliases: ['não'] }
+      ],
+      freeTextOption: { id: 'revise:digest', label: 'Corrigir', suppressLockNotice: true },
+      recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+    const portuguese: TranslateFn = (key) => `pt:${key}`;
+    const resolveT = vi.fn(async () => portuguese);
+    await expect(fixture.manager.observePlainReply({ chatId: 'owner@c.us', voterWid: 'owner@c.us', body: '7', transport, resolveT }))
+      .resolves.toEqual({ handled: true, locked: false, reason: 'invalid_selection' });
+    expect(resolveT).toHaveBeenCalledOnce();
+    expect(JSON.stringify(transport.sentMessages.at(-1)?.payload)).toContain('pt:core.flow.choice');
+    await expect(fixture.manager.observePlainReply({ chatId: 'owner@c.us', voterWid: 'owner@c.us', body: 'Sim', transport }))
+      .resolves.toMatchObject({ handled: true, locked: true, lock: { selectedOptions: [{ id: 'confirm:digest' }] } });
+  });
+
   it('rejects an unknown label with actionable guidance for strict choice prompts', async () => {
     const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter();

@@ -1,6 +1,7 @@
 import type { ActiveFlowLookup } from './replyRouter';
 import type { FlowPromptLock } from '../flows/flowEngine';
 import type { NormalizedMessage, TransportAdapter } from '../../platform/transport/transportTypes';
+import type { TranslateFn } from '../../platform/i18n';
 
 export function isAttachmentMessage(message: NormalizedMessage): boolean {
   return message.hasMedia || Boolean(message.media)
@@ -12,12 +13,15 @@ export async function routeIncomingInteraction(input: {
   message: NormalizedMessage;
   flowLookup: Pick<ActiveFlowLookup, 'observeQuotedReply' | 'observePlainReply'>;
   transport: TransportAdapter;
+  /** The sender's translator, resolved only when the message reaches an open prompt. */
+  resolveTranslator?: (() => Promise<TranslateFn | undefined>) | undefined;
   dispatchPromptLock(lock: FlowPromptLock): Promise<unknown>;
   onUnclaimed(): Promise<void>;
 }): Promise<void> {
   const { message, flowLookup, transport } = input;
   if (!isAttachmentMessage(message)) {
-    const reply = { voterWid: message.senderWid, body: message.body, fromMe: message.fromMe, transport };
+    const reply = { voterWid: message.senderWid, body: message.body, fromMe: message.fromMe, transport,
+      ...(input.resolveTranslator ? { resolveT: input.resolveTranslator } : {}) };
     const prompt = message.replyTo
       ? await flowLookup.observeQuotedReply({ ...reply, quotedMessageId: message.replyTo.messageId })
       : message.context === 'private'
