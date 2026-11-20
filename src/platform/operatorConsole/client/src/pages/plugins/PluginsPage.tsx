@@ -261,7 +261,7 @@ function PluginAuthorLine(props: { plugin: Record<string, unknown>; linked?: boo
   if (!name) return <Typography.Text type="warning">Author not declared</Typography.Text>;
   const url = stringValue(author.url);
   const shown = props.linked && url.startsWith('https://') ? <Typography.Link href={url} target="_blank" rel="noopener noreferrer">{name}</Typography.Link> : name;
-  return <Typography.Text type={props.bare ? undefined : 'secondary'}>{props.bare ? shown : <>by {shown}</>}</Typography.Text>;
+  return props.bare ? <Typography.Text>{shown}</Typography.Text> : <Typography.Text type="secondary">by {shown}</Typography.Text>;
 }
 
 function PluginDetailPage(props: { workspacePages: import('../../types').OperatorConsolePageDescriptor[]; runtimeBindingId:string; pluginId: string; store: Record<string, unknown>; refreshKey: number; onAuthLost: () => void; onChanged: () => void }): ReactElement {
