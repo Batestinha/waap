@@ -1,9 +1,12 @@
 import type { PluginManifest } from '../../../platform/pluginRuntime/manifest';
+import { WABP_OFFICIAL_AUTHOR } from '../author';
 import { assistantConfigSchema } from '../../../platform/nlAssistant';
 import { assistantMessages } from './messages';
 
 export const assistantManifest: PluginManifest = {
   pluginId: 'official.nl-assistant',
+  name: 'Natural Language Assistant',
+  author: WABP_OFFICIAL_AUTHOR,
   kind: 'managed_group',
   version: '0.2.0',
   coreApiRange: '>=0.2.0',

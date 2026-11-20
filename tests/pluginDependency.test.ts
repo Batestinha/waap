@@ -6,7 +6,7 @@ import {
 import type { PluginManifest } from '../src/platform/pluginRuntime/manifest';
 import { PluginRuntimeLoader } from '../src/platform/pluginRuntime/manager/pluginRuntimeLoader';
 import { createDurablePluginRemovalCoordinator } from '../src/platform/pluginRuntime/manager/pluginRemovalState';
-import { cleanupDir, createPluginDb, createPluginPackage, makeTempDir } from './pluginLifecycleTestUtils';
+import { testPluginTitle, cleanupDir, createPluginDb, createPluginPackage, makeTempDir } from './pluginLifecycleTestUtils';
 
 const tempDirs: string[] = [];
 
@@ -175,7 +175,8 @@ function dependencyFixture() {
 function registryPlugin(pluginId: string, sourceDir: string, dependencies: any[] = [], version = '1.0.0') {
   return {
     pluginId,
-    name: pluginId,
+    name: testPluginTitle(pluginId),
+    author: { name: 'Test Maintainers' },
     description: `${pluginId} description`,
     trust: 'local-dev',
     versions: [{

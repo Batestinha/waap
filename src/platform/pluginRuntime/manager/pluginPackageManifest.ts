@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { workflowActionDeclarationSchema } from '../../workflows/contracts';
 import type { BotPlugin } from '../types';
 import type { HelpAvailabilityMetadata, PluginAssistantMetadata, PluginCancellationManifest, PluginCancellationWorkflow, PluginDatabaseManifest, PluginDependency, PluginHelpMetadata, PluginKind, PluginManifest } from '../manifest';
+import { pluginIdentityProblem } from '../manifest';
 import {
   PLUGIN_BACKGROUND_JOB_AVAILABILITY,
   PLUGIN_CANCELLATION_MODES,
@@ -32,6 +33,12 @@ import {
 } from '../pluginOwnedData';
 
 export const PLUGIN_PACKAGE_MANIFEST_FILE = 'wa-plugin.json';
+/**
+ * wa-plugin.json schema versions. Version 2 makes every package declare its own
+ * title (`name`) and `author`; WABP installs only version 2 packages. Version 1
+ * stays readable so packages installed before the rule keep loading until updated.
+ */
+export const PLUGIN_PACKAGE_SCHEMA_VERSION = 2;
 export const MAX_PLUGIN_PACKAGE_MANIFEST_BYTES = 1024 * 1024;
 
 export const pluginIdSchema = z
@@ -247,10 +254,16 @@ export const pluginExternalActionDeclarationSchema: z.ZodType<PluginExternalActi
   timeoutMs: z.number().int().min(1).max(300000).optional()
 }).strict();
 
+export const pluginAuthorSchema = z.object({
+  name: z.string(),
+  url: z.string().optional()
+}).strict();
+
 export const pluginPackageManifestSchema = z.object({
-  schemaVersion: z.literal(1),
+  schemaVersion: z.union([z.literal(1), z.literal(PLUGIN_PACKAGE_SCHEMA_VERSION)]),
   pluginId: pluginIdSchema,
   name: z.string().min(1).max(120),
+  author: pluginAuthorSchema.optional(),
   description: z.string().min(1).max(1000),
   kind: z.literal('managed_group'),
   version: semverSchema,
@@ -285,6 +298,13 @@ export const pluginPackageManifestSchema = z.object({
     internalConfigPaths: []
   })
 }).superRefine((manifest, ctx) => {
+  if (manifest.schemaVersion === PLUGIN_PACKAGE_SCHEMA_VERSION) {
+    const problem = pluginIdentityProblem(manifest.pluginId, manifest);
+    if (problem) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [problem.field], message: problem.message });
+  } else if (manifest.author !== undefined) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['author'],
+      message: `Declaring an author requires schemaVersion ${PLUGIN_PACKAGE_SCHEMA_VERSION}` });
+  }
   try { validatePluginConsoleOperations(manifest); } catch (error) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['consoleOperations'], message: error instanceof Error ? error.message : String(error) });
   }
@@ -486,6 +506,21 @@ export function packageManifestToStoredManifest(packageManifest: PluginPackageMa
   };
 }
 
+/**
+ * Installs and updates accept only packages that declare their own title and
+ * author (schemaVersion 2). WABP never derives either from a registry, a
+ * category or the plugin ID. Packages installed before the rule still load,
+ * and release adoption may re-prepare exactly those installed bytes.
+ */
+export function assertPluginPackageDeclaresIdentity(packageManifest: PluginPackageManifest): void {
+  if (packageManifest.schemaVersion !== PLUGIN_PACKAGE_SCHEMA_VERSION || !packageManifest.author) {
+    throw new Error(
+      `${packageManifest.pluginId}@${packageManifest.version} does not declare its title and author. ` +
+      `Plugin packages must use ${PLUGIN_PACKAGE_MANIFEST_FILE} schemaVersion ${PLUGIN_PACKAGE_SCHEMA_VERSION} with "name" (the title) and "author".`
+    );
+  }
+}
+
 export function isPackageCompatibleWithCore(packageManifest: Pick<PluginPackageManifest, 'coreApiRange'>): boolean {
   return satisfiesSemverRange(PLUGIN_CORE_API_VERSION, packageManifest.coreApiRange);
 }
@@ -509,6 +544,8 @@ export function assertRuntimeManifestMatchesPackage(
   packageManifest: PluginPackageManifest
 ): void {
   compareField('pluginId', runtimeManifest.pluginId, packageManifest.pluginId);
+  if (runtimeManifest.name !== undefined) compareField('name', runtimeManifest.name, packageManifest.name);
+  if (runtimeManifest.author !== undefined) compareJson('author', runtimeManifest.author, packageManifest.author ?? null);
   compareField('version', runtimeManifest.version, packageManifest.version);
   compareField('kind', runtimeManifest.kind, packageManifest.kind);
   compareField('messageNamespace', runtimeManifest.messageNamespace, packageManifest.messageNamespace);

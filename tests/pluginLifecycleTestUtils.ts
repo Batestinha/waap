@@ -331,8 +331,9 @@ export function createPluginPackage(
   mkdirSync(path.join(root, 'dist'), { recursive: true });
   const { runtimeConfigDefaults, ...packageManifestInput } = manifestInput;
   const manifest = {
-    schemaVersion: 1,
-    name: packageManifestInput.pluginId,
+    schemaVersion: 2,
+    name: testPluginTitle(packageManifestInput.pluginId),
+    author: { name: 'Test Maintainers' },
     description: `${packageManifestInput.pluginId} description`,
     kind: 'managed_group',
     coreApiRange: '>=0.1.0',
@@ -351,6 +352,11 @@ export function createPluginPackage(
   writeFileSync(path.join(root, 'wa-plugin.json'), JSON.stringify(manifest, null, 2));
   writeFileSync(path.join(root, 'dist', 'index.js'), runtimePluginSource(manifest, runtimeConfigDefaults ?? {}));
   return root;
+}
+
+/** A human title for a test plugin ID, as wa-plugin.json schemaVersion 2 requires: vendor.plugin -> Vendor Plugin. */
+export function testPluginTitle(pluginId: string): string {
+  return pluginId.split(/[.-]/u).map(part => part.charAt(0).toUpperCase() + part.slice(1)).join(' ');
 }
 
 export function createArchiveFromDirectory(sourceDir: string, archivePath: string): string {

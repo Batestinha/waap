@@ -62,7 +62,27 @@ The internal `pluginReleaseAdoption` service captures the global installation in
 
 Rollback restores package references while retaining settings, records, delivery receipts, and migration progress accepted since adoption. Artifact verification is required in both directions. The restricted deployment adapter must fence all writers, verify the signed release and recovery evidence, retain predecessor artifacts, and prove compatible readers for accepted writes before calling this service. Resolved configuration compatibility uses the normal plugin manager, including scope and identity inheritance and derived clock defaults; stored configuration layers are never rewritten by adoption. This service alone does not activate a release or enable automatic deployments.
 
-## Registry Index Example
+## Plugin Title And Author
+
+Every plugin declares its own title and author. WABP shows exactly what the plugin declares, as the title and a "by <author>" line, and never substitutes a registry field, a category or the plugin ID.
+
+- Packaged plugins declare both in `wa-plugin.json`, which must use `"schemaVersion": 2`:
+
+  ```json
+  {
+    "schemaVersion": 2,
+    "pluginId": "example.moderation-tools",
+    "name": "Moderation Tools",
+    "author": { "name": "Example Maintainers", "url": "https://github.com/example" }
+  }
+  ```
+
+  `name` is the title people see: at most 80 characters, no surrounding whitespace, and never the plugin ID or another dotted identifier. `author.name` is required (at most 80 characters); `author.url` is optional and must be `https://`. No other author fields are allowed.
+- WABP refuses to install or update a package that doesn't declare them. `schemaVersion` 1 packages are no longer installable; ones installed before the rule keep loading and show "Author not declared" until they are updated.
+- If the exported `BotPlugin.manifest` repeats `name` or `author`, they must match `wa-plugin.json`.
+- Plugins bundled into WABP declare `name` and `author` in their `PluginManifest`; WABP will not start one that doesn't.
+- Registries republish each plugin's declared `name` and `author` in its entry, so plugins that aren't installed yet show them too. WABP rejects a registry index with an entry that lacks them.
+
 
 ```json
 {

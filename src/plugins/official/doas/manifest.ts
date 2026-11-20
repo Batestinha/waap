@@ -1,4 +1,5 @@
 import type { PluginManifest } from '../../../platform/pluginRuntime/manifest';
+import { WABP_OFFICIAL_AUTHOR } from '../author';
 import { doasConfigSchema } from './config';
 import { doasMessages } from './messages';
 import {
@@ -40,6 +41,8 @@ export const DOAS_PERMISSIONS = {
 
 export const doasManifest: PluginManifest = {
   pluginId: DOAS_PLUGIN_ID,
+  name: 'Do As',
+  author: WABP_OFFICIAL_AUTHOR,
   kind: 'managed_group',
   version: '0.4.0',
   coreApiRange: '>=0.2.0',

@@ -18,7 +18,7 @@ export class OperatorConsolePluginPageService implements OperatorConsolePluginPa
       const controls = BUNDLED_OFFICIAL_PLUGIN_CONTROLS.filter(control => control.storage.kind === 'plugin-scope-config' && control.storage.pluginId === plugin.manifest.pluginId);
       const module = pluginPackageModuleManifest({ pluginId: plugin.manifest.pluginId,
         messageNamespace: plugin.manifest.messageNamespace, configuredMessages: plugin.manifest.configuration?.configuredMessages,
-        pluginName: controls[0]?.section ?? plugin.manifest.pluginId, pluginDescription: plugin.manifest.defaultMessages?.[plugin.manifest.descriptionKey ?? ''] ?? `Configure ${controls[0]?.section ?? plugin.manifest.pluginId}.`,
+        pluginName: plugin.manifest.name ?? plugin.manifest.pluginId, pluginDescription: plugin.manifest.defaultMessages?.[plugin.manifest.descriptionKey ?? ''] ?? `Configure ${plugin.manifest.name ?? plugin.manifest.pluginId}.`,
         operatorConsole: pluginOperatorConsoleMetadataSchema.parse({}), bundledControls: controls });
       return module ? [module] : [];
     });

@@ -24,7 +24,7 @@ import {
 import { prisma } from '../../db/prisma';
 import { PLUGIN_MANIFESTS } from '../registry';
 import type { PluginManifest } from '../manifest';
-import { validatePluginManifest, type PluginDependency } from '../manifest';
+import { validatePluginIdentity, validatePluginManifest, type PluginDependency } from '../manifest';
 import type { TranslateFn } from '../../i18n';
 import type { AuditLogger } from '../../audit/auditLog';
 import { PrismaAuditLogger } from '../../audit/auditLog';
@@ -38,10 +38,12 @@ import { IdentityAddressService } from '../../identity/identityAddressService';
 import { satisfiesSemverRange } from '../semver';
 import { PLUGIN_CORE_API_VERSION } from '../coreApiVersion';
 import {
+  assertPluginPackageDeclaresIdentity,
   assertRuntimeManifestMatchesPackage,
   extractBotPlugin,
   isPackageCompatibleWithCore,
   normalizePluginDependency,
+  PLUGIN_PACKAGE_SCHEMA_VERSION,
   packageManifestToStoredManifest,
   pluginPackageManifestSchema,
   readPluginPackageManifest,
@@ -347,7 +349,7 @@ export class PluginManager {
         create: {
           pluginId: manifest.pluginId,
           version: manifest.version,
-          name: manifest.package?.name ?? manifest.pluginId,
+          name: manifest.name ?? manifest.package?.name ?? manifest.pluginId,
           description: this.defaultDescription(manifest),
           manifestJson: toJsonInput(storedManifestFromRuntime(manifest)),
           compatibilityJson: toJsonInput({ coreApiRange: manifest.coreApiRange, coreApiVersion: PLUGIN_CORE_API_VERSION }),
@@ -355,7 +357,7 @@ export class PluginManager {
           checksumSha256: manifest.package?.checksumSha256 ?? null
         },
         update: {
-          name: manifest.package?.name ?? manifest.pluginId,
+          name: manifest.name ?? manifest.package?.name ?? manifest.pluginId,
           description: this.defaultDescription(manifest),
           manifestJson: toJsonInput(storedManifestFromRuntime(manifest)),
           compatibilityJson: toJsonInput({ coreApiRange: manifest.coreApiRange, coreApiVersion: PLUGIN_CORE_API_VERSION }),
@@ -1389,6 +1391,9 @@ export class PluginManager {
   }
 
   private async installPreparedPackage(prepared: PreparedPluginPackage, actorIdentityId?: string | undefined): Promise<PluginLifecycleSummary> {
+    // Every install and update an operator chooses must declare its own title and author.
+    // Release adoption re-prepares already-installed packages through its own path.
+    assertPluginPackageDeclaresIdentity(prepared.packageManifest);
     if (await this.removingInstallation(prepared.packageManifest.pluginId)) {
       throw new Error(`Plugin ${prepared.packageManifest.pluginId} is currently being removed and cannot be installed or updated.`);
     }
@@ -2955,10 +2960,14 @@ function dependenciesFromInstallation(installation: PluginInstallation): PluginD
 }
 
 function packageManifestFromRuntime(manifest: PluginManifest): PluginPackageManifest {
+  // Bundled plugins have no wa-plugin.json, so their own manifest must declare
+  // the title and author that a package would.
+  const identity = validatePluginIdentity(manifest.pluginId, manifest);
   return pluginPackageManifestSchema.parse({
-    schemaVersion: 1,
+    schemaVersion: PLUGIN_PACKAGE_SCHEMA_VERSION,
     pluginId: manifest.pluginId,
-    name: manifest.package?.name ?? manifest.pluginId,
+    name: identity.name,
+    author: identity.author,
     description: manifest.defaultMessages[manifest.descriptionKey] ?? manifest.descriptionKey,
     kind: manifest.kind,
     version: manifest.version,

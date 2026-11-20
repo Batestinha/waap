@@ -20,7 +20,7 @@ import {
 import { pluginOperatorConsoleMetadataSchema } from './pluginOperatorConsoleMetadata';
 import { compareSemver, satisfiesSemverRange } from '../semver';
 import { PLUGIN_CORE_API_VERSION } from '../coreApiVersion';
-import { PLUGIN_BACKGROUND_JOB_AVAILABILITY } from '../manifest';
+import { PLUGIN_BACKGROUND_JOB_AVAILABILITY, pluginIdentityProblem } from '../manifest';
 
 export const pluginSourceKindSchema = z.preprocess(value => value === 'signed_bundle' ? 'archive' : value,
   z.enum(['directory', 'archive', 'npm', 'git']));
@@ -99,10 +99,12 @@ export const registryPluginSchema = z.object({
   pluginId: pluginIdSchema,
   name: z.string().min(1),
   description: z.string().min(1),
+  // The registry republishes the title and author each plugin declares in its
+  // wa-plugin.json, so listings of plugins that aren't installed yet show them too.
   author: z.object({
-    name: z.string().min(1),
-    url: z.string().url().optional()
-  }).optional(),
+    name: z.string(),
+    url: z.string().optional()
+  }).strict(),
   trust: pluginTrustSchema,
   category: z.string().min(1).optional(),
   tags: z.array(z.string().min(1)).optional(),
@@ -119,6 +121,8 @@ export const registryPluginSchema = z.object({
   configUiSchema: z.unknown().optional(),
   versions: z.array(registryPluginVersionSchema).min(1)
 }).superRefine((plugin, ctx) => {
+  const identityProblem = pluginIdentityProblem(plugin.pluginId, plugin);
+  if (identityProblem) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [identityProblem.field], message: identityProblem.message });
   for (const [index, version] of plugin.versions.entries()) {
     try { validatePluginConsoleOperations({ pluginId: plugin.pluginId, ...version }); } catch (error) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['versions', index, 'consoleOperations'], message: error instanceof Error ? error.message : String(error) });

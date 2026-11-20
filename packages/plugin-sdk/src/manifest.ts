@@ -49,6 +49,70 @@ export interface PluginDependency {
   optional?: boolean | undefined;
 }
 
+/** Who wrote a plugin. WABP shows it next to the plugin's title wherever plugins are listed. */
+export interface PluginAuthor {
+  name: string;
+  /** Optional https:// page for the author, such as a profile or homepage. */
+  url?: string | undefined;
+}
+
+/** The title and author every plugin declares about itself. */
+export interface PluginIdentity {
+  /** The title people see, such as "Community Events". Never the plugin ID. */
+  name: string;
+  author: PluginAuthor;
+}
+
+export const PLUGIN_TITLE_MAX_LENGTH = 80;
+export const PLUGIN_AUTHOR_NAME_MAX_LENGTH = 80;
+
+const PLUGIN_ID_PATTERN = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function textProblem(value: unknown, label: string, maxLength: number): string | undefined {
+  if (typeof value !== 'string' || value.trim().length === 0) return `${label} is required`;
+  if (value !== value.trim()) return `${label} must not start or end with whitespace`;
+  if (value.length > maxLength) return `${label} must be at most ${maxLength} characters`;
+  return undefined;
+}
+
+/**
+ * Checks a plugin's declared title and author. Returns the first problem with
+ * the field it concerns, or undefined when the declaration is valid.
+ */
+export function pluginIdentityProblem(
+  pluginId: string,
+  identity: { name?: unknown; author?: unknown }
+): { field: 'name' | 'author'; message: string } | undefined {
+  const titleProblem = textProblem(identity.name, 'Plugin title (name)', PLUGIN_TITLE_MAX_LENGTH);
+  if (titleProblem) return { field: 'name', message: titleProblem };
+  const name = identity.name as string;
+  if (name === pluginId || PLUGIN_ID_PATTERN.test(name)) {
+    return { field: 'name', message: 'Plugin title (name) must be a human-readable title, not a plugin ID' };
+  }
+  const author = identity.author;
+  if (!isPlainObject(author)) return { field: 'author', message: 'Plugin author is required' };
+  const unknownKey = Object.keys(author).find(key => key !== 'name' && key !== 'url');
+  if (unknownKey) return { field: 'author', message: `Unknown plugin author field: ${unknownKey}` };
+  const authorProblem = textProblem(author.name, 'Plugin author name', PLUGIN_AUTHOR_NAME_MAX_LENGTH);
+  if (authorProblem) return { field: 'author', message: authorProblem };
+  if (author.url !== undefined) {
+    let parsed: URL | undefined;
+    try { parsed = typeof author.url === 'string' ? new URL(author.url) : undefined; } catch { parsed = undefined; }
+    if (!parsed || parsed.protocol !== 'https:') return { field: 'author', message: 'Plugin author url must be an https:// URL' };
+  }
+  return undefined;
+}
+
+export function validatePluginIdentity(pluginId: string, identity: { name?: unknown; author?: unknown }): PluginIdentity {
+  const problem = pluginIdentityProblem(pluginId, identity);
+  if (problem) throw new Error(`Plugin ${pluginId}: ${problem.message}.`);
+  return identity as PluginIdentity;
+}
+
 export interface PluginPackageMetadata {
   name: string;
   description: string;
@@ -158,6 +222,13 @@ export interface PluginManifest {
   configuration?: PluginConfigurationMetadata | undefined;
   scopeClock?: ScopeClockMetadata | undefined;
   pluginId: string;
+  /**
+   * The plugin's title, such as "Community Events". Plugins bundled into WABP
+   * must declare it with author. Packaged plugins declare both in wa-plugin.json;
+   * when they repeat them here, the two must match.
+   */
+  name?: string | undefined;
+  author?: PluginAuthor | undefined;
   kind: PluginKind;
   version: string;
   coreApiRange: string;
@@ -193,6 +264,9 @@ export function validatePluginManifest(manifest: PluginManifest): PluginManifest
   if (manifest.scopeClock) scopeClockMetadataSchema.parse(manifest.scopeClock);
   if (!/^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/.test(manifest.pluginId)) {
     throw new Error(`Invalid pluginId: ${manifest.pluginId}`);
+  }
+  if (manifest.name !== undefined || manifest.author !== undefined) {
+    validatePluginIdentity(manifest.pluginId, manifest);
   }
   if (!isSemver(manifest.version)) {
     throw new Error(`Invalid plugin version for ${manifest.pluginId}: ${manifest.version}`);

@@ -175,6 +175,33 @@ describe('PluginStoreService', () => {
     await expect(service.deleteRegistrySource(imported.id)).resolves.toEqual({ ok: true, id: imported.id });
   });
 
+  it('shows only the title and author each plugin declares about itself', async () => {
+    const store = createPluginDb();
+    addPluginStoreDbModels(store);
+    const declaredManifest = { ...packageManifest('vendor.registry', '1.0.0'), schemaVersion: 2, name: 'Installed Title',
+      author: { name: 'Installed Author', url: 'https://installed.example.test' } };
+    store.pluginInstallations.push(
+      installedPlugin('vendor.registry', { manifestJson: declaredManifest, packageManifestJson: declaredManifest }),
+      installedPlugin('vendor.legacy')
+    );
+    const service = new PluginStoreService(store.db, config({
+      PLUGIN_DISABLE_OFFICIAL_REGISTRY: true,
+      PLUGIN_REGISTRY_INDEX_PATHS: [registryFile(registryIndex('vendor.registry')), registryFile(registryIndex('vendor.listed'))]
+    }));
+    const plugins = new Map((await service.getStore()).plugins.map(plugin => [plugin.pluginId, plugin]));
+
+    // The installed package's declaration wins over the registry's copy of an older one.
+    expect(plugins.get('vendor.registry')).toMatchObject({ name: 'Installed Title',
+      author: { name: 'Installed Author', url: 'https://installed.example.test' } });
+    // A package installed before declarations were required has no author; nothing is borrowed.
+    expect(plugins.get('vendor.legacy')?.name).toBe('vendor.legacy');
+    expect(plugins.get('vendor.legacy')?.author).toBeUndefined();
+    // A plugin that isn't installed shows what its registry entry republishes.
+    expect(plugins.get('vendor.listed')).toMatchObject({ installed: false, name: 'Registry Plugin',
+      author: { name: 'Registry Author', url: 'https://registry.example.test/author' } });
+    expect(plugins.get('official.doas')).toMatchObject({ name: 'Do As', author: { name: 'Batestinha', url: 'https://github.com/Batestinha' } });
+  });
+
   it('adds, checks, disables, and deletes DB registry sources', async () => {
     const registryPath = registryFile(registryIndex('vendor.registry'));
     const store = createPluginDb();
@@ -726,6 +753,7 @@ function registryIndex(pluginId: string) {
       pluginId,
       name: 'Registry Plugin',
       description: 'Plugin from a registry',
+      author: { name: 'Registry Author', url: 'https://registry.example.test/author' },
       trust: 'verified',
       versions: [{
         version: '1.0.0',
