@@ -282,7 +282,9 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
     const named = actionInput && typeof actionInput === 'object' && !Array.isArray(actionInput)
       ? (actionInput as Record<string, unknown>).groupWid : undefined;
     const groupWid = typeof named === 'string' ? named.trim() : undefined;
-    if (!groupWid || groupWid === principal.groupWid) return principal;
+    // Without a managed-group target (platform administration) the plugin
+    // checks the named group's permissions itself, as before.
+    if (!groupWid || groupWid === principal.groupWid || !principal.groupWid) return principal;
     const target = privateRun ? (await targetGroups()).find((group) => group.groupWid === groupWid) : undefined;
     if (!target) {
       throw new Error(privateRun
