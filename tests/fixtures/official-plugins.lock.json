@@ -12,91 +12,101 @@
       "pluginId": "official.address-book-sync",
       "directory": "address-book-sync",
       "repository": "https://github.com/Batestinha/wabp-plugin-address-book-sync.git",
-      "commit": "687c2f81dbd23e45f4243c3f10fc7867d453b300",
-      "tree": "88519d6fe24a499510341a3db82988f96f76830b",
-      "version": "0.3.6",
-      "packageLockSha256": "c8074bf6a4803f71402fc150a456fc9a73a4444e1004821ed762df25c38ce220"
+      "commit": "f3784e7e5c59003e725fdebf96575924ffb1ad7a",
+      "tree": "12fbc95141bb723176da146c262ff659aca66960",
+      "version": "0.2.2",
+      "packageLockSha256": "4d92bce079d6619e3e4db2153e899f0a3c5fa084ca5c73e224fd38799f52ed95",
+      "archiveVersion": "0.3.6"
     },
     {
       "pluginId": "official.community-events",
       "directory": "community-events",
       "repository": "https://github.com/Batestinha/wabp-plugin-community-events.git",
-      "commit": "49076143c68be5a1548c6984cc478dc533a631f3",
-      "tree": "b21d266fdaa637a3b73a2fa94f7fae51aa6451a1",
-      "version": "0.22.1",
-      "packageLockSha256": "1bc38856b0dd92b3353337e651bda268d47204f5183693cde83f239e98937831"
+      "commit": "b2ee87749bf2bb7358777186320fe25dcfaf0463",
+      "tree": "ccb9bf019ce023479fefcd0201f5cc8343e9cfa1",
+      "version": "0.20.2",
+      "packageLockSha256": "323cf527228e5ee400e6180a4b9f9c0d6f27e57426dfcc300024f9ab3c2e77d0",
+      "archiveVersion": "0.22.1"
     },
     {
       "pluginId": "official.community-permanent-member-tag",
       "directory": "community-permanent-member-tag",
       "repository": "https://github.com/Batestinha/wabp-plugin-community-permanent-member-tag.git",
-      "commit": "1b9a3113c97dc34578d2f53d0252e7defa13eec5",
-      "tree": "7e9d71f1e8fa30ae176b9cdab5d646fecc53f62d",
-      "version": "0.1.3",
-      "packageLockSha256": "5a88689bf127ef29aab0ca2c9546689cbecc7a595f3bc0144fe3d299bead7221"
+      "commit": "88c9c9faa94141783af802988fa7c09cffe43760",
+      "tree": "c9e737c8521003df2ae9e71e44af91b31778a2b6",
+      "version": "0.1.2",
+      "packageLockSha256": "5d718777f1ec21b0dcaa1e3943772f4cbfa99780d18f221f36cc2601b3413f7c",
+      "archiveVersion": "0.1.3"
     },
     {
       "pluginId": "official.community-subgroups",
       "directory": "community-subgroups",
       "repository": "https://github.com/Batestinha/wabp-plugin-community-subgroups.git",
-      "commit": "d071c1788f754dadd7d02b0bcb7406695570ea04",
-      "tree": "fa26322ae0638d611498ec6afac48333d0587e26",
-      "version": "0.1.2",
-      "packageLockSha256": "ffc882c7d5cc3ce67615473f991bc00a49bc1dfabba31f620e6d913cd9199828"
+      "commit": "3e7f257d73d08e9bda80d24fe113abd544ccf9e9",
+      "tree": "5ed7a7579ea98091cd13a5ce1e51d23ae654d6ed",
+      "version": "0.1.1",
+      "packageLockSha256": "b9904b4400cb44c226b08c406a8c114ac8f63e1024ed82cfa5aa6311cc59e829",
+      "archiveVersion": "0.1.2"
     },
     {
       "pluginId": "official.geocoder",
       "directory": "geocoder",
       "repository": "https://github.com/Batestinha/wabp-plugin-geocoder.git",
-      "commit": "cd42202254ac0151d0c4e361f7c2e89cef4be43b",
-      "tree": "82165f08ff51754ef09a76ca66ae36e0930ef9c6",
-      "version": "0.3.1",
-      "packageLockSha256": "5a59d1557d47f1d1d05a084d9bd3c504d69cf83daaaf1c98eae77cfb34937ed9"
+      "commit": "9ceff00acfcba555a686deec1163c4c57a0770bc",
+      "tree": "000096e6fed99e14ae9b577a155328a188771f80",
+      "version": "0.2.0",
+      "packageLockSha256": "519df0c8ed92ccc31b49c7603105a45fc5b9079c6479ce676e06b7fbe53ceeb8",
+      "archiveVersion": "0.3.1"
     },
     {
       "pluginId": "official.piwigo-gallery",
       "directory": "piwigo-gallery",
       "repository": "https://github.com/Batestinha/wabp-plugin-piwigo-gallery.git",
-      "commit": "c69d98c54b4a01ad8a2eb37d51452861b730e47a",
-      "tree": "cb694d3ccada2763aa1e6a39d8cd855aa61de7c0",
-      "version": "0.18.1",
-      "packageLockSha256": "c850786efa79adc715377dff3063e55b7c6bf683fcf4802da445b3ad65d8d50e"
+      "commit": "5cede54d460aa969bd8e9b64d11468e53a0dd1da",
+      "tree": "a60c7557ec2eb3b7b64d5edbc2968591d2ce84a6",
+      "version": "0.18.0",
+      "packageLockSha256": "ef09cb78ad2b2e4e76bfecf24b92aa0bafc8d7423938329b315aadc116d9769d",
+      "archiveVersion": "0.18.1"
     },
     {
       "pluginId": "official.poll-assistant",
       "directory": "poll-assistant",
       "repository": "https://github.com/Batestinha/wabp-plugin-poll-assistant.git",
-      "commit": "33c5977717df99341a2e4ec2ea859de00642414c",
-      "tree": "586ac772cf93f11aa3c6bbbb6a051ada95278171",
-      "version": "0.7.14",
-      "packageLockSha256": "7da1afc13ef72ba38e22e5217f25c0077aed3a806e422992b0ea66675c16f137"
+      "commit": "710a7bc3e5f6ce5fe9bad3a47d17d0cd7a550603",
+      "tree": "921db92c2d078a8b86b4b2dd49472a186c418450",
+      "version": "0.7.12",
+      "packageLockSha256": "0c444affa08c13592e1ec8fd3a0d666af7aeeffbf6fad55d771cc2f3904c2c4b",
+      "archiveVersion": "0.7.14"
     },
     {
       "pluginId": "official.send-group-history",
       "directory": "send-group-history",
       "repository": "https://github.com/Batestinha/wabp-plugin-send-group-history.git",
-      "commit": "abe2689ffae7224cc2fb093b8a2fd5b46a3e54e3",
-      "tree": "da22701ae8dcba378cd15cb4f69657ac06913711",
-      "version": "0.5.2",
-      "packageLockSha256": "14b829f176133f2c68d500b0920392bbce459646e52cfbedf69c8d045dd2cd52"
+      "commit": "960b8fc5afe7f28e54f4861d6856054374fbdead",
+      "tree": "9570e46618bc2a3810bdbf998d14aebb2ce2e2c2",
+      "version": "0.5.0",
+      "packageLockSha256": "b1de880727403787fe87102b2691db6090af2592024632922a1e0d28069e7b5d",
+      "archiveVersion": "0.5.2"
     },
     {
       "pluginId": "official.weather",
       "directory": "weather",
       "repository": "https://github.com/Batestinha/wabp-plugin-weather.git",
-      "commit": "35643471af45e431105c97a2bc78288b706c99b9",
-      "tree": "b20877304ce170a1da82a2022841f64e873833cd",
-      "version": "0.6.3",
-      "packageLockSha256": "bce7559f1860f48167647bc603513015760602732272aa0273ec6f1567a08f55"
+      "commit": "a695330da1e1e92d1bf3edd2ed14380b2974241f",
+      "tree": "3d4087c5bb27fd19c035083338e6502f3497d2a9",
+      "version": "0.4.2",
+      "packageLockSha256": "8416581ec81bc6be8dd3996800df1959c6c6d0dee26f9de4142251c5d9f7f45d",
+      "archiveVersion": "0.6.3"
     },
     {
       "pluginId": "official.workspace-connector",
       "directory": "workspace-connector",
       "repository": "https://github.com/Batestinha/wabp-plugin-workspace-connector.git",
-      "commit": "d4a5656b9ac099a0d9a6d3d50b6d0df262aa046f",
-      "tree": "463db1d017a8d53aa6cbdc99b4d96d1f43f6839f",
-      "version": "0.8.11",
-      "packageLockSha256": "2bbaa7d7aa68d9c3cb76bfcede4feceee0f5cc9c65b14135c9c16f28ec22b13e"
+      "commit": "8d3e10adf7ffd1b88639b85da1c709fb876cae3f",
+      "tree": "41e6c7bd73c19860794de1af3adeb349f1b12606",
+      "version": "0.7.1",
+      "packageLockSha256": "539b9f2008218c1e701abfee8e8f5aa6223605cbaad66d1f30da0a65759af07d",
+      "archiveVersion": "0.8.11"
     }
   ]
 }

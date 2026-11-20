@@ -626,6 +626,7 @@ describe('plugin install lifecycle', () => {
           pluginId: 'official.catalog-test',
           name: 'Catalog Test',
           description: 'Official catalog test plugin',
+          author: { name: 'Test Maintainers' },
           trust: 'official',
           versions: [{
             version: '1.0.0',
@@ -850,6 +851,7 @@ function registryArchiveManager(input: {
         pluginId: 'vendor.remote',
         name: 'Vendor Remote',
         description: 'Remote plugin',
+        author: { name: 'Test Maintainers' },
         trust: 'verified',
         versions: [{
           version: '1.0.0',

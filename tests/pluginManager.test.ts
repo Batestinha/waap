@@ -12,6 +12,8 @@ import { createPluginDb } from './pluginLifecycleTestUtils';
 const TEST_PLUGIN_MANIFESTS = [
   validatePluginManifest({
     pluginId: 'example.plugin',
+    name: 'Example Plugin',
+    author: { name: 'Test Maintainers' },
     kind: 'managed_group',
     version: '0.1.0',
     coreApiRange: '>=0.1.0',

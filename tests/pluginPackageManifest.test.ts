@@ -372,7 +372,7 @@ describe('plugin package manifest', () => {
     expect(pluginPackageManifestSchema.parse(declaredManifest({ author: { name: 'Vendor Maintainers' } })).author)
       .toEqual({ name: 'Vendor Maintainers' });
 
-    const { author: _author, ...withoutAuthor } = declaredManifest();
+    const { author: _author, ...withoutAuthor } = declaredManifest() as Record<string, unknown>;
     expect(() => pluginPackageManifestSchema.parse(withoutAuthor)).toThrow('Plugin author is required');
     for (const name of ['vendor.plugin', 'other.vendor-plugin', ' Vendor Plugin', '', 'x'.repeat(81)]) {
       expect(() => pluginPackageManifestSchema.parse(declaredManifest({ name })), name).toThrow('Plugin title (name)');
