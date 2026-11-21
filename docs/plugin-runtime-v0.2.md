@@ -66,6 +66,13 @@ What a standing means is decided by the host, not the plugin. In WABP:
 - Chat archive reads keep a suspended identity's access to its scopes, and to the groups it belonged to when the suspension started (hidden community groups included). An expelled identity reads nothing of the scope, including groups the bot has left.
 - Workspace Connector publishes suspended identities in the membership directory's optional `suspendedIdentityIds`. The Topomare platform lets them keep reading the chat archive there, while claims, roles and gallery access follow members only.
 
+## Newcomer Guide And Linked Accounts
+
+Core API 0.3.25 adds two read-only capabilities for onboarding plugins:
+
+- `context.newcomerGuideFor({ scopeId, identityId, groupId?, groupWid?, maxEntries?, includeFamilies?, excludeFamilies? })` returns a short member guide for a scope where the plugin is enabled. The host renders it from the same help data as `/help`: only commands an ordinary member of that scope can use, in the identity's language. Pass the group the newcomer joined, because group commands are only listed with a group context. Families are help family keys.
+- `context.identityAccess.hasLinkedAccount(identityId)` tells whether the identity has a verified, unrevoked sign-in link with the runtime's own configured issuer. The plugin never sees the issuer; without one configured, it is always false.
+
 ## Management Modes
 
 - `OBSERVE`: only `audit.record` and `plugin.enqueueJob`.

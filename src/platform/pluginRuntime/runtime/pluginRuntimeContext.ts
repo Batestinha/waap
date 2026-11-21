@@ -164,6 +164,7 @@ export interface PluginRuntimeContext {
   listEnabledScopes?(): Promise<PluginEnabledScope[]>;
   coveredGroupsForScope?(scopeId: string): Promise<PluginCoveredGroup[]>;
   memberStandingsForScope?: import('../../../../packages/plugin-sdk/src/member-standing').PluginMemberStandingsForScope | undefined;
+  newcomerGuideFor?: import('../../../../packages/plugin-sdk/src/newcomer-guide').PluginNewcomerGuideFor | undefined;
   currentMemberIdentityIdsForScope?(scopeId: string): Promise<string[]>;
   getGroupInviteCode?(groupWid: string): Promise<string | null>;
   exportChatArchive?(input: PluginChatArchiveExportInput): Promise<ChatArchiveExportDocument>;
