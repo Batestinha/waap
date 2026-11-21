@@ -1,6 +1,6 @@
 {
   "name": "@wabs/plugin-sdk",
-  "version": "0.3.35",
+  "version": "0.3.36",
   "description": "Portable contracts and helpers for WABP plugins.",
   "license": "MIT",
   "type": "commonjs",
@@ -95,6 +95,10 @@
     "./message-actor": {
       "types": "./dist/message-actor.d.ts",
       "default": "./dist/message-actor.js"
+    },
+    "./member-standing": {
+      "types": "./dist/member-standing.d.ts",
+      "default": "./dist/member-standing.js"
     },
     "./group-lifecycle": {
       "types": "./dist/group-lifecycle.d.ts",

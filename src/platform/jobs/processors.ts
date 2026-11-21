@@ -17,6 +17,7 @@ import type { TransportAdapter } from '../transport/transportTypes';
 import { OWNER_ONBOARDING_DECISION_PURPOSE, OwnerManager } from '../governance/owners/ownerManager';
 import { PermissionManager } from '../governance/permissions/permissionManager';
 import { PluginManager } from '../pluginRuntime/manager/pluginManager';
+import { MemberStandingService } from '../governance/standing/memberStandingService';
 import { createDurablePluginRemovalCoordinator } from '../pluginRuntime/manager/pluginRemovalState';
 import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../pluginRuntime/manager/pluginConfig';
 import { PluginRuntimeLoader } from '../pluginRuntime/manager/pluginRuntimeLoader';
@@ -62,6 +63,7 @@ async function main(): Promise<void> {
   await ensureRuntimeBinding(prisma, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID, config.WHATSAPP_ACCOUNT_ID);
   const runtimeConfig = new RuntimeConfigService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const identityAddresses = new IdentityAddressService(prisma, config.WA_PRIMARY_TRANSPORT_PROVIDER, logger);
+  const memberStandings = new MemberStandingService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const chatArchive = new ChatArchiveService(prisma, config.WHATSAPP_ACCOUNT_ID, {
     mediaStore: new LocalChatArchiveMediaStore(config.MEDIA_STORAGE_DIR),
     runtimeBindingId: config.RUNTIME_BINDING_ID,
@@ -288,6 +290,7 @@ async function main(): Promise<void> {
     pluginServiceRegistry.register(plugin, plugin.registerServices?.(pluginServiceRegistrationContextFor(plugin)));
   }
   const pluginEvents = new PluginEventDispatcher({
+    memberStandings,
     identityAccessFactory: (pluginId) => new AccountPluginIdentityAccess(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, pluginId, config.TOPOMARE_OIDC_ISSUER),
     plugins: pluginRuntime.plugins,
     config,
@@ -296,6 +299,7 @@ async function main(): Promise<void> {
       transport,
       queue,
       audit: new PrismaAuditLogger(prisma),
+      memberStandings,
       outbox,
       groups: groupManager,
       identityAddresses

@@ -163,6 +163,7 @@ export interface PluginRuntimeContext {
   isCommunityChildGroup?(groupWid: string): Promise<boolean>;
   listEnabledScopes?(): Promise<PluginEnabledScope[]>;
   coveredGroupsForScope?(scopeId: string): Promise<PluginCoveredGroup[]>;
+  memberStandingsForScope?: import('../../../../packages/plugin-sdk/src/member-standing').PluginMemberStandingsForScope | undefined;
   currentMemberIdentityIdsForScope?(scopeId: string): Promise<string[]>;
   getGroupInviteCode?(groupWid: string): Promise<string | null>;
   exportChatArchive?(input: PluginChatArchiveExportInput): Promise<ChatArchiveExportDocument>;

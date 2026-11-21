@@ -67,6 +67,7 @@ import {
   resolvePluginParticipantIdentities
 } from './pluginParticipantIdentity';
 import { projectPluginPollVote } from './pluginPollVoteIdentity';
+import { pluginMemberStandingsReader } from '../../governance/standing/pluginMemberStandings';
 
 type HookName = Exclude<
   keyof PluginRuntimeHooks,
@@ -182,6 +183,7 @@ export interface PluginEventDispatcherDeps {
   communityParentGroupWidForGroup?: NonNullable<PluginRuntimeContext['communityParentGroupWidForGroup']> | undefined;
   isCommunityChildGroup?: NonNullable<PluginRuntimeContext['isCommunityChildGroup']> | undefined;
   coveredGroupsForScope?: NonNullable<PluginRuntimeContext['coveredGroupsForScope']> | undefined;
+  memberStandings?: Pick<import('../../governance/standing/memberStandingService').MemberStandingService, 'activeStandingsForScope'> | undefined;
   currentMemberIdentityIdsForScope?: NonNullable<PluginRuntimeContext['currentMemberIdentityIdsForScope']> | undefined;
   getGroupInviteCode?: NonNullable<PluginRuntimeContext['getGroupInviteCode']> | undefined;
   exportChatArchive?: ((input: PluginChatArchiveExportInput) => Promise<ChatArchiveExportDocument>) | undefined;
@@ -1102,6 +1104,12 @@ export class PluginEventDispatcher {
       ...(this.deps.coveredGroupsForScope ? { coveredGroupsForScope: this.deps.coveredGroupsForScope } : {}),
       ...(this.deps.currentMemberIdentityIdsForScope
         ? { currentMemberIdentityIdsForScope: this.deps.currentMemberIdentityIdsForScope }
+        : {}),
+      ...(this.deps.memberStandings
+        ? { memberStandingsForScope: pluginMemberStandingsReader({
+          standings: this.deps.memberStandings,
+          listEnabledScopes: () => this.deps.pluginManager.listEnabledScopes(pluginId)
+        }) }
         : {}),
       ...(this.deps.getGroupInviteCode ? { getGroupInviteCode: this.deps.getGroupInviteCode } : {}),
       ...(exportChatArchive ? {

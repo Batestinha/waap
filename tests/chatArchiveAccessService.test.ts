@@ -127,6 +127,30 @@ describe('ChatArchiveAccessService', () => {
     expect(db.groupRegistry.findMany).not.toHaveBeenCalled();
   });
 
+  it('keeps a suspended member reading the groups held when the suspension started', async () => {
+    const db = accessDbHarness({
+      memberships: [],
+      registry: [{ id: 'group-hidden', chatId: 'hidden@g.us' }, { id: 'group-main', chatId: 'main@g.us' }]
+    });
+    const service = accessService(db, [{ scopeId: 'scope-a', standing: 'suspended', retainedGroupIds: ['group-hidden', 'group-main'] }]);
+
+    await expect(service.readableChatsForActor('member@c.us')).resolves.toEqual({
+      kind: 'some', chatIds: ['hidden@g.us', 'main@g.us']
+    });
+  });
+
+  it('hides every chat of a scope from an expelled member, including groups the bot has left', async () => {
+    const db = accessDbHarness({
+      memberships: [membership('left-event@g.us'), membership('other-scope@g.us')],
+      scopeLinks: [{ scopeId: 'scope-a', chatId: 'left-event@g.us' }]
+    });
+    const service = accessService(db, [{ scopeId: 'scope-a', standing: 'expelled', retainedGroupIds: [] }]);
+
+    await expect(service.readableChatsForActor('member@c.us')).resolves.toEqual({
+      kind: 'some', chatIds: ['other-scope@g.us']
+    });
+  });
+
   it('returns human-readable scopes for the chats the caller can read', async () => {
     const db = accessDbHarness({
       memberships: [membership('alpha@g.us'), membership('beta@g.us')],
@@ -144,11 +168,19 @@ describe('ChatArchiveAccessService', () => {
   });
 });
 
-function accessService(db: ReturnType<typeof accessDbHarness>): ChatArchiveAccessService {
+function accessService(
+  db: ReturnType<typeof accessDbHarness>,
+  standings: Array<{ scopeId: string; standing: 'suspended' | 'expelled'; retainedGroupIds: string[] }> = []
+): ChatArchiveAccessService {
   return new ChatArchiveAccessService(db as never, 'bot-a', 'bot-a', new IdentityAddressTestDouble([
     { wid: 'admin@c.us', identityId: 'identity-admin' },
     { wid: 'member@c.us', identityId: 'identity-member' }
-  ]));
+  ]), {
+    activeStandingsForIdentities: async () => standings.map((standing) => ({
+      ...standing, identityId: 'identity-member', pluginId: 'test.moderation', caseRef: 'case', startedAt: new Date()
+    })),
+    scopeTreeIds: async (scopeId: string) => [scopeId]
+  });
 }
 
 function accessDbHarness(input: {
@@ -162,6 +194,8 @@ function accessDbHarness(input: {
     participantSyncStatus?: string;
   }> | undefined;
   scopedGroups?: Array<ReturnType<typeof scopedGroup>> | undefined;
+  registry?: Array<{ id: string; chatId: string }> | undefined;
+  scopeLinks?: Array<{ scopeId: string; chatId: string }> | undefined;
 } = {}) {
   const identities = new Map([
     ['admin@c.us', { id: 'identity-admin', wid: 'admin@c.us' }],
@@ -203,6 +237,10 @@ function accessDbHarness(input: {
         };
         select?: { scopes?: unknown };
       }) => {
+        const ids = (args.where as { id?: { in?: string[] } } | undefined)?.id?.in;
+        if (ids) {
+          return (input.registry ?? []).filter((group) => ids.includes(group.id)).map((group) => ({ chatId: group.chatId }));
+        }
         if (args.select?.scopes) {
           const readableChatIds = args.where?.chatId?.in;
           return (input.scopedGroups ?? []).filter((group) =>
@@ -222,6 +260,11 @@ function accessDbHarness(input: {
             }
           }));
       })
+    },
+    scopeGroup: {
+      findMany: vi.fn(async (args: { where: { scopeId: { in: string[] } } }) => (input.scopeLinks ?? [])
+        .filter((link) => args.where.scopeId.in.includes(link.scopeId))
+        .map((link) => ({ group: { chatId: link.chatId } })))
     }
   };
 }

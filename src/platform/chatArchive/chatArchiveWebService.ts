@@ -11,6 +11,7 @@ import { logger } from '../logging/logger';
 import { canReadCommunityArchiveGroup } from './chatArchiveGroupAccess';
 import { browserArchivePage } from './chatArchiveBrowserPage';
 import { SensitiveMessageSuppressionService } from './sensitiveMessageSuppression';
+import type { MemberStandingService } from '../governance/standing/memberStandingService';
 
 const MAX_BINARY_BYTES = 50 * 1024 * 1024;
 const MAX_STORED_MEDIA_BYTES = 25 * 1024 * 1024;
@@ -26,7 +27,9 @@ interface Window {
   validFrom: Date | null;
   validUntil: Date | null;
 }
-interface Grants { scopes: Array<{ id: string; name: string }>; privateAddresses: string[]; identityIds: string[] }
+interface Grants { scopes: Array<{ id: string; name: string }>; privateAddresses: string[]; identityIds: string[];
+  /** Per scope: groups a suspended viewer belonged to when the suspension started (read as exact membership). */
+  retainedGroupIds?: Map<string, Set<string>> | undefined }
 interface SelectedChat { id: string; chatId: string; context: string; displayName: string | null; group: { displayName: string; enrollmentStatus: string } | null }
 export type ChatArchiveWebResult = { kind: 'json'; body: ChatArchiveWebJsonResponse } | { kind: 'binary'; buffer: Buffer; mimeType: string; filename: string };
 export class ChatArchiveWebError extends Error {
@@ -46,6 +49,8 @@ export class ChatArchiveWebService {
     whatsAppAccountId: string; runtimeBindingId: string; issuer: string; allowedScopeIds: readonly string[];
     now?: (() => Date) | undefined;
     currentMemberIdentityIdsForScope?: ((scopeId: string) => Promise<readonly string[]>) | undefined;
+    /** Moderation standings: suspended viewers keep reading, expelled viewers read nothing of the scope. */
+    memberStandings?: Pick<MemberStandingService, 'activeStandingsForIdentities' | 'scopeTreeIds'> | undefined;
     installationId?: string | undefined;
     allowLegacyV1?: boolean | undefined;
   }) {
@@ -205,6 +210,39 @@ export class ChatArchiveWebService {
 
   private async grants(actor: ChatArchiveWebActor, now: Date,
     authorization?: ChatArchiveBackendAuthorization): Promise<Grants> {
+    const grants = await this.membershipGrants(actor, now, authorization);
+    if (!this.options.memberStandings || !grants.identityIds.length) return grants;
+    const standings = await this.options.memberStandings.activeStandingsForIdentities(grants.identityIds);
+    if (!standings.length) return grants;
+    const expelled = new Set<string>();
+    const retained = new Map<string, Set<string>>();
+    for (const standing of standings) {
+      const tree = await this.options.memberStandings.scopeTreeIds(standing.scopeId);
+      if (standing.standing === 'expelled') tree.forEach(scopeId => expelled.add(scopeId));
+      else for (const scopeId of tree) {
+        const groups = retained.get(scopeId) ?? new Set<string>();
+        standing.retainedGroupIds.forEach(groupId => groups.add(groupId));
+        retained.set(scopeId, groups);
+      }
+    }
+    let scopes = grants.scopes.filter(scope => !expelled.has(scope.id));
+    if (!authorization) {
+      // Platform-authorized reads already list suspended viewers; local legacy reads add them here.
+      const known = new Set(scopes.map(scope => scope.id));
+      const missing = [...retained.keys()].filter(scopeId => !known.has(scopeId) && !expelled.has(scopeId)
+        && this.allowedScopeIds.includes(scopeId));
+      if (missing.length) {
+        scopes = [...scopes, ...await this.options.db.scope.findMany({ where: { id: { in: missing },
+          whatsAppAccountId: this.options.whatsAppAccountId, kind: { not: 'GLOBAL' },
+          pluginInstances: { some: { pluginId: 'official.workspace-connector', enabled: true } } },
+        select: { id: true, name: true } })].sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id));
+      }
+    }
+    return { ...grants, scopes, privateAddresses: scopes.length ? grants.privateAddresses : [], retainedGroupIds: retained };
+  }
+
+  private async membershipGrants(actor: ChatArchiveWebActor, now: Date,
+    authorization?: ChatArchiveBackendAuthorization): Promise<Grants> {
     if (authorization && (authorization.installationId !== this.options.installationId
       || new Date(authorization.expiresAt).getTime() < now.getTime())) {
       throw new ChatArchiveWebError(503, 'authorization_unavailable', 'Archive membership evidence is unavailable.');
@@ -264,6 +302,7 @@ export class ChatArchiveWebService {
     const groups = await this.options.db.groupRegistry.findMany({
       where: { runtimeBindingId: this.options.runtimeBindingId, chatId: { in: [...new Set(windows.map(window => window.chatId))] } },
       select: {
+        id: true,
         chatId: true,
         participantsSyncedAt: true,
         participantSyncStatus: true,
@@ -281,8 +320,10 @@ export class ChatArchiveWebService {
       }
     });
     const groupByChatId = new Map(groups.map(group => [group.chatId, group]));
+    const retained = grants.retainedGroupIds?.get(selection.scopeId);
     return windows.filter(window => {
       const group = groupByChatId.get(window.chatId);
+      if (group && retained?.has(group.id)) return true;
       return canReadCommunityArchiveGroup({
         linkedParentChatId: group?.communityMetadata?.linkedParentChatId ?? window.linkedParentChatId,
         isHidden: group?.communityMetadata?.isHidden ?? window.isHidden,

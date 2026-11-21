@@ -9,6 +9,7 @@ import { IdentityAccessService } from '../governance/authz/accessPlanes';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../tenancy/accountTenant';
 import type { ChatArchiveScopePolicy } from './chatArchiveService';
 import { canReadCommunityArchiveGroup } from './chatArchiveGroupAccess';
+import { MemberStandingService } from '../governance/standing/memberStandingService';
 
 export type ChatArchiveReadableChatSet =
   | { kind: 'all'; reason: 'bot-admin' }
@@ -33,15 +34,18 @@ const MANAGED_GROUP_SOURCE_KINDS = [
 export class ChatArchiveAccessService {
   private readonly identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'>;
   private readonly access: IdentityAccessService;
+  private readonly standings: Pick<MemberStandingService, 'activeStandingsForIdentities' | 'scopeTreeIds'>;
 
   constructor(
     private readonly db: PrismaClient = prisma,
     private readonly whatsAppAccountId: string = resolveWhatsAppAccountId(),
     private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId),
-    identityAddresses?: Pick<IdentityAddressService, 'resolveStableIdentity'>
+    identityAddresses?: Pick<IdentityAddressService, 'resolveStableIdentity'>,
+    standings?: Pick<MemberStandingService, 'activeStandingsForIdentities' | 'scopeTreeIds'>
   ) {
     this.identityAddresses = identityAddresses ?? new IdentityAddressService(db);
     this.access = new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
+    this.standings = standings ?? new MemberStandingService(db, whatsAppAccountId, this.runtimeBindingId);
   }
 
   async readableChatsForActor(
@@ -135,7 +139,38 @@ export class ChatArchiveAccessService {
       }
     }
 
+    await this.applyStandings(identity.identityId, readable);
     return { kind: 'some', chatIds: [...readable].sort() };
+  }
+
+  /**
+   * Suspended identities keep the chats they belonged to when the suspension started; expelled
+   * identities lose every chat of the scope, including groups the bot has already left.
+   */
+  private async applyStandings(identityId: string, readable: Set<string>): Promise<void> {
+    const standings = await this.standings.activeStandingsForIdentities([identityId]);
+    if (standings.length === 0) return;
+    const retainedGroupIds = [...new Set(standings
+      .filter((standing) => standing.standing === 'suspended')
+      .flatMap((standing) => standing.retainedGroupIds))];
+    if (retainedGroupIds.length > 0) {
+      const retained = await this.db.groupRegistry.findMany({
+        where: { runtimeBindingId: this.runtimeBindingId, id: { in: retainedGroupIds } },
+        select: { chatId: true }
+      });
+      retained.forEach((group) => readable.add(group.chatId));
+    }
+    const expelledScopeIds = new Set<string>();
+    for (const standing of standings.filter((item) => item.standing === 'expelled')) {
+      (await this.standings.scopeTreeIds(standing.scopeId)).forEach((scopeId) => expelledScopeIds.add(scopeId));
+    }
+    if (expelledScopeIds.size > 0) {
+      const denied = await this.db.scopeGroup.findMany({
+        where: { scopeId: { in: [...expelledScopeIds] }, group: { runtimeBindingId: this.runtimeBindingId } },
+        select: { group: { select: { chatId: true } } }
+      });
+      denied.forEach((link) => readable.delete(link.group.chatId));
+    }
   }
 
   async canReadChat(actorWid: string, chatId: string, policy: ChatArchiveAccessPolicy = {}): Promise<boolean> {
