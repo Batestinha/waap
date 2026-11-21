@@ -337,6 +337,8 @@ export type PluginAction =
       caseRef: string;
       endsAt?: Date | undefined;
       reason: string;
+      /** Set it so that removals later in the same batch never run when the standing was not recorded. */
+      abortBatchOnFailure?: boolean | undefined;
     }
   | {
       /** Core API 0.3.24: end the standing recorded for one case. */

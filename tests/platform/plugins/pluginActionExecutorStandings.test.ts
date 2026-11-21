@@ -56,6 +56,15 @@ describe('PluginActionExecutor member standings', () => {
     }));
   });
 
+  it('stops the rest of the batch when a standing marked abortBatchOnFailure cannot be recorded', async () => {
+    const { executor, standings } = harness();
+    standings.setStanding.mockRejectedValueOnce(new Error('database unavailable'));
+    await expect(executor.execute({
+      ...input(['member.setStanding']),
+      action: { type: 'member.setStanding', identityId: 'identity-x', standing: 'suspended', caseRef: 'case-5', reason: 'test', abortBatchOnFailure: true }
+    })).rejects.toThrow('database unavailable');
+  });
+
   it('fails visibly when the runtime has no standing store', async () => {
     const audit = { record: vi.fn().mockResolvedValue(undefined) };
     const executor = new PluginActionExecutor({
