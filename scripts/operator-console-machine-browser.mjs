@@ -61,20 +61,10 @@ async function signIn(page) {
   assert.deepEqual(session, { status: 200, authorizationKind: 'machine-e2e', full: false, launch: true });
 }
 
-async function verifyDenials(page) {
+async function verifyReadBoundary(page) {
   return page.evaluate(async () => {
     const deniedRead = await fetch('/api/v1/whatsapp/capabilities');
-    // A read-only session must receive an authorization denial before dispatch.
-    // The unregistered action cannot change state even if the route is misconfigured.
-    const cookie = document.cookie.split('; ').find(row => row.startsWith('__Host-topomare-csrf='));
-    const token = cookie?.slice('__Host-topomare-csrf='.length);
-    if (!token) throw new Error('The console did not provide its normal CSRF token.');
-    const deniedWrite = await fetch('/api/v1/actions', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-topomare-csrf': decodeURIComponent(token) },
-      body: JSON.stringify({ actionId: 'machine-reader.unregistered-probe' })
-    });
-    return { protectedRead: deniedRead.status, protectedWrite: deniedWrite.status };
+    return { protectedRead: deniedRead.status };
   });
 }
 
@@ -102,14 +92,15 @@ try {
     const realm = url.origin === identityOrigin && (
       url.pathname.startsWith('/realms/topomare/') || url.pathname.startsWith('/resources/')
     );
-    return url.origin === consoleOrigin || realm ? route.continue() : route.abort();
+    const consoleRead = url.origin === consoleOrigin && route.request().method() === 'GET';
+    return consoleRead || realm ? route.continue() : route.abort();
   });
   const page = await context.newPage();
   phase = 'dedicated machine sign-in';
   await signIn(page);
-  phase = 'read and write denials';
-  const denials = await verifyDenials(page);
-  assert.deepEqual(denials, { protectedRead: 403, protectedWrite: 403 });
+  phase = 'protected read denial';
+  const denials = await verifyReadBoundary(page);
+  assert.deepEqual(denials, { protectedRead: 403 });
   const views = [];
   for (const viewport of [{ name: 'desktop', width: 1440, height: 900 }, { name: 'phone', width: 390, height: 844 }]) {
     await page.setViewportSize({ width: viewport.width, height: viewport.height });
@@ -119,7 +110,7 @@ try {
     }
   }
   await writeFile(path.join(output, 'report.json'), JSON.stringify({ denials, views }, null, 2) + '\n', { mode: 0o600 });
-  console.log('Verified roles, catalog and authorization denials at both viewport sizes.');
+  console.log('Verified roles and catalog at both viewport sizes and the protected read denial.');
 } catch {
   // Browser errors can include form values, URLs or headers from the sign-in sequence.
   console.error('WABP machine browser check failed during ' + phase + '.');

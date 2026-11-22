@@ -99,7 +99,7 @@ credential into the tmpfs and starts Chromium as the unprivileged `pwuser`.
 The runner validates the selected machine grant before supplying its credential
 directory. Removing the container discards the credential copy and browser home.
 
-The probe completes the regular tenant sign-in and TOTP challenge. It checks
-the restricted session, one denied read and one denied unregistered action,
+The probe completes the regular tenant sign-in and TOTP challenge. It allows
+only GET requests to WABP, checks the restricted session and one denied read,
 then loads the role list and plugin catalog at desktop and phone widths.
 Inspect the four screenshots and `report.json` in the output directory.

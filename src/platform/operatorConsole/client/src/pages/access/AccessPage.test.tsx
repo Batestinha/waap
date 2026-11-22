@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import * as React from 'react';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ReadOnlyRoles, isAdminRole, roleLabel, roleSelectOptions, scopeAdministratorSummary } from './AccessPage';
 
 describe('Access role presentation', () => {
+  beforeAll(() => vi.stubGlobal('React', React));
+  afterAll(() => vi.unstubAllGlobals());
   it('renders the role directory without requiring a selected person or a scope', () => {
     const html = renderToStaticMarkup(<ReadOnlyRoles roles={[{
       name: 'vendor.example:editor', label: 'Editor', ownerPluginName: 'Example',
