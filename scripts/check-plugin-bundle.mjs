@@ -27,4 +27,4 @@ if (process.argv.includes('--image')) {
     assert.equal(existsSync(path.join(root, relative)), false, `Development inputs were copied into the image: ${relative}`);
   }
 }
-console.log('WABP contains only DOAS and NL Assistant; optional implementations, translations and geocoding data are external.');
+console.log('Verified the NL Assistant bundle and external plugin boundaries.');
