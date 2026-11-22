@@ -436,11 +436,12 @@ describe('PluginManager', () => {
       workerManager.syncDefinitions()
     ]);
 
-    // Both managers lock this account for the migration and for the installation update.
-    const migrationKey = `plugin-data-migration:account-a:${plugin.manifest.pluginId}`;
-    const accountLocks = vi.mocked(store.db.$executeRaw).mock.calls.filter(([query]) =>
-      'sql' in query && query.values[0] === migrationKey);
-    expect(accountLocks).toHaveLength(4);
+    // The installation update shares the global lifecycle lock. Only migrations lock the account.
+    const lockKeys = vi.mocked(store.db.$executeRaw).mock.calls.flatMap(([query]) =>
+      'sql' in query ? query.values : []);
+    const pluginId = plugin.manifest.pluginId;
+    expect(lockKeys.filter(key => key === `plugin-data-lifecycle:${pluginId}`)).toHaveLength(4);
+    expect(lockKeys.filter(key => key === `plugin-data-migration:account-a:${pluginId}`)).toHaveLength(2);
     expect(migrateData).toHaveBeenCalledTimes(1);
     expect(store.pluginDataMigrations).toEqual([
       expect.objectContaining({
