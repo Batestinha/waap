@@ -225,6 +225,14 @@ export interface PluginRoleDeclaration {
   permissions: string[];
 }
 
+/** Permission grants from a plugin role must stay inside that plugin's namespace. */
+export function pluginOwnsRolePermission(pluginId: string, action: string): boolean {
+  if (pluginId.startsWith('official.')) {
+    return action.startsWith(`plugin.${pluginId.slice('official.'.length)}.`);
+  }
+  return !pluginId.startsWith('plugin.') && !action.startsWith('plugin.') && action.startsWith(`${pluginId}.`);
+}
+
 export interface PluginManifest {
   consoleOperations?: PluginConsoleOperationDeclaration[] | undefined;
   configuration?: PluginConfigurationMetadata | undefined;
@@ -337,7 +345,7 @@ export function validatePluginManifest(manifest: PluginManifest): PluginManifest
       }
     }
     if (role.permissions.length === 0 || new Set(role.permissions).size !== role.permissions.length ||
-        role.permissions.some((permission) => !manifest.requiredPermissions.includes(permission))) {
+        role.permissions.some((permission) => !manifest.requiredPermissions.includes(permission) || !pluginOwnsRolePermission(manifest.pluginId, permission))) {
       throw new Error(`Plugin ${manifest.pluginId} role ${role.key} grants an undeclared or duplicate permission.`);
     }
   }
