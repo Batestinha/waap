@@ -37,6 +37,7 @@ export function OperatorLayout(props: {
   const selected = accounts.selectedAccount;
   const activePageId = pageIdForPath(location.pathname, props.pages) || props.pages[0]?.id || '';
   const activePage = props.pages.find(page => page.id === activePageId);
+  const machineRead = props.pages.length > 0 && props.pages.every(page => page.rendererOptions?.machineRead === true);
   const visiblePages = props.pages.filter(page => !page.navHidden).sort(pageSort);
   const localPages = visiblePages.filter(page => page.workspace?.id === activePage?.workspace?.id);
   const navigateToPage = (page: OperatorConsolePageDescriptor) => {
@@ -59,7 +60,9 @@ export function OperatorLayout(props: {
   const accountRail = (collapsed: boolean) => <AccountsRail collapsed={collapsed} showTooltips={!isMobile}
     onCollapse={isMobile ? undefined : () => setAccountsCollapsed(value => !value)} onConnect={connect}
     onSelected={settings => setMobileNav(isMobile && !settings ? 'sections' : null)} />;
-  const sections = <>
+  const sections = machineRead ? <Menu className="operator-nav-menu" theme="dark" mode="inline"
+    selectedKeys={[activePageId]} items={props.pages.filter(page => page.path === '/bot/access' || page.path === '/plugins/wabs')
+      .map(page => ({ key: page.id, label: page.navLabel, onClick: () => navigateToPage(page) }))} /> : <>
     {isMobile ? <Button className="operator-accounts-back" type="text" icon={<ArrowLeft size={16} />} onClick={() => setMobileNav('accounts')}>Accounts</Button> : null}
     <div className="operator-account-context">
       {selected ? <AccountAvatar name={selected.displayLabel} src={selected.profilePictureUrl} size={32} /> : null}
@@ -73,13 +76,13 @@ export function OperatorLayout(props: {
   </>;
   return <Layout className="operator-shell">
     {!isMobile ? <>
-      <Sider width={256} collapsedWidth={76} collapsed={accountsCollapsed} className="operator-sider operator-accounts-sider">
+      {machineRead ? null : <Sider width={256} collapsedWidth={76} collapsed={accountsCollapsed} className="operator-sider operator-accounts-sider">
         <div className="operator-brand"><WabpMark size={30} />{!accountsCollapsed ? <Typography.Text strong>{props.manifest.product.name}</Typography.Text> : null}</div>
         {accountRail(accountsCollapsed)}
-      </Sider>
+      </Sider>}
       <Sider width={196} collapsedWidth={64} collapsed={sectionsCollapsed} className="operator-sider operator-sections-sider">{sections}</Sider>
     </> : null}
-    <Drawer className="operator-mobile-nav" placement="left" title={mobileNav === 'accounts' ? 'Accounts' : selected?.displayLabel ?? 'Account navigation'} open={mobileNav !== null}
+    <Drawer className="operator-mobile-nav" placement="left" title={machineRead ? 'Navigation' : mobileNav === 'accounts' ? 'Accounts' : selected?.displayLabel ?? 'Account navigation'} open={mobileNav !== null}
       onClose={() => setMobileNav(null)} width="min(360px, 100vw)" styles={{ body: { padding: 0 } }} destroyOnClose>
       {mobileNav === 'accounts' ? accountRail(false) : sections}
     </Drawer>
@@ -89,12 +92,12 @@ export function OperatorLayout(props: {
     <Layout>
       <Header className="operator-header">
         <Space className="operator-header-main">
-          <Button type="text" icon={<MenuIcon size={18} />} onClick={() => isMobile ? setMobileNav(selected ? 'sections' : 'accounts') : setSectionsCollapsed(value => !value)} aria-label="Toggle navigation" />
+          <Button type="text" icon={<MenuIcon size={18} />} onClick={() => isMobile ? setMobileNav(machineRead || selected ? 'sections' : 'accounts') : setSectionsCollapsed(value => !value)} aria-label="Toggle navigation" />
           <TopContextBar pages={props.pages} activePageId={activePageId} manifest={props.manifest} />
         </Space>
         <Space wrap className="operator-header-actions">
           {isMobile && selected ? <Button type="text" className="operator-mobile-account" onClick={() => setMobileNav('accounts')} aria-label="Open accounts"><AccountAvatar name={selected.displayLabel} src={selected.profilePictureUrl} size={28} /><span>{selected.displayLabel}</span></Button> : null}
-          <NotificationBell pages={props.pages} />
+          {machineRead ? null : <NotificationBell pages={props.pages} />}
           <Divider type="vertical" className="operator-header-divider" />
           <Button type="text" icon={<Home size={18} />} href="/api/v1/auth/hub" aria-label={authCopy().hub}>{isMobile ? null : authCopy().hub}</Button>
           <Button type="text" icon={<LogOut size={18} />} onClick={props.logout} aria-label={authCopy().logout}>{isMobile ? null : authCopy().logout}</Button>

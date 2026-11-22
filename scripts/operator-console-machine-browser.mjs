@@ -86,6 +86,7 @@ async function checkView(page, viewport, target) {
   assert.equal((await response).status(), 200);
   const items = page.locator(target.selector);
   await items.first().waitFor({ state: 'visible' });
+  assert.equal(await page.getByRole('button', { name: 'Connect account', exact: true }).count(), 0);
   const count = await items.count();
   assert.ok(count > 0);
   const screenshot = viewport + '-' + target.name + '.png';
