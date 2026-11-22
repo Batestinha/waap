@@ -43,7 +43,14 @@ describe.skipIf(!database || !archives)('Workspace cutover with immutable packag
       await writeFile(path.join(stage(connectorId), id + '.bin'), 'photo');
       await writeFile(path.join(stage(connectorId), id + '.json'), JSON.stringify({ id, pluginId: connectorId, sizeBytes: 5 }));
       const inode = (await stat(path.join(stage(connectorId), id + '.bin'))).ino;
-      const receipt = await activateWorkspaceSplit(db, [{ accountId, archiveScopeIds: [scopeId], mediaRoot: dir, pluginDatabaseDir: dir }], packages);
+      const accounts = [{ accountId, archiveScopeIds: [scopeId], mediaRoot: dir, pluginDatabaseDir: dir }];
+      const consumerKey = 'test-' + accountId;
+      await db.pluginRuntimeActivation.create({ data: { consumerKey, consumerKind: 'STANDALONE_WORKER',
+        processInstanceId: 'fixture', targetRevision: 1, targetFingerprint: 'fixture', state: 'ACTIVE' } });
+      await expect(activateWorkspaceSplit(db, accounts, packages)).rejects.toThrow('Drain the WABP plugin runtime');
+      await db.pluginRuntimeActivation.update({ where: { consumerKey }, data: { state: 'STOPPED' } });
+      const receipt = await activateWorkspaceSplit(db, accounts, packages);
+      expect(await activateWorkspaceSplit(db, accounts, packages)).toBe(receipt);
       expect((await db.pluginInstallation.findMany({ where: { status: 'INSTALLED' } })).map(x => x.pluginId).sort())
         .toEqual([managerId, calendarId, piwigoId, archiveId].sort());
       expect((await db.pluginDataRecord.findUniqueOrThrow({ where: { id: before.id } }))).toMatchObject({ pluginId: managerId, valueJson: prompt });
@@ -52,6 +59,7 @@ describe.skipIf(!database || !archives)('Workspace cutover with immutable packag
       expect((await stat(path.join(stage(managerId), id + '.bin'))).ino).toBe(inode);
       expect(await readdir(stage(connectorId))).toEqual([]);
       const post = await db.pluginDataRecord.create({ data: { pluginId: managerId, scopeId, key: 'delivery:two', valueJson: { providerMessageId: 'two' } } });
+      await rollbackWorkspaceSplit(db, receipt);
       await rollbackWorkspaceSplit(db, receipt);
       expect(await db.pluginInstallation.count({ where: { id: old.id, status: 'INSTALLED' } })).toBe(1);
       expect(await db.pluginDataRecord.count({ where: { pluginId: connectorId, id: { in: [before.id, accepted.id, post.id] } } })).toBe(3);

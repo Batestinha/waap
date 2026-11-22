@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
+import { stat } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { isDeepStrictEqual } from 'node:util';
@@ -24,10 +25,16 @@ export interface WorkspaceCutoverAccount {
 type Tx = Prisma.TransactionClient;
 
 async function requireStopped(tx: Tx) {
-  const live = await tx.pluginRuntimeActivation.findFirst({
-    where: { state: { in: ['ACTIVE', 'LOADING', 'DRAINING'] } }, select: { consumerKey: true }
-  });
-  if (live) throw new Error(`Drain the WABP plugin runtime before cutover: ${live.consumerKey}`);
+  await tx.$executeRaw`LOCK TABLE "PluginRuntimeActivation" IN SHARE ROW EXCLUSIVE MODE`;
+  const live = await tx.$queryRaw<Array<{ consumerKey: string }>>`
+    SELECT a."consumerKey" FROM "PluginRuntimeActivation" a
+    LEFT JOIN "RuntimeBinding" b ON b.id = a."runtimeBindingId"
+    WHERE a.state IN ('ACTIVE','LOADING','DRAINING') AND NOT (
+      a."consumerKind" = 'ACCOUNT_RUNTIME' AND b.id IS NOT NULL AND NOT b."desiredRunning" AND NOT b."autoRecoverEnabled"
+      AND a."heartbeatAt" < now() - interval '5 minutes'
+      AND NOT EXISTS (SELECT 1 FROM "RuntimeLease" l WHERE l."runtimeBindingId" = b.id AND l."expiresAt" > now())
+    ) LIMIT 1`;
+  if (live[0]) throw new Error(`Drain the WABP plugin runtime before cutover: ${live[0].consumerKey}`);
 }
 
 function packageData(p: PreparedPluginPackage, defaultMessages: Record<string, string> = {}) {
@@ -98,10 +105,21 @@ export async function activateWorkspaceSplit(db: PrismaClient, accounts: Workspa
         workspaceCapabilities: z.array(workspaceCapabilitySchema).optional().parse(m.workspaceCapabilities) };
     })]);
     const previous = await tx.pluginInstallation.findMany({ where: { pluginId: { in: [connectorId, ...releaseIds] }, status: 'INSTALLED' } });
+    if (await tx.pluginInstallation.findFirst({ where: { pluginId: { in: [connectorId, ...releaseIds] }, status: 'REMOVING' } })) {
+      throw new Error('Complete the pending plugin removal before changing Workspace ownership.');
+    }
     const old = previous.find(row => row.pluginId === connectorId);
-    if (!old || previous.some(row => ![connectorId, piwigoId].includes(row.pluginId)) ||
-      previous.filter(row => row.pluginId === connectorId).length !== 1) throw new Error('Expected one active legacy connector before cutover.');
+    if (!old && previous.length === packages.length && packages.every(p => previous.some(row =>
+      row.pluginId === p.packageManifest.pluginId && row.version === p.packageManifest.version && row.checksumSha256 === p.checksumSha256))) {
+      const receipt = await tx.auditLog.findFirst({ where: { action: receiptAction }, orderBy: { createdAt: 'desc' } });
+      const saved = z.object({ stagedIds: z.array(z.string()), roots: z.array(z.string()) }).safeParse(receipt?.metadataJson);
+      if (receipt && saved.success && isDeepStrictEqual(saved.data.stagedIds.sort(), previous.map(row => row.id).sort()) &&
+        isDeepStrictEqual(saved.data.roots.sort(), [...roots].sort())) return receipt.id;
+      throw new Error('The installed Workspace packages have no matching activation receipt.');
+    }
     const legacyPiwigo = previous.find(row => row.pluginId === piwigoId);
+    if ((!old && !legacyPiwigo) || previous.some(row => ![connectorId, piwigoId].includes(row.pluginId)) ||
+      new Set(previous.map(row => row.pluginId)).size !== previous.length) throw new Error('Expected a single active installation per legacy owner.');
     const scopes = await tx.pluginInstance.findMany({ where: { pluginId: { in: [connectorId, piwigoId] } },
       include: { scope: { select: { whatsAppAccountId: true, kind: true } } } });
     const identities = await tx.pluginIdentityConfig.findMany({ where: { pluginId: connectorId } });
@@ -112,14 +130,43 @@ export async function activateWorkspaceSplit(db: PrismaClient, accounts: Workspa
     }
     const stagedIds: string[] = [];
     const createdInstances: string[] = [];
+    const standaloneManagerInstances: string[] = [];
     const oldSettings = scopes.map(row => ({ id: row.id, config: row.configJson, enabled: row.enabled }));
     const targets = new Map<string, StandaloneGalleryTarget>();
+    const standaloneSettings = new Map<string, Record<string, unknown>>();
+    const galleryIdentities = legacyPiwigo ? await tx.pluginIdentityConfig.findMany({ where: { pluginId: piwigoId } }) : [];
+    const galleryOverrides: Array<{ accountId: string; scopeId: string; identityId: string; mapped: ReturnType<typeof mapStandaloneGallery> }> = [];
     if (legacyPiwigo) {
       if (!standalone || !legacyPiwigo.version.startsWith('0.')) throw new Error('Verify the active standalone Piwigo installation before cutover.');
-      for (const account of accounts.filter(item => scopes.some(s => s.pluginId === piwigoId && s.scope.whatsAppAccountId === item.accountId))) {
-        const declaration = packages.find(p => p.packageManifest.pluginId === piwigoId)!.packageManifest.databases.find(d => d.name === 'gallery')!;
-        verifyStandaloneGalleryDrain(pluginDatabaseFilePath(account.pluginDatabaseDir, account.accountId, piwigoId, declaration));
-        targets.set(account.accountId, await standalone.verifyEndpoint(account));
+      const loaded = await loader.loadInstallation(legacyPiwigo);
+      if (!loaded) throw new Error('Cannot resolve the active standalone Piwigo settings.');
+      const { PluginManager } = await import('./pluginManager');
+      const pendingCallbacks = await tx.piwigoGalleryCallbackReceipt.count({ where: { state: { not: 'PROCESSED' } } });
+      if (pendingCallbacks) throw new Error('Drain outstanding standalone Piwigo callbacks before cutover.');
+      const declaration = packages.find(p => p.packageManifest.pluginId === piwigoId)!.packageManifest.databases.find(d => d.name === 'gallery')!;
+      for (const account of accounts) {
+        const rows = scopes.filter(s => s.pluginId === piwigoId && s.scope.whatsAppAccountId === account.accountId);
+        const databasePath = pluginDatabaseFilePath(account.pluginDatabaseDir, account.accountId, piwigoId, declaration);
+        const present = await stat(databasePath).then(() => true).catch(error => {
+          if (error.code === 'ENOENT') return false;
+          throw error;
+        });
+        if (!rows.length && !present) continue;
+        if (present || rows.some(s => s.enabled)) verifyStandaloneGalleryDrain(databasePath);
+        const target = await standalone.verifyEndpoint(account);
+        targets.set(account.accountId, target);
+        // Read effective settings inside the same transaction as the ownership change.
+        const resolver = new PluginManager(tx as PrismaClient, [loaded.plugin.manifest], undefined, { whatsAppAccountId: account.accountId });
+        for (const row of rows) standaloneSettings.set(row.id, (await resolver.resolveConfig(piwigoId, row.scopeId)).config);
+        const overrides = galleryIdentities.filter(i => i.whatsAppAccountId === account.accountId);
+        for (const identityId of new Set(overrides.map(i => i.identityId))) {
+          const candidates = await tx.scope.findMany({ where: { whatsAppAccountId: account.accountId }, select: { id: true } });
+          for (const scope of candidates) {
+            if (!await resolver.isEnabled(piwigoId, scope.id)) continue;
+            const { config } = await resolver.resolveConfig(piwigoId, scope.id, identityId);
+            galleryOverrides.push({ accountId: account.accountId, scopeId: scope.id, identityId, mapped: mapStandaloneGallery(config, target) });
+          }
+        }
       }
     }
     for (const row of scopes.filter(row => row.pluginId === connectorId)) {
@@ -139,8 +186,20 @@ export async function activateWorkspaceSplit(db: PrismaClient, accounts: Workspa
       }
     }
     for (const row of scopes.filter(row => row.pluginId === piwigoId && legacyPiwigo)) {
-      const mapped = mapStandaloneGallery(object(row.configJson), targets.get(row.scope.whatsAppAccountId)!);
+      const mapped = mapStandaloneGallery(standaloneSettings.get(row.id)!, targets.get(row.scope.whatsAppAccountId)!);
+      if (!scopes.some(s => s.pluginId === connectorId && s.scopeId === row.scopeId) && row.enabled) {
+        const manager = await tx.pluginInstance.create({ data: { pluginId: managerId, scopeId: row.scopeId,
+          enabled: true, configJson: { enabled: true, websiteAccountAccess: false } } });
+        standaloneManagerInstances.push(manager.id);
+      }
       await tx.pluginInstance.update({ where: { id: row.id }, data: { configJson: asJson(mapped) } });
+    }
+    const addedGalleryOverrides: string[] = [];
+    for (const item of galleryOverrides) {
+      const where = { pluginId: piwigoId, scopeId: item.scopeId, whatsAppAccountId: item.accountId, identityId: item.identityId };
+      const prior = galleryIdentities.find(i => i.scopeId === item.scopeId && i.identityId === item.identityId && i.whatsAppAccountId === item.accountId);
+      if (prior) await tx.pluginIdentityConfig.update({ where: { id: prior.id }, data: { configJson: asJson(item.mapped) } });
+      else addedGalleryOverrides.push((await tx.pluginIdentityConfig.create({ data: { ...where, configJson: asJson(item.mapped) } })).id);
     }
     for (const row of identities) {
       const split = splitWorkspaceConfig(object(row.configJson));
@@ -157,7 +216,7 @@ export async function activateWorkspaceSplit(db: PrismaClient, accounts: Workspa
     for (const p of packages) stagedIds.push((await tx.pluginInstallation.create({ data: packageData(p, manifests.find(m => m.pluginId === p.packageManifest.pluginId)!.defaultMessages) })).id);
     for (const root of roots) await moveWorkspaceStagedMedia(root, false, true);
     const receipt = await tx.auditLog.create({ data: { action: receiptAction, metadataJson: asJson({
-      previous: previous.map(row => row.id), stagedIds, oldSettings, createdInstances, identities: identities.map(row => ({ id: row.id, config: row.configJson })),
+      previous: previous.map(row => row.id), stagedIds, oldSettings, createdInstances, standaloneManagerInstances, addedGalleryOverrides, identities: [...identities, ...galleryIdentities].map(row => ({ id: row.id, config: row.configJson })),
       roots
     }) } });
     return receipt.id;
@@ -173,14 +232,24 @@ export async function rollbackWorkspaceSplit(db: PrismaClient, receiptId: string
     const receipt = await tx.auditLog.findUniqueOrThrow({ where: { id: receiptId } });
     if (receipt.action !== receiptAction) throw new Error('Expected an Integration Manager activation receipt.');
     const snapshot = z.object({ previous: z.array(z.string()), stagedIds: z.array(z.string()), roots: z.array(z.string()),
-      createdInstances: z.array(z.string()), oldSettings: z.array(z.object({ id: z.string(), enabled: z.boolean(), config: z.record(z.unknown()) })),
+      createdInstances: z.array(z.string()), standaloneManagerInstances: z.array(z.string()), addedGalleryOverrides: z.array(z.string()), oldSettings: z.array(z.object({ id: z.string(), enabled: z.boolean(), config: z.record(z.unknown()) })),
       identities: z.array(z.object({ id: z.string(), config: z.record(z.unknown()) })) }).parse(receipt.metadataJson);
-    const active = await tx.pluginInstallation.findMany({ where: { status: 'INSTALLED', pluginId: { in: releaseIds } }, select: { id: true } });
+    const active = await tx.pluginInstallation.findMany({ where: { status: 'INSTALLED', pluginId: { in: [connectorId, ...releaseIds] } }, select: { id: true } });
+    if (isDeepStrictEqual(active.map(row => row.id).sort(), [...snapshot.previous].sort())) {
+      const rolledBack = await tx.auditLog.findFirst({ where: { action: 'plugin.workspace-split.rollback',
+        metadataJson: { path: ['receiptId'], equals: receiptId } }, select: { id: true } });
+      if (rolledBack) return snapshot.roots;
+    }
     if (!isDeepStrictEqual(active.map(i => i.id).sort(), snapshot.stagedIds.sort())) throw new Error('Active package set changed after cutover.');
     // Move current state, including receipts and locks created after activation, back to the old owner.
+    // A standalone installation may have had no connection owner before the cutover.
+    // Keep its scope inert if a historical connector is reinstalled later.
+    await tx.pluginInstance.updateMany({ where: { id: { in: snapshot.standaloneManagerInstances } }, data: { enabled: false, configJson: { enabled: false } } });
     await migrateWorkspaceRuntimeOwner(tx, true);
     await tx.pluginInstance.updateMany({ where: { id: { in: snapshot.createdInstances } }, data: { enabled: false } });
     for (const row of snapshot.oldSettings) await tx.pluginInstance.update({ where: { id: row.id }, data: { configJson: asJson(row.config), enabled: row.enabled } });
+    // New override rows contain scoped policy only. The old schema ignores the managed fields.
+    await tx.pluginIdentityConfig.updateMany({ where: { id: { in: snapshot.addedGalleryOverrides } }, data: { configJson: {} } });
     for (const row of snapshot.identities) await tx.pluginIdentityConfig.update({ where: { id: row.id }, data: { configJson: asJson(row.config) } });
     await tx.pluginInstallation.updateMany({ where: { id: { in: snapshot.stagedIds } }, data: { status: 'REMOVED', removedAt: new Date() } });
     await tx.pluginInstallation.updateMany({ where: { id: { in: snapshot.previous } }, data: { status: 'INSTALLED', removedAt: null } });

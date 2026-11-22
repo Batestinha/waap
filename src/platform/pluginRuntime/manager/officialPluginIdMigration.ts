@@ -372,6 +372,7 @@ async function migratePluginInstances(
       }
     });
     if (existing && existing.id !== row.id) {
+      if ([connectorId, managerId].includes(rename.oldPluginId)) throw new Error('Conflicting Integration Manager scope configuration.');
       await db.pluginInstance.update({
         where: { id: existing.id },
         data: {
@@ -407,6 +408,7 @@ async function migratePluginIdentityConfigs(
       }
     });
     if (existing && existing.id !== row.id) {
+      if ([connectorId, managerId].includes(rename.oldPluginId)) throw new Error('Conflicting Integration Manager identity configuration.');
       await db.pluginIdentityConfig.update({
         where: { id: existing.id },
         data: { configJson: mergeConfig(row.configJson, existing.configJson) }
