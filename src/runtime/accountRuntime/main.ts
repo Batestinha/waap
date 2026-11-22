@@ -1,4 +1,5 @@
 import { createHash as favoriteStickerHash } from 'node:crypto';
+import { createHostPollCapabilities } from '../../platform/polls/hostPolls';
 import { operatorGroupControls,operatorGroupJoinSchema } from '../../platform/operatorConsole/whatsappOperations';
 import { matchesOperatorMessageEcho } from '../../platform/outbox/operatorMessageEcho';
 import { operatorChatIdSchema, chatOperationSchema, contactOperationSchema, operatorContactControls, operatorChatControlsForStatus, operatorAttachmentControls, operatorGroupCapabilities, operateOperatorChat } from '../../platform/operatorConsole/whatsappOperations';
@@ -1122,7 +1123,20 @@ async function main(): Promise<void> {
   );
   const assistantTools: AssistantTool[] = [];
   router.onAccepted((input) => helpNavigationPrompt.acceptCommand(input));
+  const hostPollsFor = (plugin: (typeof loadedPlugins)[number]) => createHostPollCapabilities({
+    pluginId: plugin.manifest.pluginId, manifest: plugin.manifest,
+    platform: { transport }, audit: new PrismaAuditLogger(prisma),
+    logger: logger.child({ pluginId: plugin.manifest.pluginId }),
+    ephemeralStore: pluginEphemeralStores.create(plugin.manifest.pluginId),
+    enabledFor: (scopeId) => pluginManager.isEnabled(plugin.manifest.pluginId, scopeId),
+    coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
+    resolveStableIdentityById: (identityId) => identityAddresses.resolveStableIdentityById(identityId),
+    resolveIdentityAddress: (wid) => identityAddresses.resolveStableIdentity(wid),
+    getCurrentBotWid: () => transport.getCurrentBotWid(),
+    getGroupParticipants: (groupWid) => transport.getGroupParticipants(groupWid)
+  });
   pluginEventDispatcher = new PluginEventDispatcher({
+    hostPollsFor,
     contactCapabilitiesFor: plugin => createPluginContactCapabilities({
       db: prisma, accountId: config.WHATSAPP_ACCOUNT_ID, manifest: plugin.manifest,
       scopes: pluginScopeResolver, transport, actions: pluginActionExecutor,
@@ -2522,6 +2536,7 @@ async function main(): Promise<void> {
       mediaStore: pluginMediaStore.forPlugin(pluginId),
       ...(databases ? { databases } : {}),
       services: pluginServiceRegistry.forPlugin(pluginId),
+      ...hostPollsFor(plugin),
       identityAccess: new AccountPluginIdentityAccess(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, pluginId, config.TOPOMARE_OIDC_ISSUER),
       clockFor: (scopeId: string, context?: ScopeClockContext) => pluginManager.clockFor(scopeId, context),
       configFor: async (scopeId: string, actorIdentityId?: string | undefined) => (await pluginManager.resolveConfig(pluginId, scopeId, actorIdentityId)).config,
@@ -2567,6 +2582,7 @@ async function main(): Promise<void> {
       communityParentGroupWidForGroup: pluginCommunityOperations.communityParentGroupWidForGroup,
       isCommunityChildGroup: pluginCommunityOperations.isCommunityChildGroup,
       coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
+      listEnabledScopes: () => pluginManager.listEnabledScopes(pluginId),
       currentMemberIdentityIdsForScope: (scopeId) =>
         freshScopeMembers(scopeId),
       memberStandingsForScope: pluginMemberStandingsReader({
@@ -2631,7 +2647,7 @@ async function main(): Promise<void> {
       whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID
     });
     const databases = databaseRegistryFor(plugin);
-    return {
+    const context: PluginServiceRegistrationContext = {
       pluginId,
       manifest: plugin.manifest,
       config,
@@ -2708,6 +2724,7 @@ async function main(): Promise<void> {
         communityOperations: pluginCommunityOperations
       }
     };
+    return { ...context, ...hostPollsFor(plugin) };
   };
   const pluginExternalActionRegistrationContextFor = (
     plugin: (typeof loadedPlugins)[number]

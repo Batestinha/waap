@@ -48,6 +48,13 @@ describe('plugin package manifest', () => {
       .toThrow();
   });
 
+  it('validates role ownership and unique role keys', () => {
+    const role = { key: 'group-admin', labelKey: 'role.group.label', descriptionKey: 'role.group.description', permissions: ['plugin.vendor.manage'] };
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({ requiredPermissions: ['plugin.vendor.manage'], roles: [role] }))).not.toThrow();
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({ roles: [role] }))).toThrow('Role permission must be declared');
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({ requiredPermissions: ['plugin.vendor.manage'], roles: [role, role] }))).toThrow('Duplicate plugin role');
+  });
+
   it('requires cancellation metadata and rejects reserved core commands', () => {
     const { cancellation: _cancellation, ...withoutCancellation } = packageManifest();
     expect(() => pluginPackageManifestSchema.parse(withoutCancellation))

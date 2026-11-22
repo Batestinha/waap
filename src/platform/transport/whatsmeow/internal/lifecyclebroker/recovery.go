@@ -198,6 +198,17 @@ func (c *RecoveryController) tickBinding(ctx context.Context, binding RecoveryBi
 		return err
 	}
 	now := c.now()
+	if planned, ok := c.Executor.(interface{ PlannedLifecycle(string) bool }); ok && planned.PlannedLifecycle(binding.ID) {
+		state.LastObservedAt = now
+		state.Health, state.Ready = observation.Health, observation.Ready
+		state.FailureSince = time.Time{}
+		state.UnhealthyChecks = 0
+		if state.LastReason != "planned_restart" {
+			state.LastReason, state.LastOutcome = "planned_restart", "planned"
+			c.logf("recovery binding=%s reason=planned_restart outcome=observed", binding.ID)
+		}
+		return c.save(state)
+	}
 	state.LastObservedAt = now
 	state.Health, state.Ready = observation.Health, observation.Ready
 	if observation.ContainerID != state.ContainerID {

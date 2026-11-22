@@ -29,7 +29,7 @@ const FILTERS = [
 
 export function AccessPage(props: RoutedPageProps): ReactElement {
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
-  const permissions = useOptionalPageData<Record<string, unknown>>(runtimeBindingId ? withQueryParams(props.page.apiPath, { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
+  const permissions = useOptionalPageData<Record<string, unknown>>(runtimeBindingId ? withQueryParams(props.page.apiPath, { runtimeBindingId, locale: navigator.language }) : null, props.refreshKey, props.onAuthLost);
   const scopes = useOptionalPageData<unknown[]>(runtimeBindingId ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
   const workflow = useAccessWorkflowData(props.refreshKey, props.onAuthLost, runtimeBindingId);
   const rerender = useCallback(() => {
@@ -63,6 +63,7 @@ function AccessWorkspace(props: { data: Record<string, unknown>; workflow: Retur
   const [filter, setFilter] = useState('all');
   const rows = asArray(props.workflow.inventory.rows).map(asRecord);
   const roles = roleNames(props.data, props.workflow.inventory);
+  const roleMetadata = new Map(asArray(props.data.roles).map(asRecord).map((role) => [stringValue(role.name), role]));
   const subownerIds = useMemo(() => new Set(props.workflow.subowners.map(row => accountIdentityId(asRecord(row))).filter(Boolean)), [props.workflow.subowners]);
   const subownerWids = useMemo(() => new Set(props.workflow.subowners.map(row => accountWid(asRecord(row))).filter(Boolean)), [props.workflow.subowners]);
   const isSubowner = (row: JsonRecord) => Boolean((accountIdentityId(row) && subownerIds.has(accountIdentityId(row))) || (accountWid(row) && subownerWids.has(accountWid(row))));
@@ -104,15 +105,15 @@ function AccessWorkspace(props: { data: Record<string, unknown>; workflow: Retur
           }) : <EmptyState compact icon={<Search size={22} />} title="Nobody matches" description="Contacts and group members appear here after the bot syncs them." />}
         </RailList>
       </>}
-      detail={selected ? <PersonDetail key={personKey(selected)} row={selected} roles={roles} scopes={props.scopes} data={props.data}
+      detail={selected ? <PersonDetail key={personKey(selected)} row={selected} roles={roles} roleMetadata={roleMetadata} scopes={props.scopes} data={props.data}
         subowner={isSubowner(selected)} runAction={props.runAction} onBack={phone ? () => select(null) : undefined} />
         : props.workflow.loading ? <Skeleton active paragraph={{ rows: 6 }} className="access-overview-loading" />
-        : <AccessOverview data={props.data} subowners={props.workflow.subowners} subownerChanges={props.workflow.subownerAudit} roles={roles} />}
+        : <AccessOverview data={props.data} subowners={props.workflow.subowners} subownerChanges={props.workflow.subownerAudit} roles={roles} roleMetadata={roleMetadata} scopes={props.scopes} />}
     />
   </div>;
 }
 
-function AccessOverview(props: { data: Record<string, unknown>; subowners: unknown[]; subownerChanges: unknown[]; roles: string[] }): ReactElement {
+function AccessOverview(props: { data: Record<string, unknown>; subowners: unknown[]; subownerChanges: unknown[]; roles: string[]; roleMetadata: Map<string, JsonRecord>; scopes: ScopeOption[] }): ReactElement {
   const assignments = asArray(props.data.assignments).map(asRecord);
   const overrides = asArray(props.data.overrides).map(asRecord);
   return <>
@@ -128,8 +129,15 @@ function AccessOverview(props: { data: Record<string, unknown>; subowners: unkno
       <Section title="Roles" description={`${assignments.length} ${assignments.length === 1 ? 'person has' : 'people have'} a role and ${overrides.length} ${overrides.length === 1 ? 'exception is' : 'exceptions are'} set. Pick a person to change theirs.`}>
         {props.roles.length ? <div className="access-role-chips">{props.roles.map(role => {
           const count = assignments.filter(row => stringValue(row.roleName ?? asRecord(row.role).name) === role).length;
-          return <span key={role} className="m-chip">{role}{count ? ` · ${count}` : ''}</span>;
+          return <span key={role} className="m-chip">{roleLabel(role, props.roleMetadata)}{count ? ` · ${count}` : ''}</span>;
         })}</div> : <Typography.Text type="secondary">No roles are defined.</Typography.Text>}
+      </Section>
+      <Section title="Who administers this scope" description="People holding an administrator role in each shared setting.">
+        {props.scopes.map((scope) => {
+          const holders = assignments.filter((row) => row.scopeId === scope.value && isAdminRole(stringValue(row.roleName), props.roleMetadata));
+          return <EntityRow key={scope.value} leading={<RowIcon><ShieldCheck size={16} /></RowIcon>} title={scope.label}
+            subtitle={holders.length ? holders.map((row) => `${stringValue(row.principalDisplayName, stringValue(row.principalWid, 'Person'))} · ${roleLabel(stringValue(row.roleName), props.roleMetadata)}`).join(', ') : 'No assigned administrators'} />;
+        })}
       </Section>
       {props.subownerChanges.length ? <Section title="Recent subowner changes">
         <div className="m-list">{props.subownerChanges.slice(0, 8).map((row, index) => {
@@ -147,6 +155,7 @@ function AccessOverview(props: { data: Record<string, unknown>; subowners: unkno
 function PersonDetail(props: {
   row: JsonRecord;
   roles: string[];
+  roleMetadata: Map<string, JsonRecord>;
   scopes: ScopeOption[];
   data: Record<string, unknown>;
   subowner: boolean;
@@ -157,7 +166,8 @@ function PersonDetail(props: {
   const name = accountDisplayLabel(props.row);
   const scopeRoles = asArray(props.row.scopesAndRoles).map(asRecord);
   const personOverrides = asArray(props.data.overrides).map(asRecord).filter(row => [row.targetWid, row.principalWid, row.wid].map(String).includes(wid));
-  const permissionOptions = useMemo(() => permissionNames(props.data).map(value => ({ value })), [props.data]);
+  const permissionOptions = useMemo(() => permissionOptionsFor(props.data), [props.data]);
+  const roleOptions = roleSelectOptions(props.roles, props.roleMetadata);
   const [roleForm] = Form.useForm();
   const [overrideForm] = Form.useForm();
   const [checkForm] = Form.useForm();
@@ -165,7 +175,7 @@ function PersonDetail(props: {
   const scopeLabel = (id: unknown) => props.scopes.find(scope => scope.value === id)?.label ?? (id ? 'A shared setting' : 'Everywhere');
   const setScopedRole = (scopeId: string, roleName: string) => void props.runAction({
     actionId: 'account.setScopedRole', body: { wid, scopeId, roleName, confirm: true },
-    ...confirmFor(`Change ${name}'s role?`, `${name} becomes ${roleName === 'none' ? 'a person without a role' : roleName} in ${scopeLabel(scopeId)}.`), successMessage: 'Role saved.'
+    ...confirmFor(`Change ${name}'s role?`, `${name} becomes ${roleName === 'none' ? 'a person without a role' : roleLabel(roleName, props.roleMetadata)} in ${scopeLabel(scopeId)}.`), successMessage: 'Role saved.'
   });
   const grantRole = async (actionId: 'permission.grant' | 'permission.revoke') => {
     const values = await roleForm.validateFields();
@@ -219,10 +229,10 @@ function PersonDetail(props: {
         {scopeRoles.length ? <div className="m-list">{scopeRoles.map((scope, index) => <EntityRow key={`${stringValue(scope.scopeId, String(index))}:${stringValue(scope.roleName)}`}
           leading={<RowIcon><Users size={16} /></RowIcon>} title={stringValue(scope.scopeName, scopeLabel(scope.scopeId))}
           trailing={<Select size="small" disabled={!wid || !props.roles.length} value={stringValue(scope.roleName, 'none')} style={{ minWidth: 160 }} aria-label={`Role in ${stringValue(scope.scopeName, 'shared setting')}`}
-            options={[{ value: 'none', label: 'No role' }, ...props.roles.map(role => ({ value: role, label: role }))]} onChange={(roleName) => setScopedRole(stringValue(scope.scopeId), roleName)} />} />)}</div>
+            options={[{ label: 'No role', options: [{ value: 'none', label: 'No role' }] }, ...roleOptions]} onChange={(roleName) => setScopedRole(stringValue(scope.scopeId), roleName)} />} />)}</div>
           : <Typography.Text type="secondary">Not part of any shared setting yet.</Typography.Text>}
         <Form form={roleForm} layout="inline" className="access-inline-form" initialValues={{ roleName: props.roles[0] }}>
-          <Form.Item name="roleName" rules={[{ required: true, message: 'Choose a role' }]}><Select showSearch placeholder="Role" options={props.roles.map(role => ({ value: role, label: role }))} style={{ minWidth: 150 }} aria-label="Role" /></Form.Item>
+          <Form.Item name="roleName" rules={[{ required: true, message: 'Choose a role' }]}><Select showSearch optionFilterProp="label" placeholder="Role" options={roleOptions} style={{ minWidth: 150 }} aria-label="Role" /></Form.Item>
           <Form.Item name="scopeId"><Select allowClear placeholder="Everywhere" options={props.scopes} style={{ minWidth: 190 }} aria-label="Shared setting" /></Form.Item>
           <Space size={6}><Button onClick={() => void grantRole('permission.grant')}>Give role</Button><Button danger onClick={() => void grantRole('permission.revoke')}>Take away</Button></Space>
         </Form>
@@ -328,6 +338,36 @@ function useAccessWorkflowData(refreshKey: number, onAuthLost: () => void, runti
 
 function roleNames(data: Record<string, unknown>, inventory: JsonRecord): string[] {
   return uniqueStrings([...asArray(inventory.roles).map(String), ...asArray(data.roles).map((role) => stringValue(asRecord(role).name)).filter(Boolean)]);
+}
+
+function roleLabel(name: string, metadata: Map<string, JsonRecord>): string {
+  return stringValue(metadata.get(name)?.label, name);
+}
+
+function roleSelectOptions(roles: string[], metadata: Map<string, JsonRecord>): Array<{ label: string; options: Array<{ value: string; label: string }> }> {
+  const groups = new Map<string, Array<{ value: string; label: string }>>();
+  for (const role of roles) {
+    const owner = stringValue(metadata.get(role)?.ownerPluginName, 'Built-in roles');
+    groups.set(owner, [...(groups.get(owner) ?? []), { value: role, label: roleLabel(role, metadata) }]);
+  }
+  return [...groups.entries()].map(([label, options]) => ({ label, options }));
+}
+
+function isAdminRole(name: string, metadata: Map<string, JsonRecord>): boolean {
+  return name === 'scope_admin' || stringValue(metadata.get(name)?.ownerPluginId) === 'official.community-admin';
+}
+
+function permissionOptionsFor(data: Record<string, unknown>): Array<{ label: string; options: Array<{ value: string; label: string }> }> {
+  const catalog = asArray(data.permissionCatalog).map(asRecord);
+  const byOwner = new Map<string, Array<{ value: string; label: string }>>();
+  for (const permission of catalog) {
+    const action = stringValue(permission.action);
+    if (!action) continue;
+    const owner = stringValue(permission.ownerPluginName, 'Core permissions');
+    byOwner.set(owner, [...(byOwner.get(owner) ?? []), { value: action, label: stringValue(permission.label, action) }]);
+  }
+  if (!byOwner.size) byOwner.set('Permissions', permissionNames(data).map((value) => ({ value, label: value })));
+  return [...byOwner.entries()].map(([label, options]) => ({ label, options }));
 }
 
 function permissionNames(data: Record<string, unknown>): string[] {

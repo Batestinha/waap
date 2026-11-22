@@ -2710,7 +2710,8 @@ export class OperatorConsoleOperationsService {
   async permissionsView(input: unknown = {}) {
     const parsed = selectedRuntimeSchema.extend({
       filter: z.string().optional(),
-      scopeId: z.string().trim().min(1).optional()
+      scopeId: z.string().trim().min(1).optional(),
+      locale: z.string().trim().min(2).max(20).optional()
     }).parse(input ?? {});
     const context = await this.resolveRuntimeContext(parsed);
     const database = await this.databaseStatus();
@@ -2720,17 +2721,18 @@ export class OperatorConsoleOperationsService {
     }
     const permissions = this.permissionManagerForRuntime(context);
     const parsedFilter = parsed.filter ? { kind: 'query' as const, value: parsed.filter } : undefined;
-    const [roles, assignments, overrides] = await Promise.all([
-      permissions.listRoles(),
+    const [roles, assignments, overrides, permissionCatalog] = await Promise.all([
+      permissions.listRoles(parsed.locale),
       permissions.listAssignments(parsedFilter),
-      permissions.listOverrides(parsedFilter)
+      permissions.listOverrides(parsedFilter),
+      permissions.listPermissionCatalog()
     ]);
     const scopeAccess = parsed.scopeId ? await scopePermissionInventory(this.db, {
       scopeId: parsed.scopeId,
       whatsAppAccountId: context.whatsAppAccountId,
       runtimeBindingId: context.runtimeBindingId
     }) : undefined;
-    return { roles, assignments, overrides, ...(scopeAccess ? { scopeAccess } : {}) };
+    return { roles, assignments, overrides, permissionCatalog, ...(scopeAccess ? { scopeAccess } : {}) };
   }
 
   private async setAccountScopedRole(input: { wid: string; scopeId: string; roleName?: string | undefined }, permissions: PermissionManager) {

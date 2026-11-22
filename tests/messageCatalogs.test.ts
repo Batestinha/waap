@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
-import { MessageCatalogService, messageCatalogSettingKey, messageTextDefinitions, seedMessageCatalog } from '../src/platform/i18n/messageCatalogs';
+import { MessageCatalogService, messageCatalogSettingKey, sourceMessageCatalogSettingKey, messageTextDefinitions, seedMessageCatalog, refreshUntouchedMessageCatalog } from '../src/platform/i18n/messageCatalogs';
 import { I18nService } from '../src/platform/i18n/i18nService';
 import type { TranslationProviderInput } from '../src/platform/i18n/languagePackTranslation';
 import { CORE_EN_MESSAGES } from '../src/platform/i18n/defaultCatalog';
@@ -39,6 +39,32 @@ function harness() {
 }
 
 describe('host-owned editable bot messages', () => {
+  it('refreshes source wording while keeping operator-edited text', () => {
+    const saved = seedMessageCatalog('example.plugin', seeds);
+    saved.catalogs.en!['example.plugin.reply'] = 'Our {name}';
+    const next = { en: { 'example.plugin.reply': 'Hello again {name}', 'example.plugin.other': 'New reply' },
+      'pt-PT': { 'example.plugin.reply': 'Olá outra vez {name}', 'example.plugin.other': 'Nova resposta' } };
+    const refreshed = refreshUntouchedMessageCatalog('example.plugin', seeds, next, saved);
+    expect(refreshed.catalogs.en!['example.plugin.reply']).toBe('Our {name}');
+    expect(refreshed.catalogs.en!['example.plugin.other']).toBe('New reply');
+    expect(refreshed.catalogs['pt-PT']!['example.plugin.other']).toBe('Nova resposta');
+  });
+
+  it('persists a source baseline and only updates untouched stored wording', async () => {
+    const h = harness();
+    await h.service.initialize('example.plugin', seeds);
+    const before = h.rows.map((row) => row.updatedAt.getTime());
+    await h.service.initialize('example.plugin', seeds);
+    expect(h.rows.map((row) => row.updatedAt.getTime())).toEqual(before);
+    const next = { en: { 'example.plugin.reply': 'Hello again {name}', 'example.plugin.other': 'New reply' },
+      'pt-PT': { 'example.plugin.reply': 'Olá outra vez {name}', 'example.plugin.other': 'Nova resposta' } };
+    await h.service.initialize('example.plugin', next);
+    expect((await h.service.read('example.plugin', next)).messages.catalogs.en!['example.plugin.other']).toBe('New reply');
+    const saved = h.rows.find((row) => row.key === messageCatalogSettingKey('example.plugin'))!;
+    (saved.valueJson as { messages: { catalogs: Record<string, Record<string, string>> } }).messages.catalogs.en!['example.plugin.reply'] = 'Our {name}';
+    await h.service.initialize('example.plugin', { ...next, en: { ...next.en, 'example.plugin.reply': 'Hello once more {name}' } });
+    expect((await h.service.read('example.plugin', next)).messages.catalogs.en!['example.plugin.reply']).toBe('Our {name}');
+  });
   it('seeds every source key and exposes only the variables that the message receives', () => {
     const definitions = messageTextDefinitions('core', CORE_EN_MESSAGES);
     expect(definitions).toHaveLength(Object.keys(CORE_EN_MESSAGES).length);
@@ -61,7 +87,10 @@ describe('host-owned editable bot messages', () => {
     const manifests = [{ messageNamespace: h.edit.namespace }, { messageNamespace: 'events', configuration: { configuredMessages: true, permissionDeclarations: [] } }];
     await i18n.initializeMessageCatalogs(manifests);
     expect(h.provider.translateBatch).not.toHaveBeenCalled();
-    expect(h.rows.map(row => row.key).sort()).toEqual([messageCatalogSettingKey('core'), messageCatalogSettingKey(h.edit.namespace), messageCatalogSettingKey(h.edit.namespace, 'scope-a')].sort());
+    expect(h.rows.map(row => row.key).sort()).toEqual([
+      messageCatalogSettingKey('core'), messageCatalogSettingKey(h.edit.namespace), messageCatalogSettingKey(h.edit.namespace, 'scope-a'),
+      sourceMessageCatalogSettingKey('core'), sourceMessageCatalogSettingKey(h.edit.namespace), sourceMessageCatalogSettingKey(h.edit.namespace, 'scope-a')
+    ].sort());
     expect((await h.service.read(h.edit.namespace, seeds, 'scope-a')).messages.catalogs['pt-PT']!['example.plugin.reply']).toBe('A nossa resposta {name}');
     const revisions = h.rows.map(row => row.updatedAt.getTime());
     await i18n.initializeMessageCatalogs(manifests);

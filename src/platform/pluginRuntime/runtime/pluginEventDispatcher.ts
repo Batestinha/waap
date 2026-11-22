@@ -89,6 +89,8 @@ export interface ArchivedStickerSource {
 }
 
 export interface PluginEventDispatcherDeps {
+  hostPollsFor?: ((plugin: BotPlugin) => { polls: import('../../../../packages/plugin-sdk/src/host-polls').HostPolls;
+    privatePolls: import('../../../../packages/plugin-sdk/src/host-polls').HostPrivatePolls }) | undefined;
   identityAccessFactory?: ((pluginId: string) => import('../../../../packages/plugin-sdk/src/identity-access').PluginIdentityAccess) | undefined;
   plugins: BotPlugin[];
   config: AppConfig;
@@ -1032,6 +1034,7 @@ export class PluginEventDispatcher {
       ...(this.deps.mediaStoreFactory ? { mediaStore: this.deps.mediaStoreFactory(pluginId) } : {}),
       ...(databases ? { databases } : {}),
       ...(this.deps.services ? { services: this.deps.services.forPlugin(pluginId) } : {}),
+      ...(this.deps.hostPollsFor ? this.deps.hostPollsFor(plugin) : {}),
       queue: this.deps.queue,
       enqueuePluginJob: (input: PluginJobInput) => enqueuePluginJob(this.deps.queue, { ...input, pluginId }),
       ...(this.deps.identityAccessFactory ? { identityAccess: this.deps.identityAccessFactory(pluginId) } : {}),

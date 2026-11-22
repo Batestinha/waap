@@ -38,7 +38,10 @@ func (f *fakeRecoveryObserver) Observe(context.Context, RecoveryBinding) (Recove
 type fakeRecoveryExecutor struct {
 	calls      int
 	beforeGate func()
+	planned    bool
 }
+
+func (f *fakeRecoveryExecutor) PlannedLifecycle(string) bool { return f.planned }
 
 func (f *fakeRecoveryExecutor) ExecuteRecovery(ctx context.Context, _, _ string, gate func(context.Context) error) (int, string, error) {
 	f.calls++
@@ -111,6 +114,27 @@ func TestRecoveryRestartsExitedBotAndSurvivesBrokerRestart(t *testing.T) {
 	}
 	if executor.calls != 1 {
 		t.Fatalf("operator stop triggered %d restarts", executor.calls)
+	}
+}
+
+func TestPlannedRestartDoesNotCountAsUnexpectedExit(t *testing.T) {
+	c, bindings, observer, executor, _ := recoveryHarness(t)
+	executor.planned = true
+	if err := c.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	state, err := c.State(bindings.binding.ID)
+	if err != nil || state.LastReason != "planned_restart" || state.LastOutcome != "planned" || executor.calls != 0 {
+		t.Fatalf("planned state = %+v, calls=%d, error=%v", state, executor.calls, err)
+	}
+	observer.observation = RecoveryObservation{ContainerID: "new", Running: true, Health: true, Ready: true}
+	executor.planned = false
+	if err := c.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	state, err = c.State(bindings.binding.ID)
+	if err != nil || !state.Ready || executor.calls != 0 {
+		t.Fatalf("ready state = %+v, calls=%d, error=%v", state, executor.calls, err)
 	}
 }
 

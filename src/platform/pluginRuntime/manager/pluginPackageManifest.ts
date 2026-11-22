@@ -8,7 +8,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { workflowActionDeclarationSchema } from '../../workflows/contracts';
 import type { BotPlugin } from '../types';
-import type { HelpAvailabilityMetadata, PluginAssistantMetadata, PluginCancellationManifest, PluginCancellationWorkflow, PluginDatabaseManifest, PluginDependency, PluginHelpMetadata, PluginKind, PluginManifest } from '../manifest';
+import type { HelpAvailabilityMetadata, PluginAssistantMetadata, PluginCancellationManifest, PluginCancellationWorkflow, PluginDatabaseManifest, PluginDependency, PluginHelpMetadata, PluginKind, PluginManifest, PluginRoleDeclaration } from '../manifest';
 import { pluginIdentityProblem } from '../manifest';
 import {
   PLUGIN_BACKGROUND_JOB_AVAILABILITY,
@@ -205,6 +205,13 @@ export const pluginOwnedDataDeclarationSchema: z.ZodType<PluginOwnedDataDeclarat
   resource: z.enum(PLUGIN_OWNED_DATA_RESOURCES)
 }).strict();
 
+export const pluginRoleDeclarationSchema: z.ZodType<PluginRoleDeclaration> = z.object({
+  key: z.string().regex(/^[a-z][a-z0-9-]*$/),
+  labelKey: z.string().trim().min(1),
+  descriptionKey: z.string().trim().min(1),
+  permissions: z.array(z.string().trim().min(1)).min(1)
+}).strict();
+
 export const pluginServiceMethodSchema = z.object({
   name: z.string().regex(PLUGIN_SERVICE_METHOD_PATTERN, 'Invalid service method'),
   access: z.enum(PLUGIN_SERVICE_ACCESS),
@@ -274,6 +281,7 @@ export const pluginPackageManifestSchema = z.object({
   commands: z.array(helpCommandSchema).default([]),
   eventSubscriptions: z.array(z.enum(PLUGIN_EVENT_SUBSCRIPTIONS)).default([]),
   requiredPermissions: z.array(z.string().min(1)).default([]),
+  roles: z.array(pluginRoleDeclarationSchema).default([]),
   requiredBotCapabilities: z.array(z.string().min(1)).default([]),
   dangerousActions: z.array(z.string().min(1)).default([]),
   backgroundJobs: z.array(z.string().min(1)).default([]),
@@ -298,6 +306,15 @@ export const pluginPackageManifestSchema = z.object({
     internalConfigPaths: []
   })
 }).superRefine((manifest, ctx) => {
+  const roleKeys = new Set<string>();
+  for (const [index, role] of manifest.roles.entries()) {
+    if (roleKeys.has(role.key)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['roles', index, 'key'], message: 'Duplicate plugin role' });
+    roleKeys.add(role.key);
+    for (const permission of role.permissions) {
+      if (!manifest.requiredPermissions.includes(permission)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['roles', index, 'permissions'], message: 'Role permission must be declared by its plugin' });
+    }
+    if (new Set(role.permissions).size !== role.permissions.length) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['roles', index, 'permissions'], message: 'Duplicate role permission' });
+  }
   if (manifest.schemaVersion === PLUGIN_PACKAGE_SCHEMA_VERSION) {
     const problem = pluginIdentityProblem(manifest.pluginId, manifest);
     if (problem) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [problem.field], message: problem.message });
@@ -485,6 +502,7 @@ export function packageManifestToStoredManifest(packageManifest: PluginPackageMa
     commands: packageManifest.commands,
     eventSubscriptions: packageManifest.eventSubscriptions,
     requiredPermissions: packageManifest.requiredPermissions,
+    roles: packageManifest.roles,
     requiredBotCapabilities: packageManifest.requiredBotCapabilities,
     dangerousActions: packageManifest.dangerousActions,
     backgroundJobs: packageManifest.backgroundJobs,
@@ -553,6 +571,7 @@ export function assertRuntimeManifestMatchesPackage(
   compareArray('commands', runtimeManifest.commands, packageManifest.commands);
   compareArray('eventSubscriptions', runtimeManifest.eventSubscriptions ?? [], packageManifest.eventSubscriptions);
   compareArray('requiredPermissions', runtimeManifest.requiredPermissions, packageManifest.requiredPermissions);
+  compareJson('roles', runtimeManifest.roles ?? [], packageManifest.roles);
   compareArray('requiredBotCapabilities', runtimeManifest.requiredBotCapabilities, packageManifest.requiredBotCapabilities);
   compareArray('dangerousActions', runtimeManifest.dangerousActions, packageManifest.dangerousActions);
   compareArray('backgroundJobs', runtimeManifest.backgroundJobs, packageManifest.backgroundJobs);

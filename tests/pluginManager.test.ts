@@ -37,6 +37,30 @@ const TEST_PLUGIN_MANIFESTS = [
 ];
 
 describe('PluginManager', () => {
+  it('seeds plugin roles without rewriting unchanged grants and audits removed assignments', async () => {
+    const store = createPluginDb();
+    const audit = { record: vi.fn().mockResolvedValue(undefined) };
+    const role = { key: 'group-admin', labelKey: 'example.plugin.role.group.label',
+      descriptionKey: 'example.plugin.role.group.description', permissions: ['example.plugin.publish'] };
+    const manifest = validatePluginManifest({ ...TEST_PLUGIN_MANIFESTS[0]!, version: '0.1.1',
+      requiredPermissions: ['example.plugin.publish'], roles: [role],
+      defaultMessages: { ...TEST_PLUGIN_MANIFESTS[0]!.defaultMessages,
+        [role.labelKey]: 'Group Admin', [role.descriptionKey]: 'Moderates this scope' } });
+    const manager = new PluginManager(store.db, [manifest], audit);
+    await manager.syncDefinitions();
+    expect(store.roles).toMatchObject([{ name: 'example.plugin:group-admin', builtIn: false }]);
+    expect(store.rolePermissions).toHaveLength(1);
+    const rolePermissionCreate = (store.db as any).rolePermission.create;
+    await manager.syncDefinitions();
+    expect(rolePermissionCreate).toHaveBeenCalledTimes(1);
+    store.roleAssignments.push({ id: 'assignment-1', roleId: store.roles[0]!.id, revokedAt: null });
+    const withoutRole = new PluginManager(store.db, [{ ...manifest, version: '0.1.2', roles: [] }], audit);
+    await withoutRole.syncDefinitions();
+    expect(store.roles).toHaveLength(0);
+    expect(store.roleAssignments).toHaveLength(0);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.role.removed',
+      targetJson: expect.objectContaining({ assignmentsRemoved: 1 }) }));
+  });
   it('seeds manifest-required permissions during definition sync', async () => {
     const store = createPluginDb();
     const permissionUpsert = (store.db as any).permission.upsert;

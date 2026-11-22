@@ -7,6 +7,7 @@ import { translateConfiguredText, type ConfiguredTextTranslationProvider } from 
 import type { MessageCatalog } from './types';
 
 export const SAVED_MESSAGE_CATALOG_PREFIX = 'i18n.savedMessages:';
+export const SOURCE_MESSAGE_CATALOG_PREFIX = 'i18n.sourceMessages:';
 export const savedMessageCatalogSchema = z.object({
   scopeId: z.string().min(1).nullable(),
   messages: configuredMessagesSchema
@@ -25,6 +26,9 @@ export function messageCatalogSettingPrefix(scopeId?: string | null): string {
 export function messageCatalogSettingKey(namespace: string, scopeId?: string | null): string {
   return `${messageCatalogSettingPrefix(scopeId)}${encodeURIComponent(namespace)}`;
 }
+export function sourceMessageCatalogSettingKey(namespace: string, scopeId?: string | null): string {
+  return `${SOURCE_MESSAGE_CATALOG_PREFIX}${encodeURIComponent(scopeId ?? '')}:${encodeURIComponent(namespace)}`;
+}
 
 export function namespacedCatalog(namespace: string, catalog: MessageCatalog): MessageCatalog {
   return Object.fromEntries(Object.entries(catalog).map(([key, text]) => [key.startsWith(`${namespace}.`) ? key : `${namespace}.${key}`, text]));
@@ -40,6 +44,21 @@ export function seedMessageCatalog(namespace: string, seeds: Record<string, Mess
     ...namespacedCatalog(namespace, seeds[locale] ?? {}), ...saved?.catalogs[locale]
   }]));
   return configuredMessagesSchema.parse({ version: 1, namespace, defaultLocale: saved?.defaultLocale ?? 'en', catalogs });
+}
+
+/** Change only values still equal to the last installed source; preserve operator edits. */
+export function refreshUntouchedMessageCatalog(namespace: string, previous: MessageCatalogSeeds, incoming: MessageCatalogSeeds, saved: ConfiguredMessages): ConfiguredMessages {
+  const emptySaved = { ...saved, catalogs: Object.fromEntries(Object.keys(saved.catalogs).map((locale) => [locale, {}])) };
+  const oldDefaults = seedMessageCatalog(namespace, previous, emptySaved);
+  const newDefaults = seedMessageCatalog(namespace, incoming, emptySaved);
+  const catalogs = Object.fromEntries(Object.entries(saved.catalogs).map(([locale, catalog]) => {
+    const refreshed = { ...catalog };
+    for (const [key, value] of Object.entries(newDefaults.catalogs[locale] ?? {})) {
+      if (key in refreshed && refreshed[key] === oldDefaults.catalogs[locale]?.[key]) refreshed[key] = value;
+    }
+    return [locale, refreshed];
+  }));
+  return configuredMessagesSchema.parse({ ...saved, catalogs });
 }
 
 export function messageTextDefinitions(namespace: string, catalog: MessageCatalog): PluginTextDefinition[] {
@@ -76,21 +95,43 @@ export class MessageCatalogService {
   /** Materialize current wording without translating or replacing operator edits. */
   async initialize(namespace: string, seeds: MessageCatalogSeeds, scopeId?: string, scopeSeeds: MessageCatalogSeeds = {}): Promise<void> {
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      const { row, messages } = await this.read(namespace, seeds, scopeId, scopeSeeds);
+      const effectiveSeeds = scopeId ? mergeMessageCatalogSeeds((await this.read(namespace, seeds)).messages.catalogs, scopeSeeds) : seeds;
+      const sourceKey = sourceMessageCatalogSettingKey(namespace, scopeId);
+      const sourceRow = await this.db.runtimeSetting.findUnique({ where: { whatsAppAccountId_key: { whatsAppAccountId: this.whatsAppAccountId, key: sourceKey } } });
+      const previousSeeds = sourceRow ? z.record(z.record(z.string())).parse(sourceRow.valueJson) : undefined;
+      const row = await this.db.runtimeSetting.findUnique({ where: { whatsAppAccountId_key: { whatsAppAccountId: this.whatsAppAccountId, key: messageCatalogSettingKey(namespace, scopeId) } } });
+      const saved = row ? savedMessageCatalogSchema.parse(row.valueJson).messages : undefined;
+      const refreshed = saved && previousSeeds ? refreshUntouchedMessageCatalog(namespace, previousSeeds, effectiveSeeds, saved) : saved;
+      const messages = seedMessageCatalog(namespace, effectiveSeeds, refreshed);
       const valueJson = savedMessageCatalogSchema.parse({ scopeId: scopeId ?? null, messages }) as unknown as Prisma.InputJsonObject;
-      if (row && isDeepStrictEqual(row.valueJson, valueJson)) return;
+      const messagesCurrent = row && isDeepStrictEqual(row.valueJson, valueJson);
       if (row) {
-        const result = await this.db.runtimeSetting.updateMany({ where: { id: row.id, whatsAppAccountId: this.whatsAppAccountId, updatedAt: row.updatedAt }, data: { valueJson } });
-        if (result.count === 1) return;
+        if (!messagesCurrent) {
+          const result = await this.db.runtimeSetting.updateMany({ where: { id: row.id, whatsAppAccountId: this.whatsAppAccountId, updatedAt: row.updatedAt }, data: { valueJson } });
+          if (result.count !== 1) continue;
+        }
       } else {
         try {
           await this.db.runtimeSetting.create({ data: { whatsAppAccountId: this.whatsAppAccountId, key: messageCatalogSettingKey(namespace, scopeId),
             valueJson, description: `Saved ${namespace} bot wording.`, restartRequirement: 'NO_RESTART' } });
-          return;
+        } catch (error) {
+          if (!(error && typeof error === 'object' && 'code' in error && error.code === 'P2002')) throw error;
+          continue;
+        }
+      }
+      if (!sourceRow) {
+        try {
+          await this.db.runtimeSetting.create({ data: { whatsAppAccountId: this.whatsAppAccountId, key: sourceKey,
+            valueJson: effectiveSeeds as Prisma.InputJsonObject, description: `Installed ${namespace} source wording.`, restartRequirement: 'NO_RESTART' } });
         } catch (error) {
           if (!(error && typeof error === 'object' && 'code' in error && error.code === 'P2002')) throw error;
         }
+      } else if (!isDeepStrictEqual(previousSeeds, effectiveSeeds)) {
+        const result = await this.db.runtimeSetting.updateMany({ where: { id: sourceRow.id, whatsAppAccountId: this.whatsAppAccountId, updatedAt: sourceRow.updatedAt },
+          data: { valueJson: effectiveSeeds as Prisma.InputJsonObject } });
+        if (result.count !== 1) continue;
       }
+      return;
     }
     throw new Error('Messages changed while initializing. Retry without replacing the saved wording.');
   }

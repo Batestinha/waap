@@ -1,4 +1,5 @@
 import { AccountPluginIdentityAccess } from '../pluginRuntime/runtime/pluginIdentityAccess';
+import { createHostPollCapabilities } from '../polls/hostPolls';
 import { createPluginWorkflowTransport } from '../pluginRuntime/runtime/pluginWorkflowTransport';
 import { workflowAuthorizer } from '../workflows/authorization';
 import { PluginRuntimeActivationState, PluginRuntimeConsumerKind } from '@prisma/client';
@@ -221,10 +222,22 @@ async function main(): Promise<void> {
     config.WHATSAPP_ACCOUNT_ID,
     config.RUNTIME_BINDING_ID
   );
+  const hostPollsFor = (plugin: (typeof pluginRuntime.plugins)[number]) => createHostPollCapabilities({
+    pluginId: plugin.manifest.pluginId, manifest: plugin.manifest,
+    platform: { transport }, audit: new PrismaAuditLogger(prisma),
+    logger: logger.child({ pluginId: plugin.manifest.pluginId }),
+    ephemeralStore: pluginEphemeralStores.create(plugin.manifest.pluginId),
+    enabledFor: (scopeId) => pluginManager.isEnabled(plugin.manifest.pluginId, scopeId),
+    coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
+    resolveStableIdentityById: (identityId) => identityAddresses.resolveStableIdentityById(identityId),
+    resolveIdentityAddress: (wid) => identityAddresses.resolveStableIdentity(wid),
+    getCurrentBotWid: () => transport.getCurrentBotWid(),
+    getGroupParticipants: (groupWid) => transport.getGroupParticipants(groupWid)
+  });
   const pluginServiceRegistrationContextFor = (plugin: (typeof pluginRuntime.plugins)[number]): PluginServiceRegistrationContext => {
     const pluginId = plugin.manifest.pluginId;
     const databases = databaseRegistryFor(plugin);
-    return {
+    const context: PluginServiceRegistrationContext = {
       pluginId,
       manifest: plugin.manifest,
       config,
@@ -285,11 +298,13 @@ async function main(): Promise<void> {
         communityOperations: pluginCommunityOperations
       }
     };
+    return { ...context, ...hostPollsFor(plugin) };
   };
   for (const plugin of pluginRuntime.plugins) {
     pluginServiceRegistry.register(plugin, plugin.registerServices?.(pluginServiceRegistrationContextFor(plugin)));
   }
   const pluginEvents = new PluginEventDispatcher({
+    hostPollsFor,
     memberStandings,
     identityAccessFactory: (pluginId) => new AccountPluginIdentityAccess(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, pluginId, config.TOPOMARE_OIDC_ISSUER),
     plugins: pluginRuntime.plugins,

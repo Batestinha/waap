@@ -11,6 +11,7 @@ import {
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import {
+  PermissionEffect,
   PluginInstallationStatus,
   PluginMigrationStatus,
   PluginRuntimeActivationState,
@@ -369,6 +370,7 @@ export class PluginManager {
         manifest.requiredPermissions,
         (action) => `Allows ${action} for ${manifest.pluginId}.`
       );
+      await this.syncPluginRoles(manifest.pluginId, manifest.roles ?? [], manifest.defaultMessages);
       await this.syncSourceBackedInstallation(manifest);
     }
     await this.syncInstalledDefinitions();
@@ -1453,7 +1455,7 @@ export class PluginManager {
       },
       []
     );
-    await this.upsertDefinitionFromPackage(prepared);
+    await this.upsertDefinitionFromPackage(prepared, runtimePlugin?.manifest.defaultMessages ?? {});
     await this.recordLifecycleAudit({
       actorIdentityId,
       action: previous ? 'plugin.updated' : 'plugin.installed',
@@ -1750,7 +1752,7 @@ export class PluginManager {
     });
   }
 
-  private async upsertDefinitionFromPackage(prepared: PreparedPluginPackage): Promise<void> {
+  private async upsertDefinitionFromPackage(prepared: PreparedPluginPackage, messages: PluginManifest['defaultMessages'] = {}): Promise<void> {
     const manifest = prepared.packageManifest;
     await this.db.pluginDefinition.upsert({
       where: { pluginId_version: { pluginId: manifest.pluginId, version: manifest.version } },
@@ -1783,6 +1785,7 @@ export class PluginManager {
       manifest.requiredPermissions,
       (action) => `Allows ${action} for ${manifest.pluginId}.`
     );
+    await this.syncPluginRoles(manifest.pluginId, manifest.roles, messages);
   }
 
   private async getRegistryIndexes(): Promise<PluginRegistryIndex[]> {
@@ -2074,6 +2077,7 @@ export class PluginManager {
       return { ...purge, didFinalize: true };
     }, removal.accountIds);
     if (finalized.didFinalize) {
+      await this.syncPluginRoles(installation.pluginId, [], {});
       await this.recordLifecycleAudit({
         actorIdentityId,
         action: 'plugin.removed',
@@ -2525,6 +2529,7 @@ export class PluginManager {
         packageManifest.data.requiredPermissions,
         (action) => `Allows ${action} for ${packageManifest.data.pluginId}.`
       );
+      await this.syncPluginRoles(packageManifest.data.pluginId, packageManifest.data.roles, {});
     }
   }
 
@@ -2691,6 +2696,54 @@ export class PluginManager {
           description: descriptionFor(action)
         },
         update: {}
+      });
+    }
+  }
+
+  private async syncPluginRoles(
+    pluginId: string,
+    roles: NonNullable<PluginManifest['roles']>,
+    messages: PluginManifest['defaultMessages']
+  ): Promise<void> {
+    const prefix = `${pluginId}:`;
+    const desired = new Set(roles.map((role) => `${prefix}${role.key}`));
+    const existing = await this.db.role.findMany({
+      where: { name: { startsWith: prefix }, builtIn: false },
+      select: { id: true, name: true, description: true,
+        permissions: { select: { id: true, permissionId: true, effect: true } } }
+    });
+    const existingByName = new Map(existing.map((role) => [role.name, role]));
+    for (const role of roles) {
+      const name = `${prefix}${role.key}`;
+      const previous = existingByName.get(name);
+      const description = messages[role.descriptionKey] ?? previous?.description ?? role.descriptionKey;
+      const record = previous ?? await this.db.role.create({
+        data: { name, description, builtIn: false }
+      });
+      if (previous && previous.description !== description) {
+        await this.db.role.update({ where: { id: previous.id }, data: { description } });
+      }
+      const grants = await this.db.permission.findMany({
+        where: { action: { in: role.permissions } }, select: { id: true, action: true }
+      });
+      if (grants.length !== role.permissions.length) throw new Error(`Role ${name} has an unknown permission`);
+      const grantIds = grants.map((grant) => grant.id);
+      const oldGrants = new Map(previous?.permissions.map((permission) => [permission.permissionId, permission]) ?? []);
+      const staleGrants = [...oldGrants.values()].filter((permission) => !grantIds.includes(permission.permissionId));
+      if (staleGrants.length) await this.db.rolePermission.deleteMany({ where: { id: { in: staleGrants.map((permission) => permission.id) } } });
+      for (const grant of grants) {
+        const old = oldGrants.get(grant.id);
+        if (!old) await this.db.rolePermission.create({ data: { roleId: record.id, permissionId: grant.id, effect: PermissionEffect.ALLOW } });
+        else if (old.effect !== PermissionEffect.ALLOW) await this.db.rolePermission.update({ where: { id: old.id }, data: { effect: PermissionEffect.ALLOW } });
+      }
+    }
+    for (const old of existing) {
+      if (desired.has(old.name)) continue;
+      const assignmentCount = await this.db.roleAssignment.count({ where: { roleId: old.id, revokedAt: null } });
+      await this.db.role.delete({ where: { id: old.id } });
+      await this.audit.record({
+        action: 'plugin.role.removed',
+        targetJson: { pluginId, roleName: old.name, assignmentsRemoved: assignmentCount }
       });
     }
   }
@@ -2978,6 +3031,7 @@ function packageManifestFromRuntime(manifest: PluginManifest): PluginPackageMani
     commands: manifest.commands,
     eventSubscriptions: manifest.eventSubscriptions ?? [],
     requiredPermissions: manifest.requiredPermissions,
+    roles: manifest.roles ?? [],
     requiredBotCapabilities: manifest.requiredBotCapabilities,
     dangerousActions: manifest.dangerousActions,
     backgroundJobs: manifest.backgroundJobs,
@@ -3035,6 +3089,7 @@ function storedManifestFromRuntime(manifest: PluginManifest): Record<string, unk
     commands: manifest.commands,
     eventSubscriptions: manifest.eventSubscriptions ?? [],
     requiredPermissions: manifest.requiredPermissions,
+    roles: manifest.roles ?? [],
     requiredBotCapabilities: manifest.requiredBotCapabilities,
     dangerousActions: manifest.dangerousActions,
     backgroundJobs: manifest.backgroundJobs,

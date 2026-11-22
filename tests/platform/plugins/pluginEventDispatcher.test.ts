@@ -13,6 +13,20 @@ import { identityAddressResolution } from '../../identityAddressTestDouble';
 import { enqueuePluginJob } from '../../../packages/plugin-sdk/src/jobs';
 
 describe('PluginEventDispatcher', () => {
+  it('binds host poll capabilities to runtime hook and job contexts', async () => {
+    const publish = vi.fn().mockResolvedValue({ messageId: 'poll-1' });
+    const fixture = plugin('fixture.polls', ['message'], { onMessage: vi.fn() });
+    const dispatcher = dispatcherFor({ plugins: [fixture], manager: managerMock({ enabled: { 'fixture.polls': true }),
+      actionExecutor: actionExecutorMock(), hostPollsFor: () => ({
+        polls: { publish, reconcile: vi.fn() },
+        privatePolls: { publish: vi.fn(), reconcile: vi.fn(), release: vi.fn() }
+      }) });
+    const context = dispatcher.runtimeContextForPlugin('fixture.polls');
+    await context.polls?.publish({ scopeId: 'scope-1', actorIdentityId: 'identity-1', groupWid: 'group@g.us',
+      input: { groupWid: 'group@g.us', question: 'Ready?', options: ['Yes', 'No'] } });
+    expect(publish).toHaveBeenCalledOnce();
+    expect(context.privatePolls).toBeDefined();
+  });
   it('retries failed readiness recovery and acknowledges each plugin only after success', async () => {
     const first = vi.fn();
     const second = vi.fn().mockRejectedValueOnce(new Error('recovery unavailable')).mockResolvedValue(undefined);
@@ -1134,6 +1148,8 @@ function dispatcherFor(input: {
   setFavoriteStickers?: ReturnType<typeof vi.fn> | undefined;
   mediaStoreFactory?: ((pluginId: string) => unknown) | undefined;
   services?: PluginServiceRegistryProvider | undefined;
+  hostPollsFor?: ((plugin: BotPlugin) => { polls: { publish: ReturnType<typeof vi.fn>; reconcile: ReturnType<typeof vi.fn> };
+    privatePolls: { publish: ReturnType<typeof vi.fn>; reconcile: ReturnType<typeof vi.fn>; release: ReturnType<typeof vi.fn> } }) | undefined;
   releasePollSendReceipt?: ReturnType<typeof vi.fn> | undefined;
   deleteMessage?: ReturnType<typeof vi.fn> | undefined;
 }) {
@@ -1175,7 +1191,8 @@ function dispatcherFor(input: {
     ...(input.archivedStickers ? { archivedStickers: input.archivedStickers as never } : {}),
     ...(input.setFavoriteStickers ? { setFavoriteStickers: input.setFavoriteStickers as never } : {}),
     ...(input.mediaStoreFactory ? { mediaStoreFactory: input.mediaStoreFactory as never } : {}),
-    ...(input.services ? { services: input.services as never } : {})
+    ...(input.services ? { services: input.services as never } : {}),
+    ...(input.hostPollsFor ? { hostPollsFor: input.hostPollsFor as never } : {})
   });
 }
 

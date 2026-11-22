@@ -780,10 +780,78 @@ export class PermissionManager {
     return scope.id;
   }
 
-  async listRoles(): Promise<Array<{ name: string; description: string; builtIn: boolean }>> {
-    return this.db.role.findMany({
-      select: { name: true, description: true, builtIn: true },
-      orderBy: { name: 'asc' }
+  async listRoles(locale = 'en'): Promise<Array<{
+    name: string; description: string; builtIn: boolean; label: string;
+    ownerPluginId?: string; ownerPluginName?: string; labelKey?: string; descriptionKey?: string;
+    permissions: string[];
+  }>> {
+    const [roles, installations, packs] = await Promise.all([
+      this.db.role.findMany({
+        select: { name: true, description: true, builtIn: true,
+          permissions: { where: { effect: PermissionEffect.ALLOW }, select: { permission: { select: { action: true } } } } },
+        orderBy: { name: 'asc' }
+      }),
+      this.db.pluginInstallation.findMany({ where: { status: 'INSTALLED' },
+        select: { pluginId: true, packageManifestJson: true } }),
+      locale.toLowerCase().startsWith('pt') ? this.db.languagePackInstallation.findMany({
+        where: { whatsAppAccountId: this.whatsAppAccountId, locale: 'pt-PT', enabled: true },
+        select: { catalogsJson: true }
+      }) : Promise.resolve([])
+    ]);
+    const installed = new Map(installations.map((installation) => [installation.pluginId, installation.packageManifestJson]));
+    const translated = new Map<string, string>();
+    for (const pack of packs) {
+      const catalogs = pack.catalogsJson;
+      if (!catalogs || typeof catalogs !== 'object' || Array.isArray(catalogs)) continue;
+      for (const catalog of Object.values(catalogs)) {
+        if (!catalog || typeof catalog !== 'object' || Array.isArray(catalog)) continue;
+        for (const [key, value] of Object.entries(catalog)) if (typeof value === 'string') translated.set(key, value);
+      }
+    }
+    return roles.map((role) => {
+      const separator = role.name.lastIndexOf(':');
+      const pluginId = separator < 0 ? '' : role.name.slice(0, separator);
+      const manifest = installed.get(pluginId);
+      const record = manifest && typeof manifest === 'object' && !Array.isArray(manifest) ? manifest as Record<string, unknown> : undefined;
+      const declarations = Array.isArray(record?.roles) ? record.roles : [];
+      const key = separator < 0 ? '' : role.name.slice(separator + 1);
+      const declaration = declarations.find((candidate): candidate is Record<string, unknown> =>
+        typeof candidate === 'object' && candidate !== null && !Array.isArray(candidate) &&
+        (candidate as Record<string, unknown>).key === key);
+      const humanize = (value: string) => value.replace(/[-_]/g, ' ').replace(/\b\w/g, (part) => part.toUpperCase());
+      return {
+        name: role.name, description: declaration ? translated.get(String(declaration.descriptionKey)) ?? role.description : role.description,
+        builtIn: role.builtIn,
+        label: declaration ? translated.get(String(declaration.labelKey)) ?? humanize(key) : humanize(role.name),
+        ...(declaration ? { ownerPluginId: pluginId,
+          ownerPluginName: typeof record?.name === 'string' ? record.name : pluginId,
+          labelKey: String(declaration.labelKey), descriptionKey: String(declaration.descriptionKey) } : {}),
+        permissions: role.permissions.map((permission) => permission.permission.action)
+      };
+    });
+  }
+
+  async listPermissionCatalog(): Promise<Array<{ action: string; label: string; ownerPluginId?: string; ownerPluginName?: string }>> {
+    const [permissions, installations] = await Promise.all([
+      this.db.permission.findMany({ select: { action: true }, orderBy: { action: 'asc' } }),
+      this.db.pluginInstallation.findMany({ where: { status: 'INSTALLED' },
+        select: { pluginId: true, packageManifestJson: true } })
+    ]);
+    const owners = new Map<string, { pluginId: string; name: string }>();
+    for (const installation of installations) {
+      const value = installation.packageManifestJson;
+      if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+      const manifest = value as Record<string, unknown>;
+      for (const action of Array.isArray(manifest.requiredPermissions) ? manifest.requiredPermissions : []) {
+        if (typeof action === 'string') owners.set(action, {
+          pluginId: installation.pluginId,
+          name: typeof manifest.name === 'string' ? manifest.name : installation.pluginId
+        });
+      }
+    }
+    return permissions.map(({ action }) => {
+      const owner = owners.get(action);
+      return { action, label: action, ...(owner ? { ownerPluginId: owner.pluginId, ownerPluginName: owner.name } : {}) };
     });
   }
 

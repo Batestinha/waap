@@ -59,6 +59,8 @@ import type {
 } from './runtime/pluginRuntimeContext';
 
 export interface PluginCommandContext {
+  polls?: import('../../../packages/plugin-sdk/src/host-polls').HostPolls | undefined;
+  privatePolls?: import('../../../packages/plugin-sdk/src/host-polls').HostPrivatePolls | undefined;
   identityAccess?: import('../../../packages/plugin-sdk/src/identity-access').PluginIdentityAccess | undefined;
   logger?: Logger | undefined;
   clockFor?(scopeId: string, context?: ScopeClockContext): Promise<ScopeClock>;
@@ -109,6 +111,7 @@ export interface PluginCommandContext {
   communityParentGroupWidForGroup?(groupWid: string): Promise<string | undefined>;
   isCommunityChildGroup?(groupWid: string): Promise<boolean>;
   coveredGroupsForScope?: PluginRuntimeContext['coveredGroupsForScope'] | undefined;
+  listEnabledScopes?: PluginRuntimeContext['listEnabledScopes'] | undefined;
   memberStandingsForScope?: PluginRuntimeContext['memberStandingsForScope'] | undefined;
   permissionHoldersForScope?: PluginRuntimeContext['permissionHoldersForScope'] | undefined;
   newcomerGuideFor?: PluginRuntimeContext['newcomerGuideFor'] | undefined;
@@ -201,6 +204,8 @@ export interface PluginCommandContext {
 export type PluginOperationContext = Omit<PluginCommandContext, 'router' | 'permissions'>;
 
 export interface PluginServiceRegistrationContext {
+  polls?: import('../../../packages/plugin-sdk/src/host-polls').HostPolls | undefined;
+  privatePolls?: import('../../../packages/plugin-sdk/src/host-polls').HostPrivatePolls | undefined;
   identityAccess?: import('../../../packages/plugin-sdk/src/identity-access').PluginIdentityAccess | undefined;
   enqueuePluginJob?(input: import('../../../packages/plugin-sdk/src/jobs').PluginJobInput): Promise<void>;
   clockFor?(scopeId: string, context?: ScopeClockContext): Promise<ScopeClock>;

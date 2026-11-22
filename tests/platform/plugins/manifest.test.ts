@@ -7,6 +7,15 @@ describe('plugin manifest v0.2 validation', () => {
     expect(() => validatePluginManifest(manifest())).not.toThrow();
   });
 
+  it('allows only a plugin’s own declared permissions in its roles', () => {
+    const role = { key: 'group-admin', labelKey: 'role.group.label', descriptionKey: 'role.group.description', permissions: ['plugin.test.manage'] };
+    const base = manifest({ requiredPermissions: ['plugin.test.manage'],
+      defaultMessages: { 'role.group.label': 'Group Admin', 'role.group.description': 'Manage groups', 'test.plugin.description': 'Test' }, roles: [role] });
+    expect(() => validatePluginManifest(base)).not.toThrow();
+    expect(() => validatePluginManifest({ ...base, roles: [{ ...role, permissions: ['plugin.other.manage'] }] })).toThrow('undeclared');
+    expect(() => validatePluginManifest({ ...base, roles: [role, role] })).toThrow('duplicate role key');
+  });
+
   it('accepts event-only plugins', () => {
     expect(() => validatePluginManifest(manifest({
       commands: [],

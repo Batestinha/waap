@@ -309,6 +309,32 @@ type ReleaseExecutor struct {
 	RefreshRelease    bool
 	Timeout           time.Duration
 	mu                sync.Mutex
+	plannedMu         sync.Mutex
+	plannedUntil      map[string]time.Time
+}
+
+// PlannedLifecycle reports a brokered operator action and its short readiness grace.
+func (e *ReleaseExecutor) PlannedLifecycle(bindingID string) bool {
+	e.plannedMu.Lock()
+	defer e.plannedMu.Unlock()
+	until, ok := e.plannedUntil[bindingID]
+	if !ok {
+		return false
+	}
+	if until.IsZero() || time.Now().Before(until) {
+		return true
+	}
+	delete(e.plannedUntil, bindingID)
+	return false
+}
+
+func (e *ReleaseExecutor) markPlanned(bindingID string, until time.Time) {
+	e.plannedMu.Lock()
+	defer e.plannedMu.Unlock()
+	if e.plannedUntil == nil {
+		e.plannedUntil = make(map[string]time.Time)
+	}
+	e.plannedUntil[bindingID] = until
 }
 
 func (e *ReleaseExecutor) command(ctx context.Context, action, bindingID, envFile string) (*exec.Cmd, error) {
@@ -367,6 +393,8 @@ func (e *ReleaseExecutor) command(ctx context.Context, action, bindingID, envFil
 }
 
 func (e *ReleaseExecutor) Execute(parent context.Context, action, bindingID, envFile string) (int, string, error) {
+	e.markPlanned(bindingID, time.Time{})
+	defer func() { e.markPlanned(bindingID, time.Now().Add(30*time.Second)) }()
 	return e.execute(parent, action, bindingID, envFile, nil)
 }
 

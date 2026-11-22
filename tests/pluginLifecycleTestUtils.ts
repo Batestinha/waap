@@ -20,6 +20,9 @@ export interface TestPluginDb {
   pluginRemovalAccountAcks: Array<Record<string, any>>;
   pluginRuntimeRevision: Record<string, any> | null;
   permissions: Array<Record<string, any>>;
+  roles: Array<Record<string, any>>;
+  rolePermissions: Array<Record<string, any>>;
+  roleAssignments: Array<Record<string, any>>;
   db: PrismaClient;
 }
 
@@ -37,7 +40,7 @@ export function createPluginDb(): TestPluginDb {
     pluginRuntimeDrainAcks: [],
     pluginRemovalAccountAcks: [],
     pluginRuntimeRevision: null,
-    permissions: []
+    permissions: [], roles: [], rolePermissions: [], roleAssignments: []
   };
   const db = {
     whatsAppAccount: {
@@ -296,7 +299,45 @@ export function createPluginDb(): TestPluginDb {
         const next = { id: `permission-${state.permissions.length + 1}`, ...create };
         state.permissions.push(next);
         return next;
+      }),
+      findMany: vi.fn(async ({ where }: { where: { action: { in: string[] } } }) =>
+        state.permissions.filter((row) => where.action.in.includes(row.action)))
+    },
+    role: {
+      findMany: vi.fn(async ({ where }: { where: { name: { startsWith: string }; builtIn: boolean } }) =>
+        state.roles.filter((row) => row.name.startsWith(where.name.startsWith) && row.builtIn === where.builtIn)
+          .map((row) => ({ ...row, permissions: state.rolePermissions.filter((permission) => permission.roleId === row.id) }))),
+      create: vi.fn(async ({ data }: { data: Record<string, any> }) => {
+        const row = { id: `role-${state.roles.length + 1}`, ...data }; state.roles.push(row); return row;
+      }),
+      update: vi.fn(async ({ where, data }: { where: { id: string }; data: Record<string, any> }) => {
+        const row = state.roles.find((candidate) => candidate.id === where.id)!; Object.assign(row, data); return row;
+      }),
+      delete: vi.fn(async ({ where }: { where: { id: string } }) => {
+        const index = state.roles.findIndex((row) => row.id === where.id);
+        const [row] = state.roles.splice(index, 1);
+        state.rolePermissions.splice(0, state.rolePermissions.length, ...state.rolePermissions.filter((permission) => permission.roleId !== where.id));
+        state.roleAssignments.splice(0, state.roleAssignments.length, ...state.roleAssignments.filter((assignment) => assignment.roleId !== where.id));
+        return row;
       })
+    },
+    rolePermission: {
+      create: vi.fn(async ({ data }: { data: Record<string, any> }) => {
+        const row = { id: `role-permission-${state.rolePermissions.length + 1}`, ...data };
+        state.rolePermissions.push(row); return row;
+      }),
+      update: vi.fn(async ({ where, data }: { where: { id: string }; data: Record<string, any> }) => {
+        const row = state.rolePermissions.find((candidate) => candidate.id === where.id)!; Object.assign(row, data); return row;
+      }),
+      deleteMany: vi.fn(async ({ where }: { where: { id: { in: string[] } } }) => {
+        const before = state.rolePermissions.length;
+        state.rolePermissions.splice(0, before, ...state.rolePermissions.filter((row) => !where.id.in.includes(row.id)));
+        return { count: before - state.rolePermissions.length };
+      })
+    },
+    roleAssignment: {
+      count: vi.fn(async ({ where }: { where: { roleId: string; revokedAt: null } }) =>
+        state.roleAssignments.filter((row) => row.roleId === where.roleId && row.revokedAt === null).length)
     },
     scope: {
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) => ({ id: where.id, parentScopeId: null }))
