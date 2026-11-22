@@ -46,6 +46,9 @@ export interface PluginPermissionRequest {
   targetIdentityId?: string | undefined;
 }
 export interface DurablePluginCapabilities {
+  /** Core API 0.3.27 provides durable public and private poll delivery. */
+  polls?: import('./host-polls').HostPolls | undefined;
+  privatePolls?: import('./host-polls').HostPrivatePolls | undefined;
   databases?: PluginDatabaseRegistry | undefined;
   mediaStore?: PluginMediaStore | undefined;
   getAuthoritativeGroupParticipantSnapshot?(groupWid: string): Promise<GroupParticipantSnapshot>;

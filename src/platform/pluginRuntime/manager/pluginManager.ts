@@ -2047,7 +2047,7 @@ export class PluginManager {
         return {
           filesRemoved: currentRemoval.cleanup.purgedDatabaseFiles,
           bytesRemoved: currentRemoval.cleanup.purgedDatabaseBytes,
-          didFinalize: false
+          didFinalize: false as const
         };
       }
       if (current.status !== PluginInstallationStatus.REMOVING) {
@@ -2076,10 +2076,10 @@ export class PluginManager {
           removalStateJson: toJsonInput(completedRemoval)
         }
       });
-      return { ...purge, didFinalize: true, removedRoles };
+      return { ...purge, didFinalize: true as const, removedRoles };
     }, removal.accountIds);
     if (finalized.didFinalize) {
-      for (const item of finalized.removedRoles ?? []) await this.audit.record({
+      for (const item of finalized.removedRoles) await this.audit.record({
         action: 'plugin.role.removed',
         targetJson: { pluginId: installation.pluginId, roleName: item.name, assignmentsRemoved: item.assignmentsRemoved }
       });
@@ -2744,7 +2744,7 @@ export class PluginManager {
     const desired = new Set(roles.map((role) => `${prefix}${role.key}`));
     const existing = await db.role.findMany({
       where: { name: { startsWith: prefix }, builtIn: false },
-      select: { id: true, name: true, description: true,
+      select: { id: true, name: true, description: true, builtIn: true,
         permissions: { select: { id: true, permissionId: true, effect: true } } }
     });
     const existingByName = new Map(existing.map((role) => [role.name, role]));

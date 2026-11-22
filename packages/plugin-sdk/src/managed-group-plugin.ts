@@ -30,9 +30,6 @@ export interface ManagedGroupExternalActionContext<Configuration = unknown> exte
 
 export interface ManagedGroupCapabilities {
   listEnabledScopes?(): Promise<import('./integration-plugin').PluginEnabledScope[]>;
-  /** Core API 0.3.27: host-owned durable poll publishing. */
-  polls?: import('./host-polls').HostPolls | undefined;
-  privatePolls?: import('./host-polls').HostPrivatePolls | undefined;
   identityAccess?: PluginIdentityAccess | undefined;
   catalog?: {
     listManifests(): PluginManifest[];
