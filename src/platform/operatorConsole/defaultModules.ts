@@ -837,11 +837,12 @@ function accessPermissionsModule(): OperatorConsoleModule {
     ],
     register(server, deps) {
       server.get('/api/v1/permissions', async (request) => {
-        const query = request.query as { filter?: string | undefined; scopeId?: string | undefined; runtimeBindingId?: string | undefined };
+        const query = request.query as { filter?: string | undefined; scopeId?: string | undefined; runtimeBindingId?: string | undefined; locale?: string | undefined };
         return deps.operations.permissionsView({
           runtimeBindingId: runtimeBindingQuerySchema.parse(query).runtimeBindingId,
           ...(query.filter ? { filter: query.filter } : {}),
-          ...(query.scopeId ? { scopeId: query.scopeId } : {})
+          ...(query.scopeId ? { scopeId: query.scopeId } : {}),
+          ...(query.locale ? { locale: query.locale } : {})
         });
       });
     }
