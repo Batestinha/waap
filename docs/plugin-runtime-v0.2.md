@@ -73,6 +73,17 @@ Core API 0.3.25 adds two read-only capabilities for onboarding plugins:
 - `context.newcomerGuideFor({ scopeId, identityId, groupId?, groupWid?, maxEntries?, includeFamilies?, excludeFamilies? })` returns a short member guide for a scope where the plugin is enabled. The host renders it from the same help data as `/help`: only commands an ordinary member of that scope can use, in the identity's language. Pass the group the newcomer joined, because group commands are only listed with a group context. Families are help family keys.
 - `context.identityAccess.hasLinkedAccount(identityId)` tells whether the identity has a verified, unrevoked sign-in link with the runtime's own configured issuer. The plugin never sees the issuer; without one configured, it is always false.
 
+## Permission Holders
+
+Core API 0.3.26 adds `context.permissionHoldersForScope({ scopeId, permission })` to hook, command and integration contexts. It is read-only. It lists who may use one of the plugin's own declared permissions (`requiredPermissions`) in a scope where the plugin is enabled. Each holder has an `identityId` and `via`, the ways they hold it, in this order: `owner`, `subowner`, `bot-admin`, `exception`, `role`.
+
+The rules are the same as the host's command check:
+- the account owner, active subowners and active bot-admin access records always hold it;
+- operators can allow anyone else in that scope with an exception or a role, for example on the console's Access page;
+- a deny exception in the scope leaves the identity out.
+
+Use it to reach the people an operator chose. For example, a moderation plugin sends reports to whoever may moderate. Plugin jobs in the worker don't receive it.
+
 ## Management Modes
 
 - `OBSERVE`: only `audit.record` and `plugin.enqueueJob`.

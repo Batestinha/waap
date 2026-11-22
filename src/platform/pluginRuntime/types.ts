@@ -110,6 +110,7 @@ export interface PluginCommandContext {
   isCommunityChildGroup?(groupWid: string): Promise<boolean>;
   coveredGroupsForScope?: PluginRuntimeContext['coveredGroupsForScope'] | undefined;
   memberStandingsForScope?: PluginRuntimeContext['memberStandingsForScope'] | undefined;
+  permissionHoldersForScope?: PluginRuntimeContext['permissionHoldersForScope'] | undefined;
   newcomerGuideFor?: PluginRuntimeContext['newcomerGuideFor'] | undefined;
   currentMemberIdentityIdsForScope?: PluginRuntimeContext['currentMemberIdentityIdsForScope'] | undefined;
   getGroupInviteCode?(groupWid: string): Promise<string | null>;
@@ -236,6 +237,7 @@ export interface PluginServiceRegistrationContext {
   isCommunityChildGroup?(groupWid: string): Promise<boolean>;
   coveredGroupsForScope?: PluginRuntimeContext['coveredGroupsForScope'] | undefined;
   memberStandingsForScope?: PluginRuntimeContext['memberStandingsForScope'] | undefined;
+  permissionHoldersForScope?: PluginRuntimeContext['permissionHoldersForScope'] | undefined;
   newcomerGuideFor?: PluginRuntimeContext['newcomerGuideFor'] | undefined;
   currentMemberIdentityIdsForScope?: PluginRuntimeContext['currentMemberIdentityIdsForScope'] | undefined;
   getGroupInviteCode?(groupWid: string): Promise<string | null>;

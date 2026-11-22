@@ -34,6 +34,7 @@ export interface IntegrationCommandContext<Configuration> extends PluginCommandC
   coveredGroupsForScope?: ((scopeId: string) => Promise<PluginCoveredGroup[]>) | undefined;
   /** Core API 0.3.24: active moderation standings in a scope where the plugin is enabled. */
   memberStandingsForScope?: import('./member-standing').PluginMemberStandingsForScope | undefined;
+  permissionHoldersForScope?: import('./permission-holders').PluginPermissionHoldersForScope | undefined;
   /** Core API 0.3.25: a member guide for a scope where the plugin is enabled, built from the /help data. */
   newcomerGuideFor?: import('./newcomer-guide').PluginNewcomerGuideFor | undefined;
 }
@@ -55,6 +56,7 @@ export interface IntegrationRuntimeContext<Configuration> extends IntegrationSer
   coveredGroupsForScope?: ((scopeId: string) => Promise<PluginCoveredGroup[]>) | undefined;
   /** Core API 0.3.24: active moderation standings in a scope where the plugin is enabled. */
   memberStandingsForScope?: import('./member-standing').PluginMemberStandingsForScope | undefined;
+  permissionHoldersForScope?: import('./permission-holders').PluginPermissionHoldersForScope | undefined;
   /** Core API 0.3.25: a member guide for a scope where the plugin is enabled, built from the /help data. */
   newcomerGuideFor?: import('./newcomer-guide').PluginNewcomerGuideFor | undefined;
   listEnabledScopes?(): Promise<PluginEnabledScope[]>;

@@ -90,6 +90,7 @@ import { recoverStartupJobs } from '../../platform/jobs/startupRecovery';
 import { registerHelpCommand, resolveHelpPrincipals } from '../../adminBot/router/help';
 import { buildHelpCatalog } from '../../adminBot/router/helpCatalog';
 import { createNewcomerGuideFor } from '../../platform/pluginRuntime/runtime/pluginNewcomerGuide';
+import { createPluginPermissionHolders } from '../../platform/governance/authz/pluginPermissionHolders';
 import { assertHelpCoverage } from '../../adminBot/router/helpCoverage';
 import { OWNER_ONBOARDING_DECISION_PURPOSE, OwnerManager } from '../../platform/governance/owners/ownerManager';
 import { registerOwnerCommands } from '../../adminBot/commands/ownerCommands';
@@ -664,6 +665,13 @@ async function main(): Promise<void> {
       (await pluginManager.resolveConfig(pluginId, scopeId, actorIdentityId)).config
   };
   // Core API 0.3.25: the member guide a plugin may send to newcomers, from the same help data as /help.
+  const permissionHoldersFor = createPluginPermissionHolders({
+    db: prisma,
+    whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
+    runtimeBindingId: config.RUNTIME_BINDING_ID,
+    ownerIdentityId: () => ownerManager.getOwnerIdentityId(),
+    listEnabledScopes: (pluginId) => pluginManager.listEnabledScopes(pluginId)
+  });
   const newcomerGuideFor = createNewcomerGuideFor({
     listEnabledScopes: (pluginId) => pluginManager.listEnabledScopes(pluginId),
     commands: () => router.listCommands(),
@@ -1202,6 +1210,7 @@ async function main(): Promise<void> {
       freshScopeMembers(scopeId),
     memberStandings,
     newcomerGuideFor,
+    permissionHoldersFor,
     getGroupInviteCode: (groupWid) => transport.getGroupInviteCode(groupWid),
     exportChatArchive: (input) => chatArchiveExporter.exportChat(input),
     exportChatArchiveSet: (input) => chatArchiveExporter.exportChatSet(input),
@@ -2565,6 +2574,7 @@ async function main(): Promise<void> {
         listEnabledScopes: () => pluginManager.listEnabledScopes(pluginId)
       }),
       newcomerGuideFor: newcomerGuideFor(pluginId),
+      permissionHoldersForScope: permissionHoldersFor(pluginId, plugin.manifest.requiredPermissions ?? []),
       ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
       createGroup: pluginCommunityOperations.createGroup,
       registerManagedGroup: pluginCommunityOperations.registerManagedGroup,
@@ -2682,6 +2692,7 @@ async function main(): Promise<void> {
         listEnabledScopes: () => pluginManager.listEnabledScopes(pluginId)
       }),
       newcomerGuideFor: newcomerGuideFor(pluginId),
+      permissionHoldersForScope: permissionHoldersFor(pluginId, plugin.manifest.requiredPermissions ?? []),
       ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
       createGroup: pluginCommunityOperations.createGroup,
       registerManagedGroup: pluginCommunityOperations.registerManagedGroup,

@@ -186,6 +186,8 @@ export interface PluginEventDispatcherDeps {
   memberStandings?: Pick<import('../../governance/standing/memberStandingService').MemberStandingService, 'activeStandingsForScope'> | undefined;
   /** Builds the newcomer guide for one plugin; the plugin id limits it to the plugin's enabled scopes. */
   newcomerGuideFor?: ((pluginId: string) => import('../../../../packages/plugin-sdk/src/newcomer-guide').PluginNewcomerGuideFor) | undefined;
+  /** Lists who holds one of a plugin's own declared permissions in a scope where it is enabled. */
+  permissionHoldersFor?: ((pluginId: string, declaredPermissions: readonly string[]) => import('../../../../packages/plugin-sdk/src/permission-holders').PluginPermissionHoldersForScope) | undefined;
   currentMemberIdentityIdsForScope?: NonNullable<PluginRuntimeContext['currentMemberIdentityIdsForScope']> | undefined;
   getGroupInviteCode?: NonNullable<PluginRuntimeContext['getGroupInviteCode']> | undefined;
   exportChatArchive?: ((input: PluginChatArchiveExportInput) => Promise<ChatArchiveExportDocument>) | undefined;
@@ -1114,6 +1116,9 @@ export class PluginEventDispatcher {
         }) }
         : {}),
       ...(this.deps.newcomerGuideFor ? { newcomerGuideFor: this.deps.newcomerGuideFor(pluginId) } : {}),
+      ...(this.deps.permissionHoldersFor
+        ? { permissionHoldersForScope: this.deps.permissionHoldersFor(pluginId, plugin.manifest.requiredPermissions ?? []) }
+        : {}),
       ...(this.deps.getGroupInviteCode ? { getGroupInviteCode: this.deps.getGroupInviteCode } : {}),
       ...(exportChatArchive ? {
         exportChatArchive: async (input: PluginChatArchiveExportInput) => {
