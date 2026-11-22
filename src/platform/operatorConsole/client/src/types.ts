@@ -109,7 +109,7 @@ export interface OperatorConsoleSession {
   accountStatus: 'ACTIVE';
   permissions: {
     launch: true;
-    full: true;
+    full: boolean;
   };
 }
 

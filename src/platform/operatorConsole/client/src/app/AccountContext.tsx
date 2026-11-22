@@ -34,7 +34,9 @@ export function AccountContextProvider(props: {
   const [rememberedId, setRememberedId] = useState(() => { try { return localStorage.getItem(STORAGE_KEY) ?? ''; } catch { return ''; } });
   const params = useMemo(() => new URLSearchParams(location.search), [location.search]);
   const selectedAccount = resolveAccountSelection(accounts, params, rememberedId, props.runtimeContext.selectedRuntimeBindingId);
-  const selectedRuntimeBindingId = selectedAccount ? selectAccountRuntime(selectedAccount.runtimes)?.runtimeBindingId ?? '' : '';
+  const selectedRuntimeBindingId = settingsPage
+    ? (selectedAccount ? selectAccountRuntime(selectedAccount.runtimes)?.runtimeBindingId ?? '' : '')
+    : props.runtimeContext.selectedRuntimeBindingId;
 
   useEffect(() => {
     if (!state.data) return;

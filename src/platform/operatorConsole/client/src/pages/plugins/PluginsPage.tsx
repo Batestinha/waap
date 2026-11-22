@@ -23,6 +23,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
   const [search, setSearch] = useSearchParams();
   const selectedPluginId = search.get('plugin') ?? '';
   const view = search.get('view') ?? 'installed';
+  const machineRead = props.page.rendererOptions?.machineRead === true;
   const sideload = asRecord(props.page.rendererOptions?.sideload);
   const sideloadQuery = stringValue(sideload.queryKey);
   const updateQuery = (values: Record<string, string | null>) => {
@@ -65,11 +66,11 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
             <div className="plugin-store-identity"><PluginIcon plugin={plugin} /><div><Typography.Title level={4} style={{margin:0}}>{stringValue(plugin.name,pluginId)}</Typography.Title><PluginAuthorLine plugin={plugin} /></div></div>
             <Typography.Paragraph className="plugin-store-description" type="secondary">{stringValue(plugin.description)}</Typography.Paragraph>
             <Space wrap>{plugin.installed ? <Tag color="green">Installed · {stringValue(plugin.installedVersion)}</Tag> : <Tag>{stringValue(plugin.latestCompatibleVersion, stringValue(plugin.latestVersion))}</Tag>}{plugin.updateAvailable ? <Tag color="gold">Update available</Tag> : null}{plugin.compatible === false ? <Tag color="red">Incompatible</Tag> : null}</Space>
-            <Space wrap><Button onClick={() => updateQuery({plugin:pluginId})}>View plugin</Button>{plugin.installed && target ? <Link to={`${target.path}?${new URLSearchParams({ ...(props.runtimeContext.selectedRuntimeBindingId ? {runtimeBindingId:props.runtimeContext.selectedRuntimeBindingId} : {}), ...(search.get('scopeId') ? {scopeId:search.get('scopeId')!} : {}) })}`}><Button type="primary">Open</Button></Link> : null}</Space>
+            {!machineRead ? <Space wrap><Button onClick={() => updateQuery({plugin:pluginId})}>View plugin</Button>{plugin.installed && target ? <Link to={`${target.path}?${new URLSearchParams({ ...(props.runtimeContext.selectedRuntimeBindingId ? {runtimeBindingId:props.runtimeContext.selectedRuntimeBindingId} : {}), ...(search.get('scopeId') ? {scopeId:search.get('scopeId')!} : {}) })}`}><Button type="primary">Open</Button></Link> : null}</Space> : null}
           </Card>;
         })}</div> : <Empty description="No plugins match this view" />}
       </>}
-      <Collapse items={[{key:'runtime', label:'Plugin runtime status', children:<PluginRuntimeActivationPanel summary={data.runtimeActivation} />}]} />
+      {!machineRead ? <Collapse items={[{key:'runtime', label:'Plugin runtime status', children:<PluginRuntimeActivationPanel summary={data.runtimeActivation} />}]} /> : null}
       <Drawer title="Sideload plugin" open={Boolean(sideloadQuery && search.get(sideloadQuery) === '1')} onClose={() => updateQuery({[sideloadQuery]:null})} width={560} destroyOnClose>
         <PluginSideloadForm apiPath={stringValue(sideload.apiPath)} onInstalled={() => { updateQuery({[sideloadQuery]:null}); store.reload(); }} />
       </Drawer>

@@ -11,6 +11,7 @@ export const OPERATOR_CONSOLE_SESSION_URL =
 
 const operatorConsoleEnvSchema = z.object({
   WABP_RUNTIME_CONFIG_ROOT: z.string().optional(),
+  WABP_MACHINE_READ_RUNTIME_BINDING_ID: z.string().trim().min(1).max(200).optional(),
   OPERATOR_CONSOLE_HOST: z.string().optional(),
   OPERATOR_CONSOLE_PORT: z.string().optional(),
   TOPOMARE_OPERATOR_CONSOLE_ORIGIN: z.literal(WABP_CONSOLE_CANONICAL_ORIGIN),
@@ -53,6 +54,7 @@ export function loadOperatorConsoleConfig(input: {
 
   const publicOrigin = env.TOPOMARE_OPERATOR_CONSOLE_ORIGIN;
   return {
+    machineReadRuntimeBindingId: env.WABP_MACHINE_READ_RUNTIME_BINDING_ID,
     host,
     port,
     publicOrigin,

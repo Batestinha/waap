@@ -252,6 +252,49 @@ describe('operator-console central authorization boundary', () => {
     });
   });
 
+  it('confines the browser reader to GET role and plugin catalog projections', async () => {
+    const projectionFetch = vi.fn(async () => new Response(JSON.stringify({
+      ...projectionPayload(canonicalOrigin), authorizationKind: 'machine-e2e',
+      topomareUserId: '018fd3dd-7f55-7c33-b2c7-66c6f7f14d2c', permissions: { launch: true, full: false }
+    }), { status: 200, headers: { 'cache-control': 'no-store', 'content-type': 'application/json' } }));
+    const page = (path: string) => ({ id: path, path, title: path, navLabel: path, apiPath: '/api/v1/permissions', renderer: 'permissions', order: 1 });
+    const fixture = {
+      manifest: { generatedAt: '', product: { name: 'WABP', version: '1' }, frontend: { buildId: null, stale: false },
+        remote: { enabled: true, mode: 'private' }, modules: [
+          { id: 'access', title: 'Access', description: '', navOrder: 1, permissions: ['operator_console.read', 'permission.inspect'],
+            pages: [page('/bot/access'), page('/secret')], actions: [{ id: 'delete' }] },
+          { id: 'plugins', title: 'Plugins', description: '', navOrder: 2, permissions: ['plugin.inspect', 'plugin.remove'],
+            pages: [page('/plugins/wabs')], actions: [{ id: 'remove' }] }
+        ] },
+      runtimeContext: { bots: [{ runtimeBindingId: 'runtime-1', label: 'Bot', running: true,
+        whatsAppAccountId: 'secret-account', envFile: '/private/env' }], counts: { total: 1, running: 1 } },
+      roles: { roles: [{ name: 'official.community-admin:group-admin', label: 'Group Admin' }],
+        permissionCatalog: [{ action: 'plugin.community-admin.moderate' }], assignments: [], overrides: [] },
+      pluginStore: { plugins: [{ pluginId: 'official.poll-assistant', name: 'Poll Assistant', version: '1',
+        installed: true, category: 'Polling', installedPath: '/private/plugins', sourceUri: 'private-source' }] }
+    };
+    const server = testServer({ ...testConfig(), machineReadRuntimeBindingId: 'runtime-1' }, projectionFetch as typeof fetch,
+      Date.now, undefined, fixture);
+    const headers = authenticatedHeaders(canonicalOrigin);
+    const manifest = await server.inject({ url: '/api/v1/operator-console/manifest', headers });
+    expect(manifest.statusCode).toBe(200);
+    expect(manifest.json().modules.flatMap((module: { pages: Array<{ path: string }> }) => module.pages.map((item) => item.path)))
+      .toEqual(['/bot/access', '/plugins/wabs']);
+    expect(manifest.json().modules.every((module: { actions: unknown[] }) => module.actions.length === 0)).toBe(true);
+    const runtime = await server.inject({ url: '/api/v1/runtime-context', headers });
+    expect(runtime.json().bots).toEqual([{ runtimeBindingId: 'runtime-1', label: 'Bot', running: true }]);
+    const roles = await server.inject({ url: '/api/v1/permissions?runtimeBindingId=runtime-1', headers });
+    expect(roles.json().roles[0].label).toBe('Group Admin');
+    const plugins = await server.inject({ url: '/api/v1/plugin-store', headers });
+    expect(plugins.json().plugins).toEqual([{ pluginId: 'official.poll-assistant', name: 'Poll Assistant',
+      version: '1', installed: true, category: 'Polling' }]);
+    expect((await server.inject({ method: 'POST', url: '/api/v1/test-mutation', headers })).statusCode).toBe(403);
+    expect((await server.inject({ url: '/api/settings', headers })).statusCode).toBe(403);
+    expect((await server.inject({ url: '/api/v1/test-calendar.ics', headers })).statusCode).toBe(403);
+    expect((await server.inject({ url: '/api/v1/permissions?runtimeBindingId=other', headers })).statusCode).toBe(403);
+    await server.close();
+  });
+
   it('revalidates each request and rejects revocation immediately without a cached projection', async () => {
     const projectionFetch = vi.fn(async () => projectionResponse(canonicalOrigin));
     const server = testServer(testConfig(), projectionFetch as typeof fetch);
@@ -820,15 +863,18 @@ function testServer(
     createReadSession: vi.fn(() => vi.fn()),
     controlValue: vi.fn(),
     getActionDescriptor: vi.fn()
-  } as never
+  } as never,
+  machineFixture?: { manifest: unknown; runtimeContext: unknown; roles: unknown; pluginStore: unknown }
 ) {
   return createOperatorConsoleServer({
     config,
     auth: new OperatorConsoleAuth(config, projectionFetch, now),
-    accountRuntimes: { launcherState: vi.fn(async () => ({ ok: true })) } as never,
-    operations: {} as never,
+    accountRuntimes: { launcherState: vi.fn(async () => ({ ok: true })),
+      runtimeContext: vi.fn(async () => machineFixture?.runtimeContext) } as never,
+    operations: { machineReadRoles: vi.fn(async () => machineFixture?.roles),
+      pluginStoreOverview: vi.fn(async () => machineFixture?.pluginStore) } as never,
     registry: {
-      manifest: vi.fn(() => ({ product: { name: 'WABP' }, modules: [] })),
+      manifest: vi.fn(() => machineFixture?.manifest ?? ({ product: { name: 'WABP' }, modules: [] })),
       registerRoutes: (server: { get: Function; post: Function }) => {
         server.get('/api/v1/test-calendar.ics', async () => 'calendar');
         server.post('/api/v1/test-mutation', async () => ({ ok: true }));

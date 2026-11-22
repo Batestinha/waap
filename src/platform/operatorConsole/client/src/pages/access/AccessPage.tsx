@@ -28,10 +28,11 @@ const FILTERS = [
 ];
 
 export function AccessPage(props: RoutedPageProps): ReactElement {
+  const machineRead = props.page.rendererOptions?.machineRead === true;
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
   const permissions = useOptionalPageData<Record<string, unknown>>(runtimeBindingId ? withQueryParams(props.page.apiPath, { runtimeBindingId, locale: navigator.language }) : null, props.refreshKey, props.onAuthLost);
   const scopes = useOptionalPageData<unknown[]>(runtimeBindingId ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
-  const workflow = useAccessWorkflowData(props.refreshKey, props.onAuthLost, runtimeBindingId);
+  const workflow = useAccessWorkflowData(props.refreshKey, props.onAuthLost, runtimeBindingId, machineRead);
   const rerender = useCallback(() => {
     permissions.reload();
     workflow.reload();
@@ -57,6 +58,7 @@ export function AccessPage(props: RoutedPageProps): ReactElement {
 }
 
 function AccessWorkspace(props: { data: Record<string, unknown>; workflow: ReturnType<typeof useAccessWorkflowData>; scopes: ScopeOption[]; runAction: RunAction }): ReactElement {
+  const machineRead = props.data.machineRead === true;
   const phone = useIsPhone();
   const [params, setParams] = useSearchParams();
   const [query, setQuery] = useState('');
@@ -86,7 +88,7 @@ function AccessWorkspace(props: { data: Record<string, unknown>; workflow: Retur
       railWidth={360}
       hasDetail={Boolean(phone && selected)}
       rail={<>
-        <RailHeader title="People" actions={<Button type="text" icon={<RefreshCw size={16} />} aria-label="Refresh contacts and group members" title="Refresh contacts and group members"
+        <RailHeader title={machineRead ? 'Roles' : 'People'} actions={machineRead ? null : <Button type="text" icon={<RefreshCw size={16} />} aria-label="Refresh contacts and group members" title="Refresh contacts and group members"
           onClick={() => void props.runAction<JsonRecord>({ actionId: 'account.refreshKnownAccounts', successMessage: 'Contacts and group members refreshed.' })} />}>
           <FilterBar query={query} onQuery={setQuery} placeholder="Find a person"
             primary={<Select size="small" value={filter} onChange={setFilter} options={FILTERS} aria-label="Show" className="access-filter" />} />
@@ -119,25 +121,25 @@ function AccessOverview(props: { data: Record<string, unknown>; subowners: unkno
   return <>
     <DetailHeader leading={<RowIcon><ShieldCheck size={18} /></RowIcon>} title="Bot access" subtitle="Who can manage the bot, and what they may do in each shared setting." />
     <DetailBody>
-      <Section title="Subowners" description="People who can manage this bot like an owner. Make someone a subowner from their page.">
+      {props.data.machineRead === true ? null : <Section title="Subowners" description="People who can manage this bot like an owner. Make someone a subowner from their page.">
         {props.subowners.length ? <div className="m-list">{props.subowners.map((row, index) => {
           const record = asRecord(row);
           return <EntityRow key={rowKey(record, index)} leading={<Avatar icon={<UserRound size={16} />}>{initials(accountDisplayLabel(record))}</Avatar>}
             title={accountDisplayLabel(record)} subtitle={record.createdAt ? `Since ${formatWhen(stringValue(record.createdAt))}` : undefined} />;
         })}</div> : <EmptyState compact icon={<Users size={20} />} title="No subowners" />}
-      </Section>
-      <Section title="Roles" description={`${assignments.length} ${assignments.length === 1 ? 'person has' : 'people have'} a role and ${overrides.length} ${overrides.length === 1 ? 'exception is' : 'exceptions are'} set. Pick a person to change theirs.`}>
+      </Section>}
+      <Section title="Roles" description={props.data.machineRead === true ? 'Available role labels for this bot.' : `${assignments.length} ${assignments.length === 1 ? 'person has' : 'people have'} a role and ${overrides.length} ${overrides.length === 1 ? 'exception is' : 'exceptions are'} set. Pick a person to change theirs.`}>
         {props.roles.length ? <div className="access-role-chips">{props.roles.map(role => {
           const count = assignments.filter(row => stringValue(row.roleName ?? asRecord(row.role).name) === role).length;
           return <span key={role} className="m-chip">{roleLabel(role, props.roleMetadata)}{count ? ` · ${count}` : ''}</span>;
         })}</div> : <Typography.Text type="secondary">No roles are defined.</Typography.Text>}
       </Section>
-      <Section title="Who administers this scope" description="People holding an administrator role in each shared setting.">
+      {props.data.machineRead === true ? null : <Section title="Who administers this scope" description="People holding an administrator role in each shared setting.">
         {props.scopes.map((scope) => {
           return <EntityRow key={scope.value} leading={<RowIcon><ShieldCheck size={16} /></RowIcon>} title={scope.label}
             subtitle={scopeAdministratorSummary(scope.value, assignments, props.roleMetadata)} />;
         })}
-      </Section>
+      </Section>}
       {props.subownerChanges.length ? <Section title="Recent subowner changes">
         <div className="m-list">{props.subownerChanges.slice(0, 8).map((row, index) => {
           const record = asRecord(row);
@@ -271,7 +273,7 @@ function PersonDetail(props: {
   </>;
 }
 
-function useAccessWorkflowData(refreshKey: number, onAuthLost: () => void, runtimeBindingId: string | undefined): {
+function useAccessWorkflowData(refreshKey: number, onAuthLost: () => void, runtimeBindingId: string | undefined, machineRead = false): {
   inventory: JsonRecord;
   subowners: unknown[];
   subownerAudit: unknown[];
@@ -290,7 +292,7 @@ function useAccessWorkflowData(refreshKey: number, onAuthLost: () => void, runti
   const reload = useCallback(() => setLocalRefresh((value) => value + 1), []);
 
   useEffect(() => {
-    if (!runtimeBindingId) {
+    if (!runtimeBindingId || machineRead) {
       setInventory({});
       setSubowners([]);
       setSubownerAudit([]);
@@ -330,7 +332,7 @@ function useAccessWorkflowData(refreshKey: number, onAuthLost: () => void, runti
     return () => {
       cancelled = true;
     };
-  }, [refreshKey, localRefresh, onAuthLost, runtimeBindingId]);
+  }, [refreshKey, localRefresh, onAuthLost, runtimeBindingId, machineRead]);
 
   return { inventory, subowners, subownerAudit, loading, inventoryLoading, error, reload };
 }

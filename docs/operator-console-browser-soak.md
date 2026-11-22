@@ -2,6 +2,14 @@
 
 The browser soak drives the built operator console through Chromium with Puppeteer. It is intended for manual pre-handoff verification and longer unattended checks of metadata-driven console pages.
 
+For the dedicated read-only WABP machine browser check, Platform's
+`monitor-run --profile wabp-monitor` supplies a separate OIDC browser identity.
+The WABP server requires `WABP_MACHINE_READ_RUNTIME_BINDING_ID` to match one
+reviewed runtime and serves only GET projections for Access roles and the WABS
+plugin catalog to that identity. The normal soak below uses an owner session;
+the machine check uses the narrow Playwright probe and runner procedure in
+Platform's `ops/platform-runtime/ROCKDEV-MACHINE-E2E.md`.
+
 ## Command
 
 Build and recreate the console first when validating operator-console changes:

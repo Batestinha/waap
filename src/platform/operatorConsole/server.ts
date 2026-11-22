@@ -1,6 +1,7 @@
 import type { Readable } from 'node:stream';
 import { OPERATOR_UPLOAD_LIMIT } from './operatorAttachmentStore';
 import { OperatorConsoleNotificationCenterService } from './notificationCenterService';
+import { machineReadApiAllowed, machineReadManifest, machineReadPluginStore } from './machineRead';
 import { TRAFFIC_PRESET_ACTION } from './trafficPolicy';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -114,6 +115,36 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
         deps.auth.requireCsrf(request);
       }
       authenticatedPrincipals.set(request, principal);
+      if (principal.authorizationKind === 'machine-e2e' && !principal.permissions.full) {
+        const pathname = new URL(request.url, requestOrigin).pathname;
+        if (!machineReadApiAllowed(request.method, pathname)) {
+          return reply.code(403).send({ error: 'Machine browser reader cannot access this API.' });
+        }
+        if (pathname === '/api/v1/operator-console/session') return reply.send(principal);
+        if (pathname === '/api/v1/operator-console/manifest') {
+          return reply.send(machineReadManifest(deps.registry.manifest(deps.config,
+            await pluginPages.moduleManifests(), frontendStatusForRequest(frontendBuild, request))));
+        }
+        if (pathname === '/api/v1/health') return reply.send({ ok: true, service: 'operator-console' });
+        const runtimeBindingId = deps.config.machineReadRuntimeBindingId;
+        if (!runtimeBindingId) return reply.code(503).send({ error: 'Machine browser reader is not bound to a runtime.' });
+        if (pathname === '/api/v1/runtime-context') {
+          const state = await deps.accountRuntimes.runtimeContext();
+          const bot = state.bots.find((candidate) => candidate.runtimeBindingId === runtimeBindingId);
+          if (!bot) return reply.code(503).send({ error: 'Machine browser reader runtime is unavailable.' });
+          return reply.send({ bots: [{ runtimeBindingId, label: bot.label, running: bot.running }],
+            counts: { total: 1, running: bot.running ? 1 : 0 } });
+        }
+        if (pathname === '/api/v1/scopes/list') return reply.send([]);
+        if (pathname === '/api/v1/permissions') {
+          const query = z.object({ runtimeBindingId: z.string(), locale: z.string().optional() }).parse(request.query);
+          if (query.runtimeBindingId !== runtimeBindingId) return reply.code(403).send({ error: 'Machine browser reader runtime mismatch.' });
+          return reply.send(await deps.operations.machineReadRoles(runtimeBindingId, query.locale ?? 'en'));
+        }
+        if (pathname === '/api/v1/plugin-store') {
+          return reply.send(machineReadPluginStore(await deps.operations.pluginStoreOverview({ runtimeBindingId })));
+        }
+      }
     } catch (error) {
       if (error instanceof OperatorConsoleAuthenticationError) {
         return reply.code(error.statusCode).send({ error: error.message, ...('code' in error && error.code ? { code: error.code } : {}) });
