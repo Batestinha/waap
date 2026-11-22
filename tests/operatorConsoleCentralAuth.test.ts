@@ -336,7 +336,7 @@ describe('operator-console central authorization boundary', () => {
   });
 
   it('coalesces identical control reads and bounds value-read concurrency', async () => {
-    const descriptors = Array.from({ length: 12 }, (_value, index) => ({ id: `control-${index}` }));
+    const descriptors = Array.from({ length: 12 }, (_value, index) => ({ id: `control-${index}`, ui: { widget: 'text' } }));
     let activeReads = 0;
     let maximumActiveReads = 0;
     const listedControlValue = vi.fn(async (descriptor: { id: string }) => {
@@ -382,7 +382,7 @@ describe('operator-console central authorization boundary', () => {
     let active = 0;
     let maximum = 0;
     const controlCatalog = {
-      listControls: vi.fn(async () => [{ id: 'control' }]),
+      listControls: vi.fn(async () => [{ id: 'control', ui: { widget: 'text' } }]),
       createReadSession: vi.fn((query: { scopeId: string }) => async (descriptor: unknown) => {
         active += 1;
         maximum = Math.max(maximum, active);
@@ -420,10 +420,10 @@ describe('operator-console central authorization boundary', () => {
 
   it('reads only the selected plugin controls and keeps their cache separate', async () => {
     const descriptors = [
-      { id: 'plugin.vendor.alpha.option', plane: 'plugin-scope-config', storage: { kind: 'plugin-scope-config', pluginId: 'vendor.alpha' } },
-      { id: 'plugin.vendor.alpha.panel', plane: 'plugin-scope-config', storage: { kind: 'internal' } },
-      { id: 'plugin.vendor.beta.option', plane: 'plugin-scope-config', storage: { kind: 'plugin-scope-config', pluginId: 'vendor.beta' } },
-      { id: 'bootstrap.option', plane: 'compose-bootstrap', storage: { kind: 'compose-env' } }
+      { id: 'plugin.vendor.alpha.option', ui: { widget: 'text' }, plane: 'plugin-scope-config', storage: { kind: 'plugin-scope-config', pluginId: 'vendor.alpha' } },
+      { id: 'plugin.vendor.alpha.panel', ui: { widget: 'text' }, plane: 'plugin-scope-config', storage: { kind: 'internal' } },
+      { id: 'plugin.vendor.beta.option', ui: { widget: 'text' }, plane: 'plugin-scope-config', storage: { kind: 'plugin-scope-config', pluginId: 'vendor.beta' } },
+      { id: 'bootstrap.option', ui: { widget: 'text' }, plane: 'compose-bootstrap', storage: { kind: 'compose-env' } }
     ];
     const readControl = vi.fn(async (descriptor) => ({ descriptor }));
     const controlCatalog = {
