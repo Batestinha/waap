@@ -1403,6 +1403,10 @@ export class PluginManager {
       throw new Error(`Plugin ${prepared.packageManifest.pluginId} is currently being removed and cannot be installed or updated.`);
     }
     const previous = await this.activeInstallation(prepared.packageManifest.pluginId);
+    if ((prepared.packageManifest.pluginId === 'official.integration-manager' && await this.activeInstallation('official.workspace-connector')) ||
+      (prepared.packageManifest.pluginId === 'official.workspace-connector' && await this.activeInstallation('official.integration-manager')) ||
+      (prepared.packageManifest.pluginId === 'official.piwigo-gallery' && previous?.version.startsWith('0.') &&
+        !prepared.packageManifest.version.startsWith('0.'))) throw new Error('Use the coordinated Workspace plugin cutover for this upgrade.');
     if (previous && previous.version === prepared.packageManifest.version && previous.checksumSha256 &&
         previous.checksumSha256 !== prepared.checksumSha256 && previous.sourceKind !== 'DIRECTORY' && previous.sourceKind !== 'BUNDLED') {
       throw new Error(`Plugin ${prepared.packageManifest.pluginId}@${prepared.packageManifest.version} already names different immutable bytes; publish a new version`);

@@ -13,9 +13,10 @@ export const workspaceOtpMessageSettingsSchema = z.object({
 export async function resolveWorkspaceOtpMessageSettings(input: {
   db: Pick<PrismaClient, 'scope'>;
   whatsAppAccountId: string;
+  pluginId?: string;
   resolveConfig(pluginId: string, scopeId: string): Promise<{ config: Record<string, unknown> }>;
 }): Promise<z.infer<typeof workspaceOtpMessageSettingsSchema>> {
-  const pluginId = 'official.integration-manager';
+  const pluginId = input.pluginId ?? 'official.integration-manager';
   const scopes = await input.db.scope.findMany({
     where: { whatsAppAccountId: input.whatsAppAccountId, OR: [
       { kind: 'GLOBAL' },
@@ -27,7 +28,8 @@ export async function resolveWorkspaceOtpMessageSettings(input: {
   const selected = global ? [global] : scopes;
   const selectedSettings = await Promise.all(selected.map(async scope => {
     const { config } = await input.resolveConfig(pluginId, scope.id);
-    if (scope.kind !== 'GLOBAL' && (!config.enabled || !config.websiteAccountAccess)) return undefined;
+    const participating = pluginId === 'official.workspace-connector' || config.websiteAccountAccess;
+    if (scope.kind !== 'GLOBAL' && (!config.enabled || !participating)) return undefined;
     const parsed = workspaceOtpMessageSettingsSchema.parse(config);
     return parsed.otpCodeSeparate ? parsed : workspaceOtpMessageSettingsSchema.parse({});
   }));

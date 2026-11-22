@@ -1033,7 +1033,7 @@ export class PluginEventDispatcher {
     return {
       pluginId,
       manifest: plugin.manifest,
-      config: pluginDeploymentConfig(this.deps.config, pluginId),
+      config: pluginDeploymentConfig(this.deps.config, pluginId, plugin.manifest.dependencies),
       logger: this.deps.logger.child({ pluginId }),
       audit: this.deps.audit,
       dataStore: this.deps.dataStoreFactory?.(pluginId) ?? new PrismaPluginDataStore(pluginId),

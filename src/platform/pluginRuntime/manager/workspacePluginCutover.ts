@@ -31,7 +31,7 @@ function missing(error: unknown) { return (error as NodeJS.ErrnoException).code 
 
 /** Rebind only metadata. Link the original payload on the same volume, including on rollback.
  * Keep the source until the destination pair is durable enough to resume after a process restart. */
-export async function moveWorkspaceStagedMedia(root: string, rollback = false): Promise<number> {
+export async function moveWorkspaceStagedMedia(root: string, rollback = false, keepSource = false): Promise<number> {
   const from = rollback ? managerId : connectorId, to = rollback ? connectorId : managerId;
   const source = path.join(root, 'plugin-staging', from), target = path.join(root, 'plugin-staging', to);
   const entries = await readdir(source, { withFileTypes: true }).catch(error => {
@@ -61,8 +61,10 @@ export async function moveWorkspaceStagedMedia(root: string, rollback = false): 
       await link(tmp, newMeta).catch(error => { if (error.code !== 'EEXIST') throw error; });
       if (!isDeepStrictEqual(updated, JSON.parse(await readFile(newMeta, 'utf8')))) throw new Error('Conflicting staged Workspace metadata');
     } finally { await unlink(tmp).catch(error => { if (!missing(error)) throw error; }); }
-    if (src) await unlink(oldBin);
-    await unlink(meta);
+    if (!keepSource) {
+      if (src) await unlink(oldBin);
+      await unlink(meta);
+    }
     moved++;
   }
   return moved;

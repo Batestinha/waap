@@ -32,6 +32,7 @@ export class TopomareRegistrationLinkService {
     config: TopomareRegistrationLinkOidcConfig;
     tokenVerifier: PiwigoGalleryCallbackTokenVerifier;
     db?: PrismaClient | undefined;
+    websiteAccountAccess?: () => Promise<boolean>;
     resolveNumber?: ((number: string) => Promise<{ identityId: string; phoneNumber?: string | null | undefined; deliveryChatId: string }>) | undefined;
     isKnownContact?: ((chatId: string) => Promise<boolean>) | undefined;
   }) {}
@@ -41,6 +42,7 @@ export class TopomareRegistrationLinkService {
   }
 
   async resolveWhatsapp(raw: unknown, principal: PiwigoGalleryCallbackPrincipal) {
+    if (this.input.websiteAccountAccess && !await this.input.websiteAccountAccess()) throw new TopomareRegistrationLinkHttpError(403, 'link_scope_denied');
     const input = z.object({ schemaVersion: z.literal(1), whatsappNumber: z.string().regex(/^\+[1-9][0-9]{7,14}$/u),
       idempotencyKey: z.string().min(1).max(512) }).strict().parse(raw);
     if (principal.issuer !== this.input.config.issuer || principal.clientId !== this.input.config.clientId) {
@@ -58,6 +60,7 @@ export class TopomareRegistrationLinkService {
     rawIdempotencyKey: string | undefined,
     principal: PiwigoGalleryCallbackPrincipal
   ): Promise<void> {
+    if (this.input.websiteAccountAccess && !await this.input.websiteAccountAccess()) throw new TopomareRegistrationLinkHttpError(403, 'link_scope_denied');
     const request = requestSchema.parse(rawRequest);
     if (rawIdempotencyKey !== request.idempotencyKey) {
       throw new TopomareRegistrationLinkHttpError(400, 'invalid_request');

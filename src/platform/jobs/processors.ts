@@ -241,7 +241,7 @@ async function main(): Promise<void> {
     const context: PluginServiceRegistrationContext = {
       pluginId,
       manifest: plugin.manifest,
-      config: pluginDeploymentConfig(config, pluginId),
+      config: pluginDeploymentConfig(config, pluginId, plugin.manifest.dependencies),
       flowEngine,
       logger: logger.child({ pluginId }),
       audit: new PrismaAuditLogger(prisma),

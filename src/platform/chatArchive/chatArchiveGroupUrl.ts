@@ -7,6 +7,7 @@ export function createChatArchiveGroupUrlResolver(input: {
   whatsAppAccountId: string;
   publicUrl: string;
   allowedScopeIds: readonly string[];
+  scopePluginId?: () => string;
   browserLinksEnabled?: (scopeId: string) => Promise<boolean>;
 }): (chatId: string) => Promise<string | undefined> {
   const base = new URL(input.publicUrl);
@@ -24,7 +25,7 @@ export function createChatArchiveGroupUrlResolver(input: {
         id: { in: [...input.allowedScopeIds] },
         whatsAppAccountId: input.whatsAppAccountId,
         kind: { not: 'GLOBAL' },
-        pluginInstances: { some: { pluginId: 'official.chat-archive', enabled: true } },
+        pluginInstances: { some: { pluginId: input.scopePluginId?.() ?? 'official.chat-archive', enabled: true } },
         groups: { some: { groupId: chat.groupId } }
       },
       orderBy: { id: 'asc' },

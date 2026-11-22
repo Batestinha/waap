@@ -30,6 +30,19 @@ const CODE = '01234567';
 const CHALLENGE = 'a'.repeat(43);
 
 describe('Topomare MFA WhatsApp service', () => {
+  it('blocks new and replayed sensitive codes once the last participating scope is disabled', async () => {
+    let enabled = true;
+    const fixture = serviceFixture({ websiteAccountAccess: async () => enabled });
+    await fixture.service.process(validRequest(), CHALLENGE);
+    enabled = false;
+    await expect(fixture.service.process(validRequest(), CHALLENGE)).rejects.toMatchObject({ statusCode: 503 });
+    await expect(fixture.service.process({ ...validRequest(), purpose: TOPOMARE_PASSWORD_RECOVERY_WHATSAPP_PURPOSE },
+      `password-recovery-${CHALLENGE}`, fixture.service.beginRequestDeadline(), TOPOMARE_PASSWORD_RECOVERY_WHATSAPP_PURPOSE)).rejects.toMatchObject({ statusCode: 503 });
+    await expect(fixture.service.process({ ...validRequest(), purpose: 'TOPOMARE_REGISTRATION_OTP' },
+      `registration-${CHALLENGE}`, undefined, 'TOPOMARE_REGISTRATION_OTP')).rejects.toMatchObject({ statusCode: 503 });
+    expect(fixture.sendText).toHaveBeenCalledTimes(1);
+  });
+
   it('sends registration OTP with durable sensitivity provenance before each provider mutation', async () => {
     const fixture = serviceFixture({ messageSettings: { otpCodeSeparate: true, otpRegistrationExplanation: 'Registration explanation' } });
     await fixture.service.process({ ...validRequest(), purpose: 'TOPOMARE_REGISTRATION_OTP' }, `registration-${CHALLENGE}`, undefined, 'TOPOMARE_REGISTRATION_OTP' as never);
@@ -380,6 +393,7 @@ function validRequest() {
 }
 
 function serviceFixture(options: {
+  websiteAccountAccess?: () => Promise<boolean>;
   messageSettings?: Record<string, unknown> | undefined;
   receipts?: MemoryReceiptStore | undefined;
   resolvedPhoneNumber?: string | undefined;
@@ -442,7 +456,7 @@ function serviceFixture(options: {
       rateWindowMs: 600_000,
       sendTimeoutMs: 2_500
     },
-    receipts,
+    receipts, websiteAccountAccess: options.websiteAccountAccess,
     sensitiveMessages: { register: registerSuppression },
     resolveMessageSettings: async () => options.messageSettings ?? {},
     identities: { resolveSensitiveStableIdentityReference },

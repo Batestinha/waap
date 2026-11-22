@@ -64,7 +64,8 @@
     "test:fixtures": "node scripts/prepare-official-plugin-tests.mjs",
     "postinstall": "patch-package --error-on-fail && npm run deps:verify:baileys && npm run deps:verify:whatsapp-web",
     "deps:verify:baileys": "node --test ops/dependencies/baileys-regression.test.mjs",
-    "deps:verify:whatsapp-web": "node --test ops/dependencies/whatsapp-web-regression.test.mjs"
+    "deps:verify:whatsapp-web": "node --test ops/dependencies/whatsapp-web-regression.test.mjs",
+    "plugins:workspace-cutover": "node dist/src/tools/workspacePluginCutover.js"
   },
   "dependencies": {
     "@ant-design/pro-components": "^2.8.10",
