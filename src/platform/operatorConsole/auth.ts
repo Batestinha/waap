@@ -25,7 +25,7 @@ const operatorConsoleSessionSchema = z.object({
   accountStatus: z.literal('ACTIVE'),
   permissions: z.object({
     launch: z.literal(true),
-    full: z.literal(true)
+    full: z.boolean()
   }).strict()
 }).strict();
 
@@ -38,7 +38,7 @@ export interface OperatorConsolePrincipal {
   accountStatus: 'ACTIVE';
   permissions: {
     launch: true;
-    full: true;
+    full: boolean;
   };
 }
 
@@ -275,7 +275,8 @@ export class OperatorConsoleAuth {
       if (
         principal.origin !== origin ||
         (principal.authorizationKind === 'owner' &&
-          principal.topomareUserId !== this.config.ownerTopomareUserId)
+          (principal.topomareUserId !== this.config.ownerTopomareUserId || !principal.permissions.full)) ||
+        (principal.authorizationKind === 'machine-e2e' && principal.topomareUserId === this.config.ownerTopomareUserId)
       ) {
         throw new Error('central session projection does not match the authorized console principal and origin');
       }

@@ -2,6 +2,19 @@
 
 The browser soak drives the built operator console through Chromium with Puppeteer. It is intended for manual pre-handoff verification and longer unattended checks of metadata-driven console pages.
 
+For the dedicated read-only WABP machine browser check, Platform's
+`monitor-run --profile wabp-monitor` supplies a separate OIDC browser identity.
+The WABP server requires `WABP_MACHINE_READ_RUNTIME_BINDING_ID` to match one
+reviewed runtime and serves only GET projections for Access roles and the WABS
+plugin catalog to that identity. The normal soak below uses an owner session;
+the machine check uses the narrow Playwright probe and runner procedure in
+Platform's `ops/platform-runtime/ROCKDEV-MACHINE-E2E.md`.
+Set the optional pin in the named operator runtime descriptor used by the
+release manager. Its value must equal that runtime's `RUNTIME_BINDING_ID`.
+The canonical Compose file passes it to the operator-console container.
+An omitted or empty pin disables the machine reader for older installations;
+human access remains available.
+
 ## Command
 
 Build and recreate the console first when validating operator-console changes:
@@ -73,3 +86,20 @@ Deep UI coverage is still bounded to the UI that is rendered from the current da
 The scroll layout probe temporarily adds overflow content to expected bounded regions and uses browser wheel input to verify the region consumes scroll independently from the top-level page. Results are written to `layout.checks`; failures are written to `layout.failures`.
 
 The drift probe uses request-header injection instead of rebuilding the container mid-run. That keeps the check deterministic and still exercises the same backend/client contract used by a real stale browser tab: the frontend build ID request header, the stale response header, the persistent update notification, and the refresh recovery path.
+
+The versioned probe is `scripts/operator-console-machine-browser.mjs`. Use
+the Platform runner's `monitor-run --profile wabp-monitor` with the approved
+Playwright 1.63.0 browser image and matching `playwright-core` package. Mount
+the probe and its dependency read-only, the runner's `{machine-credentials}`
+directory read-only at `/run/machine-credentials`, and a fresh private output
+directory at `/out`. Mount `/run/private` as a private tmpfs and run
+`/bin/sh /probe/operator-console-machine-browser-entry.sh` in the host's light
+work lane after pressure admission. The entry point copies only the WABP reader
+credential into the tmpfs and starts Chromium as the unprivileged `pwuser`.
+The runner validates the selected machine grant before supplying its credential
+directory. Removing the container discards the credential copy and browser home.
+
+The probe completes the regular tenant sign-in and TOTP challenge. It allows
+only GET requests to WABP, checks the restricted session and one denied read,
+then loads the role list and plugin catalog at desktop and phone widths.
+Inspect the four screenshots and `report.json` in the output directory.

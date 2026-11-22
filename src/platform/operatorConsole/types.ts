@@ -4,6 +4,7 @@ import type { ControlSchemaMetadata } from './controlCatalog/types';
 
 
 export interface OperatorConsoleConfig {
+  machineReadRuntimeBindingId?: string | undefined;
   host: string;
   port: number;
   publicOrigin: string;

@@ -28,10 +28,11 @@ const FILTERS = [
 ];
 
 export function AccessPage(props: RoutedPageProps): ReactElement {
+  const machineRead = props.page.rendererOptions?.machineRead === true;
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
   const permissions = useOptionalPageData<Record<string, unknown>>(runtimeBindingId ? withQueryParams(props.page.apiPath, { runtimeBindingId, locale: navigator.language }) : null, props.refreshKey, props.onAuthLost);
-  const scopes = useOptionalPageData<unknown[]>(runtimeBindingId ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
-  const workflow = useAccessWorkflowData(props.refreshKey, props.onAuthLost, runtimeBindingId);
+  const scopes = useOptionalPageData<unknown[]>(runtimeBindingId && !machineRead ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
+  const workflow = useAccessWorkflowData(props.refreshKey, props.onAuthLost, runtimeBindingId, machineRead);
   const rerender = useCallback(() => {
     permissions.reload();
     workflow.reload();
@@ -40,6 +41,11 @@ export function AccessPage(props: RoutedPageProps): ReactElement {
 
   if (!runtimeBindingId) {
     return <Alert type="info" showIcon message="Choose a bot at the top of the page to manage who can use it." />;
+  }
+  if (machineRead) {
+    return <AsyncBoundary state={permissions}>
+      {data => <ReadOnlyRoles roles={asArray(data.roles).map(asRecord)} />}
+    </AsyncBoundary>;
   }
   const scopeOptions: ScopeOption[] = asArray(scopes.data).map(asRecord).map(scope => ({ value: stringValue(scope.id), label: stringValue(scope.name, 'Unnamed shared setting') }));
 
@@ -54,6 +60,20 @@ export function AccessPage(props: RoutedPageProps): ReactElement {
       <ActionResultDrawer result={actions.result} onClose={() => actions.setResult(null)} />
     </>
   );
+}
+
+export function ReadOnlyRoles({ roles }: { roles: JsonRecord[] }): ReactElement {
+  const metadata = new Map(roles.map(role => [stringValue(role.name), role]));
+  const groups = roleSelectOptions([...metadata.keys()], metadata);
+  return <section className="m-page access-page" aria-label="Roles">
+    <Typography.Title level={2}>Roles</Typography.Title>
+    {groups.length ? groups.map(group => <Section title={group.label} key={group.label}>
+      <dl>{group.options.map(role => <div key={role.value}>
+        <dt><Typography.Text strong>{role.label}</Typography.Text></dt>
+        <dd>{stringValue(metadata.get(role.value)?.description)}</dd>
+      </div>)}</dl>
+    </Section>) : <Typography.Text>No roles are available.</Typography.Text>}
+  </section>;
 }
 
 function AccessWorkspace(props: { data: Record<string, unknown>; workflow: ReturnType<typeof useAccessWorkflowData>; scopes: ScopeOption[]; runAction: RunAction }): ReactElement {
@@ -271,7 +291,7 @@ function PersonDetail(props: {
   </>;
 }
 
-function useAccessWorkflowData(refreshKey: number, onAuthLost: () => void, runtimeBindingId: string | undefined): {
+function useAccessWorkflowData(refreshKey: number, onAuthLost: () => void, runtimeBindingId: string | undefined, machineRead = false): {
   inventory: JsonRecord;
   subowners: unknown[];
   subownerAudit: unknown[];
@@ -290,7 +310,7 @@ function useAccessWorkflowData(refreshKey: number, onAuthLost: () => void, runti
   const reload = useCallback(() => setLocalRefresh((value) => value + 1), []);
 
   useEffect(() => {
-    if (!runtimeBindingId) {
+    if (!runtimeBindingId || machineRead) {
       setInventory({});
       setSubowners([]);
       setSubownerAudit([]);
@@ -330,7 +350,7 @@ function useAccessWorkflowData(refreshKey: number, onAuthLost: () => void, runti
     return () => {
       cancelled = true;
     };
-  }, [refreshKey, localRefresh, onAuthLost, runtimeBindingId]);
+  }, [refreshKey, localRefresh, onAuthLost, runtimeBindingId, machineRead]);
 
   return { inventory, subowners, subownerAudit, loading, inventoryLoading, error, reload };
 }

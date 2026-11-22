@@ -2736,6 +2736,16 @@ export class OperatorConsoleOperationsService {
     return { roles, assignments, overrides, permissionCatalog, ...(scopeAccess ? { scopeAccess } : {}) };
   }
 
+  /** Browser acceptance projection: role labels and permission catalog only. */
+  async machineReadRoles(runtimeBindingId: string, locale: string) {
+    const context = await this.resolveRuntimeContext({ runtimeBindingId });
+    const permissions = this.permissionManagerForRuntime(context);
+    const [roles, permissionCatalog] = await Promise.all([
+      permissions.listRoles(locale), permissions.listPermissionCatalog()
+    ]);
+    return { machineRead: true, roles, permissionCatalog, assignments: [], overrides: [] };
+  }
+
   private async setAccountScopedRole(input: { wid: string; scopeId: string; roleName?: string | undefined }, permissions: PermissionManager) {
     const assignments = (await permissions.listAssignments({ kind: 'identity', value: input.wid }))
       .filter((assignment) => assignment.scopeId === input.scopeId);
