@@ -783,6 +783,7 @@ export class PermissionManager {
   async listRoles(locale = 'en'): Promise<Array<{
     name: string; description: string; builtIn: boolean; label: string;
     ownerPluginId?: string; ownerPluginName?: string; labelKey?: string; descriptionKey?: string;
+    administrator: boolean;
     permissions: string[];
   }>> {
     const [roles, installations, packs] = await Promise.all([
@@ -792,15 +793,15 @@ export class PermissionManager {
         orderBy: { name: 'asc' }
       }),
       this.db.pluginInstallation.findMany({ where: { status: 'INSTALLED' },
-        select: { pluginId: true, packageManifestJson: true } }),
-      locale.toLowerCase().startsWith('pt') ? this.db.languagePackInstallation.findMany({
-        where: { whatsAppAccountId: this.whatsAppAccountId, locale: 'pt-PT', enabled: true },
-        select: { catalogsJson: true }
-      }) : Promise.resolve([])
+        select: { pluginId: true, packageManifestJson: true, manifestJson: true } }),
+      this.db.languagePackInstallation.findMany({
+        where: { whatsAppAccountId: this.whatsAppAccountId, locale: { in: [locale, locale.split('-')[0]!] }, enabled: true },
+        select: { locale: true, catalogsJson: true }
+      })
     ]);
-    const installed = new Map(installations.map((installation) => [installation.pluginId, installation.packageManifestJson]));
+    const installed = new Map(installations.map((installation) => [installation.pluginId, installation]));
     const translated = new Map<string, string>();
-    for (const pack of packs) {
+    for (const pack of [...packs].sort((left, right) => left.locale === locale ? 1 : right.locale === locale ? -1 : 0)) {
       const catalogs = pack.catalogsJson;
       if (!catalogs || typeof catalogs !== 'object' || Array.isArray(catalogs)) continue;
       for (const catalog of Object.values(catalogs)) {
@@ -811,8 +812,13 @@ export class PermissionManager {
     return roles.map((role) => {
       const separator = role.name.lastIndexOf(':');
       const pluginId = separator < 0 ? '' : role.name.slice(0, separator);
-      const manifest = installed.get(pluginId);
+      const installation = installed.get(pluginId);
+      const manifest = installation?.packageManifestJson;
       const record = manifest && typeof manifest === 'object' && !Array.isArray(manifest) ? manifest as Record<string, unknown> : undefined;
+      const runtimeManifest = installation?.manifestJson;
+      const runtimeRecord = runtimeManifest && typeof runtimeManifest === 'object' && !Array.isArray(runtimeManifest) ? runtimeManifest as Record<string, unknown> : undefined;
+      const defaults = runtimeRecord?.defaultMessages && typeof runtimeRecord.defaultMessages === 'object' && !Array.isArray(runtimeRecord.defaultMessages)
+        ? runtimeRecord.defaultMessages as Record<string, unknown> : {};
       const declarations = Array.isArray(record?.roles) ? record.roles : [];
       const key = separator < 0 ? '' : role.name.slice(separator + 1);
       const declaration = declarations.find((candidate): candidate is Record<string, unknown> =>
@@ -822,7 +828,8 @@ export class PermissionManager {
       return {
         name: role.name, description: declaration ? translated.get(String(declaration.descriptionKey)) ?? role.description : role.description,
         builtIn: role.builtIn,
-        label: declaration ? translated.get(String(declaration.labelKey)) ?? humanize(key) : humanize(role.name),
+        label: declaration ? translated.get(String(declaration.labelKey)) ?? String(defaults[String(declaration.labelKey)] ?? humanize(key)) : humanize(role.name),
+        administrator: role.name === 'scope_admin' || (pluginId === 'official.community-admin' && (key === 'group-admin' || key === 'community-admin')),
         ...(declaration ? { ownerPluginId: pluginId,
           ownerPluginName: typeof record?.name === 'string' ? record.name : pluginId,
           labelKey: String(declaration.labelKey), descriptionKey: String(declaration.descriptionKey) } : {}),

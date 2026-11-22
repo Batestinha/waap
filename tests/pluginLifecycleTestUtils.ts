@@ -310,6 +310,12 @@ export function createPluginDb(): TestPluginDb {
       create: vi.fn(async ({ data }: { data: Record<string, any> }) => {
         const row = { id: `role-${state.roles.length + 1}`, ...data }; state.roles.push(row); return row;
       }),
+      upsert: vi.fn(async ({ where, create, update }: { where: { name: string }; create: Record<string, any>; update: Record<string, any> }) => {
+        const row = state.roles.find((candidate) => candidate.name === where.name);
+        if (row) { Object.assign(row, update); return row; }
+        const next = { id: `role-${state.roles.length + 1}`, ...create };
+        state.roles.push(next); return next;
+      }),
       update: vi.fn(async ({ where, data }: { where: { id: string }; data: Record<string, any> }) => {
         const row = state.roles.find((candidate) => candidate.id === where.id)!; Object.assign(row, data); return row;
       }),
@@ -322,6 +328,13 @@ export function createPluginDb(): TestPluginDb {
       })
     },
     rolePermission: {
+      upsert: vi.fn(async ({ where, create, update }: { where: { roleId_permissionId: { roleId: string; permissionId: string } }; create: Record<string, any>; update: Record<string, any> }) => {
+        const key = where.roleId_permissionId;
+        const row = state.rolePermissions.find((candidate) => candidate.roleId === key.roleId && candidate.permissionId === key.permissionId);
+        if (row) { Object.assign(row, update); return row; }
+        const next = { id: `role-permission-${state.rolePermissions.length + 1}`, ...create };
+        state.rolePermissions.push(next); return next;
+      }),
       create: vi.fn(async ({ data }: { data: Record<string, any> }) => {
         const row = { id: `role-permission-${state.rolePermissions.length + 1}`, ...data };
         state.rolePermissions.push(row); return row;
@@ -336,9 +349,12 @@ export function createPluginDb(): TestPluginDb {
       })
     },
     roleAssignment: {
+      findMany: vi.fn(async ({ where }: { where: { roleId: string; revokedAt: null } }) =>
+        state.roleAssignments.filter((row) => row.roleId === where.roleId && row.revokedAt === null).map((row) => ({ id: row.id }))),
       count: vi.fn(async ({ where }: { where: { roleId: string; revokedAt: null } }) =>
         state.roleAssignments.filter((row) => row.roleId === where.roleId && row.revokedAt === null).length)
     },
+    identityAccessRecord: { updateMany: vi.fn(async () => ({ count: 0 })) },
     scope: {
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) => ({ id: where.id, parentScopeId: null }))
     }

@@ -49,10 +49,12 @@ describe('plugin package manifest', () => {
   });
 
   it('validates role ownership and unique role keys', () => {
-    const role = { key: 'group-admin', labelKey: 'role.group.label', descriptionKey: 'role.group.description', permissions: ['plugin.vendor.manage'] };
-    expect(() => pluginPackageManifestSchema.parse(packageManifest({ requiredPermissions: ['plugin.vendor.manage'], roles: [role] }))).not.toThrow();
-    expect(() => pluginPackageManifestSchema.parse(packageManifest({ roles: [role] }))).toThrow('Role permission must be declared');
-    expect(() => pluginPackageManifestSchema.parse(packageManifest({ requiredPermissions: ['plugin.vendor.manage'], roles: [role, role] }))).toThrow('Duplicate plugin role');
+    const role = { key: 'group-admin', labelKey: 'role.group.label', descriptionKey: 'role.group.description', permissions: ['vendor.plugin.manage'] };
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({ requiredPermissions: ['vendor.plugin.manage'], roles: [role] }))).not.toThrow();
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({ roles: [role] }))).toThrow('Role permission must be owned');
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({ requiredPermissions: ['vendor.plugin.manage'], roles: [role, role] }))).toThrow('Duplicate plugin role');
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({ requiredPermissions: ['permission.grant'], roles: [{ ...role, permissions: ['permission.grant'] }] }))).toThrow('Role permission must be owned');
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({ requiredPermissions: ['plugin.community-admin.moderate'], roles: [{ ...role, permissions: ['plugin.community-admin.moderate'] }] }))).toThrow('Role permission must be owned');
   });
 
   it('requires cancellation metadata and rejects reserved core commands', () => {

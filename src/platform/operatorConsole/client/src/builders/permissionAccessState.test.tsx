@@ -51,4 +51,13 @@ describe('effective permission member checkboxes', () => {
     ] });
     expect(rows.map(row => row.allowed)).toEqual([true, true, false]);
   });
+
+  it('shows a plugin role grant as inherited access to its own action', () => {
+    const action = 'plugin.community-admin.moderate';
+    const rows = permissionAccessRows({ ...input, action, allowScopeMembers: false, accounts: [
+      member('moderator', { rolePermissions: [{ action, effect: 'ALLOW', roleName: 'official.community-admin:group-admin' }] }),
+      member('other', { rolePermissions: [{ action: 'plugin.community-admin.send', effect: 'ALLOW' }] })
+    ] });
+    expect(rows.map((row) => [row.allowed, row.inherited, row.editable])).toEqual([[true, true, false], [false, false, true]]);
+  });
 });

@@ -8,11 +8,13 @@ describe('plugin manifest v0.2 validation', () => {
   });
 
   it('allows only a plugin’s own declared permissions in its roles', () => {
-    const role = { key: 'group-admin', labelKey: 'role.group.label', descriptionKey: 'role.group.description', permissions: ['plugin.test.manage'] };
-    const base = manifest({ requiredPermissions: ['plugin.test.manage'],
+    const role = { key: 'group-admin', labelKey: 'role.group.label', descriptionKey: 'role.group.description', permissions: ['test.plugin.manage'] };
+    const base = manifest({ requiredPermissions: ['test.plugin.manage'],
       defaultMessages: { 'role.group.label': 'Group Admin', 'role.group.description': 'Manage groups', 'test.plugin.description': 'Test' }, roles: [role] });
     expect(() => validatePluginManifest(base)).not.toThrow();
     expect(() => validatePluginManifest({ ...base, roles: [{ ...role, permissions: ['plugin.other.manage'] }] })).toThrow('undeclared');
+    expect(() => validatePluginManifest({ ...base, requiredPermissions: [...base.requiredPermissions, 'permission.grant'], roles: [{ ...role, permissions: ['permission.grant'] }] })).toThrow('undeclared');
+    expect(() => validatePluginManifest({ ...base, requiredPermissions: ['plugin.community-admin.moderate'], roles: [{ ...role, permissions: ['plugin.community-admin.moderate'] }] })).toThrow('undeclared');
     expect(() => validatePluginManifest({ ...base, roles: [role, role] })).toThrow('duplicate role key');
   });
 

@@ -7,7 +7,7 @@ import { createPluginPermissionHolders } from '../src/platform/governance/authz/
 const url = process.env.WABP_ARCHIVE_POSTGRES_TEST_DATABASE_URL;
 const database = url ? describe : describe.skip;
 const pluginId = 'test.moderation';
-const action = 'plugin.test-moderation.manage';
+const action = 'test.moderation.manage';
 const past = new Date('2020-01-01T00:00:00.000Z');
 const future = new Date('2099-01-01T00:00:00.000Z');
 
@@ -36,7 +36,7 @@ database('plugin permission holders with PostgreSQL', () => {
     const disabled = await db.scope.create({ data: { whatsAppAccountId: id, kind: 'STANDALONE_GROUP', name: 'Plugin off',
       pluginInstances: { create: { pluginId, enabled: false } } } });
     const permission = await db.permission.findUniqueOrThrow({ where: { action } });
-    const role = await db.role.create({ data: { name: `moderator-${id}`, description: 'test role',
+    const role = await db.role.create({ data: { name: `${pluginId}:group-admin-${id}`, description: 'Group Admin', builtIn: false,
       permissions: { create: { permissionId: permission.id, effect: 'ALLOW' } } } });
     const emptyRole = await db.role.create({ data: { name: `member-${id}`, description: 'no grants' } });
 

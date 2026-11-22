@@ -39,6 +39,25 @@ function harness() {
 }
 
 describe('host-owned editable bot messages', () => {
+  it('refreshes untouched pre-baseline core wording on the first upgrade', async () => {
+    const h = harness();
+    const prior = { en: { 'flow.choiceLocked': '{voter} locked choice: {choices}.' } };
+    const next = { en: { 'flow.choiceLocked': '{voter} chose {choices}.' } };
+    await h.db.runtimeSetting.create({ data: { whatsAppAccountId: 'account-a', key: messageCatalogSettingKey('core'),
+      valueJson: { scopeId: null, messages: seedMessageCatalog('core', prior) } } });
+    await h.service.initialize('core', next);
+    expect((await h.service.read('core', next)).messages.catalogs.en!['core.flow.choiceLocked']).toBe('{voter} chose {choices}.');
+    expect(h.rows.some((row) => row.key === sourceMessageCatalogSettingKey('core'))).toBe(true);
+  });
+  it('keeps an operator edit when no prior source baseline exists', async () => {
+    const h = harness();
+    const next = { en: { 'flow.choiceLocked': '{voter} chose {choices}.' } };
+    const saved = seedMessageCatalog('core', { en: { 'flow.choiceLocked': 'Our choice: {choices}.' } });
+    await h.db.runtimeSetting.create({ data: { whatsAppAccountId: 'account-a', key: messageCatalogSettingKey('core'),
+      valueJson: { scopeId: null, messages: saved } } });
+    await h.service.initialize('core', next);
+    expect((await h.service.read('core', next)).messages.catalogs.en!['core.flow.choiceLocked']).toBe('Our choice: {choices}.');
+  });
   it('refreshes source wording while keeping operator-edited text', () => {
     const saved = seedMessageCatalog('example.plugin', seeds);
     saved.catalogs.en!['example.plugin.reply'] = 'Our {name}';

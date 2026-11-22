@@ -16,7 +16,7 @@ describe('PluginEventDispatcher', () => {
   it('binds host poll capabilities to runtime hook and job contexts', async () => {
     const publish = vi.fn().mockResolvedValue({ messageId: 'poll-1' });
     const fixture = plugin('fixture.polls', ['message'], { onMessage: vi.fn() });
-    const dispatcher = dispatcherFor({ plugins: [fixture], manager: managerMock({ enabled: { 'fixture.polls': true }),
+    const dispatcher = dispatcherFor({ plugins: [fixture], manager: managerMock({ enabled: { 'fixture.polls': true } }),
       actionExecutor: actionExecutorMock(), hostPollsFor: () => ({
         polls: { publish, reconcile: vi.fn() },
         privatePolls: { publish: vi.fn(), reconcile: vi.fn(), release: vi.fn() }

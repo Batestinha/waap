@@ -1,4 +1,5 @@
 import { pluginConsoleOperationDeclarationSchema, validatePluginConsoleOperations } from '../../../../packages/plugin-sdk/src/console-operations';
+import { pluginOwnsRolePermission } from '../../../../packages/plugin-sdk/src/manifest';
 import { pluginConfigurationMetadataSchema, validatePluginConfigurationMetadata } from '../../../../packages/plugin-sdk/src/configuration';
 import { scopeClockMetadataSchema } from '../../governance/scopes/scopeClock';
 import { constants as fsConstants } from 'node:fs';
@@ -311,7 +312,7 @@ export const pluginPackageManifestSchema = z.object({
     if (roleKeys.has(role.key)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['roles', index, 'key'], message: 'Duplicate plugin role' });
     roleKeys.add(role.key);
     for (const permission of role.permissions) {
-      if (!manifest.requiredPermissions.includes(permission)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['roles', index, 'permissions'], message: 'Role permission must be declared by its plugin' });
+      if (!manifest.requiredPermissions.includes(permission) || !pluginOwnsRolePermission(manifest.pluginId, permission)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['roles', index, 'permissions'], message: 'Role permission must be owned and declared by its plugin' });
     }
     if (new Set(role.permissions).size !== role.permissions.length) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['roles', index, 'permissions'], message: 'Duplicate role permission' });
   }

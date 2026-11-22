@@ -134,9 +134,8 @@ function AccessOverview(props: { data: Record<string, unknown>; subowners: unkno
       </Section>
       <Section title="Who administers this scope" description="People holding an administrator role in each shared setting.">
         {props.scopes.map((scope) => {
-          const holders = assignments.filter((row) => row.scopeId === scope.value && isAdminRole(stringValue(row.roleName), props.roleMetadata));
           return <EntityRow key={scope.value} leading={<RowIcon><ShieldCheck size={16} /></RowIcon>} title={scope.label}
-            subtitle={holders.length ? holders.map((row) => `${stringValue(row.principalDisplayName, stringValue(row.principalWid, 'Person'))} · ${roleLabel(stringValue(row.roleName), props.roleMetadata)}`).join(', ') : 'No assigned administrators'} />;
+            subtitle={scopeAdministratorSummary(scope.value, assignments, props.roleMetadata)} />;
         })}
       </Section>
       {props.subownerChanges.length ? <Section title="Recent subowner changes">
@@ -340,11 +339,11 @@ function roleNames(data: Record<string, unknown>, inventory: JsonRecord): string
   return uniqueStrings([...asArray(inventory.roles).map(String), ...asArray(data.roles).map((role) => stringValue(asRecord(role).name)).filter(Boolean)]);
 }
 
-function roleLabel(name: string, metadata: Map<string, JsonRecord>): string {
+export function roleLabel(name: string, metadata: Map<string, JsonRecord>): string {
   return stringValue(metadata.get(name)?.label, name);
 }
 
-function roleSelectOptions(roles: string[], metadata: Map<string, JsonRecord>): Array<{ label: string; options: Array<{ value: string; label: string }> }> {
+export function roleSelectOptions(roles: string[], metadata: Map<string, JsonRecord>): Array<{ label: string; options: Array<{ value: string; label: string }> }> {
   const groups = new Map<string, Array<{ value: string; label: string }>>();
   for (const role of roles) {
     const owner = stringValue(metadata.get(role)?.ownerPluginName, 'Built-in roles');
@@ -353,8 +352,13 @@ function roleSelectOptions(roles: string[], metadata: Map<string, JsonRecord>): 
   return [...groups.entries()].map(([label, options]) => ({ label, options }));
 }
 
-function isAdminRole(name: string, metadata: Map<string, JsonRecord>): boolean {
-  return name === 'scope_admin' || stringValue(metadata.get(name)?.ownerPluginId) === 'official.community-admin';
+export function isAdminRole(name: string, metadata: Map<string, JsonRecord>): boolean {
+  return metadata.get(name)?.administrator === true;
+}
+
+export function scopeAdministratorSummary(scopeId: string, assignments: JsonRecord[], metadata: Map<string, JsonRecord>): string {
+  const holders = assignments.filter((row) => row.scopeId === scopeId && isAdminRole(stringValue(row.roleName), metadata));
+  return holders.length ? holders.map((row) => `${stringValue(row.principalDisplayName, stringValue(row.principalWid, 'Person'))} · ${roleLabel(stringValue(row.roleName), metadata)}`).join(', ') : 'No assigned administrators';
 }
 
 function permissionOptionsFor(data: Record<string, unknown>): Array<{ label: string; options: Array<{ value: string; label: string }> }> {

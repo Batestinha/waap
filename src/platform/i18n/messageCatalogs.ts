@@ -61,6 +61,12 @@ export function refreshUntouchedMessageCatalog(namespace: string, previous: Mess
   return configuredMessagesSchema.parse({ ...saved, catalogs });
 }
 
+/** Prior shipped core source for the first source-baseline migration. */
+function preBaselineSeeds(namespace: string, incoming: MessageCatalogSeeds): MessageCatalogSeeds | undefined {
+  if (namespace !== 'core') return undefined;
+  return { ...incoming, en: { ...incoming.en, 'flow.choiceLocked': '{voter} locked choice: {choices}.' } };
+}
+
 export function messageTextDefinitions(namespace: string, catalog: MessageCatalog): PluginTextDefinition[] {
   const humanize = (text: string) => text.replace(/([a-z])([A-Z])/gu, '$1 $2').replace(/[_-]/gu, ' ').replace(/^./u, char => char.toUpperCase());
   return Object.entries(namespacedCatalog(namespace, catalog)).map(([key, text], order) => {
@@ -101,7 +107,8 @@ export class MessageCatalogService {
       const previousSeeds = sourceRow ? z.record(z.record(z.string())).parse(sourceRow.valueJson) : undefined;
       const row = await this.db.runtimeSetting.findUnique({ where: { whatsAppAccountId_key: { whatsAppAccountId: this.whatsAppAccountId, key: messageCatalogSettingKey(namespace, scopeId) } } });
       const saved = row ? savedMessageCatalogSchema.parse(row.valueJson).messages : undefined;
-      const refreshed = saved && previousSeeds ? refreshUntouchedMessageCatalog(namespace, previousSeeds, effectiveSeeds, saved) : saved;
+      const previousSource = previousSeeds ?? (saved ? preBaselineSeeds(namespace, effectiveSeeds) : undefined);
+      const refreshed = saved && previousSource ? refreshUntouchedMessageCatalog(namespace, previousSource, effectiveSeeds, saved) : saved;
       const messages = seedMessageCatalog(namespace, effectiveSeeds, refreshed);
       const valueJson = savedMessageCatalogSchema.parse({ scopeId: scopeId ?? null, messages }) as unknown as Prisma.InputJsonObject;
       const messagesCurrent = row && isDeepStrictEqual(row.valueJson, valueJson);
