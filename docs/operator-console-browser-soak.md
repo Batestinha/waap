@@ -92,9 +92,12 @@ the Platform runner's `monitor-run --profile wabp-monitor` with the approved
 Playwright 1.63.0 browser image and matching `playwright-core` package. Mount
 the probe and its dependency read-only, the runner's `{machine-credentials}`
 directory read-only at `/run/machine-credentials`, and a fresh private output
-directory at `/out`. Run the browser in the host's guarded light work lane
-with a disposable browser home. The runner validates the selected machine grant
-before supplying its credential directory.
+directory at `/out`. Mount `/run/private` as a private tmpfs and run
+`/bin/sh /probe/operator-console-machine-browser-entry.sh` in the host's light
+work lane after pressure admission. The entry point copies only the WABP reader
+credential into the tmpfs and starts Chromium as the unprivileged `pwuser`.
+The runner validates the selected machine grant before supplying its credential
+directory. Removing the container discards the credential copy and browser home.
 
 The probe completes the regular tenant sign-in and TOTP challenge. It checks
 the restricted session, one denied read and one denied unregistered action,

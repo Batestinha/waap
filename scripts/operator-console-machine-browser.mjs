@@ -33,7 +33,7 @@ function checkLoginOrigin(page) {
 }
 
 async function signIn(page) {
-  const credential = JSON.parse(await readFile('/run/machine-credentials/wabp_monitor.json', 'utf8'));
+  const credential = JSON.parse(await readFile('/run/private/credentials/wabp_monitor.json', 'utf8'));
   assert.equal(credential.issuer, issuer);
   assert.match(credential.username, /^rockdev-e2e-[a-f0-9]{8}-wabp-monitor$/);
   await page.goto(consoleOrigin + '/api/v1/auth/login?returnTo=%2Fbot%2Faccess&locale=en', { waitUntil: 'domcontentloaded' });
@@ -98,8 +98,11 @@ try {
   const context = await browser.newContext({ locale: 'en-GB', serviceWorkers: 'block' });
   context.setDefaultTimeout(30000);
   await context.route('**/*', route => {
-    const origin = new URL(route.request().url()).origin;
-    return origin === consoleOrigin || origin === identityOrigin ? route.continue() : route.abort();
+    const url = new URL(route.request().url());
+    const realm = url.origin === identityOrigin && (
+      url.pathname.startsWith('/realms/topomare/') || url.pathname.startsWith('/resources/')
+    );
+    return url.origin === consoleOrigin || realm ? route.continue() : route.abort();
   });
   const page = await context.newPage();
   phase = 'dedicated machine sign-in';
