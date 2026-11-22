@@ -172,17 +172,17 @@ describe('operator console container runtime catalog', () => {
     const db = fakeDb({
       scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
       pluginInstances: [{
-        pluginId: 'official.doas',
+        pluginId: 'official.nl-assistant',
         scopeId: 'scope-1',
         enabled: true,
-        configJson: { enabled: true, fanout: { maxTargets: 8 } },
+        configJson: { enabled: true, maxWorkflowTurns: 8 },
         updatedAt: new Date('2026-06-16T11:00:00Z')
       }]
     });
     const { service } = fixture({ db });
 
-    const current = await service.controlValue('plugin.official.doas.enabled', { ...SELECTED_RUNTIME, scopeId: 'scope-1' });
-    const updated = await service.patchControl('plugin.official.doas.fanout.maxTargets', {
+    const current = await service.controlValue('plugin.official.nl-assistant.enabled', { ...SELECTED_RUNTIME, scopeId: 'scope-1' });
+    const updated = await service.patchControl('plugin.official.nl-assistant.maxWorkflowTurns', {
       ...SELECTED_RUNTIME,
       scopeId: 'scope-1',
       value: 25
@@ -651,7 +651,7 @@ describe('operator console container runtime catalog', () => {
   it('requires a scopeId when patching plugin scope config controls', async () => {
     const { service } = fixture();
 
-    await expect(service.patchControl('plugin.official.doas.enabled', { ...SELECTED_RUNTIME, value: true })).rejects.toThrow('requires scopeId');
+    await expect(service.patchControl('plugin.official.nl-assistant.enabled', { ...SELECTED_RUNTIME, value: true })).rejects.toThrow('requires scopeId');
   });
 
   it('patches chatArchive.policy fields in RuntimeSetting', async () => {
@@ -2795,11 +2795,11 @@ function fakeDb(seed: {
     })),
     pluginInstallations: (seed.pluginInstallations ?? []).map((installation) => ({
       id: `installation-${installation.pluginId}`,
-      ...(installation.pluginId === 'official.doas' ? {} : officialPluginInstallation(installation.pluginId)),
+      ...(installation.pluginId === 'official.nl-assistant' ? {} : officialPluginInstallation(installation.pluginId)),
       ...installation,
       version: String(installation.packageManifestJson.version ?? '0.1.0'),
       status: installation.status ?? 'INSTALLED',
-      sourceKind: installation.pluginId === 'official.doas' ? 'BUNDLED' : 'ARCHIVE',
+      sourceKind: installation.pluginId === 'official.nl-assistant' ? 'BUNDLED' : 'ARCHIVE',
       trustLevel: 'OFFICIAL',
       compatibilityJson: { coreApiRange: String(installation.packageManifestJson.coreApiRange ?? '*'), compatible: true },
       dependencyJson: Array.isArray(installation.packageManifestJson.dependencies)

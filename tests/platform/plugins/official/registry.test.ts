@@ -23,7 +23,6 @@ const officialPluginIds = [
   'official.send-group-history',
   'official.community-permanent-member-tag',
   'official.community-subgroups',
-  'official.doas',
   'official.community-events',
   'official.geocoder',
   'official.piwigo-gallery',
@@ -34,7 +33,6 @@ const officialPluginIds = [
 ];
 
 const bundledOfficialPluginIds = [
-  'official.doas',
   'official.nl-assistant'
 ];
 
@@ -158,15 +156,7 @@ describe('official plugin registry', () => {
     expect(ptAskAssistantHelp).not.toContain('nome exato');
     expect(ptAskAssistantHelp).not.toContain('Comunidade de Escalada:');
 
-    const doas = OFFICIAL_PLUGINS.find((plugin) => plugin.manifest.pluginId === 'official.doas')!.manifest;
-    expect(doas.help?.topics?.map((topic) => topic.topicId)).toEqual([
-      'messages',
-      'members',
-      'settings',
-      'invites',
-      'communities',
-      'lifecycle'
-    ]);
+    expect(BUNDLED_OFFICIAL_PLUGINS.some(plugin => plugin.manifest.pluginId === 'official.doas')).toBe(false);
   });
 
   it('rejects official plugins with incomplete language catalogs', () => {

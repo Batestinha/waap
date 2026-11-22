@@ -135,7 +135,7 @@ describe('PluginStoreService', () => {
     const response = await service.getStore();
 
     expect(response.plugins.map((plugin) => plugin.pluginId)).toEqual(expect.arrayContaining([
-      'official.doas',
+      'official.nl-assistant',
       'official.address-book-sync',
       'official.community-permanent-member-tag',
       'official.geocoder',
@@ -199,7 +199,7 @@ describe('PluginStoreService', () => {
     // A plugin that isn't installed shows what its registry entry republishes.
     expect(plugins.get('vendor.listed')).toMatchObject({ installed: false, name: 'Registry Plugin',
       author: { name: 'Registry Author', url: 'https://registry.example.test/author' } });
-    expect(plugins.get('official.doas')).toMatchObject({ name: 'Do As', author: { name: 'Batestinha', url: 'https://github.com/Batestinha' } });
+    expect(plugins.get('official.nl-assistant')).toMatchObject({ name: 'Natural Language Assistant', author: { name: 'Batestinha', url: 'https://github.com/Batestinha' } });
   });
 
   it('adds, checks, disables, and deletes DB registry sources', async () => {
@@ -227,14 +227,26 @@ describe('PluginStoreService', () => {
     expect(registrySources(store)).toHaveLength(0);
   });
 
+  it('shows the replacement by name and refuses a new superseded installation', async () => {
+    const store = createPluginDb();
+    addPluginStoreDbModels(store);
+    const current = registryIndex('vendor.current');
+    const retired = { ...registryIndex('vendor.retired').plugins[0]!, supersededBy: 'vendor.current' };
+    const file = registryFile({ ...current, plugins: [...current.plugins, retired] });
+    const service = new PluginStoreService(store.db, config({ PLUGIN_DISABLE_OFFICIAL_REGISTRY: true, PLUGIN_REGISTRY_INDEX_PATHS: [file] }));
+    const old = (await service.getStore()).plugins.find(row => row.pluginId === 'vendor.retired');
+    expect(old).toMatchObject({ supersededBy:'vendor.current', replacementName:'Registry Plugin' });
+    await expect(service.install('vendor.retired',OPERATOR_IDENTITY_ID)).rejects.toThrow('replaced by vendor.current');
+  });
+
   it('treats bundled plugin installs as idempotent after definition sync', async () => {
     const store = createPluginDb();
     addPluginStoreDbModels(store);
     const service = new PluginStoreService(store.db, config());
 
-    await expect(service.install('official.doas', OPERATOR_IDENTITY_ID, '0.4.0')).resolves.toMatchObject({
-      pluginId: 'official.doas',
-      version: '0.4.0',
+    await expect(service.install('official.nl-assistant', OPERATOR_IDENTITY_ID, '0.2.0')).resolves.toMatchObject({
+      pluginId: 'official.nl-assistant',
+      version: '0.2.0',
       status: 'INSTALLED',
       trustLevel: 'OFFICIAL',
       sourceKind: 'BUNDLED'
