@@ -9,7 +9,7 @@ import { managerId } from '../platform/pluginRuntime/manager/workspacePluginCuto
 const absolute = z.string().min(1).refine(file => path.isAbsolute(file), 'Expected an absolute path');
 const releaseSchema = z.object({
   installDir: absolute,
-  packages: z.array(z.object({ uri: z.string().min(1), checksumSha256: z.string().regex(/^[a-f0-9]{64}$/) }).strict()).length(4),
+  packages: z.array(z.object({ uri: z.string().min(1), checksumSha256: z.string().regex(/^[a-f0-9]{64}$/) }).strict()).min(4).max(5),
   accounts: z.array(z.object({ accountId: z.string().min(1), mediaRoot: absolute, pluginDatabaseDir: absolute,
     archiveScopeIds: z.array(z.string().min(1)),
     standaloneEndpoint: z.object({ baseUrl: z.string().url(), issuer: z.string().url(), audience: z.string().min(1),

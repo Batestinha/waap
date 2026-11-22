@@ -25,6 +25,13 @@ describe.skipIf(!database || !archives)('Workspace cutover with immutable packag
         packages.push(await prepare.prepare({ source: { kind: 'archive', uri,
           checksumSha256: createHash('sha256').update(await readFile(uri)).digest('hex') }, trustLevel: 'VERIFIED' }));
       }
+      const eventsUri = path.join(archives!, 'official.community-events-0.23.0.tgz');
+      const events = await prepare.prepare({ source: { kind: 'archive', uri: eventsUri,
+        checksumSha256: createHash('sha256').update(await readFile(eventsUri)).digest('hex') }, trustLevel: 'VERIFIED' });
+      packages.push(events);
+      await db.pluginInstallation.create({ data: { pluginId: 'official.community-events', version: '0.22.3',
+        sourceKind: 'ARCHIVE', trustLevel: 'VERIFIED', manifestJson: {}, packageManifestJson: { databases: JSON.parse(JSON.stringify(events.packageManifest.databases)) },
+        dataVersion: events.packageManifest.dataVersion!, compatibilityJson: {}, dependencyJson: [] } });
       await db.whatsAppAccount.create({ data: { id: accountId } });
       const grants = ['gallery.media.upload.v1', 'calendar.feed.replace.v1', 'account.registration.v1'];
       for (const id of [scopeId, excludedScope]) {
@@ -52,7 +59,7 @@ describe.skipIf(!database || !archives)('Workspace cutover with immutable packag
       const receipt = await activateWorkspaceSplit(db, accounts, packages);
       expect(await activateWorkspaceSplit(db, accounts, packages)).toBe(receipt);
       expect((await db.pluginInstallation.findMany({ where: { status: 'INSTALLED' } })).map(x => x.pluginId).sort())
-        .toEqual([managerId, calendarId, piwigoId, archiveId].sort());
+        .toEqual([managerId, calendarId, piwigoId, archiveId, 'official.community-events'].sort());
       expect((await db.pluginDataRecord.findUniqueOrThrow({ where: { id: before.id } }))).toMatchObject({ pluginId: managerId, valueJson: prompt });
       expect((await db.pluginInstance.findUniqueOrThrow({ where: { id: historical.id } }))).toMatchObject({ enabled: true, configJson: { uploadsEnabled: true } });
       expect(await db.pluginInstance.count({ where: { scopeId: excludedScope, pluginId: archiveId, enabled: true } })).toBe(0);

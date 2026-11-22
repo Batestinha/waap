@@ -13,6 +13,7 @@ import { archiveId, calendarId, connectorId, managerId, moveWorkspaceStagedMedia
 import { validateWorkspaceOwners, workspaceCapabilitySchema } from '../../../../packages/plugin-sdk/src/workspace-capabilities';
 
 const releaseIds = [managerId, calendarId, piwigoId, archiveId];
+const eventsId = 'official.community-events';
 const receiptAction = 'plugin.workspace-split.activate';
 const asJson = (value: unknown): Prisma.InputJsonValue => JSON.parse(JSON.stringify(value));
 const object = (value: unknown): Record<string, unknown> => z.record(z.unknown()).parse(value);
@@ -84,7 +85,8 @@ export function mapStandaloneGallery(config: Record<string, unknown>, target: St
 export async function activateWorkspaceSplit(db: PrismaClient, accounts: WorkspaceCutoverAccount[], packages: PreparedPluginPackage[],
   standalone?: { verifyEndpoint(account: WorkspaceCutoverAccount): Promise<StandaloneGalleryTarget> }) {
   const ids = packages.map(p => p.packageManifest.pluginId);
-  if (!isDeepStrictEqual([...ids].sort(), [...releaseIds].sort())) throw new Error('The cutover needs the four app-owned releases.');
+  const targets = ids.includes(eventsId) ? [...releaseIds, eventsId] : releaseIds;
+  if (!isDeepStrictEqual([...ids].sort(), [...targets].sort())) throw new Error('The cutover needs the four app-owned releases and optionally the matching Community Events update.');
   const loader = new PluginRuntimeLoader({ db, policy: { allowLocalDev: false, allowUnverifiedLoad: false } });
   const manifests: import('../manifest').PluginManifest[] = [];
   for (const p of packages) {
@@ -98,14 +100,14 @@ export async function activateWorkspaceSplit(db: PrismaClient, accounts: Workspa
   const receiptId = await db.$transaction(async tx => {
     await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(6114027, 1)`;
     await requireStopped(tx);
-    const others = await tx.pluginInstallation.findMany({ where: { status: 'INSTALLED', pluginId: { notIn: [connectorId, ...releaseIds] } } });
+    const others = await tx.pluginInstallation.findMany({ where: { status: 'INSTALLED', pluginId: { notIn: [connectorId, ...targets] } } });
     validateWorkspaceOwners([...manifests, ...others.map(row => {
       const m = object(row.manifestJson);
       return { pluginId: row.pluginId, commands: z.array(z.string()).parse(m.commands ?? []),
         workspaceCapabilities: z.array(workspaceCapabilitySchema).optional().parse(m.workspaceCapabilities) };
     })]);
-    const previous = await tx.pluginInstallation.findMany({ where: { pluginId: { in: [connectorId, ...releaseIds] }, status: 'INSTALLED' } });
-    if (await tx.pluginInstallation.findFirst({ where: { pluginId: { in: [connectorId, ...releaseIds] }, status: 'REMOVING' } })) {
+    const previous = await tx.pluginInstallation.findMany({ where: { pluginId: { in: [connectorId, ...targets] }, status: 'INSTALLED' } });
+    if (await tx.pluginInstallation.findFirst({ where: { pluginId: { in: [connectorId, ...targets] }, status: 'REMOVING' } })) {
       throw new Error('Complete the pending plugin removal before changing Workspace ownership.');
     }
     const old = previous.find(row => row.pluginId === connectorId);
@@ -118,8 +120,16 @@ export async function activateWorkspaceSplit(db: PrismaClient, accounts: Workspa
       throw new Error('The installed Workspace packages have no matching activation receipt.');
     }
     const legacyPiwigo = previous.find(row => row.pluginId === piwigoId);
-    if ((!old && !legacyPiwigo) || previous.some(row => ![connectorId, piwigoId].includes(row.pluginId)) ||
+    if ((!old && !legacyPiwigo) || previous.some(row => ![connectorId, piwigoId, eventsId].includes(row.pluginId)) ||
       new Set(previous.map(row => row.pluginId)).size !== previous.length) throw new Error('Expected a single active installation per legacy owner.');
+    const events = packages.find(p => p.packageManifest.pluginId === eventsId);
+    if (events) {
+      const prior = previous.find(p => p.pluginId === eventsId);
+      if (!prior || prior.dataVersion !== events.packageManifest.dataVersion ||
+          !isDeepStrictEqual(object(prior.packageManifestJson).databases, events.packageManifest.databases)) {
+        throw new Error('The included Community Events update must preserve the installed event database and data version.');
+      }
+    }
     const scopes = await tx.pluginInstance.findMany({ where: { pluginId: { in: [connectorId, piwigoId] } },
       include: { scope: { select: { whatsAppAccountId: true, kind: true } } } });
     const identities = await tx.pluginIdentityConfig.findMany({ where: { pluginId: connectorId } });
@@ -132,7 +142,7 @@ export async function activateWorkspaceSplit(db: PrismaClient, accounts: Workspa
     const createdInstances: string[] = [];
     const standaloneManagerInstances: string[] = [];
     const oldSettings = scopes.map(row => ({ id: row.id, config: row.configJson, enabled: row.enabled }));
-    const targets = new Map<string, StandaloneGalleryTarget>();
+    const endpoints = new Map<string, StandaloneGalleryTarget>();
     const standaloneSettings = new Map<string, Record<string, unknown>>();
     const galleryIdentities = legacyPiwigo ? await tx.pluginIdentityConfig.findMany({ where: { pluginId: piwigoId } }) : [];
     const galleryOverrides: Array<{ accountId: string; scopeId: string; identityId: string; mapped: ReturnType<typeof mapStandaloneGallery> }> = [];
@@ -154,7 +164,7 @@ export async function activateWorkspaceSplit(db: PrismaClient, accounts: Workspa
         if (!rows.length && !present) continue;
         if (present || rows.some(s => s.enabled)) verifyStandaloneGalleryDrain(databasePath);
         const target = await standalone.verifyEndpoint(account);
-        targets.set(account.accountId, target);
+        endpoints.set(account.accountId, target);
         // Read effective settings inside the same transaction as the ownership change.
         const resolver = new PluginManager(tx as PrismaClient, [loaded.plugin.manifest], undefined, { whatsAppAccountId: account.accountId });
         for (const row of rows) standaloneSettings.set(row.id, (await resolver.resolveConfig(piwigoId, row.scopeId)).config);
@@ -186,7 +196,7 @@ export async function activateWorkspaceSplit(db: PrismaClient, accounts: Workspa
       }
     }
     for (const row of scopes.filter(row => row.pluginId === piwigoId && legacyPiwigo)) {
-      const mapped = mapStandaloneGallery(standaloneSettings.get(row.id)!, targets.get(row.scope.whatsAppAccountId)!);
+      const mapped = mapStandaloneGallery(standaloneSettings.get(row.id)!, endpoints.get(row.scope.whatsAppAccountId)!);
       if (!scopes.some(s => s.pluginId === connectorId && s.scopeId === row.scopeId) && row.enabled) {
         const manager = await tx.pluginInstance.create({ data: { pluginId: managerId, scopeId: row.scopeId,
           enabled: true, configJson: { enabled: true, websiteAccountAccess: false } } });
@@ -216,7 +226,7 @@ export async function activateWorkspaceSplit(db: PrismaClient, accounts: Workspa
     for (const p of packages) stagedIds.push((await tx.pluginInstallation.create({ data: packageData(p, manifests.find(m => m.pluginId === p.packageManifest.pluginId)!.defaultMessages) })).id);
     for (const root of roots) await moveWorkspaceStagedMedia(root, false, true);
     const receipt = await tx.auditLog.create({ data: { action: receiptAction, metadataJson: asJson({
-      previous: previous.map(row => row.id), stagedIds, oldSettings, createdInstances, standaloneManagerInstances, addedGalleryOverrides, identities: [...identities, ...galleryIdentities].map(row => ({ id: row.id, config: row.configJson })),
+      targetIds: targets, previous: previous.map(row => row.id), stagedIds, oldSettings, createdInstances, standaloneManagerInstances, addedGalleryOverrides, identities: [...identities, ...galleryIdentities].map(row => ({ id: row.id, config: row.configJson })),
       roots
     }) } });
     return receipt.id;
@@ -231,10 +241,10 @@ export async function rollbackWorkspaceSplit(db: PrismaClient, receiptId: string
     await requireStopped(tx);
     const receipt = await tx.auditLog.findUniqueOrThrow({ where: { id: receiptId } });
     if (receipt.action !== receiptAction) throw new Error('Expected an Integration Manager activation receipt.');
-    const snapshot = z.object({ previous: z.array(z.string()), stagedIds: z.array(z.string()), roots: z.array(z.string()),
+    const snapshot = z.object({ targetIds: z.array(z.string()).default(releaseIds), previous: z.array(z.string()), stagedIds: z.array(z.string()), roots: z.array(z.string()),
       createdInstances: z.array(z.string()), standaloneManagerInstances: z.array(z.string()), addedGalleryOverrides: z.array(z.string()), oldSettings: z.array(z.object({ id: z.string(), enabled: z.boolean(), config: z.record(z.unknown()) })),
       identities: z.array(z.object({ id: z.string(), config: z.record(z.unknown()) })) }).parse(receipt.metadataJson);
-    const active = await tx.pluginInstallation.findMany({ where: { status: 'INSTALLED', pluginId: { in: [connectorId, ...releaseIds] } }, select: { id: true } });
+    const active = await tx.pluginInstallation.findMany({ where: { status: 'INSTALLED', pluginId: { in: [connectorId, ...snapshot.targetIds] } }, select: { id: true } });
     if (isDeepStrictEqual(active.map(row => row.id).sort(), [...snapshot.previous].sort())) {
       const rolledBack = await tx.auditLog.findFirst({ where: { action: 'plugin.workspace-split.rollback',
         metadataJson: { path: ['receiptId'], equals: receiptId } }, select: { id: true } });
