@@ -104,7 +104,7 @@ export interface PrivateProbeParticipantAddResult {
 }
 
 export interface PrivateProbeHistoryBundleCheckResult {
-  enabled: boolean;
+  enabled: boolean | null;
 }
 
 export interface PrivateProbeQuoteInspectResult {
@@ -1723,7 +1723,8 @@ export async function runPrivateProbeInPage(
       throw new Error('WhatsApp group-history sender gating modules are unavailable.');
     }
     const groupWid = widFactory.asGroupWidOrThrow(widFactory.createWid(groupId));
-    return { enabled: gating.isGroupHistorySenderEnabled(groupWid) === true };
+    const enabled: unknown = gating.isGroupHistorySenderEnabled(groupWid);
+    return { enabled: typeof enabled === 'boolean' ? enabled : null };
   }
 
   async function inspectGroupHistoryBundles(input: unknown): Promise<ChatHistoryBundleInspectResult> {

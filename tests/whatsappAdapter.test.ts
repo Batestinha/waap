@@ -216,6 +216,57 @@ describe('WhatsappWebJsAdapter', () => {
       .rejects.toThrow(/did not return|unspecified server status/);
   });
 
+  it('retains only definitive history denials across idle stop and expires them', async () => {
+    vi.useFakeTimers();
+    const client = new FakeWhatsappClient();
+    fake.client = client;
+    const evaluate = vi.spyOn(client.pupPage!, 'evaluate')
+      .mockResolvedValueOnce({ ok: true, value: { enabled: false } })
+      .mockResolvedValueOnce({ ok: true, value: { enabled: null } })
+      .mockRejectedValueOnce(new Error('probe failed'));
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    try {
+      await adapter.start({});
+      await expect(adapter.canSendGroupHistoryBundle('disabled@g.us')).resolves.toBe(false);
+      await expect(adapter.canSendGroupHistoryBundle('unknown@g.us')).resolves.toBe(false);
+      await expect(adapter.canSendGroupHistoryBundle('error@g.us')).rejects.toThrow('probe failed');
+      await adapter.stop();
+      expect(adapter.groupHistoryWithoutWeb('disabled@g.us')).toBe(false);
+      expect(adapter.groupHistoryWithoutWeb('unknown@g.us')).toBeUndefined();
+      expect(adapter.groupHistoryWithoutWeb('error@g.us')).toBeUndefined();
+      expect(evaluate).toHaveBeenCalledTimes(3);
+      vi.setSystemTime(Date.now() + 10 * 60_000);
+      expect(adapter.groupHistoryWithoutWeb('disabled@g.us')).toBeUndefined();
+    } finally {
+      await adapter.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it('clears history denials when preparing an account link', async () => {
+    const client = new FakeWhatsappClient();
+    fake.client = client;
+    vi.spyOn(client.pupPage!, 'evaluate').mockResolvedValue({ ok: true, value: { enabled: false } });
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    await adapter.start({});
+    await adapter.canSendGroupHistoryBundle('group@g.us');
+    await adapter.stop();
+    expect(adapter.groupHistoryWithoutWeb('group@g.us')).toBe(false);
+    await adapter.prepareLink();
+    expect(adapter.groupHistoryWithoutWeb('group@g.us')).toBeUndefined();
+  });
+
+  it('retries destroying the same Web client after teardown fails', async () => {
+    const client = new FakeWhatsappClient();
+    fake.client = client;
+    const destroy = vi.spyOn(client, 'destroy').mockRejectedValueOnce(new Error('destroy failed'));
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    await adapter.start({});
+    await expect(adapter.stop()).rejects.toThrow('destroy failed');
+    await adapter.stop();
+    expect(destroy).toHaveBeenCalledTimes(2);
+  });
+
   it('returns a Web history-add result-row 429 and observes it for the platform governor', async () => {
     fake.client = new FakeWhatsappClient();
     fake.client.getChatByIdResult = {

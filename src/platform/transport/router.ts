@@ -1,4 +1,5 @@
 import type {
+  AddParticipantsWithHistoryResult,
   GroupControlReadOptions,
   NormalizedMessage,
   PollVoteReadback,
@@ -101,7 +102,12 @@ export type TransportProviderEventMode = 'full' | 'silent';
 
 export interface TransportProviderBinding {
   id: TransportProviderId;
-  adapter: TransportAdapter;
+  adapter: TransportAdapter & {
+    groupHistoryWithoutWeb?(
+      chatId: string,
+      participantWids?: string[]
+    ): false | AddParticipantsWithHistoryResult | undefined;
+  };
   capabilities: ReadonlySet<TransportMethodName>;
   label?: string | undefined;
   kind?: TransportProviderKind | undefined;
@@ -264,6 +270,8 @@ class TransportRouterCore {
   private readonly stoppingProviders = new Map<TransportProviderBinding, Promise<void>>();
   private readonly activeProviderInvocations = new Map<TransportProviderBinding, number>();
   private readonly lazyProviderIdleTimers = new Map<TransportProviderBinding, ReturnType<typeof setTimeout>>();
+  private readonly failedIdleStops = new Set<TransportProviderBinding>();
+  private shuttingDown = false;
   private readonly providerStartErrors = new Map<TransportProviderBinding, string>();
   private handlers: TransportEventHandlers = {};
 
@@ -285,6 +293,7 @@ class TransportRouterCore {
   }
 
   async start(handlers: TransportEventHandlers): Promise<void> {
+    this.shuttingDown = false;
     this.handlers = handlers;
     const started: TransportProviderBinding[] = [];
     try {
@@ -320,6 +329,7 @@ class TransportRouterCore {
   }
 
   async stop(): Promise<void> {
+    this.shuttingDown = true;
     this.clearAllLazyProviderIdleTimers();
     const failures: unknown[] = [];
     try {
@@ -336,6 +346,7 @@ class TransportRouterCore {
     ]);
     this.startedProviders = [];
     this.providerStartErrors.clear();
+    this.failedIdleStops.clear();
     this.handlers = {};
     failures.push(...results.flatMap((result) => result.status === 'rejected' ? [result.reason] : []));
     if (failures.length === 1) {
@@ -945,14 +956,10 @@ class TransportRouterCore {
   private async ensureProviderStarted(provider: TransportProviderBinding): Promise<void> {
     const stopping = this.stoppingProviders.get(provider);
     if (stopping) {
-      try {
-        await stopping;
-      } catch (error) {
-        if (this.startedProviders.includes(provider)) {
-          return;
-        }
-        throw error;
-      }
+      await stopping;
+    }
+    if (this.failedIdleStops.has(provider)) {
+      await this.stopProviderForRestart(provider);
     }
     if (!provider.capabilities.has('start') || this.startedProviders.includes(provider)) {
       return;
@@ -1008,10 +1015,11 @@ class TransportRouterCore {
       throw new TransportCapabilityError('stop', this.providers.map((entry) => entry.id));
     }
     this.startedProviders = this.startedProviders.filter((entry) => entry !== provider);
-    const stopped = provider.adapter.stop();
+    const stopped = Promise.resolve().then(() => provider.adapter.stop());
     this.stoppingProviders.set(provider, stopped);
     try {
       await stopped;
+      this.failedIdleStops.delete(provider);
     } catch (error) {
       if (!this.startedProviders.includes(provider)) {
         this.startedProviders = [...this.startedProviders, provider];
@@ -1067,13 +1075,24 @@ class TransportRouterCore {
     const canUseStartingProvider = STARTING_PROVIDER_SAFE_METHODS.has(methodName) &&
       this.startingProviders.has(provider);
     if (startsLazyProvider) {
-      this.clearLazyProviderIdleTimer(provider);
-      if (!canUseStartingProvider) {
-        await this.ensureProviderStarted(provider);
+      if (provider.id === 'web' && typeof args[0] === 'string' &&
+          (methodName === 'canSendGroupHistoryBundle' ||
+            (methodName === 'addParticipantsWithHistory' && Array.isArray(args[1])))) {
+        const cached = provider.adapter.groupHistoryWithoutWeb?.(
+          args[0],
+          methodName === 'addParticipantsWithHistory' ? args[1] as string[] : undefined
+        );
+        if (cached !== undefined) {
+          return cached as T;
+        }
       }
+      this.clearLazyProviderIdleTimer(provider);
       this.noteProviderInvocationStarted(provider);
     }
     try {
+      if (startsLazyProvider && !canUseStartingProvider) {
+        await this.ensureProviderStarted(provider);
+      }
       const resolvedArgs = await this.resolveIdentityAddressArguments(provider, methodName, args);
       try {
         return await Reflect.apply(method, provider.adapter, resolvedArgs) as T;
@@ -1175,7 +1194,9 @@ class TransportRouterCore {
 
   private scheduleLazyProviderIdleStop(provider: TransportProviderBinding): void {
     this.clearLazyProviderIdleTimer(provider);
-    if (this.lazyProviderIdleTimeoutMs <= 0 || !this.startedProviders.includes(provider)) {
+    if (this.shuttingDown || this.lazyProviderIdleTimeoutMs <= 0 ||
+        !provider.capabilities.has('stop') || !this.shouldStartLazily(provider, this.providers.indexOf(provider)) ||
+        !this.startedProviders.includes(provider)) {
       return;
     }
     if ((this.activeProviderInvocations.get(provider) ?? 0) > 0) {
@@ -1194,22 +1215,19 @@ class TransportRouterCore {
 
   private async stopIdleProvider(provider: TransportProviderBinding): Promise<void> {
     this.clearLazyProviderIdleTimer(provider);
+    if (this.shuttingDown || !this.shouldStartLazily(provider, this.providers.indexOf(provider))) {
+      return;
+    }
     if ((this.activeProviderInvocations.get(provider) ?? 0) > 0 || !this.startedProviders.includes(provider)) {
       this.scheduleLazyProviderIdleStop(provider);
       return;
     }
-    this.startedProviders = this.startedProviders.filter((entry) => entry !== provider);
-    const stopping = provider.adapter.stop();
-    this.stoppingProviders.set(provider, stopping);
     try {
-      await stopping;
+      await this.stopProviderForRestart(provider);
     } catch (error) {
-      if (!this.startedProviders.includes(provider)) {
-        this.startedProviders = [...this.startedProviders, provider];
-      }
+      this.failedIdleStops.add(provider);
+      this.scheduleLazyProviderIdleStop(provider);
       throw error;
-    } finally {
-      this.stoppingProviders.delete(provider);
     }
   }
 

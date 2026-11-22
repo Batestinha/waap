@@ -2652,6 +2652,107 @@ describe('createTransportRouter', () => {
     }
   });
 
+  it('skips Web startup for a known history denial or empty participant list without extending idle', async () => {
+    vi.useFakeTimers();
+    const primary = new RecordingTransport('primary@mock');
+    const web = Object.assign(new RecordingTransport('web@mock'), {
+      groupHistoryWithoutWeb: (chatId: string, participants?: string[]) => {
+        if (participants?.length === 0) return { chatId, participants: [] };
+        if (chatId !== 'disabled@g.us') return undefined;
+        if (participants) throw new Error('WhatsApp group-history sender is not enabled for this group.');
+        return false as const;
+      }
+    });
+    const check = vi.spyOn(web, 'canSendGroupHistoryBundle').mockResolvedValue(true);
+    const transport = createTransportRouter([
+      { id: 'whatsmeow', adapter: primary, capabilities: transportCapabilitySet(['start', 'stop']) },
+      { id: 'web', adapter: web, eventMode: 'silent', capabilities: transportCapabilitySet([
+        'start', 'stop', 'canSendGroupHistoryBundle', 'addParticipantsWithHistory'
+      ]) }
+    ], { mode: 'hybrid', lazyProviderIdleTimeoutMs: 1000 });
+
+    try {
+      await transport.start({});
+      await expect(transport.canSendGroupHistoryBundle('disabled@g.us')).resolves.toBe(false);
+      await expect(transport.addParticipantsWithHistory('disabled@g.us', ['member@c.us'], { selectedMessageCount: 25 }))
+        .rejects.toThrow('WhatsApp group-history sender is not enabled for this group.');
+      await expect(transport.addParticipantsWithHistory('disabled@g.us', [], { selectedMessageCount: 25 }))
+        .resolves.toEqual({ chatId: 'disabled@g.us', participants: [] });
+      expect(web.calls).toEqual([]);
+
+      await expect(transport.canSendGroupHistoryBundle('unknown@g.us')).resolves.toBe(true);
+      await vi.advanceTimersByTimeAsync(999);
+      await expect(transport.canSendGroupHistoryBundle('disabled@g.us')).resolves.toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(web.calls).toEqual(['start', 'stop']);
+      expect(check).toHaveBeenCalledTimes(1);
+      expect(check).toHaveBeenCalledWith('unknown@g.us');
+    } finally {
+      await transport.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it('protects active lazy Web calls and retries a failed idle stop', async () => {
+    vi.useFakeTimers();
+    const primary = new RecordingTransport('primary@mock');
+    const web = new RecordingTransport('web@mock');
+    const stop = vi.spyOn(web, 'stop').mockRejectedValueOnce(new Error('destroy failed'));
+    let finish: (available: boolean) => void = () => undefined;
+    const active = new Promise<boolean>((resolve) => { finish = resolve; });
+    const check = vi.spyOn(web, 'canSendGroupHistoryBundle').mockReturnValue(active);
+    const transport = createTransportRouter([
+      { id: 'whatsmeow', adapter: primary, capabilities: transportCapabilitySet(['start', 'stop']) },
+      { id: 'web', adapter: web, eventMode: 'silent', capabilities: transportCapabilitySet([
+        'start', 'stop', 'canSendGroupHistoryBundle'
+      ]) }
+    ], { mode: 'hybrid', lazyProviderIdleTimeoutMs: 1000 });
+
+    try {
+      await transport.start({});
+      const pending = transport.canSendGroupHistoryBundle('group@g.us');
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(check).toHaveBeenCalledTimes(1);
+      expect(stop).not.toHaveBeenCalled();
+      finish(true);
+      await pending;
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(stop).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(stop).toHaveBeenCalledTimes(2);
+      await expect(transport.canSendGroupHistoryBundle('group@g.us')).resolves.toBe(true);
+      expect(web.calls).toEqual(['start', 'stop', 'start']);
+    } finally {
+      await transport.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    { idleTimeout: 0, eventMode: 'silent' as const },
+    { idleTimeout: 1000, eventMode: 'full' as const }
+  ])('keeps Web running with idle timeout $idleTimeout and event mode $eventMode', async ({ idleTimeout, eventMode }) => {
+    vi.useFakeTimers();
+    const primary = new RecordingTransport('primary@mock');
+    const web = new RecordingTransport('web@mock');
+    const transport = createTransportRouter([
+      { id: 'whatsmeow', adapter: primary, capabilities: transportCapabilitySet(['start', 'stop']) },
+      { id: 'web', adapter: web, eventMode, capabilities: transportCapabilitySet([
+        'start', 'stop', 'setGroupMemberTag'
+      ]) }
+    ], { mode: 'hybrid', lazyProviderIdleTimeoutMs: idleTimeout });
+
+    try {
+      await transport.start({});
+      await transport.setGroupMemberTag('chat@g.us', 'speaker');
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(web.calls).toEqual(['start', 'setGroupMemberTag:chat@g.us:speaker']);
+    } finally {
+      await transport.stop();
+      vi.useRealTimers();
+    }
+  });
+
   it('does not promote a Web feature provider when the whatsmeow event owner is not ready', async () => {
     const primary = new RecordingTransport('primary@mock', {
       statusProviderId: 'whatsmeow',

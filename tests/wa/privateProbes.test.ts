@@ -666,6 +666,16 @@ describe('WhatsApp private probes', () => {
     });
   });
 
+  it('reports an indeterminate group history gate separately from false', async () => {
+    await withPageGlobals({
+      require: historyBundleRequire({ isGroupHistorySenderEnabled: () => undefined })
+    }, async () => {
+      await expect(executePrivateProbe(fakePage(), 'group.historyBundle.check', {
+        groupId: 'group@g.us'
+      })).resolves.toEqual({ enabled: null });
+    });
+  });
+
   it('requests peer chat history sync through the private probe layer', async () => {
     const sendPeerDataOperationRequest = vi.fn(async () => undefined);
     await withPageGlobals({
@@ -940,7 +950,7 @@ function serializingPage(): PrivateProbePage {
 
 function historyBundleRequire(overrides: {
   sendHistoryBundleAction?: ReturnType<typeof vi.fn> | undefined;
-  isGroupHistorySenderEnabled?: ((groupWid: unknown) => boolean) | undefined;
+  isGroupHistorySenderEnabled?: ((groupWid: unknown) => boolean | undefined) | undefined;
   messages?: unknown[] | undefined;
   processMessageHistoryBundle?: ReturnType<typeof vi.fn> | undefined;
   isValidHistoryBundleToProcess?: ((message: any, bundleKey: any) => boolean) | undefined;

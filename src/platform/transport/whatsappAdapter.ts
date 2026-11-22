@@ -214,8 +214,14 @@ class WebFeatureStartSupersededError extends Error {
   }
 }
 
+const GROUP_HISTORY_GATE_TTL_MS = 10 * 60_000;
+const GROUP_HISTORY_GATE_MAX_ENTRIES = 256;
+
 export class WhatsappWebJsAdapter implements TransportAdapter {
   private client: WhatsappClientLike | undefined;
+  private clientPendingDestroy: WhatsappClientLike | undefined;
+  private disabledHistoryGroups = new Map<string, number>();
+  private historyGateAccount: string | undefined;
   private handlers: TransportEventHandlers = {};
   private readonly messageCache = new Map<string, any>();
   private readonly deliveredMessageIds = new Set<string>();
@@ -247,6 +253,9 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   async start(handlers: TransportEventHandlers): Promise<void> {
     if (this.startAttempt?.active) {
       throw new TransportProviderUnavailableError('web', 'WhatsApp Web feature provider is already starting or running.');
+    }
+    if (this.clientPendingDestroy) {
+      await this.stop();
     }
     const attempt: WebClientStartAttempt = {
       id: ++this.nextStartAttemptId,
@@ -298,6 +307,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     };
 
     on('qr', (qr: string) => {
+      this.clearGroupHistoryGate();
       return this.runEventHandler('qr', async () => {
         logger.info('WhatsApp QR received. Scan it with the dedicated WhatsApp session.');
         await this.handlers.onQrCode?.(transportQrCode(qr));
@@ -305,6 +315,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     });
 
     on('code', (code: string) => {
+      this.clearGroupHistoryGate();
       return this.runEventHandler('code', async () => {
         logger.info('WhatsApp pairing code received. Enter it from the dedicated WhatsApp session linked-devices screen.');
         await this.handlers.onPairingCode?.(code);
@@ -321,6 +332,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     });
 
     on('disconnected', (reason: string) => {
+      this.clearGroupHistoryGate();
       this.readyDelivered = false;
       this.stopReadyFallbackPoll();
       return this.runEventHandler('disconnected', async () => {
@@ -457,6 +469,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       );
     }
 
+    this.clearGroupHistoryGate();
     this.pairingCodeRequest = this.requestPairingCodeOnce(phoneNumber, showNotification ?? this.config.WA_PAIRING_CODE_SHOW_NOTIFICATION)
       .finally(() => {
         this.pairingCodeRequest = undefined;
@@ -608,11 +621,13 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       attempt.active = false;
       this.startAttempt = undefined;
     }
-    const client = this.client;
+    const client = this.client ?? this.clientPendingDestroy;
     this.client = undefined;
+    this.clientPendingDestroy = client;
     client?.removeAllListeners?.();
     try {
       await client?.destroy();
+      this.clientPendingDestroy = undefined;
     } finally {
       this.resetClientRuntimeState({ clearHandlers: true });
       this.releaseClientRuntimeMemory('client.stop');
@@ -643,6 +658,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   async unpair(): Promise<void> {
+    this.clearGroupHistoryGate();
     const client = this.requireClient();
     if (!client.logout) {
       throw new Error('Installed whatsapp-web.js version does not expose logout.');
@@ -652,6 +668,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     try {
       await client.logout();
     } finally {
+      this.clearGroupHistoryGate();
       if (this.startAttempt) {
         this.startAttempt.active = false;
         this.startAttempt = undefined;
@@ -664,6 +681,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   async prepareLink(): Promise<void> {
+    this.clearGroupHistoryGate();
     if (this.config.WA_AUTH_STRATEGY !== 'local') {
       return;
     }
@@ -1535,10 +1553,68 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     };
   }
 
+  private currentHistoryGateAccount(): string | undefined {
+    const wid = this.client?.info?.wid;
+    return wid?._serialized ?? (wid?.user ? `${wid.user}@c.us` : undefined);
+  }
+
+  private clearGroupHistoryGate(): void {
+    // Replace the map so probes from the old link cannot repopulate it.
+    this.disabledHistoryGroups = new Map();
+    this.historyGateAccount = undefined;
+  }
+
+  groupHistoryWithoutWeb(
+    chatId: string,
+    participantWids?: string[]
+  ): false | AddParticipantsWithHistoryResult | undefined {
+    if (participantWids && uniqueStrings(participantWids).length === 0) {
+      return { chatId, participants: [] };
+    }
+    const account = this.currentHistoryGateAccount();
+    if (this.client && account !== this.historyGateAccount) {
+      this.clearGroupHistoryGate();
+    }
+    const expiresAt = this.disabledHistoryGroups.get(chatId);
+    if (expiresAt === undefined || expiresAt <= Date.now()) {
+      this.disabledHistoryGroups.delete(chatId);
+      return undefined;
+    }
+    if (participantWids) {
+      this.rejectDisabledHistoryGroup();
+    }
+    return false;
+  }
+
+  private rejectDisabledHistoryGroup(): never {
+    const message = 'WhatsApp group-history sender is not enabled for this group.';
+    this.notePrivateProbeError('group.historyBundle.send', message);
+    throw new Error(message);
+  }
+
   async canSendGroupHistoryBundle(chatId: string): Promise<boolean> {
+    const account = this.currentHistoryGateAccount();
+    if (account !== this.historyGateAccount) {
+      this.clearGroupHistoryGate();
+      this.historyGateAccount = account;
+    }
+    const cache = this.disabledHistoryGroups;
+    cache.delete(chatId);
     const result = await this.executePrivateProbe<PrivateProbeHistoryBundleCheckResult>('group.historyBundle.check', {
       groupId: chatId
     });
+    if (account && account === this.currentHistoryGateAccount() && cache === this.disabledHistoryGroups) {
+      cache.delete(chatId);
+      if (result.enabled === false) {
+        if (cache.size >= GROUP_HISTORY_GATE_MAX_ENTRIES) {
+          const oldest = cache.keys().next().value;
+          if (oldest !== undefined) {
+            cache.delete(oldest);
+          }
+        }
+        cache.set(chatId, Date.now() + GROUP_HISTORY_GATE_TTL_MS);
+      }
+    }
     return result.enabled === true;
   }
 
@@ -1593,9 +1669,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       return { chatId, participants: [] };
     }
     if (await this.canSendGroupHistoryBundle(chatId) !== true) {
-      const message = 'WhatsApp group-history sender is not enabled for this group.';
-      this.notePrivateProbeError('group.historyBundle.send', message);
-      throw new Error(message);
+      this.rejectDisabledHistoryGroup();
     }
     const participants: AddParticipantWithHistoryResult[] = [];
     let rateLimitObservation: TransportRateLimitError | undefined;
