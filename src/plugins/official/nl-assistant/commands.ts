@@ -24,7 +24,7 @@ import {
   type PendingAssistantToolExecution
 } from './execution';
 import { summarizeOfficialPluginConfig } from './contextSummaries';
-import { ASSISTANT_TASK_APPROVAL_PURPOSE, recordAssistantTaskReply, registerAssistantTaskApproval, runConfirmedAssistant, taskContinuation } from './taskWorkflow';
+import { ASSISTANT_TASK_APPROVAL_PURPOSE, assistantTaskCheckDelayMs, recordAssistantTaskReply, registerAssistantTaskApproval, runConfirmedAssistant, taskContinuation } from './taskWorkflow';
 import { executeAssistantToolCall } from './execution';
 import { assistantMessages } from './messages';
 import { renderAssistantAcknowledgement } from './service';
@@ -47,6 +47,13 @@ export function registerAssistantCommands(
   const runtime = requireOfficialCommandRuntime(context);
   const router = context.router;
   registerAssistantTaskApproval(context.flowEngine, async (run, sender) => {
+    // A task waiting on an operation backs off between checks. Watchdog and
+    // recovery wakes before then only re-queue it, without rebuilding context.
+    const wait = assistantTaskCheckDelayMs(run);
+    if (wait > 0) {
+      await context.flowEngine?.enqueueWorkflowRun?.(run.id, wait);
+      return;
+    }
     const pending = taskContinuation(run).pending;
     pending.message.timestamp = new Date(pending.message.timestamp);
     const toolContext = await toolContextFromPending(context, runtime, pending);
@@ -82,7 +89,12 @@ export function registerAssistantCommands(
         context: toolContext.context, config: toolContext.assistantConfig, toolContext, registry,
         tools: registry.list().map((tool) => tool.descriptor),
         model: options.model ?? await createAssistantModelFromSettings(toolContext.assistantConfig, context.config),
-        executeTool: (call) => execute(call), executeApproved: (call, activeContext) => execute(call, activeContext, true)
+        executeTool: (call) => execute(call), executeApproved: (call, activeContext) => execute(call, activeContext, true),
+        deliverOutcome: async (text, idempotencyKey) => {
+          const sent = await sender.sendText(pending.chatId, text, { idempotencyKey, quotedMessageId: pending.message.id });
+          if (sent.messageId) await rememberAssistantTaskResponse(context, pending, text, sent.messageId);
+          return sent.messageId;
+        }
       });
     } catch (error) {
       const engine = context.flowEngine;
@@ -95,7 +107,7 @@ export function registerAssistantCommands(
         // A failed older attempt must not consume a newly accepted answer's
         // retry budget or replace a terminal result after releasing its lease.
         if (continuation.pending.message.id !== pending.message.id ||
-          ['completed', 'cancelled', 'blocked', 'awaiting_input'].includes(claimed.status)) return;
+          ['completed', 'cancelled', 'blocked', 'failed', 'awaiting_input'].includes(claimed.status)) return;
         continuation.failureCount = (continuation.failureCount ?? 0) + 1;
         logger.warn({ error: assistantErrorDetails(error), workflowId: run.id,
           inputMessageId: pending.message.id, attempt: continuation.failureCount,

@@ -33,12 +33,22 @@ export const assistantTaskSpecificationSchema = z.object({
   }
 });
 type Specification = z.infer<typeof assistantTaskSpecificationSchema>;
+interface TaskReceipt {
+  status: 'running' | 'pending' | 'completed' | 'uncertain';
+  result?: AssistantToolResult | undefined;
+  /** Provider executions started for this step. Receipts saved before this field count as one. */
+  attempts?: number | undefined;
+}
 interface Continuation {
   pending: PendingAssistantToolExecution;
   userInputs?: Array<{ messageId: string; text: string }> | undefined;
   specification?: Specification | undefined;
   history: AssistantTurnHistoryEntry[];
-  receipts: Record<string, { status: 'running' | 'pending' | 'completed' | 'uncertain'; result?: AssistantToolResult | undefined }>;
+  receipts: Record<string, TaskReceipt>;
+  /** Consecutive checks of a pending operation, for backing off the wait. */
+  pendingChecks?: number | undefined;
+  /** A pending task is not inspected again before this time. */
+  nextCheckAt?: string | undefined;
   preparedActions?: Record<string, WorkflowNode> | undefined;
   replyMessageIds?: string[] | undefined;
   quotaReserved: boolean;
@@ -142,10 +152,48 @@ export function taskContinuation(run: WorkflowRunRecord): Continuation {
   return run.state.continuation as unknown as Continuation;
 }
 
+/** A failed or blocked task is finished: a later message starts a new request instead of reopening it. */
+export function isOpenAssistantTask(run: WorkflowRunRecord): boolean {
+  return run.state.kind === 'assistant' && run.status !== 'failed' && run.status !== 'blocked';
+}
+
+/** Provider executions a step may start when the provider reports that the operation never took effect. */
+const MAX_ACTION_ATTEMPTS = 3;
+const PENDING_CHECK_FIRST_MS = 30_000;
+const PENDING_CHECK_MAX_MS = 10 * 60_000;
+
+/** Waits between checks of a pending operation: 30 s, doubling to 10 min. */
+export function pendingCheckDelayMs(checks: number): number {
+  return Math.min(PENDING_CHECK_MAX_MS, PENDING_CHECK_FIRST_MS * 2 ** Math.max(0, Math.min(checks - 1, 10)));
+}
+
+/** Milliseconds until a waiting task is due for its next check; 0 when it is due now. */
+export function assistantTaskCheckDelayMs(run: WorkflowRunRecord, now = Date.now()): number {
+  if (run.status !== 'pending') return 0;
+  const at = Date.parse(taskContinuation(run).nextCheckAt ?? '');
+  return Number.isFinite(at) && at > now ? at - now : 0;
+}
+
+function receiptAction(receipt: TaskReceipt | undefined): WorkflowActionResult | undefined {
+  const content = receipt?.result?.content;
+  return content && typeof content === 'object' && 'status' in content ? content as WorkflowActionResult : undefined;
+}
+
+/**
+ * The provider reported that the operation did not take effect and may run
+ * again (for example a crash before it recorded anything). Execution is
+ * idempotent per operation ID, so another attempt cannot duplicate it.
+ */
+function mayExecuteAgain(receipt: TaskReceipt | undefined): boolean {
+  const action = receiptAction(receipt);
+  return Boolean(receipt && receipt.status === 'uncertain' && action?.status === 'failed' && action.retryable
+    && (receipt.attempts ?? 1) < MAX_ACTION_ATTEMPTS);
+}
+
 export async function findAssistantTask(context: AssistantToolContext): Promise<WorkflowRunRecord | undefined> {
   if (!context.flowEngine?.workflowRuns) return undefined;
   const runs = await context.flowEngine.workflowRuns.list({ actorIdentityId: requireStableIdentityAddress(context.actor).identityId, chatId: context.message.chatId });
-  const matching = runs.filter((run) => run.state.kind === 'assistant' && run.state.principal.scopeId === context.scopeId);
+  const matching = runs.filter((run) => isOpenAssistantTask(run) && run.state.principal.scopeId === context.scopeId);
   // An unrelated new request must not accidentally continue a task in another reply branch.
   return matchAssistantTask(matching, context.message, context.context.conversation?.messages.map((message) => message.waMsgId));
 }
@@ -216,6 +264,13 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
   deferPreparation?: boolean | undefined;
   workerPass?: boolean | undefined;
   executeApproved(call: AssistantToolCall, context: AssistantToolContext): Promise<AssistantToolResult>;
+  /**
+   * Sends a task's final outcome to the requester before the task is marked
+   * finished, so a crash in between repeats the send under the same key
+   * instead of losing it. Returns the sent message ID. Without it the outcome
+   * is returned as the result text.
+   */
+  deliverOutcome?: ((text: string, idempotencyKey: string) => Promise<string | undefined>) | undefined;
 }): Promise<AssistantRunResult> {
   const context = input.toolContext;
   const engine = context.flowEngine;
@@ -330,9 +385,55 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
   };
   const recordActionResult = async (step: string, call: AssistantToolCall, action: WorkflowActionResult) => {
     const response = result(call, ['completed', 'pending'].includes(action.status) ? 'ok' : 'error', action);
-    continuation.receipts[step] = { status: action.status === 'completed' ? 'completed' : action.status === 'pending' ? 'pending' : 'uncertain', result: response };
+    const attempts = continuation.receipts[step]?.attempts;
+    continuation.receipts[step] = { status: action.status === 'completed' ? 'completed' : action.status === 'pending' ? 'pending' : 'uncertain', result: response,
+      ...(attempts ? { attempts } : {}) };
     await persist();
     return response;
+  };
+  /** Starts the approved operation under its stable ID; execution is idempotent per ID. */
+  const executeAction = async (step: string, node: WorkflowNode, call: AssistantToolCall) => {
+    continuation.receipts[step] = { status: 'running', attempts: (continuation.receipts[step]?.attempts ?? 0) + 1 };
+    await persist();
+    const principal = await principalFor(node.input);
+    return recordActionResult(step, call, await engine.withAssistantWorkflow(owner(step), () =>
+      engine.workflowActions!.execute(principal, node, node.prepared!.input, `${run.id}:${step}`, {})));
+  };
+  /** Records when a pending task should next be checked and returns the wait. */
+  const schedulePendingCheck = () => {
+    const checks = (continuation.pendingChecks ?? 0) + 1;
+    const delay = pendingCheckDelayMs(checks);
+    continuation.pendingChecks = checks;
+    continuation.nextCheckAt = new Date(Date.now() + delay).toISOString();
+    return delay;
+  };
+  const clearPendingCheck = () => {
+    delete continuation.pendingChecks;
+    delete continuation.nextCheckAt;
+  };
+  /**
+   * The requester's report for a finished step. A private request names the
+   * group it changed; in a group the result is already visible there, so only
+   * a failure is reported.
+   */
+  const outcomeText = async (stepId: string, receipt: TaskReceipt): Promise<string> => {
+    const action = receiptAction(receipt);
+    const group = continuation.stepGroups?.[stepId]
+      ?? (privateRun ? (await targetGroups()).find((candidate) => candidate.groupWid === run.state.principal.groupWid)?.displayName : undefined);
+    const groupLine = privateRun && group ? `\n*${taskText(context, 'group')}*: ${group.replace(/[\r\n*]/g, ' ').trim()}` : '';
+    if (action?.status === 'completed') {
+      return privateRun ? `${action.summary.trim() || taskText(context, 'done')}${groupLine}` : '';
+    }
+    const reason = action && (action.status === 'failed' || action.status === 'blocked') ? action.reason.trim() : '';
+    return `${taskText(context, 'failed', { reason: reason || taskText(context, 'failedUnknown') })}${groupLine}`;
+  };
+  /** Sends the outcome before the task is marked finished; returns text for the caller to send otherwise. */
+  const reportOutcome = async (stepId: string, receipt: TaskReceipt): Promise<string> => {
+    const text = await outcomeText(stepId, receipt);
+    if (!text || !input.deliverOutcome) return text;
+    const messageId = await input.deliverOutcome(text, `${run.id}:outcome:${stepId}`);
+    if (messageId) continuation.replyMessageIds = [...new Set([...(continuation.replyMessageIds ?? []), messageId])].slice(-100);
+    return '';
   };
   try {
     if (input.workerPass && run.status === 'awaiting_input' && !run.state.approvedDigest) {
@@ -389,11 +490,14 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
           ? { ...result, status: 'ok' as const, content: { approved: true, specification: continuation.specification } } : result) }));
       await persist();
       // Waiting for a durable provider operation needs receipt inspection, not another model turn.
+      // A crash after an operation started leaves a running receipt: inspect it, never repeat it blindly.
+      const inspected = new Set<string>();
       for (const [step, node] of Object.entries(continuation.preparedActions ?? {})) {
         const receipt = continuation.receipts[step];
         if (receipt && ['pending', 'running'].includes(receipt.status) && engine.workflowActions) {
           const action = await engine.workflowActions.inspect(await principalFor(node.input), node, `${run.id}:${step}`);
           await recordActionResult(step, { id: receipt.result?.id ?? step, name: 'assistant.actions.execute', input: {} }, action);
+          inspected.add(step);
         }
       }
       const tasks = continuation.specification?.steps ?? [];
@@ -401,12 +505,14 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
       if (commandSnapshots.some((snapshot) => snapshot.outcome?.status === 'pending')
         && commandSnapshots.every((snapshot) => snapshot.receipt?.status === 'completed' && !snapshot.inputs.length && !snapshot.pendingHandlers)
         && input.question === run.state.request) {
-        run.status = 'pending'; await persist(); await engine.enqueueWorkflowRun?.(run.id, 30000);
+        const delay = schedulePendingCheck();
+        run.status = 'pending'; await persist(); await engine.enqueueWorkflowRun?.(run.id, delay);
         return { kind: 'tool_response_dispatched', text: '', history: continuation.history };
       }
       if (tasks.length && tasks.every((step) => ['completed', 'pending'].includes(continuation.receipts[step.id]?.status ?? ''))
         && Object.values(continuation.receipts).some((receipt) => receipt.status === 'pending') && input.question === run.state.request) {
-        run.status = 'pending'; await persist(); await engine.enqueueWorkflowRun?.(run.id, 30000);
+        const delay = schedulePendingCheck();
+        run.status = 'pending'; await persist(); await engine.enqueueWorkflowRun?.(run.id, delay);
         return { kind: 'tool_response_dispatched', text: '', history: continuation.history };
       }
       // A single prepared action has all of its inputs fixed by the approval.
@@ -415,30 +521,40 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
         const step = tasks[0]!;
         const node = continuation.preparedActions?.[step.id];
         if (!node?.prepared || !engine.workflowActions) throw new Error('Approved action preparation is unavailable');
+        const call = { id: step.id, name: step.tool, input: step.input };
         let receipt = continuation.receipts[step.id];
-        if (!receipt) {
-          continuation.receipts[step.id] = { status: 'running' };
-          await persist();
-          const principal = await principalFor(node.input);
-          const action = await engine.withAssistantWorkflow(owner(step.id), () =>
-            engine.workflowActions!.execute(principal, node, node.prepared!.input, `${run.id}:${step.id}`, {}));
-          await recordActionResult(step.id, { id: step.id, name: step.tool, input: step.input }, action);
+        if (receipt && ['running', 'pending'].includes(receipt.status) && !inspected.has(step.id)) {
+          await recordActionResult(step.id, call, await engine.workflowActions.inspect(await principalFor(node.input), node, `${run.id}:${step.id}`));
           receipt = continuation.receipts[step.id];
-        } else if (receipt.status === 'running' || receipt.status === 'pending') {
-          const action = await engine.workflowActions.inspect(await principalFor(node.input), node, `${run.id}:${step.id}`);
-          await recordActionResult(step.id, { id: step.id, name: step.tool, input: step.input }, action);
+        }
+        // Not started yet, or the provider reports that an earlier start never took effect.
+        if (!receipt || mayExecuteAgain(receipt)) {
+          await executeAction(step.id, node, call);
           receipt = continuation.receipts[step.id];
         }
         if (receipt?.status === 'completed') {
+          const text = await reportOutcome(step.id, receipt);
+          clearPendingCheck();
           run.status = 'completed';
           await persist();
-          return { kind: 'final', text: '', history: continuation.history };
+          return { kind: 'final', text, history: continuation.history };
         }
-        if (receipt?.status === 'pending') {
+        // A pending operation, or one the provider says may start again, waits with a growing interval.
+        if (receipt?.status === 'pending' || mayExecuteAgain(receipt)) {
+          const delay = schedulePendingCheck();
           run.status = 'pending';
           await persist();
-          await engine.enqueueWorkflowRun?.(run.id, 30000);
+          await engine.enqueueWorkflowRun?.(run.id, delay);
           return { kind: 'tool_response_dispatched', text: '', history: continuation.history };
+        }
+        const action = receiptAction(receipt);
+        if (receipt && (action?.status === 'failed' || action?.status === 'blocked')) {
+          // A definite failure ends the task and tells the requester why.
+          const text = await reportOutcome(step.id, receipt);
+          clearPendingCheck();
+          run.status = action.status;
+          await persist();
+          return { kind: 'stopped', text, history: continuation.history };
         }
         run.status = 'awaiting_input';
         await persist();
@@ -559,12 +675,13 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
             const node = continuation.preparedActions?.[step.id];
             if (!node || !engine.workflowActions) throw new Error('No approved action preparation');
             if (receipt?.status === 'completed') return { ...receipt.result!, id: call.id };
-            const operationId = `${run.id}:${step.id}`;
-            const principal = await principalFor(node.input);
-            if (receipt) return recordActionResult(step.id, call, await engine.workflowActions.inspect(principal, node, operationId));
-            continuation.receipts[step.id] = { status: 'running' };
-            await persist();
-            return recordActionResult(step.id, call, await engine.withAssistantWorkflow(owner(step.id), () => engine.workflowActions!.execute(principal, node, node.prepared!.input, operationId, {})));
+            if (receipt) {
+              // An earlier attempt is inspected, not repeated, unless the provider reports it never took effect.
+              const inspected = await recordActionResult(step.id, call,
+                await engine.workflowActions.inspect(await principalFor(node.input), node, `${run.id}:${step.id}`));
+              if (!mayExecuteAgain(continuation.receipts[step.id])) return inspected;
+            }
+            return executeAction(step.id, node, call);
           }
           if (receipt?.result) return { ...receipt.result, id: call.id };
           if (receipt) return result(call, 'error', { error: 'The previous attempt has no conclusive receipt. Inspect its flow before retrying; this command will not be repeated automatically.' });
