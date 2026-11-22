@@ -1,3 +1,4 @@
+import { workspaceCapabilitySchema } from '../../../../packages/plugin-sdk/src/workspace-capabilities';
 import { pluginConsoleOperationDeclarationSchema, validatePluginConsoleOperations } from '../../../../packages/plugin-sdk/src/console-operations';
 import { pluginOwnsRolePermission } from '../../../../packages/plugin-sdk/src/manifest';
 import { pluginConfigurationMetadataSchema, validatePluginConfigurationMetadata } from '../../../../packages/plugin-sdk/src/configuration';
@@ -290,6 +291,7 @@ export const pluginPackageManifestSchema = z.object({
   cancellation: pluginCancellationManifestSchema,
   externalActions: z.array(pluginExternalActionDeclarationSchema).default([]),
   consoleOperations: z.array(pluginConsoleOperationDeclarationSchema).default([]),
+  workspaceCapabilities: z.array(workspaceCapabilitySchema).optional(),
   services: z.array(pluginServiceDeclarationSchema).default([]),
   workflowActions: z.array(workflowActionDeclarationSchema).default([]),
   dependencies: z.array(pluginDependencySchema).default([]),
@@ -511,6 +513,7 @@ export function packageManifestToStoredManifest(packageManifest: PluginPackageMa
     cancellation: packageManifest.cancellation,
     externalActions: packageManifest.externalActions,
     consoleOperations: packageManifest.consoleOperations,
+    ...(packageManifest.workspaceCapabilities ? { workspaceCapabilities: packageManifest.workspaceCapabilities } : {}),
     services: packageManifest.services,
     workflowActions: packageManifest.workflowActions,
     dependencies: packageManifest.dependencies,
@@ -587,6 +590,7 @@ export function assertRuntimeManifestMatchesPackage(
     normalizeExternalActionDeclarations(runtimeManifest.externalActions ?? []),
     normalizeExternalActionDeclarations(packageManifest.externalActions)
   );
+  compareJson('workspaceCapabilities', runtimeManifest.workspaceCapabilities ?? [], packageManifest.workspaceCapabilities ?? []);
   compareJson('services', normalizeServiceDeclarations(runtimeManifest.services ?? []), normalizeServiceDeclarations(packageManifest.services));
   compareJson('workflowActions', (runtimeManifest.workflowActions ?? []).map((action) => workflowActionDeclarationSchema.parse(action)), packageManifest.workflowActions);
   compareDependencies(runtimeManifest.dependencies ?? [], packageManifest.dependencies);

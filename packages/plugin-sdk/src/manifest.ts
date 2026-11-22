@@ -1,3 +1,4 @@
+import { validateWorkspaceOwners, type WorkspaceCapability } from './workspace-capabilities';
 import type { z } from 'zod';
 import { validatePluginConsoleOperations, type PluginConsoleOperationDeclaration } from './console-operations';
 import { validatePluginConfigurationMetadata, type PluginConfigurationMetadata } from './configuration';
@@ -234,6 +235,7 @@ export function pluginOwnsRolePermission(pluginId: string, action: string): bool
 }
 
 export interface PluginManifest {
+  workspaceCapabilities?: WorkspaceCapability[] | undefined;
   consoleOperations?: PluginConsoleOperationDeclaration[] | undefined;
   configuration?: PluginConfigurationMetadata | undefined;
   scopeClock?: ScopeClockMetadata | undefined;
@@ -276,6 +278,7 @@ export interface PluginManifest {
 }
 
 export function validatePluginManifest(manifest: PluginManifest): PluginManifest {
+  validateWorkspaceOwners([manifest]);
   validatePluginConsoleOperations(manifest);
   validatePluginConfigurationMetadata(manifest);
   if (manifest.scopeClock) scopeClockMetadataSchema.parse(manifest.scopeClock);

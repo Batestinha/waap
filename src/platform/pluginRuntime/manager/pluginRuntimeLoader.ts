@@ -1,3 +1,4 @@
+import { validateWorkspaceOwners } from '../../../../packages/plugin-sdk/src/workspace-capabilities';
 import { importPluginModule } from './pluginModule';
 import { isDeepStrictEqual } from 'node:util';
 import { verifyImmutablePluginDirectory } from './pluginPackageSource';
@@ -101,6 +102,7 @@ export class PluginRuntimeLoader {
       }
     }
 
+    validateWorkspaceOwners(loaded.map(record => record.plugin.manifest));
     const pluginRecords = orderPluginRecordsByDependencies(loaded);
     return {
       plugins: pluginRecords.map((record) => record.plugin),
