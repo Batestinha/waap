@@ -14,6 +14,18 @@ const targets = [
   { name: 'plugins', path: '/plugins/wabs', selector: '.plugin-store-grid .plugin-store-identity h4', api: '/api/v1/plugin-store' }
 ];
 
+// A reviewed, read-only scope can be mounted with the probe after the consolidation release.
+const settingsScope = await readFile('/probe/settings-scope.txt', 'utf8').then(raw => raw.trim()).catch(error => {
+  if (error.code === 'ENOENT') return undefined;
+  throw error;
+});
+if (settingsScope !== undefined) {
+  assert.match(settingsScope, /^[a-zA-Z0-9_-]{1,80}$/);
+  targets.push({ name: 'settings',
+    path: '/bot/plugins/official.community-admin/settings?' + new URLSearchParams({ scopeId: settingsScope }),
+    selector: '.ant-descriptions .ant-descriptions-item-label', api: '/api/v1/plugin-store' });
+}
+
 function currentTotp(seed) {
   assert.match(seed, /^[A-Z2-7]{32}$/);
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';

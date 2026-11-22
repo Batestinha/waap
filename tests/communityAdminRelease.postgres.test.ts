@@ -54,6 +54,11 @@ describe.skipIf(!database || !archives)('Community administration release agains
         identityId, standing: 'SUSPENDED', caseRef: 'case-1', reason: 'fixture' } });
       const flow = await db.flowSession.create({ data: { runtimeBindingId: binding,scopeId,identityId,chatId:'fixture@g.us',
         flowType:'official.community-subgroups.create.fixture', stateJson:{ currentStepId:'confirm' }, expiresAt: new Date(Date.now()+3600000) } });
+      const lockedPrompt = await db.flowPrompt.create({ data: {
+        flowSessionId: flow.id, stepId: 'confirm', purpose: 'subgroup-create', question: 'Confirm?',
+        optionsJson: ['yes', 'no'], status: 'LOCKED', lockedByIdentityId: identityId,
+        lockedOptionIdsJson: ['yes'], lockedAt: new Date(), deliveryKey: 'subgroup-confirm-fixture'
+      } });
       const draft = await db.pluginDataRecord.create({ data: { pluginId: predecessors[2]!,scopeId,key:'draft',valueJson:{ flow:flow.id } } });
       const previousDir = pluginDatabaseDirectory(accounts[0]!.databaseRoot,accountId,predecessors[0]!);
       const currentDir = pluginDatabaseDirectory(accounts[0]!.databaseRoot,accountId,adminId);
@@ -63,7 +68,7 @@ describe.skipIf(!database || !archives)('Community administration release agains
       sqlite.close();
       const inode = (await stat(path.join(previousDir,'moderation.sqlite'))).ino;
       const reviewed = await reviewCommunityAdmin(db,accounts);
-      expect(reviewed).toMatchObject({ activeStandings:1, activeSubgroupFlows:1, databaseDirectories:1 });
+      expect(reviewed).toMatchObject({ activeStandings:1, activeSubgroupFlows:1, lockedPrompts:1, databaseDirectories:1 });
       expect(await db.pluginInstallation.count({ where: {status:'INSTALLED'} })).toBe(4);
       await expect(activateCommunityAdmin(db,accounts,packages,'0'.repeat(64))).rejects.toThrow('changed since the dry run');
       const receipt = await activateCommunityAdmin(db,accounts,packages,reviewed.reviewSha256);
@@ -85,6 +90,7 @@ describe.skipIf(!database || !archives)('Community administration release agains
       expect(restored.prepare('SELECT count(*) AS n FROM cases').get()?.n).toBe(2); restored.close();
       expect(await db.pluginInstance.count({where:{pluginId:{in:predecessors}}})).toBe(3);
       expect((await db.permissionOverride.findUniqueOrThrow({where:{id:denied.id}})).permissionId).toBe(oldPerm.id);
+      expect(await db.flowPrompt.findUniqueOrThrow({ where: { id: lockedPrompt.id } })).toEqual(lockedPrompt);
       expect((await db.flowSession.findUniqueOrThrow({where:{id:flow.id}})).flowType).toBe(flow.flowType);
     } finally { await db.$disconnect(); await rm(dir,{ recursive:true,force:true }); }
   },60_000);
