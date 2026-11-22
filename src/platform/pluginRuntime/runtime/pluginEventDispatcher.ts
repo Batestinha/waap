@@ -184,6 +184,8 @@ export interface PluginEventDispatcherDeps {
   isCommunityChildGroup?: NonNullable<PluginRuntimeContext['isCommunityChildGroup']> | undefined;
   coveredGroupsForScope?: NonNullable<PluginRuntimeContext['coveredGroupsForScope']> | undefined;
   memberStandings?: Pick<import('../../governance/standing/memberStandingService').MemberStandingService, 'activeStandingsForScope'> | undefined;
+  /** Builds the newcomer guide for one plugin; the plugin id limits it to the plugin's enabled scopes. */
+  newcomerGuideFor?: ((pluginId: string) => import('../../../../packages/plugin-sdk/src/newcomer-guide').PluginNewcomerGuideFor) | undefined;
   currentMemberIdentityIdsForScope?: NonNullable<PluginRuntimeContext['currentMemberIdentityIdsForScope']> | undefined;
   getGroupInviteCode?: NonNullable<PluginRuntimeContext['getGroupInviteCode']> | undefined;
   exportChatArchive?: ((input: PluginChatArchiveExportInput) => Promise<ChatArchiveExportDocument>) | undefined;
@@ -1111,6 +1113,7 @@ export class PluginEventDispatcher {
           listEnabledScopes: () => this.deps.pluginManager.listEnabledScopes(pluginId)
         }) }
         : {}),
+      ...(this.deps.newcomerGuideFor ? { newcomerGuideFor: this.deps.newcomerGuideFor(pluginId) } : {}),
       ...(this.deps.getGroupInviteCode ? { getGroupInviteCode: this.deps.getGroupInviteCode } : {}),
       ...(exportChatArchive ? {
         exportChatArchive: async (input: PluginChatArchiveExportInput) => {

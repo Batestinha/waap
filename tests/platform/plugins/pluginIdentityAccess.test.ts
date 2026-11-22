@@ -62,4 +62,16 @@ describe('host-bound plugin identity access', () => {
     lineage.mockRejectedValue(new Error('Invalid scope ownership'));
     await expect(access.listEnabledScopeMemberships('identity-1')).rejects.toThrow('Invalid scope ownership');
   });
+  it('reports a linked account only for a verified, unrevoked link with the runtime issuer', async () => {
+    const findFirst = vi.fn(async ({ where }: { where: { identityId: string; issuer: string } }) =>
+      where.identityId === 'identity-linked' && where.issuer === issuer ? { identityId: where.identityId } : null);
+    const db = { federatedSubjectLink: { findFirst } } as unknown as PrismaClient;
+    const access = new AccountPluginIdentityAccess(db, 'account-1', 'runtime-1', 'fixture.unrelated', issuer);
+    await expect(access.hasLinkedAccount('identity-linked')).resolves.toBe(true);
+    await expect(access.hasLinkedAccount('identity-unlinked')).resolves.toBe(false);
+    await expect(access.hasLinkedAccount('351900000001@s.whatsapp.net')).resolves.toBe(false);
+    expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ revokedAt: null, issuer }) }));
+    const unconfigured = new AccountPluginIdentityAccess(db, 'account-1', 'runtime-1', 'fixture.unrelated', '');
+    await expect(unconfigured.hasLinkedAccount('identity-linked')).resolves.toBe(false);
+  });
 });

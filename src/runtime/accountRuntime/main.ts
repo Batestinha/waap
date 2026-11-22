@@ -89,6 +89,7 @@ import { createBotJobWorker } from '../../platform/jobs/botJobProcessor';
 import { recoverStartupJobs } from '../../platform/jobs/startupRecovery';
 import { registerHelpCommand, resolveHelpPrincipals } from '../../adminBot/router/help';
 import { buildHelpCatalog } from '../../adminBot/router/helpCatalog';
+import { createNewcomerGuideFor } from '../../platform/pluginRuntime/runtime/pluginNewcomerGuide';
 import { assertHelpCoverage } from '../../adminBot/router/helpCoverage';
 import { OWNER_ONBOARDING_DECISION_PURPOSE, OwnerManager } from '../../platform/governance/owners/ownerManager';
 import { registerOwnerCommands } from '../../adminBot/commands/ownerCommands';
@@ -662,6 +663,14 @@ async function main(): Promise<void> {
     configFor: async (pluginId: string, scopeId: string, actorIdentityId?: string | undefined) =>
       (await pluginManager.resolveConfig(pluginId, scopeId, actorIdentityId)).config
   };
+  // Core API 0.3.25: the member guide a plugin may send to newcomers, from the same help data as /help.
+  const newcomerGuideFor = createNewcomerGuideFor({
+    listEnabledScopes: (pluginId) => pluginManager.listEnabledScopes(pluginId),
+    commands: () => router.listCommands(),
+    translatorForIdentity: (identityId, scopeId) => i18n.translatorForIdentity(identityId, scopeId),
+    catalog: assistantCatalog,
+    explainPermission: (permissionInput) => pluginPolicy.explainIdentity(permissionInput)
+  });
   const buildScopedAssistantHelpSnapshot = async (input: {
     message: NormalizedMessage;
     actor: MessageActor;
@@ -1192,6 +1201,7 @@ async function main(): Promise<void> {
     currentMemberIdentityIdsForScope: (scopeId) =>
       freshScopeMembers(scopeId),
     memberStandings,
+    newcomerGuideFor,
     getGroupInviteCode: (groupWid) => transport.getGroupInviteCode(groupWid),
     exportChatArchive: (input) => chatArchiveExporter.exportChat(input),
     exportChatArchiveSet: (input) => chatArchiveExporter.exportChatSet(input),
@@ -2554,6 +2564,7 @@ async function main(): Promise<void> {
         standings: memberStandings,
         listEnabledScopes: () => pluginManager.listEnabledScopes(pluginId)
       }),
+      newcomerGuideFor: newcomerGuideFor(pluginId),
       ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
       createGroup: pluginCommunityOperations.createGroup,
       registerManagedGroup: pluginCommunityOperations.registerManagedGroup,
@@ -2670,6 +2681,7 @@ async function main(): Promise<void> {
         standings: memberStandings,
         listEnabledScopes: () => pluginManager.listEnabledScopes(pluginId)
       }),
+      newcomerGuideFor: newcomerGuideFor(pluginId),
       ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
       createGroup: pluginCommunityOperations.createGroup,
       registerManagedGroup: pluginCommunityOperations.registerManagedGroup,

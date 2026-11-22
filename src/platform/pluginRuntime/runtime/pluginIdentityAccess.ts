@@ -59,6 +59,22 @@ export class AccountPluginIdentityAccess implements PluginIdentityAccess {
     return [...found.values()].sort((left, right) => left.label.localeCompare(right.label) || left.scopeId.localeCompare(right.scopeId));
   }
 
+  async hasLinkedAccount(identityId: string): Promise<boolean> {
+    const normalized = identityId.trim();
+    if (!normalized || /@(?:c\.us|s\.whatsapp\.net|lid)$/iu.test(normalized)) return false;
+    let issuer: string;
+    try {
+      issuer = parseCanonicalHttpsIssuer(this.allowedIssuer);
+    } catch {
+      return false;
+    }
+    const link = await this.db.federatedSubjectLink.findFirst({
+      where: { identityId: normalized, issuer, revokedAt: null, verifiedAt: { lte: new Date() } },
+      select: { identityId: true }
+    });
+    return Boolean(link);
+  }
+
   async resolveSubjectForIdentity(input: { issuer: string; identityId: string }) {
     const issuer = parseCanonicalHttpsIssuer(input.issuer);
     if (issuer !== parseCanonicalHttpsIssuer(this.allowedIssuer)) throw new Error('Federated issuer is not configured for this runtime');

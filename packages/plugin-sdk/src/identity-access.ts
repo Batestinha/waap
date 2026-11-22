@@ -27,4 +27,6 @@ export interface PluginIdentityScopeMembership {
 export interface PluginIdentityAccess {
   listEnabledScopeMemberships(identityId: string): Promise<PluginIdentityScopeMembership[]>;
   resolveSubjectForIdentity(input: { issuer: string; identityId: string }): Promise<VerifiedFederatedSubject>;
+  /** Core API 0.3.25: whether the identity has a verified, unrevoked sign-in link with the runtime's own issuer. */
+  hasLinkedAccount?(identityId: string): Promise<boolean>;
 }
