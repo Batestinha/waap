@@ -424,8 +424,8 @@ function serviceFixture(options: {
         ? `Código de recuperação da palavra-passe do Topomare: ${String(params?.code)}\n\nExpira dentro de 5 minutos.`
         : `Topomare password recovery code: ${String(params?.code)}\n\nIt expires in 5 minutes.`;
     }
-    if (key === 'official.workspace-connector.otp.loginExplanation') return 'Topomare sign-in code. Expires in 5 minutes. If you did not request this code, ignore this message.';
-    if (key === 'official.workspace-connector.otp.recoveryExplanation') return 'Topomare password-recovery code. Expires in 5 minutes.';
+    if (key === 'official.integration-manager.otp.loginExplanation') return 'Topomare sign-in code. Expires in 5 minutes. If you did not request this code, ignore this message.';
+    if (key === 'official.integration-manager.otp.recoveryExplanation') return 'Topomare password-recovery code. Expires in 5 minutes.';
     return key;
   });
   const service = new TopomareMfaWhatsappService({

@@ -14,8 +14,7 @@ export async function configuredRegistrationScopes(input: {
     const config = await input.resolveConfig(scope.scopeId);
     if (!config || typeof config !== 'object') continue;
     const value = config as Record<string, unknown>;
-    if (value.enabled === true && Array.isArray(value.allowedCapabilities)
-      && value.allowedCapabilities.includes('account.registration.v1')) {
+    if (value.enabled === true && value.websiteAccountAccess === true) {
       result.push({ installationId: input.installationId, scopeId: scope.scopeId, label: scope.name });
     }
   }

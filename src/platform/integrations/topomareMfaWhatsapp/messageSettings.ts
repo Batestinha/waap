@@ -15,7 +15,7 @@ export async function resolveWorkspaceOtpMessageSettings(input: {
   whatsAppAccountId: string;
   resolveConfig(pluginId: string, scopeId: string): Promise<{ config: Record<string, unknown> }>;
 }): Promise<z.infer<typeof workspaceOtpMessageSettingsSchema>> {
-  const pluginId = 'official.workspace-connector';
+  const pluginId = 'official.integration-manager';
   const scopes = await input.db.scope.findMany({
     where: { whatsAppAccountId: input.whatsAppAccountId, OR: [
       { kind: 'GLOBAL' },
@@ -25,12 +25,15 @@ export async function resolveWorkspaceOtpMessageSettings(input: {
   });
   const global = scopes.find(scope => scope.kind === 'GLOBAL');
   const selected = global ? [global] : scopes;
-  const settings = await Promise.all(selected.map(async scope => {
-    const parsed = workspaceOtpMessageSettingsSchema.parse((await input.resolveConfig(pluginId, scope.id)).config);
+  const selectedSettings = await Promise.all(selected.map(async scope => {
+    const { config } = await input.resolveConfig(pluginId, scope.id);
+    if (scope.kind !== 'GLOBAL' && (!config.enabled || !config.websiteAccountAccess)) return undefined;
+    const parsed = workspaceOtpMessageSettingsSchema.parse(config);
     return parsed.otpCodeSeparate ? parsed : workspaceOtpMessageSettingsSchema.parse({});
   }));
+  const settings = selectedSettings.filter(value => value !== undefined);
   if (settings.some(value => JSON.stringify(value) !== JSON.stringify(settings[0]))) {
-    throw new Error('Private OTP settings must match across enabled Workspace Connector scopes when there is no Global scope.');
+    throw new Error('Private OTP settings must match across enabled Integration Manager scopes when there is no Global scope.');
   }
   return settings[0] ?? workspaceOtpMessageSettingsSchema.parse({});
 }

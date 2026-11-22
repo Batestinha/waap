@@ -46,6 +46,7 @@ export class ChatArchiveWebService {
     db: PrismaClient;
     archive: Pick<ChatArchiveService, 'getMessageDetail' | 'getMessageDetails' | 'getMediaDownload' | 'avatarDataUrlsForMessages' | 'messagePreviewsById' | 'conversationAvatarDataUrls'>;
     exporter: Pick<ChatArchiveExportService, 'exportAuthorizedMessages'>;
+    externalAccess?: (scopeId: string) => Promise<boolean>;
     whatsAppAccountId: string; runtimeBindingId: string; issuer: string; allowedScopeIds: readonly string[];
     now?: (() => Date) | undefined;
     currentMemberIdentityIdsForScope?: ((scopeId: string) => Promise<readonly string[]>) | undefined;
@@ -210,7 +211,10 @@ export class ChatArchiveWebService {
 
   private async grants(actor: ChatArchiveWebActor, now: Date,
     authorization?: ChatArchiveBackendAuthorization): Promise<Grants> {
-    const grants = await this.membershipGrants(actor, now, authorization);
+    const granted = await this.membershipGrants(actor, now, authorization);
+    const enabled = async (scopeId: string) => !this.options.externalAccess || await this.options.externalAccess(scopeId);
+    const grants = { ...granted, scopes: (await Promise.all(granted.scopes.map(async scope => await enabled(scope.id) ? scope : undefined)))
+      .filter(scope => scope !== undefined) };
     if (!this.options.memberStandings || !grants.identityIds.length) return grants;
     const standings = await this.options.memberStandings.activeStandingsForIdentities(grants.identityIds);
     if (!standings.length) return grants;
@@ -231,10 +235,11 @@ export class ChatArchiveWebService {
       const known = new Set(scopes.map(scope => scope.id));
       const missing = [...retained.keys()].filter(scopeId => !known.has(scopeId) && !expelled.has(scopeId)
         && this.allowedScopeIds.includes(scopeId));
-      if (missing.length) {
-        scopes = [...scopes, ...await this.options.db.scope.findMany({ where: { id: { in: missing },
+      const visible = (await Promise.all(missing.map(async id => await enabled(id) ? id : undefined))).filter(id => id !== undefined);
+      if (visible.length) {
+        scopes = [...scopes, ...await this.options.db.scope.findMany({ where: { id: { in: visible },
           whatsAppAccountId: this.options.whatsAppAccountId, kind: { not: 'GLOBAL' },
-          pluginInstances: { some: { pluginId: 'official.workspace-connector', enabled: true } } },
+          pluginInstances: { some: { pluginId: 'official.chat-archive', enabled: true } } },
         select: { id: true, name: true } })].sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id));
       }
     }
@@ -260,7 +265,7 @@ export class ChatArchiveWebService {
     const identityIds = [...new Set(links.map(link => link.identityId))];
     const scopes = await this.options.db.scope.findMany({ where: {
       id: { in: authorization ? this.allowedScopeIds.filter(id => authorization.scopeIds.includes(id)) : this.allowedScopeIds }, whatsAppAccountId: this.options.whatsAppAccountId, kind: { not: 'GLOBAL' },
-      pluginInstances: { some: { pluginId: 'official.workspace-connector', enabled: true } },
+      pluginInstances: { some: { pluginId: 'official.chat-archive', enabled: true } },
       groups: {
         some: {
           group: {

@@ -4,7 +4,7 @@ import { resolveWorkspaceOtpMessageSettings } from '../src/platform/integrations
 
 function setup(scopes: Array<{ id: string; kind: ScopeKind }>, configs: Record<string, Record<string, unknown>>) {
   const findMany = vi.fn().mockResolvedValue(scopes);
-  const resolveConfig = vi.fn(async (_pluginId: string, scopeId: string) => ({ config: configs[scopeId] ?? {} }));
+  const resolveConfig = vi.fn(async (_pluginId: string, scopeId: string) => ({ config: { enabled: true, websiteAccountAccess: true, ...configs[scopeId] } }));
   const run = () => resolveWorkspaceOtpMessageSettings({
     db: { scope: { findMany } } as unknown as Pick<PrismaClient, 'scope'>,
     whatsAppAccountId: 'account-fixture', resolveConfig
@@ -19,7 +19,7 @@ describe('account OTP message settings', () => {
     });
     expect(await fixture.run()).toMatchObject({ otpCodeSeparate: true, otpLoginExplanation: 'Custom explanation' });
     expect(fixture.findMany.mock.calls[0]?.[0].where).toEqual({ whatsAppAccountId: 'account-fixture', OR: [
-      { kind: 'GLOBAL' }, { pluginInstances: { some: { pluginId: 'official.workspace-connector', enabled: true } } }
+      { kind: 'GLOBAL' }, { pluginInstances: { some: { pluginId: 'official.integration-manager', enabled: true } } }
     ] });
   });
   it('prefers the account Global scope over group overrides', async () => {
@@ -28,7 +28,7 @@ describe('account OTP message settings', () => {
     });
     expect((await fixture.run()).otpCodeSeparate).toBe(false);
     expect(fixture.resolveConfig).toHaveBeenCalledTimes(1);
-    expect(fixture.resolveConfig).toHaveBeenCalledWith('official.workspace-connector', 'global');
+    expect(fixture.resolveConfig).toHaveBeenCalledWith('official.integration-manager', 'global');
   });
   it('accepts matching private-delivery settings across multiple enabled scopes', async () => {
     const fixture = setup([{ id: 'one', kind: 'COMMUNITY_LIKE' }, { id: 'two', kind: 'SINGLE_GROUP' }], {

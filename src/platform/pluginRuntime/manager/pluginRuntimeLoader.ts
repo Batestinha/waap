@@ -1,3 +1,4 @@
+import { workspaceDependency, managerId } from './workspacePluginCutover';
 import { validateWorkspaceOwners } from '../../../../packages/plugin-sdk/src/workspace-capabilities';
 import { importPluginModule } from './pluginModule';
 import { isDeepStrictEqual } from 'node:util';
@@ -102,6 +103,9 @@ export class PluginRuntimeLoader {
       }
     }
 
+    if (seen.has('official.workspace-connector') && seen.has(managerId)) {
+      throw new Error('Integration Manager and Workspace Connector require one coordinated activation.');
+    }
     validateWorkspaceOwners(loaded.map(record => record.plugin.manifest));
     const pluginRecords = orderPluginRecordsByDependencies(loaded);
     return {
@@ -169,7 +173,8 @@ export function orderPluginRecordsByDependencies<T extends { plugin: BotPlugin }
       throw new Error(`Plugin dependency cycle detected at ${pluginId}.`);
     }
     visiting.add(pluginId);
-    for (const dependency of record.plugin.manifest.dependencies ?? []) {
+    for (const declared of record.plugin.manifest.dependencies ?? []) {
+      const dependency = workspaceDependency(declared, byId.has(managerId));
       const dependencyRecord = byId.get(dependency.pluginId);
       if (dependencyRecord && satisfiesSemverRange(dependencyRecord.plugin.manifest.version, dependency.versionRange)) {
         visit(dependencyRecord);

@@ -1,3 +1,4 @@
+import { pluginDeploymentConfig } from '../pluginRuntime/runtime/pluginDeploymentConfig';
 import { cleanupOperatorAttachments } from './operatorAttachmentStore';
 import { operatorGroupJoinSchema } from './whatsappOperations';
 import { isDeepStrictEqual } from 'node:util';
@@ -3482,7 +3483,7 @@ export class OperatorConsoleOperationsService {
     return {
       router: input.router,
       permissions: input.permissionManager,
-      config: input.selectedConfig,
+      config: pluginDeploymentConfig(input.selectedConfig, pluginId),
       flowEngine: input.flowEngine,
       queue: {} as never,
       i18n: input.i18n,

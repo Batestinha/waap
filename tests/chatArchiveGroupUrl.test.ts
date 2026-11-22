@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createChatArchiveGroupUrlResolver } from '../src/platform/chatArchive/chatArchiveGroupUrl';
 
 function harness(chat: { id: string; groupId: string | null } | null = { id: 'archive-chat', groupId: 'group' }, scope: { id: string } | null = { id: 'workspace' }) {
-  const db = { waChat: { findFirst: vi.fn(async () => chat) }, scope: { findFirst: vi.fn(async () => scope) } };
+  const db = { waChat: { findFirst: vi.fn(async () => chat) }, scope: { findMany: vi.fn(async () => scope ? [scope] : []) } };
   const resolve = createChatArchiveGroupUrlResolver({ db: db as never,
     runtimeBindingId: 'runtime', whatsAppAccountId: 'account', publicUrl: 'https://archive.example.test', allowedScopeIds: ['workspace'] });
   return { db, resolve };
@@ -15,9 +15,9 @@ describe('group archive links', () => {
     expect(db.waChat.findFirst).toHaveBeenCalledWith(expect.objectContaining({
       where: { runtimeBindingId: 'runtime', chatId: 'source@g.us', context: 'GROUP' }
     }));
-    expect(db.scope.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: {
+    expect(db.scope.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: {
       id: { in: ['workspace'] }, whatsAppAccountId: 'account', kind: { not: 'GLOBAL' },
-      pluginInstances: { some: { pluginId: 'official.workspace-connector', enabled: true } },
+      pluginInstances: { some: { pluginId: 'official.chat-archive', enabled: true } },
       groups: { some: { groupId: 'group' } }
     } }));
   });

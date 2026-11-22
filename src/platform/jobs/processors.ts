@@ -1,3 +1,4 @@
+import { pluginDeploymentConfig } from '../pluginRuntime/runtime/pluginDeploymentConfig';
 import { AccountPluginIdentityAccess } from '../pluginRuntime/runtime/pluginIdentityAccess';
 import { createHostPollCapabilities } from '../polls/hostPolls';
 import { createPluginWorkflowTransport } from '../pluginRuntime/runtime/pluginWorkflowTransport';
@@ -240,7 +241,7 @@ async function main(): Promise<void> {
     const context: PluginServiceRegistrationContext = {
       pluginId,
       manifest: plugin.manifest,
-      config,
+      config: pluginDeploymentConfig(config, pluginId),
       flowEngine,
       logger: logger.child({ pluginId }),
       audit: new PrismaAuditLogger(prisma),
@@ -308,7 +309,7 @@ async function main(): Promise<void> {
     memberStandings,
     identityAccessFactory: (pluginId) => new AccountPluginIdentityAccess(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, pluginId, config.TOPOMARE_OIDC_ISSUER),
     plugins: pluginRuntime.plugins,
-    config,
+    config: { ...config, WORKSPACE_CONNECTOR_DELIVERY_POLL_ENABLED: false },
     pluginManager,
     actionExecutor: new PluginActionExecutor({
       transport,

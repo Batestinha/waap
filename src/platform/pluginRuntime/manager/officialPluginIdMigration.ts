@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+import { connectorId, managerId } from './workspacePluginCutover';
 import { constants as fsConstants } from 'node:fs';
 import { access, mkdir, readdir, rename, rmdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -104,6 +106,20 @@ export async function migrateOfficialPluginIds(
     eventsResult.pluginConfigsMigrated = configMigrations;
   }
   return results;
+}
+
+/** Called under the release transaction after every package and the stopped runtime have been checked.
+ * Prompt purpose, subject envelopes, session IDs, store keys and provider receipts are stable wire identities. */
+export async function migrateWorkspaceRuntimeOwner(db: MigrationDb, rollback = false) {
+  const rename = rollback ? { oldPluginId: managerId, newPluginId: connectorId } :
+    { oldPluginId: connectorId, newPluginId: managerId };
+  const result = emptyResult(rename);
+  await migratePluginInstances(db, rename, result);
+  await migratePluginIdentityConfigs(db, rename, result);
+  await migratePluginDataRecords(db, rename, result);
+  await migratePluginDataMigrations(db, rename, result);
+  await migratePluginQuotaUsage(db, rename, result);
+  return result;
 }
 
 async function migrateCommunityEventsConfigShapes(db: MigrationDb): Promise<number> {
@@ -422,6 +438,9 @@ async function migratePluginDataRecords(
       }
     });
     if (existing && existing.id !== row.id) {
+      if ([connectorId, managerId].includes(rename.oldPluginId) && !isDeepStrictEqual(existing.valueJson, row.valueJson)) {
+        throw new Error('Conflicting Integration Manager session or delivery receipt; existing records were retained.');
+      }
       await db.pluginDataRecord.delete({ where: { id: row.id } });
       result.pluginDataRecordsMerged += 1;
       continue;

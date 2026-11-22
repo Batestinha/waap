@@ -1,3 +1,4 @@
+import { workspaceDependency, managerId } from './workspacePluginCutover';
 import { configuredTextLocale } from '../../i18n/configuredTextContext';
 import { I18nService } from '../../i18n/i18nService';
 import { preserveLocalizedTextTree, resolveLocalizedTextTree } from '../../../../packages/plugin-sdk/src/configuration';
@@ -1356,7 +1357,8 @@ export class PluginManager {
     if (!selection.compatible) {
       throw new Error(`Plugin ${pluginId}@${selection.version.version} requires core API ${selection.version.coreApiRange}; current core API is ${PLUGIN_CORE_API_VERSION}.`);
     }
-    for (const dependency of selection.version.dependencies.map(normalizePluginDependency)) {
+    for (const declared of selection.version.dependencies.map(normalizePluginDependency)) {
+      const dependency = workspaceDependency(declared, this.manifests.some(item => item.pluginId === managerId));
       if (dependency.optional) {
         continue;
       }
@@ -2291,7 +2293,8 @@ export class PluginManager {
       throw new Error(`Plugin ${pluginId}@${installation.version} is not trusted enough to load.`);
     }
     const dependencies = dependenciesFromInstallation(installation);
-    for (const dependency of dependencies.map(normalizePluginDependency)) {
+    for (const declared of dependencies.map(normalizePluginDependency)) {
+      const dependency = workspaceDependency(declared, this.manifests.some(item => item.pluginId === managerId));
       if (dependency.optional) {
         continue;
       }
@@ -2315,7 +2318,8 @@ export class PluginManager {
       return 'none';
     }
     const parts: string[] = [];
-    for (const dependency of dependencies.map(normalizePluginDependency)) {
+    for (const declared of dependencies.map(normalizePluginDependency)) {
+      const dependency = workspaceDependency(declared, this.manifests.some(item => item.pluginId === managerId));
       const installed = await this.activeInstallation(dependency.pluginId);
       const enabled = await this.isEnabled(dependency.pluginId, scopeId);
       parts.push([
@@ -2337,7 +2341,7 @@ export class PluginManager {
       }
       const required = dependenciesFromInstallation(installation)
         .map(normalizePluginDependency)
-        .some((dependency) => !dependency.optional && dependency.pluginId === pluginId);
+        .some((dependency) => !dependency.optional && workspaceDependency(dependency, pluginId === managerId).pluginId === pluginId);
       if (required) {
         dependents.push(installation.pluginId);
       }

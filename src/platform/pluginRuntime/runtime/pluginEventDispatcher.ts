@@ -1,3 +1,5 @@
+import { connectorId, managerId } from '../manager/workspacePluginCutover';
+import { pluginDeploymentConfig } from './pluginDeploymentConfig';
 import { loggableError } from '../../logging/errorDetails';
 import type { PluginArchivedSticker, PluginArchivedStickers } from '../../../../packages/plugin-sdk/src/chat-archive';
 import type { TransportFile } from '../../transport/transportTypes';
@@ -725,6 +727,12 @@ export class PluginEventDispatcher {
   }
 
   async dispatchPluginJob(input: DispatchPluginJobInput): Promise<void> {
+    // BullMQ keeps the original job ID, payload, dedupe key and retry count across the rename.
+    if (input.pluginId === connectorId && this.deps.plugins.some(plugin => plugin.manifest.pluginId === managerId)) {
+      input = { ...input, pluginId: managerId };
+    } else if (input.pluginId === managerId && this.deps.plugins.some(plugin => plugin.manifest.pluginId === connectorId)) {
+      input = { ...input, pluginId: connectorId };
+    }
     const scopes = await this.resolveJobScopes(input);
     await this.dispatchToPlugins({
       subscription: 'plugin.job',
@@ -1025,7 +1033,7 @@ export class PluginEventDispatcher {
     return {
       pluginId,
       manifest: plugin.manifest,
-      config: this.deps.config,
+      config: pluginDeploymentConfig(this.deps.config, pluginId),
       logger: this.deps.logger.child({ pluginId }),
       audit: this.deps.audit,
       dataStore: this.deps.dataStoreFactory?.(pluginId) ?? new PrismaPluginDataStore(pluginId),

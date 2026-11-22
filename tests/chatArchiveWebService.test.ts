@@ -463,7 +463,7 @@ describe('archive web service authorization', () => {
     const response = await service.read(request({ op: 'catalog' }));
     expect(response).toMatchObject({ kind: 'json', body: { schemaVersion: 1, scopes: [{ id: 'scope' }], personal: { available: true } } });
     expect(db.federatedSubjectLink.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ ...actor, revokedAt: null, verifiedAt: expect.any(Object) }) }));
-    expect(db.scope.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: { in: ['scope'] }, whatsAppAccountId: 'account', kind: { not: 'GLOBAL' }, pluginInstances: { some: { pluginId: 'official.workspace-connector', enabled: true } } }) }));
+    expect(db.scope.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: { in: ['scope'] }, whatsAppAccountId: 'account', kind: { not: 'GLOBAL' }, pluginInstances: { some: { pluginId: 'official.chat-archive', enabled: true } } }) }));
   });
   it('rejects stale persisted membership when the current participant snapshot removes the actor', async () => {
     const { service } = harness(async () => ['different-identity']);

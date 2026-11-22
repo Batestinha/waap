@@ -1,3 +1,4 @@
+import { workspaceDependency, managerId } from './workspacePluginCutover';
 import { createHash } from 'node:crypto';
 import { Prisma, type PluginInstallation, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
@@ -106,7 +107,8 @@ export async function preparePluginAdoption(input: {
     ...BUNDLED_PLUGIN_SOURCES.map(source => [source.plugin.manifest.pluginId, source.plugin.manifest.version] as const),
     ...input.packages.map(prepared => [prepared.packageManifest.pluginId, prepared.packageManifest.version] as const)
   ]);
-  for (const prepared of input.packages) for (const dependency of prepared.packageManifest.dependencies) {
+  for (const prepared of input.packages) for (const declared of prepared.packageManifest.dependencies) {
+    const dependency = workspaceDependency(declared, versions.has(managerId));
     const version = versions.get(dependency.pluginId);
     if ((!version && !dependency.optional) || (version && !satisfiesSemverRange(version, dependency.versionRange))) {
       throw new Error(`Plugin ${prepared.packageManifest.pluginId} has an unsatisfied dependency: ${dependency.pluginId}`);

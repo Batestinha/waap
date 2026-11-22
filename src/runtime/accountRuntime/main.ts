@@ -1,3 +1,4 @@
+import { pluginDeploymentConfig } from '../../platform/pluginRuntime/runtime/pluginDeploymentConfig';
 import { createHash as favoriteStickerHash } from 'node:crypto';
 import { createHostPollCapabilities } from '../../platform/polls/hostPolls';
 import { operatorGroupControls,operatorGroupJoinSchema } from '../../platform/operatorConsole/whatsappOperations';
@@ -359,7 +360,8 @@ async function main(): Promise<void> {
   const chatArchiveExporter = new ChatArchiveExportService(chatArchive, chatArchiveAccess, undefined,
     chatArchiveWebConfig ? createChatArchiveGroupUrlResolver({ db: prisma,
       whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, runtimeBindingId: config.RUNTIME_BINDING_ID,
-      publicUrl: chatArchiveWebConfig.publicUrl, allowedScopeIds: chatArchiveWebConfig.allowedScopeIds }) : undefined);
+      publicUrl: chatArchiveWebConfig.publicUrl, allowedScopeIds: chatArchiveWebConfig.allowedScopeIds,
+      browserLinksEnabled: async scopeId => (await archiveAccess(scopeId, 'browserLinks')).allowed }) : undefined);
   await migrateOfficialPluginIds(prisma, {
     pluginDatabaseDir: config.PLUGIN_DATABASE_DIR,
     whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID
@@ -823,6 +825,21 @@ async function main(): Promise<void> {
       fingerprintKeyId: topomareMfaWhatsappConfig.fingerprintKeyId
     });
   }
+  const archiveAccess = async (scopeId: string, feature: 'externalAccess' | 'browserLinks' | 'websiteNotices') => {
+    const denied = { allowed: false, noticeTemplate: '' };
+    if (!chatArchiveWebConfig?.allowedScopeIds.includes(scopeId) || !loadedPluginIds.has('official.chat-archive') ||
+      !loadedPluginIds.has('official.integration-manager') || !await pluginManager.isEnabled('official.integration-manager', scopeId) ||
+      !(await pluginManager.resolveConfig('official.integration-manager', scopeId)).config.enabled) return denied;
+    return pluginServiceRegistry.forPlugin('official.chat-archive').call<{ allowed: boolean; noticeTemplate?: string }>({
+      serviceId: 'official.chat-archive.access.v1', method: 'resolve', scopeId, input: { feature }
+    }).catch(() => denied);
+  };
+  const registrationScopes = () => configuredRegistrationScopes({
+    installationId: config.WORKSPACE_CONNECTOR_INSTALLATION_ID,
+    pluginLoaded: loadedPluginIds.has('official.integration-manager'),
+    listScopes: () => pluginManager.listEnabledScopes('official.integration-manager'),
+    resolveConfig: async scopeId => (await pluginManager.resolveConfig('official.integration-manager', scopeId)).config
+  });
   const topomareMfaWhatsapp = topomareMfaWhatsappConfig
     ? new TopomareMfaWhatsappService({
         whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
@@ -838,8 +855,9 @@ async function main(): Promise<void> {
         i18n,
         audit: new PrismaAuditLogger(prisma),
         releaseBinding: topomareMfaReleaseBinding!,
+        websiteAccountAccess: async () => (await registrationScopes()).length > 0,
         resolveMessageSettings: async () => {
-          const pluginId = 'official.workspace-connector';
+          const pluginId = 'official.integration-manager';
           if (!loadedPluginIds.has(pluginId)) return {};
           return resolveWorkspaceOtpMessageSettings({
             db: prisma, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
@@ -850,6 +868,7 @@ async function main(): Promise<void> {
     : undefined;
   const topomareMfaWhatsappTransportReady = topomareMfaWhatsappConfig
     ? async (): Promise<boolean> => {
+        if (!(await registrationScopes()).length) return false;
         const [status, account] = await Promise.all([
           runtimeTransport.getTransportStatus?.(),
           prisma.whatsAppAccount.findUnique({
@@ -880,12 +899,6 @@ async function main(): Promise<void> {
         audit: new PrismaAuditLogger(prisma)
       })
     : undefined;
-  const registrationScopes = () => configuredRegistrationScopes({
-    installationId: config.WORKSPACE_CONNECTOR_INSTALLATION_ID,
-    pluginLoaded: loadedPluginIds.has('official.workspace-connector'),
-    listScopes: () => pluginManager.listEnabledScopes('official.workspace-connector'),
-    resolveConfig: async scopeId => (await pluginManager.resolveConfig('official.workspace-connector', scopeId)).config
-  });
   const topomareBrowserRegistration = topomareRegistrationLinkOidcConfig && topomareMfaWhatsapp && topomareMfaWhatsappTransportReady
     ? new TopomareBrowserRegistrationService({
         config: topomareRegistrationLinkOidcConfig,
@@ -907,6 +920,7 @@ async function main(): Promise<void> {
     service: new ChatArchiveWebService({ db: prisma, archive: chatArchive, exporter: chatArchiveExporter,
       whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, runtimeBindingId: config.RUNTIME_BINDING_ID,
       issuer: chatArchiveWebConfig.issuer, allowedScopeIds: chatArchiveWebConfig.allowedScopeIds,
+      externalAccess: async scopeId => (await archiveAccess(scopeId, 'externalAccess')).allowed,
       installationId: config.WORKSPACE_CONNECTOR_INSTALLATION_ID,
       memberStandings,
       allowLegacyV1: process.env.TOPOMARE_CHATARCHIVE_ALLOW_LEGACY_READS === 'true',
@@ -926,6 +940,14 @@ async function main(): Promise<void> {
   }
   const chatArchiveNotice = chatArchiveWebConfig ? new ChatArchiveNoticeService({
     runtimeBindingId: config.RUNTIME_BINDING_ID, archiveUrl: chatArchiveWebConfig.publicUrl, runtimeConfig, outbox,
+    noticePolicy: async (scopeId, actorId) => {
+      if (scopeId) return archiveAccess(scopeId, 'websiteNotices');
+      for (const id of chatArchiveWebConfig.allowedScopeIds) {
+        const policy = await archiveAccess(id, 'websiteNotices');
+        if (policy.allowed && (await freshScopeMembers(id)).includes(actorId)) return policy;
+      }
+      return { allowed: false };
+    },
     resolveScopeName: async scopeId => (await prisma.scope.findFirst({ where: { id: scopeId, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID }, select: { name: true } }))?.name
   }) : undefined;
   const assistantPlatformContext = async () => {
@@ -2525,7 +2547,7 @@ async function main(): Promise<void> {
       logger: logger.child({ pluginId }),
       router,
       permissions: permissionManager,
-      config,
+      config: pluginDeploymentConfig(config, pluginId),
       flowEngine,
       queue,
       i18n,
@@ -2650,7 +2672,7 @@ async function main(): Promise<void> {
     const context: PluginServiceRegistrationContext = {
       pluginId,
       manifest: plugin.manifest,
-      config,
+      config: pluginDeploymentConfig(config, pluginId),
       flowEngine,
       logger: logger.child({ pluginId }),
       audit: new PrismaAuditLogger(prisma),

@@ -7,6 +7,7 @@ export function createChatArchiveGroupUrlResolver(input: {
   whatsAppAccountId: string;
   publicUrl: string;
   allowedScopeIds: readonly string[];
+  browserLinksEnabled?: (scopeId: string) => Promise<boolean>;
 }): (chatId: string) => Promise<string | undefined> {
   const base = new URL(input.publicUrl);
   if (base.protocol !== 'https:' || base.username || base.password || base.search || base.hash || base.pathname !== '/') {
@@ -18,17 +19,19 @@ export function createChatArchiveGroupUrlResolver(input: {
       select: { id: true, groupId: true }
     });
     if (!chat?.groupId) return undefined;
-    const scope = await input.db.scope.findFirst({
+    const scopes = await input.db.scope.findMany({
       where: {
         id: { in: [...input.allowedScopeIds] },
         whatsAppAccountId: input.whatsAppAccountId,
         kind: { not: 'GLOBAL' },
-        pluginInstances: { some: { pluginId: 'official.workspace-connector', enabled: true } },
+        pluginInstances: { some: { pluginId: 'official.chat-archive', enabled: true } },
         groups: { some: { groupId: chat.groupId } }
       },
       orderBy: { id: 'asc' },
       select: { id: true }
     });
+    const scope = (await Promise.all(scopes.map(async item => !input.browserLinksEnabled ||
+      await input.browserLinksEnabled(item.id) ? item : undefined))).find(Boolean);
     if (!scope) return undefined;
     const url = new URL(base);
     url.searchParams.set('chatId', chat.id);
