@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const bundled = ['doas', 'nl-assistant'];
+const bundled = ['nl-assistant'];
 const directories = relative => readdirSync(path.join(root, relative), { withFileTypes: true })
   .filter(entry => entry.isDirectory() || entry.isSymbolicLink()).map(entry => entry.name).sort();
 assert.deepEqual(directories('src/plugins/official'), bundled, 'Only the declared bundled plugins may ship in WABP');
