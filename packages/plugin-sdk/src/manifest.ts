@@ -217,6 +217,14 @@ export interface PluginDatabaseManifest {
   operatorMigrations?: string[] | undefined;
 }
 
+/** A scope-assignable role owned by one plugin. Its grants cannot exceed that plugin's permissions. */
+export interface PluginRoleDeclaration {
+  key: string;
+  labelKey: string;
+  descriptionKey: string;
+  permissions: string[];
+}
+
 export interface PluginManifest {
   consoleOperations?: PluginConsoleOperationDeclaration[] | undefined;
   configuration?: PluginConfigurationMetadata | undefined;
@@ -238,6 +246,7 @@ export interface PluginManifest {
   commands: string[];
   eventSubscriptions?: PluginEventSubscription[] | undefined;
   requiredPermissions: string[];
+  roles?: PluginRoleDeclaration[] | undefined;
   requiredBotCapabilities: string[];
   configSchema: z.ZodTypeAny;
   /** Optional tolerant reader; writes always use configSchema. */
@@ -315,6 +324,22 @@ export function validatePluginManifest(manifest: PluginManifest): PluginManifest
   }
   if (!manifest.defaultMessages[manifest.descriptionKey]) {
     throw new Error(`Plugin ${manifest.pluginId} must provide default message ${manifest.descriptionKey}.`);
+  }
+  const roleKeys = new Set<string>();
+  for (const role of manifest.roles ?? []) {
+    if (!/^[a-z][a-z0-9-]*$/.test(role.key) || roleKeys.has(role.key)) {
+      throw new Error(`Invalid or duplicate role key for ${manifest.pluginId}: ${role.key}`);
+    }
+    roleKeys.add(role.key);
+    for (const key of [role.labelKey, role.descriptionKey]) {
+      if (!manifest.defaultMessages[key]?.trim()) {
+        throw new Error(`Plugin ${manifest.pluginId} role ${role.key} must provide default message ${key}.`);
+      }
+    }
+    if (role.permissions.length === 0 || new Set(role.permissions).size !== role.permissions.length ||
+        role.permissions.some((permission) => !manifest.requiredPermissions.includes(permission))) {
+      throw new Error(`Plugin ${manifest.pluginId} role ${role.key} grants an undeclared or duplicate permission.`);
+    }
   }
   validateHelpMetadata(manifest);
   for (const dependency of manifest.dependencies ?? []) {
