@@ -2755,9 +2755,8 @@ export class PluginManager {
       }
       const previous = existingByName.get(name);
       const description = messages[role.descriptionKey] ?? previous?.description ?? role.descriptionKey;
-      const record = await db.role.upsert({
-        where: { name }, create: { name, description, builtIn: false },
-        update: { ...(previous?.description !== description ? { description } : {}) }
+      const record = previous && previous.description === description ? previous : await db.role.upsert({
+        where: { name }, create: { name, description, builtIn: false }, update: { description }
       });
       if (record.builtIn) throw new Error(`Role ${name} collides with a built-in role`);
       const grants = await db.permission.findMany({
@@ -2770,10 +2769,10 @@ export class PluginManager {
       if (staleGrants.length) await db.rolePermission.deleteMany({ where: { id: { in: staleGrants.map((permission) => permission.id) } } });
       for (const grant of grants) {
         const old = oldGrants.get(grant.id);
-        await db.rolePermission.upsert({
+        if (old?.effect !== PermissionEffect.ALLOW) await db.rolePermission.upsert({
           where: { roleId_permissionId: { roleId: record.id, permissionId: grant.id } },
           create: { roleId: record.id, permissionId: grant.id, effect: PermissionEffect.ALLOW },
-          update: old?.effect === PermissionEffect.ALLOW ? {} : { effect: PermissionEffect.ALLOW }
+          update: { effect: PermissionEffect.ALLOW }
         });
       }
     }

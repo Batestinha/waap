@@ -50,14 +50,19 @@ describe('PluginManager', () => {
     await manager.syncDefinitions();
     expect(store.roles).toMatchObject([{ name: 'example.plugin:group-admin', builtIn: false }]);
     expect(store.rolePermissions).toHaveLength(1);
-    const rolePermissionCreate = (store.db as any).rolePermission.create;
+    const rolePermissionUpsert = (store.db as any).rolePermission.upsert;
+    const roleUpsert = (store.db as any).role.upsert;
     await manager.syncDefinitions();
-    expect(rolePermissionCreate).toHaveBeenCalledTimes(1);
+    expect(rolePermissionUpsert).toHaveBeenCalledTimes(1);
+    expect(roleUpsert).toHaveBeenCalledTimes(1);
     store.roleAssignments.push({ id: 'assignment-1', roleId: store.roles[0]!.id, revokedAt: null });
     const withoutRole = new PluginManager(store.db, [{ ...manifest, version: '0.1.2', roles: [] }], audit);
     await withoutRole.syncDefinitions();
     expect(store.roles).toHaveLength(0);
     expect(store.roleAssignments).toHaveLength(0);
+    expect((store.db as any).identityAccessRecord.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { sourceKind: 'ROLE_ASSIGNMENT', sourceId: { in: ['assignment-1'] } }, data: { active: false }
+    }));
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.role.removed',
       targetJson: expect.objectContaining({ assignmentsRemoved: 1 }) }));
   });
