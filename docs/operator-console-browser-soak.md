@@ -86,3 +86,17 @@ Deep UI coverage is still bounded to the UI that is rendered from the current da
 The scroll layout probe temporarily adds overflow content to expected bounded regions and uses browser wheel input to verify the region consumes scroll independently from the top-level page. Results are written to `layout.checks`; failures are written to `layout.failures`.
 
 The drift probe uses request-header injection instead of rebuilding the container mid-run. That keeps the check deterministic and still exercises the same backend/client contract used by a real stale browser tab: the frontend build ID request header, the stale response header, the persistent update notification, and the refresh recovery path.
+
+The versioned probe is `scripts/operator-console-machine-browser.mjs`. Use
+the Platform runner's `monitor-run --profile wabp-monitor` with the approved
+Playwright 1.63.0 browser image and matching `playwright-core` package. Mount
+the probe and its dependency read-only, the runner's `{machine-credentials}`
+directory read-only at `/run/machine-credentials`, and a fresh private output
+directory at `/out`. Run the browser in the host's guarded light work lane
+with a disposable browser home. The runner validates the selected machine grant
+before supplying its credential directory.
+
+The probe completes the regular tenant sign-in and TOTP challenge. It checks
+the restricted session, one denied read and one denied unregistered action,
+then loads the role list and plugin catalog at desktop and phone widths.
+Inspect the four screenshots and `report.json` in the output directory.
