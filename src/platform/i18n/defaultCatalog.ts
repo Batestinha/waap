@@ -63,7 +63,10 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'flow.choice.minSelections': 'Select at least {count} option(s).',
   'flow.choice.maxSelections': 'Select at most {count} option(s).',
   'flow.choice.exclusiveSelection': 'Select navigation option {choice} by itself.',
-  'flow.choiceLocked': '{voter} locked choice: {choices}.',
+  'flow.choiceLocked': '{voter} chose {choices}.',
+  'flow.poll.hint.freeText': 'You can also type another answer.',
+  'flow.poll.hint.split': 'There are more options in the other polls.',
+  'flow.poll.hint.firstVoteDecides': 'The first valid vote counts.',
 
   'guard.privateOnly': 'Use this command in private chat.',
   'guard.groupOnly': 'Use this command in a managed group.',

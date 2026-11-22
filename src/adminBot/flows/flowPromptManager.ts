@@ -1248,21 +1248,18 @@ export class FlowPromptManager {
       where: { id: input.flowPrompt.id },
       include: { messages: true }
     }) as FlowPromptWithMessages | null;
-    const lock = buildLock(
-      persisted ?? { ...input.flowPrompt, messages: input.message ? [input.message] : [] },
-      input.voterIdentityId,
-      input.voterWid,
-      selectedOptions
-    );
-    const announcesLock = Boolean(input.transport) && !(lock.selectedOptions.length > 0
-      && lock.selectedOptions.every((option) => option.suppressLockNotice === true));
-    await this.announceLock(
-      persisted ?? input.flowPrompt,
-      persisted?.messages ?? (input.message ? [input.message] : []),
-      lock,
-      input.transport,
-      announcesLock ? await this.replyFeedbackTranslator(input.flowPrompt, input) : undefined
-    );
+    const flowPrompt = persisted ?? { ...input.flowPrompt, messages: input.message ? [input.message] : [] };
+    const lock = buildLock(flowPrompt, input.voterIdentityId, input.voterWid, selectedOptions);
+    const multipleVoters = readStringArray(flowPrompt.eligibleVoterIdentityIdsJson).length > 1;
+    const audience = questionMessageByChat(flowPrompt, flowPrompt.messages)
+      .filter((message) => multipleVoters || message.chatId.endsWith('@g.us'));
+    if (input.transport && audience.length && lock.selectedOptions.some((option) => !option.suppressLockNotice)) {
+      const t = await this.replyFeedbackTranslator(flowPrompt, input);
+      const text = await renderLockNotice(lock, input.transport, this.userLabels, t);
+      for (const message of audience) {
+        await input.transport.sendText(message.chatId, text, { quotedMessageId: message.pollWaMsgId });
+      }
+    }
     this.promptTranslators.delete(lock.flowPromptId);
     await this.audit.record({
       action: 'flow_prompt.locked',
@@ -1336,25 +1333,6 @@ export class FlowPromptManager {
         observedAt: new Date()
       }
     });
-  }
-
-  private async announceLock(
-    flowPrompt: FlowPrompt,
-    messages: FlowPromptMessage[],
-    lock: FlowPromptLock,
-    transport?: TransportAdapter | undefined,
-    t?: TranslateFn | undefined
-  ): Promise<void> {
-    if (!transport || (
-      lock.selectedOptions.length > 0 &&
-      lock.selectedOptions.every((option) => option.suppressLockNotice === true)
-    )) {
-      return;
-    }
-    const text = await renderLockNotice(lock, transport, this.userLabels, t ?? this.fallbackT);
-    for (const message of questionMessageByChat(flowPrompt, messages)) {
-      await transport.sendText(message.chatId, text, { quotedMessageId: message.pollWaMsgId });
-    }
   }
 }
 
@@ -1864,6 +1842,7 @@ async function buildFlowPromptDeliveryPlan(
     ? { titleFits: false, optionsFit: false }
     : validatePollContent(input.question, renderedOptions);
   const optionChunks = chunkOptions(input.visibleOptions, input.maxOptionsPerPoll);
+  const hasFreeText = input.options.some((option) => option.isFreeText);
   const primaryParts: FlowPromptDeliveryPart[] = [];
   const presentationDecisions: FlowPromptPresentationDecision[] = [];
 
@@ -1884,17 +1863,19 @@ async function buildFlowPromptDeliveryPlan(
       ...(input.combineTextEntries && requestedDecision.mode !== 'poll' ? { mode: 'text' as const } : {})
     };
     presentationDecisions.push(decision);
-    const instruction = renderChoiceInstruction({
-      purpose: input.purpose,
-      chatId: targetChatId,
-      messageKind: decision.mode === 'text' ? 'text' : 'poll',
-      splitPoll: optionChunks.length > 1,
-      visibleOptions: input.visibleOptions,
-      hasFreeText: input.options.some((option) => option.isFreeText),
-      selectionRule: input.selectionRule,
-      minSelections: input.minSelections,
-      maxSelections: input.maxSelections
-    }, input.t);
+    const instruction = decision.mode === 'text'
+      ? renderChoiceInstruction({
+          purpose: input.purpose,
+          chatId: targetChatId,
+          messageKind: 'text',
+          splitPoll: false,
+          visibleOptions: input.visibleOptions,
+          hasFreeText,
+          selectionRule: input.selectionRule,
+          minSelections: input.minSelections,
+          maxSelections: input.maxSelections
+        }, input.t)
+      : pollCompanionText(input, targetChatId, hasFreeText, optionChunks.length > 1);
     const partPrefix = input.recipientWids.length === 1 ? '' : `recipient:${recipientIndex}:`;
     const primaryTextOptions = persistedTextSendOptions(input.questionSendOptions, {
       targetChatId,
@@ -1975,16 +1956,18 @@ async function buildFlowPromptDeliveryPlan(
         questionAnchor: index === 0 && !promptRequiresText
       });
     }
-    primaryParts.push(...plannedTextParts({
-      deliveryKey,
-      route: 'primary',
-      recipientIndex,
-      targetChatId,
-      part: `${partPrefix}instruction`,
-      text: instruction,
-      options: { requiredRemoteChatId: targetChatId },
-      questionAnchor: false
-    }));
+    if (instruction) {
+      primaryParts.push(...plannedTextParts({
+        deliveryKey,
+        route: 'primary',
+        recipientIndex,
+        targetChatId,
+        part: `${partPrefix}instruction`,
+        text: instruction,
+        options: { requiredRemoteChatId: targetChatId },
+        questionAnchor: false
+      }));
+    }
   }
 
   if (
@@ -2031,7 +2014,7 @@ async function buildFlowPromptDeliveryPlan(
                 messageKind: 'text',
                 splitPoll: false,
                 visibleOptions: input.visibleOptions,
-                hasFreeText: input.options.some((option) => option.isFreeText),
+                hasFreeText,
                 selectionRule: input.selectionRule,
                 minSelections: input.minSelections,
                 maxSelections: input.maxSelections
@@ -2232,6 +2215,24 @@ function renderTextEntriesWithInstruction(
   instruction: string
 ): string {
   return [renderNumberedEntries(options), instruction].filter(Boolean).join('\n\n');
+}
+
+function pollCompanionText(
+  input: NormalizedFlowPromptPromptInput,
+  chatId: string,
+  hasFreeText: boolean,
+  splitPoll: boolean
+): string {
+  const inGroup = chatId.endsWith('@g.us');
+  if (input.purpose === ASSISTANT_PROPOSAL_PURPOSE && hasFreeText) {
+    const audience = inGroup ? 'group' : 'private';
+    return input.t(`core.flow.choice.instruction.assistantProposal.poll.${audience}`);
+  }
+  const hints: string[] = [];
+  if (hasFreeText) hints.push(input.t('core.flow.poll.hint.freeText'));
+  if (splitPoll) hints.push(input.t('core.flow.poll.hint.split'));
+  if (inGroup && input.eligibleVoterIdentityIds.length > 1) hints.push(input.t('core.flow.poll.hint.firstVoteDecides'));
+  return hints.join(' ');
 }
 
 function renderFlowPromptChoiceInstruction(
