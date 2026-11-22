@@ -1160,6 +1160,9 @@ describe('FlowPromptManager', () => {
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
+    const promptMessages = [...transport.sentMessages];
+    expect(promptMessages.map((message) => message.kind)).toEqual(['poll']);
+
     const result = replyKind === 'quoted'
       ? await fixture.manager.observeQuotedReply({
         quotedMessageId: mockMessageId('owner@c.us', 'mock-poll-1'),
@@ -1181,7 +1184,7 @@ describe('FlowPromptManager', () => {
       lockedOptionIdsJson: null
     });
     expect(fixture.votes).toEqual([]);
-    expect(transport.sentMessages).toHaveLength(2);
+    expect(transport.sentMessages).toEqual(promptMessages);
   });
 
   it.each(['plain', 'quoted'] as const)(
