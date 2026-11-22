@@ -320,7 +320,8 @@ export function createPluginCommunityOperations(
         created = await deps.transport.createCommunitySubgroupCandidate(
           title,
           input.parentCommunityWid,
-          creatorEvidence
+          creatorEvidence,
+          ...(input.membershipApprovalMode ? [true] as const : [])
         );
       } catch (error) {
         if (isTransportCommunitySubgroupPreCreateError(error)) {

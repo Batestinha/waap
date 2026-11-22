@@ -1,5 +1,5 @@
-import type { PluginManifest } from '../../../platform/pluginRuntime/manifest';
-import { WABP_OFFICIAL_AUTHOR } from '../author';
+import type { PluginManifest } from '../../../src/platform/pluginRuntime/manifest';
+import { WABP_OFFICIAL_AUTHOR } from '../../../src/plugins/official/author';
 import { doasConfigSchema } from './config';
 import { doasMessages } from './messages';
 import {

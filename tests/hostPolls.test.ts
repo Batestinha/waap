@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createHostPollCapabilities } from '../src/platform/polls/hostPolls';
-import { publishDoasPoll } from '../src/plugins/official/doas/service';
+import { publishDoasPoll } from './fixtures/retired-doas/service';
 
 function fixture() {
   let enabled = true;

@@ -1,4 +1,4 @@
-import type { BotPlugin } from '../../../platform/pluginRuntime/types';
+import type { BotPlugin } from '../../../src/platform/pluginRuntime/types';
 import { registerDoasAssistantTools } from './assistantTools';
 import { registerDoasCommands } from './commands';
 import { doasManifest } from './manifest';

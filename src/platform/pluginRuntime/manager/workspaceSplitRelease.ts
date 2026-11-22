@@ -25,7 +25,7 @@ export interface WorkspaceCutoverAccount {
 }
 type Tx = Prisma.TransactionClient;
 
-async function requireStopped(tx: Tx) {
+export async function requireStopped(tx: Tx) {
   await tx.$executeRaw`LOCK TABLE "PluginRuntimeActivation" IN SHARE ROW EXCLUSIVE MODE`;
   const live = await tx.$queryRaw<Array<{ consumerKey: string }>>`
     SELECT a."consumerKey" FROM "PluginRuntimeActivation" a
@@ -38,7 +38,7 @@ async function requireStopped(tx: Tx) {
   if (live[0]) throw new Error(`Drain the WABP plugin runtime before cutover: ${live[0].consumerKey}`);
 }
 
-function packageData(p: PreparedPluginPackage, defaultMessages: Record<string, string> = {}) {
+export function packageData(p: PreparedPluginPackage, defaultMessages: Record<string, string> = {}) {
   const m = p.packageManifest;
   return {
     pluginId: m.pluginId, version: m.version, sourceKind: p.sourceKind, sourceUri: p.sourceUri,

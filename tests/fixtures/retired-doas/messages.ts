@@ -1,4 +1,4 @@
-import type { MessageCatalog } from '../../../platform/i18n';
+import type { MessageCatalog } from '../../../src/platform/i18n';
 
 export const doasMessages: MessageCatalog = {
   'official.doas.description': 'Scoped WhatsApp group administration through bot-mediated admin actions.',

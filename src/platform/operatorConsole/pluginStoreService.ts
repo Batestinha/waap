@@ -90,6 +90,7 @@ export interface PluginStoreResponse {
   instances: Array<Record<string, unknown>>;
   skippedRuntimePlugins: Array<{ pluginId: string; reason: string }>;
   runtimeActivation: OperatorConsolePluginRuntimeActivationSummary;
+  administrationMigrations?: Array<{ scopeId: string; id: string }>;
 }
 
 export interface OperatorConsolePluginRuntimeActivationSummary {
@@ -158,6 +159,8 @@ export interface StorePluginRow {
   dependencies: PluginDependency[];
   operatorConsole?: PluginOperatorConsoleMetadata | undefined;
   installBlockedReason?: string | undefined;
+  supersededBy?: string | undefined;
+  replacementName?: string | undefined;
 }
 
 export interface OperatorConsolePluginRemovalStatus {
@@ -249,6 +252,10 @@ export class PluginStoreService {
       }),
       this.pluginRuntimeActivationSummary(context)
     ]);
+    const notices = context && installations.some(i => i.pluginId === 'official.community-admin' && i.status === 'INSTALLED')
+      ? await this.db.auditLog.findMany({ where: { action: 'plugin.community-admin.scope-migrated',
+        scope: { whatsAppAccountId: context.whatsAppAccountId } }, select: { scopeId: true, id: true },
+        orderBy: { createdAt: 'desc' } }) : [];
     return {
       generatedAt: new Date().toISOString(),
       coreApiVersion: PLUGIN_CORE_API_VERSION,
@@ -265,7 +272,8 @@ export class PluginStoreService {
       installations,
       instances: instances as unknown as Array<Record<string, unknown>>,
       skippedRuntimePlugins: this.unavailableInstalledPlugins(installations, context),
-      runtimeActivation
+      runtimeActivation,
+      administrationMigrations: notices.flatMap(row => row.scopeId ? [{ scopeId: row.scopeId, id: row.id }] : [])
     };
   }
 
@@ -966,6 +974,10 @@ function buildPluginRows(input: {
     return {
       pluginId,
       name: identity.name,
+      supersededBy: selectedRegistry?.plugin.supersededBy,
+      replacementName: selectedRegistry?.plugin.supersededBy
+        ? registryById.get(selectedRegistry.plugin.supersededBy)?.[0]?.plugin.name ?? selectedRegistry.plugin.supersededBy
+        : undefined,
       description: manifestSummary.description,
       author: identity.author,
       category: selectedRegistry?.plugin.category,

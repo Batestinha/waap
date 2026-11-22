@@ -80,8 +80,8 @@ import {
   recordPollVoteEvent,
   startPollRoundPublicationAttempt
 } from '../../../../.cache/official-plugin-tests/poll-assistant/src/store';
-import { doasManifest } from '../../../../src/plugins/official/doas/manifest';
-import { registerDoasServices } from '../../../../src/plugins/official/doas/service';
+import { doasManifest } from '../../../fixtures/retired-doas/manifest';
+import { registerDoasServices } from '../../../fixtures/retired-doas/service';
 import { identityAddressResolution } from '../../../identityAddressTestDouble';
 import { MockTransportAdapter } from '../../../support/transportTypes';
 

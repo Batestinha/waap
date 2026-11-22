@@ -1,5 +1,5 @@
-import type { PluginAction } from '../../../platform/pluginRuntime/runtime/pluginActionTypes';
-import type { GroupHistoryMessageCount, TransportFile } from '../../../platform/transport/transportTypes';
+import type { PluginAction } from '../../../src/platform/pluginRuntime/runtime/pluginActionTypes';
+import type { GroupHistoryMessageCount, TransportFile } from '../../../src/platform/transport/transportTypes';
 import type { DoasConfig } from './config';
 
 export type DoasActionName =

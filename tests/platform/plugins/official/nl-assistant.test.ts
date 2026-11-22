@@ -46,7 +46,7 @@ import {
   type AssistantQuotaStore,
   type AssistantQuotaUsageRecord
 } from '../../../../src/platform/nlAssistant';
-import { doasManifest } from '../../../../src/plugins/official/doas/manifest';
+import { doasManifest } from '../../../fixtures/retired-doas/manifest';
 import { pollAssistantManifest } from '../../../../.cache/official-plugin-tests/poll-assistant/src/manifest';
 import { summarizeOfficialPluginConfig } from '../../../../src/plugins/official/nl-assistant/contextSummaries';
 import { cancelPendingAssistantToolApprovals } from '../../../../src/plugins/official/nl-assistant/execution';

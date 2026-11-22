@@ -142,7 +142,8 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
           return reply.send(await deps.operations.machineReadRoles(runtimeBindingId, query.locale ?? 'en'));
         }
         if (pathname === '/api/v1/plugin-store') {
-          return reply.send(machineReadPluginStore(await deps.operations.pluginStoreOverview({ runtimeBindingId })));
+          const query = z.object({ scopeId: z.string().min(1).max(160).optional() }).parse(request.query);
+          return reply.send(machineReadPluginStore(await deps.operations.pluginStoreOverview({ runtimeBindingId }), query.scopeId));
         }
       }
     } catch (error) {

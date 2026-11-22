@@ -122,6 +122,16 @@ export async function migrateWorkspaceRuntimeOwner(db: MigrationDb, rollback = f
   return result;
 }
 
+/** Run only against the drained release transaction after checking all merge conflicts. */
+export async function migrateCommunityAdminOwner(db: MigrationDb, oldPluginId: string) {
+  const rename = { oldPluginId, newPluginId: 'official.community-admin' };
+  const result = emptyResult(rename);
+  await migratePluginDataRecords(db, rename, result);
+  await migratePluginDataMigrations(db, rename, result);
+  await migratePluginQuotaUsage(db, rename, result);
+  return result;
+}
+
 async function migrateCommunityEventsConfigShapes(db: MigrationDb): Promise<number> {
   let migrated = 0;
   const instances = await db.pluginInstance.findMany({
@@ -440,8 +450,8 @@ async function migratePluginDataRecords(
       }
     });
     if (existing && existing.id !== row.id) {
-      if ([connectorId, managerId].includes(rename.oldPluginId) && !isDeepStrictEqual(existing.valueJson, row.valueJson)) {
-        throw new Error('Conflicting Integration Manager session or delivery receipt; existing records were retained.');
+      if (([connectorId, managerId].includes(rename.oldPluginId) || rename.newPluginId === 'official.community-admin') && !isDeepStrictEqual(existing.valueJson, row.valueJson)) {
+        throw new Error(`Conflicting ${rename.newPluginId === 'official.community-admin' ? 'community administration record' : 'Integration Manager session or delivery receipt'}; existing records were retained.`);
       }
       await db.pluginDataRecord.delete({ where: { id: row.id } });
       result.pluginDataRecordsMerged += 1;

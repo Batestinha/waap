@@ -267,6 +267,7 @@ export type PluginAction =
     }
   | {
       type: 'group.create';
+      membershipApprovalMode?: boolean | undefined;
       title: string;
       participantWids: string[];
       autoSendInviteV4?: boolean | undefined;

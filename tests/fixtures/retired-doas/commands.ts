@@ -1,9 +1,9 @@
-import type { CommandMetadata, CommandTargetSpec } from '../../../adminBot/router/commandMetadata';
-import type { CommandContext } from '../../../adminBot/router/commandRouter';
-import type { PluginCommandContext } from '../../../platform/pluginRuntime/types';
-import type { GroupCapabilities, GroupHistoryMessageCount, TransportFile } from '../../../platform/transport/transportTypes';
-import { requireStableIdentityAddress } from '../../../platform/identity/messageActor';
-import { requireOfficialCommandRuntime, requireScopeId } from '../shared';
+import type { CommandMetadata, CommandTargetSpec } from '../../../src/adminBot/router/commandMetadata';
+import type { CommandContext } from '../../../src/adminBot/router/commandRouter';
+import type { PluginCommandContext } from '../../../src/platform/pluginRuntime/types';
+import type { GroupCapabilities, GroupHistoryMessageCount, TransportFile } from '../../../src/platform/transport/transportTypes';
+import { requireStableIdentityAddress } from '../../../src/platform/identity/messageActor';
+import { requireOfficialCommandRuntime, requireScopeId } from '../../../src/plugins/official/shared';
 import { isDestructiveBotTargetAction, planDoasActions, type DoasActionName, type DoasExecutionTarget, type DoasPlanRejection } from './actionPlanner';
 import { parseDoasConfig, type DoasConfig } from './config';
 import { DOAS_PERMISSIONS, DOAS_PLUGIN_ID } from './manifest';

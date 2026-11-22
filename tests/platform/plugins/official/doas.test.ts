@@ -1,17 +1,17 @@
 import { createHash } from 'node:crypto';
 import { EnrollmentStatus } from '@prisma/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { planDoasActions } from '../../../../src/plugins/official/doas/actionPlanner';
-import { registerDoasAssistantTools } from '../../../../src/plugins/official/doas/assistantTools';
-import { DOAS_ACTIONS, DOAS_COMMAND_METADATA } from '../../../../src/plugins/official/doas/commands';
-import { parseDoasConfig } from '../../../../src/plugins/official/doas/config';
-import { doasPlugin } from '../../../../src/plugins/official/doas';
-import { doasManifest } from '../../../../src/plugins/official/doas/manifest';
+import { planDoasActions } from '../../../fixtures/retired-doas/actionPlanner';
+import { registerDoasAssistantTools } from '../../../fixtures/retired-doas/assistantTools';
+import { DOAS_ACTIONS, DOAS_COMMAND_METADATA } from '../../../fixtures/retired-doas/commands';
+import { parseDoasConfig } from '../../../fixtures/retired-doas/config';
+import { doasPlugin } from '../../../fixtures/retired-doas';
+import { doasManifest } from '../../../fixtures/retired-doas/manifest';
 import {
   publishDoasPrivatePoll,
   publishDoasPoll,
   registerDoasServices
-} from '../../../../src/plugins/official/doas/service';
+} from '../../../fixtures/retired-doas/service';
 import {
   DOAS_PRIVATE_POLL_PUBLISH_METHOD,
   DOAS_PRIVATE_POLL_PUBLISH_TIMEOUT_MS,
@@ -28,8 +28,8 @@ import {
   DOAS_POLL_RECONCILE_TIMEOUT_MS,
   doasPollPublishInputSchema,
   doasPrivatePollPublishInputSchema
-} from '../../../../src/plugins/official/doas/serviceApi';
-import { resolveDoasFanoutTargets } from '../../../../src/plugins/official/doas/targetResolver';
+} from '../../../fixtures/retired-doas/serviceApi';
+import { resolveDoasFanoutTargets } from '../../../fixtures/retired-doas/targetResolver';
 import { validatePluginManifest } from '../../../../src/platform/pluginRuntime/manifest';
 import { PluginServiceRegistry } from '../../../../src/platform/pluginRuntime/runtime/pluginServiceRegistry';
 import { logger } from '../../../../src/platform/logging/logger';

@@ -795,7 +795,8 @@ export class BaileysAdapter implements TransportAdapter {
   async createCommunitySubgroupCandidate(
     title: string,
     parentCommunityJid: string,
-    creatorEvidenceInput: GroupParticipantIdentityEvidence
+    creatorEvidenceInput: GroupParticipantIdentityEvidence,
+    membershipApprovalMode = false
   ): Promise<CreatedCommunitySubgroupCandidate> {
     const operationGeneration = this.lifecycleGeneration;
     return this.serializeCommunityMutation(async () => {
@@ -876,6 +877,7 @@ export class BaileysAdapter implements TransportAdapter {
           subject: title,
           createKey: baileys.generateMessageIDV2(),
           parentCommunityJid: parentJid,
+          membershipApprovalMode,
           creatorEvidence,
           ...(privacyToken ? { privacyToken } : {})
         });

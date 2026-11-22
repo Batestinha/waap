@@ -1,6 +1,6 @@
 import { EnrollmentStatus, type PrismaClient } from '@prisma/client';
-import { prisma } from '../../../platform/db/prisma';
-import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../../platform/tenancy/accountTenant';
+import { prisma } from '../../../src/platform/db/prisma';
+import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../../src/platform/tenancy/accountTenant';
 import type { DoasExecutionTarget } from './actionPlanner';
 
 export type DoasFanoutMode = 'children' | 'all';

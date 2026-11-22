@@ -733,6 +733,10 @@ export class PluginEventDispatcher {
     } else if (input.pluginId === managerId && this.deps.plugins.some(plugin => plugin.manifest.pluginId === connectorId)) {
       input = { ...input, pluginId: connectorId };
     }
+    if (input.pluginId === 'official.moderation' && ['suspension.end', 'lock.expire'].includes(input.jobName) &&
+        this.deps.plugins.some(plugin => plugin.manifest.pluginId === 'official.community-admin')) {
+      input = { ...input, pluginId: 'official.community-admin' };
+    }
     const scopes = await this.resolveJobScopes(input);
     await this.dispatchToPlugins({
       subscription: 'plugin.job',

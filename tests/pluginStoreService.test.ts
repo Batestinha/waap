@@ -623,6 +623,7 @@ function addPluginStoreDbModels(store: ReturnType<typeof createPluginDb>): void 
     })
   };
   (store.db as any).auditLog = {
+    findMany: vi.fn(async () => []),
     create: vi.fn(async ({ data }: { data: any }) => ({ id: 'audit-1', createdAt: new Date(), ...data }))
   };
   (store.db as any).waIdentity = {

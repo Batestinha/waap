@@ -124,6 +124,7 @@ export type PluginDispatchConfigResolution =
     };
 
 export interface PluginManagerOptions {
+  enqueueScopeConfigurationChange?: (pluginId: string, scopeId: string) => Promise<void>;
   installDir?: string | undefined;
   registryIndexPaths?: string[] | undefined;
   registryIndexes?: PluginRegistryIndex[] | undefined;
@@ -925,6 +926,12 @@ export class PluginManager {
     return summaries;
   }
 
+  private async scopeConfigurationChanged(manifest: PluginManifest, scopeId: string): Promise<void> {
+    if (manifest.backgroundJobs?.includes('scope.configuration.changed')) {
+      await this.options.enqueueScopeConfigurationChange?.(manifest.pluginId, scopeId);
+    }
+  }
+
   async setEnabled(pluginId: string, scopeId: string, enabled: boolean): Promise<void> {
     await this.assertScopeBelongsToInstance(scopeId);
     const manifest = this.getManifest(pluginId);
@@ -954,6 +961,7 @@ export class PluginManager {
         configJson
       }
     });
+    if (enabled) await this.scopeConfigurationChanged(manifest, scopeId);
   }
 
   async configure(pluginId: string, scopeId: string, config: unknown): Promise<void> {
@@ -985,6 +993,7 @@ export class PluginManager {
         }
       }
     });
+    if (current?.enabled) await this.scopeConfigurationChanged(manifest, scopeId);
   }
 
   async configureIdentity(
@@ -1174,6 +1183,7 @@ export class PluginManager {
       },
       update: { configJson: nextConfig as Prisma.InputJsonObject }
     });
+    if (current?.enabled) await this.scopeConfigurationChanged(manifest, scopeId);
     await this.auditPluginConfigMutation({
       actorIdentityId,
       scopeId,
@@ -1226,6 +1236,7 @@ export class PluginManager {
       },
       update: { configJson: {} }
     });
+    if (current?.enabled) await this.scopeConfigurationChanged(manifest, scopeId);
     await this.auditPluginConfigMutation({
       actorIdentityId,
       scopeId,
@@ -1354,6 +1365,7 @@ export class PluginManager {
     if (!selection) {
       throw new Error(`Plugin ${pluginId}${version ? `@${version}` : ''} was not found in configured registries.`);
     }
+    if (selection.plugin.supersededBy) throw new Error(`Plugin ${pluginId} was replaced by ${selection.plugin.supersededBy}.`);
     if (!selection.compatible) {
       throw new Error(`Plugin ${pluginId}@${selection.version.version} requires core API ${selection.version.coreApiRange}; current core API is ${PLUGIN_CORE_API_VERSION}.`);
     }

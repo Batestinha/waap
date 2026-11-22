@@ -96,7 +96,9 @@ export async function enqueuePluginJob(
   }
   await enqueueJob(queue, 'plugin.job', {
     // Keep queued work readable by the pre-cutover worker throughout the rollback window.
-    pluginId: input.pluginId === 'official.integration-manager' ? 'official.workspace-connector' : input.pluginId,
+    pluginId: input.pluginId === 'official.integration-manager' ? 'official.workspace-connector'
+      : input.pluginId === 'official.community-admin' && ['suspension.end', 'lock.expire'].includes(input.jobName)
+        ? 'official.moderation' : input.pluginId,
     jobName: input.jobName,
     ...(input.scopeId ? { scopeId: input.scopeId } : {}),
     ...(input.groupId ? { groupId: input.groupId } : {}),

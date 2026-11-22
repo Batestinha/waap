@@ -13,7 +13,7 @@ import {
   eventsManifest,
   EVENTS_PLUGIN_ID
 } from '../../../../.cache/official-plugin-tests/community-events/src/manifest';
-import { registerDoasServices } from '../../../../src/plugins/official/doas/service';
+import { registerDoasServices } from '../../../fixtures/retired-doas/service';
 import { MockTransportAdapter } from '../../../support/transportTypes';
 import { TransportDeliveryError } from '../../../../src/platform/transport/transportErrors';
 import {

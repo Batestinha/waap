@@ -31,8 +31,11 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
     for (const [key,value] of Object.entries(values)) value === null ? next.delete(key) : next.set(key,value);
     setSearch(next);
   };
+  const [dismissed, setDismissed] = useState<string[]>([]);
   return <AsyncBoundary state={store}>{data => {
     const plugins = asArray(data.plugins).map(asRecord);
+    const notice = asArray(data.administrationMigrations).map(asRecord).find(row => row.scopeId === search.get('scopeId') &&
+      !dismissed.includes(String(row.id)) && !localStorage.getItem('wabp.community-admin.notice.' + row.id));
     const filtered = plugins.filter(plugin => (view !== 'installed' || plugin.installed === true)
       && (view !== 'updates' || plugin.updateAvailable === true)
       && (!category || plugin.category === category)
@@ -43,6 +46,10 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
       <PluginDetailPage pluginId={selectedPluginId} store={data} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onChanged={store.reload} workspacePages={props.manifest.modules.find(module => module.id === `plugin:${selectedPluginId}`)?.pages ?? []} runtimeBindingId={props.runtimeContext.selectedRuntimeBindingId} />
     </Space>;
     return <Space direction="vertical" size="large" className="full-width">
+      {notice && !machineRead ? <Alert showIcon type="success" closable
+        message="Community administration was migrated in this scope"
+        description="Community Administration Assistant now handles moderation, delegated admin actions and subgroup creation. The three former instances have been retired."
+        onClose={() => { const id = String(notice.id); localStorage.setItem('wabp.community-admin.notice.' + id, '1'); setDismissed(previous => [...previous, id]); }} /> : null}
       {machineRead ? null : <Tabs activeKey={view} onChange={key => updateQuery({ view:key })} items={[
         { key:'installed', label:`Installed (${plugins.filter(plugin => plugin.installed).length})` },
         { key:'store', label:'WABS · Plugin store' },
@@ -65,7 +72,10 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
           return <Card className="plugin-store-card" key={pluginId}>
             <div className="plugin-store-identity"><PluginIcon plugin={plugin} /><div><Typography.Title level={4} style={{margin:0}}>{stringValue(plugin.name,pluginId)}</Typography.Title><PluginAuthorLine plugin={plugin} /></div></div>
             <Typography.Paragraph className="plugin-store-description" type="secondary">{stringValue(plugin.description)}</Typography.Paragraph>
+            {plugin.supersededBy ? <Typography.Paragraph>Replaced by {stringValue(plugin.replacementName, stringValue(plugin.supersededBy))}</Typography.Paragraph> : null}
             <Space wrap>{plugin.installed ? <Tag color="green">Installed · {stringValue(plugin.installedVersion)}</Tag> : <Tag>{stringValue(plugin.latestCompatibleVersion, stringValue(plugin.latestVersion))}</Tag>}{plugin.updateAvailable ? <Tag color="gold">Update available</Tag> : null}{plugin.compatible === false ? <Tag color="red">Incompatible</Tag> : null}</Space>
+            {machineRead && pluginId === 'official.community-admin' && settingsPage && search.get('scopeId') ?
+              <Link to={`${settingsPage.path}?${new URLSearchParams({ scopeId: search.get('scopeId')! })}`}>View administration settings</Link> : null}
             {!machineRead ? <Space wrap><Button onClick={() => updateQuery({plugin:pluginId})}>View plugin</Button>{plugin.installed && target ? <Link to={`${target.path}?${new URLSearchParams({ ...(props.runtimeContext.selectedRuntimeBindingId ? {runtimeBindingId:props.runtimeContext.selectedRuntimeBindingId} : {}), ...(search.get('scopeId') ? {scopeId:search.get('scopeId')!} : {}) })}`}><Button type="primary">Open</Button></Link> : null}</Space> : null}
           </Card>;
         })}</div> : <Empty description="No plugins match this view" />}
@@ -373,7 +383,8 @@ function PluginPackagePanel(props: { plugin: JsonRecord; detail: JsonRecord; onC
       <Card title="Package actions">
         <Space direction="vertical" className="full-width">
           <Space wrap>
-            <Button icon={<Download size={15} />} disabled={props.plugin.installed === true || props.plugin.compatible === false || Boolean(props.plugin.installBlockedReason)} onClick={() => void run('/api/v1/plugins/install', { pluginId }, 'Plugin installed.')}>Install</Button>
+            {props.plugin.supersededBy ? <Typography.Text>Replaced by {stringValue(props.plugin.replacementName, stringValue(props.plugin.supersededBy))}</Typography.Text> :
+              <Button icon={<Download size={15} />} disabled={props.plugin.installed === true || props.plugin.compatible === false || Boolean(props.plugin.installBlockedReason)} onClick={() => void run('/api/v1/plugins/install', { pluginId }, 'Plugin installed.')}>Install</Button>}
             <Button icon={<RefreshCw size={15} />} disabled={props.plugin.updateAvailable !== true} onClick={() => void run('/api/v1/plugins/update', { pluginId }, 'Plugin updated.')}>Update</Button>
             <Button icon={<CheckCircle2 size={15} />} onClick={() => void run('/api/v1/plugins/verify', { pluginId }, 'Plugin verified.')}>Verify</Button>
           </Space>

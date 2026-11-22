@@ -1,5 +1,5 @@
-import { defineControl } from '../../../platform/operatorConsole/controlCatalog/define';
-import type { ControlDescriptor, ControlSchemaMetadata, ControlUiHint } from '../../../platform/operatorConsole/controlCatalog/types';
+import { defineControl } from '../../../src/platform/operatorConsole/controlCatalog/define';
+import type { ControlDescriptor, ControlSchemaMetadata, ControlUiHint } from '../../../src/platform/operatorConsole/controlCatalog/types';
 import { DOAS_PLUGIN_ID } from './manifest';
 
 function control(path: string, label: string, description: string, order: number, schema: ControlSchemaMetadata, ui: ControlUiHint): ControlDescriptor {

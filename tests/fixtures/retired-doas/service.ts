@@ -1,13 +1,13 @@
-import { publishHostPoll, reconcileHostPoll, publishHostPrivatePoll, reconcileHostPrivatePoll, releaseHostPrivatePoll, type HostPollPublisherDeps, type HostPrivatePollPublisherDeps } from '../../../platform/polls/hostPolls';
-import { TransportDeliveryError } from '../../../platform/transport/transportErrors';
-import type { PluginServiceRegistrationContext } from '../../../platform/pluginRuntime/types';
-import type { PluginServiceCallContext } from '../../../platform/pluginRuntime/pluginServices';
-import type { OutboundSendResult, PollSendReceipt } from '../../../platform/transport/transportTypes';
-import type { StableIdentityAddressResolution } from '../../../platform/identity/identityAddressService';
+import { publishHostPoll, reconcileHostPoll, publishHostPrivatePoll, reconcileHostPrivatePoll, releaseHostPrivatePoll, type HostPollPublisherDeps, type HostPrivatePollPublisherDeps } from '../../../src/platform/polls/hostPolls';
+import { TransportDeliveryError } from '../../../src/platform/transport/transportErrors';
+import type { PluginServiceRegistrationContext } from '../../../src/platform/pluginRuntime/types';
+import type { PluginServiceCallContext } from '../../../src/platform/pluginRuntime/pluginServices';
+import type { OutboundSendResult, PollSendReceipt } from '../../../src/platform/transport/transportTypes';
+import type { StableIdentityAddressResolution } from '../../../src/platform/identity/identityAddressService';
 import {
   ownsPluginDataResource,
   POLL_HISTORY_OWNED_DATA_RESOURCE
-} from '../../../platform/pluginRuntime/pluginOwnedData';
+} from '../../../src/platform/pluginRuntime/pluginOwnedData';
 import {
   DOAS_PRIVATE_POLL_PUBLISH_METHOD,
   DOAS_PRIVATE_POLL_PUBLISH_TIMEOUT_MS,

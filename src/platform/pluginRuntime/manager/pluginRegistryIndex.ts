@@ -101,6 +101,7 @@ export const registryPluginVersionSchema = z.object({
 
 export const registryPluginSchema = z.object({
   pluginId: pluginIdSchema,
+  supersededBy: pluginIdSchema.optional(),
   name: z.string().min(1),
   description: z.string().min(1),
   // The registry republishes the title and author each plugin declares in its
@@ -143,6 +144,14 @@ export const pluginRegistryIndexSchema = z.object({
   registryName: z.string().min(1),
   generatedAt: z.string().datetime(),
   plugins: z.array(registryPluginSchema)
+}).superRefine((index, ctx) => {
+  const ids = new Map(index.plugins.map(plugin => [plugin.pluginId, plugin]));
+  for (const [i, plugin] of index.plugins.entries()) {
+    if (plugin.supersededBy && (!ids.has(plugin.supersededBy) || ids.get(plugin.supersededBy)?.supersededBy)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['plugins', i, 'supersededBy'],
+        message: 'A replacement must name a current plugin in this registry.' });
+    }
+  }
 });
 
 export type PluginRegistryIndex = z.infer<typeof pluginRegistryIndexSchema>;

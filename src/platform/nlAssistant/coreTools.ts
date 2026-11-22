@@ -355,8 +355,8 @@ function featureName(pluginId: string, description: string): string {
   switch (pluginId) {
     case 'official.nl-assistant':
       return 'Assistant';
-    case 'official.doas':
-      return 'Delegated admin actions';
+    case 'official.community-admin':
+      return 'Community Administration Assistant';
     case 'official.address-book-sync':
       return 'Address book sync';
     case 'official.piwigo-gallery':

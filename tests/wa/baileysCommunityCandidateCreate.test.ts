@@ -21,6 +21,15 @@ const creatorEvidence = buildGroupParticipantIdentityEvidence({
 const identityAddresses = new IdentityAddressTestDouble();
 
 describe('Baileys community candidate group-create protocol boundary', () => {
+  it('requires approval in the initial subgroup creation when requested', () => {
+    const iq = buildBaileysCommunityCandidateCreateIq({ requestId: 'request', subject: 'Managed',
+      createKey: 'key', parentCommunityJid: 'community@g.us', creatorEvidence,
+      membershipApprovalMode: true });
+    expect(iq.content).toEqual([expect.objectContaining({ content: expect.arrayContaining([{
+      tag: 'membership_approval_mode', attrs: {}, content: [{ tag: 'group_join', attrs: { state: 'on' } }]
+    }]) })]);
+  });
+
   it('builds an exact atomic linked-parent create IQ with the IAS-owned creator PN and privacy token', () => {
     const privacyToken = Uint8Array.from([1, 2, 3, 4]);
     expect(buildBaileysCommunityCandidateCreateIq({

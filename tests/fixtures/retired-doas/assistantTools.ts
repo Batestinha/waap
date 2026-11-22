@@ -1,10 +1,10 @@
 import { z } from 'zod';
-import type { AssistantTool, AssistantToolContext } from '../../../platform/nlAssistant';
-import { jsonSchemaForZodObject, throwIfAborted } from '../../../platform/nlAssistant';
-import type { PluginAction } from '../../../platform/pluginRuntime/runtime/pluginActionTypes';
-import type { PluginCommandContext } from '../../../platform/pluginRuntime/types';
-import type { GroupParticipant } from '../../../platform/transport/transportTypes';
-import { requireStableIdentityAddress } from '../../../platform/identity/messageActor';
+import type { AssistantTool, AssistantToolContext } from '../../../src/platform/nlAssistant';
+import { jsonSchemaForZodObject, throwIfAborted } from '../../../src/platform/nlAssistant';
+import type { PluginAction } from '../../../src/platform/pluginRuntime/runtime/pluginActionTypes';
+import type { PluginCommandContext } from '../../../src/platform/pluginRuntime/types';
+import type { GroupParticipant } from '../../../src/platform/transport/transportTypes';
+import { requireStableIdentityAddress } from '../../../src/platform/identity/messageActor';
 import { parseDoasConfig } from './config';
 import { DOAS_PERMISSIONS, DOAS_PLUGIN_ID } from './manifest';
 import { resolveDoasFanoutTargets, type DoasFanoutMode } from './targetResolver';

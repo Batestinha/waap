@@ -723,7 +723,8 @@ export class PluginActionExecutor {
         await this.deps.transport.leaveGroup(action.groupWid);
         return {};
       case 'group.create': {
-        const created = await this.deps.transport.createGroup(action.title, action.participantWids, {
+        await this.deps.transport.createGroup(action.title, action.participantWids, {
+          ...(action.membershipApprovalMode !== undefined ? { membershipApprovalMode: action.membershipApprovalMode } : {}),
           ...(action.autoSendInviteV4 !== undefined ? { autoSendInviteV4: action.autoSendInviteV4 } : {}),
           isRestrict: true
         });

@@ -1,9 +1,16 @@
+import { createJobQueue, enqueuePluginJob } from '../../jobs/queue';
 import type { AppConfig } from '../../config/runtimeConfig';
 import type { PluginManagerOptions } from './pluginManager';
 import { type PluginLoadPolicy } from './pluginTrust';
 
 export function pluginManagerOptionsFromConfig(config: AppConfig): PluginManagerOptions {
   return {
+    async enqueueScopeConfigurationChange(pluginId, scopeId) {
+      const queue = createJobQueue(config);
+      try {
+        await enqueuePluginJob(queue, { pluginId, scopeId, jobName: 'scope.configuration.changed', payload: {} });
+      } finally { await queue.close(); }
+    },
     installDir: config.PLUGIN_INSTALL_DIR,
     pluginDatabaseDir: config.PLUGIN_DATABASE_DIR,
     registryIndexPaths: config.PLUGIN_REGISTRY_INDEX_PATHS,

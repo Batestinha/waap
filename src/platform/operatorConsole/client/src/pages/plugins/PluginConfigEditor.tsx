@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { App, Button, Select, Space, Tabs, Typography } from 'antd';
 import { Play, Search, ShieldAlert } from 'lucide-react';
 import { sentenceCase, useIsPhone } from '../../components/modern';
@@ -171,6 +171,8 @@ export function PluginConfigEditor(props: { pluginId: string; scopeId: string; a
   const seenBuilders = new Set<string>();
   const tabItems = sections.filter(section => section.controlIds.some(id => pluginControls.some(control => control.descriptor.id === id)) || pluginControls.some(control => control.descriptor.ui.textDefinitions?.some(definition => definition.placement?.sectionId === section.id))).map(section => {
     return { key: section.id, label: sentenceCase(section.title), children: <Space direction="vertical" className="full-width" size="large">
+      {props.pluginId === 'official.community-admin' && section.title.toLowerCase() === 'people and roles' ?
+        <Link to={`/bot/access?${new URLSearchParams({ runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId })}`}>Manage people and roles in Access</Link> : null}
       {section.controlIds.flatMap(id => {
         const control = pluginControls.find(row => row.descriptor.id === id);
         if (!control) return [];

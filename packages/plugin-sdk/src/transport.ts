@@ -1270,7 +1270,8 @@ export interface TransportAdapter {
   createCommunitySubgroupCandidate(
     title: string,
     parentCommunityJid: string,
-    creatorEvidence: GroupParticipantIdentityEvidence
+    creatorEvidence: GroupParticipantIdentityEvidence,
+    membershipApprovalMode?: boolean
   ): Promise<CreatedCommunitySubgroupCandidate>;
   createCommunity(title: string, options?: CreateCommunityOptions): Promise<CreatedCommunity>;
   deactivateCommunity(chatId: string): Promise<void>;

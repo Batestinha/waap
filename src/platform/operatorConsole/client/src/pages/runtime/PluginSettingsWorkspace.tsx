@@ -1,4 +1,4 @@
-import { Alert, Button, Select } from 'antd';
+import { Alert, Button, Descriptions, Select, Space, Typography } from 'antd';
 import { Info, Package } from 'lucide-react';
 import type { ReactElement } from 'react';
 import { useEffect, useRef } from 'react';
@@ -17,6 +17,27 @@ const CORE_PLUGIN_ID = 'core';
 
 /** Plugin metadata supplies the owner and ordered sections; no product branching. */
 export function PluginSettingsWorkspace(props: RoutedPageProps) {
+  return props.page.rendererOptions?.machineRead === true ? <ReadAdministrationSettings {...props} /> : <EditablePluginSettings {...props} />;
+}
+
+function ReadAdministrationSettings(props: RoutedPageProps) {
+  const [params] = useSearchParams();
+  const scopeId = params.get('scopeId') ?? '';
+  const read = useOptionalPageData<{ settings?: Array<{ section: string; label: string; value?: boolean | number | string }> }>(
+    scopeId ? '/api/v1/plugin-store?' + new URLSearchParams({ scopeId }) : null, props.refreshKey, props.onAuthLost);
+  if (!scopeId) return <EmptyState title="Select a scope to view administration settings." />;
+  return <AsyncBoundary state={read}>{data => {
+    const settings = data.settings ?? [];
+    return <Space className="full-width" direction="vertical"><Typography.Title level={2}>Community Administration Assistant</Typography.Title>
+      {[...new Set(settings.map(s => s.section))].map(section => <Descriptions column={1} key={section} title={section}
+        items={settings.filter(s => s.section === section).map(s => ({ key: s.label, label: s.label,
+          children: s.value === undefined ? 'Inherited' : String(s.value) }))} />)}
+      {!settings.length ? <Typography.Text>No administration settings for this scope.</Typography.Text> : null}
+    </Space>;
+  }}</AsyncBoundary>;
+}
+
+function EditablePluginSettings(props: RoutedPageProps) {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const requestedRuntime = params.get('runtimeBindingId') || '';

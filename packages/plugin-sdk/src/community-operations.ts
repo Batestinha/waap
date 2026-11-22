@@ -59,6 +59,7 @@ export interface ManagedCommunitySubgroupCreationPolicy {
 
 export interface PluginCommunitySubgroupOperations {
   createManagedCommunitySubgroupCandidate(input: {
+    membershipApprovalMode?: boolean | undefined;
     scopeId: string;
     title: string;
     parentCommunityWid: string;
