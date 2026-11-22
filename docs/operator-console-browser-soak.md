@@ -9,6 +9,11 @@ reviewed runtime and serves only GET projections for Access roles and the WABS
 plugin catalog to that identity. The normal soak below uses an owner session;
 the machine check uses the narrow Playwright probe and runner procedure in
 Platform's `ops/platform-runtime/ROCKDEV-MACHINE-E2E.md`.
+Set the optional pin in the named operator runtime descriptor used by the
+release manager. Its value must equal that runtime's `RUNTIME_BINDING_ID`.
+The canonical Compose file passes it to the operator-console container.
+An omitted or empty pin disables the machine reader for older installations;
+human access remains available.
 
 ## Command
 

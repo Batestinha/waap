@@ -175,6 +175,14 @@ describe('operator console', () => {
     }
   });
 
+  it('accepts an optional exact machine reader runtime pin and disables an empty pin', () => {
+    const repoRoot = makeTempDir();
+    expect(loadOperatorConsoleConfig({ repoRoot, env: consoleEnv() }).machineReadRuntimeBindingId).toBeUndefined();
+    expect(loadOperatorConsoleConfig({ repoRoot, env: consoleEnv({ WABP_MACHINE_READ_RUNTIME_BINDING_ID: '' }) }).machineReadRuntimeBindingId).toBeUndefined();
+    expect(loadOperatorConsoleConfig({ repoRoot, env: consoleEnv({ WABP_MACHINE_READ_RUNTIME_BINDING_ID: ' runtime-1 ' }) }).machineReadRuntimeBindingId).toBe('runtime-1');
+    expect(() => loadOperatorConsoleConfig({ repoRoot, env: consoleEnv({ WABP_MACHINE_READ_RUNTIME_BINDING_ID: 'x'.repeat(201) }) })).toThrow();
+  });
+
   it('accepts centrally projected sessions only on the canonical host', async () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({ repoRoot, env: consoleEnv() });
