@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { isAdminRole, roleLabel, roleSelectOptions, scopeAdministratorSummary } from './AccessPage';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { ReadOnlyRoles, isAdminRole, roleLabel, roleSelectOptions, scopeAdministratorSummary } from './AccessPage';
 
 describe('Access role presentation', () => {
+  it('renders the role directory without requiring a selected person or a scope', () => {
+    const html = renderToStaticMarkup(<ReadOnlyRoles roles={[{
+      name: 'vendor.example:editor', label: 'Editor', ownerPluginName: 'Example',
+      description: 'Edit event descriptions'
+    }]} />);
+    expect(html).toContain('Editor');
+    expect(html).toContain('Edit event descriptions');
+    expect(html).toContain('Example');
+    expect(html).not.toContain('<button');
+  });
   const metadata = new Map([
     ['scope_admin', { label: 'Scope Admin', administrator: true }],
     ['official.community-admin:group-admin', { label: 'Group Admin', ownerPluginName: 'Community Administration Assistant', administrator: true }],

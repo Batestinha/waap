@@ -31,7 +31,7 @@ export function AccessPage(props: RoutedPageProps): ReactElement {
   const machineRead = props.page.rendererOptions?.machineRead === true;
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
   const permissions = useOptionalPageData<Record<string, unknown>>(runtimeBindingId ? withQueryParams(props.page.apiPath, { runtimeBindingId, locale: navigator.language }) : null, props.refreshKey, props.onAuthLost);
-  const scopes = useOptionalPageData<unknown[]>(runtimeBindingId ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
+  const scopes = useOptionalPageData<unknown[]>(runtimeBindingId && !machineRead ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
   const workflow = useAccessWorkflowData(props.refreshKey, props.onAuthLost, runtimeBindingId, machineRead);
   const rerender = useCallback(() => {
     permissions.reload();
@@ -41,6 +41,11 @@ export function AccessPage(props: RoutedPageProps): ReactElement {
 
   if (!runtimeBindingId) {
     return <Alert type="info" showIcon message="Choose a bot at the top of the page to manage who can use it." />;
+  }
+  if (machineRead) {
+    return <AsyncBoundary state={permissions}>
+      {data => <ReadOnlyRoles roles={asArray(data.roles).map(asRecord)} />}
+    </AsyncBoundary>;
   }
   const scopeOptions: ScopeOption[] = asArray(scopes.data).map(asRecord).map(scope => ({ value: stringValue(scope.id), label: stringValue(scope.name, 'Unnamed shared setting') }));
 
@@ -57,8 +62,21 @@ export function AccessPage(props: RoutedPageProps): ReactElement {
   );
 }
 
+export function ReadOnlyRoles({ roles }: { roles: JsonRecord[] }): ReactElement {
+  const metadata = new Map(roles.map(role => [stringValue(role.name), role]));
+  const groups = roleSelectOptions([...metadata.keys()], metadata);
+  return <section className="m-page access-page" aria-label="Roles">
+    <Typography.Title level={2}>Roles</Typography.Title>
+    {groups.length ? groups.map(group => <Section title={group.label} key={group.label}>
+      <dl>{group.options.map(role => <div key={role.value}>
+        <dt><Typography.Text strong>{role.label}</Typography.Text></dt>
+        <dd>{stringValue(metadata.get(role.value)?.description)}</dd>
+      </div>)}</dl>
+    </Section>) : <Typography.Text>No roles are available.</Typography.Text>}
+  </section>;
+}
+
 function AccessWorkspace(props: { data: Record<string, unknown>; workflow: ReturnType<typeof useAccessWorkflowData>; scopes: ScopeOption[]; runAction: RunAction }): ReactElement {
-  const machineRead = props.data.machineRead === true;
   const phone = useIsPhone();
   const [params, setParams] = useSearchParams();
   const [query, setQuery] = useState('');
@@ -88,7 +106,7 @@ function AccessWorkspace(props: { data: Record<string, unknown>; workflow: Retur
       railWidth={360}
       hasDetail={Boolean(phone && selected)}
       rail={<>
-        <RailHeader title={machineRead ? 'Roles' : 'People'} actions={machineRead ? null : <Button type="text" icon={<RefreshCw size={16} />} aria-label="Refresh contacts and group members" title="Refresh contacts and group members"
+        <RailHeader title="People" actions={<Button type="text" icon={<RefreshCw size={16} />} aria-label="Refresh contacts and group members" title="Refresh contacts and group members"
           onClick={() => void props.runAction<JsonRecord>({ actionId: 'account.refreshKnownAccounts', successMessage: 'Contacts and group members refreshed.' })} />}>
           <FilterBar query={query} onQuery={setQuery} placeholder="Find a person"
             primary={<Select size="small" value={filter} onChange={setFilter} options={FILTERS} aria-label="Show" className="access-filter" />} />
@@ -121,25 +139,25 @@ function AccessOverview(props: { data: Record<string, unknown>; subowners: unkno
   return <>
     <DetailHeader leading={<RowIcon><ShieldCheck size={18} /></RowIcon>} title="Bot access" subtitle="Who can manage the bot, and what they may do in each shared setting." />
     <DetailBody>
-      {props.data.machineRead === true ? null : <Section title="Subowners" description="People who can manage this bot like an owner. Make someone a subowner from their page.">
+      <Section title="Subowners" description="People who can manage this bot like an owner. Make someone a subowner from their page.">
         {props.subowners.length ? <div className="m-list">{props.subowners.map((row, index) => {
           const record = asRecord(row);
           return <EntityRow key={rowKey(record, index)} leading={<Avatar icon={<UserRound size={16} />}>{initials(accountDisplayLabel(record))}</Avatar>}
             title={accountDisplayLabel(record)} subtitle={record.createdAt ? `Since ${formatWhen(stringValue(record.createdAt))}` : undefined} />;
         })}</div> : <EmptyState compact icon={<Users size={20} />} title="No subowners" />}
-      </Section>}
-      <Section title="Roles" description={props.data.machineRead === true ? 'Available role labels for this bot.' : `${assignments.length} ${assignments.length === 1 ? 'person has' : 'people have'} a role and ${overrides.length} ${overrides.length === 1 ? 'exception is' : 'exceptions are'} set. Pick a person to change theirs.`}>
+      </Section>
+      <Section title="Roles" description={`${assignments.length} ${assignments.length === 1 ? 'person has' : 'people have'} a role and ${overrides.length} ${overrides.length === 1 ? 'exception is' : 'exceptions are'} set. Pick a person to change theirs.`}>
         {props.roles.length ? <div className="access-role-chips">{props.roles.map(role => {
           const count = assignments.filter(row => stringValue(row.roleName ?? asRecord(row.role).name) === role).length;
           return <span key={role} className="m-chip">{roleLabel(role, props.roleMetadata)}{count ? ` · ${count}` : ''}</span>;
         })}</div> : <Typography.Text type="secondary">No roles are defined.</Typography.Text>}
       </Section>
-      {props.data.machineRead === true ? null : <Section title="Who administers this scope" description="People holding an administrator role in each shared setting.">
+      <Section title="Who administers this scope" description="People holding an administrator role in each shared setting.">
         {props.scopes.map((scope) => {
           return <EntityRow key={scope.value} leading={<RowIcon><ShieldCheck size={16} /></RowIcon>} title={scope.label}
             subtitle={scopeAdministratorSummary(scope.value, assignments, props.roleMetadata)} />;
         })}
-      </Section>}
+      </Section>
       {props.subownerChanges.length ? <Section title="Recent subowner changes">
         <div className="m-list">{props.subownerChanges.slice(0, 8).map((row, index) => {
           const record = asRecord(row);
