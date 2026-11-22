@@ -326,6 +326,28 @@ export type PluginAction =
       abortBatchOnFailure?: boolean | undefined;
     }
   | {
+      /**
+       * Core API 0.3.24: record a moderation standing for an identity in the executing plugin's scope.
+       * Emit it before removing the identity from groups; a suspension captures the groups the identity
+       * belongs to at that moment. The host decides what each standing means for its own features.
+       */
+      type: 'member.setStanding';
+      identityId: string;
+      standing: 'suspended' | 'expelled';
+      caseRef: string;
+      endsAt?: Date | undefined;
+      reason: string;
+      /** Set it so that removals later in the same batch never run when the standing was not recorded. */
+      abortBatchOnFailure?: boolean | undefined;
+    }
+  | {
+      /** Core API 0.3.24: end the standing recorded for one case. */
+      type: 'member.clearStanding';
+      identityId: string;
+      caseRef: string;
+      reason: string;
+    }
+  | {
       type: 'audit.record';
       action: string;
       targetJson?: unknown | undefined;
@@ -366,7 +388,9 @@ export const DANGEROUS_PLUGIN_ACTION_TYPES = [
   'group.dismantle',
   'community.dismantle',
   'chat.delete',
-  'contact.saveToAddressBook'
+  'contact.saveToAddressBook',
+  'member.setStanding',
+  'member.clearStanding'
 ] as const satisfies readonly PluginAction['type'][];
 
 const KNOWN_PLUGIN_ACTION_TYPES = new Set<string>([
@@ -412,6 +436,8 @@ const KNOWN_PLUGIN_ACTION_TYPES = new Set<string>([
   'community.dismantle',
   'chat.delete',
   'contact.saveToAddressBook',
+  'member.setStanding',
+  'member.clearStanding',
   'plugin.enqueueJob',
   'audit.record'
 ]);

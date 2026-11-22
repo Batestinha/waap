@@ -52,6 +52,20 @@ Plugins request side effects by returning controlled actions such as `message.se
 
 The executor audits every action as `plugin.action.executed`, `plugin.action.rejected`, or `plugin.action.failed`. Document-send audits summarize filename, MIME type, and size instead of storing document buffers. `message.sendSticker` (core API 0.3.15) sends an `image/webp` file as a native WhatsApp sticker: it takes no caption or mentions, and transports reject non-WebP files instead of degrading them to images. `message.sendStickerPack` (core API 0.3.17; up to 60 stickers from 0.3.18, previously 30) sends WebP stickers as one native WhatsApp user-created sticker pack: the whatsmeow daemon builds the pack layout (a store-only zip, without data descriptors so Android can read it, of `base64(sha256).webp` stickers with `/` replaced by `-`, plus the first sticker as tray icon, uploaded as `sticker-pack`, and a 252px 2×2 JPEG chat-card thumbnail uploaded as `thumbnail-sticker-pack` with the same media key). From core API 0.3.19 the host makes every pack sticker meet WhatsApp's pack rules first: it scales it onto a transparent 512×512 canvas and recompresses it to at most 100 KB (still) or 500 KB (animated), thinning animated stickers to every other frame with doubled delays when quality alone is not enough; compliant stickers pass through unchanged and conversions are cached by content hash. Only whatsmeow implements `sendStickerPack`; on other transports the action fails and is audited, so plugins should keep a single-sticker option. Dangerous actions must be declared in `manifest.dangerousActions` and pass bot capability checks before transport mutation.
 
+## Member Standings
+
+Core API 0.3.24 adds `member.setStanding` and `member.clearStanding`, two dangerous actions that record a moderation standing for one identity in the executing plugin's own scope:
+
+- `member.setStanding { identityId, standing: 'suspended' | 'expelled', caseRef, endsAt?, reason }` records one case. Replaying the same case is a no-op. Recording a case ends any other active standing of that identity in the scope.
+- `member.clearStanding { identityId, caseRef, reason }` ends the standing of one case.
+
+A standing never changes WhatsApp membership and grants no group membership or permission. Plugins remove and re-add members with the ordinary group actions, and should emit `member.setStanding` first: a suspension captures the groups the identity belongs to at that moment. Both actions require `MANAGE` mode and a `dangerousActions` declaration, and are audited like every other action. `context.memberStandingsForScope(scopeId)` lists the active standings of a scope where the plugin is enabled.
+
+What a standing means is decided by the host, not the plugin. In WABP:
+
+- Chat archive reads keep a suspended identity's access to its scopes, and to the groups it belonged to when the suspension started (hidden community groups included). An expelled identity reads nothing of the scope, including groups the bot has left.
+- Workspace Connector publishes suspended identities in the membership directory's optional `suspendedIdentityIds`. The Topomare platform lets them keep reading the chat archive there, while claims, roles and gallery access follow members only.
+
 ## Management Modes
 
 - `OBSERVE`: only `audit.record` and `plugin.enqueueJob`.
@@ -64,6 +78,6 @@ This lets future moderation or onboarding plugins run in observation mode first,
 
 Use the `plugin.enqueueJob` action for delayed or scheduled work. The job name must appear in `manifest.backgroundJobs`; the worker dispatches `plugin.job` to the target plugin's `onPluginJob` hook.
 
-## Future Moderation Plugin Shape
+## Moderation Plugin Shape
 
-A basic moderation plugin should subscribe to `message` and optionally `participant.change`, keep flood/link counters in the ephemeral store, record observations through audit actions, send warnings in `ASSIST`, and request deletion/removal only in `MANAGE` with corresponding `dangerousActions` declared.
+A moderation plugin subscribes to `message` and `participant.change`, keeps flood/link counters in the ephemeral store, records observations through audit actions, sends warnings in `ASSIST`, and requests deletion, removal and member standings only in `MANAGE` with the corresponding `dangerousActions` declared. It works over whatever groups its scope covers (`coveredGroupsForScope`), whether that is a community or standalone groups.

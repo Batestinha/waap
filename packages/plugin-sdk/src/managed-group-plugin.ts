@@ -94,6 +94,8 @@ export interface ManagedGroupCapabilities {
   deleteMessage?(messageId: string): Promise<MessageDeletionResult>;
   setGroupSubject?(chatId: string, subject: string): Promise<void>;
   coveredGroupsForScope?: ((scopeId: string) => Promise<PluginCoveredGroup[]>) | undefined;
+  /** Core API 0.3.24: active moderation standings in a scope where the plugin is enabled. */
+  memberStandingsForScope?: import('./member-standing').PluginMemberStandingsForScope | undefined;
   currentMemberIdentityIdsForScope?: ((scopeId: string) => Promise<string[]>) | undefined;
 }
 export interface ManagedGroupCommandContext<Configuration = unknown> extends DurablePluginCommandContext<Configuration>, ManagedGroupCapabilities {

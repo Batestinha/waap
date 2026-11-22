@@ -142,6 +142,8 @@ import { PluginServiceRegistry } from '../../platform/pluginRuntime/runtime/plug
 import { workflowAuthorizer } from '../../platform/workflows/authorization';
 import type { PluginRuntimeContext } from '../../platform/pluginRuntime/runtime/pluginRuntimeContext';
 import { PluginScopeResolver } from '../../platform/pluginRuntime/runtime/pluginScopeResolver';
+import { MemberStandingService } from '../../platform/governance/standing/memberStandingService';
+import { pluginMemberStandingsReader } from '../../platform/governance/standing/pluginMemberStandings';
 import {
   PluginRuntimeActivationSession,
   createPluginRuntimeActivationRequester
@@ -275,6 +277,7 @@ async function main(): Promise<void> {
   await ensureRuntimeBinding(prisma, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID, config.WHATSAPP_ACCOUNT_ID);
   const runtimeConfig = new RuntimeConfigService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const identityAddresses = new IdentityAddressService(prisma, config.WA_PRIMARY_TRANSPORT_PROVIDER, logger);
+  const memberStandings = new MemberStandingService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const inboundIngress = new RuntimeIngressDrain(false);
   const transportAccount = await prisma.whatsAppAccount.findUniqueOrThrow({
     where: { id: config.WHATSAPP_ACCOUNT_ID },
@@ -503,6 +506,7 @@ async function main(): Promise<void> {
     transport,
     queue,
     audit: new PrismaAuditLogger(prisma),
+    memberStandings,
     outbox,
     groups: groupManager,
     identityAddresses,
@@ -886,6 +890,7 @@ async function main(): Promise<void> {
       whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, runtimeBindingId: config.RUNTIME_BINDING_ID,
       issuer: chatArchiveWebConfig.issuer, allowedScopeIds: chatArchiveWebConfig.allowedScopeIds,
       installationId: config.WORKSPACE_CONNECTOR_INSTALLATION_ID,
+      memberStandings,
       allowLegacyV1: process.env.TOPOMARE_CHATARCHIVE_ALLOW_LEGACY_READS === 'true',
       ...(process.env.TOPOMARE_CHATARCHIVE_ALLOW_LEGACY_READS === 'true'
         ? { currentMemberIdentityIdsForScope: freshScopeMembers } : {})
@@ -1186,6 +1191,7 @@ async function main(): Promise<void> {
     coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
     currentMemberIdentityIdsForScope: (scopeId) =>
       freshScopeMembers(scopeId),
+    memberStandings,
     getGroupInviteCode: (groupWid) => transport.getGroupInviteCode(groupWid),
     exportChatArchive: (input) => chatArchiveExporter.exportChat(input),
     exportChatArchiveSet: (input) => chatArchiveExporter.exportChatSet(input),
@@ -2544,6 +2550,10 @@ async function main(): Promise<void> {
       coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
       currentMemberIdentityIdsForScope: (scopeId) =>
         freshScopeMembers(scopeId),
+      memberStandingsForScope: pluginMemberStandingsReader({
+        standings: memberStandings,
+        listEnabledScopes: () => pluginManager.listEnabledScopes(pluginId)
+      }),
       ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
       createGroup: pluginCommunityOperations.createGroup,
       registerManagedGroup: pluginCommunityOperations.registerManagedGroup,
@@ -2656,6 +2666,10 @@ async function main(): Promise<void> {
       coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
       currentMemberIdentityIdsForScope: (scopeId) =>
         freshScopeMembers(scopeId),
+      memberStandingsForScope: pluginMemberStandingsReader({
+        standings: memberStandings,
+        listEnabledScopes: () => pluginManager.listEnabledScopes(pluginId)
+      }),
       ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
       createGroup: pluginCommunityOperations.createGroup,
       registerManagedGroup: pluginCommunityOperations.registerManagedGroup,

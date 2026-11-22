@@ -24,6 +24,8 @@ export interface PluginHookContext extends ServicePluginContext {
   listEnabledScopes?: (() => Promise<Array<{ scopeId: string }>>) | undefined;
   enqueuePluginJob?: ((input: PluginJobInput) => Promise<unknown>) | undefined;
   coveredGroupsForScope?: ((scopeId: string) => Promise<PluginCoveredGroup[]>) | undefined;
+  /** Core API 0.3.24: active moderation standings in a scope where the plugin is enabled. */
+  memberStandingsForScope?: import('./member-standing').PluginMemberStandingsForScope | undefined;
   getUserProfileNames?: ((wids: string[]) => Promise<WhatsAppUserProfileNames[]>) | undefined;
   isKnownContact?: ((wid: string) => Promise<boolean>) | undefined;
   resolveIdentityAddress?: ((wid: string) => Promise<StableIdentityAddressResolution>) | undefined;

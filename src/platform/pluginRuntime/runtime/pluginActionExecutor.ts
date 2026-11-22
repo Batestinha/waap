@@ -38,6 +38,7 @@ import {
   textDocumentGroupFallbackKey
 } from './groupFallbackFormatting';
 import { reconcileAndLinkRequiredCommunitySubgroupCreator } from './requiredCommunitySubgroupCreator';
+import type { MemberStandingService } from '../../governance/standing/memberStandingService';
 
 const ASSISTANT_PLUGIN_ID = 'official.nl-assistant';
 
@@ -50,6 +51,8 @@ export interface PluginActionExecutorDeps {
   transport: TransportAdapter;
   queue: BotJobQueue;
   audit: AuditLogger;
+  /** Core API 0.3.24: records moderation standings requested by `member.*` actions. */
+  memberStandings?: Pick<MemberStandingService, 'setStanding' | 'clearStanding'> | undefined;
   outbox?: OutboxService | undefined;
   groups: Pick<GroupManager, 'attach' | 'registerLinkedCommunityChild' | 'setGroupSubject'>;
   identityAddresses: Pick<
@@ -259,6 +262,13 @@ export class PluginActionExecutor {
     return quotedAction === action ? input : { ...input, action: quotedAction };
   }
 
+  private requireMemberStandings(): NonNullable<PluginActionExecutorDeps['memberStandings']> {
+    if (!this.deps.memberStandings) {
+      throw new Error('Member standings are unavailable in this runtime.');
+    }
+    return this.deps.memberStandings;
+  }
+
   private allowedByMode(input: ExecutePluginActionInput, mode: ManagementMode): boolean {
     const actionType = input.action.type;
     if (mode === 'OBSERVE') {
@@ -332,6 +342,11 @@ export class PluginActionExecutor {
     }
 
     if (input.action.type === 'contact.saveToAddressBook') {
+      return { ok: true };
+    }
+
+    if (input.action.type === 'member.setStanding' || input.action.type === 'member.clearStanding') {
+      // Standings change no WhatsApp state; the scope is always the executing plugin's own.
       return { ok: true };
     }
 
@@ -840,6 +855,27 @@ export class PluginActionExecutor {
         return {};
       case 'contact.saveToAddressBook':
         await this.deps.transport.saveContactToAddressBook(action.wid, action.contactName);
+        return {};
+      case 'member.setStanding': {
+        const standings = this.requireMemberStandings();
+        await standings.setStanding({
+          pluginId: input.pluginId,
+          scopeId: input.scopeId,
+          identityId: action.identityId,
+          standing: action.standing,
+          caseRef: action.caseRef,
+          reason: action.reason,
+          ...(action.endsAt ? { endsAt: new Date(action.endsAt) } : {})
+        });
+        return {};
+      }
+      case 'member.clearStanding':
+        await this.requireMemberStandings().clearStanding({
+          pluginId: input.pluginId,
+          scopeId: input.scopeId,
+          identityId: action.identityId,
+          caseRef: action.caseRef
+        });
         return {};
       case 'plugin.enqueueJob':
         if (action.pluginId !== input.pluginId) {
