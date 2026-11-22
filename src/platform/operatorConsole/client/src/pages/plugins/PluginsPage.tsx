@@ -22,8 +22,8 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
   const [category, setCategory] = useState<string | undefined>();
   const [search, setSearch] = useSearchParams();
   const selectedPluginId = search.get('plugin') ?? '';
-  const view = search.get('view') ?? 'installed';
   const machineRead = props.page.rendererOptions?.machineRead === true;
+  const view = machineRead ? 'store' : search.get('view') ?? 'installed';
   const sideload = asRecord(props.page.rendererOptions?.sideload);
   const sideloadQuery = stringValue(sideload.queryKey);
   const updateQuery = (values: Record<string, string | null>) => {
@@ -38,17 +38,17 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
       && (!category || plugin.category === category)
       && [plugin.name, asRecord(plugin.author).name, plugin.description, plugin.pluginId, ...asArray(plugin.tags)].join(' ').toLowerCase().includes(query.toLowerCase()));
     const categories = [...new Set(plugins.map(plugin => stringValue(plugin.category)).filter(Boolean))];
-    if (selectedPluginId) return <Space direction="vertical" size="large" className="full-width">
+    if (!machineRead && selectedPluginId) return <Space direction="vertical" size="large" className="full-width">
       <Button icon={<ChevronLeft size={16} />} onClick={() => updateQuery({ plugin: null })}>Back to plugins</Button>
       <PluginDetailPage pluginId={selectedPluginId} store={data} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onChanged={store.reload} workspacePages={props.manifest.modules.find(module => module.id === `plugin:${selectedPluginId}`)?.pages ?? []} runtimeBindingId={props.runtimeContext.selectedRuntimeBindingId} />
     </Space>;
     return <Space direction="vertical" size="large" className="full-width">
-      <Tabs activeKey={view} onChange={key => updateQuery({ view:key })} items={[
+      {machineRead ? null : <Tabs activeKey={view} onChange={key => updateQuery({ view:key })} items={[
         { key:'installed', label:`Installed (${plugins.filter(plugin => plugin.installed).length})` },
         { key:'store', label:'WABS · Plugin store' },
         { key:'updates', label:`Updates (${plugins.filter(plugin => plugin.updateAvailable).length})` },
         { key:'sources', label:'Sources' }
-      ]} />
+      ]} />}
       {view === 'sources' ? <RegistriesPanel data={data} onChanged={store.reload} /> : <>
         {view === 'store' ? <div><Typography.Title level={2}>Find your bot’s next capability</Typography.Title><Typography.Paragraph type="secondary">Explore plugins, review what they can do, and choose where to enable them.</Typography.Paragraph></div> : null}
         {data.runtimeActivation?.failed ? <Alert showIcon type="error" message="A plugin could not activate" description="Open runtime status below for details." /> : null}
