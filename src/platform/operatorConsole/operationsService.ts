@@ -3344,6 +3344,10 @@ export class OperatorConsoleOperationsService {
     return this.invokePluginConsoleOperation('official.onboarding', input.operation === 'inspect' ? 'editionState' : 'editEdition', input, runtime);
   }
 
+  async sendCourierArchive(input: { scopeId: string; chatId: string; recipientWids: string[]; requestId: string }, runtime: unknown) {
+    return this.invokePluginConsoleOperation('official.send-group-history', 'sendArchive', input, runtime);
+  }
+
   async sendGroupHistoryPreparationState(input: unknown = {}) {
     return this.invokePluginConsoleOperation('official.send-group-history', 'sendGroupHistoryPreparationState', input);
   }

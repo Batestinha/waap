@@ -1,3 +1,4 @@
+import { CourierManualSend } from './CourierManualSend';
 import { ConfiguredTextContext, configuredTextTarget, ConfiguredTextOwnerContext, ConfiguredTextPath, resolveSourceTextTree, type TextPath } from '../components/ConfiguredTextContext';
 import { ConfiguredTextSlot } from '../components/ConfiguredTextEditors';
 import { Link } from 'react-router-dom';
@@ -3315,6 +3316,9 @@ function SendGroupHistoryPreparePanel(props: {
                   Fetch history
                 </Button>
               </Space>
+              {props.control.descriptor.ui.builderEndpoints?.send && <CourierManualSend
+                key={statePath} groups={sendGroupHistoryGroupOptions(groups, [])} endpoint={withQueryParams(
+                  builderEndpoint(props.control, 'send', { scopeId: props.scopeId }), { runtimeBindingId: props.runtimeBindingId })} />}
               <Drawer
                 title={`Managed group status (${groups.length})`}
                 open={groupStatusOpen}

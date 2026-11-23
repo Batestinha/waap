@@ -1136,6 +1136,13 @@ function pluginsModule(): OperatorConsoleModule {
           ...(request.query as Record<string, unknown>)
         }))
       );
+      server.post('/api/v1/plugins/official.send-group-history/:scopeId/send', async request => {
+        const { scopeId } = sendGroupHistoryScopeParamsSchema.parse(request.params);
+        const body = z.object({ chatId: z.string().trim().regex(/^[^\s@]+@g\.us$/u),
+          recipientWid: z.string().trim().regex(/^\d{6,20}@(c\.us|lid)$/u), requestId: z.string().uuid(), confirm: z.literal(true) }).strict().parse(request.body);
+        return deps.operations.sendCourierArchive({ scopeId, chatId: body.chatId, recipientWids: [body.recipientWid], requestId: body.requestId },
+          runtimeBindingQuerySchema.parse(request.query));
+      });
       server.post('/api/v1/plugins/official.send-group-history/:scopeId/preflight', async (request) =>
         deps.operations.sendGroupHistoryExportPreflight({
           ...(request.params as Record<string, unknown>),
