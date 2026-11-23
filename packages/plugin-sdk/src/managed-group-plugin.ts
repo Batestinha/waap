@@ -98,6 +98,8 @@ export interface ManagedGroupCapabilities {
   /** Core API 0.3.24: active moderation standings in a scope where the plugin is enabled. */
   memberStandingsForScope?: import('./member-standing').PluginMemberStandingsForScope | undefined;
   permissionHoldersForScope?: import('./permission-holders').PluginPermissionHoldersForScope | undefined;
+  /** Durable outbox status for a private text sent with this plugin, scope and idempotency key. */
+  privateTextReceipt?: ((scopeId: string, key: string) => Promise<'MISSING' | 'PENDING' | 'RETRYING' | 'SENT' | 'FAILED'>) | undefined;
   /** Core API 0.3.25: a member guide for a scope where the plugin is enabled, built from the /help data. */
   newcomerGuideFor?: import('./newcomer-guide').PluginNewcomerGuideFor | undefined;
   currentMemberIdentityIdsForScope?: ((scopeId: string) => Promise<string[]>) | undefined;

@@ -6,6 +6,7 @@ import type { TransportAdapter } from './transport';
 
 export type PluginOperatorArchiveInput = Omit<PluginChatArchiveExportInput, 'skipAuthorization'>;
 export interface PluginOperatorArchiveService {
+  assertRecipient?(scopeId: string, chatId: string, recipientWid: string): Promise<void>;
   exportChat(input: PluginOperatorArchiveInput): Promise<ChatArchiveExportDocument>;
   exportChatSet(input: PluginOperatorArchiveInput): Promise<ChatArchiveExportDocumentSet>;
 }

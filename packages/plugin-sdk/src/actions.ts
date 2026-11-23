@@ -12,6 +12,8 @@ export type PluginActionPrivateDeliveryFallback = PrivateDeliveryFallback;
 export type PluginAction =
   | {
       type: 'message.sendText';
+      /** Recheck the owning plugin’s delivery.v1 / allowDelivery service before every transport attempt. */
+      deliveryCheck?: Record<string, unknown> | undefined;
       mentionedWids?: TemplateMessageMentions['mentionedWids'];
       inlineMentions?: TemplateMessageMentions['inlineMentions'];
       mentionAll?: TemplateMessageMentions['mentionAll'];
@@ -99,6 +101,7 @@ export type PluginAction =
     }
   | {
       type: 'message.sendTextAndDocument';
+      archiveSourceChatId?: string | undefined;
       mentionedWids?: TemplateMessageMentions['mentionedWids'];
       inlineMentions?: TemplateMessageMentions['inlineMentions'];
       mentionAll?: TemplateMessageMentions['mentionAll'];
