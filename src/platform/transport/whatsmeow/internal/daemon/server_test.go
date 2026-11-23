@@ -16,6 +16,7 @@ import (
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/appstate"
+	waBinary "go.mau.fi/whatsmeow/binary"
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/store"
@@ -53,6 +54,45 @@ func (s historyPollMessageSecretStore) GetMessageSecret(
 	types.MessageID,
 ) ([]byte, types.JID, error) {
 	return s.secret, s.sender, nil
+}
+
+func TestGroupMembershipRequestNotifications(t *testing.T) {
+	group := types.NewJID("123", types.GroupServer)
+	actor := types.NewJID("101", types.HiddenUserServer)
+	requester := types.NewJID("202", types.HiddenUserServer)
+	other := types.NewJID("303", types.DefaultUserServer)
+	participant := func(key string, jid types.JID) waBinary.Node {
+		return waBinary.Node{Tag: "participant", Attrs: waBinary.Attrs{key: jid}}
+	}
+	for _, tc := range []struct {
+		name    string
+		changes []*waBinary.Node
+		want    []string
+	}{
+		{"explicit requesters", []*waBinary.Node{{Tag: "created_membership_requests", Content: []waBinary.Node{
+			participant("jid", requester), participant("jid", requester), participant("phone_number", other),
+		}}}, []string{requester.String(), other.String()}},
+		{"requester in envelope", []*waBinary.Node{{Tag: "created_membership_requests"}}, []string{actor.String()}},
+		{"revoked request", []*waBinary.Node{{Tag: "revoked_membership_requests"}}, nil},
+		{"invalid participant", []*waBinary.Node{{Tag: "created_membership_requests", Content: []waBinary.Node{
+			participant("jid", group),
+		}}}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			event := &events.GroupInfo{JID: group, Sender: &actor, Timestamp: time.Unix(123, 0), UnknownChanges: tc.changes}
+			changes := new(Server).normalizeGroupInfoParticipantChanges(event)
+			if len(tc.want) == 0 {
+				if len(changes) != 0 {
+					t.Fatalf("unexpected change: %+v", changes)
+				}
+				return
+			}
+			if len(changes) != 1 || changes[0].Action != "membership_request" || changes[0].ChatID != group.String() ||
+				changes[0].ActorWid != actor.String() || !reflect.DeepEqual(changes[0].AffectedWIDs, tc.want) {
+				t.Fatalf("unexpected request notification: %+v", changes)
+			}
+		})
+	}
 }
 
 func TestEventsStreamFlushesInitialComment(t *testing.T) {
