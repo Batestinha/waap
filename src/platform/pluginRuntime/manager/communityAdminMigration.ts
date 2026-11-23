@@ -93,7 +93,7 @@ function permissionGroups(state: Rows, table: 'RolePermission' | 'PermissionOver
 
 export function validateState(state: Rows) {
   for (const table of ownerTables) {
-    if (state[table].some(r => r.pluginId === adminId)) throw new Error('Existing Community Administration Assistant state needs reconciliation.');
+    if (state[table].some(r => r.pluginId === adminId)) throw new Error('Existing Group Administration Assistant state needs reconciliation.');
   }
   for (const group of grouped(state.PluginInstance, ['scopeId'])) combinedConfig(group, true);
   for (const group of grouped(state.PluginIdentityConfig, ['whatsAppAccountId','identityId','scopeId'])) combinedConfig(group, false);

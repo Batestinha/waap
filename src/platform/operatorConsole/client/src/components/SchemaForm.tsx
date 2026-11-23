@@ -474,6 +474,7 @@ export interface StringListInputOption {
 }
 
 export function StringListInput(props: {
+  id?: string | undefined;
   value?: string[] | undefined;
   disabled?: boolean | undefined;
   placeholder?: string | undefined;
@@ -505,6 +506,7 @@ export function StringListInput(props: {
   }));
   return (
     <Select
+      {...(props.id !== undefined ? { id: props.id } : {})}
       mode={mode}
       disabled={Boolean(props.disabled)}
       value={props.value ?? []}

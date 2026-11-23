@@ -29,7 +29,7 @@ export function parseMachineCommand(args: string[]): MachineCommand {
 
 export function withAssistantAcknowledgement(config: unknown, text: string, delaySeconds: number): Record<string, unknown> {
   if (!config || typeof config !== 'object' || Array.isArray(config)) {
-    throw new Error('NL Assistant configuration is invalid.');
+    throw new Error('AI Assistant configuration is invalid.');
   }
   const current = config as Record<string, unknown>;
   const acknowledgement = current.acknowledgement && typeof current.acknowledgement === 'object' && !Array.isArray(current.acknowledgement)

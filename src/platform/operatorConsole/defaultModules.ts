@@ -1053,7 +1053,10 @@ function pluginsModule(): OperatorConsoleModule {
           renderer: 'pluginCatalog',
           order: 20,
           navGroup: NAV_GROUPS.platform,
-          rendererOptions: { sideload: { apiPath: '/api/v1/plugins/sideload', label: 'Sideload', permission: 'plugin.install', queryKey: 'sideload' } },
+          rendererOptions: {
+            sideload: { apiPath: '/api/v1/plugins/sideload', label: 'Sideload', permission: 'plugin.install', queryKey: 'sideload' },
+            updates: { policyPath: '/api/v1/plugins/update-policy', updateAllPath: '/api/v1/plugins/update-all', permission: 'plugin.update' }
+          },
           routeAliases: [{ path: '/plugins/sideload', search: '?sideload=1' }],
           refreshIntervalMs: 5000,
           mutation: 'durable',
@@ -1088,6 +1091,12 @@ function pluginsModule(): OperatorConsoleModule {
       server.post('/api/v1/plugins/install', async (request) =>
         deps.operations.installPlugin(pluginIdBodySchema.parse(request.body))
       );
+      server.get('/api/v1/plugins/update-policy', async () => deps.operations.pluginUpdatePolicy());
+      server.post('/api/v1/plugins/update-policy', async request => deps.operations.configurePluginUpdates(z.union([
+        z.object({ enabled: z.boolean() }).strict(),
+        z.object({ pluginId: z.string().trim().min(1).max(200), exempt: z.boolean() }).strict()
+      ]).parse(request.body)));
+      server.post('/api/v1/plugins/update-all', async (_request, reply) => reply.code(202).send(await deps.operations.updateAllPlugins()));
       server.post('/api/v1/plugins/update', async (request) =>
         deps.operations.updatePlugin(pluginIdBodySchema.parse(request.body))
       );

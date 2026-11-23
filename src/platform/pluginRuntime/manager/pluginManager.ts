@@ -632,11 +632,12 @@ export class PluginManager {
     return this.withRuntimeActivation(result, 'plugin.install-source', [result.pluginId], actorIdentityId);
   }
 
-  async update(pluginId: string, version?: string | undefined, actorIdentityId?: string | undefined): Promise<PluginLifecycleSummary> {
+  async update(pluginId: string, version?: string | undefined, actorIdentityId?: string | undefined,
+    beforeChange?: (id: string, version: string) => Promise<void>): Promise<PluginLifecycleSummary> {
     const changedPluginIds = new Set<string>();
     let result: PluginLifecycleSummary;
     try {
-      result = await this.installFromRegistry(pluginId, version, actorIdentityId, [], changedPluginIds);
+      result = await this.installFromRegistry(pluginId, version, actorIdentityId, [], changedPluginIds, beforeChange);
     } catch (error) {
       await this.requestPartialInstallActivation('plugin.update', changedPluginIds, actorIdentityId);
       throw error;
@@ -1365,7 +1366,8 @@ export class PluginManager {
     version: string | undefined,
     actorIdentityId: string | undefined,
     stack: string[],
-    changedPluginIds: Set<string>
+    changedPluginIds: Set<string>,
+    beforeChange?: (id: string, version: string) => Promise<void>
   ): Promise<PluginLifecycleSummary> {
     if (stack.includes(pluginId)) {
       throw new Error(`Plugin dependency cycle detected: ${[...stack, pluginId].join(' -> ')}`);
@@ -1379,6 +1381,7 @@ export class PluginManager {
     if (!selection.compatible) {
       throw new Error(`Plugin ${pluginId}@${selection.version.version} requires core API ${selection.version.coreApiRange}; current core API is ${PLUGIN_CORE_API_VERSION}.`);
     }
+    await beforeChange?.(pluginId, selection.version.version);
     for (const declared of selection.version.dependencies.map(normalizePluginDependency)) {
       const dependency = workspaceDependency(declared, this.manifests.some(item => item.pluginId === managerId));
       if (dependency.optional) {
@@ -1400,7 +1403,7 @@ export class PluginManager {
         dependencySelection.version.version,
         actorIdentityId,
         [...stack, pluginId],
-        changedPluginIds
+        changedPluginIds, beforeChange
       );
     }
 
@@ -1412,6 +1415,7 @@ export class PluginManager {
     if (prepared.packageManifest.pluginId !== pluginId || prepared.packageManifest.version !== selection.version.version) {
       throw new Error('Registry release identity does not match the downloaded plugin package');
     }
+    await beforeChange?.(pluginId, selection.version.version);
     const result = await this.installPreparedPackage(prepared, actorIdentityId);
     changedPluginIds.add(result.pluginId);
     return result;

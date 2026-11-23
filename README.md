@@ -1,6 +1,6 @@
 # WhatsApp Bot Platform
 
-A reproducible TypeScript/Node.js WhatsApp bot hosting platform. It ships with a built-in admin/control bot, an account runtime, durable platform services, an operator console, and the bundled NL Assistant plugin. Optional plugins are downloaded from WABS when installed. The default live transport is hybrid: the configured primary socket provider owns the live event loop and stable WhatsApp operations, while non-primary providers start on demand for feature coverage. The platform uses Prisma/PostgreSQL for durable state, Redis/BullMQ for jobs, Fastify for HTTP surfaces, Zod for validation, Pino logging, and Vitest tests.
+A reproducible TypeScript/Node.js WhatsApp bot hosting platform. It ships with a built-in admin/control bot, an account runtime, durable platform services, an operator console, and the bundled AI Assistant plugin. Optional plugins are downloaded from WABS when installed. The default live transport is hybrid: the configured primary socket provider owns the live event loop and stable WhatsApp operations, while non-primary providers start on demand for feature coverage. The platform uses Prisma/PostgreSQL for durable state, Redis/BullMQ for jobs, Fastify for HTTP surfaces, Zod for validation, Pino logging, and Vitest tests.
 
 ## Disclaimer
 
@@ -27,7 +27,7 @@ The repository has a deliberate split:
 - `src/adminBot`: built-in admin/control bot command router, flows, command metadata, and command handlers.
 - `src/platform`: shared platform substrate: config, transport, database, governance, audit, jobs, outbox, operator console, security, settings, and plugin runtime.
 - `src/platform/pluginRuntime`: plugin contracts, registry, lifecycle manager, event runtime, controlled actions, and plugin job support.
-- `src/plugins/official`: the bundled NL Assistant plugin.
+- `src/plugins/official`: the bundled AI Assistant plugin.
 - `packages/plugin-sdk`: versioned host capabilities for plugins developed in independent repositories.
 - [WABS](https://github.com/Batestinha/wabs): the external registry of optional plugin metadata and immutable package URLs. Optional implementations and their dependencies are absent from the WABP image.
 
@@ -233,7 +233,7 @@ Piwigo workflow state is stored transactionally in an account-scoped, plugin-own
 
 Plugin package lifecycle is distinct from scope activation. `/plugin install`, `/plugin install-source`, `/plugin update`, `/plugin remove`, `/plugin verify`, and `/plugin trust` mutate installation or review state and are dangerous private bot-admin commands. Structural lifecycle changes advance a durable global plugin revision. Each running account runtime and standalone worker keeps its loaded command/event/service graph immutable, reports its loaded revision, then exits gracefully after the reply grace period; Docker restarts it from the existing image and shared plugin volumes. `/plugin reload [plugin.id|all]` forces the same coordinated recycle without pretending to hot-reload only part of the graph. Pending outbox/jobs remain durable across the recycle. If a crashed process can never supply its exact drain acknowledgement, `/plugin removal-abandon plugin.id consumerKey processInstanceId CONFIRM` is the explicit, audited recovery path; operators must verify that exact process cannot still write plugin data before using it, then retry `/plugin remove`. `/plugin list`, `/plugin enable`, `/plugin disable`, `/plugin config`, `/plugin config-unset`, `/plugin config-reset`, and `/plugin status` accept an explicit `scopeId` or `--scope scopeId` where applicable, while still falling back to the current/global scope. Enablement and configuration remain live operations and do not require a recycle. `/plugin config-unset` and `/plugin config-reset` remove explicit config overrides only; they do not install, remove, reload, or delete plugin config.
 
-The local/private operator console is the preferred plugin-store UI. Plugin Catalog discovers bundled, installed, and registry plugins; shows the official registry at `PLUGIN_OFFICIAL_REGISTRY_URL`; adds no-domain registry URLs such as GitHub Pages JSON indexes; installs compatible registry packages locally; and always exposes audited sideloading in the Advanced tab. WABP bundles NL Assistant. Other official plugins have independent repositories in WABS; browsing fetches metadata, and Install fetches the selected archive package into persistent plugin storage. Their implementation code, Portuguese catalogs, and geocoding data are absent from the WABP source and container. Plugin Management handles installed packages, including verify, update, remove, trust, per-scope enablement, safety review, and per-plugin configuration. Registry failures are shown per registry and do not break the page. External registries only provide metadata and package URLs; they cannot mutate a bot remotely.
+The local/private operator console is the preferred plugin-store UI. Plugin Catalog discovers bundled, installed, and registry plugins; shows the official registry at `PLUGIN_OFFICIAL_REGISTRY_URL`; adds no-domain registry URLs such as GitHub Pages JSON indexes; installs compatible registry packages locally; and always exposes audited sideloading in the Advanced tab. WABP bundles AI Assistant. Other official plugins have independent repositories in WABS; browsing fetches metadata, and Install fetches the selected archive package into persistent plugin storage. Their implementation code, Portuguese catalogs, and geocoding data are absent from the WABP source and container. Plugin Management handles installed packages, including verify, update, remove, trust, per-scope enablement, safety review, and per-plugin configuration. Registry failures are shown per registry and do not break the page. External registries only provide metadata and package URLs; they cannot mutate a bot remotely.
 
 For development, run `npm run test:fixtures` after installing dependencies. The integration suite uses the exact repository commits and registry digest in `tests/fixtures/official-plugins.lock.json`, verifies exact archive SHA-256 checksums, and stores source and package fixtures under ignored `.cache/official-plugin-tests`. Container builds do not fetch or copy these test inputs. Update the lock through dependency review when an official plugin changes.
 
@@ -380,7 +380,7 @@ The official-catalog `official.send-group-history` plugin is disabled by default
 
 The bundled `official.nl-assistant` plugin is disabled by default. Enable it explicitly for a managed scope, then use `/assistant on` to allow scoped assistant ingress. Managed-scope membership is necessary for member ingress but is not an implicit assistant grant: the caller must have an effective `assistant.allowed` role/override or the scope must explicitly enable `access.allowScopeMemberMentions` (default false). The same decision governs group mentions, private messages, help discovery, and assistant execution. In groups, mentioning the bot starts a thread; quote-replying to an assistant message and mentioning the bot again continues from the quoted point. In private chats, a normal non-command message starts a thread after a single eligible human-readable target is resolved, or after the caller names one when several groups/communities are eligible; quote-replying to an assistant message continues without a mention. Quote-replying to an older assistant message branches from that message and excludes later sibling turns from model context. `/cancel` stops the current assistant request, pending approval, or guided interaction, while `/help` and `/help <question>` expose the scoped deterministic help catalog. Managed-group assistant context is limited to the current scope/group and includes filtered commands, plugin metadata, safe config summaries, safe message/media metadata, and registered assistant tools. Operators can optionally enable bounded ambient context for a scope; when enabled, the latest configured count of non-command group messages is supplied only as candidate background. Ambient timestamps and ages help the model assess possible topic drift but never exclude a message solely because it is old, and persisted archive rows can restore the bounded context after a runtime restart. The configurable ambient ceiling is 200 messages. Bot administrators can enable the plugin on the global scope for private platform-admin questions with curated operations context such as queue counts, outbox status counts, chat archive policy/status, scope/group counts, and plugin enablement counts. It supports `deterministic`, `openai`, `anthropic`, `google`, `openrouter`, and `ollama` providers. External providers use encrypted provider-specific DB-backed keys: `modelCredentials.openai.apiKey`, `modelCredentials.anthropic.apiKey`, `modelCredentials.google.apiKey`, `modelCredentials.openrouter.apiKey`, and `modelCredentials.ollama.apiKey`. If the selected external provider has no configured key, the assistant falls back to deterministic mode. The deterministic provider is unmetered; all external providers, including Ollama, are governed by request quotas by default: mode `enforce`, per-account daily `20`, per-account monthly `500`, and per-account per-scope daily `200`. Use `/assistant quota @user daily=20 monthly=500 scopeDaily=200 mode=enforce enabled=true` or `/assistant quota @user clear` for narrow per-account overrides. Assistant actions run through audited, Zod-validated tools. Read-only tools can run immediately; elevated tools are frozen and confirmed through WhatsApp before execution. When `official.community-admin` is enabled, registered assistant tools can preview exact group participant targets, require confirmation for mutations, and refuse destructive participant actions against the WhatsApp session. Assistant self-escalation, owner/subowner, permission, plugin lifecycle, trust, and plugin config mutations are not assistant-executable.
 
-The NL assistant now requires requester confirmation of the complete proposal, then continues its owned commands and menus. Polls can attach multiple declared plugin actions, with result conditions, option mappings, dependencies and an explicit automatic-or-confirmed application policy. Inspect, review, retry or cancel remaining actions with `/poll actions <poll ID> [status|review|retry|cancel]`. The existing creation preset builder includes these settings. See [confirmed workflows](docs/confirmed-workflows.md) for behavior and plugin integration.
+The AI Assistant now requires requester confirmation of the complete proposal, then continues its owned commands and menus. Polls can attach multiple declared plugin actions, with result conditions, option mappings, dependencies and an explicit automatic-or-confirmed application policy. Inspect, review, retry or cancel remaining actions with `/poll actions <poll ID> [status|review|retry|cancel]`. The existing creation preset builder includes these settings. See [confirmed workflows](docs/confirmed-workflows.md) for behavior and plugin integration.
 
 RBAC roles include `subowner`, `scope_admin`, `trusted_member`, `member`, and `guest`. `/pm why` explains why an action is allowed or denied, including plugin state, permissions, bot capability, and role hierarchy.
 
@@ -587,7 +587,7 @@ The adapter supports documents from in-memory buffers or file paths. Scheduled e
 
 Topo & Maré account admission uses the private registration-link service's
 `resolve-whatsapp` operation to resolve an exact, known WhatsApp contact. The
-Workspace connector membership hook reads authoritative whatsmeow snapshots;
+Integration Manager membership hook reads authoritative whatsmeow snapshots;
 transport failures stop membership publication instead of refreshing cached
 membership timestamps. Account acceptance remains owned by the Platform Hub.
 
@@ -598,7 +598,7 @@ The private OIDC endpoints `/v1/internal/topomare-registration/membership` and
 `/v1/internal/topomare-registration/otp` use the existing registration provisioner
 client and `topomare-api` audience. OTP delivery requires the configured MFA
 receiver and release readiness, a known exact WhatsApp identity, and current
-WhatsApp membership in a scope whose Workspace Connector enables
+WhatsApp membership in a scope whose Integration Manager enables
 `account.registration.v1`. Registration uses the same sensitive acknowledgement,
 rate-limit and idempotency receipt service as sign-in and recovery. Code and
 explanation provenance is stored before sending; transport history, echoes and
@@ -619,15 +619,14 @@ scope provenance from existing links and audit evidence; unresolved chats remain
 inaccessible through the web reader. Current membership is checked against
 whatsmeow for every read, alongside the verified central subject link.
 
-When enabled, every valid `/chatarchive` invocation queues one additional private
-notice, including when the legacy archive inventory is empty. Configure its
-account template in the archive controls or override it in each scope's archive
-settings. Both use the shared template builder with `{archiveUrl}`, `{scopeName}`
-and `{userDisplayName}`; missing or ambiguous scope uses the account default.
-Blank text uses the localized default, and the canonical URL is always included
-with a native WhatsApp link preview. The account URL control can override the
-deployment URL. Notice delivery uses the durable interactive outbox and does not
-interrupt the existing archive flow on failure.
+When Chat Archive enables website access for an eligible scope, the private
+`/chatarchive` menu can offer a link for the selected chat. The website checks
+current membership and archive access when the member opens it. Administrators
+can enable a separate private notice and set its wording in Chat Archive. It
+inherits the existing scope or account template when left blank and supports
+`{archiveUrl}`, `{scopeName}` and `{userDisplayName}`. Archive Courier handles
+newcomer files and administrator-requested sends. WABP handles capture,
+retention, search and export.
 
 ### Persisted plugin wording
 
@@ -684,7 +683,7 @@ shows provider acceptance separately from delivery; failed manual sends require
 inspection before retrying. WhatsApp Web feature-gap operations require its
 linked provider. The standalone Chat Archive application remains read-only.
 
-Plugins contains Installed, WABS Store, Updates and Sources. Plugin workspaces
+Plugins contains Installed, WABS Store, Updates and Sources. In **Updates**, the owner can update all eligible packages, enable hourly automatic updates, or exempt individual plugins from automatic updates. Plugin workspaces
 open from the library or plugin detail page. Operations defaults to actionable
 warnings/errors; informational history remains available through the other views.
 

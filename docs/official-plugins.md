@@ -1,21 +1,27 @@
 # Official Plugins
 
-WABP includes two plugins: `official.doas` and `official.nl-assistant`. They live under `src/plugins/official` and are exported through `BUNDLED_PLUGINS`. Scope enablement and configuration remain explicit; `DEFAULT_PLUGINS` is empty.
+WABP bundles AI Assistant (`official.nl-assistant`). Each scope controls its own plugin settings and enablement.
 
-Every other maintained official plugin lives in its own repository and is listed in [WABS](https://github.com/Batestinha/wabs). WABP fetches the registry metadata when browsing the catalog and downloads a signed package only when installing or updating that plugin. Its code, private dependencies, migrations, and translations are absent from the WABP image.
+WABS lists the standalone plugins below. Browsing the catalog fetches metadata. Installing or updating a plugin downloads its immutable archive and verifies its SHA-256 checksum. [WABS registry](https://github.com/Batestinha/wabs)
 
 | Plugin ID | Repository |
 | --- | --- |
 | `official.address-book-sync` | [Address Book Sync](https://github.com/Batestinha/wabp-plugin-address-book-sync) |
+| `official.chat-archive` | [Chat Archive](https://github.com/Batestinha/wabp-plugin-chat-archive) |
+| `official.community-admin` | [Group Administration Assistant](https://github.com/Batestinha/wabp-plugin-community-admin) |
 | `official.community-events` | [Community Events](https://github.com/Batestinha/wabp-plugin-community-events) |
-| `official.community-permanent-member-tag` | [Permanent Member Tag](https://github.com/Batestinha/wabp-plugin-community-permanent-member-tag) |
-| `official.community-subgroups` | [Community Subgroups](https://github.com/Batestinha/wabp-plugin-community-subgroups) |
+| `official.community-permanent-member-tag` | [Sticky Member Tags](https://github.com/Batestinha/wabp-plugin-community-permanent-member-tag) |
 | `official.geocoder` | [Geocoder](https://github.com/Batestinha/wabp-plugin-geocoder) |
-| `official.piwigo-gallery` | [Piwigo Gallery](https://github.com/Batestinha/wabp-plugin-piwigo-gallery) |
+| `official.integration-manager` | [Integration Manager](https://github.com/Batestinha/wabp-plugin-workspace-connector) |
+| `official.onboarding` | [Onboarding & Updates](https://github.com/Batestinha/wabp-plugin-onboarding) |
+| `official.piwigo-gallery` | [Piwigo](https://github.com/Batestinha/wabp-plugin-piwigo-gallery) |
 | `official.poll-assistant` | [Poll Assistant](https://github.com/Batestinha/wabp-plugin-poll-assistant) |
-| `official.send-group-history` | [Send Group History](https://github.com/Batestinha/wabp-plugin-send-group-history) |
+| `official.send-group-history` | [Archive Courier](https://github.com/Batestinha/wabp-plugin-send-group-history) |
+| `official.sticker-thief` | [Sticker Thief](https://github.com/Batestinha/wabp-plugin-sticker-thief) |
 | `official.weather` | [Weather](https://github.com/Batestinha/wabp-plugin-weather) |
-| `official.workspace-connector` | [Workspace Connector](https://github.com/Batestinha/wabp-plugin-workspace-connector) |
+| `official.workspace-calendar` | [Calendar](https://github.com/Batestinha/wabp-plugin-workspace-calendar) |
+
+Group Administration Assistant takes over the former Moderation, Community Subgroups and DoAs features. Integration Manager, Calendar, Piwigo and Chat Archive take over the former Workspace Connector integrations.
 
 Each repository owns its documentation, package manifest, tests, dependency lockfile, and release workflow. Host capabilities are exposed through the versioned `@wabs/plugin-sdk`; package manifests declare their compatible core API range. The host owns transport, authorization, durable jobs, scope clocks, and safe console renderers. Plugin packages contribute declarative controls and bounded operations.
 

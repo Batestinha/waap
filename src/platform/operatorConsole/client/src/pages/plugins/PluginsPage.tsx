@@ -1,3 +1,4 @@
+import { PluginUpdateControls } from './PluginUpdateControls';
 import { Link } from 'react-router-dom';
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
@@ -26,6 +27,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
   const machineRead = props.page.rendererOptions?.machineRead === true;
   const view = machineRead ? 'store' : search.get('view') ?? 'installed';
   const sideload = asRecord(props.page.rendererOptions?.sideload);
+  const updates = asRecord(props.page.rendererOptions?.updates);
   const sideloadQuery = stringValue(sideload.queryKey);
   const updateQuery = (values: Record<string, string | null>) => {
     const next = new URLSearchParams(search);
@@ -58,6 +60,9 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
         { key:'updates', label:`Updates (${plugins.filter(plugin => plugin.updateAvailable).length})` },
         { key:'sources', label:'Sources' }
       ]} />}
+      {view === 'updates' && !machineRead && updates.policyPath && updates.updateAllPath ? <PluginUpdateControls plugins={plugins}
+        policyPath={stringValue(updates.policyPath)} updateAllPath={stringValue(updates.updateAllPath)} refreshKey={props.refreshKey}
+        onAuthLost={props.onAuthLost} onUpdated={store.reload} /> : null}
       {view === 'sources' ? <RegistriesPanel data={data} onChanged={store.reload} /> : <>
         {view === 'store' ? <div><Typography.Title level={2}>Find your bot’s next capability</Typography.Title><Typography.Paragraph type="secondary">Explore plugins, review what they can do, and choose where to enable them.</Typography.Paragraph></div> : null}
         {data.runtimeActivation?.failed ? <Alert showIcon type="error" message="A plugin could not activate" description="Open runtime status below for details." /> : null}

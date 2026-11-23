@@ -29,6 +29,18 @@ describe('plugin dependencies', () => {
     expect(fixture.store.pluginInstallations.map((row) => row.pluginId)).toEqual(['vendor.dep', 'vendor.app']);
   });
 
+  it('checks each required dependency before an unattended update changes its package', async () => {
+    const fixture = dependencyFixture();
+    const manager = fixture.manager([
+      registryPlugin('vendor.dep', fixture.depDir),
+      registryPlugin('vendor.app', fixture.appDir, [{ pluginId: 'vendor.dep', versionRange: '^1.0.0', optional: false }])
+    ]);
+    const check = vi.fn(async (id: string) => { if (id === 'vendor.dep') throw new Error('exempt dependency'); });
+    await expect(manager.update('vendor.app', '1.0.0', undefined, check)).rejects.toThrow('exempt dependency');
+    expect(check.mock.calls.map(([id]) => id)).toEqual(['vendor.app', 'vendor.dep']);
+    expect(fixture.store.pluginInstallations).toHaveLength(0);
+  });
+
   it('coalesces recursive registry installs into one activation request and labels updates', async () => {
     const fixture = dependencyFixture();
     const requestRuntimeActivation = vi.fn<PluginRuntimeActivationRequester>(async () => ({

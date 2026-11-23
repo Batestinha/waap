@@ -776,11 +776,22 @@ export class OperatorConsoleOperationsService {
 
   private attachmentCleanupTimer:ReturnType<typeof setInterval>|undefined;
   startMaintenance() {
-    if(this.attachmentCleanupTimer)return;
-    const clean=()=>void cleanupOperatorAttachments(this.db).catch(error=>logger.warn({error},'Operator attachment cleanup failed'));
-    clean();this.attachmentCleanupTimer=setInterval(clean,60*60*1000);this.attachmentCleanupTimer.unref();
+    if (this.attachmentCleanupTimer) return;
+    const run = () => {
+      void cleanupOperatorAttachments(this.db).catch(error => logger.warn({ error }, 'Operator attachment cleanup failed'));
+      void this.runAutomaticPluginUpdates().catch(error => logger.warn({ error }, 'Automatic plugin update check failed'));
+    };
+    run();
+    this.attachmentCleanupTimer = setInterval(run, 60 * 60_000);
+    this.attachmentCleanupTimer.unref();
   }
-  stopMaintenance() {clearInterval(this.attachmentCleanupTimer);this.attachmentCleanupTimer=undefined;}
+  stopMaintenance() { clearInterval(this.attachmentCleanupTimer); this.attachmentCleanupTimer = undefined; }
+
+  private async runAutomaticPluginUpdates() {
+    if (await this.pluginStore.updates.enabled()) {
+      await this.pluginStore.updateAll('automatic', await this.ensureOperatorConsoleMachineActorIdentityId());
+    }
+  }
 
   async operatorContactAccessDetail(input:unknown) {
     const body=operatorTargetSchema.parse(input);
@@ -1576,6 +1587,29 @@ export class OperatorConsoleOperationsService {
     return this.pluginStore.update(input.pluginId, actorIdentityId, input.version);
   }
 
+  pluginUpdatePolicy() {
+    return this.pluginStore.updates.policy();
+  }
+
+  async configurePluginUpdates(input: { enabled: boolean } | { pluginId: string; exempt: boolean }) {
+    const policy = 'pluginId' in input
+      ? await this.pluginStore.updates.configure(input.exempt, input.pluginId)
+      : await this.pluginStore.updates.configure(input.enabled);
+    await this.auditOperatorConsoleSystemAction('plugin.update-policy.changed', input);
+    return policy;
+  }
+
+  async updateAllPlugins() {
+    const actor = await this.ensureOperatorConsoleActorIdentityId();
+    // Let the batch finish independently of the browser or its HTTP timeout.
+    return new Promise<{ started: true }>((resolve, reject) => {
+      void this.pluginStore.updateAll('manual', actor, () => resolve({ started: true })).catch(error => {
+        logger.warn({ error }, 'Manual plugin update batch failed');
+        reject(error);
+      });
+    });
+  }
+
   async machineUpdatePlugin(input: Extract<MachineCommand, { kind: 'plugin-update' }>) {
     const actorIdentityId = await this.ensureOperatorConsoleMachineActorIdentityId();
     await this.auditOperatorConsoleMachineRequest(actorIdentityId, input.kind, {
@@ -1591,7 +1625,7 @@ export class OperatorConsoleOperationsService {
       select: { configJson: true, scope: { select: { whatsAppAccountId: true } } }
     });
     if (!instance || instance.scope.whatsAppAccountId !== context.whatsAppAccountId) {
-      throw httpError(404, 'NL Assistant is not configured in the selected scope.');
+      throw httpError(404, 'AI Assistant is not configured in the selected scope.');
     }
     const updated = withAssistantAcknowledgement(instance.configJson, input.text, input.delaySeconds);
     const actorIdentityId = await this.ensureOperatorConsoleMachineActorIdentityId();

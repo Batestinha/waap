@@ -40,7 +40,7 @@ Target: restore first-class operator workflows inside the current Ant/Refine cli
 | Plugin trust level and force remove | restored | Restored in plugin detail package tab. |
 | Plugin safety/health/dependency/database detail panels | restored | Restored in plugin detail drawer. |
 | Plugin scope config editor and field controls | restored | Restored in plugin detail scope/config tab. |
-| NL assistant provider controls and provider test | restored | Provider test restored; model fields are exposed through plugin scope controls. |
+| AI Assistant provider controls and provider test | restored | Provider test restored; model fields are exposed through plugin scope controls. |
 | Official events profile/template/calendar editor | restored | Restored as plugin-specific Ant panels for settings, profiles, templates, and calendar subscription. |
 | Chat archive search/browse/export/policy basics | restored | Current archive page keeps core browsing/export/policy. |
 | Chat archive metrics/database attention/community grouping | restored | Restored around the archive conversations tab. |

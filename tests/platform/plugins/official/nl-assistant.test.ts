@@ -2471,17 +2471,11 @@ describe('official.nl-assistant', () => {
       assistantConfig: parseAssistantConfig({ enabled: true }),
       permission: { allowed: true, reasons: [] },
       catalog: {
-        listManifests: () => [doasManifest],
+        listManifests: () => [assistantManifest],
         enabledFor: vi.fn().mockResolvedValue(true),
         configFor: vi.fn().mockResolvedValue({
           enabled: true,
-          requireConfirmForHighRisk: true,
-          fanout: {
-            enabled: true,
-            requireExplicitFlag: true,
-            maxTargets: 25,
-            includeParentByDefault: false
-          }
+          acknowledgement: { enabled: true, delaySeconds: 25 }
         })
       },
       summarizePluginConfig: summarizeOfficialPluginConfig
@@ -2489,24 +2483,20 @@ describe('official.nl-assistant', () => {
 
     expect(context.plugins).toEqual([
       expect.objectContaining({
-        pluginId: 'official.doas',
+        pluginId: 'official.nl-assistant',
         assistant: expect.objectContaining({
-          summary: expect.stringContaining('Delegated, scoped')
+          summary: assistantManifest.assistant?.summary
         }),
         config: {
           flags: expect.objectContaining({
             enabled: true,
-            requireConfirmForHighRisk: true,
-            'fanout.enabled': true,
-            'fanout.requireExplicitFlag': true,
-            'fanout.maxTargets': 25,
-            'fanout.includeParentByDefault': false
+            'acknowledgement.enabled': true,
+            'acknowledgement.delaySeconds': 25
           }),
           summary: expect.arrayContaining([
             'enabled=true',
-            'requireConfirmForHighRisk=true',
-            'fanout.enabled=true',
-            'fanout.maxTargets=25'
+            'acknowledgement.enabled=true',
+            'acknowledgement.delaySeconds=25'
           ])
         }
       })

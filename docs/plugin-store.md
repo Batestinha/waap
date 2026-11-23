@@ -4,6 +4,8 @@ The plugin store is a local operator-console feature. It is not a hosted marketp
 
 The bot owner opens their own private operator console, reviews plugin metadata from configured static registries, and explicitly chooses install, update, remove, trust, config, and per-scope enablement actions. Registries provide metadata and package source URLs only. Package download, checksum verification, installation, trust decisions, and runtime loading happen locally inside the bot app.
 
+Under **Plugins → Updates**, **Update all** installs available compatible releases across the bot accounts sharing the installation. Its result shows which plugins updated, were skipped, or failed. The batch continues if the browser tab closes. **Automatic updates** starts off and checks hourly when enabled. **Exclude from automatic updates** lets the owner pin individual plugins, including ones that are already current. If a new release requires changing an exempt dependency, the automatic check skips that release. A manual update includes exempt plugins.
+
 Plugin Catalog is the acquisition surface: official and custom registry sources, discovery, install/update, and optional sideloading. Plugin Management is the installed-plugin workspace: downloaded packages appear as cards, and each card opens a per-plugin management page for package operations, scope enablement, safety review, and configuration.
 
 For trusted host automation, the operator-console image includes a local machine command at
@@ -50,7 +52,7 @@ PLUGIN_OFFICIAL_REGISTRY_URL=https://batestinha.github.io/wabs/index.json
 
 Set `PLUGIN_DISABLE_OFFICIAL_REGISTRY=true` to hide and stop loading the official source. Custom and bootstrap registries remain explicit owner-controlled sources. The official registry can offer first-party plugins that are not bundled or installed by default. Its metadata is still advisory: local install, trust, configuration, and scope enablement remain operator decisions.
 
-Only DOAS and NL Assistant are included in WABP. Each optional plugin has its own source repository, lockfile, tests, localization catalogs, and immutable release archive. Opening the catalog downloads metadata; installing a plugin downloads its archive and verifies its SHA-256 digest before publishing an immutable local installation. Publishing, installing, and loading packages do not require signing keys. Local development and operator loading policies remain authoritative during upgrades.
+WABP includes the bundled AI Assistant. Group Administration Assistant now provides the former DOAS functionality. Each optional plugin has its own source repository, lockfile, tests, localization catalogs, and immutable release archive. Opening the catalog downloads metadata; installing a plugin downloads its archive and verifies its SHA-256 digest before publishing an immutable local installation. Publishing, installing, and loading packages do not require signing keys. Local development and operator loading policies remain authoritative during upgrades.
 
 An existing installation must migrate in place before using an image that removes the old catalog files. Keep plugin IDs, scope instances, raw configuration JSON, enabled flags, plugin databases, and queued deliveries. Stage verified replacement packages first, then adopt installation references under the release recovery transaction. Never uninstall and reinstall to perform this migration. If staging, compatibility, state checks, or recovery evidence fails, retain the current release.
 
