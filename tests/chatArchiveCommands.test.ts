@@ -400,6 +400,57 @@ describe('chat archive commands', () => {
     });
   });
 
+  it('offers delivery preferences for actual memberships with empty archives and rechecks picker selections', async () => {
+    const h = createHarness({ chats: [] });
+    const scopes = [{ id: 'scope-a', name: 'Alpha' }, { id: 'scope-b', name: 'Beta' }];
+    const options = { memberScopes: vi.fn(async () => scopes), preference: vi.fn(async (_scope: string, _id: string, value?: boolean) => value ?? true),
+      canSend: vi.fn(async () => false), send: vi.fn(async () => false), webAvailable: vi.fn(async () => false), webLink: vi.fn(async () => undefined) };
+    const router = registeredRouter({ ...h.services, options });
+    const transport = new MockTransportAdapter();
+    const choose = await route(router, transport, '/chatarchive delivery off');
+    expect(choose.privateManagedTargetSelection?.choices.map(c => c.id)).toEqual(['scope-a', 'scope-b']);
+    expect(options.preference).not.toHaveBeenCalled();
+    scopes.pop();
+    const saved = await route(router, transport, '/chatarchive delivery off');
+    expect(saved.response).toMatchObject({ kind: 'text', chatId: ACTOR_WID, disablePrivateDeliveryFallback: true });
+    expect(options.preference).toHaveBeenCalledWith('scope-a', expect.any(String), false);
+    scopes.pop();
+    const none = await route(router, transport, '/chatarchive delivery');
+    expect(none.privateManagedTargetSelection).toBeUndefined();
+    expect(options.preference).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers scoped web and Courier actions and uses the same privileged action after confirming a recipient', async () => {
+    const h = createHarness();
+    const options = { memberScopes: vi.fn(async () => [{ id: 'community', name: 'Main', sourceScopeIds: ['scope-main'] }]), preference: vi.fn(async () => true),
+      canSend: vi.fn(async () => true), send: vi.fn(async () => true), webAvailable: vi.fn(async () => true),
+      webLink: vi.fn(async () => 'https://archive.example/chat') };
+    const router = registeredRouter({ ...h.services, options });
+    const transport = new MockTransportAdapter();
+    await route(router, transport, '/chatarchive');
+    const start = flowStart(h.flow.startFlowForIdentity.mock.calls[0]?.[0]);
+    const state = flowState('action', { ...start.initialData, scope: ['scope-main'], chats: ['launch@g.us'] });
+    expect(start.definition.steps.action!.optionsForState!(state).map(o => o.value)).toEqual(['download', 'search', 'web', 'delivery', 'send']);
+    const recipient = await resolveFlowStepInputForEngine(start.definition, flowState('recipient', { ...state.data, action: ['send'] }), '+351900000001');
+    expect(recipient.state.currentStepId).toBe('send-confirm');
+    const confirm = await resolveFlowStepInputForEngine(start.definition, recipient.state, '1');
+    expect(confirm.status).toBe('complete');
+    h.flow.getSessionSnapshot.mockResolvedValue({ ...completedSnapshot('pdf'), state: confirm.state });
+    await h.flow.completionHandler()({ ...completionLock(), purpose: 'flow.' + CHAT_ARCHIVE_FLOW_TYPE + '.send-confirm' }, transport);
+    expect(options.send).toHaveBeenCalledWith('scope-main', 'launch@g.us', '351900000001@c.us', 'flow-1');
+    expect(h.exporter.exportChat).not.toHaveBeenCalled();
+  });
+
+  it('rechecks native reader access after preparation and before each document', async () => {
+    const h = createHarness();
+    registeredRouter(h.services);
+    h.flow.getSessionSnapshot.mockResolvedValue(completedSnapshot('both'));
+    h.services.access.readableChatsForActor.mockResolvedValueOnce({ kind: 'some', chatIds: ['launch@g.us'] }).mockResolvedValue({ kind: 'some', chatIds: [] });
+    const transport = new MockTransportAdapter();
+    await h.flow.completionHandler()(completionLock(), transport);
+    expect(transport.sentMessages.filter(sent => sent.kind === 'document')).toHaveLength(1);
+  });
+
   it('sends PDF and HTML sequentially for every selected chat', async () => {
     const harness = createHarness();
     registeredRouter(harness.services);
@@ -448,7 +499,7 @@ describe('chat archive commands', () => {
   });
 });
 
-function registeredRouter(services: ReturnType<typeof createHarness>['services']): CommandRouter {
+function registeredRouter(services: ReturnType<typeof createHarness>['services'] & Pick<import('../src/adminBot/commands/chatArchiveCommands').ChatArchiveCommandServices, 'options'>): CommandRouter {
   const router = new CommandRouter({ authorize: async () => ({ allowed: true }) } as never);
   registerChatArchiveCommands(router, services as never);
   return router;

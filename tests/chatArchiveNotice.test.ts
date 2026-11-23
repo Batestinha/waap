@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ChatArchiveNoticeService } from '../src/platform/chatArchive/chatArchiveNotice';
 import { renderChatArchiveNotice, chatArchiveNoticeTemplateSchema } from '../src/platform/chatArchive/chatArchiveNoticeTemplate';
 import { I18nService } from '../src/platform/i18n';
@@ -11,9 +11,11 @@ function context(scopeId?: string, locale = 'en'): CommandContext {
   actor.identityAddress.displayName = 'Alex';
   return { actor, scopeId, locale, t: new I18nService().translator(locale), message: { id: 'request-1', chatId: 'group@g.us' } } as CommandContext;
 }
-function harness(settings: { archiveUrl: string; template: string; scopeTemplates: Record<string, string> }) {
+function harness(settings: { archiveUrl: string; template: string; scopeTemplates: Record<string, string> },
+  noticePolicy?: (scope: string | undefined, actor: string) => Promise<{ allowed: boolean; noticeTemplate?: string }>) {
   const rows = new Map<string, { chatId: string; payload: OutboxPayload }>();
-  const service = new ChatArchiveNoticeService({ runtimeBindingId: 'runtime', runtimeConfig: { chatArchiveNoticeSettings: async () => settings },
+  const service = new ChatArchiveNoticeService({ runtimeBindingId: 'runtime', ...(noticePolicy && { noticePolicy }),
+    translatorFor: async () => new I18nService().translator('en'), runtimeConfig: { chatArchiveNoticeSettings: async () => settings },
     resolveScopeName: async id => id === 'scope' ? 'Coast' : undefined,
     outbox: { enqueue: async input => { if (!rows.has(input.dedupeKey)) rows.set(input.dedupeKey, input); return input.dedupeKey; } }
   });
@@ -40,6 +42,23 @@ describe('private archive notice', () => {
     expect([...h.rows.values()][0]?.payload).toMatchObject({ text: `Account Alex\n\n${url}` });
     expect(renderChatArchiveNotice({ archiveUrl: url, defaultSource: 'Open {archiveUrl}', template: `Look at ${url}.evil` })).toBe(`Look at ${url}.evil\n\n${url}`);
   });
+  it('sends one selected-chat link per private invocation using the effective scope template and switches', async () => {
+    const policy = vi.fn(async () => ({ allowed: true, noticeTemplate: 'Scope {scopeName}: {archiveUrl}' }));
+    const h = harness({ archiveUrl: url, template: 'Account', scopeTemplates: { scope: 'Legacy' } }, policy);
+    const selection = { scopeId: 'scope', actorId: 'identity', recipient: '351900000001@c.us', url: url + '/chats/123', invocationId: 'initial-message' };
+    await h.service.sendForSelection(selection);
+    await h.service.sendForSelection({ ...selection, url: url + '/chats/456' });
+    expect(h.rows.size).toBe(1);
+    expect([...h.rows.values()][0]?.payload).toMatchObject({ text: 'Scope Coast: ' + selection.url });
+    policy.mockResolvedValue({ allowed: false, noticeTemplate: '' });
+    await h.service.sendForSelection({ ...selection, invocationId: 'another-message' });
+    expect(h.rows.size).toBe(1);
+    policy.mockResolvedValue({ allowed: true, noticeTemplate: '' });
+    await h.service.sendForSelection({ ...selection, invocationId: 'legacy-template' });
+    expect([...h.rows.values()][1]?.payload).toMatchObject({ text: 'Legacy\n\n' + selection.url });
+    await expect(h.service.sendForSelection({ ...selection, url: 'https://foreign.invalid/chats/123' })).rejects.toThrow('origin');
+  });
+
   it('uses localized defaults and cannot suppress the configured URL with an empty conditional result', async () => {
     const h = harness({ archiveUrl: url, template: '', scopeTemplates: {} });
     await h.service.sendForInvocation(context(undefined, 'pt-PT'));

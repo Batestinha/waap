@@ -354,7 +354,11 @@ function commandExecuteTool(): AssistantTool<z.infer<typeof commandExecuteInputS
 function featureName(pluginId: string, description: string): string {
   switch (pluginId) {
     case 'official.nl-assistant':
-      return 'Assistant';
+      return 'AI Assistant';
+    case 'official.onboarding':
+      return 'Onboarding & Updates';
+    case 'official.community-permanent-member-tag':
+      return 'Sticky Member Tags';
     case 'official.community-admin':
       return 'Group Administration Assistant';
     case 'official.address-book-sync':

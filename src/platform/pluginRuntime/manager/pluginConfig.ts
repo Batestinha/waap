@@ -5,10 +5,10 @@ import { type PluginLoadPolicy } from './pluginTrust';
 
 export function pluginManagerOptionsFromConfig(config: AppConfig): PluginManagerOptions {
   return {
-    async enqueueScopeConfigurationChange(pluginId, scopeId) {
+    async enqueueScopeConfigurationChange(pluginId, scopeId, jobName = 'scope.configuration.changed') {
       const queue = createJobQueue(config);
       try {
-        await enqueuePluginJob(queue, { pluginId, scopeId, jobName: 'scope.configuration.changed', payload: {} });
+        await enqueuePluginJob(queue, { pluginId, scopeId, jobName, payload: {} });
       } finally { await queue.close(); }
     },
     installDir: config.PLUGIN_INSTALL_DIR,

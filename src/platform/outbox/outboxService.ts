@@ -478,7 +478,7 @@ export class OutboxService {
     const payload = readOutboxPayload(row);
     if (payload.kind === 'text' && payload.deliveryGuard) {
       if (!this.allowPluginDelivery) throw new Error('Private delivery check unavailable.');
-      if (row.chatId.endsWith('@g.us') || !await this.allowPluginDelivery(payload.deliveryGuard, row.chatId)) {
+      if (row.chatId.endsWith('@g.us') || payload.privateDeliveryFallback || !await this.allowPluginDelivery(payload.deliveryGuard, row.chatId)) {
         throw new IneligiblePrivateDelivery('Member is no longer eligible for this private delivery.');
       }
     }

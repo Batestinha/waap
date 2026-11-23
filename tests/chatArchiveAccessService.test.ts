@@ -139,6 +139,14 @@ describe('ChatArchiveAccessService', () => {
     });
   });
 
+  it('limits an active suspension to retained chats even if a wider membership still exists', async () => {
+    const db = accessDbHarness({ memberships: [membership('wide@g.us'), membership('outside@g.us')],
+      registry: [{ id: 'retained', chatId: 'held@g.us' }],
+      scopeLinks: [{ scopeId: 'scope-a', groupId: 'retained', chatId: 'held@g.us' }, { scopeId: 'scope-a', groupId: 'wide', chatId: 'wide@g.us' }] });
+    const service = accessService(db, [{ scopeId: 'scope-a', standing: 'suspended', retainedGroupIds: ['retained'] }]);
+    await expect(service.readableChatsForActor('member@c.us')).resolves.toEqual({ kind: 'some', chatIds: ['held@g.us', 'outside@g.us'] });
+  });
+
   it('hides every chat of a scope from an expelled member, including groups the bot has left', async () => {
     const db = accessDbHarness({
       memberships: [membership('left-event@g.us'), membership('other-scope@g.us')],
@@ -195,7 +203,7 @@ function accessDbHarness(input: {
   }> | undefined;
   scopedGroups?: Array<ReturnType<typeof scopedGroup>> | undefined;
   registry?: Array<{ id: string; chatId: string }> | undefined;
-  scopeLinks?: Array<{ scopeId: string; chatId: string }> | undefined;
+  scopeLinks?: Array<{ scopeId: string; chatId: string; groupId?: string }> | undefined;
 } = {}) {
   const identities = new Map([
     ['admin@c.us', { id: 'identity-admin', wid: 'admin@c.us' }],
@@ -264,7 +272,7 @@ function accessDbHarness(input: {
     scopeGroup: {
       findMany: vi.fn(async (args: { where: { scopeId: { in: string[] } } }) => (input.scopeLinks ?? [])
         .filter((link) => args.where.scopeId.in.includes(link.scopeId))
-        .map((link) => ({ group: { chatId: link.chatId } })))
+        .map((link) => ({ scopeId: link.scopeId, groupId: link.groupId, group: { chatId: link.chatId } })))
     }
   };
 }

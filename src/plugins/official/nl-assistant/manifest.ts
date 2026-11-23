@@ -25,7 +25,7 @@ export const assistantManifest: PluginManifest = {
     titleKey: 'official.nl-assistant.help.feature.title',
     summaryKey: 'official.nl-assistant.help.feature.summary',
     order: 10,
-    aliases: ['Natural Language Assistant', 'ai', 'chat', 'questions'],
+    aliases: ['Assistente de linguagem natural', 'Assistente', 'Natural Language Assistant', 'ai', 'chat', 'questions'],
     topics: [
       {
         topicId: 'ask-assistant',

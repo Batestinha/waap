@@ -1120,6 +1120,7 @@ export class PluginEventDispatcher {
         : {}),
       ...(this.deps.communityParentGroupWidForGroup ? { communityParentGroupWidForGroup: this.deps.communityParentGroupWidForGroup } : {}),
       ...(this.deps.isCommunityChildGroup ? { isCommunityChildGroup: this.deps.isCommunityChildGroup } : {}),
+      memberScopeFor: scopeId => this.deps.scopeResolver.memberScopeFor(scopeId, id => this.deps.pluginManager.isEnabled(pluginId, id)),
       listEnabledScopes: () => this.deps.pluginManager.listEnabledScopes(pluginId),
       ...(this.deps.coveredGroupsForScope ? { coveredGroupsForScope: this.deps.coveredGroupsForScope } : {}),
       ...(this.deps.currentMemberIdentityIdsForScope
@@ -1127,6 +1128,7 @@ export class PluginEventDispatcher {
         : {}),
       ...(this.deps.memberStandings
         ? { memberStandingsForScope: pluginMemberStandingsReader({
+          enabledFor: scopeId => this.deps.pluginManager.isEnabled(pluginId, scopeId),
           standings: this.deps.memberStandings,
           listEnabledScopes: () => this.deps.pluginManager.listEnabledScopes(pluginId)
         }) }

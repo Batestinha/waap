@@ -160,16 +160,25 @@ export class ChatArchiveAccessService {
       });
       retained.forEach((group) => readable.add(group.chatId));
     }
-    const expelledScopeIds = new Set<string>();
-    for (const standing of standings.filter((item) => item.standing === 'expelled')) {
-      (await this.standings.scopeTreeIds(standing.scopeId)).forEach((scopeId) => expelledScopeIds.add(scopeId));
+    const expelled = new Set<string>();
+    const retained = new Map<string, Set<string>>();
+    for (const standing of standings) {
+      for (const scope of await this.standings.scopeTreeIds(standing.scopeId)) {
+        if (standing.standing === 'expelled') expelled.add(scope);
+        else {
+          const groups = retained.get(scope) ?? new Set<string>();
+          for (const id of standing.retainedGroupIds) groups.add(id);
+          retained.set(scope, groups);
+        }
+      }
     }
-    if (expelledScopeIds.size > 0) {
-      const denied = await this.db.scopeGroup.findMany({
-        where: { scopeId: { in: [...expelledScopeIds] }, group: { runtimeBindingId: this.runtimeBindingId } },
-        select: { group: { select: { chatId: true } } }
-      });
-      denied.forEach((link) => readable.delete(link.group.chatId));
+    const scopes = [...new Set([...expelled, ...retained.keys()])];
+    const covered = await this.db.scopeGroup.findMany({
+      where: { scopeId: { in: scopes }, group: { runtimeBindingId: this.runtimeBindingId } },
+      select: { scopeId: true, groupId: true, group: { select: { chatId: true } } }
+    });
+    for (const link of covered) {
+      if (expelled.has(link.scopeId) || !retained.get(link.scopeId)?.has(link.groupId)) readable.delete(link.group.chatId);
     }
   }
 

@@ -525,6 +525,7 @@ async function main(): Promise<void> {
     authorizeArrivalArchive: authorizeArrivalArchive({ plugins: pluginManager,
       covers: async (scopeId, chatId) => (await pluginScopeResolver.resolveGroupScopes(chatId)).some(scope => scope.scopeId === scopeId),
       identityId: async wid => (await identityAddresses.resolveStableIdentity(wid)).identityId,
+      memberScope: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => pluginManager.isEnabled('official.send-group-history', id)),
       canRead: canReadArchive }),
     transport,
     queue,
@@ -694,6 +695,7 @@ async function main(): Promise<void> {
     listEnabledScopes: (pluginId) => pluginManager.listEnabledScopes(pluginId)
   });
   const newcomerGuideFor = createNewcomerGuideFor({
+    enabledFor: (pluginId, scopeId) => pluginManager.isEnabled(pluginId, scopeId),
     listEnabledScopes: (pluginId) => pluginManager.listEnabledScopes(pluginId),
     commands: () => router.listCommands(),
     translatorForIdentity: (identityId, scopeId) => i18n.translatorForIdentity(identityId, scopeId),
@@ -2635,9 +2637,11 @@ async function main(): Promise<void> {
       isCommunityChildGroup: pluginCommunityOperations.isCommunityChildGroup,
       coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
       listEnabledScopes: () => pluginManager.listEnabledScopes(pluginId),
+      memberScopeFor: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => pluginManager.isEnabled(pluginId, id)),
       currentMemberIdentityIdsForScope: (scopeId) =>
         freshScopeMembers(scopeId),
       memberStandingsForScope: pluginMemberStandingsReader({
+        enabledFor: scopeId => pluginManager.isEnabled(pluginId, scopeId),
         standings: memberStandings,
         listEnabledScopes: () => pluginManager.listEnabledScopes(pluginId)
       }),
@@ -2754,9 +2758,11 @@ async function main(): Promise<void> {
       communityParentGroupWidForGroup: pluginCommunityOperations.communityParentGroupWidForGroup,
       isCommunityChildGroup: pluginCommunityOperations.isCommunityChildGroup,
       coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
+      memberScopeFor: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => pluginManager.isEnabled(pluginId, id)),
       currentMemberIdentityIdsForScope: (scopeId) =>
         freshScopeMembers(scopeId),
       memberStandingsForScope: pluginMemberStandingsReader({
+        enabledFor: scopeId => pluginManager.isEnabled(pluginId, scopeId),
         standings: memberStandings,
         listEnabledScopes: () => pluginManager.listEnabledScopes(pluginId)
       }),
@@ -2947,12 +2953,22 @@ async function main(): Promise<void> {
   registerScopeCommands(router, scopeManager);
   registerAuditCommands(router, auditService);
   registerOpsCommands(router, opsService, outbox);
-  const webAvailable = async (scopeId: string, identityId: string) => Boolean(chatArchiveWebConfig
-    && (await archiveAccess(scopeId, 'externalAccess')).allowed
-    && await prisma.federatedSubjectLink.findFirst({ where: { identityId, issuer: chatArchiveWebConfig.issuer,
-      verifiedAt: { lte: new Date() }, revokedAt: null }, select: { identityId: true } }));
+  const webAvailable = async (scopeId: string, identityId: string) => {
+    if (!chatArchiveWebConfig?.allowedScopeIds.includes(scopeId) || !(await archiveAccess(scopeId, 'externalAccess')).allowed) return false;
+    const linked = await prisma.federatedSubjectLink.findFirst({ where: { identityId, issuer: chatArchiveWebConfig.issuer,
+      verifiedAt: { lte: new Date() }, revokedAt: null }, select: { identityId: true } });
+    if (!linked) return false;
+    let retained = false;
+    for (const standing of await memberStandings.activeStandingsForIdentities([identityId])) {
+      if (!(await memberStandings.scopeTreeIds(standing.scopeId)).includes(scopeId)) continue;
+      if (standing.standing === 'expelled') return false;
+      retained ||= standing.retainedGroupIds.length > 0;
+    }
+    return retained || (await freshScopeMembers(scopeId)).includes(identityId);
+  };
   registerChatArchiveCommands(router, {
     options: archiveCourier({ targets: privateManagedTargetResolver, plugins: pluginManager, actions: pluginExternalActionRegistry,
+      memberScope: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => pluginManager.isEnabled('official.send-group-history', id)),
       isBotAdmin: identityId => identityAccess.hasPlaneForIdentity({ identityId, plane: 'bot_admin' }),
       webAvailable, webLink: async (scopeId, chatId, wid, id) => {
         if (!await webAvailable(scopeId, id) || !await canReadArchive(wid, chatId)) return undefined;

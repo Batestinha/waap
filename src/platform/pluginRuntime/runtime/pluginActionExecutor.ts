@@ -487,6 +487,9 @@ export class PluginActionExecutor {
     const action = input.action;
     switch (action.type) {
       case 'message.sendText':
+        if (action.deliveryCheck && (action.privateDeliveryFallback || action.chatId.endsWith('@g.us'))) {
+          throw new Error('Checked private messages require a private destination without group fallback.');
+        }
         if (!action.text.trim()) {
           throw new Error('message.sendText requires non-blank text.');
         }

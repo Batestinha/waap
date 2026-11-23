@@ -1,7 +1,7 @@
 import type { CommandContext, CommandResult } from '../router/commandRouter';
 
 export interface ArchiveOptions {
-  memberScopes(identityId: string): Promise<Array<{ id: string; name: string }>>;
+  memberScopes(identityId: string, groupWid?: string): Promise<Array<{ id: string; name: string; sourceScopeIds?: string[] }>>;
   preference(scopeId: string, identityId: string, value?: boolean): Promise<boolean>;
   canSend(identityId: string): Promise<boolean>;
   send(scopeId: string, chatId: string, recipientWid: string, requestId: string): Promise<boolean>;
@@ -16,8 +16,9 @@ export async function archiveDeliveryCommand(ctx: CommandContext, options: Archi
     return { handled: true, text: ctx.t('core.archive.deliveryUsage') };
   }
   const id = actor.identityAddress.identityId;
-  const scopes = await options.memberScopes(id);
-  const current = ctx.privateManagedTargetId ?? (ctx.message.context === 'group' ? ctx.scopeId : undefined);
+  const groupWid = ctx.message.context === 'group' ? ctx.message.chatId : undefined;
+  const scopes = await options.memberScopes(id, groupWid);
+  const current = ctx.privateManagedTargetId ?? (groupWid && scopes.some(scope => scope.id === ctx.scopeId) ? ctx.scopeId : undefined);
   const privateText = (text: string): CommandResult => ({ handled: true, response: { kind: 'text', text,
     chatId: actor.identityAddress.deliveryChatId, disablePrivateDeliveryFallback: true } });
   const selected = current ? scopes.find(scope => scope.id === current) : scopes.length === 1 ? scopes[0] : undefined;
