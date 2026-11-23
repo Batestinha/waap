@@ -41,6 +41,13 @@ describe.skipIf(!database || !archives)('Community administration release agains
       const events = packages[1]!.packageManifest;
       await db.pluginInstallation.create({ data: { ...oldInstall, pluginId: 'official.community-events', version: '0.23.0',
         dataVersion: events.dataVersion!, packageManifestJson: { databases: JSON.parse(JSON.stringify(events.databases)) } } });
+      const retainedTranslation = { core: { 'operator.edited': 'Texto personalizado' } };
+      const sourcePack = await db.languagePackInstallation.create({ data: {
+        whatsAppAccountId: accountId, scopeKind: 'SCOPE', scopeId, packId: 'community.pt-pt', locale: 'pt-PT',
+        version: '0.1.0', source: path.resolve('language-packs/pt-PT'), displayName: 'Portuguese',
+        manifestJson: { packId: 'community.pt-pt', version: '0.1.0', locale: 'pt-PT', displayName: 'Portuguese', namespaces: ['core'] },
+        catalogsJson: retainedTranslation, enabled: false
+      } });
       const oldPerm = await db.permission.create({ data: { action: 'doas.moderate', description: 'old' } });
       const otherPerm = await db.permission.create({ data: { action: 'plugin.moderation.manage', description: 'old' } });
       const role = await db.role.create({ data: { name: 'fixture-curator', description: 'fixture' } });
@@ -68,11 +75,14 @@ describe.skipIf(!database || !archives)('Community administration release agains
       sqlite.close();
       const inode = (await stat(path.join(previousDir,'moderation.sqlite'))).ino;
       const reviewed = await reviewCommunityAdmin(db,accounts);
-      expect(reviewed).toMatchObject({ activeStandings:1, activeSubgroupFlows:1, lockedPrompts:1, databaseDirectories:1 });
+      expect(reviewed).toMatchObject({ activeStandings:1, activeSubgroupFlows:1, lockedPrompts:1, databaseDirectories:1, sourceBackedPortuguesePacks:1 });
       expect(await db.pluginInstallation.count({ where: {status:'INSTALLED'} })).toBe(4);
       await expect(activateCommunityAdmin(db,accounts,packages,'0'.repeat(64))).rejects.toThrow('changed since the dry run');
       const receipt = await activateCommunityAdmin(db,accounts,packages,reviewed.reviewSha256);
       expect(await activateCommunityAdmin(db,accounts,packages,reviewed.reviewSha256)).toBe(receipt);
+      expect(await db.languagePackInstallation.findUniqueOrThrow({where:{id:sourcePack.id}})).toMatchObject({
+        version:'0.1.1', manifestJson:{version:'0.1.1'}, catalogsJson:retainedTranslation, enabled:false
+      });
       expect(await db.pluginInstance.findUniqueOrThrow({ where:{ pluginId_scopeId:{pluginId:adminId,scopeId} } })).toMatchObject({
         enabled:true,configJson:{enabled:true,dryRun:false,requireConfirmForHighRisk:false,maxParticipants:15,suspension:{defaultDays:9}} });
       expect(await db.permissionOverride.findUniqueOrThrow({where:{id:denied.id},include:{permission:true}})).toMatchObject({effect:'DENY',permission:{action:'plugin.community-admin.moderate'}});
@@ -86,6 +96,9 @@ describe.skipIf(!database || !archives)('Community administration release agains
       switched.exec("INSERT INTO cases VALUES ('case-2')"); switched.close();
       await rollbackCommunityAdmin(db,receipt);
       await rollbackCommunityAdmin(db,receipt);
+      expect(await db.languagePackInstallation.findUniqueOrThrow({where:{id:sourcePack.id}})).toMatchObject({
+        version:'0.1.0', manifestJson:sourcePack.manifestJson, catalogsJson:retainedTranslation, enabled:false
+      });
       const restored = new DatabaseSync(path.join(previousDir,'moderation.sqlite'),{readOnly:true});
       expect(restored.prepare('SELECT count(*) AS n FROM cases').get()?.n).toBe(2); restored.close();
       expect(await db.pluginInstance.count({where:{pluginId:{in:predecessors}}})).toBe(3);

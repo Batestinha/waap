@@ -1,5 +1,7 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
+import path from 'node:path';
+import { languagePackManifestSchema } from '../../i18n/schemas';
 import { isDeepStrictEqual } from 'node:util';
 import { adminId, predecessors, eventsId, backupKeyPrefix, grouped, combinedConfig, applyMergedState, databaseMoves,
   finishDatabaseMoves, stateRows, validateState, digest, restoreChangedRows, type DatabaseAccount, type DatabaseMove, type Rows, type Tx } from './communityAdminMigration';
@@ -16,6 +18,50 @@ const asJson = (v: unknown): Prisma.InputJsonValue => JSON.parse(JSON.stringify(
 type Review = Awaited<ReturnType<typeof review>>;
 const active = (db: Tx) => db.pluginInstallation.findMany({ where: { pluginId: { in: ids }, status: { in: ['INSTALLED','REMOVING'] } },
   orderBy: { id: 'asc' }, select: { id: true, pluginId: true, version: true, status: true, checksumSha256: true, dataVersion: true } });
+
+const bundledPortuguese = {
+  source: path.resolve('language-packs/pt-PT'), packId: 'community.pt-pt', locale: 'pt-PT'
+};
+const oldPackVersion = '0.1.0';
+const newPackVersion = '0.1.1';
+
+async function reviewedLanguagePacks(tx: Tx) {
+  const rows = await tx.languagePackInstallation.findMany({
+    where: bundledPortuguese, orderBy: { id: 'asc' },
+    select: { id: true, version: true, whatsAppAccountId: true, scopeKind: true, scopeId: true, manifestJson: true }
+  });
+  const slots = new Set<string>();
+  for (const row of rows) {
+    const key = JSON.stringify([row.whatsAppAccountId, row.scopeKind, row.scopeId]);
+    const manifest = languagePackManifestSchema.parse(row.manifestJson);
+    if (slots.has(key) || ![oldPackVersion, newPackVersion].includes(row.version) ||
+        manifest.packId !== bundledPortuguese.packId || manifest.locale !== bundledPortuguese.locale || manifest.version !== row.version) {
+      throw new Error('Reconcile the source-backed Portuguese pack before upgrading it.');
+    }
+    slots.add(key);
+  }
+  return rows.filter(r => r.version === oldPackVersion).map(r => r.id);
+}
+
+async function moveLanguagePacks(tx: Tx, ids: string[], from: string, to: string) {
+  for (const id of ids) {
+    const row = await tx.languagePackInstallation.findUniqueOrThrow({ where: { id } });
+    const manifest = languagePackManifestSchema.parse(row.manifestJson);
+    if (manifest.version !== from || manifest.packId !== bundledPortuguese.packId || manifest.locale !== bundledPortuguese.locale) {
+      throw new Error('The reviewed Portuguese pack changed during activation.');
+    }
+    // The regular source refresh merges the next catalogs with operator edits.
+    // Move only the version on this exact installation, in the package transaction.
+    await tx.languagePackInstallation.update({
+      where: { id, ...bundledPortuguese, version: from, updatedAt: row.updatedAt },
+      data: { version: to, manifestJson: { ...asJsonObject(row.manifestJson), version: to } }
+    });
+  }
+}
+
+function asJsonObject(value: Prisma.JsonValue): Prisma.InputJsonObject {
+  return z.record(z.unknown()).parse(value) as Prisma.InputJsonObject;
+}
 
 async function review(tx: Tx, accounts: DatabaseAccount[]) {
   const known = (await tx.whatsAppAccount.findMany({ select: { id: true }, orderBy: { id: 'asc' } })).map(a => a.id);
@@ -36,8 +82,9 @@ async function review(tx: Tx, accounts: DatabaseAccount[]) {
   const moves = await databaseMoves(accounts);
   const flows = await tx.flowSession.findMany({ where: { status: 'ACTIVE', flowType: { startsWith: 'official.community-subgroups.' } },
     select: { id: true, flowType: true, updatedAt: true, prompts: { orderBy: { id: 'asc' }, select: { id: true, status: true, lockedByIdentityId: true } } }, orderBy: { id: 'asc' } });
-  const fingerprint = digest({ before, installations, accounts, moves, flows });
-  return { fingerprint, before, moves, installations, flows };
+  const languagePacks = await reviewedLanguagePacks(tx);
+  const fingerprint = digest({ before, installations, accounts, moves, flows, languagePacks });
+  return { fingerprint, before, moves, installations, flows, languagePacks };
 }
 
 export function reviewSummary(r: Review) {
@@ -47,7 +94,7 @@ export function reviewSummary(r: Review) {
     counts: Object.fromEntries(Object.entries(r.before).map(([table, rows]) => [table,rows.length])),
     activeStandings: r.before.MemberStanding.filter(s => s.active === true).length, activeSubgroupFlows: r.flows.length,
     lockedPrompts: r.flows.reduce((n,f) => n + f.prompts.filter(p => p.lockedByIdentityId).length,0),
-    databaseDirectories: r.moves.length };
+    sourceBackedPortuguesePacks: r.languagePacks.length, databaseDirectories: r.moves.length };
 }
 
 export async function reviewCommunityAdmin(db: PrismaClient, accounts: DatabaseAccount[]) {
@@ -57,7 +104,7 @@ export async function reviewCommunityAdmin(db: PrismaClient, accounts: DatabaseA
   }, { isolationLevel: 'RepeatableRead', timeout: 60_000 });
 }
 
-interface Backup { before: Rows; after: Rows; moves: DatabaseMove[]; prior: string[]; staged: string[]; scopeIds: string[] }
+interface Backup { before: Rows; after: Rows; moves: DatabaseMove[]; prior: string[]; staged: string[]; scopeIds: string[]; languagePacks?: string[] }
 async function savedBackup(tx: Tx, id: string) {
   const receipt = await tx.auditLog.findUniqueOrThrow({ where: { id } });
   if (receipt.action !== action) throw new Error('Expected a community administration activation receipt.');
@@ -105,12 +152,13 @@ export async function activateCommunityAdmin(db: PrismaClient, accounts: Databas
       if (!dependency || !satisfiesSemverRange(admin.manifest.version,dependency.versionRange) || old.dataVersion !== event.p.packageManifest.dataVersion ||
         !isDeepStrictEqual(previous.databases,event.p.packageManifest.databases)) throw new Error('Community Events needs a compatible subgroup provider and unchanged database layout.');
     }
+    await moveLanguagePacks(tx, reviewed.languagePacks, oldPackVersion, newPackVersion);
     await applyMergedState(tx, reviewed.before, config => admin.manifest.configSchema.parse(config));
     const prior = current.map(r => r.id), staged: string[] = [];
     await tx.pluginInstallation.updateMany({ where: { id: { in: prior } }, data: { status: 'REMOVED', removedAt: new Date() } });
     for (const { p, manifest } of ready) staged.push((await tx.pluginInstallation.create({ data: packageData(p, manifest.defaultMessages) })).id);
     const scopeIds = [...new Set(reviewed.before.PluginInstance.map(r => String(r.scopeId)))];
-    const backup: Backup = { before: reviewed.before, after: await stateRows(tx), moves: reviewed.moves, prior, staged, scopeIds };
+    const backup: Backup = { before: reviewed.before, after: await stateRows(tx), moves: reviewed.moves, prior, staged, scopeIds, languagePacks: reviewed.languagePacks };
     const hash = digest(backup), key = backupKeyPrefix + hash;
     await tx.pluginDataRecord.create({ data: { pluginId: adminId, scopeId: null, key, valueJson: asJson(backup) } });
     const receipt = await tx.auditLog.create({ data: { action, metadataJson: { key, hash, reviewSha } } });
@@ -137,6 +185,7 @@ export async function rollbackCommunityAdmin(db: PrismaClient, receiptId: string
       return;
     }
     if (!isDeepStrictEqual(installed,saved.staged.slice().sort())) throw new Error('Active packages changed after cutover.');
+    await moveLanguagePacks(tx, saved.languagePacks ?? [], newPackVersion, oldPackVersion);
     await restoreChangedRows(tx,saved.before,saved.after);
     await tx.pluginInstallation.updateMany({ where: { id: { in: saved.staged } }, data: { status: 'REMOVED',removedAt: new Date() } });
     await tx.pluginInstallation.updateMany({ where: { id: { in: saved.prior } }, data: { status: 'INSTALLED',removedAt: null } });
