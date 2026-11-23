@@ -15,6 +15,7 @@ import {
   type TransportAdapter
 } from '../../transport/transportTypes';
 import { dismantleCommunity, dismantleManagedGroup, type DismantleManagedGroupResult } from '../../governance/groups/groupLifecycle';
+import { dismantleJoinRefusalActive } from '../../governance/groups/dismantleJoinRefusal';
 import type { GroupManager } from '../../governance/groups/groupManager';
 import type {
   IdentityAddressService,
@@ -720,6 +721,10 @@ export class PluginActionExecutor {
         await this.deps.transport.deleteGroupPicture(action.groupWid);
         return {};
       case 'group.approveMembershipRequest':
+        if (dismantleJoinRefusalActive(action.groupWid)) {
+          await this.deps.transport.rejectMembershipRequest(action.groupWid, action.userWid);
+          return {};
+        }
         await this.deps.transport.approveMembershipRequest(action.groupWid, action.userWid);
         return {};
       case 'group.rejectMembershipRequest':

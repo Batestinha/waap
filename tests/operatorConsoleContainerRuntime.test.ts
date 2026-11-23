@@ -15,6 +15,8 @@ import type { LifecycleBroker } from '../src/platform/operatorConsole/lifecycleB
 import { TRAFFIC_PRESETS } from '../src/platform/operatorConsole/trafficPolicy';
 import { officialPluginInstallation } from './officialPluginInstallationsFixture';
 import { PluginRuntimeLoader } from '../src/platform/pluginRuntime/manager/pluginRuntimeLoader';
+import * as pluginConfig from '../src/platform/pluginRuntime/manager/pluginConfig';
+import * as pluginRegistry from '../src/platform/pluginRuntime/registry';
 
 const tempDirs: string[] = [];
 const originalBotEnvFile = process.env.BOT_ENV_FILE;
@@ -200,6 +202,82 @@ describe('operator console container runtime catalog', () => {
         includeParentByDefault: false
       }
     });
+  });
+
+  it('queues scope configuration application when a saved plugin declares that job', async () => {
+    const enqueued: Array<{ pluginId: string; scopeId: string; jobName?: string }> = [];
+    const originalGet = pluginRegistry.getPluginManifest;
+    vi.spyOn(pluginRegistry, 'getPluginManifest').mockImplementation((pluginId: string) => {
+      const manifest = originalGet(pluginId);
+      if (!manifest || pluginId !== 'official.nl-assistant') return manifest;
+      return { ...manifest, backgroundJobs: ['scope.configuration.changed'] };
+    });
+    const originalOptions = pluginConfig.pluginManagerOptionsFromConfig;
+    vi.spyOn(pluginConfig, 'pluginManagerOptionsFromConfig').mockImplementation((config) => ({
+      ...originalOptions(config),
+      async enqueueScopeConfigurationChange(pluginId, scopeId, jobName) {
+        enqueued.push({ pluginId, scopeId, ...(jobName ? { jobName } : {}) });
+      }
+    }));
+    const db = fakeDb({
+      scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
+      pluginInstances: [{
+        pluginId: 'official.nl-assistant',
+        scopeId: 'scope-1',
+        enabled: true,
+        configJson: { enabled: true, maxWorkflowTurns: 8 },
+        updatedAt: new Date('2026-06-16T11:00:00Z')
+      }]
+    });
+    const { service } = fixture({ db });
+
+    await service.patchControl('plugin.official.nl-assistant.maxWorkflowTurns', {
+      ...SELECTED_RUNTIME,
+      scopeId: 'scope-1',
+      value: 25
+    });
+
+    expect(enqueued).toEqual([{
+      pluginId: 'official.nl-assistant',
+      scopeId: 'scope-1',
+      jobName: 'scope.configuration.changed'
+    }]);
+  });
+
+  it('does not queue scope configuration application for a disabled plugin', async () => {
+    const enqueued: string[] = [];
+    const originalGet = pluginRegistry.getPluginManifest;
+    vi.spyOn(pluginRegistry, 'getPluginManifest').mockImplementation((pluginId: string) => {
+      const manifest = originalGet(pluginId);
+      if (!manifest || pluginId !== 'official.nl-assistant') return manifest;
+      return { ...manifest, backgroundJobs: ['scope.configuration.changed'] };
+    });
+    const originalOptions = pluginConfig.pluginManagerOptionsFromConfig;
+    vi.spyOn(pluginConfig, 'pluginManagerOptionsFromConfig').mockImplementation((config) => ({
+      ...originalOptions(config),
+      async enqueueScopeConfigurationChange(pluginId) {
+        enqueued.push(pluginId);
+      }
+    }));
+    const db = fakeDb({
+      scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
+      pluginInstances: [{
+        pluginId: 'official.nl-assistant',
+        scopeId: 'scope-1',
+        enabled: false,
+        configJson: { enabled: true, maxWorkflowTurns: 8 },
+        updatedAt: new Date('2026-06-16T11:00:00Z')
+      }]
+    });
+    const { service } = fixture({ db });
+
+    await service.patchControl('plugin.official.nl-assistant.maxWorkflowTurns', {
+      ...SELECTED_RUNTIME,
+      scopeId: 'scope-1',
+      value: 25
+    });
+
+    expect(enqueued).toEqual([]);
   });
 
   it('verifies only the requested plugin once across concurrent controls and observes later removal', async () => {

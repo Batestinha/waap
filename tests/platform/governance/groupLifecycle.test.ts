@@ -6,6 +6,7 @@ import {
   dismantleManagedGroup as dismantleManagedGroupWithIdentity,
   markDismantledGroupsLeftForArchiveLineage
 } from '../../../src/platform/governance/groups/groupLifecycle';
+import { dismantleJoinRefusalActive } from '../../../src/platform/governance/groups/dismantleJoinRefusal';
 import { TransportCapabilityError } from '../../../src/platform/transport/router';
 import { TransportGroupNotFoundError } from '../../../src/platform/transport/transportErrors';
 import { MockTransportAdapter, type GroupCapabilities } from '../../support/transportTypes';
@@ -29,6 +30,26 @@ function dismantleCommunity(
   return dismantleCommunityWithIdentity({
     identityAddresses: new IdentityAddressTestDouble(),
     ...input
+  });
+}
+
+function installSoleBotRoster(transport: MockTransportAdapter, botWid = 'bot@mock'): void {
+  const rosters = new Map<string, Array<{ wid: string; isAdmin: boolean; isSuperAdmin: boolean }>>();
+  vi.spyOn(transport, 'getGroupParticipants').mockImplementation(async (chatId: string) => {
+    let roster = rosters.get(chatId);
+    if (!roster) {
+      roster = [{ wid: botWid, isAdmin: true, isSuperAdmin: false }];
+      rosters.set(chatId, roster);
+    }
+    return roster.map((participant) => ({ ...participant }));
+  });
+  const removeParticipant = transport.removeParticipant.bind(transport);
+  vi.spyOn(transport, 'removeParticipant').mockImplementation(async (chatId: string, participantWid: string) => {
+    const roster = rosters.get(chatId);
+    if (roster) {
+      rosters.set(chatId, roster.filter((participant) => participant.wid !== participantWid));
+    }
+    await removeParticipant(chatId, participantWid);
   });
 }
 
@@ -92,6 +113,7 @@ describe('dismantleManagedGroup', () => {
     const transport = new MockTransportAdapter('bot@mock', [
       { chatId: 'group@g.us', displayName: 'Managed Group' }
     ]);
+    installSoleBotRoster(transport);
 
     await expect(dismantleManagedGroup({
       transport,
@@ -103,6 +125,7 @@ describe('dismantleManagedGroup', () => {
     });
 
     expect(transport.sentMessages.map((entry) => entry.kind)).toEqual([
+      'setGroupMembershipApprovalMode',
       'leaveGroup',
       'deleteChat'
     ]);
@@ -156,7 +179,7 @@ describe('dismantleManagedGroup', () => {
     expect(transport.sentMessages).toEqual([]);
   });
 
-  it('continues to delete the chat when leaving fails', async () => {
+  it('does not unlink or delete the chat when leaving fails', async () => {
     class LeaveFailsTransport extends MockTransportAdapter {
       override async leaveGroup(chatId: string): Promise<void> {
         await super.leaveGroup(chatId);
@@ -166,6 +189,7 @@ describe('dismantleManagedGroup', () => {
     const transport = new LeaveFailsTransport('bot@mock', [
       { chatId: 'stale-left-group@g.us', displayName: 'Stale Left Group' }
     ]);
+    installSoleBotRoster(transport);
 
     await expect(dismantleManagedGroup({
       transport,
@@ -175,12 +199,18 @@ describe('dismantleManagedGroup', () => {
       leaveFailed: 'already left',
       left: true,
       whatsAppAbsenceVerified: true,
-      chatDeleted: true
+      chatDeleted: false,
+      chatDeleteSkippedReason: 'Bot did not leave, so local chat deletion was not attempted.',
+      steps: expect.arrayContaining([
+        expect.objectContaining({ name: 'leaveGroup', status: 'failed', message: 'already left' }),
+        expect.objectContaining({ name: 'unlinkCommunity', status: 'skipped' }),
+        expect.objectContaining({ name: 'deleteChat', status: 'skipped' })
+      ])
     });
 
     expect(transport.sentMessages.map((entry) => entry.kind)).toEqual([
-      'leaveGroup',
-      'deleteChat'
+      'setGroupMembershipApprovalMode',
+      'leaveGroup'
     ]);
     await expect(transport.getKnownGroups()).resolves.toEqual([]);
   });
@@ -189,6 +219,7 @@ describe('dismantleManagedGroup', () => {
     const transport = new MockTransportAdapter('bot@mock', [
       { chatId: 'still-live@g.us', displayName: 'Still Live' }
     ]);
+    installSoleBotRoster(transport);
     vi.spyOn(transport, 'leaveGroup').mockResolvedValue(undefined);
     vi.spyOn(transport, 'deleteChat').mockRejectedValue(new Error('local chat delete failed'));
 
@@ -216,6 +247,7 @@ describe('dismantleManagedGroup', () => {
     const transport = new DeleteUnsupportedTransport('bot@mock', [
       { chatId: 'group@g.us', displayName: 'Managed Group' }
     ]);
+    installSoleBotRoster(transport);
 
     await expect(dismantleManagedGroup({
       transport,
@@ -231,10 +263,9 @@ describe('dismantleManagedGroup', () => {
     });
   });
 
-  it('continues with leave and chat deletion when community unlink verification fails', async () => {
+  it('does not delete the local chat when community unlink fails and the subgroup stays linked', async () => {
     class UnlinkFailsTransport extends MockTransportAdapter {
-      override async unlinkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void> {
-        await super.unlinkCommunityGroup(childGroupJid, parentCommunityJid);
+      override async unlinkCommunityGroup(): Promise<void> {
         throw new Error('unlink verification failed');
       }
     }
@@ -252,6 +283,7 @@ describe('dismantleManagedGroup', () => {
         }
       }
     );
+    installSoleBotRoster(transport);
 
     await expect(dismantleManagedGroup({
       transport,
@@ -261,22 +293,79 @@ describe('dismantleManagedGroup', () => {
       communityUnlinked: false,
       communityUnlinkFailed: 'unlink verification failed',
       left: true,
+      chatDeleted: false,
+      chatDeleteSkippedReason: 'Community unlink did not succeed, so local chat deletion was not attempted.',
+      steps: expect.arrayContaining([
+        expect.objectContaining({ name: 'leaveGroup', status: 'succeeded' }),
+        expect.objectContaining({ name: 'unlinkCommunity', status: 'failed', message: 'unlink verification failed' }),
+        expect.objectContaining({ name: 'deleteChat', status: 'skipped' })
+      ])
+    });
+
+    expect(transport.sentMessages.map((entry) => entry.kind)).toEqual([
+      'setGroupMembershipApprovalMode',
+      'leaveGroup'
+    ]);
+  });
+
+  it('deletes the local chat when the subgroup is already gone after the bot leaves', async () => {
+    class GroupGoneAfterLeaveTransport extends MockTransportAdapter {
+      private metadataReads = 0;
+
+      override async getGroupMetadataSnapshot(chatId: string) {
+        this.metadataReads += 1;
+        if (this.metadataReads > 1) {
+          throw new TransportGroupNotFoundError('gone after leave');
+        }
+        return super.getGroupMetadataSnapshot(chatId);
+      }
+
+      override async unlinkCommunityGroup(): Promise<void> {
+        throw new Error('unlink cannot verify a departed subgroup');
+      }
+    }
+    const transport = new GroupGoneAfterLeaveTransport(
+      'bot@mock',
+      [{ chatId: 'child@g.us', displayName: 'Community Child' }],
+      [],
+      {},
+      {
+        'child@g.us': {
+          chatId: 'child@g.us',
+          linkedParent: 'community@g.us',
+          metadataKeys: ['linkedParent'],
+          source: 'chat.groupMetadata'
+        }
+      }
+    );
+    installSoleBotRoster(transport);
+
+    await expect(dismantleManagedGroup({
+      transport,
+      chatId: 'child@g.us'
+    })).resolves.toMatchObject({
+      linkedParentChatId: 'community@g.us',
+      communityUnlinked: true,
       chatDeleted: true,
       steps: expect.arrayContaining([
-        expect.objectContaining({ name: 'unlinkCommunity', status: 'failed', message: 'unlink verification failed' }),
-        expect.objectContaining({ name: 'leaveGroup', status: 'succeeded' }),
+        expect.objectContaining({
+          name: 'unlinkCommunity',
+          status: 'succeeded',
+          message: 'Subgroup was already absent from the community after the bot left.'
+        }),
         expect.objectContaining({ name: 'deleteChat', status: 'succeeded' })
       ])
     });
 
     expect(transport.sentMessages.map((entry) => entry.kind)).toEqual([
-      'unlinkCommunityGroup',
+      'setGroupMembershipApprovalMode',
       'leaveGroup',
       'deleteChat'
     ]);
+    expect(transport.sentMessages.map((entry) => entry.kind)).not.toContain('unlinkCommunityGroup');
   });
 
-  it('continues with unlink, leave, and chat deletion when participant removal partially fails', async () => {
+  it('stops before leave, unlink, and local deletion when participant removal fails', async () => {
     class RemovalFailsTransport extends MockTransportAdapter {
       override async getGroupParticipants() {
         return [
@@ -303,29 +392,41 @@ describe('dismantleManagedGroup', () => {
     })).resolves.toMatchObject({
       removedParticipantWids: ['alice@c.us'],
       failedParticipantRemovals: [{ wid: 'bob@c.us', message: 'cannot remove bob' }],
-      left: true,
-      chatDeleted: true,
+      left: false,
+      chatDeleted: false,
+      communityUnlinked: false,
       steps: expect.arrayContaining([
         expect.objectContaining({ name: 'removeParticipants', status: 'partial' }),
-        expect.objectContaining({ name: 'leaveGroup', status: 'succeeded' }),
-        expect.objectContaining({ name: 'deleteChat', status: 'succeeded' })
+        expect.objectContaining({
+          name: 'leaveGroup',
+          status: 'skipped',
+          message: 'Participant removal did not finish, so the bot was not left alone on the group.'
+        }),
+        expect.objectContaining({ name: 'unlinkCommunity', status: 'skipped' }),
+        expect.objectContaining({ name: 'deleteChat', status: 'skipped' })
       ])
     });
 
     expect(transport.sentMessages.map((entry) => entry.kind)).toEqual([
-      'removeParticipant',
-      'leaveGroup',
-      'deleteChat'
+      'setGroupMembershipApprovalMode',
+      'removeParticipant'
     ]);
   });
 
   it('never removes the bot when group participants expose a LID alias for its PN identity', async () => {
     class AliasedBotParticipantTransport extends MockTransportAdapter {
+      private roster = [
+        { wid: '118000720031768@lid', isAdmin: true, isSuperAdmin: false },
+        { wid: '351911111111@c.us', isAdmin: false, isSuperAdmin: false }
+      ];
+
       override async getGroupParticipants() {
-        return [
-          { wid: '118000720031768@lid', isAdmin: true, isSuperAdmin: false },
-          { wid: '351911111111@c.us', isAdmin: false, isSuperAdmin: false }
-        ];
+        return this.roster.map((participant) => ({ ...participant }));
+      }
+
+      override async removeParticipant(chatId: string, participantWid: string): Promise<void> {
+        this.roster = this.roster.filter((participant) => participant.wid !== participantWid);
+        await super.removeParticipant(chatId, participantWid);
       }
     }
     const transport = new AliasedBotParticipantTransport(
@@ -355,6 +456,191 @@ describe('dismantleManagedGroup', () => {
         chatId: 'group@g.us',
         payload: { participantWid: '351911111111@c.us' }
       })]);
+    expect(transport.sentMessages.map((entry) => entry.kind)).toEqual([
+      'setGroupMembershipApprovalMode',
+      'removeParticipant',
+      'leaveGroup',
+      'deleteChat'
+    ]);
+  });
+
+  it('kicks every other member, leaves only once the bot is last, then unlinks, then deletes locally', async () => {
+    class ClearingRosterTransport extends MockTransportAdapter {
+      private roster = [
+        { wid: 'bot@mock', isAdmin: true, isSuperAdmin: false },
+        { wid: 'alice@c.us', isAdmin: false, isSuperAdmin: false }
+      ];
+
+      override async getGroupParticipants() {
+        return this.roster.map((participant) => ({ ...participant }));
+      }
+
+      override async removeParticipant(chatId: string, participantWid: string): Promise<void> {
+        this.roster = this.roster.filter((participant) => participant.wid !== participantWid);
+        await super.removeParticipant(chatId, participantWid);
+      }
+    }
+    const transport = new ClearingRosterTransport(
+      'bot@mock',
+      [{ chatId: 'child@g.us', displayName: 'Community Child' }],
+      [],
+      {},
+      {
+        'child@g.us': {
+          chatId: 'child@g.us',
+          linkedParent: 'community@g.us',
+          metadataKeys: ['linkedParent'],
+          source: 'chat.groupMetadata'
+        }
+      }
+    );
+
+    await expect(dismantleManagedGroup({
+      transport,
+      chatId: 'child@g.us'
+    })).resolves.toMatchObject({
+      removedParticipantWids: ['alice@c.us'],
+      failedParticipantRemovals: [],
+      communityUnlinked: true,
+      left: true,
+      chatDeleted: true,
+      steps: expect.arrayContaining([
+        expect.objectContaining({
+          name: 'fetchParticipants',
+          status: 'succeeded',
+          details: expect.objectContaining({ purpose: 'confirmBotIsLastMember' })
+        })
+      ])
+    });
+
+    expect(transport.sentMessages.map((entry) => entry.kind)).toEqual([
+      'setGroupMembershipApprovalMode',
+      'removeParticipant',
+      'leaveGroup',
+      'unlinkCommunityGroup',
+      'deleteChat'
+    ]);
+  });
+
+  it('turns on join approval and refuses pending requests before removing members', async () => {
+    class ClearingRosterTransport extends MockTransportAdapter {
+      private roster = [
+        { wid: 'bot@mock', isAdmin: true, isSuperAdmin: false },
+        { wid: 'alice@c.us', isAdmin: false, isSuperAdmin: false }
+      ];
+
+      override async getGroupParticipants() {
+        return this.roster.map((participant) => ({ ...participant }));
+      }
+
+      override async removeParticipant(chatId: string, participantWid: string): Promise<void> {
+        expect(dismantleJoinRefusalActive(chatId)).toBe(true);
+        this.roster = this.roster.filter((participant) => participant.wid !== participantWid);
+        await super.removeParticipant(chatId, participantWid);
+      }
+    }
+    const transport = new ClearingRosterTransport('bot@mock', [
+      { chatId: 'group@g.us', displayName: 'Managed Group' }
+    ]);
+    transport.membershipRequests = [{ wid: 'pending@c.us', requestedAt: '2026-11-23T00:00:00.000Z' }];
+
+    await expect(dismantleManagedGroup({
+      transport,
+      chatId: 'group@g.us'
+    })).resolves.toMatchObject({
+      removedParticipantWids: ['alice@c.us'],
+      steps: expect.arrayContaining([
+        expect.objectContaining({
+          name: 'lockJoins',
+          status: 'succeeded',
+          details: { membershipApprovalMode: true, refusedRequestCount: 1 }
+        })
+      ])
+    });
+
+    expect(transport.sentMessages.map((entry) => entry.kind)).toEqual([
+      'setGroupMembershipApprovalMode',
+      'rejectMembershipRequest',
+      'removeParticipant',
+      'leaveGroup',
+      'deleteChat'
+    ]);
+    expect(transport.sentMessages[0]).toMatchObject({ payload: { enabled: true } });
+    expect(transport.sentMessages[1]).toMatchObject({ payload: { participantWid: 'pending@c.us' } });
+    expect(dismantleJoinRefusalActive('group@g.us')).toBe(false);
+  });
+
+  it('does not remove members when join approval cannot be turned on', async () => {
+    class ApprovalFailsTransport extends MockTransportAdapter {
+      override async getGroupParticipants() {
+        return [
+          { wid: 'bot@mock', isAdmin: true, isSuperAdmin: false },
+          { wid: 'alice@c.us', isAdmin: false, isSuperAdmin: false }
+        ];
+      }
+
+      override async setGroupMembershipApprovalMode(): Promise<void> {
+        throw new Error('approval rejected');
+      }
+    }
+    const transport = new ApprovalFailsTransport('bot@mock', [
+      { chatId: 'group@g.us', displayName: 'Managed Group' }
+    ]);
+
+    await expect(dismantleManagedGroup({
+      transport,
+      chatId: 'group@g.us'
+    })).resolves.toMatchObject({
+      removedParticipantWids: [],
+      left: false,
+      chatDeleted: false,
+      participantRemovalSkippedReason: 'Join approval could not be turned on, so members were not removed.',
+      steps: expect.arrayContaining([
+        expect.objectContaining({ name: 'lockJoins', status: 'failed', message: 'approval rejected' }),
+        expect.objectContaining({
+          name: 'removeParticipants',
+          status: 'skipped',
+          message: 'Join approval could not be turned on, so members were not removed.'
+        }),
+        expect.objectContaining({ name: 'leaveGroup', status: 'skipped' }),
+        expect.objectContaining({ name: 'deleteChat', status: 'skipped' })
+      ])
+    });
+    expect(transport.sentMessages.map((entry) => entry.kind)).not.toContain('removeParticipant');
+    expect(dismantleJoinRefusalActive('group@g.us')).toBe(false);
+  });
+
+  it('does not leave when a member is still present after removal', async () => {
+    class StickyMemberTransport extends MockTransportAdapter {
+      override async getGroupParticipants() {
+        return [
+          { wid: 'bot@mock', isAdmin: true, isSuperAdmin: false },
+          { wid: 'alice@c.us', isAdmin: false, isSuperAdmin: false }
+        ];
+      }
+    }
+    const transport = new StickyMemberTransport('bot@mock', [
+      { chatId: 'group@g.us', displayName: 'Managed Group' }
+    ]);
+
+    await expect(dismantleManagedGroup({
+      transport,
+      chatId: 'group@g.us'
+    })).resolves.toMatchObject({
+      removedParticipantWids: ['alice@c.us'],
+      failedParticipantRemovals: [{ wid: 'alice@c.us', message: 'Participant remained after removal.' }],
+      left: false,
+      chatDeleted: false,
+      steps: expect.arrayContaining([
+        expect.objectContaining({ name: 'leaveGroup', status: 'skipped' }),
+        expect.objectContaining({ name: 'deleteChat', status: 'skipped' })
+      ])
+    });
+
+    expect(transport.sentMessages.map((entry) => entry.kind)).toEqual([
+      'setGroupMembershipApprovalMode',
+      'removeParticipant'
+    ]);
   });
 
   it('runs the pre-dismantle hook before mutating each child and the community root group', async () => {
@@ -394,6 +680,7 @@ describe('dismantleManagedGroup', () => {
       },
       capabilities({ botIsSuperAdmin: true })
     );
+    installSoleBotRoster(transport);
 
     await dismantleCommunity({
       transport,
@@ -491,6 +778,7 @@ describe('dismantleManagedGroup', () => {
       },
       capabilities({ botIsSuperAdmin: true })
     );
+    installSoleBotRoster(transport);
 
     await expect(dismantleCommunity({
       transport,
@@ -514,10 +802,12 @@ describe('dismantleManagedGroup', () => {
     });
 
     expect(transport.sentMessages.map((entry) => `${entry.kind}:${entry.chatId}`)).toEqual([
-      'unlinkCommunityGroup:community@g.us',
+      'setGroupMembershipApprovalMode:child@g.us',
       'leaveGroup:child@g.us',
+      'unlinkCommunityGroup:community@g.us',
       'deleteChat:child@g.us',
       'deactivateCommunity:community@g.us',
+      'setGroupMembershipApprovalMode:community@g.us',
       'leaveGroup:community@g.us',
       'deleteChat:community@g.us'
     ]);
@@ -544,6 +834,7 @@ describe('dismantleManagedGroup', () => {
       },
       capabilities({ botIsSuperAdmin: true })
     );
+    installSoleBotRoster(transport);
 
     const result = await dismantleCommunity({ transport, chatId: 'community@g.us' });
 
@@ -559,8 +850,10 @@ describe('dismantleManagedGroup', () => {
     );
     expect(transport.sentMessages.map((entry) => `${entry.kind}:${entry.chatId}`)).toEqual([
       'deactivateCommunity:community@g.us',
+      'setGroupMembershipApprovalMode:announcement@g.us',
       'leaveGroup:announcement@g.us',
       'deleteChat:announcement@g.us',
+      'setGroupMembershipApprovalMode:community@g.us',
       'leaveGroup:community@g.us',
       'deleteChat:community@g.us'
     ]);
@@ -597,6 +890,7 @@ describe('dismantleManagedGroup', () => {
       },
       capabilities({ botIsSuperAdmin: true })
     );
+    installSoleBotRoster(transport);
 
     await expect(dismantleCommunity({ transport, chatId: 'community@g.us' })).resolves.toMatchObject({
       communityDeactivated: true,
@@ -628,6 +922,7 @@ describe('dismantleManagedGroup', () => {
       },
       capabilities({ botIsSuperAdmin: true })
     );
+    installSoleBotRoster(transport);
 
     await expect(dismantleCommunity({
       transport,
@@ -652,10 +947,12 @@ describe('dismantleManagedGroup', () => {
     });
 
     expect(transport.sentMessages.map((entry) => `${entry.kind}:${entry.chatId}`)).toEqual([
-      'unlinkCommunityGroup:community@g.us',
+      'setGroupMembershipApprovalMode:child@g.us',
       'leaveGroup:child@g.us',
+      'unlinkCommunityGroup:community@g.us',
       'deleteChat:child@g.us',
       'deactivateCommunity:community@g.us',
+      'setGroupMembershipApprovalMode:community@g.us',
       'leaveGroup:community@g.us',
       'deleteChat:community@g.us'
     ]);
@@ -758,6 +1055,7 @@ describe('dismantleManagedGroup', () => {
         }
       }
     );
+    installSoleBotRoster(transport);
 
     const result = await dismantleManagedGroup({
       transport,

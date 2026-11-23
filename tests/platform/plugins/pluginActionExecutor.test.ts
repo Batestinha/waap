@@ -3,11 +3,43 @@ import { IdentityAddressTestDouble, identityAddressResolution } from '../../iden
 import { z } from 'zod';
 import { EnrollmentStatus, ManagementMode, OutboxDeliveryClass } from '@prisma/client';
 import { AssistantCancelledError } from '../../../src/platform/nlAssistant/cancellation';
+import { armDismantleJoinRefusal } from '../../../src/platform/governance/groups/dismantleJoinRefusal';
 import { PluginActionExecutor } from '../../../src/platform/pluginRuntime/runtime/pluginActionExecutor';
 import type { PluginManifest } from '../../../src/platform/pluginRuntime/manifest';
 import { MockTransportAdapter, type GroupCapabilities } from '../../support/transportTypes';
 
 describe('PluginActionExecutor', () => {
+  it('refuses a group administration assistant approval while dismantle is locking joins', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+    const release = armDismantleJoinRefusal('group@g.us');
+    await executor.execute({
+      ...baseInput(['group.approveMembershipRequest']),
+      action: {
+        type: 'group.approveMembershipRequest',
+        groupWid: 'group@g.us',
+        userWid: 'pending@c.us',
+        reason: 'community-admin:auto-approve'
+      }
+    });
+    release();
+    await executor.execute({
+      ...baseInput(['group.approveMembershipRequest']),
+      action: {
+        type: 'group.approveMembershipRequest',
+        groupWid: 'group@g.us',
+        userWid: 'pending@c.us',
+        reason: 'community-admin:auto-approve'
+      }
+    });
+
+    expect(transport.sentMessages.map((entry) => entry.kind)).toEqual([
+      'rejectMembershipRequest',
+      'approveMembershipRequest'
+    ]);
+  });
+
   it('rejects blank text actions without invoking transport', async () => {
     const transport = new MockTransportAdapter();
     const audit = auditMock();
@@ -1157,6 +1189,9 @@ describe('PluginActionExecutor', () => {
     );
     const audit = auditMock();
     const afterGroupDismantle = vi.fn(async () => undefined);
+    vi.spyOn(transport, 'getGroupParticipants').mockResolvedValue([
+      { wid: 'bot@mock', isAdmin: true, isSuperAdmin: false }
+    ]);
     const executor = executorFor({ transport, audit, afterGroupDismantle });
 
     await executor.execute({

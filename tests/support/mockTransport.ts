@@ -63,6 +63,7 @@ export class MockTransportAdapter implements TransportAdapter {
   private chatMessages = new Map<string, NormalizedMessage[]>();
   private createdGroupCounter = 0;
   private groupParticipantWids = new Map<string, Set<string>>();
+  membershipRequests: Array<{ wid: string; requestedAt: string }> = [];
 
   constructor(
     private readonly botWid = 'bot@mock',
@@ -629,6 +630,10 @@ export class MockTransportAdapter implements TransportAdapter {
 
   async setGroupMemberTag(chatId: string, tag: string): Promise<void> {
     this.sent.push({ chatId, kind: 'setGroupMemberTag', payload: { tag } });
+  }
+
+  async getGroupMembershipRequests(): Promise<Array<{ wid: string; requestedAt: string }>> {
+    return this.membershipRequests.map((request) => ({ ...request }));
   }
 
   async approveMembershipRequest(chatId: string, participantWid: string): Promise<void> {

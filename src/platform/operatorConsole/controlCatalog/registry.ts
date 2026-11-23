@@ -932,9 +932,27 @@ export class ControlCatalogService {
       throw error;
     });
     await this.syncConfigurationPermissions(manifest, parsed);
+    // The settings page writes config directly. Plugins such as the group
+    // administration assistant apply that config from scope.configuration.changed,
+    // which PluginManager.configure queues and this path otherwise skipped.
+    if (existing?.enabled === true) {
+      await this.enqueueDeclaredScopeConfigurationChange(runtime, manifest, scopeId);
+    }
     if (manifest.configuration?.changedActionId) {
       this.schedulePluginConfigurationAction(runtime, manifest.pluginId);
     }
+  }
+
+  private async enqueueDeclaredScopeConfigurationChange(
+    runtime: RuntimeControlContext,
+    manifest: PluginManifest,
+    scopeId: string
+  ): Promise<void> {
+    if (!manifest.backgroundJobs?.includes('scope.configuration.changed')) {
+      return;
+    }
+    await pluginManagerOptionsFromConfig(this.appConfigForRuntime(runtime))
+      .enqueueScopeConfigurationChange?.(manifest.pluginId, scopeId, 'scope.configuration.changed');
   }
 
   private schedulePluginConfigurationAction(runtime: RuntimeControlContext, pluginId: string): void {

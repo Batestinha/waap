@@ -8,6 +8,7 @@ export type DismantleManagedGroupStepName =
   | 'readMetadata'
   | 'checkCapabilities'
   | 'resolveBotIdentity'
+  | 'lockJoins'
   | 'fetchParticipants'
   | 'removeParticipants'
   | 'unlinkCommunity'
