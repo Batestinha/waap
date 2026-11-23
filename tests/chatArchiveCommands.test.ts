@@ -404,7 +404,7 @@ describe('chat archive commands', () => {
     const h = createHarness({ chats: [] });
     const scopes = [{ id: 'scope-a', name: 'Alpha' }, { id: 'scope-b', name: 'Beta' }];
     const options = { memberScopes: vi.fn(async () => scopes), preference: vi.fn(async (_scope: string, _id: string, value?: boolean) => value ?? true),
-      canSend: vi.fn(async () => false), send: vi.fn(async () => false), webAvailable: vi.fn(async () => false), webLink: vi.fn(async () => undefined) };
+      canSend: vi.fn(async () => false), send: vi.fn(async () => false), webChats: vi.fn(async () => ({})), webLink: vi.fn(async () => undefined) };
     const router = registeredRouter({ ...h.services, options });
     const transport = new MockTransportAdapter();
     const choose = await route(router, transport, '/chatarchive delivery off');
@@ -423,7 +423,7 @@ describe('chat archive commands', () => {
   it('offers scoped web and Courier actions and uses the same privileged action after confirming a recipient', async () => {
     const h = createHarness();
     const options = { memberScopes: vi.fn(async () => [{ id: 'community', name: 'Main', sourceScopeIds: ['scope-main'] }]), preference: vi.fn(async () => true),
-      canSend: vi.fn(async () => true), send: vi.fn(async () => true), webAvailable: vi.fn(async () => true),
+      canSend: vi.fn(async () => true), send: vi.fn(async () => true), webChats: vi.fn(async () => ({ 'scope-main': ['launch@g.us'] })),
       webLink: vi.fn(async () => 'https://archive.example/chat') };
     const router = registeredRouter({ ...h.services, options });
     const transport = new MockTransportAdapter();

@@ -35,9 +35,13 @@ export function createChatArchiveGroupUrlResolver(input: {
     const scope = (await Promise.all(scopes.map(async item => !input.browserLinksEnabled ||
       await input.browserLinksEnabled(item.id, feature) ? item : undefined))).find(Boolean);
     if (!scope) return undefined;
-    const url = new URL(base);
-    url.searchParams.set('chatId', chat.id);
-    url.searchParams.set('workspace', `scope:${scope.id}`);
-    return url.href;
+    return chatArchiveNavigationUrl(base, scope.id, chat.id);
   };
+}
+
+export function chatArchiveNavigationUrl(origin: string | URL, scopeId: string, chatId: string): string {
+  const url = new URL(origin);
+  url.searchParams.set('chatId', chatId);
+  url.searchParams.set('workspace', `scope:${scopeId}`);
+  return url.href;
 }

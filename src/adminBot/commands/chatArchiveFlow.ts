@@ -97,7 +97,7 @@ const pendingArchiveFlowSchema = z.object({
   actorId: z.string().optional(),
   memberScopeIds: z.array(z.string()).optional(),
   memberScopeOwners: z.record(z.string()).optional(),
-  webScopeIds: z.array(z.string()).optional(),
+  webChats: z.record(z.array(z.string())).optional(),
   operatorSend: z.boolean().optional(),
   invocationId: z.string().optional(),
   displayName: z.string().optional(),
@@ -175,10 +175,9 @@ export async function startChatArchiveFlow(
     ...(services.options ? {
       actorId: actor.identityAddress.identityId, invocationId: input.context.message.id,
       displayName: actor.identityAddress.displayName ?? undefined,
-      memberScopeOwners: Object.fromEntries(memberScopes.flatMap(scope => [scope.id, ...scope.sourceScopeIds ?? []].map(id => [id, scope.id]))),
+      memberScopeOwners: Object.fromEntries(memberScopes.flatMap(scope => [scope.id, ...(scope.sourceScopeIds ?? [])].map(id => [id, scope.id]))),
       operatorSend: await services.options.canSend(actor.identityAddress.identityId).catch(() => false),
-      webScopeIds: (await Promise.all(input.scopeChoices.filter(scope => scope.scopeId !== CHAT_ARCHIVE_OTHER_SCOPE_ID)
-        .map(async scope => await services.options!.webAvailable(scope.scopeId, actor.identityAddress.identityId).catch(() => false) ? scope.scopeId : null))).filter(Boolean)
+      webChats: await services.options.webChats(actor.identityAddress.identityId, input.scopeChoices).catch(() => ({}))
     } : {}),
     candidates: input.candidates,
     scopeChoices: input.scopeChoices,
@@ -444,7 +443,7 @@ async function selectedArchiveNotice(services: ChatArchiveFlowServices, snapshot
   const chats = selectedOutputChatIds(snapshot.state);
   if (!services.options || !services.notice?.sendForSelection || !scope || !pending?.actorId || chats.length !== 1) return;
   try {
-    const url = await services.options.webLink(scope, chats[0]!, pending.actorWid, pending.actorId);
+    const url = await services.options.webLink(scope, chats[0]!, pending.actorWid, pending.actorId, 'notice');
     if (url) await services.notice.sendForSelection({ scopeId: scope, actorId: pending.actorId, recipient: snapshot.conversationChatId ?? snapshot.chatId,
       url, displayName: pending.displayName, invocationId: pending.invocationId ?? snapshot.id });
   } catch (error) {
@@ -496,7 +495,7 @@ async function completeChatArchiveFlow(
     let text = copy.unavailable;
     if (choice && options) {
       if (action === 'web' && chat) {
-        text = await options.webLink(choice, chat, pending.actorWid, pending.actorId) ?? text;
+        text = await options.webLink(choice, chat, pending.actorWid, pending.actorId, 'menu') ?? text;
       } else if (action === 'delivery') {
         const owner = pending.memberScopeOwners?.[choice] ?? choice;
         const current = (await options.memberScopes(pending.actorId)).find(scope => scope.id === owner && (choice === owner || scope.sourceScopeIds?.includes(choice)));
@@ -660,7 +659,7 @@ function integrationChoices(state: FlowState, copy: ReturnType<typeof archiveFlo
   const chats = selectedArchiveChatIds(state);
   const oneGroup = chats.length === 1 && chats[0]!.endsWith('@g.us');
   return [
-    ...(oneGroup && pending.webScopeIds?.includes(scope) ? [{ label: copy.webLabel, value: 'web' }] : []),
+    ...(oneGroup && pending.webChats?.[scope]?.includes(chats[0]!) ? [{ label: copy.webLabel, value: 'web' }] : []),
     ...(pending.memberScopeOwners?.[scope] || pending.memberScopeIds?.includes(scope) ? [{ label: copy.deliveryLabel, value: 'delivery' }] : []),
     ...(oneGroup && pending.operatorSend ? [{ label: copy.sendLabel, value: 'send' }] : [])
   ];

@@ -5,8 +5,8 @@ export interface ArchiveOptions {
   preference(scopeId: string, identityId: string, value?: boolean): Promise<boolean>;
   canSend(identityId: string): Promise<boolean>;
   send(scopeId: string, chatId: string, recipientWid: string, requestId: string): Promise<boolean>;
-  webAvailable(scopeId: string, identityId: string): Promise<boolean>;
-  webLink(scopeId: string, chatId: string, actorWid: string, identityId: string): Promise<string | undefined>;
+  webChats(identityId: string, scopes: Array<{ scopeId: string; chatIds: string[] }>): Promise<Record<string, string[]>>;
+  webLink(scopeId: string, chatId: string, actorWid: string, identityId: string, purpose: 'menu' | 'notice'): Promise<string | undefined>;
 }
 
 export async function archiveDeliveryCommand(ctx: CommandContext, options: ArchiveOptions): Promise<CommandResult> {

@@ -10,7 +10,7 @@ import { configuredRegistrationScopes } from '../../platform/integrations/topoma
 import { pluginCancellationSummary } from './pluginCancellationResults';
 import type { PluginCancellationResult } from '../../../packages/plugin-sdk/src/cancellations';
 import { archiveCourier, authorizeArrivalArchive } from '../../platform/chatArchive/archiveCourier';
-import { createChatArchiveGroupUrlResolver } from '../../platform/chatArchive/chatArchiveGroupUrl';
+import { chatArchiveNavigationUrl, createChatArchiveGroupUrlResolver } from '../../platform/chatArchive/chatArchiveGroupUrl';
 import { ChatArchiveNoticeService } from '../../platform/chatArchive/chatArchiveNotice';
 import { backfillLegacySensitiveMessages, SensitiveMessageSuppressionService } from '../../platform/chatArchive/sensitiveMessageSuppression';
 import { chatArchiveWebConfigFromAppConfig } from '../../platform/chatArchive/chatArchiveWebConfig';
@@ -954,8 +954,7 @@ async function main(): Promise<void> {
       installationId: config.WORKSPACE_CONNECTOR_INSTALLATION_ID,
       memberStandings,
       allowLegacyV1: process.env.TOPOMARE_CHATARCHIVE_ALLOW_LEGACY_READS === 'true',
-      ...(process.env.TOPOMARE_CHATARCHIVE_ALLOW_LEGACY_READS === 'true'
-        ? { currentMemberIdentityIdsForScope: freshScopeMembers } : {})
+      currentMemberIdentityIdsForScope: freshScopeMembers
     }),
     allowLegacyV1: process.env.TOPOMARE_CHATARCHIVE_ALLOW_LEGACY_READS === 'true',
     verifier: createChatArchiveWebTokenVerifier({ issuer: chatArchiveWebConfig.issuer,
@@ -2953,26 +2952,25 @@ async function main(): Promise<void> {
   registerScopeCommands(router, scopeManager);
   registerAuditCommands(router, auditService);
   registerOpsCommands(router, opsService, outbox);
-  const webAvailable = async (scopeId: string, identityId: string) => {
-    if (!chatArchiveWebConfig?.allowedScopeIds.includes(scopeId) || !(await archiveAccess(scopeId, 'externalAccess')).allowed) return false;
-    const linked = await prisma.federatedSubjectLink.findFirst({ where: { identityId, issuer: chatArchiveWebConfig.issuer,
-      verifiedAt: { lte: new Date() }, revokedAt: null }, select: { identityId: true } });
-    if (!linked) return false;
-    let retained = false;
-    for (const standing of await memberStandings.activeStandingsForIdentities([identityId])) {
-      if (!(await memberStandings.scopeTreeIds(standing.scopeId)).includes(scopeId)) continue;
-      if (standing.standing === 'expelled') return false;
-      retained ||= standing.retainedGroupIds.length > 0;
-    }
-    return retained || (await freshScopeMembers(scopeId)).includes(identityId);
-  };
   registerChatArchiveCommands(router, {
     options: archiveCourier({ targets: privateManagedTargetResolver, plugins: pluginManager, actions: pluginExternalActionRegistry,
       memberScope: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => pluginManager.isEnabled('official.send-group-history', id)),
       isBotAdmin: identityId => identityAccess.hasPlaneForIdentity({ identityId, plane: 'bot_admin' }),
-      webAvailable, webLink: async (scopeId, chatId, wid, id) => {
-        if (!await webAvailable(scopeId, id) || !await canReadArchive(wid, chatId)) return undefined;
-        return archiveGroupUrl?.(chatId, scopeId, 'externalAccess');
+      webChats: async (id, choices) => {
+        if (!chatArchiveWeb) return {};
+        const enabled = [];
+        for (const choice of choices) {
+          if ((await archiveAccess(choice.scopeId, 'browserLinks')).allowed) enabled.push(choice);
+        }
+        const available = await chatArchiveWeb.service.navigationChats(id, enabled);
+        return Object.fromEntries(Object.entries(available).map(([scope, chats]) => [scope, Object.keys(chats)]));
+      },
+      webLink: async (scopeId, chatId, wid, id, purpose) => {
+        if (!chatArchiveWeb || !chatArchiveWebConfig || !await canReadArchive(wid, chatId)) return undefined;
+        if (purpose === 'menu' && !(await archiveAccess(scopeId, 'browserLinks')).allowed) return undefined;
+        const available = await chatArchiveWeb.service.navigationChats(id, [{ scopeId, chatIds: [chatId] }]);
+        const internalId = available[scopeId]?.[chatId];
+        return internalId ? chatArchiveNavigationUrl(chatArchiveWebConfig.publicUrl, scopeId, internalId) : undefined;
       } }),
     notice: chatArchiveNotice,
     archive: chatArchive,

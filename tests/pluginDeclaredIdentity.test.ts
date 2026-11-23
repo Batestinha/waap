@@ -6,7 +6,6 @@ import { registryPluginSchema } from '../src/platform/pluginRuntime/manager/plug
 describe('plugins declare their own title and author', () => {
   it('has every bundled plugin declare a human title and an author', () => {
     expect(BUNDLED_OFFICIAL_PLUGINS.map(plugin => [plugin.manifest.pluginId, plugin.manifest.name, plugin.manifest.author?.name])).toEqual([
-      ['official.doas', 'Do As', 'Batestinha'],
       ['official.nl-assistant', 'AI Assistant', 'Batestinha']
     ]);
     for (const plugin of BUNDLED_OFFICIAL_PLUGINS) {

@@ -12,7 +12,7 @@ export function archiveCourier(input: {
   actions: Pick<PluginExternalActionRegistry, 'execute' | 'handles'>;
   memberScope(scopeId: string): Promise<{ id: string; name: string }>;
   isBotAdmin(identityId: string): Promise<boolean>;
-  webAvailable: ArchiveOptions['webAvailable'];
+  webChats: ArchiveOptions['webChats'];
   webLink: ArchiveOptions['webLink'];
 }): ArchiveOptions {
   const supportsPreferences = () => input.actions.handles(manualSend) && input.plugins.listManifests().some(manifest =>
@@ -35,7 +35,7 @@ export function archiveCourier(input: {
   };
   return {
     memberScopes,
-    webAvailable: input.webAvailable,
+    webChats: input.webChats,
     webLink: input.webLink,
     canSend: async id => supportsPreferences() && await input.isBotAdmin(id),
     async preference(scopeId, identityId, value) {

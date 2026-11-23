@@ -63,6 +63,31 @@ export class ChatArchiveWebService {
     if (!options.runtimeBindingId || !options.whatsAppAccountId || !this.allowedScopeIds.length) throw new Error('Archive requires an explicit account, runtime and workspace scope allowlist.');
   }
 
+  /** Resolve the same linked viewer and visible history windows used by the website. */
+  async navigationChats(identityId: string, choices: Array<{ scopeId: string; chatIds: string[] }>) {
+    const now = this.options.now?.() ?? new Date();
+    const requested = choices.filter(choice => this.allowedScopeIds.includes(choice.scopeId) && choice.chatIds.some(id => id.endsWith('@g.us')));
+    const result: Record<string, Record<string, string>> = {};
+    if (!requested.length) return result;
+    const actor = await this.options.db.federatedSubjectLink.findFirst({
+      where: { issuer: this.issuer, identityId, revokedAt: null, verifiedAt: { lte: now } },
+      select: { issuer: true, subject: true, topomareUserId: true }
+    });
+    if (!actor) return result;
+    const grants = await this.grants(actor, now);
+    for (const { scopeId, chatIds } of requested) {
+      if (!grants.scopes.some(scope => scope.id === scopeId)) continue;
+      const visible = new Set((await this.windows({ scopeId }, grants, now)).map(window => window.chatId));
+      const ids = chatIds.filter(id => visible.has(id));
+      if (!ids.length) continue;
+      const chats = await this.options.db.waChat.findMany({ where: {
+        runtimeBindingId: this.options.runtimeBindingId, context: 'GROUP', chatId: { in: ids }
+      }, select: { chatId: true, id: true } });
+      result[scopeId] = Object.fromEntries(chats.map(chat => [chat.chatId, chat.id]));
+    }
+    return result;
+  }
+
   async read(raw: unknown): Promise<ChatArchiveWebResult> {
     const started = performance.now();
     const trace = { operation: 'invalid', stage: 'contract', status: 200 };
@@ -329,7 +354,7 @@ export class ChatArchiveWebService {
     const retained = grants.retainedGroupIds?.get(selection.scopeId);
     return windows.filter(window => {
       const group = groupByChatId.get(window.chatId);
-      if (group && retained?.has(group.id)) return true;
+      if (retained) return Boolean(group && retained.has(group.id));
       return canReadCommunityArchiveGroup({
         linkedParentChatId: group?.communityMetadata?.linkedParentChatId ?? window.linkedParentChatId,
         isHidden: group?.communityMetadata?.isHidden ?? window.isHidden,
