@@ -76,7 +76,7 @@ export function createPluginConsoleArchive(input: PluginConsoleArchiveDependenci
       }
       // Recheck coverage for each export, then fix the authenticated actor,
       // authorization and size limit regardless of untyped provider fields.
-      return input.exporter.exportChatSet({ chatId: request.chatId, format: request.format,
+      return input.exporter.exportChatSet({ scopeId: request.scopeId, chatId: request.chatId, format: request.format,
         ...(request.since ? { since: request.since } : {}), ...(request.until ? { until: request.until } : {}),
         overflowStrategy: request.overflowStrategy,
         actorWid: input.actorWid(), skipAuthorization: true,

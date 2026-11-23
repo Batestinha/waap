@@ -26,10 +26,13 @@ export const chatArchiveNoticeUrlSchema = z.union([z.literal(''), z.string().url
 }, 'Archive URL must use HTTPS without credentials, query, or fragment.')]);
 
 export function renderChatArchiveNotice(input: {
-  archiveUrl: string; template?: string | undefined; defaultSource: string;
+  archiveUrl: string; navigationUrl?: string | undefined; template?: string | undefined; defaultSource: string;
   scopeName?: string | undefined; userDisplayName?: string | undefined;
 }): string {
-  const archiveUrl = chatArchiveNoticeUrlSchema.parse(input.archiveUrl);
+  const origin = chatArchiveNoticeUrlSchema.parse(input.archiveUrl);
+  const link = input.navigationUrl && new URL(input.navigationUrl);
+  if (link && (link.origin !== new URL(origin).origin || link.username || link.password)) throw new Error('Invalid archive navigation origin.');
+  const archiveUrl = link ? link.href : origin;
   const text = previewTemplateFragment(renderValueTemplate(input.template?.trim() || '{{default}}',
     CHAT_ARCHIVE_NOTICE_TEMPLATE_DEFINITION, { displayValues: { archiveUrl,
       scopeName: input.scopeName, userDisplayName: input.userDisplayName }, defaultSource: input.defaultSource })).trim();

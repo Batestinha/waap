@@ -2,6 +2,7 @@ import type { PluginNewcomerGuideFor } from '../../../../packages/plugin-sdk/src
 import { buildScopeNewcomerGuideMessages, type ScopeNewcomerGuideInput } from '../../../adminBot/router/scopeGuide';
 
 export interface NewcomerGuideDeps {
+  enabledFor?(pluginId: string, scopeId: string): Promise<boolean>;
   listEnabledScopes(pluginId: string): Promise<Array<{ scopeId: string }>>;
   commands(): ScopeNewcomerGuideInput['commands'];
   translatorForIdentity(identityId: string, scopeId: string): Promise<ScopeNewcomerGuideInput['t']>;
@@ -17,14 +18,15 @@ export interface NewcomerGuideDeps {
 export function createNewcomerGuideFor(deps: NewcomerGuideDeps): (pluginId: string) => PluginNewcomerGuideFor {
   const build = deps.build ?? buildScopeNewcomerGuideMessages;
   return (pluginId) => async (input) => {
-    const enabled = await deps.listEnabledScopes(pluginId);
-    if (!enabled.some((scope) => scope.scopeId === input.scopeId)) {
+    const enabled = deps.enabledFor ? await deps.enabledFor(pluginId, input.scopeId) : (await deps.listEnabledScopes(pluginId)).some(scope => scope.scopeId === input.scopeId);
+    if (!enabled) {
       throw new Error('The newcomer guide is only available in scopes where the plugin is enabled.');
     }
     const includeFamilies = [...(input.includeFamilies ?? [])];
     const excludeFamilies = [...(input.excludeFamilies ?? [])];
     return build({
       commands: deps.commands(),
+      result: input.result,
       scopeId: input.scopeId,
       ...(input.groupId ? { groupId: input.groupId } : {}),
       ...(input.groupWid ? { groupWid: input.groupWid } : {}),

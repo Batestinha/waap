@@ -17,11 +17,14 @@ import { prisma } from '../db/prisma';
 import type { NativeUrlPreview, PrivateDeliveryFallback, QuotePolicy, ScheduledEventInput, TransportAdapter } from '../transport/transportTypes';
 import { resolveRuntimeBindingId } from '../tenancy/accountTenant';
 
+class IneligiblePrivateDelivery extends Error {}
+
 export type OutboxPayload =
   | { kind:'operator-message'; content:OperatorContent; operatorPrincipalId:string; requestId:string }
 
   | {
       kind: 'text';
+      deliveryGuard?: { pluginId: string; scopeId: string; input: Record<string, unknown> } | undefined;
       urlPreview?: NativeUrlPreview | undefined;
       mentionedWids?: TemplateMessageMentions['mentionedWids'];
       inlineMentions?: TemplateMessageMentions['inlineMentions'];
@@ -87,6 +90,7 @@ export type OutboxDeliveryTurnResult =
     };
 
 export interface OutboxServiceOptions {
+  allowPluginDelivery?: (guard: NonNullable<Extract<OutboxPayload, { kind: 'text' }>['deliveryGuard']>, recipient: string) => Promise<boolean>;
   now?: (() => Date) | undefined;
   sleep?: ((ms: number) => Promise<void>) | undefined;
   wake?: ((input: { outboxId: string; reason: string }) => Promise<void>) | undefined;
@@ -114,6 +118,7 @@ export type OutboxRetryResult =
 export class OutboxService {
   private consecutiveInteractiveSends = 0;
   private readonly now: () => Date;
+  private readonly allowPluginDelivery: OutboxServiceOptions['allowPluginDelivery'];
   private readonly wait: (ms: number) => Promise<void>;
   private readonly wake?: ((input: { outboxId: string; reason: string }) => Promise<void>) | undefined;
 
@@ -123,6 +128,7 @@ export class OutboxService {
     private readonly runtimeBindingId: string = resolveRuntimeBindingId(),
     options: OutboxServiceOptions = {}
   ) {
+    this.allowPluginDelivery = options.allowPluginDelivery;
     this.now = options.now ?? (() => new Date());
     this.wait = options.sleep ?? sleep;
     this.wake = options.wake;
@@ -290,7 +296,7 @@ export class OutboxService {
       const failedAt = this.now();
       const errorMessage = error instanceof Error ? error.message : String(error);
       // Manual sends require inspection after any ambiguous failure before an explicit retry.
-      const exhausted = claimedAttempts >= MAX_OUTBOX_ATTEMPTS || readOutboxPayload(row).kind === 'operator-message';
+      const exhausted = error instanceof IneligiblePrivateDelivery || claimedAttempts >= MAX_OUTBOX_ATTEMPTS || readOutboxPayload(row).kind === 'operator-message';
       const nextAttemptAt = exhausted
         ? undefined
         : new Date(failedAt.getTime() + OUTBOX_RETRY_DELAY_MS);
@@ -470,6 +476,12 @@ export class OutboxService {
 
   private async deliver(row: OutboxMessage, transport: TransportAdapter): Promise<OutboundSendResult | void> {
     const payload = readOutboxPayload(row);
+    if (payload.kind === 'text' && payload.deliveryGuard) {
+      if (!this.allowPluginDelivery) throw new Error('Private delivery check unavailable.');
+      if (row.chatId.endsWith('@g.us') || payload.privateDeliveryFallback || !await this.allowPluginDelivery(payload.deliveryGuard, row.chatId)) {
+        throw new IneligiblePrivateDelivery('Member is no longer eligible for this private delivery.');
+      }
+    }
     if (payload.kind === 'operator-message') {
       const content = payload.content;
       const options = { idempotencyKey:`console:${row.runtimeBindingId}:${payload.requestId}`, ...(content.kind === 'text' || 'quotedMessageId' in content ? {quotedMessageId:content.quotedMessageId} : {}) };

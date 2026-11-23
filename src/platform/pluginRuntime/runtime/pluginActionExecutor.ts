@@ -48,6 +48,7 @@ type MessageSendAction = Extract<
 >;
 
 export interface PluginActionExecutorDeps {
+  authorizeArrivalArchive?: ((scopeId: string, sourceChatId: string, recipientWid: string) => Promise<boolean>) | undefined;
   transport: TransportAdapter;
   queue: BotJobQueue;
   audit: AuditLogger;
@@ -486,6 +487,9 @@ export class PluginActionExecutor {
     const action = input.action;
     switch (action.type) {
       case 'message.sendText':
+        if (action.deliveryCheck && (!this.isOutboxBackedMessageSend(input) || action.privateDeliveryFallback || action.chatId.endsWith('@g.us'))) {
+          throw new Error('Checked private messages require a private destination without group fallback.');
+        }
         if (!action.text.trim()) {
           throw new Error('message.sendText requires non-blank text.');
         }
@@ -502,6 +506,7 @@ export class PluginActionExecutor {
             deliveryClass: input.deliveryClass ?? OutboxDeliveryClass.BACKGROUND,
             payload: {
               kind: 'text',
+              ...(action.deliveryCheck ? { deliveryGuard: { pluginId: input.pluginId, scopeId: input.scopeId, input: action.deliveryCheck } } : {}),
               text: action.text,
               ...(action.idempotencyKey ? { idempotencyKey: action.idempotencyKey } : {}),
               ...(action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
@@ -514,6 +519,7 @@ export class PluginActionExecutor {
             }
           });
         } else {
+          if (action.deliveryCheck) throw new Error('A checked private delivery requires the durable outbox.');
           const result = await this.deps.transport.sendText(action.chatId, action.text, {
             ...(action.idempotencyKey ? { idempotencyKey: action.idempotencyKey } : {}),
             ...(action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
@@ -614,6 +620,9 @@ export class PluginActionExecutor {
       }
       case 'message.sendTextAndDocument':
         try {
+          if (action.archiveSourceChatId && !await this.deps.authorizeArrivalArchive?.(input.scopeId, action.archiveSourceChatId, action.chatId)) {
+            throw new Error('Automatic archive delivery is no longer authorized.');
+          }
           const sent = await this.sendTextAndDocument(action);
           await this.auditTextAndDocumentSuccess(input, action, sent);
         } catch (error) {

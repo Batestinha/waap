@@ -354,9 +354,13 @@ function commandExecuteTool(): AssistantTool<z.infer<typeof commandExecuteInputS
 function featureName(pluginId: string, description: string): string {
   switch (pluginId) {
     case 'official.nl-assistant':
-      return 'Assistant';
+      return 'AI Assistant';
+    case 'official.onboarding':
+      return 'Onboarding & Updates';
+    case 'official.community-permanent-member-tag':
+      return 'Sticky Member Tags';
     case 'official.community-admin':
-      return 'Community Administration Assistant';
+      return 'Group Administration Assistant';
     case 'official.address-book-sync':
       return 'Address book sync';
     case 'official.piwigo-gallery':
@@ -364,7 +368,7 @@ function featureName(pluginId: string, description: string): string {
     case 'official.community-events':
       return 'Community events';
     case 'official.send-group-history':
-      return 'Group history delivery';
+      return 'Archive Courier';
     default:
       return memberFeatureSummary(description).replace(/\.$/, '') || 'Feature';
   }

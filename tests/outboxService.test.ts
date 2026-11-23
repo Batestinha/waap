@@ -25,6 +25,17 @@ describe('OutboxService delivery selection', () => {
     expect(transport.sendText).toHaveBeenCalledWith(row.chatId, urlPreview.url, { idempotencyKey: 'notice', quotedMessageId: 'origin', urlPreview });
   });
 
+  it('rechecks a guarded private text on retry and stops when the member opted out', async () => {
+    const guard = { pluginId: 'official.onboarding', scopeId: 'community-a', input: { identityId: 'member', edition: 2, attempt: 1 } };
+    const row = outboxRow({ status: OutboxStatus.RETRYING, attempts: 1, payloadJson: { kind: 'text', text: 'An update', deliveryGuard: guard } });
+    const allowed = vi.fn(async () => false);
+    const transport = transportMock();
+    const service = outboxService(sendDb(row), { allowPluginDelivery: allowed });
+    await expect(service.sendNext(transport)).resolves.toMatchObject({ kind: 'failed' });
+    expect(allowed).toHaveBeenCalledWith(guard, row.chatId);
+    expect(transport.sendText).not.toHaveBeenCalled();
+  });
+
   it('prefers interactive output over an older background row', async () => {
     const background = outboxRow({
       id: 'background-old',
@@ -482,6 +493,7 @@ function outboxService(
   db: Record<string, unknown>,
   options: {
     audit?: { record: ReturnType<typeof vi.fn> } | undefined;
+    allowPluginDelivery?: import('../src/platform/outbox/outboxService').OutboxServiceOptions['allowPluginDelivery'];
     times?: Date[] | undefined;
     wait?: ((ms: number) => Promise<void>) | undefined;
     wake?: ((input: { outboxId: string; reason: string }) => Promise<void>) | undefined;
@@ -499,6 +511,7 @@ function outboxService(
     'runtime-1',
     {
       now,
+      ...(options.allowPluginDelivery ? { allowPluginDelivery: options.allowPluginDelivery } : {}),
       sleep: options.wait ?? (async () => undefined),
       ...(options.wake ? { wake: options.wake } : {})
     }

@@ -94,7 +94,7 @@ async function checkView(page, viewport, target) {
     const events=page.locator('.plugin-store-card').filter({has:page.getByRole('heading',{name:'Community Events',exact:true})});
     dependencyCard = events;
     const dependencies=await events.locator('.plugin-dependency-summary').innerText();
-    assert.match(dependencies,/Requires[^\n]*Community Administration Assistant/u);
+    assert.match(dependencies,/Requires[^\n]*Group Administration Assistant/u);
     assert.match(dependencies,/Optional[^\n]*Calendar/u);
   }
   const count = await items.count();

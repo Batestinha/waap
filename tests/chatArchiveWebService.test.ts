@@ -10,10 +10,11 @@ function harness(
     windows?: Array<Record<string, unknown>>;
     groups?: Array<Record<string, unknown>>;
     now?: Date;
+    memberStandings?: ConstructorParameters<typeof ChatArchiveWebService>[0]['memberStandings'];
   } = {}
 ) {
   const db = {
-    federatedSubjectLink: { findMany: vi.fn(async () => [{ identityId: 'identity', identity: { wid: '111@c.us', aliases: [{ wid: 'own@lid' }] } }]) },
+    federatedSubjectLink: { findFirst: vi.fn(async () => actor as typeof actor | null), findMany: vi.fn(async () => [{ identityId: 'identity', identity: { wid: '111@c.us', aliases: [{ wid: 'own@lid' }] } }]) },
     waIdentity: { findUnique: vi.fn(async () => ({ id: 'identity', wid: '111@c.us', aliases: [{ wid: 'own@lid' }] })) },
     scope: { findMany: vi.fn(async () => [{ id: 'scope', name: 'Community' }]) },
     waChatArchiveScopeLink: { findMany: vi.fn(async () => access.windows ?? [{ chatId: 'retired@g.us', validFrom: null, validUntil: new Date('2026-09-01T00:00:00Z') }]) },
@@ -32,10 +33,26 @@ function harness(
     avatarDataUrlsForMessages: vi.fn(async () => new Map<string, string>())
   };
   const exporter = { exportAuthorizedMessages: vi.fn() };
-  const service = new ChatArchiveWebService({ allowLegacyV1: true, installationId: 'installation', db: db as never, archive: batchArchive as never, exporter: exporter as never, whatsAppAccountId: 'account', runtimeBindingId: 'runtime', issuer: actor.issuer, allowedScopeIds: ['scope'], currentMemberIdentityIdsForScope, ...(access.now ? { now: () => access.now! } : {}) });
+  const service = new ChatArchiveWebService({ allowLegacyV1: true, installationId: 'installation', db: db as never, archive: batchArchive as never, exporter: exporter as never, whatsAppAccountId: 'account', runtimeBindingId: 'runtime', issuer: actor.issuer, allowedScopeIds: ['scope'], currentMemberIdentityIdsForScope, memberStandings: access.memberStandings, ...(access.now ? { now: () => access.now! } : {}) });
   return { db, archive: batchArchive, exporter, service };
 }
 describe('archive web service authorization', () => {
+  it('restricts linked navigation and web reads to retained chats during suspension', async () => {
+    const now = new Date('2026-08-01T12:00:00Z');
+    const groups = [{ id: 'retained', chatId: 'retained@g.us' }, { id: 'other', chatId: 'other@g.us' }]
+      .map(group => ({ ...group, communityMetadata: null, accessRecords: [{ id: 'stale' }], participantsSyncedAt: now, participantSyncStatus: 'fetched' }));
+    const standings = { activeStandingsForIdentities: async () => [{ scopeId: 'scope', standing: 'suspended', retainedGroupIds: ['retained'] }],
+      scopeTreeIds: async () => ['scope'] };
+    const { service, db } = harness(async () => ['identity'], { now, groups, memberStandings: standings as never,
+      windows: groups.map(group => ({ chatId: group.chatId, validFrom: null, validUntil: null })) });
+    db.waChat.findMany.mockResolvedValue([{ chatId: 'retained@g.us', id: 'chat-1' }]);
+    const choices = [{ scopeId: 'scope', chatIds: groups.map(group => group.chatId) }];
+    expect(await service.navigationChats('identity', choices)).toEqual({ scope: { 'retained@g.us': 'chat-1' } });
+    expect(db.waChat.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { runtimeBindingId: 'runtime', context: 'GROUP', chatId: { in: ['retained@g.us'] } } }));
+    db.federatedSubjectLink.findFirst.mockResolvedValue(null);
+    expect(await service.navigationChats('identity', choices)).toEqual({});
+  });
+
   it('returns community labels only for authorized chat rows without exposing WhatsApp addresses', async () => {
     const { db, archive, service } = harness(undefined, { groups: [{ chatId: 'retired@g.us', displayName: 'Old chat',
       communityMetadata: { linkedParentChatId: 'community@g.us', isHidden: false, visibilityObservedAt: new Date() }, accessRecords: [] },

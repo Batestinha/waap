@@ -7,6 +7,8 @@ import type { PluginJobInput } from './jobs';
 import type { PluginOperatorActionContext } from './operator-actions';
 import type { PluginExternalActionRegistration } from './external-actions';
 
+export type PluginMemberScopeFor = (scopeId: string) => Promise<{ id: string; name: string }>;
+
 export interface PluginCoveredGroup {
   scopeId: string;
   groupId: string;
@@ -21,6 +23,8 @@ export interface PluginHookContext extends ServicePluginContext {
   dataStore?: import('./data-store').PluginDataStore | undefined;
   getGroupParticipants?: ((wid: string) => Promise<import('./transport').GroupParticipant[]>) | undefined;
   getCurrentBotWid?: (() => Promise<string | undefined>) | undefined;
+  /** Community or standalone scope that owns member preferences and editions. */
+  memberScopeFor?: import('./hook-plugin').PluginMemberScopeFor | undefined;
   listEnabledScopes?: (() => Promise<Array<{ scopeId: string }>>) | undefined;
   enqueuePluginJob?: ((input: PluginJobInput) => Promise<unknown>) | undefined;
   coveredGroupsForScope?: ((scopeId: string) => Promise<PluginCoveredGroup[]>) | undefined;

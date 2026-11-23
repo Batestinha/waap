@@ -165,8 +165,11 @@ export interface PluginRuntimeContext {
   isCommunityChildGroup?(groupWid: string): Promise<boolean>;
   listEnabledScopes?(): Promise<PluginEnabledScope[]>;
   coveredGroupsForScope?(scopeId: string): Promise<PluginCoveredGroup[]>;
+  /** Community or standalone scope that owns member preferences and editions. */
+  memberScopeFor?: import('../../../../packages/plugin-sdk/src/hook-plugin').PluginMemberScopeFor | undefined;
   memberStandingsForScope?: import('../../../../packages/plugin-sdk/src/member-standing').PluginMemberStandingsForScope | undefined;
   permissionHoldersForScope?: import('../../../../packages/plugin-sdk/src/permission-holders').PluginPermissionHoldersForScope | undefined;
+  privateTextReceipt?: ((scopeId: string, key: string) => Promise<'MISSING' | 'PENDING' | 'RETRYING' | 'SENT' | 'FAILED'>) | undefined;
   newcomerGuideFor?: import('../../../../packages/plugin-sdk/src/newcomer-guide').PluginNewcomerGuideFor | undefined;
   currentMemberIdentityIdsForScope?(scopeId: string): Promise<string[]>;
   getGroupInviteCode?(groupWid: string): Promise<string | null>;

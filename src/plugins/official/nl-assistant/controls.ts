@@ -26,7 +26,7 @@ function control(
     description,
     plane: 'plugin-scope-config',
     domain: 'official-plugin-settings',
-    section: 'Natural Language Assistant',
+    section: 'AI Assistant',
     order,
     visibility: 'bot_admin',
     configurable,

@@ -114,6 +114,8 @@ export interface PluginCommandContext {
   listEnabledScopes?: PluginRuntimeContext['listEnabledScopes'] | undefined;
   memberStandingsForScope?: PluginRuntimeContext['memberStandingsForScope'] | undefined;
   permissionHoldersForScope?: PluginRuntimeContext['permissionHoldersForScope'] | undefined;
+  memberScopeFor?: PluginRuntimeContext['memberScopeFor'] | undefined;
+  privateTextReceipt?: ((scopeId: string, key: string) => Promise<'MISSING' | 'PENDING' | 'RETRYING' | 'SENT' | 'FAILED'>) | undefined;
   newcomerGuideFor?: PluginRuntimeContext['newcomerGuideFor'] | undefined;
   currentMemberIdentityIdsForScope?: PluginRuntimeContext['currentMemberIdentityIdsForScope'] | undefined;
   getGroupInviteCode?(groupWid: string): Promise<string | null>;
@@ -243,6 +245,8 @@ export interface PluginServiceRegistrationContext {
   coveredGroupsForScope?: PluginRuntimeContext['coveredGroupsForScope'] | undefined;
   memberStandingsForScope?: PluginRuntimeContext['memberStandingsForScope'] | undefined;
   permissionHoldersForScope?: PluginRuntimeContext['permissionHoldersForScope'] | undefined;
+  memberScopeFor?: PluginRuntimeContext['memberScopeFor'] | undefined;
+  privateTextReceipt?: ((scopeId: string, key: string) => Promise<'MISSING' | 'PENDING' | 'RETRYING' | 'SENT' | 'FAILED'>) | undefined;
   newcomerGuideFor?: PluginRuntimeContext['newcomerGuideFor'] | undefined;
   currentMemberIdentityIdsForScope?: PluginRuntimeContext['currentMemberIdentityIdsForScope'] | undefined;
   getGroupInviteCode?(groupWid: string): Promise<string | null>;

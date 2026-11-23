@@ -1,3 +1,4 @@
+import { archiveDeliveryCommand, type ArchiveOptions } from './chatArchiveOptions';
 import type { ChatArchiveNoticeService } from '../../platform/chatArchive/chatArchiveNotice';
 import { logger } from '../../platform/logging/logger';
 import type { AppConfig } from '../../platform/config/runtimeConfig';
@@ -26,7 +27,8 @@ export interface ChatArchiveCommandServices {
   config: AppConfig;
   flowEngine: FlowEngine;
   audit?: AuditLogger | undefined;
-  notice?: Pick<ChatArchiveNoticeService, 'sendForInvocation'> | undefined;
+  options?: ArchiveOptions | undefined;
+  notice?: Pick<ChatArchiveNoticeService, 'sendForInvocation'> & Partial<Pick<ChatArchiveNoticeService, 'sendForSelection'>> | undefined;
 }
 
 const ARCHIVE_COMMAND_META = {
@@ -39,6 +41,11 @@ const ARCHIVE_COMMAND_META = {
 
 export function registerChatArchiveCommands(router: CommandRouter, services: ChatArchiveCommandServices): void {
   registerChatArchiveFlow(services);
+  const options = services.options;
+  if (options) router.register('chatarchive', 'delivery', {
+    plane: 'system', invocation: 'either', conversation: 'same_chat', mutation: 'durable', auditAction: 'chat.archive.delivery',
+    help: { familyKey: 'core.help.family.chatArchive', descriptionKey: 'core.archive.deliveryHelp', usage: '/chatarchive delivery [on|off]' }
+  }, ctx => archiveDeliveryCommand(ctx, options));
   router.register('chatarchive', '*', {
     ...ARCHIVE_COMMAND_META,
     assistant: {
@@ -65,7 +72,7 @@ async function startArchiveBrowser(ctx: CommandContext, services: ChatArchiveCom
   if (search === null) {
     return { handled: true, text: ctx.t('core.archive.usage') };
   }
-  await services.notice?.sendForInvocation(ctx).catch(() => {
+  if (!services.options) await services.notice?.sendForInvocation(ctx).catch(() => {
     logger.warn({ messageId: ctx.message.id }, 'Unable to queue the private chat archive notice');
   });
   let inventory = await readableArchiveInventory(ctx, services);
@@ -96,7 +103,8 @@ async function startArchiveBrowser(ctx: CommandContext, services: ChatArchiveCom
     chooseScope = chooseScope && inventory.scopeChoices.length > 1;
   }
   if (inventory.chats.length === 0) {
-    return { handled: true, text: ctx.t('core.archive.empty') };
+    const hasDelivery = ctx.actor && services.options && (await services.options.memberScopes(ctx.actor.identityAddress.identityId).catch(() => [])).length > 0;
+    return { handled: true, text: [ctx.t('core.archive.empty'), ...(hasDelivery ? [ctx.t('core.archive.deliveryUsage')] : [])].join('\n\n') };
   }
   return startChatArchiveFlow(services, {
     context: ctx,

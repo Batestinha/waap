@@ -28,7 +28,7 @@ function ReadAdministrationSettings(props: RoutedPageProps) {
   if (!scopeId) return <EmptyState title="Select a scope to view administration settings." />;
   return <AsyncBoundary state={read}>{data => {
     const settings = data.settings ?? [];
-    return <Space className="full-width" direction="vertical"><Typography.Title level={2}>Community Administration Assistant</Typography.Title>
+    return <Space className="full-width" direction="vertical"><Typography.Title level={2}>Group Administration Assistant</Typography.Title>
       {[...new Set(settings.map(s => s.section))].map(section => <Descriptions column={1} key={section} title={section}
         items={settings.filter(s => s.section === section).map(s => ({ key: s.label, label: s.label,
           children: s.value === undefined ? 'Inherited' : String(s.value) }))} />)}

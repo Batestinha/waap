@@ -124,7 +124,7 @@ export type PluginDispatchConfigResolution =
     };
 
 export interface PluginManagerOptions {
-  enqueueScopeConfigurationChange?: (pluginId: string, scopeId: string) => Promise<void>;
+  enqueueScopeConfigurationChange?: (pluginId: string, scopeId: string, jobName?: 'scope.configuration.changed' | 'scope.help.changed') => Promise<void>;
   installDir?: string | undefined;
   registryIndexPaths?: string[] | undefined;
   registryIndexes?: PluginRegistryIndex[] | undefined;
@@ -926,9 +926,19 @@ export class PluginManager {
     return summaries;
   }
 
-  private async scopeConfigurationChanged(manifest: PluginManifest, scopeId: string): Promise<void> {
-    if (manifest.backgroundJobs?.includes('scope.configuration.changed')) {
-      await this.options.enqueueScopeConfigurationChange?.(manifest.pluginId, scopeId);
+  private async scopeConfigurationChanged(manifest: PluginManifest, scopeId: string, enabled = true): Promise<void> {
+    const enqueue = this.options.enqueueScopeConfigurationChange;
+    if (!enqueue) return;
+    if (enabled && manifest.backgroundJobs?.includes('scope.configuration.changed')) await enqueue(manifest.pluginId, scopeId);
+    const listeners = this.manifests.filter(candidate => candidate.pluginId !== manifest.pluginId && candidate.backgroundJobs?.includes('scope.help.changed'));
+    if (!listeners.length) return;
+    const changedLineage = await this.scopeLineage(scopeId);
+    for (const listener of listeners) {
+      for (const owner of await this.listEnabledScopes(listener.pluginId)) {
+        if (changedLineage.includes(owner.scopeId) || (await this.scopeLineage(owner.scopeId)).includes(scopeId)) {
+          await enqueue(listener.pluginId, owner.scopeId, 'scope.help.changed');
+        }
+      }
     }
   }
 
@@ -961,7 +971,7 @@ export class PluginManager {
         configJson
       }
     });
-    if (enabled) await this.scopeConfigurationChanged(manifest, scopeId);
+    await this.scopeConfigurationChanged(manifest, scopeId, enabled);
   }
 
   async configure(pluginId: string, scopeId: string, config: unknown): Promise<void> {

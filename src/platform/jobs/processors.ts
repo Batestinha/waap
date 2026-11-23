@@ -1,3 +1,8 @@
+import { createFreshScopeMembershipReader } from '../governance/authz/freshScopeMembership';
+import { pluginMemberStandingsReader } from '../governance/standing/pluginMemberStandings';
+import { ChatArchiveAccessService } from '../chatArchive/chatArchiveAccessService';
+import { authorizeArrivalArchive } from '../chatArchive/archiveCourier';
+import { pluginTextReceipt } from '../outbox/pluginTextReceipt';
 import { pluginDeploymentConfig } from '../pluginRuntime/runtime/pluginDeploymentConfig';
 import { AccountPluginIdentityAccess } from '../pluginRuntime/runtime/pluginIdentityAccess';
 import { createHostPollCapabilities } from '../polls/hostPolls';
@@ -164,7 +169,17 @@ async function main(): Promise<void> {
     prisma,
     new PrismaAuditLogger(prisma),
     config.RUNTIME_BINDING_ID,
-    { wake: createOutboxWakeCallback(outboxQueue) }
+    {
+      wake: createOutboxWakeCallback(outboxQueue),
+      allowPluginDelivery: async (guard, recipient) => {
+        if (!await pluginManager.isEnabled(guard.pluginId, guard.scopeId)) return false;
+        const result = await pluginServiceRegistry.forPlugin(guard.pluginId).call<{ allowed: boolean }>({
+          serviceId: guard.pluginId + '.delivery.v1', method: 'allowDelivery', scopeId: guard.scopeId,
+          input: { ...guard.input, recipient }
+        });
+        return result.allowed === true;
+      }
+    }
   );
   const flowEngine = new FlowEngine(
     transport,
@@ -223,6 +238,16 @@ async function main(): Promise<void> {
     config.WHATSAPP_ACCOUNT_ID,
     config.RUNTIME_BINDING_ID
   );
+  const freshScopeMembers = createFreshScopeMembershipReader({
+    groups: scopeId => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
+    snapshot: async groupWid => {
+      if (!transport.getGroupParticipantSnapshot) throw new Error('Authoritative WhatsApp membership is unavailable');
+      return transport.getGroupParticipantSnapshot(groupWid, { requiredProviderId: 'whatsmeow', signal: AbortSignal.timeout(20_000) });
+    },
+    identity: wid => identityAddresses.resolveStableIdentity(wid),
+    onGroupAbsent: groupWid => groupManager.markLeftFromAuthoritativeAbsence(groupWid).then(() => undefined),
+  });
+  const chatArchiveAccess = new ChatArchiveAccessService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const hostPollsFor = (plugin: (typeof pluginRuntime.plugins)[number]) => createHostPollCapabilities({
     pluginId: plugin.manifest.pluginId, manifest: plugin.manifest,
     platform: { transport }, audit: new PrismaAuditLogger(prisma),
@@ -252,6 +277,10 @@ async function main(): Promise<void> {
       mediaStore: pluginMediaStore.forPlugin(pluginId),
       ...(databases ? { databases } : {}),
       services: pluginServiceRegistry.forPlugin(pluginId),
+      memberScopeFor: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => pluginManager.isEnabled(pluginId, id)),
+      currentMemberIdentityIdsForScope: freshScopeMembers,
+      memberStandingsForScope: pluginMemberStandingsReader({ enabledFor: scopeId => pluginManager.isEnabled(pluginId, scopeId), standings: memberStandings, listEnabledScopes: () => pluginManager.listEnabledScopes(pluginId) }),
+      privateTextReceipt: pluginTextReceipt(prisma, config.RUNTIME_BINDING_ID, pluginId),
       identityAccess: new AccountPluginIdentityAccess(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, pluginId, config.TOPOMARE_OIDC_ISSUER),
       queue,
       enqueuePluginJob: (input) => enqueuePluginJob(queue, { ...input, pluginId }),
@@ -305,6 +334,8 @@ async function main(): Promise<void> {
     pluginServiceRegistry.register(plugin, plugin.registerServices?.(pluginServiceRegistrationContextFor(plugin)));
   }
   const pluginEvents = new PluginEventDispatcher({
+    currentMemberIdentityIdsForScope: freshScopeMembers,
+    privateTextReceipt: pluginId => pluginTextReceipt(prisma, config.RUNTIME_BINDING_ID, pluginId),
     hostPollsFor,
     memberStandings,
     identityAccessFactory: (pluginId) => new AccountPluginIdentityAccess(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, pluginId, config.TOPOMARE_OIDC_ISSUER),
@@ -312,6 +343,11 @@ async function main(): Promise<void> {
     config: { ...config, WORKSPACE_CONNECTOR_DELIVERY_POLL_ENABLED: false },
     pluginManager,
     actionExecutor: new PluginActionExecutor({
+      authorizeArrivalArchive: authorizeArrivalArchive({ plugins: pluginManager,
+        covers: async (scopeId, chatId) => (await pluginScopeResolver.resolveGroupScopes(chatId)).some(scope => scope.scopeId === scopeId),
+        identityId: async wid => (await identityAddresses.resolveStableIdentity(wid)).identityId,
+        memberScope: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => pluginManager.isEnabled('official.send-group-history', id)),
+        canRead: async (wid, chatId) => chatArchiveAccess.canReadChat(wid, chatId, await runtimeConfig.chatArchivePolicy(config)) }),
       transport,
       queue,
       audit: new PrismaAuditLogger(prisma),

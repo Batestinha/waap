@@ -3,6 +3,8 @@
  * `/help`: only commands an ordinary member of that scope can use, in the identity's language.
  */
 export interface PluginNewcomerGuideInput {
+  /** Stable help topic identifiers for change detection, independent of the member's language. */
+  result?: 'topicIds' | undefined;
   scopeId: string;
   identityId: string;
   /** The group the newcomer joined; group commands are only listed with a group context. */

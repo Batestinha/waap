@@ -8,13 +8,14 @@ export function createChatArchiveGroupUrlResolver(input: {
   publicUrl: string;
   allowedScopeIds: readonly string[];
   scopePluginId?: () => string;
-  browserLinksEnabled?: (scopeId: string) => Promise<boolean>;
-}): (chatId: string) => Promise<string | undefined> {
+  browserLinksEnabled?: (scopeId: string, feature: 'externalAccess' | 'browserLinks') => Promise<boolean>;
+}): (chatId: string, scopeId?: string, feature?: 'externalAccess' | 'browserLinks') => Promise<string | undefined> {
   const base = new URL(input.publicUrl);
   if (base.protocol !== 'https:' || base.username || base.password || base.search || base.hash || base.pathname !== '/') {
     throw new Error('Chat Archive requires a canonical HTTPS public origin.');
   }
-  return async chatId => {
+  return async (chatId, scopeId, feature = 'browserLinks') => {
+    if (scopeId && !input.allowedScopeIds.includes(scopeId)) return undefined;
     const chat = await input.db.waChat.findFirst({
       where: { runtimeBindingId: input.runtimeBindingId, chatId, context: 'GROUP' },
       select: { id: true, groupId: true }
@@ -22,7 +23,7 @@ export function createChatArchiveGroupUrlResolver(input: {
     if (!chat?.groupId) return undefined;
     const scopes = await input.db.scope.findMany({
       where: {
-        id: { in: [...input.allowedScopeIds] },
+        id: { in: scopeId ? [scopeId] : [...input.allowedScopeIds] },
         whatsAppAccountId: input.whatsAppAccountId,
         kind: { not: 'GLOBAL' },
         pluginInstances: { some: { pluginId: input.scopePluginId?.() ?? 'official.chat-archive', enabled: true } },
@@ -32,11 +33,15 @@ export function createChatArchiveGroupUrlResolver(input: {
       select: { id: true }
     });
     const scope = (await Promise.all(scopes.map(async item => !input.browserLinksEnabled ||
-      await input.browserLinksEnabled(item.id) ? item : undefined))).find(Boolean);
+      await input.browserLinksEnabled(item.id, feature) ? item : undefined))).find(Boolean);
     if (!scope) return undefined;
-    const url = new URL(base);
-    url.searchParams.set('chatId', chat.id);
-    url.searchParams.set('workspace', `scope:${scope.id}`);
-    return url.href;
+    return chatArchiveNavigationUrl(base, scope.id, chat.id);
   };
+}
+
+export function chatArchiveNavigationUrl(origin: string | URL, scopeId: string, chatId: string): string {
+  const url = new URL(origin);
+  url.searchParams.set('chatId', chatId);
+  url.searchParams.set('workspace', `scope:${scopeId}`);
+  return url.href;
 }

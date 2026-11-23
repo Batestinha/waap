@@ -12,7 +12,7 @@ describe('machine reader plugin catalog', () => {
   afterAll(() => vi.unstubAllGlobals());
 
   const store = {
-    plugins: [{ pluginId: 'official.community-admin', name: 'Community Administration Assistant', description: 'Manage community groups', installed: true, installedVersion: '1.0.0' }],
+    plugins: [{ pluginId: 'official.community-admin', name: 'Group Administration Assistant', description: 'Manage community groups', installed: true, installedVersion: '1.0.0' }],
     registrySources: [], entries: [], installations: []
   };
   const props: React.ComponentProps<typeof PluginsPage> = {
@@ -38,7 +38,7 @@ describe('machine reader plugin catalog', () => {
   it('renders a readable plugin and no mutation or detail controls even with a selected plugin query', () => {
     usePageData.mockReturnValue({ data: store, loading: false, error: '', reload: vi.fn() });
     const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/wabs?plugin=official.community-admin&view=sources']}><PluginsPage {...props} /></MemoryRouter>);
-    expect(html).toContain('Community Administration Assistant');
+    expect(html).toContain('Group Administration Assistant');
     expect(html).toContain('Manage community groups');
     expect(html).not.toContain('Sideload');
     expect(html).not.toContain('View plugin');
@@ -77,7 +77,7 @@ describe('machine reader plugin catalog', () => {
   it('keeps normal human catalog controls', () => {
     usePageData.mockReturnValue({ data: store, loading: false, error: '', reload: vi.fn() });
     const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/wabs?view=store']}><PluginsPage {...props} page={{ ...props.page, rendererOptions: {} }} /></MemoryRouter>);
-    expect(html).toContain('Community Administration Assistant');
+    expect(html).toContain('Group Administration Assistant');
     expect(html).toContain('View plugin');
     expect(html).toContain('Plugin runtime status');
   });

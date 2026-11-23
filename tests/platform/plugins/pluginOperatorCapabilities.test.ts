@@ -12,11 +12,12 @@ function fixture() {
   const archive = { exportChat: vi.fn(async () => ({})), exportChatSet: vi.fn(async () => ({})) };
   const transport = { unpair: vi.fn(), sendDocument: vi.fn(), getKnownContacts: vi.fn(), getUserProfileNames: vi.fn(),
     getGroupParticipants: vi.fn(), isKnownContact: vi.fn() };
+  const canReadArchive = vi.fn(async (wid: string) => wid === 'recipient@lid');
   const capabilities = createPluginOperatorCapabilities({ db: db as never, accountId: 'account', manifest,
     scopeResolver: {
       resolveGroupScopes: async wid => wid === 'owned@g.us' ? [{ scopeId: 'child', groupId: 'group-owned', groupWid: wid, managementMode: 'ASSIST' }] : [],
       resolveEffectiveScopeIds: async () => ['child', 'owned']
-    }, archive: archive as never, actions, transport, getCurrentBotIdentityId: () => 'bot-identity' });
+    }, archive: archive as never, canReadArchive, actions, transport, getCurrentBotIdentityId: () => 'bot-identity' });
   return { capabilities, db, actions, archive, manifest };
 }
 
@@ -46,6 +47,13 @@ it('bounds operator exports to covered chats and host limits', async () => {
   await expect(capabilities.archive.exportChatSet(request)).rejects.toMatchObject({ statusCode: 403 });
   expect(archive.exportChatSet).not.toHaveBeenCalled();
   await capabilities.archive.exportChatSet({ ...request, chatId: 'owned@g.us', maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES + 1, skipAuthorization: false } as never);
-  expect(archive.exportChatSet).toHaveBeenCalledWith(expect.objectContaining({ chatId: 'owned@g.us', actorWid: 'recipient@lid', maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES, skipAuthorization: true }));
+  expect(archive.exportChatSet).toHaveBeenCalledWith(expect.objectContaining({ chatId: 'owned@g.us', actorWid: 'recipient@lid', maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES, skipAuthorization: false, scopeId: 'owned' }));
   await expect(capabilities.archive.exportChatSet({ ...request, maxBytes: NaN })).rejects.toMatchObject({ statusCode: 400 });
+});
+
+it('rechecks the recipient and source before each file', async () => {
+  const { capabilities } = fixture();
+  await expect(capabilities.archive.assertRecipient!('owned', 'owned@g.us', 'recipient@lid')).resolves.toBeUndefined();
+  await expect(capabilities.archive.assertRecipient!('owned', 'owned@g.us', 'former@lid')).rejects.toMatchObject({ statusCode: 403 });
+  await expect(capabilities.archive.assertRecipient!('owned', 'elsewhere@g.us', 'recipient@lid')).rejects.toMatchObject({ statusCode: 403 });
 });

@@ -1,3 +1,4 @@
+import { CourierManualSend } from './CourierManualSend';
 import { ConfiguredTextContext, configuredTextTarget, ConfiguredTextOwnerContext, ConfiguredTextPath, resolveSourceTextTree, type TextPath } from '../components/ConfiguredTextContext';
 import { ConfiguredTextSlot } from '../components/ConfiguredTextEditors';
 import { Link } from 'react-router-dom';
@@ -15,6 +16,7 @@ import { CSS } from '@dnd-kit/utilities';
 import { Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, Drawer, Empty, Input, InputNumber, Radio, Select, Space, Statistic, Switch, Tag, Tooltip, Typography } from 'antd';
 import { Copy, ExternalLink, Eye, EyeOff, GripVertical, History, Play, Plus, RefreshCw, Search, Settings, ShieldAlert, Trash2, Upload } from 'lucide-react';
 import { AssistantAccountsPanel } from './AssistantAccountsPanel';
+import { UpdateEditionsPanel } from './UpdateEditionsPanel';
 import { StickerGalleryPanel } from './StickerGalleryPanel';
 import { useOptionalPageData } from '../app/hooks';
 import { ApiError, api, errorMessage, runOperatorAction, withQueryParams } from '../api/client';
@@ -398,6 +400,8 @@ registerOperatorControlBuilder('official.send-group-history.prepare-history.v1',
     onConfigSaved={props.onConfigSaved}
   />
 ));
+
+registerOperatorControlBuilder('official.onboarding.editions.v1', props => <UpdateEditionsPanel {...props} />);
 
 registerOperatorControlBuilder('official.sticker-thief.gallery.v1', (props) => (
   <StickerGalleryPanel
@@ -3312,6 +3316,9 @@ function SendGroupHistoryPreparePanel(props: {
                   Fetch history
                 </Button>
               </Space>
+              {props.control.descriptor.ui.builderEndpoints?.send && <CourierManualSend
+                key={statePath} groups={sendGroupHistoryGroupOptions(groups, [])} endpoint={withQueryParams(
+                  builderEndpoint(props.control, 'send', { scopeId: props.scopeId }), { runtimeBindingId: props.runtimeBindingId })} />}
               <Drawer
                 title={`Managed group status (${groups.length})`}
                 open={groupStatusOpen}

@@ -29,6 +29,10 @@ describe('PluginScopeResolver', () => {
         })
       },
       scope: {
+        findMany: vi.fn(async () => [
+          { id: 'child-scope', name: 'Subgroup', kind: 'GROUP' },
+          { id: 'community-scope', name: 'Community', kind: 'COMMUNITY_LIKE' }
+        ]),
         findFirst: vi.fn(async ({ where }: { where: { id: string } }) => {
           const parentScopeIdById: Record<string, string | null> = {
             'global-scope': null,
@@ -62,6 +66,8 @@ describe('PluginScopeResolver', () => {
     };
     const resolver = new PluginScopeResolver(db as never, 'test-bot', 'test-bot');
 
+    await expect(resolver.memberScopeFor('child-scope', async () => true)).resolves.toEqual({ id: 'community-scope', name: 'Community' });
+    await expect(resolver.memberScopeFor('child-scope', async () => false)).resolves.toEqual({ id: 'child-scope', name: 'Subgroup' });
     await expect(resolver.resolveGroupScopes('child@g.us')).resolves.toEqual([
       {
         scopeId: 'community-scope',

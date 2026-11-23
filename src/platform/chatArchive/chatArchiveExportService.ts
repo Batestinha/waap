@@ -80,6 +80,7 @@ export function isSafeInlineArchiveMediaMimeType(value: string | null | undefine
 }
 
 export interface ChatArchiveExportInput {
+  scopeId?: string | undefined;
   snapshotAt?: Date | undefined;
   query?: string | undefined;
   order?: 'asc' | 'desc' | undefined;
@@ -248,7 +249,7 @@ export class ChatArchiveExportService {
     private readonly archive: ChatArchiveService,
     private readonly access: ChatArchiveAccessService,
     private readonly pdfRenderer: ChatArchivePdfRenderer = renderPdfWithPuppeteer,
-    private readonly groupArchiveUrl?: ((chatId: string) => Promise<string | undefined>) | undefined
+    private readonly groupArchiveUrl?: ((chatId: string, scopeId?: string) => Promise<string | undefined>) | undefined
   ) {}
 
   /** Render an already authorized, sanitized selection. This path performs no archive
@@ -328,7 +329,7 @@ export class ChatArchiveExportService {
       filename: prepared.filename,
       maxBytes: input.maxBytes
     });
-    const archiveUrl = await this.groupArchiveUrl?.(input.chatId);
+    const archiveUrl = await this.groupArchiveUrl?.(input.chatId, input.scopeId);
     return archiveUrl ? { ...document, archiveUrl } : document;
   }
 

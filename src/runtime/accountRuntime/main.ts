@@ -1,3 +1,4 @@
+import { pluginTextReceipt } from '../../platform/outbox/pluginTextReceipt';
 import { pluginDeploymentConfig } from '../../platform/pluginRuntime/runtime/pluginDeploymentConfig';
 import { createHash as favoriteStickerHash } from 'node:crypto';
 import { createHostPollCapabilities } from '../../platform/polls/hostPolls';
@@ -8,7 +9,8 @@ import type { ChatOperation } from '../../../packages/plugin-sdk/src/operator-wh
 import { configuredRegistrationScopes } from '../../platform/integrations/topomareBrowserRegistration/scopes';
 import { pluginCancellationSummary } from './pluginCancellationResults';
 import type { PluginCancellationResult } from '../../../packages/plugin-sdk/src/cancellations';
-import { createChatArchiveGroupUrlResolver } from '../../platform/chatArchive/chatArchiveGroupUrl';
+import { archiveCourier, authorizeArrivalArchive } from '../../platform/chatArchive/archiveCourier';
+import { chatArchiveNavigationUrl, createChatArchiveGroupUrlResolver } from '../../platform/chatArchive/chatArchiveGroupUrl';
 import { ChatArchiveNoticeService } from '../../platform/chatArchive/chatArchiveNotice';
 import { backfillLegacySensitiveMessages, SensitiveMessageSuppressionService } from '../../platform/chatArchive/sensitiveMessageSuppression';
 import { chatArchiveWebConfigFromAppConfig } from '../../platform/chatArchive/chatArchiveWebConfig';
@@ -353,15 +355,25 @@ async function main(): Promise<void> {
     prisma,
     new PrismaAuditLogger(prisma),
     config.RUNTIME_BINDING_ID,
-    { wake: createOutboxWakeCallback(outboxQueue) }
+    {
+      wake: createOutboxWakeCallback(outboxQueue),
+      allowPluginDelivery: async (guard, recipient) => {
+        if (!await pluginManager.isEnabled(guard.pluginId, guard.scopeId)) return false;
+        const result = await pluginServiceRegistry.forPlugin(guard.pluginId).call<{ allowed: boolean }>({
+          serviceId: guard.pluginId + '.delivery.v1', method: 'allowDelivery', scopeId: guard.scopeId,
+          input: { ...guard.input, recipient }
+        });
+        return result.allowed === true;
+      }
+    }
   );
   const i18n = new I18nService({ db: prisma, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID });
   const chatArchiveAccess = new ChatArchiveAccessService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
-  const chatArchiveExporter = new ChatArchiveExportService(chatArchive, chatArchiveAccess, undefined,
-    chatArchiveWebConfig ? createChatArchiveGroupUrlResolver({ db: prisma,
+  const archiveGroupUrl = chatArchiveWebConfig ? createChatArchiveGroupUrlResolver({ db: prisma,
       whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, runtimeBindingId: config.RUNTIME_BINDING_ID,
       publicUrl: chatArchiveWebConfig.publicUrl, allowedScopeIds: chatArchiveWebConfig.allowedScopeIds,
-      scopePluginId: () => archiveOwnerId, browserLinksEnabled: async scopeId => (await archiveAccess(scopeId, 'browserLinks')).allowed }) : undefined);
+      scopePluginId: () => archiveOwnerId, browserLinksEnabled: async (scopeId, feature) => (await archiveAccess(scopeId, feature)).allowed }) : undefined;
+  const chatArchiveExporter = new ChatArchiveExportService(chatArchive, chatArchiveAccess, undefined, archiveGroupUrl);
   await migrateOfficialPluginIds(prisma, {
     pluginDatabaseDir: config.PLUGIN_DATABASE_DIR,
     whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID
@@ -507,7 +519,14 @@ async function main(): Promise<void> {
     await pluginEventDispatcher?.dispatchGroupDismantled({ result, source: input.source });
     return result;
   };
+  const canReadArchive = async (recipientWid: string, chatId: string) =>
+    chatArchiveAccess.canReadChat(recipientWid, chatId, await runtimeConfig.chatArchivePolicy(config));
   const pluginActionExecutor = new PluginActionExecutor({
+    authorizeArrivalArchive: authorizeArrivalArchive({ plugins: pluginManager,
+      covers: async (scopeId, chatId) => (await pluginScopeResolver.resolveGroupScopes(chatId)).some(scope => scope.scopeId === scopeId),
+      identityId: async wid => (await identityAddresses.resolveStableIdentity(wid)).identityId,
+      memberScope: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => pluginManager.isEnabled('official.send-group-history', id)),
+      canRead: canReadArchive }),
     transport,
     queue,
     audit: new PrismaAuditLogger(prisma),
@@ -676,6 +695,7 @@ async function main(): Promise<void> {
     listEnabledScopes: (pluginId) => pluginManager.listEnabledScopes(pluginId)
   });
   const newcomerGuideFor = createNewcomerGuideFor({
+    enabledFor: (pluginId, scopeId) => pluginManager.isEnabled(pluginId, scopeId),
     listEnabledScopes: (pluginId) => pluginManager.listEnabledScopes(pluginId),
     commands: () => router.listCommands(),
     translatorForIdentity: (identityId, scopeId) => i18n.translatorForIdentity(identityId, scopeId),
@@ -934,8 +954,7 @@ async function main(): Promise<void> {
       installationId: config.WORKSPACE_CONNECTOR_INSTALLATION_ID,
       memberStandings,
       allowLegacyV1: process.env.TOPOMARE_CHATARCHIVE_ALLOW_LEGACY_READS === 'true',
-      ...(process.env.TOPOMARE_CHATARCHIVE_ALLOW_LEGACY_READS === 'true'
-        ? { currentMemberIdentityIdsForScope: freshScopeMembers } : {})
+      currentMemberIdentityIdsForScope: freshScopeMembers
     }),
     allowLegacyV1: process.env.TOPOMARE_CHATARCHIVE_ALLOW_LEGACY_READS === 'true',
     verifier: createChatArchiveWebTokenVerifier({ issuer: chatArchiveWebConfig.issuer,
@@ -950,6 +969,7 @@ async function main(): Promise<void> {
   }
   const chatArchiveNotice = chatArchiveWebConfig ? new ChatArchiveNoticeService({
     runtimeBindingId: config.RUNTIME_BINDING_ID, archiveUrl: chatArchiveWebConfig.publicUrl, runtimeConfig, outbox,
+    translatorFor: (id, scope) => i18n.translatorForIdentity(id, scope),
     noticePolicy: async (scopeId, actorId) => {
       if (scopeId) return archiveAccess(scopeId, 'websiteNotices');
       for (const id of chatArchiveWebConfig.allowedScopeIds) {
@@ -1256,10 +1276,11 @@ async function main(): Promise<void> {
       freshScopeMembers(scopeId),
     memberStandings,
     newcomerGuideFor,
+    privateTextReceipt: pluginId => pluginTextReceipt(prisma, config.RUNTIME_BINDING_ID, pluginId),
     permissionHoldersFor,
     getGroupInviteCode: (groupWid) => transport.getGroupInviteCode(groupWid),
-    exportChatArchive: (input) => chatArchiveExporter.exportChat(input),
-    exportChatArchiveSet: (input) => chatArchiveExporter.exportChatSet(input),
+    exportChatArchive: async (input) => chatArchiveExporter.exportChat({ ...input, policy: await runtimeConfig.chatArchivePolicy(config) }),
+    exportChatArchiveSet: async (input) => chatArchiveExporter.exportChatSet({ ...input, policy: await runtimeConfig.chatArchivePolicy(config) }),
     setFavoriteStickers: (files, favorite) => {
       if (!transport.setFavoriteStickers) {
         throw new Error('The active WhatsApp transport cannot favourite stickers.');
@@ -2615,13 +2636,16 @@ async function main(): Promise<void> {
       isCommunityChildGroup: pluginCommunityOperations.isCommunityChildGroup,
       coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
       listEnabledScopes: () => pluginManager.listEnabledScopes(pluginId),
+      memberScopeFor: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => pluginManager.isEnabled(pluginId, id)),
       currentMemberIdentityIdsForScope: (scopeId) =>
         freshScopeMembers(scopeId),
       memberStandingsForScope: pluginMemberStandingsReader({
+        enabledFor: scopeId => pluginManager.isEnabled(pluginId, scopeId),
         standings: memberStandings,
         listEnabledScopes: () => pluginManager.listEnabledScopes(pluginId)
       }),
       newcomerGuideFor: newcomerGuideFor(pluginId),
+      privateTextReceipt: pluginTextReceipt(prisma, config.RUNTIME_BINDING_ID, pluginId),
       permissionHoldersForScope: permissionHoldersFor(pluginId, plugin.manifest.requiredPermissions ?? []),
       ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
       createGroup: pluginCommunityOperations.createGroup,
@@ -2733,13 +2757,16 @@ async function main(): Promise<void> {
       communityParentGroupWidForGroup: pluginCommunityOperations.communityParentGroupWidForGroup,
       isCommunityChildGroup: pluginCommunityOperations.isCommunityChildGroup,
       coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
+      memberScopeFor: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => pluginManager.isEnabled(pluginId, id)),
       currentMemberIdentityIdsForScope: (scopeId) =>
         freshScopeMembers(scopeId),
       memberStandingsForScope: pluginMemberStandingsReader({
+        enabledFor: scopeId => pluginManager.isEnabled(pluginId, scopeId),
         standings: memberStandings,
         listEnabledScopes: () => pluginManager.listEnabledScopes(pluginId)
       }),
       newcomerGuideFor: newcomerGuideFor(pluginId),
+      privateTextReceipt: pluginTextReceipt(prisma, config.RUNTIME_BINDING_ID, pluginId),
       permissionHoldersForScope: permissionHoldersFor(pluginId, plugin.manifest.requiredPermissions ?? []),
       ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
       createGroup: pluginCommunityOperations.createGroup,
@@ -2769,6 +2796,7 @@ async function main(): Promise<void> {
       flowEngine,
       operator: createPluginOperatorCapabilities({ db: prisma, accountId: config.WHATSAPP_ACCOUNT_ID,
         manifest: plugin.manifest, scopeResolver: pluginScopeResolver, archive: chatArchiveExporter,
+        archivePolicy: () => runtimeConfig.chatArchivePolicy(config), canReadArchive,
         actions: pluginActionExecutor, transport, getCurrentBotIdentityId: () => currentBotIdentityId }),
       commandContext: () => pluginCommandContextFor(plugin, assistantTools),
       runtimeContext: () => pluginEventDispatcher.runtimeContextForPlugin(plugin.manifest.pluginId),
@@ -2925,6 +2953,25 @@ async function main(): Promise<void> {
   registerAuditCommands(router, auditService);
   registerOpsCommands(router, opsService, outbox);
   registerChatArchiveCommands(router, {
+    options: archiveCourier({ targets: privateManagedTargetResolver, plugins: pluginManager, actions: pluginExternalActionRegistry,
+      memberScope: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => pluginManager.isEnabled('official.send-group-history', id)),
+      isBotAdmin: identityId => identityAccess.hasPlaneForIdentity({ identityId, plane: 'bot_admin' }),
+      webChats: async (id, choices) => {
+        if (!chatArchiveWeb) return {};
+        const enabled = [];
+        for (const choice of choices) {
+          if ((await archiveAccess(choice.scopeId, 'browserLinks')).allowed) enabled.push(choice);
+        }
+        const available = await chatArchiveWeb.service.navigationChats(id, enabled);
+        return Object.fromEntries(Object.entries(available).map(([scope, chats]) => [scope, Object.keys(chats)]));
+      },
+      webLink: async (scopeId, chatId, wid, id, purpose) => {
+        if (!chatArchiveWeb || !chatArchiveWebConfig || !await canReadArchive(wid, chatId)) return undefined;
+        if (purpose === 'menu' && !(await archiveAccess(scopeId, 'browserLinks')).allowed) return undefined;
+        const available = await chatArchiveWeb.service.navigationChats(id, [{ scopeId, chatIds: [chatId] }]);
+        const internalId = available[scopeId]?.[chatId];
+        return internalId ? chatArchiveNavigationUrl(chatArchiveWebConfig.publicUrl, scopeId, internalId) : undefined;
+      } }),
     notice: chatArchiveNotice,
     archive: chatArchive,
     access: chatArchiveAccess,

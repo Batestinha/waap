@@ -1120,12 +1120,29 @@ function pluginsModule(): OperatorConsoleModule {
       server.post('/api/v1/plugins/scopes/config', async (request) =>
         deps.operations.configurePluginScope(pluginScopeConfigBodySchema.parse(request.body))
       );
+      server.get('/api/v1/plugins/official.onboarding/:scopeId/editions', async request => {
+        const { scopeId } = sendGroupHistoryScopeParamsSchema.parse(request.params);
+        return deps.operations.updateEdition({ scopeId, operation: 'inspect' }, runtimeBindingQuerySchema.parse(request.query));
+      });
+      server.post('/api/v1/plugins/official.onboarding/:scopeId/editions', async request => {
+        const { scopeId } = sendGroupHistoryScopeParamsSchema.parse(request.params);
+        const body = z.object({ operation: z.enum(['save', 'dismiss', 'publish']), revision: z.number().int().nonnegative(),
+          audience: z.number().int().nonnegative().optional(), body: z.string().max(3000).optional() }).strict().parse(request.body);
+        return deps.operations.updateEdition({ ...body, scopeId }, runtimeBindingQuerySchema.parse(request.query));
+      });
       server.get('/api/v1/plugins/official.send-group-history/:scopeId/preparation', async (request) =>
         deps.operations.sendGroupHistoryPreparationState(sendGroupHistoryScopeContextSchema.parse({
           ...(request.params as Record<string, unknown>),
           ...(request.query as Record<string, unknown>)
         }))
       );
+      server.post('/api/v1/plugins/official.send-group-history/:scopeId/send', async request => {
+        const { scopeId } = sendGroupHistoryScopeParamsSchema.parse(request.params);
+        const body = z.object({ chatId: z.string().trim().regex(/^[^\s@]+@g\.us$/u),
+          recipientWid: z.string().trim().regex(/^\d{6,20}@(c\.us|lid)$/u), requestId: z.string().uuid(), confirm: z.literal(true) }).strict().parse(request.body);
+        return deps.operations.sendCourierArchive({ scopeId, chatId: body.chatId, recipientWids: [body.recipientWid], requestId: body.requestId },
+          runtimeBindingQuerySchema.parse(request.query));
+      });
       server.post('/api/v1/plugins/official.send-group-history/:scopeId/preflight', async (request) =>
         deps.operations.sendGroupHistoryExportPreflight({
           ...(request.params as Record<string, unknown>),
