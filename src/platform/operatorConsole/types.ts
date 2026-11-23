@@ -831,3 +831,18 @@ export type OperatorConsolePageRenderer =
   | 'chatArchive'
   | 'whatsAppWeb'
   | 'activity';
+
+
+export interface PluginUpdateResult {
+  mode: 'manual' | 'automatic';
+  finishedAt: string;
+  error?: string | undefined;
+  items: Array<{ pluginId: string; version: string; status: 'updated' | 'skipped' | 'failed'; reason?: string | undefined }>;
+}
+
+export interface PluginUpdatePolicy {
+  enabled: boolean;
+  running: boolean;
+  exemptPluginIds: string[];
+  lastRun: PluginUpdateResult | null;
+}

@@ -288,6 +288,9 @@ describe('operator-console central authorization boundary', () => {
     const plugins = await server.inject({ url: '/api/v1/plugin-store', headers });
     expect(plugins.json().plugins).toEqual([{ pluginId: 'official.poll-assistant', name: 'Poll Assistant',
       version: '1', installed: true, category: 'Polling' }]);
+    for (const path of ['/api/v1/plugins/update-policy', '/api/v1/plugins/update-all']) {
+      expect((await server.inject({ method: 'POST', url: path, headers })).statusCode).toBe(403);
+    }
     expect((await server.inject({ method: 'POST', url: '/api/v1/test-mutation', headers })).statusCode).toBe(403);
     expect((await server.inject({ url: '/api/settings', headers })).statusCode).toBe(403);
     expect((await server.inject({ url: '/api/v1/test-calendar.ics', headers })).statusCode).toBe(403);

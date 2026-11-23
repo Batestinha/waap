@@ -1,4 +1,5 @@
-import { PluginUpdates, withPluginUpdateLock, type PluginUpdateResult } from './pluginUpdates';
+import type { PluginUpdateResult } from './types';
+import { PluginUpdates, withPluginUpdateLock } from './pluginUpdates';
 import { loadConsolePluginSource } from './consolePluginSource';
 import {
   PluginInstallationStatus,

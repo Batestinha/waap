@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { Alert, Button, Card, Space, Switch, Typography } from 'antd';
-import type { PluginUpdatePolicy, PluginUpdateResult } from '../../../../pluginUpdates';
+import type { PluginUpdatePolicy, PluginUpdateResult } from '../../../../types';
 import type { RoutedPageProps } from '../../app/routes';
 import { api, errorMessage } from '../../api/client';
 import { usePageData } from '../../app/hooks';

@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { compareSemver } from '../pluginRuntime/semver';
+import type { PluginUpdatePolicy, PluginUpdateResult } from './types';
 import type { StorePluginRow } from './pluginStoreService';
 
 const enabledKey = 'plugins.autoUpdate.enabled';
@@ -15,13 +16,6 @@ const resultSchema = z.object({
     status: z.enum(['updated', 'skipped', 'failed']), reason: z.string().optional()
   }))
 });
-export type PluginUpdateResult = z.infer<typeof resultSchema>;
-export interface PluginUpdatePolicy {
-  enabled: boolean;
-  running: boolean;
-  exemptPluginIds: string[];
-  lastRun: PluginUpdateResult | null;
-}
 export type CheckPluginUpdate = (id: string, version: string) => Promise<void>;
 
 class SkipUpdate extends Error {}

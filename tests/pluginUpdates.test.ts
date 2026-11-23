@@ -1,3 +1,5 @@
+import Fastify from 'fastify';
+import { createDefaultOperatorConsoleModules } from '../src/platform/operatorConsole/defaultModules';
 import type { PrismaClient } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { PluginUpdates } from '../src/platform/operatorConsole/pluginUpdates';
@@ -67,4 +69,21 @@ describe('plugin update policy', () => {
     const list=vi.fn();await expect(updates.run('manual',list,vi.fn())).rejects.toMatchObject({statusCode:409});
     expect(list).not.toHaveBeenCalled();
   });
+});
+
+it('exposes the update policy and accepts a manual batch through the plugin routes', async () => {
+  const server = Fastify();
+  const operations = { pluginUpdatePolicy: vi.fn(async () => ({enabled: false})),
+    configurePluginUpdates: vi.fn(async (input: unknown) => input),
+    updateAllPlugins: vi.fn(async () => ({started:true})) };
+  const plugins = createDefaultOperatorConsoleModules().find(m => m.manifest.id === 'plugins')!;
+  plugins.registerRoutes(server, {operations} as never);
+  try {
+    expect((await server.inject({url:'/api/v1/plugins/update-policy'})).json()).toEqual({enabled:false});
+    const change={pluginId:'a',exempt:true};
+    expect((await server.inject({method:'POST',url:'/api/v1/plugins/update-policy',payload:change})).json()).toEqual(change);
+    const run=await server.inject({method:'POST',url:'/api/v1/plugins/update-all',payload:{}});
+    expect(run.statusCode).toBe(202);
+    expect(run.json()).toEqual({started:true});
+  } finally { await server.close(); }
 });
