@@ -227,11 +227,19 @@ type PinMessageRequest struct {
 	DurationSeconds int    `json:"durationSeconds"`
 }
 
-type DownloadedMediaResponse struct {
-	Found      bool   `json:"found"`
+type DownloadedMediaFile struct {
+	Role       string `json:"role,omitempty"`
 	Filename   string `json:"filename,omitempty"`
 	MimeType   string `json:"mimeType,omitempty"`
 	DataBase64 string `json:"dataBase64,omitempty"`
+}
+
+type DownloadedMediaResponse struct {
+	Found      bool                  `json:"found"`
+	Filename   string                `json:"filename,omitempty"`
+	MimeType   string                `json:"mimeType,omitempty"`
+	DataBase64 string                `json:"dataBase64,omitempty"`
+	Files      []DownloadedMediaFile `json:"files,omitempty"`
 }
 
 type ChatParticipantRequest struct {
@@ -593,14 +601,77 @@ type NormalizedInteractiveResponsePayload struct {
 	SelectedIndex *int   `json:"selectedIndex,omitempty"`
 }
 
+type NormalizedStickerPackSticker struct {
+	FileName string `json:"fileName"`
+	Emoji    string `json:"emoji,omitempty"`
+	Animated bool   `json:"animated,omitempty"`
+	Lottie   bool   `json:"lottie,omitempty"`
+}
+
+type NormalizedStickerPackPayload struct {
+	Name              string                         `json:"name,omitempty"`
+	Publisher         string                         `json:"publisher,omitempty"`
+	Description       string                         `json:"description,omitempty"`
+	Caption           string                         `json:"caption,omitempty"`
+	ThumbnailFileName string                         `json:"thumbnailFileName,omitempty"`
+	Stickers          []NormalizedStickerPackSticker `json:"stickers"`
+}
+
+type NormalizedPromptPayload struct {
+	ControlType string   `json:"controlType"`
+	Title       string   `json:"title,omitempty"`
+	Text        string   `json:"text,omitempty"`
+	Footer      string   `json:"footer,omitempty"`
+	Options     []string `json:"options"`
+}
+
+type NormalizedGroupInvitePayload struct {
+	GroupName         string `json:"groupName,omitempty"`
+	Caption           string `json:"caption,omitempty"`
+	ThumbnailFileName string `json:"thumbnailFileName,omitempty"`
+}
+
+type NormalizedCallLogPayload struct {
+	CallType        string `json:"callType"`
+	Outcome         string `json:"outcome,omitempty"`
+	DurationSeconds int64  `json:"durationSeconds,omitempty"`
+}
+
+type NormalizedScheduledCallPayload struct {
+	Title       string `json:"title,omitempty"`
+	ScheduledAt string `json:"scheduledAt,omitempty"`
+}
+
+type NormalizedProductPayload struct {
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+	Price       string `json:"price,omitempty"`
+}
+
+type NormalizedOrderPayload struct {
+	Title             string `json:"title,omitempty"`
+	Message           string `json:"message,omitempty"`
+	ItemCount         int32  `json:"itemCount,omitempty"`
+	Status            string `json:"status,omitempty"`
+	Price             string `json:"price,omitempty"`
+	ThumbnailFileName string `json:"thumbnailFileName,omitempty"`
+}
+
 type NormalizedMessagePayload struct {
-	Version  int                                   `json:"version"`
-	Kind     string                                `json:"kind"`
-	Poll     *NormalizedPollPayload                `json:"poll,omitempty"`
-	Event    *NormalizedEventPayload               `json:"event,omitempty"`
-	Location *NormalizedLocationPayload            `json:"location,omitempty"`
-	Contacts []NormalizedContactPayload            `json:"contacts,omitempty"`
-	Response *NormalizedInteractiveResponsePayload `json:"response,omitempty"`
+	Version       int                                   `json:"version"`
+	Kind          string                                `json:"kind"`
+	Poll          *NormalizedPollPayload                `json:"poll,omitempty"`
+	Event         *NormalizedEventPayload               `json:"event,omitempty"`
+	Location      *NormalizedLocationPayload            `json:"location,omitempty"`
+	Contacts      []NormalizedContactPayload            `json:"contacts,omitempty"`
+	Response      *NormalizedInteractiveResponsePayload `json:"response,omitempty"`
+	StickerPack   *NormalizedStickerPackPayload         `json:"stickerPack,omitempty"`
+	Prompt        *NormalizedPromptPayload              `json:"prompt,omitempty"`
+	GroupInvite   *NormalizedGroupInvitePayload         `json:"groupInvite,omitempty"`
+	CallLog       *NormalizedCallLogPayload             `json:"callLog,omitempty"`
+	ScheduledCall *NormalizedScheduledCallPayload       `json:"scheduledCall,omitempty"`
+	Product       *NormalizedProductPayload             `json:"product,omitempty"`
+	Order         *NormalizedOrderPayload               `json:"order,omitempty"`
 }
 
 type NormalizedMessageSnapshot struct {

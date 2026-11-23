@@ -23,10 +23,11 @@ provenance entry, dependency path, and contract tests.
 
 ## Shared archive browser
 
-Current: `topomare-archive-ui-0.1.17.0804ce2b6f10.tgz`, built from Platform
-`b62936d8a86f29aaf330bfda5c955b11971f46e3` (clear new-message indicators when read).
+Current: `topomare-archive-ui-0.1.18.9ba1ac98995d.tgz`, built from Platform
+`5f8ff7c259da5551c2d47e20ad1bc79aa312518f` (chat-list labels for sticker
+packs and the other archive cards, on the read-indicator reader).
 
-SHA-256: `0804ce2b6f108e003f9ef4ff82758facfe8ae42f85471028f05964e066b76f91`.
+SHA-256: `9ba1ac98995de15cc3746a8429c6b3dc35bcbbe35d999bc6965c48ce49c27b47`.
 The shared reader supplies message previews, cached conversation photos, and
 persisted pointer/keyboard resizing as well as community and retired nesting.
 
@@ -54,3 +55,10 @@ SHA-256: `cb2d5c2280dfa4efb9335e8db77a55fd2e38daf2510fb81e8f4a7cf622b4f84f`.
 - SHA-256: `0804ce2b6f108e003f9ef4ff82758facfe8ae42f85471028f05964e066b76f91`
 - Upstream: `Batestinha/topomare-platform` at `b62936d8a86f29aaf330bfda5c955b11971f46e3`
 - The arrival indicator clears when the newest message becomes visible in an active reader, whether reached by scrolling or the jump control. No additional requests are made.
+
+## Archive UI 0.1.18
+
+- Artifact: `topomare-archive-ui-0.1.18.9ba1ac98995d.tgz`
+- SHA-256: `9ba1ac98995de15cc3746a8429c6b3dc35bcbbe35d999bc6965c48ce49c27b47`
+- Upstream: `Batestinha/topomare-platform` at `5f8ff7c259da5551c2d47e20ad1bc79aa312518f`
+- Chat-list excerpts name sticker packs, contacts, button and list prompts, templates, interactive messages, group invites, calls, scheduled calls, products, and orders when the last message has no text.

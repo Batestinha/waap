@@ -1501,6 +1501,10 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .object-title { font-weight: 700; margin-bottom: 5px; }
     .object-option { display: flex; justify-content: space-between; gap: 16px; padding: 3px 0; border-top: 1px solid var(--line); }
     .object-option:first-of-type { border-top: 0; }
+    .sticker-grid { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .sticker-grid figure { width: 96px; margin: 0; }
+    .sticker-grid img { width: 96px; height: 96px; object-fit: contain; background: transparent; }
+    .sticker-badge { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; }
     .archive-view-state { display: block; width: 0; height: 0; overflow: hidden; }
     .tabs { display: flex; gap: 8px; margin: 20px 0; }
     .tabs a { border: 1px solid var(--line); border-radius: 999px; padding: 7px 13px; background: var(--incoming); color: var(--text); text-decoration: none; }
@@ -1819,6 +1823,10 @@ function renderPdfHtmlExport(input: ArchiveRenderInput): string {
     .quote .object-card { width: 100%; margin-top: 6px; white-space: normal; }
     .object-title { font-weight: 700; margin-bottom: 4px; }
     .object-option { display: flex; justify-content: space-between; gap: 10px; padding: 2px 0; border-top: 1px solid #30493f; }
+    .sticker-grid { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .sticker-grid figure { width: 72px; margin: 0; }
+    .sticker-grid img { width: 72px; height: 72px; object-fit: contain; }
+    .sticker-badge { display: block; margin-top: 2px; font-size: 10px; }
     .media-preview { margin: 8px 0 0; break-inside: avoid; page-break-inside: avoid; }
     .media-preview img { display: block; max-width: 100%; max-height: 40mm; width: auto; height: auto; object-fit: contain; border-radius: 4px; background: #0d1512; }
     .media-preview figcaption, .media-note { margin-top: 5px; color: #a1b8ab; font-size: 11pt; line-height: 1.35; overflow-wrap: anywhere; }
@@ -1887,9 +1895,13 @@ function renderHtmlMessageBody(
       ? [`<span class="message-kind">${escapeHtml(message.typeLabel)}</span>`]
       : [];
   if (message.objectView) {
-    blocks.push(renderObjectViewHtml(message));
+    blocks.push(renderObjectViewHtml(message, 'defer'));
   }
+  const claimed = claimedArchiveMediaIds(message.objectView);
   for (const media of mediaForMessage(message)) {
+    if (claimed.has(media.id)) {
+      continue;
+    }
     blocks.push(renderHtmlMedia(media, embeddedMedia.get(media.id), linkedMediaUrlForId, locale));
   }
   return blocks.join('\n');
@@ -1925,7 +1937,7 @@ function renderPdfMessageBody(message: ChatArchiveTranscriptMessage, embeddedMed
       ? [`<span class="message-kind">${escapeHtml(message.typeLabel)}</span>`]
       : [];
   if (message.objectView) {
-    blocks.push(renderObjectViewHtml(message));
+    blocks.push(renderObjectViewHtml(message, 'omit'));
   }
   for (const media of mediaForMessage(message)) {
     blocks.push(renderPdfMedia(media, embeddedMedia.get(media.id)));
@@ -2079,20 +2091,41 @@ function renderObjectViewValueText(view: NonNullable<ChatArchiveTranscriptMessag
       ).join('');
     case 'interactive_response':
       return `\n  Selected: ${view.selectedLabel ?? view.selectedId ?? (view.selectedIndex !== undefined ? String(view.selectedIndex) : 'Unknown')}`;
+    case 'sticker_pack':
+      return `\n  Sticker pack: ${[view.name, view.publisher, `${view.stickers.length} sticker${view.stickers.length === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}`;
+    case 'video_note':
+      return '\n  Video note';
+    case 'prompt':
+      return `\n  ${sentenceCase(view.controlType)}: ${[view.title, view.text, view.footer, view.options.join(', ')].filter(Boolean).join(' · ')}`;
+    case 'group_invite':
+      return `\n  Group invite: ${[view.groupName, view.caption].filter(Boolean).join(' · ')}`;
+    case 'call_log':
+      return `\n  ${view.callType === 'video' ? 'Video' : 'Voice'} call${view.outcome ? ` · ${view.outcome}` : ''}${view.durationSeconds ? ` · ${view.durationSeconds}s` : ''}`;
+    case 'scheduled_call':
+      return `\n  Scheduled call: ${[view.title, view.scheduledAt].filter(Boolean).join(' · ')}`;
+    case 'product':
+      return `\n  Product: ${[view.title, view.description, view.price].filter(Boolean).join(' · ')}`;
+    case 'order':
+      return `\n  Order: ${[view.title, view.message, view.itemCount !== undefined ? `${view.itemCount} items` : undefined, view.status, view.price].filter(Boolean).join(' · ')}`;
     case 'unsupported':
       return `\n  Unsupported WhatsApp object: ${view.detectedType}`;
   }
 }
 
-function renderObjectViewHtml(message: ChatArchiveTranscriptMessage): string {
+function renderObjectViewHtml(message: ChatArchiveTranscriptMessage, images: ArchiveCardImageMode = 'defer'): string {
   const view = message.objectView;
   if (!view) {
     return '';
   }
-  return renderObjectViewValueHtml(view);
+  return renderObjectViewValueHtml(view, images);
 }
 
-function renderObjectViewValueHtml(view: NonNullable<ChatArchiveTranscriptMessage['objectView']>): string {
+type ArchiveCardImageMode = 'defer' | 'omit';
+
+function renderObjectViewValueHtml(
+  view: NonNullable<ChatArchiveTranscriptMessage['objectView']>,
+  images: ArchiveCardImageMode = 'defer'
+): string {
   switch (view.kind) {
     case 'poll': {
       const options = view.options.map((option) => {
@@ -2135,9 +2168,97 @@ function renderObjectViewValueHtml(view: NonNullable<ChatArchiveTranscriptMessag
         <div class="object-title">${escapeHtml(sentenceCase(view.controlType))} response</div>
         <div>${escapeHtml(view.selectedLabel ?? view.selectedId ?? (view.selectedIndex !== undefined ? String(view.selectedIndex) : 'Unknown selection'))}</div>
       </section>`;
+    case 'sticker_pack':
+      return renderStickerPackHtml(view, images);
+    case 'video_note':
+      return `<section class="object-card"><div class="object-title">Video note</div></section>`;
+    case 'prompt':
+      return `<section class="object-card">
+        <div class="object-title">${escapeHtml(sentenceCase(view.controlType))}${view.title ? ` · ${escapeHtml(view.title)}` : ''}</div>
+        ${view.text ? `<div>${escapeHtml(view.text)}</div>` : ''}
+        ${view.options.map((option) => `<div class="object-option"><span>${escapeHtml(option)}</span></div>`).join('')}
+        ${view.footer ? `<div class="meta">${escapeHtml(view.footer)}</div>` : ''}
+      </section>`;
+    case 'group_invite':
+      return `<section class="object-card">
+        <div class="object-title">Group invite${view.groupName ? ` · ${escapeHtml(view.groupName)}` : ''}</div>
+        ${view.caption ? `<div>${escapeHtml(view.caption)}</div>` : ''}
+        ${images === 'defer' && view.thumbnailMediaId ? renderDeferredMedia(cardMedia(view.thumbnailMediaId, 'image/jpeg'), 'image/jpeg', view.groupName ?? 'Group invite') : ''}
+      </section>`;
+    case 'call_log':
+      return `<section class="object-card"><div class="object-title">${escapeHtml(view.callType === 'video' ? 'Video call' : 'Voice call')}</div><div class="meta">${escapeHtml([view.outcome, view.durationSeconds ? `${view.durationSeconds}s` : undefined].filter(Boolean).join(' · '))}</div></section>`;
+    case 'scheduled_call':
+      return `<section class="object-card"><div class="object-title">Scheduled call${view.title ? ` · ${escapeHtml(view.title)}` : ''}</div>${view.scheduledAt ? `<div class="meta">${escapeHtml(view.scheduledAt)}</div>` : ''}</section>`;
+    case 'product':
+      return `<section class="object-card"><div class="object-title">Product${view.title ? ` · ${escapeHtml(view.title)}` : ''}</div>${view.description ? `<div>${escapeHtml(view.description)}</div>` : ''}${view.price ? `<div class="meta">${escapeHtml(view.price)}</div>` : ''}</section>`;
+    case 'order':
+      return `<section class="object-card">
+        <div class="object-title">Order${view.title ? ` · ${escapeHtml(view.title)}` : ''}</div>
+        ${view.message ? `<div>${escapeHtml(view.message)}</div>` : ''}
+        <div class="meta">${escapeHtml([view.itemCount !== undefined ? `${view.itemCount} items` : undefined, view.status, view.price].filter(Boolean).join(' · '))}</div>
+        ${images === 'defer' && view.thumbnailMediaId ? renderDeferredMedia(cardMedia(view.thumbnailMediaId, 'image/jpeg'), 'image/jpeg', view.title ?? 'Order') : ''}
+      </section>`;
     case 'unsupported':
       return `<section class="object-card"><div class="object-title">Unsupported WhatsApp object</div><div class="meta">${escapeHtml(view.detectedType)}</div></section>`;
   }
+}
+
+function renderStickerPackHtml(
+  view: Extract<NonNullable<ChatArchiveTranscriptMessage['objectView']>, { kind: 'sticker_pack' }>,
+  images: ArchiveCardImageMode
+): string {
+  const count = `${view.stickers.length} sticker${view.stickers.length === 1 ? '' : 's'}`;
+  const stickers = images === 'defer'
+    ? view.stickers.map((sticker) => {
+        const label = sticker.emoji ?? view.name ?? 'Sticker';
+        const badge = sticker.lottie ? 'Lottie' : sticker.animated ? 'Animated' : '';
+        const image = sticker.mediaId
+          ? renderDeferredMedia(cardMedia(sticker.mediaId, 'image/webp'), 'image/webp', label)
+          : `<div class="meta">${escapeHtml(label)}</div>`;
+        return `<figure>${image}${badge ? `<span class="sticker-badge">${escapeHtml(badge)}</span>` : ''}</figure>`;
+      }).join('')
+    : '';
+  const thumbnail = images === 'defer' && view.thumbnailMediaId
+    ? renderDeferredMedia(cardMedia(view.thumbnailMediaId, 'image/jpeg'), 'image/jpeg', view.name ?? 'Sticker pack')
+    : '';
+  return `<section class="object-card">
+    <div class="object-title">Sticker pack${view.name ? ` · ${escapeHtml(view.name)}` : ''}</div>
+    <div class="meta">${escapeHtml([view.publisher, count].filter(Boolean).join(' · '))}</div>
+    ${view.description ? `<div>${escapeHtml(view.description)}</div>` : ''}
+    ${thumbnail}
+    ${stickers ? `<div class="sticker-grid">${stickers}</div>` : ''}
+  </section>`;
+}
+
+function cardMedia(id: string, mimeType: string): ChatArchiveMediaSummary {
+  return {
+    id,
+    mimeType,
+    retentionClass: 'INDEFINITE',
+    storedAt: new Date(0),
+    hasBinary: true
+  };
+}
+
+function claimedArchiveMediaIds(view: ChatArchiveTranscriptMessage['objectView']): Set<string> {
+  const ids = new Set<string>();
+  if (!view) {
+    return ids;
+  }
+  if (view.kind === 'sticker_pack') {
+    if (view.thumbnailMediaId) {
+      ids.add(view.thumbnailMediaId);
+    }
+    for (const sticker of view.stickers) {
+      if (sticker.mediaId) {
+        ids.add(sticker.mediaId);
+      }
+    }
+  }
+  if ((view.kind === 'group_invite' || view.kind === 'order') && view.thumbnailMediaId) {
+    ids.add(view.thumbnailMediaId);
+  }
+  return ids;
 }
 
 function renderLocationViewHtml(location: ChatArchiveLocationSummary): string {
@@ -2376,7 +2497,12 @@ interface ChatArchiveMediaItem {
 }
 
 function collectMediaItems(messages: ChatArchiveTranscriptMessage[]): ChatArchiveMediaItem[] {
-  return messages.flatMap((message) => mediaForMessage(message).map((media) => ({ message, media })));
+  return messages.flatMap((message) => {
+    const claimed = claimedArchiveMediaIds(message.objectView);
+    return mediaForMessage(message)
+      .filter((media) => !claimed.has(media.id))
+      .map((media) => ({ message, media }));
+  });
 }
 
 function mediaForMessage(message: Pick<ChatArchiveSearchResult, 'media'> | Pick<ChatArchiveTranscriptMessage, 'media'>): ChatArchiveMediaSummary[] {
