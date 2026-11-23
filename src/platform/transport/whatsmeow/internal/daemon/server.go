@@ -4575,6 +4575,7 @@ func (s *Server) normalizeGroupInfoParticipantChanges(event *events.GroupInfo) [
 		{action: "leave", wids: event.Leave},
 		{action: "promote", wids: event.Promote},
 		{action: "demote", wids: event.Demote},
+		{action: "membership_request", wids: membershipRequestParticipants(event)},
 	} {
 		affected := jidStrings(input.wids)
 		if len(affected) == 0 {

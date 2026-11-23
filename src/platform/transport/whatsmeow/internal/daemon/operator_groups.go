@@ -2,11 +2,45 @@ package daemon
 
 import (
 	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
 	"net/http"
 	"strings"
 	"time"
 	"whatsapp-bot-platform/src/platform/transport/whatsmeow/internal/rpc"
 )
+
+// The pinned provider exposes created_membership_requests as an unparsed group change.
+// Only creations are actionable. Revocations and rejections must never reopen a request.
+func membershipRequestParticipants(event *events.GroupInfo) []types.JID {
+	var requesters []types.JID
+	add := func(primary, alternate *types.JID) {
+		for _, jid := range []*types.JID{primary, alternate} {
+			if jid != nil && jid.User != "" && (jid.Server == types.DefaultUserServer || jid.Server == types.HiddenUserServer) {
+				requesters = appendUniqueJID(requesters, jid.ToNonAD())
+				return
+			}
+		}
+	}
+	for _, change := range event.UnknownChanges {
+		if change == nil || change.Tag != "created_membership_requests" {
+			continue
+		}
+		participants := change.GetChildrenByTag("participant")
+		if len(participants) == 0 {
+			add(event.Sender, event.SenderPN)
+		}
+		for _, participant := range participants {
+			attrs := participant.AttrGetter()
+			jid, phone := attrs.OptionalJID("jid"), attrs.OptionalJID("phone_number")
+			if len(participants) == 1 && participant.Attrs["jid"] == nil && participant.Attrs["phone_number"] == nil {
+				add(event.Sender, event.SenderPN)
+			} else {
+				add(jid, phone)
+			}
+		}
+	}
+	return requesters
+}
 
 func (s *Server) handleGroupMembershipRequests(w http.ResponseWriter, r *http.Request) {
 	info, client, ok := s.groupInfoResponse(w, r)
