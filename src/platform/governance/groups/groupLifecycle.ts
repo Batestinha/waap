@@ -1,6 +1,7 @@
-import type { CommunityLinkedGroup, GroupCapabilities, GroupMetadataSnapshot, TransportAdapter } from '../../transport/transportTypes';
+import type { CommunityLinkedGroup, GroupCapabilities, GroupMetadataSnapshot, GroupParticipant, TransportAdapter } from '../../transport/transportTypes';
 import { isTransportGroupNotFoundError } from '../../transport/transportErrors';
 import type { IdentityAddressService } from '../../identity/identityAddressService';
+import { armDismantleJoinRefusal } from './dismantleJoinRefusal';
 
 export type DismantleIdentityAddressResolver = Pick<IdentityAddressService, 'resolveStableIdentity'>;
 
@@ -72,100 +73,67 @@ export async function dismantleManagedGroup(input: {
     steps.push({ name: 'resolveBotIdentity', status: 'failed', message: botWidLookupFailed });
     return null;
   });
-  let participantFetchFailed: string | undefined;
-  let participantRemovalSkippedReason: string | undefined;
-  const removedParticipantWids: string[] = [];
-  const failedParticipantRemovals: Array<{ wid: string; message: string }> = [];
-  const canAttemptParticipantRemoval = canRemoveParticipants(capabilities);
-
-  if (!canAttemptParticipantRemoval) {
-    participantRemovalSkippedReason = 'Bot cannot remove group members.';
-    steps.push({ name: 'removeParticipants', status: 'skipped', message: participantRemovalSkippedReason });
-  } else if (!botIdentityId) {
-    participantRemovalSkippedReason = 'Bot identity could not be resolved.';
-    steps.push({ name: 'removeParticipants', status: 'skipped', message: participantRemovalSkippedReason });
-  } else {
-    const participants = await input.transport.getGroupParticipants(input.chatId).catch((error) => {
-      participantFetchFailed = errorMessage(error);
-      steps.push({ name: 'fetchParticipants', status: 'failed', message: participantFetchFailed });
-      return [];
+  // Hold the assistant on "refuse everyone" for the whole mutation, including the
+  // join-approval setting itself. Release it when this dismantle returns.
+  const releaseJoinRefusal = botIdentityId
+    ? armDismantleJoinRefusal(input.chatId)
+    : () => undefined;
+  let memberClearance: MemberClearance;
+  try {
+  if (!botIdentityId) {
+    memberClearance = await clearMembersUntilBotIsLast({
+      transport: input.transport,
+      identityAddresses: input.identityAddresses,
+      chatId: input.chatId,
+      capabilities,
+      botIdentityId,
+      steps
     });
-    if (!participantFetchFailed) {
-      steps.push({ name: 'fetchParticipants', status: 'succeeded', details: { count: participants.length } });
-    }
-    if (participantFetchFailed) {
-      steps.push({ name: 'removeParticipants', status: 'skipped', message: 'Participant fetch failed.' });
-    } else {
-      for (const participant of participants) {
-        if (!participant.wid) {
-          continue;
-        }
-        let participantIdentityId: string;
-        try {
-          participantIdentityId = (await input.identityAddresses.resolveStableIdentity(participant.wid)).identityId;
-        } catch (error) {
-          failedParticipantRemovals.push({
-            wid: participant.wid,
-            message: `Authoritative identity resolution failed: ${errorMessage(error)}`
-          });
-          continue;
-        }
-        if (participantIdentityId === botIdentityId) {
-          continue;
-        }
-        try {
-          await input.transport.removeParticipant(input.chatId, participant.wid);
-          removedParticipantWids.push(participant.wid);
-        } catch (error) {
-          failedParticipantRemovals.push({
-            wid: participant.wid,
-            message: errorMessage(error)
-          });
-        }
-      }
+  } else {
+    const joinLock = await lockJoinsBeforeMemberRemoval({
+      transport: input.transport,
+      chatId: input.chatId,
+      steps
+    });
+    if (!joinLock.ok) {
       steps.push({
         name: 'removeParticipants',
-        status: participantRemovalStatus(removedParticipantWids.length, failedParticipantRemovals.length),
-        details: {
-          removedCount: removedParticipantWids.length,
-          failedCount: failedParticipantRemovals.length
-        },
-        ...(failedParticipantRemovals.length
-          ? { message: `${failedParticipantRemovals.length} participant removal(s) failed.` }
-          : {})
+        status: 'skipped',
+        message: joinLock.blockedReason
+      });
+      memberClearance = {
+        removedParticipantWids: [],
+        failedParticipantRemovals: [],
+        participantRemovalSkippedReason: joinLock.blockedReason,
+        botIsLastMember: false,
+        blockedReason: joinLock.blockedReason
+      };
+    } else {
+      memberClearance = await clearMembersUntilBotIsLast({
+        transport: input.transport,
+        identityAddresses: input.identityAddresses,
+        chatId: input.chatId,
+        capabilities,
+        botIdentityId,
+        steps
       });
     }
   }
+  const removedParticipantWids = memberClearance.removedParticipantWids;
+  const failedParticipantRemovals = memberClearance.failedParticipantRemovals;
+  const participantFetchFailed = memberClearance.participantFetchFailed;
+  const participantRemovalSkippedReason = memberClearance.participantRemovalSkippedReason;
 
-  let communityUnlinked = false;
-  let communityUnlinkFailed: string | undefined;
-  if (linkedParentChatId && input.skipCommunityUnlinkReason) {
-    steps.push({
-      name: 'unlinkCommunity',
-      status: 'skipped',
-      message: input.skipCommunityUnlinkReason,
-      details: { parentCommunityChatId: linkedParentChatId }
-    });
-  } else if (linkedParentChatId) {
-    try {
-      await input.transport.unlinkCommunityGroup(input.chatId, linkedParentChatId);
-      communityUnlinked = true;
-    } catch (error) {
-      communityUnlinkFailed = errorMessage(error);
-    }
-    steps.push({
-      name: 'unlinkCommunity',
-      status: communityUnlinked ? 'succeeded' : 'failed',
-      ...(communityUnlinkFailed ? { message: communityUnlinkFailed } : {}),
-      details: { parentCommunityChatId: linkedParentChatId }
-    });
-  } else {
-    steps.push({ name: 'unlinkCommunity', status: 'skipped', message: 'Group is not linked to a parent community.' });
-  }
-
-  let leaveAcknowledged = capabilities?.botIsMember === false;
+  let leaveAcknowledged = false;
   let leaveFailed: string | undefined;
-  if (leaveAcknowledged) {
+  if (!memberClearance.botIsLastMember) {
+    steps.push({
+      name: 'leaveGroup',
+      status: 'skipped',
+      message: memberClearance.blockedReason
+    });
+  } else if (capabilities?.botIsMember === false) {
+    leaveAcknowledged = true;
     steps.push({ name: 'leaveGroup', status: 'skipped', message: 'Bot is already not a group member.' });
   } else {
     try {
@@ -180,23 +148,89 @@ export async function dismantleManagedGroup(input: {
       ...(leaveFailed ? { message: leaveFailed } : {})
     });
   }
+
+  let communityUnlinked = false;
+  let communityUnlinkFailed: string | undefined;
+  let communityUnlinkSettled = false;
+  if (!leaveAcknowledged) {
+    steps.push({
+      name: 'unlinkCommunity',
+      status: 'skipped',
+      message: leaveFailed
+        ? 'Bot did not leave, so community unlink was not attempted.'
+        : memberClearance.blockedReason,
+      ...(linkedParentChatId ? { details: { parentCommunityChatId: linkedParentChatId } } : {})
+    });
+  } else if (linkedParentChatId && input.skipCommunityUnlinkReason) {
+    communityUnlinkSettled = true;
+    steps.push({
+      name: 'unlinkCommunity',
+      status: 'skipped',
+      message: input.skipCommunityUnlinkReason,
+      details: { parentCommunityChatId: linkedParentChatId }
+    });
+  } else if (linkedParentChatId) {
+    let unlinkedBecauseGroupWasAlreadyGone = false;
+    try {
+      await input.transport.unlinkCommunityGroup(input.chatId, linkedParentChatId);
+      communityUnlinked = true;
+      communityUnlinkSettled = true;
+    } catch (error) {
+      communityUnlinkFailed = errorMessage(error);
+      // Leaving as the last member can remove the subgroup before Baileys can
+      // verify the old link. A still-linked group must not be deleted locally.
+      if (await communityLinkCleared(input.transport, input.chatId, linkedParentChatId)) {
+        communityUnlinked = true;
+        communityUnlinkSettled = true;
+        communityUnlinkFailed = undefined;
+        unlinkedBecauseGroupWasAlreadyGone = true;
+      }
+    }
+    steps.push({
+      name: 'unlinkCommunity',
+      status: communityUnlinked ? 'succeeded' : 'failed',
+      ...(communityUnlinkFailed
+        ? { message: communityUnlinkFailed }
+        : unlinkedBecauseGroupWasAlreadyGone
+          ? { message: 'Subgroup was already absent from the community after the bot left.' }
+          : {}),
+      details: { parentCommunityChatId: linkedParentChatId }
+    });
+  } else {
+    communityUnlinkSettled = true;
+    steps.push({ name: 'unlinkCommunity', status: 'skipped', message: 'Group is not linked to a parent community.' });
+  }
+
   let chatDeleted = false;
   let chatDeleteFailed: string | undefined;
   let chatDeleteSkippedReason: string | undefined;
-  try {
-    chatDeleted = await input.transport.deleteChat(input.chatId);
-  } catch (error) {
-    if (isUnsupportedTransportMethodError(error, 'deleteChat')) {
-      chatDeleteSkippedReason = errorMessage(error);
-    } else {
-      chatDeleteFailed = errorMessage(error);
+  if (!leaveAcknowledged || !communityUnlinkSettled) {
+    chatDeleteSkippedReason = !leaveAcknowledged
+      ? (leaveFailed
+        ? 'Bot did not leave, so local chat deletion was not attempted.'
+        : memberClearance.blockedReason)
+      : 'Community unlink did not succeed, so local chat deletion was not attempted.';
+    steps.push({
+      name: 'deleteChat',
+      status: 'skipped',
+      message: chatDeleteSkippedReason
+    });
+  } else {
+    try {
+      chatDeleted = await input.transport.deleteChat(input.chatId);
+    } catch (error) {
+      if (isUnsupportedTransportMethodError(error, 'deleteChat')) {
+        chatDeleteSkippedReason = errorMessage(error);
+      } else {
+        chatDeleteFailed = errorMessage(error);
+      }
     }
+    steps.push({
+      name: 'deleteChat',
+      status: chatDeleted ? 'succeeded' : chatDeleteSkippedReason ? 'skipped' : 'failed',
+      ...(chatDeleteSkippedReason || chatDeleteFailed ? { message: chatDeleteSkippedReason ?? chatDeleteFailed } : {})
+    });
   }
-  steps.push({
-    name: 'deleteChat',
-    status: chatDeleted ? 'succeeded' : chatDeleteSkippedReason ? 'skipped' : 'failed',
-    ...(chatDeleteSkippedReason || chatDeleteFailed ? { message: chatDeleteSkippedReason ?? chatDeleteFailed } : {})
-  });
   const result: DismantleManagedGroupResult = {
     chatId: input.chatId,
     alreadyAbsent: false,
@@ -218,6 +252,9 @@ export async function dismantleManagedGroup(input: {
   };
   await verifyWhatsAppAbsence(input.transport, result);
   return result;
+  } finally {
+    releaseJoinRefusal();
+  }
 }
 
 export class GroupDismantlePreflightError extends Error {
@@ -601,6 +638,307 @@ function appendManagementCleanupFailure(result: DismantleManagedGroupResult, mes
     name: 'managementCleanup',
     status: 'failed',
     message
+  });
+}
+
+async function lockJoinsBeforeMemberRemoval(input: {
+  transport: TransportAdapter;
+  chatId: string;
+  steps: DismantleManagedGroupStep[];
+}): Promise<{ ok: true } | { ok: false; blockedReason: string }> {
+  try {
+    await input.transport.setGroupMembershipApprovalMode(input.chatId, true);
+  } catch (error) {
+    const message = errorMessage(error);
+    input.steps.push({ name: 'lockJoins', status: 'failed', message });
+    return {
+      ok: false,
+      blockedReason: 'Join approval could not be turned on, so members were not removed.'
+    };
+  }
+
+  const listRequests = input.transport.getGroupMembershipRequests?.bind(input.transport);
+  if (!listRequests) {
+    const blockedReason = 'Pending join requests could not be listed, so members were not removed.';
+    input.steps.push({ name: 'lockJoins', status: 'failed', message: blockedReason });
+    return { ok: false, blockedReason };
+  }
+
+  let requests: Array<{ wid: string }>;
+  try {
+    requests = await listRequests(input.chatId);
+  } catch (error) {
+    const message = errorMessage(error);
+    input.steps.push({ name: 'lockJoins', status: 'failed', message });
+    return {
+      ok: false,
+      blockedReason: 'Pending join requests could not be read, so members were not removed.'
+    };
+  }
+
+  const refusedRequestWids: string[] = [];
+  for (const request of requests) {
+    const wid = request.wid.trim();
+    if (!wid) {
+      continue;
+    }
+    try {
+      await input.transport.rejectMembershipRequest(input.chatId, wid);
+      refusedRequestWids.push(wid);
+    } catch (error) {
+      const message = errorMessage(error);
+      input.steps.push({
+        name: 'lockJoins',
+        status: 'failed',
+        message,
+        details: { membershipApprovalMode: true, refusedRequestWids }
+      });
+      return {
+        ok: false,
+        blockedReason: 'A pending join request could not be refused, so members were not removed.'
+      };
+    }
+  }
+
+  input.steps.push({
+    name: 'lockJoins',
+    status: 'succeeded',
+    message: 'Admins must approve new members, and the group administration assistant refuses everyone until dismantle finishes.',
+    details: { membershipApprovalMode: true, refusedRequestCount: refusedRequestWids.length }
+  });
+  return { ok: true };
+}
+
+interface MemberClearance {
+  removedParticipantWids: string[];
+  failedParticipantRemovals: Array<{ wid: string; message: string }>;
+  participantFetchFailed?: string;
+  participantRemovalSkippedReason?: string;
+  botIsLastMember: boolean;
+  blockedReason: string;
+}
+
+async function clearMembersUntilBotIsLast(input: {
+  transport: TransportAdapter;
+  identityAddresses: DismantleIdentityAddressResolver;
+  chatId: string;
+  capabilities: GroupCapabilities | null;
+  botIdentityId: string | null;
+  steps: DismantleManagedGroupStep[];
+}): Promise<MemberClearance> {
+  const removedParticipantWids: string[] = [];
+  const failedParticipantRemovals: Array<{ wid: string; message: string }> = [];
+  const base = { removedParticipantWids, failedParticipantRemovals };
+
+  if (!input.botIdentityId) {
+    const participantRemovalSkippedReason = 'Bot identity could not be resolved.';
+    input.steps.push({ name: 'removeParticipants', status: 'skipped', message: participantRemovalSkippedReason });
+    return {
+      ...base,
+      participantRemovalSkippedReason,
+      botIsLastMember: false,
+      blockedReason: 'Bot identity could not be resolved, so later dismantle steps were not attempted.'
+    };
+  }
+
+  const loaded = await readDismantleParticipants(input.transport, input.chatId);
+  if (loaded.failed) {
+    input.steps.push({ name: 'fetchParticipants', status: 'failed', message: loaded.failed });
+    input.steps.push({ name: 'removeParticipants', status: 'skipped', message: 'Participant fetch failed.' });
+    return {
+      ...base,
+      participantFetchFailed: loaded.failed,
+      botIsLastMember: false,
+      blockedReason: 'Participant list could not be read, so later dismantle steps were not attempted.'
+    };
+  }
+  input.steps.push({
+    name: 'fetchParticipants',
+    status: 'succeeded',
+    details: { count: loaded.participants.length }
+  });
+
+  const canRemove = canRemoveParticipants(input.capabilities);
+  for (const participant of loaded.participants) {
+    const classified = await classifyDismantleParticipant(
+      input.identityAddresses,
+      participant.wid ?? '',
+      input.botIdentityId
+    );
+    if (classified.kind === 'bot') {
+      continue;
+    }
+    if (classified.kind === 'unresolved') {
+      failedParticipantRemovals.push({ wid: classified.wid, message: classified.message });
+      continue;
+    }
+    if (!canRemove) {
+      failedParticipantRemovals.push({ wid: classified.wid, message: 'Bot cannot remove group members.' });
+      continue;
+    }
+    try {
+      await input.transport.removeParticipant(input.chatId, classified.wid);
+      removedParticipantWids.push(classified.wid);
+    } catch (error) {
+      failedParticipantRemovals.push({ wid: classified.wid, message: errorMessage(error) });
+    }
+  }
+
+  if (failedParticipantRemovals.length > 0) {
+    pushParticipantRemovalStep(input.steps, removedParticipantWids.length, failedParticipantRemovals.length, 'failed');
+    return {
+      ...base,
+      botIsLastMember: false,
+      blockedReason: 'Participant removal did not finish, so the bot was not left alone on the group.'
+    };
+  }
+
+  const confirmed = await readDismantleParticipants(input.transport, input.chatId);
+  if (confirmed.failed) {
+    input.steps.push({
+      name: 'fetchParticipants',
+      status: 'failed',
+      message: confirmed.failed,
+      details: { purpose: 'confirmBotIsLastMember' }
+    });
+    pushParticipantRemovalStep(input.steps, removedParticipantWids.length, 0, 'failed');
+    return {
+      ...base,
+      participantFetchFailed: confirmed.failed,
+      botIsLastMember: false,
+      blockedReason: 'Participant list could not be read, so later dismantle steps were not attempted.'
+    };
+  }
+
+  let sawBot = false;
+  for (const participant of confirmed.participants) {
+    const classified = await classifyDismantleParticipant(
+      input.identityAddresses,
+      participant.wid ?? '',
+      input.botIdentityId
+    );
+    if (classified.kind === 'bot') {
+      sawBot = true;
+      continue;
+    }
+    failedParticipantRemovals.push(classified.kind === 'unresolved'
+      ? { wid: classified.wid, message: classified.message }
+      : { wid: classified.wid, message: 'Participant remained after removal.' });
+  }
+
+  if (failedParticipantRemovals.length > 0) {
+    pushParticipantRemovalStep(input.steps, removedParticipantWids.length, failedParticipantRemovals.length, 'remained');
+    input.steps.push({
+      name: 'fetchParticipants',
+      status: 'failed',
+      message: 'Another member is still on the group.',
+      details: { purpose: 'confirmBotIsLastMember', count: confirmed.participants.length }
+    });
+    return {
+      ...base,
+      botIsLastMember: false,
+      blockedReason: 'Another member is still on the group, so leave, community unlink, and local deletion were not attempted.'
+    };
+  }
+
+  const botAlreadyGone = input.capabilities?.botIsMember === false;
+  if (!sawBot && !(botAlreadyGone && confirmed.participants.length === 0)) {
+    pushParticipantRemovalStep(input.steps, removedParticipantWids.length, 0, 'failed');
+    input.steps.push({
+      name: 'fetchParticipants',
+      status: 'failed',
+      message: 'Bot was not observed as the last remaining member.',
+      details: { purpose: 'confirmBotIsLastMember', count: confirmed.participants.length }
+    });
+    return {
+      ...base,
+      botIsLastMember: false,
+      blockedReason: 'Bot was not observed as the last remaining member, so later dismantle steps were not attempted.'
+    };
+  }
+
+  pushParticipantRemovalStep(input.steps, removedParticipantWids.length, 0, 'failed');
+  input.steps.push({
+    name: 'fetchParticipants',
+    status: 'succeeded',
+    details: { purpose: 'confirmBotIsLastMember', count: confirmed.participants.length }
+  });
+  return {
+    ...base,
+    botIsLastMember: true,
+    blockedReason: 'Bot is the sole remaining member.'
+  };
+}
+
+async function communityLinkCleared(
+  transport: Pick<TransportAdapter, 'getGroupMetadataSnapshot'>,
+  chatId: string,
+  parentChatId: string
+): Promise<boolean> {
+  try {
+    const metadata = await transport.getGroupMetadataSnapshot(chatId);
+    const linkedParent = metadata.linkedParent && metadata.linkedParent !== chatId
+      ? metadata.linkedParent
+      : undefined;
+    return linkedParent !== parentChatId;
+  } catch (error) {
+    return isTransportGroupNotFoundError(error);
+  }
+}
+
+async function readDismantleParticipants(
+  transport: Pick<TransportAdapter, 'getGroupParticipants'>,
+  chatId: string
+): Promise<{ participants: GroupParticipant[]; failed?: string }> {
+  try {
+    return { participants: await transport.getGroupParticipants(chatId) };
+  } catch (error) {
+    return { participants: [], failed: errorMessage(error) };
+  }
+}
+
+async function classifyDismantleParticipant(
+  identityAddresses: DismantleIdentityAddressResolver,
+  participantWid: string,
+  botIdentityId: string
+): Promise<
+  | { kind: 'bot' }
+  | { kind: 'other'; wid: string }
+  | { kind: 'unresolved'; wid: string; message: string }
+> {
+  const wid = participantWid.trim();
+  if (!wid) {
+    return { kind: 'unresolved', wid: '', message: 'Participant wid is missing.' };
+  }
+  try {
+    const identityId = (await identityAddresses.resolveStableIdentity(wid)).identityId;
+    return identityId === botIdentityId ? { kind: 'bot' } : { kind: 'other', wid };
+  } catch (error) {
+    return {
+      kind: 'unresolved',
+      wid,
+      message: `Authoritative identity resolution failed: ${errorMessage(error)}`
+    };
+  }
+}
+
+function pushParticipantRemovalStep(
+  steps: DismantleManagedGroupStep[],
+  removedCount: number,
+  failedCount: number,
+  failureKind: 'failed' | 'remained'
+): void {
+  steps.push({
+    name: 'removeParticipants',
+    status: participantRemovalStatus(removedCount, failedCount),
+    details: { removedCount, failedCount },
+    ...(failedCount
+      ? {
+          message: failureKind === 'remained'
+            ? `${failedCount} participant(s) remained after removal.`
+            : `${failedCount} participant removal(s) failed.`
+        }
+      : {})
   });
 }
 

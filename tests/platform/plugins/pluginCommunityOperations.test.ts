@@ -2976,6 +2976,10 @@ describe('PluginCommunityOperations', () => {
 
   it('archives recent chat history before deleting a group for all members', async () => {
     const calls: string[] = [];
+    let roster = [
+      { wid: 'bot@c.us', isAdmin: true, isSuperAdmin: false },
+      { wid: 'alice@c.us', isAdmin: false, isSuperAdmin: false }
+    ];
     const archiveReplay = {
       chatId: 'event-group@g.us',
       fetched: 2,
@@ -2999,6 +3003,7 @@ describe('PluginCommunityOperations', () => {
         })
       } as never,
       transport: {
+        ...joinLockMethods(calls),
         getKnownGroups: vi.fn(async () => {
           calls.push('knownGroups');
           return [];
@@ -3007,17 +3012,15 @@ describe('PluginCommunityOperations', () => {
         getGroupCapabilities: vi.fn(async () => capabilities()),
         getGroupParticipants: vi.fn(async () => {
           calls.push('participants');
-          return [
-            { wid: 'bot@c.us', isAdmin: true, isSuperAdmin: false },
-            { wid: 'alice@c.us', isAdmin: false, isSuperAdmin: false }
-          ];
+          return roster.map((participant) => ({ ...participant }));
         }),
         getGroupMetadataSnapshot: vi.fn(async () => {
           calls.push('metadata');
           return { chatId: 'event-group@g.us', metadataKeys: [], source: 'not-found' };
         }),
-        removeParticipant: vi.fn(async () => {
+        removeParticipant: vi.fn(async (_chatId: string, wid: string) => {
           calls.push('remove');
+          roster = roster.filter((participant) => participant.wid !== wid);
         }),
         unlinkCommunityGroup: vi.fn(async () => {
           calls.push('unlink');
@@ -3055,8 +3058,10 @@ describe('PluginCommunityOperations', () => {
     expect(calls).toEqual([
       'metadata',
       'archive',
+      'approval',
       'participants',
       'remove',
+      'participants',
       'leave',
       'deleteChat',
       'knownGroups',
@@ -3079,6 +3084,7 @@ describe('PluginCommunityOperations', () => {
         markLeft
       } as never,
       transport: {
+        ...joinLockMethods(),
         getKnownGroups: vi.fn(async () => [{ chatId: 'event-group@g.us', displayName: 'Event Group' }]),
         getCurrentBotWid: vi.fn(async () => 'bot@c.us'),
         getGroupCapabilities: vi.fn(async () => capabilities()),
@@ -3117,8 +3123,12 @@ describe('PluginCommunityOperations', () => {
     expect(markLeft).not.toHaveBeenCalled();
   });
 
-  it('unlinks a community child group after participant removals and before leaving', async () => {
+  it('leaves a community child after the bot is last, then unlinks it, then deletes the local chat', async () => {
     const calls: string[] = [];
+    let roster = [
+      { wid: 'bot@c.us', isAdmin: true, isSuperAdmin: false },
+      { wid: 'alice@c.us', isAdmin: false, isSuperAdmin: false }
+    ];
     const ops = createPluginCommunityOperations({
       db: {} as never,
       whatsAppAccountId: 'profile-1',
@@ -3134,6 +3144,7 @@ describe('PluginCommunityOperations', () => {
         })
       } as never,
       transport: {
+        ...joinLockMethods(calls),
         getKnownGroups: vi.fn(async () => {
           calls.push('knownGroups');
           return [];
@@ -3146,13 +3157,11 @@ describe('PluginCommunityOperations', () => {
         }),
         getGroupParticipants: vi.fn(async () => {
           calls.push('participants');
-          return [
-            { wid: 'bot@c.us', isAdmin: true, isSuperAdmin: false },
-            { wid: 'alice@c.us', isAdmin: false, isSuperAdmin: false }
-          ];
+          return roster.map((participant) => ({ ...participant }));
         }),
-        removeParticipant: vi.fn(async () => {
+        removeParticipant: vi.fn(async (_chatId: string, wid: string) => {
           calls.push('remove');
+          roster = roster.filter((participant) => participant.wid !== wid);
         }),
         unlinkCommunityGroup: vi.fn(async () => {
           calls.push('unlink');
@@ -3202,10 +3211,12 @@ describe('PluginCommunityOperations', () => {
     expect(calls).toEqual([
       'metadata',
       'archive',
+      'approval',
       'participants',
       'remove',
-      'unlink',
+      'participants',
       'leave',
+      'unlink',
       'deleteChat',
       'knownGroups',
       'knownGroups',
@@ -3254,8 +3265,9 @@ describe('PluginCommunityOperations', () => {
     expect(leaveGroup).not.toHaveBeenCalled();
   });
 
-  it('reports participant removal failures while continuing the dismantle flow', async () => {
+  it('stops before leave, unlink, and local deletion when participant removal fails', async () => {
     const leaveGroup = vi.fn();
+    const unlinkCommunityGroup = vi.fn();
     const deleteChat = vi.fn(async () => true);
     const markLeft = vi.fn(async () => 1);
     const ops = createPluginCommunityOperations({
@@ -3270,7 +3282,8 @@ describe('PluginCommunityOperations', () => {
         markLeft
       } as never,
       transport: {
-        getKnownGroups: vi.fn(async () => []),
+        ...joinLockMethods(),
+        getKnownGroups: vi.fn(async () => [{ chatId: 'event-group@g.us', displayName: 'Event Group' }]),
         getCurrentBotWid: vi.fn(async () => 'bot@c.us'),
         getGroupCapabilities: vi.fn(async () => capabilities()),
         getGroupMetadataSnapshot: vi.fn(async () => ({
@@ -3289,7 +3302,7 @@ describe('PluginCommunityOperations', () => {
             throw new Error('cannot remove bob');
           }
         }),
-        unlinkCommunityGroup: vi.fn(),
+        unlinkCommunityGroup,
         leaveGroup,
         deleteChat
       } as never,
@@ -3311,22 +3324,27 @@ describe('PluginCommunityOperations', () => {
     })).resolves.toMatchObject({
       removedWids: ['alice@c.us'],
       failedRemovals: [{ wid: 'bob@c.us', reason: 'cannot remove bob' }],
-      communityUnlinked: true,
-      left: true,
-      chatDeleted: true,
-      managementMarkedLeft: true,
+      communityUnlinked: false,
+      left: false,
+      chatDeleted: false,
+      managementMarkedLeft: false,
       steps: expect.arrayContaining([
         expect.objectContaining({ name: 'removeParticipants', status: 'partial' }),
-        expect.objectContaining({ name: 'managementCleanup', status: 'succeeded' })
+        expect.objectContaining({ name: 'leaveGroup', status: 'skipped' }),
+        expect.objectContaining({ name: 'deleteChat', status: 'skipped' })
       ])
     });
-    expect(leaveGroup).toHaveBeenCalledWith('event-group@g.us');
-    expect(deleteChat).toHaveBeenCalledWith('event-group@g.us');
-    expect(markLeft).toHaveBeenCalledWith('event-group@g.us');
+    expect(unlinkCommunityGroup).not.toHaveBeenCalled();
+    expect(leaveGroup).not.toHaveBeenCalled();
+    expect(deleteChat).not.toHaveBeenCalled();
+    expect(markLeft).not.toHaveBeenCalled();
   });
 
-  it('reports community unlink failure while continuing the dismantle flow', async () => {
+  it('does not delete the local chat when community unlink fails after the bot leaves', async () => {
     const leaveGroup = vi.fn();
+    const unlinkCommunityGroup = vi.fn(async () => {
+      throw new Error('unlink rejected');
+    });
     const deleteChat = vi.fn(async () => true);
     const markLeft = vi.fn(async () => 1);
     const ops = createPluginCommunityOperations({
@@ -3341,6 +3359,7 @@ describe('PluginCommunityOperations', () => {
         markLeft
       } as never,
       transport: {
+        ...joinLockMethods(),
         getKnownGroups: vi.fn(async () => []),
         getCurrentBotWid: vi.fn(async () => 'bot@c.us'),
         getGroupCapabilities: vi.fn(async () => capabilities()),
@@ -3354,9 +3373,7 @@ describe('PluginCommunityOperations', () => {
           { wid: 'bot@c.us', isAdmin: true, isSuperAdmin: false }
         ]),
         removeParticipant: vi.fn(),
-        unlinkCommunityGroup: vi.fn(async () => {
-          throw new Error('unlink rejected');
-        }),
+        unlinkCommunityGroup,
         leaveGroup,
         deleteChat
       } as never,
@@ -3380,7 +3397,7 @@ describe('PluginCommunityOperations', () => {
       communityUnlinked: false,
       communityUnlinkFailed: 'unlink rejected',
       left: true,
-      chatDeleted: true,
+      chatDeleted: false,
       managementMarkedLeft: true,
       steps: expect.arrayContaining([
         expect.objectContaining({ name: 'unlinkCommunity', status: 'failed', message: 'unlink rejected' }),
@@ -3388,10 +3405,21 @@ describe('PluginCommunityOperations', () => {
       ])
     });
     expect(leaveGroup).toHaveBeenCalledWith('event-group@g.us');
-    expect(deleteChat).toHaveBeenCalledWith('event-group@g.us');
+    expect(deleteChat).not.toHaveBeenCalled();
     expect(markLeft).toHaveBeenCalledWith('event-group@g.us');
+    expect(leaveGroup.mock.invocationCallOrder[0]).toBeLessThan(unlinkCommunityGroup.mock.invocationCallOrder[0]!);
   });
 });
+
+function joinLockMethods(calls?: string[]) {
+  return {
+    setGroupMembershipApprovalMode: vi.fn(async () => {
+      calls?.push('approval');
+    }),
+    getGroupMembershipRequests: vi.fn(async () => []),
+    rejectMembershipRequest: vi.fn(async () => undefined)
+  };
+}
 
 function capabilities() {
   return {
