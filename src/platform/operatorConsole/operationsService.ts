@@ -1625,7 +1625,7 @@ export class OperatorConsoleOperationsService {
       select: { configJson: true, scope: { select: { whatsAppAccountId: true } } }
     });
     if (!instance || instance.scope.whatsAppAccountId !== context.whatsAppAccountId) {
-      throw httpError(404, 'NL Assistant is not configured in the selected scope.');
+      throw httpError(404, 'AI Assistant is not configured in the selected scope.');
     }
     const updated = withAssistantAcknowledgement(instance.configJson, input.text, input.delaySeconds);
     const actorIdentityId = await this.ensureOperatorConsoleMachineActorIdentityId();

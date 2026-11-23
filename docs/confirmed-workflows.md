@@ -1,6 +1,6 @@
 # Confirmed assistant tasks and poll consequences
 
-The NL assistant prepares a concrete interpretation of an action request before executing it. Only the requester can confirm that proposal. The legacy `requireConfirmation` setting cannot disable this gate. Read tools remain immediate; the command eligibility rules still exclude permission escalation, ownership changes, plugin management and other protected commands.
+The AI Assistant prepares a concrete interpretation of an action request before executing it. Only the requester can confirm that proposal. The legacy `requireConfirmation` setting cannot disable this gate. Read tools remain immediate; the command eligibility rules still exclude permission escalation, ownership changes, plugin management and other protected commands.
 
 After confirmation, the assistant executes the saved steps and advances the FlowEngine sessions and prompts owned by that task. It uses the actual menu choices, input validation, optimistic revisions and completion handlers. Ordinary manual sessions are never eligible for assistant continuation. An input that differs from the approved specification requires a revised proposal. Async business operations expose completion receipts so a queued publication is reported as pending.
 
