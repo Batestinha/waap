@@ -1548,18 +1548,24 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .message-pagination-all { display: none; }
     .media-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
     .media-item { background: var(--incoming); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
-    .media-grid-preview { margin: 0 0 12px; aspect-ratio: 16 / 10; background: #0d1512; border-radius: 6px; overflow: hidden; }
-    .media-grid-preview img, .media-grid-preview video { display: block; width: 100%; height: 100%; object-fit: contain; }
+    .archive-visual { position: relative; display: inline-block; max-width: min(100%, 330px); margin: 0 0 8px; background: transparent; line-height: 0; vertical-align: top; }
+    .archive-visual img, .archive-visual video { display: block; width: auto; height: auto; max-width: 100%; max-height: 360px; background: transparent; border-radius: 6px; }
+    .archive-kind-badge { position: absolute; left: 6px; bottom: 6px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; background: rgba(13, 21, 18, .72); color: #fff; pointer-events: none; }
+    .archive-kind-badge svg { display: block; width: 14px; height: 14px; }
+    .archive-sticker { display: inline-block; margin: 0; background: transparent; line-height: 0; vertical-align: top; }
+    .archive-sticker img { display: block; width: 160px; height: auto; max-width: 100%; background: transparent; }
+    #archive-enlarge { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 24px; background: rgba(7, 16, 13, .82); }
+    #archive-enlarge img { max-width: 92vw; max-height: 92vh; width: auto; height: auto; background: transparent; }
+    #archive-enlarge button { position: absolute; top: 12px; right: 12px; min-height: 32px; padding: 6px 10px; border: 0; border-radius: 999px; background: #e7f0eb; color: #10211b; cursor: pointer; }
     .media-grid-unavailable { display: grid; place-items: center; min-height: 90px; margin-bottom: 12px; border: 1px dashed var(--line); border-radius: 6px; color: var(--muted); font-size: 12px; }
     .media-preview { margin: 8px 0 0; }
-    .media-preview img, .media-preview video { display: block; max-width: 100%; max-height: 70vh; border-radius: 6px; background: #0d1512; }
     .media-preview audio { display: block; width: 100%; }
     .media-preview figcaption { margin-top: 6px; color: var(--muted); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
     .media-conversation-link { color: #87d7b4; cursor: pointer; }
     button.media-conversation-link, .media-download-link { appearance: none; margin: 0; padding: 0; border: 0; background: transparent; color: #87d7b4; font: inherit; text-decoration: underline; cursor: pointer; }
     .media-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 5px; }
     a { color: #87d7b4; }
-    @media (max-width: 680px) { main { padding-inline: 10px; } header { margin-inline: -10px; padding-inline: 14px; } .message { max-width: 88%; } }
+    @media (max-width: 680px) { main { padding-inline: 10px; } header { margin-inline: -10px; padding-inline: 14px; } .message { max-width: 88%; } .archive-sticker img { width: 128px; } }
     @media print {
       header { position: static; }
       .tabs, .archive-view-state, .archive-order-controls, .message-pagination, .message-pagination-all { display: none !important; }
@@ -1902,7 +1908,7 @@ function renderHtmlMessageBody(
     if (claimed.has(media.id)) {
       continue;
     }
-    blocks.push(renderHtmlMedia(media, embeddedMedia.get(media.id), linkedMediaUrlForId, locale));
+    blocks.push(renderHtmlMedia(media, embeddedMedia.get(media.id), linkedMediaUrlForId, locale, message.type));
   }
   return blocks.join('\n');
 }
@@ -2183,7 +2189,7 @@ function renderObjectViewValueHtml(
       return `<section class="object-card">
         <div class="object-title">Group invite${view.groupName ? ` · ${escapeHtml(view.groupName)}` : ''}</div>
         ${view.caption ? `<div>${escapeHtml(view.caption)}</div>` : ''}
-        ${images === 'defer' && view.thumbnailMediaId ? renderDeferredMedia(cardMedia(view.thumbnailMediaId, 'image/jpeg'), 'image/jpeg', view.groupName ?? 'Group invite') : ''}
+        ${images === 'defer' && view.thumbnailMediaId ? renderDeferredMedia(cardMedia(view.thumbnailMediaId, 'image/jpeg'), 'image/jpeg', view.groupName ?? 'Group invite', 'visual') : ''}
       </section>`;
     case 'call_log':
       return `<section class="object-card"><div class="object-title">${escapeHtml(view.callType === 'video' ? 'Video call' : 'Voice call')}</div><div class="meta">${escapeHtml([view.outcome, view.durationSeconds ? `${view.durationSeconds}s` : undefined].filter(Boolean).join(' · '))}</div></section>`;
@@ -2196,7 +2202,7 @@ function renderObjectViewValueHtml(
         <div class="object-title">Order${view.title ? ` · ${escapeHtml(view.title)}` : ''}</div>
         ${view.message ? `<div>${escapeHtml(view.message)}</div>` : ''}
         <div class="meta">${escapeHtml([view.itemCount !== undefined ? `${view.itemCount} items` : undefined, view.status, view.price].filter(Boolean).join(' · '))}</div>
-        ${images === 'defer' && view.thumbnailMediaId ? renderDeferredMedia(cardMedia(view.thumbnailMediaId, 'image/jpeg'), 'image/jpeg', view.title ?? 'Order') : ''}
+        ${images === 'defer' && view.thumbnailMediaId ? renderDeferredMedia(cardMedia(view.thumbnailMediaId, 'image/jpeg'), 'image/jpeg', view.title ?? 'Order', 'visual') : ''}
       </section>`;
     case 'unsupported':
       return `<section class="object-card"><div class="object-title">Unsupported WhatsApp object</div><div class="meta">${escapeHtml(view.detectedType)}</div></section>`;
@@ -2213,13 +2219,13 @@ function renderStickerPackHtml(
         const label = sticker.emoji ?? view.name ?? 'Sticker';
         const badge = sticker.lottie ? 'Lottie' : sticker.animated ? 'Animated' : '';
         const image = sticker.mediaId
-          ? renderDeferredMedia(cardMedia(sticker.mediaId, 'image/webp'), 'image/webp', label)
+          ? renderDeferredMedia(cardMedia(sticker.mediaId, 'image/webp'), 'image/webp', label, 'pack')
           : `<div class="meta">${escapeHtml(label)}</div>`;
         return `<figure>${image}${badge ? `<span class="sticker-badge">${escapeHtml(badge)}</span>` : ''}</figure>`;
       }).join('')
     : '';
   const thumbnail = images === 'defer' && view.thumbnailMediaId
-    ? renderDeferredMedia(cardMedia(view.thumbnailMediaId, 'image/jpeg'), 'image/jpeg', view.name ?? 'Sticker pack')
+    ? renderDeferredMedia(cardMedia(view.thumbnailMediaId, 'image/jpeg'), 'image/jpeg', view.name ?? 'Sticker pack', 'visual')
     : '';
   return `<section class="object-card">
     <div class="object-title">Sticker pack${view.name ? ` · ${escapeHtml(view.name)}` : ''}</div>
@@ -2363,19 +2369,47 @@ function sentenceCase(value: string): string {
     : value;
 }
 
+type ArchiveMediaFrame = 'visual' | 'sticker' | 'pack';
+type ArchiveMediaBadge = 'image' | 'video' | 'document-image' | 'document-video';
+
+function archiveMediaFrame(messageType: string | undefined): ArchiveMediaFrame {
+  return messageType === 'sticker' ? 'sticker' : 'visual';
+}
+
+function archiveMediaBadge(messageType: string | undefined, mime: string): ArchiveMediaBadge | undefined {
+  if (messageType === 'sticker') return undefined;
+  if (mime.startsWith('image/')) return messageType === 'document' ? 'document-image' : 'image';
+  if (mime.startsWith('video/')) return messageType === 'document' ? 'document-video' : 'video';
+  return undefined;
+}
+
+function archiveKindBadge(kind: ArchiveMediaBadge | undefined): string {
+  if (!kind) return '';
+  const picture = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 5h14a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1 2v8.2l3.2-3.2 2.3 2.3 3-3.6L18 15.2V7H6zm3.2 1.6a1.4 1.4 0 1 0 0 2.8 1.4 1.4 0 0 0 0-2.8z"/></svg>';
+  const play = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M9 7.5v9l8-4.5-8-4.5z"/></svg>';
+  const page = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M7 3h7l5 5v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm6 1.5V9h4.5L13 4.5zM8 12h8v1.4H8V12zm0 3h8v1.4H8V15z"/></svg>';
+  const pagePlay = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 3h6l4 4v6.1A6 6 0 0 0 11 21H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm5 1.5V8h3.5L11 4.5z"/><path fill="currentColor" d="M16 13.2a4.2 4.2 0 1 1 0 8.4 4.2 4.2 0 0 1 0-8.4zm-1.1 2.2v3.9l3.3-1.95-3.3-1.95z"/></svg>';
+  const glyph = kind === 'video' ? play : kind === 'document-image' ? page : kind === 'document-video' ? pagePlay : picture;
+  const title = kind === 'video' ? 'Video' : kind === 'document-image' ? 'Document image' : kind === 'document-video' ? 'Document video' : 'Image';
+  return `<span class="archive-kind-badge" data-archive-badge="${kind}" title="${title}">${glyph}</span>`;
+}
+
 function renderHtmlMedia(
   media: ChatArchiveMediaSummary,
   embedded: EmbeddedArchiveMedia | undefined,
   linkedMediaUrlForId: ((mediaId: string) => string) | undefined,
-  locale?: 'en' | 'pt-PT'
+  locale?: 'en' | 'pt-PT',
+  messageType?: string
 ): string {
   const label = mediaDisplayName(media);
   const source = embedded?.dataUrl ?? (media.hasBinary ? linkedMediaUrlForId?.(media.id) : undefined);
   const mimeType = normalizedArchiveMediaMimeType(embedded?.mimeType ?? media.mimeType);
   const anchorId = archiveMediaAnchorId(media.id);
+  const frame = archiveMediaFrame(messageType);
+  const badge = archiveMediaBadge(messageType, mimeType);
   if (source?.startsWith('archive-deferred:')) {
     if (isSafeInlineArchiveMediaMimeType(mimeType)) {
-      return `<div id="${escapeHtml(anchorId)}">${renderDeferredMedia(media, mimeType, label)}</div>`;
+      return `<div id="${escapeHtml(anchorId)}">${renderDeferredMedia(media, mimeType, label, frame, badge)}</div>`;
     }
     const text = archiveCopy[locale === 'pt-PT' ? 'pt' : 'en'];
     return `<div class="meta" id="${escapeHtml(anchorId)}"><div>${escapeHtml(label)}</div>
@@ -2388,12 +2422,14 @@ function renderHtmlMedia(
     return `<div class="meta" id="${escapeHtml(anchorId)}">${escapeHtml(label)}<div>${escapeHtml(availability)}</div></div>`;
   }
   if (isSafeInlineArchiveMediaMimeType(mimeType) && mimeType.startsWith('image/')) {
-    return `<figure class="media-preview" id="${escapeHtml(anchorId)}">
-      <img loading="lazy" decoding="async" src="${escapeHtml(source)}" alt="${escapeHtml(label)}">
+    const enlarge = frame === 'sticker' ? '' : ' data-archive-enlarge="image"';
+    const figure = frame === 'sticker' ? 'archive-sticker' : 'archive-visual';
+    return `<figure class="${figure}" id="${escapeHtml(anchorId)}">${frame === 'sticker' ? '' : archiveKindBadge(badge)}
+      <img${enlarge} loading="lazy" decoding="async" src="${escapeHtml(source)}" alt="${escapeHtml(label)}">
     </figure>`;
   }
   if (isSafeInlineArchiveMediaMimeType(mimeType) && mimeType.startsWith('video/')) {
-    return `<figure class="media-preview" id="${escapeHtml(anchorId)}">
+    return `<figure class="archive-visual" id="${escapeHtml(anchorId)}">${archiveKindBadge(badge)}
       <video controls preload="none" src="${escapeHtml(source)}"></video>
     </figure>`;
   }
@@ -2438,15 +2474,19 @@ function renderHtmlMediaItem(
   const label = escapeHtml(mediaDisplayName(entry.media));
   // Reuse the message's asset URL at runtime instead of embedding every binary twice.
   const deferred = linkedMediaUrlForId?.(entry.media.id).startsWith('archive-deferred:') === true;
+  const frame = archiveMediaFrame(entry.message.type);
+  const badge = archiveMediaBadge(entry.message.type, mime);
   const preview = deferred && entry.media.hasBinary
     ? isSafeInlineArchiveMediaMimeType(mime)
-      ? renderDeferredMedia(entry.media, mime, mediaDisplayName(entry.media))
+      ? renderDeferredMedia(entry.media, mime, mediaDisplayName(entry.media), frame, badge)
       : `<div class="media-grid-unavailable">${label}</div>`
     : hasSource && isSafeInlineArchiveMediaMimeType(mime)
     ? mime.startsWith('image/')
-      ? `<figure class="media-grid-preview"><img data-archive-preview-for="${anchor}" loading="lazy" decoding="async" alt="${label}"></figure>`
+      ? frame === 'sticker'
+        ? `<figure class="archive-sticker"><img data-archive-preview-for="${anchor}" loading="lazy" decoding="async" alt="${label}"></figure>`
+        : `<figure class="archive-visual">${archiveKindBadge(badge)}<img data-archive-enlarge="image" data-archive-preview-for="${anchor}" loading="lazy" decoding="async" alt="${label}"></figure>`
       : mime.startsWith('video/')
-        ? `<figure class="media-grid-preview"><video data-archive-preview-for="${anchor}" controls preload="none" aria-label="${label}"></video></figure>`
+        ? `<figure class="archive-visual">${archiveKindBadge(badge)}<video data-archive-preview-for="${anchor}" controls preload="none" aria-label="${label}"></video></figure>`
         : mime.startsWith('audio/')
           ? `<audio data-archive-preview-for="${anchor}" controls preload="none" aria-label="${label}"></audio>`
           : ''
@@ -2466,12 +2506,26 @@ function renderHtmlMediaItem(
   </article>`;
 }
 
-function renderDeferredMedia(media: ChatArchiveMediaSummary, mime: string, label: string): string {
+function renderDeferredMedia(
+  media: ChatArchiveMediaSummary,
+  mime: string,
+  label: string,
+  frame: ArchiveMediaFrame = 'visual',
+  badge?: ArchiveMediaBadge
+): string {
   if (!isSafeInlineArchiveMediaMimeType(mime)) return '';
   const attributes = `data-archive-media-id="${escapeHtml(media.id)}" data-archive-media-type="${escapeHtml(mime)}"`;
-  if (mime.startsWith('image/')) return `<figure class="media-grid-preview"><img ${attributes} loading="lazy" decoding="async" alt="${escapeHtml(label)}"></figure>`;
+  const escapedLabel = escapeHtml(label);
+  if (mime.startsWith('image/')) {
+    if (frame === 'pack') return `<img ${attributes} loading="lazy" decoding="async" alt="${escapedLabel}">`;
+    if (frame === 'sticker') return `<figure class="archive-sticker"><img ${attributes} loading="lazy" decoding="async" alt="${escapedLabel}"></figure>`;
+    return `<figure class="archive-visual">${archiveKindBadge(badge)}<img ${attributes} data-archive-enlarge="image" loading="lazy" decoding="async" alt="${escapedLabel}"></figure>`;
+  }
   const tag = mime.startsWith('video/') ? 'video' : 'audio';
-  return `<figure class="media-grid-preview"><button type="button" class="media-load-button" data-archive-load-media="${escapeHtml(media.id)}" aria-label="${escapeHtml(label)}">▶ ${escapeHtml(label)}</button><${tag} ${attributes} controls preload="none" hidden></${tag}></figure>`;
+  if (tag === 'video' && frame === 'visual') {
+    return `<figure class="archive-visual">${archiveKindBadge(badge)}<button type="button" class="media-load-button" data-archive-load-media="${escapeHtml(media.id)}" aria-label="${escapedLabel}">▶ ${escapedLabel}</button><video ${attributes} controls preload="none" hidden></video></figure>`;
+  }
+  return `<figure class="media-preview"><button type="button" class="media-load-button" data-archive-load-media="${escapeHtml(media.id)}" aria-label="${escapedLabel}">▶ ${escapedLabel}</button><${tag} ${attributes} controls preload="none" hidden></${tag}></figure>`;
 }
 
 function mediaAvailabilityText(media: ChatArchiveMediaSummary, locale: 'en' | 'pt-PT' | undefined,

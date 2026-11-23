@@ -15,10 +15,13 @@ import { ChatArchiveNoticeService } from '../../platform/chatArchive/chatArchive
 import { backfillLegacySensitiveMessages, SensitiveMessageSuppressionService } from '../../platform/chatArchive/sensitiveMessageSuppression';
 import { chatArchiveWebConfigFromAppConfig } from '../../platform/chatArchive/chatArchiveWebConfig';
 import { ChatArchiveWebService } from '../../platform/chatArchive/chatArchiveWebService';
+import { decideArchivedSticker, type ArchivedStickerHost } from '../../platform/chatArchive/archivedStickerSend';
+import { recordedScopeMemberIds } from '../../platform/chatArchive/recordedScopeMembers';
 import { createChatArchiveWebTokenVerifier, CHAT_ARCHIVE_WEB_AUDIENCE } from '../../platform/chatArchive/chatArchiveWebHttp';
 import { backfillChatArchiveScopeHistory } from '../../platform/chatArchive/chatArchiveScopeHistory';
 import { TopomareBrowserRegistrationService } from '../../platform/integrations/topomareBrowserRegistration/service';
 import { createFreshScopeMembershipReader } from '../../platform/governance/authz/freshScopeMembership';
+import { storedIntegrationScopeMemberIds } from '../../platform/governance/authz/storedIntegrationScopeMembers';
 import { createPluginOperatorCapabilities } from '../../platform/pluginRuntime/runtime/pluginOperatorCapabilities';
 import { createPluginContactCapabilities } from '../../platform/pluginRuntime/runtime/pluginContactCapabilities';
 import { AccountPluginIdentityAccess } from '../../platform/pluginRuntime/runtime/pluginIdentityAccess';
@@ -940,7 +943,8 @@ async function main(): Promise<void> {
         eligibleScopes: async identityId => {
           const eligible = [];
           for (const scope of await registrationScopes()) {
-            if ((await freshScopeMembers(scope.scopeId)).includes(identityId)) eligible.push(scope);
+            const members = await storedIntegrationScopeMemberIds(prisma, scope.scopeId);
+            if (members?.includes(identityId)) eligible.push(scope);
           }
           return eligible;
         }
@@ -953,13 +957,32 @@ async function main(): Promise<void> {
       scopePluginId: archiveOwnerId, externalAccess: async scopeId => (await archiveAccess(scopeId, 'externalAccess')).allowed,
       installationId: config.WORKSPACE_CONNECTOR_INSTALLATION_ID,
       memberStandings,
-      allowLegacyV1: process.env.TOPOMARE_CHATARCHIVE_ALLOW_LEGACY_READS === 'true',
-      currentMemberIdentityIdsForScope: freshScopeMembers
+      allowLegacyV1: process.env.TOPOMARE_CHATARCHIVE_ALLOW_LEGACY_READS === 'true'
     }),
     allowLegacyV1: process.env.TOPOMARE_CHATARCHIVE_ALLOW_LEGACY_READS === 'true',
     verifier: createChatArchiveWebTokenVerifier({ issuer: chatArchiveWebConfig.issuer,
       audience: CHAT_ARCHIVE_WEB_AUDIENCE, clientId: chatArchiveWebConfig.clientId })
   } : undefined;
+  const archivedStickerSend: ArchivedStickerHost = {
+    async coveredGroup(scopeId, archiveChatId) {
+      const group = (await pluginScopeResolver.resolveGroupScopes(archiveChatId)).find((scope) => scope.scopeId === scopeId);
+      return group ? { groupId: group.groupId, groupWid: group.groupWid, managementMode: group.managementMode } : undefined;
+    },
+    currentMembers: (scopeId) => recordedScopeMemberIds(prisma, config.RUNTIME_BINDING_ID, scopeId),
+    async deliveryChatId(identityId) {
+      try { return (await identityAddresses.resolveStableIdentityById(identityId)).deliveryChatId; }
+      catch { return undefined; }
+    },
+    async plugin(input) {
+      try {
+        if (!await pluginManager.isEnabled('official.sticker-thief', input.scopeId)) return { result: 'refused', reason: 'disabled' };
+        const output = await pluginExternalActionRegistry.execute('official.sticker-thief.sendArchivedSticker', input);
+        const parsed = z.object({ result: z.enum(['offered', 'sent', 'already-sent', 'refused']), reason: z.string().optional() }).safeParse(output);
+        return parsed.success ? { result: parsed.data.result, ...(parsed.data.reason ? { reason: parsed.data.reason } : {}) } : { result: 'refused', reason: 'invalid-plugin-result' };
+      } catch { return { result: 'refused', reason: 'unavailable' }; }
+    }
+  };
+  chatArchiveWeb?.service.setArchivedStickerHost(archivedStickerSend);
   if (chatArchiveWebConfig) {
     const scopes = await prisma.scope.findMany({ where: { id: { in: chatArchiveWebConfig.allowedScopeIds },
       whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, kind: { not: 'GLOBAL' } }, select: { id: true } });
@@ -974,7 +997,7 @@ async function main(): Promise<void> {
       if (scopeId) return archiveAccess(scopeId, 'websiteNotices');
       for (const id of chatArchiveWebConfig.allowedScopeIds) {
         const policy = await archiveAccess(id, 'websiteNotices');
-        if (policy.allowed && (await freshScopeMembers(id)).includes(actorId)) return policy;
+        if (policy.allowed && (await recordedScopeMemberIds(prisma, config.RUNTIME_BINDING_ID, id)).includes(actorId)) return policy;
       }
       return { allowed: false };
     },
@@ -1426,6 +1449,7 @@ async function main(): Promise<void> {
       audit: new PrismaAuditLogger(prisma),
       queue,
       pluginExternalActions: pluginExternalActionRegistry,
+      archivedStickerSend,
       runGroupDismantle,
       runCommunityDismantle,
       markWhatsappUnpaired: () => {
@@ -3657,6 +3681,7 @@ function createRuntimeAdminActions(input: {
   audit: PrismaAuditLogger;
   queue: ReturnType<typeof createJobQueue>;
   pluginExternalActions: PluginExternalActionRegistry;
+  archivedStickerSend: ArchivedStickerHost;
   runGroupDismantle(input: {
     chatId: string;
     scopeId?: string | undefined;
@@ -3757,6 +3782,24 @@ function createRuntimeAdminActions(input: {
             }
           }
           return operateOperatorChat(input.transport,chatId,operation as ChatOperation);
+        }
+        case 'operator.archivedStickerOffer':
+        case 'operator.archivedStickerSend': {
+          const parsed = z.object({
+            chatId: operatorChatIdSchema,
+            messageId: z.string().regex(/^[A-Za-z0-9_-]{1,160}$/),
+            identityIds: z.array(z.string().trim().min(1).max(200)).max(32)
+          }).strict().parse(body);
+          const detail = await input.chatArchive.getMessageDetail({ chatId: parsed.chatId, searchDocumentId: parsed.messageId });
+          const scopes = await input.scopeResolver.resolveGroupScopes(parsed.chatId);
+          const intent = actionId === 'operator.archivedStickerOffer' ? 'offer' as const : 'send' as const;
+          const decision = await decideArchivedSticker(input.archivedStickerSend, {
+            message: detail, archiveChatId: parsed.chatId, identityIds: parsed.identityIds,
+            scopeIds: scopes.map((scope) => scope.scopeId), now: new Date(), intent
+          });
+          return intent === 'offer'
+            ? { offered: decision.result === 'offered' }
+            : { result: decision.result === 'sent' || decision.result === 'already-sent' ? decision.result : 'refused' };
         }
 
         case 'community.subgroupLink.probe':

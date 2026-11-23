@@ -6,6 +6,7 @@ import { parseCanonicalHttpsIssuer } from '../identity/clientCredentialsTokenPro
 import { IdentityAddressService } from '../identity/identityAddressService';
 import type { ChatArchiveAuthorIdentity, ChatArchiveMediaSummary, ChatArchiveMention, ChatArchiveSearchResult, ChatArchiveService } from './chatArchiveService';
 import { MAX_CHAT_ARCHIVE_EXPORT_MESSAGES, MAX_EMBEDDED_AVATAR_DATA_URL_CHARS, normalizedArchiveMediaMimeType, type ChatArchiveExportMessageRange, type ChatArchiveExportService } from './chatArchiveExportService';
+import { archivedStickerActionLabel, decideArchivedSticker, type ArchivedStickerHost } from './archivedStickerSend';
 import { chatArchiveBackendRequestSchema, chatArchiveWebRequestSchema, type ChatArchiveBackendAuthorization, type ChatArchiveWebActor, type ChatArchiveWebChat, type ChatArchiveWebJsonResponse, type ChatArchiveWebMessage, type ChatArchiveWebRequest, type ChatArchiveWebSelection } from './chatArchiveWebContracts';
 import { logger } from '../logging/logger';
 import { canReadCommunityArchiveGroup } from './chatArchiveGroupAccess';
@@ -42,6 +43,9 @@ export class ChatArchiveWebService {
   private readonly allowedScopeIds: string[];
   private readonly identityAddresses: IdentityAddressService;
   private readonly sensitiveMessages: SensitiveMessageSuppressionService;
+  private archivedStickers?: ArchivedStickerHost;
+  /** Installed after plugins register. Absent means the menu simply has no send action. */
+  setArchivedStickerHost(host: ArchivedStickerHost): void { this.archivedStickers = host; }
   constructor(private readonly options: {
     db: PrismaClient;
     archive: Pick<ChatArchiveService, 'getMessageDetail' | 'getMessageDetails' | 'getMediaDownload' | 'avatarDataUrlsForMessages' | 'messagePreviewsById' | 'conversationAvatarDataUrls'>;
@@ -189,11 +193,26 @@ export class ChatArchiveWebService {
     }
     if (request.op === 'messages' || request.op === 'view') return { kind: 'json', body: await this.messages(request, chat, windows, where, now, grants.identityIds, authorization) };
     if (request.op === 'media-view') return { kind: 'json', body: await this.mediaView(request, chat, windows, where, now, grants.identityIds, authorization) };
-    if (request.op === 'message') {
+    if (request.op === 'message' || request.op === 'send-sticker') {
       const row = await this.options.db.waMessageSearchDocument.findFirst({ where: { AND: [where, { id: request.messageId }] }, select: { id: true, timestamp: true } });
       if (!row) throw notFound();
       const message = await this.detail(row, chat, windows, base, now);
-      return { kind: 'json', body: { schemaVersion: 1, message: this.project(message, chat.id, DETAIL_CHARACTERS, now) } };
+      const decision = this.archivedStickers && 'scopeId' in request.selection
+        ? await decideArchivedSticker(this.archivedStickers, {
+          message, archiveChatId: chat.chatId, identityIds: grants.identityIds,
+          scopeIds: [request.selection.scopeId], now, intent: request.op === 'send-sticker' ? 'send' : 'offer'
+        }).catch((error: unknown) => {
+          logger.warn({ reason: error instanceof Error ? error.message : 'archived-sticker' }, 'Archived sticker action failed');
+          return { result: 'refused' as const };
+        })
+        : { result: 'refused' as const };
+      await this.assertStillAuthorized(request, windows, authorization);
+      if (request.op === 'send-sticker') {
+        const result = decision.result === 'sent' || decision.result === 'already-sent' ? decision.result : 'refused';
+        return { kind: 'json', body: { schemaVersion: 1, result } };
+      }
+      return { kind: 'json', body: { schemaVersion: 1, message: this.project(message, chat.id, DETAIL_CHARACTERS, now),
+        ...(decision.result === 'offered' ? { actions: [{ id: 'send-sticker' as const, label: archivedStickerActionLabel(request.locale) }] } : {}) } };
     }
     if (request.op === 'media') {
       const row = await this.options.db.waMessageMedia.findFirst({ where: { id: request.mediaId, runtimeBindingId: this.options.runtimeBindingId, redactedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }], message: { is: { searchDocument: { is: where } } } }, select: { id: true, sizeBytes: true } });

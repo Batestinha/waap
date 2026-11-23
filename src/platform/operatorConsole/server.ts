@@ -156,6 +156,8 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   server.post('/api/v1/whatsapp/group-join',request => deps.operations.operatorJoinGroup(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).topomareUserId));
   server.get('/api/v1/whatsapp/capabilities', request => deps.operations.operatorCapabilities(request.query));
   server.get('/api/v1/whatsapp/message-menu',request=>deps.operations.operatorMessageMenu(request.query));
+  server.get('/api/v1/whatsapp/sticker-send', request => deps.operations.operatorStickerSendOffer(request.query, requireAuthenticatedPrincipal(authenticatedPrincipals, request).topomareUserId));
+  server.post('/api/v1/whatsapp/sticker-send', request => deps.operations.operatorStickerSend(request.body, requireAuthenticatedPrincipal(authenticatedPrincipals, request).topomareUserId));
   server.get('/api/v1/whatsapp/stickers/favorites',request=>deps.operations.operatorFavoriteStickers(request.query));
   server.get('/api/v1/whatsapp/stickers/favorites/:stickerId/image',async(request,reply)=>{
     const image=await deps.operations.operatorFavoriteStickerImage({...request.query as object,...request.params as object});

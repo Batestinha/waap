@@ -21,7 +21,8 @@ export const chatArchiveWebRequestSchema = z.discriminatedUnion('op', [
   z.object({ ...selected, op: z.literal('messages'), chatId: chatArchiveWebIdSchema, ...filters, ...page, ...ordering }).strict(),
   z.object({ ...selected, op: z.literal('view'), chatId: chatArchiveWebIdSchema, ...filters, ...page, ...ordering, ...presentation, includeMediaTotal: z.literal(true).optional() }).strict(),
   z.object({ ...selected, op: z.literal('media-view'), chatId: chatArchiveWebIdSchema, ...filters, ...page, ...ordering, ...presentation }).strict(),
-  z.object({ ...selected, op: z.literal('message'), chatId: chatArchiveWebIdSchema, messageId: chatArchiveWebIdSchema }).strict(),
+  z.object({ ...selected, op: z.literal('message'), chatId: chatArchiveWebIdSchema, messageId: chatArchiveWebIdSchema, locale: z.enum(['en', 'pt-PT']).optional() }).strict(),
+  z.object({ ...selected, op: z.literal('send-sticker'), chatId: chatArchiveWebIdSchema, messageId: chatArchiveWebIdSchema, locale: z.enum(['en', 'pt-PT']).optional() }).strict(),
   z.object({ ...selected, op: z.literal('locate-message'), chatId: chatArchiveWebIdSchema, messageId: chatArchiveWebIdSchema,
     ...ordering, pageSize: z.number().int().min(1).max(100).optional() }).strict(),
   z.object({ ...selected, op: z.literal('locate-page'), chatId: chatArchiveWebIdSchema,
@@ -139,9 +140,21 @@ export const chatArchiveWebLocationSchema = z.object({ schemaVersion: z.literal(
   cursor: z.string().nullable(), page: z.number().int().positive(), snapshot: date }).strict();
 export const chatArchiveWebPageLocationSchema = z.object({ schemaVersion: z.literal(1), cursor: z.string().nullable(),
   page: z.number().int().positive(), pageCount: z.number().int().positive(), snapshot: date }).strict();
-export const chatArchiveWebMessageResponseSchema = z.object({ schemaVersion: z.literal(1), message: chatArchiveWebMessageSchema }).strict();
+export const chatArchiveWebMessageActionSchema = z.object({
+  id: z.literal('send-sticker'),
+  label: z.string().min(1).max(80)
+}).strict();
+export const chatArchiveWebMessageResponseSchema = z.object({
+  schemaVersion: z.literal(1),
+  message: chatArchiveWebMessageSchema,
+  actions: z.array(chatArchiveWebMessageActionSchema).max(4).optional()
+}).strict();
+export const chatArchiveWebSendStickerResponseSchema = z.object({
+  schemaVersion: z.literal(1),
+  result: z.enum(['sent', 'already-sent', 'refused'])
+}).strict();
 export const chatArchiveWebErrorSchema = z.object({ error: z.object({ code: z.string(), message: z.string() }).strict() }).strict();
 export type ChatArchiveWebMessage = z.infer<typeof chatArchiveWebMessageSchema>;
 export type ChatArchiveWebChat = z.infer<typeof chatArchiveWebChatSchema>;
 export type ChatArchiveWebCatalog = z.infer<typeof chatArchiveWebCatalogSchema>;
-export type ChatArchiveWebJsonResponse = ChatArchiveWebCatalog | z.infer<typeof chatArchiveWebChatsSchema> | z.infer<typeof chatArchiveWebMessagesSchema> | z.infer<typeof chatArchiveWebViewSchema> | z.infer<typeof chatArchiveWebMediaViewSchema> | z.infer<typeof chatArchiveWebMessageResponseSchema> | z.infer<typeof chatArchiveWebLocationSchema> | z.infer<typeof chatArchiveWebPageLocationSchema>;
+export type ChatArchiveWebJsonResponse = ChatArchiveWebCatalog | z.infer<typeof chatArchiveWebChatsSchema> | z.infer<typeof chatArchiveWebMessagesSchema> | z.infer<typeof chatArchiveWebViewSchema> | z.infer<typeof chatArchiveWebMediaViewSchema> | z.infer<typeof chatArchiveWebMessageResponseSchema> | z.infer<typeof chatArchiveWebSendStickerResponseSchema> | z.infer<typeof chatArchiveWebLocationSchema> | z.infer<typeof chatArchiveWebPageLocationSchema>;

@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { operatorSendSchema, operatorChatIdSchema, operatorTargetSchema, chatOperationSchema, contactOperationSchema } from './whatsappOperations';
 import { storeOperatorAttachment } from './operatorAttachmentStore';
 import type { Readable } from 'node:stream';
+import { archivedStickerActionLabel } from '../chatArchive/archivedStickerSend';
 import { MAX_EMBEDDED_AVATAR_DATA_URL_CHARS } from '../chatArchive/chatArchiveExportService';
 import { chatArchiveNoticeTemplateSchema } from '../chatArchive/chatArchiveNoticeTemplate';
 import { browserArchivePage } from '../chatArchive/chatArchiveBrowserPage';
@@ -856,6 +857,51 @@ export class OperatorConsoleOperationsService {
     if(capabilities.messageActions?.includes('message:pin-message'))actions.push({id:'pin-message',label:'Pin'});
     if(capabilities.messageActions?.includes('message:delete-everyone')&&(detail.fromMe || capabilities.group?.canDeleteMessages))actions.push({id:'delete-everyone',label:'Delete for everyone',danger:true});
     return {text:detail.bodyText,actions,message:{id:detail.searchDocumentId,providerMessageId:detail.waMsgId,chatId:body.chatId,sender,senderName,text:detail.bodyText,fromMe:detail.fromMe}};
+  }
+
+  private async linkedIdentityIds(topomareUserId: string): Promise<string[]> {
+    const links = await this.db.federatedSubjectLink.findMany({
+      where: { topomareUserId, revokedAt: null },
+      select: { identityId: true }
+    });
+    return [...new Set(links.map((link) => link.identityId))];
+  }
+
+  async operatorStickerSendOffer(input: unknown, operatorPrincipalId: string) {
+    const body = z.object({
+      runtimeBindingId: z.string().min(1),
+      chatId: operatorChatIdSchema,
+      messageId: z.string().regex(/^[A-Za-z0-9_-]{1,160}$/),
+      locale: z.enum(['en', 'pt-PT']).optional()
+    }).parse(input);
+    const label = archivedStickerActionLabel(body.locale);
+    const identityIds = await this.linkedIdentityIds(operatorPrincipalId);
+    if (!identityIds.length) return { offered: false, label };
+    const context = await this.runtimeContextFromBody(body);
+    try {
+      const result = await this.executeRuntimeBridgeActionForBinding('operator.archivedStickerOffer', {
+        chatId: body.chatId, messageId: body.messageId, identityIds
+      }, context.runtimeBindingId);
+      return { offered: Boolean((result as { offered?: boolean }).offered), label };
+    } catch {
+      return { offered: false, label };
+    }
+  }
+
+  async operatorStickerSend(input: unknown, operatorPrincipalId: string) {
+    const body = z.object({
+      runtimeBindingId: z.string().min(1),
+      chatId: operatorChatIdSchema,
+      messageId: z.string().regex(/^[A-Za-z0-9_-]{1,160}$/)
+    }).strict().parse(input);
+    const identityIds = await this.linkedIdentityIds(operatorPrincipalId);
+    if (!identityIds.length) return { result: 'refused' as const };
+    const context = await this.runtimeContextFromBody(body);
+    const result = await this.executeRuntimeBridgeActionForBinding('operator.archivedStickerSend', {
+      chatId: body.chatId, messageId: body.messageId, identityIds
+    }, context.runtimeBindingId, { requireWhatsappReady: true });
+    const parsed = z.object({ result: z.enum(['sent', 'already-sent', 'refused']) }).parse(result);
+    return parsed;
   }
 
   async operatorFavoriteStickers(input:unknown) {

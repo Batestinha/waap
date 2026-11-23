@@ -324,7 +324,42 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
   });
   const dismissMessageMenu = () => { if (embedded && hostedControls) window.parent.postMessage({channel:'topomare.archive',version:1,type:'dismiss-menu'}, '*'); };
   document.addEventListener('pointerdown', event => { if (!(event.target instanceof Element) || !event.target.closest('.message-menu-button')) dismissMessageMenu(); });
-  document.addEventListener('keydown', event => { if (event.key === 'Escape') dismissMessageMenu(); });
+  const closeEnlarge = () => document.getElementById('archive-enlarge')?.remove();
+  document.addEventListener('click', event => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    if (target.closest('#archive-enlarge')) {
+      if (target.id === 'archive-enlarge' || target.closest('[data-archive-enlarge-close]')) closeEnlarge();
+      return;
+    }
+    const image = target.closest('img[data-archive-enlarge]');
+    if (!(image instanceof HTMLImageElement)) return;
+    const source = image.currentSrc || image.getAttribute('src');
+    if (!source) return;
+    event.preventDefault();
+    closeEnlarge();
+    const dialog = document.createElement('div');
+    dialog.id = 'archive-enlarge';
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    const enlarged = document.createElement('img');
+    enlarged.src = source;
+    enlarged.alt = image.alt;
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.dataset.archiveEnlargeClose = '';
+    close.setAttribute('aria-label', root.lang === 'pt-PT' ? 'Fechar' : 'Close');
+    close.textContent = root.lang === 'pt-PT' ? 'Fechar' : 'Close';
+    dialog.append(enlarged, close);
+    document.body.append(dialog);
+  });
+  document.addEventListener('loadedmetadata', event => {
+    const video = event.target;
+    if (!(video instanceof HTMLVideoElement) || !video.videoWidth || !video.videoHeight) return;
+    if (!video.closest('.archive-visual')) return;
+    video.style.aspectRatio = video.videoWidth + ' / ' + video.videoHeight;
+  }, true);
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') { closeEnlarge(); dismissMessageMenu(); } });
   function messageMenu(entry, x, y) {
     if (!embedded || !hostedControls || !entry.dataset.archiveMessageId) return;
     window.parent.postMessage({ channel:'topomare.archive', version:1, type:'message-menu', messageId:entry.dataset.archiveMessageId, copyText:entry.dataset.archiveCopyText, context:entry.dataset.archiveMenuContext ? JSON.parse(entry.dataset.archiveMenuContext) : undefined, x, y }, '*');

@@ -741,12 +741,55 @@ describe('ChatArchiveExportService', () => {
     await withArchiveHtmlPage(html, async page => {
       await clickVisibleArchiveLink(page, 'media (2)');
       await page.waitForFunction(() => {
-        const image = document.querySelector<HTMLImageElement>('.media-grid-preview img');
+        const image = document.querySelector<HTMLImageElement>('.archive-visual img');
         return image?.complete && image.naturalWidth > 0;
       });
       expect(await page.$eval('.media-grid-unavailable', element => element.textContent)).toBe('Attachment not retained');
     });
   }, 90_000);
+
+  it('hugs media and document pictures, badges the four kinds, and leaves stickers small', async () => {
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3ioAAAAASUVORK5CYII=', 'base64');
+    const file = (id: string, filename: string, mimeType: string) => retainedMedia(id, filename, mimeType, mimeType === 'application/pdf' ? 12 : png.length);
+    const photo = file('photo', 'a.png', 'image/png');
+    const clip = file('clip', 'a.mp4', 'video/mp4');
+    const scan = file('scan', 'scan.jpg', 'image/jpeg');
+    const docclip = file('docclip', 'clip.mp4', 'video/mp4');
+    const face = file('face', 'face.webp', 'image/webp');
+    const notes = file('notes', 'notes.pdf', 'application/pdf');
+    const byId = new Map([photo, clip, scan, docclip, face, notes].map((media) => [media.id, media]));
+    const exporter = new ChatArchiveExportService({
+      getMediaDownload: vi.fn(async (mediaId: string) => {
+        const media = byId.get(mediaId);
+        return media ? { media, chatId: 'chat', buffer: png } : null;
+      })
+    } as never, {} as never);
+    const html = (await exporter.exportAuthorizedMessages({
+      chatId: 'chat', chatTitle: 'Frames', format: 'html', presentation: 'embedded',
+      messages: [
+        message('photo', { messageType: 'image', hasMedia: true, media: [photo] }),
+        message('clip', { messageType: 'video', hasMedia: true, media: [clip] }),
+        message('scan', { messageType: 'document', hasMedia: true, media: [scan] }),
+        message('docclip', { messageType: 'document', hasMedia: true, media: [docclip] }),
+        message('face', { messageType: 'sticker', hasMedia: true, media: [face] }),
+        message('notes', { messageType: 'document', hasMedia: true, media: [notes] })
+      ]
+    })).buffer.toString('utf8');
+    expect(html).toContain('data-archive-badge="image"');
+    expect(html).toContain('data-archive-badge="video"');
+    expect(html).toContain('data-archive-badge="document-image"');
+    expect(html).toContain('data-archive-badge="document-video"');
+    expect(html).toContain('width: 160px');
+    expect(html).toContain('.archive-sticker img { width: 128px; }');
+    expect(html).toContain('.archive-visual img, .archive-visual video { display: block; width: auto; height: auto; max-width: 100%; max-height: 360px; background: transparent;');
+    expect(html).not.toContain('aspect-ratio: 16 / 10');
+    expect(html).not.toContain('media-grid-preview');
+    const stickerAt = html.indexOf('class="archive-sticker"');
+    expect(stickerAt).toBeGreaterThan(-1);
+    expect(html.slice(stickerAt, stickerAt + 500)).not.toContain('data-archive-enlarge');
+    expect(html).toContain('download="notes.pdf"');
+    expect(html).toContain('data-archive-enlarge="image"');
+  });
 
   it('aligns and colors messages owned by the viewer identity instead of the bot session', async () => {
     const service = new ChatArchiveExportService({} as never, {} as never);
