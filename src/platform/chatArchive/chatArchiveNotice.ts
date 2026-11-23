@@ -8,12 +8,30 @@ import { renderChatArchiveNotice } from './chatArchiveNoticeTemplate';
 export class ChatArchiveNoticeService {
   constructor(private readonly options: {
     runtimeBindingId: string;
+    translatorFor?: (identityId: string, scopeId: string) => Promise<CommandContext['t']>;
     archiveUrl?: string | undefined;
     runtimeConfig: Pick<RuntimeConfigService, 'chatArchiveNoticeSettings'>;
     outbox: Pick<OutboxService, 'enqueue'>;
     noticePolicy?: (scopeId: string | undefined, actorId: string) => Promise<{ allowed: boolean; noticeTemplate?: string }>;
     resolveScopeName?: ((scopeId: string) => Promise<string | undefined>) | undefined;
   }) {}
+
+  async sendForSelection(input: { scopeId: string; actorId: string; recipient: string; url: string; invocationId: string; displayName?: string | undefined; locale?: string | undefined }): Promise<void> {
+    const t = await this.options.translatorFor?.(input.actorId, input.scopeId);
+    if (!t || !input.recipient || input.recipient.endsWith('@g.us')) return;
+    const policy = await this.options.noticePolicy?.(input.scopeId, input.actorId);
+    if (!policy?.allowed) return;
+    const settings = await this.options.runtimeConfig.chatArchiveNoticeSettings();
+    const origin = settings.archiveUrl || this.options.archiveUrl;
+    if (!origin) return;
+    const text = renderChatArchiveNotice({ archiveUrl: origin, navigationUrl: input.url,
+      template: policy.noticeTemplate || settings.scopeTemplates[input.scopeId] || settings.template,
+      defaultSource: t('core.archive.webNotice', { archiveUrl: '{archiveUrl}', scopeName: '{scopeName}', userDisplayName: '{userDisplayName}' }),
+      scopeName: await this.options.resolveScopeName?.(input.scopeId), userDisplayName: input.displayName });
+    const key = 'chatarchive-selection:' + createHash('sha256').update(JSON.stringify([this.options.runtimeBindingId, input.actorId, input.invocationId])).digest('hex');
+    await this.options.outbox.enqueue({ chatId: input.recipient, dedupeKey: key, deliveryClass: OutboxDeliveryClass.INTERACTIVE,
+      payload: { kind: 'text', text, idempotencyKey: key } });
+  }
 
   async sendForInvocation(ctx: CommandContext): Promise<void> {
     if (!ctx.actor) throw new Error('Chat archive notice requires an authoritative actor.');

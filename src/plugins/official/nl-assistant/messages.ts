@@ -18,7 +18,7 @@ export const assistantMessages: MessageCatalog = {
   'official.nl-assistant.description': 'Natural-language assistant for managed group operations.',
   'official.nl-assistant.help.family': 'Assistant',
   'official.nl-assistant.help.command': 'Ask scoped group or platform operations questions with audited assistant tools.',
-  'official.nl-assistant.help.feature.title': 'Assistant',
+  'official.nl-assistant.help.feature.title': 'AI Assistant',
   'official.nl-assistant.help.feature.summary': 'Ask conversational questions or manage the natural-language assistant for this scope.',
   'official.nl-assistant.help.ask.title': 'Ask the assistant',
   'official.nl-assistant.help.ask.summary': 'Start or continue a scoped conversation with the bot.',

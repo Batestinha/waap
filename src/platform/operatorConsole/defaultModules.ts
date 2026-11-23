@@ -1120,6 +1120,16 @@ function pluginsModule(): OperatorConsoleModule {
       server.post('/api/v1/plugins/scopes/config', async (request) =>
         deps.operations.configurePluginScope(pluginScopeConfigBodySchema.parse(request.body))
       );
+      server.get('/api/v1/plugins/official.onboarding/:scopeId/editions', async request => {
+        const { scopeId } = sendGroupHistoryScopeParamsSchema.parse(request.params);
+        return deps.operations.updateEdition({ scopeId, operation: 'inspect' }, runtimeBindingQuerySchema.parse(request.query));
+      });
+      server.post('/api/v1/plugins/official.onboarding/:scopeId/editions', async request => {
+        const { scopeId } = sendGroupHistoryScopeParamsSchema.parse(request.params);
+        const body = z.object({ operation: z.enum(['save', 'dismiss', 'publish']), revision: z.number().int().nonnegative(),
+          audience: z.number().int().nonnegative().optional(), body: z.string().max(3000).optional() }).strict().parse(request.body);
+        return deps.operations.updateEdition({ ...body, scopeId }, runtimeBindingQuerySchema.parse(request.query));
+      });
       server.get('/api/v1/plugins/official.send-group-history/:scopeId/preparation', async (request) =>
         deps.operations.sendGroupHistoryPreparationState(sendGroupHistoryScopeContextSchema.parse({
           ...(request.params as Record<string, unknown>),

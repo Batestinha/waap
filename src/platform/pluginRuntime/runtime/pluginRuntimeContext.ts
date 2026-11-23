@@ -167,6 +167,7 @@ export interface PluginRuntimeContext {
   coveredGroupsForScope?(scopeId: string): Promise<PluginCoveredGroup[]>;
   memberStandingsForScope?: import('../../../../packages/plugin-sdk/src/member-standing').PluginMemberStandingsForScope | undefined;
   permissionHoldersForScope?: import('../../../../packages/plugin-sdk/src/permission-holders').PluginPermissionHoldersForScope | undefined;
+  privateTextReceipt?: ((scopeId: string, key: string) => Promise<'MISSING' | 'PENDING' | 'RETRYING' | 'SENT' | 'FAILED'>) | undefined;
   newcomerGuideFor?: import('../../../../packages/plugin-sdk/src/newcomer-guide').PluginNewcomerGuideFor | undefined;
   currentMemberIdentityIdsForScope?(scopeId: string): Promise<string[]>;
   getGroupInviteCode?(groupWid: string): Promise<string | null>;

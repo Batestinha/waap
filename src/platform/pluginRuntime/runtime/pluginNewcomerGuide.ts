@@ -25,6 +25,7 @@ export function createNewcomerGuideFor(deps: NewcomerGuideDeps): (pluginId: stri
     const excludeFamilies = [...(input.excludeFamilies ?? [])];
     return build({
       commands: deps.commands(),
+      result: input.result,
       scopeId: input.scopeId,
       ...(input.groupId ? { groupId: input.groupId } : {}),
       ...(input.groupWid ? { groupWid: input.groupWid } : {}),

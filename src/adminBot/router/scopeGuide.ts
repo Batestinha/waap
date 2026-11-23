@@ -27,6 +27,7 @@ export interface NewcomerGuideExposureFilter {
 }
 
 export interface ScopeNewcomerGuideInput {
+  result?: 'topicIds' | undefined;
   commands: RegisteredCommand[];
   scopeId: string;
   groupId?: string | undefined;
@@ -86,6 +87,12 @@ export async function buildScopeNewcomerGuideMessages(input: ScopeNewcomerGuideI
     isCommandEligibleForNewcomerGuide(command) && includedByExposureFilter(command, input.exposure)
   );
 
+  if (input.result === 'topicIds') {
+    return [...new Set(visibleCommands.map(command => {
+      const help = command.metadata.help;
+      return help?.featureId && help.topicId ? help.featureId + '/' + help.topicId : registeredCommandName(command);
+    }))].sort();
+  }
   const limitedCommands = visibleCommands.sort(compareHelpCommands).slice(0, maxEntries);
   return limitedCommands.length > 0
     ? buildHelpMessages(limitedCommands, NEWCOMER_AUDIENCE, input.t)

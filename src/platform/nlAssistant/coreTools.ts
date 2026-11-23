@@ -356,7 +356,7 @@ function featureName(pluginId: string, description: string): string {
     case 'official.nl-assistant':
       return 'Assistant';
     case 'official.community-admin':
-      return 'Community Administration Assistant';
+      return 'Group Administration Assistant';
     case 'official.address-book-sync':
       return 'Address book sync';
     case 'official.piwigo-gallery':
@@ -364,7 +364,7 @@ function featureName(pluginId: string, description: string): string {
     case 'official.community-events':
       return 'Community events';
     case 'official.send-group-history':
-      return 'Group history delivery';
+      return 'Archive Courier';
     default:
       return memberFeatureSummary(description).replace(/\.$/, '') || 'Feature';
   }

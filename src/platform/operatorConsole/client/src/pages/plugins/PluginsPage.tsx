@@ -50,7 +50,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
     return <Space direction="vertical" size="large" className="full-width">
       {notice && !machineRead ? <Alert showIcon type="success" closable
         message="Community administration was migrated in this scope"
-        description="Community Administration Assistant now handles moderation, delegated admin actions and subgroup creation. The three former instances have been retired."
+        description="Group Administration Assistant now handles moderation, delegated admin actions and subgroup creation. The three former instances have been retired."
         onClose={() => { const id = String(notice.id); localStorage.setItem('wabp.community-admin.notice.' + id, '1'); setDismissed(previous => [...previous, id]); }} /> : null}
       {machineRead ? null : <Tabs activeKey={view} onChange={key => updateQuery({ view:key })} items={[
         { key:'installed', label:`Installed (${plugins.filter(plugin => plugin.installed).length})` },

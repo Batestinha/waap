@@ -5,10 +5,10 @@ import { assistantMessages } from './messages';
 
 export const assistantManifest: PluginManifest = {
   pluginId: 'official.nl-assistant',
-  name: 'Natural Language Assistant',
+  name: 'AI Assistant',
   author: WABP_OFFICIAL_AUTHOR,
   kind: 'managed_group',
-  version: '0.2.0',
+  version: '0.2.1',
   coreApiRange: '>=0.2.0',
   messageNamespace: 'official.nl-assistant',
   descriptionKey: 'official.nl-assistant.description',
@@ -25,7 +25,7 @@ export const assistantManifest: PluginManifest = {
     titleKey: 'official.nl-assistant.help.feature.title',
     summaryKey: 'official.nl-assistant.help.feature.summary',
     order: 10,
-    aliases: ['ai', 'chat', 'questions'],
+    aliases: ['Natural Language Assistant', 'ai', 'chat', 'questions'],
     topics: [
       {
         topicId: 'ask-assistant',

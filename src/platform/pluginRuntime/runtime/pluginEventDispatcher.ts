@@ -189,6 +189,7 @@ export interface PluginEventDispatcherDeps {
   coveredGroupsForScope?: NonNullable<PluginRuntimeContext['coveredGroupsForScope']> | undefined;
   memberStandings?: Pick<import('../../governance/standing/memberStandingService').MemberStandingService, 'activeStandingsForScope'> | undefined;
   /** Builds the newcomer guide for one plugin; the plugin id limits it to the plugin's enabled scopes. */
+  privateTextReceipt?: (pluginId: string) => NonNullable<PluginRuntimeContext['privateTextReceipt']>;
   newcomerGuideFor?: ((pluginId: string) => import('../../../../packages/plugin-sdk/src/newcomer-guide').PluginNewcomerGuideFor) | undefined;
   /** Lists who holds one of a plugin's own declared permissions in a scope where it is enabled. */
   permissionHoldersFor?: ((pluginId: string, declaredPermissions: readonly string[]) => import('../../../../packages/plugin-sdk/src/permission-holders').PluginPermissionHoldersForScope) | undefined;
@@ -1130,6 +1131,7 @@ export class PluginEventDispatcher {
           listEnabledScopes: () => this.deps.pluginManager.listEnabledScopes(pluginId)
         }) }
         : {}),
+      ...(this.deps.privateTextReceipt ? { privateTextReceipt: this.deps.privateTextReceipt(pluginId) } : {}),
       ...(this.deps.newcomerGuideFor ? { newcomerGuideFor: this.deps.newcomerGuideFor(pluginId) } : {}),
       ...(this.deps.permissionHoldersFor
         ? { permissionHoldersForScope: this.deps.permissionHoldersFor(pluginId, plugin.manifest.requiredPermissions ?? []) }

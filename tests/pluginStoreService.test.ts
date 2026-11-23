@@ -225,7 +225,7 @@ describe('PluginStoreService', () => {
     // A plugin that isn't installed shows what its registry entry republishes.
     expect(plugins.get('vendor.listed')).toMatchObject({ installed: false, name: 'Registry Plugin',
       author: { name: 'Registry Author', url: 'https://registry.example.test/author' } });
-    expect(plugins.get('official.nl-assistant')).toMatchObject({ name: 'Natural Language Assistant', author: { name: 'Batestinha', url: 'https://github.com/Batestinha' } });
+    expect(plugins.get('official.nl-assistant')).toMatchObject({ name: 'AI Assistant', author: { name: 'Batestinha', url: 'https://github.com/Batestinha' } });
   });
 
   it('adds, checks, disables, and deletes DB registry sources', async () => {

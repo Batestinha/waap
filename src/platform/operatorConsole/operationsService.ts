@@ -3340,6 +3340,10 @@ export class OperatorConsoleOperationsService {
     return parsePluginInlineImage(await this.invokePluginConsoleOperation('official.sticker-thief', 'stickerImage', input));
   }
 
+  async updateEdition(input: { scopeId: string; operation: 'inspect' | 'save' | 'dismiss' | 'publish'; revision?: number | undefined; body?: string | undefined; audience?: number | undefined }, runtime: unknown) {
+    return this.invokePluginConsoleOperation('official.onboarding', input.operation === 'inspect' ? 'editionState' : 'editEdition', input, runtime);
+  }
+
   async sendGroupHistoryPreparationState(input: unknown = {}) {
     return this.invokePluginConsoleOperation('official.send-group-history', 'sendGroupHistoryPreparationState', input);
   }
