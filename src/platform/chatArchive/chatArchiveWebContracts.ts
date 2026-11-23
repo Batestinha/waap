@@ -61,7 +61,61 @@ export const chatArchiveWebObjectViewSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('event'), title: z.string(), description: z.string().optional(), startsAt: date.optional(), endsAt: date.optional(), cancelled: z.boolean(), location: z.object({ latitude: z.number(), longitude: z.number(), name: z.string().optional(), address: z.string().optional() }).strict().optional(), rsvp: z.object({ going: z.number().int(), notGoing: z.number().int(), maybe: z.number().int() }).strict().optional() }).strict(),
   z.object({ kind: z.literal('location'), latitude: z.number(), longitude: z.number(), name: z.string().optional(), address: z.string().optional(), live: z.boolean() }).strict(),
   z.object({ kind: z.literal('contacts'), contacts: z.array(z.object({ displayName: z.string().optional(), phones: z.array(z.string()) }).strict()) }).strict(),
-  z.object({ kind: z.literal('interactive_response'), label: z.string() }).strict()
+  z.object({ kind: z.literal('interactive_response'), label: z.string() }).strict(),
+  z.object({
+    kind: z.literal('sticker_pack'),
+    name: z.string().optional(),
+    publisher: z.string().optional(),
+    stickerCount: z.number().int().nonnegative(),
+    thumbnailMediaId: chatArchiveWebIdSchema.optional(),
+    stickers: z.array(z.object({
+      mediaId: chatArchiveWebIdSchema.optional(),
+      emoji: z.string().optional(),
+      animated: z.boolean().optional(),
+      lottie: z.boolean().optional()
+    }).strict())
+  }).strict(),
+  z.object({ kind: z.literal('video_note') }).strict(),
+  z.object({
+    kind: z.literal('prompt'),
+    controlType: z.enum(['buttons', 'list', 'template', 'interactive']),
+    title: z.string().optional(),
+    text: z.string().optional(),
+    footer: z.string().optional(),
+    options: z.array(z.string())
+  }).strict(),
+  z.object({
+    kind: z.literal('group_invite'),
+    groupName: z.string().optional(),
+    caption: z.string().optional(),
+    thumbnailMediaId: chatArchiveWebIdSchema.optional()
+  }).strict(),
+  z.object({
+    kind: z.literal('call_log'),
+    callType: z.enum(['voice', 'video']),
+    outcome: z.string().optional(),
+    durationSeconds: z.number().int().nonnegative().optional()
+  }).strict(),
+  z.object({
+    kind: z.literal('scheduled_call'),
+    title: z.string().optional(),
+    scheduledAt: date.optional()
+  }).strict(),
+  z.object({
+    kind: z.literal('product'),
+    title: z.string().optional(),
+    description: z.string().optional(),
+    price: z.string().optional()
+  }).strict(),
+  z.object({
+    kind: z.literal('order'),
+    title: z.string().optional(),
+    message: z.string().optional(),
+    itemCount: z.number().int().nonnegative().optional(),
+    status: z.string().optional(),
+    price: z.string().optional(),
+    thumbnailMediaId: chatArchiveWebIdSchema.optional()
+  }).strict()
 ]);
 export const chatArchiveWebMessageSchema = z.object({
   id: chatArchiveWebIdSchema, chatId: chatArchiveWebIdSchema, sentAt: date,

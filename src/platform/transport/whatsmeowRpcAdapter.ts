@@ -50,6 +50,7 @@ import type {
   DownloadMediaToFileOptions,
   DownloadMediaToFileResult,
   DownloadedMedia,
+  DownloadedMediaFile,
   GroupCapabilities,
   GroupControlReadOptions,
   GroupMetadataSnapshot,
@@ -292,6 +293,12 @@ interface DownloadedMediaResponse {
   filename?: string | undefined;
   mimeType?: string | undefined;
   dataBase64?: string | undefined;
+  files?: Array<{
+    role?: string | undefined;
+    filename?: string | undefined;
+    mimeType?: string | undefined;
+    dataBase64?: string | undefined;
+  }> | undefined;
 }
 
 interface RpcSendContext {
@@ -981,6 +988,32 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
 
   async downloadMedia(messageId: string): Promise<DownloadedMedia | null> {
     const response = await this.request<DownloadedMediaResponse>('GET', `/v1/messages/${encodeURIComponent(messageId)}/media`);
+    const files = (response.files ?? []).flatMap((file): DownloadedMediaFile[] => {
+      if (!file.dataBase64) {
+        return [];
+      }
+      const buffer = Buffer.from(file.dataBase64, 'base64');
+      if (buffer.length === 0) {
+        return [];
+      }
+      const item: DownloadedMediaFile = {
+        ...(file.filename ? { filename: file.filename } : {}),
+        mimeType: file.mimeType || 'application/octet-stream',
+        buffer
+      };
+      if (file.role === 'thumbnail' || file.role === 'sticker') {
+        item.role = file.role;
+      }
+      return [item];
+    });
+    if (files.length > 0) {
+      return {
+        ...(response.filename ? { filename: response.filename } : {}),
+        mimeType: response.mimeType || files[0]?.mimeType || 'application/octet-stream',
+        buffer: response.dataBase64 ? Buffer.from(response.dataBase64, 'base64') : Buffer.alloc(0),
+        files
+      };
+    }
     if (!response.found || !response.dataBase64 || !response.mimeType) {
       return null;
     }

@@ -938,20 +938,26 @@ export class ChatArchiveService {
     const mentions = normalizedArchiveMentions(message.mentions);
     const incomingArchive = archiveMetadataForMessage(message, bodyText);
     const editMutation = archiveMessageEditMutation(message);
-    const mediaPlan = message.reaction || !isVisibleArchiveDisposition(incomingArchive.disposition)
+    const mediaPlans = message.reaction || !isVisibleArchiveDisposition(incomingArchive.disposition)
       ? null
       : await this.prepareMediaArchive(message, options.downloadMedia);
-    const shouldReconcileMedia = Boolean(mediaPlan);
-    let writtenStorageKey: string | undefined;
+    const shouldReconcileMedia = Boolean(mediaPlans?.length);
+    const writtenStorageKeys: string[] = [];
+    const storageKeyByPlanId = new Map<string, string>();
     const oldStorageKeys: string[] = [];
 
     try {
-      if (mediaPlan?.buffer) {
-        writtenStorageKey = await this.mediaStore.write({
+      for (const plan of mediaPlans ?? []) {
+        if (!plan.buffer) {
+          continue;
+        }
+        const storageKey = await this.mediaStore.write({
           whatsAppAccountId: this.whatsAppAccountId,
-          mediaId: mediaPlan.id,
-          buffer: mediaPlan.buffer
+          mediaId: plan.id,
+          buffer: plan.buffer
         });
+        storageKeyByPlanId.set(plan.id, storageKey);
+        writtenStorageKeys.push(storageKey);
       }
       const result = await runSerializableArchiveTransaction(this.db, async (tx) => {
         const existingMessage = await tx.waMessage.findUnique({
@@ -1284,22 +1290,23 @@ export class ChatArchiveService {
             select: { storageKey: true }
           });
           const retainedBinary = existingMedia.some((row) => Boolean(row.storageKey));
-          if (!retainedBinary || writtenStorageKey) {
+          if (!retainedBinary || writtenStorageKeys.length > 0) {
             oldStorageKeys.push(...existingMedia.flatMap((row) => row.storageKey ? [row.storageKey] : []));
             await tx.waMessageMedia.deleteMany({ where: { waMessageId: waMessage.id } });
-            if (mediaPlan) {
+            for (const plan of mediaPlans ?? []) {
               await tx.waMessageMedia.create({
                 data: {
-                  id: mediaPlan.id,
+                  id: plan.id,
                   runtimeBindingId: this.runtimeBindingId,
                   waMessageId: waMessage.id,
-                  filename: mediaPlan.filename ?? null,
-                  mimeType: mediaPlan.mimeType ?? null,
-                  sizeBytes: mediaPlan.sizeBytes ?? null,
-                  sha256: mediaPlan.sha256 ?? null,
-                  storageKey: writtenStorageKey ?? null,
-                  retentionClass: mediaPlan.retentionClass,
-                  expiresAt: mediaPlan.expiresAt ?? null
+                  filename: plan.filename ?? null,
+                  mimeType: plan.mimeType ?? null,
+                  sizeBytes: plan.sizeBytes ?? null,
+                  sha256: plan.sha256 ?? null,
+                  storageKey: storageKeyByPlanId.get(plan.id) ?? null,
+                  retentionClass: plan.retentionClass,
+                  expiresAt: plan.expiresAt ?? null,
+                  ...(plan.storedAt ? { storedAt: plan.storedAt } : {})
                 }
               });
             }
@@ -1315,20 +1322,19 @@ export class ChatArchiveService {
           ...(expiresAt ? { expiresAt } : {})
         };
       });
+      const retainedKeys = new Set(writtenStorageKeys);
       await Promise.all(oldStorageKeys
-        .filter((key) => key !== writtenStorageKey)
+        .filter((key) => !retainedKeys.has(key))
         .map((key) => this.mediaStore.delete(key).catch(() => undefined)));
-      if (!result.archived && writtenStorageKey) {
-        await this.mediaStore.delete(writtenStorageKey).catch(() => undefined);
+      if (!result.archived) {
+        await Promise.all(writtenStorageKeys.map((key) => this.mediaStore.delete(key).catch(() => undefined)));
       }
       if (result.archived && options.downloadProfilePicture) {
         await Promise.all([message.authorWid, message.chatId].map(wid => this.refreshAuthorAvatar(wid, options.downloadProfilePicture!).catch(() => undefined)));
       }
       return result;
     } catch (error) {
-      if (writtenStorageKey) {
-        await this.mediaStore.delete(writtenStorageKey).catch(() => undefined);
-      }
+      await Promise.all(writtenStorageKeys.map((key) => this.mediaStore.delete(key).catch(() => undefined)));
       throw error;
     }
   }
@@ -2853,19 +2859,22 @@ export class ChatArchiveService {
   private async prepareMediaArchive(
     message: NormalizedMessage,
     downloadMedia: ((messageId: string) => Promise<DownloadedMedia | null>) | undefined
-  ): Promise<ArchiveMediaPlan | null> {
+  ): Promise<ArchiveMediaPlan[] | null> {
     const metadata = message.media ?? (message.mediaMimeType ? { mimeType: message.mediaMimeType } : undefined);
     if (!message.hasMedia && !metadata) {
       return null;
     }
 
     if (metadata?.sizeBytes !== undefined && metadata.sizeBytes > MAX_STORED_MEDIA_BYTES) {
-      return metadataOnlyMediaPlan(metadata);
+      return [metadataOnlyMediaPlan(metadata)];
     }
 
     const downloaded = downloadMedia ? await downloadMedia(message.id).catch(() => null) : null;
+    if (downloaded?.files && downloaded.files.length > 0) {
+      return mediaPlansFromFiles(message.timestamp, downloaded.files);
+    }
     if (!downloaded) {
-      return metadata ? metadataOnlyMediaPlan(metadata) : null;
+      return metadata ? [metadataOnlyMediaPlan(metadata)] : null;
     }
 
     const sizeBytes = downloaded.buffer.length;
@@ -2878,21 +2887,21 @@ export class ChatArchiveService {
     };
 
     if (sizeBytes > MAX_STORED_MEDIA_BYTES) {
-      return {
+      return [{
         id: randomUUID(),
         ...media,
         retentionClass: 'METADATA_ONLY'
-      };
+      }];
     }
 
     const expiresAt = resolveMediaExpiresAt(message.timestamp, sizeBytes);
-    return {
+    return [{
       id: randomUUID(),
       ...media,
       retentionClass: expiresAt ? 'BULKY_90_DAYS' : 'INDEFINITE',
       ...(expiresAt ? { expiresAt } : {}),
       buffer: downloaded.buffer
-    };
+    }];
   }
 
   private async pruneExpiredMedia(now: Date, limit: number): Promise<number> {
@@ -3377,6 +3386,7 @@ export class ChatArchiveService {
       const objectView = buildChatArchiveObjectView({
         messageType: result.messageType,
         ...(result.payload ? { payload: result.payload } : {}),
+        ...(result.media ? { media: result.media } : {}),
         ...(pollState ? { pollState } : {}),
         ...(eventResponseState ? { eventResponseState } : {}),
         ...(liveLocationState ? { liveLocationState } : {})
@@ -3538,7 +3548,54 @@ interface ArchiveMediaPlan {
   sha256?: string | undefined;
   retentionClass: 'INDEFINITE' | 'BULKY_90_DAYS' | 'METADATA_ONLY';
   expiresAt?: Date | undefined;
+  storedAt?: Date | undefined;
   buffer?: Buffer | undefined;
+}
+
+function mediaPlansFromFiles(
+  timestamp: Date,
+  files: NonNullable<DownloadedMedia['files']>
+): ArchiveMediaPlan[] | null {
+  const plans: ArchiveMediaPlan[] = [];
+  const seen = new Set<string>();
+  const base = Date.now();
+  for (const file of files) {
+    if (!file.buffer || file.buffer.length === 0) {
+      continue;
+    }
+    const filename = file.filename ? sanitizeFilename(file.filename) : undefined;
+    if (filename && seen.has(filename)) {
+      continue;
+    }
+    if (filename) {
+      seen.add(filename);
+    }
+    const storedAt = new Date(base + plans.length);
+    if (file.buffer.length > MAX_STORED_MEDIA_BYTES) {
+      plans.push({
+        id: randomUUID(),
+        ...(filename ? { filename } : {}),
+        mimeType: file.mimeType,
+        sizeBytes: file.buffer.length,
+        retentionClass: 'METADATA_ONLY',
+        storedAt
+      });
+      continue;
+    }
+    const expiresAt = resolveMediaExpiresAt(timestamp, file.buffer.length);
+    plans.push({
+      id: randomUUID(),
+      ...(filename ? { filename } : {}),
+      mimeType: file.mimeType,
+      sizeBytes: file.buffer.length,
+      sha256: createHash('sha256').update(file.buffer).digest('hex'),
+      retentionClass: expiresAt ? 'BULKY_90_DAYS' : 'INDEFINITE',
+      ...(expiresAt ? { expiresAt } : {}),
+      storedAt,
+      buffer: file.buffer
+    });
+  }
+  return plans.length > 0 ? plans : null;
 }
 
 async function rememberChat(
@@ -4037,6 +4094,34 @@ function archiveSearchText(message: Pick<NormalizedMessage, 'body' | 'payload'>,
         payload.response.selectedLabel,
         payload.response.selectedId
       ]);
+    case 'sticker_pack':
+      return joinSearchText([
+        bodyText,
+        payload.stickerPack.name,
+        payload.stickerPack.publisher,
+        payload.stickerPack.description,
+        payload.stickerPack.caption
+      ]);
+    case 'video_note':
+      return joinSearchText([bodyText, 'video note']);
+    case 'prompt':
+      return joinSearchText([
+        bodyText,
+        payload.prompt.title,
+        payload.prompt.text,
+        payload.prompt.footer,
+        ...payload.prompt.options
+      ]);
+    case 'group_invite':
+      return joinSearchText([bodyText, payload.groupInvite.groupName, payload.groupInvite.caption]);
+    case 'call_log':
+      return joinSearchText([bodyText, payload.callLog.callType, payload.callLog.outcome]);
+    case 'scheduled_call':
+      return joinSearchText([bodyText, payload.scheduledCall.title, payload.scheduledCall.scheduledAt]);
+    case 'product':
+      return joinSearchText([bodyText, payload.product.title, payload.product.description, payload.product.price]);
+    case 'order':
+      return joinSearchText([bodyText, payload.order.title, payload.order.message, payload.order.status, payload.order.price]);
   }
 }
 
@@ -4402,6 +4487,10 @@ export function mergeNormalizedMessagePayload(
         }
       };
     }
+    default:
+      return normalizedPayloadCompleteness(incoming) >= normalizedPayloadCompleteness(existing)
+        ? incoming
+        : existing;
   }
 }
 

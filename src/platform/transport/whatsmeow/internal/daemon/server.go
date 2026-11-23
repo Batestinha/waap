@@ -1413,7 +1413,20 @@ func (s *Server) handleDownloadMedia(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, rpc.DownloadedMediaResponse{Found: false})
 		return
 	}
-	data, err := client.DownloadAny(r.Context(), entry.raw)
+	if response, handled, err := presentedArchiveMedia(r.Context(), client, entry.raw); handled {
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, response)
+		return
+	}
+	var data []byte
+	if downloadable := downloadableMessage(entry.raw); downloadable != nil {
+		data, err = client.Download(r.Context(), downloadable)
+	} else {
+		data, err = client.DownloadAny(r.Context(), entry.raw)
+	}
 	if err != nil {
 		if errors.Is(err, whatsmeow.ErrNothingDownloadableFound) {
 			writeJSON(w, http.StatusOK, rpc.DownloadedMediaResponse{Found: false})
@@ -4781,7 +4794,7 @@ func normalizeMessageWithTargetResolver(
 		Type:              messageType,
 		Body:              body,
 		Payload:           payload,
-		HasMedia:          media != nil,
+		HasMedia:          media != nil || messageType == "sticker_pack" || messageHasInlineCardJPEG(event.Message) || messageHasInlineCardJPEG(event.RawMessage) || messageHasInlineCardJPEG(event.SourceWebMsg.GetMessage()),
 		Media:             media,
 		Links:             extractMessageLinks(body),
 		IsHistoryMessage:  history,
@@ -4937,6 +4950,9 @@ func normalizedMessagePayloadForMessage(message *waE2E.Message) *rpc.NormalizedM
 	}
 	if response := normalizedInteractiveResponsePayload(message); response != nil {
 		return &rpc.NormalizedMessagePayload{Version: 1, Kind: "interactive_response", Response: response}
+	}
+	if payload := archiveCardPayload(message); payload != nil {
+		return payload
 	}
 	return nil
 }
@@ -5306,6 +5322,9 @@ func messageBody(message *waE2E.Message) string {
 	if video := message.GetVideoMessage(); video != nil {
 		return strings.TrimSpace(video.GetCaption())
 	}
+	if video := message.GetPtvMessage(); video != nil {
+		return strings.TrimSpace(video.GetCaption())
+	}
 	if document := message.GetDocumentMessage(); document != nil {
 		return strings.TrimSpace(document.GetCaption())
 	}
@@ -5340,7 +5359,7 @@ func messageBody(message *waE2E.Message) string {
 		return firstNonEmpty(event.GetName(), event.GetDescription())
 	}
 	if pack := message.GetStickerPackMessage(); pack != nil {
-		return firstNonEmpty(pack.GetName(), pack.GetPackDescription())
+		return strings.TrimSpace(pack.GetCaption())
 	}
 	if response := message.GetButtonsResponseMessage(); response != nil {
 		return firstNonEmpty(response.GetSelectedDisplayText(), response.GetSelectedButtonID())
@@ -5350,6 +5369,9 @@ func messageBody(message *waE2E.Message) string {
 	}
 	if response := message.GetTemplateButtonReplyMessage(); response != nil {
 		return firstNonEmpty(response.GetSelectedDisplayText(), response.GetSelectedID())
+	}
+	if text := archiveCardBody(message); text != "" {
+		return text
 	}
 	return ""
 }
@@ -5400,6 +5422,8 @@ func messageTypeForMessage(message *waE2E.Message) string {
 		return "image"
 	case message.GetVideoMessage() != nil:
 		return "video"
+	case message.GetPtvMessage() != nil:
+		return "video"
 	case message.GetAudioMessage() != nil && message.GetAudioMessage().GetPTT():
 		return "ptt"
 	case message.GetAudioMessage() != nil:
@@ -5436,6 +5460,24 @@ func messageTypeForMessage(message *waE2E.Message) string {
 		return "template_button_reply"
 	case message.GetMessageHistoryBundle() != nil:
 		return "message_history_bundle"
+	case message.GetButtonsMessage() != nil:
+		return "buttons"
+	case message.GetListMessage() != nil:
+		return "list"
+	case message.GetTemplateMessage() != nil:
+		return "template"
+	case message.GetInteractiveMessage() != nil:
+		return "interactive"
+	case message.GetGroupInviteMessage() != nil:
+		return "group_invite"
+	case message.GetCallLogMesssage() != nil:
+		return "call_log"
+	case message.GetScheduledCallCreationMessage() != nil:
+		return "scheduled_call"
+	case message.GetProductMessage() != nil:
+		return "product"
+	case message.GetOrderMessage() != nil:
+		return "order"
 	case message.GetProtocolMessage() != nil:
 		return "protocol"
 	default:
@@ -5456,6 +5498,7 @@ func wrappedMessages(message *waE2E.Message) []*waE2E.Message {
 		message.GetViewOnceMessageV2Extension().GetMessage(),
 		message.GetDocumentWithCaptionMessage().GetMessage(),
 		message.GetEditedMessage().GetMessage(),
+		message.GetLottieStickerMessage().GetMessage(),
 	}
 	wrapped := make([]*waE2E.Message, 0, len(candidates))
 	for _, candidate := range candidates {
@@ -5502,7 +5545,11 @@ func messageMedia(message *waE2E.Message) (*rpc.NormalizedMessageMediaMetadata, 
 			Height:    image.GetHeight(),
 		}, mimeType
 	}
-	if video := message.GetVideoMessage(); video != nil {
+	video := message.GetVideoMessage()
+	if video == nil {
+		video = message.GetPtvMessage()
+	}
+	if video != nil {
 		mimeType := video.GetMimetype()
 		return &rpc.NormalizedMessageMediaMetadata{
 			MimeType:        mimeType,
@@ -5545,6 +5592,9 @@ func messageMedia(message *waE2E.Message) (*rpc.NormalizedMessageMediaMetadata, 
 			MimeType: mimeType,
 		}, mimeType
 	}
+	if promoted := promotedMediaMessage(message); promoted != nil {
+		return messageMedia(promoted)
+	}
 	return nil, ""
 }
 
@@ -5562,6 +5612,8 @@ func downloadableMessage(message *waE2E.Message) whatsmeow.DownloadableMessage {
 		return message.ImageMessage
 	case message.VideoMessage != nil:
 		return message.VideoMessage
+	case message.PtvMessage != nil:
+		return message.PtvMessage
 	case message.AudioMessage != nil:
 		return message.AudioMessage
 	case message.DocumentMessage != nil:
@@ -5569,7 +5621,7 @@ func downloadableMessage(message *waE2E.Message) whatsmeow.DownloadableMessage {
 	case message.StickerMessage != nil:
 		return message.StickerMessage
 	default:
-		return nil
+		return promotedDownloadable(message)
 	}
 }
 
@@ -5680,7 +5732,7 @@ func normalizedMessageReply(
 		AuthorWID: strings.TrimSpace(contextInfo.GetParticipant()),
 		Type:      messageTypeForMessage(quoted),
 		Body:      messageBody(quoted),
-		HasMedia:  media != nil,
+		HasMedia:  media != nil || messageTypeForMessage(quoted) == "sticker_pack" || messageHasInlineCardJPEG(quoted),
 		Media:     media,
 	}
 	return reply

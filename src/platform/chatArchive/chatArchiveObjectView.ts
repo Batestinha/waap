@@ -1,4 +1,5 @@
 import type { NormalizedLocation, NormalizedMessagePayload } from '../transport/transportTypes';
+import type { ChatArchiveMediaSummary } from './chatArchiveService';
 import type {
   ChatArchiveEventResponseState,
   ChatArchiveLiveLocationState,
@@ -12,6 +13,14 @@ export type ChatArchiveObjectView =
   | ChatArchiveLocationView
   | ChatArchiveContactsView
   | ChatArchiveInteractiveResponseView
+  | ChatArchiveStickerPackView
+  | ChatArchiveVideoNoteView
+  | ChatArchivePromptView
+  | ChatArchiveGroupInviteView
+  | ChatArchiveCallLogView
+  | ChatArchiveScheduledCallView
+  | ChatArchiveProductView
+  | ChatArchiveOrderView
   | ChatArchiveUnsupportedObjectView;
 
 export interface ChatArchivePollView {
@@ -94,9 +103,75 @@ export interface ChatArchiveUnsupportedObjectView {
   detectedType: string;
 }
 
+export interface ChatArchiveStickerPackView {
+  kind: 'sticker_pack';
+  name?: string | undefined;
+  publisher?: string | undefined;
+  description?: string | undefined;
+  caption?: string | undefined;
+  thumbnailMediaId?: string | undefined;
+  stickers: Array<{
+    mediaId?: string | undefined;
+    emoji?: string | undefined;
+    animated?: boolean | undefined;
+    lottie?: boolean | undefined;
+  }>;
+}
+
+export interface ChatArchiveVideoNoteView {
+  kind: 'video_note';
+}
+
+export interface ChatArchivePromptView {
+  kind: 'prompt';
+  controlType: 'buttons' | 'list' | 'template' | 'interactive';
+  title?: string | undefined;
+  text?: string | undefined;
+  footer?: string | undefined;
+  options: string[];
+}
+
+export interface ChatArchiveGroupInviteView {
+  kind: 'group_invite';
+  groupName?: string | undefined;
+  caption?: string | undefined;
+  thumbnailMediaId?: string | undefined;
+}
+
+export interface ChatArchiveCallLogView {
+  kind: 'call_log';
+  callType: 'voice' | 'video';
+  outcome?: string | undefined;
+  durationSeconds?: number | undefined;
+}
+
+export interface ChatArchiveScheduledCallView {
+  kind: 'scheduled_call';
+  title?: string | undefined;
+  scheduledAt?: string | undefined;
+}
+
+export interface ChatArchiveProductView {
+  kind: 'product';
+  title?: string | undefined;
+  description?: string | undefined;
+  price?: string | undefined;
+}
+
+export interface ChatArchiveOrderView {
+  kind: 'order';
+  title?: string | undefined;
+  message?: string | undefined;
+  itemCount?: number | undefined;
+  status?: string | undefined;
+  price?: string | undefined;
+  thumbnailMediaId?: string | undefined;
+}
+
 export function buildChatArchiveObjectView(input: {
   messageType: string;
   payload?: NormalizedMessagePayload | undefined;
+  media?: readonly ChatArchiveMediaSummary[] | undefined;
   pollState?: ChatArchivePollState | undefined;
   eventResponseState?: ChatArchiveEventResponseState | undefined;
   liveLocationState?: ChatArchiveLiveLocationState | undefined;
@@ -153,7 +228,84 @@ export function buildChatArchiveObjectView(input: {
       return { kind: 'contacts', contacts: payload.contacts };
     case 'interactive_response':
       return { kind: 'interactive_response', ...payload.response };
+    case 'sticker_pack':
+      return stickerPackView(payload.stickerPack, input.media);
+    case 'video_note':
+      return { kind: 'video_note' };
+    case 'prompt':
+      return { kind: 'prompt', ...payload.prompt };
+    case 'group_invite':
+      return {
+        kind: 'group_invite',
+        ...(payload.groupInvite.groupName ? { groupName: payload.groupInvite.groupName } : {}),
+        ...(payload.groupInvite.caption ? { caption: payload.groupInvite.caption } : {}),
+        ...thumbnailMedia(payload.groupInvite.thumbnailFileName, input.media)
+      };
+    case 'call_log':
+      return { kind: 'call_log', ...payload.callLog };
+    case 'scheduled_call':
+      return { kind: 'scheduled_call', ...payload.scheduledCall };
+    case 'product':
+      return { kind: 'product', ...payload.product };
+    case 'order':
+      return {
+        kind: 'order',
+        ...(payload.order.title ? { title: payload.order.title } : {}),
+        ...(payload.order.message ? { message: payload.order.message } : {}),
+        ...(payload.order.itemCount !== undefined ? { itemCount: payload.order.itemCount } : {}),
+        ...(payload.order.status ? { status: payload.order.status } : {}),
+        ...(payload.order.price ? { price: payload.order.price } : {}),
+        ...thumbnailMedia(payload.order.thumbnailFileName, input.media)
+      };
   }
+}
+
+function stickerPackView(
+  pack: Extract<NormalizedMessagePayload, { kind: 'sticker_pack' }>['stickerPack'],
+  media: readonly ChatArchiveMediaSummary[] | undefined
+): ChatArchiveStickerPackView {
+  const mediaIdFor = mediaIdsByFilename(media);
+  const stickers = pack.stickers.map((sticker) => ({
+    ...(mediaIdFor.get(sticker.fileName) ? { mediaId: mediaIdFor.get(sticker.fileName) } : {}),
+    ...(sticker.emoji ? { emoji: sticker.emoji } : {}),
+    ...(sticker.animated ? { animated: true } : {}),
+    ...(sticker.lottie ? { lottie: true } : {})
+  }));
+  if (stickers.length === 0) {
+    for (const item of media ?? []) {
+      if (!item.filename || item.filename === pack.thumbnailFileName || !item.mimeType?.startsWith('image/')) {
+        continue;
+      }
+      stickers.push({ mediaId: item.id });
+    }
+  }
+  return {
+    kind: 'sticker_pack',
+    ...(pack.name ? { name: pack.name } : {}),
+    ...(pack.publisher ? { publisher: pack.publisher } : {}),
+    ...(pack.description ? { description: pack.description } : {}),
+    ...(pack.caption ? { caption: pack.caption } : {}),
+    ...thumbnailMedia(pack.thumbnailFileName, media),
+    stickers
+  };
+}
+
+function thumbnailMedia(
+  filename: string | undefined,
+  media: readonly ChatArchiveMediaSummary[] | undefined
+): { thumbnailMediaId: string } | Record<string, never> {
+  const mediaId = filename ? mediaIdsByFilename(media).get(filename) : undefined;
+  return mediaId ? { thumbnailMediaId: mediaId } : {};
+}
+
+function mediaIdsByFilename(media: readonly ChatArchiveMediaSummary[] | undefined): Map<string, string> {
+  const ids = new Map<string, string>();
+  for (const item of media ?? []) {
+    if (item.filename && !ids.has(item.filename)) {
+      ids.set(item.filename, item.id);
+    }
+  }
+  return ids;
 }
 
 function pollView(

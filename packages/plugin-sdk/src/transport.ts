@@ -383,10 +383,18 @@ export interface TransportFile {
   path?: string;
 }
 
+export interface DownloadedMediaFile {
+  role?: 'thumbnail' | 'sticker' | undefined;
+  filename?: string | undefined;
+  mimeType: string;
+  buffer?: Buffer | undefined;
+}
+
 export interface DownloadedMedia {
   filename?: string;
   mimeType: string;
   buffer: Buffer;
+  files?: DownloadedMediaFile[] | undefined;
 }
 
 export type DownloadMediaToFileResult =
@@ -805,6 +813,85 @@ export const normalizedMessagePayloadSchema = z.discriminatedUnion('kind', [
       selectedId: optionalPayloadTextSchema,
       selectedLabel: optionalPayloadTextSchema,
       selectedIndex: z.number().int().nonnegative().optional()
+    }).strict()
+  }).strict(),
+  z.object({
+    version: z.literal(1),
+    kind: z.literal('sticker_pack'),
+    stickerPack: z.object({
+      name: optionalPayloadTextSchema,
+      publisher: optionalPayloadTextSchema,
+      description: optionalPayloadTextSchema,
+      caption: optionalPayloadTextSchema,
+      thumbnailFileName: optionalPayloadTextSchema,
+      stickers: z.array(z.object({
+        fileName: z.string().trim().min(1),
+        emoji: optionalPayloadTextSchema,
+        animated: z.boolean().optional(),
+        lottie: z.boolean().optional()
+      }).strict())
+    }).strict()
+  }).strict(),
+  z.object({
+    version: z.literal(1),
+    kind: z.literal('video_note')
+  }).strict(),
+  z.object({
+    version: z.literal(1),
+    kind: z.literal('prompt'),
+    prompt: z.object({
+      controlType: z.enum(['buttons', 'list', 'template', 'interactive']),
+      title: optionalPayloadTextSchema,
+      text: optionalPayloadTextSchema,
+      footer: optionalPayloadTextSchema,
+      options: z.array(z.string().trim().min(1))
+    }).strict()
+  }).strict(),
+  z.object({
+    version: z.literal(1),
+    kind: z.literal('group_invite'),
+    groupInvite: z.object({
+      groupName: optionalPayloadTextSchema,
+      caption: optionalPayloadTextSchema,
+      thumbnailFileName: optionalPayloadTextSchema
+    }).strict()
+  }).strict(),
+  z.object({
+    version: z.literal(1),
+    kind: z.literal('call_log'),
+    callLog: z.object({
+      callType: z.enum(['voice', 'video']),
+      outcome: optionalPayloadTextSchema,
+      durationSeconds: z.number().int().nonnegative().optional()
+    }).strict()
+  }).strict(),
+  z.object({
+    version: z.literal(1),
+    kind: z.literal('scheduled_call'),
+    scheduledCall: z.object({
+      title: optionalPayloadTextSchema,
+      scheduledAt: optionalPayloadTimestampSchema
+    }).strict()
+  }).strict(),
+  z.object({
+    version: z.literal(1),
+    kind: z.literal('product'),
+    product: z.object({
+      title: optionalPayloadTextSchema,
+      description: optionalPayloadTextSchema,
+      price: optionalPayloadTextSchema
+    }).strict()
+  }).strict(),
+  z.object({
+    version: z.literal(1),
+    kind: z.literal('order'),
+    order: z.object({
+      title: optionalPayloadTextSchema,
+      message: optionalPayloadTextSchema,
+      itemCount: z.number().int().nonnegative().optional(),
+      status: optionalPayloadTextSchema,
+      price: optionalPayloadTextSchema,
+      thumbnailFileName: optionalPayloadTextSchema
     }).strict()
   }).strict()
 ]);
