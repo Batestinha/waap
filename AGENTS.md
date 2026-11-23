@@ -96,7 +96,7 @@ This is a TypeScript/Node.js WhatsApp bot hosting platform. whatsmeow owns the l
 
 ## Adding A Plugin
 
-1. Optional plugins belong in their own repository and are registered in WABS. Only DOAS and NL Assistant are bundled under `src/plugins/official`. Use `packages/plugin-sdk` for host capabilities and declare compatibility in `wa-plugin.json`.
+1. Optional plugins belong in their own repository and are registered in WABS. Only AI Assistant is bundled under `src/plugins/official`. Use `packages/plugin-sdk` for host capabilities and declare compatibility in `wa-plugin.json`.
 2. Export a `BotPlugin` with a manifest containing `pluginId`, kind, version, commands, permissions, capabilities, dangerous actions, jobs, and config schema.
 3. Put all plugin-facing default text in `messages.ts` / `manifest.defaultMessages`, keep keys under the plugin `messageNamespace`, and add corresponding language-pack entries.
 4. Add command handlers through the command router instead of coupling to the adapter.
