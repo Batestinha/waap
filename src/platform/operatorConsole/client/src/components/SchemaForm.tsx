@@ -506,7 +506,7 @@ export function StringListInput(props: {
   }));
   return (
     <Select
-      id={props.id}
+      {...(props.id !== undefined ? { id: props.id } : {})}
       mode={mode}
       disabled={Boolean(props.disabled)}
       value={props.value ?? []}
