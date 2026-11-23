@@ -13,9 +13,12 @@ import (
 // Only creations are actionable. Revocations and rejections must never reopen a request.
 func membershipRequestParticipants(event *events.GroupInfo) []types.JID {
 	var requesters []types.JID
-	add := func(jid *types.JID) {
-		if jid != nil && jid.User != "" && (jid.Server == types.DefaultUserServer || jid.Server == types.HiddenUserServer) {
-			requesters = appendUniqueJID(requesters, jid.ToNonAD())
+	add := func(primary, alternate *types.JID) {
+		for _, jid := range []*types.JID{primary, alternate} {
+			if jid != nil && jid.User != "" && (jid.Server == types.DefaultUserServer || jid.Server == types.HiddenUserServer) {
+				requesters = appendUniqueJID(requesters, jid.ToNonAD())
+				return
+			}
 		}
 	}
 	for _, change := range event.UnknownChanges {
@@ -24,19 +27,16 @@ func membershipRequestParticipants(event *events.GroupInfo) []types.JID {
 		}
 		participants := change.GetChildrenByTag("participant")
 		if len(participants) == 0 {
-			if event.Sender != nil {
-				add(event.Sender)
-			} else {
-				add(event.SenderPN)
-			}
+			add(event.Sender, event.SenderPN)
 		}
 		for _, participant := range participants {
 			attrs := participant.AttrGetter()
-			jid := attrs.OptionalJID("jid")
-			if jid == nil {
-				jid = attrs.OptionalJID("phone_number")
+			jid, phone := attrs.OptionalJID("jid"), attrs.OptionalJID("phone_number")
+			if len(participants) == 1 && participant.Attrs["jid"] == nil && participant.Attrs["phone_number"] == nil {
+				add(event.Sender, event.SenderPN)
+			} else {
+				add(jid, phone)
 			}
-			add(jid)
 		}
 	}
 	return requesters

@@ -72,6 +72,10 @@ func TestGroupMembershipRequestNotifications(t *testing.T) {
 		{"explicit requesters", []*waBinary.Node{{Tag: "created_membership_requests", Content: []waBinary.Node{
 			participant("jid", requester), participant("jid", requester), participant("phone_number", other),
 		}}}, []string{requester.String(), other.String()}},
+		{"empty participant uses envelope", []*waBinary.Node{{Tag: "created_membership_requests", Content: []waBinary.Node{{Tag: "participant"}}}}, []string{actor.String()}},
+		{"valid alternate requester", []*waBinary.Node{{Tag: "created_membership_requests", Content: []waBinary.Node{
+			{Tag: "participant", Attrs: waBinary.Attrs{"jid": group, "phone_number": other}},
+		}}}, []string{other.String()}},
 		{"requester in envelope", []*waBinary.Node{{Tag: "created_membership_requests"}}, []string{actor.String()}},
 		{"revoked request", []*waBinary.Node{{Tag: "revoked_membership_requests"}}, nil},
 		{"invalid participant", []*waBinary.Node{{Tag: "created_membership_requests", Content: []waBinary.Node{
