@@ -5,6 +5,7 @@ import { adminId, predecessors, eventsId, backupKeyPrefix, grouped, combinedConf
   finishDatabaseMoves, stateRows, validateState, digest, restoreChangedRows, type DatabaseAccount, type DatabaseMove, type Rows, type Tx } from './communityAdminMigration';
 import { requireStopped, packageData } from './workspaceSplitRelease';
 import type { PreparedPluginPackage } from './pluginPackageSource';
+import type { BotPlugin } from '../types';
 import { PluginRuntimeLoader } from './pluginRuntimeLoader';
 import { normalizePluginDependency } from './pluginPackageManifest';
 import { satisfiesSemverRange } from '../semver';
@@ -73,7 +74,7 @@ async function lock(tx: Tx) {
 
 export async function activateCommunityAdmin(db: PrismaClient, accounts: DatabaseAccount[], packages: PreparedPluginPackage[], reviewSha: string) {
   const loader = new PluginRuntimeLoader({ db, policy: { allowLocalDev: false, allowUnverifiedLoad: false } });
-  const ready = [];
+  const ready: Array<{ p: PreparedPluginPackage; manifest: BotPlugin['manifest'] }> = [];
   for (const p of packages) {
     if (p.sourceKind !== 'ARCHIVE' || !['VERIFIED','OFFICIAL'].includes(p.trustLevel)) throw new Error('A checksum-verified published archive is required.');
     const loaded = await loader.loadInstallation({ ...packageData(p), packageManifestJson: asJson(p.packageManifest) as Prisma.JsonValue, status: 'INSTALLED' });
