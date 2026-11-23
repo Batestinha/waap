@@ -657,6 +657,14 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return this.unsupported('getPrivateProbeStatuses');
   }
 
+  async voteInPoll(chatId: string, messageId: string, options: string[], maximumSelections: number): Promise<boolean> {
+    const result = await this.request<{ completed: boolean }>(
+      'POST', '/v1/polls/vote', { chatId, messageId, options, maximumSelections }
+    );
+    if (typeof result.completed !== 'boolean') throw new Error('Whatsmeow returned an invalid vote receipt.');
+    return result.completed;
+  }
+
   async getPollVotes(
     pollWaMsgId: string,
     options?: PollVoteReadbackOptions

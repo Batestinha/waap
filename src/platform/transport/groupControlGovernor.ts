@@ -36,6 +36,7 @@ export const TRANSPORT_GROUP_CONTROL_POLICIES = {
   reactivatePollSendHistoryOwner: BYPASS,
   getPrivateProbeStatuses: BYPASS,
   getPollVotes: BYPASS,
+  voteInPoll: BYPASS,
   deleteArchiveShadows: BYPASS,
   pruneArchiveShadows: BYPASS,
   syncChatHistory: BYPASS,

@@ -3731,6 +3731,9 @@ function createRuntimeAdminActions(input: {
           if(operation.kind === 'message') {
             const archived = await input.db.waMessage.findFirst({where:{runtimeBindingId:input.config.RUNTIME_BINDING_ID,chatId,waMsgId:operation.messageId}});
             if(!archived) throw new Error('Select a message recorded in this conversation.');
+            if(operation.action === 'vote') return operateOperatorChat(input.transport, chatId, {
+              kind: 'message', action: 'vote', messageId: operation.messageId, options: operation.options ?? []
+            }, archived.payloadJson);
             if(operation.action === 'favorite-sticker' || operation.action === 'unfavorite-sticker') {
               if(!input.transport.setFavoriteStickers)throw new Error('Sticker favorites are unavailable.');
               if(archived.messageType !== 'sticker')throw new Error('Select a sticker message.');

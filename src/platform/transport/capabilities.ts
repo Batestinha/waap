@@ -7,6 +7,7 @@ export type TransportMethodName = {
 }[keyof TransportAdapter] & string;
 
 export const TRANSPORT_METHOD_NAMES = [
+  'voteInPoll',
   'getGroupMembershipRequests', 'joinGroupByInvite',
   'operateContact', 'operateChat',
   'start',
@@ -139,6 +140,7 @@ void TRANSPORT_METHOD_CLASSIFICATION_IS_EXHAUSTIVE;
 void TRANSPORT_METHOD_CLASSIFICATION_HAS_NO_OVERLAP;
 
 export const OPTIONAL_TRANSPORT_METHOD_NAMES = [
+  'voteInPoll',
   'getGroupMembershipRequests', 'joinGroupByInvite',
   'operateContact', 'operateChat',
   'markMessageRead',
@@ -251,6 +253,7 @@ export const WHATSMEOW_BOOTSTRAP_TRANSPORT_METHOD_NAMES = [
 ] as const satisfies readonly TransportMethodName[];
 
 export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES = [
+  'voteInPoll',
   'deleteChat',
   'getGroupMembershipRequests', 'joinGroupByInvite',
   'start',
@@ -324,6 +327,7 @@ export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES = [
 ] as const satisfies readonly TransportMethodName[];
 
 export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES = [
+  'voteInPoll',
   'deleteChat',
   'getGroupMembershipRequests', 'joinGroupByInvite',
   'start',
@@ -397,6 +401,7 @@ export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES = [
 ] as const satisfies readonly TransportMethodName[];
 
 export const WHATSMEOW_TARGET_TRANSPORT_METHOD_NAMES = [
+  'voteInPoll',
   'deleteChat',
   'getGroupMembershipRequests', 'joinGroupByInvite',
   'start',
@@ -495,6 +500,7 @@ export const BAILEYS_OWNED_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodNa
 );
 
 export const WHATSMEOW_OWNED_TRANSPORT_METHOD_NAMES = [
+  'voteInPoll',
   'deleteChat',
   'getGroupMembershipRequests', 'joinGroupByInvite',
   'getCommunityLinkedGroups',
