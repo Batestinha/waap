@@ -1,15 +1,24 @@
 type Command = Record<string, unknown>;
 
-/** Keep semantic input ordered. Overload is visible and releases control instead
- * of silently losing text or retaining an unlimited backlog. Key pairs are one
- * batch: even a pause/error must attempt the corresponding key-up.
+const QUEUE_LIMIT = 32;
+
+function isHoverMove(commands: Command[]): boolean {
+  const move = commands.length === 1 ? commands[0] : undefined;
+  return move?.kind === 'mouse' && move.type === 'move' && move.buttons === 0;
+}
+
+/** Keep semantic input ordered. A backed-up pointer or a failed send stays in
+ * Interact: surplus hover moves are dropped, and a key pair still sends its
+ * key-up. Control is not released.
  */
 export class RemoteCommands {
   private pending: Command[][] = [];
   private sending = false;
   private paused = false;
 
-  constructor(private readonly send: (command: Command) => Promise<unknown>, private readonly onFailure: () => void) {}
+  constructor(private readonly send: (command: Command) => Promise<unknown>, _onFailure: () => void) {
+    void _onFailure;
+  }
 
   enqueue(commands: Command[]): void {
     if (this.paused) return;
@@ -31,14 +40,17 @@ export class RemoteCommands {
       tail.text += text;
       return;
     }
-    if (this.pending.length >= 32) { this.fail(); return; }
+    if (this.pending.length >= QUEUE_LIMIT) {
+      if (isHoverMove(commands)) return;
+      this.pending = this.pending.filter((batch) => !isHoverMove(batch));
+      while (this.pending.length >= QUEUE_LIMIT) this.pending.shift();
+    }
     this.pending.push(commands);
     void this.flush();
   }
 
   pause(): void { this.paused = true; this.pending = []; }
   resume(): void { this.paused = false; }
-  private fail(): void { this.pause(); this.onFailure(); }
 
   private async flush(): Promise<void> {
     if (this.sending) return;
@@ -46,12 +58,13 @@ export class RemoteCommands {
     try {
       while (!this.paused && this.pending.length) {
         const commands = this.pending.shift()!;
-        let failed = false;
         for (const command of commands) {
-          try { await this.send(command); } catch { failed = true; }
+          try { await this.send(command); } catch { /* Stay in Interact. The rest of the pair, including key-up, still sends. */ }
         }
-        if (failed) this.fail();
       }
-    } finally { this.sending = false; }
+    } finally {
+      this.sending = false;
+      if (!this.paused && this.pending.length) void this.flush();
+    }
   }
 }

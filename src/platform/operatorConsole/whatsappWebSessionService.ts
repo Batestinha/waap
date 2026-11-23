@@ -1,4 +1,5 @@
 import { whatsAppWebKeyPayload } from './whatsappWebKeyboard';
+import { planRemoteMouse, type RemoteMouseState } from './whatsappWebMouse';
 import { mkdirSync, readlinkSync, rmSync } from 'node:fs';
 import { hostname } from 'node:os';
 import path from 'node:path';
@@ -162,6 +163,9 @@ export class OperatorConsoleWhatsAppWebSessionService {
   private page: Page | null = null;
   private cdp: CDPSession | null = null;
   private touch: { viewerId: string; elapsed: number } | null = null;
+  private mouse: RemoteMouseState = { buttons: 0, pressedAt: 0, ignorePressUntil: 0 };
+  private mousePoint = { x: 0, y: 0 };
+  private mouseQueue: Promise<void> = Promise.resolve();
   private starting: Promise<void> | null = null;
   private controllerViewerId: string | null = null;
   private interactiveSurface: WhatsAppWebSurface | null = null;
@@ -308,7 +312,9 @@ export class OperatorConsoleWhatsAppWebSessionService {
       return this.status(input);
     }
     if (input.mode === 'interactive') {
-      const released = this.controllerViewerId !== input.viewerId ? this.cancelTouch() : Promise.resolve();
+      const switching = this.controllerViewerId !== input.viewerId;
+      if (switching) await this.releaseHeldMouse();
+      const released = switching ? this.cancelTouch() : Promise.resolve();
       this.controllerViewerId = input.viewerId;
       this.interactiveSurface = input.surface;
       await released;
@@ -317,6 +323,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
         surface: input.surface
       });
     } else if (this.controllerViewerId === input.viewerId) {
+      await this.releaseHeldMouse();
       this.controllerViewerId = null;
       this.interactiveSurface = null;
       await this.cancelTouch();
@@ -575,9 +582,13 @@ export class OperatorConsoleWhatsAppWebSessionService {
       // Release the native gesture before forwarding the existing right-click.
       await this.cancelTouch();
       if (this.cdp !== cdp || this.controllerViewerId !== input.viewerId) return false;
-      const point = { x: input.x!, y: input.y!, button: 'right' as const, clickCount: 1 };
-      try { await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point }); }
-      finally { await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point }); }
+      const point = { x: input.x!, y: input.y!, button: 'right' as const, clickCount: 1, pointerType: 'mouse' as const };
+      try {
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, buttons: 2, timestamp: Date.now() / 1000 });
+        await new Promise(resolve => setTimeout(resolve, 40));
+      } finally {
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, buttons: 0, timestamp: Date.now() / 1000 });
+      }
       return true;
     }
     const ended = input.type === 'end';
@@ -626,19 +637,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       return;
     }
     if (input.kind === 'mouse') {
-      const type = input.type === 'down'
-        ? 'mousePressed'
-        : input.type === 'up'
-          ? 'mouseReleased'
-          : 'mouseMoved';
-      await cdp.send('Input.dispatchMouseEvent', {
-        type,
-        x: input.x ?? 0,
-        y: input.y ?? 0,
-        button: input.button ?? 'left',
-        ...(input.buttons !== undefined ? { buttons: input.buttons } : {}),
-        clickCount: input.clickCount ?? (type === 'mouseMoved' ? 0 : 1)
-      });
+      await this.dispatchMouse(cdp, input);
       return;
     }
     if (input.kind === 'key') {
@@ -720,11 +719,60 @@ export class OperatorConsoleWhatsAppWebSessionService {
     await this.viewportUpdate;
   }
 
+  private dispatchMouse(cdp: CDPSession, input: z.infer<typeof inputBodySchema>): Promise<void> {
+    const run = this.mouseQueue.then(async () => {
+      if (this.cdp !== cdp) return;
+      const planned = planRemoteMouse(this.mouse, input, Date.now());
+      for (const event of planned.events) {
+        if (event.waitBefore > 0) await new Promise(resolve => setTimeout(resolve, event.waitBefore));
+        if (this.cdp !== cdp) return;
+        const x = input.x ?? this.mousePoint.x;
+        const y = input.y ?? this.mousePoint.y;
+        this.mousePoint = { x, y };
+        await cdp.send('Input.dispatchMouseEvent', {
+          type: event.type,
+          x,
+          y,
+          button: event.button,
+          buttons: event.buttons,
+          clickCount: event.clickCount,
+          pointerType: 'mouse',
+          timestamp: Date.now() / 1000
+        });
+      }
+      this.mouse = planned.state;
+    });
+    this.mouseQueue = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  private releaseHeldMouse(): Promise<void> {
+    const cdp = this.cdp;
+    if (!cdp) return Promise.resolve();
+    const run = this.mouseQueue.then(async () => {
+      if (this.cdp !== cdp || this.mouse.buttons === 0) return;
+      this.mouse = { buttons: 0, pressedAt: 0, ignorePressUntil: this.mouse.ignorePressUntil };
+      await cdp.send('Input.dispatchMouseEvent', {
+        type: 'mouseReleased',
+        x: this.mousePoint.x,
+        y: this.mousePoint.y,
+        button: 'left',
+        buttons: 0,
+        clickCount: 1,
+        pointerType: 'mouse',
+        timestamp: Date.now() / 1000
+      });
+    });
+    this.mouseQueue = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
   private detachViewer(viewerId: string): void {
     const viewer = this.viewers.get(viewerId);
     this.viewers.delete(viewerId);
     if (this.controllerViewerId === viewerId) {
       void this.cancelTouch();
+      void this.releaseHeldMouse();
       this.controllerViewerId = null;
       this.interactiveSurface = null;
       void this.auditEvent('operator_console.whatsapp_web.control.released', { viewerId, reason: 'viewer-disconnected' });
@@ -768,6 +816,16 @@ export class OperatorConsoleWhatsAppWebSessionService {
     const browser = this.browser;
     this.browser = null;
     this.page = null;
+    const cdp = this.cdp;
+    const held = this.mouse.buttons !== 0;
+    const point = this.mousePoint;
+    this.mouse = { buttons: 0, pressedAt: 0, ignorePressUntil: 0 };
+    if (cdp && held) {
+      void cdp.send('Input.dispatchMouseEvent', {
+        type: 'mouseReleased', x: point.x, y: point.y, button: 'left', buttons: 0,
+        clickCount: 1, pointerType: 'mouse', timestamp: Date.now() / 1000
+      }).catch(() => undefined);
+    }
     this.cdp = null;
     this.touch = null;
     this.compactAdapter?.close();

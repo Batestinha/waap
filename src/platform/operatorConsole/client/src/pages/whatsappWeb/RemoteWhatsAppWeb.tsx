@@ -48,6 +48,9 @@ export function RemoteWhatsAppWeb(props: {
   const keyboardBridgeRef = useRef<HTMLTextAreaElement | null>(null);
   const compositionRef = useRef(false);
   const ignoreMouseUntilRef = useRef(0);
+  const buttonDownRef = useRef(false);
+  const suppressDownUntilRef = useRef(0);
+  const lastPointRef = useRef<{ x: number; y: number } | null>(null);
   const touchRef = useRef<{ id: number; started: number; startX: number; startY: number; timer: number } | null>(null);
   const touchInput = useMemo(() => new RemoteTouch(event => api('/api/v1/whatsapp-web/input', {
     method: 'POST', bodyJson: { viewerId, ...event }
@@ -55,9 +58,9 @@ export function RemoteWhatsAppWeb(props: {
   const commands = useMemo(() => new RemoteCommands(body => api('/api/v1/whatsapp-web/input', {
     method: 'POST', bodyJson: { viewerId, ...body }
   }), () => {
-    setMode('view_only');
-    message.error('Input paused because the connection could not keep up. Check your text, then choose Interact to continue.');
-  }), [viewerId, message]);
+    // A failed or backed-up pointer stays in Interact. Dropping to View only
+    // makes every later click do nothing until the operator notices the banner.
+  }), [viewerId]);
   const sendInput = (body: Record<string, unknown>) => commands.enqueue([body]);
   const pressKey = (key: string) => commands.enqueue([
     { kind: 'key', type: 'down', key, code: key },
@@ -247,8 +250,22 @@ export function RemoteWhatsAppWeb(props: {
   }, [canSendInput, viewerId]);
 
   useEffect(() => {
-    if (!canSendInput) { commands.pause(); return; }
+    if (!canSendInput) {
+      buttonDownRef.current = false;
+      commands.pause();
+      return;
+    }
     commands.resume();
+    const releaseOutside = (event: globalThis.MouseEvent) => {
+      if (!buttonDownRef.current) return;
+      const shell = frameBoxRef.current;
+      if (shell && event.target instanceof Node && shell.contains(event.target)) return;
+      buttonDownRef.current = false;
+      const point = lastPointRef.current;
+      if (!point) return;
+      commands.enqueue([{ kind: 'mouse', type: 'up', x: point.x, y: point.y, button: 'left', buttons: 0, clickCount: 1 }]);
+    };
+    window.addEventListener('mouseup', releaseOutside);
     const cancel = () => {
       if (touchRef.current) window.clearTimeout(touchRef.current.timer);
       touchRef.current = null;
@@ -260,6 +277,7 @@ export function RemoteWhatsAppWeb(props: {
     return () => {
       commands.pause();
       cancel();
+      window.removeEventListener('mouseup', releaseOutside);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('blur', cancel);
     };
@@ -376,23 +394,48 @@ export function RemoteWhatsAppWeb(props: {
           touchInput.cancel();
         }}
         onMouseDown={(event) => {
-          if (!canSendInput || Date.now() < ignoreMouseUntilRef.current) return;
+          if (!canSendInput || Date.now() < ignoreMouseUntilRef.current || Date.now() < suppressDownUntilRef.current) return;
           focusKeyboardBridge(keyboardBridgeRef.current);
           event.preventDefault();
           event.stopPropagation();
-          void postMouse(sendInput, event, 'down');
+          buttonDownRef.current = true;
+          const command = mouseCommand(event, 'down');
+          if (!command) return;
+          lastPointRef.current = { x: command.x, y: command.y };
+          sendInput(command);
         }}
         onMouseUp={(event) => {
           if (!canSendInput || Date.now() < ignoreMouseUntilRef.current) return;
           event.preventDefault();
           event.stopPropagation();
-          void postMouse(sendInput, event, 'up');
+          const command = mouseCommand(event, 'up');
+          if (!command) return;
+          lastPointRef.current = { x: command.x, y: command.y };
+          const release = { ...command, buttons: command.buttons & ~buttonBit(command.button) };
+          if (!buttonDownRef.current) {
+            // The press and release can be delivered together. Pair them, and
+            // ignore the late press so the button cannot stay down.
+            suppressDownUntilRef.current = Date.now() + 250;
+            commands.enqueue([
+              { ...release, type: 'down', button: release.button === 'none' ? 'left' : release.button, buttons: buttonBit(release.button) },
+              release
+            ]);
+            return;
+          }
+          buttonDownRef.current = false;
+          sendInput(release);
         }}
         onMouseMove={(event) => {
           if (!canSendInput || Date.now() < ignoreMouseUntilRef.current) return;
+          // A hover after the press is delivered as "no buttons". Chromium then
+          // releases the button, and WhatsApp only highlights the row.
+          if (buttonDownRef.current && event.buttons === 0) return;
           event.preventDefault();
           event.stopPropagation();
-          void postMouse(sendInput, event, 'move');
+          const command = mouseCommand(event, 'move');
+          if (!command) return;
+          lastPointRef.current = { x: command.x, y: command.y };
+          sendInput(command);
         }}
         onKeyDown={(event) => {
           if (!canSendInput) return;
@@ -539,18 +582,24 @@ async function copyRemoteSelection(viewerId: string, message: MessageNotifier): 
   });
 }
 
-function postMouse(send: (command: Record<string, unknown>) => void, event: MouseEvent<HTMLElement>, type: 'down' | 'up' | 'move'): void {
+function mouseCommand(event: MouseEvent<HTMLElement>, type: 'down' | 'up' | 'move'): { kind: 'mouse'; type: 'down' | 'up' | 'move'; x: number; y: number; button: 'left' | 'middle' | 'right' | 'none'; buttons: number; clickCount: number } | null {
   const point = imagePoint(event);
-  if (!point) return;
-  send({
-      kind: 'mouse',
-      type,
-      x: point.x,
-      y: point.y,
-      button: type === 'move' && event.buttons === 0 ? 'none' : mouseButton(event.button),
-      buttons: event.buttons,
-      clickCount: type === 'move' ? 0 : clamp(event.detail || 1, 1, 3)
-  });
+  if (!point) return null;
+  return {
+    kind: 'mouse',
+    type,
+    x: point.x,
+    y: point.y,
+    button: type === 'move' && event.buttons === 0 ? 'none' : mouseButton(event.button),
+    buttons: event.buttons,
+    clickCount: type === 'move' ? 0 : clamp(event.detail || 1, 1, 3)
+  };
+}
+
+function buttonBit(button: 'left' | 'middle' | 'right' | 'none'): number {
+  if (button === 'right') return 2;
+  if (button === 'middle') return 4;
+  return 1;
 }
 
 function postWheel(viewerId: string, element: HTMLElement, event: globalThis.WheelEvent): Promise<unknown> | void {

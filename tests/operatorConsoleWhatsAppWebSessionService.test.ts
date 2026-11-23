@@ -86,8 +86,25 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     await service.setControl({whatsAppSessionId:'session-a',viewerId:'desktop',mode:'interactive'});
     for (const [button,buttons] of [['none',0],['left',1],['right',2]] as const) {
       await service.dispatchInput({viewerId:'desktop',kind:'mouse',type:'move',x:30,y:40,button,buttons});
-      expect(cdp.send).toHaveBeenLastCalledWith('Input.dispatchMouseEvent',{type:'mouseMoved',x:30,y:40,button,buttons,clickCount:0});
+      expect(cdp.send).toHaveBeenLastCalledWith('Input.dispatchMouseEvent', expect.objectContaining({
+        type: 'mouseMoved', x: 30, y: 40, button, buttons, clickCount: 0, pointerType: 'mouse'
+      }));
     }
+    await service.shutdown();
+  });
+
+  it('keeps a stale hover from cancelling the click and holds a fast release', async () => {
+    const { service, cdp } = browserFixture();
+    await service.start({ whatsAppSessionId: 'session-a' });
+    await service.setControl({ whatsAppSessionId: 'session-a', viewerId: 'desktop', mode: 'interactive' });
+    await service.dispatchInput({ viewerId: 'desktop', kind: 'mouse', type: 'down', x: 180, y: 274, button: 'left', buttons: 1, clickCount: 1 });
+    await service.dispatchInput({ viewerId: 'desktop', kind: 'mouse', type: 'move', x: 181, y: 274, button: 'none', buttons: 0, clickCount: 0 });
+    await service.dispatchInput({ viewerId: 'desktop', kind: 'mouse', type: 'up', x: 180, y: 274, button: 'left', buttons: 0, clickCount: 1 });
+    const events = cdp.send.mock.calls.filter(call => call[0] === 'Input.dispatchMouseEvent').map(call => call[1]);
+    expect(events.map(event => event.type)).toEqual(['mousePressed', 'mouseReleased']);
+    expect(events[0]).toMatchObject({ button: 'left', buttons: 1, pointerType: 'mouse', clickCount: 1 });
+    expect(events[1]).toMatchObject({ button: 'left', buttons: 0, pointerType: 'mouse', clickCount: 1 });
+    expect(events[1].timestamp - events[0].timestamp).toBeGreaterThanOrEqual(0.03);
     await service.shutdown();
   });
 

@@ -85,7 +85,7 @@ describe('ordered keyboard commands', () => {
     expect(send.mock.calls.map(call=>call[0].x)).toEqual([0,1000,1000,1001,1002,1002]);
     expect(send.mock.calls.map(call=>call[0].type)).toEqual(['move','move','down','move','move','up']);
   });
-  it('bounds a stalled sender, reports overload, releases the key, and resumes explicitly', async () => {
+  it('bounds a stalled sender without leaving Interact, and still releases the key', async () => {
     let release!: () => void;
     const held = new Promise<void>(resolve => { release = resolve; });
     const send = vi.fn().mockImplementationOnce(() => held).mockResolvedValue(undefined);
@@ -94,13 +94,14 @@ describe('ordered keyboard commands', () => {
     queue.enqueue([{kind:'key',type:'down',key:'Enter'}, {kind:'key',type:'up',key:'Enter'}]);
     for (let i = 0; i < 1000; i++) queue.enqueue([{kind:'key',type:'down',key:'ArrowLeft'}]);
     expect(send).toHaveBeenCalledTimes(1);
-    expect(onFailure).toHaveBeenCalledTimes(1);
+    expect(onFailure).not.toHaveBeenCalled();
     release();
-    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(34));
     expect(send.mock.calls[1]?.[0]).toMatchObject({type:'up'});
-    queue.resume(); queue.enqueue([{kind:'insertText',text:'retry'}]);
-    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(3));
-    expect(send.mock.calls[2]?.[0]).toMatchObject({text:'retry'});
+    expect(send.mock.calls.filter(call => call[0].key === 'ArrowLeft')).toHaveLength(32);
+    queue.enqueue([{kind:'insertText',text:'retry'}]);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(35));
+    expect(send.mock.calls[34]?.[0]).toMatchObject({text:'retry'});
   });
 
   it('preserves fast typing and editing order while coalescing only adjacent text', async () => {
@@ -123,12 +124,16 @@ describe('ordered keyboard commands', () => {
     ]);
   });
 
-  it('still releases a key when the down response fails', async () => {
+  it('still releases a key when the down response fails and stays interactive', async () => {
     const send = vi.fn().mockRejectedValueOnce(new Error('connection')).mockResolvedValue(undefined);
     const onFailure = vi.fn();
     const queue = new RemoteCommands(send, onFailure);
     queue.enqueue([{kind:'key',type:'down',key:'Backspace'}, {kind:'key',type:'up',key:'Backspace'}]);
-    await vi.waitFor(() => expect(onFailure).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(onFailure).not.toHaveBeenCalled();
     expect(send.mock.calls.map(c => c[0].type)).toEqual(['down','up']);
+    queue.enqueue([{kind:'insertText',text:'still here'}]);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(3));
+    expect(send.mock.calls[2]?.[0]).toMatchObject({text:'still here'});
   });
 });
