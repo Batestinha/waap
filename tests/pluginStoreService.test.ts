@@ -96,6 +96,28 @@ describe('PluginStoreService', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(3);
   });
 
+  it('distinguishes dependencies of an installed package from its available update', async () => {
+    const store = createPluginDb();
+    addPluginStoreDbModels(store);
+    const old = { pluginId: 'vendor.shared', versionRange: '^1.0.0', optional: false };
+    const next = [{...old, versionRange: '^2.0.0'}, {pluginId:'vendor.calendar', versionRange:'*', optional:true}];
+    const manifest = { ...packageManifest('vendor.app', '1.0.0'), dependencies: [old] };
+    store.pluginInstallations.push(installedPlugin('vendor.app', {version:'1.0.0',packageManifestJson:manifest}),
+      installedPlugin('vendor.shared', {version:'1.4.0'}));
+    const registry = registryIndex('vendor.app');
+    const entry = registry.plugins[0]!;
+    const file = registryFile({...registry, plugins:[{...entry, versions:[
+      {...entry.versions[0], version:'2.0.0', dependencies:next}
+    ]}]});
+    vi.spyOn(PluginRuntimeLoader.prototype, 'loadInstallation').mockResolvedValue(undefined);
+    const service = new PluginStoreService(store.db, config({PLUGIN_REGISTRY_INDEX_PATHS:[file]}));
+    const detail = await service.getPlugin('vendor.app');
+    expect(detail.dependencyStatus).toMatchObject([{...old,installed:true,installedVersion:'1.4.0'}]);
+    expect(detail.updateDependencyStatus).toMatchObject([
+      {...next[0],installed:false,installedVersion:'1.4.0'}, {...next[1],installed:false}
+    ]);
+  });
+
   it('loads only the requested plugin for store detail', async () => {
     const store = createPluginDb();
     addPluginStoreDbModels(store);
