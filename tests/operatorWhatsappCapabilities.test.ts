@@ -5,6 +5,32 @@ import { TransportGroupNotFoundError, TransportGroupNotMemberError } from '../sr
 import type { TransportStatusSnapshot } from '../src/platform/transport/transportTypes';
 
 describe('account-specific WhatsApp controls', () => {
+  it('casts an offered private choice through the native account and exposes the existing vote control', async () => {
+    const transport = { deleteChat: vi.fn(), voteInPoll: vi.fn().mockResolvedValue(true) };
+    const vote = { kind: 'message', action: 'vote', messageId: 'false_12@lid_ABC', options: ['First'] } as const;
+    const payload = { version: 1, kind: 'poll', poll: { question: 'Pick one',
+      options: [{ id: 'a', name: 'First', ordinal: 1 }, { id: 'b', name: 'Second', ordinal: 2 }],
+      selectableOptionsCount: 1, allowAddOption: false, hideParticipantName: false } };
+    await expect(operateOperatorChat(transport, '12@lid', { ...vote, options: ['First'] }, payload)).resolves.toEqual({ completed: true });
+    expect(transport.voteInPoll).toHaveBeenCalledWith('12@lid', vote.messageId, ['First'], 1);
+    await expect(operateOperatorChat(transport, '12@lid', { ...vote, options: ['First','Second'] }, payload)).rejects.toThrow('Too many');
+    await expect(operateOperatorChat(transport, '12@lid', { ...vote, options: ['Other'] }, payload)).rejects.toThrow('offered');
+    expect(transport.voteInPoll).toHaveBeenCalledTimes(1);
+    expect(transportMethodOwnerProviderId('voteInPoll')).toBe('whatsmeow');
+    expect(operatorChatControlsForStatus(undefined, method => method === 'voteInPoll').map(c => c.id)).toContain('message:vote');
+  });
+
+  it('falls back to the linked Web device only when native voting has not sent anything', async () => {
+    const vote = { kind: 'message', action: 'vote', messageId: 'false_12@lid_DEF', options: ['First'] } as const;
+    const operation = { ...vote, options: [...vote.options] };
+    const transport = { deleteChat: vi.fn(), voteInPoll: vi.fn().mockResolvedValue(false), operateChat: vi.fn().mockResolvedValue({ completed: true }) };
+    await expect(operateOperatorChat(transport, '12@lid', operation)).resolves.toEqual({ completed: true });
+    expect(transport.operateChat).toHaveBeenCalledWith('12@lid', operation);
+    transport.voteInPoll.mockRejectedValueOnce(new Error('Acknowledgement lost'));
+    await expect(operateOperatorChat(transport, '12@lid', operation)).rejects.toThrow('Acknowledgement lost');
+    expect(transport.operateChat).toHaveBeenCalledTimes(1);
+  });
+
   it('deletes local conversations through the native owner without a linked Web provider', async () => {
     const transport = { deleteChat: vi.fn().mockResolvedValue(true) };
     await expect(operateOperatorChat(transport, 'fixture@g.us', { kind: 'delete' })).resolves.toEqual({ completed: true });

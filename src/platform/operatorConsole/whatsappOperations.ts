@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { GroupCapabilities, TransportAdapter, TransportStatusSnapshot } from '../transport/transportTypes';
+import { normalizedMessagePayloadSchema, type GroupCapabilities, type TransportAdapter, type TransportStatusSnapshot } from '../transport/transportTypes';
 import type { ChatOperation } from '../../../packages/plugin-sdk/src/operator-whatsapp';
 import { isTransportGroupNotFoundError, isTransportGroupNotMemberError } from '../transport/transportErrors';
 
@@ -22,8 +22,30 @@ export async function operatorGroupCapabilities(transport: Pick<TransportAdapter
   }
 }
 
-export async function operateOperatorChat(transport: Pick<TransportAdapter, 'deleteChat' | 'operateChat'>, chatId: string, operation: ChatOperation): Promise<unknown> {
+export async function operateOperatorChat(
+  transport: Pick<TransportAdapter, 'deleteChat' | 'operateChat' | 'voteInPoll'>,
+  chatId: string,
+  operation: ChatOperation,
+  archivedPayload?: unknown
+): Promise<unknown> {
   if (operation.kind === 'delete') return { completed: await transport.deleteChat(chatId) };
+  if (operation.kind === 'message' && operation.action === 'vote' && transport.voteInPoll) {
+    const payload = normalizedMessagePayloadSchema.safeParse(archivedPayload);
+    if (payload.success && payload.data.kind !== 'poll') throw new Error('Select a poll message.');
+    const poll = payload.success && payload.data.kind === 'poll' ? payload.data.poll : undefined;
+    const options = operation.options ?? [];
+    if (!options.length || new Set(options).size !== options.length) throw new Error('Choose distinct poll options.');
+    if (poll && options.some(name => !poll.options.some(option => option.name === name))) {
+      throw new Error('Choose options offered by this poll.');
+    }
+    const maximum = poll?.selectableOptionsCount;
+    if (maximum && options.length > maximum) throw new Error('Too many options selected for this poll.');
+    // A single selection works on older archived polls without a recorded selection limit.
+    if (maximum !== undefined || options.length === 1) {
+      if (await transport.voteInPoll(chatId, operation.messageId, options, maximum ?? 1)) return { completed: true };
+    }
+    if (!transport.operateChat) throw new Error('This account cannot vote in the selected poll with its available providers.');
+  }
   if (!transport.operateChat) throw new Error('This conversation operation requires a linked WhatsApp Web feature provider.');
   return transport.operateChat(chatId, operation);
 }
@@ -98,7 +120,8 @@ export const operatorChatControls = [
 ];
 
 export function operatorChatControlsForStatus(status: TransportStatusSnapshot | undefined, supports: (method: string) => boolean) {
-  return operatorChatControls.filter(control => !('providerMethod' in control) || supports(String(control.providerMethod)))
+  return operatorChatControls.filter(control => !('providerMethod' in control) || supports(String(control.providerMethod)) ||
+      (control.id === 'message:vote' && supports('voteInPoll')))
     .map(control => 'requiredAccountFeature' in control ? {
       ...control,
       availability: {

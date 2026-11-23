@@ -64,6 +64,7 @@ var supportedMethods = []string{
 	"releasePollSendReceiptsByOwner",
 	"reactivatePollSendHistoryOwner",
 	"getPollVotes",
+	"voteInPoll",
 	"deleteArchiveShadows",
 	"pruneArchiveShadows",
 	"sendMedia",
@@ -236,6 +237,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/unpair", s.handleUnpair)
 	mux.HandleFunc("POST /v1/send/text", s.handleSendText)
 	mux.HandleFunc("POST /v1/send/poll", s.handleSendPoll)
+	mux.HandleFunc("POST /v1/polls/vote", s.handleVoteInPoll)
 	mux.HandleFunc("GET /v1/send/poll/receipt", s.handlePollSendReceipt)
 	mux.HandleFunc("DELETE /v1/send/poll/receipt", s.handleReleasePollSendReceipt)
 	mux.HandleFunc("DELETE /v1/send/poll/receipts", s.handleReleasePollSendReceiptsByOwner)
