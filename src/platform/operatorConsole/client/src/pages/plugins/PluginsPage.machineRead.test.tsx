@@ -74,6 +74,15 @@ describe('machine reader plugin catalog', () => {
       'Not installed','Update to','2.0.0','example.absent','Missing','plugin=example.manager&amp;scopeId=scope-a']) expect(html).toContain(label);
   });
 
+  it('shows update controls and saved exemptions even with no available updates', () => {
+    usePageData.mockImplementation((path: string) => ({ data: path.endsWith('/update-policy')
+      ? { enabled: true, exemptPluginIds: ['official.community-admin'], lastRun: null } : store,
+      loading: false, error: '', reload: vi.fn() }));
+    const html=renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/wabs?view=updates']}>
+      <PluginsPage {...props} page={{...props.page,rendererOptions:{updates:{policyPath:'/api/v1/plugins/update-policy',updateAllPath:'/api/v1/plugins/update-all'}}}} /></MemoryRouter>);
+    for (const text of ['Automatic updates','Exclude from automatic updates','Update all','Group Administration Assistant']) expect(html).toContain(text);
+  });
+
   it('keeps normal human catalog controls', () => {
     usePageData.mockReturnValue({ data: store, loading: false, error: '', reload: vi.fn() });
     const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/wabs?view=store']}><PluginsPage {...props} page={{ ...props.page, rendererOptions: {} }} /></MemoryRouter>);

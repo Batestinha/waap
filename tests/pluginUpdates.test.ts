@@ -1,0 +1,70 @@
+import type { PrismaClient } from '@prisma/client';
+import { describe, expect, it, vi } from 'vitest';
+import { PluginUpdates } from '../src/platform/operatorConsole/pluginUpdates';
+import type { StorePluginRow } from '../src/platform/operatorConsole/pluginStoreService';
+
+const candidate = (pluginId: string, extra: Partial<StorePluginRow> = {}) => ({
+  pluginId, installed: true, updateAvailable: true, installedSourceKind: 'archive', latestCompatibleVersion: '1.1.0', ...extra
+}) as StorePluginRow;
+function fixture() {
+  const values = new Map<string, unknown>();
+  const versions = new Map(['a','b','c'].map(id => [id,'1.0.0']));
+  const tx = { $queryRaw: vi.fn(async () => [{ acquired: true }]) };
+  const db = {
+    $queryRaw: async () => [{ running: false }],
+    $transaction: (work: (tx: unknown) => unknown) => work(tx),
+    botSetting: {
+      findMany: async () => [...values].map(([key,valueJson]) => ({key,valueJson})),
+      findUnique: async ({ where }: { where: { key:string } }) => values.has(where.key) ? { valueJson:values.get(where.key) } : null,
+      upsert: async ({ create }: { create: {key:string;valueJson:unknown} }) => { values.set(create.key,create.valueJson); },
+      deleteMany: async ({ where }: { where: {key:string} }) => { values.delete(where.key); }
+    },
+    pluginInstallation: {
+      findFirst: async ({where}: {where:{pluginId:string}}) => versions.has(where.pluginId)
+        ? {version:versions.get(where.pluginId),sourceKind:'archive'} : null
+    }
+  } as unknown as PrismaClient;
+  return { db, updates:new PluginUpdates(db), tx, versions };
+}
+describe('plugin update policy', () => {
+  it('starts off, persists individual exemptions and keeps them when the master switch changes', async () => {
+    const { updates,db } = fixture(), list=vi.fn(async () => [candidate('a')]);
+    await updates.run('automatic',list,vi.fn());
+    expect(list).not.toHaveBeenCalled();
+    await updates.configure(true,'a'); await updates.configure(true,'b'); await updates.configure(false,'a');
+    await updates.configure(true); await updates.configure(false);
+    expect(await new PluginUpdates(db).policy()).toMatchObject({enabled:false,exemptPluginIds:['b']});
+  });
+  it('manual update all includes exempt plugins, reports individual failures and skips current or bundled packages', async () => {
+    const {updates,versions}=fixture();
+    await updates.configure(true,'a');
+    const list=async()=>[candidate('a'),candidate('b'),candidate('c'),candidate('core',{installedSourceKind:'BUNDLED'}),candidate('gone',{removalPending:true})];
+    const apply=vi.fn(async (id:string,version:string)=>{
+      if(id==='b')throw Error('Registry checksum mismatch');
+      versions.set(id,version);
+    });
+    const run=await updates.run('manual',list,apply);
+    expect(run.items.map(r=>[r.pluginId,r.status])).toEqual([['a','updated'],['b','failed'],['c','updated']]);
+    expect((await updates.policy()).lastRun).toEqual(run);
+    expect((await updates.run('manual',list,apply)).items.map(r=>r.status)).toEqual(['skipped','failed','skipped']);
+  });
+  it('rechecks automatic exemptions, including dependencies, and honors a switch-off during a batch',async()=>{
+    const {updates}=fixture();await updates.configure(true);await updates.configure(true,'b');
+    const applied:string[]=[];
+    const run=await updates.run('automatic',async()=>['a','b','c'].map(id=>candidate(id)),async(id,version,check)=>{
+      if(id==='a')await check?.('b',version);
+      await updates.configure(false);
+      await check?.(id,version);
+      applied.push(id);
+    });
+    expect(applied).toEqual([]);
+    expect(run.items.map(r=>r.status)).toEqual(['skipped','skipped','skipped']);
+    expect(run.items[0]?.reason).toContain('b is exempt');
+    expect(run.items[2]?.reason).toContain('switched off');
+  });
+  it('excludes overlapping batches across consoles',async()=>{
+    const {updates,tx}=fixture();tx.$queryRaw.mockResolvedValue([{acquired:false}]);
+    const list=vi.fn();await expect(updates.run('manual',list,vi.fn())).rejects.toMatchObject({statusCode:409});
+    expect(list).not.toHaveBeenCalled();
+  });
+});

@@ -1,6 +1,6 @@
 # WhatsApp Bot Platform
 
-A reproducible TypeScript/Node.js WhatsApp bot hosting platform. It ships with a built-in admin/control bot, an account runtime, durable platform services, an operator console, and the bundled NL Assistant plugin. Optional plugins are downloaded from WABS when installed. The default live transport is hybrid: the configured primary socket provider owns the live event loop and stable WhatsApp operations, while non-primary providers start on demand for feature coverage. The platform uses Prisma/PostgreSQL for durable state, Redis/BullMQ for jobs, Fastify for HTTP surfaces, Zod for validation, Pino logging, and Vitest tests.
+A reproducible TypeScript/Node.js WhatsApp bot hosting platform. It ships with a built-in admin/control bot, an account runtime, durable platform services, an operator console, and the bundled AI Assistant plugin. Optional plugins are downloaded from WABS when installed. The default live transport is hybrid: the configured primary socket provider owns the live event loop and stable WhatsApp operations, while non-primary providers start on demand for feature coverage. The platform uses Prisma/PostgreSQL for durable state, Redis/BullMQ for jobs, Fastify for HTTP surfaces, Zod for validation, Pino logging, and Vitest tests.
 
 ## Disclaimer
 
@@ -27,7 +27,7 @@ The repository has a deliberate split:
 - `src/adminBot`: built-in admin/control bot command router, flows, command metadata, and command handlers.
 - `src/platform`: shared platform substrate: config, transport, database, governance, audit, jobs, outbox, operator console, security, settings, and plugin runtime.
 - `src/platform/pluginRuntime`: plugin contracts, registry, lifecycle manager, event runtime, controlled actions, and plugin job support.
-- `src/plugins/official`: the bundled NL Assistant plugin.
+- `src/plugins/official`: the bundled AI Assistant plugin.
 - `packages/plugin-sdk`: versioned host capabilities for plugins developed in independent repositories.
 - [WABS](https://github.com/Batestinha/wabs): the external registry of optional plugin metadata and immutable package URLs. Optional implementations and their dependencies are absent from the WABP image.
 
@@ -684,7 +684,7 @@ shows provider acceptance separately from delivery; failed manual sends require
 inspection before retrying. WhatsApp Web feature-gap operations require its
 linked provider. The standalone Chat Archive application remains read-only.
 
-Plugins contains Installed, WABS Store, Updates and Sources. Plugin workspaces
+Plugins contains Installed, WABS Store, Updates and Sources. In **Updates**, the owner can update all eligible packages, enable hourly automatic updates, or exempt individual plugins from automatic updates. Plugin workspaces
 open from the library or plugin detail page. Operations defaults to actionable
 warnings/errors; informational history remains available through the other views.
 

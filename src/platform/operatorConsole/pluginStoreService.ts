@@ -1,3 +1,4 @@
+import { PluginUpdates, withPluginUpdateLock, type PluginUpdateResult } from './pluginUpdates';
 import { loadConsolePluginSource } from './consolePluginSource';
 import {
   PluginInstallationStatus,
@@ -201,6 +202,7 @@ export interface PluginStoreRuntimeContext {
 }
 
 export class PluginStoreService {
+  readonly updates: PluginUpdates;
   private readonly audit: PrismaAuditLogger;
   private bundledDefinitionsSynced = false;
   private readonly registryReads = new Map<string, {
@@ -215,6 +217,7 @@ export class PluginStoreService {
     private readonly deps: PluginStoreServiceDeps = {}
   ) {
     this.audit = new PrismaAuditLogger(db);
+    this.updates = new PluginUpdates(db);
   }
 
   /** Scope configuration needs local inventory, without registry I/O or executing plugin packages. */
@@ -422,10 +425,29 @@ export class PluginStoreService {
   }
 
   async update(pluginId: string, actorIdentityId: string, version?: string | undefined, source: 'operator-console' | 'operator-console-machine' = 'operator-console') {
-    const manager = await this.createPluginManager();
-    const result = await manager.update(pluginId, version, actorIdentityId);
-    await this.auditOperatorConsole('plugin.updated', { pluginId, version, result }, undefined, actorIdentityId, source);
-    return result;
+    return withPluginUpdateLock(this.db, async assertHeld => {
+      const manager = await this.createPluginManager();
+      const result = await manager.update(pluginId, version, actorIdentityId, assertHeld);
+      await this.auditOperatorConsole('plugin.updated', { pluginId, version, result }, undefined, actorIdentityId, source);
+      return result;
+    });
+  }
+
+  async updateAll(mode: PluginUpdateResult['mode'], actorIdentityId: string, started?: () => void): Promise<PluginUpdateResult> {
+    let manager: PluginManager | undefined;
+    return this.updates.run(mode, async () => {
+      const store = await this.getStore();
+      if (store.registries.some(r => r.enabled) && !store.registries.some(r => r.enabled && r.ok)) {
+        throw new Error('No enabled plugin registry could be reached. Check Sources and retry.');
+      }
+      return store.plugins;
+    }, async (pluginId, version, check) => {
+      // A trailing grace period coalesces successive inventory revisions, even if the batch exits early.
+      manager ??= await this.createPluginManager(undefined, 30_000);
+      const result = await manager.update(pluginId, version, actorIdentityId, check);
+      await this.auditOperatorConsole('plugin.updated', { pluginId, version, mode, result }, undefined, actorIdentityId,
+        mode === 'automatic' ? 'operator-console-machine' : 'operator-console');
+    }, started);
   }
 
   async remove(pluginId: string, actorIdentityId: string, force?: boolean | undefined, purgeData?: boolean | undefined) {
@@ -553,14 +575,14 @@ export class PluginStoreService {
     return { ok: true, pluginId, scopeId };
   }
 
-  async createPluginManager(context?: PluginStoreRuntimeContext | undefined): Promise<PluginManager> {
+  async createPluginManager(context?: PluginStoreRuntimeContext | undefined, activationGraceMs?: number): Promise<PluginManager> {
     await this.migrateOfficialPluginIds(context);
     const selectedConfig = this.configForContext(context);
     const runtime = await this.loadRuntimeCatalog(context, selectedConfig);
-    return this.managerForCatalog(runtime, selectedConfig);
+    return this.managerForCatalog(runtime, selectedConfig, activationGraceMs);
   }
 
-  private async managerForCatalog(runtime: RuntimeCatalog, selectedConfig: AppConfig): Promise<PluginManager> {
+  private async managerForCatalog(runtime: RuntimeCatalog, selectedConfig: AppConfig, activationGraceMs?: number): Promise<PluginManager> {
     return new PluginManager(
       this.db,
       runtime.manifests,
@@ -571,7 +593,7 @@ export class PluginStoreService {
         runtimePluginSources: runtime.pluginSources,
         coordinatePluginRemoval: this.deps.coordinatePluginRemoval
           ?? createDurablePluginRemovalCoordinator(this.db),
-        requestRuntimeActivation: createPluginRuntimeActivationRequester({ db: this.db })
+        requestRuntimeActivation: createPluginRuntimeActivationRequester({ db: this.db, graceMs: activationGraceMs })
       }
     );
   }
