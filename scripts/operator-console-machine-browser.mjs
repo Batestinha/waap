@@ -87,10 +87,12 @@ async function checkView(page, viewport, target) {
   const items = page.locator(target.selector);
   await items.first().waitFor({ state: 'visible' });
   assert.equal(await page.getByRole('button', { name: 'Connect account', exact: true }).count(), 0);
+  let dependencyCard;
   if (target.name === 'plugins' && settingsScope) {
     const calendar=page.locator('.plugin-store-card').filter({has:page.getByRole('heading',{name:'Calendar',exact:true})});
     assert.match(await calendar.locator('.plugin-dependency-summary').innerText(), /Requires\s+Integration Manager/u);
     const events=page.locator('.plugin-store-card').filter({has:page.getByRole('heading',{name:'Community Events',exact:true})});
+    dependencyCard = events;
     const dependencies=await events.locator('.plugin-dependency-summary').innerText();
     assert.match(dependencies,/Requires[^\n]*Community Administration Assistant/u);
     assert.match(dependencies,/Optional[^\n]*Calendar/u);
@@ -99,7 +101,10 @@ async function checkView(page, viewport, target) {
   assert.ok(count > 0);
   const screenshot = viewport + '-' + target.name + '.png';
   await page.screenshot({ path: path.join(output, screenshot), animations: 'disabled' });
-  return { viewport, path: target.path, status: 200, items: count, screenshot };
+  const dependencyScreenshot = viewport + '-dependencies.png';
+  if (dependencyCard) await dependencyCard.screenshot({ path: path.join(output, dependencyScreenshot), animations: 'disabled' });
+  return { viewport, path: target.path, status: 200, items: count, screenshot,
+    ...(dependencyCard ? { dependencyScreenshot } : {}) };
 }
 
 let browser;
