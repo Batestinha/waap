@@ -227,4 +227,3 @@ export async function restoreChangedRows(tx: Tx, before: Rows, after: Rows) {
     if (rows.length) await tx.$executeRaw`INSERT INTO ${quoted(table)} SELECT * FROM jsonb_populate_recordset(NULL::${quoted(table)}, ${JSON.stringify(rows)}::jsonb)`;
   }
 }
-

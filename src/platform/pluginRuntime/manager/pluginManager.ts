@@ -3046,7 +3046,7 @@ function registryTrustToInstallationTrust(trust: string): PluginTrustLevel | und
   }
 }
 
-function dependenciesFromInstallation(installation: PluginInstallation): PluginDependency[] {
+export function dependenciesFromInstallation(installation: PluginInstallation): PluginDependency[] {
   const packageManifest = pluginPackageManifestSchema.safeParse(installation.packageManifestJson);
   if (packageManifest.success) {
     return packageManifest.data.dependencies;

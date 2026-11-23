@@ -116,6 +116,10 @@ describe('PluginStoreService', () => {
     expect(detail.updateDependencyStatus).toMatchObject([
       {...next[0],installed:false,installedVersion:'1.4.0'}, {...next[1],installed:false}
     ]);
+    Object.assign(store.pluginInstallations[0]!, { packageManifestJson: {}, dependencyJson: [null, old] });
+    const legacy = await service.getPlugin('vendor.app');
+    expect(legacy.dependencyStatus).toEqual(detail.dependencyStatus);
+    expect(legacy.updateDependencyStatus).toEqual(detail.updateDependencyStatus);
   });
 
   it('loads only the requested plugin for store detail', async () => {

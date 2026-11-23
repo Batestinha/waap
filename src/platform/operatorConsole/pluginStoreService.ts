@@ -23,7 +23,6 @@ import {
   type RegistryVersionSelection
 } from '../pluginRuntime/manager/pluginRegistryIndex';
 import {
-  pluginDependencySchema,
   pluginPackageManifestSchema,
   type PluginPackageManifest
 } from '../pluginRuntime/manager/pluginPackageManifest';
@@ -33,6 +32,7 @@ import {
   type LoadedPluginRecord
 } from '../pluginRuntime/manager/pluginRuntimeLoader';
 import {
+  dependenciesFromInstallation,
   PluginManager
 } from '../pluginRuntime/manager/pluginManager';
 import {
@@ -1051,8 +1051,6 @@ function manifestSummaryFor(input: {
   const manifest = input.runtime ?? input.bundled;
   const packageManifest = input.packageManifest;
   const registryVersion = input.registryVersion;
-  const recordedDependencies = input.installed && !packageManifest
-    ? pluginDependencySchema.array().safeParse(input.installed.dependencyJson) : undefined;
   return {
     description: packageManifest?.description ?? input.registryPlugin?.description ?? (manifest ? manifest.defaultMessages[manifest.descriptionKey] ?? manifest.descriptionKey : ''),
     commands: packageManifest?.commands ?? manifest?.commands ?? registryManifestArray(registryVersion, 'commands'),
@@ -1063,7 +1061,7 @@ function manifestSummaryFor(input: {
     backgroundJobs: packageManifest?.backgroundJobs ?? manifest?.backgroundJobs ?? registryManifestArray(registryVersion, 'backgroundJobs'),
     cancellation: packageManifest?.cancellation ?? manifest?.cancellation ?? registryVersion?.cancellation,
     dependencies: packageManifest?.dependencies ?? manifest?.dependencies ??
-      (recordedDependencies?.success ? recordedDependencies.data : registryVersion?.dependencies ?? [])
+      (input.installed ? dependenciesFromInstallation(input.installed) : registryVersion?.dependencies ?? [])
   };
 }
 

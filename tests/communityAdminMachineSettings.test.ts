@@ -22,4 +22,3 @@ describe('scoped community administration settings for the browser reader', () =
     expect(machineReadPluginStore(input).settings).toBeUndefined();
   });
 });
-

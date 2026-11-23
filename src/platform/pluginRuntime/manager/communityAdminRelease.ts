@@ -193,4 +193,3 @@ export async function rollbackCommunityAdmin(db: PrismaClient, receiptId: string
     await finishDatabaseMoves(saved.moves,true);
   },transaction);
 }
-
