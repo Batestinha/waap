@@ -73,6 +73,11 @@ export function machineReadPluginStore(input: unknown, scopeId?: string): { plug
       'latestVersion', 'latestCompatibleVersion', 'supersededBy', 'replacementName', 'installed', 'category', 'tags', 'compatible', 'updateAvailable']) {
       if (record[key] !== undefined) safe[key] = record[key];
     }
+    if (Array.isArray(record.dependencies)) {
+      safe.dependencies = record.dependencies.map(object).flatMap(dep =>
+        typeof dep.pluginId === 'string' && typeof dep.versionRange === 'string'
+          ? [{ pluginId: dep.pluginId, versionRange: dep.versionRange, optional: dep.optional === true }] : []);
+    }
     if (record.author && typeof record.author === 'object' && !Array.isArray(record.author)) {
       const name = (record.author as Record<string, unknown>).name;
       if (typeof name === 'string') safe.author = { name };

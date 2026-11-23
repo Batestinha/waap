@@ -2,6 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { machineReadPluginStore } from '../src/platform/operatorConsole/machineRead';
 
 describe('scoped community administration settings for the browser reader', () => {
+  it('publishes only declared dependency IDs, ranges and optionality', () => {
+    const row={pluginId:'sample.owner',dependencies:[{pluginId:'sample.required',versionRange:'^1.0.0',privateData:'private'},
+      {pluginId:'sample.extra',versionRange:'*',optional:true,scopeIds:['private']},null]};
+    expect(machineReadPluginStore({plugins:[row]}).plugins[0]?.dependencies).toEqual([
+      {pluginId:'sample.required',versionRange:'^1.0.0',optional:false},
+      {pluginId:'sample.extra',versionRange:'*',optional:true}
+    ]);
+  });
   it('projects selected scalar controls from the installed package and scope', () => {
     const pluginId = 'official.community-admin';
     const input = { installations: [{ pluginId, status:'INSTALLED',trustLevel:'VERIFIED',packageManifestJson:{operatorConsole:{controls:[

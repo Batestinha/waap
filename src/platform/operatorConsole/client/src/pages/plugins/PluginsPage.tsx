@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { PluginDependencyList, PluginDependencySummary } from './PluginDependencies';
 import { PluginSideloadForm } from '../developer/PluginSideloadForm';
 import { Alert, App, Button, Card, Checkbox, Collapse, Descriptions, Drawer, Empty, Form, Input, List, Select, Space, Tabs, Tag, Typography } from 'antd';
 import { CheckCircle2, ChevronLeft, Download, Package, Plus, RefreshCw, Search, Settings, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react';
@@ -34,6 +35,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
   const [dismissed, setDismissed] = useState<string[]>([]);
   return <AsyncBoundary state={store}>{data => {
     const plugins = asArray(data.plugins).map(asRecord);
+    const pluginNames = new Map(plugins.map(plugin => [stringValue(plugin.pluginId), stringValue(plugin.name, stringValue(plugin.pluginId))]));
     const notice = asArray(data.administrationMigrations).map(asRecord).find(row => row.scopeId === search.get('scopeId') &&
       !dismissed.includes(String(row.id)) && !localStorage.getItem('wabp.community-admin.notice.' + row.id));
     const filtered = plugins.filter(plugin => (view !== 'installed' || plugin.installed === true)
@@ -43,7 +45,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
     const categories = [...new Set(plugins.map(plugin => stringValue(plugin.category)).filter(Boolean))];
     if (!machineRead && selectedPluginId) return <Space direction="vertical" size="large" className="full-width">
       <Button icon={<ChevronLeft size={16} />} onClick={() => updateQuery({ plugin: null })}>Back to plugins</Button>
-      <PluginDetailPage pluginId={selectedPluginId} store={data} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onChanged={store.reload} workspacePages={props.manifest.modules.find(module => module.id === `plugin:${selectedPluginId}`)?.pages ?? []} runtimeBindingId={props.runtimeContext.selectedRuntimeBindingId} />
+      <PluginDetailPage pluginId={selectedPluginId} pluginNames={pluginNames} store={data} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onChanged={store.reload} workspacePages={props.manifest.modules.find(module => module.id === `plugin:${selectedPluginId}`)?.pages ?? []} runtimeBindingId={props.runtimeContext.selectedRuntimeBindingId} />
     </Space>;
     return <Space direction="vertical" size="large" className="full-width">
       {notice && !machineRead ? <Alert showIcon type="success" closable
@@ -72,6 +74,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
           return <Card className="plugin-store-card" key={pluginId}>
             <div className="plugin-store-identity"><PluginIcon plugin={plugin} /><div><Typography.Title level={4} style={{margin:0}}>{stringValue(plugin.name,pluginId)}</Typography.Title><PluginAuthorLine plugin={plugin} /></div></div>
             <Typography.Paragraph className="plugin-store-description" type="secondary">{stringValue(plugin.description)}</Typography.Paragraph>
+            <PluginDependencySummary value={plugin.dependencies} names={pluginNames} />
             {plugin.supersededBy ? <Typography.Paragraph>Replaced by {stringValue(plugin.replacementName, stringValue(plugin.supersededBy))}</Typography.Paragraph> : null}
             <Space wrap>{plugin.installed ? <Tag color="green">Installed · {stringValue(plugin.installedVersion)}</Tag> : <Tag>{stringValue(plugin.latestCompatibleVersion, stringValue(plugin.latestVersion))}</Tag>}{plugin.updateAvailable ? <Tag color="gold">Update available</Tag> : null}{plugin.compatible === false ? <Tag color="red">Incompatible</Tag> : null}</Space>
             {machineRead && pluginId === 'official.community-admin' && settingsPage && search.get('scopeId') ?
@@ -275,7 +278,7 @@ function PluginAuthorLine(props: { plugin: Record<string, unknown>; linked?: boo
   return props.bare ? <Typography.Text>{shown}</Typography.Text> : <Typography.Text type="secondary">by {shown}</Typography.Text>;
 }
 
-function PluginDetailPage(props: { workspacePages: import('../../types').OperatorConsolePageDescriptor[]; runtimeBindingId:string; pluginId: string; store: Record<string, unknown>; refreshKey: number; onAuthLost: () => void; onChanged: () => void }): ReactElement {
+function PluginDetailPage(props: { pluginNames: Map<string, string>; workspacePages: import('../../types').OperatorConsolePageDescriptor[]; runtimeBindingId:string; pluginId: string; store: Record<string, unknown>; refreshKey: number; onAuthLost: () => void; onChanged: () => void }): ReactElement {
   const detail = useOptionalPageData<Record<string, unknown>>(props.pluginId ? `/api/v1/plugin-store/${encodeURIComponent(props.pluginId)}` : null, props.refreshKey, props.onAuthLost);
   const storePlugin = pluginFromStore(props.store, props.pluginId);
   const title = stringValue(storePlugin.name ?? props.pluginId, 'Plugin');
@@ -294,7 +297,7 @@ function PluginDetailPage(props: { workspacePages: import('../../types').Operato
                 {
                   key: 'package',
                   label: 'Package',
-                  children: <PluginPackagePanel plugin={plugin} detail={data} onChanged={() => {
+                  children: <PluginPackagePanel names={props.pluginNames} plugin={plugin} detail={data} onChanged={() => {
                     props.onChanged();
                     detail.reload();
                   }} />
@@ -309,7 +312,7 @@ function PluginDetailPage(props: { workspacePages: import('../../types').Operato
   );
 }
 
-function PluginPackagePanel(props: { plugin: JsonRecord; detail: JsonRecord; onChanged: () => void }): ReactElement {
+function PluginPackagePanel(props: { names: Map<string, string>; plugin: JsonRecord; detail: JsonRecord; onChanged: () => void }): ReactElement {
   const { message, modal } = App.useApp();
   const pluginId = stringValue(props.plugin.pluginId);
   const [trustLevel, setTrustLevel] = useState(stringValue(props.plugin.installedTrustLevel ?? props.plugin.trust, 'UNSAFE'));
@@ -379,6 +382,16 @@ function PluginPackagePanel(props: { plugin: JsonRecord; detail: JsonRecord; onC
           <Descriptions.Item label="Compatible"><StatusTag value={props.plugin.compatible === false ? 'no' : 'yes'} /></Descriptions.Item>
           <Descriptions.Item label="Commands">{asArray(props.plugin.commands).map((item) => <Tag key={String(item)}>{String(item)}</Tag>)}</Descriptions.Item>
         </Descriptions>
+      </Card>
+      <Card title="Dependencies">
+        {Array.isArray(props.detail.updateDependencyStatus)
+          ? <Space direction="vertical" size="middle" className="full-width">
+              <div><Typography.Text strong>Installed version {stringValue(props.plugin.installedVersion)}</Typography.Text>
+                <PluginDependencyList value={props.detail.dependencyStatus} names={props.names} /></div>
+              <div><Typography.Text strong>Update to {stringValue(props.plugin.latestCompatibleVersion)}</Typography.Text>
+                <PluginDependencyList value={props.detail.updateDependencyStatus} names={props.names} /></div>
+            </Space>
+          : <PluginDependencyList value={props.detail.dependencyStatus} names={props.names} />}
       </Card>
       <Card title="Package actions">
         <Space direction="vertical" className="full-width">
@@ -497,7 +510,6 @@ function PluginHealthPanels(props: { plugin: JsonRecord; detail: Record<string, 
           <Descriptions.Item label="Core API version">{stringValue(props.detail.coreApiVersion)}</Descriptions.Item>
         </Descriptions>
         <ResourceList rows={skipped} />
-        <ResourceList rows={asArray(props.detail.dependencyStatus)} />
         <ResourceList rows={asArray(props.detail.databases)} />
       </Card>
     </div>

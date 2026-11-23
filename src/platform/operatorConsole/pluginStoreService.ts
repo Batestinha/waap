@@ -23,6 +23,7 @@ import {
   type RegistryVersionSelection
 } from '../pluginRuntime/manager/pluginRegistryIndex';
 import {
+  pluginDependencySchema,
   pluginPackageManifestSchema,
   type PluginPackageManifest
 } from '../pluginRuntime/manager/pluginPackageManifest';
@@ -300,6 +301,7 @@ export class PluginStoreService {
       checksumSha256: entry.version.checksumSha256,
       dependencies: entry.version.dependencies
     }));
+    const update = row?.updateAvailable ? versions.find(v => v.version === row.latestCompatibleVersion) : undefined;
     const installation = store.installations.find((candidate) => candidate.pluginId === pluginId);
     const packageManifest = installation ? parsePackageManifest(installation) : undefined;
     const runtimeManifest = source?.plugin.manifest;
@@ -316,6 +318,7 @@ export class PluginStoreService {
       runtimeConfigDefaults: runtimeManifest ? safeConfigDefaults(runtimeManifest) : null,
       enabledScopes,
       dependencyStatus: dependencyStatus(packageManifest?.dependencies ?? row?.dependencies ?? [], store.installations, store.instances),
+      ...(update ? { updateDependencyStatus: dependencyStatus(update.dependencies, store.installations, store.instances) } : {}),
       databases: await manager.pluginDatabaseSummaries(pluginId),
       removalStatus: installation?.status === PluginInstallationStatus.REMOVING
         ? await this.removalStatus(installation)
@@ -1048,6 +1051,8 @@ function manifestSummaryFor(input: {
   const manifest = input.runtime ?? input.bundled;
   const packageManifest = input.packageManifest;
   const registryVersion = input.registryVersion;
+  const recordedDependencies = input.installed && !packageManifest
+    ? pluginDependencySchema.array().safeParse(input.installed.dependencyJson) : undefined;
   return {
     description: packageManifest?.description ?? input.registryPlugin?.description ?? (manifest ? manifest.defaultMessages[manifest.descriptionKey] ?? manifest.descriptionKey : ''),
     commands: packageManifest?.commands ?? manifest?.commands ?? registryManifestArray(registryVersion, 'commands'),
@@ -1057,7 +1062,8 @@ function manifestSummaryFor(input: {
     dangerousActions: packageManifest?.dangerousActions ?? manifest?.dangerousActions ?? registryManifestArray(registryVersion, 'dangerousActions'),
     backgroundJobs: packageManifest?.backgroundJobs ?? manifest?.backgroundJobs ?? registryManifestArray(registryVersion, 'backgroundJobs'),
     cancellation: packageManifest?.cancellation ?? manifest?.cancellation ?? registryVersion?.cancellation,
-    dependencies: packageManifest?.dependencies ?? registryVersion?.dependencies ?? manifest?.dependencies ?? []
+    dependencies: packageManifest?.dependencies ?? manifest?.dependencies ??
+      (recordedDependencies?.success ? recordedDependencies.data : registryVersion?.dependencies ?? [])
   };
 }
 
@@ -1152,7 +1158,8 @@ function dependencyStatus(
       pluginId,
       versionRange,
       optional: dependency.optional === true,
-      installed: Boolean(installed && satisfiesSemverRange(installed.version, versionRange)),
+      installed: Boolean(installed?.status === PluginInstallationStatus.INSTALLED && satisfiesSemverRange(installed.version, versionRange)),
+      removing: installed?.status === PluginInstallationStatus.REMOVING,
       installedVersion: installed?.version,
       enabledScopes: instances
         .filter((instance) => instance.pluginId === pluginId && instance.enabled === true)
