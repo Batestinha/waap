@@ -768,16 +768,15 @@ export class OperatorConsoleWhatsAppWebSessionService {
             });
           }
         }
-        const payload: Record<string, number | string> = {
+        await cdp.send('Input.dispatchMouseEvent', {
           type: event.type,
           x,
           y,
           button: event.button,
           buttons: event.buttons,
-          modifiers: 0
-        };
-        if (event.type !== 'mouseMoved') payload.clickCount = event.clickCount;
-        await cdp.send('Input.dispatchMouseEvent', payload);
+          modifiers: 0,
+          ...(event.type === 'mouseMoved' ? {} : { clickCount: event.clickCount })
+        });
       }
       this.mouse = planned.state;
     });
@@ -801,7 +800,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       if (!holder.__wabpReveal) {
         holder.__wabpReveal = true;
         const restoreDrawers = () => {
-          for (const node of document.querySelectorAll('[data-wabp-part="drawer"], [data-wabp-part="drawer-frame"]')) {
+          for (const node of Array.from(document.querySelectorAll('[data-wabp-part="drawer"], [data-wabp-part="drawer-frame"]'))) {
             if (!(node instanceof HTMLElement)) continue;
             node.style.removeProperty('display');
             node.style.removeProperty('pointer-events');
@@ -851,7 +850,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       }
       // visibility:hidden still paints a visible child. Take the drawer out of layout.
       if (match && composer && covered) {
-        for (const node of document.querySelectorAll('[data-wabp-part="drawer"], [data-wabp-part="drawer-frame"]')) {
+        for (const node of Array.from(document.querySelectorAll('[data-wabp-part="drawer"], [data-wabp-part="drawer-frame"]'))) {
           if (!(node instanceof HTMLElement)) continue;
           node.style.setProperty('display', 'none', 'important');
         }
