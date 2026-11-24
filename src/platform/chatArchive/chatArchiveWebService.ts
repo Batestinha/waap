@@ -6,7 +6,7 @@ import { parseCanonicalHttpsIssuer } from '../identity/clientCredentialsTokenPro
 import { IdentityAddressService } from '../identity/identityAddressService';
 import type { ChatArchiveAuthorIdentity, ChatArchiveMediaSummary, ChatArchiveMention, ChatArchiveSearchResult, ChatArchiveService } from './chatArchiveService';
 import { MAX_CHAT_ARCHIVE_EXPORT_MESSAGES, MAX_EMBEDDED_AVATAR_DATA_URL_CHARS, normalizedArchiveMediaMimeType, type ChatArchiveExportMessageRange, type ChatArchiveExportService } from './chatArchiveExportService';
-import { archivedStickerActionLabel, decideArchivedSticker, type ArchivedStickerHost } from './archivedStickerSend';
+import { archivedStickerActionLabel, archivedStickerPackActionLabel, decideArchivedSticker, type ArchivedStickerDecision, type ArchivedStickerHost, type ArchivedStickerMessage } from './archivedStickerSend';
 import { chatArchiveBackendRequestSchema, chatArchiveWebRequestSchema, type ChatArchiveBackendAuthorization, type ChatArchiveWebActor, type ChatArchiveWebChat, type ChatArchiveWebJsonResponse, type ChatArchiveWebMessage, type ChatArchiveWebRequest, type ChatArchiveWebSelection } from './chatArchiveWebContracts';
 import { logger } from '../logging/logger';
 import { canReadCommunityArchiveGroup } from './chatArchiveGroupAccess';
@@ -193,26 +193,37 @@ export class ChatArchiveWebService {
     }
     if (request.op === 'messages' || request.op === 'view') return { kind: 'json', body: await this.messages(request, chat, windows, where, now, grants.identityIds, authorization) };
     if (request.op === 'media-view') return { kind: 'json', body: await this.mediaView(request, chat, windows, where, now, grants.identityIds, authorization) };
-    if (request.op === 'message' || request.op === 'send-sticker') {
-      const row = await this.options.db.waMessageSearchDocument.findFirst({ where: { AND: [where, { id: request.messageId }] }, select: { id: true, timestamp: true } });
+    if (request.op === 'message' || request.op === 'send-sticker' || request.op === 'send-sticker-pack') {
+      const row = await this.options.db.waMessageSearchDocument.findFirst({
+        where: { AND: [where, { id: request.messageId }] },
+        select: {
+          id: true, timestamp: true, fromMe: true, messageType: true, bodyText: true,
+          message: { select: {
+            waMsgId: true, payloadJson: true,
+            media: { select: { id: true, filename: true, mimeType: true, sha256: true, storageKey: true, expiresAt: true, redactedAt: true, sizeBytes: true } }
+          } }
+        }
+      });
       if (!row) throw notFound();
-      const message = await this.detail(row, chat, windows, base, now);
-      const decision = this.archivedStickers && 'scopeId' in request.selection
-        ? await decideArchivedSticker(this.archivedStickers, {
-          message, archiveChatId: chat.chatId, identityIds: grants.identityIds,
-          scopeIds: [request.selection.scopeId], now, intent: request.op === 'send-sticker' ? 'send' : 'offer'
-        }).catch((error: unknown) => {
-          logger.warn({ reason: error instanceof Error ? error.message : 'archived-sticker' }, 'Archived sticker action failed');
-          return { result: 'refused' as const };
-        })
-        : { result: 'refused' as const };
-      await this.assertStillAuthorized(request, windows, authorization);
-      if (request.op === 'send-sticker') {
-        const result = decision.result === 'sent' || decision.result === 'already-sent' ? decision.result : 'refused';
-        return { kind: 'json', body: { schemaVersion: 1, result } };
+      // Stickers and packs only need type, hash, and retained bytes. The full
+      // detail loads replies, reactions, and object-state rows the menu never shows.
+      if ((row.messageType === 'sticker' || row.messageType === 'sticker_pack') && row.message) {
+        this.detailCutoff(row, chat, windows, now);
+        const decision = await this.stickerDecision(request, chat.chatId, grants.identityIds, {
+          messageType: row.messageType, waMsgId: row.message.waMsgId, payloadJson: row.message.payloadJson,
+          media: row.message.media.filter((media) => !media.redactedAt).map((media) => ({
+            id: media.id, filename: media.filename, mimeType: media.mimeType, sha256: media.sha256,
+            hasBinary: Boolean(media.storageKey), expiresAt: media.expiresAt
+          }))
+        }, now);
+        if (request.op === 'send-sticker' || request.op === 'send-sticker-pack') return this.stickerSendResult(request.op, decision);
+        return { kind: 'json', body: { schemaVersion: 1, message: this.actionProjection(row, chat.id, now), ...this.stickerActions(decision, request.locale) } };
       }
-      return { kind: 'json', body: { schemaVersion: 1, message: this.project(message, chat.id, DETAIL_CHARACTERS, now),
-        ...(decision.result === 'offered' ? { actions: [{ id: 'send-sticker' as const, label: archivedStickerActionLabel(request.locale) }] } : {}) } };
+      if (request.op !== 'message') return { kind: 'json', body: { schemaVersion: 1, result: 'refused' } };
+      const message = await this.detail(row, chat, windows, base, now);
+      const decision = await this.stickerDecision(request, chat.chatId, grants.identityIds, message, now);
+      await this.assertStillAuthorized(request, windows, authorization);
+      return { kind: 'json', body: { schemaVersion: 1, message: this.project(message, chat.id, DETAIL_CHARACTERS, now), ...this.stickerActions(decision, request.locale) } };
     }
     if (request.op === 'media') {
       const row = await this.options.db.waMessageMedia.findFirst({ where: { id: request.mediaId, runtimeBindingId: this.options.runtimeBindingId, redactedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }], message: { is: { searchDocument: { is: where } } } }, select: { id: true, sizeBytes: true } });
@@ -667,6 +678,54 @@ export class ChatArchiveWebService {
       media: (detail.media ?? []).filter(media => media.hasBinary && (!media.expiresAt || media.expiresAt > now)).map(media => ({ id: media.id, mimeType: normalizedArchiveMediaMimeType(media.mimeType), ...(media.filename ? { filename: media.filename } : {}), ...(media.sizeBytes !== undefined && media.sizeBytes !== null ? { sizeBytes: media.sizeBytes } : {}) })),
       ...(detail.replyTo ? { reply: { messageId: detail.replyTo.messageId, text: (detail.replyTo.bodyText ?? '').slice(0, PREVIEW_CHARACTERS), authorName: detail.replyTo.authorIdentity?.displayName || 'WhatsApp' } } : {}),
       ...publicObjectView(detail)
+    };
+  }
+
+  private async stickerDecision(
+    request: Extract<ChatArchiveWebRequest, { op: 'message' | 'send-sticker' | 'send-sticker-pack' }>,
+    archiveChatId: string,
+    identityIds: readonly string[],
+    message: ArchivedStickerMessage,
+    now: Date
+  ): Promise<ArchivedStickerDecision> {
+    if (!this.archivedStickers || !('scopeId' in request.selection)) return { result: 'refused' };
+    return decideArchivedSticker(this.archivedStickers, {
+      message, archiveChatId, identityIds, scopeIds: [request.selection.scopeId], now,
+      intent: request.op === 'message' ? 'offer' : 'send'
+    }).catch((error: unknown) => {
+      logger.warn({ reason: error instanceof Error ? error.message : 'archived-sticker' }, 'Archived sticker action failed');
+      return { result: 'refused' as const };
+    });
+  }
+
+  private stickerActions(decision: ArchivedStickerDecision, locale: 'en' | 'pt-PT' | undefined): { actions?: [{ id: ArchivedStickerDecision['action'] & string; label: string }] } {
+    if (decision.result !== 'offered' || !decision.action) return {};
+    const label = decision.action === 'send-sticker-pack' ? archivedStickerPackActionLabel(locale) : archivedStickerActionLabel(locale);
+    return { actions: [{ id: decision.action, label }] };
+  }
+
+  private stickerSendResult(op: 'send-sticker' | 'send-sticker-pack', decision: ArchivedStickerDecision): ChatArchiveWebResult {
+    const matched = decision.action === op;
+    const result = matched && (decision.result === 'sent' || decision.result === 'already-sent') ? decision.result : 'refused';
+    return { kind: 'json', body: { schemaVersion: 1, result } };
+  }
+
+  /** Menu payload for a sticker or pack. It is not the full archive detail. */
+  private actionProjection(row: {
+    id: string; timestamp: Date; fromMe: boolean; messageType: string; bodyText: string;
+    message: { media: Array<{ id: string; filename: string | null; mimeType: string | null; sizeBytes: number | null; storageKey: string | null; expiresAt: Date | null; redactedAt: Date | null }> } | null;
+  }, chatId: string, now: Date): ChatArchiveWebMessage {
+    const text = row.bodyText ?? '';
+    const media = (row.message?.media ?? []).filter((item) => !item.redactedAt && item.storageKey && (!item.expiresAt || item.expiresAt > now));
+    return {
+      id: row.id, chatId, sentAt: row.timestamp.toISOString(),
+      author: { name: row.fromMe ? 'Topo & Maré' : 'WhatsApp' },
+      fromMe: row.fromMe, type: row.messageType, text: text.slice(0, DETAIL_CHARACTERS), textTruncated: text.length > DETAIL_CHARACTERS,
+      media: media.map((item) => ({
+        id: item.id, mimeType: normalizedArchiveMediaMimeType(item.mimeType),
+        ...(item.filename ? { filename: item.filename } : {}),
+        ...(item.sizeBytes !== undefined && item.sizeBytes !== null ? { sizeBytes: item.sizeBytes } : {})
+      }))
     };
   }
 
