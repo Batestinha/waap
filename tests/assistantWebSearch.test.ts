@@ -2,6 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { parseAssistantConfig } from '../src/platform/nlAssistant/config';
 import { coreAssistantWebSearchOptions, createCoreAssistantTools } from '../src/platform/nlAssistant/coreTools';
 import { pluginControlCoverageIssues } from '../src/platform/operatorConsole/controlCatalog/pluginControlCoverage';
+import { pluginPackageModuleManifest } from '../src/platform/operatorConsole/pluginPackagePages';
+import { pluginSettingsSections } from '../src/platform/operatorConsole/pluginSettingsLayout';
+import { pluginOperatorConsoleMetadataSchema } from '../src/platform/pluginRuntime/manager/pluginOperatorConsoleMetadata';
+import type { PluginSettingsSection } from '../packages/plugin-sdk/src/controls-types';
 import { assistantManifest } from '../src/plugins/official/nl-assistant/manifest';
 import { assistantDeveloperPrompt } from '../src/platform/nlAssistant/model';
 import type { AssistantToolContext, AssistantToolDescriptor } from '../src/platform/nlAssistant/tools';
@@ -83,7 +87,7 @@ describe('assistant web search', () => {
       expect(control?.storage).toEqual({ kind: 'bot-setting', key: storageKey });
       expect(control?.order).toBe(order);
       expect(control?.plane).toBe('plugin-scope-config');
-      expect(control?.section).toBe('AI Assistant');
+      expect(control?.section).toBe('Web search');
       expect(control?.visibility).toBe('bot_admin');
       expect(control?.auditAction).toBe('operator_console.bot_setting.update');
       expect(control?.schema).toEqual({ type: 'secret', min: 1 });
@@ -97,8 +101,8 @@ describe('assistant web search', () => {
       'Web search is off until the scope enables it and the bot has the chosen service configured. Keyed services need their own key. SearXNG needs its own address. It returns links and snippets and does not download files.'
     );
     expect(() => parseAssistantConfig({ web: { provider: 'keenable' } })).toThrow();
-    expect(key?.section).toBe('AI Assistant');
-    expect(provider?.section).toBe('AI Assistant');
+    expect(key?.section).toBe('Web search');
+    expect(provider?.section).toBe('Web search');
     expect(key?.sensitivity).toEqual({ sensitive: true, redact: 'configured-state' });
     expect(provider?.sensitivity).toEqual({ sensitive: false, redact: 'none' });
     expect(nlAssistantControls.filter((control) => control.storage.kind === 'plugin-scope-config' && control.storage.path.startsWith('web.'))
@@ -111,6 +115,80 @@ describe('assistant web search', () => {
       plugins: [{ manifest: assistantManifest } as never],
       controls: nlAssistantControls
     })).toEqual([]);
+  });
+
+  it('splits the settings page into the same kind of sections other plugins use', () => {
+    const scopeControls = nlAssistantControls.filter((control) => control.storage.kind === 'plugin-scope-config');
+    const page = pluginPackageModuleManifest({
+      pluginId: 'official.nl-assistant',
+      pluginName: 'AI Assistant',
+      pluginDescription: 'Assistant settings',
+      operatorConsole: pluginOperatorConsoleMetadataSchema.parse({}),
+      bundledControls: scopeControls
+    })!;
+    const declared = page.pages[0]!.rendererOptions!.settingsSections as PluginSettingsSection[];
+    // The editor appends bot-wide controls, such as the search service, onto the matching section.
+    const sections = pluginSettingsSections(nlAssistantControls, declared);
+    expect(sections.map((section) => ({ id: section.id, title: section.title }))).toEqual([
+      { id: 'general', title: 'General' },
+      { id: 'replies', title: 'Replies' },
+      { id: 'model', title: 'Model' },
+      { id: 'context', title: 'Context' },
+      { id: 'web-search', title: 'Web search' },
+      { id: 'quota', title: 'Quota' }
+    ]);
+    expect(sections.map((section) => [section.id, section.controlIds])).toEqual([
+      ['general', [
+        'plugin.official.nl-assistant.enabled',
+        'plugin.official.nl-assistant.respondToMentions',
+        'plugin.official.nl-assistant.requireConfirmation',
+        'plugin.official.nl-assistant.allowCommandExecution',
+        'plugin.official.nl-assistant.access.allowScopeMemberMentions',
+        'plugin.official.nl-assistant.audit.storeQuestionText'
+      ]],
+      ['replies', [
+        'plugin.official.nl-assistant.acknowledgement.enabled',
+        'plugin.official.nl-assistant.acknowledgement.delaySeconds',
+        'plugin.official.nl-assistant.acknowledgement.text',
+        'plugin.official.nl-assistant.acknowledgement.texts',
+        'plugin.official.nl-assistant.failure.text'
+      ]],
+      ['model', [
+        'plugin.official.nl-assistant.model.provider',
+        'plugin.official.nl-assistant.model.reasoningEffort',
+        'plugin.official.nl-assistant.model.turnTimeoutSeconds',
+        'plugin.official.nl-assistant.maxQuestionLength',
+        'plugin.official.nl-assistant.maxWorkflowTurns'
+      ]],
+      ['context', [
+        'plugin.official.nl-assistant.ambientContext.enabled',
+        'plugin.official.nl-assistant.ambientContext.maxMessages',
+        'plugin.official.nl-assistant.ambientContext.maxMessageCharacters'
+      ]],
+      ['web-search', [
+        'plugin.official.nl-assistant.web.enabled',
+        'plugin.official.nl-assistant.web.maxResults',
+        'plugin.official.nl-assistant.web.maxSearchesPerRun',
+        'plugin.official.nl-assistant.web.provider',
+        'plugin.official.nl-assistant.web.endpoint',
+        'plugin.official.nl-assistant.web.apiKey',
+        'plugin.official.nl-assistant.web.apiKey.keenable',
+        'plugin.official.nl-assistant.web.apiKey.diffbot',
+        'plugin.official.nl-assistant.web.apiKey.parallel',
+        'plugin.official.nl-assistant.web.apiKey.nimble',
+        'plugin.official.nl-assistant.web.apiKey.linkup',
+        'plugin.official.nl-assistant.web.apiKey.exa',
+        'plugin.official.nl-assistant.web.apiKey.tavily',
+        'plugin.official.nl-assistant.web.apiKey.serper'
+      ]],
+      ['quota', [
+        'plugin.official.nl-assistant.quota.enabled',
+        'plugin.official.nl-assistant.quota.mode',
+        'plugin.official.nl-assistant.quota.accountDailyLimit',
+        'plugin.official.nl-assistant.quota.accountMonthlyLimit',
+        'plugin.official.nl-assistant.quota.scopeDailyLimit'
+      ]]
+    ]);
   });
 
   it('tells the model to cite search results only when the tool is available', () => {
