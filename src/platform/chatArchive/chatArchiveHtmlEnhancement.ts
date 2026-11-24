@@ -433,7 +433,8 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
   });
   function messageMenu(entry, x, y) {
     if (!embedded || !hostedControls || !entry.dataset.archiveMessageId) return;
-    window.parent.postMessage({ channel:'topomare.archive', version:1, type:'message-menu', messageId:entry.dataset.archiveMessageId, copyText:entry.dataset.archiveCopyText, context:entry.dataset.archiveMenuContext ? JSON.parse(entry.dataset.archiveMenuContext) : undefined, x, y }, '*');
+    const messageType = entry.dataset.archiveMessageType;
+    window.parent.postMessage({ channel:'topomare.archive', version:1, type:'message-menu', messageId:entry.dataset.archiveMessageId, copyText:entry.dataset.archiveCopyText, context:entry.dataset.archiveMenuContext ? JSON.parse(entry.dataset.archiveMenuContext) : undefined, x, y, ...(typeof messageType === 'string' && /^[a-z0-9_-]{1,64}$/.test(messageType) ? { messageType } : {}) }, '*');
   }
   const enhanceEntries = items => { for (const entry of items) {
     if (entry.dataset.archiveMessageKind !== 'message' || !entry.dataset.archiveMessageId) continue;
