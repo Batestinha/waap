@@ -56,13 +56,81 @@ describe('archive cards', () => {
     expect(html).toContain('Sticker pack · Sticker Thief');
     expect(html).toContain('Topo &amp; Maré · 3 stickers');
     expect(html).toContain('Animated');
+    expect(html).toContain('details.sticker-pack:not([open]) > :not(summary) { display: none; }');
+    expect(html).toContain("type: 'send-sticker-pack'");
     expect(occurrences(html, 'data-archive-media-id="sticker-a"')).toBe(2);
     expect(occurrences(html, 'data-archive-media-id="sticker-b"')).toBe(1);
     expect(occurrences(html, 'data-archive-media-id="thumb"')).toBe(1);
+    expect(html).not.toContain('data-archive-host-action="send-sticker-pack"');
     expect(html.toLowerCase()).not.toContain('.zip');
+    const summary = html.slice(html.indexOf('<summary'), html.indexOf('</summary>'));
+    expect(summary).toContain('Sticker pack · Sticker Thief');
+    expect(summary).toContain('Topo &amp; Maré · 3 stickers');
+    expect(summary).toContain('data-archive-media-id="thumb"');
+    expect(summary).not.toContain('sticker-a');
+    expect(summary).not.toContain('sticker-b');
+    expect(summary).not.toContain('sticker-grid');
     const card = html.slice(html.indexOf('class="object-card"'), html.indexOf('sticker-grid') + 'sticker-grid'.length);
     expect(card).not.toContain('href=');
     expect(card).not.toContain('download=');
+  });
+
+  it('opens the full pack and offers send only when every retained WebP can be sent', async () => {
+    const sha = (name: string) => name.repeat(64);
+    const payload: NormalizedMessagePayload = {
+      version: 1,
+      kind: 'sticker_pack',
+      stickerPack: {
+        name: 'Linha',
+        publisher: 'Topo & Maré',
+        stickers: [{ fileName: 'a.webp' }, { fileName: 'b.webp', lottie: true }]
+      }
+    };
+    const kept = [
+      media('first', 'a.webp', 'image/webp', sha('a')),
+      media('second', 'b.webp', 'image/webp', sha('b'))
+    ];
+    const service = new ChatArchiveExportService({} as never, {} as never);
+    const html = (await service.exportAuthorizedMessages({
+      chatId: 'group@g.us', chatTitle: 'Packs', format: 'html', presentation: 'embedded', deferredMedia: true, locale: 'pt-PT',
+      messages: [row('linha', { messageType: 'sticker_pack', payload, hasMedia: true, objectView: buildChatArchiveObjectView({ messageType: 'sticker_pack', payload, media: kept }), media: kept })]
+    })).buffer.toString();
+    const summary = html.slice(html.indexOf('<summary'), html.indexOf('</summary>'));
+    const opened = html.slice(html.indexOf('sticker-pack-open'), html.indexOf('</details>'));
+    expect(summary).toContain('data-archive-media-id="first"');
+    expect(summary).not.toContain('second');
+    expect(opened).toContain('data-archive-media-id="second"');
+    expect(opened).toContain('data-archive-host-action="send-sticker-pack" data-archive-message-id="search-linha"');
+    expect(opened).toContain('Envia-me este pacote de autocolantes');
+    expect(summary).not.toContain('send-sticker-pack');
+
+    const broken = {
+      ...payload,
+      stickerPack: { ...payload.stickerPack, stickers: [{ fileName: 'missing.webp' }] }
+    };
+    const refused = (await service.exportAuthorizedMessages({
+      chatId: 'group@g.us', chatTitle: 'Packs', format: 'html', presentation: 'embedded', deferredMedia: true,
+      messages: [row('missing', { messageType: 'sticker_pack', payload: broken, hasMedia: true, objectView: buildChatArchiveObjectView({ messageType: 'sticker_pack', payload: broken, media: kept }), media: kept })]
+    })).buffer.toString();
+    expect(refused).not.toContain('data-archive-host-action="send-sticker-pack"');
+  });
+
+  it('does not add a send control to a historical pack with no payload and no media', async () => {
+    const service = new ChatArchiveExportService({} as never, {} as never);
+    const html = (await service.exportAuthorizedMessages({
+      chatId: 'group@g.us', chatTitle: 'Packs', format: 'html', presentation: 'embedded', deferredMedia: true,
+      messages: [row('old', {
+        messageType: 'sticker_pack', hasMedia: false, payload: undefined,
+        objectView: buildChatArchiveObjectView({
+          messageType: 'sticker_pack',
+          payload: { version: 1, kind: 'sticker_pack', stickerPack: { name: 'Old pack', stickers: [] } }
+        }),
+        media: []
+      })]
+    })).buffer.toString();
+    expect(html).toContain('Sticker pack · Old pack');
+    expect(html).not.toContain('data-archive-host-action="send-sticker-pack"');
+    expect(html).not.toContain('class="sticker-grid"');
   });
 
   it('embeds pack images in the pdf and keeps the name and count', async () => {
@@ -208,13 +276,13 @@ function row(bodyText: string, overrides: Partial<ChatArchiveSearchResult> = {})
   };
 }
 
-function media(id: string, filename: string, mimeType: string): NonNullable<ChatArchiveSearchResult['media']>[number] {
+function media(id: string, filename: string, mimeType: string, sha256 = `${id}-hash`): NonNullable<ChatArchiveSearchResult['media']>[number] {
   return {
     id,
     filename,
     mimeType,
     sizeBytes: 4,
-    sha256: `${id}-hash`,
+    sha256,
     retentionClass: 'INDEFINITE',
     storedAt: new Date('2026-11-23T12:00:00.000Z'),
     hasBinary: true

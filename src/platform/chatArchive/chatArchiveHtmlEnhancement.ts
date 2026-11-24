@@ -53,6 +53,14 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
       else if (element.getClientRects().length) requestMedia(element);
     }
   };
+  document.addEventListener('toggle', event => {
+    const details = event.target;
+    if (!(details instanceof HTMLDetailsElement) || !details.open) return;
+    for (const element of details.querySelectorAll('img[data-archive-media-id]')) {
+      if (observer) { observer.unobserve(element); observer.observe(element); }
+      else if (element.getClientRects().length) requestMedia(element);
+    }
+  }, true);
   document.addEventListener('click', event => {
     const button = event.target instanceof Element && event.target.closest('[data-archive-load-media]');
     if (!button) return;
@@ -320,6 +328,10 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
       if (action === 'download-media' && control.dataset.archiveMediaId) {
         window.parent.postMessage({ channel: 'topomare.archive', version: 1,
           type: 'download-media', mediaId: control.dataset.archiveMediaId }, '*');
+      }
+      if (action === 'send-sticker-pack' && control.dataset.archiveMessageId) {
+        window.parent.postMessage({ channel: 'topomare.archive', version: 1,
+          type: 'send-sticker-pack', messageId: control.dataset.archiveMessageId }, '*');
       }
   });
   const dismissMessageMenu = () => { if (embedded && hostedControls) window.parent.postMessage({channel:'topomare.archive',version:1,type:'dismiss-menu'}, '*'); };

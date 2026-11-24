@@ -2617,10 +2617,11 @@ export class ChatArchiveService {
     return media ? this.getVisibleStickerDownload(chatId, media.id, now) : null;
   }
 
-  /** Downloads an archived sticker only when it is visible and belongs to the given chat. */
+  /** Downloads retained sticker or sticker-pack media when it is visible in the given chat.
+   * Pack WebP rows belong to sticker_pack messages. The sticker listing stays sticker-only. */
   async getVisibleStickerDownload(chatId: string, mediaId: string, now: Date = new Date()): Promise<(ChatArchiveMediaDownload & { messageId: string }) | null> {
     const owner = await this.db.waMessageMedia.findFirst({
-      where: { id: mediaId, runtimeBindingId: this.runtimeBindingId, message: { is: { chatId, messageType: 'sticker' } } },
+      where: { id: mediaId, runtimeBindingId: this.runtimeBindingId, message: { is: { chatId, messageType: { in: ['sticker', 'sticker_pack'] } } } },
       select: { message: { select: { waMsgId: true } } }
     });
     if (!owner) return null;

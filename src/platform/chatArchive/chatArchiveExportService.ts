@@ -18,6 +18,7 @@ import {
 } from './chatArchiveTranscript';
 import type { ChatArchiveLocationSummary } from './chatArchiveObjectView';
 import { isChatArchiveRowVisible } from './chatArchiveVisibility';
+import { archivedStickerPackActionLabel, retainedWebpStickerPack } from './archivedStickerSend';
 import {
   CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT,
   chatArchiveHtmlContentSecurityPolicy
@@ -1505,6 +1506,10 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .sticker-grid figure { width: 96px; margin: 0; }
     .sticker-grid img { width: 96px; height: 96px; object-fit: contain; background: transparent; }
     .sticker-badge { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; }
+    .sticker-pack > summary { cursor: pointer; }
+    .sticker-pack-preview img { width: 96px; height: 96px; object-fit: contain; }
+    details.sticker-pack:not([open]) > :not(summary) { display: none; }
+    .sticker-pack-send { margin-top: 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); background: transparent; font: inherit; cursor: pointer; }
     .archive-view-state { display: block; width: 0; height: 0; overflow: hidden; }
     .tabs { display: flex; gap: 8px; margin: 20px 0; }
     .tabs a { border: 1px solid var(--line); border-radius: 999px; padding: 7px 13px; background: var(--incoming); color: var(--text); text-decoration: none; }
@@ -1901,7 +1906,7 @@ function renderHtmlMessageBody(
       ? [`<span class="message-kind">${escapeHtml(message.typeLabel)}</span>`]
       : [];
   if (message.objectView) {
-    blocks.push(renderObjectViewHtml(message, 'defer'));
+    blocks.push(renderObjectViewHtml(message, 'defer', { locale, hosted: Boolean(linkedMediaUrlForId) }));
   }
   const claimed = claimedArchiveMediaIds(message.objectView);
   for (const media of mediaForMessage(message)) {
@@ -2118,10 +2123,17 @@ function renderObjectViewValueText(view: NonNullable<ChatArchiveTranscriptMessag
   }
 }
 
-function renderObjectViewHtml(message: ChatArchiveTranscriptMessage, images: ArchiveCardImageMode = 'defer'): string {
+function renderObjectViewHtml(
+  message: ChatArchiveTranscriptMessage,
+  images: ArchiveCardImageMode = 'defer',
+  options: { locale?: 'en' | 'pt-PT' | undefined; hosted?: boolean | undefined } = {}
+): string {
   const view = message.objectView;
   if (!view) {
     return '';
+  }
+  if (view.kind === 'sticker_pack') {
+    return renderStickerPackHtml(message, view, images, options);
   }
   return renderObjectViewValueHtml(view, images);
 }
@@ -2129,7 +2141,7 @@ function renderObjectViewHtml(message: ChatArchiveTranscriptMessage, images: Arc
 type ArchiveCardImageMode = 'defer' | 'omit';
 
 function renderObjectViewValueHtml(
-  view: NonNullable<ChatArchiveTranscriptMessage['objectView']>,
+  view: Exclude<NonNullable<ChatArchiveTranscriptMessage['objectView']>, { kind: 'sticker_pack' }>,
   images: ArchiveCardImageMode = 'defer'
 ): string {
   switch (view.kind) {
@@ -2174,8 +2186,6 @@ function renderObjectViewValueHtml(
         <div class="object-title">${escapeHtml(sentenceCase(view.controlType))} response</div>
         <div>${escapeHtml(view.selectedLabel ?? view.selectedId ?? (view.selectedIndex !== undefined ? String(view.selectedIndex) : 'Unknown selection'))}</div>
       </section>`;
-    case 'sticker_pack':
-      return renderStickerPackHtml(view, images);
     case 'video_note':
       return `<section class="object-card"><div class="object-title">Video note</div></section>`;
     case 'prompt':
@@ -2210,30 +2220,43 @@ function renderObjectViewValueHtml(
 }
 
 function renderStickerPackHtml(
+  message: ChatArchiveTranscriptMessage,
   view: Extract<NonNullable<ChatArchiveTranscriptMessage['objectView']>, { kind: 'sticker_pack' }>,
-  images: ArchiveCardImageMode
+  images: ArchiveCardImageMode,
+  options: { locale?: 'en' | 'pt-PT' | undefined; hosted?: boolean | undefined } = {}
 ): string {
   const count = `${view.stickers.length} sticker${view.stickers.length === 1 ? '' : 's'}`;
-  const stickers = images === 'defer'
-    ? view.stickers.map((sticker) => {
-        const label = sticker.emoji ?? view.name ?? 'Sticker';
-        const badge = sticker.lottie ? 'Lottie' : sticker.animated ? 'Animated' : '';
-        const image = sticker.mediaId
-          ? renderDeferredMedia(cardMedia(sticker.mediaId, 'image/webp'), 'image/webp', label, 'pack')
-          : `<div class="meta">${escapeHtml(label)}</div>`;
-        return `<figure>${image}${badge ? `<span class="sticker-badge">${escapeHtml(badge)}</span>` : ''}</figure>`;
-      }).join('')
+  const title = `<div class="object-title">Sticker pack${view.name ? ` · ${escapeHtml(view.name)}` : ''}</div>`;
+  const meta = `<div class="meta">${escapeHtml([view.publisher, count].filter(Boolean).join(' · '))}</div>`;
+  const description = view.description ? `<div>${escapeHtml(view.description)}</div>` : '';
+  if (images !== 'defer') {
+    return `<section class="object-card">${title}${meta}${description}</section>`;
+  }
+  const previewId = view.thumbnailMediaId ?? view.stickers.find((sticker) => sticker.mediaId)?.mediaId;
+  const previewMime = view.thumbnailMediaId ? 'image/jpeg' : 'image/webp';
+  const preview = previewId
+    ? renderDeferredMedia(cardMedia(previewId, previewMime), previewMime, view.name ?? 'Sticker pack', 'pack')
     : '';
-  const thumbnail = images === 'defer' && view.thumbnailMediaId
-    ? renderDeferredMedia(cardMedia(view.thumbnailMediaId, 'image/jpeg'), 'image/jpeg', view.name ?? 'Sticker pack', 'visual')
+  const stickers = view.stickers.map((sticker) => {
+    const label = sticker.emoji ?? view.name ?? 'Sticker';
+    const badge = sticker.lottie ? 'Lottie' : sticker.animated ? 'Animated' : '';
+    const image = sticker.mediaId
+      ? renderDeferredMedia(cardMedia(sticker.mediaId, 'image/webp'), 'image/webp', label, 'pack')
+      : `<div class="meta">${escapeHtml(label)}</div>`;
+    return `<figure>${image}${badge ? `<span class="sticker-badge">${escapeHtml(badge)}</span>` : ''}</figure>`;
+  }).join('');
+  const send = options.hosted && retainedWebpStickerPack({
+    messageType: message.type,
+    waMsgId: message.id,
+    ...(message.payload !== undefined ? { payloadJson: message.payload } : {}),
+    media: message.media
+  }, new Date())
+    ? `<button type="button" class="sticker-pack-send" data-archive-host-action="send-sticker-pack" data-archive-message-id="${escapeHtml(message.id)}">${escapeHtml(archivedStickerPackActionLabel(options.locale))}</button>`
     : '';
-  return `<section class="object-card">
-    <div class="object-title">Sticker pack${view.name ? ` · ${escapeHtml(view.name)}` : ''}</div>
-    <div class="meta">${escapeHtml([view.publisher, count].filter(Boolean).join(' · '))}</div>
-    ${view.description ? `<div>${escapeHtml(view.description)}</div>` : ''}
-    ${thumbnail}
-    ${stickers ? `<div class="sticker-grid">${stickers}</div>` : ''}
-  </section>`;
+  return `<section class="object-card"><details class="sticker-pack">
+    <summary class="sticker-pack-preview">${title}${meta}${preview}</summary>
+    <div class="sticker-pack-open">${description}${stickers ? `<div class="sticker-grid">${stickers}</div>` : ''}${send}</div>
+  </details></section>`;
 }
 
 function cardMedia(id: string, mimeType: string): ChatArchiveMediaSummary {

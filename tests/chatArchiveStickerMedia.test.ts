@@ -87,7 +87,26 @@ describe('archived sticker media for plugins', () => {
       messageId: 'false_group@g.us_S1_a@lid', chatId: 'group@g.us', buffer: Buffer.from('RIFF')
     });
     expect((owner.mock.calls.at(-2) as unknown as [{ where: Record<string, unknown> }])[0].where).toMatchObject({
-      id: 'm1', message: { is: { chatId: 'group@g.us', messageType: 'sticker' } }
+      id: 'm1', message: { is: { chatId: 'group@g.us', messageType: { in: ['sticker', 'sticker_pack'] } } }
+    });
+  });
+
+  it('downloads a WebP that belongs to a sticker pack in the requested chat', async () => {
+    const owner = vi.fn(async (args: { where: { message?: unknown } }) => args.where.message
+      ? { message: { waMsgId: 'false_group@g.us_PACK_a@lid' } } as never
+      : { id: 'pack-webp', waMessageId: 'parent', storageKey: 'runtime/pack-webp', runtimeBindingId: 'runtime', mimeType: 'image/webp',
+          filename: 'a.webp', sizeBytes: 4, sha256: 'ab'.repeat(32), retentionClass: 'INDEFINITE', expiresAt: null, storedAt: new Date(),
+          message: { chatId: 'group@g.us' } } as never);
+    const { archive, read } = service({
+      waMessageMedia: { findFirst: owner },
+      waMessageSearchDocument: { findFirst: vi.fn(async () => ({ id: 'doc' })) }
+    });
+    await expect(archive.getVisibleStickerDownload('group@g.us', 'pack-webp')).resolves.toMatchObject({
+      messageId: 'false_group@g.us_PACK_a@lid', chatId: 'group@g.us', buffer: Buffer.from('RIFF')
+    });
+    expect(read).toHaveBeenCalled();
+    expect((owner.mock.calls[0] as unknown as [{ where: Record<string, unknown> }])[0].where).toMatchObject({
+      id: 'pack-webp', message: { is: { chatId: 'group@g.us', messageType: { in: ['sticker', 'sticker_pack'] } } }
     });
   });
 });
