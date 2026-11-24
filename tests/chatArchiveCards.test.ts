@@ -69,6 +69,8 @@ describe('archive cards', () => {
     expect(html).toContain('A enviar…');
     expect(html).toContain('Sending…');
     expect(html).toContain("message.type === 'send-sticker-pack-result'");
+    expect(html).toContain('const clearPackSelection = (pack) => {');
+    expect(html).toContain('} else clearPackSelection(details);');
     expect(html).toContain("type: 'sticker-sheet'");
     expect(occurrences(html, 'data-archive-media-id="sticker-a"')).toBe(4);
     expect(occurrences(html, 'data-archive-media-id="sticker-b"')).toBe(2);
@@ -136,6 +138,36 @@ describe('archive cards', () => {
       messages: [row('missing', { messageType: 'sticker_pack', payload: broken, hasMedia: true, objectView: buildChatArchiveObjectView({ messageType: 'sticker_pack', payload: broken, media: kept }), media: kept })]
     })).buffer.toString();
     expect(refused).not.toContain('data-archive-host-action="send-sticker-pack"');
+  });
+
+  it('keeps the pack sheet on the operator console and does not offer send', async () => {
+    const sha = (name: string) => name.repeat(64);
+    const payload: NormalizedMessagePayload = {
+      version: 1,
+      kind: 'sticker_pack',
+      stickerPack: { name: 'Linha', publisher: 'Topo & Maré', stickers: [{ fileName: 'a.webp' }, { fileName: 'b.webp' }] }
+    };
+    const kept = [
+      media('first', 'a.webp', 'image/webp', sha('a')),
+      media('second', 'b.webp', 'image/webp', sha('b'))
+    ];
+    const service = new ChatArchiveExportService({} as never, {} as never);
+    const html = (await service.exportAuthorizedMessages({
+      chatId: 'group@g.us', chatTitle: 'Packs', format: 'html', presentation: 'embedded', deferredMedia: true, locale: 'pt-PT',
+      offerStickerSend: false,
+      messages: [row('linha', { messageType: 'sticker_pack', payload, hasMedia: true, objectView: buildChatArchiveObjectView({ messageType: 'sticker_pack', payload, media: kept }), media: kept })]
+    })).buffer.toString();
+    const summary = html.slice(html.indexOf('<summary'), html.indexOf('</summary>'));
+    const opened = html.slice(html.indexOf('sticker-pack-sheet'), html.indexOf('</details>'));
+    expect(summary).toContain('Ver pacote de autocolantes');
+    expect(summary).toContain('Linha');
+    expect(opened).toContain('sticker-pack-grid');
+    expect(opened).toContain('data-archive-media-id="first"');
+    expect(opened).toContain('data-archive-media-id="second"');
+    expect(html).not.toContain('sticker-choice');
+    expect(html).not.toContain('data-archive-host-action="send-sticker-pack"');
+    expect(html).not.toContain('Envia-me este pacote de autocolantes');
+    expect(html).not.toContain('Envia-me os autocolantes selecionados');
   });
 
   it('renders a video sticker so the open pack can play it', async () => {

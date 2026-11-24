@@ -3152,7 +3152,7 @@ export class OperatorConsoleOperationsService {
       format: 'html', messages: renderedDetails,
       operatorMessageContexts: new Map(renderedDetails.map(detail=>[detail.searchDocumentId,{providerMessageId:detail.waMsgId,fromMe:detail.fromMe,senderName:detail.authorIdentity?.displayName || (detail.fromMe?'This account':'Unknown participant'),...((detail.authorIdentity?.referenceWid || detail.authorWid)?{sender:(detail.authorIdentity?.referenceWid || detail.authorWid)!}:{})}])),
       presentation: 'embedded', order: parsed.order ?? 'desc', locale, maxBytes: 50 * 1024 * 1024,
-      mediaBrowser: parsed.mediaOnly, deferredMedia: parsed.deferredMedia, generatedAt: new Date(page.pageInfo.asOf)
+      mediaBrowser: parsed.mediaOnly, deferredMedia: parsed.deferredMedia, offerStickerSend: false, generatedAt: new Date(page.pageInfo.asOf)
     });
     const [total, mediaTotal] = await Promise.all([
       archive.countMessages({ ...criteria, mediaOnly: parsed.mediaOnly, snapshotAt: page.pageInfo.asOf }),

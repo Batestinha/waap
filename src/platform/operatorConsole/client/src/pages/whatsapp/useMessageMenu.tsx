@@ -2,7 +2,6 @@ import { conversationCapabilities } from './conversationCapabilities';
 import { useCallback, useRef } from 'react';
 import { App, Input, Select, Space } from 'antd';
 import type { MessageMenuLoader } from '@topomare/archive-ui';
-import { authenticationLocale } from '../../api/browser-auth';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import type { ConversationEntry } from './conversationDirectory';
 export interface ReplySelection { messageId:string; sourceChatId:string; targetChatId:string; author:string; text:string }
@@ -12,9 +11,6 @@ export function useMessageMenu(props:{runtimeBindingId:string;entries:Conversati
   const current=useRef(props);current.current=props;
   return useCallback(async(chatId,id,context)=>{
     const props=current.current;
-    const locale=authenticationLocale();
-    // The sticker check does not need the rest of the menu. Start it immediately.
-    const offerPromise=api<{offered?:boolean;label?:string;actionId?:string}>(withQueryParams('/api/v1/whatsapp/sticker-send',{runtimeBindingId:props.runtimeBindingId,chatId,messageId:id,locale})).catch(()=>undefined);
     let data:Menu;
     if(context){
       const caps=await conversationCapabilities(props.runtimeBindingId,chatId);const actions:Menu['actions']=[];
@@ -26,22 +22,11 @@ export function useMessageMenu(props:{runtimeBindingId:string;entries:Conversati
       if(caps.messageActions?.includes('message:delete-everyone')&&(context.fromMe||caps.group?.canDeleteMessages))actions.push({id:'delete-everyone',label:'Delete for everyone',danger:true});
       data={text:context.text,actions,message:{...context,chatId}};
     }else data=await api<Menu>(withQueryParams('/api/v1/whatsapp/message-menu',{runtimeBindingId:props.runtimeBindingId,chatId,messageId:id}));
-    const offer=await offerPromise;
-    const actionId=offer?.actionId==='send-sticker-pack'?'send-sticker-pack':offer?.actionId==='send-sticker'?'send-sticker':undefined;
-    if(offer?.offered && actionId) data.actions.push({id:actionId,label:offer.label || (actionId==='send-sticker-pack'?(locale==='pt-PT'?'Envia-me este pacote de autocolantes':'Send me this sticker pack'):(locale==='pt-PT'?'Envia-me este autocolante':'Send me this sticker'))});
     const run=async(action:string,value:Record<string,unknown>={})=>{
       try {await api('/api/v1/whatsapp/chat-actions',{method:'POST',bodyJson:{runtimeBindingId:props.runtimeBindingId,chatId,confirm:action.startsWith('delete-'),operation:{kind:'message',messageId:data.message.providerMessageId,action,...value}}});props.changed();}
       catch(error){message.error(errorMessage(error));throw error;}
     };
     return {text:data.text,actions:data.actions.map(action=>({...action,run:()=>{
-      if(action.id==='send-sticker' || action.id==='send-sticker-pack'){
-        const failed=action.id==='send-sticker-pack'
-          ?(locale==='pt-PT'?'Não foi possível enviar o pacote de autocolantes.':'The sticker pack could not be sent.')
-          :(locale==='pt-PT'?'Não foi possível enviar o autocolante.':'The sticker could not be sent.');
-        return api<{result?:string}>('/api/v1/whatsapp/sticker-send',{method:'POST',bodyJson:{runtimeBindingId:props.runtimeBindingId,chatId,messageId:id}}).then(result=>{
-          if(result.result!=='sent' && result.result!=='already-sent') throw new Error(failed);
-        }).catch(error=>{message.error(errorMessage(error));throw error;});
-      }
       if(action.id==='reply' || action.id==='reply-private'){
         const requestedTarget=action.id==='reply-private'?data.message.sender:chatId;if(!requestedTarget)return;
         const target=props.entries.find(entry=>entry.id===requestedTarget||entry.aliases?.includes(requestedTarget))?.id??requestedTarget;

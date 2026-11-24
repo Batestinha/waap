@@ -73,6 +73,15 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     }
     return undefined;
   };
+  const clearPackSelection = (pack) => {
+    for (const choice of pack.querySelectorAll('.sticker-choice[aria-pressed="true"]')) {
+      choice.setAttribute('aria-pressed', 'false');
+    }
+    const button = pack.querySelector('.sticker-pack-send');
+    if (!(button instanceof HTMLButtonElement) || button.dataset.archiveSending === 'true') return;
+    const whole = button.dataset.archivePackLabel;
+    if (whole) button.textContent = whole;
+  };
   const restorePackSend = (button) => {
     button.disabled = false;
     button.removeAttribute('aria-busy');
@@ -105,7 +114,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
       if (details.open) {
         const close = details.querySelector('.sticker-pack-close');
         if (close instanceof HTMLElement) close.focus();
-      }
+      } else clearPackSelection(details);
     }
     if (!details.open) return;
     refreshPackMedia(details);
@@ -599,6 +608,9 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     if (hostedControls && message.type === 'send-sticker-pack-result' && typeof message.messageId === 'string') {
       const button = packSendButton(message.messageId);
       const pack = button instanceof HTMLButtonElement ? button.closest('details.sticker-pack') : null;
+      if ((message.result === 'sent' || message.result === 'already-sent') && pack instanceof HTMLDetailsElement) {
+        clearPackSelection(pack);
+      }
       if (button instanceof HTMLButtonElement) restorePackSend(button);
       if ((message.result === 'sent' || message.result === 'already-sent') && pack instanceof HTMLDetailsElement) {
         pack.open = false;

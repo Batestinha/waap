@@ -28,6 +28,7 @@ import {
 } from '../../src/platform/transport/whatsmeowRpcAdapter';
 import { TRANSPORT_TEXT_CHUNK_CHARACTER_LIMIT } from '../../src/platform/transport/textChunking';
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../../src/platform/transport/transportFileLoader';
+import { clearStickerConformanceCache } from '../../src/platform/transport/stickerPackConformance';
 import { consumeTransportRateLimitObservation } from '../../src/platform/transport/transportRateLimitObservation';
 
 const REQUIRED_CREATOR_EVIDENCE = buildGroupParticipantIdentityEvidence({
@@ -1870,6 +1871,26 @@ describe('WhatsmeowRpcAdapter', () => {
         sticker: true
       })
     }));
+  });
+
+  it('resizes one WebP sticker to the WhatsApp canvas before upload', async () => {
+    clearStickerConformanceCache();
+    const sharp = (await import('sharp')).default;
+    const small = await sharp({ create: { width: 240, height: 120, channels: 4, background: { r: 40, g: 120, b: 200, alpha: 1 } } }).webp({ quality: 60 }).toBuffer();
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      messageId: 'sticker-sized',
+      remoteChatId: 'group@g.us',
+      addressMode: 'direct'
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    await expect(adapter.sendMedia('group@g.us', {
+      filename: 'small.webp', mimeType: 'image/webp', buffer: small
+    }, { sticker: true })).resolves.toMatchObject({ messageId: 'sticker-sized' });
+    const body = JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body));
+    const converted = await sharp(Buffer.from(body.dataBase64, 'base64')).metadata();
+    expect(body.sticker).toBe(true);
+    expect([converted.format, converted.width, converted.height]).toEqual(['webp', 512, 512]);
+    expect(body.dataBase64).not.toBe(small.toString('base64'));
   });
 
   it('sends sticker packs through the sticker-pack RPC, conforming stickers to WhatsApp pack rules', async () => {

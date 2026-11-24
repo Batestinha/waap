@@ -852,10 +852,23 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   async sendMedia(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult> {
     assertStickerSendable(file, options);
     const sticker = options?.sticker ? { sticker: true } : {};
-    const dataBase64 = (await loadTransportFileBuffer(file, {
+    let stickerBytes = await loadTransportFileBuffer(file, {
       operation: 'sendMedia',
       maxBytes: NODE_BASE64_MAX_INPUT_BYTES
-    })).toString('base64');
+    });
+    // One selected pack sticker uses this path. Packs already resize each file.
+    // WhatsApp drops a lone sticker that is not 512×512 or under the size cap.
+    if (options?.sticker && stickerBytes.length >= 12
+      && stickerBytes.toString('ascii', 0, 4) === 'RIFF'
+      && stickerBytes.toString('ascii', 8, 12) === 'WEBP') {
+      try {
+        stickerBytes = (await conformStickerForPack(stickerBytes)).buffer;
+      } catch (error) {
+        logger.warn({ operation: 'sendMedia', reason: error instanceof Error ? error.message : 'sticker-conform' },
+          'Sticker could not be resized for WhatsApp; sending the original file');
+      }
+    }
+    const dataBase64 = stickerBytes.toString('base64');
     return this.sendWithPrivateDeliveryFallback({
       operation: 'sendMedia',
       requestedChatId: chatId,

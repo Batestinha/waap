@@ -274,6 +274,8 @@ export class ChatArchiveExportService {
     order?: 'asc' | 'desc' | undefined; presentation?: 'document' | 'embedded' | undefined; locale?: 'en' | 'pt-PT' | undefined;
     mediaBrowser?: boolean | undefined;
     deferredMedia?: boolean | undefined;
+    /** False on the operator console. Chatarchive omits it and still offers send. */
+    offerStickerSend?: boolean | undefined;
     generatedAt?: Date | undefined;
     viewerIdentityIds?: readonly string[] | undefined;
     privateViewerPerspective?: boolean | undefined;
@@ -314,6 +316,7 @@ export class ChatArchiveExportService {
         order: input.order, presentation: input.presentation, locale: input.locale, mediaBrowser: input.mediaBrowser,
         viewerIdentityIds, privateViewerPerspective: input.privateViewerPerspective,
         operatorMessageContexts: input.operatorMessageContexts, generatedAt: input.generatedAt ?? new Date(), messageCount: messages.length, coverage, messages: transcript, embeddedMedia,
+        ...(input.offerStickerSend === false ? { offerStickerSend: false } : {}),
         ...(deferred ? { linkedMediaUrlForId: (id: string) => `archive-deferred:${id}` } : {}) },
       transcriptWithoutAvatars, avatarDataUrls, includedMessages: messages, filename
     };
@@ -1203,6 +1206,7 @@ interface ArchiveRenderInput {
   messages: ChatArchiveTranscriptMessage[];
   embeddedMedia: Map<string, EmbeddedArchiveMedia>;
   linkedMediaUrlForId?: ((mediaId: string) => string) | undefined;
+  offerStickerSend?: boolean | undefined;
   part?: ArchiveRenderPart | undefined;
 }
 
@@ -1669,6 +1673,7 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
         paginated: paginatedMessages,
         embeddedMedia: input.embeddedMedia,
         linkedMediaUrlForId: input.linkedMediaUrlForId,
+        offerStickerSend: input.offerStickerSend,
         avatarAssets,
         timelineIndex,
         locale: input.locale
@@ -1750,6 +1755,7 @@ function renderHtmlMessagePage(input: {
   paginated: boolean;
   embeddedMedia: Map<string, EmbeddedArchiveMedia>;
   linkedMediaUrlForId: ((mediaId: string) => string) | undefined;
+  offerStickerSend?: boolean | undefined;
   avatarAssets: Map<string, string>;
   timelineIndex: ReadonlyMap<ChatArchiveTranscriptMessage, number>;
 }): string {
@@ -1771,6 +1777,7 @@ function renderHtmlMessagePage(input: {
         timelineIndex: input.timelineIndex.get(message) ?? 0,
         embeddedMedia: input.embeddedMedia,
         linkedMediaUrlForId: input.linkedMediaUrlForId,
+        offerStickerSend: input.offerStickerSend,
         avatarAssets: input.avatarAssets,
         locale: input.locale
       })).join('\n')}
@@ -1786,6 +1793,7 @@ function renderHtmlTimelineEntry(input: {
   timelineIndex: number;
   embeddedMedia: Map<string, EmbeddedArchiveMedia>;
   linkedMediaUrlForId: ((mediaId: string) => string) | undefined;
+  offerStickerSend?: boolean | undefined;
   avatarAssets: Map<string, string>;
   locale?: 'en' | 'pt-PT' | undefined;
 }): string {
@@ -1798,7 +1806,8 @@ function renderHtmlTimelineEntry(input: {
       input.embeddedMedia,
       input.linkedMediaUrlForId,
       input.avatarAssets,
-      input.locale
+      input.locale,
+      input.offerStickerSend
     )}
   </div>`;
 }
@@ -1930,7 +1939,8 @@ function renderHtmlMessage(
   embeddedMedia: Map<string, EmbeddedArchiveMedia>,
   linkedMediaUrlForId: ((mediaId: string) => string) | undefined,
   avatarAssets: Map<string, string>,
-  locale?: 'en' | 'pt-PT'
+  locale?: 'en' | 'pt-PT',
+  offerStickerSend?: boolean
 ): string {
   if (message.reactionEvent) {
     return renderReactionEvent(message, avatarAssets, Boolean(linkedMediaUrlForId));
@@ -1938,7 +1948,7 @@ function renderHtmlMessage(
   if (message.objectStateEvent) {
     return renderObjectStateEvent(message, avatarAssets, Boolean(linkedMediaUrlForId));
   }
-  const body = renderHtmlMessageBody(message, embeddedMedia, linkedMediaUrlForId, locale);
+  const body = renderHtmlMessageBody(message, embeddedMedia, linkedMediaUrlForId, locale, offerStickerSend);
   const article = `<article class="message">
     ${renderSearchMatch(message, locale)}
     <div class="message-head"><span class="author">${escapeHtml(message.author.name)}</span>${archiveTime(message.timestamp, locale)}</div>
@@ -1953,7 +1963,8 @@ function renderHtmlMessageBody(
   message: ChatArchiveTranscriptMessage,
   embeddedMedia: Map<string, EmbeddedArchiveMedia>,
   linkedMediaUrlForId: ((mediaId: string) => string) | undefined,
-  locale?: 'en' | 'pt-PT'
+  locale?: 'en' | 'pt-PT',
+  offerStickerSend?: boolean
 ): string {
   const blocks = message.text
     ? [whatsAppTextHtml(message.text)]
@@ -1961,7 +1972,7 @@ function renderHtmlMessageBody(
       ? [`<span class="message-kind">${escapeHtml(message.typeLabel)}</span>`]
       : [];
   if (message.objectView) {
-    blocks.push(renderObjectViewHtml(message, 'defer', { locale, hosted: Boolean(linkedMediaUrlForId) }));
+    blocks.push(renderObjectViewHtml(message, 'defer', { locale, hosted: Boolean(linkedMediaUrlForId), offerStickerSend }));
   }
   const claimed = claimedArchiveMediaIds(message.objectView);
   for (const media of mediaForMessage(message)) {
@@ -2201,7 +2212,7 @@ function renderStickerPackSummaryHtml(
 function renderObjectViewHtml(
   message: ChatArchiveTranscriptMessage,
   images: ArchiveCardImageMode = 'defer',
-  options: { locale?: 'en' | 'pt-PT' | undefined; hosted?: boolean | undefined } = {}
+  options: { locale?: 'en' | 'pt-PT' | undefined; hosted?: boolean | undefined; offerStickerSend?: boolean | undefined } = {}
 ): string {
   const view = message.objectView;
   if (!view) {
@@ -2298,14 +2309,14 @@ function renderStickerPackHtml(
   message: ChatArchiveTranscriptMessage,
   view: Extract<NonNullable<ChatArchiveTranscriptMessage['objectView']>, { kind: 'sticker_pack' }>,
   images: ArchiveCardImageMode,
-  options: { locale?: 'en' | 'pt-PT' | undefined; hosted?: boolean | undefined } = {}
+  options: { locale?: 'en' | 'pt-PT' | undefined; hosted?: boolean | undefined; offerStickerSend?: boolean | undefined } = {}
 ): string {
   if (images !== 'defer' || view.stickers.length === 0) {
     return renderStickerPackSummaryHtml(view);
   }
   const locale = options.locale;
   const byId = new Map(message.media.map((item) => [item.id, item]));
-  const sendable = options.hosted ? retainedWebpStickerPack({
+  const sendable = options.hosted && options.offerStickerSend !== false ? retainedWebpStickerPack({
     messageType: message.type,
     waMsgId: message.id,
     ...(message.payload !== undefined ? { payloadJson: message.payload } : {}),
