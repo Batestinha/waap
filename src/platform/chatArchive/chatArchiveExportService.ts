@@ -16,7 +16,7 @@ import {
   type ChatArchiveTranscriptIdentity,
   type ChatArchiveTranscriptMessage
 } from './chatArchiveTranscript';
-import type { ChatArchiveLocationSummary } from './chatArchiveObjectView';
+import type { ChatArchiveLocationSummary, ChatArchiveObjectView } from './chatArchiveObjectView';
 import { isChatArchiveRowVisible } from './chatArchiveVisibility';
 import { archivedStickerPackActionLabel, retainedWebpStickerPack } from './archivedStickerSend';
 import {
@@ -2013,9 +2013,7 @@ function renderEventTargetQuote(
   const attributes = hosted
     ? ` type="button" class="quote quote-link" data-archive-host-action="show-message" data-archive-message-id="${escapeHtml(target.messageId)}"`
     : ' class="quote"';
-  const objectView = target.objectView
-    ? renderObjectViewValueHtml(target.objectView)
-    : '';
+  const objectView = renderQuotedObjectView(target.objectView);
   return `<${tag}${attributes}>
       <div class="quote-author">${escapeHtml(target.author.name)}</div>
       <div class="quote-text${objectView ? ' quote-object-text' : ''}">${objectView ? linkify(escapeHtml(text)) : whatsAppTextHtml(text, { inline: true, links: false })}</div>
@@ -2123,6 +2121,28 @@ function renderObjectViewValueText(view: NonNullable<ChatArchiveTranscriptMessag
   }
 }
 
+function renderQuotedObjectView(view: ChatArchiveObjectView | undefined): string {
+  if (!view) {
+    return '';
+  }
+  // A reaction or edit quotes the pack. The full grid and the send control
+  // belong on the pack message itself.
+  if (view.kind === 'sticker_pack') {
+    return renderStickerPackSummaryHtml(view);
+  }
+  return renderObjectViewValueHtml(view);
+}
+
+function renderStickerPackSummaryHtml(
+  view: Extract<ChatArchiveObjectView, { kind: 'sticker_pack' }>
+): string {
+  const count = `${view.stickers.length} sticker${view.stickers.length === 1 ? '' : 's'}`;
+  const title = `<div class="object-title">Sticker pack${view.name ? ` · ${escapeHtml(view.name)}` : ''}</div>`;
+  const meta = `<div class="meta">${escapeHtml([view.publisher, count].filter(Boolean).join(' · '))}</div>`;
+  const description = view.description ? `<div>${escapeHtml(view.description)}</div>` : '';
+  return `<section class="object-card">${title}${meta}${description}</section>`;
+}
+
 function renderObjectViewHtml(
   message: ChatArchiveTranscriptMessage,
   images: ArchiveCardImageMode = 'defer',
@@ -2225,13 +2245,13 @@ function renderStickerPackHtml(
   images: ArchiveCardImageMode,
   options: { locale?: 'en' | 'pt-PT' | undefined; hosted?: boolean | undefined } = {}
 ): string {
+  if (images !== 'defer') {
+    return renderStickerPackSummaryHtml(view);
+  }
   const count = `${view.stickers.length} sticker${view.stickers.length === 1 ? '' : 's'}`;
   const title = `<div class="object-title">Sticker pack${view.name ? ` · ${escapeHtml(view.name)}` : ''}</div>`;
   const meta = `<div class="meta">${escapeHtml([view.publisher, count].filter(Boolean).join(' · '))}</div>`;
   const description = view.description ? `<div>${escapeHtml(view.description)}</div>` : '';
-  if (images !== 'defer') {
-    return `<section class="object-card">${title}${meta}${description}</section>`;
-  }
   const previewId = view.thumbnailMediaId ?? view.stickers.find((sticker) => sticker.mediaId)?.mediaId;
   const previewMime = view.thumbnailMediaId ? 'image/jpeg' : 'image/webp';
   const preview = previewId
