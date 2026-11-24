@@ -48,7 +48,7 @@ export class ChatArchiveWebService {
   setArchivedStickerHost(host: ArchivedStickerHost): void { this.archivedStickers = host; }
   constructor(private readonly options: {
     db: PrismaClient;
-    archive: Pick<ChatArchiveService, 'getMessageDetail' | 'getMessageDetails' | 'getMediaDownload' | 'avatarDataUrlsForMessages' | 'messagePreviewsById' | 'conversationAvatarDataUrls'>;
+    archive: Pick<ChatArchiveService, 'getMessageDetail' | 'getMessageDetails' | 'getMediaDownload' | 'avatarDataUrlsForMessages' | 'messagePreviewsById' | 'conversationAvatarDataUrls' | 'visibleTimelineTargetWaMsgIds' | 'latestChatActivity'>;
     exporter: Pick<ChatArchiveExportService, 'exportAuthorizedMessages'>;
     scopePluginId?: string;
     externalAccess?: (scopeId: string) => Promise<boolean>;
@@ -191,7 +191,12 @@ export class ChatArchiveWebService {
         snapshot: now.toISOString(), cursor: boundary
           ? encodePageCursor(viewRequest, boundary.id, boundary.paginationTimestamp.toISOString(), now) : null } };
     }
-    if (request.op === 'messages' || request.op === 'view') return { kind: 'json', body: await this.messages(request, chat, windows, where, now, grants.identityIds, authorization) };
+    if (request.op === 'messages' || request.op === 'view') {
+      const selectedWhere = request.op === 'view' && request.includeTimelineEvents
+        ? await this.withTimelineEventTargets(where, request)
+        : where;
+      return { kind: 'json', body: await this.messages(request, chat, windows, selectedWhere, now, grants.identityIds, authorization) };
+    }
     if (request.op === 'media-view') return { kind: 'json', body: await this.mediaView(request, chat, windows, where, now, grants.identityIds, authorization) };
     if (request.op === 'message' || request.op === 'send-sticker' || request.op === 'send-sticker-pack') {
       const row = await this.options.db.waMessageSearchDocument.findFirst({
@@ -495,12 +500,47 @@ export class ChatArchiveWebService {
         privateViewerPerspective: chat.context === 'PRIVATE',
         order, presentation: request.presentation, locale: request.locale,
         deferredMedia: request.deferredMedia, generatedAt: snapshot,
+        ...(request.includeTimelineEvents && request.since ? {
+          liveEventTargets: true,
+          transcriptSince: new Date(request.since),
+          ...(request.until ? { transcriptUntil: new Date(request.until) } : {})
+        } : {})
       });
       await this.assertStillAuthorized(request, windows, authorization);
       const body = { ...metadata, html: document.buffer.toString('utf8') };
       return request.deferredMedia ? browserArchivePage(body, details, request.knownRevision) : body;
     }
-    return { ...metadata, items: details.map(detail => this.project(detail, chat.id, PREVIEW_CHARACTERS, now)) };
+    const items = { ...metadata, items: details.map(detail => this.project(detail, chat.id, PREVIEW_CHARACTERS, now)) };
+    if (request.pageSize !== 1 || cursor || request.query || order !== 'desc') return items;
+    const head = page[0];
+    const activity = await this.options.archive.latestChatActivity({
+      chatId: chat.chatId,
+      ...(head ? { message: { id: head.id, at: head.paginationTimestamp } } : {})
+    });
+    return activity ? { ...items, activity } : items;
+  }
+
+  /** Old targets stay in the live page when a reaction or object-state row moved inside since/until. */
+  private async withTimelineEventTargets(
+    where: Prisma.WaMessageSearchDocumentWhereInput,
+    request: Extract<ChatArchiveWebRequest, { op: 'view' }>
+  ): Promise<Prisma.WaMessageSearchDocumentWhereInput> {
+    if (!request.since && !request.until) return where;
+    const since = request.since ? new Date(request.since) : undefined;
+    const until = request.until ? new Date(request.until) : undefined;
+    const targets = await this.options.archive.visibleTimelineTargetWaMsgIds({
+      ...(since ? { since } : {}),
+      ...(until ? { until } : {})
+    });
+    if (!targets.length) return where;
+    const and = Array.isArray(where.AND) ? where.AND.filter((clause) => !clause || !('timestamp' in clause)) : [where];
+    const window = { ...(since ? { gte: since } : {}), ...(until ? { lt: until } : {}) };
+    return {
+      AND: [
+        ...and,
+        { OR: [{ timestamp: window }, { message: { waMsgId: { in: targets } } }] }
+      ]
+    };
   }
 
   private async mediaView(request: Extract<ChatArchiveWebRequest, { op: 'media-view' }>, chat: SelectedChat,

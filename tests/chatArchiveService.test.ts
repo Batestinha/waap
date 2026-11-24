@@ -3129,6 +3129,40 @@ describe('ChatArchiveService', () => {
     }));
   });
 
+  it('uses the newest reaction or object-state time, including a removal, as the live activity', async () => {
+    const findReaction = vi.fn(async () => ({ id: 'reaction-row', reactedAt: new Date('2026-06-12T10:05:00.000Z') }));
+    const findState = vi.fn(async () => ({ sourceWaMsgId: 'vote 1', occurredAt: new Date('2026-06-12T10:04:00.000Z') }));
+    const service = new ChatArchiveService({
+      waMessageReaction: { findFirst: findReaction },
+      waObjectStateEvent: { findFirst: findState }
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+    const message = { id: 'doc-1', at: new Date('2026-06-12T10:00:00.000Z') };
+
+    await expect(service.latestChatActivity({ chatId: 'group@g.us', message })).resolves.toEqual({
+      at: '2026-06-12T10:05:00.000Z',
+      key: 'reaction:reaction-row'
+    });
+    expect(findReaction).toHaveBeenCalledWith(expect.objectContaining({
+      where: { runtimeBindingId: 'test-bot', message: { chatId: 'group@g.us' } }
+    }));
+    const reactionWhere = findReaction.mock.calls[0]?.[0] as { where?: Record<string, unknown> };
+    expect(reactionWhere.where).not.toHaveProperty('removed');
+
+    findState.mockResolvedValueOnce({ sourceWaMsgId: 'safe_vote', occurredAt: new Date('2026-06-12T11:00:00.000Z') });
+    findReaction.mockResolvedValueOnce(null);
+    await expect(service.latestChatActivity({ chatId: 'group@g.us', message })).resolves.toEqual({
+      at: '2026-06-12T11:00:00.000Z',
+      key: 'state:safe_vote'
+    });
+
+    findState.mockResolvedValueOnce({ sourceWaMsgId: 'vote 1', occurredAt: new Date('2026-06-12T12:00:00.000Z') });
+    findReaction.mockResolvedValueOnce(null);
+    const hashed = await service.latestChatActivity({ chatId: 'group@g.us', message });
+    expect(hashed?.key).toMatch(/^state:[a-f0-9]{32}$/);
+    expect(hashed?.key).not.toContain('vote');
+    expect(hashed?.at).toBe('2026-06-12T12:00:00.000Z');
+  });
+
   it('counts archived messages without loading rows or identities', async () => {
     const count = vi.fn(async (_args: unknown) => 7);
     const findMany = vi.fn();

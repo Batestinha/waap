@@ -19,7 +19,7 @@ export const chatArchiveWebRequestSchema = z.discriminatedUnion('op', [
   z.object({ ...base, op: z.literal('catalog') }).strict(),
   z.object({ ...selected, op: z.literal('chats'), chatId: chatArchiveWebIdSchema.optional(), ...filters, ...page, status: z.enum(['all', 'active', 'retired']).optional() }).strict(),
   z.object({ ...selected, op: z.literal('messages'), chatId: chatArchiveWebIdSchema, ...filters, ...page, ...ordering }).strict(),
-  z.object({ ...selected, op: z.literal('view'), chatId: chatArchiveWebIdSchema, ...filters, ...page, ...ordering, ...presentation, includeMediaTotal: z.literal(true).optional() }).strict(),
+  z.object({ ...selected, op: z.literal('view'), chatId: chatArchiveWebIdSchema, ...filters, ...page, ...ordering, ...presentation, includeMediaTotal: z.literal(true).optional(), includeTimelineEvents: z.literal(true).optional() }).strict(),
   z.object({ ...selected, op: z.literal('media-view'), chatId: chatArchiveWebIdSchema, ...filters, ...page, ...ordering, ...presentation }).strict(),
   z.object({ ...selected, op: z.literal('message'), chatId: chatArchiveWebIdSchema, messageId: chatArchiveWebIdSchema, locale: z.enum(['en', 'pt-PT']).optional() }).strict(),
   z.object({ ...selected, op: z.literal('send-sticker'), chatId: chatArchiveWebIdSchema, messageId: chatArchiveWebIdSchema, locale: z.enum(['en', 'pt-PT']).optional() }).strict(),
@@ -131,7 +131,17 @@ export const chatArchiveWebChatSchema = z.object({
 }).strict();
 export const chatArchiveWebCatalogSchema = z.object({ schemaVersion: z.literal(1), scopes: z.array(z.object({ id: chatArchiveWebIdSchema, name: z.string() }).strict()), personal: z.object({ available: z.boolean() }).strict() }).strict();
 export const chatArchiveWebChatsSchema = z.object({ schemaVersion: z.literal(1), items: z.array(chatArchiveWebChatSchema), pageInfo }).strict();
-export const chatArchiveWebMessagesSchema = z.object({ schemaVersion: z.literal(1), items: z.array(chatArchiveWebMessageSchema), pageInfo, total: z.number().int().nonnegative() }).strict();
+export const chatArchiveWebActivitySchema = z.object({
+  at: date,
+  key: z.string().min(1).max(200)
+}).strict();
+export const chatArchiveWebMessagesSchema = z.object({
+  schemaVersion: z.literal(1),
+  items: z.array(chatArchiveWebMessageSchema),
+  pageInfo,
+  total: z.number().int().nonnegative(),
+  activity: chatArchiveWebActivitySchema.optional()
+}).strict();
 export const chatArchiveWebUnchangedSchema = z.object({ schemaVersion: z.literal(1), notModified: z.literal(true),
   revision: z.string().regex(/^[a-f0-9]{64}$/u) }).strict();
 const browserPage = { revision: z.string().regex(/^[a-f0-9]{64}$/u).optional(), media: z.array(chatArchiveWebMediaSchema).max(1000).optional() };

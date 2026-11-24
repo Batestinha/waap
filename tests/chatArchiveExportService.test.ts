@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Page } from 'puppeteer';
 import { createHash } from 'node:crypto';
 import {
+  chatArchiveReactionLineKey,
+  chatArchiveReactionPersonToken,
   assertChatArchiveExportRenderCharacters,
   assertChatArchiveExportSize,
   assertChatArchiveHtmlSetBufferSize,
@@ -29,6 +31,9 @@ describe('ChatArchiveExportService', () => {
     const service=new ChatArchiveExportService({} as never,{} as never);
     const html=(await service.exportAuthorizedMessages({chatId:'group@g.us',chatTitle:'Menu',format:'html',presentation:'embedded',deferredMedia:true,messages:[message('Text-only',{searchDocumentId:'doc-menu',reactions:[{sourceMessageId:'reaction-activity',reactorWid:'bob@c.us',emoji:'👍',removed:false,timestamp:new Date('2026-11-06T18:42:00Z')}]})]})).buffer.toString();
     expect(html).toContain('data-archive-message-id="doc-menu"');
+    expect(html).toContain(`data-archive-reaction-target="doc-menu"`);
+    expect(html).toContain(`data-archive-reaction-key="${chatArchiveReactionLineKey(chatArchiveReactionPersonToken('bob@c.us'), 'doc-menu')}"`);
+    expect(html).not.toContain('bob@c.us');
     await withArchiveHtmlPage(html,async page=>{
       await page.waitForSelector('.message-menu-button');
       expect(await page.$$eval('.message-menu-button',nodes=>nodes.length)).toBe(1);
@@ -179,7 +184,7 @@ describe('ChatArchiveExportService', () => {
     const request = { actorWid: 'member@c.us', chatId: 'group@g.us', format: 'txt' as const };
     expect((await service.exportChat(request)).archiveUrl).toContain('chatId=internal');
     expect((await service.exportChatSet({ ...request, maxBytes: 100_000, overflowStrategy: 'truncate_oldest' })).documents[0]?.archiveUrl).toContain('chatId=internal');
-    expect(resolveUrl).toHaveBeenCalledWith('group@g.us');
+    expect(resolveUrl).toHaveBeenCalledWith('group@g.us', undefined);
     resolveUrl.mockClear(); access.canReadChat.mockResolvedValue(false);
     await expect(service.exportChat(request)).rejects.toThrow();
     expect(resolveUrl).not.toHaveBeenCalled();
@@ -2815,7 +2820,7 @@ describe('ChatArchiveExportService', () => {
     const linkedUrls = retainedMedia.map((media) =>
       `/archive-media/${media.id}?runtime=a&amp;note=&quot;&lt;linked&gt;&quot;`
     );
-    expect(html).toContain(`<img loading="lazy" decoding="async" src="${linkedUrls[0]}" alt="picture.jpg">`);
+    expect(html).toContain(`<img data-archive-enlarge="image" loading="lazy" decoding="async" src="${linkedUrls[0]}" alt="picture.jpg">`);
     expect(html).toContain(`<video controls preload="none" src="${linkedUrls[1]}"></video>`);
     expect(html).toContain(`<audio controls preload="none" src="${linkedUrls[2]}"></audio>`);
     expect(html).toContain(`<a href="${linkedUrls[3]}" download="notes.pdf">Download notes.pdf</a>`);

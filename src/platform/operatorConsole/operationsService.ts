@@ -247,6 +247,7 @@ const chatArchiveViewInputSchema = z.object({
   mediaOnly: z.preprocess(value => value === 'true' ? true : value, z.literal(true).optional()),
   includeMediaTotal: z.preprocess(value => value === 'true' ? true : value, z.literal(true).optional()),
   deferredMedia: z.preprocess(value => value === 'true' ? true : value, z.literal(true).optional()),
+  includeTimelineEvents: z.preprocess(value => value === 'true' ? true : value, z.literal(true).optional()),
   knownRevision: z.string().regex(/^[a-f0-9]{64}$/u).optional(), snapshot: z.string().datetime().optional()
 }).strict();
 const chatArchiveLocationInputSchema = z.object({ runtimeBindingId: requiredRuntimeBindingIdSchema,
@@ -3161,7 +3162,8 @@ export class OperatorConsoleOperationsService {
     const page = await archive.listMessagePage({ ...criteria, mediaOnly: parsed.mediaOnly,
       order: parsed.order ?? 'desc', pageSize: parsed.pageSize, cursor: parsed.cursor,
       snapshotAt: parsed.snapshot ? new Date(parsed.snapshot) : undefined, includeAuthorIdentities: false,
-      bodyPreviewCharacters: 420 });
+      bodyPreviewCharacters: 420,
+      ...(parsed.includeTimelineEvents ? { includeTimelineEventTargets: true } : {}) });
     const loaded = await archive.getMessageDetails({
       chatId: parsed.chatId, searchDocumentIds: page.items.map(item => item.searchDocumentId), includeExpired: false,
       stateAsOf: new Date(Math.min(new Date(page.pageInfo.asOf).getTime(), parsed.until ? parseIsoDate(parsed.until, 'until').getTime() - 1 : Infinity))
@@ -3189,7 +3191,12 @@ export class OperatorConsoleOperationsService {
       format: 'html', messages: renderedDetails,
       operatorMessageContexts: new Map(renderedDetails.map(detail=>[detail.searchDocumentId,{providerMessageId:detail.waMsgId,fromMe:detail.fromMe,senderName:detail.authorIdentity?.displayName || (detail.fromMe?'This account':'Unknown participant'),...((detail.authorIdentity?.referenceWid || detail.authorWid)?{sender:(detail.authorIdentity?.referenceWid || detail.authorWid)!}:{})}])),
       presentation: 'embedded', order: parsed.order ?? 'desc', locale, maxBytes: 50 * 1024 * 1024,
-      mediaBrowser: parsed.mediaOnly, deferredMedia: parsed.deferredMedia, offerStickerSend: false, generatedAt: new Date(page.pageInfo.asOf)
+      mediaBrowser: parsed.mediaOnly, deferredMedia: parsed.deferredMedia, offerStickerSend: false, generatedAt: new Date(page.pageInfo.asOf),
+      ...(parsed.includeTimelineEvents && criteria.since ? {
+        liveEventTargets: true,
+        transcriptSince: criteria.since,
+        ...(criteria.until ? { transcriptUntil: criteria.until } : {})
+      } : {})
     });
     const [total, mediaTotal] = await Promise.all([
       archive.countMessages({ ...criteria, mediaOnly: parsed.mediaOnly, snapshotAt: page.pageInfo.asOf }),
@@ -3236,7 +3243,8 @@ export class OperatorConsoleOperationsService {
     if (!database.ok) {
       throw httpError(503, 'Chat archive storage is unavailable.');
     }
-    return this.chatArchiveForRuntime(context).listMessagePage({
+    const archive = this.chatArchiveForRuntime(context);
+    const page = await archive.listMessagePage({
       bodyPreviewCharacters: 420,
       order: parsed.order ?? 'desc',
       ...(parsed.chatId ? { chatId: parsed.chatId } : {}),
@@ -3247,6 +3255,14 @@ export class OperatorConsoleOperationsService {
       ...(parsed.pageSize ? { pageSize: parsed.pageSize } : {}),
       ...(parsed.cursor ? { cursor: parsed.cursor } : {})
     });
+    const headPoll = parsed.pageSize === 1 && !parsed.cursor && !parsed.query && (parsed.order ?? 'desc') === 'desc' && Boolean(parsed.chatId);
+    if (!headPoll || !parsed.chatId) return page;
+    const head = page.items[0];
+    const activity = await archive.latestChatActivity({
+      chatId: parsed.chatId,
+      ...(head ? { message: { id: head.searchDocumentId, at: head.timestamp } } : {})
+    });
+    return activity ? { ...page, activity } : page;
   }
 
   async chatArchiveMessageDetail(input: unknown = {}) {

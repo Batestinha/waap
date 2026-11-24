@@ -199,6 +199,8 @@ export interface ChatArchiveMessagePageInput extends Omit<
   ChatArchiveListMessagesInput,
   'includeTimelineEventTargets' | 'limit'
 > {
+  /** Live view only. Ordinary pages leave this unset and stay message-timestamp scoped. */
+  includeTimelineEventTargets?: boolean | undefined;
   pageSize?: number | undefined;
   cursor?: string | undefined;
   bodyPreviewCharacters?: number | undefined;
@@ -1718,7 +1720,7 @@ export class ChatArchiveService {
     if (snapshotAt > (input.now ?? new Date())) throw new ChatArchiveMessagePageCursorError();
     const where = await this.messageListWhere({
       ...input,
-      includeTimelineEventTargets: false,
+      includeTimelineEventTargets: input.includeTimelineEventTargets === true,
       now: input.now ?? new Date()
     }, { excludeHidden: true });
     const pageSize = normalizeMessagePageLimit(input.pageSize);
@@ -2040,6 +2042,50 @@ export class ChatArchiveService {
       ...stateEvents.map((event) => event.targetWaMsgId),
       ...reactions.map((reaction) => reaction.targetWaMsgId)
     ]);
+  }
+
+  /** Targets whose reaction or object-state time falls in the window. Not chat-scoped; the document query is. */
+  async visibleTimelineTargetWaMsgIds(input: { since?: Date | undefined; until?: Date | undefined }): Promise<string[]> {
+    return this.timelineEventTargetWaMsgIds(input);
+  }
+
+  /**
+   * Newest of the visible message head, a reaction (including a removal), and an
+   * object-state event. The head poll calls this. Ordinary page reads do not.
+   */
+  async latestChatActivity(input: {
+    chatId: string;
+    message?: { id: string; at: Date } | undefined;
+  }): Promise<{ at: string; key: string } | null> {
+    const chatId = input.chatId.trim();
+    if (!chatId) return null;
+    const db = this.db as unknown as {
+      waMessageReaction?: {
+        findFirst(args: unknown): Promise<{ id: string; reactedAt: Date } | null>;
+      };
+      waObjectStateEvent?: {
+        findFirst(args: unknown): Promise<{ sourceWaMsgId: string; occurredAt: Date } | null>;
+      };
+    };
+    const [reaction, state] = await Promise.all([
+      db.waMessageReaction?.findFirst({
+        where: { runtimeBindingId: this.runtimeBindingId, message: { chatId } },
+        orderBy: [{ reactedAt: 'desc' }, { id: 'desc' }],
+        select: { id: true, reactedAt: true }
+      }) ?? null,
+      db.waObjectStateEvent?.findFirst({
+        where: { runtimeBindingId: this.runtimeBindingId, targetMessage: { chatId } },
+        orderBy: [{ occurredAt: 'desc' }, { sourceWaMsgId: 'desc' }],
+        select: { sourceWaMsgId: true, occurredAt: true }
+      }) ?? null
+    ]);
+    const candidates: Array<{ at: Date; key: string }> = [];
+    if (input.message) candidates.push({ at: input.message.at, key: `message:${input.message.id}` });
+    if (reaction) candidates.push({ at: reaction.reactedAt, key: `reaction:${reaction.id}` });
+    if (state) candidates.push({ at: state.occurredAt, key: archiveStateActivityKey(state.sourceWaMsgId) });
+    candidates.sort((left, right) => right.at.getTime() - left.at.getTime() || (left.key < right.key ? 1 : left.key > right.key ? -1 : 0));
+    const latest = candidates[0];
+    return latest ? { at: latest.at.toISOString(), key: latest.key } : null;
   }
 
   async countMessages(input: ChatArchiveListMessagesInput = {}): Promise<number> {
@@ -5095,6 +5141,12 @@ function clampPositiveInt(value: number | undefined, fallback: number, max: numb
   return Number.isInteger(value) && value !== undefined && value > 0
     ? Math.min(value, max)
     : fallback;
+}
+
+function archiveStateActivityKey(sourceWaMsgId: string): string {
+  return /^[A-Za-z0-9_-]{1,160}$/u.test(sourceWaMsgId)
+    ? `state:${sourceWaMsgId}`
+    : `state:${createHash('sha256').update(sourceWaMsgId).digest('hex').slice(0, 32)}`;
 }
 
 function uniqueStrings(values: unknown[]): string[] {

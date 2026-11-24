@@ -531,7 +531,9 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     document.addEventListener('visibilitychange', markLiveRead);
   };
   let liveIndex = embedded ? entries.reduce((max, entry) => Math.max(max, Number(entry.dataset.archiveIndex) || 0), 0) : 0;
-  const entryKey = entry => entry.dataset.archiveMessageKind + ':' + entry.dataset.archiveMessageId;
+  const entryKey = entry => entry.dataset.archiveMessageKind === 'reaction-event' && entry.dataset.archiveReactionKey
+    ? 'reaction-event:' + entry.dataset.archiveReactionKey
+    : entry.dataset.archiveMessageKind + ':' + entry.dataset.archiveMessageId;
   const knownEntries = new Set(embedded ? entries.map(entryKey) : []);
   const appendLive = message => {
     const reply = (count, error) => window.parent.postMessage({ channel:'topomare.archive', version:1,
@@ -542,50 +544,116 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
       reply(0, 'Invalid live archive page'); return;
     }
     const parsed = new DOMParser().parseFromString(message.html, 'text/html');
-    const added = [];
-    for (const source of parsed.querySelectorAll('#archive-message-pages .archive-timeline-entry[data-archive-message-id]')) {
-      const key = entryKey(source);
-      if (source.dataset.archiveMessageId === message.previousHeadId || knownEntries.has(key)
-        || !Number.isFinite(Number(source.dataset.archiveTimestamp))) continue;
+    const sources = Array.from(parsed.querySelectorAll('#archive-message-pages .archive-timeline-entry[data-archive-message-id]'));
+    const keptReactionKeys = new Map();
+    const syncTargets = new Set();
+    for (const source of sources) {
+      if (source.dataset.archiveMessageKind === 'message' && source.dataset.archiveReactionSync === '1') {
+        syncTargets.add(source.dataset.archiveMessageId);
+      }
+      if (source.dataset.archiveMessageKind === 'reaction-event' && source.dataset.archiveReactionTarget) {
+        syncTargets.add(source.dataset.archiveReactionTarget);
+        const keys = keptReactionKeys.get(source.dataset.archiveReactionTarget) || new Set();
+        keys.add(source.dataset.archiveReactionKey || source.dataset.archiveMessageId);
+        keptReactionKeys.set(source.dataset.archiveReactionTarget, keys);
+      }
+    }
+    const headEntry = entries.find(entry => entry.isConnected && entry.dataset.archiveMessageKind === 'message'
+      && entry.dataset.archiveMessageId === message.previousHeadId);
+    const parsedEdge = Date.parse(message.previousHeadSentAt);
+    const edge = Number.isFinite(parsedEdge) ? parsedEdge : headEntry ? Number(headEntry.dataset.archiveTimestamp) : NaN;
+    const adopt = source => {
       const entry = document.importNode(source, true);
       // Only inert message markup crosses the frame bridge. The document's
       // original CSP and enhancement script remain in force.
       for (const node of entry.querySelectorAll('script, iframe, object, embed')) node.remove();
+      return entry;
+    };
+    const added = [];
+    const replaced = [];
+    for (const source of sources) {
+      const stamp = Number(source.dataset.archiveTimestamp);
+      if (!Number.isFinite(stamp)) continue;
+      const key = entryKey(source);
+      const kind = source.dataset.archiveMessageKind;
+      const existing = entries.find(entry => entry.isConnected && entryKey(entry) === key);
+      if (kind === 'message') {
+        const refresh = source.dataset.archiveLiveTarget === 'refresh';
+        const sync = source.dataset.archiveContentSync === '1' || source.dataset.archiveReactionSync === '1';
+        if (existing && (refresh || sync)) replaced.push({ existing, source });
+        if (refresh || existing || source.dataset.archiveMessageId === message.previousHeadId || knownEntries.has(key)) continue;
+      } else if (kind === 'reaction-event') {
+        if (existing) { replaced.push({ existing, source }); continue; }
+        if (knownEntries.has(key) || (Number.isFinite(edge) && stamp <= edge)) continue;
+      } else if (existing || knownEntries.has(key) || source.dataset.archiveMessageId === message.previousHeadId) continue;
+      const entry = adopt(source);
       entry.dataset.archiveIndex = String(++liveIndex);
-      knownEntries.add(key); added.push(entry);
+      knownEntries.add(key);
+      added.push(entry);
     }
-    if (!added.length) { reply(0); return; }
+    const removed = [];
+    for (const target of syncTargets) {
+      const keep = keptReactionKeys.get(target) || new Set();
+      for (const entry of entries) {
+        if (!entry.isConnected || entry.dataset.archiveMessageKind !== 'reaction-event') continue;
+        if (entry.dataset.archiveReactionTarget !== target) continue;
+        const key = entry.dataset.archiveReactionKey || entry.dataset.archiveMessageId;
+        if (!keep.has(key)) removed.push(entry);
+      }
+    }
+    if (!added.length && !replaced.length && !removed.length) { reply(0); return; }
     const anchor = Array.from(container.querySelectorAll('.archive-timeline-entry')).find(entry => {
       const box = entry.getBoundingClientRect(); return box.bottom > 0 && box.top < innerHeight;
     });
+    const anchorKey = anchor ? entryKey(anchor) : '';
     const anchorTop = anchor?.getBoundingClientRect().top;
     const scrollTop = window.scrollY;
     const overflowAnchor = root.style.overflowAnchor;
     root.style.overflowAnchor = 'none';
     initialPositionPending = false;
-    const direction = state.start === 'newest' ? -1 : 1;
-    added.sort((a,b) => direction * (Number(a.dataset.archiveTimestamp) - Number(b.dataset.archiveTimestamp)
-      || Number(a.dataset.archiveIndex) - Number(b.dataset.archiveIndex)));
-    if (!liveDivider) {
-      liveDivider = document.createElement('div'); liveDivider.className = 'day archive-live-divider';
-      liveDivider.textContent = root.lang === 'pt-PT' ? 'Novas mensagens' : 'New messages';
-      if (direction < 0) container.prepend(liveDivider); else container.append(liveDivider);
+    const mounted = [];
+    for (const item of replaced) {
+      const entry = adopt(item.source);
+      entry.dataset.archiveIndex = item.existing.dataset.archiveIndex || entry.dataset.archiveIndex;
+      item.existing.replaceWith(entry);
+      const index = entries.indexOf(item.existing);
+      if (index >= 0) entries[index] = entry;
+      knownEntries.add(entryKey(entry));
+      mounted.push(entry);
     }
-    const fragment = document.createDocumentFragment();
-    for (const entry of added) fragment.append(entry);
-    if (direction < 0) container.prepend(fragment); else container.append(fragment);
-    entries.push(...added);
-    enhanceEntries(added);
-    for (const entry of added) watchImages(entry);
-    latestLiveEntry = direction < 0 ? added[0] : added[added.length - 1];
-    liveUnread = true;
-    // Keep the same visible message at the same pixel, even when prepending.
-    // Existing nodes, selections, media playback and message focus survive.
-    if (anchor && anchorTop !== undefined) window.scrollBy(0, anchor.getBoundingClientRect().top - anchorTop);
+    for (const entry of removed) {
+      knownEntries.delete(entryKey(entry));
+      entry.remove();
+      const index = entries.indexOf(entry);
+      if (index >= 0) entries.splice(index, 1);
+    }
+    if (added.length) {
+      const direction = state.start === 'newest' ? -1 : 1;
+      added.sort((a, b) => direction * (Number(a.dataset.archiveTimestamp) - Number(b.dataset.archiveTimestamp)
+        || Number(a.dataset.archiveIndex) - Number(b.dataset.archiveIndex)));
+      if (!liveDivider) {
+        liveDivider = document.createElement('div'); liveDivider.className = 'day archive-live-divider';
+        liveDivider.textContent = root.lang === 'pt-PT' ? 'Novas mensagens' : 'New messages';
+        if (direction < 0) container.prepend(liveDivider); else container.append(liveDivider);
+      }
+      const fragment = document.createDocumentFragment();
+      for (const entry of added) fragment.append(entry);
+      if (direction < 0) container.prepend(fragment); else container.append(fragment);
+      entries.push(...added);
+      latestLiveEntry = direction < 0 ? added[0] : added[added.length - 1];
+      liveUnread = true;
+    }
+    const refreshed = mounted.concat(added);
+    enhanceEntries(refreshed);
+    for (const entry of refreshed) watchImages(entry);
+    // Keep the same visible message at the same pixel. A refreshed bubble
+    // replaces that one entry. Other nodes, selections and playback stay.
+    const currentAnchor = anchorKey ? entries.find(entry => entry.isConnected && entryKey(entry) === anchorKey) : anchor;
+    if (currentAnchor && currentAnchor.isConnected && anchorTop !== undefined) window.scrollBy(0, currentAnchor.getBoundingClientRect().top - anchorTop);
     else window.scrollTo(0, scrollTop);
     requestAnimationFrame(() => { root.style.overflowAnchor = overflowAnchor; });
     reply(added.length);
-    watchLiveRead();
+    if (added.length) watchLiveRead();
   };
   window.addEventListener('hashchange', () => {
     initialPositionPending = false;
