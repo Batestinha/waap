@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { operatorSendSchema, operatorChatIdSchema, operatorTargetSchema, chatOperationSchema, contactOperationSchema } from './whatsappOperations';
 import { storeOperatorAttachment } from './operatorAttachmentStore';
 import type { Readable } from 'node:stream';
-import { archivedStickerActionLabel } from '../chatArchive/archivedStickerSend';
+import { archivedStickerActionLabel, archivedStickerPackActionLabel } from '../chatArchive/archivedStickerSend';
 import { MAX_EMBEDDED_AVATAR_DATA_URL_CHARS } from '../chatArchive/chatArchiveExportService';
 import { chatArchiveNoticeTemplateSchema } from '../chatArchive/chatArchiveNoticeTemplate';
 import { browserArchivePage } from '../chatArchive/chatArchiveBrowserPage';
@@ -874,17 +874,19 @@ export class OperatorConsoleOperationsService {
       messageId: z.string().regex(/^[A-Za-z0-9_-]{1,160}$/),
       locale: z.enum(['en', 'pt-PT']).optional()
     }).parse(input);
-    const label = archivedStickerActionLabel(body.locale);
     const identityIds = await this.linkedIdentityIds(operatorPrincipalId);
-    if (!identityIds.length) return { offered: false, label };
+    if (!identityIds.length) return { offered: false, label: archivedStickerActionLabel(body.locale) };
     const context = await this.runtimeContextFromBody(body);
     try {
       const result = await this.executeRuntimeBridgeActionForBinding('operator.archivedStickerOffer', {
         chatId: body.chatId, messageId: body.messageId, identityIds
-      }, context.runtimeBindingId);
-      return { offered: Boolean((result as { offered?: boolean }).offered), label };
+      }, context.runtimeBindingId) as { offered?: boolean; actionId?: string };
+      const actionId = result.actionId === 'send-sticker' || result.actionId === 'send-sticker-pack' ? result.actionId : undefined;
+      const offered = Boolean(result.offered) && Boolean(actionId);
+      const label = actionId === 'send-sticker-pack' ? archivedStickerPackActionLabel(body.locale) : archivedStickerActionLabel(body.locale);
+      return { offered, label, ...(offered && actionId ? { actionId } : {}) };
     } catch {
-      return { offered: false, label };
+      return { offered: false, label: archivedStickerActionLabel(body.locale) };
     }
   }
 

@@ -1,4 +1,5 @@
 import { publicMessageText } from './chatArchiveMessagePreview';
+import type { ArchivedStickerMessage } from './archivedStickerSend';
 import { ChatArchiveSkipReason, ChatArchiveScopePolicy, ChatArchivePolicy, ChatArchiveReplayResult } from '../../../packages/plugin-sdk/src/archive-policy';
 export { type ChatArchiveSkipReason, type ChatArchiveScopePolicy, type ChatArchivePolicy, type ChatArchiveReplayResult } from '../../../packages/plugin-sdk/src/archive-policy';
 import { createHash, randomUUID } from 'node:crypto';
@@ -1809,6 +1810,36 @@ export class ChatArchiveService {
     }
     const [result] = await this.withAuthorIdentities([toSearchResult(row)], input.stateAsOf ?? input.now ?? new Date());
     return result ?? null;
+  }
+
+  /** Type, payload, and retained media for a sticker menu. Skips replies, reactions, and object-state rows. */
+  async getStickerActionFacts(input: { chatId: string; searchDocumentId: string; now?: Date }): Promise<ArchivedStickerMessage | null> {
+    const chatId = input.chatId.trim();
+    const searchDocumentId = input.searchDocumentId.trim();
+    if (!chatId || !searchDocumentId) return null;
+    const now = input.now ?? new Date();
+    const where = await this.messageListWhere({ chatId, includeCommunityRootGroups: true, now }, { excludeHidden: true });
+    if (!where) return null;
+    const row = await this.db.waMessageSearchDocument.findFirst({
+      where: { AND: [where, { id: searchDocumentId }] },
+      select: {
+        messageType: true,
+        message: { select: {
+          waMsgId: true, payloadJson: true,
+          media: { select: { id: true, filename: true, mimeType: true, sha256: true, storageKey: true, expiresAt: true, redactedAt: true } }
+        } }
+      }
+    });
+    if (!row?.message) return null;
+    return {
+      messageType: row.messageType,
+      waMsgId: row.message.waMsgId,
+      payloadJson: row.message.payloadJson ?? undefined,
+      media: row.message.media.filter((media) => !media.redactedAt).map((media) => ({
+        id: media.id, filename: media.filename, mimeType: media.mimeType, sha256: media.sha256,
+        hasBinary: Boolean(media.storageKey), expiresAt: media.expiresAt
+      }))
+    };
   }
 
   async locateMessagePage(input: { chatId: string; messageId: string; order?: 'asc' | 'desc'; pageSize?: number }) {

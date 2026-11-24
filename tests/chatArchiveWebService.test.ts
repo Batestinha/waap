@@ -513,4 +513,54 @@ describe('archive web service authorization', () => {
     await expect(service.read(request({ op: 'media', selection: { scopeId: 'scope' }, chatId: 'retired', mediaId: 'foreign-media' }))).rejects.toMatchObject({ statusCode: 404 });
     expect(archive.getMediaDownload).not.toHaveBeenCalled();
   });
+
+  it('offers a retained sticker without loading replies, reactions, or a second authorization', async () => {
+    const { db, service, archive } = harness();
+    const sha = 'a'.repeat(64);
+    const calls: Array<{ intent: string }> = [];
+    db.waMessageSearchDocument.findFirst.mockResolvedValueOnce({
+      id: 'sticker-doc', timestamp: new Date('2026-08-01T00:00:00Z'), fromMe: false, messageType: 'sticker', bodyText: '',
+      message: { waMsgId: 'false_retired@g.us_STANZA', payloadJson: null, media: [{
+        id: 'media-1', filename: 'one.webp', mimeType: 'image/webp', sha256: sha, storageKey: 'kept', expiresAt: null, redactedAt: null, sizeBytes: 12
+      }] }
+    });
+    service.setArchivedStickerHost({
+      async coveredGroup() { return { groupId: 'group', groupWid: 'retired@g.us', managementMode: 'MANAGE' }; },
+      async currentMembers() { return ['identity']; },
+      async deliveryChatId(identityId) { return `${identityId}@lid`; },
+      async plugin(input) { calls.push(input); return { result: 'offered' }; }
+    });
+    const response = await service.read(request({ op: 'message', selection: { scopeId: 'scope' }, chatId: 'retired', messageId: 'sticker-doc', locale: 'pt-PT' }));
+    expect(response).toMatchObject({ kind: 'json', body: { schemaVersion: 1, actions: [{ id: 'send-sticker', label: 'Envia-me este autocolante' }] } });
+    expect(archive.getMessageDetail).not.toHaveBeenCalled();
+    expect(archive.getMessageDetails).not.toHaveBeenCalled();
+    expect(db.federatedSubjectLink.findMany).toHaveBeenCalledTimes(1);
+    expect(calls).toEqual([expect.objectContaining({ intent: 'offer', sha256: sha, deliveryChatId: 'identity@lid' })]);
+  });
+
+  it('sends a sticker pack from the retained WebP files without a second plugin offer', async () => {
+    const { db, service, archive } = harness();
+    const sha = 'b'.repeat(64);
+    const calls: Array<{ intent: string; name?: string }> = [];
+    db.waMessageSearchDocument.findFirst.mockResolvedValueOnce({
+      id: 'pack-doc', timestamp: new Date('2026-08-01T00:00:00Z'), fromMe: false, messageType: 'sticker_pack', bodyText: 'Linha',
+      message: {
+        waMsgId: 'false_retired@g.us_PACK',
+        payloadJson: { version: 1, kind: 'sticker_pack', stickerPack: { name: 'Linha', stickers: [{ fileName: 'one.webp' }] } },
+        media: [{ id: 'pack-1', filename: 'one.webp', mimeType: 'image/webp', sha256: sha, storageKey: 'kept', expiresAt: null, redactedAt: null, sizeBytes: 12 }]
+      }
+    });
+    service.setArchivedStickerHost({
+      async coveredGroup() { return { groupId: 'group', groupWid: 'retired@g.us', managementMode: 'ASSIST' }; },
+      async currentMembers() { return ['identity']; },
+      async deliveryChatId(identityId) { return `${identityId}@lid`; },
+      async plugin() { throw new Error('a pack must not use the single-sticker action'); },
+      async pluginPack(input) { calls.push(input); return { result: 'sent' }; }
+    });
+    const response = await service.read(request({ op: 'send-sticker-pack', selection: { scopeId: 'scope' }, chatId: 'retired', messageId: 'pack-doc' }));
+    expect(response).toEqual({ kind: 'json', body: { schemaVersion: 1, result: 'sent' } });
+    expect(archive.getMessageDetails).not.toHaveBeenCalled();
+    expect(calls.map((call) => call.intent)).toEqual(['send']);
+    expect(calls[0]).toMatchObject({ name: 'Linha', stickers: [{ mediaId: 'pack-1', sha256: sha }] });
+  });
 });

@@ -15,7 +15,9 @@ describe('archive browser boundary', () => {
     expect(chatArchiveWebRequestSchema.safeParse({ ...base, op: 'export', format: 'html', locale: 'pt-PT' }).success).toBe(true);
     expect(chatArchiveWebRequestSchema.parse({ ...base, op: 'message', messageId: 'msg', locale: 'pt-PT' })).toMatchObject({ locale: 'pt-PT' });
     expect(chatArchiveWebRequestSchema.parse({ ...base, op: 'send-sticker', messageId: 'msg' }).op).toBe('send-sticker');
+    expect(chatArchiveWebRequestSchema.parse({ ...base, op: 'send-sticker-pack', messageId: 'msg' }).op).toBe('send-sticker-pack');
     expect(chatArchiveWebRequestSchema.safeParse({ ...base, op: 'send-sticker', messageId: 'msg', deliveryChatId: 'alice@lid' }).success).toBe(false);
+    expect(chatArchiveWebRequestSchema.safeParse({ ...base, op: 'send-sticker-pack', messageId: 'msg', deliveryChatId: 'alice@lid' }).success).toBe(false);
   });
   it('requires a version and never accepts caller runtime, identity or authorization overrides', () => {
     const request = { schemaVersion: 1, actor, op: 'messages', selection: { scopeId: 'scope-one' }, chatId: 'opaque-chat' };

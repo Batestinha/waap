@@ -980,6 +980,14 @@ async function main(): Promise<void> {
         const parsed = z.object({ result: z.enum(['offered', 'sent', 'already-sent', 'refused']), reason: z.string().optional() }).safeParse(output);
         return parsed.success ? { result: parsed.data.result, ...(parsed.data.reason ? { reason: parsed.data.reason } : {}) } : { result: 'refused', reason: 'invalid-plugin-result' };
       } catch { return { result: 'refused', reason: 'unavailable' }; }
+    },
+    async pluginPack(input) {
+      try {
+        if (!await pluginManager.isEnabled('official.sticker-thief', input.scopeId)) return { result: 'refused', reason: 'disabled' };
+        const output = await pluginExternalActionRegistry.execute('official.sticker-thief.sendArchivedStickerPack', input);
+        const parsed = z.object({ result: z.enum(['offered', 'sent', 'already-sent', 'refused']), reason: z.string().optional() }).safeParse(output);
+        return parsed.success ? { result: parsed.data.result, ...(parsed.data.reason ? { reason: parsed.data.reason } : {}) } : { result: 'refused', reason: 'invalid-plugin-result' };
+      } catch { return { result: 'refused', reason: 'unavailable' }; }
     }
   };
   chatArchiveWeb?.service.setArchivedStickerHost(archivedStickerSend);
@@ -3790,15 +3798,15 @@ function createRuntimeAdminActions(input: {
             messageId: z.string().regex(/^[A-Za-z0-9_-]{1,160}$/),
             identityIds: z.array(z.string().trim().min(1).max(200)).max(32)
           }).strict().parse(body);
-          const detail = await input.chatArchive.getMessageDetail({ chatId: parsed.chatId, searchDocumentId: parsed.messageId });
+          const facts = await input.chatArchive.getStickerActionFacts({ chatId: parsed.chatId, searchDocumentId: parsed.messageId });
           const scopes = await input.scopeResolver.resolveGroupScopes(parsed.chatId);
           const intent = actionId === 'operator.archivedStickerOffer' ? 'offer' as const : 'send' as const;
           const decision = await decideArchivedSticker(input.archivedStickerSend, {
-            message: detail, archiveChatId: parsed.chatId, identityIds: parsed.identityIds,
+            message: facts, archiveChatId: parsed.chatId, identityIds: parsed.identityIds,
             scopeIds: scopes.map((scope) => scope.scopeId), now: new Date(), intent
           });
           return intent === 'offer'
-            ? { offered: decision.result === 'offered' }
+            ? { offered: decision.result === 'offered', ...(decision.action ? { actionId: decision.action } : {}) }
             : { result: decision.result === 'sent' || decision.result === 'already-sent' ? decision.result : 'refused' };
         }
 
