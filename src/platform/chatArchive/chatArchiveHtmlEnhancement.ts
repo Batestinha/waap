@@ -48,18 +48,32 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     for (const record of records) if (record.isIntersecting) requestMedia(record.target);
   }, { rootMargin: '180px' }) : undefined;
   const watchImages = (scope = document) => {
-    for (const element of scope.querySelectorAll('img[data-archive-media-id]')) {
+    for (const element of scope.querySelectorAll('img[data-archive-media-id], video[data-archive-media-id]')) {
       if (observer) observer.observe(element);
       else if (element.getClientRects().length) requestMedia(element);
     }
   };
-  document.addEventListener('toggle', event => {
-    const details = event.target;
-    if (!(details instanceof HTMLDetailsElement) || !details.open) return;
-    for (const element of details.querySelectorAll('img[data-archive-media-id]')) {
+  const refreshPackMedia = (scope) => {
+    for (const element of scope.querySelectorAll('img[data-archive-media-id], video[data-archive-media-id]')) {
       if (observer) { observer.unobserve(element); observer.observe(element); }
       else if (element.getClientRects().length) requestMedia(element);
     }
+    for (const video of scope.querySelectorAll('video.sticker-video')) {
+      if (video.getAttribute('src')) video.play?.().catch(() => {});
+    }
+  };
+  document.addEventListener('toggle', event => {
+    const details = event.target;
+    if (!(details instanceof HTMLDetailsElement)) return;
+    if (details.classList.contains('sticker-pack')) {
+      details.classList.toggle('sticker-pack-sheet-open', details.open);
+      if (details.open) {
+        const close = details.querySelector('.sticker-pack-close');
+        if (close instanceof HTMLElement) close.focus();
+      }
+    }
+    if (!details.open) return;
+    refreshPackMedia(details);
   }, true);
   document.addEventListener('click', event => {
     const button = event.target instanceof Element && event.target.closest('[data-archive-load-media]');
@@ -317,6 +331,32 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     });
   }
   document.addEventListener('click', event => {
+      const target = event.target instanceof Element ? event.target : null;
+      const choice = target && target.closest('.sticker-choice');
+      if (choice instanceof HTMLButtonElement) {
+        event.preventDefault();
+        const pressed = choice.getAttribute('aria-pressed') === 'true';
+        choice.setAttribute('aria-pressed', pressed ? 'false' : 'true');
+        const pack = choice.closest('details.sticker-pack');
+        const button = pack && pack.querySelector('.sticker-pack-send');
+        if (button instanceof HTMLButtonElement) {
+          const count = pack.querySelectorAll('.sticker-choice[aria-pressed="true"]').length;
+          const selected = button.dataset.archiveSelectedLabel;
+          const whole = button.dataset.archivePackLabel;
+          if (whole) button.textContent = count > 0 && selected ? selected : whole;
+        }
+        return;
+      }
+      const closePack = target && target.closest('.sticker-pack-close');
+      if (closePack instanceof HTMLButtonElement) {
+        event.preventDefault();
+        const pack = closePack.closest('details.sticker-pack');
+        if (pack instanceof HTMLDetailsElement) {
+          pack.open = false;
+          pack.classList.remove('sticker-pack-sheet-open');
+        }
+        return;
+      }
       const control = event.target instanceof Element && event.target.closest('[data-archive-host-action]');
       if (!(control instanceof HTMLButtonElement)) return;
       if (!embedded || !hostedControls) return;
@@ -330,8 +370,18 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
           type: 'download-media', mediaId: control.dataset.archiveMediaId }, '*');
       }
       if (action === 'send-sticker-pack' && control.dataset.archiveMessageId) {
+        const pack = control.closest('details.sticker-pack');
+        const seen = new Set();
+        const mediaIds = [];
+        if (pack) {
+          for (const selected of pack.querySelectorAll('.sticker-choice[aria-pressed="true"]')) {
+            const id = selected.dataset.archiveStickerId;
+            if (id && !seen.has(id)) { seen.add(id); mediaIds.push(id); }
+          }
+        }
         window.parent.postMessage({ channel: 'topomare.archive', version: 1,
-          type: 'send-sticker-pack', messageId: control.dataset.archiveMessageId }, '*');
+          type: 'send-sticker-pack', messageId: control.dataset.archiveMessageId,
+          ...(mediaIds.length ? { mediaIds } : {}) }, '*');
       }
   });
   const dismissMessageMenu = () => { if (embedded && hostedControls) window.parent.postMessage({channel:'topomare.archive',version:1,type:'dismiss-menu'}, '*'); };
@@ -371,7 +421,16 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     if (!video.closest('.archive-visual')) return;
     video.style.aspectRatio = video.videoWidth + ' / ' + video.videoHeight;
   }, true);
-  document.addEventListener('keydown', event => { if (event.key === 'Escape') { closeEnlarge(); dismissMessageMenu(); } });
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    closeEnlarge();
+    dismissMessageMenu();
+    const sheet = document.querySelector('details.sticker-pack.sticker-pack-sheet-open');
+    if (sheet instanceof HTMLDetailsElement) {
+      sheet.open = false;
+      sheet.classList.remove('sticker-pack-sheet-open');
+    }
+  });
   function messageMenu(entry, x, y) {
     if (!embedded || !hostedControls || !entry.dataset.archiveMessageId) return;
     window.parent.postMessage({ channel:'topomare.archive', version:1, type:'message-menu', messageId:entry.dataset.archiveMessageId, copyText:entry.dataset.archiveCopyText, context:entry.dataset.archiveMenuContext ? JSON.parse(entry.dataset.archiveMenuContext) : undefined, x, y }, '*');

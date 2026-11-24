@@ -38,6 +38,32 @@ const pack = {
   ]
 };
 
+const threeSha = 'd'.repeat(64);
+const fourSha = 'e'.repeat(64);
+const selectablePack = {
+  messageType: 'sticker_pack',
+  waMsgId: 'false_group@g.us_PACK2_member@lid',
+  payloadJson: {
+    version: 1,
+    kind: 'sticker_pack',
+    stickerPack: {
+      name: 'Linha',
+      stickers: [
+        { fileName: 'one.webp' },
+        { fileName: 'two.webp', lottie: true },
+        { fileName: 'three.webp' },
+        { fileName: 'four.webp' }
+      ]
+    }
+  },
+  media: [
+    { id: 'pack-1', filename: 'one.webp', mimeType: 'image/webp', sha256: packSha, hasBinary: true },
+    { id: 'pack-2', filename: 'two.webp', mimeType: 'image/webp', sha256: 'f'.repeat(64), hasBinary: true },
+    { id: 'pack-3', filename: 'three.webp', mimeType: 'image/webp', sha256: threeSha, hasBinary: true },
+    { id: 'pack-4', filename: 'four.webp', mimeType: 'image/webp', sha256: fourSha, hasBinary: true }
+  ]
+};
+
 describe('archived sticker send', () => {
   it('does not ask the plugin when the viewer is not a current member', async () => {
     clearArchivedStickerOfferCache();
@@ -87,12 +113,18 @@ describe('archived sticker send', () => {
     expect(calls).toEqual([]);
     expect(packs).toHaveLength(1);
     expect(packs[0]).toMatchObject({ name: 'Linha', stickers: [{ mediaId: 'pack-1', sha256: packSha }], intent: 'offer' });
+    const offeredWithSelection = await decideArchivedSticker(gateway, {
+      message: selectablePack, archiveChatId: 'group@g.us', identityIds: ['ada'],
+      scopeIds: ['scope'], now: new Date(), intent: 'offer', mediaIds: ['pack-3']
+    });
+    expect(offeredWithSelection).toMatchObject({ result: 'offered', action: 'send-sticker-pack' });
+    expect(packs.at(-1)?.stickers.map((item) => item.mediaId)).toEqual(['pack-1', 'pack-3', 'pack-4']);
     const empty = await decideArchivedSticker(gateway, {
       message: { messageType: 'sticker_pack', waMsgId: 'PACK', payloadJson: null, media: [] },
       archiveChatId: 'group@g.us', identityIds: ['ada'], scopeIds: ['scope'], now: new Date(), intent: 'offer'
     });
     expect(empty).toMatchObject({ result: 'refused', reason: 'not-a-pack' });
-    expect(packs).toHaveLength(1);
+    expect(packs).toHaveLength(2);
   });
 
   it('hides the action for an observe-only group and for a document that is not a sticker', async () => {
@@ -109,5 +141,34 @@ describe('archived sticker send', () => {
       scopeIds: ['scope'], now: new Date(), intent: 'send'
     })).reason).toBe('not-a-sticker');
     expect(calls).toEqual([]);
+  });
+
+  it('sends one selected sticker as a sticker and several as a pack of those files', async () => {
+    clearArchivedStickerOfferCache();
+    const { host: gateway, calls, packs } = host(['ada']);
+    const base = {
+      message: selectablePack, archiveChatId: 'group@g.us', identityIds: ['ada'],
+      scopeIds: ['scope'], now: new Date(), intent: 'send' as const
+    };
+    const whole = await decideArchivedSticker(gateway, base);
+    expect(whole).toMatchObject({ result: 'sent', action: 'send-sticker-pack' });
+    expect(calls).toEqual([]);
+    expect(packs[0]?.stickers.map((item) => item.mediaId)).toEqual(['pack-1', 'pack-3', 'pack-4']);
+
+    const one = await decideArchivedSticker(gateway, { ...base, mediaIds: ['pack-3', 'pack-3'] });
+    expect(one).toMatchObject({ result: 'sent', action: 'send-sticker-pack' });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ mediaId: 'pack-3', sha256: threeSha, stanzaId: selectablePack.waMsgId, intent: 'send' });
+    expect(packs).toHaveLength(1);
+
+    const many = await decideArchivedSticker(gateway, { ...base, mediaIds: ['pack-4', 'pack-1'] });
+    expect(many).toMatchObject({ result: 'sent', action: 'send-sticker-pack' });
+    expect(packs[1]?.stickers.map((item) => item.sha256)).toEqual([packSha, fourSha]);
+    expect(calls).toHaveLength(1);
+
+    expect((await decideArchivedSticker(gateway, { ...base, mediaIds: ['pack-2'] })).reason).toBe('not-a-pack');
+    expect((await decideArchivedSticker(gateway, { ...base, mediaIds: ['missing'] })).reason).toBe('not-a-pack');
+    expect(calls).toHaveLength(1);
+    expect(packs).toHaveLength(2);
   });
 });

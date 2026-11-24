@@ -53,24 +53,31 @@ describe('archive cards', () => {
       })]
     })).buffer.toString();
 
-    expect(html).toContain('Sticker pack · Sticker Thief');
-    expect(html).toContain('Topo &amp; Maré · 3 stickers');
-    expect(html).toContain('Animated');
+    expect(html).toContain('Sticker Thief');
+    expect(html).not.toContain('Sticker pack · Sticker Thief');
+    expect(html).toContain('View sticker pack');
+    expect(html).toContain('3 stickers');
+    expect(html).toContain('Created by Topo &amp; Maré');
+    expect(html).not.toContain('Topo &amp; Maré · 3 stickers');
     expect(html).toContain('details.sticker-pack:not([open]) > :not(summary) { display: none; }');
     expect(html).toContain("type: 'send-sticker-pack'");
-    expect(occurrences(html, 'data-archive-media-id="sticker-a"')).toBe(2);
-    expect(occurrences(html, 'data-archive-media-id="sticker-b"')).toBe(1);
-    expect(occurrences(html, 'data-archive-media-id="thumb"')).toBe(1);
+    expect(html).toContain('sticker-pack-sheet-open');
+    expect(occurrences(html, 'data-archive-media-id="sticker-a"')).toBe(4);
+    expect(occurrences(html, 'data-archive-media-id="sticker-b"')).toBe(2);
+    expect(occurrences(html, 'data-archive-media-id="thumb"')).toBe(0);
     expect(html).not.toContain('data-archive-host-action="send-sticker-pack"');
     expect(html.toLowerCase()).not.toContain('.zip');
     const summary = html.slice(html.indexOf('<summary'), html.indexOf('</summary>'));
-    expect(summary).toContain('Sticker pack · Sticker Thief');
-    expect(summary).toContain('Topo &amp; Maré · 3 stickers');
-    expect(summary).toContain('data-archive-media-id="thumb"');
-    expect(summary).not.toContain('sticker-a');
-    expect(summary).not.toContain('sticker-b');
-    expect(summary).not.toContain('sticker-grid');
-    const card = html.slice(html.indexOf('class="object-card"'), html.indexOf('sticker-grid') + 'sticker-grid'.length);
+    expect(summary).toContain('Sticker Thief');
+    expect(summary).toContain('View sticker pack');
+    expect(summary).toContain('3 stickers');
+    expect(summary).toContain('12:00');
+    expect(summary).toContain('data-archive-media-id="sticker-a"');
+    expect(summary).toContain('data-archive-media-id="sticker-b"');
+    expect(summary).not.toContain('sticker-pack-grid');
+    expect(summary).not.toContain('Created by');
+    expect(summary).not.toContain('send-sticker-pack');
+    const card = html.slice(html.indexOf('<details class="sticker-pack"'), html.indexOf('</details>'));
     expect(card).not.toContain('href=');
     expect(card).not.toContain('download=');
   });
@@ -96,13 +103,21 @@ describe('archive cards', () => {
       messages: [row('linha', { messageType: 'sticker_pack', payload, hasMedia: true, objectView: buildChatArchiveObjectView({ messageType: 'sticker_pack', payload, media: kept }), media: kept })]
     })).buffer.toString();
     const summary = html.slice(html.indexOf('<summary'), html.indexOf('</summary>'));
-    const opened = html.slice(html.indexOf('sticker-pack-open'), html.indexOf('</details>'));
+    const opened = html.slice(html.indexOf('sticker-pack-sheet'), html.indexOf('</details>'));
+    expect(summary).toContain('Linha');
+    expect(summary).toContain('Ver pacote de autocolantes');
+    expect(summary).toContain('2 autocolantes');
     expect(summary).toContain('data-archive-media-id="first"');
-    expect(summary).not.toContain('second');
+    expect(summary).not.toContain('sticker-choice');
+    expect(summary).not.toContain('send-sticker-pack');
+    expect(opened).toContain('Criado por Topo &amp; Maré');
     expect(opened).toContain('data-archive-media-id="second"');
+    expect(opened).toContain('data-archive-sticker-id="first"');
+    expect(opened).not.toContain('data-archive-sticker-id="second"');
+    expect(opened).toContain('Lottie');
     expect(opened).toContain('data-archive-host-action="send-sticker-pack" data-archive-message-id="search-linha"');
     expect(opened).toContain('Envia-me este pacote de autocolantes');
-    expect(summary).not.toContain('send-sticker-pack');
+    expect(opened).toContain('Envia-me os autocolantes selecionados');
 
     const broken = {
       ...payload,
@@ -113,6 +128,34 @@ describe('archive cards', () => {
       messages: [row('missing', { messageType: 'sticker_pack', payload: broken, hasMedia: true, objectView: buildChatArchiveObjectView({ messageType: 'sticker_pack', payload: broken, media: kept }), media: kept })]
     })).buffer.toString();
     expect(refused).not.toContain('data-archive-host-action="send-sticker-pack"');
+  });
+
+  it('renders a video sticker so the open pack can play it', async () => {
+    const payload: NormalizedMessagePayload = {
+      version: 1,
+      kind: 'sticker_pack',
+      stickerPack: { name: 'Motion', stickers: [{ fileName: 'clip.mp4', animated: true }, { fileName: 'a.webp' }] }
+    };
+    const kept = [
+      media('clip', 'clip.mp4', 'video/mp4', 'd'.repeat(64)),
+      media('still', 'a.webp', 'image/webp', 'a'.repeat(64))
+    ];
+    const service = new ChatArchiveExportService({} as never, {} as never);
+    const html = (await service.exportAuthorizedMessages({
+      chatId: 'group@g.us', chatTitle: 'Packs', format: 'html', presentation: 'embedded', deferredMedia: true,
+      messages: [row('motion', { messageType: 'sticker_pack', payload, hasMedia: true, objectView: buildChatArchiveObjectView({ messageType: 'sticker_pack', payload, media: kept }), media: kept })]
+    })).buffer.toString();
+    const card = html.slice(html.indexOf('<details class="sticker-pack"'), html.indexOf('</details>'));
+    const video = card.slice(card.indexOf('<video class="sticker-video"'), card.indexOf('</video>'));
+    expect(video).toContain('data-archive-media-id="clip"');
+    expect(video).toContain('autoplay');
+    expect(video).toContain('loop');
+    expect(video).toContain('muted');
+    expect(video).toContain('playsinline');
+    expect(video).not.toContain('controls');
+    expect(card).toContain('data-archive-media-id="still"');
+    expect(card).not.toContain('sticker-choice');
+    expect(card).not.toContain('data-archive-host-action="send-sticker-pack"');
   });
 
   it('does not add a send control to a historical pack with no payload and no media', async () => {

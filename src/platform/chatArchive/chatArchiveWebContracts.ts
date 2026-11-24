@@ -23,7 +23,7 @@ export const chatArchiveWebRequestSchema = z.discriminatedUnion('op', [
   z.object({ ...selected, op: z.literal('media-view'), chatId: chatArchiveWebIdSchema, ...filters, ...page, ...ordering, ...presentation }).strict(),
   z.object({ ...selected, op: z.literal('message'), chatId: chatArchiveWebIdSchema, messageId: chatArchiveWebIdSchema, locale: z.enum(['en', 'pt-PT']).optional() }).strict(),
   z.object({ ...selected, op: z.literal('send-sticker'), chatId: chatArchiveWebIdSchema, messageId: chatArchiveWebIdSchema, locale: z.enum(['en', 'pt-PT']).optional() }).strict(),
-  z.object({ ...selected, op: z.literal('send-sticker-pack'), chatId: chatArchiveWebIdSchema, messageId: chatArchiveWebIdSchema, locale: z.enum(['en', 'pt-PT']).optional() }).strict(),
+  z.object({ ...selected, op: z.literal('send-sticker-pack'), chatId: chatArchiveWebIdSchema, messageId: chatArchiveWebIdSchema, locale: z.enum(['en', 'pt-PT']).optional(), mediaIds: z.array(chatArchiveWebIdSchema).min(1).max(60).optional() }).strict(),
   z.object({ ...selected, op: z.literal('locate-message'), chatId: chatArchiveWebIdSchema, messageId: chatArchiveWebIdSchema,
     ...ordering, pageSize: z.number().int().min(1).max(100).optional() }).strict(),
   z.object({ ...selected, op: z.literal('locate-page'), chatId: chatArchiveWebIdSchema,

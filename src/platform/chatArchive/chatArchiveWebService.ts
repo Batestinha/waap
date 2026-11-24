@@ -691,7 +691,8 @@ export class ChatArchiveWebService {
     if (!this.archivedStickers || !('scopeId' in request.selection)) return { result: 'refused' };
     return decideArchivedSticker(this.archivedStickers, {
       message, archiveChatId, identityIds, scopeIds: [request.selection.scopeId], now,
-      intent: request.op === 'message' ? 'offer' : 'send'
+      intent: request.op === 'message' ? 'offer' : 'send',
+      ...(request.op === 'send-sticker-pack' && request.mediaIds ? { mediaIds: request.mediaIds } : {})
     }).catch((error: unknown) => {
       logger.warn({ reason: error instanceof Error ? error.message : 'archived-sticker' }, 'Archived sticker action failed');
       return { result: 'refused' as const };

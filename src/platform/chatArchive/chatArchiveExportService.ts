@@ -18,7 +18,15 @@ import {
 } from './chatArchiveTranscript';
 import type { ChatArchiveLocationSummary, ChatArchiveObjectView } from './chatArchiveObjectView';
 import { isChatArchiveRowVisible } from './chatArchiveVisibility';
-import { archivedStickerPackActionLabel, retainedWebpStickerPack } from './archivedStickerSend';
+import {
+  archivedStickerPackActionLabel,
+  archivedStickerPackCloseLabel,
+  archivedStickerPackCountLabel,
+  archivedStickerPackCreatedByLabel,
+  archivedStickerPackSelectedLabel,
+  archivedStickerPackViewLabel,
+  retainedWebpStickerPack
+} from './archivedStickerSend';
 import {
   CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT,
   chatArchiveHtmlContentSecurityPolicy
@@ -1299,6 +1307,12 @@ function archiveTime(date: Date, locale?: ArchiveLocale): string {
   return `<time datetime="${escapeHtml(date.toISOString())}">${escapeHtml(archiveDate(date, locale))}</time>`;
 }
 
+function archiveClock(date: Date): string {
+  const hours = String(date.getUTCHours()).padStart(2, '0');
+  const minutes = String(date.getUTCMinutes()).padStart(2, '0');
+  return `<time class="sticker-pack-time" datetime="${escapeHtml(date.toISOString())}">${hours}:${minutes}</time>`;
+}
+
 function renderTextCoverage(coverage: ChatArchiveExportCoverage, locale?: ArchiveLocale): string[] {
   return [
     `Completeness: ${coverage.completeness === 'complete' ? 'Complete' : 'Partial archive'}`,
@@ -1506,10 +1520,35 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .sticker-grid figure { width: 96px; margin: 0; }
     .sticker-grid img { width: 96px; height: 96px; object-fit: contain; background: transparent; }
     .sticker-badge { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; }
-    .sticker-pack > summary { cursor: pointer; }
-    .sticker-pack-preview img { width: 96px; height: 96px; object-fit: contain; }
+    .sticker-pack { display: block; width: min(100%, 336px); margin: 2px 0 0; padding: 6px 8px 0; border-radius: 8px; background: #005c4b; color: #e9edef; overflow: hidden; }
+    .sticker-pack > summary { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; column-gap: 8px; row-gap: 2px; align-items: center; list-style: none; cursor: pointer; }
+    .sticker-pack > summary::-webkit-details-marker { display: none; }
+    .sticker-pack > summary::marker { content: ""; }
+    .sticker-pack-summary > .sticker-pack-collage { grid-column: 1; grid-row: 1 / span 2; }
+    .sticker-pack-summary > .sticker-pack-name { grid-column: 2; grid-row: 1; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
+    .sticker-pack-summary > .sticker-pack-count { grid-column: 2; grid-row: 2; color: #d1d7db; font-size: 13px; }
+    .sticker-pack-summary > .sticker-pack-time { grid-column: 3; grid-row: 2; align-self: end; color: #d1d7db; font-size: 11px; }
+    .sticker-pack-collage { display: grid; grid-template-columns: 1fr 1fr; width: 72px; height: 72px; gap: 2px; }
+    .sticker-pack-collage img, .sticker-pack-collage video, .sticker-choice img, .sticker-choice video, .sticker-pack-cell img, .sticker-pack-cell video { width: 100%; height: 100%; object-fit: contain; background: transparent; pointer-events: none; }
+    .sticker-pack-view { grid-column: 1 / -1; display: block; margin: 8px -8px 0; padding: 9px 10px; text-align: center; color: #8cf0c8; background: rgba(0, 0, 0, .18); font-weight: 600; }
     details.sticker-pack:not([open]) > :not(summary) { display: none; }
-    .sticker-pack-send { margin-top: 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); background: transparent; font: inherit; cursor: pointer; }
+    .sticker-pack-sheet { display: flex; flex-direction: column; gap: 12px; padding: 4px 0 10px; }
+    .sticker-pack-sheet-bar { display: flex; align-items: flex-start; gap: 8px; }
+    .sticker-pack-sheet-title { min-width: 0; }
+    .sticker-pack-sheet .sticker-pack-name { font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
+    .sticker-pack-by { margin-top: 2px; color: #d1d7db; font-size: 13px; }
+    .sticker-pack-close { flex: 0 0 auto; width: 36px; height: 36px; border: 0; border-radius: 50%; background: transparent; color: #e9edef; font-size: 22px; line-height: 1; cursor: pointer; }
+    .sticker-pack-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 8px; }
+    .sticker-choice, .sticker-pack-cell { position: relative; aspect-ratio: 1; margin: 0; padding: 4px; border: 2px solid transparent; border-radius: 10px; background: transparent; color: inherit; }
+    .sticker-choice { cursor: pointer; font: inherit; }
+    .sticker-choice[aria-pressed="true"] { border-color: #00a884; background: rgba(0, 168, 132, .16); }
+    .sticker-choice-mark { display: none; position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; border-radius: 50%; background: #00a884; color: #06281f; font-size: 12px; line-height: 18px; text-align: center; font-weight: 700; }
+    .sticker-choice[aria-pressed="true"] .sticker-choice-mark { display: block; }
+    .sticker-pack-send { margin-top: 4px; padding: 10px 16px; border: 0; border-radius: 24px; background: #00a884; color: #041510; font: inherit; font-weight: 700; cursor: pointer; }
+    details.sticker-pack.sticker-pack-sheet-open { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; width: auto; max-width: none; margin: 0; padding: 0; border-radius: 0; background: #111b21; overflow: hidden; }
+    details.sticker-pack.sticker-pack-sheet-open > summary { display: none; }
+    details.sticker-pack.sticker-pack-sheet-open > .sticker-pack-sheet { flex: 1; min-height: 0; gap: 16px; padding: 12px 16px 16px; overflow: auto; }
+    details.sticker-pack.sticker-pack-sheet-open .sticker-pack-send { margin-top: auto; }
     .archive-view-state { display: block; width: 0; height: 0; overflow: hidden; }
     .tabs { display: flex; gap: 8px; margin: 20px 0; }
     .tabs a { border: 1px solid var(--line); border-radius: 999px; padding: 7px 13px; background: var(--incoming); color: var(--text); text-decoration: none; }
@@ -2245,38 +2284,89 @@ function renderStickerPackHtml(
   images: ArchiveCardImageMode,
   options: { locale?: 'en' | 'pt-PT' | undefined; hosted?: boolean | undefined } = {}
 ): string {
-  if (images !== 'defer') {
+  if (images !== 'defer' || view.stickers.length === 0) {
     return renderStickerPackSummaryHtml(view);
   }
-  const count = `${view.stickers.length} sticker${view.stickers.length === 1 ? '' : 's'}`;
-  const title = `<div class="object-title">Sticker pack${view.name ? ` · ${escapeHtml(view.name)}` : ''}</div>`;
-  const meta = `<div class="meta">${escapeHtml([view.publisher, count].filter(Boolean).join(' · '))}</div>`;
-  const description = view.description ? `<div>${escapeHtml(view.description)}</div>` : '';
-  const previewId = view.thumbnailMediaId ?? view.stickers.find((sticker) => sticker.mediaId)?.mediaId;
-  const previewMime = view.thumbnailMediaId ? 'image/jpeg' : 'image/webp';
-  const preview = previewId
-    ? renderDeferredMedia(cardMedia(previewId, previewMime), previewMime, view.name ?? 'Sticker pack', 'pack')
-    : '';
-  const stickers = view.stickers.map((sticker) => {
-    const label = sticker.emoji ?? view.name ?? 'Sticker';
-    const badge = sticker.lottie ? 'Lottie' : sticker.animated ? 'Animated' : '';
-    const image = sticker.mediaId
-      ? renderDeferredMedia(cardMedia(sticker.mediaId, 'image/webp'), 'image/webp', label, 'pack')
-      : `<div class="meta">${escapeHtml(label)}</div>`;
-    return `<figure>${image}${badge ? `<span class="sticker-badge">${escapeHtml(badge)}</span>` : ''}</figure>`;
-  }).join('');
-  const send = options.hosted && retainedWebpStickerPack({
+  const locale = options.locale;
+  const byId = new Map(message.media.map((item) => [item.id, item]));
+  const sendable = options.hosted ? retainedWebpStickerPack({
     messageType: message.type,
     waMsgId: message.id,
     ...(message.payload !== undefined ? { payloadJson: message.payload } : {}),
     media: message.media
-  }, new Date())
-    ? `<button type="button" class="sticker-pack-send" data-archive-host-action="send-sticker-pack" data-archive-message-id="${escapeHtml(message.id)}">${escapeHtml(archivedStickerPackActionLabel(options.locale))}</button>`
+  }, new Date()) : undefined;
+  const sendableIds = new Set((sendable?.stickers ?? []).map((item) => item.mediaId));
+  const name = view.name?.trim() || (locale === 'pt-PT' ? 'Autocolantes' : 'Stickers');
+  const visualFor = (id: string, label: string) => {
+    const mime = packStickerMime(byId.get(id));
+    return renderDeferredMedia(cardMedia(id, mime), mime, label, 'pack');
+  };
+  const collage = view.stickers.filter((sticker) => sticker.mediaId).slice(0, 4).map((sticker) => (
+    visualFor(sticker.mediaId!, sticker.emoji ?? name)
+  )).join('');
+  const cells = view.stickers.map((sticker) => {
+    const label = sticker.emoji ?? name;
+    const visual = sticker.mediaId
+      ? visualFor(sticker.mediaId, label)
+      : `<div class="meta">${escapeHtml(label)}</div>`;
+    if (sticker.mediaId && !sticker.lottie && sendableIds.has(sticker.mediaId)) {
+      return `<button type="button" class="sticker-choice" aria-pressed="false" data-archive-sticker-id="${escapeHtml(sticker.mediaId)}">${visual}<span class="sticker-choice-mark" aria-hidden="true">✓</span></button>`;
+    }
+    const badge = sticker.lottie ? 'Lottie' : '';
+    return `<figure class="sticker-pack-cell">${visual}${badge ? `<span class="sticker-badge">${escapeHtml(badge)}</span>` : ''}</figure>`;
+  }).join('');
+  const byline = [view.publisher ? archivedStickerPackCreatedByLabel(locale, view.publisher) : '', packByteLabel(message, view)]
+    .filter(Boolean).join(' · ');
+  const packLabel = archivedStickerPackActionLabel(locale);
+  const send = sendable
+    ? `<button type="button" class="sticker-pack-send" data-archive-host-action="send-sticker-pack" data-archive-message-id="${escapeHtml(message.id)}" data-archive-pack-label="${escapeHtml(packLabel)}" data-archive-selected-label="${escapeHtml(archivedStickerPackSelectedLabel(locale))}">${escapeHtml(packLabel)}</button>`
     : '';
-  return `<section class="object-card"><details class="sticker-pack">
-    <summary class="sticker-pack-preview">${title}${meta}${preview}</summary>
-    <div class="sticker-pack-open">${description}${stickers ? `<div class="sticker-grid">${stickers}</div>` : ''}${send}</div>
-  </details></section>`;
+  return `<details class="sticker-pack">
+    <summary class="sticker-pack-summary">
+      <span class="sticker-pack-collage">${collage}</span>
+      <span class="sticker-pack-name">${escapeHtml(name)}</span>
+      <span class="sticker-pack-count">${escapeHtml(archivedStickerPackCountLabel(locale, view.stickers.length))}</span>
+      ${archiveClock(message.timestamp)}
+      <span class="sticker-pack-view">${escapeHtml(archivedStickerPackViewLabel(locale))}</span>
+    </summary>
+    <div class="sticker-pack-sheet">
+      <div class="sticker-pack-sheet-bar">
+        <button type="button" class="sticker-pack-close" aria-label="${escapeHtml(archivedStickerPackCloseLabel(locale))}">×</button>
+        <div class="sticker-pack-sheet-title">
+          <div class="sticker-pack-name">${escapeHtml(name)}</div>
+          ${byline ? `<div class="sticker-pack-by">${escapeHtml(byline)}</div>` : ''}
+          ${view.description ? `<div class="sticker-pack-by">${escapeHtml(view.description)}</div>` : ''}
+        </div>
+      </div>
+      ${cells ? `<div class="sticker-pack-grid">${cells}</div>` : ''}
+      ${send}
+    </div>
+  </details>`;
+}
+
+function packStickerMime(media: ChatArchiveMediaSummary | undefined): string {
+  const mime = normalizedArchiveMediaMimeType(media?.mimeType);
+  return mime.startsWith('video/') && isSafeInlineArchiveMediaMimeType(mime) ? mime : 'image/webp';
+}
+
+function packByteLabel(
+  message: ChatArchiveTranscriptMessage,
+  view: Extract<NonNullable<ChatArchiveTranscriptMessage['objectView']>, { kind: 'sticker_pack' }>
+): string {
+  const seen = new Set<string>();
+  let total = 0;
+  for (const sticker of view.stickers) {
+    if (!sticker.mediaId || seen.has(sticker.mediaId)) continue;
+    seen.add(sticker.mediaId);
+    const size = message.media.find((item) => item.id === sticker.mediaId)?.sizeBytes;
+    if (size && size > 0) total += size;
+  }
+  if (total < 1) return '';
+  if (total < 1024) return `${total} B`;
+  if (total < 1024 * 1024) return `${Math.round(total / 1024)} KB`;
+  const megabytes = total / (1024 * 1024);
+  const rounded = megabytes >= 10 ? String(Math.round(megabytes)) : String(Math.round(megabytes * 10) / 10);
+  return `${rounded} MB`;
 }
 
 function cardMedia(id: string, mimeType: string): ChatArchiveMediaSummary {
@@ -2563,6 +2653,9 @@ function renderDeferredMedia(
     if (frame === 'pack') return `<img ${attributes} loading="lazy" decoding="async" alt="${escapedLabel}">`;
     if (frame === 'sticker') return `<figure class="archive-sticker"><img ${attributes} loading="lazy" decoding="async" alt="${escapedLabel}"></figure>`;
     return `<figure class="archive-visual">${archiveKindBadge(badge)}<img ${attributes} data-archive-enlarge="image" loading="lazy" decoding="async" alt="${escapedLabel}"></figure>`;
+  }
+  if (mime.startsWith('video/') && frame === 'pack') {
+    return `<video class="sticker-video" ${attributes} autoplay loop muted playsinline preload="none" aria-label="${escapedLabel}"></video>`;
   }
   const tag = mime.startsWith('video/') ? 'video' : 'audio';
   if (tag === 'video' && frame === 'visual') {

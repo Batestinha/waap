@@ -16,6 +16,9 @@ describe('archive browser boundary', () => {
     expect(chatArchiveWebRequestSchema.parse({ ...base, op: 'message', messageId: 'msg', locale: 'pt-PT' })).toMatchObject({ locale: 'pt-PT' });
     expect(chatArchiveWebRequestSchema.parse({ ...base, op: 'send-sticker', messageId: 'msg' }).op).toBe('send-sticker');
     expect(chatArchiveWebRequestSchema.parse({ ...base, op: 'send-sticker-pack', messageId: 'msg' }).op).toBe('send-sticker-pack');
+    expect(chatArchiveWebRequestSchema.parse({ ...base, op: 'send-sticker-pack', messageId: 'msg', mediaIds: ['one', 'two'] })).toMatchObject({ mediaIds: ['one', 'two'] });
+    expect(chatArchiveWebRequestSchema.safeParse({ ...base, op: 'send-sticker-pack', messageId: 'msg', mediaIds: [] }).success).toBe(false);
+    expect(chatArchiveWebRequestSchema.safeParse({ ...base, op: 'send-sticker-pack', messageId: 'msg', mediaIds: ['bad id'] }).success).toBe(false);
     expect(chatArchiveWebRequestSchema.safeParse({ ...base, op: 'send-sticker', messageId: 'msg', deliveryChatId: 'alice@lid' }).success).toBe(false);
     expect(chatArchiveWebRequestSchema.safeParse({ ...base, op: 'send-sticker-pack', messageId: 'msg', deliveryChatId: 'alice@lid' }).success).toBe(false);
   });

@@ -115,6 +115,27 @@ export function archivedStickerPackActionLabel(locale: 'en' | 'pt-PT' | undefine
   return locale === 'pt-PT' ? 'Envia-me este pacote de autocolantes' : 'Send me this sticker pack';
 }
 
+export function archivedStickerPackSelectedLabel(locale: 'en' | 'pt-PT' | undefined): string {
+  return locale === 'pt-PT' ? 'Envia-me os autocolantes selecionados' : 'Send me the selected stickers';
+}
+
+export function archivedStickerPackViewLabel(locale: 'en' | 'pt-PT' | undefined): string {
+  return locale === 'pt-PT' ? 'Ver pacote de autocolantes' : 'View sticker pack';
+}
+
+export function archivedStickerPackCountLabel(locale: 'en' | 'pt-PT' | undefined, count: number): string {
+  if (locale === 'pt-PT') return count === 1 ? '1 autocolante' : `${count} autocolantes`;
+  return count === 1 ? '1 sticker' : `${count} stickers`;
+}
+
+export function archivedStickerPackCreatedByLabel(locale: 'en' | 'pt-PT' | undefined, publisher: string): string {
+  return locale === 'pt-PT' ? `Criado por ${publisher}` : `Created by ${publisher}`;
+}
+
+export function archivedStickerPackCloseLabel(locale: 'en' | 'pt-PT' | undefined): string {
+  return locale === 'pt-PT' ? 'Fechar' : 'Close';
+}
+
 function keptWebp(media: NonNullable<ArchivedStickerMessage['media']>[number], now: Date): boolean {
   return media.hasBinary
     && (!media.expiresAt || media.expiresAt > now)
@@ -198,6 +219,23 @@ export function retainedWebpStickerPack(message: ArchivedStickerMessage, now: Da
   if (!chosen.length || chosen.length > PACK_LIMIT) return undefined;
   const name = (payload?.name ?? '').slice(0, 128) || 'Stickers';
   return { name, ...(payload?.publisher ? { publisher: payload.publisher.slice(0, 128) } : {}), stanzaId: message.waMsgId, stickers: chosen };
+}
+
+/** Selected files in pack order. An id that is not a sendable sticker refuses the selection. */
+function pickPackStickers(pack: ArchivedStickerPack, mediaIds: readonly string[]): ArchivedStickerPackFile[] | undefined {
+  const wanted = new Set<string>();
+  for (const id of mediaIds) {
+    if (!wanted.has(id)) wanted.add(id);
+  }
+  if (wanted.size < 1 || wanted.size > PACK_LIMIT) return undefined;
+  const chosen: ArchivedStickerPackFile[] = [];
+  const seen = new Set<string>();
+  for (const sticker of pack.stickers) {
+    if (!wanted.has(sticker.mediaId) || seen.has(sticker.mediaId)) continue;
+    seen.add(sticker.mediaId);
+    chosen.push(sticker);
+  }
+  return chosen.length === wanted.size ? chosen : undefined;
 }
 
 type MemberGate = { result: 'refused'; reason: string } | {
@@ -305,6 +343,8 @@ export async function decideArchivedSticker(
     scopeIds: readonly string[];
     now: Date;
     intent: 'offer' | 'send';
+    /** Pack send only. Offers ignore it and still cover the whole pack. */
+    mediaIds?: readonly string[] | undefined;
   }
 ): Promise<ArchivedStickerDecision> {
   const sticker = input.message ? retainedWebpSticker(input.message, input.now) : undefined;
@@ -313,8 +353,24 @@ export async function decideArchivedSticker(
     return { result: 'refused', reason: input.message?.messageType === 'sticker_pack' ? 'not-a-pack' : 'not-a-sticker' };
   }
   const action: ArchivedStickerActionId = sticker ? 'send-sticker' : 'send-sticker-pack';
+  let packFiles = pack?.stickers;
+  let singleFromPack: ArchivedStickerMedia | undefined;
+  if (pack && input.intent === 'send' && input.mediaIds && input.mediaIds.length > 0) {
+    const picked = pickPackStickers(pack, input.mediaIds);
+    if (!picked) return { result: 'refused', reason: 'not-a-pack', action };
+    if (picked.length === 1) {
+      const file = picked[0]!;
+      singleFromPack = { mediaId: file.mediaId, stanzaId: pack.stanzaId, sha256: file.sha256, mimeType: file.mimeType };
+    } else {
+      packFiles = picked;
+    }
+  }
   const scopeIds = [...new Set(input.scopeIds)].sort();
-  const contentKey = sticker ? sticker.sha256 : pack!.stickers.map((item) => item.sha256).join('\n');
+  const contentKey = sticker
+    ? sticker.sha256
+    : singleFromPack
+      ? singleFromPack.sha256
+      : packFiles!.map((item) => item.sha256).join('\n');
   const cacheKey = [
     action, scopeIds.join('\n'), [...input.identityIds].sort().join('\n'),
     sticker?.stanzaId ?? pack!.stanzaId, contentKey
@@ -328,7 +384,9 @@ export async function decideArchivedSticker(
     const facts = { scopeId, archiveChatId: input.archiveChatId, identityIds: input.identityIds };
     const result = sticker
       ? await runArchivedSticker(host, { ...sticker, ...facts }, input.intent)
-      : await runArchivedStickerPack(host, { ...pack!, ...facts }, input.intent);
+      : singleFromPack
+        ? await runArchivedSticker(host, { ...singleFromPack, ...facts }, input.intent)
+        : await runArchivedStickerPack(host, { ...pack!, stickers: packFiles!, ...facts }, input.intent);
     decision = { ...result, action };
     if (input.intent === 'offer' && decision.result === 'offered') break;
     if (input.intent === 'send' && (decision.result === 'sent' || decision.result === 'already-sent')) break;
