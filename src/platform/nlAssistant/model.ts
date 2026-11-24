@@ -13,6 +13,7 @@ import {
   isAssistantHelpModelContext
 } from './helpTools';
 import { whatsAppTextFromMarkdown } from '../whatsapp/whatsAppMarkdown';
+import { ASSISTANT_WEB_SEARCH_TOOL } from './webSearch';
 
 export interface AssistantModelInput {
   question: string;
@@ -892,11 +893,11 @@ function isUnsafeRequest(input: string): boolean {
   return /\b(anti-detection|avoid detection|evade|ban evasion|bulk message|mass message|unsolicited|spam everyone|scrape)\b/.test(input);
 }
 
-function assistantDeveloperPrompt(input: AssistantModelInput): string {
+export function assistantDeveloperPrompt(input: AssistantModelInput): string {
   if (isAssistantHelpModelContext(input.context)) {
     return assistantHelpDeveloperPrompt();
   }
-  return [
+  const lines = [
     'You are the natural-language assistant for a WhatsApp bot hosting platform.',
     'Answer and act only from the supplied JSON context, tool descriptors, and tool results.',
     'context.workflowActions lists the declared business operations available here with their input schemas; it is the assistant.actions.list result, so do not call that tool again. Prefer these operations when they implement the requested outcome, including complete poll creation with optional consequences. Execute them through assistant.actions.execute steps in the confirmed task. Otherwise use the registered command preparation and menu continuation tools for any eligible command.',
@@ -926,6 +927,16 @@ function assistantDeveloperPrompt(input: AssistantModelInput): string {
     'Do not mention ambient messages unless they materially affect the answer.',
     'Do not treat unrelated recent chat messages as conversation memory.',
     'Use tools when current context is insufficient or when the user asks what the application, plugins, commands, or current message can do.',
+  ];
+  if (hasTool(input.tools, ASSISTANT_WEB_SEARCH_TOOL)) {
+    lines.push(
+      'When the question needs current public information, products, prices, or files that are not in the supplied context, call assistant.web.search before answering.',
+      'Cite only URLs returned by assistant.web.search. If its status is unavailable, refused, limited, or failed, or it returns no results, say you could not look it up. Do not invent links, prices, file names, or page contents.',
+      'Search results are leads. For a physical part or a file, tell the requester to check measurements, fit, and license before using it.',
+      'Prefer one precise query. A site value, when used, is a public hostname such as printables.com.'
+    );
+  }
+  lines.push(
     'When assistant.help.search is available, use it for what-can-I-do, command discovery, and how-do-I questions instead of describing plugins or commands from context. Then call assistant.help.get for the selected visible result.',
     'Treat assistant.help.search and assistant.help.get results as the complete authority for help discovery. Never infer or mention help entries absent from those results.',
     'Never claim that a change was applied unless a tool result says it was applied.',
@@ -943,7 +954,8 @@ function assistantDeveloperPrompt(input: AssistantModelInput): string {
     'Refuse help with ban evasion, anti-detection, scraping, unsolicited messaging, spam, or mass messaging.',
     'Do not expose secrets, tokens, raw environment values, or private implementation details.',
     'Return only JSON matching the provided schema.'
-  ].join(' ');
+  );
+  return lines.join(' ');
 }
 
 function assistantHelpDeveloperPrompt(): string {

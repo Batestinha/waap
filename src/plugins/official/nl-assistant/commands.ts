@@ -9,6 +9,7 @@ import {
   buildAssistantContext,
   commandInventoryForAssistant,
   createCoreAssistantTools,
+  coreAssistantWebSearchOptions,
   createAssistantModelFromSettings,
   PrismaAssistantAccountRouteStore,
   parseAssistantConfig,
@@ -65,7 +66,7 @@ export function registerAssistantCommands(
       }),
       toolContext.assistantConfig.acknowledgement.enabled
         ? toolContext.assistantConfig.acknowledgement.delaySeconds : -1);
-    const registry = new StaticAssistantToolRegistry([...createCoreAssistantTools(), ...(context.assistantTools ?? [])]);
+    const registry = new StaticAssistantToolRegistry([...createCoreAssistantTools(coreAssistantWebSearchOptions(toolContext.assistantConfig)), ...(context.assistantTools ?? [])]);
     const execute = async (call: import('../../../platform/nlAssistant').AssistantToolCall, activeContext = toolContext, approvedWorkflow = false) => {
       const execution = await executeAssistantToolCall({ call, approvedWorkflow,
         config: toolContext.assistantConfig, plane: pending.plane, invocation: pending.invocation,
@@ -416,7 +417,7 @@ async function toolContextFromPending(
     ...(context.explainPermission ? { explainPermission: context.explainPermission } : {})
   });
   const registry = new StaticAssistantToolRegistry([
-    ...createCoreAssistantTools(),
+    ...createCoreAssistantTools(coreAssistantWebSearchOptions(config)),
     ...(context.assistantTools ?? [])
   ]);
   const responseLocale = await context.i18n.resolveScopeLocale(pending.scopeId).catch(() => undefined);
@@ -512,7 +513,10 @@ function formatAssistantConfig(config: AssistantConfig): string {
     `quota.accountDailyLimit=${config.quota.accountDailyLimit}`,
     `quota.accountMonthlyLimit=${config.quota.accountMonthlyLimit}`,
     `quota.scopeDailyLimit=${config.quota.scopeDailyLimit ?? 'disabled'}`,
-    `audit.storeQuestionText=${config.audit.storeQuestionText}`
+    `audit.storeQuestionText=${config.audit.storeQuestionText}`,
+    `web.enabled=${config.web.enabled}`,
+    `web.maxResults=${config.web.maxResults}`,
+    `web.maxSearchesPerRun=${config.web.maxSearchesPerRun}`
   ].join('\n');
 }
 
@@ -524,6 +528,7 @@ function configPatch(args: string[], current: AssistantConfig): Record<string, u
   let accessPatch: Record<string, unknown> | undefined;
   let auditPatch: Record<string, unknown> | undefined;
   let quotaConfigPatch: Record<string, unknown> | undefined;
+  let webPatch: Record<string, unknown> | undefined;
 
   for (const arg of args) {
     const separator = arg.indexOf('=');
@@ -652,6 +657,24 @@ function configPatch(args: string[], current: AssistantConfig): Record<string, u
         auditPatch = { ...(auditPatch ?? {}), storeQuestionText: parsed };
         break;
       }
+      case 'web.enabled': {
+        const parsed = parseBoolean(value);
+        if (parsed === undefined) return undefined;
+        webPatch = { ...(webPatch ?? {}), enabled: parsed };
+        break;
+      }
+      case 'web.maxResults': {
+        const parsed = Number(value);
+        if (!Number.isInteger(parsed) || parsed < 1 || parsed > 8) return undefined;
+        webPatch = { ...(webPatch ?? {}), maxResults: parsed };
+        break;
+      }
+      case 'web.maxSearchesPerRun': {
+        const parsed = Number(value);
+        if (!Number.isInteger(parsed) || parsed < 1 || parsed > 4) return undefined;
+        webPatch = { ...(webPatch ?? {}), maxSearchesPerRun: parsed };
+        break;
+      }
       default:
         return undefined;
     }
@@ -674,6 +697,9 @@ function configPatch(args: string[], current: AssistantConfig): Record<string, u
   }
   if (quotaConfigPatch) {
     patch.quota = assistantQuotaConfigSchema.parse({ ...current.quota, ...quotaConfigPatch });
+  }
+  if (webPatch) {
+    patch.web = { ...current.web, ...webPatch };
   }
   return patch;
 }

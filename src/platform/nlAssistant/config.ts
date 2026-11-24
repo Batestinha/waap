@@ -30,6 +30,8 @@ function assistantMessageTemplateSchema(maxLength: number) {
 
 export const ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGES = 200;
 export const ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGE_CHARACTERS = 1000;
+/** Encrypted bot setting. The scope config only stores whether search is allowed. */
+export const ASSISTANT_WEB_SEARCH_API_KEY_SETTING = 'assistant.webSearch.braveApiKey';
 
 export const assistantQuotaConfigSchema = z.object({
   enabled: z.boolean().default(true),
@@ -84,6 +86,11 @@ export const assistantConfigSchema = z.object({
     maxMessages: z.number().int().min(0).max(ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGES).default(12),
     maxMessageCharacters: z.number().int().min(1).max(ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGE_CHARACTERS).default(500)
   }).default({}),
+  web: z.object({
+    enabled: z.boolean().default(false),
+    maxResults: z.number().int().min(1).max(8).default(5),
+    maxSearchesPerRun: z.number().int().min(1).max(4).default(2)
+  }).strict().default({}),
   quota: assistantQuotaConfigSchema.default({}),
   audit: z.object({
     storeQuestionText: z.boolean().default(false)

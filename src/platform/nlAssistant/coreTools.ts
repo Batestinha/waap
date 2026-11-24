@@ -10,6 +10,8 @@ import {
   jsonSchemaForZodObject
 } from './tools';
 import { throwIfAborted } from './cancellation';
+import type { AssistantConfig } from './config';
+import { createAssistantWebSearchTool, type AssistantWebSearchFn } from './webSearch';
 
 const queryInputSchema = z.object({
   query: z.string().max(1000).optional()
@@ -31,8 +33,21 @@ const commandExecuteOutputSchema = z.object({
   [ASSISTANT_RESPONSE_DISPATCHED_FIELD]: z.boolean().optional()
 }).strict();
 
+export interface AssistantWebSearchToolOptions {
+  maxResults: number;
+  maxSearchesPerRun: number;
+  search?: AssistantWebSearchFn | undefined;
+}
+
 export interface CreateCoreAssistantToolsOptions {
   helpTools?: AssistantTool[] | undefined;
+  webSearch?: AssistantWebSearchToolOptions | undefined;
+}
+
+export function coreAssistantWebSearchOptions(config: Pick<AssistantConfig, 'web'>): Pick<CreateCoreAssistantToolsOptions, 'webSearch'> {
+  return config.web.enabled
+    ? { webSearch: { maxResults: config.web.maxResults, maxSearchesPerRun: config.web.maxSearchesPerRun } }
+    : {};
 }
 
 export function createCoreAssistantTools(options: CreateCoreAssistantToolsOptions = {}): AssistantTool[] {
@@ -43,7 +58,8 @@ export function createCoreAssistantTools(options: CreateCoreAssistantToolsOption
     capabilitiesInspectTool(),
     messageInspectTool(),
     commandExecuteTool(),
-    ...helpTools
+    ...helpTools,
+    ...(options.webSearch ? [createAssistantWebSearchTool(options.webSearch)] : [])
   ];
 }
 

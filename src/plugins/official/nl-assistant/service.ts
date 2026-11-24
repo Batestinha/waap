@@ -10,6 +10,7 @@ import {
   createAssistantHelpModelContext,
   createAssistantHelpTools,
   createCoreAssistantTools,
+  coreAssistantWebSearchOptions,
   createAssistantModel,
   createAssistantModelFromSettings,
   resolveAssistantModelProviderFromSettings,
@@ -608,7 +609,7 @@ async function askAssistantWithSignal(
   throwIfAborted(signal);
   const helpTools = input.helpSnapshot ? createAssistantHelpTools(input.helpSnapshot) : [];
   const toolRegistry = new StaticAssistantToolRegistry([
-    ...createCoreAssistantTools({ helpTools }).filter((tool) =>
+    ...createCoreAssistantTools({ helpTools, ...coreAssistantWebSearchOptions(assistantConfig) }).filter((tool) =>
       assistantConfig.allowCommandExecution || tool.descriptor.name !== 'command.execute'
     ),
     ...pluginAssistantTools

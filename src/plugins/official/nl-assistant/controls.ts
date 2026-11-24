@@ -3,7 +3,8 @@ import { defineControl } from '../../../platform/operatorConsole/controlCatalog/
 import type { ControlDescriptor, ControlSchemaMetadata, ControlUiHint } from '../../../platform/operatorConsole/controlCatalog/types';
 import {
   ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGES,
-  ASSISTANT_MODEL_PROVIDERS
+  ASSISTANT_MODEL_PROVIDERS,
+  ASSISTANT_WEB_SEARCH_API_KEY_SETTING
 } from '../../../platform/nlAssistant';
 
 function optionValues(values: readonly string[]) {
@@ -99,6 +100,32 @@ export const nlAssistantControls: ControlDescriptor[] = [
   control('ambientContext.enabled', 'Ambient context', 'Include the latest group messages as optional candidate context when the assistant is prompted.', 120, { type: 'boolean' }, { widget: 'toggle' }),
   control('ambientContext.maxMessages', 'Ambient messages', 'Maximum group messages supplied as optional assistant context. Messages are selected by count; their age is a relevance signal, not an exclusion rule.', 130, { type: 'number', unit: 'items', min: 0, max: ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGES }, { widget: 'number' }),
   control('ambientContext.maxMessageCharacters', 'Ambient message length', 'Maximum characters retained from each ambient group message.', 140, { type: 'number', unit: 'items', min: 1, max: 1000 }, { widget: 'number' }),
+  control('web.enabled', 'Web search', 'Let the assistant look up current public pages when the chat does not already contain the answer. Results are titles, links, and snippets. Off by default.', 145, { type: 'boolean' }, { widget: 'toggle' }),
+  control('web.maxResults', 'Web search results', 'Maximum public pages returned by one search.', 146, { type: 'number', unit: 'items', min: 1, max: 8 }, { widget: 'number' }),
+  control('web.maxSearchesPerRun', 'Web searches per reply', 'Maximum searches the assistant may run while answering one message.', 147, { type: 'number', unit: 'items', min: 1, max: 4 }, { widget: 'number' }),
+  defineControl({
+    id: 'plugin.official.nl-assistant.web.apiKey',
+    label: 'Web search key',
+    description: 'Brave Search API token used when a scope allows web search. Stored encrypted for the whole bot, not in the group settings. The field stays blank; enter a new token to replace the stored one.',
+    plane: 'plugin-scope-config',
+    domain: 'official-plugin-settings',
+    section: 'AI Assistant',
+    order: 148,
+    visibility: 'bot_admin',
+    configurable: true,
+    storage: { kind: 'bot-setting', key: ASSISTANT_WEB_SEARCH_API_KEY_SETTING },
+    schema: { type: 'secret', min: 1 },
+    ui: {
+      widget: 'secret',
+      helpText: 'Brave Search API token. Stored encrypted for the whole bot. Leave the field blank to keep the current token.'
+    },
+    restartRequirement: 'NO_RESTART',
+    dangerous: false,
+    sensitivity: { sensitive: true, redact: 'configured-state' },
+    auditAction: 'operator_console.bot_setting.update',
+    relatedCommandIds: ['/assistant config'],
+    relatedActionIds: []
+  }),
   control('quota.enabled', 'Quota enabled', 'Enable assistant quota enforcement and usage metering for external model providers.', 160, { type: 'boolean' }, { widget: 'toggle' }),
   control('quota.mode', 'Quota mode', 'Choose whether external-provider quota breaches block requests or only write audit records.', 170, { type: 'enum', enum: optionValues(['enforce', 'audit']) }, { widget: 'segmented' }),
   control('quota.accountDailyLimit', 'Account daily limit', 'Daily external-provider assistant requests per account.', 180, { type: 'number', unit: 'items', min: 0, max: 1000000 }, { widget: 'number' }),
