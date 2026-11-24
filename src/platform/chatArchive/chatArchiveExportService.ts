@@ -1545,7 +1545,7 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .sticker-choice-mark { display: none; position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; border-radius: 50%; background: var(--accent); color: #071a14; font-size: 12px; line-height: 18px; text-align: center; font-weight: 700; }
     .sticker-choice[aria-pressed="true"] .sticker-choice-mark { display: block; }
     .sticker-pack-send { margin-top: 4px; padding: 10px 16px; border: 0; border-radius: 8px; background: var(--accent); color: #071a14; font: inherit; font-weight: 700; cursor: pointer; }
-    details.sticker-pack.sticker-pack-sheet-open { position: fixed; inset: 8px; z-index: 60; display: flex; flex-direction: column; width: auto; max-width: none; margin: 0; padding: 0; border-radius: 12px; background: var(--chat); color: var(--text); border: 1px solid var(--line); box-shadow: 0 12px 40px rgba(0, 0, 0, .45); overflow: hidden; }
+    details.sticker-pack.sticker-pack-sheet-open { position: fixed; inset: 8px; height: calc(100dvh - 16px); z-index: 60; display: flex; flex-direction: column; width: auto; max-width: none; margin: 0; padding: 0; border-radius: 12px; background: var(--chat); color: var(--text); border: 1px solid var(--line); box-shadow: 0 12px 40px rgba(0, 0, 0, .45); overflow: hidden; }
     details.sticker-pack.sticker-pack-sheet-open > summary { display: none; }
     details.sticker-pack.sticker-pack-sheet-open > .sticker-pack-sheet { flex: 1; min-height: 0; gap: 0; padding: 0; overflow: hidden; }
     details.sticker-pack.sticker-pack-sheet-open .sticker-pack-sheet-bar { flex: 0 0 auto; align-items: flex-start; gap: 4px; padding: 8px 8px 4px; }
@@ -1554,7 +1554,7 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     details.sticker-pack.sticker-pack-sheet-open .sticker-pack-send { flex: 0 0 auto; margin: auto 12px 12px; min-height: 44px; border-radius: 10px; }
     html:has(details.sticker-pack.sticker-pack-sheet-open) { overflow: hidden; }
     @media (max-width: 760px) {
-      details.sticker-pack.sticker-pack-sheet-open { inset: 0; border: 0; border-radius: 0; box-shadow: none; }
+      details.sticker-pack.sticker-pack-sheet-open { inset: 0; height: 100dvh; width: 100%; border: 0; border-radius: 0; box-shadow: none; }
       details.sticker-pack.sticker-pack-sheet-open .sticker-pack-sheet-bar { padding-top: max(6px, env(safe-area-inset-top)); }
       details.sticker-pack.sticker-pack-sheet-open .sticker-pack-send { margin-bottom: max(12px, env(safe-area-inset-bottom)); }
     }

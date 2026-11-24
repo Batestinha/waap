@@ -63,7 +63,7 @@ describe('archive cards', () => {
     expect(html).toContain("type: 'send-sticker-pack'");
     expect(html).toContain('sticker-pack-sheet-open');
     expect(html).toContain('details.sticker-pack.sticker-pack-sheet-open > .sticker-pack-sheet { flex: 1; min-height: 0; gap: 0; padding: 0; overflow: hidden; }');
-    expect(html).toContain('details.sticker-pack.sticker-pack-sheet-open { inset: 0; border: 0; border-radius: 0; box-shadow: none; }');
+    expect(html).toContain('details.sticker-pack.sticker-pack-sheet-open { inset: 0; height: 100dvh; width: 100%; border: 0; border-radius: 0; box-shadow: none; }');
     expect(html).toContain("type: 'sticker-sheet'");
     expect(occurrences(html, 'data-archive-media-id="sticker-a"')).toBe(4);
     expect(occurrences(html, 'data-archive-media-id="sticker-b"')).toBe(2);
