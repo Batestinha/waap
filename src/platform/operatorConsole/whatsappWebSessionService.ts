@@ -166,6 +166,8 @@ export class OperatorConsoleWhatsAppWebSessionService {
   private mouse: RemoteMouseState = { buttons: 0, pressedAt: 0, ignorePressUntil: 0 };
   private mousePoint = { x: 0, y: 0 };
   private mouseQueue: Promise<void> = Promise.resolve();
+  /** Press kept until its release. A split raw press highlights a chat row without opening it. */
+  private pendingPress: { x: number; y: number; button: 'left' | 'middle' | 'right'; clickCount: number } | null = null;
   private starting: Promise<void> | null = null;
   private controllerViewerId: string | null = null;
   private interactiveSurface: WhatsAppWebSurface | null = null;
@@ -349,6 +351,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     }
     if (input.kind === 'compactBack') {
       if (await this.compactAdapter?.closeNavigation()) return { accepted: true };
+      await this.restoreCoveringDrawers();
       const cdp = this.cdp;
       if (!cdp || this.controllerViewerId !== input.viewerId) return { accepted: false };
       const key = { key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 };
@@ -582,12 +585,12 @@ export class OperatorConsoleWhatsAppWebSessionService {
       // Release the native gesture before forwarding the existing right-click.
       await this.cancelTouch();
       if (this.cdp !== cdp || this.controllerViewerId !== input.viewerId) return false;
-      const point = { x: input.x!, y: input.y!, button: 'right' as const, clickCount: 1, pointerType: 'mouse' as const };
+      const point = { x: Math.round(input.x!), y: Math.round(input.y!), button: 'right' as const, clickCount: 1, modifiers: 0 };
       try {
-        await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, buttons: 2, timestamp: Date.now() / 1000 });
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, buttons: 2 });
         await new Promise(resolve => setTimeout(resolve, 40));
       } finally {
-        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, buttons: 0, timestamp: Date.now() / 1000 });
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, buttons: 0 });
       }
       return true;
     }
@@ -726,19 +729,55 @@ export class OperatorConsoleWhatsAppWebSessionService {
       for (const event of planned.events) {
         if (event.waitBefore > 0) await new Promise(resolve => setTimeout(resolve, event.waitBefore));
         if (this.cdp !== cdp) return;
-        const x = input.x ?? this.mousePoint.x;
-        const y = input.y ?? this.mousePoint.y;
+        const x = Math.round(input.x ?? this.mousePoint.x);
+        const y = Math.round(input.y ?? this.mousePoint.y);
         this.mousePoint = { x, y };
-        await cdp.send('Input.dispatchMouseEvent', {
+        if (event.type === 'mousePressed') {
+          const button = event.button === 'right' ? 'right' : event.button === 'middle' ? 'middle' : 'left';
+          this.pendingPress = { x, y, button, clickCount: event.clickCount || 1 };
+          continue;
+        }
+        if (event.type === 'mouseMoved' && this.pendingPress && event.buttons !== 0) {
+          const pending = this.pendingPress;
+          this.pendingPress = null;
+          await cdp.send('Input.dispatchMouseEvent', {
+            type: 'mousePressed', x: pending.x, y: pending.y, button: pending.button,
+            buttons: event.buttons, clickCount: pending.clickCount, modifiers: 0
+          });
+        }
+        if (event.type === 'mouseReleased') {
+          const pending = this.pendingPress;
+          const button = event.button === 'right' ? 'right' : event.button === 'middle' ? 'middle' : 'left';
+          const stationary = pending !== null && pending.button === button && Math.abs(pending.x - x) <= 3 && Math.abs(pending.y - y) <= 3;
+          if (stationary && this.page) {
+            this.pendingPress = null;
+            await this.page.mouse.move(x, y);
+            const rowClick = await this.noteChatRow(this.page, x, y);
+            await this.page.mouse.click(x, y, { delay: 40, button, clickCount: event.clickCount || 1 });
+            // A community drawer stays above the conversation it just opened.
+            // Hide it only when that conversation's header matches the clicked row.
+            if (rowClick === 'drawer') await this.revealChatRow(this.page);
+            continue;
+          }
+          if (pending) {
+            this.pendingPress = null;
+            await cdp.send('Input.dispatchMouseEvent', {
+              type: 'mousePressed', x: pending.x, y: pending.y, button: pending.button,
+              buttons: pending.button === 'right' ? 2 : pending.button === 'middle' ? 4 : 1,
+              clickCount: pending.clickCount, modifiers: 0
+            });
+          }
+        }
+        const payload: Record<string, number | string> = {
           type: event.type,
           x,
           y,
           button: event.button,
           buttons: event.buttons,
-          clickCount: event.clickCount,
-          pointerType: 'mouse',
-          timestamp: Date.now() / 1000
-        });
+          modifiers: 0
+        };
+        if (event.type !== 'mouseMoved') payload.clickCount = event.clickCount;
+        await cdp.send('Input.dispatchMouseEvent', payload);
       }
       this.mouse = planned.state;
     });
@@ -746,12 +785,89 @@ export class OperatorConsoleWhatsAppWebSessionService {
     return run;
   }
 
+  private async restoreCoveringDrawers(): Promise<void> {
+    const page = this.page;
+    if (!page || typeof page.evaluate !== 'function') return;
+    await page.evaluate(() => {
+      const restore = (window as unknown as { __wabpRestoreDrawers?: () => void }).__wabpRestoreDrawers;
+      restore?.();
+    }).catch(() => undefined);
+  }
+
+  private async noteChatRow(page: Page, x: number, y: number): Promise<'' | 'drawer'> {
+    if (typeof page.evaluate !== 'function') return '';
+    const kind = await page.evaluate((px, py) => {
+      const holder = window as unknown as { __wabpTitle?: string; __wabpReveal?: boolean };
+      if (!holder.__wabpReveal) {
+        holder.__wabpReveal = true;
+        const restoreDrawers = () => {
+          for (const node of document.querySelectorAll('[data-wabp-part="drawer"], [data-wabp-part="drawer-frame"]')) {
+            if (!(node instanceof HTMLElement)) continue;
+            node.style.removeProperty('display');
+            node.style.removeProperty('pointer-events');
+          }
+        };
+        (window as unknown as { __wabpRestoreDrawers?: () => void }).__wabpRestoreDrawers = restoreDrawers;
+        document.addEventListener('keydown', event => {
+          if (event.key === 'Escape') restoreDrawers();
+        }, true);
+      }
+      const top = document.elementFromPoint(px, py);
+      const cell = top?.closest('[role="gridcell"], [role="row"], [role="listitem"]');
+      if (!(cell instanceof HTMLElement) || !top?.closest('[data-wabp-part="drawer"]')) {
+        holder.__wabpTitle = '';
+        return '';
+      }
+      const named = cell.querySelector('span[dir="auto"]');
+      const title = (named?.textContent || '').replace(/\s+/g, ' ').trim();
+      holder.__wabpTitle = title;
+      return title ? 'drawer' : '';
+    }, x, y).catch(() => '');
+    return kind === 'drawer' ? 'drawer' : '';
+  }
+
+  private async revealChatRow(page: Page): Promise<void> {
+    if (typeof page.evaluate !== 'function') return;
+    await new Promise(resolve => setTimeout(resolve, 500));
+    await page.evaluate(() => {
+      const holder = window as unknown as { __wabpTitle?: string };
+      const title = holder.__wabpTitle || '';
+      holder.__wabpTitle = '';
+      const header = document.getElementById('main')?.querySelector('header') ?? null;
+      const named = header?.querySelector('span[dir="auto"]');
+      const headerTitle = (named?.textContent || '').replace(/\s+/g, ' ').trim();
+      const match = title !== '' && headerTitle === title;
+      const main = document.getElementById('main');
+      const box = main?.querySelector('footer [contenteditable="true"], footer [role="textbox"]');
+      let composer = false;
+      let covered = false;
+      if (box instanceof HTMLElement) {
+        const rect = box.getBoundingClientRect();
+        composer = rect.height > 8 && rect.width > 20;
+        if (composer) {
+          const mid = document.elementFromPoint(Math.max(1, rect.left + 12), rect.top + rect.height / 2);
+          covered = Boolean(mid && main && !main.contains(mid));
+        }
+      }
+      // visibility:hidden still paints a visible child. Take the drawer out of layout.
+      if (match && composer && covered) {
+        for (const node of document.querySelectorAll('[data-wabp-part="drawer"], [data-wabp-part="drawer-frame"]')) {
+          if (!(node instanceof HTMLElement)) continue;
+          node.style.setProperty('display', 'none', 'important');
+        }
+      }
+    }).catch(() => undefined);
+  }
+
   private releaseHeldMouse(): Promise<void> {
     const cdp = this.cdp;
     if (!cdp) return Promise.resolve();
     const run = this.mouseQueue.then(async () => {
       if (this.cdp !== cdp || this.mouse.buttons === 0) return;
+      const pending = this.pendingPress;
+      this.pendingPress = null;
       this.mouse = { buttons: 0, pressedAt: 0, ignorePressUntil: this.mouse.ignorePressUntil };
+      if (pending) return;
       await cdp.send('Input.dispatchMouseEvent', {
         type: 'mouseReleased',
         x: this.mousePoint.x,
@@ -759,8 +875,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
         button: 'left',
         buttons: 0,
         clickCount: 1,
-        pointerType: 'mouse',
-        timestamp: Date.now() / 1000
+        modifiers: 0
       });
     });
     this.mouseQueue = run.then(() => undefined, () => undefined);
@@ -817,13 +932,14 @@ export class OperatorConsoleWhatsAppWebSessionService {
     this.browser = null;
     this.page = null;
     const cdp = this.cdp;
-    const held = this.mouse.buttons !== 0;
+    const held = this.mouse.buttons !== 0 && this.pendingPress === null;
+    this.pendingPress = null;
     const point = this.mousePoint;
     this.mouse = { buttons: 0, pressedAt: 0, ignorePressUntil: 0 };
     if (cdp && held) {
       void cdp.send('Input.dispatchMouseEvent', {
         type: 'mouseReleased', x: point.x, y: point.y, button: 'left', buttons: 0,
-        clickCount: 1, pointerType: 'mouse', timestamp: Date.now() / 1000
+        clickCount: 1, modifiers: 0
       }).catch(() => undefined);
     }
     this.cdp = null;
