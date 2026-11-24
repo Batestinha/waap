@@ -118,7 +118,7 @@ export const assistantManifest: PluginManifest = {
     ],
     limitations: [
       'The assistant should only use supplied runtime context and tool results and must not claim changes were applied before tool execution.',
-      'Web search is off until the scope enables it and a Brave Search key is configured. It returns links and snippets and does not download files.',
+      'Web search is off until the scope enables it and the bot has the chosen service configured. Keyed services need their own key. SearXNG needs its own address. It returns links and snippets and does not download files.',
       'Assistant self-configuration, permission administration, owner/subowner administration, and plugin lifecycle mutations are not assistant-executable.'
     ],
     workflows: [

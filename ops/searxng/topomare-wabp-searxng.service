@@ -1,0 +1,14 @@
+[Unit]
+Description=WABP SearXNG sidecar
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=/etc/topomare/wabp/searxng.env
+ExecStart=/usr/bin/docker compose -f /etc/topomare/wabp/searxng/compose.yaml up -d --wait --no-build --pull never
+ExecStop=/usr/bin/docker compose -f /etc/topomare/wabp/searxng/compose.yaml stop
+
+[Install]
+WantedBy=multi-user.target

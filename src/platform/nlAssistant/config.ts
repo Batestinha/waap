@@ -30,8 +30,33 @@ function assistantMessageTemplateSchema(maxLength: number) {
 
 export const ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGES = 200;
 export const ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGE_CHARACTERS = 1000;
-/** Encrypted bot setting. The scope config only stores whether search is allowed. */
+/** Search backends the host may call. The model cannot choose or name one. */
+export const ASSISTANT_WEB_SEARCH_PROVIDERS = [
+  'brave',
+  'searxng',
+  'keenable',
+  'diffbot',
+  'parallel',
+  'nimble',
+  'linkup',
+  'exa',
+  'tavily',
+  'serper'
+] as const;
+export type AssistantWebSearchProvider = typeof ASSISTANT_WEB_SEARCH_PROVIDERS[number];
+/** Bot-wide settings. Scope config only stores whether search is allowed. */
+export const ASSISTANT_WEB_SEARCH_PROVIDER_SETTING = 'assistant.webSearch.provider';
+export const ASSISTANT_WEB_SEARCH_ENDPOINT_SETTING = 'assistant.webSearch.endpoint';
+/** Encrypted Brave token. Other keyed services do not read this setting. */
 export const ASSISTANT_WEB_SEARCH_API_KEY_SETTING = 'assistant.webSearch.braveApiKey';
+export const ASSISTANT_WEB_SEARCH_KEENABLE_API_KEY_SETTING = 'assistant.webSearch.apiKey.keenable';
+export const ASSISTANT_WEB_SEARCH_DIFFBOT_API_KEY_SETTING = 'assistant.webSearch.apiKey.diffbot';
+export const ASSISTANT_WEB_SEARCH_PARALLEL_API_KEY_SETTING = 'assistant.webSearch.apiKey.parallel';
+export const ASSISTANT_WEB_SEARCH_NIMBLE_API_KEY_SETTING = 'assistant.webSearch.apiKey.nimble';
+export const ASSISTANT_WEB_SEARCH_LINKUP_API_KEY_SETTING = 'assistant.webSearch.apiKey.linkup';
+export const ASSISTANT_WEB_SEARCH_EXA_API_KEY_SETTING = 'assistant.webSearch.apiKey.exa';
+export const ASSISTANT_WEB_SEARCH_TAVILY_API_KEY_SETTING = 'assistant.webSearch.apiKey.tavily';
+export const ASSISTANT_WEB_SEARCH_SERPER_API_KEY_SETTING = 'assistant.webSearch.apiKey.serper';
 
 export const assistantQuotaConfigSchema = z.object({
   enabled: z.boolean().default(true),

@@ -1,0 +1,46 @@
+# Standalone SearXNG, outside the signed WABP release. The bot reaches it by
+# name on the shared gallery network. Nothing is published on the host.
+name: wabp-searxng
+services:
+  searxng:
+    image: ${SEARXNG_IMAGE:?set the exact image digest}
+    pull_policy: never
+    restart: unless-stopped
+    # Same accounting boundary as the assistant subscription sidecar.
+    cgroup_parent: topomare-wabp.slice
+    user: ${SEARXNG_UID:?set the image searxng uid}:${SEARXNG_GID:?set the image searxng gid}
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+      - /var/cache/searxng:size=64m,uid=${SEARXNG_UID:?},gid=${SEARXNG_GID:?},mode=0750
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 768m
+    memswap_limit: 768m
+    cpus: 1.0
+    pids_limit: 256
+    environment:
+      FORCE_OWNERSHIP: "false"
+      SEARXNG_BASE_URL: http://searxng:8080/
+    volumes:
+      - type: bind
+        source: /etc/topomare/wabp/searxng/config
+        target: /etc/searxng
+        read_only: true
+        bind: { create_host_path: false }
+    healthcheck:
+      test: ["CMD", "/usr/local/searxng/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    networks:
+      wabp:
+        aliases: [searxng, wabp-searxng]
+networks:
+  # Magnélson, Postgres, Redis, the console, and the gallery already share this
+  # network. A new one is not available: this host's Docker address pools are exhausted.
+  wabp:
+    external: true
+    name: topomare-wabp-gallery-v1

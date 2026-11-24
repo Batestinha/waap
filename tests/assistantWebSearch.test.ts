@@ -10,8 +10,20 @@ import {
   AssistantWebSearchError,
   braveWebSearch,
   createAssistantWebSearchTool,
+  diffbotWebSearch,
+  exaWebSearch,
+  keenableWebSearch,
+  linkupWebSearch,
+  nimbleWebSearch,
+  parallelWebSearch,
   parseBraveWebResults,
-  searchConfiguredWeb
+  parseSearxngWebResults,
+  searchConfiguredWeb,
+  searxngWebSearch,
+  serperWebSearch,
+  tavilyWebSearch,
+  webSearchServiceOrigin,
+  type FixedWebSearchInput
 } from '../src/platform/nlAssistant/webSearch';
 import { nlAssistantControls } from '../src/plugins/official/nl-assistant/controls';
 
@@ -36,9 +48,59 @@ describe('assistant web search', () => {
     expect(createCoreAssistantTools(coreAssistantWebSearchOptions(enabled)).some((tool) => tool.descriptor.name === ASSISTANT_WEB_SEARCH_TOOL)).toBe(true);
 
     const key = nlAssistantControls.find((control) => control.id === 'plugin.official.nl-assistant.web.apiKey');
+    const provider = nlAssistantControls.find((control) => control.id === 'plugin.official.nl-assistant.web.provider');
+    const endpoint = nlAssistantControls.find((control) => control.id === 'plugin.official.nl-assistant.web.endpoint');
     expect(key?.storage).toEqual({ kind: 'bot-setting', key: 'assistant.webSearch.braveApiKey' });
+    expect(provider?.storage).toEqual({ kind: 'bot-setting', key: 'assistant.webSearch.provider' });
+    expect(provider?.defaultValue).toBe('brave');
+    expect(provider?.schema).toEqual({
+      type: 'enum',
+      enum: [
+        { value: 'brave', label: 'Brave' },
+        { value: 'searxng', label: 'SearXNG' },
+        { value: 'keenable', label: 'Keenable' },
+        { value: 'diffbot', label: 'Diffbot' },
+        { value: 'parallel', label: 'Parallel' },
+        { value: 'nimble', label: 'Nimble' },
+        { value: 'linkup', label: 'Linkup' },
+        { value: 'exa', label: 'Exa' },
+        { value: 'tavily', label: 'Tavily' },
+        { value: 'serper', label: 'Serper' }
+      ]
+    });
+    expect(endpoint?.storage).toEqual({ kind: 'bot-setting', key: 'assistant.webSearch.endpoint' });
+    for (const [id, storageKey, order, service] of [
+      ['keenable', 'assistant.webSearch.apiKey.keenable', 151, 'Keenable'],
+      ['diffbot', 'assistant.webSearch.apiKey.diffbot', 152, 'Diffbot'],
+      ['parallel', 'assistant.webSearch.apiKey.parallel', 153, 'Parallel'],
+      ['nimble', 'assistant.webSearch.apiKey.nimble', 154, 'Nimble'],
+      ['linkup', 'assistant.webSearch.apiKey.linkup', 155, 'Linkup'],
+      ['exa', 'assistant.webSearch.apiKey.exa', 156, 'Exa'],
+      ['tavily', 'assistant.webSearch.apiKey.tavily', 157, 'Tavily'],
+      ['serper', 'assistant.webSearch.apiKey.serper', 158, 'Serper']
+    ] as const) {
+      const control = nlAssistantControls.find((item) => item.id === `plugin.official.nl-assistant.web.apiKey.${id}`);
+      expect(control?.storage).toEqual({ kind: 'bot-setting', key: storageKey });
+      expect(control?.order).toBe(order);
+      expect(control?.plane).toBe('plugin-scope-config');
+      expect(control?.section).toBe('AI Assistant');
+      expect(control?.visibility).toBe('bot_admin');
+      expect(control?.auditAction).toBe('operator_console.bot_setting.update');
+      expect(control?.schema).toEqual({ type: 'secret', min: 1 });
+      expect(control?.sensitivity).toEqual({ sensitive: true, redact: 'configured-state' });
+      expect(control?.ui.widget).toBe('secret');
+      expect(control?.ui.helpText).toContain('The field stays blank');
+      expect(control?.ui.helpText).toContain('A new token replaces the stored one');
+      expect(control?.ui.helpText).toContain(`The token is sent only to ${service}`);
+    }
+    expect(assistantManifest.assistant?.limitations).toContain(
+      'Web search is off until the scope enables it and the bot has the chosen service configured. Keyed services need their own key. SearXNG needs its own address. It returns links and snippets and does not download files.'
+    );
+    expect(() => parseAssistantConfig({ web: { provider: 'keenable' } })).toThrow();
     expect(key?.section).toBe('AI Assistant');
+    expect(provider?.section).toBe('AI Assistant');
     expect(key?.sensitivity).toEqual({ sensitive: true, redact: 'configured-state' });
+    expect(provider?.sensitivity).toEqual({ sensitive: false, redact: 'none' });
     expect(nlAssistantControls.filter((control) => control.storage.kind === 'plugin-scope-config' && control.storage.path.startsWith('web.'))
       .map((control) => control.storage.kind === 'plugin-scope-config' ? control.storage.path : '')).toEqual([
       'web.enabled',
@@ -144,6 +206,380 @@ describe('assistant web search', () => {
       search: async () => { throw new AssistantWebSearchError('rejected'); }
     });
     const result = await tool.run({ appConfig: {} } as AssistantToolContext, { query: 'brush adapter' });
-    expect(result.content).toMatchObject({ status: 'unavailable', note: 'The web search key was rejected.' });
+    expect(result.content).toMatchObject({ status: 'unavailable', note: 'The search service rejected the request.' });
+  });
+
+  it('calls the configured service and keeps the Brave token off every other host', async () => {
+    const fetchFn = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({
+      results: [
+        { title: 'Angled adapter', url: 'https://www.printables.com/model/1', content: '<b>A clip</b> for a brush.' },
+        { title: 'Plain http', url: 'http://example.com/file', content: 'skip' }
+      ]
+    }), { status: 200 }));
+    const hits = await searxngWebSearch({
+      query: 'climbing brush adapter STL',
+      count: 5,
+      origin: 'http://searxng:8080',
+      fetchFn
+    });
+    expect(hits).toEqual([{
+      title: 'Angled adapter',
+      url: 'https://www.printables.com/model/1',
+      snippet: 'A clip for a brush.'
+    }]);
+    const [url, init] = fetchFn.mock.calls[0]!;
+    expect(String(url)).toBe('http://searxng:8080/search?q=climbing+brush+adapter+STL&format=json&categories=general');
+    expect(JSON.stringify(init?.headers)).not.toContain('X-Subscription-Token');
+    expect(parseSearxngWebResults({ results: [] }, 5)).toEqual([]);
+    expect(webSearchServiceOrigin('http://example.com')).toBeUndefined();
+    expect(webSearchServiceOrigin('http://169.254.169.254')).toBeUndefined();
+    expect(webSearchServiceOrigin('https://search.example.com/search')).toBeUndefined();
+    expect(webSearchServiceOrigin('https://search.example.com')?.origin).toBe('https://search.example.com');
+
+    const braveFetch = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ web: { results: [] } }), { status: 200 }));
+    await searchConfiguredWeb({
+      query: 'stl',
+      count: 1,
+      appConfig: {} as never,
+      fetchFn: braveFetch,
+      settings: {
+        getSecret: async () => 'brave-token',
+        get: async (key) => key.endsWith('endpoint') ? { value: 'http://searxng:8080' } : null
+      }
+    });
+    expect(String(braveFetch.mock.calls[0]?.[0])).toContain('https://api.search.brave.com/res/v1/web/search');
+    expect(braveFetch.mock.calls[0]?.[1]).toMatchObject({
+      headers: { 'X-Subscription-Token': 'brave-token' }
+    });
+
+    const blocked = vi.fn<typeof fetch>();
+    await expect(searchConfiguredWeb({
+      query: 'stl',
+      count: 1,
+      appConfig: {} as never,
+      fetchFn: blocked,
+      settings: {
+        getSecret: async () => 'brave-token',
+        get: async (key) => key.endsWith('provider') ? { value: 'searxng' } : { value: 'http://example.com' }
+      }
+    })).rejects.toMatchObject({ code: 'not_configured' });
+    expect(blocked).not.toHaveBeenCalled();
+
+    const secretReads: string[] = [];
+    const searxFetch = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ results: [] }), { status: 200 }));
+    await searchConfiguredWeb({
+      query: 'stl',
+      count: 1,
+      appConfig: {} as never,
+      fetchFn: searxFetch,
+      settings: {
+        get: async (key) => key.endsWith('provider') ? { value: 'searxng' } : { value: 'http://searxng:8080' },
+        getSecret: async (key) => {
+          secretReads.push(key);
+          return 'brave-token';
+        }
+      }
+    });
+    expect(secretReads).toEqual([]);
+    expect(String(searxFetch.mock.calls[0]?.[0])).toBe('http://searxng:8080/search?q=stl&format=json&categories=general');
+    expect(JSON.stringify(searxFetch.mock.calls[0]?.[1])).not.toContain('brave-token');
+    expect(JSON.stringify(searxFetch.mock.calls[0]?.[1])).not.toContain('X-Subscription-Token');
+  });
+
+  it('calls only the fixed URL for each keyed service and drops unsafe result URLs', async () => {
+    const query = 'climbing brush adapter STL';
+    const expected = [{
+      title: 'Angled adapter',
+      url: 'https://www.printables.com/model/1',
+      snippet: 'A clip for a brush.'
+    }];
+    const cases: Array<{
+      provider: string;
+      endpoint: string;
+      token: string;
+      search: (input: FixedWebSearchInput) => Promise<typeof expected>;
+      headers: Record<string, string>;
+      body?: unknown;
+      response: unknown;
+    }> = [
+      {
+        provider: 'keenable',
+        endpoint: 'https://api.keenable.ai/v1/search',
+        token: 'keenable-token',
+        search: keenableWebSearch,
+        headers: { 'X-API-Key': 'keenable-token' },
+        body: { query, max_results: 5 },
+        response: {
+          results: [
+            { title: 'Angled <b>adapter</b>', url: 'https://www.printables.com/model/1', snippet: '  A clip\nfor a brush.  ' },
+            { title: 'Plain http', url: 'http://example.com/file', snippet: 'skip' },
+            { title: 'Signed in', url: 'https://user:secret@example.com/file', snippet: 'skip' }
+          ]
+        }
+      },
+      {
+        provider: 'parallel',
+        endpoint: 'https://api.parallel.ai/v1/search',
+        token: 'parallel-token',
+        search: parallelWebSearch,
+        headers: { 'x-api-key': 'parallel-token' },
+        body: {
+          search_queries: [query],
+          max_chars_total: 2000,
+          advanced_settings: { max_results: 5 }
+        },
+        response: {
+          results: [
+            { title: 'Angled <b>adapter</b>', url: 'https://www.printables.com/model/1', excerpts: ['  A clip', 'for a brush.  '] },
+            { title: 'Plain http', url: 'http://example.com/file', excerpts: ['skip'] },
+            { title: 'Signed in', url: 'https://user:secret@example.com/file', excerpts: ['skip'] }
+          ]
+        }
+      },
+      {
+        provider: 'nimble',
+        endpoint: 'https://sdk.nimbleway.com/v2/search',
+        token: 'nimble-token',
+        search: nimbleWebSearch,
+        headers: { Authorization: 'Bearer nimble-token' },
+        body: { query, max_results: 5, search_depth: 'lite' },
+        response: {
+          results: [
+            { title: 'Angled <b>adapter</b>', url: 'https://www.printables.com/model/1', description: '  A clip\nfor a brush.  ' },
+            { title: 'Plain http', url: 'http://example.com/file', description: 'skip' },
+            { title: 'Signed in', url: 'https://user:secret@example.com/file', description: 'skip' }
+          ]
+        }
+      },
+      {
+        provider: 'linkup',
+        endpoint: 'https://api.linkup.so/v1/search',
+        token: 'linkup-token',
+        search: linkupWebSearch,
+        headers: { Authorization: 'Bearer linkup-token' },
+        body: { q: query, depth: 'fast', outputType: 'searchResults', maxResults: 5 },
+        response: {
+          results: [
+            { type: 'text', name: 'Angled <b>adapter</b>', url: 'https://www.printables.com/model/1', content: '  A clip\nfor a brush.  ' },
+            { type: 'text', name: 'Plain http', url: 'http://example.com/file', content: 'skip' },
+            { type: 'text', name: 'Signed in', url: 'https://user:secret@example.com/file', content: 'skip' },
+            { type: 'image', name: 'Picture', url: 'https://www.printables.com/model/image.png' }
+          ]
+        }
+      },
+      {
+        provider: 'exa',
+        endpoint: 'https://api.exa.ai/search',
+        token: 'exa-token',
+        search: exaWebSearch,
+        headers: { 'x-api-key': 'exa-token' },
+        body: { query, numResults: 5, contents: { highlights: { maxCharacters: 400 } } },
+        response: {
+          results: [
+            { title: 'Angled <b>adapter</b>', url: 'https://www.printables.com/model/1', highlights: ['  A clip', 'for a brush.  '] },
+            { title: 'Plain http', url: 'http://example.com/file', highlights: ['skip'] },
+            { title: 'Signed in', url: 'https://user:secret@example.com/file', highlights: ['skip'] }
+          ]
+        }
+      },
+      {
+        provider: 'tavily',
+        endpoint: 'https://api.tavily.com/search',
+        token: 'tavily-token',
+        search: tavilyWebSearch,
+        headers: { Authorization: 'Bearer tavily-token' },
+        body: { query, search_depth: 'basic', include_answer: false, max_results: 5 },
+        response: {
+          results: [
+            { title: 'Angled <b>adapter</b>', url: 'https://www.printables.com/model/1', content: '  A clip\nfor a brush.  ' },
+            { title: 'Plain http', url: 'http://example.com/file', content: 'skip' },
+            { title: 'Signed in', url: 'https://user:secret@example.com/file', content: 'skip' }
+          ]
+        }
+      },
+      {
+        provider: 'diffbot',
+        endpoint: 'https://llm.diffbot.com/api/v1/web_search',
+        token: 'diffbot-token',
+        search: diffbotWebSearch,
+        headers: { Authorization: 'Bearer diffbot-token' },
+        response: {
+          search_results: [
+            { title: 'Angled <b>adapter</b>', pageUrl: 'https://www.printables.com/model/1', content: '  A clip\nfor a brush.  ' },
+            { title: 'Plain http', pageUrl: 'http://example.com/file', content: 'skip' },
+            { title: 'Signed in', pageUrl: 'https://user:secret@example.com/file', content: 'skip' }
+          ]
+        }
+      },
+      {
+        provider: 'serper',
+        endpoint: 'https://google.serper.dev/search',
+        token: 'serper-token',
+        search: serperWebSearch,
+        headers: { 'X-API-KEY': 'serper-token' },
+        body: { q: query, num: 5 },
+        response: {
+          organic: [
+            { title: 'Angled <b>adapter</b>', link: 'https://www.printables.com/model/1', snippet: '  A clip\nfor a brush.  ' },
+            { title: 'Plain http', link: 'http://example.com/file', snippet: 'skip' },
+            { title: 'Signed in', link: 'https://user:secret@example.com/file', snippet: 'skip' }
+          ]
+        }
+      }
+    ];
+    const foreignTokens = ['brave-token', ...cases.map((item) => item.token)];
+    for (const item of cases) {
+      const fetchFn = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(item.response), { status: 200 }));
+      const hits = await item.search({ query, count: 5, apiKey: item.token, fetchFn });
+      expect(hits, item.provider).toEqual(expected);
+      expect(fetchFn, item.provider).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchFn.mock.calls[0]!;
+      const wire = JSON.stringify({ url: String(url), init });
+      if (item.provider === 'diffbot') {
+        expect(String(url)).toBe('https://llm.diffbot.com/api/v1/web_search?text=climbing+brush+adapter+STL&size=5');
+        expect(init?.method).toBe('GET');
+        expect(init?.body).toBeUndefined();
+      } else {
+        expect(String(url)).toBe(item.endpoint);
+        expect(init?.method).toBe('POST');
+        expect(JSON.parse(String(init?.body))).toEqual(item.body);
+      }
+      expect(String(url).startsWith(item.endpoint)).toBe(true);
+      expect(init).toMatchObject({ redirect: 'error', headers: expect.objectContaining(item.headers) });
+      expect(wire).toContain(item.token);
+      for (const token of foreignTokens) {
+        if (token === item.token) continue;
+        expect(wire, `${item.provider} leaked ${token}`).not.toContain(token);
+      }
+      expect(String(url)).not.toContain(item.token);
+      expect(String(init?.body ?? '')).not.toContain(item.token);
+    }
+  });
+
+  it('reads only the selected service key and does not call another host', async () => {
+    const stored: Record<string, string> = {
+      'assistant.webSearch.braveApiKey': 'brave-token',
+      'assistant.webSearch.apiKey.keenable': 'keenable-token',
+      'assistant.webSearch.apiKey.diffbot': 'diffbot-token',
+      'assistant.webSearch.apiKey.parallel': 'parallel-token',
+      'assistant.webSearch.apiKey.nimble': 'nimble-token',
+      'assistant.webSearch.apiKey.linkup': 'linkup-token',
+      'assistant.webSearch.apiKey.exa': 'exa-token',
+      'assistant.webSearch.apiKey.tavily': 'tavily-token',
+      'assistant.webSearch.apiKey.serper': 'serper-token'
+    };
+    const endpoints: Record<string, string> = {
+      brave: 'https://api.search.brave.com/res/v1/web/search',
+      keenable: 'https://api.keenable.ai/v1/search',
+      diffbot: 'https://llm.diffbot.com/api/v1/web_search',
+      parallel: 'https://api.parallel.ai/v1/search',
+      nimble: 'https://sdk.nimbleway.com/v2/search',
+      linkup: 'https://api.linkup.so/v1/search',
+      exa: 'https://api.exa.ai/search',
+      tavily: 'https://api.tavily.com/search',
+      serper: 'https://google.serper.dev/search'
+    };
+    const settingsFor = (provider: string | undefined) => {
+      const reads: string[] = [];
+      return {
+        reads,
+        settings: {
+          get: async (key: string) => {
+            if (key.endsWith('provider')) return provider ? { value: provider } : null;
+            if (key.endsWith('endpoint')) return { value: 'http://searxng:8080' };
+            return null;
+          },
+          getSecret: async (key: string) => {
+            reads.push(key);
+            return stored[key];
+          }
+        }
+      };
+    };
+    for (const [provider, endpoint] of Object.entries(endpoints)) {
+      const fetchFn = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ results: [], web: { results: [] }, search_results: [], organic: [] }), { status: 200 }));
+      const { reads, settings } = settingsFor(provider);
+      await searchConfiguredWeb({
+        query: 'stl',
+        count: 1,
+        appConfig: { marker: provider } as never,
+        fetchFn,
+        settings
+      });
+      expect(reads, provider).toEqual([storedKey(provider)]);
+      expect(fetchFn, provider).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchFn.mock.calls[0]!;
+      expect(String(url).startsWith(endpoint), provider).toBe(true);
+      const wire = JSON.stringify({ url: String(url), init });
+      expect(wire, provider).toContain(stored[storedKey(provider)]);
+      for (const [key, token] of Object.entries(stored)) {
+        if (key === storedKey(provider)) continue;
+        expect(wire, `${provider} sent ${key}`).not.toContain(token);
+      }
+      if (provider !== 'brave') expect(String(url)).not.toContain('api.search.brave.com');
+      expect(String(url)).not.toContain('searxng');
+    }
+
+    for (const provider of Object.keys(endpoints)) {
+      if (provider === 'brave') continue;
+      const fetchFn = vi.fn<typeof fetch>();
+      await expect(searchConfiguredWeb({
+        query: 'stl',
+        count: 1,
+        appConfig: {} as never,
+        fetchFn,
+        settings: {
+          get: async (key) => key.endsWith('provider') ? { value: provider } : { value: 'http://searxng:8080' },
+          getSecret: async (key) => key === 'assistant.webSearch.braveApiKey' ? 'brave-token' : undefined
+        }
+      })).rejects.toMatchObject({ code: 'not_configured' });
+      expect(fetchFn, provider).not.toHaveBeenCalled();
+    }
+
+    const unknownFetch = vi.fn<typeof fetch>();
+    const unknownReads: string[] = [];
+    await expect(searchConfiguredWeb({
+      query: 'stl',
+      count: 1,
+      appConfig: {} as never,
+      fetchFn: unknownFetch,
+      settings: {
+        get: async () => ({ value: 'bing' }),
+        getSecret: async (key) => {
+          unknownReads.push(key);
+          return 'brave-token';
+        }
+      }
+    })).rejects.toMatchObject({ code: 'not_configured' });
+    expect(unknownFetch).not.toHaveBeenCalled();
+    expect(unknownReads).toEqual([]);
+  });
+
+  it('surfaces a 401 or 403 from the tool as a rejected search', async () => {
+    for (const status of [401, 403]) {
+      const fetchFn = vi.fn<typeof fetch>(async () => new Response('secret-body', { status }));
+      const tool = createAssistantWebSearchTool({
+        maxResults: 1,
+        maxSearchesPerRun: 1,
+        search: (input) => tavilyWebSearch({
+          query: input.query,
+          count: input.count,
+          apiKey: 'tavily-token',
+          ...(input.signal ? { signal: input.signal } : {}),
+          fetchFn
+        })
+      });
+      const result = await tool.run({ appConfig: {} } as AssistantToolContext, { query: 'brush adapter' });
+      expect(result.content).toMatchObject({
+        status: 'unavailable',
+        note: 'The search service rejected the request.'
+      });
+      expect(JSON.stringify(result.content)).not.toContain('tavily-token');
+      expect(JSON.stringify(result.content)).not.toContain('secret-body');
+    }
   });
 });
+
+function storedKey(provider: string): string {
+  return provider === 'brave' ? 'assistant.webSearch.braveApiKey' : `assistant.webSearch.apiKey.${provider}`;
+}

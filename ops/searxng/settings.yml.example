@@ -1,0 +1,20 @@
+# Copy to /etc/topomare/wabp/searxng/config/settings.yml and replace secret_key.
+# That file stays on the host. Do not commit a real key.
+use_default_settings: true
+
+general:
+  instance_name: "WABP search"
+  enable_metrics: false
+
+server:
+  base_url: "http://searxng:8080/"
+  secret_key: "replace-with-a-random-key"
+  limiter: false
+  public_instance: false
+  image_proxy: false
+
+search:
+  safe_search: 0
+  formats:
+    - html
+    - json

@@ -4,7 +4,19 @@ import type { ControlDescriptor, ControlSchemaMetadata, ControlUiHint } from '..
 import {
   ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGES,
   ASSISTANT_MODEL_PROVIDERS,
-  ASSISTANT_WEB_SEARCH_API_KEY_SETTING
+  ASSISTANT_WEB_SEARCH_API_KEY_SETTING,
+  ASSISTANT_WEB_SEARCH_DIFFBOT_API_KEY_SETTING,
+  ASSISTANT_WEB_SEARCH_ENDPOINT_SETTING,
+  ASSISTANT_WEB_SEARCH_EXA_API_KEY_SETTING,
+  ASSISTANT_WEB_SEARCH_KEENABLE_API_KEY_SETTING,
+  ASSISTANT_WEB_SEARCH_LINKUP_API_KEY_SETTING,
+  ASSISTANT_WEB_SEARCH_NIMBLE_API_KEY_SETTING,
+  ASSISTANT_WEB_SEARCH_PARALLEL_API_KEY_SETTING,
+  ASSISTANT_WEB_SEARCH_PROVIDER_SETTING,
+  ASSISTANT_WEB_SEARCH_PROVIDERS,
+  ASSISTANT_WEB_SEARCH_SERPER_API_KEY_SETTING,
+  ASSISTANT_WEB_SEARCH_TAVILY_API_KEY_SETTING,
+  type AssistantWebSearchProvider
 } from '../../../platform/nlAssistant';
 
 function optionValues(values: readonly string[]) {
@@ -42,6 +54,66 @@ function control(
     relatedActionIds: []
   });
 }
+
+function assistantBotSetting(input: {
+  id: string;
+  key: string;
+  label: string;
+  description: string;
+  order: number;
+  schema: ControlSchemaMetadata;
+  ui: ControlUiHint;
+  defaultValue?: unknown;
+  sensitive?: boolean;
+}): ControlDescriptor {
+  return defineControl({
+    id: input.id,
+    label: input.label,
+    description: input.description,
+    plane: 'plugin-scope-config',
+    domain: 'official-plugin-settings',
+    section: 'AI Assistant',
+    order: input.order,
+    visibility: 'bot_admin',
+    configurable: true,
+    storage: { kind: 'bot-setting', key: input.key },
+    schema: input.schema,
+    ui: input.ui,
+    ...(input.defaultValue !== undefined ? { defaultValue: input.defaultValue } : {}),
+    restartRequirement: 'NO_RESTART',
+    dangerous: false,
+    sensitivity: input.sensitive
+      ? { sensitive: true, redact: 'configured-state' }
+      : { sensitive: false, redact: 'none' },
+    auditAction: 'operator_console.bot_setting.update',
+    relatedCommandIds: ['/assistant config'],
+    relatedActionIds: []
+  });
+}
+
+const webSearchServiceLabels = {
+  brave: 'Brave',
+  searxng: 'SearXNG',
+  keenable: 'Keenable',
+  diffbot: 'Diffbot',
+  parallel: 'Parallel',
+  nimble: 'Nimble',
+  linkup: 'Linkup',
+  exa: 'Exa',
+  tavily: 'Tavily',
+  serper: 'Serper'
+} as const satisfies Record<AssistantWebSearchProvider, string>;
+
+const webSearchKeyControls: Array<{ provider: string; label: string; key: string; order: number; service: string }> = [
+  { provider: 'keenable', label: 'Keenable search key', key: ASSISTANT_WEB_SEARCH_KEENABLE_API_KEY_SETTING, order: 151, service: 'Keenable' },
+  { provider: 'diffbot', label: 'Diffbot search key', key: ASSISTANT_WEB_SEARCH_DIFFBOT_API_KEY_SETTING, order: 152, service: 'Diffbot' },
+  { provider: 'parallel', label: 'Parallel search key', key: ASSISTANT_WEB_SEARCH_PARALLEL_API_KEY_SETTING, order: 153, service: 'Parallel' },
+  { provider: 'nimble', label: 'Nimble search key', key: ASSISTANT_WEB_SEARCH_NIMBLE_API_KEY_SETTING, order: 154, service: 'Nimble' },
+  { provider: 'linkup', label: 'Linkup search key', key: ASSISTANT_WEB_SEARCH_LINKUP_API_KEY_SETTING, order: 155, service: 'Linkup' },
+  { provider: 'exa', label: 'Exa search key', key: ASSISTANT_WEB_SEARCH_EXA_API_KEY_SETTING, order: 156, service: 'Exa' },
+  { provider: 'tavily', label: 'Tavily search key', key: ASSISTANT_WEB_SEARCH_TAVILY_API_KEY_SETTING, order: 157, service: 'Tavily' },
+  { provider: 'serper', label: 'Serper search key', key: ASSISTANT_WEB_SEARCH_SERPER_API_KEY_SETTING, order: 158, service: 'Serper' }
+];
 
 const assistantMessageTemplateVariables = [
   { token: 'senderDisplayName', label: 'Sender display name', sampleValue: 'Diogo' }
@@ -103,29 +175,55 @@ export const nlAssistantControls: ControlDescriptor[] = [
   control('web.enabled', 'Web search', 'Let the assistant look up current public pages when the chat does not already contain the answer. Results are titles, links, and snippets. Off by default.', 145, { type: 'boolean' }, { widget: 'toggle' }),
   control('web.maxResults', 'Web search results', 'Maximum public pages returned by one search.', 146, { type: 'number', unit: 'items', min: 1, max: 8 }, { widget: 'number' }),
   control('web.maxSearchesPerRun', 'Web searches per reply', 'Maximum searches the assistant may run while answering one message.', 147, { type: 'number', unit: 'items', min: 1, max: 4 }, { widget: 'number' }),
-  defineControl({
-    id: 'plugin.official.nl-assistant.web.apiKey',
-    label: 'Web search key',
-    description: 'Brave Search API token used when a scope allows web search. Stored encrypted for the whole bot, not in the group settings. The field stays blank; enter a new token to replace the stored one.',
-    plane: 'plugin-scope-config',
-    domain: 'official-plugin-settings',
-    section: 'AI Assistant',
+  assistantBotSetting({
+    id: 'plugin.official.nl-assistant.web.provider',
+    key: ASSISTANT_WEB_SEARCH_PROVIDER_SETTING,
+    label: 'Web search service',
+    description: 'Which search service the bot calls for every scope that allows web search. Each keyed service uses its own key. SearXNG uses the search address and no key.',
     order: 148,
-    visibility: 'bot_admin',
-    configurable: true,
-    storage: { kind: 'bot-setting', key: ASSISTANT_WEB_SEARCH_API_KEY_SETTING },
+    schema: { type: 'enum', enum: ASSISTANT_WEB_SEARCH_PROVIDERS.map((value) => ({ value, label: webSearchServiceLabels[value] })) },
+    ui: { widget: 'select', helpText: 'Applies to the whole bot. Brave is the default when this is unset.' },
+    defaultValue: ASSISTANT_WEB_SEARCH_PROVIDERS[0]
+  }),
+  assistantBotSetting({
+    id: 'plugin.official.nl-assistant.web.endpoint',
+    key: ASSISTANT_WEB_SEARCH_ENDPOINT_SETTING,
+    label: 'SearXNG address',
+    description: 'Origin of a SearXNG instance, used only when the search service is SearXNG. The bot requests /search on that origin. A public address must be HTTPS. HTTP is accepted only for a loopback, private, or single-name host.',
+    order: 149,
+    schema: { type: 'string', min: 1, max: 200 },
+    ui: {
+      widget: 'text',
+      placeholder: 'http://searxng:8080',
+      helpText: 'Example: https://search.example.com or http://searxng:8080. Stored for the whole bot. Clear the field to remove it.'
+    }
+  }),
+  assistantBotSetting({
+    id: 'plugin.official.nl-assistant.web.apiKey',
+    key: ASSISTANT_WEB_SEARCH_API_KEY_SETTING,
+    label: 'Web search key',
+    description: 'Token for a search service that requires one. Brave uses it. SearXNG does not. Stored encrypted for the whole bot, not in the group settings. The field stays blank; enter a new token to replace the stored one.',
+    order: 150,
     schema: { type: 'secret', min: 1 },
     ui: {
       widget: 'secret',
-      helpText: 'Brave Search API token. Stored encrypted for the whole bot. Leave the field blank to keep the current token.'
+      helpText: 'Required for Brave. Leave the field blank to keep the current token.'
     },
-    restartRequirement: 'NO_RESTART',
-    dangerous: false,
-    sensitivity: { sensitive: true, redact: 'configured-state' },
-    auditAction: 'operator_console.bot_setting.update',
-    relatedCommandIds: ['/assistant config'],
-    relatedActionIds: []
+    sensitive: true
   }),
+  ...webSearchKeyControls.map((item) => assistantBotSetting({
+    id: `plugin.official.nl-assistant.web.apiKey.${item.provider}`,
+    key: item.key,
+    label: item.label,
+    description: `${item.service} API token. Stored encrypted for the whole bot, not in the group settings. The field stays blank; enter a new token to replace the stored one. The token is sent only to ${item.service}.`,
+    order: item.order,
+    schema: { type: 'secret', min: 1 },
+    ui: {
+      widget: 'secret',
+      helpText: `The field stays blank. A new token replaces the stored one. The token is sent only to ${item.service}.`
+    },
+    sensitive: true
+  })),
   control('quota.enabled', 'Quota enabled', 'Enable assistant quota enforcement and usage metering for external model providers.', 160, { type: 'boolean' }, { widget: 'toggle' }),
   control('quota.mode', 'Quota mode', 'Choose whether external-provider quota breaches block requests or only write audit records.', 170, { type: 'enum', enum: optionValues(['enforce', 'audit']) }, { widget: 'segmented' }),
   control('quota.accountDailyLimit', 'Account daily limit', 'Daily external-provider assistant requests per account.', 180, { type: 'number', unit: 'items', min: 0, max: 1000000 }, { widget: 'number' }),
