@@ -172,6 +172,10 @@ export interface PluginRuntimeContext {
   privateTextReceipt?: ((scopeId: string, key: string) => Promise<'MISSING' | 'PENDING' | 'RETRYING' | 'SENT' | 'FAILED'>) | undefined;
   newcomerGuideFor?: import('../../../../packages/plugin-sdk/src/newcomer-guide').PluginNewcomerGuideFor | undefined;
   currentMemberIdentityIdsForScope?(scopeId: string): Promise<string[]>;
+  /** One enrolled group. Archived sticker offers use this and do not list every group. */
+  archivedCoveredGroup?(scopeId: string, groupWid: string): Promise<PluginCoveredGroup | undefined>;
+  /** Recorded membership for one identity. Archived sticker offers do not ask WhatsApp. */
+  recordedScopeMember?(scopeId: string, identityId: string): Promise<boolean>;
   getGroupInviteCode?(groupWid: string): Promise<string | null>;
   exportChatArchive?(input: PluginChatArchiveExportInput): Promise<ChatArchiveExportDocument>;
   exportChatArchiveSet?(input: PluginChatArchiveExportInput): Promise<ChatArchiveExportDocumentSet>;

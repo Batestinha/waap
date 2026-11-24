@@ -16,7 +16,7 @@ import { backfillLegacySensitiveMessages, SensitiveMessageSuppressionService } f
 import { chatArchiveWebConfigFromAppConfig } from '../../platform/chatArchive/chatArchiveWebConfig';
 import { ChatArchiveWebService } from '../../platform/chatArchive/chatArchiveWebService';
 import { decideArchivedSticker, type ArchivedStickerHost } from '../../platform/chatArchive/archivedStickerSend';
-import { recordedScopeMemberIds } from '../../platform/chatArchive/recordedScopeMembers';
+import { recordedScopeMember, recordedScopeMemberIds } from '../../platform/chatArchive/recordedScopeMembers';
 import { createChatArchiveWebTokenVerifier, CHAT_ARCHIVE_WEB_AUDIENCE } from '../../platform/chatArchive/chatArchiveWebHttp';
 import { backfillChatArchiveScopeHistory } from '../../platform/chatArchive/chatArchiveScopeHistory';
 import { TopomareBrowserRegistrationService } from '../../platform/integrations/topomareBrowserRegistration/service';
@@ -1305,6 +1305,19 @@ async function main(): Promise<void> {
     coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
     currentMemberIdentityIdsForScope: (scopeId) =>
       freshScopeMembers(scopeId),
+    archivedCoveredGroup: async (scopeId, groupWid) => {
+      const group = (await pluginScopeResolver.resolveGroupScopes(groupWid)).find((scope) => scope.scopeId === scopeId);
+      if (!group) return undefined;
+      return {
+        scopeId: group.scopeId,
+        groupId: group.groupId,
+        groupWid: group.groupWid,
+        ...(group.groupDisplayName ? { groupDisplayName: group.groupDisplayName } : {}),
+        managementMode: group.managementMode
+      };
+    },
+    recordedScopeMember: (scopeId, identityId) =>
+      recordedScopeMember(prisma, config.RUNTIME_BINDING_ID, scopeId, identityId),
     memberStandings,
     newcomerGuideFor,
     privateTextReceipt: pluginId => pluginTextReceipt(prisma, config.RUNTIME_BINDING_ID, pluginId),

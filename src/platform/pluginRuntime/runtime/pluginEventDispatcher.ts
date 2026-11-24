@@ -194,6 +194,8 @@ export interface PluginEventDispatcherDeps {
   /** Lists who holds one of a plugin's own declared permissions in a scope where it is enabled. */
   permissionHoldersFor?: ((pluginId: string, declaredPermissions: readonly string[]) => import('../../../../packages/plugin-sdk/src/permission-holders').PluginPermissionHoldersForScope) | undefined;
   currentMemberIdentityIdsForScope?: NonNullable<PluginRuntimeContext['currentMemberIdentityIdsForScope']> | undefined;
+  archivedCoveredGroup?: NonNullable<PluginRuntimeContext['archivedCoveredGroup']> | undefined;
+  recordedScopeMember?: NonNullable<PluginRuntimeContext['recordedScopeMember']> | undefined;
   getGroupInviteCode?: NonNullable<PluginRuntimeContext['getGroupInviteCode']> | undefined;
   exportChatArchive?: ((input: PluginChatArchiveExportInput) => Promise<ChatArchiveExportDocument>) | undefined;
   exportChatArchiveSet?: ((input: PluginChatArchiveExportInput) => Promise<ChatArchiveExportDocumentSet>) | undefined;
@@ -1126,6 +1128,8 @@ export class PluginEventDispatcher {
       ...(this.deps.currentMemberIdentityIdsForScope
         ? { currentMemberIdentityIdsForScope: this.deps.currentMemberIdentityIdsForScope }
         : {}),
+      ...(this.deps.archivedCoveredGroup ? { archivedCoveredGroup: this.deps.archivedCoveredGroup } : {}),
+      ...(this.deps.recordedScopeMember ? { recordedScopeMember: this.deps.recordedScopeMember } : {}),
       ...(this.deps.memberStandings
         ? { memberStandingsForScope: pluginMemberStandingsReader({
           enabledFor: scopeId => this.deps.pluginManager.isEnabled(pluginId, scopeId),
