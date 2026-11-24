@@ -599,12 +599,11 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     if (hostedControls && message.type === 'send-sticker-pack-result' && typeof message.messageId === 'string') {
       const button = packSendButton(message.messageId);
       const pack = button instanceof HTMLButtonElement ? button.closest('details.sticker-pack') : null;
-      if (message.result === 'sent' || message.result === 'already-sent') {
-        if (pack instanceof HTMLDetailsElement) {
-          pack.open = false;
-          pack.classList.remove('sticker-pack-sheet-open');
-        }
-      } else if (button instanceof HTMLButtonElement) restorePackSend(button);
+      if (button instanceof HTMLButtonElement) restorePackSend(button);
+      if ((message.result === 'sent' || message.result === 'already-sent') && pack instanceof HTMLDetailsElement) {
+        pack.open = false;
+        pack.classList.remove('sticker-pack-sheet-open');
+      }
       return;
     }
     if (hostedControls && message.type === 'append-live') { appendLive(message); return; }
