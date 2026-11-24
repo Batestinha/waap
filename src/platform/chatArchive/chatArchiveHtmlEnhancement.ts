@@ -67,6 +67,35 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     window.parent.postMessage({ channel: 'topomare.archive', version: 1, type: 'sticker-sheet',
       open: document.querySelector('details.sticker-pack.sticker-pack-sheet-open') instanceof HTMLDetailsElement }, '*');
   };
+  const packSendButton = (messageId) => {
+    for (const candidate of document.querySelectorAll('.sticker-pack-send')) {
+      if (candidate instanceof HTMLButtonElement && candidate.dataset.archiveMessageId === messageId) return candidate;
+    }
+    return undefined;
+  };
+  const restorePackSend = (button) => {
+    button.disabled = false;
+    button.removeAttribute('aria-busy');
+    button.classList.remove('is-sending');
+    delete button.dataset.archiveSending;
+    const pack = button.closest('details.sticker-pack');
+    const count = pack ? pack.querySelectorAll('.sticker-choice[aria-pressed="true"]').length : 0;
+    const selected = button.dataset.archiveSelectedLabel;
+    const whole = button.dataset.archivePackLabel;
+    button.textContent = count > 0 && selected ? selected : (whole || '');
+  };
+  const markPackSending = (button) => {
+    button.dataset.archiveSending = 'true';
+    button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+    button.classList.add('is-sending');
+    const spin = document.createElement('span');
+    spin.className = 'sticker-pack-send-spin';
+    spin.setAttribute('aria-hidden', 'true');
+    const label = document.createElement('span');
+    label.textContent = root.lang === 'pt-PT' ? 'A enviar…' : 'Sending…';
+    button.replaceChildren(spin, label);
+  };
   document.addEventListener('toggle', event => {
     const details = event.target;
     if (!(details instanceof HTMLDetailsElement)) return;
@@ -341,10 +370,11 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
       const choice = target && target.closest('.sticker-choice');
       if (choice instanceof HTMLButtonElement) {
         event.preventDefault();
-        const pressed = choice.getAttribute('aria-pressed') === 'true';
-        choice.setAttribute('aria-pressed', pressed ? 'false' : 'true');
         const pack = choice.closest('details.sticker-pack');
         const button = pack && pack.querySelector('.sticker-pack-send');
+        if (button instanceof HTMLButtonElement && button.dataset.archiveSending === 'true') return;
+        const pressed = choice.getAttribute('aria-pressed') === 'true';
+        choice.setAttribute('aria-pressed', pressed ? 'false' : 'true');
         if (button instanceof HTMLButtonElement) {
           const count = pack.querySelectorAll('.sticker-choice[aria-pressed="true"]').length;
           const selected = button.dataset.archiveSelectedLabel;
@@ -376,6 +406,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
           type: 'download-media', mediaId: control.dataset.archiveMediaId }, '*');
       }
       if (action === 'send-sticker-pack' && control.dataset.archiveMessageId) {
+        if (control.dataset.archiveSending === 'true') return;
         const pack = control.closest('details.sticker-pack');
         const seen = new Set();
         const mediaIds = [];
@@ -385,6 +416,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
             if (id && !seen.has(id)) { seen.add(id); mediaIds.push(id); }
           }
         }
+        markPackSending(control);
         window.parent.postMessage({ channel: 'topomare.archive', version: 1,
           type: 'send-sticker-pack', messageId: control.dataset.archiveMessageId,
           ...(mediaIds.length ? { mediaIds } : {}) }, '*');
@@ -562,6 +594,17 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
       render();
       watchImages();
       postPackSheet();
+      return;
+    }
+    if (hostedControls && message.type === 'send-sticker-pack-result' && typeof message.messageId === 'string') {
+      const button = packSendButton(message.messageId);
+      const pack = button instanceof HTMLButtonElement ? button.closest('details.sticker-pack') : null;
+      if (message.result === 'sent' || message.result === 'already-sent') {
+        if (pack instanceof HTMLDetailsElement) {
+          pack.open = false;
+          pack.classList.remove('sticker-pack-sheet-open');
+        }
+      } else if (button instanceof HTMLButtonElement) restorePackSend(button);
       return;
     }
     if (hostedControls && message.type === 'append-live') { appendLive(message); return; }
