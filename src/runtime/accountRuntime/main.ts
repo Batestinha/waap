@@ -1276,6 +1276,12 @@ async function main(): Promise<void> {
     services: pluginServiceRegistry,
     botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
     getGroupParticipants: (groupWid) => transport.getGroupParticipants(groupWid),
+    getGroupMembershipRequests: (groupWid) => {
+      if (!transport.getGroupMembershipRequests) {
+        throw new Error('Join requests are unavailable.');
+      }
+      return transport.getGroupMembershipRequests(groupWid);
+    },
     getUserProfileNames: (wids) => transport.getUserProfileNames(wids),
     getAuthoritativeGroupParticipantSnapshot: (groupWid) => {
       if (!transport.getGroupParticipantSnapshot) {

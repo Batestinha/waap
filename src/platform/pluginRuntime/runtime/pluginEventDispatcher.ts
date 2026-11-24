@@ -153,6 +153,7 @@ export interface PluginEventDispatcherDeps {
   services?: PluginServiceRegistryProvider | undefined;
   botCapabilitiesFor?: ((groupWid: string) => Promise<GroupCapabilities | undefined>) | undefined;
   getGroupParticipants?: NonNullable<PluginRuntimeContext['getGroupParticipants']> | undefined;
+  getGroupMembershipRequests?: NonNullable<PluginRuntimeContext['getGroupMembershipRequests']> | undefined;
   getUserProfileNames?: NonNullable<PluginRuntimeContext['getUserProfileNames']> | undefined;
   getAuthoritativeGroupParticipantSnapshot?: NonNullable<
     PluginRuntimeContext['getAuthoritativeGroupParticipantSnapshot']
@@ -1089,6 +1090,7 @@ export class PluginEventDispatcher {
       },
       ...(this.deps.botCapabilitiesFor ? { botCapabilitiesFor: this.deps.botCapabilitiesFor } : {}),
       ...(this.deps.getGroupParticipants ? { getGroupParticipants: this.deps.getGroupParticipants } : {}),
+      ...(this.deps.getGroupMembershipRequests ? { getGroupMembershipRequests: this.deps.getGroupMembershipRequests } : {}),
       ...(this.deps.getUserProfileNames ? { getUserProfileNames: this.deps.getUserProfileNames } : {}),
       ...(this.deps.getAuthoritativeGroupParticipantSnapshot
         ? { getAuthoritativeGroupParticipantSnapshot: this.deps.getAuthoritativeGroupParticipantSnapshot }
