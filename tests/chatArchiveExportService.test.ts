@@ -775,13 +775,16 @@ describe('ChatArchiveExportService', () => {
         message('notes', { messageType: 'document', hasMedia: true, media: [notes] })
       ]
     })).buffer.toString('utf8');
+    expect(html).toContain('data-archive-message-type="image"');
+    expect(html).toContain('data-archive-message-type="sticker"');
     expect(html).toContain('data-archive-badge="image"');
     expect(html).toContain('data-archive-badge="video"');
     expect(html).toContain('data-archive-badge="document-image"');
     expect(html).toContain('data-archive-badge="document-video"');
-    expect(html).toContain('width: 160px');
-    expect(html).toContain('.archive-sticker img { width: 128px; }');
-    expect(html).toContain('.archive-visual img, .archive-visual video { display: block; width: auto; height: auto; max-width: 100%; max-height: 360px; background: transparent;');
+    expect(html).toContain('.archive-sticker img { display: block; width: 120px; height: auto; max-width: 100%; background: transparent; }');
+    expect(html).not.toContain('width: 160px');
+    expect(html).not.toContain('.archive-sticker img { width: 128px; }');
+    expect(html).toContain('.archive-visual img, .archive-visual video { display: block; width: auto; height: auto; max-width: 100%; max-height: 200px; background: transparent;');
     expect(html).not.toContain('aspect-ratio: 16 / 10');
     expect(html).not.toContain('media-grid-preview');
     const stickerAt = html.indexOf('class="archive-sticker"');

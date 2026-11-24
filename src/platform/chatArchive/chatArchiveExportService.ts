@@ -1466,7 +1466,7 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     * { box-sizing: border-box; }
     body { font-family: "Segoe UI", "Liberation Sans", Arial, sans-serif; margin: 0; color: var(--text); background: var(--app); }
     main { max-width: 1000px; min-height: 100vh; margin: 0 auto; padding: 0 24px 32px; background-color: var(--chat); background-image: radial-gradient(circle at 18px 18px, rgba(161,184,171,.045) 1.2px, transparent 1.4px), radial-gradient(circle at 4px 42px, rgba(161,184,171,.03) 1px, transparent 1.3px); background-size: 52px 52px, 64px 64px; }
-    html[data-archive-embedded="true"] main { max-width: none; }
+    html[data-archive-embedded="true"] main { max-width: none; padding: 8px; }
     body { font-family: Inter, system-ui, sans-serif; }
     header { position: static; margin: 0 -24px 20px; padding: 18px 24px; background: #1c2e25; border-bottom: 1px solid var(--line); }
     h1 { font-size: 22px; margin: 0 0 6px; }
@@ -1476,12 +1476,12 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .part-meta { margin-top: 10px; padding: 9px 11px; color: #c5d9d0; background: #16231e; border: 1px solid var(--line); border-radius: 7px; }
     .part-navigation { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 18px; margin-top: 6px; }
     .day { width: fit-content; margin: 24px auto 12px; padding: 6px 12px; color: #c5d9d0; background: #1c2e25; border-radius: 8px; font-size: 12px; box-shadow: 0 1px 1px rgba(0,0,0,.2); }
-    .message-row { display: flex; align-items: flex-end; gap: 7px; margin: 3px 0; }
+    .message-row { display: flex; align-items: flex-end; gap: 7px; margin: 4px 0; }
     .message-row.outgoing { justify-content: flex-end; }
-    .message-row.system { justify-content: center; margin: 10px 0; }
-    .message { position: relative; width: fit-content; max-width: min(72%, 680px); background: var(--incoming); border-radius: 8px; padding: 7px 9px 6px; box-shadow: 0 1px 1px rgba(0,0,0,.22); }
+    .message-row.system { justify-content: center; margin: 8px 0; }
+    .message { position: relative; width: fit-content; max-width: min(100%, 340px); background: var(--incoming); border-radius: 8px; padding: 6px; box-shadow: 0 1px 1px rgba(0,0,0,.22); }
     .outgoing .message { background: var(--outgoing); }
-    .system .message { max-width: min(78%, 720px); background: #1c2e25; border: 1px solid var(--line); }
+    .system .message { max-width: min(100%, 340px); background: #1c2e25; border: 1px solid var(--line); }
     .avatar { width: 28px; height: 28px; flex: 0 0 28px; border-radius: 50%; object-fit: cover; background: #294737; }
     .avatar-image { background-position: center; background-repeat: no-repeat; background-size: cover; }
     .avatar-fallback { display: grid; place-items: center; color: #c5d9d0; font-size: 12px; font-weight: 700; }
@@ -1489,7 +1489,7 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .message-menu-button { display:none; position:absolute; top:2px; right:2px; width:24px; height:24px; padding:0; border:0; border-radius:5px; color:var(--muted); background:var(--incoming); font:20px system-ui; cursor:pointer; opacity:0; }
     .archive-hosted-controls .message-menu-button { display:block; }
     .message:hover .message-menu-button,.message-menu-button:focus-visible { opacity:1; }
-    .archive-hosted-controls .message { padding-right:29px; }
+    .archive-hosted-controls .message { padding: 6px; }
     @media(hover:none) { .message-menu-button { opacity:1; } }
     .message-head { display: flex; gap: 10px; align-items: baseline; color: var(--muted); font-size: 11px; margin-bottom: 3px; }
     .author { color: #87d7b4; font-weight: 600; }
@@ -1520,32 +1520,32 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .sticker-grid figure { width: 96px; margin: 0; }
     .sticker-grid img { width: 96px; height: 96px; object-fit: contain; background: transparent; }
     .sticker-badge { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; }
-    .sticker-pack { display: block; width: min(100%, 336px); margin: 2px 0 0; padding: 6px 8px 0; border-radius: 8px; background: #005c4b; color: #e9edef; overflow: hidden; }
-    .sticker-pack > summary { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; column-gap: 8px; row-gap: 2px; align-items: center; list-style: none; cursor: pointer; }
+    .sticker-pack { display: block; width: max-content; max-width: 100%; margin: 0; padding: 0; border-radius: 8px; background: transparent; color: inherit; overflow: hidden; }
+    .sticker-pack > summary { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; column-gap: 8px; row-gap: 2px; align-items: center; list-style: none; cursor: pointer; }
     .sticker-pack > summary::-webkit-details-marker { display: none; }
     .sticker-pack > summary::marker { content: ""; }
     .sticker-pack-summary > .sticker-pack-collage { grid-column: 1; grid-row: 1 / span 2; }
     .sticker-pack-summary > .sticker-pack-name { grid-column: 2; grid-row: 1; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
-    .sticker-pack-summary > .sticker-pack-count { grid-column: 2; grid-row: 2; color: #d1d7db; font-size: 13px; }
-    .sticker-pack-summary > .sticker-pack-time { grid-column: 3; grid-row: 2; align-self: end; color: #d1d7db; font-size: 11px; }
-    .sticker-pack-collage { display: grid; grid-template-columns: 1fr 1fr; width: 72px; height: 72px; gap: 2px; }
+    .sticker-pack-summary > .sticker-pack-count { grid-column: 2; grid-row: 2; color: var(--muted); font-size: 13px; }
+    .sticker-pack-summary > .sticker-pack-time { grid-column: 3; grid-row: 2; align-self: end; color: var(--muted); font-size: 11px; }
+    .sticker-pack-collage { display: grid; grid-template-columns: 1fr 1fr; width: 64px; height: 64px; gap: 2px; }
     .sticker-pack-collage img, .sticker-pack-collage video, .sticker-choice img, .sticker-choice video, .sticker-pack-cell img, .sticker-pack-cell video { width: 100%; height: 100%; object-fit: contain; background: transparent; pointer-events: none; }
-    .sticker-pack-view { grid-column: 1 / -1; display: block; margin: 8px -8px 0; padding: 9px 10px; text-align: center; color: #8cf0c8; background: rgba(0, 0, 0, .18); font-weight: 600; }
+    .sticker-pack-view { grid-column: 1 / -1; display: block; margin: 8px 0 0; padding: 8px 10px; text-align: center; color: var(--accent); background: rgba(231, 240, 235, .08); border-radius: 6px; font-weight: 600; }
     details.sticker-pack:not([open]) > :not(summary) { display: none; }
     .sticker-pack-sheet { display: flex; flex-direction: column; gap: 12px; padding: 4px 0 10px; }
     .sticker-pack-sheet-bar { display: flex; align-items: flex-start; gap: 8px; }
     .sticker-pack-sheet-title { min-width: 0; }
     .sticker-pack-sheet .sticker-pack-name { font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
-    .sticker-pack-by { margin-top: 2px; color: #d1d7db; font-size: 13px; }
-    .sticker-pack-close { flex: 0 0 auto; width: 36px; height: 36px; border: 0; border-radius: 50%; background: transparent; color: #e9edef; font-size: 22px; line-height: 1; cursor: pointer; }
+    .sticker-pack-by { margin-top: 2px; color: var(--muted); font-size: 13px; }
+    .sticker-pack-close { flex: 0 0 auto; width: 36px; height: 36px; border: 0; border-radius: 50%; background: transparent; color: var(--text); font-size: 22px; line-height: 1; cursor: pointer; }
     .sticker-pack-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 8px; }
     .sticker-choice, .sticker-pack-cell { position: relative; aspect-ratio: 1; margin: 0; padding: 4px; border: 2px solid transparent; border-radius: 10px; background: transparent; color: inherit; }
     .sticker-choice { cursor: pointer; font: inherit; }
-    .sticker-choice[aria-pressed="true"] { border-color: #00a884; background: rgba(0, 168, 132, .16); }
-    .sticker-choice-mark { display: none; position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; border-radius: 50%; background: #00a884; color: #06281f; font-size: 12px; line-height: 18px; text-align: center; font-weight: 700; }
+    .sticker-choice[aria-pressed="true"] { border-color: var(--accent); background: rgba(88, 197, 157, .16); }
+    .sticker-choice-mark { display: none; position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; border-radius: 50%; background: var(--accent); color: #071a14; font-size: 12px; line-height: 18px; text-align: center; font-weight: 700; }
     .sticker-choice[aria-pressed="true"] .sticker-choice-mark { display: block; }
-    .sticker-pack-send { margin-top: 4px; padding: 10px 16px; border: 0; border-radius: 24px; background: #00a884; color: #041510; font: inherit; font-weight: 700; cursor: pointer; }
-    details.sticker-pack.sticker-pack-sheet-open { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; width: auto; max-width: none; margin: 0; padding: 0; border-radius: 0; background: #111b21; overflow: hidden; }
+    .sticker-pack-send { margin-top: 4px; padding: 10px 16px; border: 0; border-radius: 8px; background: var(--accent); color: #071a14; font: inherit; font-weight: 700; cursor: pointer; }
+    details.sticker-pack.sticker-pack-sheet-open { position: fixed; inset: 8px; z-index: 60; display: flex; flex-direction: column; width: auto; max-width: none; margin: 0; padding: 0; border-radius: 12px; background: var(--chat); color: var(--text); border: 1px solid var(--line); box-shadow: 0 12px 40px rgba(0, 0, 0, .45); overflow: hidden; }
     details.sticker-pack.sticker-pack-sheet-open > summary { display: none; }
     details.sticker-pack.sticker-pack-sheet-open > .sticker-pack-sheet { flex: 1; min-height: 0; gap: 16px; padding: 12px 16px 16px; overflow: auto; }
     details.sticker-pack.sticker-pack-sheet-open .sticker-pack-send { margin-top: auto; }
@@ -1592,12 +1592,12 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .message-pagination-all { display: none; }
     .media-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
     .media-item { background: var(--incoming); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
-    .archive-visual { position: relative; display: inline-block; max-width: min(100%, 330px); margin: 0 0 8px; background: transparent; line-height: 0; vertical-align: top; }
-    .archive-visual img, .archive-visual video { display: block; width: auto; height: auto; max-width: 100%; max-height: 360px; background: transparent; border-radius: 6px; }
+    .archive-visual { position: relative; display: block; max-width: 100%; margin: 0; background: transparent; line-height: 0; vertical-align: top; }
+    .archive-visual img, .archive-visual video { display: block; width: auto; height: auto; max-width: 100%; max-height: 200px; background: transparent; border-radius: 6px; }
     .archive-kind-badge { position: absolute; left: 6px; bottom: 6px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; background: rgba(13, 21, 18, .72); color: #fff; pointer-events: none; }
     .archive-kind-badge svg { display: block; width: 14px; height: 14px; }
-    .archive-sticker { display: inline-block; margin: 0; background: transparent; line-height: 0; vertical-align: top; }
-    .archive-sticker img { display: block; width: 160px; height: auto; max-width: 100%; background: transparent; }
+    .archive-sticker { display: block; margin: 0; background: transparent; line-height: 0; vertical-align: top; }
+    .archive-sticker img { display: block; width: 120px; height: auto; max-width: 100%; background: transparent; }
     #archive-enlarge { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 24px; background: rgba(7, 16, 13, .82); }
     #archive-enlarge img { max-width: 92vw; max-height: 92vh; width: auto; height: auto; background: transparent; }
     #archive-enlarge button { position: absolute; top: 12px; right: 12px; min-height: 32px; padding: 6px 10px; border: 0; border-radius: 999px; background: #e7f0eb; color: #10211b; cursor: pointer; }
@@ -1609,7 +1609,7 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     button.media-conversation-link, .media-download-link { appearance: none; margin: 0; padding: 0; border: 0; background: transparent; color: #87d7b4; font: inherit; text-decoration: underline; cursor: pointer; }
     .media-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 5px; }
     a { color: #87d7b4; }
-    @media (max-width: 680px) { main { padding-inline: 10px; } header { margin-inline: -10px; padding-inline: 14px; } .message { max-width: 88%; } .archive-sticker img { width: 128px; } }
+    @media (max-width: 680px) { main { padding-inline: 8px; } header { margin-inline: -8px; padding-inline: 8px; } }
     @media print {
       header { position: static; }
       .tabs, .archive-view-state, .archive-order-controls, .message-pagination, .message-pagination-all { display: none !important; }
@@ -1775,7 +1775,7 @@ function renderHtmlTimelineEntry(input: {
 }): string {
   const day = input.message.timestamp.toISOString().slice(0, 10);
   const operatorContext=input.message.kind==='message'?input.operatorMessageContexts?.get(input.message.id):undefined;
-  return `<div class="archive-timeline-entry"${input.linkedMediaUrlForId ? ` data-archive-message-id="${escapeHtml(input.message.id)}" data-archive-message-kind="${input.message.kind}"${operatorContext ? ` data-archive-menu-context="${escapeHtml(JSON.stringify(operatorContext))}"` : ''}${input.message.kind === 'message' ? ` data-archive-copy-text="${escapeHtml(input.message.text)}"` : ''}` : ''} data-archive-index="${input.timelineIndex}" data-archive-timestamp="${input.message.timestamp.getTime()}" data-archive-day="${day}" tabindex="-1">
+  return `<div class="archive-timeline-entry"${input.linkedMediaUrlForId ? ` data-archive-message-id="${escapeHtml(input.message.id)}" data-archive-message-kind="${input.message.kind}"${operatorContext ? ` data-archive-menu-context="${escapeHtml(JSON.stringify(operatorContext))}"` : ''}${input.message.kind === 'message' ? ` data-archive-copy-text="${escapeHtml(input.message.text)}"` : ''}` : ''}${input.message.kind === 'message' ? ` data-archive-message-type="${escapeHtml(input.message.type)}"` : ''} data-archive-index="${input.timelineIndex}" data-archive-timestamp="${input.message.timestamp.getTime()}" data-archive-day="${day}" tabindex="-1">
     <div class="day"${input.showDay ? '' : ' hidden'}>${escapeHtml(archiveDate(new Date(`${day}T00:00:00Z`), input.locale, true))}</div>
     ${renderHtmlMessage(
       input.message,
