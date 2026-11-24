@@ -23,3 +23,24 @@ export async function recordedScopeMemberIds(
   });
   return [...new Set(records.map((record) => record.identityId))].sort((left, right) => left.localeCompare(right));
 }
+
+/** Whether this identity is already recorded in the scope. This does not ask WhatsApp. */
+export async function recordedScopeMember(
+  db: PrismaClient,
+  runtimeBindingId: string,
+  scopeId: string,
+  identityId: string
+): Promise<boolean> {
+  const record = await db.identityAccessRecord.findFirst({
+    where: {
+      runtimeBindingId,
+      scopeId,
+      identityId,
+      active: true,
+      sourceKind: { in: [...RECORDED_MEMBER_SOURCES] },
+      group: { is: { runtimeBindingId, enrollmentStatus: EnrollmentStatus.ENROLLED } }
+    },
+    select: { identityId: true }
+  });
+  return record !== null;
+}
