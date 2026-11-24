@@ -62,7 +62,8 @@ describe('archive cards', () => {
     expect(html).toContain('details.sticker-pack:not([open]) > :not(summary) { display: none; }');
     expect(html).toContain("type: 'send-sticker-pack'");
     expect(html).toContain('sticker-pack-sheet-open');
-    expect(html).toContain('details.sticker-pack.sticker-pack-sheet-open > .sticker-pack-sheet { flex: 1; min-height: 0; gap: 0; padding: 0; overflow: hidden; }');
+    expect(html).toContain('details.sticker-pack.sticker-pack-sheet-open > .sticker-pack-sheet { position: absolute; inset: 0; display: flex; flex-direction: column; min-height: 0; gap: 0; padding: 0; overflow: hidden; }');
+    expect(html).toContain('details.sticker-pack.sticker-pack-sheet-open .sticker-pack-send { position: absolute; z-index: 2; left: 12px; right: 12px; bottom: 12px; width: auto; margin: 0; min-height: 44px; border-radius: 10px; }');
     expect(html).toContain('details.sticker-pack.sticker-pack-sheet-open { inset: 0; height: 100dvh; width: 100%; border: 0; border-radius: 0; box-shadow: none; }');
     expect(html).toContain("type: 'sticker-sheet'");
     expect(occurrences(html, 'data-archive-media-id="sticker-a"')).toBe(4);
