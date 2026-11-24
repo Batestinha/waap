@@ -1547,8 +1547,20 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .sticker-pack-send { margin-top: 4px; padding: 10px 16px; border: 0; border-radius: 8px; background: var(--accent); color: #071a14; font: inherit; font-weight: 700; cursor: pointer; }
     details.sticker-pack.sticker-pack-sheet-open { position: fixed; inset: 8px; z-index: 60; display: flex; flex-direction: column; width: auto; max-width: none; margin: 0; padding: 0; border-radius: 12px; background: var(--chat); color: var(--text); border: 1px solid var(--line); box-shadow: 0 12px 40px rgba(0, 0, 0, .45); overflow: hidden; }
     details.sticker-pack.sticker-pack-sheet-open > summary { display: none; }
-    details.sticker-pack.sticker-pack-sheet-open > .sticker-pack-sheet { flex: 1; min-height: 0; gap: 16px; padding: 12px 16px 16px; overflow: auto; }
-    details.sticker-pack.sticker-pack-sheet-open .sticker-pack-send { margin-top: auto; }
+    details.sticker-pack.sticker-pack-sheet-open > .sticker-pack-sheet { flex: 1; min-height: 0; gap: 0; padding: 0; overflow: hidden; }
+    details.sticker-pack.sticker-pack-sheet-open .sticker-pack-sheet-bar { flex: 0 0 auto; align-items: center; gap: 4px; padding: 6px 8px 2px; }
+    details.sticker-pack.sticker-pack-sheet-open .sticker-pack-grid { flex: 1 1 auto; min-height: 0; align-content: start; overflow: auto; gap: 6px; padding: 8px 10px 12px; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); }
+    details.sticker-pack.sticker-pack-sheet-open .sticker-choice, details.sticker-pack.sticker-pack-sheet-open .sticker-pack-cell { padding: 2px; }
+    details.sticker-pack.sticker-pack-sheet-open .sticker-pack-send { flex: 0 0 auto; margin: 0 12px 12px; min-height: 44px; border-radius: 10px; }
+    html:has(details.sticker-pack.sticker-pack-sheet-open) { overflow: hidden; }
+    @media (max-width: 760px) {
+      details.sticker-pack.sticker-pack-sheet-open { inset: 0; border: 0; border-radius: 0; box-shadow: none; }
+      details.sticker-pack.sticker-pack-sheet-open .sticker-pack-sheet-bar { padding-top: max(6px, env(safe-area-inset-top)); }
+      details.sticker-pack.sticker-pack-sheet-open .sticker-pack-send { margin-bottom: max(12px, env(safe-area-inset-bottom)); }
+    }
+    @media (max-width: 480px) {
+      details.sticker-pack.sticker-pack-sheet-open .sticker-pack-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    }
     .archive-view-state { display: block; width: 0; height: 0; overflow: hidden; }
     .tabs { display: flex; gap: 8px; margin: 20px 0; }
     .tabs a { border: 1px solid var(--line); border-radius: 999px; padding: 7px 13px; background: var(--incoming); color: var(--text); text-decoration: none; }
