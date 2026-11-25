@@ -48,6 +48,12 @@ import {
 } from './privateDeliveryFallback';
 import { NativeGroupMutationPacer } from './nativeGroupMutationPacer';
 import {
+  groupHistoryMessageCount,
+  skippedGroupHistoryBundle,
+  type SendGroupHistoryBundleOptions,
+  type SendGroupHistoryBundleResult
+} from './groupHistoryBundle';
+import {
   observeCreatedGroupParticipantRateLimit,
   observeTransportRateLimit
 } from './transportRateLimitObservation';
@@ -74,7 +80,6 @@ import type {
   AddParticipantResult,
   RequiredGroupCreatorAddResult,
   RequiredGroupCreatorAddClaim,
-  ChatHistoryBundleProcessResult,
   ChatHistoryPreparationOptions,
   ChatHistoryPreparationResult,
   ChatMessageFetchOptions,
@@ -935,30 +940,9 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       }
     }
 
-    let historyBundles: ChatHistoryBundleProcessResult | undefined;
-    try {
-      historyBundles = await this.executePrivateProbe<ChatHistoryBundleProcessResult>('group.historyBundle.process', {
-        chatId
-      });
-    } catch (error) {
-      this.recordRawError('group.historyBundle.process', error, { chatId }, 'debug');
-      logger.debug({ error, chatId }, 'Unable to process WhatsApp group-history bundles before archive replay');
-      historyBundles = {
-        chatId,
-        scanned: 0,
-        validBundleMessages: 0,
-        invalidBundleMessages: 0,
-        importedHistoryMessages: 0,
-        processedBundleMessages: 0,
-        failedBundleMessages: 1,
-        errors: [errorMessage(error)]
-      };
-    }
-
     return {
       chatId,
-      ...(historySync ? { historySync } : {}),
-      historyBundles
+      ...(historySync ? { historySync } : {})
     };
   }
 
@@ -1616,6 +1600,65 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       }
     }
     return result.enabled === true;
+  }
+
+  async sendGroupHistoryBundle(
+    chatId: string,
+    participantWids: string[],
+    options: SendGroupHistoryBundleOptions
+  ): Promise<SendGroupHistoryBundleResult> {
+    const selectedMessageCount = groupHistoryMessageCount(options.selectedMessageCount);
+    const requestedParticipantWids = uniqueStrings(participantWids);
+    if (requestedParticipantWids.length === 0) {
+      return skippedGroupHistoryBundle(chatId, [], selectedMessageCount, 'no-participants');
+    }
+    if (this.groupHistoryWithoutWeb(chatId) === false) {
+      return skippedGroupHistoryBundle(chatId, requestedParticipantWids, selectedMessageCount, 'history-disabled');
+    }
+    let enabled = false;
+    try {
+      enabled = await this.canSendGroupHistoryBundle(chatId);
+    } catch (error) {
+      const normalized = normalizeStructuredTransportRateLimitError(error, {
+        providerId: 'web',
+        method: 'sendGroupHistoryBundle',
+        outcome: 'unknown'
+      });
+      if (findTransportRateLimitError(normalized)) {
+        throw normalized;
+      }
+      return skippedGroupHistoryBundle(chatId, requestedParticipantWids, selectedMessageCount, 'web-unavailable');
+    }
+    if (enabled !== true) {
+      return skippedGroupHistoryBundle(chatId, requestedParticipantWids, selectedMessageCount, 'history-disabled');
+    }
+    try {
+      const history = await this.nativeGroupMutations.run(() =>
+        this.executePrivateProbe<PrivateProbeHistoryBundleResult>('group.historyBundle.send', {
+          groupId: chatId,
+          participantWids: requestedParticipantWids,
+          selectedMessageCount
+        })
+      );
+      return {
+        chatId,
+        selectedMessageCount,
+        requestedParticipantWids,
+        historyReceiverCount: history.historyReceiverCount,
+        nonHistoryReceiverCount: history.nonHistoryReceiverCount,
+        ...(history.historyReceiverCount === 0 ? { skippedReason: 'no-history-receivers' as const } : {})
+      };
+    } catch (error) {
+      const normalized = normalizeStructuredTransportRateLimitError(error, {
+        providerId: 'web',
+        method: 'sendGroupHistoryBundle',
+        outcome: 'unknown'
+      });
+      if (findTransportRateLimitError(normalized)) {
+        throw normalized;
+      }
+      return skippedGroupHistoryBundle(chatId, requestedParticipantWids, selectedMessageCount, 'web-unavailable');
+    }
   }
 
   async addParticipant(chatId: string, participantWid: string): Promise<AddParticipantResult> {

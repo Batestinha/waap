@@ -64,6 +64,7 @@ export const TRANSPORT_METHOD_NAMES = [
   'getGroupParticipantSnapshot',
   'getGroupCapabilities',
   'canSendGroupHistoryBundle',
+  'sendGroupHistoryBundle',
   'addParticipant',
   'claimRequiredGroupCreatorAdd',
   'addRequiredGroupCreatorOnce',
@@ -184,6 +185,7 @@ export const WEB_FEATURE_TRANSPORT_METHOD_NAMES = [
   // the legacy w:g2 community-leave IQ is not an equivalent operation.
   'deactivateCommunity',
   'canSendGroupHistoryBundle',
+  'sendGroupHistoryBundle',
   'addParticipantsWithHistory',
   'setGroupMemberTag',
   'setGroupReportToAdminMode',

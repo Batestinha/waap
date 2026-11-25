@@ -886,6 +886,40 @@ describe('PluginActionExecutor', () => {
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
   });
 
+  it('shares a history bundle with a member without adding them or requiring admin', async () => {
+    const transport = new MockTransportAdapter('bot@mock', [], [], {}, {}, {
+      ...capabilities(),
+      botIsAdmin: false,
+      botIsSuperAdmin: false
+    });
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.execute({
+      ...baseInput(['group.sendHistoryBundle']),
+      managementMode: 'MANAGE',
+      action: {
+        type: 'group.sendHistoryBundle',
+        groupWid: 'group@g.us',
+        userWids: ['user@c.us'],
+        selectedMessageCount: 100,
+        reason: 'new-member'
+      }
+    });
+
+    expect(transport.sentMessages).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        kind: 'sendGroupHistoryBundle',
+        chatId: 'group@g.us',
+        payload: { participantWids: ['user@c.us'], options: { selectedMessageCount: 100 } }
+      })
+    ]));
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'group.sendHistoryBundle.sent',
+      metadataJson: expect.objectContaining({ historyReceiverCount: 1 })
+    }));
+  });
+
   it('sets the bot member tag without requiring admin capabilities', async () => {
     const transport = new MockTransportAdapter('bot@mock', [], [], {}, {}, {
       ...capabilities(),

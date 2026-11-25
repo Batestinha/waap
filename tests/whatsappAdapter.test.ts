@@ -256,6 +256,79 @@ describe('WhatsappWebJsAdapter', () => {
     expect(adapter.groupHistoryWithoutWeb('group@g.us')).toBeUndefined();
   });
 
+  it('shares a history bundle without adding the participant', async () => {
+    fake.client = new FakeWhatsappClient();
+    const evaluate = vi.spyOn(fake.client.pupPage!, 'evaluate').mockImplementation(async (_pageFunction, ...args) => {
+      const request = privateProbeRequestFromEvaluateArgs(args);
+      if (request?.probeId === 'group.historyBundle.send') {
+        return {
+          ok: true,
+          value: {
+            selectedMessageCount: 100,
+            requestedParticipantWids: ['member@c.us'],
+            historyReceiverCount: 1,
+            nonHistoryReceiverCount: 0
+          }
+        };
+      }
+      throw new Error(`unexpected probe ${request?.probeId ?? 'none'}`);
+    });
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig, {
+      nativeGroupMutationPacer: new NativeGroupMutationPacer({
+        policy: () => ({ quietPeriodMs: 0, jitterMs: 0 })
+      })
+    });
+    await adapter.start({});
+    vi.spyOn(adapter, 'canSendGroupHistoryBundle').mockResolvedValue(true);
+
+    await expect(adapter.sendGroupHistoryBundle('group@g.us', ['member@c.us'], { selectedMessageCount: 100 })).resolves.toEqual({
+      chatId: 'group@g.us',
+      selectedMessageCount: 100,
+      requestedParticipantWids: ['member@c.us'],
+      historyReceiverCount: 1,
+      nonHistoryReceiverCount: 0
+    });
+    expect(evaluate.mock.calls.filter(([, ...probeArgs]) => (
+      privateProbeRequestFromEvaluateArgs(probeArgs)?.probeId === 'group.participant.add'
+    ))).toHaveLength(0);
+  });
+
+  it('records a history-bundle miss when the sender gate is off or Web cannot run it', async () => {
+    fake.client = new FakeWhatsappClient();
+    const evaluate = vi.spyOn(fake.client.pupPage!, 'evaluate');
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig, {
+      nativeGroupMutationPacer: new NativeGroupMutationPacer({
+        policy: () => ({ quietPeriodMs: 0, jitterMs: 0 })
+      })
+    });
+    await adapter.start({});
+    vi.spyOn(adapter, 'canSendGroupHistoryBundle').mockResolvedValue(false);
+
+    await expect(adapter.sendGroupHistoryBundle('group@g.us', ['member@c.us'], { selectedMessageCount: 100 })).resolves.toMatchObject({
+      historyReceiverCount: 0,
+      skippedReason: 'history-disabled'
+    });
+    expect(evaluate).not.toHaveBeenCalled();
+
+    vi.spyOn(adapter, 'canSendGroupHistoryBundle').mockRejectedValue(new Error('WhatsApp page runtime is unavailable.'));
+    await expect(adapter.sendGroupHistoryBundle('group@g.us', ['member@c.us'], { selectedMessageCount: 100 })).resolves.toMatchObject({
+      skippedReason: 'web-unavailable'
+    });
+    await expect(adapter.sendGroupHistoryBundle('group@g.us', [], { selectedMessageCount: 100 })).resolves.toMatchObject({
+      skippedReason: 'no-participants'
+    });
+
+    vi.spyOn(adapter, 'canSendGroupHistoryBundle').mockResolvedValue(true);
+    evaluate.mockRejectedValue(new TransportRateLimitError({
+      providerId: 'web',
+      method: 'sendGroupHistoryBundle',
+      source: 'provider',
+      outcome: 'rejected'
+    }));
+    await expect(adapter.sendGroupHistoryBundle('group@g.us', ['member@c.us'], { selectedMessageCount: 100 }))
+      .rejects.toBeInstanceOf(TransportRateLimitError);
+  });
+
   it('retries destroying the same Web client after teardown fails', async () => {
     const client = new FakeWhatsappClient();
     fake.client = client;
@@ -1334,66 +1407,26 @@ describe('WhatsappWebJsAdapter', () => {
     });
   });
 
-  it('prepares chat history by syncing and processing native history bundles', async () => {
+  it('prepares chat history by syncing without replaying native history bundles', async () => {
     fake.client = new FakeWhatsappClient();
     fake.client.syncHistoryResult = true;
-    const historyBundle = {
-      id: { remote: { _serialized: 'group@g.us' } },
-      groupHistoryBundleMessageKey: { _serialized: 'bundle-msg-1' },
-      groupHistoryBundleMetadata: { historyReceivers: ['owner@c.us'] }
+    const evaluate = vi.fn();
+    fake.client.pupPage = {
+      evaluate: async <T>(): Promise<T> => {
+        evaluate();
+        return { ok: true, value: null } as T;
+      }
     };
-    const processMessageHistoryBundle = vi.fn(async () => undefined);
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
 
-    await withPageGlobals({
-      require: (moduleName: string) => {
-        switch (moduleName) {
-          case 'WAWebWidFactory':
-            return { createWid: (wid: string) => ({ _serialized: wid }) };
-          case 'WAWebCollections':
-            return {
-              Chat: {
-                get: vi.fn(() => ({
-                  id: 'group@g.us',
-                  msgs: { getModelsArray: () => [historyBundle] }
-                }))
-              }
-            };
-          case 'WAWebMsgGetters':
-            return {
-              getIsMdHistoryMsg: (message: any) => message.isMdHistoryMsg,
-              getGroupHistoryBundleMessageKey: (message: any) => message.groupHistoryBundleMessageKey,
-              getGroupHistoryBundleMetadata: (message: any) => message.groupHistoryBundleMetadata,
-              getGroupHistoryIndividualMessageInfo: (message: any) => message.groupHistoryIndividualMessageInfo
-            };
-          case 'WAWebGroupHistoryUtils':
-            return { isValidHistoryBundleToProcess: (_message: any, bundleKey: any) => Boolean(bundleKey) };
-          case 'WAWebGroupHistoryBundleProcessor':
-            return { processMessageHistoryBundle };
-          default:
-            throw new Error(`missing ${moduleName}`);
-        }
-      }
-    }, async () => {
-      await adapter.start({});
-      await expect(adapter.prepareChatHistoryForArchive('group@g.us', { syncWaitMs: 0 })).resolves.toMatchObject({
-        chatId: 'group@g.us',
-        historySync: { requested: true, started: true },
-        historyBundles: {
-          scanned: 1,
-          validBundleMessages: 1,
-          processedBundleMessages: 1,
-          failedBundleMessages: 0
-        }
-      });
+    await adapter.start({});
+    await expect(adapter.prepareChatHistoryForArchive('group@g.us', { syncWaitMs: 0 })).resolves.toEqual({
+      chatId: 'group@g.us',
+      historySync: { requested: true, started: true }
     });
 
     expect(fake.client.syncHistoryCalls).toEqual(['group@g.us']);
-    expect(processMessageHistoryBundle).toHaveBeenCalledWith(
-      historyBundle,
-      historyBundle.groupHistoryBundleMessageKey,
-      historyBundle.groupHistoryBundleMetadata
-    );
+    expect(evaluate).not.toHaveBeenCalled();
   });
 
   it('marks the client ready from client info when the ready event is missed', async () => {

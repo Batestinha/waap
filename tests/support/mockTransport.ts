@@ -8,6 +8,8 @@ import type {
   RequiredGroupCreatorAddClaim,
   AddParticipantsWithHistoryOptions,
   AddParticipantsWithHistoryResult,
+  SendGroupHistoryBundleOptions,
+  SendGroupHistoryBundleResult,
   ChatHistoryPreparationResult,
   ChatMessageFetchOptions,
   CommunityGroupSuggestion,
@@ -596,6 +598,21 @@ export class MockTransportAdapter implements TransportAdapter {
     };
   }
 
+  async sendGroupHistoryBundle(
+    chatId: string,
+    participantWids: string[],
+    options: SendGroupHistoryBundleOptions
+  ): Promise<SendGroupHistoryBundleResult> {
+    this.sent.push({ chatId, kind: 'sendGroupHistoryBundle', payload: { participantWids, options } });
+    return {
+      chatId,
+      selectedMessageCount: options.selectedMessageCount,
+      requestedParticipantWids: participantWids,
+      historyReceiverCount: participantWids.length,
+      nonHistoryReceiverCount: 0
+    };
+  }
+
   async addParticipantsWithHistory(chatId: string, participantWids: string[], options: AddParticipantsWithHistoryOptions): Promise<AddParticipantsWithHistoryResult> {
     this.sent.push({ chatId, kind: 'addParticipantsWithHistory', payload: { participantWids, options } });
     return {
@@ -949,8 +966,6 @@ function mockPrivateProbeIds(): string[] {
     'group.create',
     'group.invite.reset',
     'group.historyBundle.check',
-    'group.historyBundle.inspect',
-    'group.historyBundle.process',
     'group.historyBundle.send',
     'group.property.set'
   ];

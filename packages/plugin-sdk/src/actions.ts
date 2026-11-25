@@ -153,6 +153,14 @@ export type PluginAction =
       reason: string;
     }
   | {
+      /** Share WhatsApp's recent history bundle with members who are already in the group. */
+      type: 'group.sendHistoryBundle';
+      groupWid: string;
+      userWids: string[];
+      selectedMessageCount: GroupHistoryMessageCount;
+      reason: string;
+    }
+  | {
       type: 'group.removeParticipant';
       groupWid: string;
       userWid: string;
@@ -367,6 +375,7 @@ export const DANGEROUS_PLUGIN_ACTION_TYPES = [
   'message.unpin',
   'group.addParticipant',
   'group.addParticipantsWithHistory',
+  'group.sendHistoryBundle',
   'group.removeParticipant',
   'group.promoteParticipant',
   'group.demoteParticipant',
@@ -414,6 +423,7 @@ const KNOWN_PLUGIN_ACTION_TYPES = new Set<string>([
   'message.unpin',
   'group.addParticipant',
   'group.addParticipantsWithHistory',
+  'group.sendHistoryBundle',
   'group.removeParticipant',
   'group.promoteParticipant',
   'group.demoteParticipant',

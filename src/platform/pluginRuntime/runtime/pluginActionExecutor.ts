@@ -352,7 +352,7 @@ export class PluginActionExecutor {
       return { ok: true };
     }
 
-    if (input.action.type === 'group.setMemberTag') {
+    if (input.action.type === 'group.setMemberTag' || input.action.type === 'group.sendHistoryBundle') {
       const capabilities = await this.deps.transport.getGroupCapabilities(input.action.groupWid);
       return capabilities.botIsMember
         ? { ok: true }
@@ -674,6 +674,31 @@ export class PluginActionExecutor {
           ...(action.comment ? { comment: action.comment } : {})
         });
         return {};
+      case 'group.sendHistoryBundle': {
+        const sendGroupHistoryBundle = this.deps.transport.sendGroupHistoryBundle;
+        if (typeof sendGroupHistoryBundle !== 'function') {
+          throw new Error('Transport does not support sendGroupHistoryBundle.');
+        }
+        const result = await sendGroupHistoryBundle.call(
+          this.deps.transport,
+          action.groupWid,
+          action.userWids,
+          { selectedMessageCount: action.selectedMessageCount }
+        );
+        await this.deps.audit.record({
+          ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
+          scopeId: input.scopeId,
+          ...(input.groupId ? { groupId: input.groupId } : {}),
+          action: result.skippedReason ? 'group.sendHistoryBundle.skipped' : 'group.sendHistoryBundle.sent',
+          targetJson: {
+            groupWid: action.groupWid,
+            userWids: action.userWids,
+            reason: action.reason
+          },
+          metadataJson: { ...result }
+        });
+        return {};
+      }
       case 'group.removeParticipant':
         await this.deps.transport.removeParticipant(action.groupWid, action.userWid);
         return {};

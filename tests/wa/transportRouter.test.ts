@@ -2667,7 +2667,7 @@ describe('createTransportRouter', () => {
     const transport = createTransportRouter([
       { id: 'whatsmeow', adapter: primary, capabilities: transportCapabilitySet(['start', 'stop']) },
       { id: 'web', adapter: web, eventMode: 'silent', capabilities: transportCapabilitySet([
-        'start', 'stop', 'canSendGroupHistoryBundle', 'addParticipantsWithHistory'
+        'start', 'stop', 'canSendGroupHistoryBundle', 'addParticipantsWithHistory', 'sendGroupHistoryBundle'
       ]) }
     ], { mode: 'hybrid', lazyProviderIdleTimeoutMs: 1000 });
 
@@ -2678,6 +2678,17 @@ describe('createTransportRouter', () => {
         .rejects.toThrow('WhatsApp group-history sender is not enabled for this group.');
       await expect(transport.addParticipantsWithHistory('disabled@g.us', [], { selectedMessageCount: 25 }))
         .resolves.toEqual({ chatId: 'disabled@g.us', participants: [] });
+      await expect(transport.sendGroupHistoryBundle!('disabled@g.us', ['member@c.us'], { selectedMessageCount: 100 }))
+        .resolves.toEqual({
+          chatId: 'disabled@g.us',
+          selectedMessageCount: 100,
+          requestedParticipantWids: ['member@c.us'],
+          historyReceiverCount: 0,
+          nonHistoryReceiverCount: 0,
+          skippedReason: 'history-disabled'
+        });
+      await expect(transport.sendGroupHistoryBundle!('open@g.us', [], { selectedMessageCount: 100 }))
+        .resolves.toMatchObject({ skippedReason: 'no-participants' });
       expect(web.calls).toEqual([]);
 
       await expect(transport.canSendGroupHistoryBundle('unknown@g.us')).resolves.toBe(true);

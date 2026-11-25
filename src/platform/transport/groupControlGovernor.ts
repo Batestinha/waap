@@ -85,6 +85,7 @@ export const TRANSPORT_GROUP_CONTROL_POLICIES = {
   // This only checks a local WhatsApp Web feature flag. It must not occupy the
   // stable socket group-control lane while Web is starting or degraded.
   canSendGroupHistoryBundle: BYPASS,
+  sendGroupHistoryBundle: BYPASS,
   addParticipant: GROUP_MUTATION,
   claimRequiredGroupCreatorAdd: BYPASS,
   addRequiredGroupCreatorOnce: GROUP_MUTATION,

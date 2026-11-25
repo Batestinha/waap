@@ -1,0 +1,43 @@
+import type { GroupHistoryMessageCount } from './transportTypes';
+
+export type SendGroupHistoryBundleSkipReason =
+  | 'history-disabled'
+  | 'web-unavailable'
+  | 'no-history-receivers'
+  | 'no-participants';
+
+export interface SendGroupHistoryBundleOptions {
+  selectedMessageCount: GroupHistoryMessageCount;
+}
+
+export interface SendGroupHistoryBundleResult {
+  chatId: string;
+  selectedMessageCount: GroupHistoryMessageCount;
+  requestedParticipantWids: string[];
+  historyReceiverCount: number;
+  nonHistoryReceiverCount: number;
+  skippedReason?: SendGroupHistoryBundleSkipReason | undefined;
+}
+
+export function groupHistoryMessageCount(value: unknown): GroupHistoryMessageCount {
+  if (value === 25 || value === 50 || value === 100) {
+    return value;
+  }
+  throw new RangeError('selectedMessageCount must be 25, 50, or 100.');
+}
+
+export function skippedGroupHistoryBundle(
+  chatId: string,
+  participantWids: readonly string[],
+  selectedMessageCount: GroupHistoryMessageCount,
+  skippedReason: SendGroupHistoryBundleSkipReason
+): SendGroupHistoryBundleResult {
+  return {
+    chatId,
+    selectedMessageCount,
+    requestedParticipantWids: [...participantWids],
+    historyReceiverCount: 0,
+    nonHistoryReceiverCount: 0,
+    skippedReason
+  };
+}
