@@ -1632,6 +1632,10 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return this.unsupported('setGroupReportToAdminMode');
   }
 
+  setGroupHistoryShareMode(_chatId: string, _mode: 'all_member_share' | 'admin_share'): Promise<void> {
+    return this.unsupported('setGroupHistoryShareMode');
+  }
+
   setCommunityMemberAddEveryoneAllowed(_chatId: string, _enabled: boolean): Promise<void> {
     return this.unsupported('setCommunityMemberAddEveryoneAllowed');
   }

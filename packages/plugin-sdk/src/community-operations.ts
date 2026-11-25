@@ -55,6 +55,8 @@ export interface ManagedCommunitySubgroupCreationPolicy {
   disappearingMessages: 'off' | '24h' | '7d' | '90d';
   parentGroupCreatePermission: 'everyone' | 'community_admins';
   parentMemberAddPermission: 'everyone' | 'community_admins';
+  /** Who may share message history on a new subgroup. Absent leaves WhatsApp's current value. */
+  historySharePermission?: 'all_members' | 'admins_only' | undefined;
 }
 
 export interface PluginCommunitySubgroupOperations {

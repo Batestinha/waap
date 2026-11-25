@@ -1,6 +1,6 @@
 import type { MessageSlotRef } from './message-slot';
 import type { TemplateMessageMentions } from './template-mentions';
-import type { GroupHistoryMessageCount, PrivateDeliveryFallback, QuotePolicy, ScheduledEventInput, StickerPackInput, TransportFile } from './transport';
+import type { GroupHistoryMessageCount, GroupHistoryShareMode, PrivateDeliveryFallback, QuotePolicy, ScheduledEventInput, StickerPackInput, TransportFile } from './transport';
 
 export interface PluginActionAuditRecord {
   action: string;
@@ -246,6 +246,13 @@ export type PluginAction =
       reason: string;
     }
   | {
+      /** Who may share message history. This does not turn on WhatsApp's history-sender rollout. */
+      type: 'group.setHistoryShareMode';
+      groupWid: string;
+      mode: GroupHistoryShareMode;
+      reason: string;
+    }
+  | {
       type: 'group.setPicture';
       groupWid: string;
       file: TransportFile;
@@ -302,6 +309,13 @@ export type PluginAction =
     }
   | {
       type: 'community.setGroupCreateEveryoneAllowed';
+      communityWid: string;
+      enabled: boolean;
+      reason: string;
+    }
+  | {
+      /** Who may add members to the community. WhatsApp rejects this change on many communities. */
+      type: 'community.setMemberAddEveryoneAllowed';
       communityWid: string;
       enabled: boolean;
       reason: string;
@@ -391,6 +405,7 @@ export const DANGEROUS_PLUGIN_ACTION_TYPES = [
   'group.setMembershipApprovalMode',
   'group.setDisappearingMessages',
   'group.setReportToAdminMode',
+  'group.setHistoryShareMode',
   'group.setPicture',
   'group.deletePicture',
   'group.approveMembershipRequest',
@@ -401,6 +416,7 @@ export const DANGEROUS_PLUGIN_ACTION_TYPES = [
   'community.create',
   'community.createChildGroup',
   'community.setGroupCreateEveryoneAllowed',
+  'community.setMemberAddEveryoneAllowed',
   'group.dismantle',
   'community.dismantle',
   'chat.delete',
@@ -439,6 +455,7 @@ const KNOWN_PLUGIN_ACTION_TYPES = new Set<string>([
   'group.setMembershipApprovalMode',
   'group.setDisappearingMessages',
   'group.setReportToAdminMode',
+  'group.setHistoryShareMode',
   'group.setPicture',
   'group.deletePicture',
   'group.approveMembershipRequest',
@@ -449,6 +466,7 @@ const KNOWN_PLUGIN_ACTION_TYPES = new Set<string>([
   'community.create',
   'community.createChildGroup',
   'community.setGroupCreateEveryoneAllowed',
+  'community.setMemberAddEveryoneAllowed',
   'group.dismantle',
   'community.dismantle',
   'chat.delete',

@@ -1294,6 +1294,10 @@ export class BaileysAdapter implements TransportAdapter {
     return this.unsupported('setGroupReportToAdminMode');
   }
 
+  setGroupHistoryShareMode(_chatId: string, _mode: 'all_member_share' | 'admin_share'): Promise<void> {
+    return this.unsupported('setGroupHistoryShareMode');
+  }
+
   async setCommunityMemberAddEveryoneAllowed(chatId: string, enabled: boolean): Promise<void> {
     const socket = await this.requireReadySocket();
     await socket.communityMemberAddMode(requireBaileysJid(chatId), enabled ? 'all_member_add' : 'admin_add');

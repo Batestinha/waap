@@ -103,6 +103,7 @@ export const TRANSPORT_GROUP_CONTROL_POLICIES = {
   setGroupDisappearingMessages: GROUP_MUTATION,
   reconcileGroupSettings: GROUP_MUTATION,
   setGroupReportToAdminMode: GROUP_MUTATION,
+  setGroupHistoryShareMode: GROUP_MUTATION,
   setCommunityMemberAddEveryoneAllowed: GROUP_MUTATION,
   setCommunityGroupCreateEveryoneAllowed: GROUP_MUTATION,
   setGroupSubject: GROUP_MUTATION,
