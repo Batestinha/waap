@@ -72,7 +72,7 @@ export function MessageAttachmentRail(props: { runtimeBindingId: string; scopeId
     if (!choice || !files.length) return;
     setBusy(true); setError('');
     try {
-      const stored = [];
+      const stored: StoredFile[] = [];
       for (const file of files) stored.push(await upload(file, choice.sticker));
       const first = stored[0]!;
       setRows(current => [...current, choice.pack ? {
@@ -154,7 +154,7 @@ export function MessageAttachmentRail(props: { runtimeBindingId: string; scopeId
       return <Space key={row.id} direction="vertical" className="full-width" size="small">
         <Space wrap>
           <Typography.Text>{KINDS.find(item => item.kind === row.kind)?.label ?? row.kind}{row.filename ? `: ${row.filename}` : ''}</Typography.Text>
-          <Select aria-label="Placement" value={placements.includes(row.placement) ? row.placement : placements[0]}
+          <Select<MessageSlotPlacement> aria-label="Placement" value={placements.includes(row.placement) ? row.placement : (placements[0] ?? 'after')}
             options={placements.map(value => ({ value, label: PLACEMENT_LABEL[value] }))}
             onChange={value => patch(row.id, { placement: value })} />
           <Button size="small" disabled={index === 0} onClick={() => setRows(current => move(current, index, -1))}>Up</Button>
@@ -165,8 +165,8 @@ export function MessageAttachmentRail(props: { runtimeBindingId: string; scopeId
         {(row.kind === 'image' || row.kind === 'video' || row.kind === 'voice') ? <Checkbox checked={Boolean(row.viewOnce)} onChange={event => patch(row.id, { viewOnce: event.target.checked, placement: event.target.checked && row.kind === 'voice' ? 'after' : row.placement })}>View once</Checkbox> : null}
         {row.kind === 'sticker-pack' ? <Input aria-label="Sticker pack name" value={row.packName ?? ''} maxLength={128} onChange={event => patch(row.id, { packName: event.target.value })} /> : null}
         {row.kind === 'location' ? <Space wrap>
-          <InputNumber aria-label="Latitude" placeholder="Latitude" min={-90} max={90} value={row.latitude} onChange={value => patch(row.id, { latitude: value ?? undefined })} />
-          <InputNumber aria-label="Longitude" placeholder="Longitude" min={-180} max={180} value={row.longitude} onChange={value => patch(row.id, { longitude: value ?? undefined })} />
+          <InputNumber aria-label="Latitude" placeholder="Latitude" min={-90} max={90} value={row.latitude ?? null} onChange={value => patch(row.id, { latitude: typeof value === 'number' ? value : undefined })} />
+          <InputNumber aria-label="Longitude" placeholder="Longitude" min={-180} max={180} value={row.longitude ?? null} onChange={value => patch(row.id, { longitude: typeof value === 'number' ? value : undefined })} />
           <Input aria-label="Place name" placeholder="Place name" value={row.placeName ?? ''} onChange={event => patch(row.id, { placeName: event.target.value })} />
         </Space> : null}
         {row.kind === 'contacts' ? <Space direction="vertical">
