@@ -1299,7 +1299,7 @@ export interface TransportAdapter {
     historyHoldOwner: string,
     options?: PollSendReceiptOptions
   ): Promise<boolean>;
-  getPrivateProbeStatuses?(): Promise<TransportPrivateProbeHealthReport>;
+  getPrivateProbeStatuses?(options?: { startIfIdle?: boolean }): Promise<TransportPrivateProbeHealthReport>;
   getPollVotes(pollWaMsgId: string, options?: PollVoteReadbackOptions): Promise<PollVoteReadback>;
   deleteArchiveShadows?(input: ArchiveShadowDeleteInput): Promise<ArchiveShadowMutationResult>;
   pruneArchiveShadows?(before: Date, limit?: number): Promise<ArchiveShadowMutationResult>;

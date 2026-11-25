@@ -210,7 +210,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       return Promise.resolve({ status: 'busy', build: null, detail: 'The test viewer is in use.' });
     }
     const controller = new AbortController();
-    const bounded = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(150_000)]);
+    const bounded = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(210_000)]);
     const done = this.inspectTestViewport(sessionId, bounded).finally(() => { this.compatibilityCheck = undefined; });
     this.compatibilityCheck = { sessionId, controller, done };
     return done;

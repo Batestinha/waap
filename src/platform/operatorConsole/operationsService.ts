@@ -738,7 +738,7 @@ export class OperatorConsoleOperationsService {
 
   async webCompatibilityProbeReport(sessionId: string): Promise<unknown> {
     const binding = await this.db.runtimeBinding.findFirstOrThrow({ where: { whatsAppSessionId: sessionId }, select: { id: true } });
-    return this.executeRuntimeBridgeActionForBinding('transport.privateProbes.status', {}, binding.id);
+    return this.executeRuntimeBridgeActionForBinding('transport.privateProbes.status', { startIfIdle: true }, binding.id);
   }
 
   async assistantWorkflowHealth(): Promise<{ stalled: number; preparing: number; undeliveredProposals: number }> {

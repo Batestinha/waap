@@ -88,12 +88,6 @@ const GROUP_CONTROL_READ_OPTION_METHODS = new Set<TransportMethodName>([
   'getGroupParticipantSnapshot',
   'getGroupCapabilities'
 ]);
-const PASSIVE_LAZY_PROVIDER_METHODS = new Set<TransportMethodName>([
-  // This is an in-memory health snapshot. Starting a lazy Web provider just to
-  // read it would launch Chromium and turn an unavailable optional feature into
-  // a host-expensive probe.
-  'getPrivateProbeStatuses'
-]);
 const STARTING_PROVIDER_SAFE_METHODS = new Set<TransportMethodName>([
   // Pairing-code generation runs against the login page while a provider's
   // start promise is intentionally waiting for authentication to finish.
@@ -1072,8 +1066,10 @@ class TransportRouterCore {
     if (typeof method !== 'function') {
       throw new TransportCapabilityError(methodName, this.providers.map((entry) => entry.id));
     }
-    const startsLazyProvider = this.shouldStartLazily(provider, index) &&
-      !PASSIVE_LAZY_PROVIDER_METHODS.has(methodName);
+    // Ordinary health reads are passive. Only an explicitly requested live check wakes Web.
+    const passiveSnapshot = methodName === 'getPrivateProbeStatuses' &&
+      !(isRecord(args[0]) && args[0].startIfIdle === true);
+    const startsLazyProvider = this.shouldStartLazily(provider, index) && !passiveSnapshot;
     const canUseStartingProvider = STARTING_PROVIDER_SAFE_METHODS.has(methodName) &&
       this.startingProviders.has(provider);
     if (startsLazyProvider) {
