@@ -4,6 +4,7 @@ import { compatibilityIncidents, emptyReport } from '../src/platform/webCompatib
 import { checkLinkedViewport, type ViewportResult } from '../src/platform/webCompatibility/viewport';
 import { WhatsAppWebCompactAdapter } from '../src/platform/operatorConsole/whatsappWebCompact';
 import type { Browser } from 'puppeteer';
+import { getPrivateProbeHealthReport } from '../src/platform/transport/privateProbes';
 
 const signal = new AbortController().signal;
 const target = (sessionId: string) => ({ sessionId, label: sessionId });
@@ -38,6 +39,25 @@ describe('WABP WhatsApp Web compatibility checks', () => {
     expect(state.accounts[0]!.issues['probe:metadata.chatModel.read']).toContain('metadata.chatModel.read (missing)');
     expect(state.accounts[0]!.issues['probe:metadata.chatModel.read']).toContain(secondBuild);
     expect(state.accounts[0]!.issues['probe:community.create']).toBeUndefined();
+  });
+
+  it('checks probes in the linked viewer when the runtime explicitly reports an idle provider', async () => {
+    const runners = checks();
+    const sample = await getPrivateProbeHealthReport({ sessionReadyState: 'ready' });
+    sample.whatsappWebBuild = secondBuild;
+    for (const probe of sample.probes) probe.status = 'available';
+    runners.probes.mockResolvedValue({ sessionReadyState: 'not-started', probes: [] });
+    runners.viewport.mockResolvedValue({ build: secondBuild, status: 'unavailable', detail: 'Viewer is syncing', probeReport: sample });
+    const state = await checkWebCompatibility(emptyReport(), [target('test')], runners, signal);
+    expect(runners.viewport).toHaveBeenCalledWith('test', signal, true);
+    expect(state.accounts[0]).toMatchObject({ probesBuild: secondBuild, probeSource: 'viewer', issues: { viewportSession: 'Viewer is syncing' } });
+    expect(state.accounts[0]!.issues.probeSession).toBeUndefined();
+    expect(state.accounts[0]!.expectedProbes).toHaveLength(sample.probes.length);
+
+    runners.probes.mockRejectedValue(new Error('Runtime unreachable'));
+    const down = await checkWebCompatibility(state, [target('test')], runners, signal);
+    expect(runners.viewport).toHaveBeenLastCalledWith('test', signal, false);
+    expect(down.accounts[0]!.issues.probeSession).toBeTruthy();
   });
 
   it('retains confirmed regressions through an unreachable session and resolves them on a verified recovery', async () => {
