@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import {
   OutboxDeliveryClass,
   OutboxStatus,
@@ -12,11 +15,44 @@ import {
   OutboxService
 } from '../src/platform/outbox/outboxService';
 import type { TransportAdapter } from '../src/platform/transport/transportTypes';
+import { bindMessageSlotDelivery } from '../src/platform/delivery/deliverMessageSlot';
 
 const SELECTED_AT = new Date('2026-09-01T10:00:00.000Z');
 const SENT_AT = new Date('2026-09-01T10:00:00.125Z');
 
 describe('OutboxService delivery selection', () => {
+  it('delivers an attachment-only slot as a sticker without sending text', async () => {
+    const key = 'official.sticker-thief.announce.line.1';
+    const scopeId = 'scope-1';
+    const row = outboxRow({ chatId: 'group@g.us', payloadJson: {
+      kind: 'text', text: '', messageSlot: { key, scopeId }, idempotencyKey: 'announcement'
+    } });
+    const path = resolve('tests/outboxService.test.ts');
+    const buffer = await readFile(path);
+    const db = {
+      ...sendDb(row),
+      runtimeSetting: { findUnique: vi.fn(async () => ({ valueJson: { version: 1, slots: { [key]: [{
+        id: 'd7ecd56b-8dff-46fb-90b8-54829c1c0c0b', kind: 'sticker', placement: 'after',
+        mediaId: '430d4782-aee7-4087-952f-63bdc67c84a2'
+      }] } } })) },
+      operatorConsoleAttachment: { findFirst: vi.fn(async () => ({
+        path, sha256: createHash('sha256').update(buffer).digest('hex'), filename: 'sticker.webp', mimeType: 'image/webp'
+      })) }
+    };
+    const transport = transportMock();
+    const sendText = transport.sendText;
+    const sendMedia = vi.fn(async () => ({ messageId: 'sticker-1' }));
+    transport.sendMedia = sendMedia;
+    const slotTransport = bindMessageSlotDelivery(transport, {
+      db: db as never, runtimeBindingId: row.runtimeBindingId, whatsAppAccountId: 'account-1'
+    });
+
+    await expect(outboxService(db).sendNext(slotTransport)).resolves.toMatchObject({ kind: 'sent' });
+    expect(sendText).not.toHaveBeenCalled();
+    expect(sendMedia).toHaveBeenCalledExactlyOnceWith(row.chatId, { buffer, filename: 'sticker.webp', mimeType: 'image/webp' },
+      { sticker: true, idempotencyKey: 'announcement:slot:0' });
+  });
+
   it('restores a persisted native preview together with the stable send and quote', async () => {
     const urlPreview = { url: 'https://chatarchive.topomare.de', title: 'Archive', description: 'Your history' };
     const row = outboxRow({ payloadJson: { kind: 'text', text: urlPreview.url, idempotencyKey: 'notice', quotedMessageId: 'origin', urlPreview } });

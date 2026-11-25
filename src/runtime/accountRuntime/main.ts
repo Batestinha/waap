@@ -203,6 +203,7 @@ import {
 import { PrismaAuditLogger } from '../../platform/audit/auditLog';
 import { prisma } from '../../platform/db/prisma';
 import { bindMessageSlotDelivery } from '../../platform/delivery/deliverMessageSlot';
+import { MessageAttachmentStore } from '../../platform/delivery/messageAttachmentStore';
 import { I18nService, registerLanguageCommands } from '../../platform/i18n';
 import { scheduleContactRefresh } from '../../platform/jobs/contactRefresh';
 import { assertContainerRuntime } from '../../platform/runtime/containerRuntime';
@@ -1239,6 +1240,7 @@ async function main(): Promise<void> {
     getGroupParticipants: (groupWid) => transport.getGroupParticipants(groupWid)
   });
   pluginEventDispatcher = new PluginEventDispatcher({
+    messageAttachmentStore: new MessageAttachmentStore(prisma, config.WHATSAPP_ACCOUNT_ID),
     hostPollsFor,
     contactCapabilitiesFor: plugin => createPluginContactCapabilities({
       db: prisma, accountId: config.WHATSAPP_ACCOUNT_ID, manifest: plugin.manifest,

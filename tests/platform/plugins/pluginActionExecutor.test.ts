@@ -50,6 +50,22 @@ describe('PluginActionExecutor', () => {
       action: 'plugin.action.failed', metadataJson: expect.objectContaining({ reason: expect.stringContaining('non-blank') })
     }));
   });
+
+  it('queues a blank text action when it names a configured message slot', async () => {
+    const outbox = { enqueue: vi.fn().mockResolvedValue('outbox-1') };
+    const executor = executorFor({ audit: auditMock(), outbox });
+    const key = 'test.plugin.attachment-only';
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'ASSIST',
+      action: { type: 'message.sendText', chatId: 'group@g.us', text: '', messageSlot: { key } }
+    });
+    expect(outbox.enqueue).toHaveBeenCalledWith(expect.objectContaining({
+      chatId: 'group@g.us',
+      payload: { kind: 'text', text: '', messageSlot: { key, scopeId: 'scope-1' } }
+    }));
+  });
+
   it('routes group subject mutations through managed metadata synchronization', async () => {
     const transport = new MockTransportAdapter();
     const audit = auditMock();
