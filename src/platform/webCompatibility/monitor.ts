@@ -119,10 +119,13 @@ export class WhatsAppWebCompatibilityMonitor {
       if (active.success && active.data.until > now) return { delay: Math.min(active.data.until - now, 5 * 60_000) };
       const targets = targetSchema.array().parse(target?.valueJson ?? []);
       const previous = saved ? reportSchema.parse(saved.valueJson) : emptyReport();
+      const consoleImage = process.env.WABP_OPERATOR_CONSOLE_IMAGE ?? 'local';
+      const changedImage = previous.consoleImage !== consoleImage;
       const next = previous.checkedAt + HOUR - now;
-      if (next > 0 && JSON.stringify(targets) === JSON.stringify(previous.accounts.map(account => targetSchema.parse(account)))) return { delay: Math.min(next, 5 * 60_000) };
+      if (!changedImage && next > 0 && JSON.stringify(targets) === JSON.stringify(previous.accounts.map(account => targetSchema.parse(account)))) return { delay: Math.min(next, 5 * 60_000) };
+      if (changedImage) { previous.consoleImage = consoleImage; previous.testedBuilds = []; }
       // 7 bounded suites (2 minutes each), a bounded bridge read and one bounded browser session.
-      const value = { owner, until: now + (18 + 6 * targets.length) * 60_000 };
+      const value = { owner, until: now + (18 + 7 * targets.length) * 60_000 };
       await tx.botSetting.upsert({ where: { key: LEASE_KEY }, create: { key: LEASE_KEY, valueJson: value }, update: { valueJson: value } });
       return { previous, targets };
     });

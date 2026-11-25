@@ -425,7 +425,7 @@ describe('createTransportRouter', () => {
     await transport.stop();
   });
 
-  it('reads lazy Web private-probe health without starting the Web provider', async () => {
+  it('keeps passive Web probe snapshots cheap and starts the provider for an explicit live check', async () => {
     const stable = new RecordingTransport('stable@mock');
     const webFeatures = new RecordingTransport('web@mock');
     const getPrivateProbeStatuses = vi.spyOn(webFeatures, 'getPrivateProbeStatuses');
@@ -451,6 +451,9 @@ describe('createTransportRouter', () => {
 
     expect(getPrivateProbeStatuses).toHaveBeenCalledOnce();
     expect(webFeatures.calls).toEqual([]);
+    await transport.getPrivateProbeStatuses?.({ startIfIdle: true });
+    expect(webFeatures.calls).toContain('start');
+    expect(getPrivateProbeStatuses).toHaveBeenCalledTimes(2);
     await transport.stop();
   });
 

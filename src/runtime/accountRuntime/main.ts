@@ -4078,7 +4078,8 @@ function createRuntimeAdminActions(input: {
           if (!input.transport.getPrivateProbeStatuses) {
             throw httpError(501, 'Current transport does not expose private probe status.');
           }
-          return input.transport.getPrivateProbeStatuses();
+          return input.transport.getPrivateProbeStatuses(z.object({ startIfIdle: z.boolean().optional() }).parse(body ?? {}).startIfIdle
+            ? { startIfIdle: true } : undefined);
         case 'transport.pollVotes.read': {
           const parsed = runtimeActionSchemas.transportPollVotes.parse(body);
           const readback = await input.transport.getPollVotes(parsed.pollWaMsgId);

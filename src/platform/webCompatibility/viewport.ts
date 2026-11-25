@@ -34,14 +34,24 @@ export async function checkLinkedViewport(input: {
       if (!matched) await pause(1000, undefined, { signal: input.signal });
     }
     if (!matched) return { build, status: 'unavailable', detail: 'Open WhatsApp Web for the test account and verify its linked identity.' };
-    const version = buildSchema.safeParse(await executePrivateProbe(page, 'session.webVersion.read').catch(() => null));
-    build = version.success ? version.data : null;
     stage = 'phone chat list';
-    await page.waitForFunction(() => {
+    const ready = await page.waitForFunction(() => {
       const side = document.querySelector('[data-wabp-part="side"]')?.getBoundingClientRect();
       return document.documentElement.dataset.wabpCompact === 'ready' && side && Math.abs(side.width - innerWidth) <= 2;
-    });
-    if (health?.state !== 'ready' || !health.navAvailable) throw new Error(stage);
+    }, { timeout: 60_000 }).then(() => true, () => false);
+    // Identity can be restored before the Web bundle or the user's chat list has loaded.
+    const version = buildSchema.safeParse(await executePrivateProbe(page, 'session.webVersion.read').catch(() => null));
+    build = version.success ? version.data : null;
+    if (!ready || health?.state !== 'ready' || !health.navAvailable) {
+      const pending = await page.evaluate(() => {
+        if (document.querySelector('[data-wabp-login], [data-ref] canvas, [data-testid="qrcode"]')) return 'link';
+        if (!document.querySelector('#side, #pane-side, #main') && document.querySelector('progress, [role="progressbar"]')) return 'sync';
+        return null;
+      });
+      if (pending) return { build, status: 'unavailable', detail: pending === 'sync' ?
+        'WhatsApp Web is still loading or syncing the chat list in this viewer.' : 'Relink this account in its WhatsApp Web viewer.' };
+      throw new Error(stage);
+    }
     // The dedicated account's self-chat exercises the composer without sending or reading messages.
     stage = 'self-chat composer';
     await page.goto('https://web.whatsapp.com/send?phone=' + input.phone, { waitUntil: 'domcontentloaded', timeout: 30_000 });

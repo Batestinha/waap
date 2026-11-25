@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { checkWebCompatibility } from '../src/platform/webCompatibility/monitor';
 import { compatibilityIncidents, emptyReport } from '../src/platform/webCompatibility/report';
-import type { ViewportResult } from '../src/platform/webCompatibility/viewport';
+import { checkLinkedViewport, type ViewportResult } from '../src/platform/webCompatibility/viewport';
+import { WhatsAppWebCompactAdapter } from '../src/platform/operatorConsole/whatsappWebCompact';
+import type { Browser } from 'puppeteer';
 
 const signal = new AbortController().signal;
 const target = (sessionId: string) => ({ sessionId, label: sessionId });
@@ -90,6 +92,25 @@ describe('WABP WhatsApp Web compatibility checks', () => {
     expect(state.accounts.map(account => account.sessionId)).toEqual(['two']);
     expect(compatibilityIncidents(state)).toEqual([]);
     expect(runners.suites).toHaveBeenCalledOnce();
+  });
+
+  it('reads the build after Web initializes and distinguishes a syncing viewer from a broken layout', async () => {
+    const install = vi.spyOn(WhatsAppWebCompactAdapter, 'install').mockImplementation(async (_page, update) => {
+      update({ state: 'ready', chatOpen: false, navAvailable: true });
+      return { close() {} } as WhatsAppWebCompactAdapter;
+    });
+    let initialized = false;
+    const page = { setDefaultTimeout() {}, setUserAgent: vi.fn(), setViewport: vi.fn(), goto: vi.fn(),
+      waitForFunction: vi.fn(async () => { initialized = true; }),
+      evaluate: vi.fn(async (_fn: unknown, request?: unknown) => request ? { ok: true, value: initialized ? firstBuild : null } : 'sync')
+    };
+    const browser = { pages: async () => [page], userAgent: async () => 'Chrome' } as unknown as Browser;
+    try {
+      const input = { browser, phone: '10000000000', matchesAccount: async () => true, signal };
+      expect(await checkLinkedViewport(input)).toMatchObject({ status: 'passed', build: firstBuild });
+      page.waitForFunction.mockRejectedValueOnce(new Error('waiting for chats'));
+      expect(await checkLinkedViewport(input)).toMatchObject({ status: 'unavailable', detail: expect.stringContaining('syncing') });
+    } finally { install.mockRestore(); }
   });
 
   it('clears the old account baseline when the operator selects a different test account', async () => {
