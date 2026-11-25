@@ -1,3 +1,4 @@
+import { compatibilityIncidents, REPORT_KEY, reportSchema, TARGET_KEY, targetSchema, type Target } from '../webCompatibility/report';
 import { pluginDeploymentConfig } from '../pluginRuntime/runtime/pluginDeploymentConfig';
 import { cleanupOperatorAttachments } from './operatorAttachmentStore';
 import { operatorGroupJoinSchema } from './whatsappOperations';
@@ -702,6 +703,40 @@ export class OperatorConsoleOperationsService {
   private readonly operatorConsoleActorWid: string;
   private readonly nativeControlOperations: NativeControlOperationService;
   private readonly migratedOfficialPluginRuntimeIds = new Set<string>();
+
+  async webCompatibilityIncidents() {
+    const row = await this.db.botSetting.findUnique({ where: { key: REPORT_KEY } });
+    return compatibilityIncidents(row ? reportSchema.parse(row.valueJson) : null);
+  }
+
+  async webCompatibilityTarget(): Promise<{ targets: Target[] }> {
+    const row = await this.db.botSetting.findUnique({ where: { key: TARGET_KEY } });
+    return { targets: targetSchema.array().parse(row?.valueJson ?? []) };
+  }
+
+  async selectWebCompatibilityTarget(input: unknown): Promise<{ targets: Target[] }> {
+    const { sessionId, enabled } = z.object({ sessionId: z.string().min(1).max(128), enabled: z.boolean() }).strict().parse(input);
+    return this.db.$transaction(async tx => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('wabp-web-compatibility', 0))`;
+      const row = await tx.botSetting.findUnique({ where: { key: TARGET_KEY } });
+      const targets = targetSchema.array().parse(row?.valueJson ?? []).filter(target => target.sessionId !== sessionId);
+      if (enabled) {
+        const binding = await tx.runtimeBinding.findFirst({ where: { whatsAppSessionId: sessionId }, select: {
+          account: { select: { displayName: true } }, whatsAppSession: { select: { displayName: true } }
+        } });
+        if (!binding) throw httpError(409, 'Choose an account with a bot runtime for the private-probe checks.');
+        targets.push({ sessionId, label: binding.account.displayName || binding.whatsAppSession.displayName || sessionId });
+      }
+      targets.sort((a, b) => a.sessionId.localeCompare(b.sessionId));
+      await tx.botSetting.upsert({ where: { key: TARGET_KEY }, create: { key: TARGET_KEY, valueJson: targets }, update: { valueJson: targets } });
+      return { targets };
+    });
+  }
+
+  async webCompatibilityProbeReport(sessionId: string): Promise<unknown> {
+    const binding = await this.db.runtimeBinding.findFirstOrThrow({ where: { whatsAppSessionId: sessionId }, select: { id: true } });
+    return this.executeRuntimeBridgeActionForBinding('transport.privateProbes.status', {}, binding.id);
+  }
 
   async assistantWorkflowHealth(): Promise<{ stalled: number; preparing: number; undeliveredProposals: number }> {
     const now = new Date();
@@ -2757,7 +2792,7 @@ export class OperatorConsoleOperationsService {
       headers['x-wa-bot-admin-token'] = token;
     }
 
-    const timeoutMs = actionId === 'group.liveDetail'
+    const timeoutMs = actionId === 'transport.privateProbes.status' ? 150_000 : actionId === 'group.liveDetail'
       ? RUNTIME_BRIDGE_LIVE_DETAIL_ACTION_TIMEOUT_MS
       : undefined;
     const controller = timeoutMs === undefined ? undefined : new AbortController();

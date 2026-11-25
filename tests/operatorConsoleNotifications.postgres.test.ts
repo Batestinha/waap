@@ -1,3 +1,4 @@
+import { compatibilityIncidents, emptyReport } from '../src/platform/webCompatibility/report';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OperatorConsoleNotificationCenterService } from '../src/platform/operatorConsole/notificationCenterService';
@@ -32,6 +33,26 @@ describe.skipIf(!url)('persisted operator notifications', () => {
     snapshot.mockClear(); center = service(); await center.collect();
   });
   afterAll(() => db.$disconnect());
+
+  it('shows each failed Web compatibility check once and resolves it after recovery', async () => {
+    const report = emptyReport();
+    report.checkedAt = now.getTime();
+    report.issues = { 'suite:compact layout': 'Phone chat list failed on build 2.3000.101.' };
+    current.incidents = compatibilityIncidents(report, now.getTime());
+    await tick(); await tick(); await tick();
+    const first = (await center.list()).notifications[0]!;
+    expect(first.category).toBe('whatsapp-problems');
+    expect(first.title).toContain('compact layout');
+    expect(first.readAt).toBeNull();
+    await center.updateNotification(first.id, { read: true });
+    await tick();
+    expect((await center.list()).notifications).toHaveLength(1);
+    expect((await center.summary()).unread).toBe(0);
+    report.issues = {};
+    current.incidents = compatibilityIncidents(report, now.getTime());
+    await tick(); await tick(); await tick();
+    expect((await center.list({ status: 'resolved' })).notifications[0]?.id).toBe(first.id);
+  });
 
   it('keeps reads side-effect free and acknowledgements stable through changing text and polling', async () => {
     current.incidents = [incident('plugin-a')]; await tick();

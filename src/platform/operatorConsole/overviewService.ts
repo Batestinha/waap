@@ -35,9 +35,10 @@ export interface OperatorNotificationSnapshot {
 
 /** The collector consumes full source data, independently of dashboard display limits. */
 export async function operatorNotificationSnapshot(deps: OperatorConsoleOverviewDeps): Promise<OperatorNotificationSnapshot> {
-  const [launcher, database, store, assistant] = await Promise.allSettled([
+  const [launcher, database, store, assistant, webCompatibility] = await Promise.allSettled([
     deps.accountRuntimes.launcherState(), deps.operations.databaseStatus(), deps.operations.pluginStoreOverview(),
-    deps.operations.assistantWorkflowHealth?.() ?? Promise.resolve({ stalled: 0 })
+    deps.operations.assistantWorkflowHealth?.() ?? Promise.resolve({ stalled: 0 }),
+    deps.operations.webCompatibilityIncidents?.() ?? Promise.resolve([])
   ]);
   const result: OperatorNotificationSnapshot = { incidents: [], completeDomains: [], stoppedByOperator: [], startedByOperator: [] };
   const skippedPlugins = new Map<string, string>();
@@ -113,6 +114,8 @@ export async function operatorNotificationSnapshot(deps: OperatorConsoleOverview
   for (const [id, reason] of skippedPlugins) {
     result.incidents.push({ id: `plugin-skipped:${id}`, severity: 'warning', domain: 'plugins', title: 'Plugin could not start', detail: reason, primaryLabel: id, referenceId: id, actions: [pluginsAction()] });
   }
+  if (webCompatibility.status === 'fulfilled') result.incidents.push(...webCompatibility.value);
+  else result.completeDomains = result.completeDomains.filter(domain => domain !== 'whatsapp');
   return result;
 }
 

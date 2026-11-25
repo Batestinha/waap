@@ -99,6 +99,8 @@ COPY packages ./packages
 COPY docs ./docs
 COPY language-packs ./language-packs
 COPY scripts ./scripts
+COPY tests/fixtures/whatsapp-web-compact.html tests/fixtures/whatsapp-web-workspace.tsx tests/fixtures/whatsapp-web-workspace-api.js ./tests/fixtures/
+COPY tests/wa/privateProbes.test.ts ./tests/wa/privateProbes.test.ts
 COPY src ./src
 COPY --chmod=0644 src/platform/integrations/piwigoGalleryCallback/contracts/upload-only-boundary.v1.json ./src/platform/integrations/piwigoGalleryCallback/contracts/upload-only-boundary.v1.json
 COPY --from=whatsmeow-daemon /out/wabp-whatsmeow-daemon /usr/local/bin/wabp-whatsmeow-daemon

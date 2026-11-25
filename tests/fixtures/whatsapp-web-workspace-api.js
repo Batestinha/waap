@@ -32,6 +32,13 @@ window.fetch = async (url, opts = {}) => {
 const remoteFetch = window.fetch;
 window.fetch = async (url, opts) => {
     const path = new URL(String(url), location.origin).pathname;
+    if (path === '/api/v1/whatsapp-web/compatibility-target') {
+        if (opts?.method === 'PUT') {
+            const { enabled, sessionId } = JSON.parse(opts.body);
+            fixture.compatibilityTargets = enabled ? [{ sessionId, label: 'Example account' }] : [];
+        }
+        return Response.json({ targets: fixture.compatibilityTargets || [] });
+    }
     if (path === '/api/v1/accounts')
         return new Response(JSON.stringify({ accounts: [{ whatsAppAccountId: 'fixture', displayName: 'Example account', phoneNumber: '000000000', wid: 'fixture', formattedPhoneNumber: '+000 000 000', sessionIds: ['fixture'], providerLinks: [] }], runtimes: [{runtimeBindingId:'fixture',whatsAppAccountId:'fixture',whatsAppSessionId:'fixture',whatsAppSessionState:'READY',whatsAppSessionWid:'fixture',whatsAppSessionLastReadyAt:null,settings:{waPrimaryTransportProvider:'whatsmeow'},bot:{running:true}}], sessions: [], transportProviders: [], launcher: {} }), { status: 200 });
     if (path.includes('/notifications'))

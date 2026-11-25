@@ -1,3 +1,5 @@
+import { checkLinkedViewport, type ViewportResult } from '../webCompatibility/viewport';
+import { existsSync } from 'node:fs';
 import { whatsAppWebKeyPayload } from './whatsappWebKeyboard';
 import { planRemoteMouse, type RemoteMouseState } from './whatsappWebMouse';
 import { mkdirSync, readlinkSync, rmSync } from 'node:fs';
@@ -182,6 +184,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
   private currentViewport: ReturnType<typeof browserViewportForDisplay> | null = null;
   private viewportUpdate: Promise<void> | null = null;
   private pendingViewport: { page: Page; display: BrowserViewport } | null = null;
+  private compatibilityCheck?: { sessionId: string; controller: AbortController; done: Promise<ViewportResult> } | undefined;
   private compactAdapter: WhatsAppWebCompactAdapter | null = null;
   private compactHealth: CompactLayoutHealth = { state: 'loading', chatOpen: false, navAvailable: false };
   private compactUnavailable = false;
@@ -200,6 +203,54 @@ export class OperatorConsoleWhatsAppWebSessionService {
   async status(rawInput: unknown = {}): Promise<WhatsAppWebStatus> {
     const input = optionalSessionSchema.parse(rawInput ?? {});
     return this.statusWithSettings(await this.getSettings(), input.whatsAppSessionId ?? this.currentWhatsAppSessionId());
+  }
+
+  checkTestViewport(sessionId: string, signal: AbortSignal): Promise<ViewportResult> {
+    if (this.compatibilityCheck || ((this.browser || this.starting) && this.currentWhatsAppSessionId() === sessionId)) {
+      return Promise.resolve({ status: 'busy', build: null, detail: 'The test viewer is in use.' });
+    }
+    const controller = new AbortController();
+    const bounded = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(150_000)]);
+    const done = this.inspectTestViewport(sessionId, bounded).finally(() => { this.compatibilityCheck = undefined; });
+    this.compatibilityCheck = { sessionId, controller, done };
+    return done;
+  }
+
+  private async releaseTestViewport(sessionId?: string): Promise<void> {
+    const check = this.compatibilityCheck;
+    if (check && (!sessionId || check.sessionId === sessionId)) {
+      check.controller.abort();
+      await check.done.catch(() => undefined);
+    }
+  }
+
+  private async inspectTestViewport(sessionId: string, signal: AbortSignal): Promise<ViewportResult> {
+    const session = await this.db.whatsAppSession.findUnique({ where: { id: sessionId },
+      select: { account: { select: { identityId: true, phoneNumber: true } } } });
+    const account = session?.account;
+    const phone = account?.phoneNumber?.replace(/^\+/, '') ?? '';
+    const profile = await this.profilePath(sessionId);
+    if (!account?.identityId || !/^\d{6,15}$/.test(phone) || !existsSync(path.join(profile, 'Default'))) {
+      return { status: 'unavailable', build: null, detail: 'Link the test account in its WhatsApp Web workspace first.' };
+    }
+    signal.throwIfAborted();
+    const browser = await puppeteer.launch({ headless: true, userDataDir: profile, args: puppeteerArgs(),
+      ...(process.env.PUPPETEER_EXECUTABLE_PATH ? { executablePath: process.env.PUPPETEER_EXECUTABLE_PATH } : {}) });
+    const close = () => { void browser.close().catch(() => undefined); };
+    signal.addEventListener('abort', close, { once: true });
+    let observed: string | null = null;
+    try {
+      signal.throwIfAborted();
+      return await checkLinkedViewport({ browser, phone, signal, matchesAccount: async page => {
+        const wid = await this.readCurrentWhatsAppWebWid(page);
+        if (!wid || wid === observed) return false;
+        observed = wid;
+        return (await this.identityAddresses.findByWid(wid))?.id === account.identityId;
+      } });
+    } finally {
+      signal.removeEventListener('abort', close);
+      await browser.close().catch(() => undefined);
+    }
   }
 
   async getSettings(): Promise<WhatsAppWebSettings> {
@@ -225,6 +276,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
 
   async start(rawInput: unknown, source: WhatsAppWebSurface | 'manual' = 'manual', viewport: ViewportPatch = {}): Promise<WhatsAppWebStatus> {
     const { whatsAppSessionId } = requiredSessionSchema.parse(rawInput ?? {});
+    await this.releaseTestViewport(whatsAppSessionId);
     await this.switchActiveSession(whatsAppSessionId);
     const requestedViewport = this.preferredViewportForSession(whatsAppSessionId, viewport);
 
@@ -296,6 +348,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
 
   async clearProfile(rawInput: unknown): Promise<{ cleared: true; status: WhatsAppWebStatus }> {
     const input = requiredSessionSchema.extend({ confirm: z.literal(true) }).parse(rawInput ?? {});
+    await this.releaseTestViewport(input.whatsAppSessionId);
     await this.stop({ whatsAppSessionId: input.whatsAppSessionId }, 'profile-clear');
     const profilePath = await this.profilePath(input.whatsAppSessionId);
     rmSync(profilePath, { recursive: true, force: true });
@@ -459,6 +512,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
   }
 
   async shutdown(): Promise<void> {
+    await this.releaseTestViewport();
     await this.closeBrowser();
     this.activeWhatsAppSessionId = null;
   }
@@ -1244,8 +1298,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     this.broadcastStatus();
   }
 
-  private async readCurrentWhatsAppWebWid(): Promise<string | null> {
-    const page = this.page;
+  private async readCurrentWhatsAppWebWid(page = this.page): Promise<string | null> {
     if (!page || typeof page.evaluate !== 'function') {
       return null;
     }

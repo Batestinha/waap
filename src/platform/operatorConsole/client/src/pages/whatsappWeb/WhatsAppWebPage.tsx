@@ -1,11 +1,11 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Alert, Button, Popover } from 'antd';
+import { Alert, Button, Popover, Switch } from 'antd';
 import { Info, RefreshCw, Square } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
-import { withQueryParams } from '../../api/client';
+import { api, ApiError, errorMessage, withQueryParams } from '../../api/client';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { EmptyState, StatusLabel } from '../../components/modern';
 import type { RuntimeContextBot, RuntimeContextSelection, WhatsAppWebStatus } from '../../types';
@@ -57,6 +57,7 @@ export function WhatsAppWebPanel(props: { whatsAppSessionId: string; label: stri
           <div className="whatsapp-web-workspace-controls" ref={setToolbarTarget} />
           <Popover trigger="click" placement="bottomRight" title="WhatsApp Web" content={<div className="whatsapp-web-session-info">
             {identity}
+            <CompatibilityTargetSwitch key={props.whatsAppSessionId} sessionId={props.whatsAppSessionId} onAuthLost={props.onAuthLost} />
             <span>{status.running ? 'Session open' : 'Session closed'}</span>
             <p>Messages sent here skip the bot's plugins, rules and speed limits.</p>
             <Button size="small" icon={<RefreshCw size={15} />} onClick={state.reload}>Refresh status</Button>
@@ -78,6 +79,30 @@ export function WhatsAppWebPanel(props: { whatsAppSessionId: string; label: stri
       }}
     </AsyncBoundary>
   );
+}
+
+function CompatibilityTargetSwitch(props: { sessionId: string; onAuthLost: () => void }): ReactElement {
+  const path = '/api/v1/whatsapp-web/compatibility-target';
+  const target = useOptionalPageData<{ targets: { sessionId: string }[] }>(path, 0, props.onAuthLost);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const save = async (enabled: boolean) => {
+    setSaving(true);
+    setError('');
+    try {
+      await api(path, { method: 'PUT', bodyJson: { sessionId: props.sessionId, enabled } });
+      target.reload();
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 401) props.onAuthLost();
+      else setError(errorMessage(failure));
+    } finally { setSaving(false); }
+  };
+  return <div>
+    <label><Switch size="small" aria-label="Use this account for live compatibility checks"
+      checked={target.data?.targets.some(item => item.sessionId === props.sessionId)} loading={saving} disabled={!target.data || target.loading}
+      onChange={enabled => void save(enabled)} /> Use this account for live compatibility checks</label>
+    {(error || target.error) && <Alert type="error" message={error || target.error} />}
+  </div>;
 }
 
 function selectedRuntimeBot(runtimeContext: RuntimeContextSelection): RuntimeContextBot | null {

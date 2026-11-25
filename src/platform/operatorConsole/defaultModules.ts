@@ -559,6 +559,8 @@ function whatsAppWebModule(): OperatorConsoleModule {
     },
     registerRoutes(server, deps) {
       server.get('/api/v1/whatsapp-web/status', async (request) => deps.whatsappWeb.status(request.query ?? {}));
+      server.get('/api/v1/whatsapp-web/compatibility-target', async () => deps.operations.webCompatibilityTarget());
+      server.put('/api/v1/whatsapp-web/compatibility-target', async (request) => deps.operations.selectWebCompatibilityTarget(request.body));
       server.get('/api/v1/whatsapp-web/settings', async () => ({ settings: await deps.whatsappWeb.getSettings() }));
       server.patch('/api/v1/whatsapp-web/settings', async (request) => deps.whatsappWeb.updateSettings(request.body ?? {}));
       server.post('/api/v1/whatsapp-web/start', async (request) => deps.whatsappWeb.start(request.body ?? {}, 'manual'));
