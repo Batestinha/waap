@@ -78,11 +78,12 @@ export function messageTextDefinitions(namespace: string, catalog: MessageCatalo
 
 export function validateCatalogText(text: string, source: string): void {
   if (text.length > 65536) throw Object.assign(new Error('Message text is too long.'), { statusCode: 400 });
+  const withoutMentions = text.replace(/\{\{mention\s+[\s\S]*?\}\}/gu, '');
   const allowed = new Set([...source.matchAll(/\{([A-Za-z0-9_]+)\}/gu)].map(match => match[1]));
-  for (const [, token] of text.matchAll(/\{([A-Za-z0-9_]+)\}/gu)) {
+  for (const [, token] of withoutMentions.matchAll(/\{([A-Za-z0-9_]+)\}/gu)) {
     if (!allowed.has(token)) throw Object.assign(new Error(`Unknown message variable: ${token}.`), { statusCode: 400 });
   }
-  if (text.includes('{{') && !source.includes('{{')) throw Object.assign(new Error('This message supports substitution variables, not conditional or mention directives.'), { statusCode: 400 });
+  if (withoutMentions.includes('{{') && !source.includes('{{')) throw Object.assign(new Error('This message supports substitution variables and @ mentions, not conditional directives.'), { statusCode: 400 });
 }
 
 /** Account-scoped host storage leaves legacy plugin configuration schemas intact. */

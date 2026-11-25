@@ -301,6 +301,61 @@ describe('chat archive object state', () => {
     });
   });
 
+  it('keeps the touched bubble and the current reactions when a live delta asks for them', () => {
+    const events = [
+      voteEvent('vote-before', 'alice@c.us', ['option-a'], '2026-08-01T10:01:00.000Z'),
+      voteEvent('vote-inside', 'alice@c.us', ['option-b'], '2026-08-01T10:02:00.000Z')
+    ];
+    const archived = {
+      ...pollMessage(events, pollStateAt(events, new Date('2026-08-01T10:02:30.000Z'))),
+      reactions: [
+        {
+          sourceMessageId: 'stanza-old',
+          reactorWid: '351900000001@s.whatsapp.net',
+          reactorIdentity: { identityId: 'person-bob', displayName: 'Bob', wids: [], lids: [], aliases: [] },
+          emoji: '👍',
+          removed: false,
+          timestamp: new Date('2026-08-01T09:00:00.000Z')
+        },
+        {
+          sourceMessageId: 'stanza-new',
+          reactorWid: '351900000003@s.whatsapp.net',
+          reactorIdentity: { identityId: 'person-cara', displayName: 'Cara', wids: [], lids: [], aliases: [] },
+          emoji: '🎉',
+          removed: false,
+          timestamp: new Date('2026-08-01T10:02:00.000Z')
+        },
+        {
+          sourceMessageId: 'stanza-removed',
+          reactorWid: '351900000002@s.whatsapp.net',
+          emoji: '',
+          removed: true,
+          timestamp: new Date('2026-08-01T10:02:10.000Z')
+        }
+      ]
+    };
+    const since = new Date('2026-08-01T10:01:30.000Z');
+    const until = new Date('2026-08-01T10:02:30.000Z');
+    const ordinary = buildChatArchiveTranscript([archived], { since, until });
+    expect(ordinary.messages.map((message) => message.kind)).toEqual(['reaction-event', 'object-state-event']);
+    expect(ordinary.messages.map((message) => message.text)).toEqual(['🎉', 'option-b']);
+
+    const live = buildChatArchiveTranscript([archived], { since, until, liveEventTargets: true });
+    expect(live.messages.find((message) => message.kind === 'message')).toMatchObject({
+      id: 'poll-1',
+      liveRefresh: true,
+      contentSync: true,
+      reactionSync: true,
+      text: 'Choose one'
+    });
+    expect(live.messages.filter((message) => message.kind === 'object-state-event').map((message) => message.id))
+      .toEqual(['vote-inside']);
+    const reactions = live.messages.filter((message) => message.kind === 'reaction-event');
+    expect(reactions.map((message) => message.text).sort()).toEqual(['🎉', '👍']);
+    expect(reactions.every((message) => message.reactionEvent?.personToken && !message.reactionEvent.personToken.includes('@')))
+      .toBe(true);
+  });
+
   it('archives poll changes idempotently by their update-message id', async () => {
     const upsert = vi.fn(async () => ({ id: 'state-event-1' }));
     const tx = {

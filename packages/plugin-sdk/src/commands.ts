@@ -3,6 +3,7 @@ import type { NormalizedMessage, TransportAdapter } from './transport';
 import type { MessageActor } from './message-actor';
 import type { TranslateFn } from './i18n';
 import type { PluginAction } from './actions';
+import type { MessageSlotRef } from './message-slot';
 import type { UserFacingText } from './user-text';
 import type { ResolvedCommandTargets } from './command-targets';
 import type { CommandMetadata, ResolvedCommandMetadata } from './command-metadata';
@@ -23,6 +24,7 @@ export type CommandResponse =
       chatId?: string | undefined;
       quotedMessageId?: string | undefined;
       disablePrivateDeliveryFallback?: boolean | undefined;
+      messageSlot?: MessageSlotRef | undefined;
     }
   | { kind: 'multi'; responses: CommandResponse[] };
 
@@ -60,6 +62,8 @@ export interface CommandContext extends CommandRouteInput {
 export interface CommandResult {
   handled: boolean;
   text?: UserFacingText;
+  /** Attachments for `text`, when the handler does not build `response` itself. */
+  messageSlot?: MessageSlotRef | undefined;
   response?: CommandResponse | undefined;
   pluginActions?: PluginAction[] | undefined;
   privateManagedTargetSelection?: PrivateManagedTargetSelection | undefined;

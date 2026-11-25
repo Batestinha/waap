@@ -81,12 +81,12 @@ export function registerAuditCommands(router: CommandRouter, audit: AuditService
   }, async ({ command, t }) => {
     const auditId = command.args[0];
     if (!auditId) {
-      return { handled: true, text: t('core.audit.usageShow') };
+      return { handled: true, text: t('core.audit.usageShow'), messageSlot: { key: 'core.audit.usageShow' } };
     }
 
     const row = await audit.getAuditEvent(auditId);
     if (!row) {
-      return { handled: true, text: t('core.audit.notFound', { auditId }) };
+      return { handled: true, text: t('core.audit.notFound', { auditId }), messageSlot: { key: 'core.audit.notFound' } };
     }
 
     return {

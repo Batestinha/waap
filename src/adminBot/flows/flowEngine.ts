@@ -2064,7 +2064,7 @@ export class FlowEngine {
       const sent = await this.transport.sendText(
         message.chatId,
         t('core.flow.definitionMissing'),
-        flowSendTextOptions(parseFlowState(session.stateJson))
+        { ...flowSendTextOptions(parseFlowState(session.stateJson)), messageSlot: { key: 'core.flow.definitionMissing' } }
       );
       await this.applyPrivateDeliveryFallbackResult(session.id, sent);
       return;
@@ -2261,7 +2261,7 @@ export class FlowEngine {
 
     if (!rawDefinition) {
       const t = await this.tForSession(session);
-      const sent = await this.transport.sendText(session.chatId, t('core.flow.definitionMissing'), flowSendTextOptions(parseFlowState(session.stateJson)));
+      const sent = await this.transport.sendText(session.chatId, t('core.flow.definitionMissing'), { ...flowSendTextOptions(parseFlowState(session.stateJson)), messageSlot: { key: 'core.flow.definitionMissing' } });
       await this.applyPrivateDeliveryFallbackResult(session.id, sent);
       return true;
     }

@@ -13,6 +13,7 @@ import {
 import { ChatArchiveAccessService } from './chatArchiveAccessService';
 import {
   buildChatArchiveTranscript,
+  chatArchiveReactionLineKey,
   type ChatArchiveTranscriptIdentity,
   type ChatArchiveTranscriptMessage
 } from './chatArchiveTranscript';
@@ -280,6 +281,10 @@ export class ChatArchiveExportService {
     viewerIdentityIds?: readonly string[] | undefined;
     privateViewerPerspective?: boolean | undefined;
     snippet?: ArchiveSnippetPresentation | undefined;
+    /** Live view only. Keeps the touched bubble and the current reaction set. */
+    liveEventTargets?: boolean | undefined;
+    transcriptSince?: Date | undefined;
+    transcriptUntil?: Date | undefined;
   }): Promise<ChatArchiveExportDocument> {
     const messages = input.messages.filter(isChatArchiveRowVisible);
     const messageIds = new Map(messages.map(message => [message.waMsgId, message.searchDocumentId]));
@@ -289,14 +294,33 @@ export class ChatArchiveExportService {
       : new Set(input.viewerIdentityIds);
     const transcriptOptions = {
       viewerIdentityIds,
-      ...(input.privateViewerPerspective ? { privateViewerPerspective: true } : {})
+      ...(input.privateViewerPerspective ? { privateViewerPerspective: true } : {}),
+      ...(input.liveEventTargets && input.transcriptSince
+        ? {
+            liveEventTargets: true,
+            since: input.transcriptSince,
+            ...(input.transcriptUntil ? { until: input.transcriptUntil } : {})
+          }
+        : {})
     };
     const transcriptWithoutAvatars = buildChatArchiveTranscript(messages, transcriptOptions).messages;
-    const transcript = buildChatArchiveTranscript(messages, { avatarDataUrls, ...transcriptOptions }).messages.map(message => ({
-      ...message,
-      ...(input.deferredMedia ? { id: messageIds.get(message.id) ?? message.id } : {}),
-      ...(input.snippet?.matchWaMsgId === message.id ? { archiveSearchMatch: true } : {})
-    }));
+    const transcript = buildChatArchiveTranscript(messages, { avatarDataUrls, ...transcriptOptions }).messages.map(message => {
+      const renderedTargetId = (waMsgId: string) => input.deferredMedia
+        ? messageIds.get(waMsgId) ?? waMsgId
+        : waMsgId;
+      const lineTargetId = message.reactionEvent
+        ? renderedTargetId(message.reactionEvent.target.messageId)
+        : undefined;
+      const lineKey = message.reactionEvent?.personToken && lineTargetId
+        ? chatArchiveReactionLineKey(message.reactionEvent.personToken, lineTargetId)
+        : undefined;
+      return {
+        ...message,
+        ...(input.deferredMedia ? { id: messageIds.get(message.id) ?? message.id } : {}),
+        ...(lineKey && message.reactionEvent ? { reactionEvent: { ...message.reactionEvent, lineKey, lineTargetId } } : {}),
+        ...(input.snippet?.matchWaMsgId === message.id ? { archiveSearchMatch: true } : {})
+      };
+    });
     const totalMessageCount = Math.max(messages.length, input.totalMessageCount ?? messages.length);
     const omittedMessageCount = totalMessageCount - messages.length;
     const overflowStrategy = input.overflowStrategy ?? 'reject';
@@ -1799,7 +1823,12 @@ function renderHtmlTimelineEntry(input: {
 }): string {
   const day = input.message.timestamp.toISOString().slice(0, 10);
   const operatorContext=input.message.kind==='message'?input.operatorMessageContexts?.get(input.message.id):undefined;
-  return `<div class="archive-timeline-entry"${input.linkedMediaUrlForId ? ` data-archive-message-id="${escapeHtml(input.message.id)}" data-archive-message-kind="${input.message.kind}"${operatorContext ? ` data-archive-menu-context="${escapeHtml(JSON.stringify(operatorContext))}"` : ''}${input.message.kind === 'message' ? ` data-archive-copy-text="${escapeHtml(input.message.text)}"` : ''}` : ''}${input.message.kind === 'message' ? ` data-archive-message-type="${escapeHtml(input.message.type)}"` : ''} data-archive-index="${input.timelineIndex}" data-archive-timestamp="${input.message.timestamp.getTime()}" data-archive-day="${day}" tabindex="-1">
+  const domId = input.message.kind === 'reaction-event' && input.message.reactionEvent?.lineKey
+    ? input.message.reactionEvent.lineKey
+    : input.message.id;
+  const reactionTarget = input.message.reactionEvent?.lineTargetId;
+  const liveAttrs = `${input.message.liveRefresh ? ' data-archive-live-target="refresh"' : ''}${input.message.contentSync ? ' data-archive-content-sync="1"' : ''}${input.message.reactionSync ? ' data-archive-reaction-sync="1"' : ''}${reactionTarget ? ` data-archive-reaction-key="${escapeHtml(input.message.reactionEvent?.lineKey ?? domId)}" data-archive-reaction-target="${escapeHtml(reactionTarget)}"` : ''}`;
+  return `<div class="archive-timeline-entry"${input.linkedMediaUrlForId ? ` data-archive-message-id="${escapeHtml(domId)}" data-archive-message-kind="${input.message.kind}"${liveAttrs}${operatorContext ? ` data-archive-menu-context="${escapeHtml(JSON.stringify(operatorContext))}"` : ''}${input.message.kind === 'message' ? ` data-archive-copy-text="${escapeHtml(input.message.text)}"` : ''}` : ''}${input.message.kind === 'message' ? ` data-archive-message-type="${escapeHtml(input.message.type)}"` : ''} data-archive-index="${input.timelineIndex}" data-archive-timestamp="${input.message.timestamp.getTime()}" data-archive-day="${day}" tabindex="-1">
     <div class="day"${input.showDay ? '' : ' hidden'}>${escapeHtml(archiveDate(new Date(`${day}T00:00:00Z`), input.locale, true))}</div>
     ${renderHtmlMessage(
       input.message,

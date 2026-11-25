@@ -79,7 +79,7 @@ export function registerAccountCommands(router: CommandRouter, accountManager: A
   }, async ({ command, transport, scopeId, t }) => {
     const targetWid = targetFrom(command.mentions, command.args);
     if (!targetWid) {
-      return { handled: true, text: t('core.access.usageInspect') };
+      return { handled: true, text: t('core.access.usageInspect'), messageSlot: { key: 'core.access.usageInspect' } };
     }
     return {
       handled: true,
@@ -103,7 +103,7 @@ export function registerAccountCommands(router: CommandRouter, accountManager: A
   }, async ({ command, transport, t }) => {
     const targetWid = targetFrom(command.mentions, command.args);
     if (!targetWid) {
-      return { handled: true, text: t('core.access.usageSources') };
+      return { handled: true, text: t('core.access.usageSources'), messageSlot: { key: 'core.access.usageSources' } };
     }
     const rows = await accountManager.sourceLines(targetWid);
     const targetLabel = await userLabels.label({ wid: targetWid, transport });
@@ -125,7 +125,7 @@ export function registerAccountCommands(router: CommandRouter, accountManager: A
   }, async ({ command, transport, scopeId, t }) => {
     const targetWid = targetFrom(command.mentions, command.args);
     if (!targetWid) {
-      return { handled: true, text: t('core.access.usageExplain') };
+      return { handled: true, text: t('core.access.usageExplain'), messageSlot: { key: 'core.access.usageExplain' } };
     }
     const explicitScopeId = command.args.find((arg) => arg !== targetWid && !arg.includes('@'));
     return {
@@ -157,7 +157,7 @@ export function registerAccountCommands(router: CommandRouter, accountManager: A
     if (mode === 'known-type') {
       const knownType = normalizeKnownType(command.args[1]);
       if (!knownType) {
-        return { handled: true, text: t('core.access.usageListKnownType', { knownTypes: KNOWN_TYPES.join('|') }) };
+        return { handled: true, text: t('core.access.usageListKnownType', { knownTypes: KNOWN_TYPES.join('|') }), messageSlot: { key: 'core.access.usageListKnownType' } };
       }
       const rows = await accountManager.listKnownType(knownType, transport);
       return { handled: true, text: rows.length > 0 ? rows.join('\n') : t('core.access.noKnownType', { knownType }) };
@@ -166,13 +166,13 @@ export function registerAccountCommands(router: CommandRouter, accountManager: A
     if (mode === 'access-plane') {
       const accessPlane = normalizeAccessPlane(command.args[1]);
       if (!accessPlane) {
-        return { handled: true, text: t('core.access.usageListAccessPlane', { accessPlanes: ACCESS_PLANES.join('|') }) };
+        return { handled: true, text: t('core.access.usageListAccessPlane', { accessPlanes: ACCESS_PLANES.join('|') }), messageSlot: { key: 'core.access.usageListAccessPlane' } };
       }
       const rows = await accountManager.listAccessPlane(accessPlane, command.args[2]);
       return { handled: true, text: rows.length > 0 ? rows.join('\n') : t('core.access.noAccessPlane', { accessPlane }) };
     }
 
-    return { handled: true, text: t('core.access.usageList') };
+    return { handled: true, text: t('core.access.usageList'), messageSlot: { key: 'core.access.usageList' } };
   });
 
   router.register('am', 'refresh', {
@@ -192,10 +192,10 @@ export function registerAccountCommands(router: CommandRouter, accountManager: A
   }, async ({ command, message, transport, t }) => {
     const target = command.args[0]?.toLowerCase();
     if (target !== 'group') {
-      return { handled: true, text: t('core.access.usageRefresh') };
+      return { handled: true, text: t('core.access.usageRefresh'), messageSlot: { key: 'core.access.usageRefresh' } };
     }
     const count = await accountManager.refreshGroup(message.chatId, transport);
-    return { handled: true, text: t('core.access.syncedGroupParticipants', { count }) };
+    return { handled: true, text: t('core.access.syncedGroupParticipants', { count }), messageSlot: { key: 'core.access.syncedGroupParticipants' } };
   });
 
   router.register('am', 'refresh-contacts', {
@@ -210,7 +210,7 @@ export function registerAccountCommands(router: CommandRouter, accountManager: A
     }
   }, async ({ transport, t }) => {
     const count = await accountManager.refreshContacts(transport);
-    return { handled: true, text: t('core.access.observedContacts', { count }) };
+    return { handled: true, text: t('core.access.observedContacts', { count }), messageSlot: { key: 'core.access.observedContacts' } };
   });
 }
 

@@ -63,6 +63,7 @@ export async function dispatchCommandResponse(input: {
       payload: {
         kind: 'text',
         text,
+        ...(response.messageSlot ? { messageSlot: response.messageSlot } : {}),
         ...(quotePolicy ? { quotePolicy } : {}),
         ...(quotedMessageId ? { quotedMessageId } : {}),
         ...(privateDeliveryFallback ? { privateDeliveryFallback } : {})
@@ -72,6 +73,7 @@ export async function dispatchCommandResponse(input: {
   }
 
   await input.transport.sendText(chatId, text, {
+    ...(response.messageSlot ? { messageSlot: response.messageSlot } : {}),
     ...(quotePolicy ? { quotePolicy } : {}),
     ...(quotedMessageId ? { quotedMessageId } : {}),
     ...(privateDeliveryFallback ? { privateDeliveryFallback } : {})

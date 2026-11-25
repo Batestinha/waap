@@ -47,8 +47,20 @@ export interface ChatArchiveTranscriptMessage {
     emoji: string;
     reactors: ChatArchiveTranscriptIdentity[];
   }>;
+  /** Bubble is already on an earlier page. The live edge must not insert a second copy. */
+  liveRefresh?: boolean | undefined;
+  /** Replace the bubble already on screen. Chips and edited text come from this copy. */
+  contentSync?: boolean | undefined;
+  /** The reaction lines in this delta are the full current set for this message. */
+  reactionSync?: boolean | undefined;
   reactionEvent?: {
     reactor: ChatArchiveTranscriptIdentity;
+    /** Short hash of the person. Never a phone number or WhatsApp address. */
+    personToken?: string | undefined;
+    /** Stable line identity: person plus the rendered target, not the WhatsApp stanza. */
+    lineKey?: string | undefined;
+    /** Equals the target bubble's data-archive-message-id. */
+    lineTargetId?: string | undefined;
     target: {
       messageId: string;
       author: ChatArchiveTranscriptIdentity;
@@ -92,6 +104,12 @@ export function buildChatArchiveTranscript(
     avatarDataUrls?: Map<string, string> | undefined;
     since?: Date | undefined;
     until?: Date | undefined;
+    /**
+     * Live delta only. A reaction or object-state change keeps the current
+     * bubble, and a reaction in the window emits the person's current emoji
+     * rather than one line per stanza. Ordinary exports leave this unset.
+     */
+    liveEventTargets?: boolean | undefined;
     viewerIdentityIds?: ReadonlySet<string> | undefined;
     privateViewerPerspective?: boolean | undefined;
   } = {}
@@ -106,9 +124,18 @@ export function buildChatArchiveTranscript(
       options.viewerIdentityIds,
       options.privateViewerPerspective
     );
-    const reactionEvents = message.reactions
-      .filter((reaction) => !reaction.removed && Boolean(reaction.emoji))
-      .filter((reaction) => timestampInTranscriptWindow(reaction.timestamp, options))
+    const live = options.liveEventTargets === true && options.since !== undefined;
+    const messageInWindow = timestampInTranscriptWindow(message.timestamp, options);
+    const reactionsInWindow = message.reactions
+      .filter((reaction) => timestampInTranscriptWindow(reaction.timestamp, options));
+    const stateInWindow = (message.objectStateEvents ?? [])
+      .some((event) => timestampInTranscriptWindow(event.occurredAt, options));
+    const touched = reactionsInWindow.length > 0 || stateInWindow;
+    const reactionEvents = (live && reactionsInWindow.length > 0
+      ? message.reactions.filter((reaction) => !reaction.removed && Boolean(reaction.emoji))
+      : message.reactions
+        .filter((reaction) => !reaction.removed && Boolean(reaction.emoji))
+        .filter((reaction) => timestampInTranscriptWindow(reaction.timestamp, options)))
       .map((reaction): ChatArchiveTranscriptMessage => {
         const reactor = transcriptIdentity(
           reaction.reactorWid,
@@ -128,6 +155,9 @@ export function buildChatArchiveTranscript(
           reactions: [],
           reactionEvent: {
             reactor,
+            personToken: chatArchiveReactionPersonToken(
+              reaction.reactorIdentity?.identityId || reaction.reactorWid
+            ),
             target: {
               messageId: message.waMsgId,
               author: archivedMessage.author,
@@ -194,8 +224,14 @@ export function buildChatArchiveTranscript(
           media: []
         }];
       });
+    const includeBubble = live ? messageInWindow || touched : messageInWindow;
     return [
-      ...(timestampInTranscriptWindow(message.timestamp, options) ? [archivedMessage] : []),
+      ...(includeBubble ? [{
+        ...archivedMessage,
+        ...(live && touched && !messageInWindow ? { liveRefresh: true } : {}),
+        ...(live && touched ? { contentSync: true } : {}),
+        ...(live && reactionsInWindow.length > 0 ? { reactionSync: true } : {})
+      }] : []),
       ...reactionEvents,
       ...objectStateEvents
     ];
@@ -261,6 +297,19 @@ function coalescePollVoteBursts(
   }
 
   return [...passthrough, ...settledPollVotes].sort(compareArchivedStateEvents);
+}
+
+/** Stable person token for a reaction line. The seed never appears in HTML. */
+export function chatArchiveReactionPersonToken(seed: string): string {
+  return createHash('sha256').update(seed).digest('hex').slice(0, 16);
+}
+
+/** Person plus the rendered target. A later emoji replaces this line. */
+export function chatArchiveReactionLineKey(personToken: string, targetId: string): string {
+  const target = /^[A-Za-z0-9_-]{1,80}$/u.test(targetId)
+    ? targetId
+    : createHash('sha256').update(targetId).digest('hex').slice(0, 20);
+  return `r_${personToken}_${target}`;
 }
 
 function timestampInTranscriptWindow(

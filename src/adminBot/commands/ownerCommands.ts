@@ -35,11 +35,11 @@ export function registerOwnerCommands(
     }
     const ownerWid = await ownerManager.getOwnerWid();
     if (!ownerWid) {
-      return { handled: true, text: t('core.owner.notBound') };
+      return { handled: true, text: t('core.owner.notBound'), messageSlot: { key: 'core.owner.notBound' } };
     }
     const result = await ownerManager.requestNewOwnerSession(message.senderWid);
     if (result.status === 'blocked') {
-      return { handled: true, text: t('core.owner.onboardingBlocked') };
+      return { handled: true, text: t('core.owner.onboardingBlocked'), messageSlot: { key: 'core.owner.onboardingBlocked' } };
     }
     if (result.status === 'duplicate') {
       return {
@@ -47,13 +47,13 @@ export function registerOwnerCommands(
         text: t('core.owner.duplicateRequest', {
           sessionId: result.session.sessionId,
           expiresAt: result.session.expiresAt
-        })
+        }), messageSlot: { key: 'core.owner.duplicateRequest' }
       };
     }
     if (result.status === 'cooldown') {
       return {
         handled: true,
-        text: t('core.owner.cooldown', { retryAfter: result.retryAfter })
+        text: t('core.owner.cooldown', { retryAfter: result.retryAfter }), messageSlot: { key: 'core.owner.cooldown' }
       };
     }
 
@@ -88,7 +88,7 @@ export function registerOwnerCommands(
       expiresAt: session.expiresAt,
       t
     }, transport);
-    return { handled: true, text: t('core.owner.requestSent') };
+    return { handled: true, text: t('core.owner.requestSent'), messageSlot: { key: 'core.owner.requestSent' } };
   });
 
   router.register('om', 'accept', {
@@ -109,7 +109,7 @@ export function registerOwnerCommands(
   }, async ({ message, command, transport, t }) => {
     const sessionId = command.args[0];
     if (!sessionId) {
-      return { handled: true, text: t('core.owner.usageAccept') };
+      return { handled: true, text: t('core.owner.usageAccept'), messageSlot: { key: 'core.owner.usageAccept' } };
     }
     const result = await flowEngine.lockPromptBySubject({
       purpose: OWNER_ONBOARDING_DECISION_PURPOSE,
@@ -121,13 +121,13 @@ export function registerOwnerCommands(
       t
     });
     if (!result.handled) {
-      return { handled: true, text: t('core.owner.noActiveSession') };
+      return { handled: true, text: t('core.owner.noActiveSession'), messageSlot: { key: 'core.owner.noActiveSession' } };
     }
     if (!result.locked) {
-      return { handled: true, text: t('core.owner.requestNoLongerAwaitingDecision') };
+      return { handled: true, text: t('core.owner.requestNoLongerAwaitingDecision'), messageSlot: { key: 'core.owner.requestNoLongerAwaitingDecision' } };
     }
     await onFlowPromptLock(result.lock, transport);
-    return { handled: true, text: t('core.owner.approved') };
+    return { handled: true, text: t('core.owner.approved'), messageSlot: { key: 'core.owner.approved' } };
   });
 
   router.register('om', 'refuse', {
@@ -148,7 +148,7 @@ export function registerOwnerCommands(
   }, async ({ message, command, transport, t }) => {
     const sessionId = command.args[0];
     if (!sessionId) {
-      return { handled: true, text: t('core.owner.usageRefuse') };
+      return { handled: true, text: t('core.owner.usageRefuse'), messageSlot: { key: 'core.owner.usageRefuse' } };
     }
     const result = await flowEngine.lockPromptBySubject({
       purpose: OWNER_ONBOARDING_DECISION_PURPOSE,
@@ -160,13 +160,13 @@ export function registerOwnerCommands(
       t
     });
     if (!result.handled) {
-      return { handled: true, text: t('core.owner.noActiveSession') };
+      return { handled: true, text: t('core.owner.noActiveSession'), messageSlot: { key: 'core.owner.noActiveSession' } };
     }
     if (!result.locked) {
-      return { handled: true, text: t('core.owner.requestNoLongerAwaitingDecision') };
+      return { handled: true, text: t('core.owner.requestNoLongerAwaitingDecision'), messageSlot: { key: 'core.owner.requestNoLongerAwaitingDecision' } };
     }
     await onFlowPromptLock(result.lock, transport);
-    return { handled: true, text: t('core.owner.refused') };
+    return { handled: true, text: t('core.owner.refused'), messageSlot: { key: 'core.owner.refused' } };
   });
 
   router.register('om', 'block', {
@@ -187,7 +187,7 @@ export function registerOwnerCommands(
   }, async ({ message, command, transport, t }) => {
     const sessionId = command.args[0];
     if (!sessionId) {
-      return { handled: true, text: t('core.owner.usageBlock') };
+      return { handled: true, text: t('core.owner.usageBlock'), messageSlot: { key: 'core.owner.usageBlock' } };
     }
     const result = await flowEngine.lockPromptBySubject({
       purpose: OWNER_ONBOARDING_DECISION_PURPOSE,
@@ -199,13 +199,13 @@ export function registerOwnerCommands(
       t
     });
     if (!result.handled) {
-      return { handled: true, text: t('core.owner.noActiveSession') };
+      return { handled: true, text: t('core.owner.noActiveSession'), messageSlot: { key: 'core.owner.noActiveSession' } };
     }
     if (!result.locked) {
-      return { handled: true, text: t('core.owner.requestNoLongerAwaitingDecision') };
+      return { handled: true, text: t('core.owner.requestNoLongerAwaitingDecision'), messageSlot: { key: 'core.owner.requestNoLongerAwaitingDecision' } };
     }
     await onFlowPromptLock(result.lock, transport);
-    return { handled: true, text: t('core.owner.blocked') };
+    return { handled: true, text: t('core.owner.blocked'), messageSlot: { key: 'core.owner.blocked' } };
   });
 
   router.register('om', 'unblock', {
@@ -226,7 +226,7 @@ export function registerOwnerCommands(
   }, async ({ command, transport, actor, t }) => {
     const targetWid = command.mentions[0] ?? command.args[0];
     if (!targetWid) {
-      return { handled: true, text: t('core.owner.usageUnblock') };
+      return { handled: true, text: t('core.owner.usageUnblock'), messageSlot: { key: 'core.owner.usageUnblock' } };
     }
     const unblocked = await ownerManager.unblockNewOwnerRequester(ownerIdentityId(actor), targetWid);
     const targetLabel = await userLabels.label({ wid: targetWid, transport });
@@ -270,7 +270,7 @@ export function registerOwnerCommands(
   }, async ({ command, transport, actor, t }) => {
     const targetWid = command.mentions[0] ?? command.args[0];
     if (!targetWid) {
-      return { handled: true, text: t('core.owner.usageRevoke') };
+      return { handled: true, text: t('core.owner.usageRevoke'), messageSlot: { key: 'core.owner.usageRevoke' } };
     }
     const revoked = await ownerManager.revokeSubownerByOwner(ownerIdentityId(actor), targetWid);
     const targetLabel = await userLabels.label({ wid: targetWid, transport });

@@ -24,7 +24,7 @@ export function registerSubownerCommands(router: CommandRouter, subownerManager:
     await subownerManager.assertSubowner(message.senderWid);
     const subowners = await subownerManager.listSubowners();
     if (subowners.length === 0) {
-      return { handled: true, text: t('core.subowner.noneActive') };
+      return { handled: true, text: t('core.subowner.noneActive'), messageSlot: { key: 'core.subowner.noneActive' } };
     }
     return {
       handled: true,
@@ -53,7 +53,7 @@ export function registerSubownerCommands(router: CommandRouter, subownerManager:
     const targetWid = command.mentions[0] ?? command.args[0];
     const confirmed = command.args.some((arg) => arg.toUpperCase() === 'CONFIRM');
     if (!targetWid) {
-      return { handled: true, text: t('core.subowner.usageRevoke') };
+      return { handled: true, text: t('core.subowner.usageRevoke'), messageSlot: { key: 'core.subowner.usageRevoke' } };
     }
 
     const result = await subownerManager.revokeSubowner(message.senderWid, targetWid, confirmed);
@@ -82,7 +82,7 @@ export function registerSubownerCommands(router: CommandRouter, subownerManager:
     await subownerManager.assertSubowner(message.senderWid);
     const rows = await subownerManager.recentAudit();
     if (rows.length === 0) {
-      return { handled: true, text: t('core.subowner.noAudit') };
+      return { handled: true, text: t('core.subowner.noAudit'), messageSlot: { key: 'core.subowner.noAudit' } };
     }
     const labels = await userLabels.labels(rows.flatMap((row) => row.actorWid ? [row.actorWid] : []), transport);
     return {

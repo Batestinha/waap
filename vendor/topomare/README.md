@@ -23,11 +23,11 @@ provenance entry, dependency path, and contract tests.
 
 ## Shared archive browser
 
-Current: `topomare-archive-ui-0.1.18.9ba1ac98995d.tgz`, built from Platform
-`5f8ff7c259da5551c2d47e20ad1bc79aa312518f` (chat-list labels for sticker
-packs and the other archive cards, on the read-indicator reader).
+Current: `topomare-archive-ui-0.1.18.ef93a5b77453.tgz`, built from Platform
+`cf106e9f85c6354a60e93d0e176b575519370927` (an open chat redraws a changed
+or removed reaction, an edit, and a poll vote).
 
-SHA-256: `9ba1ac98995de15cc3746a8429c6b3dc35bcbbe35d999bc6965c48ce49c27b47`.
+SHA-256: `ef93a5b774533216936258b52d0f3ab6072a889b6a9618c02531a777c4fba321`.
 The shared reader supplies message previews, cached conversation photos, and
 persisted pointer/keyboard resizing as well as community and retired nesting.
 
@@ -62,3 +62,10 @@ SHA-256: `cb2d5c2280dfa4efb9335e8db77a55fd2e38daf2510fb81e8f4a7cf622b4f84f`.
 - SHA-256: `9ba1ac98995de15cc3746a8429c6b3dc35bcbbe35d999bc6965c48ce49c27b47`
 - Upstream: `Batestinha/topomare-platform` at `5f8ff7c259da5551c2d47e20ad1bc79aa312518f`
 - Chat-list excerpts name sticker packs, contacts, button and list prompts, templates, interactive messages, group invites, calls, scheduled calls, products, and orders when the last message has no text.
+
+## Archive UI 0.1.18 live events
+
+- Artifact: `topomare-archive-ui-0.1.18.ef93a5b77453.tgz`
+- SHA-256: `ef93a5b774533216936258b52d0f3ab6072a889b6a9618c02531a777c4fba321`
+- Upstream: `Batestinha/topomare-platform` at `cf106e9f85c6354a60e93d0e176b575519370927`
+- An open chat replaces a bubble when its reaction or text changes, drops a removed reaction line, and inserts an edit or poll vote at the live edge.

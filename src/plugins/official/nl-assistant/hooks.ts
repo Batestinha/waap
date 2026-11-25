@@ -77,7 +77,7 @@ export function createAssistantHooks(
           quotedMessageId: event.message.id,
           text: t('official.nl-assistant.questionTooLong', {
             limit: String(config.maxQuestionLength)
-          })
+          }), messageSlot: { key: 'official.nl-assistant.questionTooLong' }
         }];
       }
 

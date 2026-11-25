@@ -70,7 +70,7 @@ export function registerChatArchiveCommands(router: CommandRouter, services: Cha
 async function startArchiveBrowser(ctx: CommandContext, services: ChatArchiveCommandServices) {
   const search = parseArchiveSearchArguments(ctx.command.rawArgs);
   if (search === null) {
-    return { handled: true, text: ctx.t('core.archive.usage') };
+    return { handled: true, text: ctx.t('core.archive.usage'), messageSlot: { key: 'core.archive.usage' } };
   }
   if (!services.options) await services.notice?.sendForInvocation(ctx).catch(() => {
     logger.warn({ messageId: ctx.message.id }, 'Unable to queue the private chat archive notice');
@@ -95,7 +95,7 @@ async function startArchiveBrowser(ctx: CommandContext, services: ChatArchiveCom
     const groups = inventory.chats.filter(chat => chat.chatId.endsWith('@g.us'));
     const exact = groups.filter(chat => normalizeTitle(chatLabel(chat)) === name);
     const chats = exact.length ? exact : groups.filter(chat => normalizeTitle(chatLabel(chat)).includes(name));
-    if (!chats.length) return { handled: true, text: ctx.t('core.archive.search.noGroup', { name: search.groupName }) };
+    if (!chats.length) return { handled: true, text: ctx.t('core.archive.search.noGroup', { name: search.groupName }), messageSlot: { key: 'core.archive.search.noGroup' } };
     const ids = new Set(chats.map(chat => chat.chatId));
     inventory = { chats, scopeChoices: inventory.scopeChoices
       .map(scope => ({ ...scope, chatIds: scope.chatIds.filter(id => ids.has(id)) }))

@@ -1,6 +1,8 @@
 import type { ChatOperation, ContactOperation } from './operator-whatsapp';
 import { z } from 'zod';
 import type { GroupParticipantIdentityEvidence } from './participant-evidence';
+import type { MessageSlotRef } from './message-slot';
+export type { MessageSlotRef } from './message-slot';
 
 export type ChatContext = 'private' | 'group';
 export type OutboundAddressMode = 'pn' | 'lid' | 'direct';
@@ -72,6 +74,8 @@ export interface NativeUrlPreview {
 }
 
 export interface SendTextOptions {
+  /** Configured files and cards for this message. The text stays the body. */
+  messageSlot?: MessageSlotRef | undefined;
   /** Native URL card. The configured URL must also occur in the visible text. */
   urlPreview?: NativeUrlPreview | undefined;
   /** Explicit capture exclusion; durable provenance is registered before sending. */

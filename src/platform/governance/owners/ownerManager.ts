@@ -481,7 +481,7 @@ export class OwnerManager {
       const accepted = await this.acceptNewOwnerSessionByIdentityId(voterIdentityId, lock.subjectId);
       if (accepted) {
         const t = await this.i18n.translatorForIdentity(accepted.requesterIdentityId);
-        await transport.sendText(accepted.requesterWid, t('core.owner.requestApprovedNotification'));
+        await transport.sendText(accepted.requesterWid, t('core.owner.requestApprovedNotification'), { messageSlot: { key: 'core.owner.requestApprovedNotification' } });
       }
       return true;
     }
@@ -489,7 +489,7 @@ export class OwnerManager {
       const requester = await this.refuseNewOwnerSessionByIdentityId(lock.subjectId);
       if (requester) {
         const t = await this.i18n.translatorForIdentity(requester.requesterIdentityId);
-        await transport.sendText(requester.requesterWid, t('core.owner.requestRefusedNotification'));
+        await transport.sendText(requester.requesterWid, t('core.owner.requestRefusedNotification'), { messageSlot: { key: 'core.owner.requestRefusedNotification' } });
       }
       return true;
     }
@@ -497,7 +497,7 @@ export class OwnerManager {
       const requester = await this.blockNewOwnerSessionByIdentityId(voterIdentityId, lock.subjectId);
       if (requester) {
         const t = await this.i18n.translatorForIdentity(requester.requesterIdentityId);
-        await transport.sendText(requester.requesterWid, t('core.owner.requestBlockedNotification'));
+        await transport.sendText(requester.requesterWid, t('core.owner.requestBlockedNotification'), { messageSlot: { key: 'core.owner.requestBlockedNotification' } });
       }
       return true;
     }

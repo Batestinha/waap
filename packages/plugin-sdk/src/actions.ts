@@ -1,3 +1,4 @@
+import type { MessageSlotRef } from './message-slot';
 import type { TemplateMessageMentions } from './template-mentions';
 import type { GroupHistoryMessageCount, PrivateDeliveryFallback, QuotePolicy, ScheduledEventInput, StickerPackInput, TransportFile } from './transport';
 
@@ -20,6 +21,8 @@ export type PluginAction =
       groupMentions?: TemplateMessageMentions['groupMentions'];
       chatId: string;
       text: string;
+      /** Files and cards configured for this catalog message. */
+      messageSlot?: MessageSlotRef | undefined;
       idempotencyKey?: string | undefined;
       quotePolicy?: QuotePolicy | undefined;
       quotedMessageId?: string | undefined;

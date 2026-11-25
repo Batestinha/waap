@@ -69,7 +69,7 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
     const targetWid = identityTarget(context);
     const roleName = roleTarget(context) ?? command.args.find((arg) => !arg.includes('@') && arg !== targetWid);
     if (!targetWid || !roleName) {
-      return { handled: true, text: t('core.permission.usageGrant') };
+      return { handled: true, text: t('core.permission.usageGrant'), messageSlot: { key: 'core.permission.usageGrant' } };
     }
     await permissions.grantRole({
       actorWid: message.senderWid,
@@ -78,7 +78,7 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
       ...(scopeTarget(context) ? { scopeId: scopeTarget(context) } : {})
     });
     const targetLabel = await userLabels.label({ wid: targetWid, transport });
-    return { handled: true, text: t('core.permission.granted', { roleName, targetLabel }) };
+    return { handled: true, text: t('core.permission.granted', { roleName, targetLabel }), messageSlot: { key: 'core.permission.granted' } };
   });
 
   router.register('pm', 'revoke', {
@@ -99,7 +99,7 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
     const targetWid = identityTarget(context);
     const roleName = roleTarget(context) ?? command.args.find((arg) => !arg.includes('@') && arg !== targetWid);
     if (!targetWid || !roleName) {
-      return { handled: true, text: t('core.permission.usageRevoke') };
+      return { handled: true, text: t('core.permission.usageRevoke'), messageSlot: { key: 'core.permission.usageRevoke' } };
     }
     const count = await permissions.revokeRole({
       actorWid: message.senderWid,
@@ -108,7 +108,7 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
       ...(scopeTarget(context) ? { scopeId: scopeTarget(context) } : {})
     });
     const targetLabel = await userLabels.label({ wid: targetWid, transport });
-    return { handled: true, text: t('core.permission.revoked', { count, targetLabel }) };
+    return { handled: true, text: t('core.permission.revoked', { count, targetLabel }), messageSlot: { key: 'core.permission.revoked' } };
   });
 
   router.register('pm', 'allow', {
@@ -127,10 +127,10 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
   }, async ({ message, command, t }) => {
     const parsed = overrideMutationArgs(command.mentions, command.args);
     if (!parsed.targetWid) {
-      return { handled: true, text: t('core.permission.usageAllow') };
+      return { handled: true, text: t('core.permission.usageAllow'), messageSlot: { key: 'core.permission.usageAllow' } };
     }
     if (!parsed.action) {
-      return { handled: true, text: t('core.permission.usageAllow') };
+      return { handled: true, text: t('core.permission.usageAllow'), messageSlot: { key: 'core.permission.usageAllow' } };
     }
     const result = await permissions.setOverride({
       actorWid: message.senderWid,
@@ -162,10 +162,10 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
   }, async ({ message, command, t }) => {
     const parsed = overrideMutationArgs(command.mentions, command.args);
     if (!parsed.targetWid) {
-      return { handled: true, text: t('core.permission.usageDeny') };
+      return { handled: true, text: t('core.permission.usageDeny'), messageSlot: { key: 'core.permission.usageDeny' } };
     }
     if (!parsed.action) {
-      return { handled: true, text: t('core.permission.usageDeny') };
+      return { handled: true, text: t('core.permission.usageDeny'), messageSlot: { key: 'core.permission.usageDeny' } };
     }
     const result = await permissions.setOverride({
       actorWid: message.senderWid,
@@ -197,7 +197,7 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
   }, async ({ message, command, t }) => {
     const parsed = overrideClearArgs(command.mentions, command.args);
     if (!parsed.targetWid || !parsed.action) {
-      return { handled: true, text: t('core.permission.usageClearOverride') };
+      return { handled: true, text: t('core.permission.usageClearOverride'), messageSlot: { key: 'core.permission.usageClearOverride' } };
     }
     const result = await permissions.clearOverride({
       actorWid: message.senderWid,
@@ -265,7 +265,7 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
   }, async ({ command, t }) => {
     const targetWid = targetFrom(command.mentions, command.args);
     if (!targetWid) {
-      return { handled: true, text: t('core.permission.usageEffective') };
+      return { handled: true, text: t('core.permission.usageEffective'), messageSlot: { key: 'core.permission.usageEffective' } };
     }
     const summary = await permissions.effectivePermissions(targetWid, scopeIdFrom(command.args, targetWid));
     return { handled: true, text: formatEffectivePermissions(summary, t) };
@@ -303,7 +303,7 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
     const { t } = context;
     const action = permissionActionTarget(context);
     if (!action) {
-      return { handled: true, text: t('core.permission.usageWhoCan') };
+      return { handled: true, text: t('core.permission.usageWhoCan'), messageSlot: { key: 'core.permission.usageWhoCan' } };
     }
     const rows = await permissions.whoCan(action, scopeTarget(context));
     return { handled: true, text: rows.length > 0 ? rows.join('\n') : t('core.permission.noAssignments', { action }) };
@@ -326,7 +326,7 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
     const targetWid = command.mentions[0];
     const action = permissionActionTarget(context);
     if (!action) {
-      return { handled: true, text: t('core.permission.usageWhy') };
+      return { handled: true, text: t('core.permission.usageWhy'), messageSlot: { key: 'core.permission.usageWhy' } };
     }
     return { handled: true, text: await permissions.why(message.senderWid, action, scopeTarget(context), targetWid, t) };
   });
@@ -348,7 +348,7 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
     const targetWid = command.mentions[0];
     const action = permissionActionTarget(context);
     if (!action) {
-      return { handled: true, text: t('core.permission.usageSimulate') };
+      return { handled: true, text: t('core.permission.usageSimulate'), messageSlot: { key: 'core.permission.usageSimulate' } };
     }
     return { handled: true, text: await permissions.why(message.senderWid, action, scopeTarget(context), targetWid, t) };
   });

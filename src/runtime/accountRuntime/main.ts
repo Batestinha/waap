@@ -202,6 +202,7 @@ import {
 } from '../../platform/chatArchive';
 import { PrismaAuditLogger } from '../../platform/audit/auditLog';
 import { prisma } from '../../platform/db/prisma';
+import { bindMessageSlotDelivery } from '../../platform/delivery/deliverMessageSlot';
 import { I18nService, registerLanguageCommands } from '../../platform/i18n';
 import { scheduleContactRefresh } from '../../platform/jobs/contactRefresh';
 import { assertContainerRuntime } from '../../platform/runtime/containerRuntime';
@@ -341,9 +342,13 @@ async function main(): Promise<void> {
     archiveShadowStore: runtimeTransport,
     identityAddresses
   });
-  const transport: TransportAdapter = createChatArchiveTransport(runtimeTransport, {
+  const transport: TransportAdapter = bindMessageSlotDelivery(createChatArchiveTransport(runtimeTransport, {
     archive: chatArchive,
     policy: () => runtimeConfig.cachedChatArchivePolicy(config)
+  }), {
+    db: prisma,
+    runtimeBindingId: config.RUNTIME_BINDING_ID,
+    whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID
   });
 
   const pluginMediaStore = new LocalPluginMediaStore({
@@ -2248,7 +2253,7 @@ async function main(): Promise<void> {
       const t = i18n.translator(locale.locale, locale.languagePackScopes);
       await transport.sendText(input.message.chatId, t('official.nl-assistant.questionTooLong', {
         limit: String(assistantConfig.maxQuestionLength)
-      }), assistantReplyQuoteOptions(input.message, 'assistant-private-question-too-long'));
+      }), { ...assistantReplyQuoteOptions(input.message, 'assistant-private-question-too-long'), messageSlot: { key: 'official.nl-assistant.questionTooLong' } });
       return true;
     }
 
@@ -4215,7 +4220,7 @@ function createRuntimeAdminActions(input: {
           const accepted = await input.owners.acceptNewOwnerSession(await boundOwnerIdentityId(input.owners), sessionId);
           if (accepted) {
             const t = await input.i18n.translatorForIdentity(accepted.requesterIdentityId);
-            await input.transport.sendText(accepted.requesterWid, t('core.owner.requestApprovedNotification'));
+            await input.transport.sendText(accepted.requesterWid, t('core.owner.requestApprovedNotification'), { messageSlot: { key: 'core.owner.requestApprovedNotification' } });
           }
           return { accepted };
         }
@@ -4224,7 +4229,7 @@ function createRuntimeAdminActions(input: {
           const requester = await input.owners.refuseNewOwnerSession(await boundOwnerIdentityId(input.owners), sessionId);
           if (requester) {
             const t = await input.i18n.translatorForIdentity(requester.requesterIdentityId);
-            await input.transport.sendText(requester.requesterWid, t('core.owner.requestRefusedNotification'));
+            await input.transport.sendText(requester.requesterWid, t('core.owner.requestRefusedNotification'), { messageSlot: { key: 'core.owner.requestRefusedNotification' } });
           }
           return { requester };
         }
@@ -4233,7 +4238,7 @@ function createRuntimeAdminActions(input: {
           const requester = await input.owners.blockNewOwnerSession(await boundOwnerIdentityId(input.owners), sessionId);
           if (requester) {
             const t = await input.i18n.translatorForIdentity(requester.requesterIdentityId);
-            await input.transport.sendText(requester.requesterWid, t('core.owner.requestBlockedNotification'));
+            await input.transport.sendText(requester.requesterWid, t('core.owner.requestBlockedNotification'), { messageSlot: { key: 'core.owner.requestBlockedNotification' } });
           }
           return { requester };
         }

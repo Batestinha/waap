@@ -110,7 +110,7 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
   }, async ({ command, actor, t }) => {
     const pluginId = command.args[0];
     if (!pluginId) {
-      return { handled: true, text: t('core.plugin.usageInstall') };
+      return { handled: true, text: t('core.plugin.usageInstall'), messageSlot: { key: 'core.plugin.usageInstall' } };
     }
     return { handled: true, text: formatLifecycleSummary(await plugins.install(pluginId, command.args[1], pluginCommandActorIdentityId(actor)), t, 'installed') };
   });
@@ -132,11 +132,11 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
     const sourceKind = command.args[0];
     const sourceUri = command.args[1];
     if (!sourceKind || !sourceUri) {
-      return { handled: true, text: t('core.plugin.usageInstallSource') };
+      return { handled: true, text: t('core.plugin.usageInstallSource'), messageSlot: { key: 'core.plugin.usageInstallSource' } };
     }
     const trustLevel = parseTrustLevel(command.args[2]);
     if (command.args[2] && !trustLevel) {
-      return { handled: true, text: t('core.plugin.usageTrustLevel') };
+      return { handled: true, text: t('core.plugin.usageTrustLevel'), messageSlot: { key: 'core.plugin.usageTrustLevel' } };
     }
     return {
       handled: true,
@@ -160,7 +160,7 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
   }, async ({ command, actor, t }) => {
     const pluginId = command.args[0];
     if (!pluginId) {
-      return { handled: true, text: t('core.plugin.usageUpdate') };
+      return { handled: true, text: t('core.plugin.usageUpdate'), messageSlot: { key: 'core.plugin.usageUpdate' } };
     }
     return { handled: true, text: formatLifecycleSummary(await plugins.update(pluginId, command.args[1], pluginCommandActorIdentityId(actor)), t, 'updated') };
   });
@@ -181,7 +181,7 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
   }, async ({ command, actor, t }) => {
     const pluginId = command.args[0];
     if (!pluginId) {
-      return { handled: true, text: t('core.plugin.usageRemove') };
+      return { handled: true, text: t('core.plugin.usageRemove'), messageSlot: { key: 'core.plugin.usageRemove' } };
     }
     const flags = new Set(command.args.slice(1).map((arg) => arg.toLowerCase()));
     const force = flags.has('force');
@@ -209,12 +209,12 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
   }, async ({ command, actor, t }) => {
     const [pluginId, consumerKey, processInstanceId, confirmation] = command.args;
     if (!pluginId || !consumerKey || !processInstanceId || command.args.length > 4) {
-      return { handled: true, text: t('core.plugin.usageRemovalAbandon') };
+      return { handled: true, text: t('core.plugin.usageRemovalAbandon'), messageSlot: { key: 'core.plugin.usageRemovalAbandon' } };
     }
     if (confirmation !== 'CONFIRM') {
       return {
         handled: true,
-        text: t('core.plugin.removalAbandonPreview', { pluginId, consumerKey, processInstanceId })
+        text: t('core.plugin.removalAbandonPreview', { pluginId, consumerKey, processInstanceId }), messageSlot: { key: 'core.plugin.removalAbandonPreview' }
       };
     }
     return {
@@ -243,11 +243,11 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
     const { t } = context;
     const pluginId = pluginTargetId(context);
     if (!pluginId) {
-      return { handled: true, text: t('core.plugin.usageEnable') };
+      return { handled: true, text: t('core.plugin.usageEnable'), messageSlot: { key: 'core.plugin.usageEnable' } };
     }
     const effectiveScopeId = await effectivePluginScopeId(context, permissions);
     await plugins.setEnabled(pluginId, effectiveScopeId, true);
-    return { handled: true, text: t('core.plugin.enabled', { pluginId, scopeId: effectiveScopeId }) };
+    return { handled: true, text: t('core.plugin.enabled', { pluginId, scopeId: effectiveScopeId }), messageSlot: { key: 'core.plugin.enabled' } };
   });
 
   router.register('plugin', 'disable', {
@@ -267,11 +267,11 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
     const { t } = context;
     const pluginId = pluginTargetId(context);
     if (!pluginId) {
-      return { handled: true, text: t('core.plugin.usageDisable') };
+      return { handled: true, text: t('core.plugin.usageDisable'), messageSlot: { key: 'core.plugin.usageDisable' } };
     }
     const effectiveScopeId = await effectivePluginScopeId(context, permissions);
     await plugins.setEnabled(pluginId, effectiveScopeId, false);
-    return { handled: true, text: t('core.plugin.disabled', { pluginId, scopeId: effectiveScopeId }) };
+    return { handled: true, text: t('core.plugin.disabled', { pluginId, scopeId: effectiveScopeId }), messageSlot: { key: 'core.plugin.disabled' } };
   });
 
   router.register('plugin', 'config', {
@@ -291,15 +291,15 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
     const { t } = context;
     const pluginId = pluginTargetId(context);
     if (!pluginId) {
-      return { handled: true, text: t('core.plugin.usageConfig') };
+      return { handled: true, text: t('core.plugin.usageConfig'), messageSlot: { key: 'core.plugin.usageConfig' } };
     }
     const configPatch = parseKeyValueArgs(pluginRestArgs(context));
     if (Object.keys(configPatch).length === 0) {
-      return { handled: true, text: t('core.plugin.usageConfig') };
+      return { handled: true, text: t('core.plugin.usageConfig'), messageSlot: { key: 'core.plugin.usageConfig' } };
     }
     const effectiveScopeId = await effectivePluginScopeId(context, permissions);
     await plugins.configure(pluginId, effectiveScopeId, configPatch);
-    return { handled: true, text: t('core.plugin.configured', { pluginId, scopeId: effectiveScopeId }) };
+    return { handled: true, text: t('core.plugin.configured', { pluginId, scopeId: effectiveScopeId }), messageSlot: { key: 'core.plugin.configured' } };
   });
 
   router.register('plugin', 'config-unset', {
@@ -321,7 +321,7 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
     const pluginId = pluginTargetId(context);
     const key = pluginRestArgs(context)[0];
     if (!pluginId || !key) {
-      return { handled: true, text: t('core.plugin.usageConfigUnset') };
+      return { handled: true, text: t('core.plugin.usageConfigUnset'), messageSlot: { key: 'core.plugin.usageConfigUnset' } };
     }
     const effectiveScopeId = await effectivePluginScopeId(context, permissions);
     if (!actor) {
@@ -354,7 +354,7 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
     const { actor, t } = context;
     const pluginId = pluginTargetId(context);
     if (!pluginId) {
-      return { handled: true, text: t('core.plugin.usageConfigReset') };
+      return { handled: true, text: t('core.plugin.usageConfigReset'), messageSlot: { key: 'core.plugin.usageConfigReset' } };
     }
     const effectiveScopeId = await effectivePluginScopeId(context, permissions);
     if (!actor) {
@@ -378,7 +378,7 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
     const { t } = context;
     const pluginId = pluginTargetId(context);
     if (!pluginId) {
-      return { handled: true, text: t('core.plugin.usageStatus') };
+      return { handled: true, text: t('core.plugin.usageStatus'), messageSlot: { key: 'core.plugin.usageStatus' } };
     }
     const effectiveScopeId = await effectivePluginScopeId(context, permissions);
     return { handled: true, text: await plugins.status(pluginId, effectiveScopeId) };
@@ -400,7 +400,7 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
   }, async ({ command, actor, t }) => {
     const pluginId = command.args[0];
     if (!pluginId) {
-      return { handled: true, text: t('core.plugin.usageVerify') };
+      return { handled: true, text: t('core.plugin.usageVerify'), messageSlot: { key: 'core.plugin.usageVerify' } };
     }
     return { handled: true, text: formatVerifyResult(await plugins.verify(pluginId, pluginCommandActorIdentityId(actor)), t) };
   });
@@ -422,7 +422,7 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
     const pluginId = command.args[0];
     const trustLevel = parseTrustLevel(command.args[1]);
     if (!pluginId || !trustLevel) {
-      return { handled: true, text: t('core.plugin.usageTrust') };
+      return { handled: true, text: t('core.plugin.usageTrust'), messageSlot: { key: 'core.plugin.usageTrust' } };
     }
     return { handled: true, text: formatTrustResult(await plugins.trust(pluginId, trustLevel, pluginCommandActorIdentityId(actor)), t) };
   });
@@ -451,7 +451,7 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
       text: t('core.plugin.reloadRequested', {
         desiredRevision: String(result.runtimeActivation.desiredRevision),
         pluginIds: result.pluginIds.join(', ') || 'none'
-      })
+      }), messageSlot: { key: 'core.plugin.reloadRequested' }
     };
   });
 
@@ -467,23 +467,23 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
   }, async ({ command, t }) => {
     const pluginId = command.args[0];
     if (!pluginId) {
-      return { handled: true, text: t('core.plugin.usageTest') };
+      return { handled: true, text: t('core.plugin.usageTest'), messageSlot: { key: 'core.plugin.usageTest' } };
     }
     const manifest = plugins.listManifests().find((candidate) => candidate.pluginId === pluginId);
     if (!manifest) {
-      return { handled: true, text: t('core.plugin.unknown', { pluginId }) };
+      return { handled: true, text: t('core.plugin.unknown', { pluginId }), messageSlot: { key: 'core.plugin.unknown' } };
     }
     try {
       validatePluginManifest(manifest);
       manifest.configSchema.parse({});
-      return { handled: true, text: t('core.plugin.testPassed', { pluginId, version: manifest.version }) };
+      return { handled: true, text: t('core.plugin.testPassed', { pluginId, version: manifest.version }), messageSlot: { key: 'core.plugin.testPassed' } };
     } catch (error) {
       return {
         handled: true,
         text: t('core.plugin.testFailed', {
           pluginId,
           reason: error instanceof Error ? error.message : String(error)
-        })
+        }), messageSlot: { key: 'core.plugin.testFailed' }
       };
     }
   });

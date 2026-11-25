@@ -491,7 +491,10 @@ export class PluginActionExecutor {
         if (action.deliveryCheck && (!this.isOutboxBackedMessageSend(input) || action.privateDeliveryFallback || action.chatId.endsWith('@g.us'))) {
           throw new Error('Checked private messages require a private destination without group fallback.');
         }
-        if (!action.text.trim()) {
+        const messageSlot = action.messageSlot?.key
+          ? { key: action.messageSlot.key, scopeId: action.messageSlot.scopeId ?? input.scopeId }
+          : undefined;
+        if (!action.text.trim() && !messageSlot) {
           throw new Error('message.sendText requires non-blank text.');
         }
         if (this.isOutboxBackedMessageSend(input)) {
@@ -509,6 +512,7 @@ export class PluginActionExecutor {
               kind: 'text',
               ...(action.deliveryCheck ? { deliveryGuard: { pluginId: input.pluginId, scopeId: input.scopeId, input: action.deliveryCheck } } : {}),
               text: action.text,
+              ...(messageSlot ? { messageSlot } : {}),
               ...(action.idempotencyKey ? { idempotencyKey: action.idempotencyKey } : {}),
               ...(action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
               ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
@@ -522,6 +526,7 @@ export class PluginActionExecutor {
         } else {
           if (action.deliveryCheck) throw new Error('A checked private delivery requires the durable outbox.');
           const result = await this.deps.transport.sendText(action.chatId, action.text, {
+            ...(messageSlot ? { messageSlot } : {}),
             ...(action.idempotencyKey ? { idempotencyKey: action.idempotencyKey } : {}),
             ...(action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
             ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),

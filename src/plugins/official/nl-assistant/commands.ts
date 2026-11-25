@@ -184,7 +184,7 @@ export function registerAssistantCommands(
     const config = parseAssistantConfig(await runtime.configFor(requireScopeId(ctx)));
     return {
       handled: true,
-      text: ctx.t('official.nl-assistant.status', statusPlaceholders(config, await accountOrderSummary()))
+      text: ctx.t('official.nl-assistant.status', statusPlaceholders(config, await accountOrderSummary())), messageSlot: { key: 'official.nl-assistant.status' }
     };
   });
 
@@ -193,7 +193,7 @@ export function registerAssistantCommands(
     help: assistantCommandHelp('on', '/assistant on')
   }), async (ctx) => {
     await runtime.setConfig(requireScopeId(ctx), { enabled: true });
-    return { handled: true, text: ctx.t('official.nl-assistant.enabled') };
+    return { handled: true, text: ctx.t('official.nl-assistant.enabled'), messageSlot: { key: 'official.nl-assistant.enabled' } };
   });
 
   router.register('assistant', 'off', groupPluginCommand(pluginId, {
@@ -201,7 +201,7 @@ export function registerAssistantCommands(
     help: assistantCommandHelp('off', '/assistant off')
   }), async (ctx) => {
     await runtime.setConfig(requireScopeId(ctx), { enabled: false });
-    return { handled: true, text: ctx.t('official.nl-assistant.disabled') };
+    return { handled: true, text: ctx.t('official.nl-assistant.disabled'), messageSlot: { key: 'official.nl-assistant.disabled' } };
   });
 
   router.register('assistant', 'config', groupPluginCommand(pluginId, {
@@ -216,10 +216,10 @@ export function registerAssistantCommands(
     const current = parseAssistantConfig(await runtime.configFor(scopeId));
     const patch = configPatch(ctx.command.args, current);
     if (!patch) {
-      return { handled: true, text: ctx.t('official.nl-assistant.usageConfig') };
+      return { handled: true, text: ctx.t('official.nl-assistant.usageConfig'), messageSlot: { key: 'official.nl-assistant.usageConfig' } };
     }
     await runtime.setConfig(scopeId, patch);
-    return { handled: true, text: ctx.t('official.nl-assistant.updated') };
+    return { handled: true, text: ctx.t('official.nl-assistant.updated'), messageSlot: { key: 'official.nl-assistant.updated' } };
   });
 
   router.register('assistant', 'quota', groupPluginCommand(pluginId, {
@@ -240,7 +240,7 @@ export function registerAssistantCommands(
 
     const args = ctx.command.args.slice(target.consumedArgs);
     if (args.length === 0) {
-      return { handled: true, text: ctx.t('official.nl-assistant.usageQuota') };
+      return { handled: true, text: ctx.t('official.nl-assistant.usageQuota'), messageSlot: { key: 'official.nl-assistant.usageQuota' } };
     }
 
     if (args.length === 1 && args[0] === 'clear') {
@@ -249,7 +249,7 @@ export function registerAssistantCommands(
       }
       const result = await runtime.unsetIdentityConfig(scopeId, targetIdentityId, 'quota', actorIdentityId);
       if (result.kind === 'invalid-config') {
-        return { handled: true, text: ctx.t('official.nl-assistant.invalidQuotaConfig', { reason: result.reason }) };
+        return { handled: true, text: ctx.t('official.nl-assistant.invalidQuotaConfig', { reason: result.reason }), messageSlot: { key: 'official.nl-assistant.invalidQuotaConfig' } };
       }
       const changed = result.kind === 'updated';
       return {
@@ -267,15 +267,15 @@ export function registerAssistantCommands(
     const current = parseAssistantConfig(await runtime.configFor(scopeId, targetIdentityId));
     const quota = quotaPatch(args, current.quota);
     if (!quota) {
-      return { handled: true, text: ctx.t('official.nl-assistant.usageQuota') };
+      return { handled: true, text: ctx.t('official.nl-assistant.usageQuota'), messageSlot: { key: 'official.nl-assistant.usageQuota' } };
     }
     const result = await runtime.configureIdentity(scopeId, targetIdentityId, { quota }, actorIdentityId);
     if (result.kind === 'invalid-config') {
-      return { handled: true, text: ctx.t('official.nl-assistant.invalidQuotaConfig', { reason: result.reason }) };
+      return { handled: true, text: ctx.t('official.nl-assistant.invalidQuotaConfig', { reason: result.reason }), messageSlot: { key: 'official.nl-assistant.invalidQuotaConfig' } };
     }
     return {
       handled: true,
-      text: ctx.t('official.nl-assistant.quotaUpdated'),
+      text: ctx.t('official.nl-assistant.quotaUpdated'), messageSlot: { key: 'official.nl-assistant.quotaUpdated' },
       pluginActions: [quotaConfigAudit('set', target.userWid, quota)]
     };
   });
