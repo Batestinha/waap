@@ -2021,6 +2021,31 @@ describe('WhatsappWebJsAdapter', () => {
     expect(metadata.reportToAdminMode).toBe(enabled);
   });
 
+  it.each(['all_member_share', 'admin_share'] as const)('sets history share mode with one property name (%s)', async (mode) => {
+    fake.client = new FakeWhatsappClient();
+    const metadata: { memberShareGroupHistoryMode?: string; participants: [] } = { participants: [] };
+    fake.client.getChatByIdResult = { groupMetadata: metadata };
+    const chat = { id: 'group@g.us' };
+    const setGroupProperty = vi.fn(async (_chat: unknown, property: string, value: unknown) => {
+      expect(property).toBe('member_share_group_history_mode');
+      expect(value).toBe(mode);
+      metadata.memberShareGroupHistoryMode = String(value);
+    });
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    await withPageGlobals({
+      WWebJS: { getChat: vi.fn(async () => chat) },
+      require: (name: string) => {
+        if (name === 'WAWebSetPropertyGroupAction') return { setGroupProperty };
+        throw new Error('Unexpected module ' + name);
+      }
+    }, async () => {
+      await adapter.start({});
+      await expect(adapter.setGroupHistoryShareMode('group@g.us', mode)).resolves.toBeUndefined();
+    });
+    expect(setGroupProperty).toHaveBeenCalledOnce();
+    expect(metadata.memberShareGroupHistoryMode).toBe(mode);
+  });
+
   it('fails private group property mutations when metadata verification does not change', async () => {
     vi.useFakeTimers();
     fake.client = new FakeWhatsappClient();

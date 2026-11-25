@@ -625,6 +625,26 @@ async function configureManagedCommunitySubgroup(
       }
     )
   );
+  await applyHistorySharePermission(deps.transport, input.created.chatId, policy.historySharePermission);
+}
+
+async function applyHistorySharePermission(
+  transport: TransportAdapter,
+  chatId: string,
+  permission: ManagedCommunitySubgroupCreationPolicy['historySharePermission']
+): Promise<void> {
+  if (permission !== 'all_members' && permission !== 'admins_only') {
+    return;
+  }
+  try {
+    await transport.setGroupHistoryShareMode(
+      chatId,
+      permission === 'admins_only' ? 'admin_share' : 'all_member_share'
+    );
+  } catch {
+    // Who may share history is a group permission. A failure must not block subgroup creation.
+    // It also does not change WhatsApp's history-sender rollout flag.
+  }
 }
 
 async function completeManagedCommunitySubgroup(

@@ -32,6 +32,7 @@ describe('MockTransportAdapter plugin runtime support', () => {
     await transport.setGroupMembershipApprovalMode('group@g.us', true);
     await transport.setGroupDisappearingMessages('group@g.us', 604800);
     await transport.setGroupReportToAdminMode('group@g.us', true);
+    await transport.setGroupHistoryShareMode('group@g.us', 'all_member_share');
     await transport.setCommunityMemberAddEveryoneAllowed('community@g.us', true);
     await transport.setCommunityGroupCreateEveryoneAllowed('community@g.us', true);
     await transport.setAccountDisplayName('Bot Platform');
@@ -56,6 +57,7 @@ describe('MockTransportAdapter plugin runtime support', () => {
       'setGroupMembershipApprovalMode',
       'setGroupDisappearingMessages',
       'setGroupReportToAdminMode',
+      'setGroupHistoryShareMode',
       'setCommunityMemberAddEveryoneAllowed',
       'setCommunityGroupCreateEveryoneAllowed',
       'setAccountDisplayName',

@@ -317,7 +317,10 @@ export class PluginActionExecutor {
       return { ok: true };
     }
 
-    if (input.action.type === 'community.setGroupCreateEveryoneAllowed') {
+    if (
+      input.action.type === 'community.setGroupCreateEveryoneAllowed'
+      || input.action.type === 'community.setMemberAddEveryoneAllowed'
+    ) {
       const capabilities = await this.deps.transport.getGroupCapabilities(input.action.communityWid);
       if (!capabilities.botIsAdmin) {
         return { ok: false, reason: 'Bot is not a community admin' };
@@ -744,6 +747,9 @@ export class PluginActionExecutor {
       case 'group.setReportToAdminMode':
         await this.deps.transport.setGroupReportToAdminMode(action.groupWid, action.enabled);
         return {};
+      case 'group.setHistoryShareMode':
+        await this.deps.transport.setGroupHistoryShareMode(action.groupWid, action.mode);
+        return {};
       case 'group.setPicture':
         await this.deps.transport.setGroupPicture(action.groupWid, action.file);
         return {};
@@ -870,6 +876,9 @@ export class PluginActionExecutor {
       }
       case 'community.setGroupCreateEveryoneAllowed':
         await this.deps.transport.setCommunityGroupCreateEveryoneAllowed(action.communityWid, action.enabled);
+        return {};
+      case 'community.setMemberAddEveryoneAllowed':
+        await this.deps.transport.setCommunityMemberAddEveryoneAllowed(action.communityWid, action.enabled);
         return {};
       case 'group.dismantle':
         await this.executeGroupDismantle({

@@ -696,6 +696,10 @@ export class MockTransportAdapter implements TransportAdapter {
     this.sent.push({ chatId, kind: 'setGroupReportToAdminMode', payload: { enabled } });
   }
 
+  async setGroupHistoryShareMode(chatId: string, mode: 'all_member_share' | 'admin_share'): Promise<void> {
+    this.sent.push({ chatId, kind: 'setGroupHistoryShareMode', payload: { mode } });
+  }
+
   async setCommunityMemberAddEveryoneAllowed(chatId: string, enabled: boolean): Promise<void> {
     this.sent.push({ chatId, kind: 'setCommunityMemberAddEveryoneAllowed', payload: { enabled } });
   }

@@ -99,6 +99,7 @@ import type {
   GroupCapabilities,
   GroupMetadataSnapshot,
   GroupParticipant,
+  GroupHistoryShareMode,
   GroupSettingsPatch,
   GroupSettingsReconciliationResult,
   JsonValue,
@@ -1975,6 +1976,16 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     );
   }
 
+  async setGroupHistoryShareMode(chatId: string, mode: GroupHistoryShareMode): Promise<void> {
+    await this.setVerifiedGroupProperty(
+      'setGroupHistoryShareMode',
+      chatId,
+      ['member_share_group_history_mode'],
+      mode,
+      (raw) => raw.memberShareGroupHistoryMode === mode
+    );
+  }
+
   async setCommunityMemberAddEveryoneAllowed(chatId: string, enabled: boolean): Promise<void> {
     await this.setVerifiedCommunityProperty(
       'setCommunityMemberAddEveryoneAllowed',
@@ -2761,7 +2772,8 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     transportMethod:
       | 'setGroupMembershipApprovalMode'
       | 'setGroupDisappearingMessages'
-      | 'setGroupReportToAdminMode',
+      | 'setGroupReportToAdminMode'
+      | 'setGroupHistoryShareMode',
     chatId: string,
     propertyCandidates: string[],
     propertyValue: string | number | boolean,

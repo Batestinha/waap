@@ -952,12 +952,14 @@ describe('PluginActionExecutor', () => {
       'group.setMembershipApprovalMode',
       'group.setDisappearingMessages',
       'group.setReportToAdminMode',
+      'group.setHistoryShareMode',
       'group.setPicture',
       'group.deletePicture',
       'group.create',
       'community.create',
       'community.createChildGroup',
       'community.setGroupCreateEveryoneAllowed',
+      'community.setMemberAddEveryoneAllowed',
       'chat.delete'
     ];
 
@@ -978,6 +980,7 @@ describe('PluginActionExecutor', () => {
         { type: 'group.setMembershipApprovalMode', groupWid: 'group@g.us', enabled: true, reason: 'approval' },
         { type: 'group.setDisappearingMessages', groupWid: 'group@g.us', durationSeconds: 604800, reason: 'retention' },
         { type: 'group.setReportToAdminMode', groupWid: 'group@g.us', enabled: false, reason: 'review' },
+        { type: 'group.setHistoryShareMode', groupWid: 'group@g.us', mode: 'admin_share', reason: 'share' },
         {
           type: 'group.setPicture',
           groupWid: 'group@g.us',
@@ -995,6 +998,7 @@ describe('PluginActionExecutor', () => {
           reason: 'child'
         },
         { type: 'community.setGroupCreateEveryoneAllowed', communityWid: 'community@g.us', enabled: true, reason: 'setting' },
+        { type: 'community.setMemberAddEveryoneAllowed', communityWid: 'community@g.us', enabled: false, reason: 'setting' },
         { type: 'chat.delete', chatId: 'group@g.us', reason: 'cleanup' }
       ]
     });
@@ -1012,9 +1016,11 @@ describe('PluginActionExecutor', () => {
       { chatId: 'group@g.us', kind: 'setGroupMembershipApprovalMode', payload: { enabled: true } },
       { chatId: 'group@g.us', kind: 'setGroupDisappearingMessages', payload: { durationSeconds: 604800 } },
       { chatId: 'group@g.us', kind: 'setGroupReportToAdminMode', payload: { enabled: false } },
+      { chatId: 'group@g.us', kind: 'setGroupHistoryShareMode', payload: { mode: 'admin_share' } },
       { chatId: 'group@g.us', kind: 'setGroupPicture', payload: { filename: 'group.png', mimeType: 'image/png' } },
       { chatId: 'group@g.us', kind: 'deleteGroupPicture', payload: {} },
       { chatId: 'community@g.us', kind: 'setCommunityGroupCreateEveryoneAllowed', payload: { enabled: true } },
+      { chatId: 'community@g.us', kind: 'setCommunityMemberAddEveryoneAllowed', payload: { enabled: false } },
       { chatId: 'group@g.us', kind: 'deleteChat', payload: {} }
     ]));
     expect(transport.sentMessages).toEqual(expect.arrayContaining([

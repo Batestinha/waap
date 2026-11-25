@@ -706,6 +706,9 @@ export interface CreateCommunityOptions {
   description?: string | undefined;
 }
 
+/** Who may share a group's message history when WhatsApp offers that choice. This is not the history-sender rollout flag. */
+export type GroupHistoryShareMode = 'all_member_share' | 'admin_share';
+
 export type GroupSettingsField =
   | 'description'
   | 'disappearing_messages'
@@ -1408,6 +1411,7 @@ export interface TransportAdapter {
     settings: GroupSettingsPatch
   ): Promise<GroupSettingsReconciliationResult>;
   setGroupReportToAdminMode(chatId: string, enabled: boolean): Promise<void>;
+  setGroupHistoryShareMode(chatId: string, mode: GroupHistoryShareMode): Promise<void>;
   setCommunityMemberAddEveryoneAllowed(chatId: string, enabled: boolean): Promise<void>;
   setCommunityGroupCreateEveryoneAllowed(chatId: string, enabled: boolean): Promise<void>;
   setGroupSubject(chatId: string, subject: string): Promise<void>;
