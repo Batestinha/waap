@@ -43,7 +43,14 @@ const DOMAIN_OPTIONS: Array<{ label: string; value: OperatorConsoleNotificationD
 ];
 
 export function NotificationCenterPage(props: RoutedPageProps): ReactElement {
-  const [status, setStatus] = useState<OperatorConsoleNotificationStatus>('active');
+  const [params, setParams] = useSearchParams();
+  const status = STATUS_OPTIONS.find(option => option.value === params.get('status'))?.value ?? 'active';
+  const setStatus = (next: OperatorConsoleNotificationStatus) => {
+    const updated = new URLSearchParams(params);
+    updated.set('status', next);
+    updated.delete('notification');
+    setParams(updated);
+  };
   const [severity, setSeverity] = useState<OperatorConsoleNotificationSeverity | undefined>();
   const [domain, setDomain] = useState<OperatorConsoleNotificationDomain | undefined>();
   const [query, setQuery] = useState('');
@@ -151,7 +158,7 @@ function NotificationCenterContent(props: {
           </RailHeader>
           <RailList label="Notifications">
             {props.data.notifications.length ? props.data.notifications.map(item => <NotificationRow key={item.id} notification={item} selected={item.id === selected?.id} onSelect={() => select(item.id)} />)
-              : <EmptyState compact icon={<BellOff size={22} />} title={props.status === 'active' || props.status === 'unread' ? 'Nothing needs your attention' : 'Nothing matches this view'} description="Problems with accounts, chats and plugins appear here with the next step to take." />}
+              : <EmptyState compact icon={<BellOff size={22} />} title={props.status === 'unread' ? 'No unread notifications' : props.status === 'active' ? 'Nothing needs your attention' : 'Nothing matches this view'} />}
             {props.data.nextCursor ? <div className="attention-more"><Button block onClick={props.loadMore}>Load more</Button></div> : null}
           </RailList>
         </>}
@@ -254,7 +261,7 @@ function notificationPath(basePath: string, input: {
   q: string;
 }): string {
   const params = new URLSearchParams();
-  if(input.status === 'active' || input.status === 'unread')params.set('actionableOnly','true');
+  if (input.status === 'active') params.set('actionableOnly', 'true');
   params.set('status', input.status);
   if (input.severity) {
     params.set('severity', input.severity);

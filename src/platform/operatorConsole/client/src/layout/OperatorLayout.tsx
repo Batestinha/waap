@@ -97,7 +97,7 @@ export function OperatorLayout(props: {
         </Space>
         <Space wrap className="operator-header-actions">
           {isMobile && selected ? <Button type="text" className="operator-mobile-account" onClick={() => setMobileNav('accounts')} aria-label="Open accounts"><AccountAvatar name={selected.displayLabel} src={selected.profilePictureUrl} size={28} /><span>{selected.displayLabel}</span></Button> : null}
-          {machineRead ? null : <NotificationBell pages={props.pages} />}
+          {machineRead ? null : <NotificationBell pages={props.pages} isMobile={isMobile} />}
           <Divider type="vertical" className="operator-header-divider" />
           <Button type="text" icon={<Home size={18} />} href="/api/v1/auth/hub" aria-label={authCopy().hub}>{isMobile ? null : authCopy().hub}</Button>
           <Button type="text" icon={<LogOut size={18} />} onClick={props.logout} aria-label={authCopy().logout}>{isMobile ? null : authCopy().logout}</Button>
