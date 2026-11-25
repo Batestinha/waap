@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
-import { useCallback, useEffect, useState } from 'react';
-import { Alert, Badge, Button, Empty, Popover, Space, Tooltip, Typography } from 'antd';
+import { useEffect, useState } from 'react';
+import { Alert, Badge, Button, Drawer, Empty, Popover, Space, Spin, Tooltip, Typography } from 'antd';
 import { Bell, Eye } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { routeForPage } from '../app/paths';
@@ -13,118 +13,126 @@ import type {
   OperatorConsolePageDescriptor
 } from '../types';
 
-
-
-export function NotificationBell(props: { pages: OperatorConsolePageDescriptor[] }): ReactElement {
+export function NotificationBell(props: { pages: OperatorConsolePageDescriptor[]; isMobile: boolean }): ReactElement {
   const [summary, setSummary] = useState<OperatorConsoleNotificationSummary | null>(null);
-  const [preview, setPreview] = useState<OperatorConsoleNotification[]>([]);
+  const [preview, setPreview] = useState<OperatorConsoleNotification[] | null>(null);
   const [open, setOpen] = useState(false);
   const [error, setError] = useState('');
+  const [markingRead, setMarkingRead] = useState(false);
   const navigate = useNavigate();
-  const notificationsPage = props.pages.find((page) => page.id === 'operator-notifications');
-  const notificationsPath = notificationsPage ? routeForPage(notificationsPage) : '/operator-console/notifications';
+  const notificationsPage = props.pages.find(page => page.id === 'operator-notifications');
+  const centerPath = notificationsPage ? routeForPage(notificationsPage) : '/operator-console/notifications';
+  const unreadPath = `${centerPath}?status=unread`;
 
-  const reloadSummary = useCallback(async () => {
-    try {
-      setSummary(await api<OperatorConsoleNotificationSummary>('/api/v1/operator-console/notifications/summary'));
+  useEffect(() => {
+    let request: AbortController | undefined;
+    const reload = async () => {
+      request?.abort();
+      request = new AbortController();
+      const { signal } = request;
+      try {
+        if (open) {
+          const response = await api<OperatorConsoleNotificationListResponse>(
+            '/api/v1/operator-console/notifications?status=unread&limit=5', { signal }
+          );
+          if (signal.aborted) return;
+          setPreview(response.notifications);
+          setSummary(response.summary);
+        } else {
+          const response = await api<OperatorConsoleNotificationSummary>('/api/v1/operator-console/notifications/summary', { signal });
+          if (signal.aborted) return;
+          setSummary(response);
+        }
+        setError('');
+      } catch (reason) {
+        if (!signal.aborted) setError(errorMessage(reason));
+      }
+    };
+    void reload();
+    const interval = window.setInterval(reload, notificationsPage?.refreshIntervalMs ?? 30000);
+    window.addEventListener(NOTIFICATIONS_CHANGED, reload);
+    return () => {
+      request?.abort();
+      window.clearInterval(interval);
+      window.removeEventListener(NOTIFICATIONS_CHANGED, reload);
+    };
+  }, [open, notificationsPage?.refreshIntervalMs]);
+
+  const changeOpen = (next: boolean) => {
+    if (next && !open) {
+      setPreview(null);
       setError('');
-    } catch (reason) {
-      setError(errorMessage(reason));
     }
-  }, []);
-
-  const reloadPreview = useCallback(async () => {
-    try {
-      const response = await api<OperatorConsoleNotificationListResponse>('/api/v1/operator-console/notifications?status=active&actionableOnly=true&limit=5');
-      setPreview(response.notifications);
-      setSummary(response.summary);
-    } catch (reason) {
-      setError(errorMessage(reason));
-    }
-  }, []);
-
-  useEffect(() => {
-    void reloadSummary();
-    const handle = window.setInterval(() => void reloadSummary(), notificationsPage?.refreshIntervalMs ?? 30000);
-    return () => window.clearInterval(handle);
-  }, [reloadSummary, notificationsPage?.refreshIntervalMs]);
-
-  useEffect(() => {
-    if (open) {
-      void reloadPreview();
-    }
-  }, [open, reloadPreview]);
-
-  const markAllRead = async () => {
-    try {
-    await api('/api/v1/operator-console/notifications/read-all', { method: 'POST', bodyJson: {} });
-    await reloadPreview();
-    notificationsChanged();
-    } catch (reason) { setError(errorMessage(reason)); }
+    setOpen(next);
   };
-
-  useEffect(() => {
-    const changed = () => { void reloadSummary(); if (open) void reloadPreview(); };
-    window.addEventListener(NOTIFICATIONS_CHANGED, changed);
-    return () => window.removeEventListener(NOTIFICATIONS_CHANGED, changed);
-  }, [open, reloadSummary, reloadPreview]);
-
-  const openCenter = () => {
+  const goTo = (path: string) => {
     setOpen(false);
-    navigate(notificationsPath);
+    navigate(path);
+  };
+  const markAllRead = async () => {
+    setMarkingRead(true);
+    try {
+      await api('/api/v1/operator-console/notifications/read-all', { method: 'POST', bodyJson: {} });
+      notificationsChanged();
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setMarkingRead(false);
+    }
   };
 
+  const bell = (
+    <Button type="text" aria-label="Notifications" aria-expanded={open} onClick={props.isMobile ? () => changeOpen(true) : undefined}>
+      <Badge count={summary?.unread ?? 0} size="small" overflowCount={99}><Bell size={18} /></Badge>
+    </Button>
+  );
+  const heading = (
+    <div className="notification-popover-header">
+      <Typography.Text strong>Notifications</Typography.Text>
+      <Typography.Text type="secondary">{summary ? `${summary.unread} unread` : 'Unavailable'}</Typography.Text>
+    </div>
+  );
+  const items = (
+    <div className="notification-popover-list">
+      {error || summary?.collection?.stale ? <Alert type="warning" showIcon message="Notifications are temporarily delayed" /> : null}
+      {preview === null
+        ? (error ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Notifications unavailable" /> : <Spin aria-label="Loading notifications" />)
+        : preview.length === 0
+          ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No unread notifications" />
+          : preview.map(notification => (
+            <button type="button" className="notification-popover-item" key={notification.id} onClick={() => {
+              const action = notification.actions.find(action => action.kind === 'navigate');
+              goTo(action?.kind === 'navigate' ? action.path : `${unreadPath}&notification=${encodeURIComponent(notification.id)}`);
+            }}>
+              <span className={`notification-dot notification-dot-${notification.severity}`} />
+              <span>
+                <Typography.Text strong>{notification.title}</Typography.Text>
+                <Typography.Text type="secondary">{notification.primaryLabel ?? notification.domain}</Typography.Text>
+              </span>
+            </button>
+          ))}
+    </div>
+  );
+  const actions = (
+    <Space wrap size="small" className="notification-popover-actions">
+      <Button size="small" icon={<Eye size={15} />} disabled={!summary?.unread} loading={markingRead} onClick={() => void markAllRead()}>Mark all read</Button>
+      <Button size="small" type="primary" onClick={() => goTo(summary?.unread ? unreadPath : centerPath)}>Open attention</Button>
+    </Space>
+  );
+
+  if (props.isMobile) {
+    return <>
+      {bell}
+      <Drawer placement="bottom" height="auto" rootClassName="notification-drawer" title={heading} footer={actions}
+        open={open} onClose={() => changeOpen(false)}>
+        {items}
+      </Drawer>
+    </>;
+  }
   return (
-    <Popover
-      trigger="click"
-      open={open}
-      onOpenChange={setOpen}
-      placement="bottomRight"
-      content={(
-        <div className="notification-popover">
-          <div className="notification-popover-header">
-            <Typography.Text strong>Needs attention</Typography.Text>
-            <Typography.Text type="secondary">{summary ? `${summary.unread} unread` : 'Unavailable'}</Typography.Text>
-          </div>
-          {error || summary?.collection?.stale ? <Alert type="warning" showIcon message="Notifications are temporarily delayed" /> : null}
-          {preview.length ? (
-            <div className="notification-popover-list">
-              {preview.map((notification) => (
-                <button
-                  type="button"
-                  className="notification-popover-item"
-                  key={notification.id}
-                  onClick={() => {
-                    const action = notification.actions.find(action => action.kind === 'navigate');
-                    setOpen(false);
-                    navigate(action?.kind === 'navigate' ? action.path : notificationsPath);
-                  }}
-                >
-                  <span className={`notification-dot notification-dot-${notification.severity}`} />
-                  <span>
-                    <Typography.Text strong>{notification.title}</Typography.Text>
-                    <Typography.Text type="secondary">{notification.primaryLabel ?? notification.domain}</Typography.Text>
-                  </span>
-                </button>
-              ))}
-            </div>
-          ) : (
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={error ? "Notifications unavailable" : "No active attention items"} />
-          )}
-          <Space wrap size="small" className="notification-popover-actions">
-            <Button size="small" icon={<Eye size={15} />} disabled={!summary?.unread} onClick={() => void markAllRead()}>Mark all read</Button>
-            <Button size="small" type="primary" onClick={openCenter}>Open attention</Button>
-          </Space>
-        </div>
-      )}
-    >
-      <Tooltip title="Notifications">
-        <Button type="text" aria-label="Notifications">
-          <Badge count={summary?.unread ?? 0} size="small" overflowCount={99}>
-            <Bell size={18} />
-          </Badge>
-        </Button>
-      </Tooltip>
+    <Popover trigger="click" open={open} onOpenChange={changeOpen} placement="bottomRight"
+      content={<div className="notification-popover">{heading}{items}{actions}</div>}>
+      <Tooltip title="Notifications">{bell}</Tooltip>
     </Popover>
   );
 }
