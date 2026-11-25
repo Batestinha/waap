@@ -252,6 +252,7 @@ import {
   isTopomareMfaWhatsappTransportReady,
   TopomareMfaWhatsappService
 } from '../../platform/integrations/topomareMfaWhatsapp/service';
+import { assertMfaSendPathIsolated, sealMfaTransport } from '../../platform/integrations/topomareMfaWhatsapp/sendPath';
 import { resolveWorkspaceOtpMessageSettings } from '../../platform/integrations/topomareMfaWhatsapp/messageSettings';
 
 const PRIMARY_TRANSPORT_PROVIDER_REFRESH_INTERVAL_MS = 10_000;
@@ -342,6 +343,20 @@ async function main(): Promise<void> {
     archiveShadowStore: runtimeTransport,
     identityAddresses
   });
+  // Copy the login sender before slot or archive wrappers can replace it.
+  // A failed isolation check leaves WhatsApp up and does not register login.
+  let mfaTransport: ReturnType<typeof sealMfaTransport> | undefined;
+  let mfaSendPathReady = false;
+  try {
+    mfaTransport = sealMfaTransport(runtimeTransport);
+    await assertMfaSendPathIsolated();
+    mfaSendPathReady = true;
+  } catch (error) {
+    logger.error(
+      { errorName: error instanceof Error ? error.name : 'Error' },
+      'MFA WhatsApp send path is closed'
+    );
+  }
   const transport: TransportAdapter = bindMessageSlotDelivery(createChatArchiveTransport(runtimeTransport, {
     archive: chatArchive,
     policy: () => runtimeConfig.cachedChatArchivePolicy(config)
@@ -878,7 +893,7 @@ async function main(): Promise<void> {
         settings.allowedCapabilities.some(id => id === 'account.registration.v1' || id === 'account.whatsapp-link.v1') };
     }
   });
-  const topomareMfaWhatsapp = topomareMfaWhatsappConfig
+  const topomareMfaWhatsapp = topomareMfaWhatsappConfig && mfaTransport && mfaSendPathReady
     ? new TopomareMfaWhatsappService({
         whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
         whatsAppSessionId: config.WHATSAPP_SESSION_ID,
@@ -887,9 +902,9 @@ async function main(): Promise<void> {
         receipts: topomareMfaWhatsappReceipts!,
         sensitiveMessages,
         identities: identityAddresses,
-        // OTP text must bypass chat-archive capture while retaining the routed
-        // transport's provider pinning, readiness checks, and stable send ID.
-        transport: runtimeTransport,
+        // Sealed before slot and archive wrappers. The copy keeps provider
+        // pinning and stable send IDs, and a later assignment cannot replace it.
+        transport: mfaTransport,
         i18n,
         audit: new PrismaAuditLogger(prisma),
         releaseBinding: topomareMfaReleaseBinding!,

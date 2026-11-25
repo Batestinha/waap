@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AuditRecordInput } from '../src/platform/audit/auditLog';
 import type { StableIdentityAddressResolution } from '../src/platform/identity/identityAddressService';
 import type { TransportStatusSnapshot } from '../src/platform/transport/transportTypes';
+import { TransportDeliveryError } from '../src/platform/transport/transportErrors';
 import {
   TOPOMARE_MFA_WHATSAPP_FINGERPRINT_NAMESPACE,
   topomareMfaWhatsappFingerprintKeyId
@@ -301,17 +302,78 @@ describe('Topomare MFA WhatsApp service', () => {
   });
 
   it('makes an uncertain provider outcome terminal instead of replaying it', async () => {
-    const fixture = serviceFixture({ sendError: new Error('provider unavailable') });
+    const fixture = serviceFixture({
+      sendError: new TransportDeliveryError('provider unavailable', 'unknown', 'delivery_unknown')
+    });
 
     await expect(fixture.service.process(validRequest(), CHALLENGE))
       .rejects.toMatchObject({ statusCode: 503, publicCode: 'service_unavailable' });
     await expect(fixture.service.process(validRequest(), CHALLENGE))
       .rejects.toMatchObject({ statusCode: 409, publicCode: 'conflict' });
 
+    expect(fixture.service.acceptingLogin()).toBe(true);
     expect(fixture.sendText).toHaveBeenCalledOnce();
     expect(fixture.receipts.failed).toEqual([
       expect.objectContaining({ state: 'AMBIGUOUS', failureCode: 'provider_outcome_unknown' })
     ]);
+  });
+
+  it('records a local send failure and closes login only when the sender itself recurses', async () => {
+    const local = serviceFixture({ sendError: new Error('provider unavailable') });
+    await expect(local.service.process(validRequest(), CHALLENGE))
+      .rejects.toMatchObject({ statusCode: 503, publicCode: 'service_unavailable' });
+    expect(local.service.acceptingLogin()).toBe(true);
+    expect(local.receipts.failed).toEqual([
+      expect.objectContaining({ state: 'FAILED', failureCode: 'local_Error' })
+    ]);
+
+    const rejected = serviceFixture({
+      sendError: new TransportDeliveryError('recipient rejected', 'not_sent', 'delivery_rejected')
+    });
+    await expect(rejected.service.process(validRequest(), CHALLENGE))
+      .rejects.toMatchObject({ statusCode: 503, publicCode: 'service_unavailable' });
+    expect(rejected.service.acceptingLogin()).toBe(true);
+    expect(rejected.receipts.failed).toEqual([
+      expect.objectContaining({ state: 'FAILED', failureCode: 'not_sent_delivery_rejected' })
+    ]);
+
+    const broken = serviceFixture({ sendError: new RangeError('Maximum call stack size exceeded') });
+    await expect(broken.service.process(validRequest(), CHALLENGE))
+      .rejects.toMatchObject({ statusCode: 503, publicCode: 'service_unavailable' });
+    expect(broken.service.acceptingLogin()).toBe(false);
+    await expect(broken.service.transportReadyBeforeDeadline(
+      async () => true,
+      broken.service.beginRequestDeadline()
+    )).resolves.toBe(false);
+    await expect(broken.service.process(validRequest(), 'b'.repeat(43)))
+      .rejects.toMatchObject({ statusCode: 503, publicCode: 'service_unavailable' });
+    expect(broken.sendText).toHaveBeenCalledOnce();
+    expect(broken.receipts.failed).toEqual([
+      expect.objectContaining({ state: 'FAILED', failureCode: 'local_RangeError' })
+    ]);
+  });
+
+  it('closes login when the explanation sender recurses and keeps that receipt uncertain', async () => {
+    const fixture = serviceFixture({ messageSettings: { otpCodeSeparate: true } });
+    fixture.sendText
+      .mockResolvedValueOnce({
+        messageId: 'code-id',
+        remoteChatId: '900000000001@lid',
+        acceptedAt: '2026-08-21T10:00:00.000Z',
+        ack: 1
+      })
+      .mockRejectedValueOnce(new RangeError('Maximum call stack size exceeded'));
+
+    await expect(fixture.service.process(validRequest(), CHALLENGE))
+      .rejects.toMatchObject({ statusCode: 503, publicCode: 'service_unavailable' });
+
+    expect(fixture.service.acceptingLogin()).toBe(false);
+    expect(fixture.receipts.failed).toEqual([
+      expect.objectContaining({ state: 'AMBIGUOUS', failureCode: 'explanation_outcome_unknown' })
+    ]);
+    await expect(fixture.service.process(validRequest(), 'b'.repeat(43)))
+      .rejects.toMatchObject({ statusCode: 503, publicCode: 'service_unavailable' });
+    expect(fixture.sendText).toHaveBeenCalledTimes(2);
   });
 
   it('fails closed on a mismatched or unknown authoritative recipient', async () => {

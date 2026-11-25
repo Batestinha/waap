@@ -24,6 +24,7 @@ import {
   TopomareMfaWhatsappReplayConflictError,
   type TopomareMfaWhatsappReceiptStore
 } from './receiptStore';
+import { mfaSendFailureDisposition, sealMfaTransport } from './sendPath';
 
 export const TOPOMARE_MFA_WHATSAPP_PATH = '/v1/whatsapp/topomare-login-otp';
 export const TOPOMARE_PASSWORD_RECOVERY_WHATSAPP_PATH =
@@ -149,6 +150,8 @@ export class TopomareMfaWhatsappService {
   private readonly expectedBearerSha256: Buffer;
   private readonly now: () => Date;
   private readonly monotonicNow: () => number;
+  private readonly transport: TopomareMfaWhatsappTransport;
+  private loginOpen = true;
 
   constructor(private readonly options: TopomareMfaWhatsappServiceOptions) {
     this.whatsAppAccountId = options.whatsAppAccountId.trim();
@@ -176,6 +179,11 @@ export class TopomareMfaWhatsappService {
     this.expectedBearerSha256 = sha256(options.config.bearerToken);
     this.now = options.now ?? (() => new Date());
     this.monotonicNow = options.monotonicNow ?? (() => performance.now());
+    this.transport = sealMfaTransport(options.transport);
+  }
+
+  acceptingLogin(): boolean {
+    return this.loginOpen;
   }
 
   authenticate(header: string | string[] | undefined): void {
@@ -199,6 +207,7 @@ export class TopomareMfaWhatsappService {
     check: () => Promise<boolean>,
     requestDeadlineMs: number
   ): Promise<boolean> {
+    if (!this.loginOpen) return false;
     try {
       return await runBeforeDeadline(
         check,
@@ -230,6 +239,9 @@ export class TopomareMfaWhatsappService {
     absoluteRequestDeadlineMs = this.beginRequestDeadline(),
     expectedPurpose: TopomareMfaWhatsappPurpose = TOPOMARE_MFA_WHATSAPP_PURPOSE
   ): Promise<void> {
+    if (!this.loginOpen) {
+      throw new TopomareMfaWhatsappHttpError(503, 'service_unavailable');
+    }
     const requestDeadlineMs = absoluteRequestDeadlineMs;
     const providerDeadlineMs = requestDeadlineMs - PROVIDER_MUTATION_RESERVE_MS;
     const providerBudgetAtStartMs = Math.floor(providerDeadlineMs - this.monotonicNow());
@@ -358,7 +370,7 @@ export class TopomareMfaWhatsappService {
     let knownContact: boolean;
     try {
       knownContact = await runBeforeDeadline(
-        () => this.options.transport.isKnownContact(address.deliveryChatId, {
+        () => this.transport.isKnownContact(address.deliveryChatId, {
           requiredProviderId: 'whatsmeow'
         }),
         providerDeadlineMs,
@@ -466,7 +478,7 @@ export class TopomareMfaWhatsappService {
     let result: OutboundSendResult;
     try {
       result = await runBeforeDeadline(
-        () => this.options.transport.sendText(address.deliveryChatId, text, {
+        () => this.transport.sendText(address.deliveryChatId, text, {
           idempotencyKey: sendKey,
           sensitiveContent: 'authentication-code',
           requiredProviderId: 'whatsmeow',
@@ -479,12 +491,14 @@ export class TopomareMfaWhatsappService {
         providerDeadlineMs,
         this.monotonicNow
       );
-    } catch {
+    } catch (error) {
+      const disposition = mfaSendFailureDisposition(error);
+      if (disposition.closeLogin) this.loginOpen = false;
       await this.failClaim(
         claim.claimToken,
         fingerprints,
-        'AMBIGUOUS',
-        'provider_outcome_unknown',
+        disposition.state,
+        disposition.failureCode,
         requestDeadlineMs
       );
       throw new TopomareMfaWhatsappHttpError(503, 'service_unavailable');
@@ -513,7 +527,7 @@ export class TopomareMfaWhatsappService {
         const budget = Math.min(this.options.config.sendTimeoutMs, Math.floor(providerDeadlineMs - this.monotonicNow()));
         if (budget < MINIMUM_PROVIDER_BUDGET_MS) throw new TopomareMfaWhatsappDeadlineError();
         await this.requireAccountAccess(providerDeadlineMs);
-        const reply = await runBeforeDeadline(() => this.options.transport.sendText(address.deliveryChatId, explanation!, {
+        const reply = await runBeforeDeadline(() => this.transport.sendText(address.deliveryChatId, explanation!, {
           idempotencyKey: `${sendKey}:explanation`,
           sensitiveContent: 'authentication-code',
           requiredProviderId: 'whatsmeow', requiredRemoteChatId: address.deliveryChatId,
@@ -524,7 +538,8 @@ export class TopomareMfaWhatsappService {
         if (!reply.messageId || reply.remoteChatId !== address.deliveryChatId || typeof reply.ack !== 'number' || reply.ack < 1) {
           throw new Error('OTP explanation receipt is unavailable.');
         }
-      } catch {
+      } catch (error) {
+        if (mfaSendFailureDisposition(error).closeLogin) this.loginOpen = false;
         await this.failClaim(claim.claimToken, fingerprints, 'AMBIGUOUS', 'explanation_outcome_unknown', requestDeadlineMs);
         throw new TopomareMfaWhatsappHttpError(503, 'service_unavailable');
       }
