@@ -8,25 +8,35 @@ import type { ViewportResult } from './viewport';
 
 const LEASE_KEY = 'whatsappWeb.compatibility.lease.v1';
 const leaseSchema = z.object({ owner: z.string(), until: z.number() });
+const idleReport = z.object({ sessionReadyState: z.literal('not-started') });
 const descriptors = PRIVATE_PROBES.map(probe => probe.id);
 
 interface Checks {
   published(): Promise<string>;
   probes(sessionId: string): Promise<unknown>;
-  viewport(sessionId: string, signal: AbortSignal): Promise<ViewportResult>;
+  viewport(sessionId: string, signal: AbortSignal, checkIdleProbes: boolean): Promise<ViewportResult>;
   suites(signal: AbortSignal): Promise<string[]>;
 }
 
 async function checkAccount(account: AccountReport, checks: Checks, signal: AbortSignal, observed: Set<string>): Promise<void> {
-  try {
-    applyProbeReport(account, await checks.probes(account.sessionId), descriptors);
+  let idleProvider = false;
+  const recordProbes = (sample: unknown, source: 'runtime' | 'viewer') => {
+    applyProbeReport(account, sample, descriptors);
+    account.probeSource = source;
     if (account.probesBuild) observed.add(account.probesBuild);
+  };
+  try {
+    const sample = await checks.probes(account.sessionId);
+    idleProvider = idleReport.safeParse(sample).success;
+    if (idleProvider) account.issues.probeSession = 'The idle Web provider needs a connected test viewer to check its probes.';
+    else recordProbes(sample, 'runtime');
   } catch {
     account.issues.probeSession = 'Check the runtime and its linked WhatsApp Web feature provider. A fresh probe report was unavailable.';
   }
   signal.throwIfAborted();
   try {
-    const layout = await checks.viewport(account.sessionId, signal);
+    const layout = await checks.viewport(account.sessionId, signal, idleProvider);
+    if (idleProvider && layout.probeReport) recordProbes(layout.probeReport, 'viewer');
     if (layout.build) { account.viewportBuild = layout.build; observed.add(layout.build); }
     if (layout.status === 'passed' || layout.status === 'failed') {
       if (layout.status === 'failed') account.issues.viewport = 'Web build ' + (layout.build ?? 'unknown') + ' · ' + layout.detail;

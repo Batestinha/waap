@@ -17,7 +17,7 @@ const probeReportSchema = z.object({
 });
 
 const accountSchema = targetSchema.extend({
-  expectedProbes: z.array(z.string()), viewportBuild: z.string().nullable(), probesBuild: z.string().nullable(),
+  expectedProbes: z.array(z.string()), probeSource: z.enum(['runtime', 'viewer']).optional(), viewportBuild: z.string().nullable(), probesBuild: z.string().nullable(),
   issues: z.record(z.string())
 });
 export type AccountReport = z.infer<typeof accountSchema>;
