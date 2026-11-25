@@ -50,6 +50,7 @@ import type { PluginMediaStore } from './pluginMediaStore';
 import type { PluginDatabaseRegistry } from './pluginDatabase';
 import { PluginScopeResolver, type ResolvedPluginScope } from './pluginScopeResolver';
 import type { PluginChatArchiveExportInput, PluginPermissionExplanation, PluginRuntimeContext } from './pluginRuntimeContext';
+import type { MessageAttachmentStore } from '../../delivery/messageAttachmentStore';
 import type { FlowEngine } from '../../../adminBot/flows/flowEngine';
 import type { CommandRouter } from '../../../adminBot/router/commandRouter';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from './pluginCommandExecution';
@@ -103,6 +104,7 @@ export interface PluginEventDispatcherDeps {
   audit: AuditLogger;
   queue: BotJobQueue;
   i18n: I18nService;
+  messageAttachmentStore?: Pick<MessageAttachmentStore, 'effective'> | undefined;
   flowEngine?: FlowEngine | undefined;
   executeCommand?: ((input: PluginCommandExecutionInput) => Promise<PluginCommandExecutionResult>) | undefined;
   commandInventory?: (() => ReturnType<CommandRouter['listCommands']>) | undefined;
@@ -1036,6 +1038,7 @@ export class PluginEventDispatcher {
   private runtimeContext(plugin: BotPlugin) {
     const pluginId = plugin.manifest.pluginId;
     const databases = this.deps.databaseRegistryFactory?.(plugin);
+    const messageAttachmentStore = this.deps.messageAttachmentStore;
     const exportChatArchive = this.deps.exportChatArchive;
     const exportChatArchiveSet = this.deps.exportChatArchiveSet;
     return {
@@ -1055,6 +1058,16 @@ export class PluginEventDispatcher {
       enqueuePluginJob: (input: PluginJobInput) => enqueuePluginJob(this.deps.queue, { ...input, pluginId }),
       ...(this.deps.identityAccessFactory ? { identityAccess: this.deps.identityAccessFactory(pluginId) } : {}),
       i18n: this.deps.i18n,
+      ...(messageAttachmentStore ? {
+        messageSlotsWithAttachments: async (scopeId: string) => {
+          if (!(await this.deps.pluginManager.isEnabled(pluginId, scopeId))) return new Set<string>();
+          const attachmentsBySlot = await messageAttachmentStore.effective(scopeId);
+          const namespacePrefix = `${plugin.manifest.messageNamespace}.`;
+          return new Set(Object.keys(plugin.manifest.defaultMessages).filter(key =>
+            key.startsWith(namespacePrefix) && attachmentsBySlot[key]?.length
+          ));
+        }
+      } : {}),
       ...(this.deps.flowEngine ? { flowEngine: this.deps.flowEngine } : {}),
       ...(this.deps.executeCommand ? { executeCommand: this.deps.executeCommand } : {}),
       ...(this.deps.commandInventory ? { commandInventory: this.deps.commandInventory } : {}),

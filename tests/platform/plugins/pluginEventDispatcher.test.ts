@@ -11,8 +11,37 @@ import type { BotPlugin } from '../../../src/platform/pluginRuntime/types';
 import type { NormalizedMessage } from '../../../src/platform/transport/transportTypes';
 import { identityAddressResolution } from '../../identityAddressTestDouble';
 import { enqueuePluginJob } from '../../../packages/plugin-sdk/src/jobs';
+import { MessageAttachmentStore, deliveryAttachmentSettingKey } from '../../../src/platform/delivery/messageAttachmentStore';
 
 describe('PluginEventDispatcher', () => {
+  it('reports only the plugin’s catalog slots with effective attachments in an enabled scope', async () => {
+    const fixture = plugin('fixture.announce', [], {});
+    const inherited = 'fixture.announce.inherited';
+    const cleared = 'fixture.announce.cleared';
+    const scoped = 'fixture.announce.scoped';
+    const other = 'other.plugin.line';
+    const uncataloged = 'fixture.announce.uncataloged';
+    Object.assign(fixture.manifest.defaultMessages, { [inherited]: '', [cleared]: '', [scoped]: '', [other]: '' });
+    const sticker = { id: 'd7ecd56b-8dff-46fb-90b8-54829c1c0c0b', kind: 'sticker', placement: 'after' };
+    const rows = new Map([
+      [deliveryAttachmentSettingKey(null), { [inherited]: [sticker], [cleared]: [sticker], [other]: [sticker], [uncataloged]: [sticker] }],
+      [deliveryAttachmentSettingKey('scope-1'), { [cleared]: [], [scoped]: [sticker] }]
+    ]);
+    const findUnique = vi.fn(async ({ where }) => ({ valueJson: { version: 1, slots: rows.get(where.whatsAppAccountId_key.key) } }));
+    const messageAttachmentStore = new MessageAttachmentStore({ runtimeSetting: { findUnique } } as never, 'account-1');
+    const manager = managerMock({ enabled: { 'fixture.announce': true } });
+    manager.isEnabled.mockResolvedValueOnce(false);
+    const dispatcher = dispatcherFor({
+      plugins: [fixture], manager, actionExecutor: actionExecutorMock(), messageAttachmentStore
+    });
+    const context = dispatcher.runtimeContextForPlugin('fixture.announce');
+
+    await expect(context.messageSlotsWithAttachments?.('disabled-scope')).resolves.toEqual(new Set());
+    expect(findUnique).not.toHaveBeenCalled();
+    await expect(context.messageSlotsWithAttachments?.('scope-1')).resolves.toEqual(new Set([inherited, scoped]));
+    expect(findUnique).toHaveBeenCalledTimes(2);
+  });
+
   it('binds host poll capabilities to runtime hook and job contexts', async () => {
     const publish = vi.fn().mockResolvedValue({ messageId: 'poll-1' });
     const fixture = plugin('fixture.polls', ['message'], { onMessage: vi.fn() });
@@ -1152,6 +1181,7 @@ function dispatcherFor(input: {
     privatePolls: { publish: ReturnType<typeof vi.fn>; reconcile: ReturnType<typeof vi.fn>; release: ReturnType<typeof vi.fn> } }) | undefined;
   releasePollSendReceipt?: ReturnType<typeof vi.fn> | undefined;
   deleteMessage?: ReturnType<typeof vi.fn> | undefined;
+  messageAttachmentStore?: MessageAttachmentStore | undefined;
 }) {
   return new PluginEventDispatcher({
     plugins: input.plugins,
@@ -1163,6 +1193,7 @@ function dispatcherFor(input: {
     audit: input.audit ?? auditMock(),
     queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
     i18n: new I18nService(),
+    messageAttachmentStore: input.messageAttachmentStore,
     resolveIdentityAddress: async (wid: string) => {
       if (wid === 'user@c.us') {
         return {

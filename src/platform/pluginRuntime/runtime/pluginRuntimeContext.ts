@@ -106,7 +106,7 @@ export interface PluginRuntimeCatalog {
 export type { PluginCoveredGroup } from '../../../../packages/plugin-sdk/src/hook-plugin';
 
 export type { PluginEnabledScope } from '../../../../packages/plugin-sdk/src/integration-plugin';
-import type { PluginEnabledScope } from '../../../../packages/plugin-sdk/src/integration-plugin';
+import type { IntegrationRuntimeContext, PluginEnabledScope } from '../../../../packages/plugin-sdk/src/integration-plugin';
 
 export interface PluginRuntimeContext {
   polls?: import('../../../../packages/plugin-sdk/src/host-polls').HostPolls | undefined;
@@ -127,6 +127,7 @@ export interface PluginRuntimeContext {
   queue: BotJobQueue;
   enqueuePluginJob?(input: import('../../../../packages/plugin-sdk/src/jobs').PluginJobInput): Promise<void>;
   i18n: I18nService;
+  messageSlotsWithAttachments?: IntegrationRuntimeContext<unknown>['messageSlotsWithAttachments'];
   flowEngine?: FlowEngine | undefined;
 
   configFor(scopeId: string, actorIdentityId?: string | undefined): Promise<Record<string, unknown>>;

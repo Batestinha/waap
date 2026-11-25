@@ -57,6 +57,7 @@ import { scheduleContactRefresh } from './contactRefresh';
 import { PrismaAuditLogger } from '../audit/auditLog';
 import { prisma } from '../db/prisma';
 import { bindMessageSlotDelivery } from '../delivery/deliverMessageSlot';
+import { MessageAttachmentStore } from '../delivery/messageAttachmentStore';
 import { I18nService } from '../i18n';
 import { assertContainerRuntime } from '../runtime/containerRuntime';
 import { ChatArchiveService, createChatArchiveTransport, LocalChatArchiveMediaStore } from '../chatArchive';
@@ -339,6 +340,7 @@ async function main(): Promise<void> {
     pluginServiceRegistry.register(plugin, plugin.registerServices?.(pluginServiceRegistrationContextFor(plugin)));
   }
   const pluginEvents = new PluginEventDispatcher({
+    messageAttachmentStore: new MessageAttachmentStore(prisma, config.WHATSAPP_ACCOUNT_ID),
     currentMemberIdentityIdsForScope: freshScopeMembers,
     privateTextReceipt: pluginId => pluginTextReceipt(prisma, config.RUNTIME_BINDING_ID, pluginId),
     hostPollsFor,

@@ -52,6 +52,8 @@ export interface IntegrationRuntimeContext<Configuration> extends IntegrationSer
   accountStickers?: PluginAccountStickers | undefined;
   /** Core API 0.3.16: read-only access to archived stickers in the plugin's scopes. */
   archivedStickers?: import('./chat-archive').PluginArchivedStickers | undefined;
+  /** Catalog keys with saved attachments in this enabled scope, including inherited account attachments. */
+  messageSlotsWithAttachments?(scopeId: string): Promise<ReadonlySet<string>>;
   enqueuePluginJob?: PluginJobContext['enqueuePluginJob'] | undefined;
   coveredGroupsForScope?: ((scopeId: string) => Promise<PluginCoveredGroup[]>) | undefined;
   /** Core API 0.3.24: active moderation standings in a scope where the plugin is enabled. */
