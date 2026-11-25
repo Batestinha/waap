@@ -173,6 +173,10 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   server.get('/api/v1/whatsapp/delivery', request => deps.operations.operatorDelivery(request.query));
   server.addContentTypeParser('application/octet-stream', (_request,payload,done) => done(null,payload));
   server.post('/api/v1/whatsapp/attachments',{bodyLimit:OPERATOR_UPLOAD_LIMIT},request => deps.operations.operatorUpload(request.query,request.body as Readable));
+  server.get('/api/v1/whatsapp/attachments/:attachmentId', async (request, reply) => {
+    const file = await deps.operations.operatorAttachmentContent({ ...request.query as object, ...request.params as object });
+    return reply.type(file.mimeType).header('x-content-type-options', 'nosniff').header('content-security-policy', "default-src 'none'").header('content-disposition', file.disposition).send(file.stream);
+  });
   server.get('/api/v1/operator-console/message-attachments', request => deps.operations.messageAttachments(request.query));
   server.put('/api/v1/operator-console/message-attachments', request => deps.operations.saveMessageAttachments(request.body));
   server.get('/api/v1/operator-console/template-mentions', async request => deps.operations.templateMentions(request.query));

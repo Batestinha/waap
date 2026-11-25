@@ -1,7 +1,7 @@
 import { conformStickerForPack } from '../transport/stickerPackConformance';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { createReadStream, createWriteStream } from 'node:fs';
+import { createReadStream, createWriteStream, type ReadStream } from 'node:fs';
 import { mkdir, rm, rename, stat, readFile, writeFile } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
@@ -44,6 +44,38 @@ export async function storeOperatorAttachment(db:PrismaClient, runtimeBindingId:
     const row = await db.operatorConsoleAttachment.update({where:{id},data:{filename:path.basename(filename).slice(0,255),mimeType,sizeBytes,sha256:finalHash.digest('hex')}});
     return { id:row.id,filename:row.filename,mimeType:row.mimeType,sizeBytes:row.sizeBytes,expiresAt:row.expiresAt };
   } catch(error) { await rm(destination,{force:true});await rm(`${destination}.ogg`,{force:true});await db.operatorConsoleAttachment.delete({where:{id}});throw error; }
+}
+
+const PREVIEW_TYPES = new Set([
+  'image/webp', 'image/png', 'image/jpeg', 'image/gif', 'image/avif',
+  'video/mp4', 'video/webm', 'video/quicktime',
+  'audio/ogg', 'audio/webm', 'audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/aac', 'audio/opus'
+]);
+
+/** Inline only for types a preview can draw. Anything else is a download, so a stored document cannot render as a page on this origin. */
+export function operatorAttachmentResponse(mimeType: string, filename: string): { mimeType: string; disposition: string } {
+  const safeName = filename.replace(/[^\w.\- ()]+/g, '_').slice(0, 180) || 'attachment';
+  const inline = PREVIEW_TYPES.has(mimeType);
+  return {
+    mimeType: inline ? mimeType : 'application/octet-stream',
+    disposition: `${inline ? 'inline' : 'attachment'}; filename="${safeName}"`
+  };
+}
+
+export async function openOperatorAttachment(db: PrismaClient, runtimeBindingId: string, id: string): Promise<{ stream: ReadStream; mimeType: string; filename: string; sizeBytes: number }> {
+  const unavailable = () => Object.assign(new Error('Attachment is unavailable.'), { statusCode: 404 });
+  if (!/^[0-9a-f-]{36}$/i.test(id)) throw unavailable();
+  const row = await db.operatorConsoleAttachment.findFirst({
+    where: { id, runtimeBindingId, sizeBytes: { gt: 0 }, expiresAt: { gt: new Date() } }
+  });
+  const expected = path.join(path.resolve('tmp/operator-uploads'), id);
+  if (!row || row.path !== expected) throw unavailable();
+  try {
+    await stat(expected);
+  } catch {
+    throw unavailable();
+  }
+  return { stream: createReadStream(expected), mimeType: row.mimeType, filename: row.filename, sizeBytes: row.sizeBytes };
 }
 
 export async function cleanupOperatorAttachments(db:PrismaClient) {

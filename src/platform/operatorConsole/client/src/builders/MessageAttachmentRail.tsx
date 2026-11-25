@@ -8,6 +8,7 @@ import {
   type MessageSlotKind,
   type MessageSlotPlacement
 } from '../../../../../../packages/plugin-sdk/src/message-slot';
+import { attachmentPreviewItems, type AttachmentPreviewItem } from './attachmentPreview';
 
 const KINDS: Array<{ kind: MessageSlotKind; label: string; accept?: string; sticker?: boolean; file?: boolean }> = [
   { kind: 'image', label: 'Photo', accept: 'image/*', file: true },
@@ -151,7 +152,9 @@ export function MessageAttachmentRail(props: { runtimeBindingId: string; scopeId
     <input ref={fileRef} type="file" hidden onChange={event => void addFiles([...(event.target.files ?? [])])} />
     {rows.map((row, index) => {
       const placements = messageSlotPlacements(row);
+      const previews = attachmentPreviewItems(props.runtimeBindingId, row, mediaId => withQueryParams(`/api/v1/whatsapp/attachments/${mediaId}`, { runtimeBindingId: props.runtimeBindingId }));
       return <Space key={row.id} direction="vertical" className="full-width" size="small">
+        {previews.length ? <div className="attachment-previews">{previews.map(item => <AttachmentPreview key={item.id} item={item} />)}</div> : null}
         <Space wrap>
           <Typography.Text>{KINDS.find(item => item.kind === row.kind)?.label ?? row.kind}{row.filename ? `: ${row.filename}` : ''}</Typography.Text>
           <Select<MessageSlotPlacement> aria-label="Placement" value={placements.includes(row.placement) ? row.placement : (placements[0] ?? 'after')}
@@ -202,6 +205,14 @@ export function MessageAttachmentRail(props: { runtimeBindingId: string; scopeId
     {error ? <Alert type="error" message={error} /> : null}
     <Button type="primary" disabled={!dirty || busy} loading={busy} onClick={() => void save()}>{dirty ? 'Save attachments' : 'Attachments saved'}</Button>
   </Space>;
+}
+
+function AttachmentPreview(props: { item: AttachmentPreviewItem }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return <Typography.Text type="secondary">Preview unavailable</Typography.Text>;
+  if (props.item.kind === 'audio') return <audio className="attachment-audio" controls src={props.item.url} aria-label={props.item.label} onError={() => setFailed(true)} />;
+  if (props.item.kind === 'video') return <video className="attachment-preview" muted playsInline preload="metadata" src={props.item.url} aria-label={props.item.label} onError={() => setFailed(true)} />;
+  return <img className="attachment-preview" src={props.item.url} alt={props.item.label} onError={() => setFailed(true)} />;
 }
 
 function move<T>(rows: T[], index: number, delta: number): T[] {

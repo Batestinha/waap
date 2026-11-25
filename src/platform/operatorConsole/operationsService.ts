@@ -3,7 +3,7 @@ import { cleanupOperatorAttachments } from './operatorAttachmentStore';
 import { operatorGroupJoinSchema } from './whatsappOperations';
 import { isDeepStrictEqual } from 'node:util';
 import { operatorSendSchema, operatorChatIdSchema, operatorTargetSchema, chatOperationSchema, contactOperationSchema } from './whatsappOperations';
-import { storeOperatorAttachment } from './operatorAttachmentStore';
+import { openOperatorAttachment, operatorAttachmentResponse, storeOperatorAttachment } from './operatorAttachmentStore';
 import type { Readable } from 'node:stream';
 import { archivedStickerActionLabel, archivedStickerPackActionLabel } from '../chatArchive/archivedStickerSend';
 import { MAX_EMBEDDED_AVATAR_DATA_URL_CHARS } from '../chatArchive/chatArchiveExportService';
@@ -939,6 +939,13 @@ export class OperatorConsoleOperationsService {
     if((['clear','delete','reject-request'].includes(body.operation.kind) || body.operation.kind === 'message' && ['delete-local','delete-everyone'].includes(body.operation.action)) && body.confirm !== true)throw httpError(409,'Confirm this WhatsApp conversation operation.');
     await this.auditOperatorConsoleSystemAction('operator_console.chat.requested',{runtimeBindingId:context.runtimeBindingId,chatId:body.chatId,kind:body.operation.kind,operatorPrincipalId});
     return this.executeRuntimeBridgeActionForBinding('operator.chat',{chatId:body.chatId,operation:body.operation},context.runtimeBindingId,{requireWhatsappReady:true});
+  }
+
+  async operatorAttachmentContent(input: unknown) {
+    const body = z.object({ runtimeBindingId: z.string().min(1), attachmentId: z.string().uuid() }).parse(input);
+    const context = await this.runtimeContextFromBody(body);
+    const file = await openOperatorAttachment(this.db, context.runtimeBindingId, body.attachmentId);
+    return { ...file, ...operatorAttachmentResponse(file.mimeType, file.filename) };
   }
 
   async operatorUpload(input:unknown,stream:Readable) {
