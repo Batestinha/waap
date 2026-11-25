@@ -60,7 +60,8 @@ async function main() {
     await client.goto('http://127.0.0.1:18765/platform/whatsapp-accounts-providers?account=fixture&tab=web', { waitUntil: 'networkidle0' });
     await client.evaluate(() => [...document.querySelectorAll('button')].find(n => n.textContent === 'Open WhatsApp Web')!.click());
     await client.waitForSelector('.whatsapp-web-frame');
-    await client.evaluate(() => [...document.querySelectorAll('.ant-segmented-item')].find(n => n.textContent?.trim() === 'Interact')!.querySelector<HTMLElement>('label,input')?.click());
+    await client.click('.whatsapp-web-mode-button');
+    await client.locator('.whatsapp-web-mode-menu-item ::-p-text(Interact)').click();
     await client.waitForSelector('.whatsapp-web-frame-shell.interactive');
     const box = await client.$eval('.whatsapp-web-frame', n => { const r = n.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; });
     const cdp = await client.createCDPSession();

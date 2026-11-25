@@ -1,3 +1,4 @@
+import { WhatsAppWebCompatibilityMonitor } from '../webCompatibility/monitor';
 import { OperatorConsoleNotificationCenterService } from './notificationCenterService';
 import { loadOperatorConsoleConfig } from './config';
 import { OperatorConsoleAuth } from './auth';
@@ -28,11 +29,16 @@ async function main(): Promise<void> {
     publicOrigin: config.publicOrigin,
     operatorConsoleOwnerUserId: config.ownerTopomareUserId
   });
+  const compatibility = new WhatsAppWebCompatibilityMonitor(prisma, {
+    probes: sessionId => operations.webCompatibilityProbeReport(sessionId),
+    viewport: (sessionId, signal) => whatsappWeb.checkTestViewport(sessionId, signal)
+  });
   const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
   const notifications = new OperatorConsoleNotificationCenterService({ accountRuntimes, operations });
   const server = createOperatorConsoleServer({ config, auth, accountRuntimes, operations, registry, whatsappLinks, whatsappWeb, notifications });
 
   await server.listen({ host: config.host, port: config.port });
+  compatibility.start();
   accountRuntimes.appendLauncherLog(`Operator console: ${config.publicOrigin}`);
   if (restoredRuntimeEnvFiles) {
     accountRuntimes.appendLauncherLog(`[operator-console] Restored ${restoredRuntimeEnvFiles} runtime binding env file${restoredRuntimeEnvFiles === 1 ? '' : 's'} from database.`);
@@ -57,6 +63,7 @@ async function main(): Promise<void> {
       return;
     }
     shuttingDown = true;
+    await compatibility.stop();
     await whatsappLinks.shutdown();
     await whatsappWeb.shutdown();
     await accountRuntimes.shutdown();

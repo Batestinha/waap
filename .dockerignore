@@ -15,4 +15,8 @@ tmp
 *.log
 tests
 !tests/fixtures/normalized-message-payloads.json
+!tests/fixtures/whatsapp-web-compact.html
+!tests/fixtures/whatsapp-web-workspace.tsx
+!tests/fixtures/whatsapp-web-workspace-api.js
+!tests/wa/privateProbes.test.ts
 ops/historical

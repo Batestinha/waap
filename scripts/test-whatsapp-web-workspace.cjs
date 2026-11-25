@@ -53,6 +53,17 @@ if (out)
                 await page.locator('.m-panel-tabs [aria-label="WhatsApp Web"]').click();
                 await page.waitForSelector('.whatsapp-web-section');
             }
+            if (width === 1440) {
+                const info = '[aria-label="WhatsApp Web session information"]';
+                const toggle = '[role="switch"][aria-label="Use this account for live compatibility checks"]';
+                await page.click(info);
+                await page.locator(toggle).click();
+                await page.waitForFunction(s => document.querySelector(s)?.getAttribute('aria-checked') === 'true', {}, toggle);
+                assert.equal(await page.evaluate(() => fixture.compatibilityTargets[0].sessionId), 'fixture');
+                await page.locator(toggle).click();
+                await page.waitForFunction(s => document.querySelector(s)?.getAttribute('aria-checked') === 'false', {}, toggle);
+                await page.click(info);
+            }
             assert.equal(await page.$('.whatsapp-web-overlay-button'), null, 'no duplicate launcher on the dedicated tab');
             await page.evaluate(() => [...document.querySelectorAll('button')].find(n => n.textContent === 'Open WhatsApp Web').click());
             await page.waitForSelector('.whatsapp-web-frame');
