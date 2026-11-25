@@ -44,8 +44,12 @@ export async function sendTextResolvingSlot(input: SlotDeliveryDeps & {
 }
 
 export function bindMessageSlotDelivery<T extends TransportAdapter>(transport: T, deps: SlotDeliveryDeps): T {
+  // The captured sender must stay the transport we were given. Assigning the
+  // wrapper onto that object punches through the chat-archive proxy and replaces
+  // the router method the captured sender calls, so every send recurses until
+  // the stack overflows and the login code never leaves the process.
   const sendText = transport.sendText.bind(transport);
-  transport.sendText = (chatId, text, options) => sendTextResolvingSlot({
+  const wrapped = (chatId: string, text: string, options?: SendTextOptions) => sendTextResolvingSlot({
     ...deps,
     transport,
     sendText,
@@ -53,7 +57,13 @@ export function bindMessageSlotDelivery<T extends TransportAdapter>(transport: T
     text,
     options
   });
-  return transport;
+  return new Proxy(transport, {
+    get(target, property, receiver) {
+      if (property === 'sendText') return wrapped;
+      const value = Reflect.get(target, property, receiver);
+      return typeof value === 'function' ? value.bind(target) : value;
+    }
+  }) as T;
 }
 
 async function sendStep(
