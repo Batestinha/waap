@@ -37,7 +37,8 @@ import {
   ScopeKind,
   type PrismaClient
 } from '@prisma/client';
-import { z } from 'zod';
+import { z, ZodError } from 'zod';
+import { MessageAttachmentStore, messageSlotAttachmentSchema } from '../delivery/messageAttachmentStore';
 import { pluginPackageManifestSchema } from '../pluginRuntime/manager/pluginPackageManifest';
 import { prisma } from '../db/prisma';
 import { CommandRouter } from '../../adminBot/router/commandRouter';
@@ -917,10 +918,10 @@ export class OperatorConsoleOperationsService {
     return parsePluginInlineImage(await this.executeRuntimeBridgeActionForBinding('operator.favoriteStickerImage',{id:body.stickerId},context.runtimeBindingId,{requireWhatsappReady:true}));
   }
   async operatorFavoriteStickerAttachment(input:unknown) {
-    const body=z.object({runtimeBindingId:z.string().min(1),stickerId:z.string().regex(/^[a-f0-9]{64}$/)}).parse(input);
+    const body=z.object({runtimeBindingId:z.string().min(1),stickerId:z.string().regex(/^[a-f0-9]{64}$/),durable:z.boolean().optional()}).parse(input);
     const image=await this.operatorFavoriteStickerImage(body);
     const {Readable}=await import('node:stream');
-    return storeOperatorAttachment(this.db,body.runtimeBindingId,Readable.from(image.buffer),'favorite-sticker.webp',image.mimeType,false,true);
+    return storeOperatorAttachment(this.db,body.runtimeBindingId,Readable.from(image.buffer),'favorite-sticker.webp',image.mimeType,false,true,body.durable === true);
   }
 
   async operatorContactAction(input:unknown,operatorPrincipalId:string) {
@@ -940,9 +941,45 @@ export class OperatorConsoleOperationsService {
   }
 
   async operatorUpload(input:unknown,stream:Readable) {
-    const body = z.object({runtimeBindingId:z.string().min(1),filename:z.string().min(1).max(255),mimeType:z.string().regex(/^[a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+-]+$/),voice:z.enum(['true','false']).optional(),sticker:z.enum(['true','false']).optional()}).parse(input);
+    const body = z.object({runtimeBindingId:z.string().min(1),filename:z.string().min(1).max(255),mimeType:z.string().regex(/^[a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+-]+$/),voice:z.enum(['true','false']).optional(),sticker:z.enum(['true','false']).optional(),durable:z.enum(['true','false']).optional()}).parse(input);
     const context = await this.runtimeContextFromBody(body);
-    return storeOperatorAttachment(this.db,context.runtimeBindingId,stream,body.filename,body.mimeType,body.voice === 'true',body.sticker === 'true');
+    return storeOperatorAttachment(this.db,context.runtimeBindingId,stream,body.filename,body.mimeType,body.voice === 'true',body.sticker === 'true',body.durable === 'true');
+  }
+
+  async messageAttachments(input: unknown) {
+    const body = z.object({
+      runtimeBindingId: z.string().min(1),
+      slotKey: z.string().min(1).max(400),
+      scopeId: z.string().min(1).max(160).optional()
+    }).parse(input);
+    const context = await this.runtimeContextFromBody(body);
+    const store = new MessageAttachmentStore(this.db, context.whatsAppAccountId);
+    return { attachments: await store.slot(body.slotKey, body.scopeId ?? null) };
+  }
+
+  async saveMessageAttachments(input: unknown) {
+    const body = z.object({
+      runtimeBindingId: z.string().min(1),
+      slotKey: z.string().min(1).max(400),
+      scopeId: z.string().min(1).max(160).nullable().optional(),
+      attachments: z.array(messageSlotAttachmentSchema).max(30)
+    }).parse(input);
+    const context = await this.runtimeContextFromBody(body);
+    const ids = [...new Set(body.attachments.flatMap(attachment => [attachment.mediaId, ...(attachment.packMediaIds ?? [])].filter((id): id is string => Boolean(id))))];
+    if (ids.length) {
+      const found = await this.db.operatorConsoleAttachment.count({
+        where: { id: { in: ids }, runtimeBindingId: context.runtimeBindingId, sizeBytes: { gt: 0 }, expiresAt: { gt: new Date() } }
+      });
+      if (found !== ids.length) throw httpError(404, 'An attachment file expired or belongs to another account.');
+    }
+    const store = new MessageAttachmentStore(this.db, context.whatsAppAccountId);
+    try {
+      const attachments = await store.saveSlot(body.scopeId ?? null, body.slotKey, body.attachments, context.runtimeBindingId);
+      return { saved: true, attachments };
+    } catch (error) {
+      if (error instanceof ZodError) throw httpError(400, error.issues[0]?.message ?? 'This attachment cannot be saved.');
+      throw error;
+    }
   }
 
   async operatorSend(input:unknown,operatorPrincipalId:string) {

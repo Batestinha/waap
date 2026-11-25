@@ -1,6 +1,7 @@
 import { withConfiguredTextLocale } from '../../platform/i18n/configuredTextContext';
-import type { CommandRouteInput, CommandContext, CommandResult, CommandHandler, RoutedCommandResult, RegisteredCommand, AtomicCommandNamespaceAlias } from '../../../packages/plugin-sdk/src/commands';
+import type { CommandRouteInput, CommandContext, CommandResponse, CommandResult, CommandHandler, RoutedCommandResult, RegisteredCommand, AtomicCommandNamespaceAlias } from '../../../packages/plugin-sdk/src/commands';
 export type { CommandRouteInput, CommandContext, CommandResult, CommandHandler, RoutedCommandResult, RegisteredCommand, AtomicCommandNamespaceAlias } from '../../../packages/plugin-sdk/src/commands';
+import { scopeMessageSlot } from '../../platform/delivery/deliverMessageSlot';
 import { withScopeClockContext } from '../../platform/governance/scopes/scopeClockContext';
 import type { ParsedCommand } from './commandParser';
 import type { NormalizedMessage, TransportAdapter } from '../../platform/transport/transportTypes';
@@ -19,6 +20,20 @@ import { I18nService } from '../../platform/i18n';
 import { isAssistantCancellation, throwIfAborted } from '../../platform/nlAssistant/cancellation';
 import { isReservedCoreCommandNamespace } from '../../platform/commands/reservedCommands';
 import { commandRouteCandidates } from './commandRoute';
+
+function attachMessageSlot(
+  response: CommandResponse | undefined,
+  slot: CommandResult['messageSlot'],
+  scopeId?: string
+): CommandResponse | undefined {
+  if (!response) return response;
+  if (response.kind === 'multi') {
+    return { ...response, responses: response.responses.map(child => attachMessageSlot(child, slot, scopeId) ?? child) };
+  }
+  if (response.kind !== 'text') return response;
+  const resolved = scopeMessageSlot(response.messageSlot ?? slot, scopeId);
+  return resolved ? { ...response, messageSlot: resolved } : response;
+}
 
 interface CommandRegistration {
   namespace: string;
@@ -182,7 +197,7 @@ export class CommandRouter {
       return {
         metadata: resolveCommandMetadata(SYSTEM_SAME_CHAT),
         handled: false,
-        response: { kind: 'text', text: t('core.router.unknownCommand') }
+        response: attachMessageSlot({ kind: 'text', text: t('core.router.unknownCommand'), messageSlot: { key: 'core.router.unknownCommand' } }, { key: 'core.router.unknownCommand' }, context.scopeId)
       };
     }
 
@@ -296,7 +311,7 @@ export class CommandRouter {
         ...(decision.managementMode ? { managementMode: decision.managementMode } : {}),
         ...(decision.targets ? { targets: decision.targets } : {}),
         ...(decision.remainingArgs ? { remainingArgs: decision.remainingArgs } : {}),
-        response: { kind: 'text', text: scopedT('core.router.commandFailed') }
+        response: attachMessageSlot({ kind: 'text', text: scopedT('core.router.commandFailed'), messageSlot: { key: 'core.router.commandFailed' } }, { key: 'core.router.commandFailed' }, effectiveScopeId)
       };
     }
     await this.auditCommand(registration, actorContext, effectiveScopeId, decision.groupId, 'allowed');
@@ -309,7 +324,11 @@ export class CommandRouter {
       ...(decision.managementMode ? { managementMode: decision.managementMode } : {}),
       ...(decision.targets ? { targets: decision.targets } : {}),
       ...(decision.remainingArgs ? { remainingArgs: decision.remainingArgs } : {}),
-      response: result.response ?? (result.text ? { kind: 'text', text: result.text } : undefined)
+      response: attachMessageSlot(
+        result.response ?? (result.text ? { kind: 'text' as const, text: result.text } : undefined),
+        result.messageSlot,
+        effectiveScopeId
+      )
     };
   }
 

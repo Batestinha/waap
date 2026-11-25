@@ -62,12 +62,12 @@ export function registerOpsCommands(router: CommandRouter, ops: OpsService, outb
   }, async ({ command, t }) => {
     const outboxId = command.args[0];
     if (!outboxId) {
-      return { handled: true, text: t('core.ops.usageOutboxShow') };
+      return { handled: true, text: t('core.ops.usageOutboxShow'), messageSlot: { key: 'core.ops.usageOutboxShow' } };
     }
 
     const row = await ops.getOutbox(outboxId);
     if (!row) {
-      return { handled: true, text: t('core.ops.outboxNotFound', { outboxId }) };
+      return { handled: true, text: t('core.ops.outboxNotFound', { outboxId }), messageSlot: { key: 'core.ops.outboxNotFound' } };
     }
 
     return {
@@ -93,12 +93,12 @@ export function registerOpsCommands(router: CommandRouter, ops: OpsService, outb
     const outboxId = command.args[0];
     const confirmed = command.args.slice(1).some((arg) => arg.toUpperCase() === 'CONFIRM');
     if (!outboxId) {
-      return { handled: true, text: t('core.ops.usageOutboxRetry') };
+      return { handled: true, text: t('core.ops.usageOutboxRetry'), messageSlot: { key: 'core.ops.usageOutboxRetry' } };
     }
 
     const row = await ops.getOutbox(outboxId);
     if (!row) {
-      return { handled: true, text: t('core.ops.outboxNotFound', { outboxId }) };
+      return { handled: true, text: t('core.ops.outboxNotFound', { outboxId }), messageSlot: { key: 'core.ops.outboxNotFound' } };
     }
 
     if (row.status === 'FAILED' && !confirmed) {

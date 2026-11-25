@@ -29,7 +29,7 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
     }
     const packs = await i18n.listInstalledPacks(scope?.scope);
     if (packs.length === 0) {
-      return { handled: true, text: t('core.language.noPacks', { defaultLocale: i18n.getDefaultLocale() }) };
+      return { handled: true, text: t('core.language.noPacks', { defaultLocale: i18n.getDefaultLocale() }), messageSlot: { key: 'core.language.noPacks' } };
     }
     return {
       handled: true,
@@ -58,7 +58,7 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
   }, async ({ command, message, actor, scopeId, t }) => {
     const sourcePath = command.args[0];
     if (!sourcePath) {
-      return { handled: true, text: t('core.language.usageInstall') };
+      return { handled: true, text: t('core.language.usageInstall'), messageSlot: { key: 'core.language.usageInstall' } };
     }
     const scope = resolveOptionalLanguagePackScope(command.args, 1, languageIdentityId(actor), message.chatId, message.context, scopeId) ??
       { scope: { kind: 'GLOBAL' as const, subjectId: 'global' } };
@@ -66,7 +66,7 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
       return { handled: true, text: t(scope.errorKey) };
     }
     if (!scope.scope) {
-      return { handled: true, text: t('core.language.usageInstall') };
+      return { handled: true, text: t('core.language.usageInstall'), messageSlot: { key: 'core.language.usageInstall' } };
     }
     const manifest = await i18n.installFromDirectory(sourcePath, scope.scope);
     return {
@@ -76,7 +76,7 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
         version: manifest.version,
         locale: manifest.locale,
         scope: formatLanguagePackScope(scope.scope)
-      })
+      }), messageSlot: { key: 'core.language.installed' }
     };
   });
 
@@ -92,7 +92,7 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
   }, async ({ command, t }) => {
     const sourcePath = command.args[0];
     if (!sourcePath) {
-      return { handled: true, text: t('core.language.usageValidate') };
+      return { handled: true, text: t('core.language.usageValidate'), messageSlot: { key: 'core.language.usageValidate' } };
     }
     const manifest = await i18n.validateDirectory(sourcePath);
     return {
@@ -101,7 +101,7 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
         packId: manifest.packId,
         version: manifest.version,
         locale: manifest.locale
-      })
+      }), messageSlot: { key: 'core.language.valid' }
     };
   });
 
@@ -119,7 +119,7 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
   }, async ({ command, message, actor, scopeId, t }) => {
     const locale = command.args[0];
     if (!locale) {
-      return { handled: true, text: t('core.language.usageEnable') };
+      return { handled: true, text: t('core.language.usageEnable'), messageSlot: { key: 'core.language.usageEnable' } };
     }
     const scope = resolveOptionalLanguagePackScope(command.args, 1, languageIdentityId(actor), message.chatId, message.context, scopeId) ??
       { scope: { kind: 'GLOBAL' as const, subjectId: 'global' } };
@@ -127,10 +127,10 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
       return { handled: true, text: t(scope.errorKey) };
     }
     if (!scope.scope) {
-      return { handled: true, text: t('core.language.usageEnable') };
+      return { handled: true, text: t('core.language.usageEnable'), messageSlot: { key: 'core.language.usageEnable' } };
     }
     await i18n.setPackLocaleEnabled(locale, true, scope.scope);
-    return { handled: true, text: t('core.language.enabled', { locale, scope: formatLanguagePackScope(scope.scope) }) };
+    return { handled: true, text: t('core.language.enabled', { locale, scope: formatLanguagePackScope(scope.scope) }), messageSlot: { key: 'core.language.enabled' } };
   });
 
   router.register('language', 'disable', {
@@ -147,7 +147,7 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
   }, async ({ command, message, actor, scopeId, t }) => {
     const locale = command.args[0];
     if (!locale) {
-      return { handled: true, text: t('core.language.usageDisable') };
+      return { handled: true, text: t('core.language.usageDisable'), messageSlot: { key: 'core.language.usageDisable' } };
     }
     const scope = resolveOptionalLanguagePackScope(command.args, 1, languageIdentityId(actor), message.chatId, message.context, scopeId) ??
       { scope: { kind: 'GLOBAL' as const, subjectId: 'global' } };
@@ -155,10 +155,10 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
       return { handled: true, text: t(scope.errorKey) };
     }
     if (!scope.scope) {
-      return { handled: true, text: t('core.language.usageDisable') };
+      return { handled: true, text: t('core.language.usageDisable'), messageSlot: { key: 'core.language.usageDisable' } };
     }
     await i18n.setPackLocaleEnabled(locale, false, scope.scope);
-    return { handled: true, text: t('core.language.disabled', { locale, scope: formatLanguagePackScope(scope.scope) }) };
+    return { handled: true, text: t('core.language.disabled', { locale, scope: formatLanguagePackScope(scope.scope) }), messageSlot: { key: 'core.language.disabled' } };
   });
 
   router.register('language', 'uninstall', {
@@ -177,14 +177,14 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
   }, async ({ command, message, actor, scopeId, t }) => {
     const localeInput = command.args[0];
     if (!localeInput) {
-      return { handled: true, text: t('core.language.usageUninstall') };
+      return { handled: true, text: t('core.language.usageUninstall'), messageSlot: { key: 'core.language.usageUninstall' } };
     }
 
     let locale: string;
     try {
       locale = normalizeLocale(localeInput);
     } catch {
-      return { handled: true, text: t('core.language.invalidLocale', { locale: localeInput }) };
+      return { handled: true, text: t('core.language.invalidLocale', { locale: localeInput }), messageSlot: { key: 'core.language.invalidLocale' } };
     }
 
     const actorIdentityId = languageIdentityId(actor);
@@ -194,7 +194,7 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
       return { handled: true, text: t(scope.errorKey) };
     }
     if (!scope.scope) {
-      return { handled: true, text: t('core.language.usageUninstall') };
+      return { handled: true, text: t('core.language.usageUninstall'), messageSlot: { key: 'core.language.usageUninstall' } };
     }
 
     const result = await i18n.uninstallLanguagePack({
@@ -208,7 +208,7 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
         text: t('core.language.uninstallNotInstalled', {
           locale: result.locale,
           scope: formatLanguagePackScope(result.scope)
-        })
+        }), messageSlot: { key: 'core.language.uninstallNotInstalled' }
       };
     }
     if (result.kind === 'non-removable') {
@@ -257,17 +257,17 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
     const target = command.args[0]?.toLowerCase();
     const locale = command.args[1];
     if (!target || !locale) {
-      return { handled: true, text: t('core.language.usageSet') };
+      return { handled: true, text: t('core.language.usageSet'), messageSlot: { key: 'core.language.usageSet' } };
     }
     const subject = resolvePreferenceSubject(target, languageIdentityId(actor), message.chatId, message.context, scopeId, command.args[2]);
     if (subject.errorKey) {
       return { handled: true, text: t(subject.errorKey) };
     }
     if (!subject.kind || !subject.subjectId) {
-      return { handled: true, text: t('core.language.usageSet') };
+      return { handled: true, text: t('core.language.usageSet'), messageSlot: { key: 'core.language.usageSet' } };
     }
     if (!i18n.hasLocaleForSubject(subject.kind, subject.subjectId, locale)) {
-      return { handled: true, text: t('core.language.invalidOrUnavailableLocale', { locale }) };
+      return { handled: true, text: t('core.language.invalidOrUnavailableLocale', { locale }), messageSlot: { key: 'core.language.invalidOrUnavailableLocale' } };
     }
     await i18n.setLocalePreference(subject.kind, subject.subjectId, locale);
     return {
@@ -276,7 +276,7 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
         subjectKind: subject.kind,
         subjectId: subject.subjectId,
         locale
-      })
+      }), messageSlot: { key: 'core.language.preferenceSet' }
     };
   });
 
@@ -298,7 +298,7 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
       try {
         normalizeLocale(localeInput);
       } catch {
-        return { handled: true, text: t('core.language.invalidLocale', { locale: localeInput }) };
+        return { handled: true, text: t('core.language.invalidLocale', { locale: localeInput }), messageSlot: { key: 'core.language.invalidLocale' } };
       }
     }
 
@@ -307,12 +307,12 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
       actorIdentityId: languageIdentityId(actor)
     });
     if (result.kind === 'not-found') {
-      return { handled: true, text: t('core.language.reloadNotFound', { locale: result.locale }) };
+      return { handled: true, text: t('core.language.reloadNotFound', { locale: result.locale }), messageSlot: { key: 'core.language.reloadNotFound' } };
     }
     if (result.kind === 'failed') {
       return {
         handled: true,
-        text: t('core.language.reloadFailed', { reason: result.reason })
+        text: t('core.language.reloadFailed', { reason: result.reason }), messageSlot: { key: 'core.language.reloadFailed' }
       };
     }
 
@@ -349,7 +349,7 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
         locale: locale.locale,
         source: locale.source,
         installedLocales
-      })
+      }), messageSlot: { key: 'core.language.status' }
     };
   });
 }

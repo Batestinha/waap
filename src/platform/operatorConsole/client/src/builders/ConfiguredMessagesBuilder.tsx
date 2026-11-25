@@ -10,6 +10,7 @@ import { errorMessage } from '../api/client';
 import { useOperatorDraftActivity } from '../app/editActivity';
 import { OriginalLanguageControl, TranslationPreview } from '../components/ConfiguredTextContext';
 import type { OperatorControlBuilderProps } from './operatorControlBuilderRegistry';
+import { MessageAttachmentRail } from './MessageAttachmentRail';
 
 export interface TextEditorCapabilities { variables: BuilderTemplateVariable[]; mentions?: TemplateMentionCapabilities | undefined; dialect?: 'token-substitution-v1' | 'conditional-values-v2' | undefined; activation?: 'always' | 'when-used' | undefined; maxLength?: number | undefined; }
 interface TextEntry { catalogKey?: string; id: string; label: string; topic: string; destination: string; profile: string; path: Array<string | number>; values: Record<string, string>; defaultLocale: string; variables: string[]; dialect: 'token-substitution-v1' | 'conditional-values-v2'; }
@@ -45,8 +46,10 @@ export function ConfiguredMessagesBuilder(props: OperatorControlBuilderProps & {
     return { value, label: row && isLocalizedText(row.label) ? savedText(row.label, locale) : value };
   });
   const rawProfile = asArray(props.config.eventProfiles).map(asRecord).find(row => stringValue(row.id) === selected?.profile);
-  const capabilities: TextEditorCapabilities = selected && !selected.catalogKey && props.textCapabilities
-    ? props.textCapabilities(rawProfile, selected.path) : { variables: (selected?.variables ?? []).map(token => ({ token, label: humanize(token), sampleValue: `[${humanize(token)}]` })), dialect: selected?.dialect };
+  const capabilities: TextEditorCapabilities = selected?.catalogKey
+    ? { variables: (selected.variables ?? []).map(token => ({ token, label: humanize(token), sampleValue: `[${humanize(token)}]` })), dialect: 'conditional-values-v2', mentions: { people: true, groups: true, all: true } }
+    : selected && props.textCapabilities
+      ? props.textCapabilities(rawProfile, selected.path) : { variables: (selected?.variables ?? []).map(token => ({ token, label: humanize(token), sampleValue: `[${humanize(token)}]` })), dialect: selected?.dialect };
   return <Space direction="vertical" className="full-width configured-messages-builder" size="middle">
     <Typography.Text type="secondary">Write in the message's original language. Saving automatically updates other languages; the bot uses the selected conversation or recipient language. Updates keep your saved wording.</Typography.Text>
     <WorkbenchLayout className={`configured-messages-workbench${showEditor ? ' is-editing' : ''}`}
@@ -133,6 +136,9 @@ function SavedTextEditor(props: OperatorControlBuilderProps & { entry: TextEntry
       preview={draft.replace(/\{([A-Za-z0-9_]+)\}/gu, (match, token: string) => props.capabilities.variables.find(variable => variable.token === token)?.sampleValue ?? match)} />
     {error ? <Alert type="error" message="Draft kept; text has not been saved" description={error} action={<Button onClick={() => { setError(''); void save(true, true); }}>Retry</Button>} />
       : <Typography.Text type="secondary" role="status">{saving ? 'Saving and translating…' : dirty ? 'Unsaved changes' : 'Saved'}</Typography.Text>}
+    {(entry.catalogKey || entry.destination === 'Message') && stringValue(props.context.runtimeBindingId)
+      ? <MessageAttachmentRail runtimeBindingId={stringValue(props.context.runtimeBindingId)} scopeId={stringValue(props.context.scopeId)} slotKey={entry.catalogKey ?? `${props.control.descriptor.id}:${entry.id}`} />
+      : null}
     {!entry.catalogKey ? <OriginalLanguageControl path={entry.path.slice(0, -1)} disabled={saving || dirty} /> : null}
     <TranslationPreview values={entry.values} source={entry.defaultLocale} communityLocale={props.communityLocale} />
     <Button icon={<RefreshCw size={15} />} disabled={saving || dirty || Boolean(error)} onClick={() => void save(true)}>Update translations</Button>
@@ -144,7 +150,7 @@ function collectTextEntries(config: JsonRecord, definitions: NonNullable<Operato
   const entries: TextEntry[] = [];
   const catalogs = asRecord(asRecord(config.messages).catalogs);
   for (const definition of [...definitions].sort((a, b) => a.order - b.order)) {
-    entries.push({ ...definition, catalogKey: definition.key, id: definition.key, profile: 'Common', dialect: 'token-substitution-v1',
+    entries.push({ ...definition, catalogKey: definition.key, id: definition.key, profile: 'Common', dialect: 'conditional-values-v2',
       defaultLocale: stringValue(asRecord(config.messages).defaultLocale, 'en'), path: ['messages', 'catalogs'], values: Object.fromEntries(Object.entries(catalogs).flatMap(([locale, catalog]) => typeof asRecord(catalog)[definition.key] === 'string' ? [[locale, asRecord(catalog)[definition.key] as string]] : [])), variables: definition.variables });
     // Catalogs are language first, unlike authored localized values; normalize the
     // editor path below when submitting, without interpreting dots in message keys.

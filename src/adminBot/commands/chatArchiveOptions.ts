@@ -13,7 +13,7 @@ export async function archiveDeliveryCommand(ctx: CommandContext, options: Archi
   const actor = ctx.actor;
   const words = ctx.command.rawArgs.trim().split(/\s+/u).slice(1);
   if (!actor || words.length > 1 || (words.length && !['on', 'off'].includes(words[0]!))) {
-    return { handled: true, text: ctx.t('core.archive.deliveryUsage') };
+    return { handled: true, text: ctx.t('core.archive.deliveryUsage'), messageSlot: { key: 'core.archive.deliveryUsage' } };
   }
   const id = actor.identityAddress.identityId;
   const groupWid = ctx.message.context === 'group' ? ctx.message.chatId : undefined;

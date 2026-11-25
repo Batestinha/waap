@@ -70,10 +70,10 @@ export function registerScopeCommands(router: CommandRouter, scopes: ScopeManage
     const scopeId = targets?.scope?.id ?? command.args[0];
     const dump = await scopes.dumpScopes(scopeId);
     if (!dump) {
-      return { handled: true, text: t('core.scope.notFound', { scopeId }) };
+      return { handled: true, text: t('core.scope.notFound', { scopeId }), messageSlot: { key: 'core.scope.notFound' } };
     }
     if (dump.length === 0) {
-      return { handled: true, text: t('core.scope.empty') };
+      return { handled: true, text: t('core.scope.empty'), messageSlot: { key: 'core.scope.empty' } };
     }
     return { handled: true, text: dump.map(formatScopeDump).join('\n---\n') };
   });
@@ -91,11 +91,11 @@ export function registerScopeCommands(router: CommandRouter, scopes: ScopeManage
     const rootScopeId = command.args[0];
     const tree = await scopes.buildTree(rootScopeId);
     if (!tree) {
-      return { handled: true, text: t('core.scope.notFound', { scopeId: rootScopeId ?? '' }) };
+      return { handled: true, text: t('core.scope.notFound', { scopeId: rootScopeId ?? '' }), messageSlot: { key: 'core.scope.notFound' } };
     }
     const rendered = formatScopeTree(tree);
     if (rendered.lines.length === 0) {
-      return { handled: true, text: t('core.scope.empty') };
+      return { handled: true, text: t('core.scope.empty'), messageSlot: { key: 'core.scope.empty' } };
     }
     return {
       handled: true,
@@ -121,12 +121,12 @@ export function registerScopeCommands(router: CommandRouter, scopes: ScopeManage
   }, async ({ command, t }) => {
     const scopeId = command.args[0];
     if (!scopeId) {
-      return { handled: true, text: t('core.scope.usageDelete') };
+      return { handled: true, text: t('core.scope.usageDelete'), messageSlot: { key: 'core.scope.usageDelete' } };
     }
     const options = parseDeleteOptions(command.args.slice(1));
     const result = await scopes.deleteScope(scopeId, options);
     if (!result) {
-      return { handled: true, text: t('core.scope.notFound', { scopeId }) };
+      return { handled: true, text: t('core.scope.notFound', { scopeId }), messageSlot: { key: 'core.scope.notFound' } };
     }
     if (!result.deleted) {
       return {
@@ -143,7 +143,7 @@ export function registerScopeCommands(router: CommandRouter, scopes: ScopeManage
       text: t('core.scope.deleted', {
         scopeId,
         count: String(result.deletedScopeIds.length)
-      })
+      }), messageSlot: { key: 'core.scope.deleted' }
     };
   });
 }

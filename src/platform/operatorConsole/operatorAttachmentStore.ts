@@ -10,7 +10,7 @@ import { pipeline } from 'node:stream/promises';
 import type { PrismaClient } from '@prisma/client';
 
 export const OPERATOR_UPLOAD_LIMIT = 100 * 1024 * 1024;
-export async function storeOperatorAttachment(db:PrismaClient, runtimeBindingId:string, stream:Readable, filename:string, mimeType:string, convertVoice=false, asSticker=false) {
+export async function storeOperatorAttachment(db:PrismaClient, runtimeBindingId:string, stream:Readable, filename:string, mimeType:string, convertVoice=false, asSticker=false, durable=false) {
   await cleanupOperatorAttachments(db);
   const id = randomUUID();
   const root = path.resolve('tmp/operator-uploads');
@@ -23,7 +23,7 @@ export async function storeOperatorAttachment(db:PrismaClient, runtimeBindingId:
     if(sizeBytes > OPERATOR_UPLOAD_LIMIT) return done(Object.assign(new Error('Attachment exceeds 100 MiB.'),{statusCode:413}));
     hash.update(chunk);done(null,chunk);
   }});
-  const expiresAt=new Date(Date.now()+24*60*60*1000);
+  const expiresAt=durable ? new Date('2099-01-01T00:00:00.000Z') : new Date(Date.now()+24*60*60*1000);
   await db.operatorConsoleAttachment.create({data:{id,runtimeBindingId,path:destination,filename:path.basename(filename).slice(0,255),mimeType,sizeBytes:0,sha256:'',expiresAt}});
   try {
     await pipeline(stream,counter,createWriteStream(destination,{flags:'wx',mode:0o600}));

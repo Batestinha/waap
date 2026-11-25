@@ -14,7 +14,7 @@ import {
 import type { AuditLogger } from '../audit/auditLog';
 import { PrismaAuditLogger } from '../audit/auditLog';
 import { prisma } from '../db/prisma';
-import type { NativeUrlPreview, PrivateDeliveryFallback, QuotePolicy, ScheduledEventInput, TransportAdapter } from '../transport/transportTypes';
+import type { MessageSlotRef, NativeUrlPreview, PrivateDeliveryFallback, QuotePolicy, ScheduledEventInput, TransportAdapter } from '../transport/transportTypes';
 import { resolveRuntimeBindingId } from '../tenancy/accountTenant';
 
 class IneligiblePrivateDelivery extends Error {}
@@ -31,6 +31,7 @@ export type OutboxPayload =
       mentionAll?: TemplateMessageMentions['mentionAll'];
       groupMentions?: TemplateMessageMentions['groupMentions'];
       text: string;
+      messageSlot?: MessageSlotRef | undefined;
       idempotencyKey?: string | undefined;
       quotePolicy?: QuotePolicy | undefined;
       quotedMessageId?: string | undefined;
@@ -515,6 +516,7 @@ export class OutboxService {
     }
     if (payload.kind === 'text') {
       await transport.sendText(row.chatId, payload.text, {
+        ...(payload.messageSlot ? { messageSlot: payload.messageSlot } : {}),
         ...(payload.urlPreview ? { urlPreview: payload.urlPreview } : {}),
         ...(payload.idempotencyKey ? { idempotencyKey: payload.idempotencyKey } : {}),
         ...(payload.quotePolicy ? { quotePolicy: payload.quotePolicy } : {}),

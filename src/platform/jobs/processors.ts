@@ -56,6 +56,7 @@ import { recoverStartupJobs } from './startupRecovery';
 import { scheduleContactRefresh } from './contactRefresh';
 import { PrismaAuditLogger } from '../audit/auditLog';
 import { prisma } from '../db/prisma';
+import { bindMessageSlotDelivery } from '../delivery/deliverMessageSlot';
 import { I18nService } from '../i18n';
 import { assertContainerRuntime } from '../runtime/containerRuntime';
 import { ChatArchiveService, createChatArchiveTransport, LocalChatArchiveMediaStore } from '../chatArchive';
@@ -86,13 +87,17 @@ async function main(): Promise<void> {
     groupControlPolicy: () => runtimeConfig.cachedGroupControlGovernorPolicy()
   });
   identityAddresses.bindSource(runtimeTransport);
-  const transport: TransportAdapter = createChatArchiveTransport(
+  const transport: TransportAdapter = bindMessageSlotDelivery(createChatArchiveTransport(
     runtimeTransport,
     {
       archive: chatArchive,
       policy: () => runtimeConfig.cachedChatArchivePolicy(config)
     }
-  );
+  ), {
+    db: prisma,
+    runtimeBindingId: config.RUNTIME_BINDING_ID,
+    whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID
+  });
 
   const i18n = new I18nService({ db: prisma, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID });
   const ownerManager = new OwnerManager(

@@ -66,7 +66,7 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
         text: t('core.group.unknownListFilter', {
           filter: result.filter,
           statuses: result.statuses.join('|')
-        })
+        }), messageSlot: { key: 'core.group.unknownListFilter' }
       };
     }
     return {
@@ -116,7 +116,7 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
     const scopeId = await groups.addCurrentGroup(message.senderWid, target.chatId);
     await groups.syncGroupCommunityMetadata(target.chatId, transport);
     await groups.syncCurrentGroupMembers(target.chatId, transport);
-    return { handled: true, text: t('core.group.enrolled', { scopeId }) };
+    return { handled: true, text: t('core.group.enrolled', { scopeId }), messageSlot: { key: 'core.group.enrolled' } };
   });
 
   router.register('gm', 'new-scope', {
@@ -134,10 +134,10 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
     const kind = command.args[0] as ScopeKind | undefined;
     const name = command.args.slice(1).join(' ');
     if (!kind || !Object.values(ScopeKind).includes(kind) || !name) {
-      return { handled: true, text: t('core.group.usageNewScope', { kinds: Object.values(ScopeKind).join('|') }) };
+      return { handled: true, text: t('core.group.usageNewScope', { kinds: Object.values(ScopeKind).join('|') }), messageSlot: { key: 'core.group.usageNewScope' } };
     }
     const scopeId = await groups.newScope(message.senderWid, kind, name);
-    return { handled: true, text: t('core.group.scopeCreated', { scopeId }) };
+    return { handled: true, text: t('core.group.scopeCreated', { scopeId }), messageSlot: { key: 'core.group.scopeCreated' } };
   });
 
   router.register('gm', 'attach', {
@@ -155,7 +155,7 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
     const targetScopeId = command.args[0] ?? scopeId;
     const target = resolveTargetGroupChatId(command.args[1], message.context, message.chatId);
     if (!targetScopeId) {
-      return { handled: true, text: t('core.group.usageAttach') };
+      return { handled: true, text: t('core.group.usageAttach'), messageSlot: { key: 'core.group.usageAttach' } };
     }
     if (!target.ok) {
       return {
@@ -166,7 +166,7 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
     await groups.attach(targetScopeId, target.chatId);
     await groups.syncGroupCommunityMetadata(target.chatId, transport);
     await groups.syncCurrentGroupMembers(target.chatId, transport);
-    return { handled: true, text: t('core.group.attached', { chatId: target.chatId, scopeId: targetScopeId }) };
+    return { handled: true, text: t('core.group.attached', { chatId: target.chatId, scopeId: targetScopeId }), messageSlot: { key: 'core.group.attached' } };
   });
 
   router.register('gm', 'detach', {
@@ -184,10 +184,10 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
     const targetScopeId = command.args[0] ?? scopeId;
     const chatId = command.args[1] ?? message.chatId;
     if (!targetScopeId) {
-      return { handled: true, text: t('core.group.usageDetach') };
+      return { handled: true, text: t('core.group.usageDetach'), messageSlot: { key: 'core.group.usageDetach' } };
     }
     const count = await groups.detach(targetScopeId, chatId);
-    return { handled: true, text: t('core.group.detached', { count }) };
+    return { handled: true, text: t('core.group.detached', { count }), messageSlot: { key: 'core.group.detached' } };
   });
 
   router.register('gm', 'mode', {
@@ -206,7 +206,7 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
     const { t } = context;
     const mode = groupModeArg(context);
     if (!mode || !Object.values(ManagementMode).includes(mode)) {
-      return { handled: true, text: t('core.group.usageMode', { modes: Object.values(ManagementMode).join('|') }) };
+      return { handled: true, text: t('core.group.usageMode', { modes: Object.values(ManagementMode).join('|') }), messageSlot: { key: 'core.group.usageMode' } };
     }
     const target = targetGroupChatId(context, 1);
     if (!target.ok) {
@@ -216,7 +216,7 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
       };
     }
     await groups.setMode(target.chatId, mode);
-    return { handled: true, text: t('core.group.modeSet', { mode }) };
+    return { handled: true, text: t('core.group.modeSet', { mode }), messageSlot: { key: 'core.group.modeSet' } };
   });
 
   router.register('gm', 'status', {
@@ -290,7 +290,7 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
       };
     }
     await groups.markLeft(target.chatId);
-    return { handled: true, text: t('core.group.markedLeft') };
+    return { handled: true, text: t('core.group.markedLeft'), messageSlot: { key: 'core.group.markedLeft' } };
   });
 
   router.register('gm', 'restore', {
@@ -307,11 +307,11 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
   }, async ({ command, message, t }) => {
     const chatId = command.args[0];
     if (!chatId) {
-      return { handled: true, text: t('core.group.usageRestore') };
+      return { handled: true, text: t('core.group.usageRestore'), messageSlot: { key: 'core.group.usageRestore' } };
     }
     const target = parseExplicitGroupChatId(chatId);
     if (!target.ok) {
-      return { handled: true, text: t('core.group.invalidGroupChatId') };
+      return { handled: true, text: t('core.group.invalidGroupChatId'), messageSlot: { key: 'core.group.invalidGroupChatId' } };
     }
     const result = await groups.restoreGroup(target.chatId, message.senderWid);
     return { handled: true, text: formatGroupStateMutation(result, 'restore', t) };
@@ -354,11 +354,11 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
   }, async ({ command, message, t }) => {
     const chatId = command.args[0];
     if (!chatId) {
-      return { handled: true, text: t('core.group.usageUnignore') };
+      return { handled: true, text: t('core.group.usageUnignore'), messageSlot: { key: 'core.group.usageUnignore' } };
     }
     const target = parseExplicitGroupChatId(chatId);
     if (!target.ok) {
-      return { handled: true, text: t('core.group.invalidGroupChatId') };
+      return { handled: true, text: t('core.group.invalidGroupChatId'), messageSlot: { key: 'core.group.invalidGroupChatId' } };
     }
     const result = await groups.unignoreGroup(target.chatId, message.senderWid);
     return { handled: true, text: formatGroupStateMutation(result, 'unignore', t) };
@@ -393,11 +393,11 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
   }, async ({ command, t }) => {
     const chatId = command.args[0];
     if (!chatId) {
-      return { handled: true, text: t('core.group.usageCommunityPolicy') };
+      return { handled: true, text: t('core.group.usageCommunityPolicy'), messageSlot: { key: 'core.group.usageCommunityPolicy' } };
     }
     const target = parseExplicitGroupChatId(chatId);
     if (!target.ok) {
-      return { handled: true, text: t('core.group.invalidGroupChatId') };
+      return { handled: true, text: t('core.group.invalidGroupChatId'), messageSlot: { key: 'core.group.invalidGroupChatId' } };
     }
     return {
       handled: true,
@@ -420,11 +420,11 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
     const chatId = command.args[0];
     const enabled = parseOnOff(command.args[1]);
     if (!chatId || enabled === undefined) {
-      return { handled: true, text: t('core.group.usageCommunityInherit') };
+      return { handled: true, text: t('core.group.usageCommunityInherit'), messageSlot: { key: 'core.group.usageCommunityInherit' } };
     }
     const target = parseExplicitGroupChatId(chatId);
     if (!target.ok) {
-      return { handled: true, text: t('core.group.invalidGroupChatId') };
+      return { handled: true, text: t('core.group.invalidGroupChatId'), messageSlot: { key: 'core.group.invalidGroupChatId' } };
     }
     return {
       handled: true,
