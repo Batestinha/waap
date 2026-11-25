@@ -21,6 +21,7 @@ import {
   resolvePluginEntrypoint
 } from './pluginPackageManifest';
 import { isTrustLevelLoadable, type PluginLoadPolicy } from './pluginTrust';
+import { retiredCommunityAdminPluginMessage, isRetiredCommunityAdminPlugin } from './retiredCommunityAdminPlugins';
 
 export interface PluginRuntimeLoaderOptions {
   db?: PrismaClient | undefined;
@@ -116,6 +117,10 @@ export class PluginRuntimeLoader {
   }
 
   async loadInstallation(installation: InstallationRecord): Promise<LoadedPluginRecord | undefined> {
+    // Refuse before the package is imported. Its module registers services at load, and a duplicate registration exits the account runtime.
+    if (isRetiredCommunityAdminPlugin(installation.pluginId)) {
+      throw new Error(retiredCommunityAdminPluginMessage(installation.pluginId));
+    }
     if (!isTrustLevelLoadable(installation.trustLevel, this.options.policy)) {
       return undefined;
     }

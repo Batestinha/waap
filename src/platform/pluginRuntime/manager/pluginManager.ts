@@ -1,4 +1,5 @@
 import { workspaceDependency, managerId } from './workspacePluginCutover';
+import { assertCommunityAdminPredecessorNotInstallable } from './retiredCommunityAdminPlugins';
 import { configuredTextLocale } from '../../i18n/configuredTextContext';
 import { I18nService } from '../../i18n/i18nService';
 import { preserveLocalizedTextTree, resolveLocalizedTextTree } from '../../../../packages/plugin-sdk/src/configuration';
@@ -1422,6 +1423,8 @@ export class PluginManager {
   }
 
   private async installPreparedPackage(prepared: PreparedPluginPackage, actorIdentityId?: string | undefined): Promise<PluginLifecycleSummary> {
+    // Refuse before the package is imported. Registry retirement does not cover a local archive.
+    assertCommunityAdminPredecessorNotInstallable(prepared.packageManifest.pluginId);
     // Every install and update an operator chooses must declare its own title and author.
     // Release adoption re-prepares already-installed packages through its own path.
     assertPluginPackageDeclaresIdentity(prepared.packageManifest);
