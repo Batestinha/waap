@@ -5,7 +5,7 @@ export const REPORT_KEY = 'whatsappWeb.compatibility.report.v1';
 export const TARGET_KEY = 'whatsappWeb.compatibility.targets.v1';
 export const HOUR = 60 * 60 * 1000;
 export const buildSchema = z.string().regex(/^\d+(?:\.\d+){1,5}$/);
-export const targetSchema = z.object({ sessionId: z.string(), label: z.string() });
+export const targetSchema = z.object({ sessionId: z.string(), label: z.string(), designated: z.literal(true).optional() });
 export type Target = z.infer<typeof targetSchema>;
 const probeReportSchema = z.object({
   sessionReadyState: z.literal('ready'),

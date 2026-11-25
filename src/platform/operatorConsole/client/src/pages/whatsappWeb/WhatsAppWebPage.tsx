@@ -83,7 +83,7 @@ export function WhatsAppWebPanel(props: { whatsAppSessionId: string; label: stri
 
 function CompatibilityTargetSwitch(props: { sessionId: string; onAuthLost: () => void }): ReactElement {
   const path = '/api/v1/whatsapp-web/compatibility-target';
-  const target = useOptionalPageData<{ targets: { sessionId: string }[] }>(path, 0, props.onAuthLost);
+  const target = useOptionalPageData<{ targets: { sessionId: string; designated?: boolean }[] }>(path, 0, props.onAuthLost);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const save = async (enabled: boolean) => {
@@ -97,10 +97,12 @@ function CompatibilityTargetSwitch(props: { sessionId: string; onAuthLost: () =>
       else setError(errorMessage(failure));
     } finally { setSaving(false); }
   };
+  const selected = target.data?.targets.find(item => item.sessionId === props.sessionId);
   return <div>
     <label><Switch size="small" aria-label="Use this account for live compatibility checks"
-      checked={target.data?.targets.some(item => item.sessionId === props.sessionId)} loading={saving} disabled={!target.data || target.loading}
+      checked={Boolean(selected)} loading={saving} disabled={!target.data || target.loading}
       onChange={enabled => void save(enabled)} /> Use this account for live compatibility checks</label>
+    {selected?.designated && <p>Designated WhatsApp Web compatibility test account.</p>}
     {(error || target.error) && <Alert type="error" message={error || target.error} />}
   </div>;
 }

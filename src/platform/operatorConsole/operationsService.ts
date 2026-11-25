@@ -715,17 +715,20 @@ export class OperatorConsoleOperationsService {
   }
 
   async selectWebCompatibilityTarget(input: unknown): Promise<{ targets: Target[] }> {
-    const { sessionId, enabled } = z.object({ sessionId: z.string().min(1).max(128), enabled: z.boolean() }).strict().parse(input);
+    const { sessionId, enabled, designated } = z.object({ sessionId: z.string().min(1).max(128), enabled: z.boolean(), designated: z.boolean().optional() }).strict().parse(input);
     return this.db.$transaction(async tx => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('wabp-web-compatibility', 0))`;
       const row = await tx.botSetting.findUnique({ where: { key: TARGET_KEY } });
-      const targets = targetSchema.array().parse(row?.valueJson ?? []).filter(target => target.sessionId !== sessionId);
+      const current = targetSchema.array().parse(row?.valueJson ?? []);
+      const targets = current.filter(target => target.sessionId !== sessionId);
       if (enabled) {
         const binding = await tx.runtimeBinding.findFirst({ where: { whatsAppSessionId: sessionId }, select: {
           account: { select: { displayName: true } }, whatsAppSession: { select: { displayName: true } }
         } });
         if (!binding) throw httpError(409, 'Choose an account with a bot runtime for the private-probe checks.');
-        targets.push({ sessionId, label: binding.account.displayName || binding.whatsAppSession.displayName || sessionId });
+        const dedicated = designated ?? current.find(target => target.sessionId === sessionId)?.designated;
+        targets.push({ sessionId, label: binding.account.displayName || binding.whatsAppSession.displayName || sessionId,
+          ...(dedicated ? { designated: true } : {}) });
       }
       targets.sort((a, b) => a.sessionId.localeCompare(b.sessionId));
       await tx.botSetting.upsert({ where: { key: TARGET_KEY }, create: { key: TARGET_KEY, valueJson: targets }, update: { valueJson: targets } });

@@ -57,6 +57,8 @@ export async function checkWebCompatibility(previous: Report, targets: Target[],
     signal.throwIfAborted();
     const account = previousAccounts.get(target.sessionId) ?? { ...target, expectedProbes: [], viewportBuild: null, probesBuild: null, issues: {} };
     account.label = target.label;
+    if (target.designated) account.designated = true;
+    else delete account.designated;
     await checkAccount(account, checks, signal, observed);
     report.accounts.push(account);
   }
@@ -118,7 +120,7 @@ export class WhatsAppWebCompatibilityMonitor {
       const targets = targetSchema.array().parse(target?.valueJson ?? []);
       const previous = saved ? reportSchema.parse(saved.valueJson) : emptyReport();
       const next = previous.checkedAt + HOUR - now;
-      if (next > 0 && JSON.stringify(targets) === JSON.stringify(previous.accounts.map(({ sessionId, label }) => ({ sessionId, label })))) return { delay: Math.min(next, 5 * 60_000) };
+      if (next > 0 && JSON.stringify(targets) === JSON.stringify(previous.accounts.map(account => targetSchema.parse(account)))) return { delay: Math.min(next, 5 * 60_000) };
       // 7 bounded suites (2 minutes each), a bounded bridge read and one bounded browser session.
       const value = { owner, until: now + (18 + 6 * targets.length) * 60_000 };
       await tx.botSetting.upsert({ where: { key: LEASE_KEY }, create: { key: LEASE_KEY, valueJson: value }, update: { valueJson: value } });
