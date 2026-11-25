@@ -225,9 +225,14 @@ select {
   gap: 6px;
 }
 
-.notification-drawer .ant-drawer-content-wrapper {
+.notification-drawer .ant-drawer-content-wrapper,
+.notification-drawer .ant-drawer-content {
   max-height: calc(100vh - 12px);
   max-height: calc(100dvh - max(12px, env(safe-area-inset-top)));
+}
+
+.notification-drawer .ant-drawer-body {
+  min-height: 0;
 }
 
 .notification-drawer .ant-drawer-footer {
