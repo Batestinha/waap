@@ -64,7 +64,7 @@ function HabitCard({ habit, style, state, endpoint, version }: {
       <p>Evidence score <b>{habit.score.toLocaleString()}</b>. {habit.kind === 'style' || habit.kind === 'sticker'
         ? 'Recurring patterns qualify with support from at least 3 members on 3 days and a score of 8 or more.'
         : 'Feedback and vocabulary qualify with support from at least 2 members on 2 days and a score of 3 or more.'}</p>
-      {expanded && state.expected && <PersonalityHabitEvidence key={JSON.stringify([version, state.expected, state.historyGroupIds])}
+      {expanded && state.expected && <PersonalityHabitEvidence key={JSON.stringify([version, state.expected, state.historyGroupIds, state.imports[0]?.id])}
         endpoint={endpoint} profileId={state.expected.id} habit={habit} groups={state.groups} />}
     </div>
   </details>;
