@@ -14,6 +14,8 @@ def compatibility_snapshot():
     query = """SELECT jsonb_build_object('image', v->'consoleImage', 'at', v->'checkedAt',
       'build', v->'published', 'tested', v->'testedBuilds', 'offlineAt', v->'suitesCheckedAt',
       'issues', ARRAY(SELECT jsonb_object_keys(v->'issues')),
+      'busy', EXISTS(SELECT 1 FROM "BotSetting" WHERE key='whatsappWeb.compatibility.temporaryRuntime.v1'
+         OR (key='whatsappWeb.compatibility.lease.v1' AND ("valueJson"->>'until')::bigint > extract(epoch from now())*1000)),
       'accounts', (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', a->'sessionId',
         'fixture', COALESCE(length(a->>'groupName')>0, false), 'viewport', a->'viewportBuild',
         'probes', a->'probesBuild', 'issues', ARRAY(SELECT jsonb_object_keys(a->'issues')))), '[]'::jsonb)
@@ -22,7 +24,17 @@ def compatibility_snapshot():
     row = subprocess.check_output(["docker", "exec", "-i", "whatsapp-bot-platform-postgres-1", "sh", "-c",
                   'exec psql -X -qAt -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" '
                   '-d "${POSTGRES_DB:-${POSTGRES_USER:-postgres}}"'], input=query, text=True, timeout=12)
-    return json.loads(row) if row else {}
+    return json.loads(row) if row.strip() else {}
+
+
+def await_baseline(image):
+    deadline = time.monotonic() + 90 * 60
+    while time.monotonic() < deadline:
+        sample = compatibility_snapshot()
+        if sample.get("image") == image and sample.get("accounts") and not sample.get("busy"):
+            return sample
+        time.sleep(20)
+    raise RuntimeError("previous console has not finished its live compatibility check")
 
 
 def qualify_monitor(before, after):
@@ -51,7 +63,7 @@ def await_monitor(before, image, started):
     deadline = time.monotonic() + 65 * 60
     while time.monotonic() < deadline:
         report = compatibility_snapshot()
-        if (report.get("image") == image and report.get("at", 0) >= started and
+        if (report.get("image") == image and not report.get("busy") and report.get("at", 0) >= started and
                 (report.get("offlineAt") or 0) >= started):
             qualify_monitor(before, report)
             return {"checkedAt": report["at"], "webBuild": report["build"],

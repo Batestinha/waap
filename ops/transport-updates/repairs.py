@@ -141,7 +141,7 @@ def qualify_source(repo, base, component, fix, still_needed):
 
 def inspect_report(repo, report, state, dry):
     now = time.time()
-    if (not report or not report.get("build") or not 0 <= now * 1000 - report["at"] <= 3 * 3600_000
+    if (not report or report.get("busy") or not report.get("build") or not 0 <= now * 1000 - report["at"] <= 3 * 3600_000
             or report["image"] != live_images()["console"]):
         return {"status": "waiting for a current monitor report"}
     affected = components(report)
@@ -181,7 +181,7 @@ def inspect_report(repo, report, state, dry):
             save(STATE / "compatibility.json", state)
             def still_needed():
                 current = snapshot()
-                return (current.get("image") == report["image"] and build_signature(current) == signature
+                return (current.get("image") == report["image"] and not current.get("busy") and build_signature(current) == signature
                         and component in components(current) and time.time() * 1000 - current["at"] <= 3 * 3600_000)
             status = (apply_candidate(repo, name, canary=True, still_needed=still_needed).get("status", "held") if name else
                       qualify_source(repo, base, component, fix, still_needed))

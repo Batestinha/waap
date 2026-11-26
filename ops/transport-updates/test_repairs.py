@@ -56,6 +56,12 @@ class RepairTests(unittest.TestCase):
         self.assertEqual(sleep.call_count, 2)
         self.assertEqual(result, {"checkedAt": 3000, "webBuild": original["build"], "fixtureAccounts": 1})
 
+    def test_release_waits_for_the_previous_monitor_to_return_its_runtime(self):
+        sample = report()
+        with patch.object(host, "compatibility_snapshot", side_effect=[dict(sample, busy=True), sample]), patch.object(host.time, "sleep") as sleep:
+            self.assertEqual(host.await_baseline(sample["image"]), sample)
+        sleep.assert_called_once()
+
     def test_verified_host_rollback_restores_source_and_releases_the_pending_pin(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

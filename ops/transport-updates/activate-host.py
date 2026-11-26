@@ -14,7 +14,7 @@ import time
 import urllib.request
 
 import coordinated
-from monitor_health import compatibility_snapshot, await_monitor
+from monitor_health import await_baseline, await_monitor
 
 ETC = Path("/etc/topomare/wabp")
 SOURCE = Path("/opt/topomare/wabp/current").resolve()
@@ -213,6 +213,8 @@ def apply(request, preflight, prepare_only=False):
         old_coordinated = coordinated.ENABLED_SHA.read_text().strip()
         check(old_digest == current["WABP_RELEASE_IMAGE_MANIFEST_SHA256"] and
               old_coordinated == current["WABP_COORDINATED_RELEASE_DIGEST"], "active WABP pointers disagree")
+        canary = repair or request.get("compatibilityCanary")
+        before = await_baseline(base["console"]) if canary and not preflight else None
         records = binding_records()
         manifest_tool("verify", "--manifest", MANIFEST, "--manifest-sha256", old_digest)
         verify_live(base, records, "oldReceipt", None, not legacy)
@@ -238,11 +240,8 @@ def apply(request, preflight, prepare_only=False):
                  "previousLinks":pointers, "composeSource":str(src), "baseSource":str(SOURCE),
                  "oldManifest":str(MANIFEST.resolve()), "oldDigest":old_digest, "oldCoordinated":old_coordinated,
                  "baseImages":base}
-        if repair or request.get("compatibilityCanary"):
-            before = compatibility_snapshot()
-            check(before.get("image") == base["console"] and before.get("accounts"), "baseline monitor unavailable")
+        if before:
             state["compatibilityBefore"] = before
-            state["compatibilityStarted"] = int(time.time() * 1000)
         atomic_file(journal, (json.dumps(state, indent=2) + "\n").encode())
     if prepare_only:
         print("Prepared signed release " + state["plan"]["hash"], flush=True)
@@ -264,6 +263,9 @@ def apply(request, preflight, prepare_only=False):
             if r["running"]:
                 runtime("recycle", man, sha, coordinated_sha, r, source=source)
 
+    if "compatibilityBefore" in state and state["status"] == "prepared":
+        state["compatibilityBefore"] = await_baseline(state["baseImages"]["console"])
+        state["compatibilityStarted"] = int(time.time() * 1000)
     check(active_projects() == {r["project"] for r in records if r["running"]}, "active accounts changed during qualification")
     for r in records:
         if r["running"]:
