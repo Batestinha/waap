@@ -58,7 +58,7 @@ def allowed(component, name):
     if component == "whatsmeow":
         return (name == "ops/vendor/whatsmeow/provenance.json" or
                 bool(re.fullmatch(r"ops/vendor/whatsmeow/patches/[\w.-]+\.patch", name)) or
-                bool(re.fullmatch(TRANSPORT + r"whatsmeow/[\w./-]+\.go", name)))
+                bool(re.fullmatch(TRANSPORT + r"whatsmeow/(?:cmd/wabp-whatsmeow-daemon|internal/(?:daemon|rpc|third_party/whatsmeow))/[\w./-]+\.go", name)))
     prefix = {"baileys": "@whiskeysockets+baileys+", "whatsapp-web-js": "whatsapp-web.js+"}.get(component)
     return bool(prefix and re.fullmatch(r"patches/" + re.escape(prefix) + r"[\w.+-]+\.patch", name))
 

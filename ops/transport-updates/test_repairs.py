@@ -26,6 +26,7 @@ class RepairTests(unittest.TestCase):
                                            ["viewport", "probe:example.read"])), ["baileys", "private-probes", "web-viewer"])
         self.assertFalse(allowed("web-viewer", "src/platform/webCompatibility/groupInfo.ts"))
         self.assertFalse(allowed("whatsmeow", "src/platform/transport/whatsmeow/internal/daemon/fixture_test.go"))
+        self.assertFalse(allowed("whatsmeow", "src/platform/transport/whatsmeow/internal/lifecyclebroker/broker.go"))
         self.assertFalse(allowed("baileys", "patches/whatsapp-web.js+1.0.patch"))
 
     @patch("repairs.live_images", return_value={"console": "running"})
