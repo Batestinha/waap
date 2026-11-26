@@ -5,6 +5,20 @@ import type { FlowPromptLock } from './flow-prompts';
 import type { NormalizedMessage, TransportAdapter, PrivateDeliveryFallback, PrivateDeliveryFallbackResult } from './transport';
 type FlowSessionStatus = 'ACTIVE' | 'COMPLETED' | 'CANCELLED' | 'EXPIRED';
 
+/** Follow navigation links in a finite menu. Supply every visible destination before pagination. */
+export function resolveFlowMenu<T>(start: T, destinations: (menu: T) => readonly T[]): T {
+  const visited = new Set<T>([start]);
+  let menu = start;
+  for (;;) {
+    const entries = destinations(menu);
+    if (entries.length !== 1) return menu;
+    const next = entries[0]!;
+    if (visited.has(next)) return menu;
+    visited.add(next);
+    menu = next;
+  }
+}
+
 export type FlowPromptLockHandler = (
   lock: FlowPromptLock,
   transport: TransportAdapter

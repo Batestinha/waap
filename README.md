@@ -391,6 +391,10 @@ RBAC roles include `subowner`, `scope_admin`, `trusted_member`, `member`, and `g
 
 ## Flow Prompts
 
+In `/help`, a menu with one visible entry opens that entry automatically. Navigation stops at the first real choice or at the command's help, including topic guidance and examples. Pagination uses all entries visible to the caller.
+
+Flow authors can set `navigation.singleOption` to `'open-submenu'` on a routing-only choice with a declared `nextStepId` or `nextStepIdByValue`. A single visible destination opens without recording an answer or adding a Back checkpoint. Use ordinary choice and confirmation steps wherever the user must supply a value or authorize an action. Command-owned menus can use `resolveFlowMenu` from `@wabs/plugin-sdk/flow-engine` with their full permission-filtered list of destinations before creating a prompt.
+
 `FlowPrompt` is FlowEngine's transactional choice primitive. Use it when a flow or command needs one or more humans to choose option(s), whether the result advances a flow step or commits a system action. Private single-choice prompts prefer native WhatsApp polls; multiple-choice prompts require one submitted numbered text reply because WhatsApp multiple-answer polls have no final-submit event.
 
 Durable FlowEngine sessions expose `/cancel` when their first prompt is delivered. Choice-first sessions use a localized, durable preface so the escape instruction survives retry and restart; text and confirmation starts include it in their existing prompt help. After a flow advances beyond its first step, `/back` returns to the previous step while `/cancel` still cancels the entire session. Exact `/back` is core-owned: without an active FlowEngine session it reports that there is no active flow instead of reaching plugin or unknown-command routing. Standalone `FlowPrompt` calls do not receive flow-session guidance or navigation controls automatically.

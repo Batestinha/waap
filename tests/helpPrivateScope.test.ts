@@ -1,6 +1,6 @@
 import { PollSelectionRule } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
-import { CommandRouter, type CommandContext } from '../src/adminBot/router/commandRouter';
+import { CommandRouter, type CommandContext, type CommandResult } from '../src/adminBot/router/commandRouter';
 import { HelpCommand, type HelpCommandOptions } from '../src/adminBot/router/help';
 import { HelpNavigationPrompt, HELP_NAVIGATION_PROMPT_PURPOSE } from '../src/adminBot/router/helpNavigationPrompt';
 import type { FlowEngine, FlowPromptLock } from '../src/adminBot/flows/flowEngine';
@@ -134,7 +134,7 @@ describe('private scoped help target selection', () => {
     }));
   });
 
-  it('keeps the selected scope and locale when a quoted catalog number opens the next page', async () => {
+  it('opens the only command from a quoted choice in the selected scope and locale', async () => {
     let promptHandler: ((
       lock: FlowPromptLock,
       transport: MockTransportAdapter
@@ -153,6 +153,8 @@ describe('private scoped help target selection', () => {
       }),
       cancelPromptBySubject: vi.fn().mockResolvedValue(0),
       promptChoice,
+      listActiveStandalonePrompts: vi.fn().mockResolvedValue([]),
+      cancelStandalonePromptIds: vi.fn().mockResolvedValue(0),
       listOpenPromptIds: vi.fn().mockResolvedValue([]),
       listLockedPromptLocks: vi.fn().mockResolvedValue([]),
       getLockedPromptLock: vi.fn(async () => persistedLock),
@@ -164,6 +166,7 @@ describe('private scoped help target selection', () => {
       dispatchPromptObservationResults: vi.fn().mockResolvedValue(undefined)
     } as unknown as FlowEngine;
     const navigatedTargets: Array<string | undefined> = [];
+    let reply: CommandResult['response'];
     let helper!: ReturnType<typeof helpFixture>;
     const navigation = new HelpNavigationPrompt(engine, async (input) => {
       navigatedTargets.push(input.privateManagedTargetId);
@@ -174,12 +177,13 @@ describe('private scoped help target selection', () => {
             args: [input.command.subcommand, ...input.command.args]
           }
         : input.command;
-      await helper.command.handle({
+      const result = await helper.command.handle({
         ...context(wildcardCommand.args, input.privateManagedTargetId),
         message: input.message,
         actor: input.actor,
         command: wildcardCommand
       });
+      reply = result.response;
     }, 'runtime-1', resolveStableIdentityById);
     helper = helpFixture([
       group('family', 'family@g.us', 'Family Dinner', 'scope-family'),
@@ -220,14 +224,8 @@ describe('private scoped help target selection', () => {
     await promptHandler?.(persistedLock!, new MockTransportAdapter());
 
     expect(navigatedTargets).toEqual(['scope-work:work@g.us']);
-    expect(promptChoice).toHaveBeenCalledTimes(2);
-    expect(promptChoice.mock.calls[1]?.[0]).toMatchObject({
-      question: 'Estado\nVer o estado.',
-      options: [{
-        id: '--topic status test.status.family:test.status.family',
-        label: 'Estado — Ver o estado.'
-      }]
-    });
+    expect(promptChoice).toHaveBeenCalledTimes(1);
+    expect(reply).toMatchObject({ kind: 'text', text: expect.stringContaining('Utilização: /status') });
   });
 
   it('does not expose a caller-specific group catalog when private delivery fails', async () => {

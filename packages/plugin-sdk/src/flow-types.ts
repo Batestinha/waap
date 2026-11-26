@@ -29,6 +29,8 @@ export interface FlowSavedAnswer {
 }
 
 export interface FlowStepNavigation {
+  /** A routing-only choice may open its sole submenu without collecting an answer. */
+  singleOption?: 'open-submenu' | undefined;
   skip?: 'unreserved-symbols' | undefined;
   /** Reconstruct this from the original draft, never from the current edited answer. */
   keep?: FlowSavedAnswer | undefined;

@@ -155,6 +155,8 @@ function renderLeaf(
 ): string {
   const labels = leafLabels(leaf, t);
   const lines = [`${feature.title} · ${topic.title}`];
+  if (topic.summary && topic.summary !== leaf.description) lines.push(topic.summary);
+  appendGuide(lines, topic.guide);
   if (leaf.title !== leaf.usage) {
     lines.push(`${leaf.title}${labels}`);
   }

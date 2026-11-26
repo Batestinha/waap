@@ -9,6 +9,7 @@ import { parseEventsConfig } from '../.cache/official-plugin-tests/community-eve
 import { createEventFlowDefinition, eventEditFieldIds, eventFlowAnswers, eventInitialFlowData } from '../.cache/official-plugin-tests/community-events/src/flow';
 import { eventsMessages } from '../.cache/official-plugin-tests/community-events/src/messages';
 import { initializeFlowNavigationData, resolveFlowStepInputForEngine } from '../packages/plugin-sdk/src/flow-input';
+import { previewAssistantFlow } from '../packages/plugin-sdk/src/flow-preview';
 
 const t = (key: string, params?: Record<string, unknown>) => {
   if (key === 'core.flow.startHelp') return 'To leave this guided setup before it finishes, send /cancel.';
@@ -69,6 +70,42 @@ afterEach(() => {
 });
 
 describe('flow step resolution', () => {
+  it('opens single-destination menus on entry and after a choice, keeping Back on the previous visible menu', async () => {
+    const fixture = createChoiceFlowEngineFixture();
+    const link = { kind: 'choice' as const, prompt: 'Open submenu', navigation: { singleOption: 'open-submenu' as const },
+      options: [{ label: 'Open', value: 'open' }] };
+    const flow: FlowDefinition = { ...definition, initialStepId: 'root', steps: {
+      root: { ...link, id: 'root', nextStepId: 'menu' },
+      menu: { ...definition.steps.menu!, navigation: link.navigation, nextStepId: 'sub' },
+      sub: { ...link, id: 'sub', nextStepIdByValue: { open: 'details' } },
+      details: { ...link, id: 'details', nextStepId: 'confirm' },
+      confirm: definition.steps.confirm!
+    } };
+    expect(previewAssistantFlow(flow).current?.field).toBe('menu');
+    expect(previewAssistantFlow(flow, { menu: '1' }).current?.field).toBe('confirm');
+    await fixture.engine.startFlow({ definition: flow, message: message('/start') });
+    expect(fixture.session.stateJson.currentStepId).toBe('menu');
+    await fixture.engine.handleFlowInput(message('1'), '1');
+    expect(fixture.session.stateJson).toMatchObject({
+      currentStepId: 'confirm', history: ['menu'], navigationStack: [{ stepId: 'menu' }]
+    });
+    expect(fixture.session.status).toBe('ACTIVE');
+    expect(fixture.flowPrompts).toHaveLength(1);
+    await fixture.engine.handleBackCommand(message('/back'));
+    expect(fixture.session.stateJson.currentStepId).toBe('menu');
+  });
+
+  it('keeps terminal, ordinary, optional and multi-select single choices explicit', () => {
+    const menu = { ...definition.steps.menu!, options: [{ label: 'Apply', value: 'apply' }] };
+    const navigation = { singleOption: 'open-submenu' as const };
+    for (const step of [menu, { ...menu, navigation, nextStepId: undefined },
+      { ...menu, navigation: { ...navigation, skip: 'unreserved-symbols' as const } },
+      { ...menu, navigation, maxSelections: 2 }, { ...menu, navigation, nextStepId: 'menu' }]) {
+      const flow = { ...definition, steps: { ...definition.steps, menu: step } };
+      expect(previewAssistantFlow(flow).current?.field).toBe('menu');
+    }
+  });
+
   it.each(['/skip', '.', '-', '🙂'])('skips an eligible delivered choice using %s', async (input) => {
     const fixture = createChoiceFlowEngineFixture();
     const flow: FlowDefinition = { ...definition, navigationControls: true, steps: {
@@ -494,13 +531,6 @@ describe('flow step resolution', () => {
         payload: {
           question: 'Choose directly:',
           options: ['1) A', '2) B']
-        }
-      },
-      {
-        chatId: 'owner@c.us',
-        kind: 'text',
-        payload: {
-          text: 'Vote for one option in the poll above. Your first valid choice is final. You can also reply with the option number.'
         }
       }
     ]);
