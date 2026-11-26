@@ -5,14 +5,15 @@ import { PRIVATE_PROBES } from '../transport/privateProbes';
 import { applyProbeReport, buildSchema, emptyReport, HOUR, REPORT_KEY, reportSchema, TARGET_KEY, targetSchema, type AccountReport, type Report, type Target } from './report';
 import { runWebCompatibilitySuites } from './suites';
 import type { ViewportResult } from './viewport';
+import { LEASE_KEY, leaseSchema, monitorLock, TEMPORARY_RUNTIME_KEY, temporaryRuntimeSchema } from './runtime';
 
-const LEASE_KEY = 'whatsappWeb.compatibility.lease.v1';
-const leaseSchema = z.object({ owner: z.string(), until: z.number() });
 const idleReport = z.object({ sessionReadyState: z.literal('not-started') });
 const descriptors = PRIVATE_PROBES.map(probe => probe.id);
 const DAY = 24 * HOUR;
 
 interface Checks {
+  prepareRuntime(sessionId: string, signal: AbortSignal): Promise<void>;
+  restoreRuntime(sessionId: string): Promise<void>;
   published(): Promise<string>;
   probes(sessionId: string): Promise<unknown>;
   viewport(sessionId: string, signal: AbortSignal, checkIdleProbes: boolean): Promise<ViewportResult>;
@@ -86,7 +87,28 @@ export async function checkWebCompatibility(
     if (target.designated) account.designated = true;
     else delete account.designated;
     if (checkAllAccounts || !account.checkedAt || now - account.checkedAt >= DAY) {
-      await checkAccount(account, checks, signal, observed);
+      try {
+        if (target.designated) {
+          try {
+            await checks.prepareRuntime(target.sessionId, signal);
+            delete account.issues.runtimeStart;
+          } catch {
+            signal.throwIfAborted();
+            account.issues.runtimeStart = 'The designated test bot could not be prepared for its live check. Inspect its runtime status.';
+          }
+        } else delete account.issues.runtimeStart;
+        signal.throwIfAborted();
+        await checkAccount(account, checks, signal, observed);
+      } finally {
+        if (target.designated) {
+          try {
+            await checks.restoreRuntime(target.sessionId);
+            delete account.issues.runtimeStop;
+          } catch {
+            account.issues.runtimeStop = 'Stopping the temporary test runtime failed. WABP will retry.';
+          }
+        }
+      }
       account.checkedAt = Date.now();
     }
     report.accounts.push(account);
@@ -123,7 +145,11 @@ export class WhatsAppWebCompatibilityMonitor {
   private readonly controller = new AbortController();
   private timer?: NodeJS.Timeout;
   private running?: Promise<void>;
-  constructor(private readonly db: PrismaClient, private readonly checks: Pick<Checks, 'probes' | 'viewport'>) {}
+  constructor(private readonly db: PrismaClient, private readonly checks: Pick<Checks, 'probes' | 'viewport'>,
+    private readonly runtimes: {
+      prepareCompatibilityRuntime(sessionId: string, owner: string, signal: AbortSignal): Promise<void>;
+      restoreCompatibilityRuntime(sessionId: string, owner: string): Promise<void>;
+    }) {}
 
   start(): void {
     // Leave startup available to the console and managed accounts.
@@ -148,9 +174,9 @@ export class WhatsAppWebCompatibilityMonitor {
     const owner = randomUUID();
     const claim = await this.db.$transaction(async tx => {
       await monitorLock(tx);
-      const [lease, saved, target] = await Promise.all([
+      const [lease, saved, target, temporary] = await Promise.all([
         tx.botSetting.findUnique({ where: { key: LEASE_KEY } }), tx.botSetting.findUnique({ where: { key: REPORT_KEY } }),
-        tx.botSetting.findUnique({ where: { key: TARGET_KEY } })
+        tx.botSetting.findUnique({ where: { key: TARGET_KEY } }), tx.botSetting.findUnique({ where: { key: TEMPORARY_RUNTIME_KEY } })
       ]);
       const now = Date.now();
       const active = leaseSchema.safeParse(lease?.valueJson);
@@ -160,16 +186,25 @@ export class WhatsAppWebCompatibilityMonitor {
       const consoleImage = process.env.WABP_OPERATOR_CONSOLE_IMAGE ?? 'local';
       const changedImage = previous.consoleImage !== consoleImage;
       const next = previous.checkedAt + HOUR - now;
-      if (!changedImage && next > 0 && JSON.stringify(targets) === JSON.stringify(previous.accounts.map(account => targetSchema.parse(account)))) return { delay: Math.min(next, 5 * 60_000) };
-      // 7 bounded suites (2 minutes each), a bounded bridge read and one bounded browser session.
-      const value = { owner, until: now + (18 + 7 * targets.length) * 60_000 };
+      if (!temporary && !changedImage && next > 0 && JSON.stringify(targets) === JSON.stringify(previous.accounts.map(account => targetSchema.parse(account)))) return { delay: Math.min(next, 5 * 60_000) };
+      // Allow for two bounded host lifecycle actions and readiness on each designated account.
+      const lifecycleMinutes = 42 * targets.filter(account => account.designated).length;
+      const value = { owner, until: now + (18 + 7 * targets.length + lifecycleMinutes) * 60_000 };
       await tx.botSetting.upsert({ where: { key: LEASE_KEY }, create: { key: LEASE_KEY, valueJson: value }, update: { valueJson: value } });
-      return { previous, targets, consoleImage };
+      return { previous, targets, consoleImage, pendingStop: temporary && temporaryRuntimeSchema.parse(temporary.valueJson) };
     });
     if (claim.delay !== undefined) return claim.delay;
     try {
+      if (claim.pendingStop) {
+        const { sessionId, owner: previousOwner } = claim.pendingStop;
+        await this.runtimes.restoreCompatibilityRuntime(sessionId, previousOwner);
+        const account = claim.previous!.accounts.find(item => item.sessionId === sessionId);
+        if (account) delete account.issues.runtimeStop;
+      }
       const report = await checkWebCompatibility(claim.previous!, claim.targets!, {
-        ...this.checks, published: publishedWebBuild, suites: runWebCompatibilitySuites
+        ...this.checks, published: publishedWebBuild, suites: runWebCompatibilitySuites,
+        prepareRuntime: (sessionId, signal) => this.runtimes.prepareCompatibilityRuntime(sessionId, owner, signal),
+        restoreRuntime: sessionId => this.runtimes.restoreCompatibilityRuntime(sessionId, owner)
       }, this.controller.signal, claim.consoleImage);
       await this.db.$transaction(async tx => {
         await monitorLock(tx);
@@ -184,10 +219,6 @@ export class WhatsAppWebCompatibilityMonitor {
     }
     return 5 * 60_000;
   }
-}
-
-async function monitorLock(tx: Prisma.TransactionClient): Promise<void> {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('wabp-web-compatibility', 0))`;
 }
 
 async function publishedWebBuild(): Promise<string> {

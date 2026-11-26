@@ -53,6 +53,7 @@ export function applyProbeReport(account: AccountReport, response: unknown, regi
 }
 
 const titles: Record<string, string> = {
+  runtimeStart: 'WhatsApp Web test bot could not start', runtimeStop: 'WhatsApp Web test bot could not stop',
   published: 'WhatsApp Web build check unavailable', target: 'Choose a WhatsApp Web compatibility test account',
   viewportSession: 'WhatsApp Web viewport check could not run', probeSession: 'WhatsApp Web private-probe check could not run',
   viewport: 'WhatsApp Web viewport layout failed', runner: 'WhatsApp Web test runner unavailable',
