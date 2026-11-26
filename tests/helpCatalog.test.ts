@@ -5,7 +5,7 @@ import { resolveCommandMetadata, type CommandMetadata } from '../src/adminBot/ro
 import type { RegisteredCommand } from '../src/adminBot/router/commandRouter';
 import { buildHelpCatalog } from '../src/adminBot/router/helpCatalog';
 import { filterAvailableHelpCommands } from '../src/adminBot/router/helpAvailability';
-import { parseHelpQuery, resolveHelpQuery } from '../src/adminBot/router/helpQuery';
+import { parseHelpQuery, resolveHelpMenu, resolveHelpQuery } from '../src/adminBot/router/helpQuery';
 import {
   HELP_PAGE_SIZE,
   helpNavigationPage,
@@ -234,8 +234,26 @@ describe('hierarchical help catalog', () => {
     expect(leaf).not.toMatch(/lock\|unlock\|delete/);
   });
 
-  it('parses page flags and paginates only between root entries', async () => {
-    const commands = Array.from({ length: HELP_PAGE_SIZE + 1 }, (_, index) => command(`feature${index}`, '*', {
+  it('drills through the permitted topic and retains its guidance on the command page', async () => {
+    const catalog = await buildHelpCatalog({
+      commands: doasCommands(), manifests: [doasManifest()], t,
+      availability: availability({
+        explainPermission: async ({ action }: { action: string }) => ({ allowed: action === 'doas.membership', reasons: [] })
+      })
+    });
+    const feature = catalog.features.find(node => node.featureId === 'doas')!;
+    expect(feature.topics.map(topic => topic.topicId)).toEqual(['members']);
+    feature.topics[0]!.guide = ['Check the current member list.'];
+    const selection = resolveHelpMenu(catalog, resolveHelpQuery(catalog, '--feature doas'));
+    expect(selection).toMatchObject({ kind: 'leaf', leaf: { route: '/doas remove' } });
+    expect(helpNavigationPage(catalog, selection, t)).toBeUndefined();
+    const text = renderHelpSelection(catalog, selection, t);
+    for (const detail of ['Manage group members.', 'Check the current member list.', 'Mention the exact person',
+      '/doas remove @person --confirm', 'dangerous · confirmation required']) expect(text).toContain(detail);
+  });
+
+  it('keeps a last page with just one visible entry navigable', async () => {
+    const commands = Array.from({ length: HELP_PAGE_SIZE }, (_, index) => command(`feature${index}`, '*', {
       plane: 'system',
       interaction: 'either_same_chat',
       mutation: 'none',
@@ -264,30 +282,33 @@ describe('hierarchical help catalog', () => {
 
     expect(parseHelpQuery('/help --page 2')).toEqual({ query: '', page: 2 });
     const first = renderHelpSelection(catalog, resolveHelpQuery(catalog, ''), localT);
-    const second = renderHelpSelection(catalog, resolveHelpQuery(catalog, '--page=2'), localT);
-    const secondNavigation = helpNavigationPage(
-      catalog,
-      resolveHelpQuery(catalog, '--page=2'),
-      localT
-    );
+    const secondPage = resolveHelpMenu(catalog, resolveHelpQuery(catalog, '--page=2'));
+    const second = renderHelpSelection(catalog, secondPage, localT);
+    const secondNavigation = helpNavigationPage(catalog, secondPage, localT);
     expect(first).toContain('Feature 7');
-    expect(first).not.toContain('Feature 8');
     expect(first).toContain('Next: /help --page 2');
-    expect(second).toContain('Feature 8');
     expect(second).not.toContain('Feature 7');
-    expect(second).toContain('1. Feature 8');
-    expect(second).not.toContain('9. Feature 8');
+    expect(second).toContain('1. core.help.formatting.title');
     expect(secondNavigation).toMatchObject({
       question: expect.stringContaining('Page 2/2.'),
       choices: [
-        expect.objectContaining({
-          label: 'Feature 8 — Summary 8',
-          query: expect.stringMatching(/^--feature /)
-        }),
         { label: 'core.help.formatting.title — core.help.formatting.summary', query: '--feature formatting' },
         { label: 'Previous page (1)', query: '--page 1' }
       ]
     });
+  });
+
+  it('opens a feature with one topic at its list of commands and leaves a guide-only topic readable', async () => {
+    const catalog = await buildHelpCatalog({ commands: doasCommands(), manifests: [], t, availability: availability() });
+    const feature = catalog.features.find(node => node.featureId === 'doas')!;
+    const selection = resolveHelpMenu({ features: [feature] }, { kind: 'root', page: 1, exact: true });
+    expect(selection.kind).toBe('topic');
+    expect(helpNavigationPage(catalog, selection, t)?.choices.map(choice => choice.query))
+      .toEqual(expect.arrayContaining(['/doas remove', '/doas send']));
+
+    const guideOnly = resolveHelpMenu(catalog, resolveHelpQuery(catalog, '--topic formatting styles'));
+    expect(guideOnly.kind).toBe('topic');
+    expect(helpNavigationPage(catalog, guideOnly, t)).toBeUndefined();
   });
 
   it('ranks natural-language matches and falls back to the root when none match', async () => {

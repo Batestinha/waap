@@ -33,6 +33,7 @@ import {
 } from './helpCatalog';
 import {
   parseHelpQuery,
+  resolveHelpMenu,
   resolveHelpQuery,
   type HelpQuerySelection,
   type ParsedHelpQuery
@@ -336,7 +337,7 @@ export class HelpCommand {
       catalog,
       deterministicSelection
     );
-    const selection = assistant?.selection ?? deterministicSelection;
+    const selection = resolveHelpMenu(catalog, assistant?.selection ?? deterministicSelection);
     const rendered = renderHelpSelection(catalog, selection, localizedContext.t);
     const text = assistant?.intro
       ? `${assistant.intro}\n\n${rendered}`

@@ -5,6 +5,7 @@ import type {
   HelpTopicNode
 } from './helpCatalog';
 import { normalizeSearchText } from './helpCatalog';
+import { resolveFlowMenu } from '../../../packages/plugin-sdk/src/flow-engine';
 
 export interface ParsedHelpQuery {
   query: string;
@@ -26,6 +27,23 @@ export type HelpRankedMatch =
   | { kind: 'feature'; feature: HelpFeatureNode; score: number }
   | { kind: 'topic'; feature: HelpFeatureNode; topic: HelpTopicNode; score: number }
   | { kind: 'leaf'; feature: HelpFeatureNode; topic: HelpTopicNode; leaf: HelpLeafNode; score: number };
+
+export function resolveHelpMenu(catalog: HelpCatalog, start: HelpQuerySelection): HelpQuerySelection {
+  return resolveFlowMenu<HelpQuerySelection>(start, (node) => {
+    switch (node.kind) {
+      case 'root':
+        return catalog.features.map(feature => ({ kind: 'feature', feature, page: 1, exact: true }));
+      case 'feature':
+        return node.feature.topics.map(topic => ({ kind: 'topic', feature: node.feature, topic, page: 1, exact: true }));
+      case 'topic':
+        return node.topic.leaves.map(leaf => ({ kind: 'leaf', feature: node.feature, topic: node.topic, leaf, page: 1, exact: true }));
+      case 'matches':
+        return node.matches.map(match => ({ ...match, page: 1, exact: true }));
+      case 'leaf':
+        return [];
+    }
+  });
+}
 
 const STOP_WORDS = new Set([
   'a', 'an', 'and', 'can', 'como', 'de', 'do', 'eu', 'faco', 'fazer', 'how', 'i', 'me', 'o', 'os',

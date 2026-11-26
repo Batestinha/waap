@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { TemplateMessageMentions } from '../../../packages/plugin-sdk/src/templates';
-import { canNavigateBack, resolveFlowStepInput, resolveFlowStepInputForEngine, isSymbolOnlyFlowInput, resolveChoiceControlInput, recordStepAndAdvance, preserveInitialPromptDelivery, nextStepIdFor, flowValueKey, continueToStep, flowStepForState, isFlowCancelCommand, isFlowBackCommand } from '../../../packages/plugin-sdk/src/flow-input';
+import { canNavigateBack, resolveFlowStepInput, resolveFlowStepInputForEngine, resolveFlowMenuStep, isSymbolOnlyFlowInput, resolveChoiceControlInput, recordStepAndAdvance, preserveInitialPromptDelivery, nextStepIdFor, flowValueKey, continueToStep, flowStepForState, isFlowCancelCommand, isFlowBackCommand } from '../../../packages/plugin-sdk/src/flow-input';
 export { resolveFlowStepInput } from '../../../packages/plugin-sdk/src/flow-input';
 import { FLOW_NAVIGATION_OPTION_IDS, flowNavigationInput, flowNavigationHelp, flowSavedAnswer, initializeFlowNavigationData } from '../../../packages/plugin-sdk/src/flow-input';
 import type { FlowPromptLockHandler, FlowPromptLockHandlerOptions, FlowSessionSnapshot, FlowDefinitionResolverRegistration, FlowStartResult, FlowStartOrigin, FlowStartOptions, FlowStartInput, FlowPrivateContinuationStartInput, FlowIdentityStartInput, FlowIdentityStartInspection } from '../../../packages/plugin-sdk/src/flow-engine';
@@ -1749,7 +1749,8 @@ export class FlowEngine {
         ? { preselectedChoiceIds: input.preselectedScopeChoiceIds }
         : {})
     });
-    const startStepId = initialScope?.startStepId ?? requestedStartStepId;
+    const entryState = initialScope?.state ?? baseState;
+    const startStepId = resolveFlowMenuStep(input.definition, entryState);
     const rawStep = input.definition.steps[startStepId];
     if (!rawStep) {
       throw new Error(`Flow ${input.definition.flowType} has no start step ${startStepId}`);
@@ -1769,7 +1770,7 @@ export class FlowEngine {
       );
     }
     const state = withInitialPromptDelivery(withNewPromptDelivery(
-      initialScope?.state ?? baseState,
+      { ...entryState, currentStepId: startStepId },
       input.onSessionCreated ? 'preparing' : 'pending',
       initialPromptPreface,
       input.initialPromptPrefaceMentions

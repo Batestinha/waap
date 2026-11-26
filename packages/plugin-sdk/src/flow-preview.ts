@@ -1,10 +1,11 @@
 import type { FlowDefinition, FlowState, FlowStep } from './flow-types';
-import { resolveFlowStepInput, flowNavigationHelp, initializeFlowNavigationData } from './flow-input';
+import { resolveFlowStepInput, flowNavigationHelp, initializeFlowNavigationData, resolveFlowMenuStep } from './flow-input';
 import type { TranslateFn } from './i18n';
 
 /** Runs only the pure reducer. It never creates sessions, dispatches completion handlers or sends messages. */
 export function previewAssistantFlow(definition: FlowDefinition, answers: Record<string, string> = {}, initialData: Record<string, unknown> = {}) {
   let state: FlowState = { currentStepId: definition.initialStepId, history: [], data: initializeFlowNavigationData(definition, initialData) };
+  state.currentStepId = resolveFlowMenuStep(definition, state);
   const fields: { field: string; question: string; kind: string; options: string[] }[] = [];
   for (let count = 0; count < 128; count += 1) {
     const step = definition.steps[state.currentStepId];

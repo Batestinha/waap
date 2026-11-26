@@ -2,6 +2,7 @@ import type { FlowDefinition, FlowState, FlowStep, FlowInputResolution, FlowNavi
 import type { TranslateFn } from './i18n';
 import type { NormalizedMessage } from './transport';
 import { matchesChoiceReplyAlias, parseChoiceReply, renderChoiceReplyError } from './choice-parser';
+import { resolveFlowMenu } from './flow-engine';
 
 export function canNavigateBack(state: FlowState): boolean {
   return (state.navigationStack?.length ?? 0) > 0;
@@ -298,16 +299,33 @@ export function flowValueKey(value: unknown): string | undefined {
 }
 
 export function continueToStep(definition: FlowDefinition, state: FlowState, stepId: string): FlowInputResolution {
-  const rawNextStep = definition.steps[stepId];
+  const destination = resolveFlowMenuStep(definition, state, stepId);
+  const rawNextStep = definition.steps[destination];
   if (!rawNextStep) {
     return { status: 'error', state, reply: definition.t('core.flow.unknownNextStep', { stepId }) };
   }
-  const nextStep = flowStepForState(rawNextStep, state);
+  const nextState = destination === state.currentStepId ? state : { ...state, currentStepId: destination };
   return {
     status: 'continue',
-    state,
-    nextStep
+    state: nextState,
+    nextStep: flowStepForState(rawNextStep, nextState)
   };
+}
+
+export function resolveFlowMenuStep(definition: FlowDefinition, state: FlowState, start = state.currentStepId): string {
+  return resolveFlowMenu(start, (id) => {
+    const raw = definition.steps[id];
+    if (raw?.kind !== 'choice' || raw.navigation?.singleOption !== 'open-submenu') return [];
+    const step = flowStepForState(raw, { ...state, currentStepId: id });
+    if (step.navigation?.skip || step.navigation?.keep || step.skipOnSymbolInput
+      || step.privateOnly || step.groupOnly || definition.scopeDisambiguation?.stepId === id
+      || (step.minSelections ?? 1) !== 1 || (step.maxSelections ?? 1) !== 1
+      || step.nextStepIdForState || step.resolveInput || step.resolveInputAsync) return [];
+    return (step.options ?? []).map(option => {
+      const target = nextStepIdFor(step, option.value);
+      return target && Object.hasOwn(definition.steps, target) ? target : id;
+    });
+  });
 }
 
 export function flowStepForState(step: FlowStep, state: FlowState): FlowStep {
