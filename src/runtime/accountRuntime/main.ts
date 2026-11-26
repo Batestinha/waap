@@ -150,6 +150,7 @@ import { PluginExternalActionRegistry } from '../../platform/pluginRuntime/runti
 import { PluginServiceRegistry } from '../../platform/pluginRuntime/runtime/pluginServiceRegistry';
 import { workflowAuthorizer } from '../../platform/workflows/authorization';
 import { AssistantPersonalityStore } from '../../platform/nlAssistant/personalityStore';
+import { AssistantArchiveLearner } from '../../platform/nlAssistant/personalityArchiveLearning';
 import type { PluginRuntimeContext } from '../../platform/pluginRuntime/runtime/pluginRuntimeContext';
 import { PluginScopeResolver } from '../../platform/pluginRuntime/runtime/pluginScopeResolver';
 import { MemberStandingService } from '../../platform/governance/standing/memberStandingService';
@@ -611,6 +612,8 @@ async function main(): Promise<void> {
   });
   const assistantEphemeralStore = pluginEphemeralStores.create(assistantManifest.pluginId);
   const assistantPersonality = new AssistantPersonalityStore(prisma, assistantEphemeralStore, config.RUNTIME_BINDING_ID,
+    config.WHATSAPP_ACCOUNT_ID, () => currentBotIdentityId);
+  const assistantArchiveLearner = new AssistantArchiveLearner(prisma, config.RUNTIME_BINDING_ID,
     config.WHATSAPP_ACCOUNT_ID, () => currentBotIdentityId);
   const assistantThreadStore = new PrismaAssistantThreadStore(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const assistantAmbientStore = new MemoryAssistantAmbientContextStore();
@@ -3093,6 +3096,7 @@ async function main(): Promise<void> {
       startObjectStateArchiveRecoveryTimer();
       await sweepArchiveRetention('post-start');
       startArchiveRetentionTimer();
+      assistantArchiveLearner.start();
       pluginRuntimeInitialized = true;
     })();
     pluginRuntimeInitializationInFlight = initialization;
@@ -3519,6 +3523,7 @@ async function main(): Promise<void> {
         stopGroupStateRefreshTimer();
         stopObjectStateArchiveRecoveryTimer();
         stopArchiveRetentionTimer();
+        await assistantArchiveLearner.stop();
         const inboundDrained = inboundIngress.beginDrain();
         await Promise.all([server.close(), inboundDrained]);
         await Promise.all([primaryProviderRefreshInFlight, groupStateRefreshInFlight]);

@@ -3,6 +3,7 @@ import { PrismaClient } from '@prisma/client';
 import { afterAll, describe, expect, it } from 'vitest';
 import { AssistantPersonalityService } from '../src/platform/operatorConsole/assistantPersonalityService';
 import { AssistantPersonalityStore } from '../src/platform/nlAssistant/personalityStore';
+import { AssistantArchiveLearner } from '../src/platform/nlAssistant/personalityArchiveLearning';
 import { type PersonalityAddress } from '../src/platform/nlAssistant/personality';
 import { DeterministicAssistantModel } from '../src/platform/nlAssistant/model';
 import { parseAssistantConfig } from '../src/platform/nlAssistant/config';
@@ -48,7 +49,7 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
       return db.identityAccessRecord.create({ data: { runtimeBindingId: id, identityId: person.id, scopeId, groupId,
         plane: 'GROUP_MEMBER', sourceKind: 'MANAGED_GROUP_MEMBER' } });
     }
-    return { store, fresh, group, member, bot: bot.id, runtimeBindingId: id };
+    return { store, fresh, group, member, bot: bot.id, runtimeBindingId: id, accountId: account.id };
   }
   async function record(store: AssistantPersonalityStore, a: PersonalityAddress, n: number, answer: string, body: string, actor = 'm' + n % 2) {
     const room = (await store.groupProfile(a))!;
@@ -324,6 +325,67 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     const audit = JSON.stringify(await db.auditLog.findMany({ where: { scopeId: a.scopeId } }));
     expect(audit).not.toContain('Dawn Loop');
     expect(audit).not.toContain(first);
+  });
+
+  it('learns conversational style automatically across members and archived retired groups', async () => {
+    const owner = await identity();
+    const { a, group } = await owner.group('conversation-active');
+    const retired = await owner.group('conversation-retired', a.scopeId);
+    const ignored = await owner.group('conversation-excluded', a.scopeId);
+    await db.groupRegistry.update({ where: { id: retired.group }, data: { enrollmentStatus: 'LEFT' } });
+    const service = new AssistantPersonalityService(db);
+    const ctx = { scopeId: a.scopeId, runtimeBindingId: owner.runtimeBindingId };
+    const target = { scopeId: a.scopeId, botIdentityId: a.botIdentityId, expected: null };
+    await service.update(ctx, { ...target, mode: 'SAVE_HISTORY_GROUPS', groupIds: [a.groupWid, retired.a.groupWid] }, 'operator');
+    const enabled = await service.update(ctx, { ...target, mode: 'LEARN_FROM_CONVERSATIONS', enabled: true }, 'operator');
+    expect(enabled).toMatchObject({ mode: 'ACTIVE', conversationLearning: { scanned: 0 }, imports: [] });
+    const learner = new AssistantArchiveLearner(db, owner.runtimeBindingId, owner.accountId, () => owner.bot);
+    const actors = await Promise.all([group, group, retired.group].map(id => owner.member(id, a.scopeId)));
+    const authors = await Promise.all(actors.map(actor => db.waIdentity.findUniqueOrThrow({ where: { id: actor.identityId } })));
+    async function archived(chatId: string, index: number, text: string, suppress = false) {
+      const location = { runtimeBindingId: ctx.runtimeBindingId, chatId };
+      const timestamp = new Date(Date.now() - (12-index) * 86_400_000);
+      const waMsgId = 'observation-' + randomUUID();
+      const authorWid = authors[index % authors.length]!.wid;
+      const data = { ...location, timestamp, messageType: 'chat', authorWid };
+      await db.waChat.upsert({ where: { runtimeBindingId_chatId: location }, update: {},
+        create: { ...location, context: chatId.endsWith('@g.us') ? 'GROUP' : 'PRIVATE' } });
+      await db.waMessage.create({ data: { ...data, waMsgId,
+        searchDocument: { create: { ...data, bodyText: text, searchText: '', bodyLength: text.length, paginationTimestamp: timestamp } } } });
+      if (suppress) await db.sensitiveMessageSuppression.create({ data: {
+        runtimeBindingId: ctx.runtimeBindingId, providerMessageId: waMsgId, purpose: 'test'
+      } });
+    }
+    await archived(a.groupWid, 0, 'Olá malta, alguém vai hoje? 🤗');
+    await archived(a.groupWid, 1, 'Boas, consigo chegar às dez. 👍');
+    await archived(retired.a.groupWid, 2, 'Bora amanhã, a previsão está boa. 🙂');
+    await archived(a.groupWid, 0, 'Boas, ainda temos vagas. 👍');
+    await archived(a.groupWid, 2, 'Obrigado! - Exemplo', true);
+    await archived(ignored.a.groupWid, 0, 'Muito obrigado!');
+    await archived('private@c.us', 1, 'Well done!');
+    expect(await learner.advance()).toBe(true);
+    expect(await learner.advance()).toBe(true);
+    expect(await learner.advance()).toBe(false);
+    const learned = await service.state(ctx);
+    expect(learned.conversationLearning).toEqual({ scanned: 5 });
+    expect(learned.practices).toEqual(expect.arrayContaining([
+      expect.objectContaining({ label: 'Conversational wording', people: 3, days: 3, established: false }),
+      expect.objectContaining({ label: 'Occasional emoji', people: 3, days: 3, established: false })
+    ]));
+    expect(learned.practices).toHaveLength(2);
+    await archived(a.groupWid, 3, 'Boas, volto amanhã. 🙂');
+    expect(await learner.advance()).toBe(true);
+    const applied = { tone: 'conversational', emoji: 'sparingly' };
+    expect(await owner.store.replyStyle(a.scopeId, owner.bot, { groupWid: a.groupWid })).toEqual(applied);
+    expect(await owner.store.replyStyle(a.scopeId, owner.bot, { memberIdentityId: authors[0]!.id })).toEqual(applied);
+    await db.pluginInstance.create({ data: { pluginId: 'official.nl-assistant', scopeId: a.scopeId, enabled: true,
+      configJson: { replyStyle: { emoji: 'off' } } } });
+    expect(await owner.store.replyStyle(a.scopeId, owner.bot, { groupWid: a.groupWid })).toEqual({ ...applied, emoji: 'off' });
+    const expected = (await service.state(ctx)).expected;
+    const reset = await service.update(ctx, { ...target, expected, mode: 'START_FRESH', confirm: true }, 'operator');
+    expect(reset).toMatchObject({ conversationLearning: { scanned: 0 }, practices: [] });
+    expect(await learner.advance()).toBe(false);
+    expect(await owner.store.replyStyle(a.scopeId, owner.bot, { groupWid: a.groupWid })).toEqual({ emoji: 'off' });
   });
 
   it('continues through a busy day with tied timestamps without dropping or repeating evidence', async () => {

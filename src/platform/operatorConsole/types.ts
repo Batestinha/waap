@@ -3,7 +3,7 @@ import type { NotificationCategory, NotificationPreferencesResponse } from './no
 export type { NotificationCategory, NotificationPreferencesResponse } from './notificationPolicy';
 import type { ControlSchemaMetadata } from './controlCatalog/types';
 
-export const PERSONALITY_HISTORY_GROUP_LIMIT = 120;
+export { personalityHistoryGroupLimit as PERSONALITY_HISTORY_GROUP_LIMIT } from '../nlAssistant/personalityConversation';
 
 export interface PersonalitySeedExample {
   id: string;
@@ -28,6 +28,7 @@ export interface ConsolePersonalityState {
   mode: AssistantScopeLearningMode | 'OFF';
   groups: Array<{ id: string; label: string; retired: boolean }>;
   historyGroupIds: string[];
+  conversationLearning: { scanned: number } | null;
   imports: Array<{ id: string; date: string; count: number }>;
   expected: { id: string; generation: number } | null;
   practices: Array<{ label: string; established: boolean; people: number; days: number; score: number }>;

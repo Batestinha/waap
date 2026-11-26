@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Card, List, Popconfirm, Select, Space, Tag, Typography } from 'antd';
+import { Alert, Button, Card, List, Popconfirm, Select, Space, Switch, Tag, Typography } from 'antd';
 import { RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
 import type { ConsolePersonalityState } from '../../../types';
 import { api, errorMessage, withQueryParams } from '../api/client';
@@ -48,10 +48,11 @@ function ScopePersonality({ endpoint, title, modes }: { endpoint: string; title:
         ...extra
       } });
       setState(updated);
-      if (mode !== 'IMPORT' && mode !== 'SAVE_HISTORY_GROUPS') setHistoryVersion(value => value + 1);
+      if (mode !== 'IMPORT' && mode !== 'SAVE_HISTORY_GROUPS' && mode !== 'LEARN_FROM_CONVERSATIONS') setHistoryVersion(value => value + 1);
       const notices: Record<string, string> = {
         FORGET: 'Learning cleared and turned off', START_FRESH: 'Started learning with an empty history',
-        IMPORT: 'Historical evidence imported', UNDO_IMPORT: 'History import undone', SAVE_HISTORY_GROUPS: 'History groups saved'
+        IMPORT: 'Historical evidence imported', UNDO_IMPORT: 'History import undone', SAVE_HISTORY_GROUPS: 'History groups saved',
+        LEARN_FROM_CONVERSATIONS: updated.conversationLearning ? 'Conversation learning enabled' : 'Conversation learning stopped'
       };
       setNotice(`${notices[mode] ?? 'Learning mode saved'} for ${updated.scope.name}.`);
       return true;
@@ -75,6 +76,20 @@ function ScopePersonality({ endpoint, title, modes }: { endpoint: string; title:
               disabled={loading || saving || Boolean(error)} onChange={mode => void change(mode)}
               options={[...(state.mode === 'OFF' ? [{ value: 'OFF', label: 'Off · no feedback collected', disabled: true }] : []),
                 ...modes.map(mode => ({ ...mode, disabled: mode.value === 'PAUSED' && !state.expected }))]} />
+          </div>
+          <div>
+            <Space wrap>
+              <Switch id="assistant-conversation-learning" checked={Boolean(state.conversationLearning)}
+                disabled={loading || saving || Boolean(error) || (!state.conversationLearning && !state.historyGroupIds.length)}
+                onChange={enabled => void change('LEARN_FROM_CONVERSATIONS', { enabled })} />
+              <label htmlFor="assistant-conversation-learning">Learn automatically from group conversations</label>
+            </Space>
+            <div><Typography.Text type="secondary">
+              Learns recurring style from up to a year of messages in the saved groups and then keeps learning from new messages.
+            </Typography.Text></div>
+            {state.conversationLearning && <Typography.Text type="secondary">
+              {state.conversationLearning.scanned.toLocaleString()} archive records checked. Refresh to see progress.
+            </Typography.Text>}
           </div>
           <Typography.Text type="secondary">Private conversations do not contribute to learning.</Typography.Text>
           {notice && <Typography.Text role="status">{notice}</Typography.Text>}

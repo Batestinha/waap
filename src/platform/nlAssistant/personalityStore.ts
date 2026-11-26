@@ -5,6 +5,7 @@ import type { PluginEphemeralStore } from '../pluginRuntime/runtime/pluginEpheme
 import type { PluginJobInput } from '../../../packages/plugin-sdk/src/jobs';
 import type { NormalizedMessage } from '../transport/transportTypes';
 import { configuredReplyStyle, type AssistantReplyAudience } from './replyStyle';
+import { learnedConversationStyle } from './personalityConversation';
 import { parseSerializedWhatsAppMessageId } from '../transport/messageIds';
 import { personalityReflectionJob,
   type LearningMode, type PersonalityAddress, type ScopePersonality, type PersonalityTicket,
@@ -87,14 +88,19 @@ export class AssistantPersonalityStore {
     if (!botIdentityId || botIdentityId !== this.ownIdentity()) return;
     // Read the same direct scope values shown by the console. Per-member overrides
     // and parent scopes cannot silently change this bot's presentation here.
-    const row = await this.db.pluginInstance.findFirst({
-      where: { scopeId, pluginId: 'official.nl-assistant', scope: {
-        whatsAppAccountId: this.account, account: { identityId: botIdentityId },
-        groups: { some: { group: { ...this.audienceGroup(audience), runtimeBindingId: this.binding, enrollmentStatus: 'ENROLLED' } } }
-      } }, select: { configJson: true }
-    });
+    const [profile, row] = await Promise.all([
+      this.readProfile({ scopeId, botIdentityId }, this.audienceGroup(audience)),
+      this.db.pluginInstance.findFirst({
+        where: { scopeId, pluginId: 'official.nl-assistant', scope: {
+          whatsAppAccountId: this.account, account: { identityId: botIdentityId },
+          groups: { some: { group: { ...this.audienceGroup(audience), runtimeBindingId: this.binding, enrollmentStatus: 'ENROLLED' } } }
+        } }, select: { configJson: true }
+      })
+    ]);
     const config = row?.configJson;
-    if (config && typeof config === 'object' && !Array.isArray(config)) return configuredReplyStyle(config.replyStyle);
+    const explicit = config && typeof config === 'object' && !Array.isArray(config) ? configuredReplyStyle(config.replyStyle) : undefined;
+    const observed = profile?.mode === 'ACTIVE' ? learnedConversationStyle(profile.summary) : undefined;
+    return observed ? { ...observed, ...explicit } : explicit;
   }
   private async readProfile(key: PersonalityKey, group: Prisma.GroupRegistryWhereInput): Promise<ScopePersonality | undefined> {
     if (key.botIdentityId !== this.ownIdentity()) return;
