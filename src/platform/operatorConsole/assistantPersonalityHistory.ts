@@ -7,16 +7,18 @@ import { IdentityAddressService } from '../identity/identityAddressService';
 import { deterministicPersonalityTurn, isMove, localTerm, reflectionEvidence } from '../nlAssistant/personality';
 import { personalityEvidenceKeys, personalityStanza } from '../nlAssistant/personalityStore';
 import { parseSerializedWhatsAppMessageId, whatsAppMessageIdAliases } from '../transport/messageIds';
-import type { ConsolePersonalityState, PersonalityHistoryCursor, PersonalitySeedExample, PersonalitySeedPreview } from './types';
+import { PERSONALITY_HISTORY_GROUP_LIMIT, type ConsolePersonalityState, type PersonalityHistoryCursor,
+  type PersonalitySeedExample, type PersonalitySeedPreview } from './types';
 
 const day = 86400_000;
-const exampleLimit = 120;
+const exampleLimit = PERSONALITY_HISTORY_GROUP_LIMIT;
 const unique = (values: string[]) => new Set(values).size === values.length;
+export const historyGroupIds = z.array(z.string().min(1).max(200)).max(PERSONALITY_HISTORY_GROUP_LIMIT).refine(unique, 'Choose each group once.');
 export const historyFilter = z.object({
-  groupIds: z.array(z.string().min(1).max(200)).min(1).max(20).refine(unique, 'Choose each group once.'),
+  groupIds: historyGroupIds.refine(ids => ids.length > 0, 'Choose at least one group.'),
   from: z.string().date(), through: z.string().date(),
   cursor: z.array(z.object({ groupId: z.string().min(1).max(200), timestamp: z.string().datetime(), id: z.string().min(1).max(200) }).strict())
-    .min(1).max(20).optional()
+    .min(1).max(PERSONALITY_HISTORY_GROUP_LIMIT).optional()
 }).strict().refine(({ cursor, groupIds }) => !cursor || (unique(cursor.map(c => c.groupId)) && cursor.every(c => groupIds.includes(c.groupId))),
   'The history cursor belongs to different groups.').refine(({ from, through }) => from <= through && Date.parse(through) - Date.parse(from) < 366 * day &&
   through <= new Date().toISOString().slice(0, 10), 'Choose up to 366 days ending today or earlier.');
@@ -79,6 +81,7 @@ async function groupVotes(tx: Prisma.TransactionClient, binding: string, scope: 
       reply: { select: { targetWaMsgId: true } }, reaction: { select: { targetWaMsgId: true, reactorWid: true, emoji: true, removed: true, reactedAt: true } } }
   });
   const sample = page.slice(0, limit);
+  if (!sample.length) return { votes: [], scanned: 0, next: undefined };
   const sources = sample.filter(row => !row.fromMe);
   const ids = new Set<string>();
   for (const row of sources) {
@@ -159,16 +162,23 @@ async function groupVotes(tx: Prisma.TransactionClient, binding: string, scope: 
   return { votes, scanned, next };
 }
 
+export function historyGroupsFor(state: Pick<ConsolePersonalityState, 'groups'>, groupIds: string[]) {
+  const groupsById = new Map(state.groups.map(group => [group.id, group]));
+  return groupIds.map(id => {
+    const group = groupsById.get(id);
+    if (!group) throw Object.assign(new Error('Choose enrolled or retired groups in this scope.'), { statusCode: 409 });
+    return group;
+  });
+}
+
 export async function historyPreview(tx: Prisma.TransactionClient, binding: string, state: ConsolePersonalityState, filter: z.infer<typeof historyFilter>) {
-  const groups = filter.groupIds.map(id => state.groups.find(group => group.id === id));
-  if (groups.some(group => !group)) throw Object.assign(new Error('Choose groups currently enrolled in this scope.'), { statusCode: 409 });
+  const groups = historyGroupsFor(state, filter.groupIds);
   const now = new Date(), since = new Date(filter.from), until = new Date(Date.parse(filter.through) + day);
   const limit = Math.min(600, Math.floor(2400 / groups.length));
   const maxVotes = Math.floor(exampleLimit / groups.length);
   const preview: PersonalitySeedPreview = { examples: [], scanned: 0, next: [] };
   const all: SeedVote[] = [];
   for (const group of groups) {
-    if (!group) continue;
     const before = filter.cursor?.find(c => c.groupId === group.id);
     if (filter.cursor && !before) continue;
     const result = await groupVotes(tx, binding, state, group, since, until, now, limit, maxVotes, before);

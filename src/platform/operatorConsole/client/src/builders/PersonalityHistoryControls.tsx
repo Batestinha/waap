@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Alert, Button, Checkbox, Input, List, Popconfirm, Space, Tag, Typography } from 'antd';
 import { History, Search, Undo2 } from 'lucide-react';
-import type { ConsolePersonalityState, PersonalityHistoryCursor, PersonalitySeedExample, PersonalitySeedPreview } from '../../../types';
+import { PERSONALITY_HISTORY_GROUP_LIMIT, type ConsolePersonalityState, type PersonalityHistoryCursor,
+  type PersonalitySeedExample, type PersonalitySeedPreview } from '../../../types';
 import { api, errorMessage } from '../api/client';
 import { StringListInput } from '../components/SchemaForm';
 
@@ -15,7 +16,7 @@ type Props = {
 };
 export function PersonalityHistoryControls({ state, endpoint, disabled, change }: Props) {
   const [open, setOpen] = useState(false);
-  const [groups, setGroups] = useState(() => state.groups.slice(0, 20).map(group => group.id));
+  const groups = state.historyGroupIds;
   const today = new Date().toISOString().slice(0, 10);
   const [from, setFrom] = useState(() => new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10));
   const [through, setThrough] = useState(today);
@@ -55,11 +56,13 @@ export function PersonalityHistoryControls({ state, endpoint, disabled, change }
     <div><Button icon={<History size={14} />} aria-expanded={open} disabled={busy || !state.groups.length}
       onClick={() => { clear(); setOpen(!open); }}>{open ? 'Close history preview' : 'Seed from group history'}</Button></div>
     {open && <Space direction="vertical" size="middle" className="full-width">
-      <Typography.Text>Choose enrolled groups and dates. The archive is reviewed locally. Only the examples you select will contribute to this scope’s personality.</Typography.Text>
+      <Typography.Text>Choose dates and enrolled or retired groups to review. Group selections are saved for this scope. The archive is reviewed locally, and only the examples you select contribute to the scope’s personality.</Typography.Text>
       <div><label htmlFor="personality-history-groups">Groups to review</label>
-        <StringListInput id="personality-history-groups" mode="multiple" disabled={busy} value={groups} maxCount={20} maxTagCount="responsive"
-          options={state.groups.map(group => ({ value: group.id, label: group.label, reference: group.id }))}
-          onChange={value => { clear(); setGroups(value); }} /></div>
+        <StringListInput id="personality-history-groups" mode="multiple" disabled={busy} value={groups} maxCount={PERSONALITY_HISTORY_GROUP_LIMIT} maxTagCount="responsive"
+          options={state.groups.map(group => ({
+            value: group.id, label: group.retired ? `${group.label} (Retired)` : group.label, reference: group.id
+          }))}
+          onChange={value => { clear(); void change('SAVE_HISTORY_GROUPS', { groupIds: value }); }} /></div>
       <Space wrap>
         <label>From (UTC)<Input type="date" value={from} max={through || today} disabled={busy}
           onChange={event => { clear(); setFrom(event.target.value); }} /></label>
