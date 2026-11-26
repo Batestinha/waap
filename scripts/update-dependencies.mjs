@@ -66,10 +66,11 @@ function main() {
   }
 
   const outdated = parseOutdated(outdatedResult.stdout);
-  const packageNames = Object.keys(outdated);
+  const maintainedTransports = new Set(['@whiskeysockets/baileys', 'whatsapp-web.js']);
+  const packageNames = Object.keys(outdated).filter(name => !maintainedTransports.has(name));
 
   if (packageNames.length === 0) {
-    console.log('All dependencies are current.');
+    console.log('No updates for packages managed by the general npm updater.');
     return;
   }
 

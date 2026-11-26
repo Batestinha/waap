@@ -65,6 +65,9 @@ func TestRealVendorReconstruction(t *testing.T) {
 			if err := json.Unmarshal(original, &metadata); err != nil {
 				t.Fatal(err)
 			}
+			if len(metadata.Patches) == 0 && failure != "missing local file" {
+				t.Skip("this release has no remaining local patches")
+			}
 			for index, patch := range metadata.Patches {
 				data, err := os.ReadFile(filepath.Join(filepath.Dir(metadataFile), filepath.FromSlash(patch.Path)))
 				if err != nil {

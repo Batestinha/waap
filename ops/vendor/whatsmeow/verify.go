@@ -199,7 +199,7 @@ func verify(metadataFile, archive, source string) error {
 	if decoder.Decode(new(any)) != io.EOF {
 		return errors.New("trailing provenance data")
 	}
-	if metadata.SchemaVersion != "topomare.go-vendor.v1" || !safeRelative(metadata.Module) || !safeRelative(metadata.License.Path) || len(metadata.Patches) == 0 {
+	if metadata.SchemaVersion != "topomare.go-vendor.v1" || !safeRelative(metadata.Module) || !safeRelative(metadata.License.Path) || metadata.Patches == nil {
 		return errors.New("invalid vendor provenance")
 	}
 	info, err := os.Lstat(archive)

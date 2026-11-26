@@ -8,7 +8,6 @@
     "npm:@prisma/engines-version": "prerelease",
     "npm:@rolldown/pluginutils": "prerelease",
     "npm:@topomare/contracts": "prerelease",
-    "npm:@whiskeysockets/baileys": "prerelease",
     "npm:gensync": "prerelease",
     "npm:sunflower-antd": "prerelease"
   },
