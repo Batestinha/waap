@@ -367,7 +367,7 @@ export function SchemaValueInput(props: {
   }
   if (
     props.schema.type === 'string'
-    && (props.ui?.templateVariables?.length || props.ui?.templateDialect === 'conditional-presence-v1' || props.ui?.templateDialect === 'conditional-values-v2')
+    && (props.ui?.templateVariables?.length || props.ui?.templateDialect)
   ) {
     return (
       <BuilderTokenTemplateInput

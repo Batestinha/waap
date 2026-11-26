@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Alert, App, Button, Card, Input, Popconfirm, Space, Switch, Typography } from 'antd';
+import { Alert, App, Button, Card, Popconfirm, Space, Switch, Typography } from 'antd';
 import { api, errorMessage, withQueryParams } from '../api/client';
+import { BuilderTokenTemplateInput } from '../components/GuidedBuilder';
 import type { OperatorControlBuilderProps } from './operatorControlBuilderRegistry';
 
 interface EditionPreview {
@@ -59,9 +60,8 @@ function EditionEditor({ endpoint }: { endpoint: string }) {
       {state && <>
         {state.latest && <Typography.Text type="secondary">Latest edition {state.latest.edition} · {state.latest.published_at.slice(0, 10)}</Typography.Text>}
         {state.suggestion && state.suggestion !== body && <Alert type="info" message="Suggested changes" description={<span style={{ whiteSpace: 'pre-wrap' }}>{state.suggestion}</span>} />}
-        <label htmlFor="update-edition-body">Edition text</label>
-        <Input.TextArea id="update-edition-body" value={body} rows={5} maxLength={3000} showCount disabled={busy}
-          onChange={event => setBody(event.target.value)} />
+        <BuilderTokenTemplateInput label="Edition text" value={body} variables={[]} templateDialect="token-substitution-v1"
+          placeholder="Write an update for members" multiline maxLength={3000} disabled={busy} onChange={setBody} />
         <Typography.Text strong>Member preview</Typography.Text>
         <Typography.Paragraph style={{ whiteSpace: 'pre-wrap' }}>{state.previewTemplate.replace('{body}', () => body)}</Typography.Paragraph>
         <Typography.Text>{state.audience} eligible private subscribers</Typography.Text>
