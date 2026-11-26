@@ -85,8 +85,26 @@ function keyFor(kind: 'reference'|'subject', value: string) {
   const bare = fold(value).replace(article, '');
   return 'humour|' + kind + '|' + digest(bare);
 }
+export function isLaughingReply(text: string) {
+  const source = fold(text);
+  if (objection.test(source)) return false;
+  if (praise.test(source) || stylePraise.test(source) || appreciativeStyle.test(source)) return true;
+  if (/^(?:[\s.!…]|😂|🤣|\uFE0F)+$/u.test(source) && /😂|🤣/u.test(source)) return true;
+  return /(?:ha|ah|he|kk|rs|ja|lol|lmao)/u.test(source) && laugh.test(source.replace(/[😂🤣]/gu, '').trim());
+}
+
+function shortPlayfulRemark(text: string, setup?: string) {
+  if (text.length > 110 || text.split(/\s+/u).length > 18 || text.includes('\n')) return false;
+  const remark = fold(text);
+  const earlier = fold(setup ?? '');
+  if (seriousSubject(remark + ' ' + earlier) || objection.test(remark + ' ' + earlier)) return false;
+  if (topicCues.logistics.test(remark) || /\b(?:chego|estou a chegar|ja cheguei|quem (?:vai|vem)|a que horas?|amanha as|i.ll be there|what time|how much|it costs|meet at|vou chegar|confirmo|reserva feita)\b|\b\d{1,2}[:h]\d{2}\b/u.test(remark)) return false;
+  const playful = /[😂🤣😅🙃🤪]|\b(?:ahah|haha|lol|plot twist|so podia|quem diria|que surpresa|as if)\b/u.test(remark);
+  return playful || !!earlier && !topicCues.logistics.test(earlier) && !remark.endsWith('?');
+}
+
 export interface HumourSignal { practice: string; by: 'source'|'speaker'; label?: string }
-export function humourSignals(text: string, target?: string, setup?: string, reaction = false): HumourSignal[] {
+export function humourSignals(text: string, target?: string, setup?: string, reaction = false, sharedLaughter = false): HumourSignal[] {
   const source = fold(text);
   if (!usableMessage(text) || (target !== undefined && !usableMessage(target))) return [];
   const into = new Map<string, HumourSignal>();
@@ -104,10 +122,8 @@ export function humourSignals(text: string, target?: string, setup?: string, rea
     return [...into.values()];
   }
   if (seriousSubject(source) || (target && (seriousSubject(fold(target)) || objection.test(fold(target))))) return [...into.values()];
-  const feedbackEmoji = reaction && laughterEmoji.test(text);
   const explicitPraise = !reaction && (praise.test(source) || stylePraise.test(source) || appreciativeStyle.test(source));
-  const emojiOnly = /^(?:[\s.!…]|😂|🤣|\uFE0F)+$/u.test(source) && /😂|🤣/u.test(source);
-  const laughs = feedbackEmoji || (!reaction && (explicitPraise || emojiOnly || (/(?:ha|ah|he|kk|rs|ja|lol|lmao)/u.test(source) && laugh.test(source.replace(/[😂🤣]/gu,'').trim()))));
+  const laughs = reaction ? laughterEmoji.test(text) : isLaughingReply(text);
   if (!reaction) {
     const ownRef = namedReference(text, false);
     if (ownRef) add(keyFor('reference', ownRef), 'source', ownRef);
@@ -125,8 +141,9 @@ export function humourSignals(text: string, target?: string, setup?: string, rea
     if (/^(?:podia ser pior|nada de especial|acontece|not ideal|a slight setback|could be worse)[.!…\s]*$/u.test(joke)) observed.push('dry');
   }
   const ref = namedReference(target, true);
+  if (!observed.length && !explicitPraise && !jokeFrame.test(joke) && !callbackCue.test(joke) &&
+    !(sharedLaughter && shortPlayfulRemark(target, setup))) return [...into.values()];
   if (ref) add(keyFor('reference', ref), 'speaker', ref);
-  if (!observed.length && !explicitPraise && !jokeFrame.test(joke) && !callbackCue.test(joke)) return [...into.values()];
   for (const style of observed) add('humour|style|' + style, 'speaker');
   add('humour|feedback|' + (reaction ? 'reaction' : 'reply'));
   if (target.trim().split(/\s+/u).length <= 12 && target.length <= 85 && !target.includes('\n')) {
