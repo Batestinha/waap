@@ -34,7 +34,8 @@ describe('scope reply style', () => {
     expect(() => parseAssistantConfig({ replyStyle: { warmth: 'freeform' } })).toThrow();
     const request = assistantSubscriptionRequest({ context: await context(), question: 'Compare', tools: [], history: [] });
     expect(request.system).not.toContain('context.replyStyle');
-    expect(request.schema.properties).not.toHaveProperty('chartJson');
+    expect(request.schema).toHaveProperty('properties');
+    expect(request.schema).not.toHaveProperty('properties.chartJson');
   });
 
   it('serializes style in the existing answer call, preserves tools, and parses an optional chart', async () => {
