@@ -54,7 +54,7 @@ function byAlias(docs: Document[], group: string) {
 }
 export interface HumourObservation { practice: string; member: string; at: Date; label?: string }
 export interface HumourEvent {
-  family: string; sourceId: string; excerpt: string; targetText?: string; reaction: boolean; votes: HumourObservation[];
+  family: string; sourceId: string; excerpt: string; targetText?: string; setupText?: string; reaction: boolean; votes: HumourObservation[];
 }
 
 // Reopening an operator card checks both ends of the exchange with these same archive rules.
@@ -109,6 +109,7 @@ export async function humourEvents(tx: Tx, location: Location, scopeId: string, 
     const setup = target?.reply ? setupFor(target.reply.targetWaMsgId) : undefined;
     const setupText = setup && !setup.fromMe && setup.authorWid && humans.has(setup.authorWid) && setup.at <= target!.at ? setup.text : undefined;
     if (target) event.targetText = target.text;
+    if (setupText) event.setupText = setupText;
     for (const signal of humourSignals(excerpt, target?.text, setupText, !!rx)) {
       if (signal.by === 'speaker' && target?.fromMe && signal.practice.startsWith('humour|reference|')) continue;
       const speakerUse = signal.by === 'speaker' && target && !target.fromMe;

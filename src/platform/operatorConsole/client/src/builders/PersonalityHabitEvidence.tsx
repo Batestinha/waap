@@ -31,6 +31,7 @@ function EvidenceList({ url, renderActions }: { url: string; renderActions: (pag
       {page.entries.map((entry, index) => <li key={index}>
         <div className="personality-evidence-meta"><time dateTime={entry.date}>{dateFormat.format(new Date(entry.date))}</time>
           {entry.group && <span> · {entry.group}</span>}{entry.direction === 'discourages' && <strong> · Contrary feedback</strong>}</div>
+        {entry.setupExcerpt && <><span>Earlier in the exchange</span><blockquote>{entry.setupExcerpt}</blockquote></>}
         {entry.relatedExcerpt && <><span>Message being answered</span><blockquote>{entry.relatedExcerpt}</blockquote></>}
         {entry.relatedExcerpt ? <span>{entry.kind === 'reaction' ? 'Reaction' : 'Reply'}</span>
           : entry.kind !== 'message' && <span>{kinds[entry.kind]}</span>}

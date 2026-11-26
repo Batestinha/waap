@@ -19,6 +19,7 @@ export interface PersonalitySeedExample {
 export interface PersonalityHistoryCursor { groupId: string; timestamp: string; id: string }
 export interface PersonalityEvidenceEntry {
   relatedExcerpt?: string;
+  setupExcerpt?: string;
   date: string;
   direction: 'supports' | 'discourages';
   kind: 'message' | 'sticker' | 'sticker_reply' | 'reaction' | 'record';

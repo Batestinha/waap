@@ -383,6 +383,8 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     const query = { profileId: enabled.expected!.id, practice: 'humour|feedback|reaction', view: 'all' };
     expect(await service.evidence(ctx, query)).toMatchObject({ total: 4, entries: Array.from({ length: 4 }, () =>
       expect.objectContaining({ kind: 'reaction', excerpt: '😂', relatedExcerpt: 'O clássico «pinguim de capacete»!' })) });
+    const timing = await service.evidence(ctx, { ...query, practice: 'humour|timing|callback' });
+    expect(timing.entries[0]).toMatchObject({ setupExcerpt: 'Esqueci-me dos sapatos!', relatedExcerpt: 'O clássico «pinguim de capacete»!' });
     const member = { memberIdentityId: people[0]!.id };
     const pm = await owner.store.replyPresentation(a.scopeId, owner.bot, member, 'Pinguim de capacete?');
     expect(pm?.learnedPersonality?.humour).toMatchObject({ observations: expect.arrayContaining([expect.objectContaining({ kind: 'reference', name: 'pinguim de capacete' })]) });
