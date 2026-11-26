@@ -209,10 +209,16 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     expect((await first.store.groupProfile(origin.a))?.summary).toEqual([]);
   });
 
-  it('previews only eligible scoped evidence, imports selected votes once, and can undo or start fresh', async () => {
+  it('seeds from enrolled and retired scoped groups, imports selected votes once, and can undo or start fresh', async () => {
     const owner = await identity();
     const { a, group } = await owner.group('seed-home'), sibling = await owner.group('seed-neighbor', a.scopeId);
     const other = await owner.group('seed-other'), peer = await identity();
+    const ignored = await owner.group('seed-ignored', a.scopeId), community = await owner.group('seed-community', a.scopeId);
+    await db.groupRegistry.updateMany({ where: { id: { in: [sibling.group, other.group, community.group] } }, data: { enrollmentStatus: 'LEFT' } });
+    await db.groupRegistry.update({ where: { id: ignored.group }, data: { enrollmentStatus: 'IGNORED' } });
+    await db.groupCommunityMetadata.create({ data: {
+      groupId: sibling.group, linkedParentChatId: community.a.groupWid, metadataSource: 'test', metadataKeysJson: []
+    } });
     const ctx = { runtimeBindingId: owner.runtimeBindingId, scopeId: a.scopeId };
     const bot = { botIdentityId: a.botIdentityId, scopeId: a.scopeId };
     const service = new AssistantPersonalityService(db);
@@ -266,10 +272,18 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     const preview = await service.preview(ctx, request);
     expect(preview.examples.map(e => e.kind).sort()).toEqual(['reaction','term','term','unverified']);
     expect(preview.examples.every(e => !e.alreadyCounted)).toBe(true);
-    expect((await service.state(ctx)).mode).toBe('OFF');
-    for (const groupIds of [['member@c.us'], [other.a.groupWid]]) {
+    expect(await service.state(ctx)).toMatchObject({ mode: 'OFF', historyGroupIds: [a.groupWid], groups: [
+      { id: a.groupWid, retired: false }, { id: sibling.a.groupWid, retired: true }
+    ] });
+    const saveGroups = { ...bot, expected: null, mode: 'SAVE_HISTORY_GROUPS', groupIds: filter.groupIds };
+    for (const groupIds of [['member@c.us'], [other.a.groupWid], [ignored.a.groupWid], [community.a.groupWid]]) {
       await expect(service.preview(ctx, { ...request, filter: { ...filter, groupIds } })).rejects.toMatchObject({ statusCode: 409 });
+      await expect(service.update(ctx, { ...saveGroups, groupIds }, actor)).rejects.toMatchObject({ statusCode: 409 });
     }
+    await service.update(ctx, saveGroups, actor);
+    expect(await new AssistantPersonalityService(db).state(ctx)).toMatchObject({
+      mode: 'OFF', expected: null, imports: [], historyGroupIds: filter.groupIds
+    });
     const select = (kind: string) => preview.examples.filter(e => e.kind === kind).map(e => e.id);
     const apply = { ...request, mode: 'IMPORT', confirm: true, selected: [...select('term'), ...select('reaction')] };
     await expect(service.update(ctx, { ...apply, selected: ['a'.repeat(64)] }, actor)).rejects.toMatchObject({ statusCode: 409 });
@@ -280,7 +294,8 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     expect((await service.preview(ctx, current)).examples.filter(e => e.alreadyCounted)).toHaveLength(3);
     expect((await service.update(ctx, { ...apply, expected: seeded.expected }, actor)).imports).toEqual(seeded.imports);
     const active = await service.update(ctx, { ...bot, expected: seeded.expected, mode: 'ACTIVE' }, actor);
-    expect((await reply(owner.store, sibling.a, 'A regular walk today.', two.identityId)).text).toContain('Dawn Loop');
+    expect((await reply(owner.store, a, 'A regular walk today.', one.identityId)).text).toContain('Dawn Loop');
+    expect(await owner.store.groupProfile(sibling.a)).toBeUndefined();
     const room = (await owner.store.groupProfile(a))!;
     const event = { id: 'withdrawal', chatId: a.groupWid, body: '', authorWid: first, senderWid: first,
       fromMe: false, timestamp: new Date(), context: 'group' as const, hasMedia: false, type: 'reaction', links: [], mentions: [],
@@ -302,7 +317,7 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     await db.pluginInstance.create({ data: { pluginId: 'official.nl-assistant', scopeId: a.scopeId, enabled: true, configJson: { replyStyle: { tone: 'professional' } } } });
     await expect(service.update(ctx, { ...bot, expected: active.expected, mode: 'START_FRESH' }, actor)).rejects.toThrow();
     const reset = await service.update(ctx, { ...bot, expected: active.expected, mode: 'START_FRESH', confirm: true }, actor);
-    expect(reset).toMatchObject({ mode: 'ACTIVE', practices: [], imports: [] });
+    expect(reset).toMatchObject({ mode: 'ACTIVE', practices: [], imports: [], historyGroupIds: filter.groupIds });
     expect(reset.expected!.id).not.toBe(room.id);
     expect(await owner.store.replyStyle(a.scopeId, owner.bot, { groupWid: a.groupWid })).toEqual({ tone: 'professional' });
     await expect(service.update(ctx, { ...apply, expected: active.expected }, actor)).rejects.toMatchObject({ statusCode: 409 });

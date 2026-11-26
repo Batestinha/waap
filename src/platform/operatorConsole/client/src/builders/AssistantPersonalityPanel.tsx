@@ -48,10 +48,10 @@ function ScopePersonality({ endpoint, title, modes }: { endpoint: string; title:
         ...extra
       } });
       setState(updated);
-      if (mode !== 'IMPORT') setHistoryVersion(value => value + 1);
+      if (mode !== 'IMPORT' && mode !== 'SAVE_HISTORY_GROUPS') setHistoryVersion(value => value + 1);
       const notices: Record<string, string> = {
         FORGET: 'Learning cleared and turned off', START_FRESH: 'Started learning with an empty history',
-        IMPORT: 'Historical evidence imported', UNDO_IMPORT: 'History import undone'
+        IMPORT: 'Historical evidence imported', UNDO_IMPORT: 'History import undone', SAVE_HISTORY_GROUPS: 'History groups saved'
       };
       setNotice(`${notices[mode] ?? 'Learning mode saved'} for ${updated.scope.name}.`);
       return true;
@@ -84,7 +84,7 @@ function ScopePersonality({ endpoint, title, modes }: { endpoint: string; title:
                 <Tag>{practice.established ? 'Established' : 'Candidate'}</Tag></Space>
               <Typography.Text type="secondary">{practice.people} supporting members · {practice.days} supporting days · score {practice.score}</Typography.Text>
             </Space></List.Item>} /> : <Typography.Text type="secondary">No learned habits yet.</Typography.Text>}
-          <PersonalityHistoryControls key={`${refresh}:${historyVersion}`}
+          <PersonalityHistoryControls key={`${endpoint}:${refresh}:${historyVersion}`}
             state={state} endpoint={endpoint} disabled={loading || saving || Boolean(error)} change={change} />
           <Space wrap>
           <Popconfirm title={`Start fresh in ${state.scope.name}?`}
