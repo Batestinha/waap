@@ -1,5 +1,6 @@
-import type { PracticeSummary } from './personality';
+import { isMove, learnedProfile, type PracticeSummary } from './personality';
 import type { AssistantReplyStyle } from './replyStyle';
+import { conversationExpressions, groupExpression } from './personalityExpressions';
 
 export const personalityHistoryGroupLimit = 120;
 
@@ -23,21 +24,54 @@ export function conversationStickerPractice(quoted: boolean): string {
   return quoted ? stickerReplies : standaloneStickers;
 }
 
-export function conversationPractices(text: string): string[] {
+const briefReply = 'conversation|brief_replies';
+export function isNewVoicePractice(practice: string): boolean {
+  return practice.startsWith('expression|') || practice === briefReply;
+}
+export function conversationPractices(text: string, quoted = false): string[] {
   const prose = text.trim().normalize('NFKC');
-  if (prose.length < 3 || /^[!/>]/u.test(prose) || !/\p{L}/u.test(prose)) return [];
-  return signals.filter(signal => signal.cue.test(prose)).map(signal => signal.practice);
+  if (/^[!/>]/u.test(prose) || !/\p{L}/u.test(prose)) return [];
+  const brief = quoted && prose.length <= 60 && !prose.includes('\n') && prose.split(/\s+/u).length <= 6;
+  return [...signals.filter(signal => prose.length >= 3 && signal.cue.test(prose)).map(signal => signal.practice),
+    ...conversationExpressions(prose), ...(brief ? [briefReply] : [])];
 }
 
 export function conversationPracticeLabel(practice: string): string | undefined {
+  const expression = groupExpression(practice);
+  if (expression) return `“${expression.wording}” · ${expression.use}`;
+  if (practice === briefReply) return 'Brief replies to other messages';
   if (practice === stickerReplies) return 'Stickers used as replies';
   if (practice === standaloneStickers) return 'Stickers used on their own';
   return signals.find(signal => signal.practice === practice)?.label;
 }
 
+export function conversationCueOffset(practice: string, text: string): number {
+  const rule = signals.find(signal => signal.practice === practice);
+  if (rule) return Math.max(0, text.search(rule.cue));
+  const expression = groupExpression(practice);
+  return expression ? Math.max(0, text.toLowerCase().indexOf(expression.wording)) : 0;
+}
+
 export function conversationPracticeEstablished(practice: PracticeSummary): boolean {
   return practice.people >= 3 && practice.days >= 3 && practice.span >= 2 && practice.score >= 8;
 }
+
+export function learnedScopeVoice(scopeName: string, summary: PracticeSummary[]) {
+  const feedback = learnedProfile(summary);
+  const recurring = summary.filter(conversationPracticeEstablished);
+  const expressions = recurring.flatMap(p => {
+    const expression = groupExpression(p.practice);
+    return expression ? [{ ...expression, members: p.people, days: p.days }] : [];
+  });
+  const habits = summary.flatMap(p => {
+    const label = p.practice.startsWith('conversation|') && recurring.includes(p) ? conversationPracticeLabel(p.practice)
+      : isMove(p.practice) && feedback.moves.includes(p.practice) ? p.practice : undefined;
+    return label ? [{ habit: label, members: p.people, days: p.days }] : [];
+  });
+  return { scopeName: scopeName.slice(0, 120), habits, vocabulary: feedback.terms,
+    expressions: expressions.filter((item, index) => expressions.slice(0, index).filter(other => other.use === item.use).length < 2) };
+}
+export type LearnedScopeVoice = ReturnType<typeof learnedScopeVoice>;
 
 export function learnedConversationStyle(summary: PracticeSummary[]): AssistantReplyStyle | undefined {
   const established = new Set(summary.filter(conversationPracticeEstablished).map(item => item.practice));

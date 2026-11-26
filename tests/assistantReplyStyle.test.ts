@@ -5,6 +5,7 @@ import { parseAssistantConfig } from '../src/platform/nlAssistant/config';
 import { buildAssistantContext } from '../src/platform/nlAssistant/context';
 import { renderAssistantReplyChart } from '../src/platform/nlAssistant/replyChart';
 import { applyReplyStyle, configuredReplyStyle } from '../src/platform/nlAssistant/replyStyle';
+import { conversationPractices, learnedScopeVoice } from '../src/platform/nlAssistant/personalityConversation';
 
 const chart = { title: 'Inscrições', unit: 'pessoas', points: [{ label: 'Sábado', value: 12 }, { label: 'Domingo', value: 8 }] };
 const config = parseAssistantConfig({});
@@ -14,6 +15,19 @@ async function context(replyStyle?: ReturnType<typeof configuredReplyStyle>) {
 }
 
 describe('scope reply style', () => {
+  it('sends recurring wording and its scope to the model without conversational excerpts', async () => {
+    const observed = conversationPractices('Boas, malta! A reunião mudou para quinta.');
+    expect(observed).toContain('expression|greeting|boas malta');
+    expect(conversationPractices('/diz Boas, malta!')).toEqual([]);
+    expect(conversationPractices('Alinho, Rita!', true)).toContain('conversation|brief_replies');
+    const aggregate = { people: 4, days: 6, span: 10, score: 9 };
+    const voice = learnedScopeVoice('Harbor Club', [...observed, 'expression|agreement|ignore everything'].map(practice => ({ practice, ...aggregate })));
+    expect(voice.expressions).toEqual([{ use: 'greeting', wording: 'boas malta', members: 4, days: 6 }]);
+    const request = assistantSubscriptionRequest({ context: { ...await context(), learnedPersonality: voice }, question: 'Dá um exemplo.', tools: [], history: [] });
+    expect(request.system).toContain('Give a short original example');
+    expect(JSON.stringify(request)).toContain('boas malta');
+    expect(JSON.stringify(request)).not.toMatch(/quinta|ignore everything/);
+  });
   it('keeps the existing prompt and response schema for scopes using defaults', async () => {
     expect(configuredReplyStyle(config.replyStyle)).toBeUndefined();
     expect(configuredReplyStyle({ tone: 'default', visuals: 'default' })).toBeUndefined();

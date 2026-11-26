@@ -1006,6 +1006,8 @@ model AssistantScopeEvidence {
   occurredAt DateTime
   seedBatchId String?
   seededAt    DateTime?
+  sourceChatId String?
+  sourceMessageId String?
   profile    AssistantScopePersonality @relation(fields: [profileId], references: [id], onDelete: Cascade)
 
   @@id([profileId, sourceKey])

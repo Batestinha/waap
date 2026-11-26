@@ -5,7 +5,7 @@ import type { PluginEphemeralStore } from '../pluginRuntime/runtime/pluginEpheme
 import type { PluginJobInput } from '../../../packages/plugin-sdk/src/jobs';
 import type { NormalizedMessage } from '../transport/transportTypes';
 import { configuredReplyStyle, type AssistantReplyAudience } from './replyStyle';
-import { learnedConversationStyle } from './personalityConversation';
+import { learnedConversationStyle, learnedScopeVoice } from './personalityConversation';
 import { parseSerializedWhatsAppMessageId } from '../transport/messageIds';
 import { personalityReflectionJob,
   type LearningMode, type PersonalityAddress, type ScopePersonality, type PersonalityTicket,
@@ -14,7 +14,7 @@ import { personalityReflectionJob,
 const exchangeTtl = 30 * 60;
 const tokenSchema = z.object({ id: z.string().min(1), generation: z.number().int().positive(), key: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
 type Token = z.infer<typeof tokenSchema>;
-interface PendingFeedback extends ReflectionInput { groupWid: string; sourceKey: string; memberKey: string; occurredAt: number; removed: boolean }
+interface PendingFeedback extends ReflectionInput { groupWid: string; sourceMessageId?: string; sourceKey: string; memberKey: string; occurredAt: number; removed: boolean }
 type Signal = { practice: string; weight: number };
 function digest(...parts: string[]): string { return createHash('sha256').update(JSON.stringify(parts)).digest('hex'); }
 export function personalityStanza(id: string, chat: string): string | undefined {
@@ -85,22 +85,26 @@ export class AssistantPersonalityStore {
     };
   }
   async replyStyle(scopeId: string, botIdentityId: string | undefined, audience: AssistantReplyAudience) {
+    return (await this.replyPresentation(scopeId, botIdentityId, audience))?.replyStyle;
+  }
+  async replyPresentation(scopeId: string, botIdentityId: string | undefined, audience: AssistantReplyAudience) {
     if (!botIdentityId || botIdentityId !== this.ownIdentity()) return;
     // Read the same direct scope values shown by the console. Per-member overrides
     // and parent scopes cannot silently change this bot's presentation here.
-    const [profile, row] = await Promise.all([
-      this.readProfile({ scopeId, botIdentityId }, this.audienceGroup(audience)),
-      this.db.pluginInstance.findFirst({
-        where: { scopeId, pluginId: 'official.nl-assistant', scope: {
-          whatsAppAccountId: this.account, account: { identityId: botIdentityId },
-          groups: { some: { group: { ...this.audienceGroup(audience), runtimeBindingId: this.binding, enrollmentStatus: 'ENROLLED' } } }
-        } }, select: { configJson: true }
-      })
-    ]);
-    const config = row?.configJson;
+    const scope = await this.db.scope.findFirst({
+      where: { id: scopeId, whatsAppAccountId: this.account, account: { identityId: botIdentityId },
+        groups: { some: { group: { ...this.audienceGroup(audience), runtimeBindingId: this.binding, enrollmentStatus: 'ENROLLED' } } } },
+      select: { name: true, assistantPersonalities: { where: { botIdentityId, mode: 'ACTIVE' }, select: { summary: true } },
+        pluginInstances: { where: { pluginId: 'official.nl-assistant' }, select: { configJson: true } } }
+    });
+    if (!scope) return;
+    const config = scope.pluginInstances[0]?.configJson;
     const explicit = config && typeof config === 'object' && !Array.isArray(config) ? configuredReplyStyle(config.replyStyle) : undefined;
-    const observed = profile?.mode === 'ACTIVE' ? learnedConversationStyle(profile.summary) : undefined;
-    return observed ? { ...observed, ...explicit } : explicit;
+    const profile = scope.assistantPersonalities[0];
+    const summary = profile && practiceSummary(profile.summary);
+    const observed = summary && learnedConversationStyle(summary);
+    return { replyStyle: observed ? { ...observed, ...explicit } : explicit,
+      learnedPersonality: summary && learnedScopeVoice(scope.name, summary) };
   }
   private async readProfile(key: PersonalityKey, group: Prisma.GroupRegistryWhereInput): Promise<ScopePersonality | undefined> {
     if (key.botIdentityId !== this.ownIdentity()) return;
@@ -137,7 +141,7 @@ export class AssistantPersonalityStore {
     if (!delivered) {
       // Imported replies can predate Redis receipts. A replacement can only change the same human's existing vote.
       if (reaction && parseSerializedWhatsAppMessageId(target)?.fromMe !== false) {
-        await this.updateImportedReaction(a, actorId, targetKey, reaction.emoji, reaction.removed, reaction.senderTimestamp ?? message.timestamp);
+        await this.updateImportedReaction(a, actorId, targetKey, reaction.emoji, reaction.removed, reaction.senderTimestamp ?? message.timestamp, message.id);
       }
       return;
     }
@@ -156,12 +160,12 @@ export class AssistantPersonalityStore {
       if (!reaction) return;
       removed = true;
     }
-    const pending: PendingFeedback = { groupWid: a.groupWid, reply: delivered.text, feedback, reaction: !!reaction, memberKey, sourceKey, occurredAt, removed };
+    const pending: PendingFeedback = { groupWid: a.groupWid, sourceMessageId: message.id, reply: delivered.text, feedback, reaction: !!reaction, memberKey, sourceKey, occurredAt, removed };
     await this.ephemeral.set(feedbackKey(token), pending, exchangeTtl);
     await enqueue({ jobName: personalityReflectionJob, executionClass: 'maintenance', scopeId: a.scopeId, groupWid: a.groupWid,
       payload: token, dedupeKey: 'personality:' + token.key });
   }
-  private async updateImportedReaction(a: PersonalityAddress, actorId: string, target: string, emoji: string, withdrawn: boolean, at: Date) {
+  private async updateImportedReaction(a: PersonalityAddress, actorId: string, target: string, emoji: string, withdrawn: boolean, at: Date, sourceMessageId: string) {
     const room = await this.groupProfile(a);
     if (!room || room.mode === 'PAUSED') return;
     const { sourceKey } = personalityEvidenceKeys(room.id, a.groupWid, actorId, true, target);
@@ -176,7 +180,8 @@ export class AssistantPersonalityStore {
       if (!locked || a.botIdentityId !== this.ownIdentity() || !await tx.scopeGroup.findFirst({ where: this.link(a), select: { id: true } })) return;
       const vote = await tx.assistantScopeEvidence.findUnique({ where });
       if (!vote?.seededAt || !vote.practice || !newerFeedback(change, vote)) return;
-      await tx.assistantScopeEvidence.update({ where, data: { weight: removed ? 0 : emoji === '👎' ? -1 : 1, seedBatchId: null, occurredAt: at } });
+      await tx.assistantScopeEvidence.update({ where, data: { weight: removed ? 0 : emoji === '👎' ? -1 : 1, seedBatchId: null, occurredAt: at,
+        sourceChatId: a.groupWid, sourceMessageId } });
       await refreshPersonalitySummary(tx, room.id, practiceSummary(locked.summary), [vote.practice]);
     });
   }
@@ -201,7 +206,8 @@ export class AssistantPersonalityStore {
         if (!await tx.scopeGroup.findFirst({ where: this.link(a), select: { id: true } })) return;
         const previous = await tx.assistantScopeEvidence.findUnique({ where });
         if (!newerFeedback(feedback, previous)) return;
-        const vote = { memberKey: feedback.memberKey, practice: signal?.practice.toLowerCase() ?? (previous?.seededAt ? previous.practice : ''), weight: signal?.weight ?? 0, occurredAt: new Date(feedback.occurredAt) };
+        const vote = { memberKey: feedback.memberKey, practice: signal?.practice.toLowerCase() ?? (previous?.seededAt ? previous.practice : ''), weight: signal?.weight ?? 0, occurredAt: new Date(feedback.occurredAt),
+          sourceChatId: feedback.groupWid, sourceMessageId: feedback.sourceMessageId ?? null };
         await tx.assistantScopeEvidence.upsert({ where, create: { ...where.profileId_sourceKey, ...vote }, update: { ...vote, seedBatchId: null } });
         const affected = [...new Set([previous?.practice, vote.practice].filter((p): p is string => !!p))];
         if (affected.length) {

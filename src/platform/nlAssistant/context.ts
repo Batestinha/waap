@@ -14,6 +14,7 @@ import type {
 } from '../pluginRuntime/runtime/pluginRuntimeContext';
 import type { AssistantConfig } from './config';
 import type { AssistantReplyStyle } from './replyStyle';
+import type { LearnedScopeVoice } from './personalityConversation';
 import type { AssistantToolDescriptor } from './tools';
 import type { AssistantHelpModelContext } from './helpTools';
 
@@ -53,6 +54,7 @@ export interface AssistantContext {
     invocationPolicy: AssistantInvocationPolicy;
   };
   replyStyle?: AssistantReplyStyle | undefined;
+  learnedPersonality?: LearnedScopeVoice | undefined;
   message?: AssistantMessageSummary | undefined;
   conversation?: AssistantConversationContext | undefined;
   ambientConversation?: AssistantAmbientConversationContext | undefined;
@@ -186,6 +188,7 @@ export async function buildAssistantContext(input: {
   actorWid: string;
   assistantConfig: AssistantConfig;
   replyStyle?: AssistantReplyStyle | undefined;
+  learnedPersonality?: LearnedScopeVoice | undefined;
   permission: PluginPermissionExplanation;
   catalog?: PluginRuntimeCatalog | undefined;
   botCapabilities?: PluginGroupCapabilities | undefined;
@@ -228,6 +231,7 @@ export async function buildAssistantContext(input: {
       invocationPolicy: assistantInvocationPolicy(input.assistantConfig)
     },
     ...(input.replyStyle ? { replyStyle: input.replyStyle } : {}),
+    ...(input.learnedPersonality ? { learnedPersonality: input.learnedPersonality } : {}),
     ...(input.message ? {
       message: summarizeMessage(
         input.message,

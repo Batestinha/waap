@@ -483,9 +483,9 @@ async function toolContextFromPending(
     ? context.i18n.translator(responseLocale.locale, responseLocale.languagePackScopes)
     : undefined;
   const audience = config.enabled && permission.allowed && assistantReplyAudience({ ...pending, context: pending.message.context });
-  const replyStyle = audience && await context.assistantPersonality?.replyStyle(pending.scopeId, pending.botIdentityId, audience);
+  const presentation = audience ? await context.assistantPersonality?.replyPresentation(pending.scopeId, pending.botIdentityId, audience) : undefined;
   const assistantContext = await buildAssistantContext({
-    replyStyle: replyStyle || undefined,
+    ...presentation,
     plane: pending.plane,
     scopeId: pending.scopeId,
     ...(pending.groupId ? { groupId: pending.groupId } : {}),
