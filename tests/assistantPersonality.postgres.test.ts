@@ -396,6 +396,24 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     expect((await service.evidence(ctx, query)).total).toBe(3);
     await db.sensitiveMessageSuppression.create({ data: { runtimeBindingId, providerMessageId: lastJoke, purpose: 'test' } });
     expect((await service.evidence(ctx, query)).entries.filter(e => e.kind === 'record')).toHaveLength(1);
+
+    const setup = await message(a.groupWid, 6, 1, 'Esqueci-me dos sapatos!');
+    const unmarked = await message(a.groupWid, 6.01, 0, 'Férias para o plano.', setup.waMsgId);
+    const addLaugh = (actor: number) => db.waMessage.create({ data: { waMsgId: randomUUID(), chatId: a.groupWid, runtimeBindingId,
+      messageType: 'reaction', timestamp: new Date(+unmarked.timestamp + 1000), processedAt: new Date(), archiveDisposition: 'semantic_system',
+      reaction: { create: { runtimeBindingId, reactorWid: people[actor]!.wid, targetWaMsgId: unmarked.waMsgId, emoji: '🤣', reactedAt: new Date(+unmarked.timestamp + 1000) } } } });
+    await addLaugh(1);
+    await message(a.groupWid, 6.03, 1, 'Ahahah!', unmarked.waMsgId);
+    for (let i = 0; i < 6 && await learner.advance(); i++) {}
+    expect((await service.evidence(ctx, query)).total).toBe(3);
+    const extra = await addLaugh(2);
+    for (let i = 0; i < 6 && await learner.advance(); i++) {}
+    const supported = await service.evidence(ctx, query);
+    expect(supported.total).toBe(5);
+    expect(supported.entries.filter(e => e.sharedLaughter && e.relatedExcerpt === 'Férias para o plano.')).toHaveLength(2);
+    await db.waMessage.update({ where: { id: extra.id }, data: { processedAt: new Date(), reaction: { update: { removed: true } } } });
+    for (let i = 0; i < 6 && await learner.advance(); i++) {}
+    expect((await service.evidence(ctx, query)).total).toBe(3);
   });
 
   it('learns conversational style automatically across members and archived retired groups', async () => {
