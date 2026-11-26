@@ -68,7 +68,7 @@ async function humanAuthors(tx: Prisma.TransactionClient, wids: string[]) {
 }
 
 async function groupVotes(tx: Prisma.TransactionClient, binding: string, scope: ConsolePersonalityState,
-  group: ConsolePersonalityState['groups'][number], since: Date, until: Date, now: Date, limit: number, maxVotes: number, suppressed: Set<string>, before?: PersonalityHistoryCursor) {
+  group: ConsolePersonalityState['groups'][number], since: Date, until: Date, now: Date, limit: number, maxVotes: number, before?: PersonalityHistoryCursor) {
   const location = { runtimeBindingId: binding, chatId: group.id };
   const interval = { gte: since, lt: until };
   const page = await tx.waMessage.findMany({ where: { ...location, timestamp: interval, ...(before ? { OR: [
@@ -79,7 +79,7 @@ async function groupVotes(tx: Prisma.TransactionClient, binding: string, scope: 
       reply: { select: { targetWaMsgId: true } }, reaction: { select: { targetWaMsgId: true, reactorWid: true, emoji: true, removed: true, reactedAt: true } } }
   });
   const sample = page.slice(0, limit);
-  const sources = sample.filter(row => !row.fromMe && !isSuppressedArchiveMessageId(row.waMsgId, suppressed));
+  const sources = sample.filter(row => !row.fromMe);
   const ids = new Set<string>();
   for (const row of sources) {
     const target = row.reaction?.targetWaMsgId ?? row.reply?.targetWaMsgId;
@@ -89,23 +89,28 @@ async function groupVotes(tx: Prisma.TransactionClient, binding: string, scope: 
   for (const row of sample) {
     if (row.fromMe && outgoingAliases(row.waMsgId, group.id).some(alias => ids.has(alias))) ids.add(row.waMsgId);
   }
-  const visible = await tx.waMessageSearchDocument.findMany({
+  const documents = await tx.waMessageSearchDocument.findMany({
     where: { ...location, timestamp: interval, chat: { context: 'GROUP' }, redactedAt: null,
       OR: [{ expiresAt: null }, { expiresAt: { gt: now } }], bodyLength: { gt: 0, lte: 4096 }, messageType: { in: textTypes },
       message: { ...location, waMsgId: { in: [...ids] }, archiveDisposition: 'user_content',
         objectStateEvents: { none: { eventKind: 'MESSAGE_EDIT' } } } },
-    select: { bodyText: true, fromMe: true, message: { select: { waMsgId: true, fromMe: true, reply: { select: { targetWaMsgId: true } } } } }
+    select: { id: true, fromMe: true, message: { select: { waMsgId: true, fromMe: true, reply: { select: { targetWaMsgId: true } } } } }
   });
+  const references = [...ids, ...documents.flatMap(doc => doc.message.reply?.targetWaMsgId ?? [])];
+  const suppressed = await new SensitiveMessageSuppressionService(tx, binding).suppressedProviderIds(references);
+  const visible = documents.filter(doc => !isSuppressedArchiveMessageId(doc.message.waMsgId, suppressed) &&
+    !(doc.message.reply && isSuppressedArchiveMessageId(doc.message.reply.targetWaMsgId, suppressed)));
+  const bodies = await tx.waMessageSearchDocument.findMany({ where: { ...location, id: { in: visible.map(doc => doc.id) } },
+    select: { id: true, bodyText: true } });
+  const contents = new Map(bodies.map(row => [row.id, row.bodyText]));
   const texts = new Map<string, string>();
   const outgoing = new Map<string, string>();
   for (const doc of visible) {
-    const id = doc.message.waMsgId;
-    if (isSuppressedArchiveMessageId(id, suppressed) ||
-      (doc.message.reply && isSuppressedArchiveMessageId(doc.message.reply.targetWaMsgId, suppressed))) continue;
-    if (/^\s*[!/]/u.test(doc.bodyText)) continue;
+    const id = doc.message.waMsgId, text = contents.get(doc.id);
+    if (!text || /^\s*[!/]/u.test(text)) continue;
     if (doc.fromMe && doc.message.fromMe) {
-      for (const alias of outgoingAliases(id, group.id)) outgoing.set(alias, doc.bodyText);
-    } else if (!doc.fromMe && !doc.message.fromMe) texts.set(id, doc.bodyText);
+      for (const alias of outgoingAliases(id, group.id)) outgoing.set(alias, text);
+    } else if (!doc.fromMe && !doc.message.fromMe) texts.set(id, text);
   }
   const receipts = await tx.assistantThreadMessage.findMany({
     where: { ...location, scopeId: scope.scope.id, role: 'assistant', fromMe: true, expiresAt: { gt: now },
@@ -120,7 +125,7 @@ async function groupVotes(tx: Prisma.TransactionClient, binding: string, scope: 
   for (const row of sources) {
     const reaction = row.reaction;
     const actor = actors.get(reaction?.reactorWid ?? row.authorWid ?? '');
-    if (!actor) continue;
+    if (!actor || isSuppressedArchiveMessageId(row.waMsgId, suppressed)) continue;
     const target = reaction?.targetWaMsgId ?? row.reply?.targetWaMsgId;
     const aliases = target ? outgoingAliases(target, group.id) : [];
     const reply = aliases.map(id => outgoing.get(id)).find(Boolean) ?? '';
@@ -158,7 +163,6 @@ export async function historyPreview(tx: Prisma.TransactionClient, binding: stri
   const groups = filter.groupIds.map(id => state.groups.find(group => group.id === id));
   if (groups.some(group => !group)) throw Object.assign(new Error('Choose groups currently enrolled in this scope.'), { statusCode: 409 });
   const now = new Date(), since = new Date(filter.from), until = new Date(Date.parse(filter.through) + day);
-  const suppressed = await new SensitiveMessageSuppressionService(tx, binding).suppressedProviderIds();
   const limit = Math.min(600, Math.floor(2400 / groups.length));
   const maxVotes = Math.floor(exampleLimit / groups.length);
   const preview: PersonalitySeedPreview = { examples: [], scanned: 0, next: [] };
@@ -167,7 +171,7 @@ export async function historyPreview(tx: Prisma.TransactionClient, binding: stri
     if (!group) continue;
     const before = filter.cursor?.find(c => c.groupId === group.id);
     if (filter.cursor && !before) continue;
-    const result = await groupVotes(tx, binding, state, group, since, until, now, limit, maxVotes, suppressed, before);
+    const result = await groupVotes(tx, binding, state, group, since, until, now, limit, maxVotes, before);
     preview.scanned += result.scanned;
     if (result.next) preview.next.push(result.next);
     all.push(...result.votes);
