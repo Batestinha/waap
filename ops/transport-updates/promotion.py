@@ -14,7 +14,8 @@ def promote(source, request):
     rev = request["revision"]
     release = "wabp-transport-" + rev[:12]
     folder = "/var/lib/topomare/release-candidate/" + release
-    args = "sudo -n env PYTHONDONTWRITEBYTECODE=1 timeout 720 python3 - " + shlex.quote(json.dumps(request))
+    seconds = 5000 if request.get("kind") == "web-compatibility" or request.get("compatibilityCanary") else 720
+    args = f"sudo -n env PYTHONDONTWRITEBYTECODE=1 timeout {seconds} python3 - " + shlex.quote(json.dumps(request))
     # The canonical fleet activation command also rewrites links for unrelated
     # apps. This installation runs per-app WABP releases. Sign the image inventory
     # and use WABP's scoped manifest/lifecycle entry points for the actual roll.

@@ -125,3 +125,34 @@ fixture group name under Accounts → WhatsApp Web → session information for
 each test account that should run this journey. A designated account without
 a configured group raises a setup incident. Keep at least one shared image
 in the fixture so each run exercises the inline gallery.
+
+The console checks the published Web build hourly. It reruns live journeys and
+all eleven offline suites daily, and on image or Web build changes. Offline
+checks cover installed Baileys and whatsapp-web.js patches, the compiled
+whatsmeow daemon and vendored package tests, the platform adapters and private
+probe fixtures, and Chromium viewer interactions. Live probe checks report
+capability availability. The group journey only opens, scrolls and closes.
+
+On the operator machine, `wabp-compatibility-repairs.timer` checks the latest
+monitor result every fifteen minutes. It responds to confirmed suite, layout
+and probe failures. A busy or unlinked account or an unavailable monitor
+raises a setup incident. Use `ops/transport-updates/repairs.py --check` to
+inspect its decision and `~/.local/state/wabp-transport-updates/compatibility.json`
+for its last run. Install both repair and upstream timers with
+`ops/transport-updates/install.sh`.
+
+For a new source fix, push one commit based on current main to
+`compatibility-repair/<component>` in the WABP repository. The component is
+`web-viewer`, `private-probes`, `transport-adapters`, `baileys`,
+`whatsapp-web-js` or `whatsmeow`. This branch designates the source fix
+for unattended qualification. The controller enforces its component's source
+paths and keeps the regression suite independent. It can also restore the last
+passing first-party implementation on the same Web builds when a single
+component change introduced the regression, or replay the maintained patches
+on a qualified upstream release. A novel incompatible change with no eligible
+repair stays visible as an incident.
+
+Promotion uses both pinned images and the normal release controller. The
+production monitor must return a fresh result for the new image, including
+the real fixture journey and the offline suites. The controller checks for
+new incidents and rolls back a candidate that fails verification.

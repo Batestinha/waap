@@ -185,6 +185,57 @@ def await_live(*args):
             time.sleep(5)
 
 
+def compatibility_snapshot():
+    # Only project build identifiers, fixture presence and incident keys from the monitor.
+    query = """SELECT jsonb_build_object('image', v->'consoleImage', 'at', v->'checkedAt',
+      'build', v->'published', 'tested', v->'testedBuilds', 'offlineAt', v->'suitesCheckedAt',
+      'issues', ARRAY(SELECT jsonb_object_keys(v->'issues')),
+      'accounts', (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', a->'sessionId',
+        'fixture', COALESCE(length(a->>'groupName')>0, false), 'viewport', a->'viewportBuild',
+        'probes', a->'probesBuild', 'issues', ARRAY(SELECT jsonb_object_keys(a->'issues')))), '[]'::jsonb)
+        FROM jsonb_array_elements(v->'accounts') a))
+      FROM (SELECT "valueJson" AS v FROM "BotSetting" WHERE key='whatsappWeb.compatibility.report.v1') report;"""
+    row = output(["docker", "exec", "-i", "whatsapp-bot-platform-postgres-1", "sh", "-c",
+                  'exec psql -X -qAt -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" '
+                  '-d "${POSTGRES_DB:-${POSTGRES_USER:-postgres}}"'], input=query, timeout=12)
+    return json.loads(row) if row else {}
+
+
+def qualify_monitor(before, after):
+    """Accept a fresh run only if it exercised the established accounts and resolved test failures."""
+    check(after.get("build") in (after.get("tested") or []) and after.get("offlineAt"),
+          "candidate has no passing offline result for the published Web build")
+    check(not after["issues"], "candidate compatibility suites or monitor setup failed")
+    accounts = {a["id"]: a for a in after["accounts"]}
+    check(accounts and set(accounts) == {a["id"] for a in before["accounts"]},
+          "compatibility account selection changed during qualification")
+    check(any(a["fixture"] for a in accounts.values()), "no live group fixture was exercised")
+    for previous in before["accounts"]:
+        account = accounts[previous["id"]]
+        issues = set(account["issues"])
+        check(not issues - set(previous["issues"]), "new live compatibility incident on candidate")
+        check(not any(i == "viewport" or i.startswith("probe:") for i in issues),
+              "live regression persists on candidate")
+        if previous["fixture"] or account["fixture"]:
+            check(account["fixture"] and account["viewport"] and "viewportSession" not in issues,
+                  "fixture group journey could not run on candidate")
+        if any(i.startswith("probe:") for i in previous["issues"]):
+            check(account["probes"] and "probeSession" not in issues, "probe repair could not be verified")
+
+
+def await_monitor(before, image, started):
+    deadline = time.monotonic() + 65 * 60
+    while time.monotonic() < deadline:
+        report = compatibility_snapshot()
+        if (report.get("image") == image and report.get("at", 0) >= started and
+                (report.get("offlineAt") or 0) >= started):
+            qualify_monitor(before, report)
+            return {"checkedAt": report["at"], "webBuild": report["build"],
+                    "fixtureAccounts": sum(bool(a["fixture"]) for a in report["accounts"])}
+        time.sleep(20)
+    raise RuntimeError("candidate compatibility monitor did not return a fresh report")
+
+
 def apply(request, preflight):
     rev = request["revision"]
     check(re.fullmatch("[0-9a-f]{40}", rev), "invalid source commit")
@@ -203,7 +254,8 @@ def apply(request, preflight):
               for role, key in ROLES.items()), "signed WABP inventory does not match the qualified images")
     state = read(journal) if journal.exists() else {}
     check(not state or state["request"] == request, "existing receipt belongs to a different candidate")
-    desired = (request["package"], request["version"])
+    repair = request.get("kind") == "web-compatibility"
+    desired = None if repair else (request["package"], request["version"])
     if state.get("status") == "active":
         verify_live(new, state["accounts"], "newReceipt", desired)
         print("Verified active release " + str(journal))
@@ -231,6 +283,11 @@ def apply(request, preflight):
         state = {"request": request, "status": "prepared", "accounts": records, "coordinated": coordinated,
                  "composeSource": str(SOURCE), "oldManifest": str(MANIFEST.resolve()),
                  "oldDigestFile": str(DIGEST.resolve()), "oldDigest": old_digest}
+        if repair or request.get("compatibilityCanary"):
+            before = compatibility_snapshot()
+            check(before.get("image") == old["console"] and before.get("accounts"), "baseline monitor unavailable")
+            state["compatibilityBefore"] = before
+            state["compatibilityStarted"] = int(time.time() * 1000)
         atomic_file(journal, (json.dumps(state, indent=2) + "\n").encode())
     check(not preflight, "incomplete release requires resume")
     check(state["coordinated"] == coordinated and state["composeSource"] == str(SOURCE), "deployment base changed")
@@ -296,6 +353,8 @@ def apply(request, preflight):
         switch(False)
         start(new_man, digest)
         await_live(new, records, "newReceipt", desired)
+        if "compatibilityBefore" in state:
+            state["compatibilityVerified"] = await_monitor(state["compatibilityBefore"], new["console"], state["compatibilityStarted"])
         record_status("active")
         print("WABP release and provider readiness verified: " + str(journal), flush=True)
     except BaseException:
@@ -312,9 +371,13 @@ def apply(request, preflight):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("request")
+    parser.add_argument("request", nargs="?")
     parser.add_argument("--preflight", action="store_true")
+    parser.add_argument("--compatibility-status", action="store_true")
     args = parser.parse_args()
+    if args.compatibility_status:
+        print(json.dumps(compatibility_snapshot(), separators=(",", ":")))
+        raise SystemExit(0)
     def interrupted(signum, frame):
         raise RuntimeError("activation interrupted")
     signal.signal(signal.SIGTERM, interrupted)
