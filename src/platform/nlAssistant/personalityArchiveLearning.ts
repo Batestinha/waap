@@ -16,6 +16,7 @@ const learningSchema = z.object({
   profileId: z.string().min(1),
   since: z.string().datetime(),
   cursors: z.record(z.string(), cursorSchema),
+  humourRevision: z.literal(2).optional(),
   humourCursors: z.record(z.string(), cursorSchema).optional(),
   humourUpdates: cursorSchema.extend({ pending: z.object({ group: z.string(), targets: z.array(z.string()),
     reply: z.string().nullable(), reaction: z.string().nullable() }).optional() }).optional(),
@@ -35,7 +36,7 @@ export function readConversationSetting(value: unknown): Learning | undefined {
 }
 
 export function newConversationLearning(scopeId: string, profileId: string, now: Date, history: boolean): Learning {
-  return { scopeId, profileId, since: new Date(now.getTime() - (history ? 365 * day : 0)).toISOString(), cursors: {}, voiceReplayThrough: {}, humourUpdates: { time: now.toISOString(), id: '' }, scanned: 0 };
+  return { scopeId, profileId, since: new Date(now.getTime() - (history ? 365 * day : 0)).toISOString(), cursors: {}, voiceReplayThrough: {}, humourRevision: 2, humourUpdates: { time: now.toISOString(), id: '' }, scanned: 0 };
 }
 
 async function archivedConversationPage(tx: Prisma.TransactionClient, binding: string, group: string, since: Date, cursor: Cursor | undefined, now: Date, replay?: Cursor) {
@@ -186,7 +187,7 @@ export class AssistantArchiveLearner {
       const replay = { ...(learning.voiceReplayThrough ?? learning.cursors) };
       const seen = learning.voiceReplayThrough ? learning.cursors : {};
       const since = new Date(learning.since);
-      const humourSeen = learning.humourCursors ?? {};
+      const humourSeen = learning.humourRevision === 2 ? learning.humourCursors ?? {} : {};
       const updates = learning.humourUpdates ?? { time: now.toISOString(), id: '' };
       const changed = await changedHumourPage(tx, this.binding, groupIds, learning.scopeId, since, updates, now);
       const start = (this.nextSource.get(row.key) ?? 0) % groupIds.length;
@@ -208,7 +209,7 @@ export class AssistantArchiveLearner {
         const humourCursors = Object.fromEntries(Object.entries(humourSeen).filter(([id]) => groupIds.includes(id)));
         if (humour) humourCursors[group] = humour.cursor;
         const valueJson = { ...learning, scanned: learning.scanned + (page?.scanned ?? 0), cursors, voiceReplayThrough,
-          humourCursors, humourUpdates: changed?.cursor ?? updates };
+          humourRevision: 2, humourCursors, humourUpdates: changed?.cursor ?? updates };
         const moved = await tx.runtimeSetting.updateMany({ where: { id: setting.id, updatedAt: row.updatedAt }, data: { valueJson } });
         if (!moved.count) return false;
         const affected = page?.observations.length ? await recordConversationPage(tx, profile.id, page.observations) : [];

@@ -20,6 +20,7 @@ export interface PersonalityHistoryCursor { groupId: string; timestamp: string; 
 export interface PersonalityEvidenceEntry {
   relatedExcerpt?: string;
   setupExcerpt?: string;
+  sharedLaughter?: boolean;
   date: string;
   direction: 'supports' | 'discourages';
   kind: 'message' | 'sticker' | 'sticker_reply' | 'reaction' | 'record';
