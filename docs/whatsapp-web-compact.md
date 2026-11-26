@@ -114,6 +114,10 @@ only report structure and dimensions; do not retain message text or credentials.
 The file test drives real Chromium file inputs and downloads with tiny fixtures,
 checks their contents, and verifies removal of the exact temporary directory.
 
+Groups with shared media render their thumbnail gallery as an inline dialog
+inside Group info. The adapter sizes the drawer from its native header and
+keeps this gallery inside its scrollable body.
+
 The compact fixture and the live compatibility monitor also open a group chat,
 tap its header, check the Group info controls at 390 and 240 CSS pixels, scroll
 to a detail action, and close the drawer back to the same group. Set the exact

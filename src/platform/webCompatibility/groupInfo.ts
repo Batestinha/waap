@@ -12,8 +12,11 @@ export async function checkGroupInfo(page: Page, groupName: string): Promise<voi
     await page.waitForSelector(row, { visible: true });
   }
   if (await page.$$eval(row, entries => entries.length) !== 1) throw new Error('Ambiguous compatibility group');
+  const waitForGroup = () => page.waitForFunction(name =>
+    document.querySelector('#main header [data-testid="conversation-info-header-chat-title"]')?.textContent === name,
+  {}, groupName);
   await page.locator(row).click();
-  await page.waitForSelector('#main header ' + title, { visible: true });
+  await waitForGroup();
   await page.locator('#main header [data-testid="conversation-info-header-button"]').click();
   const drawer = '[data-testid="chat-info-drawer"]';
   await page.waitForSelector(drawer + ' [data-testid="group-info-drawer-body"]', { visible: true });
@@ -22,12 +25,16 @@ export async function checkGroupInfo(page: Page, groupName: string): Promise<voi
     await page.waitForFunction(selector => {
       const pane = document.querySelector(selector);
       const bounds = pane?.getBoundingClientRect();
+      const header = pane?.querySelector('header')?.getBoundingClientRect();
       const close = pane?.querySelector('header button');
       const button = close?.getBoundingClientRect();
+      const gallery = pane?.querySelector('[data-testid="media-gallery"]');
       const card = pane?.querySelector('[data-testid="group-info-top-card-subtitle"]')?.parentElement;
       const controls = Array.from(card?.querySelectorAll('button') ?? []).filter(el => el.offsetWidth > 0);
       return bounds && Math.abs(bounds.left) <= 2 && Math.abs(bounds.right - innerWidth) <= 2 &&
-        Math.abs(bounds.top) <= 2 && Math.abs(bounds.bottom - innerHeight) <= 2 && button && close &&
+        Math.abs(bounds.top) <= 2 && Math.abs(bounds.bottom - innerHeight) <= 2 &&
+        header && Math.abs(header.top) <= 2 && header.width >= innerWidth - 2 &&
+        !gallery?.closest('[data-wabp-part="dialog"], [data-wabp-part="dialog-host"]') && button && close &&
         close.contains(document.elementFromPoint(button.x + button.width / 2, button.y + button.height / 2)) &&
         controls.length > 0 && controls.every(el => {
           const rect = el.getBoundingClientRect();
@@ -44,5 +51,5 @@ export async function checkGroupInfo(page: Page, groupName: string): Promise<voi
   }
   await page.locator(drawer + ' header button').click();
   await page.waitForSelector(drawer + ' [data-testid="group-info-drawer-body"]', { hidden: true });
-  await page.waitForSelector('#main header ' + title, { visible: true });
+  await waitForGroup();
 }

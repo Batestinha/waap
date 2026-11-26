@@ -53,7 +53,7 @@
   };
   function closeDrawer(){drawer.innerHTML='';drawer.classList.remove('open');}
   document.querySelector('#open-group').onclick = () => {
-    pane.innerHTML = '<div id="main"><header><button data-testid="conversation-info-header-button"><span title="Fixture group">Fixture group</span></button></header><div class="messages"></div><footer><textarea></textarea></footer></div>';
+    pane.innerHTML = '<div id="main"><header><button data-testid="conversation-info-header-button"><span data-testid="conversation-info-header-chat-title">Fixture group</span></button></header><div class="messages"></div><footer><textarea></textarea></footer></div>';
     pane.querySelector('header button').onclick = () => {
       drawer.classList.add('open');
       drawer.dataset.testid = 'drawer-right';
@@ -62,7 +62,9 @@
         '<div class="group-scroll"><section data-testid="group-info-drawer-body"><div class="group-card">' +
         '<h2>Fixture group</h2><div data-testid="group-info-top-card-subtitle">Group</div><div><div dir="ltr" class="group-actions">' +
         ['Call','Video','Search','Add'].map(action => '<div><span><button>' + action + '</button></span></div>').join('') +
-        '</div></div></div><div style="height:800px"></div><button data-testid="block-starred-messages">Starred messages</button>' +
+        '</div></div></div><div><div role="none"><button data-testid="block-media-links-docs">Media, links and docs</button></div>' +
+        '<div><div role="dialog"><div data-testid="media-gallery"><button>Photo preview</button></div></div></div></div>' +
+        '<div style="height:800px"></div><button data-testid="block-starred-messages">Starred messages</button>' +
         '</section></div></div></div></span>';
       drawer.querySelector('header button').onclick = closeDrawer;
     };
