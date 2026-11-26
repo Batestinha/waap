@@ -4,6 +4,8 @@ import { z } from 'zod';
 import type { PluginEphemeralStore } from '../pluginRuntime/runtime/pluginEphemeralStore';
 import type { PluginJobInput } from '../../../packages/plugin-sdk/src/jobs';
 import type { NormalizedMessage } from '../transport/transportTypes';
+import { scopedHumour } from './personalityHumour';
+import type { AssistantConversationContext } from './context';
 import { configuredReplyStyle, type AssistantReplyAudience } from './replyStyle';
 import { learnedConversationStyle, learnedScopeVoice } from './personalityConversation';
 import { parseSerializedWhatsAppMessageId } from '../transport/messageIds';
@@ -87,7 +89,8 @@ export class AssistantPersonalityStore {
   async replyStyle(scopeId: string, botIdentityId: string | undefined, audience: AssistantReplyAudience) {
     return (await this.replyPresentation(scopeId, botIdentityId, audience))?.replyStyle;
   }
-  async replyPresentation(scopeId: string, botIdentityId: string | undefined, audience: AssistantReplyAudience) {
+  async replyPresentation(scopeId: string, botIdentityId: string | undefined, audience: AssistantReplyAudience,
+    question = '', conversation?: AssistantConversationContext) {
     if (!botIdentityId || botIdentityId !== this.ownIdentity()) return;
     // Read the same direct scope values shown by the console. Per-member overrides
     // and parent scopes cannot silently change this bot's presentation here.
@@ -103,8 +106,9 @@ export class AssistantPersonalityStore {
     const profile = scope.assistantPersonalities[0];
     const summary = profile && practiceSummary(profile.summary);
     const observed = summary && learnedConversationStyle(summary);
+    const quote = conversation?.messages.filter(message => message.source !== 'current_message').at(-1)?.text;
     return { replyStyle: observed ? { ...observed, ...explicit } : explicit,
-      learnedPersonality: summary && learnedScopeVoice(scope.name, summary) };
+      learnedPersonality: summary && learnedScopeVoice(scope.name, summary, scopedHumour(summary, question, quote)) };
   }
   private async readProfile(key: PersonalityKey, group: Prisma.GroupRegistryWhereInput): Promise<ScopePersonality | undefined> {
     if (key.botIdentityId !== this.ownIdentity()) return;
@@ -231,7 +235,8 @@ export async function refreshPersonalitySummary(tx: Prisma.TransactionClient, id
   // Keep the four latest occasions per member and practice. A quiet room retains its habits while fresh contrary evidence can displace old support.
   const scores = await tx.$queryRaw<PracticeSummary[]>`
     WITH days AS (
-      SELECT practice, "memberKey", "occurredAt"::date AS day, greatest(-3, least(3, sum(weight))) AS score
+      SELECT practice, "memberKey", "occurredAt"::date AS day,
+        CASE WHEN practice LIKE 'humour|%' THEN max(weight) ELSE greatest(-3, least(3, sum(weight))) END AS score
       FROM "AssistantScopeEvidence" WHERE "profileId" = ${id} ${affected ? Prisma.sql`AND practice IN (${Prisma.join(affected)})` : Prisma.empty} AND weight <> 0 GROUP BY 1,2,3
     ), recent AS (
       SELECT *, row_number() OVER (PARTITION BY practice, "memberKey" ORDER BY day DESC) AS position FROM days
@@ -240,16 +245,31 @@ export async function refreshPersonalitySummary(tx: Prisma.TransactionClient, id
     ), occasions AS (
       SELECT practice, count(DISTINCT day) FILTER (WHERE score > 0)::int AS days,
         (max(day) FILTER (WHERE score > 0) - min(day) FILTER (WHERE score > 0)) AS span FROM recent WHERE position <= 4 GROUP BY 1
-    )
+    ), totals AS (
     SELECT m.practice, count(*) FILTER (WHERE m.score > 0)::int AS people, sum(m.score)::int AS score, o.days, coalesce(o.span, 0) AS span
-    FROM members m JOIN occasions o USING (practice) GROUP BY m.practice, o.days, o.span ORDER BY score DESC, practice LIMIT 40`;
+    FROM members m JOIN occasions o USING (practice) GROUP BY m.practice, o.days, o.span
+    HAVING m.practice NOT LIKE 'humour|reference|%' OR (count(*) FILTER (WHERE m.score > 0) >= 2 AND o.days >= 2)
+    ), ranked AS (
+      SELECT *, row_number() OVER (PARTITION BY CASE WHEN practice LIKE 'humour|reference|%' THEN 'reference'
+        WHEN practice LIKE 'humour|subject|%' THEN 'subject' WHEN practice LIKE 'humour|%' THEN 'humour' ELSE 'ordinary' END
+        ORDER BY score DESC, practice) AS rank FROM totals
+    ) SELECT practice, people, score, days, span FROM ranked WHERE rank <= 40`;
   const names = typeof spelling === 'string' ? [spelling] : spelling;
   for (const p of scores) {
     const old = prior.find(row => row.practice.toLowerCase() === p.practice);
     p.practice = old?.practice ?? names?.find(name => name.toLowerCase() === p.practice) ?? p.practice;
   }
-  const merged = [...prior.filter(p => affected && !affected.includes(p.practice.toLowerCase())), ...scores]
-    .sort((a, b) => b.score - a.score || a.practice.localeCompare(b.practice)).slice(0, 40);
+  const ranked = [...prior.filter(p => affected && !affected.includes(p.practice.toLowerCase())), ...scores]
+    .sort((a, b) => b.score - a.score || a.practice.localeCompare(b.practice));
+  const counts = new Map<string, number>();
+  const merged = ranked.filter(p => {
+    const [prefix, family] = p.practice.split('|');
+    const bucket = prefix === 'humour' ? family! : 'ordinary';
+    if (bucket === 'reference' && (p.people < 2 || p.days < 2)) return false;
+    const count = (counts.get(bucket) ?? 0) + 1;
+    counts.set(bucket, count);
+    return count <= (bucket === 'reference' ? 12 : 40);
+  });
   const encoded = JSON.stringify(merged);
   await tx.$executeRaw`UPDATE "AssistantScopePersonality" SET summary = ${encoded}::jsonb
     WHERE id = ${id} AND summary IS DISTINCT FROM ${encoded}::jsonb`;

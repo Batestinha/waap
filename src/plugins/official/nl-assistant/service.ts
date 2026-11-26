@@ -625,7 +625,7 @@ async function askAssistantWithSignal(
     chatId: input.message.chatId, context: input.message.context, plane: input.plane, chatSurface: input.chatSurface,
     groupWid: input.groupWid, actorIdentityId: requireAssistantActorIdentityId(input.actor)
   });
-  const presentation = audience && await input.runtime.assistantPersonality?.replyPresentation(input.scopeId, input.botIdentityId, audience);
+  const presentation = audience && await input.runtime.assistantPersonality?.replyPresentation(input.scopeId, input.botIdentityId, audience, input.question, quoteThread);
   const replyStyle = presentation?.replyStyle;
   const assistantContext = await buildAssistantContext({
     ...presentation,
@@ -792,7 +792,7 @@ async function askAssistantWithSignal(
   const reply = audience && assistantConfig.enabled && responseText === result.text
     ? await personalizeReply({ store: input.runtime.assistantPersonality, botIdentityId: input.botIdentityId,
       scopeId: input.scopeId, audience, question: input.question, locale: responseLocale?.locale,
-      signal, result, config: assistantConfig, model })
+      humour: presentation?.learnedPersonality?.humour, signal, result, config: assistantConfig, model })
     : { text: responseText };
   const visual = result.kind === 'final' && reply.text.trim() && responseText === result.text
     ? await renderAssistantReplyChart(result.chart, replyStyle, input.question, responseLocale?.locale) : undefined;

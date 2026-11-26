@@ -18,6 +18,8 @@ export interface PersonalitySeedExample {
 }
 export interface PersonalityHistoryCursor { groupId: string; timestamp: string; id: string }
 export interface PersonalityEvidenceEntry {
+  relatedExcerpt?: string;
+  setupExcerpt?: string;
   date: string;
   direction: 'supports' | 'discourages';
   kind: 'message' | 'sticker' | 'sticker_reply' | 'reaction' | 'record';
@@ -36,7 +38,8 @@ export interface PersonalitySeedPreview {
 }
 export interface ConsolePersonalityPractice {
   key: string;
-  kind: 'style' | 'sticker' | 'reply' | 'term';
+  kind: 'style' | 'sticker' | 'reply' | 'term' | 'humour';
+  detail?: string;
   label: string;
   established: boolean;
   people: number;
@@ -49,7 +52,7 @@ export interface ConsolePersonalityState {
   mode: AssistantScopeLearningMode | 'OFF';
   groups: Array<{ id: string; label: string; retired: boolean }>;
   historyGroupIds: string[];
-  conversationLearning: { scanned: number } | null;
+  conversationLearning: { scanned: number; since?: string } | null;
   imports: Array<{ id: string; date: string; count: number }>;
   expected: { id: string; generation: number } | null;
   practices: ConsolePersonalityPractice[];
