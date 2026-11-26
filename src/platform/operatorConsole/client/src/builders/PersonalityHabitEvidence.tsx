@@ -31,7 +31,10 @@ function EvidenceList({ url, renderActions }: { url: string; renderActions: (pag
       {page.entries.map((entry, index) => <li key={index}>
         <div className="personality-evidence-meta"><time dateTime={entry.date}>{dateFormat.format(new Date(entry.date))}</time>
           {entry.group && <span> · {entry.group}</span>}{entry.direction === 'discourages' && <strong> · Contrary feedback</strong>}</div>
-        {entry.kind !== 'message' && <span>{kinds[entry.kind]}</span>}
+        {entry.setupExcerpt && <><span>Earlier in the exchange</span><blockquote>{entry.setupExcerpt}</blockquote></>}
+        {entry.relatedExcerpt && <><span>Message being answered</span><blockquote>{entry.relatedExcerpt}</blockquote></>}
+        {entry.relatedExcerpt ? <span>{entry.kind === 'reaction' ? 'Reaction' : 'Reply'}</span>
+          : entry.kind !== 'message' && <span>{kinds[entry.kind]}</span>}
         {entry.excerpt && <blockquote>{entry.excerpt}</blockquote>}
       </li>)}
     </ul> : <p>No retained observations match this view.</p>}
@@ -47,6 +50,7 @@ function AllEvidence({ endpoint, habit, profileId, groups }: EvidenceProps) {
     {(habit.key.startsWith('conversation|') || habit.key.startsWith('expression|')) && <p>
       One matching message represents a member’s contribution to this habit on a given UTC day. The learner keeps each member’s four most recent days for the habit.
     </p>}
+    {habit.kind === 'humour' && <p>The score counts each member’s four most recent days of evidence for this habit. You can inspect the original exchange when it is available.</p>}
     <Select aria-label="Filter evidence by group" allowClear showSearch optionFilterProp="label" placeholder="All source groups"
       className="full-width" value={groupId} onChange={id => { setCursors([]); setGroupId(id); }}
       options={groups.map(group => ({ value: group.id, label: group.label + (group.retired ? ' (Retired)' : '') }))}

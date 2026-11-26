@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { BookOpen, ChevronDown, MessageCircle, MessagesSquare, Sprout, Sticker } from 'lucide-react';
+import { BookOpen, ChevronDown, MessageCircle, MessagesSquare, Smile, Sprout, Sticker } from 'lucide-react';
 import { Button } from 'antd';
 import { assistantReplyStyleFields, configuredReplyStyle } from '../../../../nlAssistant/replyStyle';
 import { groupExpression, type GroupExpression } from '../../../../nlAssistant/personalityExpressions';
@@ -8,6 +8,7 @@ import { EmptyState, FilterBar, RowIcon } from '../components/modern';
 import { PersonalityHabitEvidence } from './PersonalityHabitEvidence';
 
 const categories = {
+  humour: { label: 'Humour', Icon: Smile },
   style: { label: 'Conversation style', Icon: MessagesSquare },
   sticker: { label: 'Sticker use', Icon: Sticker },
   reply: { label: 'Reply feedback', Icon: MessageCircle },
@@ -44,7 +45,7 @@ function HabitCard({ habit, style, state, endpoint, version }: {
   const definition = field && assistantReplyStyleFields[field];
   const setting = field && definition?.options.find(([value]) => value === style?.[field])?.[1];
   const expression = groupExpression(habit.key);
-  const observation = expression ? `Members use “${expression.wording}” ${expressionUse[expression.use]}.` : detail?.observation ?? (habit.kind === 'term'
+  const observation = expression ? `Members use “${expression.wording}” ${expressionUse[expression.use]}.` : habit.detail ?? detail?.observation ?? (habit.kind === 'term'
     ? 'Members have supplied a local expression and its meaning in this scope.'
     : habit.kind === 'reply' ? 'Group feedback on assistant replies contributed to this habit.' : 'This pattern recurs in group conversations.');
   return <details className="personality-habit" onToggle={event => setExpanded(event.currentTarget.open)}>
@@ -61,7 +62,9 @@ function HabitCard({ habit, style, state, endpoint, version }: {
       <p>{observation}</p>
       {setting && definition && <p className="personality-habit-override">Your {definition.label.toLowerCase()} setting is {setting}. It takes priority in replies.</p>}
       {habit.kind === 'sticker' && <p>This guides placement when the assistant has a requested sticker to send.</p>}
-      <p>Evidence score <b>{habit.score.toLocaleString()}</b>. {habit.kind === 'style' || habit.kind === 'sticker'
+      <p>Evidence score <b>{habit.score.toLocaleString()}</b>. {habit.key.startsWith('humour|boundary|') || habit.key.startsWith('humour|subject|')
+        ? 'An explicit request from one member is enough to keep this situation serious.'
+        : habit.kind === 'style' || habit.kind === 'sticker' || habit.kind === 'humour'
         ? 'Recurring patterns qualify with support from at least 3 members on 3 days and a score of 8 or more.'
         : 'Feedback and vocabulary qualify with support from at least 2 members on 2 days and a score of 3 or more.'}</p>
       {expanded && state.expected && <PersonalityHabitEvidence key={JSON.stringify([version, state.expected, state.historyGroupIds, state.imports[0]?.id])}

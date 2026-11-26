@@ -158,8 +158,8 @@ describe('official.nl-assistant', () => {
     await immediate.ask('Summarize Tuesday.', { actorWid: 'member@c.us' });
     expect(memberProfile).toHaveBeenCalledWith('scope-1', 'identity:member@c.us', 'identity-bot');
     expect(sent).toHaveBeenCalledTimes(1);
-    expect(presentation).toHaveBeenCalledWith('scope-1', 'identity-bot', { groupWid: 'group@g.us' });
-    expect(presentation).toHaveBeenCalledWith('scope-1', 'identity-bot', { memberIdentityId: 'identity:member@c.us' });
+    expect(presentation).toHaveBeenCalledWith('scope-1', 'identity-bot', { groupWid: 'group@g.us' }, expect.stringContaining('Saturday'), undefined);
+    expect(presentation).toHaveBeenCalledWith('scope-1', 'identity-bot', { memberIdentityId: 'identity:member@c.us' }, expect.stringContaining('Monday'), undefined);
     expect(decide.mock.calls).toHaveLength(4);
     for (const [input] of decide.mock.calls) expect(input.context).toMatchObject({ replyStyle: style, learnedPersonality });
   });
