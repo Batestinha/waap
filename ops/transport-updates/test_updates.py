@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import coordinated
 from candidate import covered_conflicts, replay
-from qualification import pristine_proof
+from qualification import NATIVE_EVIDENCE_COPY, isolated_native_change, pristine_proof
 from releases import native_release, stable_after
 
 
@@ -117,8 +117,24 @@ class Releases(unittest.TestCase):
 
     def test_only_witnessed_conflicts_can_use_upstream(self):
         self.assertFalse(covered_conflicts("whatsmeow", "0001-topomare-protocol-and-contact-support.patch", {"client.go","group.go"}))
+        self.assertEqual(covered_conflicts("whatsmeow", "0005-bounded-handler-queue.patch", {"client.go"}), {"handler-queue"})
+        self.assertFalse(covered_conflicts("whatsmeow", "0005-bounded-handler-queue.patch", {"client.go", "group.go"}))
         self.assertTrue(covered_conflicts("whatsapp-web.js", "whatsapp-web.js+1.0.0+003+addressbook.patch", {"src/Client.js"}))
         self.assertFalse(covered_conflicts("whatsapp-web.js", "whatsapp-web.js+1.0.0+003+addressbook.patch", {"src/Client.js","src/Other.js"}))
+
+    def test_native_overlay_preserves_the_application_stages(self):
+        old = "FROM golang AS whatsmeow-daemon\nRUN go build\nFROM docker AS docker-cli\nFROM node AS app\n"
+        new = old.replace("RUN go build", "RUN go test && go build") + NATIVE_EVIDENCE_COPY + "\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for candidate, paths, overlay in (
+                    (new, "Dockerfile\nsrc/platform/transport/whatsmeow/go.mod", True),
+                    (new + "RUN npm ci\n", "Dockerfile", False),
+                    (new, "package-lock.json", False),
+                    (new, "src/platform/transport/whatsmeow/new.ts", False)):
+                with self.subTest(paths=paths, candidate=candidate), patch("qualification.command", side_effect=[paths, old]):
+                    (root / "Dockerfile").write_text(candidate)
+                    self.assertEqual(isolated_native_change(root, "base"), overlay)
 
 
 if __name__ == "__main__":

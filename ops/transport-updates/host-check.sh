@@ -22,7 +22,7 @@ PY
 growth=8
 arguments=()
 if [[ -f base-$role ]]; then
-    growth=1
+    if [[ ! -f native-overlay ]]; then growth=1; fi
     base=$(cat "base-$role")
     [[ $base =~ ^[[:alnum:].:/_-]+@sha256:[a-f0-9]{64}$ ]]
     arguments+=(--build-arg "BASE_IMAGE=$base")

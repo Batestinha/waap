@@ -1,26 +1,26 @@
 {
   "schemaVersion": "topomare.go-vendor.v1",
   "module": "go.mau.fi/whatsmeow",
-  "version": "v0.0.0-20260713112832-d8960d9575d2",
+  "version": "v0.0.0-20261116172437-19d61352436f",
   "repository": "https://github.com/tulir/whatsmeow",
   "sourceDirectory": "src/platform/transport/whatsmeow/internal/third_party/whatsmeow",
   "upstream": {
-    "url": "https://proxy.golang.org/go.mau.fi/whatsmeow/@v/v0.0.0-20260713112832-d8960d9575d2.zip",
-    "sha256": "42d71e2e2d6e8caf80c611094916bc636726f5b761594ffec5ee7066ef59ffaf",
-    "sum": "h1:2J3waQ2Br8Mh3SW5tVuuChLysXKeprGcTonORU51CIo=",
-    "goModSum": "h1:9dmNTYZ/1pHjPw/bz+azBsGjAkcrZbqzMrKcvG5bJ8U=",
-    "treeSha256": "5b587ce3420836c9ff520ead34e5f96c377d642bf068320a7aa1d1e2e75f470d"
+    "url": "https://proxy.golang.org/go.mau.fi/whatsmeow/@v/v0.0.0-20261116172437-19d61352436f.zip",
+    "sha256": "c29d7e2bd37018a7e8fca87cc594b0566fbfd25d568969648207f68b49b945af",
+    "sum": "h1:35MsRpG44DDnw7c9SPlkpNrGzyWRz9oJqCIs1T+Vdaw=",
+    "goModSum": "h1:UKPKm+xfnWFYwiLWl+P23/D7gJhTdhmu4JxN21nV9vA=",
+    "treeSha256": "67a8309bd0124392edb27a8bd19f64bbe4ba71b2bfa531283111e6c2aa2ba52b"
   },
   "patches": [
     {
       "path": "patches/0001-topomare-protocol-and-contact-support.patch",
-      "sha256": "32a6279e13f494d46ea51c325af033b9536f3dbe6fdca72c19f632ea7c54757b",
-      "reason": "Retain the existing Topomare protocol, event-response, community and contact-username support, including migration 15."
+      "sha256": "2a57e57fcae8428a39b58e1648086dbf4d66504dadc155f1dd7b6fffddd38126",
+      "reason": "Retain WABP contact and username handling, event responses, community link helpers and group topic updates on the upstream group creation API."
     },
     {
       "path": "patches/0002-complete-module-archive-checksums.patch",
-      "sha256": "e63940719dda07631f104d588fcabb7045ed7ffbddef913c0f3d809df225f6d0",
-      "reason": "Add only the 18 verified checksum lines for nine already-selected indirect modules; preserve versions and requirements."
+      "sha256": "689da1e734709f61e2236498500cb752a7656684d52b456b375e36d44d05ac94",
+      "reason": "Complete verified archive and go.mod checksums for the versions already selected by the upstream module graph."
     },
     {
       "path": "patches/0003-sticker-pack-upload-with-media-key.patch",
@@ -29,11 +29,16 @@
     },
     {
       "path": "patches/0004-contact-username-bootstrap.patch",
-      "sha256": "28368f6764cda47329d7252b2eb0a529a34882e68a43673ee6b3aa355e27d97f",
-      "reason": "Correct the v15 latest-schema marker and allow both legacy and partially upgraded v14 native contact stores to migrate without losing contact data."
+      "sha256": "c4c3b53374383bad8974e97b8139b1d3b38f22d1ea5ed3c43df10c66d5bb533b",
+      "reason": "Repair the historical WABP v15 device schema and maintain contact usernames independently of upstream migration numbers."
+    },
+    {
+      "path": "patches/0005-bounded-handler-queue.patch",
+      "reason": "Limit how long a stalled incoming handler blocks the queue to ten seconds, with a virtual-clock regression.",
+      "sha256": "15e7e5674f799e15f840af555160acdd322fda86196f55f0692747d7d2c1acd3"
     }
   ],
-  "vendoredTreeSha256": "5a0d40f9f608e72cfdc1fa0c248429ecaebed7361fd347bf7cf69f3a782298fc",
+  "vendoredTreeSha256": "9cd2abb6e2e1bf02ac164994c8ed287167e13f2ae988830641f4a834755c9b4a",
   "license": {
     "path": "LICENSE",
     "sha256": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85"

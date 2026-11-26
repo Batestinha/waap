@@ -1,54 +1,86 @@
-diff --git a/store/sqlstore/upgrades/00-latest-schema.sql b/store/sqlstore/upgrades/00-latest-schema.sql
-index 494056bf..3d3797c9 100644
---- a/store/sqlstore/upgrades/00-latest-schema.sql
-+++ b/store/sqlstore/upgrades/00-latest-schema.sql
-@@ -1,4 +1,4 @@
---- v0 -> v14 (compatible with v8+): Latest schema
-+-- v0 -> v15 (compatible with v8+): Latest schema
- CREATE TABLE whatsmeow_device (
- 	jid TEXT PRIMARY KEY,
- 	lid TEXT,
-diff --git a/store/sqlstore/upgrades/15-contact-username.sql b/store/sqlstore/upgrades/15-contact-username.sql
-deleted file mode 100644
-index 1955da2e..00000000
---- a/store/sqlstore/upgrades/15-contact-username.sql
-+++ /dev/null
-@@ -1,2 +0,0 @@
---- v15: Store WhatsApp usernames independently from push and address-book names.
--ALTER TABLE whatsmeow_contacts ADD COLUMN username TEXT;
-diff --git a/store/sqlstore/upgrades/upgrades.go b/store/sqlstore/upgrades/upgrades.go
-index 2576e3c7..1d4413dc 100644
---- a/store/sqlstore/upgrades/upgrades.go
-+++ b/store/sqlstore/upgrades/upgrades.go
-@@ -7,6 +7,7 @@
- package upgrades
+diff --git a/store/sqlstore/container.go b/store/sqlstore/container.go
+index 516eda0ff7081d660d443297b84e7f6ebf4c0695..c3620cc77b9b042f02fcc9d9a44b9a861a792147 100644
+--- a/store/sqlstore/container.go
++++ b/store/sqlstore/container.go
+@@ -109,7 +109,10 @@ func (c *Container) Upgrade(ctx context.Context) error {
+ 		}
+ 	}
  
- import (
-+	"context"
- 	"embed"
- 
- 	"go.mau.fi/util/dbutil"
-@@ -19,4 +20,23 @@ var upgrades embed.FS
- 
- func init() {
- 	Table.RegisterFS(upgrades)
-+	Table.Register(14, 15, 15, "Store WhatsApp usernames independently from contact names", dbutil.TxnModeOn, upgradeContactUsername)
-+}
-+
-+// The former latest-schema snapshot already included username but recorded v14.
-+// Accept those partially upgraded databases as well as genuine v14 databases.
-+func upgradeContactUsername(ctx context.Context, db *dbutil.Database) error {
-+	if db.Dialect == dbutil.Postgres {
-+		_, err := db.Exec(ctx, "ALTER TABLE whatsmeow_contacts ADD COLUMN IF NOT EXISTS username TEXT")
+-	return c.db.Upgrade(ctx)
++	if err := c.db.Upgrade(ctx); err != nil {
 +		return err
 +	}
-+	if db.Dialect != dbutil.SQLite {
++	return upgrades.EnsureContactUsername(ctx, c.db)
+ }
+ 
+ const getAllDevicesQuery = `
+diff --git a/store/sqlstore/upgrades/wabp_columns.go b/store/sqlstore/upgrades/wabp_columns.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..c4a2862b95d938c7b37c14ae72c6cb09dbeefda8
+--- /dev/null
++++ b/store/sqlstore/upgrades/wabp_columns.go
+@@ -0,0 +1,64 @@
++// SPDX-License-Identifier: MPL-2.0
++
++package upgrades
++
++import (
++	"context"
++	"fmt"
++
++	"go.mau.fi/util/dbutil"
++)
++
++func init() {
++	// WABP's old v15 added contacts.username. Upstream's v15 added a device
++	// nonce instead. Run the repair inside the upstream v15 -> v16 transaction,
++	// after database ownership checks and before running the original migration.
++	upstream := Table[15]
++	Table[15] = dbutil.WrapUpgrade(15, 16, 8, "Reconcile v15 device nonce and upgrade chat settings", dbutil.TxnModeOn, func(ctx context.Context, db *dbutil.Database) error {
++		if err := ensureColumn(ctx, db, "whatsmeow_device", "companion_meta_nonce", "TEXT NOT NULL DEFAULT ''"); err != nil {
++			return err
++		}
++		_, _, err := upstream.DangerouslyRun(ctx, db)
++		return err
++	})
++}
++
++// EnsureContactUsername maintains WABP's extension independently of upstream's schema version.
++func EnsureContactUsername(ctx context.Context, db *dbutil.Database) error {
++	return ensureColumn(ctx, db, "whatsmeow_contacts", "username", "TEXT")
++}
++
++// All identifiers and definitions are constants supplied by the two callers.
++func ensureColumn(ctx context.Context, db *dbutil.Database, table, column, definition string) error {
++	var exists bool
++	var err error
++	add := " ADD COLUMN "
++	switch db.Dialect {
++	case dbutil.Postgres:
++		// Resolve the actual table on this connection's search_path. Another
++		// schema in the same database can have a column with the same name.
++		err = db.QueryRow(ctx, `SELECT EXISTS (
++			SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass($1)
++			AND attname=$2 AND attnum>0 AND NOT attisdropped
++		)`, table, column).Scan(&exists)
++		add = " ADD COLUMN IF NOT EXISTS "
++	case dbutil.SQLite:
++		exists, err = db.ColumnExists(ctx, table, column)
++	default:
 +		return dbutil.ErrUnsupportedDialect
 +	}
-+	exists, err := db.ColumnExists(ctx, "whatsmeow_contacts", "username")
 +	if err != nil || exists {
 +		return err
 +	}
-+	_, err = db.Exec(ctx, "ALTER TABLE whatsmeow_contacts ADD COLUMN username TEXT")
-+	return err
- }
++	_, err = db.Exec(ctx, "ALTER TABLE "+table+add+column+" "+definition)
++	if err != nil && db.Dialect == dbutil.SQLite {
++		// Another connection may have finished this ALTER after the first read.
++		if present, checkErr := db.ColumnExists(ctx, table, column); checkErr == nil && present {
++			return nil
++		}
++	}
++	if err != nil {
++		return fmt.Errorf("add %s.%s: %w", table, column, err)
++	}
++	return nil
++}

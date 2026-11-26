@@ -92,7 +92,7 @@ USER 62003:62003
                       f"|| {{ cat /tmp/upstream-tests; exit 1; }}; cat /tmp/upstream-tests "
                       f"&& grep -Fx '# pass {count}' /tmp/upstream-tests\n")
     else:
-        if not proofs <= {"event-response", "checksums", "contact-migration"}:
+        if not proofs <= {"event-response", "checksums", "contact-migration", "handler-queue"}:
             raise ValueError("unknown native upstream regression")
         meta = read_json(source / PROVENANCE)
         with tempfile.TemporaryDirectory(prefix="wabp-transport-module-") as scratch:
@@ -108,12 +108,14 @@ WORKDIR /upstream-whatsmeow
         if "checksums" in proofs:
             stage += ("RUN sha256sum go.sum > /tmp/upstream-sums && go mod download all "
                       "&& go mod verify && sha256sum -c /tmp/upstream-sums\n")
-        if "event-response" in proofs:
-            fixture = "msgsecret_event_response_test.go"
-            stage += (f"COPY {NATIVE}/internal/third_party/whatsmeow/{fixture} ./{fixture}\n"
-                      "RUN go mod download\n"
-                      "RUN --network=none go test -mod=readonly -count=1 -v -run '^TestDecryptEventResponseUsesOriginalEventSecret$' . "
-                      "> /tmp/go-test && grep '^--- PASS: TestDecryptEventResponseUsesOriginalEventSecret ' /tmp/go-test\n")
+        for issue, fixture, test in (
+                ("event-response", "msgsecret_event_response_test.go", "TestDecryptEventResponseUsesOriginalEventSecret"),
+                ("handler-queue", "handler_queue_wabp_test.go", "TestSlowNodeReleasesQueueAfterTenSeconds")):
+            if issue in proofs:
+                stage += (f"COPY {NATIVE}/internal/third_party/whatsmeow/{fixture} ./{fixture}\n"
+                          "RUN go mod download\n"
+                          f"RUN --network=none go test -mod=readonly -count=1 -v -run '^{test}$' . "
+                          f"> /tmp/go-test && grep '^--- PASS: {test} ' /tmp/go-test\n")
         stage += "WORKDIR /src\nRUN go mod edit -replace=go.mau.fi/whatsmeow=/upstream-whatsmeow\n"
     stage += "RUN --network=none touch /tmp/upstream-qualified\n"
     if "contact-migration" in proofs:
@@ -210,7 +212,38 @@ USER 62003:62003
 """ + QUALIFY
 
 
-def full_context(source, ctx, name):
+NATIVE_EVIDENCE_COPY = "COPY ops/vendor/whatsmeow/ /app/ops/vendor/whatsmeow/"
+
+
+def native_stages(docker):
+    # Only split the repository's known multi-stage layout.
+    start = re.search(r"^FROM \S+ AS docker-cli$", docker, re.MULTILINE)
+    if not start or not re.search(r"^FROM \S+ AS whatsmeow-daemon$", docker[:start.start()], re.MULTILINE):
+        return "", docker
+    return docker[:start.start()], docker[start.start():]
+
+
+def isolated_native_change(source, base):
+    paths = command(["git", "diff", "--name-only", base, "HEAD"], cwd=source).splitlines()
+    if any(p != "Dockerfile" and not p.startswith((str(NATIVE) + "/", "ops/vendor/whatsmeow/", "ops/transport-updates/"))
+           for p in paths):
+        return False
+    if any(p.startswith(str(NATIVE) + "/") and p.endswith((".ts", ".tsx", ".js", ".mjs", ".cjs")) for p in paths):
+        return False
+    # The first native rollout also adds the verified patch and metadata files to normal image builds.
+    # Other changes to the application stages require a complete image build.
+    def runtime_instructions(docker):
+        native, runtime = native_stages(docker)
+        if not native:
+            return None
+        return [line for line in runtime.splitlines() if line.strip() and not line.lstrip().startswith("#")
+                and line != NATIVE_EVIDENCE_COPY]
+    before = runtime_instructions(command(["git", "show", base + ":Dockerfile"], cwd=source))
+    after = runtime_instructions((source / "Dockerfile").read_text())
+    return before is not None and before == after
+
+
+def full_context(source, ctx, name, native_bases=None):
     with subprocess.Popen(["git", "archive", "HEAD"], cwd=source, stdout=subprocess.PIPE) as git:
         with tarfile.open(fileobj=git.stdout, mode="r|") as files:
             files.extractall(ctx, filter="data")
@@ -220,11 +253,27 @@ def full_context(source, ctx, name):
     (ctx / "Transport.Dockerfile.dockerignore").write_text(rules)
     docker = (ctx / "Dockerfile").read_text().replace("NODE_OPTIONS=--max-old-space-size=3072",
                                                        "NODE_OPTIONS=--max-old-space-size=1792")
+    if native_bases:
+        for role, ref in native_bases.items():
+            (ctx / ("base-" + role)).write_text(ref)
+        (ctx / "native-overlay").touch()
+        native, runtime = native_stages(docker)
+        copies = [line for line in runtime.splitlines() if line.startswith("COPY --from=whatsmeow-daemon ")]
+        docker = "ARG BASE_IMAGE\n" + native
     if name == "whatsmeow":
         docker += DB_FIXTURE.format(builder="whatsmeow-daemon", prefix="", postgres=postgres_ref(ctx))
-    docker += "\nFROM app AS updated\n"
+    if native_bases:
+        docker += (f"\nFROM $BASE_IMAGE AS updated\nUSER root\nWORKDIR /app\n"
+                   f"RUN --network=none rm -rf /app/{NATIVE} /app/ops/vendor/whatsmeow\n"
+                   f"COPY --chown=62003:62003 {NATIVE}/ /app/{NATIVE}/\n"
+                   "COPY --chown=62003:62003 Dockerfile /app/Dockerfile\n" +
+                   "\n".join([*copies, NATIVE_EVIDENCE_COPY, "USER 62003:62003", ""]))
+    else:
+        docker += "\nFROM app AS updated\n"
     if name == "whatsmeow":
         docker += "COPY --from=migration-fixture /var/lib/postgresql/migration-qualified /usr/local/share/wabp-migration-qualified\n"
+        digest = hashlib.sha256((source / PROVENANCE).read_bytes()).hexdigest()
+        docker += f"RUN --network=none echo '{digest}  /app/{PROVENANCE}' | sha256sum -c -\n"
     return docker + QUALIFY
 
 
@@ -249,7 +298,8 @@ def qualification(source, base, name, proofs=()):
     with tempfile.TemporaryDirectory(prefix="wabp-transport-context-") as scratch:
         ctx = Path(scratch)
         small = name in NPM and isolated_npm_change(source, base, NPM[name])
-        docker = small_context(source, ctx, name, base, bases) if small else full_context(source, ctx, name)
+        native = name == "whatsmeow" and isolated_native_change(source, base)
+        docker = small_context(source, ctx, name, base, bases) if small else full_context(source, ctx, name, bases if native else None)
         docker += pristine_proof(source, ctx, name, set(proofs))
         (ctx / "Transport.Dockerfile").write_text(docker)
         (ctx / "source-tree").write_text(tree)
@@ -271,7 +321,7 @@ def qualification(source, base, name, proofs=()):
                         return
                     print("Build admission deferred. Rechecking host conditions in 60 seconds.", flush=True)
                     time.sleep(60)
-            roles = ["application", "console"] if small and bases["application"] != bases["console"] else ["application"]
+            roles = ["application", "console"] if (small or native) and bases["application"] != bases["console"] else ["application"]
             for role in roles:
                 build("check", role)
             def publish():

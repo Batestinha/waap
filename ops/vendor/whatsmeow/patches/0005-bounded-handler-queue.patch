@@ -1,0 +1,78 @@
+diff --git a/client.go b/client.go
+index d6049280b1ff2cf1f4109ca6872e672d81e25dd5..2677d266d224c41b61cc0b94d41e631832c02e4d 100644
+--- a/client.go
++++ b/client.go
+@@ -251,6 +251,8 @@ type MessengerConfig struct {
+ // Size of buffer for the channel that all incoming XML nodes go through.
+ // In general it shouldn't go past a few buffered messages, but the channel is big to be safe.
+ const handlerQueueSize = 2048
++const handlerQueueLongNodeWarningInterval = 5 * time.Second
++const handlerQueueMaxLongNodeWarnings = 2
+ 
+ // NewClient initializes a new WhatsApp web client.
+ //
+@@ -980,8 +982,8 @@ Loop:
+ 					cli.Log.Warnf("Node handling took %s for %s", duration, node)
+ 				}
+ 			}()
+-			ticker.Reset(30 * time.Second)
+-			for range 10 {
++			ticker.Reset(handlerQueueLongNodeWarningInterval)
++			for range handlerQueueMaxLongNodeWarnings {
+ 				select {
+ 				case <-doneChan:
+ 					ticker.Stop()
+diff --git a/handler_queue_wabp_test.go b/handler_queue_wabp_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..475a95de6d55b99df45eaf244a4388c74f10a794
+--- /dev/null
++++ b/handler_queue_wabp_test.go
+@@ -0,0 +1,48 @@
++// SPDX-License-Identifier: MPL-2.0
++
++package whatsmeow
++
++import (
++	"context"
++	"testing"
++	"testing/synctest"
++	"time"
++
++	waBinary "go.mau.fi/whatsmeow/binary"
++	waLog "go.mau.fi/whatsmeow/util/log"
++)
++
++func TestSlowNodeReleasesQueueAfterTenSeconds(t *testing.T) {
++	synctest.Test(t, func(t *testing.T) {
++		ctx, cancel := context.WithCancel(t.Context())
++		release, next, closed := make(chan struct{}), make(chan struct{}), make(chan struct{})
++		client := &Client{Log: waLog.Noop, nodeHandlers: map[string]nodeHandler{
++			"slow": func(context.Context, *waBinary.Node) { <-release },
++			"next": func(context.Context, *waBinary.Node) { close(next) },
++		}}
++		queue := make(chan *waBinary.Node, 2)
++		queue <- &waBinary.Node{Tag: "slow"}
++		queue <- &waBinary.Node{Tag: "next"}
++		go client.handlerQueueLoop(ctx, ctx, queue, closed)
++		defer func() {
++			close(release)
++			cancel()
++			<-closed
++		}()
++		synctest.Wait()
++		time.Sleep(10*time.Second - time.Nanosecond)
++		synctest.Wait()
++		select {
++		case <-next:
++			t.Fatal("queue advanced before the ten-second allowance expired")
++		default:
++		}
++		time.Sleep(time.Nanosecond)
++		synctest.Wait()
++		select {
++		case <-next:
++		default:
++			t.Fatal("a stalled node still blocks the next node after ten seconds")
++		}
++	})
++}

@@ -116,8 +116,8 @@ def covered_conflicts(name, label, files, *, absorbed=False):
         "0001-topomare-protocol-and-contact-support.patch": ("event-response", {"msgsecret.go", "errors.go"}),
         "0002-complete-module-archive-checksums.patch": ("checksums", {"go.sum"}),
         "0004-contact-username-bootstrap.patch": ("contact-migration", {
-            "store/sqlstore/upgrades/upgrades.go", "store/sqlstore/upgrades/00-latest-schema.sql",
-            "store/sqlstore/upgrades/15-contact-username.sql"}),
+            "store/sqlstore/container.go", "store/sqlstore/upgrades/wabp_columns.go"}),
+        "0005-bounded-handler-queue.patch": ("handler-queue", {"client.go"}),
     }
     issue, paths = witnesses.get(Path(label).name, (None, set()))
     return {issue} if issue and (absorbed or files <= paths) else set()

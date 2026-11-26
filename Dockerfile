@@ -2,12 +2,12 @@
 FROM docker.io/library/golang@sha256:6ef6e30f0ea5c384f6d111cf856e024e3086bbdcb1779da3f3b3fbba0aea53d2 AS whatsmeow-daemon
 
 WORKDIR /src
-ENV GOMAXPROCS=2 GOFLAGS=-p=2
+ENV GOMAXPROCS=2 GOFLAGS=-p=2 GOTOOLCHAIN=local
 
 COPY src/platform/transport/whatsmeow/go.mod src/platform/transport/whatsmeow/go.sum ./
 COPY src/platform/transport/whatsmeow/internal/third_party/whatsmeow ./internal/third_party/whatsmeow
 COPY ops/vendor/whatsmeow /vendor-verification
-ADD --checksum=sha256:42d71e2e2d6e8caf80c611094916bc636726f5b761594ffec5ee7066ef59ffaf https://proxy.golang.org/go.mau.fi/whatsmeow/@v/v0.0.0-20260713112832-d8960d9575d2.zip /vendor-verification/upstream.zip
+ADD --checksum=sha256:c29d7e2bd37018a7e8fca87cc594b0566fbfd25d568969648207f68b49b945af https://proxy.golang.org/go.mau.fi/whatsmeow/@v/v0.0.0-20261116172437-19d61352436f.zip /vendor-verification/upstream.zip
 RUN GOTOOLCHAIN=local go run /vendor-verification/verify.go --provenance /vendor-verification/provenance.json \
     --upstream-zip /vendor-verification/upstream.zip --source /src/internal/third_party/whatsmeow
 RUN WABP_VENDOR_TEST_ARCHIVE=/vendor-verification/upstream.zip \
@@ -130,6 +130,9 @@ RUN NODE_OPTIONS=--max-old-space-size=3072 ./node_modules/.bin/tsc -p tsconfig.b
   && chown -R topomare-wabp:topomare-wabp /app
 
 ENV NODE_ENV=production
+
+# Ship the same provenance and patch files used to verify the native binaries.
+COPY ops/vendor/whatsmeow/ /app/ops/vendor/whatsmeow/
 
 USER topomare-wabp
 
