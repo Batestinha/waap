@@ -49,6 +49,17 @@ describe('archive web service authorization', () => {
     const choices = [{ scopeId: 'scope', chatIds: groups.map(group => group.chatId) }];
     expect(await service.navigationChats('identity', choices)).toEqual({ scope: { 'retained@g.us': 'chat-1' } });
     expect(db.waChat.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { runtimeBindingId: 'runtime', context: 'GROUP', chatId: { in: ['retained@g.us'] } } }));
+    db.waChat.findFirst.mockResolvedValue({ id: 'chat-1', chatId: 'retained@g.us', context: 'GROUP', displayName: 'Held', group: null });
+    db.waMessageSearchDocument.findFirst.mockResolvedValue({ id: 'held-sticker', timestamp: now, messageType: 'sticker',
+      fromMe: false, bodyText: '', message: { waMsgId: 'one', payloadJson: null, media: [] } } as never);
+    const plugin = vi.fn();
+    service.setArchivedStickerHost({ coveredGroup: vi.fn(), currentMembers: vi.fn(), deliveryChatId: vi.fn(), plugin });
+    const selected = { selection: { scopeId: 'scope' }, chatId: 'chat-1', messageId: 'held-sticker' };
+    const read = await service.read(request({ ...selected, op: 'message' }));
+    expect(read).toMatchObject({ kind: 'json', body: { message: { type: 'sticker' } } });
+    expect(read.kind === 'json' && 'actions' in read.body).toBe(false);
+    expect(await service.read(request({ ...selected, op: 'send-sticker' }))).toMatchObject({ kind: 'json', body: { result: 'refused' } });
+    expect(plugin).not.toHaveBeenCalled();
     db.federatedSubjectLink.findFirst.mockResolvedValue(null);
     expect(await service.navigationChats('identity', choices)).toEqual({});
   });
