@@ -1,21 +1,26 @@
-import { useEffect, useState } from 'react';
-import { Alert, Button, Card, List, Popconfirm, Select, Space, Switch, Tag, Typography } from 'antd';
-import { RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
-import type { ConsolePersonalityState } from '../../../types';
+import { useEffect, useId, useState } from 'react';
+import { Alert, Button, Collapse, Popconfirm, Select, Skeleton, Space, Switch, Typography } from 'antd';
+import { History, RefreshCw, RotateCcw, Settings, Trash2 } from 'lucide-react';
+import { PERSONALITY_HISTORY_GROUP_LIMIT, type ConsolePersonalityState } from '../../../types';
 import { api, errorMessage, withQueryParams } from '../api/client';
 import type { OperatorControlBuilderProps } from './operatorControlBuilderRegistry';
-
+import { Section, SettingRow, StatusLabel } from '../components/modern';
+import { StringListInput } from '../components/SchemaForm';
+import { PersonalityHabits } from './PersonalityHabits';
 import { PersonalityHistoryControls } from './PersonalityHistoryControls';
 
-export function AssistantPersonalityPanel({ control, context }: OperatorControlBuilderProps) {
+export function AssistantPersonalityPanel({ control, context, config }: OperatorControlBuilderProps) {
   const template = control.descriptor.ui.builderEndpoints?.state;
   if (!template || !context.scopeId || !context.runtimeBindingId) return null;
   const endpoint = withQueryParams(template.replace(':scopeId', encodeURIComponent(String(context.scopeId))),
     { runtimeBindingId: String(context.runtimeBindingId) });
-  return <ScopePersonality key={endpoint} endpoint={endpoint} title={control.descriptor.label} modes={control.descriptor.schema.enum ?? []} />;
+  return <ScopePersonality key={endpoint} endpoint={endpoint} replyStyle={config.replyStyle} title={control.descriptor.label} modes={control.descriptor.schema.enum ?? []} />;
 }
 
-function ScopePersonality({ endpoint, title, modes }: { endpoint: string; title: string; modes: { value: string; label: string }[] }) {
+function ScopePersonality({ endpoint, title, modes, replyStyle }: {
+  endpoint: string; title: string; modes: { value: string; label: string }[]; replyStyle: unknown;
+}) {
+  const id = useId();
   const [state, setState] = useState<ConsolePersonalityState>();
   const [historyVersion, setHistoryVersion] = useState(0);
   const [refresh, setRefresh] = useState(0);
@@ -64,58 +69,72 @@ function ScopePersonality({ endpoint, title, modes }: { endpoint: string; title:
     }
   }
 
-  return <Card title={title} extra={<Button icon={<RefreshCw size={14} />} disabled={saving || loading}
-    onClick={() => setRefresh(value => value + 1)}>Refresh</Button>} loading={loading && !state}>
-    <Space direction="vertical" className="full-width" size="middle">
-      {error && <Alert type="error" showIcon message={error} />}
-      {state && (!state.bot.identityId ? <Alert type="info" message="Connect this bot to WhatsApp to establish its identity." /> :
-        <>
-          <Typography.Paragraph>{state.bot.label} learns from group feedback in {state.scope.name}. The same habits and vocabulary apply in its groups and in private replies to its members.</Typography.Paragraph>
-          <div><Typography.Text strong>Learning mode</Typography.Text>
-            <Select className="full-width" aria-label="Personality learning mode" value={state.mode} loading={saving}
-              disabled={loading || saving || Boolean(error)} onChange={mode => void change(mode)}
-              options={[...(state.mode === 'OFF' ? [{ value: 'OFF', label: 'Off · no feedback collected', disabled: true }] : []),
-                ...modes.map(mode => ({ ...mode, disabled: mode.value === 'PAUSED' && !state.expected }))]} />
-          </div>
-          <div>
-            <Space wrap>
-              <Switch id="assistant-conversation-learning" checked={Boolean(state.conversationLearning)}
-                disabled={loading || saving || Boolean(error) || (!state.conversationLearning && !state.historyGroupIds.length)}
+  const disabled = loading || saving || Boolean(error);
+  const modeLabel = modes.find(mode => mode.value === state?.mode)?.label.split(' · ')[0] ?? 'Off';
+  return <Section flush className="personality-panel" title={title}
+    description={state && <>{state.bot.label} · {state.scope.name}</>}
+    actions={<Space wrap>
+      {state?.bot.identityId && <StatusLabel tone={state.mode === 'ACTIVE' ? 'ok' : state.mode === 'REVIEW' ? 'info' : 'neutral'}>{modeLabel}</StatusLabel>}
+      <Button icon={<RefreshCw size={14} />} loading={loading && Boolean(state)} disabled={saving || loading}
+        onClick={() => setRefresh(value => value + 1)}>Refresh</Button>
+    </Space>}>
+    {error && <Alert type="error" showIcon message={error} />}
+    {loading && !state && <Skeleton active paragraph={{ rows: 3 }} />}
+    {state && (!state.bot.identityId ? <Alert type="info" message="Connect this bot to WhatsApp to establish its identity." /> : <>
+      <PersonalityHabits state={state} replyStyle={replyStyle} />
+      {state.conversationLearning && <p className="personality-scan">
+        {state.conversationLearning.scanned.toLocaleString()} archive records checked · {state.historyGroupIds.length.toLocaleString()} {state.historyGroupIds.length === 1 ? 'group selected' : 'groups selected'}
+      </p>}
+      {notice && <Typography.Text role="status">{notice}</Typography.Text>}
+      <Collapse ghost className="personality-settings" items={[
+        {
+          key: 'learning', label: <span><Settings size={15} />Learning settings</span>,
+          children: <div className="m-setting-rows">
+            <SettingRow label="Learning mode" htmlFor={id + '-mode'}>
+              <Select id={id + '-mode'} className="full-width" value={state.mode} loading={saving} disabled={disabled}
+                onChange={mode => void change(mode)}
+                options={[...(state.mode === 'OFF' ? [{ value: 'OFF', label: 'Off', disabled: true }] : []),
+                  ...modes.map(mode => ({ ...mode, disabled: mode.value === 'PAUSED' && !state.expected }))]} />
+            </SettingRow>
+            <SettingRow label="Learn automatically from group conversations" htmlFor={id + '-automatic'}
+              help="Looks for recurring patterns in up to a year of group history and in new group messages. Private chats are excluded.">
+              <Switch id={id + '-automatic'} checked={Boolean(state.conversationLearning)}
+                disabled={disabled || (!state.conversationLearning && !state.historyGroupIds.length)}
                 onChange={enabled => void change('LEARN_FROM_CONVERSATIONS', { enabled })} />
-              <label htmlFor="assistant-conversation-learning">Learn automatically from group conversations</label>
-            </Space>
-            <div><Typography.Text type="secondary">
-              Learns recurring style from up to a year of messages in the saved groups and then keeps learning from new messages.
-            </Typography.Text></div>
-            {state.conversationLearning && <Typography.Text type="secondary">
-              {state.conversationLearning.scanned.toLocaleString()} archive records checked. Refresh to see progress.
-            </Typography.Text>}
+            </SettingRow>
+            <SettingRow label="Source groups" htmlFor={id + '-groups'} stacked
+              help="Choose enrolled or retired groups for automatic learning and manual history imports.">
+              <StringListInput id={id + '-groups'} mode="multiple" disabled={disabled}
+                value={state.historyGroupIds} maxCount={PERSONALITY_HISTORY_GROUP_LIMIT} maxTagCount="responsive"
+                options={state.groups.map(group => ({
+                  value: group.id, label: group.retired ? group.label + ' (Retired)' : group.label, reference: group.id
+                }))} onChange={groupIds => void change('SAVE_HISTORY_GROUPS', { groupIds })} />
+            </SettingRow>
           </div>
-          <Typography.Text type="secondary">Private conversations do not contribute to learning.</Typography.Text>
-          {notice && <Typography.Text role="status">{notice}</Typography.Text>}
-          {state.practices.length ? <List header="Learned habits" dataSource={state.practices}
-            renderItem={practice => <List.Item><Space direction="vertical" size={0}>
-              <Space wrap><Typography.Text strong>{practice.label}</Typography.Text>
-                <Tag>{practice.established ? 'Established' : 'Candidate'}</Tag></Space>
-              <Typography.Text type="secondary">{practice.people} supporting members · {practice.days} supporting days · score {practice.score}</Typography.Text>
-            </Space></List.Item>} /> : <Typography.Text type="secondary">No learned habits yet.</Typography.Text>}
-          <PersonalityHistoryControls key={`${endpoint}:${refresh}:${historyVersion}`}
-            state={state} endpoint={endpoint} disabled={loading || saving || Boolean(error)} change={change} />
-          <Space wrap>
-          <Popconfirm title={`Start fresh in ${state.scope.name}?`}
-            description="Clear this scope’s learned habits and history imports, then start learning from new group feedback. Your reply style settings are kept."
-            okText="Start fresh" okButtonProps={{ danger: true }} disabled={saving || loading || Boolean(error)}
-            onConfirm={() => change('START_FRESH', { confirm: true })}>
-            <Button icon={<RotateCcw size={14} />} disabled={saving || loading || Boolean(error)}>Start fresh</Button>
-          </Popconfirm>
-          <Popconfirm title={`Forget learning in ${state.scope.name}?`}
-            description="This clears all learned habits and evidence in the scope and turns learning off."
-            okText="Forget learning" okButtonProps={{ danger: true }} disabled={!state.expected || saving || loading || Boolean(error)}
-            onConfirm={() => change('FORGET', { confirm: true })}>
-            <Button danger icon={<Trash2 size={14} />} disabled={!state.expected || saving || loading || Boolean(error)}>Forget learning</Button>
-          </Popconfirm>
+        },
+        {
+          key: 'history', label: <span><History size={15} />Manual history import</span>,
+          children: <PersonalityHistoryControls key={JSON.stringify([refresh, historyVersion, state.historyGroupIds])}
+            state={state} endpoint={endpoint} disabled={disabled} change={change} />
+        },
+        {
+          key: 'reset', label: <span><RotateCcw size={15} />Reset learning</span>,
+          children: <Space wrap>
+            <Popconfirm title={`Start fresh in ${state.scope.name}?`}
+              description="Clear learned habits and history imports, then learn again from new group activity. Your reply style settings are kept."
+              okText="Start fresh" okButtonProps={{ danger: true }} disabled={disabled}
+              onConfirm={() => change('START_FRESH', { confirm: true })}>
+              <Button icon={<RotateCcw size={14} />} disabled={disabled}>Start fresh</Button>
+            </Popconfirm>
+            <Popconfirm title={`Forget learning in ${state.scope.name}?`}
+              description="Clear all learned habits and evidence in this scope and turn learning off."
+              okText="Forget learning" okButtonProps={{ danger: true }} disabled={!state.expected || disabled}
+              onConfirm={() => change('FORGET', { confirm: true })}>
+              <Button danger icon={<Trash2 size={14} />} disabled={!state.expected || disabled}>Forget learning</Button>
+            </Popconfirm>
           </Space>
-        </>)}
-    </Space>
-  </Card>;
+        }
+      ]} />
+    </>)}
+  </Section>;
 }

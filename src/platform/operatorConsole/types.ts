@@ -22,6 +22,15 @@ export interface PersonalitySeedPreview {
   scanned: number;
   next: PersonalityHistoryCursor[];
 }
+export interface ConsolePersonalityPractice {
+  key: string;
+  kind: 'style' | 'sticker' | 'reply' | 'term';
+  label: string;
+  established: boolean;
+  people: number;
+  days: number;
+  score: number;
+}
 export interface ConsolePersonalityState {
   bot: { identityId: string | null; label: string };
   scope: { id: string; name: string };
@@ -31,7 +40,7 @@ export interface ConsolePersonalityState {
   conversationLearning: { scanned: number } | null;
   imports: Array<{ id: string; date: string; count: number }>;
   expected: { id: string; generation: number } | null;
-  practices: Array<{ label: string; established: boolean; people: number; days: number; score: number }>;
+  practices: ConsolePersonalityPractice[];
 }
 
 export interface OperatorConsoleConfig {

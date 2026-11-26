@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
-import { established, learningModes } from '../nlAssistant/personality';
+import { established, isMove, learningModes } from '../nlAssistant/personality';
 import { personalityEvidenceKeys, practiceSummary, refreshPersonalitySummary, setPersonalityMode } from '../nlAssistant/personalityStore';
-import { conversationPracticeEstablished, conversationPracticeLabel } from '../nlAssistant/personalityConversation';
+import { conversationPracticeEstablished, conversationPracticeLabel, conversationStickerPractice } from '../nlAssistant/personalityConversation';
 import { conversationSetting, newConversationLearning, readConversationSetting } from '../nlAssistant/personalityArchiveLearning';
 import { historyGroupIds, historySetting, personalitySources, selectedPersonalitySources } from '../nlAssistant/personalitySources';
 import { exampleIds, historyFilter, historyGroupsFor, historyPreview, practiceLabel } from './assistantPersonalityHistory';
-import type { ConsolePersonalityState } from './types';
+import type { ConsolePersonalityPractice, ConsolePersonalityState } from './types';
 
 interface ConsoleScope { runtimeBindingId: string; scopeId: string }
 const target = z.object({
@@ -45,11 +45,15 @@ async function readState(db: Prisma.TransactionClient, { runtimeBindingId, scope
     where: { botIdentityId_scopeId: { botIdentityId: identityId, scopeId } },
     select: { id: true, generation: true, mode: true, summary: true }
   });
-  const practices = practiceSummary(profile ? profile.summary : []).flatMap(practice => {
-    const inferred = conversationPracticeLabel(practice.practice);
-    const label = inferred ?? practiceLabel(practice.practice);
-    return label ? [{ label, established: inferred ? conversationPracticeEstablished(practice) : established(practice),
-      people: practice.people, days: practice.days, score: practice.score }] : [];
+  const practices = practiceSummary(profile ? profile.summary : []).flatMap<ConsolePersonalityPractice>(practice => {
+    const key = practice.practice;
+    const conversation = conversationPracticeLabel(key);
+    const label = conversation ?? practiceLabel(key);
+    if (!label) return [];
+    const sticker = key === conversationStickerPractice(true) || key === conversationStickerPractice(false);
+    const kind = conversation ? (sticker ? 'sticker' : 'style') : (isMove(key) ? 'reply' : 'term');
+    return [{ key, kind, label, established: conversation ? conversationPracticeEstablished(practice) : established(practice),
+      people: practice.people, days: practice.days, score: practice.score }];
   });
   const groups = await personalitySources(db, scopeId, runtimeBindingId);
   const historyGroupIdsForScope = await selectedPersonalitySources(db, identityId ? { botIdentityId: identityId, scopeId } : undefined,
