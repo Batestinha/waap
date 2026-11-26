@@ -255,11 +255,12 @@ describe('operator-console central authorization boundary', () => {
   it('requires an operator session and CSRF token to change scope personality', async () => {
     const config = testConfig();
     const state = vi.fn(async () => ({ groups: [] }));
+    const evidence = vi.fn(async () => ({ entries: [], total: 0, next: null }));
     const preview = vi.fn(async () => ({ examples: [] }));
     const update = vi.fn(async () => ({ mode: 'REVIEW' }));
     const server = createOperatorConsoleServer({
       config, auth: new OperatorConsoleAuth(config, async () => projectionResponse(canonicalOrigin)),
-      accountRuntimes: {} as never, operations: { assistantPersonality: { state, update, preview } } as never,
+      accountRuntimes: {} as never, operations: { assistantPersonality: { state, update, preview, evidence } } as never,
       registry: { registerRoutes: vi.fn() } as never
     });
     const url = '/api/v1/plugins/official.nl-assistant/scope-1/personality?runtimeBindingId=runtime-1';
@@ -269,6 +270,13 @@ describe('operator-console central authorization boundary', () => {
     try {
       expect((await server.inject({ url, headers: { host: headers.host! } })).statusCode).toBe(401);
       expect((await server.inject({ url, headers })).statusCode).toBe(200);
+      const evidenceUrl = url + '&practice=worked_example&profileId=current';
+      expect((await server.inject({ url: evidenceUrl, headers: { host: headers.host! } })).statusCode).toBe(401);
+      const page = await server.inject({ url: evidenceUrl, headers });
+      expect(page.statusCode).toBe(200);
+      expect(page.headers['cache-control']).toContain('no-store');
+      expect(evidence).toHaveBeenCalledWith({ runtimeBindingId: 'runtime-1', scopeId: 'scope-1' },
+        expect.objectContaining({ practice: 'worked_example', profileId: 'current' }));
       expect((await server.inject({ method: 'PATCH', url, headers: withoutCsrf, payload })).statusCode).toBe(403);
       expect((await server.inject({ method: 'PATCH', url, headers, payload })).statusCode).toBe(200);
       expect((await server.inject({ method: 'POST', url, headers: withoutCsrf, payload })).statusCode).toBe(403);

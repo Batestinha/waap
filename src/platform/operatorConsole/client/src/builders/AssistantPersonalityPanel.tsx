@@ -81,7 +81,7 @@ function ScopePersonality({ endpoint, title, modes, replyStyle }: {
     {error && <Alert type="error" showIcon message={error} />}
     {loading && !state && <Skeleton active paragraph={{ rows: 3 }} />}
     {state && (!state.bot.identityId ? <Alert type="info" message="Connect this bot to WhatsApp to establish its identity." /> : <>
-      <PersonalityHabits state={state} replyStyle={replyStyle} />
+      <PersonalityHabits state={state} replyStyle={replyStyle} endpoint={endpoint} version={refresh + historyVersion} />
       {state.conversationLearning && <p className="personality-scan">
         {state.conversationLearning.scanned.toLocaleString()} archive records checked · {state.historyGroupIds.length.toLocaleString()} {state.historyGroupIds.length === 1 ? 'group selected' : 'groups selected'}
       </p>}

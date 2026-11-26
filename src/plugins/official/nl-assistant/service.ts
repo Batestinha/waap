@@ -625,9 +625,10 @@ async function askAssistantWithSignal(
     chatId: input.message.chatId, context: input.message.context, plane: input.plane, chatSurface: input.chatSurface,
     groupWid: input.groupWid, actorIdentityId: requireAssistantActorIdentityId(input.actor)
   });
-  const replyStyle = audience && await input.runtime.assistantPersonality?.replyStyle(input.scopeId, input.botIdentityId, audience);
+  const presentation = audience && await input.runtime.assistantPersonality?.replyPresentation(input.scopeId, input.botIdentityId, audience);
+  const replyStyle = presentation?.replyStyle;
   const assistantContext = await buildAssistantContext({
-    replyStyle,
+    ...presentation,
     plane: input.plane,
     scopeId: input.scopeId,
     ...(input.groupId ? { groupId: input.groupId } : {}),

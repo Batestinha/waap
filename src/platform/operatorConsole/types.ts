@@ -17,6 +17,18 @@ export interface PersonalitySeedExample {
   alreadyCounted: boolean;
 }
 export interface PersonalityHistoryCursor { groupId: string; timestamp: string; id: string }
+export interface PersonalityEvidenceEntry {
+  date: string;
+  direction: 'supports' | 'discourages';
+  kind: 'message' | 'sticker' | 'sticker_reply' | 'reaction' | 'record';
+  group?: string;
+  excerpt?: string;
+}
+export interface PersonalityEvidencePage {
+  entries: PersonalityEvidenceEntry[];
+  total: number;
+  next: string | null;
+}
 export interface PersonalitySeedPreview {
   examples: PersonalitySeedExample[];
   scanned: number;

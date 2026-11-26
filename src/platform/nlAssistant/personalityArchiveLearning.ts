@@ -2,7 +2,7 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { isSuppressedArchiveMessageId, SensitiveMessageSuppressionService } from '../chatArchive/sensitiveMessageSuppression';
 import { logger } from '../logging/logger';
-import { conversationPractices, conversationStickerPractice } from './personalityConversation';
+import { conversationPractices, conversationStickerPractice, isNewVoicePractice } from './personalityConversation';
 import { practiceSummary, personalityEvidenceKeys, refreshPersonalitySummary } from './personalityStore';
 import { personalityArchiveTextTypes, personalityHumanAuthors, personalitySources, selectedPersonalitySources } from './personalitySources';
 
@@ -15,6 +15,7 @@ const learningSchema = z.object({
   profileId: z.string().min(1),
   since: z.string().datetime(),
   cursors: z.record(z.string(), cursorSchema),
+  voiceReplayThrough: z.record(z.string(), cursorSchema).optional(),
   scanned: z.number().int().nonnegative()
 });
 type Learning = z.infer<typeof learningSchema>;
@@ -30,10 +31,10 @@ export function readConversationSetting(value: unknown): Learning | undefined {
 }
 
 export function newConversationLearning(scopeId: string, profileId: string, now: Date, history: boolean): Learning {
-  return { scopeId, profileId, since: new Date(now.getTime() - (history ? 365 * day : 0)).toISOString(), cursors: {}, scanned: 0 };
+  return { scopeId, profileId, since: new Date(now.getTime() - (history ? 365 * day : 0)).toISOString(), cursors: {}, voiceReplayThrough: {}, scanned: 0 };
 }
 
-async function archivedConversationPage(tx: Prisma.TransactionClient, binding: string, group: string, since: Date, cursor: Cursor | undefined, now: Date) {
+async function archivedConversationPage(tx: Prisma.TransactionClient, binding: string, group: string, since: Date, cursor: Cursor | undefined, now: Date, replay?: Cursor) {
   const location = { runtimeBindingId: binding, chatId: group };
   const position = cursor && new Date(cursor.time);
   const page = await tx.waMessageSearchDocument.findMany({
@@ -43,6 +44,9 @@ async function archivedConversationPage(tx: Prisma.TransactionClient, binding: s
   });
   const last = page.at(-1);
   if (!last) return;
+  const through = replay && new Date(replay.time).getTime();
+  const previousIds = new Set(page.filter(row => replay && through !== undefined && (row.paginationTimestamp.getTime() < through
+    || (row.paginationTimestamp.getTime() === through && row.id <= replay.id))).map(row => row.id));
   const rows = await tx.waMessageSearchDocument.findMany({
     where: { ...location, id: { in: page.map(row => row.id) }, timestamp: { gte: since, lte: now },
       chat: { context: 'GROUP' }, authorWid: { not: null }, fromMe: false, redactedAt: null,
@@ -59,12 +63,14 @@ async function archivedConversationPage(tx: Prisma.TransactionClient, binding: s
   const visible = rows.filter(({ message }) => !isSuppressedArchiveMessageId(message.waMsgId, suppressed) &&
     !(message.reply && isSuppressedArchiveMessageId(message.reply.targetWaMsgId, suppressed)));
   const humans = await personalityHumanAuthors(tx, [...new Set(visible.flatMap(row => row.authorWid ?? []))]);
-  const sources = new Map<string, { author: string; timestamp: Date }>();
-  const observations: { author: string; timestamp: Date; practice: string }[] = [];
+  type Source = { author: string; timestamp: Date; sourceChatId: string; sourceMessageId: string; replay: boolean; quoted: boolean };
+  const sources = new Map<string, Source>();
+  const observations: Array<Source & { practice: string }> = [];
   for (const row of visible) {
     const author = row.authorWid && humans.get(row.authorWid);
     if (!author) continue;
-    const source = { author, timestamp: row.timestamp };
+    const source = { author, timestamp: row.timestamp, sourceChatId: group, sourceMessageId: row.message.waMsgId,
+      replay: previousIds.has(row.id), quoted: Boolean(row.message.reply) };
     if (row.messageType === 'sticker') {
       observations.push({ ...source, practice: conversationStickerPractice(Boolean(row.message.reply)) });
     } else {
@@ -76,23 +82,39 @@ async function archivedConversationPage(tx: Prisma.TransactionClient, binding: s
   for (const { id, bodyText } of bodies) {
     const source = sources.get(id);
     if (!source) continue;
-    for (const practice of conversationPractices(bodyText)) observations.push({ ...source, practice });
+    for (const practice of conversationPractices(bodyText, source.quoted)) observations.push({ ...source, practice });
   }
-  return { scanned: page.length, cursor: { time: last.paginationTimestamp.toISOString(), id: last.id }, observations };
+  return { scanned: page.length - previousIds.size, cursor: { time: last.paginationTimestamp.toISOString(), id: last.id }, observations };
 }
 
 async function recordConversationPage(tx: Prisma.TransactionClient, profileId: string, summary: Prisma.JsonValue,
   observations: NonNullable<Awaited<ReturnType<typeof archivedConversationPage>>>['observations']) {
-  const votes = observations.map(({ author, timestamp, practice }) => {
+  const votes = observations.map(({ author, timestamp, practice, sourceChatId, sourceMessageId, replay }) => {
     const isoDay = timestamp.toISOString().slice(0, 10);
     // A member contributes at most once per practice and UTC day across the whole scope.
     return { profileId, ...personalityEvidenceKeys(profileId, '', author, false, practice + ':' + isoDay),
-      practice, weight: 2, occurredAt: new Date(isoDay) };
+      practice, weight: 2, occurredAt: new Date(isoDay), sourceChatId, sourceMessageId, replay };
   });
-  const { count } = await tx.assistantScopeEvidence.createMany({ data: votes, skipDuplicates: true });
+  const byKey = new Map<string, typeof votes[number]>();
+  for (const vote of votes) {
+    const previous = byKey.get(vote.sourceKey);
+    if (!previous || (previous.replay && !vote.replay)) byKey.set(vote.sourceKey, vote);
+  }
+  const distinct = [...byKey.values()];
+  // Previously reviewed records can supply missing source references. Never resurrect
+  // pruned votes or count an old page twice while learning the new expression types.
+  const legacy = distinct.filter(v => v.replay && !isNewVoicePractice(v.practice));
+  if (legacy.length) {
+    await tx.$executeRaw`UPDATE "AssistantScopeEvidence" e SET "sourceChatId" = v.chat, "sourceMessageId" = v.message
+      FROM (VALUES ${Prisma.join(legacy.map(v => Prisma.sql`(${v.sourceKey}, ${v.sourceChatId}, ${v.sourceMessageId})`))}) AS v(key,chat,message)
+      WHERE e."profileId" = ${profileId} AND e."sourceKey" = v.key AND e."sourceMessageId" IS NULL`;
+  }
+  const data = distinct.filter(v => !v.replay || isNewVoicePractice(v.practice)).map(({ replay, ...vote }) => vote);
+  if (!data.length) return;
+  const { count } = await tx.assistantScopeEvidence.createMany({ data, skipDuplicates: true });
   if (!count) return;
-  const practices = [...new Set(votes.map(vote => vote.practice))];
-  const members = [...new Set(votes.map(vote => vote.memberKey))];
+  const practices = [...new Set(data.map(vote => vote.practice))];
+  const members = [...new Set(data.map(vote => vote.memberKey))];
   await tx.$executeRaw`WITH ranked AS (
     SELECT "sourceKey", row_number() OVER (PARTITION BY practice, "memberKey" ORDER BY "occurredAt" DESC) AS position
     FROM "AssistantScopeEvidence" WHERE "profileId" = ${profileId} AND practice IN (${Prisma.join(practices)})
@@ -157,19 +179,23 @@ export class AssistantArchiveLearner {
       if (!profile) return false;
       const groups = await personalitySources(tx, learning.scopeId, this.binding);
       const groupIds = await selectedPersonalitySources(tx, { scopeId: learning.scopeId, botIdentityId: identity }, this.accountId, groups);
+      const replay = { ...(learning.voiceReplayThrough ?? learning.cursors) };
+      const seen = learning.voiceReplayThrough ? learning.cursors : {};
       const start = (this.nextSource.get(row.key) ?? 0) % groupIds.length;
       const end = Math.min(groupIds.length, 12);
       for (let step = 0; step < end; step++) {
         const index = (start + step) % groupIds.length;
         const group = groupIds[index]!;
         this.nextSource.set(row.key, (index + 1) % groupIds.length);
-        const page = await archivedConversationPage(tx, this.binding, group, new Date(learning.since), learning.cursors[group], now);
+        const page = await archivedConversationPage(tx, this.binding, group, new Date(learning.since), seen[group], now, replay[group]);
         if (!page) continue;
         const [locked] = await tx.$queryRaw<{ summary: Prisma.JsonValue }[]>`SELECT summary FROM "AssistantScopePersonality"
           WHERE id = ${profile.id} AND generation = ${profile.generation} AND mode <> 'PAUSED' FOR UPDATE`;
         if (!locked || this.ownIdentity() !== identity) return false;
-        const cursors = Object.fromEntries(Object.entries(learning.cursors).filter(([id]) => groupIds.includes(id)));
-        const valueJson = { ...learning, scanned: learning.scanned + page.scanned, cursors: { ...cursors, [group]: page.cursor } };
+        if (page.scanned > 0 || replay[group]?.time === page.cursor.time && replay[group]?.id === page.cursor.id) delete replay[group];
+        const cursors = Object.fromEntries(Object.entries(seen).filter(([id]) => groupIds.includes(id)));
+        const voiceReplayThrough = Object.fromEntries(Object.entries(replay).filter(([id]) => groupIds.includes(id)));
+        const valueJson = { ...learning, scanned: learning.scanned + page.scanned, cursors: { ...cursors, [group]: page.cursor }, voiceReplayThrough };
         const moved = await tx.runtimeSetting.updateMany({ where: { id: setting.id, updatedAt: row.updatedAt }, data: { valueJson } });
         if (!moved.count) return false;
         if (page.observations.length) await recordConversationPage(tx, profile.id, locked.summary, page.observations);

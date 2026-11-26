@@ -1,0 +1,111 @@
+import type { Prisma } from '@prisma/client';
+import { z } from 'zod';
+import { isSuppressedArchiveMessageId, SensitiveMessageSuppressionService } from '../chatArchive/sensitiveMessageSuppression';
+import { personalityArchiveTextTypes } from '../nlAssistant/personalitySources';
+import { outgoingAliases, personalityExcerpt } from './assistantPersonalityHistory';
+import type { ConsolePersonalityState, PersonalityEvidenceEntry, PersonalityEvidencePage } from './types';
+
+const cursor = z.string().max(100).transform((value, ctx) => {
+  const [date, key, ...extra] = value.split('~');
+  if (!z.string().datetime().safeParse(date).success || !key || !/^[a-f0-9]{64}$/u.test(key) || extra.length) {
+    ctx.addIssue({ code: 'custom', message: 'Invalid evidence cursor.' });
+    return z.NEVER;
+  }
+  return { occurredAt: new Date(date!), sourceKey: key };
+});
+export const evidenceQuery = z.object({
+  profileId: z.string().min(1).max(160), practice: z.string().min(1).max(160),
+  view: z.enum(['preview', 'all']).default('preview'), after: cursor.optional(), groupId: z.string().min(1).max(200).optional()
+});
+
+interface Reference { sourceChatId: string | null; sourceMessageId: string | null; seedBatchId: string | null }
+async function visibleSources(tx: Prisma.TransactionClient, binding: string, refs: Reference[], state: ConsolePersonalityState, practice: string) {
+  const groups = new Map(state.groups.map(group => [group.id, group.label]));
+  const selected = new Set(state.historyGroupIds);
+  const archivedPattern = practice.startsWith('conversation|') || practice.startsWith('expression|');
+  const locations = refs.flatMap(ref => ref.sourceMessageId && ref.sourceChatId && groups.has(ref.sourceChatId) &&
+    (!(archivedPattern || ref.seedBatchId) || selected.has(ref.sourceChatId))
+    ? [{ chatId: ref.sourceChatId, waMsgId: ref.sourceMessageId }] : []);
+  const sources = new Map<string, Pick<PersonalityEvidenceEntry, 'group' | 'kind' | 'excerpt'>>();
+  if (!locations.length) return sources;
+  const now = new Date();
+  const visibleDocument = { runtimeBindingId: binding, chatId: { in: locations.map(row => row.chatId) },
+    chat: { context: 'GROUP' as const }, redactedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] };
+  const rows = await tx.waMessage.findMany({
+    where: { runtimeBindingId: binding, OR: locations, fromMe: false, archiveDisposition: { in: ['user_content', 'semantic_system'] },
+      objectStateEvents: { none: { eventKind: 'MESSAGE_EDIT' } },
+      AND: [{ OR: [{ searchDocument: { ...visibleDocument, fromMe: false } }, { messageType: 'reaction', searchDocument: null }] }] },
+    select: { chatId: true, waMsgId: true, messageType: true, archiveDisposition: true,
+      searchDocument: { select: { id: true, chatId: true, messageType: true, bodyLength: true } },
+      reply: { select: { targetWaMsgId: true } }, reaction: { select: { targetWaMsgId: true, emoji: true, removed: true } } }
+  });
+  // Semantic reactions often have no search document. Only show their emoji
+  // while their original outgoing group message can still be inspected.
+  const targets = rows.flatMap(row => row.reaction && !row.searchDocument
+    ? [{ chatId: row.chatId, waMsgId: { in: outgoingAliases(row.reaction.targetWaMsgId, row.chatId) } }] : []);
+  const visibleTargets = targets.length ? await tx.waMessage.findMany({
+    where: { runtimeBindingId: binding, fromMe: true, OR: targets, archiveDisposition: 'user_content',
+      objectStateEvents: { none: { eventKind: 'MESSAGE_EDIT' } }, searchDocument: { ...visibleDocument, fromMe: true } },
+    select: { chatId: true, waMsgId: true, reply: { select: { targetWaMsgId: true } }, searchDocument: { select: { chatId: true } } }
+  }) : [];
+  const suppressed = await new SensitiveMessageSuppressionService(tx, binding).suppressedProviderIds(
+    [...rows.flatMap(row => [row.waMsgId, ...(row.reply ? [row.reply.targetWaMsgId] : []), ...(row.reaction ? [row.reaction.targetWaMsgId] : [])]),
+      ...visibleTargets.flatMap(row => [row.waMsgId, ...(row.reply ? [row.reply.targetWaMsgId] : [])])]);
+  const reactionTargets = new Set(visibleTargets.filter(row => row.searchDocument?.chatId === row.chatId &&
+    ![row.waMsgId, row.reply?.targetWaMsgId].some(id => id && isSuppressedArchiveMessageId(id, suppressed)))
+    .flatMap(row => outgoingAliases(row.waMsgId, row.chatId).map(id => JSON.stringify([row.chatId, id]))));
+  const text = new Map<string, { key: string; group: string }>();
+  for (const row of rows) {
+    const doc = row.searchDocument;
+    if ((doc && doc.chatId !== row.chatId) || [row.waMsgId, row.reply?.targetWaMsgId, row.reaction?.targetWaMsgId]
+      .some(id => id && isSuppressedArchiveMessageId(id, suppressed))) continue;
+    const key = JSON.stringify([row.chatId, row.waMsgId]), group = groups.get(row.chatId)!;
+    if (row.messageType === 'reaction' && row.reaction && !row.reaction.removed && ['👍','👎','❤','❤️'].includes(row.reaction.emoji)) {
+      if (!doc && !reactionTargets.has(JSON.stringify([row.chatId, row.reaction.targetWaMsgId]))) continue;
+      sources.set(key, { group, kind: 'reaction', excerpt: row.reaction.emoji });
+    } else if (doc && row.archiveDisposition === 'user_content') {
+      if (row.messageType === 'sticker' && doc.messageType === 'sticker') {
+        sources.set(key, { group, kind: row.reply ? 'sticker_reply' : 'sticker' });
+      } else if (personalityArchiveTextTypes.includes(doc.messageType) && doc.bodyLength > 0 && doc.bodyLength <= 4096) {
+        text.set(doc.id, { key, group });
+      }
+    }
+  }
+  if (text.size) {
+    const bodies = await tx.waMessageSearchDocument.findMany({ where: { id: { in: [...text.keys()] } }, select: { id: true, bodyText: true } });
+    for (const body of bodies) {
+      const excerpt = personalityExcerpt(body.bodyText, practice);
+      const ref = text.get(body.id)!;
+      if (excerpt) sources.set(ref.key, { group: ref.group, kind: 'message', excerpt });
+    }
+  }
+  return sources;
+}
+
+export async function personalityEvidencePage(tx: Prisma.TransactionClient, binding: string, state: ConsolePersonalityState,
+  input: z.infer<typeof evidenceQuery>): Promise<PersonalityEvidencePage> {
+  const { profileId, practice, after, view } = input;
+  if (state.expected?.id !== profileId || !state.practices.some(habit => habit.key === practice)) {
+    throw Object.assign(new Error('This habit has changed. Refresh the personality panel.'), { statusCode: 409 });
+  }
+  if (input.groupId && !state.groups.some(group => group.id === input.groupId)) {
+    throw Object.assign(new Error('Choose a source group in this scope.'), { statusCode: 400 });
+  }
+  const where = { profileId, practice: practice.toLowerCase(), weight: { not: 0 }, ...(input.groupId && { sourceChatId: input.groupId }) };
+  const limit = view === 'all' ? 20 : 3;
+  const rows = await tx.assistantScopeEvidence.findMany({
+    where: { ...where, ...(after && { OR: [{ occurredAt: { lt: after.occurredAt } },
+      { occurredAt: after.occurredAt, sourceKey: { gt: after.sourceKey } }] }) },
+    select: { occurredAt: true, weight: true, sourceKey: true, sourceMessageId: true, sourceChatId: true, seedBatchId: true },
+    orderBy: [{ occurredAt: 'desc' }, { sourceKey: 'asc' }], take: limit + 1
+  });
+  const page = rows.slice(0, limit);
+  const sources = await visibleSources(tx, binding, page, state, practice);
+  const entries = page.map((row): PersonalityEvidenceEntry => ({
+    date: row.occurredAt.toISOString(), direction: row.weight > 0 ? 'supports' : 'discourages',
+    ...(sources.get(JSON.stringify([row.sourceChatId, row.sourceMessageId])) ?? { kind: 'record' })
+  }));
+  const last = page.at(-1);
+  return { entries, total: await tx.assistantScopeEvidence.count({ where }),
+    next: rows.length > limit && last ? last.occurredAt.toISOString() + '~' + last.sourceKey : null };
+}

@@ -6,7 +6,7 @@ import { isSuppressedArchiveMessageId, SensitiveMessageSuppressionService } from
 import { deterministicPersonalityTurn, isMove, localTerm, reflectionEvidence } from '../nlAssistant/personality';
 import { personalityEvidenceKeys, personalityStanza } from '../nlAssistant/personalityStore';
 import { historyGroupIds, personalityArchiveTextTypes, personalityHumanAuthors } from '../nlAssistant/personalitySources';
-import { personalityHistoryGroupLimit } from '../nlAssistant/personalityConversation';
+import { conversationCueOffset, personalityHistoryGroupLimit } from '../nlAssistant/personalityConversation';
 import { parseSerializedWhatsAppMessageId, whatsAppMessageIdAliases } from '../transport/messageIds';
 import type { ConsolePersonalityState, PersonalityHistoryCursor, PersonalitySeedExample, PersonalitySeedPreview } from './types';
 
@@ -29,14 +29,19 @@ export function practiceLabel(value: string): string | undefined {
 }
 
 interface SeedVote {
-  actor: string; groupWid: string; stanza: string; reaction: boolean;
+  actor: string; groupWid: string; stanza: string; sourceMessageId: string; reaction: boolean;
   practice: string; weight: number; occurredAt: Date; example: PersonalitySeedExample;
 }
 
 const directRequest = /\b(please|prefer|avoid|stop|skip|don't|do not|can you|could you|we like|give (?:us|me)|start with|podes|prefiro|preferimos|evita|dispensa|por favor|começa|queremos|gostamos|não uses|dá (?:um|uma))\b/iu;
 const objection = /\b(avoid|stop|skip|don't|do not|evita|dispensa|não uses)\b/iu;
-function excerpt(text: string): string {
-  return text.replace(/(?:https?:\/\/\S+|\S+@\S+|@\S+|\+?\d[\d() -]{6,}\d)/gu, '…').replace(/\s+/gu, ' ').trim().slice(0, 220);
+export function personalityExcerpt(text: string, practice?: string): string {
+  const clean = text.replace(/(?:https?:\/\/\S+|\S+@\S+|@\S+|\+?\d[\d() -]{6,}\d)/gu, '…')
+    .replace(practice === 'conversation|lists' ? /[^\S\n]+/gu : /\s+/gu, ' ').trim();
+  if (clean.length <= 220) return clean;
+  const offset = practice ? conversationCueOffset(practice, clean) : 0;
+  const start = Math.max(0, Math.min(clean.length - 218, offset - 75));
+  return (start ? '…' : '') + clean.slice(start, start + 218).trim() + (start + 218 < clean.length ? '…' : '');
 }
 
 function archiveSignal(feedback: string, reply: string, reaction: boolean) {
@@ -51,7 +56,7 @@ function archiveSignal(feedback: string, reply: string, reaction: boolean) {
   if (reply && directRequest.test(feedback)) return { ...result, weight: objection.test(feedback) ? -3 : result.weight };
 }
 
-function outgoingAliases(id: string, group: string): string[] {
+export function outgoingAliases(id: string, group: string): string[] {
   const parsed = parseSerializedWhatsAppMessageId(id);
   if (parsed && (!parsed.fromMe || parsed.remoteChatId !== group)) return [];
   const stanza = parsed?.stanzaId ?? id;
@@ -137,10 +142,10 @@ async function groupVotes(tx: Prisma.TransactionClient, binding: string, scope: 
     const kind = !target ? 'term' : !confirmed ? 'unverified' : reaction ? 'reaction' : 'feedback';
     const id = createHash('sha256').update(JSON.stringify([binding, scope.bot.identityId, scope.scope.id, group.id,
       actor, stanza, kind, occurredAt.toISOString(), signal, feedback, reply])).digest('hex');
-    votes.push({ actor, groupWid: group.id, stanza, reaction: !!reaction, ...signal, occurredAt,
+    votes.push({ actor, groupWid: group.id, stanza, sourceMessageId: row.waMsgId, reaction: !!reaction, ...signal, occurredAt,
       example: { id, label, group: group.label, date: occurredAt.toISOString(), kind,
-        direction: signal.weight > 0 ? 'supports' : 'discourages', feedback: excerpt(feedback),
-        ...(reply ? { reply: excerpt(reply) } : {}), alreadyCounted: false } });
+        direction: signal.weight > 0 ? 'supports' : 'discourages', feedback: personalityExcerpt(feedback),
+        ...(reply ? { reply: personalityExcerpt(reply) } : {}), alreadyCounted: false } });
     if (votes.length === maxVotes) {
       scanned = sample.indexOf(row) + 1;
       break;

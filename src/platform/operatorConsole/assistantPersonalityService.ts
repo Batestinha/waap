@@ -7,6 +7,7 @@ import { conversationPracticeEstablished, conversationPracticeLabel, conversatio
 import { conversationSetting, newConversationLearning, readConversationSetting } from '../nlAssistant/personalityArchiveLearning';
 import { historyGroupIds, historySetting, personalitySources, selectedPersonalitySources } from '../nlAssistant/personalitySources';
 import { exampleIds, historyFilter, historyGroupsFor, historyPreview, practiceLabel } from './assistantPersonalityHistory';
+import { evidenceQuery, personalityEvidencePage } from './assistantPersonalityEvidence';
 import type { ConsolePersonalityPractice, ConsolePersonalityState } from './types';
 
 interface ConsoleScope { runtimeBindingId: string; scopeId: string }
@@ -94,7 +95,8 @@ async function changeImport(tx: Prisma.TransactionClient, context: ConsoleScope,
     batchId = randomUUID();
     const seededAt = new Date();
     const data = fresh.map(vote => ({ profileId: row.id, ...personalityEvidenceKeys(row.id, vote.groupWid, vote.actor, vote.reaction, vote.stanza),
-      practice: vote.practice.toLowerCase(), weight: vote.weight, occurredAt: vote.occurredAt, seedBatchId: batchId, seededAt }));
+      practice: vote.practice.toLowerCase(), weight: vote.weight, occurredAt: vote.occurredAt, seedBatchId: batchId, seededAt,
+      sourceChatId: vote.groupWid, sourceMessageId: vote.sourceMessageId }));
     count = (await tx.assistantScopeEvidence.createMany({ data, skipDuplicates: true })).count;
     if (!count) return;
     affected = fresh.map(vote => vote.practice);
@@ -117,6 +119,11 @@ export class AssistantPersonalityService {
 
   async state(context: ConsoleScope): Promise<ConsolePersonalityState> {
     return readState(this.db, context);
+  }
+  async evidence(context: ConsoleScope, input: unknown) {
+    const query = evidenceQuery.parse(input);
+    return this.db.$transaction(async tx => personalityEvidencePage(tx, context.runtimeBindingId, await readState(tx, context), query),
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 10000 });
   }
   async preview(context: ConsoleScope, input: unknown) {
     const change = previewRequest.parse(input);

@@ -158,7 +158,13 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     ...z.object({ scopeId: z.string().trim().min(1) }).parse(request.params),
     ...z.object({ runtimeBindingId: z.string().trim().min(1) }).parse(request.query)
   });
-  server.get(personalityEndpoint, request => deps.operations.assistantPersonality.state(personalityContext(request)));
+  server.get(personalityEndpoint, request => {
+    const context = personalityContext(request);
+    if (request.query && typeof request.query === 'object' && 'practice' in request.query) {
+      return deps.operations.assistantPersonality.evidence(context, request.query);
+    }
+    return deps.operations.assistantPersonality.state(context);
+  });
   server.post(personalityEndpoint, request => deps.operations.assistantPersonality.preview(personalityContext(request), request.body));
   server.patch(personalityEndpoint, request => deps.operations.assistantPersonality.update(personalityContext(request),
     request.body, requireAuthenticatedPrincipal(authenticatedPrincipals, request).topomareUserId));

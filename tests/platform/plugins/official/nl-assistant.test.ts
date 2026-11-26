@@ -114,7 +114,9 @@ describe('official.nl-assistant', () => {
     const personality = new AssistantPersonalityStore({} as never, new MemoryPluginEphemeralStore(), 'binding', 'account', () => 'identity-bot');
     const ticket = { id: 'opted-in-room', generation: 3 };
     const style = { tone: 'professional', emoji: 'off' } as const;
-    const replyStyle = vi.spyOn(personality, 'replyStyle').mockResolvedValue(style);
+    const learnedPersonality = { scopeName: 'Harbor Club', habits: [{ habit: 'Brief replies', members: 5, days: 8 }],
+      expressions: [{ use: 'agreement' as const, wording: 'alinho', members: 4, days: 7 }], vocabulary: [] };
+    const presentation = vi.spyOn(personality, 'replyPresentation').mockResolvedValue({ replyStyle: style, learnedPersonality });
     vi.spyOn(personality, 'groupProfile').mockResolvedValue({ ...ticket, mode: 'REVIEW', summary: [] });
     const sent = vi.spyOn(personality, 'sent').mockResolvedValue();
     const configure = vi.spyOn(personality, 'configure').mockResolvedValue(true);
@@ -156,10 +158,10 @@ describe('official.nl-assistant', () => {
     await immediate.ask('Summarize Tuesday.', { actorWid: 'member@c.us' });
     expect(memberProfile).toHaveBeenCalledWith('scope-1', 'identity:member@c.us', 'identity-bot');
     expect(sent).toHaveBeenCalledTimes(1);
-    expect(replyStyle).toHaveBeenCalledWith('scope-1', 'identity-bot', { groupWid: 'group@g.us' });
-    expect(replyStyle).toHaveBeenCalledWith('scope-1', 'identity-bot', { memberIdentityId: 'identity:member@c.us' });
+    expect(presentation).toHaveBeenCalledWith('scope-1', 'identity-bot', { groupWid: 'group@g.us' });
+    expect(presentation).toHaveBeenCalledWith('scope-1', 'identity-bot', { memberIdentityId: 'identity:member@c.us' });
     expect(decide.mock.calls).toHaveLength(4);
-    for (const [input] of decide.mock.calls) expect(input.context).toHaveProperty('replyStyle', style);
+    for (const [input] of decide.mock.calls) expect(input.context).toMatchObject({ replyStyle: style, learnedPersonality });
   });
 
   it('supports assistant status and on/off commands', async () => {

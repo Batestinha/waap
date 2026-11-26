@@ -2,8 +2,10 @@ import { useState } from 'react';
 import { BookOpen, ChevronDown, MessageCircle, MessagesSquare, Sprout, Sticker } from 'lucide-react';
 import { Button } from 'antd';
 import { assistantReplyStyleFields, configuredReplyStyle } from '../../../../nlAssistant/replyStyle';
+import { groupExpression, type GroupExpression } from '../../../../nlAssistant/personalityExpressions';
 import type { ConsolePersonalityPractice, ConsolePersonalityState } from '../../../types';
 import { EmptyState, FilterBar, RowIcon } from '../components/modern';
+import { PersonalityHabitEvidence } from './PersonalityHabitEvidence';
 
 const categories = {
   style: { label: 'Conversation style', Icon: MessagesSquare },
@@ -18,24 +20,34 @@ const conversationDetails: Record<string, { observation: string; field?: keyof t
   'conversation|upbeat': { observation: 'Members use exclamations to encourage one another.', field: 'enthusiasm' },
   'conversation|emoji': { observation: 'Members include emoji alongside words in their messages.', field: 'emoji' },
   'conversation|lists': { observation: 'Members organize several items into bulleted or numbered lists.', field: 'lists' },
+  'conversation|brief_replies': { observation: 'Members answer an earlier message in six words or fewer.' },
   'conversation|stickers_as_replies': { observation: 'Members reply directly to a group message with a sticker.' },
   'conversation|standalone_stickers': { observation: 'Members send stickers as standalone messages in the group.' }
+};
+
+const expressionUse: Record<GroupExpression['use'], string> = {
+  greeting: 'to open a conversation', agreement: 'to agree or join in', thanks: 'to thank someone',
+  farewell: 'to say goodbye', laughter: 'to express laughter'
 };
 
 function supportingCount(value: number, noun: string) {
   return value.toLocaleString() + ' ' + noun + (value === 1 ? '' : 's');
 }
 
-function HabitCard({ habit, style }: { habit: ConsolePersonalityPractice; style: ReturnType<typeof configuredReplyStyle> }) {
+function HabitCard({ habit, style, state, endpoint, version }: {
+  habit: ConsolePersonalityPractice; style: ReturnType<typeof configuredReplyStyle>; state: ConsolePersonalityState; endpoint: string; version: number;
+}) {
+  const [expanded, setExpanded] = useState(false);
   const { Icon, label } = categories[habit.kind];
   const detail = conversationDetails[habit.key];
   const field = detail?.field;
   const definition = field && assistantReplyStyleFields[field];
   const setting = field && definition?.options.find(([value]) => value === style?.[field])?.[1];
-  const observation = detail?.observation ?? (habit.kind === 'term'
+  const expression = groupExpression(habit.key);
+  const observation = expression ? `Members use “${expression.wording}” ${expressionUse[expression.use]}.` : detail?.observation ?? (habit.kind === 'term'
     ? 'Members have supplied a local expression and its meaning in this scope.'
     : habit.kind === 'reply' ? 'Group feedback on assistant replies contributed to this habit.' : 'This pattern recurs in group conversations.');
-  return <details className="personality-habit">
+  return <details className="personality-habit" onToggle={event => setExpanded(event.currentTarget.open)}>
     <summary>
       <RowIcon><Icon size={17} aria-hidden /></RowIcon>
       <span className="personality-habit-copy">
@@ -52,6 +64,8 @@ function HabitCard({ habit, style }: { habit: ConsolePersonalityPractice; style:
       <p>Evidence score <b>{habit.score.toLocaleString()}</b>. {habit.kind === 'style' || habit.kind === 'sticker'
         ? 'Recurring patterns qualify with support from at least 3 members on 3 days and a score of 8 or more.'
         : 'Feedback and vocabulary qualify with support from at least 2 members on 2 days and a score of 3 or more.'}</p>
+      {expanded && state.expected && <PersonalityHabitEvidence key={JSON.stringify([version, state.expected, state.historyGroupIds, state.imports[0]?.id])}
+        endpoint={endpoint} profileId={state.expected.id} habit={habit} groups={state.groups} />}
     </div>
   </details>;
 }
@@ -63,7 +77,9 @@ const modeHelp: Record<ConsolePersonalityState['mode'], string> = {
   OFF: 'Turn on learning in Learning settings to begin collecting group patterns.'
 };
 
-export function PersonalityHabits({ state, replyStyle }: { state: ConsolePersonalityState; replyStyle: unknown }) {
+export function PersonalityHabits({ state, replyStyle, endpoint, version = 0 }: {
+  state: ConsolePersonalityState; replyStyle: unknown; endpoint: string; version?: number;
+}) {
   const [query, setQuery] = useState('');
   const search = query.trim().toLocaleLowerCase();
   const visible = state.practices.filter(habit =>
@@ -85,7 +101,8 @@ export function PersonalityHabits({ state, replyStyle }: { state: ConsolePersona
         const title = established ? 'Established' : 'Developing';
         return <section key={title} aria-label={title} className="personality-habit-group">
           <h4>{title} <span>{habits.length}</span></h4>
-          <div className="personality-habit-grid">{habits.map(habit => <HabitCard key={habit.key} habit={habit} style={style} />)}</div>
+          <div className="personality-habit-grid">{habits.map(habit => <HabitCard key={habit.key} habit={habit} style={style}
+            state={state} endpoint={endpoint} version={version} />)}</div>
         </section>;
       })}
   </section>;
