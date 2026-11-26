@@ -1,3 +1,4 @@
+import type { scopedHumour } from './personalityHumour';
 import { isMove, learnedProfile, type PracticeSummary } from './personality';
 import type { AssistantReplyStyle } from './replyStyle';
 import { conversationExpressions, groupExpression } from './personalityExpressions';
@@ -56,7 +57,7 @@ export function conversationPracticeEstablished(practice: PracticeSummary): bool
   return practice.people >= 3 && practice.days >= 3 && practice.span >= 2 && practice.score >= 8;
 }
 
-export function learnedScopeVoice(scopeName: string, summary: PracticeSummary[]) {
+export function learnedScopeVoice(scopeName: string, summary: PracticeSummary[], humour?: ReturnType<typeof scopedHumour>) {
   const feedback = learnedProfile(summary);
   const recurring = summary.filter(conversationPracticeEstablished);
   const expressions = recurring.flatMap(p => {
@@ -68,7 +69,7 @@ export function learnedScopeVoice(scopeName: string, summary: PracticeSummary[])
       : isMove(p.practice) && feedback.moves.includes(p.practice) ? p.practice : undefined;
     return label ? [{ habit: label, members: p.people, days: p.days }] : [];
   });
-  return { scopeName: scopeName.slice(0, 120), habits, vocabulary: feedback.terms,
+  return { ...(humour && { humour }), scopeName: scopeName.slice(0, 120), habits, vocabulary: feedback.terms,
     expressions: expressions.filter((item, index) => expressions.slice(0, index).filter(other => other.use === item.use).length < 2) };
 }
 export type LearnedScopeVoice = ReturnType<typeof learnedScopeVoice>;

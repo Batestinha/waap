@@ -399,6 +399,10 @@ In **Plugins → AI Assistant → Settings → Personality**, select the bot and
 
 **Review** collects group feedback for inspection. **Active** also uses established habits in replies. **Paused** keeps the evidence and suspends learning and use. Scopes start off. **Forget learning** requires confirmation and clears this bot’s personality, evidence, and previous group-only learning in that scope. Previous group-only opt-ins start paused and their evidence stays separate from the new scope profile.
 
+With conversation learning enabled, selected groups (including retired groups with retained history) contribute humour evidence automatically. The learner looks for dry humour, sarcasm, absurdity, wordplay and playful teasing. A laugh counts as comedic feedback when it directly answers or reacts to a recognizable joke. Short, well-received replies give evidence about timing. Recurring references require independent uses by different speakers over several days. An explicit request to keep a subject serious applies immediately. Open a humour habit in the console to inspect its evidence and the messages being answered.
+
+In Active mode the provider receives established observations and aggregate counts. A shared reference can be echoed when it occurs in the current exchange. The archive review runs locally.
+
 A scope administrator can inspect or change the same setting from an enrolled group with `/assistant personality [status|review|active|pause|forget confirm]`.
 
 Learning uses replies and reactions to conversational answers the bot actually sent. Corrections and reuse carry more weight than emoji. Establishing a habit requires independent members and separate dates across the scope. The personality job uses the configured assistant model without tools. A short group reply excerpt expires after seven days and pending feedback after thirty minutes. Long-lived evidence contains scope-specific digests, the observed practice, date and weight.
