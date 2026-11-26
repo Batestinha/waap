@@ -1,7 +1,8 @@
+import { setTimeout as wait } from 'node:timers/promises';
 import { EnrollmentStatus, ManagementMode, Prisma, ScopeKind, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 import type { CommunityLinkedGroup, GroupCapabilities, GroupMetadataSnapshot, GroupParticipant, KnownGroup, TransportAdapter } from '../../transport/transportTypes';
-import { isTransportGroupNotFoundError } from '../../transport/transportErrors';
+import { findTransportRateLimitError, isTransportGroupNotFoundError } from '../../transport/transportErrors';
 import { IdentityAccessService } from '../authz/accessPlanes';
 import { IdentityAddressService } from '../../identity/identityAddressService';
 import type { AuditLogger } from '../../audit/auditLog';
@@ -10,6 +11,7 @@ import { logger } from '../../logging/logger';
 import { ensureRuntimeBinding, ensureWhatsAppAccount, resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
 
 export const GROUP_ENROLLMENT_STATUSES = Object.values(EnrollmentStatus);
+const GROUP_STATE_REFRESH_SPACING_MS = 5_000;
 
 const groupInspectionInclude = Prisma.validator<Prisma.GroupRegistryInclude>()({
   scopes: {
@@ -972,16 +974,21 @@ export class GroupManager {
     return capabilities;
   }
 
-  async refreshCapabilitySnapshots(transport: TransportAdapter): Promise<GroupCapabilityRefreshResult> {
+  private async listVisibleGroupRefreshTargets() {
     const activeGroups = await this.db.groupRegistry.findMany({
       where: {
         runtimeBindingId: this.runtimeBindingId,
         enrollmentStatus: { in: [EnrollmentStatus.DISCOVERED, EnrollmentStatus.ENROLLED] }
       },
-      select: { id: true, chatId: true }
+      select: { id: true, chatId: true, enrollmentStatus: true },
+      orderBy: { id: 'asc' }
     });
     const suppressedChatIds = await this.suppressedDiscoveryChatIds(activeGroups.map((group) => group.chatId));
-    const visibleGroups = activeGroups.filter((group) => !suppressedChatIds.has(group.chatId));
+    return activeGroups.filter((group) => !suppressedChatIds.has(group.chatId));
+  }
+
+  async refreshCapabilitySnapshots(transport: TransportAdapter): Promise<GroupCapabilityRefreshResult> {
+    const visibleGroups = await this.listVisibleGroupRefreshTargets();
     const failures: GroupCapabilityRefreshResult['failures'] = [];
     let snapshotCount = 0;
     for (const group of visibleGroups) {
@@ -998,6 +1005,48 @@ export class GroupManager {
     }
 
     return { groupCount: visibleGroups.length, snapshotCount, failures };
+  }
+
+  async refreshGroupStateSnapshots(transport: TransportAdapter, signal: AbortSignal) {
+    const groups = await this.listVisibleGroupRefreshTargets();
+    const failures: GroupCapabilityRefreshResult['failures'] = [];
+    let snapshotCount = 0;
+    let participantCount = 0;
+    for (const [index, group] of groups.entries()) {
+      if (index > 0) {
+        await wait(GROUP_STATE_REFRESH_SPACING_MS, undefined, { signal, ref: false });
+      }
+      signal.throwIfAborted();
+      const enrolled = group.enrollmentStatus === EnrollmentStatus.ENROLLED;
+      let rosterSynced = false;
+      try {
+        const roster = enrolled ? await this.syncGroupMemberSnapshot(group.chatId, transport, signal) : undefined;
+        rosterSynced = Boolean(roster);
+        participantCount += roster?.participantCount ?? 0;
+        const capabilities = roster?.capabilities ?? await transport.getGroupCapabilities(group.chatId, { signal });
+        await this.storeCapabilitySnapshot(group.id, capabilities);
+        snapshotCount += 1;
+      } catch (error) {
+        signal.throwIfAborted();
+        const rateLimit = findTransportRateLimitError(error);
+        if (rateLimit) {
+          return {
+            groupCount: groups.length,
+            snapshotCount,
+            participantCount,
+            failures,
+            deferredGroupCount: groups.length - index,
+            retryAt: rateLimit.retryAt
+          };
+        }
+        if (enrolled && !rosterSynced && isTransportGroupNotFoundError(error)) {
+          await this.markLeftFromAuthoritativeAbsence(group.chatId);
+          continue;
+        }
+        failures.push({ chatId: group.chatId, message: error instanceof Error ? error.message : String(error) });
+      }
+    }
+    return { groupCount: groups.length, snapshotCount, participantCount, failures, deferredGroupCount: 0 };
   }
 
   async refreshCapabilitySnapshot(chatId: string, transport: TransportAdapter): Promise<GroupCapabilities> {
@@ -1111,22 +1160,34 @@ export class GroupManager {
   }
 
   async syncCurrentGroupMembers(chatId: string, transport: TransportAdapter): Promise<number> {
-    await this.db.groupRegistry.updateMany({
-      where: {
-        runtimeBindingId: this.runtimeBindingId,
-        chatId,
-        enrollmentStatus: EnrollmentStatus.ENROLLED
-      },
-      data: {
-        participantSyncStatus: 'syncing',
-        participantSyncError: null
-      }
-    });
+    const { participantCount } = await this.syncGroupMemberSnapshot(chatId, transport);
+    return participantCount;
+  }
+
+  private async syncGroupMemberSnapshot(chatId: string, transport: TransportAdapter, backgroundSignal?: AbortSignal) {
+    if (!backgroundSignal) {
+      await this.db.groupRegistry.updateMany({
+        where: {
+          runtimeBindingId: this.runtimeBindingId,
+          chatId,
+          enrollmentStatus: EnrollmentStatus.ENROLLED
+        },
+        data: {
+          participantSyncStatus: 'syncing',
+          participantSyncError: null
+        }
+      });
+    }
     try {
       let participants: GroupParticipant[];
+      let capabilities: GroupCapabilities | undefined;
       if (transport.getGroupParticipantSnapshot) {
-        const snapshot = await transport.getGroupParticipantSnapshot(chatId);
+        const snapshot = backgroundSignal
+          ? await transport.getGroupParticipantSnapshot(chatId, { signal: backgroundSignal })
+          : await transport.getGroupParticipantSnapshot(chatId);
+        backgroundSignal?.throwIfAborted();
         participants = snapshot.participants;
+        capabilities = snapshot.capabilities;
         if (snapshot.metadata) {
           if (snapshot.metadata.chatId !== chatId) {
             throw new Error('Authoritative participant snapshot metadata belongs to another group.');
@@ -1140,11 +1201,17 @@ export class GroupManager {
           }
         }
       } else {
-        participants = await transport.getGroupParticipants(chatId);
+        participants = backgroundSignal
+          ? await transport.getGroupParticipants(chatId, { signal: backgroundSignal })
+          : await transport.getGroupParticipants(chatId);
       }
-      return await this.access.syncManagedGroupParticipants(chatId, participants, transport);
+      backgroundSignal?.throwIfAborted();
+      const participantCount = await this.access.syncManagedGroupParticipants(chatId, participants, transport);
+      return { participantCount, capabilities };
     } catch (error) {
-      await this.markParticipantSyncFailed(chatId, error);
+      if (!backgroundSignal || (!backgroundSignal.aborted && !findTransportRateLimitError(error))) {
+        await this.markParticipantSyncFailed(chatId, error);
+      }
       throw error;
     }
   }
