@@ -13,7 +13,7 @@ import tempfile
 
 sys.dont_write_bytecode = True
 from candidate import PatchConflict, prepare
-from promotion import promote
+from promotion import activate, promote
 from qualification import command, live_images, qualification
 from releases import discover, NPM
 
@@ -147,8 +147,14 @@ def main():
             print(json.dumps(outcome), flush=True)
             if PENDING.exists():
                 break
-        save(STATE / "last-run.json", {"checkedAt": datetime.now(timezone.utc).isoformat(), "providers": outcomes})
-        if any(r["status"] == "error" for r in outcomes):
+        try:
+            stack = activate({}, "--audit-current")
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            stack = {"status": "error", "reason": f"production release or provider verification failed ({type(exc).__name__})"}
+        print(json.dumps(stack), flush=True)
+        save(STATE / "last-run.json", {"checkedAt": datetime.now(timezone.utc).isoformat(),
+                                      "providers": outcomes, "stack": stack})
+        if stack["status"] != "healthy" or any(r["status"] == "error" for r in outcomes):
             sys.exit(1)
 
 

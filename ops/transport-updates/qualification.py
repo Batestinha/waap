@@ -136,9 +136,15 @@ def remote(script):
 def live_images():
     script = """sudo -n python3 - <<'PY_REMOTE'
 from pathlib import Path
-import json
-env=dict(line.split('=',1) for line in Path('/etc/topomare/wabp/release.env').read_text().splitlines() if '=' in line)
-print(json.dumps({role:env[key] for role,key in [('application','WABP_APPLICATION_IMAGE'),('console','WABP_OPERATOR_CONSOLE_IMAGE')]}))
+import json, subprocess
+verified=json.loads(subprocess.check_output(["node","/usr/local/libexec/topomare-host-portability/cli.mjs","verify-service",
+                                            "--profile","/etc/topomare/host-profile.json","--service","wabp"],timeout=90))
+store=Path("/etc/topomare/release-sets")/verified["releaseSetSha256"]/"release.json"
+if Path("/etc/topomare/enabled-release-set.json").resolve() != store:
+    raise ValueError("enabled WABP release changed during verification")
+inventory=next(s for s in json.loads(store.read_bytes())["services"] if s["name"]=="wabp")
+images={i["name"]:i["reference"] for i in inventory["images"]}
+print(json.dumps({"application":images["WABP_APPLICATION_IMAGE"],"console":images["WABP_OPERATOR_CONSOLE_IMAGE"]}))
 PY_REMOTE"""
     images = json.loads(remote(script))
     if not all(re.fullmatch(r"[\w.:/-]+@sha256:[0-9a-f]{64}", ref) for ref in images.values()):

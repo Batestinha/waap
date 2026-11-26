@@ -180,6 +180,22 @@ def await_live(*args):
             time.sleep(5)
 
 
+def audit_current():
+    authority = coordinated.verify()
+    current = env_values(RELEASE_ENV)
+    refs = {role: current[key] for role, key in ROLES.items()}
+    records = binding_records()
+    verify_live(refs, records, "oldReceipt", None, True)
+    check(current == env_values(RELEASE_ENV) and
+          current["WABP_COORDINATED_RELEASE_DIGEST"] == "sha256:" + authority["releaseSetSha256"] and
+          current["WABP_RELEASE_IMAGE_MANIFEST_SHA256"] == DIGEST.read_text().strip(),
+          "WABP release changed during the live audit")
+    return {"status": "healthy", "release": authority["releaseSetId"], "source": authority["commit"],
+            "coordinatedDigest": "sha256:" + authority["releaseSetSha256"],
+            "manifestDigest": current["WABP_RELEASE_IMAGE_MANIFEST_SHA256"],
+            "activeAccounts": sum(r["running"] for r in records), "brokerBindings": len(records)}
+
+
 def apply(request, preflight, prepare_only=False):
     rev = request["revision"]
     check(re.fullmatch("[0-9a-f]{40}", rev), "invalid source commit")
@@ -204,6 +220,8 @@ def apply(request, preflight, prepare_only=False):
         print("Verified active release " + str(journal), flush=True)
         return
     if not state or state["status"] == "rolled-back":
+        if not legacy:
+            coordinated.verify()
         current = env_values(RELEASE_ENV)
         base = new if legacy else old
         check(all(current[k] == base[role] for role, k in ROLES.items()), "a different WABP release is active")
@@ -304,6 +322,7 @@ if __name__ == "__main__":
     parser.add_argument("request")
     parser.add_argument("--preflight", action="store_true")
     parser.add_argument("--prepare-only", action="store_true")
+    parser.add_argument("--audit-current", action="store_true")
     args = parser.parse_args()
     def interrupted(signum, frame):
         raise RuntimeError("activation interrupted")
@@ -311,4 +330,7 @@ if __name__ == "__main__":
     lock = Path("/run/lock/wabp-transport-release.lock")
     with lock.open("a") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
-        apply(json.loads(args.request), args.preflight, args.prepare_only)
+        if args.audit_current:
+            print(json.dumps(audit_current()), flush=True)
+        else:
+            apply(json.loads(args.request), args.preflight, args.prepare_only)

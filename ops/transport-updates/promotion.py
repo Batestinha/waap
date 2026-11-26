@@ -75,14 +75,16 @@ fi
 
 
 def activate(request, *options):
-    wait_for_release_lane()
+    auditing = "--audit-current" in options
+    if not auditing:
+        wait_for_release_lane()
     # Send only the two fixed source files over this SSH connection. The privileged
     # interpreter owns the short-lived directory and never imports from the remote checkout.
     bootstrap = """
 from pathlib import Path
 import json, subprocess, sys, tempfile
 with tempfile.TemporaryDirectory(prefix="wabp-release-code-",dir="/run/topomare") as tmp:
-    print("Release controller directory",tmp,flush=True)
+    print("Release controller directory",tmp,file=sys.stderr,flush=True)
     files=json.load(sys.stdin)
     for name in ("coordinated.py","activate-host.py"):
         (Path(tmp)/name).write_text(files[name])
@@ -91,7 +93,11 @@ with tempfile.TemporaryDirectory(prefix="wabp-release-code-",dir="/run/topomare"
     payload = {name:(HERE / name).read_text() for name in ("coordinated.py","activate-host.py")}
     args = shlex.join(["sudo","-n","env","PYTHONDONTWRITEBYTECODE=1","timeout","900","python3","-c",bootstrap,
                        json.dumps(request),*options])
-    subprocess.run(["ssh","-o","BatchMode=yes",HOST,args],input=json.dumps(payload),text=True,check=True)
+    result = subprocess.run(["ssh", "-o", "BatchMode=yes", HOST, args], input=json.dumps(payload), text=True,
+                            stdout=subprocess.PIPE if auditing else None, check=True)
+    if auditing:
+        return json.loads(result.stdout)
+
 
 
 def promote(source, request):

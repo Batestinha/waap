@@ -343,6 +343,8 @@ console and broker. The executor reads the enabled release while holding the
 lifecycle lock, so unrelated application deployments do not strand bot controls
 with startup-time systemd credential snapshots.
 
+Production WABP release pointers select immutable files in a digest-named coordinated store. Each rollout creates a new signed inventory, environment and image manifest. Preserve earlier store files for rollback. The host authority's `verify-service --profile /etc/topomare/host-profile.json --service wabp` command checks those files against the signed release and host-integration receipt. A status request from the running console exercises the broker's trust checks for the selected account.
+
 Production bot V8 and native allocator limits reserve memory inside its existing
 1 GiB container budget for the transport daemon and optional Chromium. The bot
 preloads the image's pinned jemalloc library with a bounded arena count and

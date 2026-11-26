@@ -109,6 +109,12 @@ class Releases(unittest.TestCase):
             self.assertEqual(detached.read_text(), "original")
             self.assertEqual(link.resolve(), old)
 
+    def test_authority_verification_requires_a_successful_wabp_result(self):
+        for response in ({"ok": False, "service": "wabp"}, {"ok": True, "service": "gallery"}):
+            with self.subTest(response=response), patch("coordinated.subprocess.check_output", return_value=json.dumps(response)):
+                with self.assertRaisesRegex(ValueError, "WABP authority verification"):
+                    coordinated.verify()
+
     def test_only_witnessed_conflicts_can_use_upstream(self):
         self.assertFalse(covered_conflicts("whatsmeow", "0001-topomare-protocol-and-contact-support.patch", {"client.go","group.go"}))
         self.assertTrue(covered_conflicts("whatsapp-web.js", "whatsapp-web.js+1.0.0+003+addressbook.patch", {"src/Client.js"}))

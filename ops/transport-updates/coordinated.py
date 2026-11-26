@@ -218,7 +218,10 @@ def select(folder, plan, previous, reverse=False):
 
 
 def verify():
-    subprocess.run(["node",CLI,"verify-service","--profile",PROFILE,"--service","wabp"],check=True,timeout=90)
+    result = json.loads(subprocess.check_output(
+        ["node", CLI, "verify-service", "--profile", PROFILE, "--service", "wabp"], text=True, timeout=90))
+    require(result.get("ok") is True and result.get("service") == "wabp", "WABP authority verification failed")
+    return result
 
 
 def broker_status(console, binding):
