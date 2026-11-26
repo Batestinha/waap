@@ -110,12 +110,13 @@ describe('official.nl-assistant', () => {
     expect(nlAssistantPlugin.manifest.pluginId).toBe('official.nl-assistant');
   });
 
-  it('uses the same opt-in generation for normal and deferred group replies and exposes group controls', async () => {
+  it('uses the same opt-in generation for normal and deferred group replies and checks scope management permission', async () => {
     const personality = new AssistantPersonalityStore({} as never, new MemoryPluginEphemeralStore(), 'binding', 'account', () => 'identity-bot');
     const ticket = { id: 'opted-in-room', generation: 3 };
-    vi.spyOn(personality, 'room').mockResolvedValue({ ...ticket, mode: 'REVIEW', summary: [] });
+    vi.spyOn(personality, 'groupProfile').mockResolvedValue({ ...ticket, mode: 'REVIEW', summary: [] });
     const sent = vi.spyOn(personality, 'sent').mockResolvedValue();
     const configure = vi.spyOn(personality, 'configure').mockResolvedValue(true);
+    const memberProfile = vi.spyOn(personality, 'memberProfile').mockResolvedValue({ ...ticket, mode: 'REVIEW', summary: [] });
     const model = fakeModel({ kind: 'final', text: 'The open decision is capacity.' });
     const hooks = createAssistantHooks({ ...assistantRuntime({ enabled: true }), assistantPersonality: personality }, { model });
     const actions = await hooks.onMessage?.(messageEvent({ body: '@bot Summarize Saturday.', mentionedWids: ['bot@mock'] }));
@@ -130,6 +131,9 @@ describe('official.nl-assistant', () => {
     } });
     await harness.run('/assistant personality forget');
     expect(configure).not.toHaveBeenCalled();
+    const denied = assistantHarness({ personality, canConfigureScope: false });
+    await expect(denied.run('/assistant personality active')).resolves.toMatchObject({ text: expect.stringContaining('whole scope') });
+    expect(configure).not.toHaveBeenCalled();
     await harness.run('/assistant personality review');
     const address = { botIdentityId: 'identity-bot', groupWid: 'group@g.us', scopeId: 'scope-1' };
     expect(configure).toHaveBeenCalledWith(address, 'REVIEW');
@@ -140,6 +144,15 @@ describe('official.nl-assistant', () => {
     const sender = { sendText: vi.fn().mockResolvedValue({ messageId: 'sent-1' }) };
     await resume!((await runs.list())[0], sender);
     expect(sent).toHaveBeenCalledWith(address, ticket, 'sent-1', 'The open decision is capacity.');
+    const pm = await harness.ask('Summarize Monday.', { actorWid: 'member@c.us', messageId: 'member-private-question' });
+    expect(pm.reply).toBe(false);
+    await resume!((await runs.list())[0], sender);
+    expect(memberProfile).toHaveBeenCalledWith('scope-1', 'identity:member@c.us', 'identity-bot');
+    memberProfile.mockClear();
+    const immediate = assistantHarness({ config: { enabled: true }, personality, model });
+    await immediate.ask('Summarize Tuesday.', { actorWid: 'member@c.us' });
+    expect(memberProfile).toHaveBeenCalledWith('scope-1', 'identity:member@c.us', 'identity-bot');
+    expect(sent).toHaveBeenCalledTimes(1);
   });
 
   it('supports assistant status and on/off commands', async () => {
@@ -2799,6 +2812,7 @@ async function seedLegacyToolApproval(harness: ReturnType<typeof assistantHarnes
 }
 
 function assistantHarness(input: {
+  canConfigureScope?: boolean;
   personality?: AssistantPersonalityStore | undefined;
   config?: Record<string, unknown> | undefined;
   catalogEnabled?: Record<string, boolean> | undefined;
@@ -2902,8 +2916,8 @@ function assistantHarness(input: {
       configFor: async (pluginId) => catalogConfigs[pluginId] ?? {}
     },
     botCapabilitiesFor: async () => capabilities(),
-    explainPermission: async () => ({
-      allowed: true,
+    explainPermission: async request => ({
+      allowed: request.action !== 'plugin.configure' || input.canConfigureScope !== false,
       reasons: ['Allowed to perform assistant.allowed.']
     }),
     ...(input.executeCommand ? { executeCommand: input.executeCommand } : {}),
@@ -2966,6 +2980,7 @@ function assistantHarness(input: {
     },
     async ask(question: string, options: {
       group?: boolean;
+      messageId?: string;
       actorWid?: string | undefined;
       plane?: 'managed_group' | 'platform_admin' | undefined;
       signal?: AbortSignal | undefined;
@@ -2974,6 +2989,7 @@ function assistantHarness(input: {
       const actorAddress = resolveActorIdentity(actorWid);
       const plane = options.plane ?? 'managed_group';
       const message = normalizedMessage({
+        ...(options.messageId ? { id: options.messageId } : {}),
         body: question,
         context: options.group ? 'group' : 'private',
         chatId: options.group ? 'group@g.us' : actorWid,
@@ -2997,7 +3013,7 @@ function assistantHarness(input: {
         plane,
         invocation: options.group ? 'mention' : 'direct',
         chatSurface: options.group ? 'group' : 'private',
-        ...(options.group ? { botIdentityId: 'identity-bot' } : {}),
+        botIdentityId: 'identity-bot',
         question,
         config: resolvedConfig,
         runtime: {

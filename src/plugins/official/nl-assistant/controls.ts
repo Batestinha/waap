@@ -135,16 +135,15 @@ export const nlAssistantControls: ControlDescriptor[] = [
   control('General', 'requireConfirmation', 'Legacy tool confirmation', 'Compatibility setting for older pending tool requests. New tasks always require the requester to confirm a complete proposal before execution.', 30, { type: 'boolean' }, { widget: 'toggle' }),
   defineControl({
     id: 'plugin.official.nl-assistant.personality',
-    label: 'Group personality',
-    description: 'Manage how this bot learns from feedback in each enrolled group.',
+    label: 'Scope personality',
+    description: 'Manage one personality for this bot across the selected scope and its members’ private chats.',
     plane: 'plugin-scope-config', domain: 'official-plugin-settings', section: 'Personality', order: 46,
     visibility: 'bot_admin', configurable: false,
-    storage: { kind: 'domain', entity: 'AssistantPersonalityRoom' },
+    storage: { kind: 'domain', entity: 'AssistantScopePersonality' },
     schema: { type: 'enum', enum: [
       { value: 'REVIEW', label: 'Review · collect feedback for inspection' },
-      { value: 'LOCAL', label: 'Local · apply learned habits in this group' },
-      { value: 'SHARED', label: 'Shared · also share established general habits with this bot’s other participating groups' },
-      { value: 'PAUSED', label: 'Paused · suspend learning, use and sharing while keeping evidence' }
+      { value: 'ACTIVE', label: 'Active · learn in scoped groups and apply habits in groups and member PMs' },
+      { value: 'PAUSED', label: 'Paused · suspend learning and use while keeping evidence' }
     ] },
     ui: { widget: 'builder', builderId: 'official.nl-assistant.personality.v1',
       builderEndpoints: { state: '/api/v1/plugins/official.nl-assistant/:scopeId/personality' } },

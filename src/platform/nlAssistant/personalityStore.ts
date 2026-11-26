@@ -5,14 +5,14 @@ import type { PluginEphemeralStore } from '../pluginRuntime/runtime/pluginEpheme
 import type { PluginJobInput } from '../../../packages/plugin-sdk/src/jobs';
 import type { NormalizedMessage } from '../transport/transportTypes';
 import { parseSerializedWhatsAppMessageId } from '../transport/messageIds';
-import { established, isMove, localTerm, personalityReflectionJob, portable,
-  type LearningMode, type PersonalityAddress, type PersonalityRoom, type PersonalityTicket,
-  type PersonalityProfile, type PracticeSummary, type ReflectionInput } from './personality';
+import { personalityReflectionJob,
+  type LearningMode, type PersonalityAddress, type ScopePersonality, type PersonalityTicket,
+  type PersonalityKey, type PracticeSummary, type ReflectionInput } from './personality';
 
 const exchangeTtl = 30 * 60;
 const tokenSchema = z.object({ id: z.string().min(1), generation: z.number().int().positive(), key: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
 type Token = z.infer<typeof tokenSchema>;
-interface PendingFeedback extends ReflectionInput { sourceKey: string; memberKey: string; occurredAt: number; removed: boolean }
+interface PendingFeedback extends ReflectionInput { groupWid: string; sourceKey: string; memberKey: string; occurredAt: number; removed: boolean }
 type Signal = { practice: string; weight: number };
 function digest(...parts: string[]): string { return createHash('sha256').update(JSON.stringify(parts)).digest('hex'); }
 function stanza(id: string, chat: string): string | undefined {
@@ -20,7 +20,7 @@ function stanza(id: string, chat: string): string | undefined {
   return parsed ? (parsed.remoteChatId === chat ? parsed.stanzaId : undefined) : id.trim() || undefined;
 }
 function receiptKey(address: PersonalityAddress, id: string): string {
-  return 'personality:reply:' + digest(address.botIdentityId, address.groupWid, id);
+  return 'personality:reply:' + digest(address.botIdentityId, address.scopeId, address.groupWid, id);
 }
 function feedbackKey(token: Token): string { return 'personality:feedback:' + token.key; }
 function newerFeedback(input: PendingFeedback, existing: { occurredAt: Date; weight: number } | null): boolean {
@@ -35,19 +35,18 @@ export function practiceSummary(value: Prisma.JsonValue): PracticeSummary[] {
   return z.array(z.object({ practice: z.string(), people: z.number(), days: z.number(), score: z.number(), span: z.number() })).parse(value);
 }
 
-export async function setPersonalityMode(db: Prisma.TransactionClient, a: PersonalityAddress, scopeGroupId: string,
-  mode: LearningMode | 'FORGET'): Promise<void> {
-  const where = { ...a, scopeGroupId };
+export async function setPersonalityMode(db: Prisma.TransactionClient, key: PersonalityKey, mode: LearningMode | 'FORGET'): Promise<void> {
   if (mode === 'FORGET') {
-    await db.assistantPersonalityRoom.deleteMany({ where });
+    await db.assistantScopePersonality.deleteMany({ where: key });
+    await db.assistantPersonalityRoom.deleteMany({ where: key });
   } else if (mode === 'PAUSED') {
-    await db.assistantPersonalityRoom.updateMany({ where: { ...where, mode: { not: mode } }, data: { mode, generation: { increment: 1 } } });
+    await db.assistantScopePersonality.updateMany({ where: { ...key, mode: { not: mode } }, data: { mode, generation: { increment: 1 } } });
   } else {
-    await db.$executeRaw`INSERT INTO "AssistantPersonalityRoom" (id, "botIdentityId", "scopeId", "groupWid", "scopeGroupId", mode)
-      VALUES (${randomUUID()}, ${a.botIdentityId}, ${a.scopeId}, ${a.groupWid}, ${scopeGroupId}, ${mode}::"AssistantLearningMode")
-      ON CONFLICT ("botIdentityId", "scopeId", "groupWid") DO UPDATE
-      SET mode = EXCLUDED.mode, generation = "AssistantPersonalityRoom".generation + 1
-      WHERE "AssistantPersonalityRoom"."scopeGroupId" = EXCLUDED."scopeGroupId" AND "AssistantPersonalityRoom".mode <> EXCLUDED.mode`;
+    await db.$executeRaw`INSERT INTO "AssistantScopePersonality" (id, "botIdentityId", "scopeId", mode)
+      VALUES (${randomUUID()}, ${key.botIdentityId}, ${key.scopeId}, ${mode}::"AssistantScopeLearningMode")
+      ON CONFLICT ("botIdentityId", "scopeId") DO UPDATE
+      SET mode = EXCLUDED.mode, generation = "AssistantScopePersonality".generation + 1
+      WHERE "AssistantScopePersonality".mode <> EXCLUDED.mode`;
   }
 }
 
@@ -63,44 +62,39 @@ export class AssistantPersonalityStore {
     return undefined;
   }
   private link(a: PersonalityAddress) {
-    return { scopeId: a.scopeId, scope: { whatsAppAccountId: this.account },
+    return { scopeId: a.scopeId, scope: { whatsAppAccountId: this.account, account: { identityId: a.botIdentityId } },
       group: { chatId: a.groupWid, runtimeBindingId: this.binding, enrollmentStatus: 'ENROLLED' as const } };
   }
-  async room(a: PersonalityAddress): Promise<PersonalityRoom | undefined> {
-    if (a.botIdentityId !== this.ownIdentity()) return;
-    const row = await this.db.assistantPersonalityRoom.findFirst({
-      where: { ...a, link: this.link(a) }, select: { id: true, generation: true, mode: true, summary: true }
+  async groupProfile(a: PersonalityAddress): Promise<ScopePersonality | undefined> {
+    return this.readProfile(a, { chatId: a.groupWid });
+  }
+  async memberProfile(scopeId: string, actorIdentityId: string, botIdentityId: string): Promise<ScopePersonality | undefined> {
+    return this.readProfile({ scopeId, botIdentityId }, {
+      accessRecords: { some: { identityId: actorIdentityId, runtimeBindingId: this.binding, active: true,
+        sourceKind: { in: ['MANAGED_GROUP_ADMIN', 'MANAGED_GROUP_MEMBER'] } } }
+    });
+  }
+  private async readProfile(key: PersonalityKey, group: Prisma.GroupRegistryWhereInput): Promise<ScopePersonality | undefined> {
+    if (key.botIdentityId !== this.ownIdentity()) return;
+    const row = await this.db.assistantScopePersonality.findFirst({
+      where: { scopeId: key.scopeId, botIdentityId: key.botIdentityId, scope: { whatsAppAccountId: this.account, account: { identityId: key.botIdentityId },
+        groups: { some: { group: { ...group, runtimeBindingId: this.binding, enrollmentStatus: 'ENROLLED' } } } } },
+      select: { id: true, generation: true, mode: true, summary: true }
     });
     if (row) return { ...row, summary: practiceSummary(row.summary) };
     return undefined;
   }
   async configure(a: PersonalityAddress, mode: LearningMode | 'FORGET'): Promise<boolean> {
     if (a.botIdentityId !== this.ownIdentity()) return false;
-    const link = await this.db.scopeGroup.findFirst({ where: this.link(a), select: { id: true } });
-    if (!link) return false;
-    await setPersonalityMode(this.db, a, link.id, mode);
-    return true;
-  }
-  async profile(a: PersonalityAddress, room: PersonalityRoom): Promise<PersonalityProfile> {
-    const local = room.summary.filter(established);
-    const origins = await this.db.assistantPersonalityRoom.findMany({ where: {
-      botIdentityId: a.botIdentityId, mode: 'SHARED', portableMoves: { isEmpty: false },
-      link: { scope: { whatsAppAccountId: this.account }, group: { enrollmentStatus: 'ENROLLED' } }
-    }, select: { portableMoves: true, groupWid: true } });
-    const supporters = new Map<string, Set<string>>();
-    for (const origin of origins) for (const move of origin.portableMoves) {
-      const groups = supporters.get(move) ?? new Set<string>();
-      groups.add(origin.groupWid);
-      supporters.set(move, groups);
-    }
-    const ranked = [...supporters.keys()].sort((a,b) => supporters.get(b)!.size - supporters.get(a)!.size || a.localeCompare(b));
-    const opposed = new Set(room.summary.filter(p => p.score < 0).map(p => p.practice));
-    return { moves: [...new Set([...local.map(p => p.practice), ...ranked])].filter(isMove).filter(p => !opposed.has(p)).slice(0, 3),
-      terms: local.flatMap(p => localTerm(p.practice) ?? []).slice(0, 3) };
+    return this.db.$transaction(async tx => {
+      if (!await tx.scopeGroup.findFirst({ where: this.link(a), select: { id: true } })) return false;
+      await setPersonalityMode(tx, { botIdentityId: a.botIdentityId, scopeId: a.scopeId }, mode);
+      return true;
+    });
   }
   async sent(a: PersonalityAddress, ticket: PersonalityTicket, messageId: string, text: string): Promise<void> {
     const id = stanza(messageId, a.groupWid);
-    const room = await this.room(a);
+    const room = await this.groupProfile(a);
     if (id && room && room.mode !== 'PAUSED' && room.id === ticket.id && room.generation === ticket.generation) {
       await this.ephemeral.setIfAbsent(receiptKey(a, id), { ...ticket, text: text.slice(0, 1100) }, 7 * 86400_000);
     }
@@ -113,7 +107,7 @@ export class AssistantPersonalityStore {
     if (!targetKey || !eventId) return;
     const delivered = await this.ephemeral.get<PersonalityTicket & { text: string }>(receiptKey(a, targetKey));
     if (!delivered) return;
-    const room = await this.room(a);
+    const room = await this.groupProfile(a);
     if (!room || room.mode === 'PAUSED' || delivered.id !== room.id || delivered.generation !== room.generation) return;
     if (await this.db.whatsAppAccount.findUnique({ where: { identityId: actorId }, select: { id: true } })) return;
     const feedback = (reaction ? reaction.emoji : message.body.replace(/@\S+/gu,' ')).trim().slice(0, 600);
@@ -121,15 +115,15 @@ export class AssistantPersonalityStore {
     let removed = !!reaction && (reaction.removed || !/^(👍|👎|❤️|❤)$/u.test(feedback));
     if (!removed && !feedback) return;
     const memberKey = digest(room.id, actorId);
-    const sourceKey = reaction ? digest(room.id, 'reaction', memberKey, targetKey) : digest(room.id, 'reply', memberKey, eventId);
+    const sourceKey = reaction ? digest(room.id, a.groupWid, 'reaction', memberKey, targetKey) : digest(room.id, a.groupWid, 'reply', memberKey, eventId);
     const occurredAt = (reaction?.senderTimestamp ?? message.timestamp).getTime();
     const token: Token = { id: room.id, generation: room.generation, key: digest(room.id, String(room.generation), sourceKey, String(occurredAt), eventId, reaction ? feedback : '', String(removed)) };
     if (!removed && await this.ephemeral.admitRateLimit({ idempotencyKey: token.key, idempotencyTtlMilliseconds: 86400000, windowSeconds: 86400,
-      dimensions: [{ key: 'personality:member:' + memberKey, limit: 8 }, { key: 'personality:room:' + room.id, limit: 40 }] }) === 'rejected') {
+      dimensions: [{ key: 'personality:member:' + memberKey, limit: 8 }, { key: 'personality:scope:' + room.id, limit: 40 }] }) === 'rejected') {
       if (!reaction) return;
       removed = true;
     }
-    const pending: PendingFeedback = { reply: delivered.text, feedback, reaction: !!reaction, memberKey, sourceKey, occurredAt, removed };
+    const pending: PendingFeedback = { groupWid: a.groupWid, reply: delivered.text, feedback, reaction: !!reaction, memberKey, sourceKey, occurredAt, removed };
     await this.ephemeral.set(feedbackKey(token), pending, exchangeTtl);
     await enqueue({ jobName: personalityReflectionJob, executionClass: 'maintenance', scopeId: a.scopeId, groupWid: a.groupWid,
       payload: token, dedupeKey: 'personality:' + token.key });
@@ -138,33 +132,33 @@ export class AssistantPersonalityStore {
     const parsed = tokenSchema.safeParse(payload);
     if (!parsed.success) return;
     const token = parsed.data;
-    const room = await this.room(a);
+    const room = await this.groupProfile(a);
     if (!room || room.id !== token.id || room.generation !== token.generation || room.mode === 'PAUSED') return;
     const feedback = await this.ephemeral.get<PendingFeedback>(feedbackKey(token));
-    if (!feedback) return;
-    const where = { roomId_sourceKey: { roomId: room.id, sourceKey: feedback.sourceKey } };
-    const current = await this.db.assistantPracticeEvidence.findUnique({ where });
+    if (!feedback || feedback.groupWid !== a.groupWid) return;
+    const where = { profileId_sourceKey: { profileId: room.id, sourceKey: feedback.sourceKey } };
+    const current = await this.db.assistantScopeEvidence.findUnique({ where });
     if (!newerFeedback(feedback, current)) return;
     const signal = feedback.removed ? undefined : await interpret({ reply: feedback.reply, feedback: feedback.feedback, reaction: feedback.reaction ?? false });
     if (signal || feedback.reaction) {
       await this.db.$transaction(async tx => {
         // Serialize only actual changes, including withdrawal while a provider call is in flight.
-        const [locked] = await tx.$queryRaw<{summary: Prisma.JsonValue}[]>`SELECT summary FROM "AssistantPersonalityRoom" WHERE id = ${room.id}
+        const [locked] = await tx.$queryRaw<{summary: Prisma.JsonValue}[]>`SELECT summary FROM "AssistantScopePersonality" WHERE id = ${room.id}
           AND generation = ${room.generation} AND mode <> 'PAUSED' FOR UPDATE`;
         if (!locked || a.botIdentityId !== this.ownIdentity()) return;
         if (!await tx.scopeGroup.findFirst({ where: this.link(a), select: { id: true } })) return;
-        const previous = await tx.assistantPracticeEvidence.findUnique({ where });
+        const previous = await tx.assistantScopeEvidence.findUnique({ where });
         if (!newerFeedback(feedback, previous)) return;
         const vote = { memberKey: feedback.memberKey, practice: signal?.practice.toLowerCase() ?? '', weight: signal?.weight ?? 0, occurredAt: new Date(feedback.occurredAt) };
-        await tx.assistantPracticeEvidence.upsert({ where, create: { ...where.roomId_sourceKey, ...vote }, update: vote });
+        await tx.assistantScopeEvidence.upsert({ where, create: { ...where.profileId_sourceKey, ...vote }, update: vote });
         const affected = [...new Set([previous?.practice, vote.practice].filter((p): p is string => !!p))];
         if (affected.length) {
           // Retain the four latest days per member/practice and all votes still open to a reaction change.
           await tx.$executeRaw`WITH days AS (
-            SELECT DISTINCT practice, "occurredAt"::date AS day FROM "AssistantPracticeEvidence"
-            WHERE "roomId" = ${room.id} AND "memberKey" = ${feedback.memberKey} AND practice IN (${Prisma.join(affected)})
+            SELECT DISTINCT practice, "occurredAt"::date AS day FROM "AssistantScopeEvidence"
+            WHERE "profileId" = ${room.id} AND "memberKey" = ${feedback.memberKey} AND practice IN (${Prisma.join(affected)})
           ), ranked AS (SELECT *, dense_rank() OVER (PARTITION BY practice ORDER BY day DESC) AS position FROM days)
-          DELETE FROM "AssistantPracticeEvidence" e USING ranked r WHERE e."roomId" = ${room.id}
+          DELETE FROM "AssistantScopeEvidence" e USING ranked r WHERE e."profileId" = ${room.id}
             AND e."memberKey" = ${feedback.memberKey} AND e.practice = r.practice AND e."occurredAt"::date = r.day
             AND r.position > 4 AND e."occurredAt" < (NOW() AT TIME ZONE 'UTC') - INTERVAL '8 days'`;
           await this.refresh(tx, room.id, practiceSummary(locked.summary), affected, signal?.practice);
@@ -178,7 +172,7 @@ export class AssistantPersonalityStore {
     const scores = await tx.$queryRaw<PracticeSummary[]>`
       WITH days AS (
         SELECT practice, "memberKey", "occurredAt"::date AS day, greatest(-3, least(3, sum(weight))) AS score
-        FROM "AssistantPracticeEvidence" WHERE "roomId" = ${id} AND practice IN (${Prisma.join(affected)}) AND weight <> 0 GROUP BY 1,2,3
+        FROM "AssistantScopeEvidence" WHERE "profileId" = ${id} AND practice IN (${Prisma.join(affected)}) AND weight <> 0 GROUP BY 1,2,3
       ), recent AS (
         SELECT *, row_number() OVER (PARTITION BY practice, "memberKey" ORDER BY day DESC) AS position FROM days
       ), members AS (
@@ -195,10 +189,9 @@ export class AssistantPersonalityStore {
     }
     const merged = [...prior.filter(p => !affected.includes(p.practice.toLowerCase())), ...scores]
       .sort((a, b) => b.score - a.score || a.practice.localeCompare(b.practice)).slice(0, 40);
-    const portableMoves = merged.filter(portable).map(p => p.practice).slice(0, 2);
     const encoded = JSON.stringify(merged);
-    await tx.$executeRaw`UPDATE "AssistantPersonalityRoom" SET summary = ${encoded}::jsonb, "portableMoves" = ${portableMoves}::text[]
-      WHERE id = ${id} AND (summary IS DISTINCT FROM ${encoded}::jsonb OR "portableMoves" IS DISTINCT FROM ${portableMoves}::text[])`;
+    await tx.$executeRaw`UPDATE "AssistantScopePersonality" SET summary = ${encoded}::jsonb
+      WHERE id = ${id} AND summary IS DISTINCT FROM ${encoded}::jsonb`;
   }
 }
 

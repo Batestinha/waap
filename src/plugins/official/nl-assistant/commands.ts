@@ -142,9 +142,12 @@ export function registerAssistantCommands(
     }
     if (result.text) {
       const store = context.assistantPersonality;
-      const reply = pending.plane === 'managed_group' && pending.chatSurface === 'group' && pending.chatId === pending.groupWid
-        && toolContext.context.caller.permission.allowed && toolContext.assistantConfig.enabled
-        ? await personalizeReply({ store, botIdentityId: pending.botIdentityId, scopeId: pending.scopeId, groupWid: pending.groupWid,
+      const audience = pending.chatSurface === 'private' && pending.message.context === 'private'
+        ? { memberIdentityId: pending.actorIdentityId }
+        : pending.plane === 'managed_group' && pending.chatSurface === 'group' && pending.groupWid === pending.chatId
+          ? { groupWid: pending.groupWid } : undefined;
+      const reply = audience && toolContext.context.caller.permission.allowed && toolContext.assistantConfig.enabled
+        ? await personalizeReply({ store, botIdentityId: pending.botIdentityId, scopeId: pending.scopeId, audience,
           question: pending.message.body, locale: toolContext.context.responseLocale?.locale, result, config: toolContext.assistantConfig, model })
         : { text: result.text };
       const sent = await sender.sendText(pending.chatId, reply.text, { idempotencyKey: `${run.id}:response:${run.revision}` });
@@ -240,8 +243,8 @@ export function registerAssistantCommands(
 
   router.register('assistant', 'personality', groupPluginCommand(pluginId, {
     auditAction: 'assistant.personality.manage',
-    assistant: { executable: false, optOutReason: 'Group administrators control learning consent.' },
-    help: assistantCommandHelp('personality', '/assistant personality [review|local|shared|pause|forget confirm]')
+    assistant: { executable: false, optOutReason: 'Scope administrators control learning consent.' },
+    help: assistantCommandHelp('personality', '/assistant personality [review|active|pause|forget confirm]')
   }), async ctx => {
     const store = context.assistantPersonality;
     const scopeId = requireScopeId(ctx);
@@ -250,12 +253,16 @@ export function registerAssistantCommands(
     const t = ctx.t;
     if (!store || !address) return { handled: true, text: t('official.nl-assistant.personality.unavailable') };
     const args = ctx.command.args.join(' ').trim().toLowerCase();
-    const modes: Record<string, LearningMode | 'FORGET'> = { review: 'REVIEW', local: 'LOCAL', shared: 'SHARED', pause: 'PAUSED', 'forget confirm': 'FORGET' };
+    const modes: Record<string, LearningMode | 'FORGET'> = { review: 'REVIEW', active: 'ACTIVE', pause: 'PAUSED', 'forget confirm': 'FORGET' };
     if (args && args !== 'status') {
       if (!Object.hasOwn(modes, args)) return { handled: true, text: t('official.nl-assistant.personality.usage') };
+      const allowed = ctx.actor && await context.explainPermission?.({
+        actorIdentityId: requireStableIdentityAddress(ctx.actor).identityId, action: 'plugin.configure', pluginId, scopeId
+      });
+      if (!allowed?.allowed) return { handled: true, text: t('official.nl-assistant.personality.scopePermission') };
       if (!await store.configure(address, modes[args]!)) return { handled: true, text: t('official.nl-assistant.personality.unavailable') };
     }
-    const room = await store.room(address);
+    const room = await store.groupProfile(address);
     const lines = [t(`official.nl-assistant.personality.mode.${room?.mode ?? 'OFF'}`)];
     for (const p of room?.summary.slice(0, 12) ?? []) {
       const term = localTerm(p.practice);

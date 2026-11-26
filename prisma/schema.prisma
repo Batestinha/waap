@@ -516,6 +516,7 @@ model AssistantModelAccount {
 
 model WaIdentity {
   assistantPersonalityRooms   AssistantPersonalityRoom[]
+  assistantPersonalities      AssistantScopePersonality[]
   id                          String                 @id @default(cuid())
   wid                         String                 @unique
   displayName                 String?
@@ -725,6 +726,7 @@ model OtpToken {
 }
 
 model Scope {
+  assistantPersonalities     AssistantScopePersonality[]
   timezone               String?
   id                      String                   @id @default(cuid())
   whatsAppAccountId       String
@@ -974,6 +976,41 @@ model PluginQuotaUsage {
   @@index([pluginId, provider, periodKind, periodKey])
 }
 
+enum AssistantScopeLearningMode {
+  REVIEW
+  ACTIVE
+  PAUSED
+}
+
+model AssistantScopePersonality {
+  id            String                     @id @default(cuid())
+  botIdentityId String
+  scopeId       String
+  mode          AssistantScopeLearningMode
+  generation    Int                        @default(1)
+  summary       Json                       @default("[]")
+  bot           WaIdentity                 @relation(fields: [botIdentityId], references: [id], onDelete: Cascade)
+  scope         Scope                      @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  evidence      AssistantScopeEvidence[]
+
+  @@unique([botIdentityId, scopeId])
+  @@index([scopeId])
+}
+
+model AssistantScopeEvidence {
+  profileId  String
+  sourceKey  String
+  memberKey  String
+  practice   String
+  weight     Int
+  occurredAt DateTime
+  profile    AssistantScopePersonality @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@id([profileId, sourceKey])
+  @@index([profileId, practice, occurredAt])
+}
+
+// Historical group-only consent and evidence, retained for rollback and scoped erasure.
 enum AssistantLearningMode {
   REVIEW
   LOCAL
