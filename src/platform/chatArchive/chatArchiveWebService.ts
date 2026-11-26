@@ -214,7 +214,7 @@ export class ChatArchiveWebService {
       // detail loads replies, reactions, and object-state rows the menu never shows.
       if ((row.messageType === 'sticker' || row.messageType === 'sticker_pack') && row.message) {
         this.detailCutoff(row, chat, windows, now);
-        const decision = await this.stickerDecision(request, chat.chatId, grants.identityIds, {
+        const decision = await this.stickerDecision(request, chat.chatId, grants, {
           messageType: row.messageType, waMsgId: row.message.waMsgId, payloadJson: row.message.payloadJson,
           media: row.message.media.filter((media) => !media.redactedAt).map((media) => ({
             id: media.id, filename: media.filename, mimeType: media.mimeType, sha256: media.sha256,
@@ -226,7 +226,7 @@ export class ChatArchiveWebService {
       }
       if (request.op !== 'message') return { kind: 'json', body: { schemaVersion: 1, result: 'refused' } };
       const message = await this.detail(row, chat, windows, base, now);
-      const decision = await this.stickerDecision(request, chat.chatId, grants.identityIds, message, now);
+      const decision = await this.stickerDecision(request, chat.chatId, grants, message, now);
       await this.assertStillAuthorized(request, windows, authorization);
       return { kind: 'json', body: { schemaVersion: 1, message: this.project(message, chat.id, DETAIL_CHARACTERS, now), ...this.stickerActions(decision, request.locale) } };
     }
@@ -724,13 +724,13 @@ export class ChatArchiveWebService {
   private async stickerDecision(
     request: Extract<ChatArchiveWebRequest, { op: 'message' | 'send-sticker' | 'send-sticker-pack' }>,
     archiveChatId: string,
-    identityIds: readonly string[],
+    grants: Grants,
     message: ArchivedStickerMessage,
     now: Date
   ): Promise<ArchivedStickerDecision> {
-    if (!this.archivedStickers || !('scopeId' in request.selection)) return { result: 'refused' };
+    if (!this.archivedStickers || !('scopeId' in request.selection) || grants.retainedGroupIds?.has(request.selection.scopeId)) return { result: 'refused' };
     return decideArchivedSticker(this.archivedStickers, {
-      message, archiveChatId, identityIds, scopeIds: [request.selection.scopeId], now,
+      message, archiveChatId, identityIds: grants.identityIds, scopeIds: [request.selection.scopeId], now,
       intent: request.op === 'message' ? 'offer' : 'send',
       ...(request.op === 'send-sticker-pack' && request.mediaIds ? { mediaIds: request.mediaIds } : {})
     }).catch((error: unknown) => {

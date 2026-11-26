@@ -253,6 +253,27 @@ describe('CommandGuard community scope authorization', () => {
 });
 
 describe('CommandGuard private plugin managed target authorization', () => {
+  it('uses a suspension as a private registration target only for Integration Manager registration', async () => {
+    const group = managedGroup({ id: 'held-group', chatId: 'held@g.us', displayName: 'Held', scopeId: 'held-scope' });
+    const memberStanding = { findMany: vi.fn(async () => [{ scope: {
+      id: 'held-scope', name: 'Held', groups: [{ group }]
+    } }]) };
+    const db = { ...privateManagedDb({ accessRecords: [], groups: [group], enabledScopes: ['held-scope'] }), memberStanding };
+    const guard = new CommandGuard(db as never, 'test-bot', 'test-bot');
+    const metadata = resolveCommandMetadata({ plane: 'group_operation', interaction: 'either_same_chat',
+      pluginId: 'official.integration-manager', requiresManagedGroup: true, requiresCurrentManagedGroupMembership: true,
+      currentManagedGroupMembershipMode: 'effective_scope', privateManagedTarget: { mode: 'infer_group_or_community' },
+      mutation: 'durable' });
+    const registration = context();
+    registration.command.namespace = 'register';
+    await expect(guard.authorize(registration, metadata)).resolves.toMatchObject({ allowed: true, scopeId: 'held-scope' });
+    expect(memberStanding.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: {
+      runtimeBindingId: 'test-bot', identityId: 'identity-user', active: true, standing: 'SUSPENDED'
+    } }));
+    await expect(guard.authorize(context(), metadata)).resolves.toMatchObject({ allowed: false });
+    await expect(guard.authorize(registration, { ...metadata, pluginId: 'official.relay' })).resolves.toMatchObject({ allowed: false });
+  });
+
   it('returns the current group scope for private-only plugin commands invoked in a group', async () => {
     const db = privateManagedDb({
       accessRecords: [],
