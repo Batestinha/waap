@@ -48,9 +48,10 @@ describe('notification source snapshots', () => {
   });
 
   it('raises a WhatsApp notice once an app state repair has waited on the phone long enough', async () => {
+    const profileName = 'Perfil de ensaio';
     const snapshotWith = async (requestedAt: string, pending = true) => operatorNotificationSnapshot({
       accountRuntimes: {
-        launcherState: async () => ({ accounts: [{ whatsAppAccountId: 'account-a', displayName: 'Magnélson', providerLinks: [] }], launcher: {}, runtimes: [{
+        launcherState: async () => ({ accounts: [{ whatsAppAccountId: 'account-a', displayName: profileName, providerLinks: [] }], launcher: {}, runtimes: [{
           runtimeBindingId: 'bot-a', whatsAppAccountId: 'account-a', envFile: '.env.a', whatsAppSessionId: 'session-a',
           runtimeBindingDisplayName: 'Sticker bot', bot: { running: true }, settings: {}, whatsappSession: {}
         }] }),
@@ -71,7 +72,7 @@ describe('notification source snapshots', () => {
     expect(incident).toMatchObject({ domain: 'whatsapp', severity: 'warning', title: 'WhatsApp needs the phone' });
     expect(incident?.detail).toContain('favourite stickers');
     expect(incident?.detail).toContain('open this account in WhatsApp on the phone');
-    expect(incident?.detail).toContain('Magnélson');
+    expect(incident?.detail).toContain(profileName);
     const recent = new Date(Date.now() - 5 * 60_000).toISOString();
     expect((await snapshotWith(recent)).incidents.map((candidate) => candidate.id)).not.toContain('app-state-recovery-bot-a-regular_low');
     expect((await snapshotWith(old, false)).incidents.map((candidate) => candidate.id)).not.toContain('app-state-recovery-bot-a-regular_low');

@@ -1007,7 +1007,7 @@ describe('official.nl-assistant', () => {
     const enabled = createAssistantHooks(runtime, { model });
 
     const actions = await enabled.onMessage?.(messageEvent({
-      body: '@Magnélson como funciona o plugin de piwigo?',
+      body: '@Robô como funciona o plugin de piwigo?',
       mentionedWids: ['219606660714619@lid'],
       botIdentityId: 'identity-bot',
       mentionsBot: true

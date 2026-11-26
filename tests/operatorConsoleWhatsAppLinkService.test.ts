@@ -20,6 +20,8 @@ vi.mock('node:child_process', async (importOriginal) => {
 });
 
 describe('OperatorConsoleWhatsAppLinkService', () => {
+  const profileName = 'Test link profile';
+
   it('marks orphaned active session linking state disconnected during startup recovery', async () => {
     const db = linkDbFixture();
     db.rows.set('active', sessionRow({ id: 'active', state: WhatsAppSessionState.QR_WAITING }));
@@ -545,7 +547,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       providerId: 'web',
       botWid: '351111111111@s.whatsapp.net',
       identity: readyIdentityMatch('account-a', 'identity-1', '351111111111@c.us', '351111111111'),
-      displayName: 'Magnelson'
+      displayName: profileName
     });
     child.emit('message', {
       type: 'pairingCodeError',
@@ -912,14 +914,14 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       type: 'ready',
       botWid: '351912345678@s.whatsapp.net',
       identity: readyIdentityMatch(null, 'identity-1', '351912345678@c.us', '351912345678'),
-      displayName: 'Magnelson'
+      displayName: profileName
     });
     await flushPromises();
 
     const derivedAccount = [...db.accounts.values()].find((account) => account.wid === '351912345678@c.us');
     expect(derivedAccount).toMatchObject({
       phoneNumber: '351912345678',
-      displayName: 'Magnelson'
+      displayName: profileName
     });
     expect(db.rows.get('session-a')).toMatchObject({
       state: WhatsAppSessionState.READY,
@@ -1097,7 +1099,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       type: 'ready',
       botWid: '351222333444@s.whatsapp.net',
       identity: readyIdentityMatch('account-a', 'identity-1', '351222333444@c.us', '351222333444'),
-      displayName: 'Magnelson'
+      displayName: profileName
     });
     await flushPromises();
 
@@ -1105,7 +1107,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       identityId: 'identity-1',
       wid: '351222333444@c.us',
       phoneNumber: '351222333444',
-      displayName: 'Magnelson'
+      displayName: profileName
     });
     expect(db.providerLinks.get('account-a:whatsmeow')).toMatchObject({
       status: WhatsAppProviderLinkStatus.LINKED,
@@ -1149,7 +1151,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       providerId: 'whatsmeow',
       botWid: '351222333444@s.whatsapp.net',
       identity: readyIdentityMatch('account-a', 'identity-1', '351222333444@c.us', '351222333444'),
-      displayName: 'Magnelson'
+      displayName: profileName
     });
     await flushPromises();
 
@@ -1171,7 +1173,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       providerId: 'web',
       botWid: '351222333444@s.whatsapp.net',
       identity: readyIdentityMatch('account-a', 'identity-1', '351222333444@c.us', '351222333444'),
-      displayName: 'Magnelson'
+      displayName: profileName
     });
     await flushPromises();
 
@@ -1180,7 +1182,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       linkedWid: '351222333444@c.us'
     });
     expect(db.accounts.get('account-a')).toMatchObject({
-      displayName: 'Magnelson'
+      displayName: profileName
     });
     expect(db.rows.get('session-a')).toMatchObject({
       state: WhatsAppSessionState.READY,

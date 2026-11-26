@@ -291,7 +291,7 @@ describe('archive web service authorization', () => {
     const { db, archive, exporter, service } = harness();
     const timestamp = new Date('2026-08-03T10:00:00.000Z');
     db.waChat.findFirst.mockResolvedValue({
-      id: 'private', chatId: '111@c.us', context: 'PRIVATE', displayName: 'Magnélson', group: null
+      id: 'private', chatId: '111@c.us', context: 'PRIVATE', displayName: 'Contacto de ensaio', group: null
     });
     db.waMessageSearchDocument.count.mockResolvedValue(1);
     db.waMessageSearchDocument.findMany.mockResolvedValue([
