@@ -60,7 +60,7 @@ async function visibleSources(tx: Prisma.TransactionClient, binding: string, ref
   const locations = refs.flatMap(ref => ref.sourceMessageId && ref.sourceChatId && groups.has(ref.sourceChatId) &&
     (!(archivedPattern || ref.seedBatchId) || selected.has(ref.sourceChatId))
     ? [{ chatId: ref.sourceChatId, waMsgId: ref.sourceMessageId }] : []);
-  const sources = new Map<string, Pick<PersonalityEvidenceEntry, 'group' | 'kind' | 'excerpt' | 'relatedExcerpt' | 'setupExcerpt'>>();
+  const sources = new Map<string, Pick<PersonalityEvidenceEntry, 'group' | 'kind' | 'excerpt' | 'relatedExcerpt' | 'setupExcerpt' | 'sharedLaughter'>>();
   if (!locations.length) return sources;
   const now = new Date();
   if (humour) {
@@ -71,7 +71,7 @@ async function visibleSources(tx: Prisma.TransactionClient, binding: string, ref
       const relatedExcerpt = event.targetText && personalityExcerpt(event.targetText, practice);
       const setupExcerpt = practice.startsWith('humour|timing|') && event.setupText && personalityExcerpt(event.setupText, practice);
       sources.set(JSON.stringify([chatId, event.sourceId]), { group: groups.get(chatId)!, kind: event.reaction ? 'reaction' : 'message',
-        ...(excerpt && { excerpt }), ...(relatedExcerpt && { relatedExcerpt }), ...(setupExcerpt && { setupExcerpt }) });
+        ...(excerpt && { excerpt }), ...(relatedExcerpt && { relatedExcerpt }), ...(setupExcerpt && { setupExcerpt }), ...(event.sharedLaughter && { sharedLaughter: true }) });
     }
     return sources;
   }

@@ -22,6 +22,10 @@ describe('scope humour', () => {
     expect(keys('I like dry humour.')).toEqual([]);
     expect(keys('Essa foi seca 😂', 'Estamos a ter um dia incrível.')).toContain('humour|style|dry');
     expect(keys('😂', 'Chego às quatro.', undefined, true)).toEqual([]);
+    expect(keys('😂', 'Férias para o plano.', 'Esqueci-me dos sapatos!', true, false)).toEqual([]);
+    expect(keys('😂', 'Férias para o plano.', 'Esqueci-me dos sapatos!', true, true)).toContain('humour|timing|mishap');
+    expect(keys('😂', 'Chego às quatro.', 'Vamos?', true, true)).toEqual([]);
+    expect(keys('😂', 'Hospital outra vez 🙃', 'Como estás?', true, true)).toEqual([]);
     expect(keys('👍', 'Pardon the pun!', undefined, true)).toEqual([]);
     expect(keys('Adoro esse sarcasmo!', 'Que excelente ideia.')).toContain('humour|style|sarcasm');
     expect(keys('Not a good joke.', 'Pardon the pun!')).toEqual(['humour|boundary|serious']);

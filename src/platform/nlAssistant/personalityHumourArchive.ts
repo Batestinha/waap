@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { parseSerializedWhatsAppMessageId, whatsAppMessageIdAliases } from '../transport/messageIds';
 import { isSuppressedArchiveMessageId, SensitiveMessageSuppressionService } from '../chatArchive/sensitiveMessageSuppression';
 import { personalityArchiveTextTypes, personalityHumanAuthors } from './personalitySources';
-import { humourSignals, laughterEmoji } from './personalityHumour';
+import { humourSignals, isLaughingReply, laughterEmoji } from './personalityHumour';
 
 type Tx = Prisma.TransactionClient;
 type Location = { runtimeBindingId: string; chatId: string };
@@ -52,9 +52,45 @@ function byAlias(docs: Document[], group: string) {
   }
   return (id: string) => map.get(id) ?? undefined;
 }
+interface DirectLaugh { sourceId: string; targetId: string; wid: string }
+
+// Both lookups start with the indexed target ID. A bounded sample from a large thread
+// can establish corroboration without loading every participant or copying its history.
+async function audienceResponses(tx: Tx, location: Location, targets: Document[], since: Date, now: Date) {
+  const reactions: DirectLaugh[] = [];
+  const replyIds = new Set<string>();
+  for (const target of targets) {
+    const keys = aliases(target.id, location.chatId, target.authorWid, target.fromMe);
+    const visible = { ...location, fromMe: false, timestamp: { gte: target.at, lte: now },
+      objectStateEvents: { none: { eventKind: 'MESSAGE_EDIT' as const } } };
+    const samples = await tx.waMessageReaction.findMany({ where: {
+      runtimeBindingId: location.runtimeBindingId, targetWaMsgId: { in: keys }, removed: false,
+      emoji: { in: ['😂', '🤣', '😂️', '🤣️'] }, reactedAt: { gte: target.at, lte: now },
+      message: { ...visible, messageType: 'reaction', archiveDisposition: { in: ['semantic_system', 'user_content'] },
+        OR: [{ searchDocument: null }, { searchDocument: { ...location, fromMe: false, redactedAt: null,
+          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] } }] }
+    }, take: 16, orderBy: { id: 'asc' }, select: { reactorWid: true, message: { select: { waMsgId: true } } } });
+    for (const sample of samples) reactions.push({ sourceId: sample.message.waMsgId, targetId: target.id, wid: sample.reactorWid });
+    const replies = await tx.waMessageReply.findMany({ where: { targetWaMsgId: { in: keys }, message: { ...visible,
+      archiveDisposition: 'user_content', searchDocument: { ...location, bodyLength: { gt: 0, lte: 100 },
+        OR: ['😂','🤣','aha','hah','lol','kkk','rsrs','rir','piada','joke','boa','pun'].map(cue => ({ bodyText: { contains: cue, mode: 'insensitive' as const } })) } } },
+      take: 24, orderBy: { id: 'asc' }, select: { message: { select: { waMsgId: true } } } });
+    for (const r of replies) replyIds.add(r.message.waMsgId);
+  }
+  const resolve = byAlias(targets, location.chatId);
+  const replies = await visibleTexts(tx, location, [...replyIds], since, now);
+  for (const reply of replies) {
+    const target = reply.reply && resolve(reply.reply.targetWaMsgId);
+    if (target && !reply.fromMe && reply.authorWid && reply.at >= target.at && isLaughingReply(reply.text)) {
+      reactions.push({ sourceId: reply.id, targetId: target.id, wid: reply.authorWid });
+    }
+  }
+  return reactions;
+}
+
 export interface HumourObservation { practice: string; member: string; at: Date; label?: string }
 export interface HumourEvent {
-  family: string; sourceId: string; excerpt: string; targetText?: string; setupText?: string; reaction: boolean; votes: HumourObservation[];
+  family: string; sourceId: string; excerpt: string; targetText?: string; setupText?: string; sharedLaughter?: boolean; reaction: boolean; votes: HumourObservation[];
 }
 
 // Reopening an operator card checks both ends of the exchange with these same archive rules.
@@ -83,10 +119,23 @@ export async function humourEvents(tx: Tx, location: Location, scopeId: string, 
     expiresAt: { gt: now }, source: { in: ['assistant.workflow', 'plugin_action_send'] }, providerMessageId: { in: bots } },
     select: { providerMessageId: true } }) : [];
   const verified = new Set(receipts.flatMap(d => aliases(d.providerMessageId, location.chatId)));
-  const wids = [...sources, ...targets, ...setups].flatMap(d => d.authorWid ?? []).concat(rows.flatMap(r => r.reaction?.reactorWid ?? []));
+  const feedbackTargets = [...sources.flatMap(d => d.reply && isLaughingReply(d.text) ? [d.reply.targetWaMsgId] : []),
+    ...rows.flatMap(r => r.reaction && !r.reaction.removed && laughterEmoji.test(r.reaction.emoji) ? [r.reaction.targetWaMsgId] : [])];
+  const candidates = new Set(feedbackTargets.map(targetFor));
+  const responses = await audienceResponses(tx, location, targets.filter(t => candidates.has(t)), since, now);
+  const wids = [...sources, ...targets, ...setups].flatMap(d => d.authorWid ?? []).concat(rows.flatMap(r => r.reaction?.reactorWid ?? []), responses.map(r => r.wid));
   const humans = await personalityHumanAuthors(tx, [...new Set(wids)]);
   const hidden = await new SensitiveMessageSuppressionService(tx, location.runtimeBindingId).suppressedProviderIds(
-    rows.flatMap(r => r.reaction ? [r.waMsgId, r.reaction.targetWaMsgId] : []));
+    [...rows.flatMap(r => r.reaction ? [r.waMsgId, r.reaction.targetWaMsgId] : []), ...responses.map(r => r.sourceId)]);
+  const audiences = new Map<string, Set<string>>();
+  for (const response of responses) {
+    const member = humans.get(response.wid);
+    const target = targetFor(response.targetId);
+    if (!member || !target || (target.authorWid && humans.get(target.authorWid) === member) || isSuppressedArchiveMessageId(response.sourceId, hidden)) continue;
+    const audience = audiences.get(target.id) ?? new Set<string>();
+    audience.add(member);
+    audiences.set(target.id, audience);
+  }
   const events: HumourEvent[] = [];
   for (const row of rows) {
     const doc = sourceDocs.get(row.waMsgId), rx = row.reaction, sd = row.searchDocument;
@@ -110,7 +159,9 @@ export async function humourEvents(tx: Tx, location: Location, scopeId: string, 
     const setupText = setup && !setup.fromMe && setup.authorWid && humans.has(setup.authorWid) && setup.at <= target!.at ? setup.text : undefined;
     if (target) event.targetText = target.text;
     if (setupText) event.setupText = setupText;
-    for (const signal of humourSignals(excerpt, target?.text, setupText, !!rx)) {
+    const sharedLaughter = !!target && (audiences.get(target.id)?.size ?? 0) >= 2;
+    if (sharedLaughter) event.sharedLaughter = true;
+    for (const signal of humourSignals(excerpt, target?.text, setupText, !!rx, sharedLaughter)) {
       if (signal.by === 'speaker' && target?.fromMe && signal.practice.startsWith('humour|reference|')) continue;
       const speakerUse = signal.by === 'speaker' && target && !target.fromMe;
       event.votes.push({ practice: signal.practice, member: speakerUse ? speaker! : actor,
@@ -181,13 +232,15 @@ export async function changedHumourPage(tx: Tx, binding: string, groups: string[
       processedAt: { gte: time, lte: now }, timestamp: { gte: since, lte: now },
       OR: [{ processedAt: { gt: time } }, { processedAt: time, id: { gt: cursor.id } }] },
       orderBy: [{ processedAt: 'asc' }, { id: 'asc' }], take: 40,
-      select: { id: true, waMsgId: true, chatId: true, authorWid: true, fromMe: true, processedAt: true } });
+      select: { id: true, waMsgId: true, chatId: true, authorWid: true, fromMe: true, processedAt: true,
+        reaction: { select: { targetWaMsgId: true } }, reply: { select: { targetWaMsgId: true } } } });
     if (!rows[0]) return;
     group = rows[0].chatId;
     const boundary = rows.findIndex(r => r.chatId !== group);
     const batch = boundary < 0 ? rows : rows.slice(0, boundary);
     const last = batch.at(-1)!;
-    targets = [...new Set(batch.flatMap(r => aliases(r.waMsgId, group, r.authorWid, r.fromMe)))];
+    targets = [...new Set(batch.flatMap(r => [...aliases(r.waMsgId, group, r.authorWid, r.fromMe),
+      ...(r.reaction ? aliases(r.reaction.targetWaMsgId, group) : []), ...(r.reply ? aliases(r.reply.targetWaMsgId, group) : [])]))];
     ids = batch.map(r => r.waMsgId);
     position = { time: last.processedAt!.toISOString(), id: last.id };
   }
