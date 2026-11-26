@@ -6,18 +6,34 @@ import re
 import shlex
 import subprocess
 import tempfile
+import time
 
 from qualification import HERE, HOST, command, remote
 
 
-def promote(source, request):
+def wait_for_release_lane():
+    deadline = time.monotonic() + 1800
+    while True:
+        raw = remote("sudo -n cat /run/topomare/pressure-state.json /run/topomare/workload-summary/background-throttle.json")
+        decoder = json.JSONDecoder()
+        pressure, consumed = decoder.raw_decode(raw)
+        throttle = json.loads(raw[consumed:].lstrip())
+        now = datetime.now(timezone.utc)
+        fresh = all(0 <= (now - datetime.fromisoformat(d["observedAt"].replace("Z","+00:00"))).total_seconds() <= 120
+                    for d in (pressure, throttle))
+        if (fresh and pressure["ioFullAvg10"] < 5 and not pressure["consecutiveIoSamples"]
+                and not pressure["emergencyMode"] and not throttle["starving"] and not throttle["throttled"]):
+            return
+        if time.monotonic() >= deadline:
+            raise RuntimeError("strongsidecar pressure deferred the WABP rollout")
+        time.sleep(30)
+
+
+def stage(source, request):
+    wait_for_release_lane()
     rev = request["revision"]
     release = "wabp-transport-" + rev[:12]
     folder = "/var/lib/topomare/release-candidate/" + release
-    args = "sudo -n env PYTHONDONTWRITEBYTECODE=1 timeout 720 python3 - " + shlex.quote(json.dumps(request))
-    # The canonical fleet activation command also rewrites links for unrelated
-    # apps. This installation runs per-app WABP releases. Sign the image inventory
-    # and use WABP's scoped manifest/lifecycle entry points for the actual roll.
     with tempfile.TemporaryDirectory(prefix="wabp-transport-authority-") as tmp:
         src = Path(tmp) / "whatsapp-bot-platform"
         subprocess.run(["git", "init", "-q", str(src)], check=True)
@@ -48,10 +64,36 @@ if [[ ! -f $root/release.json ]]; then
     node "$authority" plan-service-release --profile "$profile" --input "$root/input.json" --sources-root "$stage" --output "$root/release.json"
 fi
 node "$authority" sign-release --profile "$profile" --release "$root/release.json"
+if [[ $(readlink -f /etc/topomare/enabled-release-set.json) != "/etc/topomare/release-sets/$(sha256sum "$root/release.json" | cut -d' ' -f1)/release.json" ]]; then
+    timeout 900 node "$authority" stage-release --profile "$profile" --release "$root/release.json" --sources-root "$stage" --services wabp
+fi
 """
             subprocess.run(["ssh", "-o", "BatchMode=yes", HOST, shlex.join(["sudo", "-n", "bash", "-s", "--", stage, folder])],
                            input=script, text=True, check=True)
         finally:
             remote("sudo -n rm -rf -- " + shlex.quote(stage))
-    with (HERE / "activate-host.py").open("rb") as code:
-        subprocess.run(["ssh", "-o", "BatchMode=yes", HOST, args], stdin=code, check=True)
+
+
+def activate(request, *options):
+    wait_for_release_lane()
+    # Send only the two fixed source files over this SSH connection. The privileged
+    # interpreter owns the short-lived directory and never imports from the remote checkout.
+    bootstrap = """
+from pathlib import Path
+import json, subprocess, sys, tempfile
+with tempfile.TemporaryDirectory(prefix="wabp-release-code-",dir="/run/topomare") as tmp:
+    print("Release controller directory",tmp,flush=True)
+    files=json.load(sys.stdin)
+    for name in ("coordinated.py","activate-host.py"):
+        (Path(tmp)/name).write_text(files[name])
+    subprocess.run([sys.executable,str(Path(tmp)/"activate-host.py"),*sys.argv[1:]],check=True)
+"""
+    payload = {name:(HERE / name).read_text() for name in ("coordinated.py","activate-host.py")}
+    args = shlex.join(["sudo","-n","env","PYTHONDONTWRITEBYTECODE=1","timeout","900","python3","-c",bootstrap,
+                       json.dumps(request),*options])
+    subprocess.run(["ssh","-o","BatchMode=yes",HOST,args],input=json.dumps(payload),text=True,check=True)
+
+
+def promote(source, request):
+    stage(source, request)
+    activate(request)

@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import coordinated
 from candidate import covered_conflicts, replay
 from qualification import pristine_proof
 from releases import native_release, stable_after
@@ -79,6 +80,34 @@ class Releases(unittest.TestCase):
                             stage.index("COPY transport-upstream/ /app/node_modules/whatsapp-web.js/"))
             self.assertIn("--test-name-pattern='^address-book deletion'", stage)
             self.assertIn("grep -Fx '# pass 1'", stage)
+
+    def test_coordinated_pointer_selection_checks_all_inputs_and_restores_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old, new, third = (root / n for n in ("old", "new", "third"))
+            for target in (old, new, third):
+                target.write_text(target.name)
+            detached = root / "release.env"
+            detached.write_text("original")
+            (root / "previous-release.env").write_bytes(detached.read_bytes())
+            link = root / "release.json"
+            link.symlink_to(third)
+            previous = {str(detached): None, str(link): str(old)}
+            plan = {"links": {str(detached): str(new), str(link): str(new)}, "hash": "a"*64, "enabledReceipt": {}}
+            with self.assertRaisesRegex(ValueError, "concurrent change"):
+                coordinated.select(root, plan, previous)
+            self.assertFalse(detached.is_symlink())
+            link.unlink()
+            link.symlink_to(old)
+            with patch("coordinated.immutable") as receipt:
+                coordinated.select(root, plan, previous)
+                receipt.assert_called_once()
+            self.assertEqual(detached.resolve(), new)
+            self.assertEqual(link.resolve(), new)
+            coordinated.select(root, plan, previous, reverse=True)
+            self.assertFalse(detached.is_symlink())
+            self.assertEqual(detached.read_text(), "original")
+            self.assertEqual(link.resolve(), old)
 
     def test_only_witnessed_conflicts_can_use_upstream(self):
         self.assertFalse(covered_conflicts("whatsmeow", "0001-topomare-protocol-and-contact-support.patch", {"client.go","group.go"}))
