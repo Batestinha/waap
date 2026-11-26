@@ -1,9 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
-import { assistantMessages } from '../../plugins/official/nl-assistant/messages';
-import { established, isMove, learningModes, localTerm } from '../nlAssistant/personality';
-import { practiceSummary, setPersonalityMode } from '../nlAssistant/personalityStore';
-
+import { established, learningModes } from '../nlAssistant/personality';
+import { personalityEvidenceKeys, practiceSummary, refreshPersonalitySummary, setPersonalityMode } from '../nlAssistant/personalityStore';
+import { exampleIds, historyFilter, historyPreview, practiceLabel } from './assistantPersonalityHistory';
 import type { ConsolePersonalityState } from './types';
 
 interface ConsoleScope { runtimeBindingId: string; scopeId: string }
@@ -11,39 +11,93 @@ const target = z.object({
   scopeId: z.string().min(1), botIdentityId: z.string().min(1),
   expected: z.object({ id: z.string().min(1), generation: z.number().int().positive() }).strict().nullable()
 });
-const changeSchema = z.union([
+const previewRequest = target.extend({ filter: historyFilter }).strict();
+const changeSchema = z.discriminatedUnion('mode', [
   target.extend({ mode: z.enum(learningModes) }).strict(),
-  target.extend({ mode: z.literal('FORGET'), confirm: z.literal(true) }).strict()
+  target.extend({ mode: z.literal('FORGET'), confirm: z.literal(true) }).strict(),
+  target.extend({ mode: z.literal('START_FRESH'), confirm: z.literal(true) }).strict(),
+  previewRequest.extend({ mode: z.literal('IMPORT'), selected: exampleIds, confirm: z.literal(true) }).strict(),
+  target.extend({ mode: z.literal('UNDO_IMPORT'), batchId: z.string().uuid(), confirm: z.literal(true) }).strict()
 ]);
 
-function unavailable() {
-  return Object.assign(new Error('This scope is unavailable for the selected bot.'), { statusCode: 404 });
-}
 function conflict() {
-  return Object.assign(new Error('The personality settings have changed. Refresh before trying again.'), { statusCode: 409 });
+  return Object.assign(new Error('The personality or historical evidence has changed. Refresh and preview again.'), { statusCode: 409 });
+}
+function checkTarget(state: ConsolePersonalityState, change: z.infer<typeof target>) {
+  if (state.bot.identityId !== change.botIdentityId || state.scope.id !== change.scopeId ||
+    state.expected?.id !== change.expected?.id || state.expected?.generation !== change.expected?.generation) throw conflict();
 }
 
 async function readState(db: Prisma.TransactionClient, { runtimeBindingId, scopeId }: ConsoleScope): Promise<ConsolePersonalityState> {
   const scope = await db.scope.findFirst({
     where: { id: scopeId, account: { runtimeBinding: { id: runtimeBindingId } } },
     select: { id: true, name: true, account: { select: { identityId: true, displayName: true,
-      runtimeBinding: { select: { displayName: true } } } } }
+      runtimeBinding: { select: { displayName: true } } } }, groups: { where: { group: { runtimeBindingId, enrollmentStatus: 'ENROLLED' } },
+      select: { group: { select: { chatId: true, displayName: true, communityMetadata: { select: { isCommunity: true } } } } } } }
   });
-  if (!scope) throw unavailable();
+  if (!scope) throw Object.assign(new Error('This scope is unavailable for the selected bot.'), { statusCode: 404 });
   const { identityId, displayName, runtimeBinding } = scope.account;
   const profile = identityId && await db.assistantScopePersonality.findUnique({
     where: { botIdentityId_scopeId: { botIdentityId: identityId, scopeId } },
     select: { id: true, generation: true, mode: true, summary: true }
   });
   const practices = practiceSummary(profile ? profile.summary : []).flatMap(practice => {
-    const term = localTerm(practice.practice);
-    const label = isMove(practice.practice) ? assistantMessages['official.nl-assistant.personality.move.' + practice.practice]
-      : term && `“${term.term}” for “${term.meaning}”`;
+    const label = practiceLabel(practice.practice);
     return label ? [{ label, established: established(practice), people: practice.people, days: practice.days, score: practice.score }] : [];
   });
+  const parents = await db.groupCommunityMetadata.findMany({ where: {
+    linkedParentChatId: { in: scope.groups.map(({ group }) => group.chatId) }, group: { runtimeBindingId }
+  }, select: { linkedParentChatId: true } });
+  const roots = new Set(parents.map(parent => parent.linkedParentChatId));
+  const groups = scope.groups.map(({ group }) => group).filter(group => group.chatId.endsWith('@g.us') &&
+    !group.communityMetadata?.isCommunity && !roots.has(group.chatId))
+    .map(group => ({ id: group.chatId, label: group.displayName || group.chatId })).sort((a,b) => a.label.localeCompare(b.label));
+  const batches = profile ? await db.assistantScopeEvidence.groupBy({
+    by: ['seedBatchId', 'seededAt'], where: { profileId: profile.id, seedBatchId: { not: null } },
+    _count: { _all: true }, orderBy: { seededAt: 'desc' }
+  }) : [];
   return { bot: { identityId, label: displayName || runtimeBinding?.displayName || runtimeBindingId },
     scope: { id: scope.id, name: scope.name }, mode: profile ? profile.mode : 'OFF',
-    expected: profile ? { id: profile.id, generation: profile.generation } : null, practices };
+    expected: profile ? { id: profile.id, generation: profile.generation } : null, practices, groups,
+    imports: batches.flatMap(batch => batch.seedBatchId && batch.seededAt
+      ? [{ id: batch.seedBatchId, date: batch.seededAt.toISOString(), count: batch._count._all }] : []) };
+}
+
+type ImportChange = Extract<z.infer<typeof changeSchema>, { mode: 'IMPORT' | 'UNDO_IMPORT' }>;
+async function changeImport(tx: Prisma.TransactionClient, context: ConsoleScope, state: ConsolePersonalityState, change: ImportChange) {
+  const key = { botIdentityId: change.botIdentityId, scopeId: context.scopeId };
+  const profile = () => tx.assistantScopePersonality.findUniqueOrThrow({ where: { botIdentityId_scopeId: key },
+    select: { id: true, summary: true } });
+  let affected: string[], count: number, batchId: string;
+  if (change.mode === 'IMPORT') {
+    const { votes } = await historyPreview(tx, context.runtimeBindingId, state, change.filter);
+    const selected = new Set(change.selected);
+    const reviewed = votes.filter(vote => selected.has(vote.example.id));
+    if (reviewed.length !== selected.size) throw conflict();
+    const fresh = reviewed.filter(vote => !vote.example.alreadyCounted);
+    if (!fresh.length) return;
+    // An operator can seed an unused scope in review mode before enabling it for replies.
+    if (!state.expected) await setPersonalityMode(tx, key, 'REVIEW');
+    const row = await profile();
+    batchId = randomUUID();
+    const seededAt = new Date();
+    const data = fresh.map(vote => ({ profileId: row.id, ...personalityEvidenceKeys(row.id, vote.groupWid, vote.actor, vote.reaction, vote.stanza),
+      practice: vote.practice.toLowerCase(), weight: vote.weight, occurredAt: vote.occurredAt, seedBatchId: batchId, seededAt }));
+    count = (await tx.assistantScopeEvidence.createMany({ data, skipDuplicates: true })).count;
+    if (!count) return;
+    affected = fresh.map(vote => vote.practice);
+  } else {
+    if (!state.expected) return;
+    batchId = change.batchId;
+    const where = { profileId: state.expected.id, seedBatchId: batchId };
+    const rows = await tx.assistantScopeEvidence.findMany({ where, select: { practice: true }, distinct: ['practice'] });
+    if (!rows.length) return;
+    count = (await tx.assistantScopeEvidence.deleteMany({ where })).count;
+    affected = rows.map(row => row.practice);
+  }
+  const row = await profile();
+  await refreshPersonalitySummary(tx, row.id, practiceSummary(row.summary), [...new Set(affected.map(p => p.toLowerCase()))], affected);
+  return { count, batchId };
 }
 
 export class AssistantPersonalityService {
@@ -52,26 +106,37 @@ export class AssistantPersonalityService {
   async state(context: ConsoleScope): Promise<ConsolePersonalityState> {
     return readState(this.db, context);
   }
-
+  async preview(context: ConsoleScope, input: unknown) {
+    const change = previewRequest.parse(input);
+    return this.db.$transaction(async tx => {
+      const state = await readState(tx, context);
+      checkTarget(state, change);
+      return (await historyPreview(tx, context.runtimeBindingId, state, change.filter)).preview;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 15000 });
+  }
   async update(context: ConsoleScope, input: unknown, operatorPrincipalId: string) {
     const change = changeSchema.parse(input);
     try {
       return await this.db.$transaction(async tx => {
         const state = await readState(tx, context);
-        const { bot, expected, mode } = state;
-        if (bot.identityId !== change.botIdentityId || context.scopeId !== change.scopeId ||
-          expected?.id !== change.expected?.id || expected?.generation !== change.expected?.generation) throw conflict();
-        if (change.mode === mode || (!expected && (change.mode === 'PAUSED' || change.mode === 'FORGET'))) return state;
-        await setPersonalityMode(tx, { botIdentityId: bot.identityId, scopeId: context.scopeId }, change.mode);
-        const updated = await readState(tx, context);
-        if (updated.mode !== (change.mode === 'FORGET' ? 'OFF' : change.mode)) throw conflict();
+        checkTarget(state, change);
+        let batch;
+        if (change.mode === 'IMPORT' || change.mode === 'UNDO_IMPORT') {
+          batch = await changeImport(tx, context, state, change);
+          if (!batch) return state;
+        } else {
+          if (change.mode === state.mode || (!state.expected && (change.mode === 'PAUSED' || change.mode === 'FORGET'))) return state;
+          const key = { botIdentityId: change.botIdentityId, scopeId: context.scopeId };
+          if (change.mode === 'START_FRESH') await setPersonalityMode(tx, key, 'FORGET');
+          await setPersonalityMode(tx, key, change.mode === 'START_FRESH' ? 'ACTIVE' : change.mode);
+        }
         await tx.auditLog.create({ data: {
           action: 'operator_console.assistant.personality', scopeId: context.scopeId,
-          targetJson: { runtimeBindingId: context.runtimeBindingId, botIdentityId: bot.identityId, scopeId: context.scopeId },
-          metadataJson: { source: 'operator-console', topomareUserId: operatorPrincipalId, previousMode: mode, operation: change.mode }
+          targetJson: { runtimeBindingId: context.runtimeBindingId, botIdentityId: change.botIdentityId, scopeId: context.scopeId },
+          metadataJson: { source: 'operator-console', topomareUserId: operatorPrincipalId, previousMode: state.mode, operation: change.mode, ...batch }
         } });
-        return updated;
-      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+        return readState(tx, context);
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 15000 });
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') throw conflict();
       throw error;

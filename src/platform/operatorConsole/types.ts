@@ -4,10 +4,28 @@ export type { NotificationCategory, NotificationPreferencesResponse } from './no
 import type { ControlSchemaMetadata } from './controlCatalog/types';
 
 
+export interface PersonalitySeedExample {
+  id: string;
+  label: string;
+  group: string;
+  date: string;
+  kind: 'term' | 'feedback' | 'reaction' | 'unverified';
+  direction: 'supports' | 'discourages';
+  feedback: string;
+  reply?: string;
+  alreadyCounted: boolean;
+}
+export interface PersonalitySeedPreview {
+  examples: PersonalitySeedExample[];
+  scanned: number;
+  limited: boolean;
+}
 export interface ConsolePersonalityState {
   bot: { identityId: string | null; label: string };
   scope: { id: string; name: string };
   mode: AssistantScopeLearningMode | 'OFF';
+  groups: Array<{ id: string; label: string }>;
+  imports: Array<{ id: string; date: string; count: number }>;
   expected: { id: string; generation: number } | null;
   practices: Array<{ label: string; established: boolean; people: number; days: number; score: number }>;
 }
