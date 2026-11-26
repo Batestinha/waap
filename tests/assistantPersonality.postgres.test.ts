@@ -342,17 +342,18 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     const learner = new AssistantArchiveLearner(db, owner.runtimeBindingId, owner.accountId, () => owner.bot);
     const actors = await Promise.all([group, group, retired.group].map(id => owner.member(id, a.scopeId)));
     const authors = await Promise.all(actors.map(actor => db.waIdentity.findUniqueOrThrow({ where: { id: actor.identityId } })));
-    async function archived(chatId: string, index: number, text: string, suppress = false) {
+    async function archived(chatId: string, index: number, text: string, options: { suppress?: boolean; sticker?: boolean; quote?: boolean } = {}) {
       const location = { runtimeBindingId: ctx.runtimeBindingId, chatId };
       const timestamp = new Date(Date.now() - (12-index) * 86_400_000);
       const waMsgId = 'observation-' + randomUUID();
       const authorWid = authors[index % authors.length]!.wid;
-      const data = { ...location, timestamp, messageType: 'chat', authorWid };
+      const data = { ...location, timestamp, messageType: options.sticker ? 'sticker' : 'chat', authorWid };
       await db.waChat.upsert({ where: { runtimeBindingId_chatId: location }, update: {},
         create: { ...location, context: chatId.endsWith('@g.us') ? 'GROUP' : 'PRIVATE' } });
       await db.waMessage.create({ data: { ...data, waMsgId,
+        ...(options.quote ? { reply: { create: { targetWaMsgId: 'normal-message' } } } : {}),
         searchDocument: { create: { ...data, bodyText: text, searchText: '', bodyLength: text.length, paginationTimestamp: timestamp } } } });
-      if (suppress) await db.sensitiveMessageSuppression.create({ data: {
+      if (options.suppress) await db.sensitiveMessageSuppression.create({ data: {
         runtimeBindingId: ctx.runtimeBindingId, providerMessageId: waMsgId, purpose: 'test'
       } });
     }
@@ -360,7 +361,7 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     await archived(a.groupWid, 1, 'Boas, consigo chegar às dez. 👍');
     await archived(retired.a.groupWid, 2, 'Bora amanhã, a previsão está boa. 🙂');
     await archived(a.groupWid, 0, 'Boas, ainda temos vagas. 👍');
-    await archived(a.groupWid, 2, 'Obrigado! - Exemplo', true);
+    await archived(a.groupWid, 2, 'Obrigado! - Exemplo', { suppress: true });
     await archived(ignored.a.groupWid, 0, 'Muito obrigado!');
     await archived('private@c.us', 1, 'Well done!');
     expect(await learner.advance()).toBe(true);
@@ -378,9 +379,19 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     const applied = { tone: 'conversational', emoji: 'sparingly' };
     expect(await owner.store.replyStyle(a.scopeId, owner.bot, { groupWid: a.groupWid })).toEqual(applied);
     expect(await owner.store.replyStyle(a.scopeId, owner.bot, { memberIdentityId: authors[0]!.id })).toEqual(applied);
+    for (let n = 4; n < 8; n++) {
+      await archived(a.groupWid, n, '', { sticker: true, quote: true });
+    }
+    await archived(retired.a.groupWid, 8, '', { sticker: true });
+    expect(await learner.advance()).toBe(true);
+    expect(await learner.advance()).toBe(true);
+    expect((await service.state(ctx)).practices).toEqual(expect.arrayContaining([
+      expect.objectContaining({ label: 'Stickers used as replies', established: true }),
+      expect.objectContaining({ label: 'Stickers used on their own', established: false })
+    ]));
     await db.pluginInstance.create({ data: { pluginId: 'official.nl-assistant', scopeId: a.scopeId, enabled: true,
       configJson: { replyStyle: { emoji: 'off' } } } });
-    expect(await owner.store.replyStyle(a.scopeId, owner.bot, { groupWid: a.groupWid })).toEqual({ ...applied, emoji: 'off' });
+    expect(await owner.store.replyStyle(a.scopeId, owner.bot, { groupWid: a.groupWid })).toEqual({ ...applied, stickerUse: 'replies', emoji: 'off' });
     const expected = (await service.state(ctx)).expected;
     const reset = await service.update(ctx, { ...target, expected, mode: 'START_FRESH', confirm: true }, 'operator');
     expect(reset).toMatchObject({ conversationLearning: { scanned: 0 }, practices: [] });

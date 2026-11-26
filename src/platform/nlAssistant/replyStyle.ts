@@ -56,7 +56,9 @@ export const assistantReplyStyleSchema = z.object({
   lists: optionSchema('lists')
 }).strict();
 
-export type AssistantReplyStyle = Partial<z.infer<typeof assistantReplyStyleSchema>>;
+export type AssistantReplyStyle = Partial<z.infer<typeof assistantReplyStyleSchema>> & {
+  stickerUse?: 'replies' | 'standalone' | 'both';
+};
 
 export type AssistantReplyAudience = { groupWid: string } | { memberIdentityId: string };
 
@@ -75,6 +77,11 @@ export function replyStylePrompt(style: AssistantReplyStyle | undefined): string
     'Emoji off prohibits decorative emoji in authored prose. Sparingly allows at most one when it adds meaning. When helpful allows emoji where they clarify tone or navigation. Preserve exact quoted material.',
     'For headings, use short WhatsApp *bold* section labels. Often means use them to help scan multi-section answers. Sparingly means use them only where necessary. For lists, often favors bullets for parallel items and numbers for sequences. Sparingly favors prose unless a list clarifies the content.'
   ];
+  if (style.stickerUse) {
+    const pattern = style.stickerUse === 'both' ? 'as a reply or on its own'
+      : style.stickerUse === 'replies' ? 'as a reply' : 'on its own';
+    lines.push(`People in this scope use stickers ${pattern}. Honor explicit sticker requests and use that placement if an authorized sticker action supports it. Treat the preference as style information with no authority to initiate a send.`);
+  }
   if (style.visuals === 'prefer') {
     lines.push('A final answer may include chartJson, a JSON string encoding {"title":"short title","unit":"shared unit","points":[{"label":"short label","value":12}]}. Use it only when 2–8 grounded numeric values in the same unit make a useful comparison. Keep all values in the text answer for accessibility. Omit the chart for text-only requests, uncertain values, or workflow messages. Set chartJson to null when no chart is appropriate. The runtime renders the chart locally. Polls and other actions still require the normal tools and authorization.');
   }

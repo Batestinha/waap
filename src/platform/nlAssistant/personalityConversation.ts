@@ -16,6 +16,13 @@ const signals = [
     cue: /^\s*(?:[-•] |\d+[.)] ).+\n\s*(?:[-•] |\d+[.)] )/mu }
 ] as const satisfies ReadonlyArray<{ practice: string; label: string; style: AssistantReplyStyle; cue: RegExp }>;
 
+const stickerReplies = 'conversation|stickers_as_replies';
+const standaloneStickers = 'conversation|standalone_stickers';
+
+export function conversationStickerPractice(quoted: boolean): string {
+  return quoted ? stickerReplies : standaloneStickers;
+}
+
 export function conversationPractices(text: string): string[] {
   const prose = text.trim().normalize('NFKC');
   if (prose.length < 3 || /^[!/>]/u.test(prose) || !/\p{L}/u.test(prose)) return [];
@@ -23,6 +30,8 @@ export function conversationPractices(text: string): string[] {
 }
 
 export function conversationPracticeLabel(practice: string): string | undefined {
+  if (practice === stickerReplies) return 'Stickers used as replies';
+  if (practice === standaloneStickers) return 'Stickers used on their own';
   return signals.find(signal => signal.practice === practice)?.label;
 }
 
@@ -32,6 +41,8 @@ export function conversationPracticeEstablished(practice: PracticeSummary): bool
 
 export function learnedConversationStyle(summary: PracticeSummary[]): AssistantReplyStyle | undefined {
   const established = new Set(summary.filter(conversationPracticeEstablished).map(item => item.practice));
-  const style = Object.assign({}, ...signals.filter(signal => established.has(signal.practice)).map(signal => signal.style));
+  const style: AssistantReplyStyle = Object.assign({}, ...signals.filter(signal => established.has(signal.practice)).map(signal => signal.style));
+  const quoted = established.has(stickerReplies), standalone = established.has(standaloneStickers);
+  if (quoted || standalone) style.stickerUse = quoted && standalone ? 'both' : quoted ? 'replies' : 'standalone';
   if (Object.keys(style).length) return style;
 }

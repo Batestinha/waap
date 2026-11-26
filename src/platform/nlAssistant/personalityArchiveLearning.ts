@@ -2,7 +2,7 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { isSuppressedArchiveMessageId, SensitiveMessageSuppressionService } from '../chatArchive/sensitiveMessageSuppression';
 import { logger } from '../logging/logger';
-import { conversationPractices } from './personalityConversation';
+import { conversationPractices, conversationStickerPractice } from './personalityConversation';
 import { practiceSummary, personalityEvidenceKeys, refreshPersonalitySummary } from './personalityStore';
 import { personalityArchiveTextTypes, personalityHumanAuthors, personalitySources, selectedPersonalitySources } from './personalitySources';
 
@@ -46,10 +46,12 @@ async function archivedConversationPage(tx: Prisma.TransactionClient, binding: s
   const rows = await tx.waMessageSearchDocument.findMany({
     where: { ...location, id: { in: page.map(row => row.id) }, timestamp: { gte: since, lte: now },
       chat: { context: 'GROUP' }, authorWid: { not: null }, fromMe: false, redactedAt: null,
-      OR: [{ expiresAt: null }, { expiresAt: { gt: now } }], bodyLength: { gt: 0, lte: 4096 },
-      messageType: { in: personalityArchiveTextTypes }, message: { ...location, fromMe: false,
+      OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+      AND: [{ OR: [{ messageType: 'sticker', message: { messageType: 'sticker' } },
+        { messageType: { in: personalityArchiveTextTypes }, bodyLength: { gt: 0, lte: 4096 } }] }],
+      message: { ...location, fromMe: false,
         archiveDisposition: 'user_content', objectStateEvents: { none: { eventKind: 'MESSAGE_EDIT' } } } },
-    select: { id: true, authorWid: true, timestamp: true,
+    select: { id: true, authorWid: true, timestamp: true, messageType: true,
       message: { select: { waMsgId: true, reply: { select: { targetWaMsgId: true } } } } }
   });
   const references = rows.flatMap(({ message }) => [message.waMsgId, ...(message.reply ? [message.reply.targetWaMsgId] : [])]);
@@ -57,17 +59,25 @@ async function archivedConversationPage(tx: Prisma.TransactionClient, binding: s
   const visible = rows.filter(({ message }) => !isSuppressedArchiveMessageId(message.waMsgId, suppressed) &&
     !(message.reply && isSuppressedArchiveMessageId(message.reply.targetWaMsgId, suppressed)));
   const humans = await personalityHumanAuthors(tx, [...new Set(visible.flatMap(row => row.authorWid ?? []))]);
-  const sources = new Map(visible.flatMap(row => {
+  const sources = new Map<string, { author: string; timestamp: Date }>();
+  const observations: { author: string; timestamp: Date; practice: string }[] = [];
+  for (const row of visible) {
     const author = row.authorWid && humans.get(row.authorWid);
-    return author ? [[row.id, { author, timestamp: row.timestamp }] as const] : [];
-  }));
+    if (!author) continue;
+    const source = { author, timestamp: row.timestamp };
+    if (row.messageType === 'sticker') {
+      observations.push({ ...source, practice: conversationStickerPractice(Boolean(row.message.reply)) });
+    } else {
+      sources.set(row.id, source);
+    }
+  }
   const bodies = await tx.waMessageSearchDocument.findMany({ where: { id: { in: [...sources.keys()] } },
     select: { id: true, bodyText: true } });
-  const observations = bodies.flatMap(({ id, bodyText }) => {
+  for (const { id, bodyText } of bodies) {
     const source = sources.get(id);
-    if (!source) return [];
-    return conversationPractices(bodyText).map(practice => ({ ...source, practice }));
-  });
+    if (!source) continue;
+    for (const practice of conversationPractices(bodyText)) observations.push({ ...source, practice });
+  }
   return { scanned: page.length, cursor: { time: last.paginationTimestamp.toISOString(), id: last.id }, observations };
 }
 
