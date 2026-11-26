@@ -15,7 +15,9 @@ export class OperatorConsolePluginPageService implements OperatorConsolePluginPa
 
   async moduleManifests(): Promise<OperatorConsoleModuleManifest[]> {
     const bundled = BUNDLED_OFFICIAL_PLUGINS.flatMap(plugin => {
-      const controls = BUNDLED_OFFICIAL_PLUGIN_CONTROLS.filter(control => control.storage.kind === 'plugin-scope-config' && control.storage.pluginId === plugin.manifest.pluginId);
+      const controls = BUNDLED_OFFICIAL_PLUGIN_CONTROLS.filter(control => control.plane === 'plugin-scope-config' &&
+        (control.storage.kind === 'plugin-scope-config' ? control.storage.pluginId === plugin.manifest.pluginId
+          : control.id.startsWith(`plugin.${plugin.manifest.pluginId}.`)));
       const module = pluginPackageModuleManifest({ pluginId: plugin.manifest.pluginId,
         messageNamespace: plugin.manifest.messageNamespace, configuredMessages: plugin.manifest.configuration?.configuredMessages,
         pluginName: plugin.manifest.name ?? plugin.manifest.pluginId, pluginDescription: plugin.manifest.defaultMessages?.[plugin.manifest.descriptionKey ?? ''] ?? `Configure ${plugin.manifest.name ?? plugin.manifest.pluginId}.`,

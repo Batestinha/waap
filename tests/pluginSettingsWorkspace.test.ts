@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { pluginPackageModuleManifest } from '../src/platform/operatorConsole/pluginPackagePages';
+import { OperatorConsolePluginPageService } from '../src/platform/operatorConsole/pluginPageService';
 import { pluginSettingsSections } from '../src/platform/operatorConsole/pluginSettingsLayout';
 import { pluginOperatorConsoleMetadataSchema } from '../src/platform/pluginRuntime/manager/pluginOperatorConsoleMetadata';
 
@@ -15,6 +16,14 @@ const page = (operatorConsole = metadata()) => pluginPackageModuleManifest({
 })!;
 
 describe('platform plugin settings workspaces', () => {
+  it('declares the scoped personality panel in the bundled AI Assistant settings page', async () => {
+    const modules = await new OperatorConsolePluginPageService({} as never).moduleManifests();
+    const page = modules.flatMap(module => module.pages).find(row => row.path === '/bot/plugins/official.nl-assistant/settings');
+    expect(page?.rendererOptions?.settingsSections).toContainEqual({
+      id: 'personality', title: 'Personality', controlIds: ['plugin.official.nl-assistant.personality']
+    });
+  });
+
   it('generates a sidebar workspace for a controls-only package in declared control order', () => {
     const result = page().pages[0]!;
     expect(result).toMatchObject({ title: 'Example Plugin', navLabel: 'Example Plugin', renderer: 'pluginSettings', path: '/bot/plugins/example.test/settings' });
