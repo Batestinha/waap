@@ -494,6 +494,8 @@ URLs, while unavailable attachments show a clear placeholder.
 
 ## Backups And Dependency Updates
 
+Whatsmeow, Baileys and whatsapp-web.js use the weekly [transport release job](ops/dependencies/README.md#transport-releases). The general npm updater skips these transports.
+
 Create an on-demand backup:
 
 ```bash

@@ -1,0 +1,20 @@
+diff --git a/node_modules/whatsapp-web.js/src/structures/Contact.js b/node_modules/whatsapp-web.js/src/structures/Contact.js
+index b56c967aa9467acb96c5ce6061933c8db68968be..7af5d3d01d0634da4da2c58d92ea8011e3570c94 100644
+--- a/node_modules/whatsapp-web.js/src/structures/Contact.js
++++ b/node_modules/whatsapp-web.js/src/structures/Contact.js
+@@ -163,6 +163,7 @@ class Contact extends Base {
+                 : window
+                       .require('WAWebApiContact')
+                       .getAlternateUserWid(contact.id);
++            if (!lid) throw new Error('Cannot resolve contact LID for blocking.');
+             const ContactToBlock = {
+                 id: lid,
+                 isContactBlocked: false,
+@@ -194,6 +195,7 @@ class Contact extends Base {
+                     .require('WAWebApiContact')
+                     .getAlternateUserWid(contact.id);
+ 
++                if (!lid) throw new Error('Cannot resolve contact LID for unblocking.');
+                 contact = await window
+                     .require('WAWebCollections')
+                     .Contact.find(lid._serialized || lid.$1);

@@ -1,0 +1,13 @@
+diff --git a/node_modules/whatsapp-web.js/src/Client.js b/node_modules/whatsapp-web.js/src/Client.js
+index 62de539540764a88242b243dd8e403166e45c137..e711a60fa34f1dce2bab25680d3e6b00d2a99d75 100644
+--- a/node_modules/whatsapp-web.js/src/Client.js
++++ b/node_modules/whatsapp-web.js/src/Client.js
+@@ -3358,7 +3358,7 @@ class Client extends EventEmitter {
+         return await this.pupPage.evaluate(async (phoneNumber) => {
+             const wid = window
+                 .require('WAWebWidFactory')
+-                .createWid(phoneNumber);
++                .createWid(`${phoneNumber}@c.us`);
+             return await window
+                 .require('WAWebDeleteContactAction')
+                 .deleteContactAction({ phoneNumber: wid });

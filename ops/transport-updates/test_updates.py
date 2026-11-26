@@ -1,0 +1,63 @@
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from candidate import covered_conflicts, replay
+from releases import native_release, stable_after
+
+
+class Releases(unittest.TestCase):
+    def test_rc_waits_for_stable_and_never_downgrades(self):
+        tags = ["6.7.25", "7.0.0-rc15", "8.0.0-alpha.1"]
+        self.assertIsNone(stable_after("7.0.0-rc14", tags))
+        self.assertEqual(stable_after("7.0.0-rc14", tags + ["7.0.0"]), "7.0.0")
+        self.assertEqual(stable_after("1.9.9", ["1.10.1", "1.11.0-alpha", "1.10.0"]), "1.10.1")
+
+    def test_go_uses_stable_tag_in_preference_to_main(self):
+        with patch("releases.read_url", side_effect=AssertionError("should not query main")):
+            self.assertIsNone(native_release("v1.0.0", ["v1.0.0", "v2.0.0-beta"])[0])
+
+    def test_snapshot_requires_age_and_ancestry(self):
+        age = datetime.now(timezone.utc) - timedelta(days=8)
+        old, new = "a"*40, "b"*40
+        def results(date, relationship):
+            return [json.dumps(x).encode() for x in [
+                [{"sha": new, "commit": {"committer": {"date": date.isoformat()}}}],
+                {"Version": "v0.0.0-20260108000000-" + new[:12], "Origin": {"Hash": new}},
+                {"Origin": {"Hash": old}}, {"status": relationship}]]
+        current = "v0.0.0-20260101000000-" + old[:12]
+        with patch("releases.read_url", side_effect=results(age, "ahead")) as fetch:
+            self.assertTrue(native_release(current, [])[0].endswith(new[:12]))
+            self.assertIn("sha=main&until=", fetch.call_args_list[0].args[0])
+        with patch("releases.read_url", side_effect=results(age, "diverged")):
+            self.assertIsNone(native_release(current, [])[0])
+        with patch("releases.read_url", side_effect=results(datetime.now(timezone.utc), "ahead")):
+            with self.assertRaisesRegex(ValueError, "timestamp"):
+                native_release(current, [])
+
+    def test_clean_replay_and_absorbed_issue(self):
+        for upstream, expected in [("start\nold\nend\nextra upstream lines\n", b"+new"), ("start\nnew\nend\n", b"")]:
+            with self.subTest(upstream=upstream), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                for folder, body in [("old", "start\nold\nend\n"), ("new", upstream)]:
+                    (root / folder).mkdir()
+                    (root / folder / "sample.js").write_text(body)
+                diff = root / "change.patch"
+                diff.write_text("diff --git a/node_modules/p/sample.js b/node_modules/p/sample.js\n"
+                                "--- a/node_modules/p/sample.js\n+++ b/node_modules/p/sample.js\n"
+                                "@@ -1,3 +1,3 @@\n start\n-old\n+new\n end\n")
+                _, patches = replay(root/"repo", "node_modules/p", root/"old", root/"new",
+                                    [("fix", diff)], "baileys")
+                self.assertTrue(expected in patches[0][1] if expected else patches[0][1] == b"")
+
+    def test_only_witnessed_conflicts_can_use_upstream(self):
+        self.assertFalse(covered_conflicts("whatsmeow", "0001-topomare-protocol-and-contact-support.patch", {"client.go","group.go"}))
+        self.assertTrue(covered_conflicts("whatsapp-web.js", "whatsapp-web.js+1.0.0+003+addressbook.patch", {"src/Client.js"}))
+        self.assertFalse(covered_conflicts("whatsapp-web.js", "whatsapp-web.js+1.0.0+003+addressbook.patch", {"src/Client.js","src/Other.js"}))
+
+
+if __name__ == "__main__":
+    unittest.main()

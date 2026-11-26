@@ -1,0 +1,12 @@
+[Unit]
+Description=Qualify and release WABP transport updates
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=%h/.local/lib/wabp-transport-updates/run.py --repo %h/whatsapp-bot-platform
+TimeoutStartSec=4h
+Nice=10
+IOSchedulingClass=idle
+UMask=0077

@@ -1,6 +1,6 @@
 # Upstream dependencies with maintained patches
 
-`whatsapp-web.js` 1.34.7 retains its npm integrity and receives the identifier
+The former `whatsapp-web.js` 1.34.7 baseline retained its npm integrity and receives the identifier
 compatibility fix from upstream [PR #201832](https://github.com/wwebjs/whatsapp-web.js/pull/201832),
 merged on 2026-09-26. Current WhatsApp Web message keys expose `$1` where the
 published package expects `_serialized`; without the fallback, even reading a
@@ -62,31 +62,20 @@ Generated declarations and source maps accompany the behavior they describe.
 The tests use the installed package with controlled network collaborators;
 they never pair a live account or send WhatsApp messages.
 
-## Updates
+## Transport releases
 
-`.github/dependabot.yml` enables weekly update PRs for npm, Go modules, Docker
-base images, and GitHub Actions with a seven-day cooldown. Baileys and
-patch-package receive separate PRs; other compatible npm changes are grouped.
-The current Baileys release candidate remains an upstream npm dependency.
-First-party contract archives and the patched whatsmeow module stay under
-their existing release/provenance process. They are not registry dependencies.
+The operator machine runs `wabp-transport-updates.timer` every Monday at 07:20 Europe/Lisbon. Its persistent timer catches up after downtime. `ops/transport-updates/run.py --check` reports all three upstream selections. Run the same command without `--check` to qualify and release them. Install the checked-in runner and units with `ops/transport-updates/install.sh` on the operator machine. It uses that account's existing GitHub and strongsidecar SSH access.
 
-Dependabot is GitHub's built-in updater and runs when this configuration reaches
-the default branch. Its update jobs do not consume billed Actions minutes;
-ordinary PR qualification workflows remain subject to the account's CI limits.
-The active development and deployment branch is `main`.
+Baileys and whatsapp-web.js select newer nondeprecated stable npm releases. A release candidate tagged `latest` stays ineligible. A running release candidate moves forward to the same major's stable release or a newer version. Whatsmeow selects tagged stable Go modules when available. While the project has no stable tag, the job pins a descendant on upstream main at least seven days old and authenticates the exact Go module through the checksum database.
 
-The dependency qualification workflow applies patches, verifies their behavior,
-typechecks WABP, and exercises the Baileys adapter tests. No automerge or
-automatic deployment is enabled. Review successful qualification before merge
-and use the existing guarded release path for production activation. Private
-repository branch protection is unavailable on the account's current plan;
-there is no claim that GitHub enforces a required check. Do not enable unattended
-merges until that enforcement and a working CI runner are commissioned.
+Every candidate starts from immutable upstream bytes plus an ordered WABP patch series. npm installs exact versions and checks integrity. The Go module retains a generated local tree for the daemon's Go `replace` directive. The build reconstructs that tree independently from the upstream ZIP and local patches. An exact upstream fix automatically disappears from the resulting patch. An overlapping implementation can be accepted only for a documented regression witness in `candidate.py` and only after the candidate with upstream's side of the overlap passes qualification. Other conflicts hold that provider independently.
 
-When a new upstream version changes patched code, review and refresh the patch
-against that version. A version-label warning from patch-package is not evidence
-of compatibility; the regression and WABP tests must pass. Remove individual
-patch sections only after the unpatched upstream behavior passes their tests.
-Keep the tests after retiring the final patch. Do not reintroduce a vendored
-package or bypass a failed patch to make an update pass.
+The release job tests installed packages, WABP adapters, the offline Web fixture, TypeScript and both production roles on the shared guarded builder. Native changes also run the daemon/module tests and the existing PostgreSQL upgrade fixtures. It opens a scoped source PR and advances main only by fast-forward after qualification. New images have immutable digests. The host signs a scoped candidate and uses the WABP production image-manifest and account lifecycle commands. The running console, active accounts and MFA readiness must identify the expected release. A failed live check restores the previous WABP pointers and running roles.
+
+On the operator machine, inspect `journalctl --user -u wabp-transport-updates.service` and `~/.local/state/wabp-transport-updates/last-run.json`. A pending promotion retains its Git commit and immutable image references across retries. Strongsidecar keeps its signed input, application manifest and deployment or rollback record under `/var/lib/topomare/release-candidate/wabp-transport-<12-character-commit>/`.
+
+The 1.34.8 Web release includes the identifier and contact-action backports. Separate patches retain lazy forwarding, digits-only address-book deletion and missing-LID handling. The offline tests remain in place.
+
+## Other dependencies
+
+Dependabot proposes weekly updates for npm, Go modules, Docker bases and GitHub Actions with a seven-day cooldown. First-party archives retain their own provenance and release process. Ordinary Dependabot PRs continue through the existing manual qualification and release path.
