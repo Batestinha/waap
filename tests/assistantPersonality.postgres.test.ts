@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, describe, expect, it } from 'vitest';
+import { AssistantPersonalityService } from '../src/platform/operatorConsole/assistantPersonalityService';
 import { AssistantPersonalityStore } from '../src/platform/nlAssistant/personalityStore';
 import { type PersonalityAddress } from '../src/platform/nlAssistant/personality';
 import { DeterministicAssistantModel } from '../src/platform/nlAssistant/model';
@@ -39,7 +40,7 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
       await db.scopeGroup.create({ data: { scopeId: scope.id, groupId: group } });
       return { a: { botIdentityId: bot.id, scopeId: scope.id, groupWid }, group };
     }
-    return { store, fresh, group, bot: bot.id };
+    return { store, fresh, group, bot: bot.id, runtimeBindingId: id };
   }
   async function record(store: AssistantPersonalityStore, a: PersonalityAddress, n: number, answer: string, body: string, actor = 'm' + n % 2) {
     const room = (await store.room(a))!;
@@ -57,6 +58,47 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
   async function answer(store: AssistantPersonalityStore, a: PersonalityAddress, text: string) {
     return (await personalizeReply({ store, ...a, model, config, question: 'Where do we stand?', result: { kind: 'final', text, history: [] } })).text;
   }
+
+  it('manages only the selected bot and enrolled group through the console, with stale-edit protection and confirmed erasure', async () => {
+    const first = await identity(), second = await identity();
+    const { a } = await first.group('chosen');
+    const other = await first.group('neighbor');
+    await db.scopeGroup.create({ data: { scopeId: a.scopeId, groupId: other.group } });
+    const service = new AssistantPersonalityService(db);
+    const ctx = { runtimeBindingId: first.runtimeBindingId, scopeId: a.scopeId };
+    const actor = randomUUID();
+    const state = await service.state(ctx);
+    expect(state.groups.map(g => [g.label, g.mode])).toEqual([['chosen', 'OFF'], ['neighbor', 'OFF']]);
+    const [group, neighbor] = state.groups;
+    const target = { botIdentityId: first.bot, linkId: group!.linkId, expected: null };
+    await expect(service.state({ ...ctx, runtimeBindingId: second.runtimeBindingId })).rejects.toMatchObject({ statusCode: 404 });
+    await expect(service.update(ctx, { ...target, mode: 'LOCAL', botIdentityId: second.bot }, actor)).rejects.toMatchObject({ statusCode: 409 });
+    await expect(service.update({ ...ctx, scopeId: other.a.scopeId }, { ...target, mode: 'LOCAL' }, actor)).rejects.toMatchObject({ statusCode: 404 });
+    const review = await service.update(ctx, { ...target, mode: 'REVIEW' }, actor);
+    expect((await first.store.room(a))?.mode).toBe('REVIEW');
+    await expect(service.update(ctx, { ...target, mode: 'SHARED' }, actor)).rejects.toMatchObject({ statusCode: 409 });
+    await record(first.store, a, 1, 'The hall is free.', 'Give a concrete example.');
+    expect((await service.state(ctx)).groups[0]?.practices).toEqual([expect.objectContaining({ established: false, people: 1, days: 1 })]);
+    await record(first.store, a, 2, 'The hall is free.', 'Give a concrete example.');
+    await first.store.configure(a, 'LOCAL');
+    await expect(service.update(ctx, { ...target, expected: review.expected, mode: 'FORGET', confirm: true }, actor)).rejects.toMatchObject({ statusCode: 409 });
+    const local = (await service.state(ctx)).groups[0]!;
+    expect(local.practices).toEqual([expect.objectContaining({ established: true, people: 2, days: 2 })]);
+    const shared = await service.update(ctx, { ...target, expected: local.expected, mode: 'SHARED' }, actor);
+    const paused = await service.update(ctx, { ...target, expected: shared.expected, mode: 'PAUSED' }, actor);
+    expect(paused.practices).toEqual(local.practices);
+    const forget = { ...target, expected: paused.expected, mode: 'FORGET' };
+    await expect(service.update(ctx, forget, actor)).rejects.toThrow();
+    expect((await service.update(ctx, { ...forget, confirm: true }, actor)).mode).toBe('OFF');
+    expect(await first.store.room(a)).toBeUndefined();
+    expect(await db.assistantPracticeEvidence.count({ where: { roomId: paused.expected!.id } })).toBe(0);
+    expect((await service.state(ctx)).groups[1]).toEqual(neighbor);
+    const log = await db.auditLog.findMany({ where: { scopeId: ctx.scopeId, action: 'operator_console.assistant.personality' } });
+    expect(log).toHaveLength(4);
+    expect(log.every(row => (row.metadataJson as {topomareUserId: string}).topomareUserId === actor)).toBe(true);
+    await db.groupRegistry.update({ where: { id: group!.groupId }, data: { enrollmentStatus: 'LEFT' } });
+    await expect(service.update(ctx, { ...target, mode: 'LOCAL' }, actor)).rejects.toMatchObject({ statusCode: 404 });
+  });
 
   it('replaces and retracts a reaction once, and ignores another bot and a revoked job', async () => {
     const identityA = await identity(), identityB = await identity();

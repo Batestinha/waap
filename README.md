@@ -391,6 +391,8 @@ RBAC roles include `subowner`, `scope_admin`, `trusted_member`, `member`, and `g
 
 ### Assistant personality development
 
+In the operator console, open **Plugins → AI Assistant → Settings → Personality** for the selected bot and scope. Choose an enrolled group to see its learning mode, candidate and established habits, and the number of supporting members and days. Mode changes save immediately. **Forget learning** asks for confirmation and clears the selected group’s learning for this bot and scope.
+
 In an enrolled group, a member with `plugin.configure` can run `/assistant personality` to inspect learning for the current bot and group. Groups start with learning off. Use `/assistant personality review` to collect evidence and inspect candidates, `local` to apply learned customs, or `shared` to also let established conversational habits influence this bot in its other participating groups. Local terms always belong to their original group. Use `pause` to suspend learning, use and sharing, or `forget confirm` to withdraw that group's evidence and contribution.
 
 Learning uses human replies and reactions to conversational answers the bot actually sent. Corrections and reuse carry more weight than emoji. Independent members and separate dates are required, and shared habits take at least a week of evidence. The personality job uses the configured assistant model with no tools. A short reply excerpt expires after seven days and pending feedback after thirty minutes. Long-lived evidence contains room-specific digests, the observed practice, date and weight. The assistant applies established habits to the ordering of ordinary replies, a relevant follow-up question or a local term.

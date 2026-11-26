@@ -153,6 +153,15 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
       throw error;
     }
   });
+  const personalityEndpoint = '/api/v1/plugins/official.nl-assistant/:scopeId/personality';
+  const personalityContext = (request: FastifyRequest) => ({
+    ...z.object({ scopeId: z.string().trim().min(1) }).parse(request.params),
+    ...z.object({ runtimeBindingId: z.string().trim().min(1) }).parse(request.query)
+  });
+  server.get(personalityEndpoint, request => deps.operations.assistantPersonality.state(personalityContext(request)));
+  server.patch(personalityEndpoint, request => deps.operations.assistantPersonality.update(personalityContext(request),
+    request.body, requireAuthenticatedPrincipal(authenticatedPrincipals, request).topomareUserId));
+
   server.post('/api/v1/whatsapp/group-join',request => deps.operations.operatorJoinGroup(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).topomareUserId));
   server.get('/api/v1/whatsapp/capabilities', request => deps.operations.operatorCapabilities(request.query));
   server.get('/api/v1/whatsapp/message-menu',request=>deps.operations.operatorMessageMenu(request.query));

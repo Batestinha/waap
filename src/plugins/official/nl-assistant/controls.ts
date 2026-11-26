@@ -133,6 +133,24 @@ export const nlAssistantControls: ControlDescriptor[] = [
   control('General', 'enabled', 'Enabled', 'Enable the assistant in this scope.', 10, { type: 'boolean' }, { widget: 'toggle' }),
   control('General', 'respondToMentions', 'Group mention replies', 'Respond in group chat when the bot is mentioned. A plain mention starts a new assistant thread; a mention plus a reply to a bot assistant message continues from the quoted point.', 20, { type: 'boolean' }, { widget: 'toggle' }),
   control('General', 'requireConfirmation', 'Legacy tool confirmation', 'Compatibility setting for older pending tool requests. New tasks always require the requester to confirm a complete proposal before execution.', 30, { type: 'boolean' }, { widget: 'toggle' }),
+  defineControl({
+    id: 'plugin.official.nl-assistant.personality',
+    label: 'Group personality',
+    description: 'Manage how this bot learns from feedback in each enrolled group.',
+    plane: 'plugin-scope-config', domain: 'official-plugin-settings', section: 'Personality', order: 46,
+    visibility: 'bot_admin', configurable: false,
+    storage: { kind: 'domain', entity: 'AssistantPersonalityRoom' },
+    schema: { type: 'enum', enum: [
+      { value: 'REVIEW', label: 'Review · collect feedback for inspection' },
+      { value: 'LOCAL', label: 'Local · apply learned habits in this group' },
+      { value: 'SHARED', label: 'Shared · also share established general habits with this bot’s other participating groups' },
+      { value: 'PAUSED', label: 'Paused · suspend learning, use and sharing while keeping evidence' }
+    ] },
+    ui: { widget: 'builder', builderId: 'official.nl-assistant.personality.v1',
+      builderEndpoints: { state: '/api/v1/plugins/official.nl-assistant/:scopeId/personality' } },
+    restartRequirement: 'NO_RESTART', dangerous: false, sensitivity: { sensitive: false, redact: 'none' },
+    auditAction: 'operator_console.assistant.personality', relatedCommandIds: ['/assistant personality'], relatedActionIds: []
+  }),
   control('Model', 'maxWorkflowTurns', 'Task turn limit', 'Maximum model turns before an unfinished task is saved and paused.', 115, { type: 'number', unit: 'items', min: 1, max: 128 }, { widget: 'number' }),
   control('General', 'allowCommandExecution', 'Allow command tool', 'Allow the assistant to execute known slash commands through the normal parser, guard, access-plane checks, rate limits, response dispatch, and audit path. Unavailable or blocked command families are rejected.', 40, { type: 'boolean' }, { widget: 'toggle' }),
   control('General', 'access.allowScopeMemberMentions', 'Assistant access', 'Manage who may invoke the assistant in this scope.', 45, { type: 'boolean' }, {
