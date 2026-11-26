@@ -3,7 +3,7 @@ import type { AssistantModel } from '../../../platform/nlAssistant/model';
 import { runAssistant, type AssistantRunResult } from '../../../platform/nlAssistant/assistant';
 import { throwIfAborted } from '../../../platform/nlAssistant/cancellation';
 import type { AssistantPersonalityStore } from '../../../platform/nlAssistant/personalityStore';
-import { composedReply, eligibleReply, reflectionEvidence, replyParts, type PersonalityModelContext,
+import { composedReply, eligibleReply, learnedProfile, reflectionEvidence, replyParts, type PersonalityModelContext,
   type PersonalityTicket, type ReflectionInput } from '../../../platform/nlAssistant/personality';
 import { logger } from '../../../platform/logging/logger';
 
@@ -22,7 +22,7 @@ interface ReplyInput {
   store?: AssistantPersonalityStore | undefined;
   botIdentityId?: string | undefined;
   scopeId: string;
-  groupWid?: string | undefined;
+  audience: { groupWid: string } | { memberIdentityId: string };
   question: string;
   locale?: string | undefined;
   signal?: AbortSignal | undefined;
@@ -32,24 +32,26 @@ interface ReplyInput {
 }
 export async function personalizeReply(input: ReplyInput): Promise<{ text: string; ticket?: PersonalityTicket }> {
   const original = { text: input.result.text };
-  const { store } = input;
-  if (!store || !input.botIdentityId || !input.groupWid || !eligibleReply(input.result)) return original;
-  const a = store.address(input.scopeId, input.groupWid, input.botIdentityId);
-  if (!a) return original;
+  const { store, botIdentityId, scopeId, audience } = input;
+  if (!store || !botIdentityId || !eligibleReply(input.result)) return original;
+  const address = 'groupWid' in audience ? store.address(scopeId, audience.groupWid, botIdentityId) : undefined;
+  const read = () => 'memberIdentityId' in audience ? store.memberProfile(scopeId, audience.memberIdentityId, botIdentityId)
+    : address ? store.groupProfile(address) : undefined;
   try {
-    const room = await store.room(a);
+    const room = await read();
     if (!room || room.mode === 'PAUSED') return original;
-    const ticket = { id: room.id, generation: room.generation };
-    if (room.mode === 'REVIEW') return { ...original, ticket };
-    const profile = await store.profile(a, room);
-    if (!profile.moves.length && !profile.terms.length) return { ...original, ticket };
+    // Only group replies get a feedback receipt. A private conversation can use the profile but cannot train it.
+    const receipt = address ? { ticket: { id: room.id, generation: room.generation } } : {};
+    if (room.mode === 'REVIEW') return { ...original, ...receipt };
+    const profile = learnedProfile(room.summary);
+    if (!profile.moves.length && !profile.terms.length) return { ...original, ...receipt };
     const context = { mode: 'compose' as const, parts: replyParts(original.text), question: input.question, profile, locale: input.locale };
     const raw = await textOnly(input.model, input.config, context, input.signal);
     throwIfAborted(input.signal);
-    const current = await store.room(a);
+    const current = await read();
     if (current?.id !== room.id || current.generation !== room.generation) return original;
-    if (JSON.stringify(profile) !== JSON.stringify(await store.profile(a, current))) return original;
-    return { text: composedReply(context, raw, original.text), ticket };
+    if (JSON.stringify(profile) !== JSON.stringify(learnedProfile(current.summary))) return original;
+    return { text: composedReply(context, raw, original.text), ...receipt };
   } catch (error) {
     throwIfAborted(input.signal);
     logger.warn({ errorName: error instanceof Error ? error.name : 'unknown' }, 'Assistant personality unavailable');

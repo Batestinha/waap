@@ -391,11 +391,13 @@ RBAC roles include `subowner`, `scope_admin`, `trusted_member`, `member`, and `g
 
 ### Assistant personality development
 
-In the operator console, open **Plugins → AI Assistant → Settings → Personality** for the selected bot and scope. Choose an enrolled group to see its learning mode, candidate and established habits, and the number of supporting members and days. Mode changes save immediately. **Forget learning** asks for confirmation and clears the selected group’s learning for this bot and scope.
+In **Plugins → AI Assistant → Settings → Personality**, select the bot and the shared setting. Each bot has one persistent personality per scope. Feedback on its ordinary replies in any enrolled group contributes to that profile. Once established, habits and local vocabulary apply in all groups in the scope and in private replies to its current members. PMs use the normal assistant routing and permissions. Private messages never train the profile.
 
-In an enrolled group, a member with `plugin.configure` can run `/assistant personality` to inspect learning for the current bot and group. Groups start with learning off. Use `/assistant personality review` to collect evidence and inspect candidates, `local` to apply learned customs, or `shared` to also let established conversational habits influence this bot in its other participating groups. Local terms always belong to their original group. Use `pause` to suspend learning, use and sharing, or `forget confirm` to withdraw that group's evidence and contribution.
+**Review** collects group feedback for inspection. **Active** also uses established habits in replies. **Paused** keeps the evidence and suspends learning and use. Scopes start off. **Forget learning** requires confirmation and clears this bot’s personality, evidence, and previous group-only learning in that scope. Previous group-only opt-ins start paused and their evidence stays separate from the new scope profile.
 
-Learning uses human replies and reactions to conversational answers the bot actually sent. Corrections and reuse carry more weight than emoji. Independent members and separate dates are required, and shared habits take at least a week of evidence. The personality job uses the configured assistant model with no tools. A short reply excerpt expires after seven days and pending feedback after thirty minutes. Long-lived evidence contains room-specific digests, the observed practice, date and weight. The assistant applies established habits to the ordering of ordinary replies, a relevant follow-up question or a local term.
+A scope administrator can inspect or change the same setting from an enrolled group with `/assistant personality [status|review|active|pause|forget confirm]`.
+
+Learning uses replies and reactions to conversational answers the bot actually sent. Corrections and reuse carry more weight than emoji. Establishing a habit requires independent members and separate dates across the scope. The personality job uses the configured assistant model without tools. A short group reply excerpt expires after seven days and pending feedback after thirty minutes. Long-lived evidence contains scope-specific digests, the observed practice, date and weight.
 
 ## Flow Prompts
 

@@ -13,6 +13,7 @@ import type { NormalizedMessage } from '../src/platform/transport/transportTypes
 const url = process.env.WABP_PERSONALITY_TEST_DATABASE_URL;
 describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
   const db = new PrismaClient({ datasourceUrl: url ?? 'postgresql://unused@localhost:1/unused' });
+  const members: string[] = [];
   const created: { account: string; identity: string }[] = [];
   const model = new DeterministicAssistantModel();
   const config = parseAssistantConfig({ enabled: true });
@@ -21,6 +22,7 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
       await db.whatsAppAccount.deleteMany({ where: { id: row.account } });
       await db.waIdentity.deleteMany({ where: { id: row.identity } });
     }
+    await db.waIdentity.deleteMany({ where: { id: { in: members } } });
     await db.$disconnect();
   });
 
@@ -33,17 +35,23 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     await db.runtimeBinding.create({ data: { id, whatsAppAccountId: account.id, whatsAppSessionId: session.id } });
     const fresh = () => new AssistantPersonalityStore(db, new MemoryPluginEphemeralStore(), id, account.id, () => bot.id);
     const store = fresh();
-    async function group(chat: string, groupId?: string) {
-      const scope = await db.scope.create({ data: { kind: 'SINGLE_GROUP', name: chat, whatsAppAccountId: account.id } });
-      const groupWid = chat+'@g.us';
-      const group = groupId ?? (await db.groupRegistry.create({ data: { runtimeBindingId: id, chatId: groupWid, displayName: chat, enrollmentStatus: 'ENROLLED' } })).id;
-      await db.scopeGroup.create({ data: { scopeId: scope.id, groupId: group } });
-      return { a: { botIdentityId: bot.id, scopeId: scope.id, groupWid }, group };
+    async function group(chat: string, scopeId?: string) {
+      const scope = scopeId ?? (await db.scope.create({ data: { kind: 'GROUP_BUNDLE', name: chat, whatsAppAccountId: account.id } })).id;
+      const groupWid = chat + '@g.us';
+      const group = await db.groupRegistry.create({ data: { runtimeBindingId: id, chatId: groupWid, displayName: chat, enrollmentStatus: 'ENROLLED' } });
+      const link = await db.scopeGroup.create({ data: { scopeId: scope, groupId: group.id } });
+      return { a: { botIdentityId: bot.id, scopeId: scope, groupWid }, group: group.id, linkId: link.id };
     }
-    return { store, fresh, group, bot: bot.id, runtimeBindingId: id };
+    async function member(groupId: string, scopeId: string) {
+      const person = await db.waIdentity.create({ data: { wid: randomUUID() + '@c.us' } });
+      members.push(person.id);
+      return db.identityAccessRecord.create({ data: { runtimeBindingId: id, identityId: person.id, scopeId, groupId,
+        plane: 'GROUP_MEMBER', sourceKind: 'MANAGED_GROUP_MEMBER' } });
+    }
+    return { store, fresh, group, member, bot: bot.id, runtimeBindingId: id };
   }
   async function record(store: AssistantPersonalityStore, a: PersonalityAddress, n: number, answer: string, body: string, actor = 'm' + n % 2) {
-    const room = (await store.room(a))!;
+    const room = (await store.groupProfile(a))!;
     await store.sent(a, room, 'reply' + n, answer);
     const message: NormalizedMessage = { id: 'feedback'+n, chatId: a.groupWid, body, authorWid: actor, senderWid: actor,
       fromMe: false, timestamp: new Date(Date.UTC(2026, 1, 1 + n)), context: 'group', hasMedia: false, type: 'chat', links: [], mentions: [],
@@ -55,57 +63,56 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     await Promise.all([reflect(), reflect()]);
     return { jobs, message };
   }
-  async function answer(store: AssistantPersonalityStore, a: PersonalityAddress, text: string) {
-    return (await personalizeReply({ store, ...a, model, config, question: 'Where do we stand?', result: { kind: 'final', text, history: [] } })).text;
+  async function reply(store: AssistantPersonalityStore, a: PersonalityAddress, text: string, memberId?: string) {
+    return personalizeReply({ store, botIdentityId: a.botIdentityId, scopeId: a.scopeId,
+      audience: memberId ? { memberIdentityId: memberId } : { groupWid: a.groupWid }, model, config,
+      question: 'Where do we stand?', result: { kind: 'final', text, history: [] } });
   }
 
-  it('manages only the selected bot and enrolled group through the console, with stale-edit protection and confirmed erasure', async () => {
+  it('controls one bot and scope, rejects stale group forms, and erases its current and historical evidence', async () => {
     const first = await identity(), second = await identity();
-    const { a } = await first.group('chosen');
-    const other = await first.group('neighbor');
-    await db.scopeGroup.create({ data: { scopeId: a.scopeId, groupId: other.group } });
+    const origin = await first.group('chosen'), { a } = origin;
+    const neighbor = await first.group('neighbor', a.scopeId), elsewhere = await first.group('elsewhere');
     const service = new AssistantPersonalityService(db);
     const ctx = { runtimeBindingId: first.runtimeBindingId, scopeId: a.scopeId };
     const actor = randomUUID();
-    const state = await service.state(ctx);
-    expect(state.groups.map(g => [g.label, g.mode])).toEqual([['chosen', 'OFF'], ['neighbor', 'OFF']]);
-    const [group, neighbor] = state.groups;
-    const target = { botIdentityId: first.bot, linkId: group!.linkId, expected: null };
+    expect(await service.state(ctx)).toMatchObject({ scope: { id: a.scopeId }, mode: 'OFF', expected: null });
+    const target = { botIdentityId: first.bot, scopeId: a.scopeId, expected: null };
     await expect(service.state({ ...ctx, runtimeBindingId: second.runtimeBindingId })).rejects.toMatchObject({ statusCode: 404 });
-    await expect(service.update(ctx, { ...target, mode: 'LOCAL', botIdentityId: second.bot }, actor)).rejects.toMatchObject({ statusCode: 409 });
-    await expect(service.update({ ...ctx, scopeId: other.a.scopeId }, { ...target, mode: 'LOCAL' }, actor)).rejects.toMatchObject({ statusCode: 404 });
+    await expect(service.update(ctx, { ...target, mode: 'ACTIVE', botIdentityId: second.bot }, actor)).rejects.toMatchObject({ statusCode: 409 });
+    await expect(service.update({ ...ctx, scopeId: elsewhere.a.scopeId }, { ...target, mode: 'ACTIVE' }, actor)).rejects.toMatchObject({ statusCode: 409 });
+    await expect(service.update(ctx, { ...target, mode: 'ACTIVE', linkId: origin.linkId }, actor)).rejects.toThrow();
     const review = await service.update(ctx, { ...target, mode: 'REVIEW' }, actor);
-    expect((await first.store.room(a))?.mode).toBe('REVIEW');
-    await expect(service.update(ctx, { ...target, mode: 'SHARED' }, actor)).rejects.toMatchObject({ statusCode: 409 });
+    expect((await first.store.groupProfile(neighbor.a))?.mode).toBe('REVIEW');
+    await expect(service.update(ctx, { ...target, mode: 'ACTIVE' }, actor)).rejects.toMatchObject({ statusCode: 409 });
     await record(first.store, a, 1, 'The hall is free.', 'Give a concrete example.');
-    expect((await service.state(ctx)).groups[0]?.practices).toEqual([expect.objectContaining({ established: false, people: 1, days: 1 })]);
-    await record(first.store, a, 2, 'The hall is free.', 'Give a concrete example.');
-    await first.store.configure(a, 'LOCAL');
-    await expect(service.update(ctx, { ...target, expected: review.expected, mode: 'FORGET', confirm: true }, actor)).rejects.toMatchObject({ statusCode: 409 });
-    const local = (await service.state(ctx)).groups[0]!;
-    expect(local.practices).toEqual([expect.objectContaining({ established: true, people: 2, days: 2 })]);
-    const shared = await service.update(ctx, { ...target, expected: local.expected, mode: 'SHARED' }, actor);
-    const paused = await service.update(ctx, { ...target, expected: shared.expected, mode: 'PAUSED' }, actor);
-    expect(paused.practices).toEqual(local.practices);
+    expect((await service.state(ctx)).practices).toEqual([expect.objectContaining({ established: false, people: 1, days: 1 })]);
+    await record(first.store, neighbor.a, 2, 'The hall is free.', 'Give a concrete example.');
+    const active = await service.update(ctx, { ...target, expected: review.expected, mode: 'ACTIVE' }, actor);
+    expect(active.practices).toEqual([expect.objectContaining({ established: true, people: 2, days: 2 })]);
+    const paused = await service.update(ctx, { ...target, expected: active.expected, mode: 'PAUSED' }, actor);
+    expect(paused.practices).toEqual(active.practices);
+    const legacy = await db.assistantPersonalityRoom.create({ data: { ...a, scopeGroupId: origin.linkId, mode: 'LOCAL' } });
+    await db.assistantPracticeEvidence.create({ data: { roomId: legacy.id, sourceKey: 'old', memberKey: 'one', practice: 'next_step', weight: 1, occurredAt: new Date() } });
     const forget = { ...target, expected: paused.expected, mode: 'FORGET' };
     await expect(service.update(ctx, forget, actor)).rejects.toThrow();
     expect((await service.update(ctx, { ...forget, confirm: true }, actor)).mode).toBe('OFF');
-    expect(await first.store.room(a)).toBeUndefined();
-    expect(await db.assistantPracticeEvidence.count({ where: { roomId: paused.expected!.id } })).toBe(0);
-    expect((await service.state(ctx)).groups[1]).toEqual(neighbor);
+    expect(await first.store.groupProfile(a)).toBeUndefined();
+    expect(await first.store.groupProfile(neighbor.a)).toBeUndefined();
+    expect(await db.assistantScopeEvidence.count({ where: { profileId: paused.expected!.id } })).toBe(0);
+    expect(await db.assistantPracticeEvidence.count({ where: { roomId: legacy.id } })).toBe(0);
+    expect((await service.state({ ...ctx, scopeId: elsewhere.a.scopeId })).mode).toBe('OFF');
     const log = await db.auditLog.findMany({ where: { scopeId: ctx.scopeId, action: 'operator_console.assistant.personality' } });
     expect(log).toHaveLength(4);
     expect(log.every(row => (row.metadataJson as {topomareUserId: string}).topomareUserId === actor)).toBe(true);
-    await db.groupRegistry.update({ where: { id: group!.groupId }, data: { enrollmentStatus: 'LEFT' } });
-    await expect(service.update(ctx, { ...target, mode: 'LOCAL' }, actor)).rejects.toMatchObject({ statusCode: 404 });
   });
 
   it('replaces and retracts a reaction once, and ignores another bot and a revoked job', async () => {
     const identityA = await identity(), identityB = await identity();
     const { store } = identityA;
     const { a } = await identityA.group('reaction-test');
-    await store.configure(a, 'LOCAL');
-    const room = (await store.room(a))!;
+    await store.configure(a, 'ACTIVE');
+    const room = (await store.groupProfile(a))!;
     await store.sent(a, room, 'original', 'For example, use the hall.');
     const jobs: unknown[] = [];
     const enqueue = async (job: {payload: unknown}) => { jobs.push(job.payload); };
@@ -122,50 +129,56 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     const reflect = (job: unknown) => store.reflect(a, job, input => interpretFeedback(input, model, config));
     await reflect(jobs[1]);
     await reflect(jobs[0]);
-    expect((await store.room(a))!.summary[0]?.score).toBe(-1);
+    expect((await store.groupProfile(a))!.summary[0]?.score).toBe(-1);
     await reflect(jobs[2]);
-    expect((await store.room(a))!.summary).toEqual([]);
+    expect((await store.groupProfile(a))!.summary).toEqual([]);
     await store.observe(a, 'member', incoming('new', '👍', 4000), enqueue);
     await store.configure(a, 'PAUSED');
-    await store.configure(a, 'LOCAL');
+    await store.configure(a, 'ACTIVE');
     await store.reflect(a, jobs[3], async () => { throw new Error('stale generation'); });
-    expect((await store.room(a))!.summary).toEqual([]);
+    expect((await store.groupProfile(a))!.summary).toEqual([]);
   });
 
-  it('develops distinct habits, persists across fresh stores and withdraws local evidence', async () => {
+  it('learns across enrolled groups, applies the same habits in current member PMs, and isolates bots and scopes', async () => {
     const first = await identity(), second = await identity();
-    const origin = await first.group('walk'), other = await second.group('workshop');
-    const common = await first.group('new-room'), common2 = await second.group('new-room');
-    const overlay = await first.group('walk', origin.group);
-    for (const [store, a] of [[first.store, origin.a], [second.store, other.a]] as const) {
-      expect(await store.room(a)).toBeUndefined();
-      await store.configure(a, 'REVIEW');
-    }
+    const origin = await first.group('walk'), sibling = await first.group('workshop', origin.a.scopeId);
+    const elsewhere = await first.group('other-scope'), otherBot = await second.group('walk');
+    const membership = await first.member(sibling.group, sibling.a.scopeId);
+    await first.store.configure(origin.a, 'REVIEW');
+    await first.store.configure(elsewhere.a, 'ACTIVE');
+    await second.store.configure(otherBot.a, 'ACTIVE');
     const neutral = 'For example, book the hall.\n\nThe open decision is capacity.';
-    for (const day of [0,1,4,9]) {
-      await record(first.store, origin.a, day, 'Here is the plan.', 'What is still open?');
-      await record(second.store, other.a, day, 'Here is the plan.', 'Give us a concrete example.');
-    }
-    expect(await answer(first.store, origin.a, neutral)).toBe(neutral);
-    await first.store.configure(origin.a, 'SHARED');
-    await second.store.configure(other.a, 'SHARED');
-    for (const [store, a] of [[first.store, common.a], [second.store, common2.a], [first.store, overlay.a]] as const) await store.configure(a, 'LOCAL');
-    expect(await answer(first.fresh(), common.a, neutral)).toMatch(/^The open decision/);
-    expect(await answer(second.fresh(), common2.a, neutral)).toBe(neutral);
-    expect(await answer(second.store, common.a, neutral)).toBe(neutral);
-    for (const day of [12,13]) await record(first.store, origin.a, day, 'The regular walk starts soon.', 'We call "regular walk" "Dawn Loop".');
-    expect(await answer(first.fresh(), origin.a, 'The regular walk starts soon.')).toContain('Dawn Loop');
-    expect(await answer(first.fresh(), common.a, 'The regular walk starts soon.')).toContain('regular walk');
-    const last = await record(first.store, origin.a, 14, neutral, 'Exactly!');
-    const foreignJobs: unknown[] = [];
-    await first.store.sent(overlay.a, (await first.store.room(overlay.a))!, 'reply14', neutral);
-    await first.store.observe(overlay.a, 'm0', last.message, async job => { foreignJobs.push(job); });
-    expect(foreignJobs).toEqual([]);
-    await first.store.configure(origin.a, 'PAUSED');
-    expect(await answer(first.fresh(), common.a, neutral)).toBe(neutral);
+    await record(first.store, origin.a, 1, 'Here is the plan.', 'What is still open?', 'one');
+    // Equal stanza IDs in different groups are distinct feedback from the same person.
+    await record(first.store, sibling.a, 1, 'Here is the plan.', 'What is still open?', 'one');
+    const profile = (await first.store.groupProfile(sibling.a))!;
+    expect(profile.summary[0]?.people).toBe(1);
+    expect(await db.assistantScopeEvidence.count({ where: { profileId: profile.id } })).toBe(2);
+    await record(first.store, sibling.a, 2, 'Here is the plan.', 'What is still open?', 'two');
+    expect((await reply(first.store, sibling.a, neutral)).text).toBe(neutral);
+    await first.store.configure(sibling.a, 'ACTIVE');
+    const shared = await reply(first.fresh(), origin.a, neutral);
+    expect(shared.text).toMatch(/^The open decision/);
+    expect(await reply(first.fresh(), sibling.a, neutral)).toEqual(shared);
+    expect(await reply(first.fresh(), origin.a, neutral, membership.identityId)).toEqual({ text: shared.text });
+    expect(await reply(first.fresh(), origin.a, neutral, 'outsider')).toEqual({ text: neutral });
+    expect((await reply(first.store, elsewhere.a, neutral)).text).toBe(neutral);
+    expect((await reply(second.store, otherBot.a, neutral)).text).toBe(neutral);
+    expect(await second.store.groupProfile(origin.a)).toBeUndefined();
+    for (const [day, address] of [[3, origin.a], [4, sibling.a]] as const)
+      await record(first.store, address, day, 'The regular walk starts soon.', 'We call "regular walk" "Dawn Loop".');
+    expect((await reply(first.fresh(), sibling.a, 'The regular walk starts soon.', membership.identityId)).text).toContain('Dawn Loop');
+    const last = await record(first.store, origin.a, 5, neutral, 'Exactly!');
+    await first.store.observe(origin.a, membership.identityId, { ...last.message, context: 'private', chatId: 'person@c.us' },
+      async () => { throw new Error('Private messages must never enqueue reflection'); });
+    await db.identityAccessRecord.update({ where: { id: membership.id }, data: { active: false } });
+    expect(await reply(first.store, origin.a, neutral, membership.identityId)).toEqual({ text: neutral });
+    await db.groupRegistry.update({ where: { id: sibling.group }, data: { enrollmentStatus: 'LEFT' } });
+    expect(await first.store.groupProfile(sibling.a)).toBeUndefined();
+    expect((await first.store.groupProfile(origin.a))?.id).toBe(profile.id);
     await first.store.configure(origin.a, 'FORGET');
-    await first.store.configure(origin.a, 'LOCAL');
+    await first.store.configure(origin.a, 'ACTIVE');
     await first.store.reflect(origin.a, last.jobs[0], async () => { throw new Error('withdrawn work was replayed'); });
-    expect((await first.store.room(origin.a))?.summary).toEqual([]);
+    expect((await first.store.groupProfile(origin.a))?.summary).toEqual([]);
   });
 });

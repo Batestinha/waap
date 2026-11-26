@@ -779,9 +779,13 @@ async function askAssistantWithSignal(
     }
   }).finally(async () => { await stopAcknowledgement?.(); });
   const responseText = assistantRunResponseText(result, translate);
-  const reply = input.plane === 'managed_group' && input.chatSurface === 'group' && responseText === result.text
+  const audience = input.chatSurface === 'private' && input.message.context === 'private'
+    ? { memberIdentityId: requireAssistantActorIdentityId(input.actor) }
+    : input.plane === 'managed_group' && input.chatSurface === 'group' && input.groupWid === input.message.chatId
+      ? { groupWid: input.groupWid } : undefined;
+  const reply = audience && assistantConfig.enabled && responseText === result.text
     ? await personalizeReply({ store: input.runtime.assistantPersonality, botIdentityId: input.botIdentityId,
-      scopeId: input.scopeId, groupWid: input.groupWid, question: input.question, locale: responseLocale?.locale,
+      scopeId: input.scopeId, audience, question: input.question, locale: responseLocale?.locale,
       signal, result, config: assistantConfig, model })
     : { text: responseText };
   return {

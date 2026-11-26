@@ -9,7 +9,7 @@ export const assistantManifest: PluginManifest = {
   name: 'AI Assistant',
   author: WABP_OFFICIAL_AUTHOR,
   kind: 'managed_group',
-  version: '0.3.0',
+  version: '0.4.0',
   coreApiRange: '>=0.2.0',
   messageNamespace: 'official.nl-assistant',
   descriptionKey: 'official.nl-assistant.description',

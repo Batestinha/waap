@@ -2254,6 +2254,7 @@ async function main(): Promise<void> {
     const result = await askAssistant({
       message: input.message,
       actor: input.actor,
+      botIdentityId: currentBotIdentityId,
       scopeId: target.target.scopeId,
       ...(target.target.groupId ? { groupId: target.target.groupId } : {}),
       ...(target.target.groupWid ? { groupWid: target.target.groupWid } : {}),
@@ -2268,6 +2269,7 @@ async function main(): Promise<void> {
         config,
         flowEngine,
         ephemeralStore: assistantEphemeralStore,
+        assistantPersonality,
         executeCommand,
         executeAssistantToolPluginActions,
         commandInventory: () => router.listCommands(),

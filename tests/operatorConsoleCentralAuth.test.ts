@@ -252,7 +252,7 @@ describe('operator-console central authorization boundary', () => {
     });
   });
 
-  it('requires an operator session and CSRF token to change group personality', async () => {
+  it('requires an operator session and CSRF token to change scope personality', async () => {
     const config = testConfig();
     const state = vi.fn(async () => ({ groups: [] }));
     const update = vi.fn(async () => ({ mode: 'REVIEW' }));
@@ -264,7 +264,7 @@ describe('operator-console central authorization boundary', () => {
     const url = '/api/v1/plugins/official.nl-assistant/scope-1/personality?runtimeBindingId=runtime-1';
     const headers = authenticatedHeaders(canonicalOrigin);
     const { 'x-topomare-csrf': _, ...withoutCsrf } = headers;
-    const payload = { expected: null, linkId: 'link', botIdentityId: 'bot', mode: 'REVIEW' };
+    const payload = { expected: null, scopeId: 'scope-1', botIdentityId: 'bot', mode: 'REVIEW' };
     try {
       expect((await server.inject({ url, headers: { host: headers.host! } })).statusCode).toBe(401);
       expect((await server.inject({ url, headers })).statusCode).toBe(200);

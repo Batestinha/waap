@@ -7,13 +7,14 @@ const moveSchema = z.enum(moves);
 const label = z.string().trim().min(2).max(36).regex(/^[\p{L}\p{M}]+(?:[ ’'-][\p{L}\p{M}]+){0,4}$/u);
 const customSchema = z.object({ term: label, meaning: label }).strict();
 export type LocalTerm = z.infer<typeof customSchema>;
-export const learningModes = ['REVIEW', 'LOCAL', 'SHARED', 'PAUSED'] as const;
+export const learningModes = ['REVIEW', 'ACTIVE', 'PAUSED'] as const;
 export type LearningMode = typeof learningModes[number];
-export interface PersonalityAddress { botIdentityId: string; scopeId: string; groupWid: string }
+export interface PersonalityKey { botIdentityId: string; scopeId: string }
+export interface PersonalityAddress extends PersonalityKey { groupWid: string }
 export interface PersonalityTicket { id: string; generation: number }
 export interface PracticeSummary { practice: string; people: number; days: number; score: number; span: number }
 export interface PersonalityProfile { moves: PersonalityMove[]; terms: LocalTerm[] }
-export interface PersonalityRoom extends PersonalityTicket { mode: LearningMode; summary: PracticeSummary[] }
+export interface ScopePersonality extends PersonalityTicket { mode: LearningMode; summary: PracticeSummary[] }
 export interface ReflectionInput { reply: string; feedback: string; reaction?: boolean }
 export type PersonalityModelContext =
   | ({ mode: 'reflect' } & ReflectionInput)
@@ -31,8 +32,10 @@ export function localTerm(practice: string): LocalTerm | undefined {
   return parsed.success ? parsed.data : undefined;
 }
 export function established(p: PracticeSummary): boolean { return p.people >= 2 && p.days >= 2 && p.score >= 3; }
-export function portable(p: PracticeSummary): boolean {
-  return isMove(p.practice) && established(p) && p.days >= 4 && p.span >= 7 && p.score >= 6;
+export function learnedProfile(summary: PracticeSummary[]): PersonalityProfile {
+  const habits = summary.filter(established);
+  return { moves: habits.map(row => row.practice).filter(isMove).slice(0, 3),
+    terms: habits.flatMap(row => localTerm(row.practice) ?? []).slice(0, 3) };
 }
 export function eligibleReply(result: AssistantRunResult): boolean {
   return (result.kind === 'final' || result.kind === 'clarify') && !!result.text.trim()
