@@ -92,7 +92,7 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     expect((await service.state(ctx)).practices).toEqual([expect.objectContaining({ established: false, people: 1, days: 1 })]);
     await record(first.store, neighbor.a, 2, 'The hall is free.', 'Give a concrete example.');
     const active = await service.update(ctx, { ...target, expected: review.expected, mode: 'ACTIVE' }, actor);
-    expect(active.practices).toEqual([expect.objectContaining({ established: true, people: 2, days: 2 })]);
+    expect(active.practices).toEqual([expect.objectContaining({ key: 'worked_example', kind: 'reply', established: true, people: 2, days: 2 })]);
     const paused = await service.update(ctx, { ...target, expected: active.expected, mode: 'PAUSED' }, actor);
     expect(paused.practices).toEqual(active.practices);
     const legacy = await db.assistantPersonalityRoom.create({ data: { ...a, scopeGroupId: origin.linkId, mode: 'LOCAL' } });
@@ -290,7 +290,7 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     await expect(service.update(ctx, { ...apply, selected: ['a'.repeat(64)] }, actor)).rejects.toMatchObject({ statusCode: 409 });
     const seeded = await service.update(ctx, apply, actor);
     expect(seeded).toMatchObject({ mode: 'REVIEW', imports: [{ count: 3 }] });
-    expect(seeded.practices).toContainEqual(expect.objectContaining({ label: '“Dawn Loop” for “regular walk”', established: true, people: 2, days: 2 }));
+    expect(seeded.practices).toContainEqual(expect.objectContaining({ kind: 'term', label: '“Dawn Loop” for “regular walk”', established: true, people: 2, days: 2 }));
     const current = { ...request, expected: seeded.expected };
     expect((await service.preview(ctx, current)).examples.filter(e => e.alreadyCounted)).toHaveLength(3);
     expect((await service.update(ctx, { ...apply, expected: seeded.expected }, actor)).imports).toEqual(seeded.imports);
@@ -370,7 +370,7 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     const learned = await service.state(ctx);
     expect(learned.conversationLearning).toEqual({ scanned: 5 });
     expect(learned.practices).toEqual(expect.arrayContaining([
-      expect.objectContaining({ label: 'Conversational wording', people: 3, days: 3, established: false }),
+      expect.objectContaining({ key: 'conversation|informal', kind: 'style', label: 'Conversational wording', people: 3, days: 3, established: false }),
       expect.objectContaining({ label: 'Occasional emoji', people: 3, days: 3, established: false })
     ]));
     expect(learned.practices).toHaveLength(2);
@@ -386,8 +386,8 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     expect(await learner.advance()).toBe(true);
     expect(await learner.advance()).toBe(true);
     expect((await service.state(ctx)).practices).toEqual(expect.arrayContaining([
-      expect.objectContaining({ label: 'Stickers used as replies', established: true }),
-      expect.objectContaining({ label: 'Stickers used on their own', established: false })
+      expect.objectContaining({ key: 'conversation|stickers_as_replies', kind: 'sticker', label: 'Stickers used as replies', established: true }),
+      expect.objectContaining({ key: 'conversation|standalone_stickers', kind: 'sticker', label: 'Stickers used on their own', established: false })
     ]));
     await db.pluginInstance.create({ data: { pluginId: 'official.nl-assistant', scopeId: a.scopeId, enabled: true,
       configJson: { replyStyle: { emoji: 'off' } } } });
