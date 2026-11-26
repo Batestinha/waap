@@ -5,7 +5,10 @@ export const REPORT_KEY = 'whatsappWeb.compatibility.report.v1';
 export const TARGET_KEY = 'whatsappWeb.compatibility.targets.v1';
 export const HOUR = 60 * 60 * 1000;
 export const buildSchema = z.string().regex(/^\d+(?:\.\d+){1,5}$/);
-export const targetSchema = z.object({ sessionId: z.string(), label: z.string(), designated: z.literal(true).optional() });
+export const fixtureGroupName = z.string().trim().min(1).max(128);
+export const targetSchema = z.object({
+  sessionId: z.string(), label: z.string(), designated: z.literal(true).optional(), groupName: fixtureGroupName.optional()
+});
 export type Target = z.infer<typeof targetSchema>;
 const probeReportSchema = z.object({
   sessionReadyState: z.literal('ready'),
@@ -53,6 +56,7 @@ export function applyProbeReport(account: AccountReport, response: unknown, regi
 }
 
 const titles: Record<string, string> = {
+  groupTarget: 'Choose a group for the WhatsApp Web Group info check',
   runtimeStart: 'WhatsApp Web test bot could not start', runtimeStop: 'WhatsApp Web test bot could not stop',
   published: 'WhatsApp Web build check unavailable', target: 'Choose a WhatsApp Web compatibility test account',
   viewportSession: 'WhatsApp Web viewport check could not run', probeSession: 'WhatsApp Web private-probe check could not run',

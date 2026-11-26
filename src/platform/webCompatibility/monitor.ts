@@ -16,7 +16,7 @@ interface Checks {
   restoreRuntime(sessionId: string): Promise<void>;
   published(): Promise<string>;
   probes(sessionId: string): Promise<unknown>;
-  viewport(sessionId: string, signal: AbortSignal, checkIdleProbes: boolean): Promise<ViewportResult>;
+  viewport(sessionId: string, signal: AbortSignal, checkIdleProbes: boolean, groupName?: string): Promise<ViewportResult>;
   suites(signal: AbortSignal): Promise<string[]>;
 }
 
@@ -37,7 +37,7 @@ async function checkAccount(account: AccountReport, checks: Checks, signal: Abor
   }
   signal.throwIfAborted();
   try {
-    const layout = await checks.viewport(account.sessionId, signal, idleProvider);
+    const layout = await checks.viewport(account.sessionId, signal, idleProvider, account.groupName);
     if (idleProvider && layout.probeReport) recordProbes(layout.probeReport, 'viewer');
     if (layout.build) { account.viewportBuild = layout.build; observed.add(layout.build); }
     if (layout.status === 'passed' || layout.status === 'failed') {
@@ -83,10 +83,15 @@ export async function checkWebCompatibility(
     const account = previousAccounts.get(target.sessionId) ?? {
       ...target, expectedProbes: [], viewportBuild: null, probesBuild: null, checkedAt: 0, issues: {}
     };
+    const changedFixture = account.groupName !== target.groupName || account.designated !== target.designated;
     account.label = target.label;
+    if (target.groupName) account.groupName = target.groupName;
+    else delete account.groupName;
     if (target.designated) account.designated = true;
     else delete account.designated;
-    if (checkAllAccounts || !account.checkedAt || now - account.checkedAt >= DAY) {
+    if (target.designated && !target.groupName) account.issues.groupTarget = 'Choose a fixture group in the test account’s WhatsApp Web session information.';
+    else delete account.issues.groupTarget;
+    if (checkAllAccounts || changedFixture || !account.checkedAt || now - account.checkedAt >= DAY) {
       try {
         if (target.designated) {
           try {

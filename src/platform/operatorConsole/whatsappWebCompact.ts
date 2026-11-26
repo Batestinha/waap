@@ -43,6 +43,11 @@ html[data-wabp-compact="ready"] [data-wabp-part="panes"] {
   html[data-wabp-compact="ready"] [data-wabp-part="main"] { z-index: 4 !important; }
   html[data-wabp-compact="ready"] [data-wabp-part="drawer"] { z-index: 6 !important; }
   html[data-wabp-compact="ready"] [data-wabp-part="drawer"][data-wabp-drawer-top] { z-index: 7 !important; }
+  /* Group info centers native fixed-width quick actions in a padded card.
+     Wrap the row when its buttons no longer fit inside the viewer. */
+  html[data-wabp-compact="ready"] [data-testid="group-info-top-card-subtitle"] ~ div > [dir]:has(button) {
+    flex-wrap: wrap !important;
+  }
   /* WhatsApp keeps empty animated columns above the chat panes. Their borders
      otherwise draw vertical lines across the single-pane view. */
   html[data-wabp-compact="ready"] [data-wabp-part="empty"] {
