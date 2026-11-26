@@ -18,7 +18,7 @@ describe('personality habit view', () => {
   afterAll(() => vi.unstubAllGlobals());
 
   it('shows both stages on entry and includes the details behind each habit', () => {
-    const html = renderToStaticMarkup(<PersonalityHabits state={state} replyStyle={{ warmth: 'balanced' }} />);
+    const html = renderToStaticMarkup(<PersonalityHabits endpoint="/personality" state={state} replyStyle={{ warmth: 'balanced' }} />);
     expect(html).toMatch(/aria-label="Established".*?<summary>.*?Warm wording.*?<\/summary>/s);
     expect(html).toMatch(/aria-label="Developing".*?<summary>.*?Stickers used as replies.*?<\/summary>/s);
     expect(html).toContain('1 member · 1 day');
@@ -28,11 +28,11 @@ describe('personality habit view', () => {
   });
 
   it('keeps learned habits visible while paused and explains an empty active scope', () => {
-    const paused = renderToStaticMarkup(<PersonalityHabits state={{ ...state, mode: 'PAUSED' }} replyStyle={{ warmth: 'default' }} />);
+    const paused = renderToStaticMarkup(<PersonalityHabits endpoint="/personality" state={{ ...state, mode: 'PAUSED' }} replyStyle={{ warmth: 'default' }} />);
     expect(paused).toContain('Learning is paused');
     expect(paused).toContain('Warm wording');
     expect(paused).not.toContain('takes priority');
-    const empty = renderToStaticMarkup(<PersonalityHabits state={{ ...state, practices: [] }} replyStyle={{}} />);
+    const empty = renderToStaticMarkup(<PersonalityHabits endpoint="/personality" state={{ ...state, practices: [] }} replyStyle={{}} />);
     expect(empty).toContain('No habits recorded yet');
     expect(empty).toContain('Patterns appear here automatically');
     expect(empty).not.toContain('<summary>');

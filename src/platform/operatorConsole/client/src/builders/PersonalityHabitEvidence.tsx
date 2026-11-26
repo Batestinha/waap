@@ -1,0 +1,73 @@
+import { useEffect, useState } from 'react';
+import { Alert, Button, Drawer, Select, Space, Spin } from 'antd';
+import { Eye } from 'lucide-react';
+import type { ConsolePersonalityPractice, ConsolePersonalityState, PersonalityEvidenceEntry, PersonalityEvidencePage } from '../../../types';
+import { api, errorMessage, withQueryParams } from '../api/client';
+
+const kinds: Record<PersonalityEvidenceEntry['kind'], string> = {
+  message: 'Group message', sticker_reply: 'Sticker sent as a reply', sticker: 'Standalone sticker',
+  reaction: 'Reaction to a reply', record: 'Source message unavailable'
+};
+const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
+interface EvidenceProps { endpoint: string; habit: ConsolePersonalityPractice; profileId: string; groups: ConsolePersonalityState['groups'] }
+
+function EvidenceList({ url, renderActions }: { url: string; renderActions: (page: PersonalityEvidencePage) => React.ReactNode }) {
+  const [page, setPage] = useState<PersonalityEvidencePage>();
+  const [error, setError] = useState('');
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    setError('');
+    void api<PersonalityEvidencePage>(url, { signal: controller.signal }).then(data => {
+      if (!controller.signal.aborted) setPage(data);
+    }).catch(reason => { if (!controller.signal.aborted) setError(errorMessage(reason)); });
+    return () => controller.abort();
+  }, [url, retry]);
+
+  if (error) return <Alert type="error" showIcon message={error} action={<Button size="small" onClick={() => setRetry(n => n + 1)}>Retry</Button>} />;
+  if (!page) return <div role="status"><Spin size="small" /> Loading evidence…</div>;
+  return <>
+    {page.entries.length ? <ul className="personality-evidence-list">
+      {page.entries.map((entry, index) => <li key={index}>
+        <div className="personality-evidence-meta"><time dateTime={entry.date}>{dateFormat.format(new Date(entry.date))}</time>
+          {entry.group && <span> · {entry.group}</span>}{entry.direction === 'discourages' && <strong> · Contrary feedback</strong>}</div>
+        {entry.kind !== 'message' && <span>{kinds[entry.kind]}</span>}
+        {entry.excerpt && <blockquote>{entry.excerpt}</blockquote>}
+      </li>)}
+    </ul> : <p>No retained observations match this view.</p>}
+    {renderActions(page)}
+  </>;
+}
+
+function AllEvidence({ endpoint, habit, profileId, groups }: EvidenceProps) {
+  const [cursors, setCursors] = useState<string[]>([]);
+  const [groupId, setGroupId] = useState<string>();
+  const url = withQueryParams(endpoint, { practice: habit.key, profileId, view: 'all', after: cursors.at(-1), groupId });
+  return <div className="personality-evidence-all">
+    <Select aria-label="Filter evidence by group" allowClear showSearch optionFilterProp="label" placeholder="All source groups"
+      className="full-width" value={groupId} onChange={id => { setCursors([]); setGroupId(id); }}
+      options={groups.map(group => ({ value: group.id, label: group.label + (group.retired ? ' (Retired)' : '') }))}
+      filterOption={(query, option) => [option?.label, option?.value].some(text => text?.toLowerCase().includes(query.toLowerCase()))} />
+    <EvidenceList key={url} url={url} renderActions={page => <Space wrap>
+      <span>{page.total.toLocaleString()} retained {page.total === 1 ? 'observation' : 'observations'}</span>
+      {(cursors.length > 0 || page.next) && <>
+        <Button disabled={!cursors.length} onClick={() => setCursors(stack => stack.slice(0, -1))}>Previous</Button>
+        <span>Page {cursors.length + 1}</span>
+        <Button disabled={!page.next} onClick={() => page.next && setCursors(stack => [...stack, page.next!])}>Next</Button>
+      </>}
+    </Space>} />
+  </div>;
+}
+
+export function PersonalityHabitEvidence(props: EvidenceProps) {
+  const [open, setOpen] = useState(false);
+  const url = withQueryParams(props.endpoint, { practice: props.habit.key, profileId: props.profileId, view: 'preview' });
+  return <section className="personality-evidence" aria-label="Evidence examples">
+    <strong>Evidence examples</strong>
+    <EvidenceList key={url} url={url} renderActions={page => page.total > 0 &&
+      <Button size="small" icon={<Eye size={14} />} onClick={() => setOpen(true)}>View all evidence ({page.total.toLocaleString()})</Button>} />
+    <Drawer title={props.habit.label + ' · All evidence'} open={open} onClose={() => setOpen(false)} width="min(100vw, 560px)">
+      {open && <AllEvidence {...props} />}
+    </Drawer>
+  </section>;
+}

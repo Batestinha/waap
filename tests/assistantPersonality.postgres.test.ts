@@ -3,7 +3,7 @@ import { PrismaClient } from '@prisma/client';
 import { afterAll, describe, expect, it } from 'vitest';
 import { AssistantPersonalityService } from '../src/platform/operatorConsole/assistantPersonalityService';
 import { AssistantPersonalityStore } from '../src/platform/nlAssistant/personalityStore';
-import { AssistantArchiveLearner } from '../src/platform/nlAssistant/personalityArchiveLearning';
+import { AssistantArchiveLearner, conversationSetting, readConversationSetting } from '../src/platform/nlAssistant/personalityArchiveLearning';
 import { type PersonalityAddress } from '../src/platform/nlAssistant/personality';
 import { DeterministicAssistantModel } from '../src/platform/nlAssistant/model';
 import { parseAssistantConfig } from '../src/platform/nlAssistant/config';
@@ -291,6 +291,11 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     const seeded = await service.update(ctx, apply, actor);
     expect(seeded).toMatchObject({ mode: 'REVIEW', imports: [{ count: 3 }] });
     expect(seeded.practices).toContainEqual(expect.objectContaining({ kind: 'term', label: '“Dawn Loop” for “regular walk”', established: true, people: 2, days: 2 }));
+    expect((await service.evidence(ctx, { profileId: seeded.expected!.id, practice: 'worked_example' })).entries[0])
+      .toMatchObject({ kind: 'reaction', excerpt: '👍', direction: 'supports' });
+    const termEvidence = { profileId: seeded.expected!.id, practice: seeded.practices.find(item => item.kind === 'term')!.key };
+    expect((await service.evidence(ctx, termEvidence)).entries).toHaveLength(2);
+    await expect(service.evidence({ ...ctx, runtimeBindingId: peer.runtimeBindingId }, termEvidence)).rejects.toMatchObject({ statusCode: 404 });
     const current = { ...request, expected: seeded.expected };
     expect((await service.preview(ctx, current)).examples.filter(e => e.alreadyCounted)).toHaveLength(3);
     expect((await service.update(ctx, { ...apply, expected: seeded.expected }, actor)).imports).toEqual(seeded.imports);
@@ -373,12 +378,40 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
       expect.objectContaining({ key: 'conversation|informal', kind: 'style', label: 'Conversational wording', people: 3, days: 3, established: false }),
       expect.objectContaining({ label: 'Occasional emoji', people: 3, days: 3, established: false })
     ]));
-    expect(learned.practices).toHaveLength(2);
+    expect(learned.practices.map(h => h.key).sort()).toEqual(['conversation|emoji', 'conversation|informal',
+      'expression|agreement|bora', 'expression|greeting|boas', 'expression|greeting|olá malta']);
     await archived(a.groupWid, 3, 'Boas, volto amanhã. 🙂');
     expect(await learner.advance()).toBe(true);
     const applied = { tone: 'conversational', emoji: 'sparingly' };
     expect(await owner.store.replyStyle(a.scopeId, owner.bot, { groupWid: a.groupWid })).toEqual(applied);
     expect(await owner.store.replyStyle(a.scopeId, owner.bot, { memberIdentityId: authors[0]!.id })).toEqual(applied);
+    const query = { profileId: enabled.expected!.id, practice: 'conversation|emoji' };
+    const page = await service.evidence(ctx, query);
+    expect(page).toMatchObject({ total: 4, entries: Array.from({ length: 3 }, () => expect.objectContaining({ kind: 'message' })) });
+    expect(page.next).toBeTruthy();
+    expect((await service.evidence(ctx, { ...query, after: page.next })).entries).toHaveLength(1);
+    expect((await service.evidence(ctx, { ...query, groupId: retired.a.groupWid })).entries).toEqual([
+      expect.objectContaining({ group: 'conversation-retired', excerpt: 'Bora amanhã, a previsão está boa. 🙂' })]);
+    const groupVoice = await owner.store.replyPresentation(a.scopeId, owner.bot, { groupWid: a.groupWid });
+    expect(groupVoice?.learnedPersonality).toMatchObject({ scopeName: 'conversation-active',
+      habits: expect.arrayContaining([{ habit: 'Occasional emoji', members: 3, days: 4 }]), expressions: [] });
+    expect(await owner.store.replyPresentation(a.scopeId, owner.bot, { memberIdentityId: authors[0]!.id })).toEqual(groupVoice);
+    expect(await owner.store.replyPresentation(a.scopeId, owner.bot, { memberIdentityId: 'missing' })).toBeUndefined();
+    expect(await owner.store.replyPresentation(a.scopeId, 'another-bot', { groupWid: a.groupWid })).toBeUndefined();
+    expect(JSON.stringify(groupVoice)).not.toContain('a previsão');
+    // Simulate the stored cursor and unlinked evidence of an already running learner.
+    const setting = { whatsAppAccountId_key: conversationSetting(owner.accountId, a.scopeId, owner.bot) };
+    const { voiceReplayThrough, ...legacy } = readConversationSetting((await db.runtimeSetting.findUniqueOrThrow({ where: setting })).valueJson)!;
+    await db.runtimeSetting.update({ where: setting, data: { valueJson: legacy } });
+    await db.assistantScopeEvidence.deleteMany({ where: { profileId: query.profileId, practice: { startsWith: 'expression|' } } });
+    await db.assistantScopeEvidence.updateMany({ where: { profileId: query.profileId }, data: { sourceMessageId: null, sourceChatId: null } });
+    expect((await service.evidence(ctx, query)).entries.every(item => item.kind === 'record')).toBe(true);
+    expect(await learner.advance()).toBe(true);
+    expect(await learner.advance()).toBe(true);
+    expect(await learner.advance()).toBe(false);
+    expect((await service.state(ctx)).conversationLearning?.scanned).toBe(legacy.scanned);
+    expect(await service.evidence(ctx, { ...query, view: 'all' })).toMatchObject({ total: 4, next: null });
+    expect((await service.evidence(ctx, query)).entries.every(item => item.kind === 'message')).toBe(true);
     for (let n = 4; n < 8; n++) {
       await archived(a.groupWid, n, '', { sticker: true, quote: true });
     }
@@ -389,14 +422,69 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
       expect.objectContaining({ key: 'conversation|stickers_as_replies', kind: 'sticker', label: 'Stickers used as replies', established: true }),
       expect.objectContaining({ key: 'conversation|standalone_stickers', kind: 'sticker', label: 'Stickers used on their own', established: false })
     ]));
+    expect((await service.evidence(ctx, { ...query, practice: 'conversation|stickers_as_replies' })).entries.every(e => e.kind === 'sticker_reply')).toBe(true);
+    expect((await service.evidence(ctx, { ...query, practice: 'conversation|standalone_stickers' })).entries[0]?.kind).toBe('sticker');
+    await archived(a.groupWid, 11, 'Boas, posso ir amanhã.');
+    expect(await learner.advance()).toBe(true);
+    expect((await owner.store.replyPresentation(a.scopeId, owner.bot, { memberIdentityId: authors[0]!.id }))?.learnedPersonality?.expressions)
+      .toContainEqual({ use: 'greeting', wording: 'boas', members: 3, days: 4 });
+    await db.sensitiveMessageSuppression.create({ data: { runtimeBindingId: ctx.runtimeBindingId, providerMessageId: 'normal-message', purpose: 'test' } });
+    expect((await service.evidence(ctx, { ...query, practice: 'conversation|stickers_as_replies' })).entries.every(e => e.kind === 'record')).toBe(true);
     await db.pluginInstance.create({ data: { pluginId: 'official.nl-assistant', scopeId: a.scopeId, enabled: true,
       configJson: { replyStyle: { emoji: 'off' } } } });
     expect(await owner.store.replyStyle(a.scopeId, owner.bot, { groupWid: a.groupWid })).toEqual({ ...applied, stickerUse: 'replies', emoji: 'off' });
     const expected = (await service.state(ctx)).expected;
     const reset = await service.update(ctx, { ...target, expected, mode: 'START_FRESH', confirm: true }, 'operator');
     expect(reset).toMatchObject({ conversationLearning: { scanned: 0 }, practices: [] });
+    await expect(service.evidence(ctx, query)).rejects.toMatchObject({ statusCode: 409 });
     expect(await learner.advance()).toBe(false);
     expect(await owner.store.replyStyle(a.scopeId, owner.bot, { groupWid: a.groupWid })).toEqual({ emoji: 'off' });
+  });
+
+  it('pages through all retained evidence and rechecks source visibility when opening a card', async () => {
+    const owner = await identity(), home = await owner.group('evidence-home'), elsewhere = await owner.group('evidence-elsewhere');
+    const ctx = { scopeId: home.a.scopeId, runtimeBindingId: owner.runtimeBindingId };
+    const service = new AssistantPersonalityService(db), practice = 'conversation|warm';
+    const profile = await db.assistantScopePersonality.create({ data: { botIdentityId: owner.bot, scopeId: ctx.scopeId, mode: 'REVIEW',
+      summary: [{ practice, people: 6, days: 5, span: 6, score: 19 }] } });
+    const query = { profileId: profile.id, practice, view: 'all' };
+    const when = new Date();
+    const privateChat = 'evidence-private@c.us';
+    for (const chatId of [home.a.groupWid, elsewhere.a.groupWid, privateChat]) {
+      const location = { runtimeBindingId: ctx.runtimeBindingId, chatId };
+      await db.waChat.create({ data: { ...location, context: chatId === privateChat ? 'PRIVATE' : 'GROUP' } });
+      const msg = { ...location, timestamp: when, messageType: 'chat' };
+      const body = chatId === home.a.groupWid ? 'Obrigado, detalhes em https://private.example.test.' : 'Hidden message text.';
+      await db.waMessage.create({ data: { ...msg, waMsgId: chatId, searchDocument: { create: {
+        ...msg, bodyText: body, searchText: '', bodyLength: body.length } } } });
+    }
+    const entries = Array.from({ length: 25 }, (_, n) => {
+      const chat = [home.a.groupWid, elsewhere.a.groupWid, privateChat][n] ?? null;
+      return { profileId: profile.id, sourceKey: n.toString(16).padStart(64, '0'), memberKey: 'member' + n, practice,
+        weight: n === 24 ? 0 : n === 23 ? -2 : 2, occurredAt: when, sourceMessageId: chat, sourceChatId: chat };
+    });
+    await db.assistantScopeEvidence.createMany({ data: entries });
+    const first = await service.evidence(ctx, query);
+    expect(first.total).toBe(24);
+    expect(first.entries).toHaveLength(20);
+    expect(first.entries[0]).toMatchObject({ excerpt: 'Obrigado, detalhes em …', group: 'evidence-home' });
+    expect(first.entries.slice(1).every(entry => entry.kind === 'record' && !entry.group && !entry.excerpt)).toBe(true);
+    const second = await service.evidence(ctx, { ...query, after: first.next });
+    expect(second.entries).toHaveLength(4);
+    expect(second.entries.at(-1)?.direction).toBe('discourages');
+    expect(second.next).toBeNull();
+    await expect(service.evidence(ctx, { ...query, after: 'invalid' })).rejects.toThrow();
+    await expect(service.evidence(ctx, { ...query, groupId: elsewhere.a.groupWid })).rejects.toMatchObject({ statusCode: 400 });
+    const where = { runtimeBindingId: ctx.runtimeBindingId, chatId: home.a.groupWid };
+    for (const data of [{ redactedAt: when }, { redactedAt: null, expiresAt: new Date(when.getTime() - 1000) }]) {
+      await db.waMessageSearchDocument.updateMany({ where, data });
+      expect((await service.evidence(ctx, query)).entries[0]?.kind).toBe('record');
+    }
+    await db.waMessageSearchDocument.updateMany({ where, data: { expiresAt: null } });
+    const message = await db.waMessage.findFirstOrThrow({ where, select: { id: true, waMsgId: true } });
+    await db.waObjectStateEvent.create({ data: { runtimeBindingId: ctx.runtimeBindingId, sourceWaMsgId: 'correction',
+      targetWaMessageId: message.id, targetWaMsgId: message.waMsgId, eventKind: 'MESSAGE_EDIT', payloadJson: {}, occurredAt: when } });
+    expect((await service.evidence(ctx, query)).entries[0]?.kind).toBe('record');
   });
 
   it('continues through a busy day with tied timestamps without dropping or repeating evidence', async () => {
