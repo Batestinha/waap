@@ -127,7 +127,7 @@ a configured group raises a setup incident. Keep at least one shared image
 in the fixture so each run exercises the inline gallery.
 
 The console checks the published Web build hourly. It reruns live journeys and
-all eleven offline suites daily, and on image or Web build changes. Offline
+the offline suites daily, and on image or Web build changes. Offline
 checks cover installed Baileys and whatsapp-web.js patches, the compiled
 whatsmeow daemon and vendored package tests, the platform adapters and private
 probe fixtures, and Chromium viewer interactions. Live probe checks report

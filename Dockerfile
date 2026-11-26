@@ -105,6 +105,9 @@ COPY scripts ./scripts
 COPY tests/fixtures/whatsapp-web-compact.html tests/fixtures/whatsapp-web-workspace.tsx tests/fixtures/whatsapp-web-workspace-api.js ./tests/fixtures/
 COPY tests/wa ./tests/wa
 COPY tests/identityAddressTestDouble.ts tests/whatsappAdapter.test.ts ./tests/
+COPY tests/whatsappWeb*.test.ts tests/operatorConsoleWhatsAppWebSessionService.test.ts tests/whatsappClientFactory.test.ts \
+     tests/pollVote*.test.ts tests/messageLedger.test.ts tests/stickerPackConformance.test.ts \
+     tests/transportFileLoader.test.ts tests/transportRawErrorLog.test.ts ./tests/
 COPY tests/support ./tests/support
 COPY tests/fixtures/normalized-message-payloads.json ./tests/fixtures/
 COPY src ./src

@@ -17,7 +17,7 @@ from releases import discover
 from run import apply_candidate, checkout, PENDING, PIN, resume, save, STATE, upstream
 
 
-VIEWER = {"compact layout", "touch", "files and clipboard", "workspace", "Back navigation", "keyboard"}
+VIEWER = {"viewer contracts", "compact layout", "touch", "files and clipboard", "workspace", "Back navigation", "keyboard"}
 SUITES = {"private probes": "private-probes", "WhatsApp transport adapters": "transport-adapters",
           "Baileys patches": "baileys", "whatsapp-web.js patches": "whatsapp-web-js",
           "whatsmeow native contracts": "whatsmeow"}
