@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { assistantReplyStyleSchema } from './replyStyle';
 import { validateValueTemplate, type ValueTemplateDefinition } from '../templates/conditionalTemplate';
 /** Whether a scope may send requests to the shared account list at all. */
 export const ASSISTANT_MODEL_PROVIDERS = ['deterministic', 'accounts'] as const;
@@ -74,6 +75,7 @@ export const assistantConfigSchema = z.object({
   access: z.object({
     allowScopeMemberMentions: z.boolean().default(false)
   }).default({}),
+  replyStyle: assistantReplyStyleSchema.default({}),
   acknowledgement: z.object({
     enabled: z.boolean().default(true),
     delaySeconds: z.number().int().min(0).max(120).default(10),

@@ -11,6 +11,8 @@ import { ASSISTANT_RESPONSE_DISPATCHED_FIELD } from './tools';
 import { isAssistantCancellation, throwIfAborted } from './cancellation';
 import { ASSISTANT_FINAL_TEXT_MAX_CHARACTERS } from './limits';
 import { logger } from '../logging/logger';
+import { assistantReplyChartSchema, parseAssistantReplyChart, type AssistantReplyChart } from './replyChart';
+import { applyReplyStyle, requestsPlainReply } from './replyStyle';
 import { assistantErrorDetails } from './diagnostics';
 
 const MAX_ASSISTANT_STEPS = 32;
@@ -24,7 +26,8 @@ export const assistantToolCallSchema = z.object({
 export const assistantModelTurnSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('final'),
-    text: z.string().min(1).max(ASSISTANT_FINAL_TEXT_MAX_CHARACTERS)
+    text: z.string().min(1).max(ASSISTANT_FINAL_TEXT_MAX_CHARACTERS),
+    chart: assistantReplyChartSchema.optional()
   }).strict(),
   z.object({
     kind: z.literal('clarify'),
@@ -70,6 +73,7 @@ export interface AssistantRunInput {
 export interface AssistantRunResult {
   kind: 'final' | 'clarify' | 'refusal' | 'pending_approval' | 'tool_response_dispatched' | 'continuing' | 'stopped' | 'cancelled';
   text: string;
+  chart?: AssistantReplyChart | undefined;
   history: AssistantTurnHistoryEntry[];
 }
 
@@ -81,6 +85,7 @@ export async function runAssistant(input: AssistantRunInput): Promise<AssistantR
   let repeatedAttempts = 0;
   const seenProgress = new Set<string>();
   let beforeFirstModelTurnCalled = false;
+  const style = 'replyStyle' in input.context ? input.context.replyStyle : undefined;
 
   try {
     for (let step = 0; step < maxSteps; step += 1) {
@@ -130,12 +135,16 @@ export async function runAssistant(input: AssistantRunInput): Promise<AssistantR
       throwIfAborted(input.signal);
 
       if (turn.kind === 'final') {
-        history.push({ turn, results: [] });
-        return { kind: 'final', text: turn.text, history };
+        const text = applyReplyStyle(turn.text, input.question, style);
+        const chart = style?.visuals === 'prefer' && !requestsPlainReply(input.question) ? turn.chart : undefined;
+        // Persist the ordinary text; a chart belongs only to the immediate reply.
+        history.push({ turn: { kind: 'final', text }, results: [] });
+        return { kind: 'final', text, ...(chart ? { chart } : {}), history };
       }
       if (turn.kind === 'clarify') {
-        history.push({ turn, results: [] });
-        return { kind: 'clarify', text: turn.question, history };
+        const question = applyReplyStyle(turn.question, input.question, style);
+        history.push({ turn: { kind: 'clarify', question }, results: [] });
+        return { kind: 'clarify', text: question, history };
       }
       if (turn.kind === 'refusal') {
         history.push({ turn, results: [] });
@@ -201,7 +210,8 @@ export function parseAssistantModelTurn(input: unknown): AssistantModelTurn {
   if (isRecord(input)) {
     switch (input.kind) {
       case 'final':
-        return assistantModelTurnSchema.parse({ kind: 'final', text: input.text });
+        const chart = parseAssistantReplyChart(input.chart);
+        return assistantModelTurnSchema.parse({ kind: 'final', text: input.text, ...(chart ? { chart } : {}) });
       case 'clarify':
         return assistantModelTurnSchema.parse({ kind: 'clarify', question: input.question });
       case 'refusal':

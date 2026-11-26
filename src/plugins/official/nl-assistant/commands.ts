@@ -29,7 +29,8 @@ import { ASSISTANT_TASK_APPROVAL_PURPOSE, assistantTaskCheckDelayMs, recordAssis
 import { executeAssistantToolCall } from './execution';
 import { assistantMessages } from './messages';
 import { established, isMove, localTerm, type LearningMode } from '../../../platform/nlAssistant/personality';
-import { personalizeReply } from './personality';
+import { renderAssistantReplyChart } from '../../../platform/nlAssistant/replyChart';
+import { assistantReplyAudience, personalizeReply } from './personality';
 import { renderAssistantAcknowledgement } from './service';
 import type { TemplateMessageMentions } from '../../../platform/templates/conditionalTemplate';
 import { logger } from '../../../platform/logging/logger';
@@ -142,19 +143,24 @@ export function registerAssistantCommands(
     }
     if (result.text) {
       const store = context.assistantPersonality;
-      const audience = pending.chatSurface === 'private' && pending.message.context === 'private'
-        ? { memberIdentityId: pending.actorIdentityId }
-        : pending.plane === 'managed_group' && pending.chatSurface === 'group' && pending.groupWid === pending.chatId
-          ? { groupWid: pending.groupWid } : undefined;
+      const audience = assistantReplyAudience({ ...pending, context: pending.message.context });
       const reply = audience && toolContext.context.caller.permission.allowed && toolContext.assistantConfig.enabled
         ? await personalizeReply({ store, botIdentityId: pending.botIdentityId, scopeId: pending.scopeId, audience,
           question: pending.message.body, locale: toolContext.context.responseLocale?.locale, result, config: toolContext.assistantConfig, model })
         : { text: result.text };
-      const sent = await sender.sendText(pending.chatId, reply.text, { idempotencyKey: `${run.id}:response:${run.revision}` });
+      const deliveryKey = `${run.id}:response:${run.revision}`;
+      const sent = await sender.sendText(pending.chatId, reply.text, { idempotencyKey: deliveryKey });
       if (sent.messageId) {
         await recordAssistantTaskReply(context.flowEngine, run.id, sent.messageId);
         await rememberAssistantTaskResponse(context, pending, reply.text, sent.messageId);
         const deliveredChat = sent.deliveryChatId ?? sent.privateDeliveryFallback?.chatId ?? sent.remoteChatId ?? pending.chatId;
+        if (result.kind === 'final' && deliveredChat === pending.chatId) {
+          const visual = await renderAssistantReplyChart(result.chart, toolContext.context.replyStyle, pending.message.body,
+            toolContext.context.responseLocale?.locale);
+          if (visual) await sender.sendMedia(pending.chatId, visual, {
+            idempotencyKey: deliveryKey + ':chart', quotedMessageId: sent.messageId, requiredRemoteChatId: pending.chatId
+          }).catch(error => logger.warn({ errorName: error instanceof Error ? error.name : 'unknown' }, 'Could not deliver assistant comparison chart'));
+        }
         const address = deliveredChat === pending.groupWid && pending.botIdentityId && store?.address(pending.scopeId, deliveredChat, pending.botIdentityId);
         if (store && address && 'ticket' in reply && reply.ticket) {
           await store.sent(address, reply.ticket, sent.messageId, reply.text).catch(error =>
@@ -476,7 +482,10 @@ async function toolContextFromPending(
   const translate = responseLocale
     ? context.i18n.translator(responseLocale.locale, responseLocale.languagePackScopes)
     : undefined;
+  const audience = config.enabled && permission.allowed && assistantReplyAudience({ ...pending, context: pending.message.context });
+  const replyStyle = audience && await context.assistantPersonality?.replyStyle(pending.scopeId, pending.botIdentityId, audience);
   const assistantContext = await buildAssistantContext({
+    replyStyle: replyStyle || undefined,
     plane: pending.plane,
     scopeId: pending.scopeId,
     ...(pending.groupId ? { groupId: pending.groupId } : {}),

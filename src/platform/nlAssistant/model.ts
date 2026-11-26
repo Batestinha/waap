@@ -14,6 +14,8 @@ import {
 } from './helpTools';
 import { whatsAppTextFromMarkdown } from '../whatsapp/whatsAppMarkdown';
 import { deterministicPersonalityTurn, isPersonalityContext, personalityPrompt } from './personality';
+import { parseAssistantReplyChart } from './replyChart';
+import { replyStylePrompt } from './replyStyle';
 import { ASSISTANT_WEB_SEARCH_TOOL } from './webSearch';
 
 export interface AssistantModelInput {
@@ -195,7 +197,7 @@ export class OpenAiAssistantModel implements AssistantModel {
             type: 'json_schema',
             name: 'assistant_turn',
             strict: true,
-            schema: assistantTurnJsonSchema
+            schema: turnJsonSchema(input)
           }
         }
       })
@@ -244,7 +246,7 @@ export class AnthropicAssistantModel implements AssistantModel {
         // Thinking shares this limit on current models, so a tight one cuts replies short.
         max_tokens: 16000,
         output_config: {
-          format: { type: 'json_schema', schema: anthropicAssistantTurnSchema },
+          format: { type: 'json_schema', schema: turnJsonSchema(input, true) },
           ...(this.reasoningEffort && anthropicModelTakesEffort(this.model) ? { effort: this.reasoningEffort } : {})
         },
         system: assistantDeveloperPrompt(input),
@@ -337,7 +339,7 @@ export class OpenRouterAssistantModel implements AssistantModel {
           json_schema: {
             name: 'assistant_turn',
             strict: true,
-            schema: assistantTurnJsonSchema
+            schema: turnJsonSchema(input)
           }
         }
       })
@@ -377,7 +379,7 @@ export class OllamaAssistantModel implements AssistantModel {
       body: JSON.stringify({
         model: this.model,
         stream: false,
-        format: assistantTurnJsonSchema,
+        format: turnJsonSchema(input),
         messages: [
           { role: 'system', content: assistantDeveloperPrompt(input) },
           { role: 'user', content: providerUserPrompt(input) }
@@ -394,7 +396,7 @@ export class OllamaAssistantModel implements AssistantModel {
 
 /** Requests for the subscription sidecar, using the same prompts and schema as API providers. */
 export function assistantSubscriptionRequest(input: AssistantModelInput) {
-  return { system: assistantDeveloperPrompt(input), prompt: providerUserPrompt(input), schema: assistantTurnJsonSchema };
+  return { system: assistantDeveloperPrompt(input), prompt: providerUserPrompt(input), schema: turnJsonSchema(input) };
 }
 
 export function parseAssistantSubscriptionTurn(provider: string, text: string): AssistantModelTurn {
@@ -956,6 +958,7 @@ export function assistantDeveloperPrompt(input: AssistantModelInput): string {
     'If a tool result says approval is required, stop. The runtime will request confirmation before any approved tool execution continues.',
     'Refuse help with ban evasion, anti-detection, scraping, unsolicited messaging, spam, or mass messaging.',
     'Do not expose secrets, tokens, raw environment values, or private implementation details.',
+    ...replyStylePrompt(input.context.replyStyle),
     'Return only JSON matching the provided schema.'
   );
   return lines.join(' ');
@@ -1018,7 +1021,20 @@ function withoutSizeLimits(schema: unknown): unknown {
     .map(([key, value]) => [key, withoutSizeLimits(value)]));
 }
 
+const visualTurnJsonSchema = {
+  ...assistantTurnJsonSchema,
+  required: [...assistantTurnJsonSchema.required, 'chartJson'],
+  properties: { ...assistantTurnJsonSchema.properties, chartJson: nullableString(2300) }
+};
+
 const anthropicAssistantTurnSchema = withoutSizeLimits(assistantTurnJsonSchema);
+const anthropicVisualTurnSchema = withoutSizeLimits(visualTurnJsonSchema);
+
+function turnJsonSchema(input: AssistantModelInput, anthropic = false) {
+  const visual = 'replyStyle' in input.context && input.context.replyStyle?.visuals === 'prefer';
+  if (anthropic) return visual ? anthropicVisualTurnSchema : anthropicAssistantTurnSchema;
+  return visual ? visualTurnJsonSchema : assistantTurnJsonSchema;
+}
 
 function nullableString(maxLength: number) {
   return {
@@ -1052,7 +1068,7 @@ function normalizeProviderAssistantTurn(value: unknown): unknown {
   }
   switch (value.kind) {
     case 'final':
-      return { kind: 'final', text: whatsAppModelText(value.text) };
+      return { kind: 'final', text: whatsAppModelText(value.text), chart: parseAssistantReplyChart(value.chartJson) };
     case 'clarify':
       return { kind: 'clarify', question: whatsAppModelText(value.question) };
     case 'refusal':

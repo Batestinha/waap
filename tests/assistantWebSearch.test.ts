@@ -118,7 +118,8 @@ describe('assistant web search', () => {
   });
 
   it('splits the settings page into the same kind of sections other plugins use', () => {
-    const scopeControls = nlAssistantControls.filter((control) => control.storage.kind === 'plugin-scope-config');
+    const scopeControls = nlAssistantControls.filter((control) => control.storage.kind === 'plugin-scope-config'
+      || control.id === 'plugin.official.nl-assistant.personality');
     const page = pluginPackageModuleManifest({
       pluginId: 'official.nl-assistant',
       pluginName: 'AI Assistant',
@@ -131,6 +132,7 @@ describe('assistant web search', () => {
     const sections = pluginSettingsSections(nlAssistantControls, declared);
     expect(sections.map((section) => ({ id: section.id, title: section.title }))).toEqual([
       { id: 'general', title: 'General' },
+      { id: 'personality', title: 'Personality' },
       { id: 'replies', title: 'Replies' },
       { id: 'model', title: 'Model' },
       { id: 'context', title: 'Context' },
@@ -145,6 +147,11 @@ describe('assistant web search', () => {
         'plugin.official.nl-assistant.allowCommandExecution',
         'plugin.official.nl-assistant.access.allowScopeMemberMentions',
         'plugin.official.nl-assistant.audit.storeQuestionText'
+      ]],
+      ['personality', [
+        'plugin.official.nl-assistant.personality',
+        ...['tone', 'warmth', 'enthusiasm', 'emoji', 'visuals', 'headings', 'lists']
+          .map(field => 'plugin.official.nl-assistant.replyStyle.' + field)
       ]],
       ['replies', [
         'plugin.official.nl-assistant.acknowledgement.enabled',

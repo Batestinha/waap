@@ -1,3 +1,4 @@
+import { assistantReplyStyleFields } from '../../../platform/nlAssistant/replyStyle';
 import { ASSISTANT_MESSAGE_TEMPLATE_DEFINITION } from '../../../platform/nlAssistant/config';
 import { defineControl } from '../../../platform/operatorConsole/controlCatalog/define';
 import type { ControlDescriptor, ControlSchemaMetadata, ControlUiHint } from '../../../platform/operatorConsole/controlCatalog/types';
@@ -150,6 +151,9 @@ export const nlAssistantControls: ControlDescriptor[] = [
     restartRequirement: 'NO_RESTART', dangerous: false, sensitivity: { sensitive: false, redact: 'none' },
     auditAction: 'operator_console.assistant.personality', relatedCommandIds: ['/assistant personality'], relatedActionIds: []
   }),
+  ...Object.entries(assistantReplyStyleFields).map(([field, definition], index) =>
+    control('Personality', 'replyStyle.' + field, definition.label, definition.description, 47 + index,
+      { type: 'enum', enum: definition.options.map(([value, label]) => ({ value, label })) }, { widget: 'select' })),
   control('Model', 'maxWorkflowTurns', 'Task turn limit', 'Maximum model turns before an unfinished task is saved and paused.', 115, { type: 'number', unit: 'items', min: 1, max: 128 }, { widget: 'number' }),
   control('General', 'allowCommandExecution', 'Allow command tool', 'Allow the assistant to execute known slash commands through the normal parser, guard, access-plane checks, rate limits, response dispatch, and audit path. Unavailable or blocked command families are rejected.', 40, { type: 'boolean' }, { widget: 'toggle' }),
   control('General', 'access.allowScopeMemberMentions', 'Assistant access', 'Manage who may invoke the assistant in this scope.', 45, { type: 'boolean' }, {
