@@ -91,6 +91,15 @@ def active_projects():
     return {p for p in names if p.startswith("wa-bot-")}
 
 
+def running_binding(project):
+    ids = output(["docker", "ps", "--filter", "label=com.docker.compose.project=" + project,
+                  "--filter", "label=com.docker.compose.service=bot", "--format", "{{.ID}}"]).splitlines()
+    check(len(ids) == 1, "expected one active account runtime for " + project)
+    binding = output(["docker", "exec", ids[0], "printenv", "RUNTIME_BINDING_ID"], timeout=8)
+    check(bool(binding), "active account has no broker-resolved binding")
+    return binding
+
+
 def binding_records():
     spec = importlib.util.spec_from_file_location("image_manifest", TOOL)
     m = importlib.util.module_from_spec(spec)
@@ -99,10 +108,13 @@ def binding_records():
     result = []
     for p in sorted(BINDINGS.glob(".env.bot-*")):
         values = m.parse_account_env(p)
-        project, _, _, _ = m.validate_account_env(values)
+        project, _, binding, _ = m.validate_account_env(values)
         receipt = values.get(MFA_KEY, "")
         if project in active or receipt:
-            result.append({"file": p.name, "project": project, "running": project in active, "oldReceipt": receipt})
+            if project in active:
+                check(running_binding(project) == binding, "active binding differs from its reviewed descriptor")
+            result.append({"file": p.name, "project": project, "running": project in active,
+                           "binding": binding, "oldReceipt": receipt})
     check({r["project"] for r in result if r["running"]} == active, "an active account has no reviewed descriptor")
     check(len({r["project"] for r in result}) == len(result), "ambiguous account descriptor")
     return result
@@ -112,7 +124,8 @@ def runtime(action, manifest, digest, coordinated, record=None):
     opts = ["--manifest", manifest, "--manifest-sha256", digest, "--security-overlay", ETC / "compose.security.yaml",
             "--coordinated-release-digest", coordinated, "--action", action]
     if record:
-        manifest_tool("account-run", *opts, "--env-root", BINDINGS, "--env-file", record["file"])
+        manifest_tool("account-run", *opts, "--env-root", BINDINGS, "--env-file", record["file"],
+                      "--expected-runtime-binding-id", record["binding"])
     else:
         manifest_tool("console-run", *opts)
 
@@ -144,8 +157,16 @@ if(got!==want) process.exit(1)"""
         cid = inspect(r["project"], "bot", refs["application"])
         # Use the established account's own loopback interface; this sends no messages.
         script = """const u=new URL(process.env.APP_BASE_URL);u.hostname='127.0.0.1';u.pathname='/ready';
-fetch(u,{signal:AbortSignal.timeout(4000)}).then(async r=>{if(!r.ok||!(await r.json()).ok)process.exit(1)}).catch(()=>process.exit(1))"""
-        subprocess.run(["docker", "exec", cid, "node", "-e", script], check=True, timeout=8)
+fetch(u,{signal:AbortSignal.timeout(4000)}).then(async r=>{
+  const x=await r.json();
+  if(!r.ok || !x.ok || !x.whatsappReady) process.exit(1);
+  const components=x.transport.components;
+  console.log(JSON.stringify({connected:components.filter(c=>c.ready && c.connected).map(c=>c.providerId),
+    idle:components.filter(c=>c.role==='feature' && c.state==='idle' && c.message?.includes('starts on demand')).map(c=>c.providerId)}));
+}).catch(()=>process.exit(1))"""
+        providers = json.loads(output(["docker", "exec", cid, "node", "-e", script], timeout=8))
+        check(set(r.setdefault("readyProviders", providers["connected"])) <= set(providers["connected"] + providers["idle"]),
+              "previously connected WhatsApp providers have not recovered")
         if r.get(receipt_key):
             receipt = json.loads(Path(r[receipt_key]).read_bytes())
             ready = json_get(receipt["loopbackOrigin"] + receipt["readinessPath"], receipt["readinessHost"])
@@ -215,6 +236,10 @@ def apply(request, preflight):
     check(state["coordinated"] == coordinated and state["composeSource"] == str(SOURCE), "deployment base changed")
     records = state["accounts"]
     check(active_projects() == {r["project"] for r in records if r["running"]}, "active accounts changed during qualification")
+    for r in records:
+        if r["running"]:
+            binding = running_binding(r["project"])
+            check(r.setdefault("binding", binding) == binding, "active binding changed during qualification")
     new_man = folder / "manifest.json"
     new_sha = folder / "manifest.sha256"
     for ref in set(new.values()):

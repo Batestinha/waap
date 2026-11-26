@@ -12,7 +12,8 @@ import tarfile
 import tempfile
 import time
 
-from releases import NPM, read_json, read_url
+from candidate import go_source, npm_source, tree_digest
+from releases import NATIVE, NPM, PROVENANCE, read_json, read_url
 
 HERE = Path(__file__).resolve().parent
 HOST = "strongsidecar"
@@ -37,17 +38,91 @@ FROM updated AS release
 COPY --from=verified /tmp/transport-qualified /usr/local/share/wabp-transport-qualified
 """
 DB_FIXTURE = r"""
-FROM whatsmeow-daemon AS migration-test
+FROM {builder} AS {prefix}migration-test
 RUN CGO_ENABLED=0 go test -c -o /out/migration-test ./internal/storecheck
-FROM {postgres} AS migration-fixture
-COPY --from=migration-test /out/migration-test /usr/local/bin/migration-test
+FROM {postgres} AS {prefix}migration-fixture
+COPY --from={prefix}migration-test /out/migration-test /usr/local/bin/migration-test
 USER postgres
 RUN --network=none --mount=type=tmpfs,target=/tmp initdb -A trust -D /tmp/pgdata >/dev/null \
  && pg_ctl -w -D /tmp/pgdata -o "-k /tmp -c listen_addresses=''" -l /tmp/pg.log start \
  && createdb -h /tmp wabp_sqlstore_test \
+ && migration-test -test.list '^TestContactUsernameUpgradePostgres$' | grep -Fx TestContactUsernameUpgradePostgres \
  && WABP_SQLSTORE_TEST_URL='postgresql:///wabp_sqlstore_test?host=/tmp&sslmode=disable' migration-test -test.v -test.run '^TestContactUsernameUpgradePostgres$' \
  && pg_ctl -w -D /tmp/pgdata stop && touch /var/lib/postgresql/migration-qualified
 """
+
+NODE_WITNESSES = {
+    "addressbook": ("^address-book deletion", 1), "forwarding": ("forwarding", 3),
+    "contact-actions": ("^(block|unblock) resolves", 4), "missing-contact-lid": ("stops before mutation", 2),
+    "identifiers": ("^(Node message identifiers|chat inspection|unknown last-message|legacy identifiers)", 6),
+    "pairing": ("^(pairing code|an IQ result|an acknowledged pairing|WABP notification|upstream custom pairing)", 7),
+    "version-cache": ("^version resolution", 5),
+}
+
+
+def postgres_ref(ctx):
+    match = re.search(r'WABP_POSTGRES_IMAGE:-([^}]+@sha256:[a-f0-9]{64})', (ctx / "docker-compose.yml").read_text())
+    if not match:
+        raise ValueError("disposable PostgreSQL fixture needs the repository's pinned image")
+    return match.group(1)
+
+
+def pristine_proof(source, ctx, name, proofs):
+    """Test an upstream implementation before any WABP patch can mask the issue."""
+    if not proofs:
+        return ""
+    pristine = ctx / "transport-upstream"
+    if name in NPM:
+        package = NPM[name]
+        info = read_json(source / "package-lock.json")["packages"]["node_modules/" + package]
+        npm_source(package, info["version"], pristine, info)
+        test = "baileys" if name == "baileys" else "whatsapp-web"
+        stage = f"""
+FROM updated AS upstream-proof
+USER root
+RUN rm -rf /app/node_modules/{package}
+COPY transport-upstream/ /app/node_modules/{package}/
+COPY ops/dependencies/ /app/ops/dependencies/
+USER 62003:62003
+"""
+        for issue in sorted(proofs):
+            pattern, count = NODE_WITNESSES[issue]
+            stage += (f"RUN --network=none node --test --test-reporter=tap --test-name-pattern={shlex.quote(pattern)} "
+                      f"ops/dependencies/{test}-regression.test.mjs > /tmp/upstream-tests "
+                      f"|| {{ cat /tmp/upstream-tests; exit 1; }}; cat /tmp/upstream-tests "
+                      f"&& grep -Fx '# pass {count}' /tmp/upstream-tests\n")
+    else:
+        if not proofs <= {"event-response", "checksums", "contact-migration"}:
+            raise ValueError("unknown native upstream regression")
+        meta = read_json(source / PROVENANCE)
+        with tempfile.TemporaryDirectory(prefix="wabp-transport-module-") as scratch:
+            archive = go_source(Path(scratch) / "gomod", meta["version"])
+            if archive["Sum"] != meta["upstream"]["sum"] or tree_digest(Path(archive["Dir"])) != meta["upstream"]["treeSha256"]:
+                raise ValueError("pristine regression module differs from candidate provenance")
+            shutil.copytree(archive["Dir"], pristine)
+        stage = """
+FROM whatsmeow-daemon AS upstream-proof
+COPY transport-upstream/ /upstream-whatsmeow/
+WORKDIR /upstream-whatsmeow
+"""
+        if "checksums" in proofs:
+            stage += ("RUN sha256sum go.sum > /tmp/upstream-sums && go mod download all "
+                      "&& go mod verify && sha256sum -c /tmp/upstream-sums\n")
+        if "event-response" in proofs:
+            fixture = "msgsecret_event_response_test.go"
+            stage += (f"COPY {NATIVE}/internal/third_party/whatsmeow/{fixture} ./{fixture}\n"
+                      "RUN go mod download\n"
+                      "RUN --network=none go test -mod=readonly -count=1 -v -run '^TestDecryptEventResponseUsesOriginalEventSecret$' . "
+                      "> /tmp/go-test && grep '^--- PASS: TestDecryptEventResponseUsesOriginalEventSecret ' /tmp/go-test\n")
+        stage += "WORKDIR /src\nRUN go mod edit -replace=go.mau.fi/whatsmeow=/upstream-whatsmeow\n"
+    stage += "RUN --network=none touch /tmp/upstream-qualified\n"
+    if "contact-migration" in proofs:
+        stage += DB_FIXTURE.format(builder="upstream-proof", prefix="pristine-", postgres=postgres_ref(ctx))
+    stage += "\nFROM release AS witnessed-release\nCOPY --from=upstream-proof /tmp/upstream-qualified /usr/local/share/wabp-upstream-qualified\n"
+    if "contact-migration" in proofs:
+        stage += ("COPY --from=pristine-migration-fixture /var/lib/postgresql/migration-qualified "
+                  "/usr/local/share/wabp-upstream-migration-qualified\n")
+    return stage
 
 
 def command(args, **kwargs):
@@ -137,12 +212,10 @@ def full_context(source, ctx, name):
             raise RuntimeError("could not archive candidate")
     rules = (ctx / ".dockerignore").read_text() + "\n!tests/\n!tests/**\n"
     (ctx / "Transport.Dockerfile.dockerignore").write_text(rules)
-    docker = (ctx / "Dockerfile").read_text()
+    docker = (ctx / "Dockerfile").read_text().replace("NODE_OPTIONS=--max-old-space-size=3072",
+                                                       "NODE_OPTIONS=--max-old-space-size=1792")
     if name == "whatsmeow":
-        pg = re.search(r'WABP_POSTGRES_IMAGE:-([^}]+@sha256:[a-f0-9]{64})', (ctx / "docker-compose.yml").read_text())
-        if not pg:
-            raise ValueError("disposable PostgreSQL fixture needs the repository's pinned image")
-        docker += DB_FIXTURE.format(postgres=pg.group(1))
+        docker += DB_FIXTURE.format(builder="whatsmeow-daemon", prefix="", postgres=postgres_ref(ctx))
     docker += "\nFROM app AS updated\n"
     if name == "whatsmeow":
         docker += "COPY --from=migration-fixture /var/lib/postgresql/migration-qualified /usr/local/share/wabp-migration-qualified\n"
@@ -150,7 +223,7 @@ def full_context(source, ctx, name):
 
 
 @contextmanager
-def qualification(source, base, name):
+def qualification(source, base, name, proofs=()):
     revision = command(["git", "rev-parse", "HEAD"], cwd=source)
     tree = command(["git", "rev-parse", "HEAD^{tree}"], cwd=source)
     bases = live_images()
@@ -163,12 +236,15 @@ def qualification(source, base, name):
             raise ValueError("live WABP image has no source revision")
         if installed != base:
             pending = command(["git", "diff", "--name-only", installed, base], cwd=source).splitlines()
-            if any(not (p.startswith(("ops/transport-updates/", ".github/", "docs/")) or p.endswith(".md")) for p in pending):
+            test_files = {"ops/dependencies/baileys-regression.test.mjs", "ops/dependencies/whatsapp-web-regression.test.mjs"}
+            if any(not (p.startswith(("ops/transport-updates/", ".github/", "docs/")) or
+                        p.endswith(".md") or p in test_files) for p in pending):
                 raise ValueError("source and live release differ outside transport maintenance; requalify on a common base")
     with tempfile.TemporaryDirectory(prefix="wabp-transport-context-") as scratch:
         ctx = Path(scratch)
         small = name in NPM and isolated_npm_change(source, base, NPM[name])
         docker = small_context(source, ctx, name, base, bases) if small else full_context(source, ctx, name)
+        docker += pristine_proof(source, ctx, name, set(proofs))
         (ctx / "Transport.Dockerfile").write_text(docker)
         (ctx / "source-tree").write_text(tree)
         shutil.copy(HERE / "host-check.sh", ctx / "host-check.sh")

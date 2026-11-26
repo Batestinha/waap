@@ -120,3 +120,50 @@ test('version resolution keeps a newer cached version when upstream returns an o
     globalThis.fetch = originalFetch;
   }
 });
+
+test('version resolution uses an explicit version without accessing the network', async t => {
+  const { resolveWAVersion } = await import('@whiskeysockets/baileys');
+  const fetch = t.mock.method(globalThis, 'fetch', () => { throw Error('unexpected fetch'); });
+  const version = [2, 3000, 200];
+  const result = await resolveWAVersion({ version });
+  assert.deepEqual(result.version, version);
+  assert.equal(result.source, 'explicit');
+  assert.equal(result.stale, false);
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('version resolution stores a fresh revision and its timestamp', async t => {
+  const { resolveWAVersion } = await import('@whiskeysockets/baileys');
+  t.mock.method(globalThis, 'fetch', async () => new Response('"client_revision": "300"'));
+  const writes = [];
+  const result = await resolveWAVersion({ cache: {
+    get: async () => [2, 3000, 200],
+    set: async (...args) => { writes.push(args); }
+  }, now: () => 42 });
+  assert.deepEqual(writes, [['wa-web-version', { version: [2, 3000, 300], fetchedAt: 42 }]]);
+  assert.deepEqual(result.version, [2, 3000, 300]);
+  assert.equal(result.stale, false);
+});
+
+test('version resolution falls back to cache or a bundled version after a timeout', { timeout: 2000 }, async t => {
+  const { resolveWAVersion } = await import('@whiskeysockets/baileys');
+  t.mock.method(globalThis, 'fetch', async (_url, { signal }) => new Promise((_resolve, reject) => {
+    signal.addEventListener('abort', () => reject(Error('fixture timeout')), { once: true });
+  }));
+  const cached = await resolveWAVersion({ timeoutMs: 5, cache: { get: async () => [2, 3000, 250] } });
+  assert.deepEqual(cached.version, [2, 3000, 250]);
+  assert.equal(cached.source, 'cached-whatsapp-web');
+  assert.equal(cached.stale, true);
+  const bundled = await resolveWAVersion({ timeoutMs: 5 });
+  assert.equal(bundled.source, 'bundled');
+  assert.equal(bundled.stale, true);
+  assert.equal(bundled.version.length, 3);
+});
+
+test('version resolution reads upstream defaults independently of line position', async t => {
+  const { fetchLatestBaileysVersion } = await import('@whiskeysockets/baileys');
+  t.mock.method(globalThis, 'fetch', async () => new Response('export const version: number[] = [2, 3000, 123];'));
+  const result = await fetchLatestBaileysVersion();
+  assert.equal(result.isLatest, true);
+  assert.deepEqual(result.version, [2, 3000, 123]);
+});

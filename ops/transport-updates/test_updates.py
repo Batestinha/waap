@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from candidate import covered_conflicts, replay
+from qualification import pristine_proof
 from releases import native_release, stable_after
 
 
@@ -49,9 +50,35 @@ class Releases(unittest.TestCase):
                 diff.write_text("diff --git a/node_modules/p/sample.js b/node_modules/p/sample.js\n"
                                 "--- a/node_modules/p/sample.js\n+++ b/node_modules/p/sample.js\n"
                                 "@@ -1,3 +1,3 @@\n start\n-old\n+new\n end\n")
-                _, patches = replay(root/"repo", "node_modules/p", root/"old", root/"new",
-                                    [("fix", diff)], "baileys")
+                _, patches, proofs = replay(root/"repo", "node_modules/p", root/"old", root/"new",
+                                            [("fix", diff)], "baileys")
                 self.assertTrue(expected in patches[0][1] if expected else patches[0][1] == b"")
+                self.assertEqual(proofs, set())
+
+    def test_overlapping_web_fix_requires_the_unpatched_registry_release(self):
+        label = "whatsapp-web.js+1.0.0+003+addressbook.patch"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for version, content in (("old", "original"), ("new", "upstream implementation")):
+                path = root / version / "src/Client.js"
+                path.parent.mkdir(parents=True)
+                path.write_text(content + "\n")
+            patch_file = root / label
+            patch_file.write_text("--- a/node_modules/p/src/Client.js\n+++ b/node_modules/p/src/Client.js\n"
+                                  "@@ -1 +1 @@\n-original\n+local implementation\n")
+            tree, _, proofs = replay(root/"repo", "node_modules/p", root/"old", root/"new",
+                                     [(label, patch_file)], "whatsapp-web.js")
+            self.assertEqual((tree/"src/Client.js").read_text(), "upstream implementation\n")
+            self.assertEqual(proofs, {"addressbook"})
+            lock = {"version": "1.2.3", "integrity": "sha512-fixture", "resolved": "fixture"}
+            (root/"package-lock.json").write_text(json.dumps({"packages": {"node_modules/whatsapp-web.js": lock}}))
+            with patch("qualification.npm_source") as fetch:
+                stage = pristine_proof(root, root, "whatsapp-web.js", proofs)
+            fetch.assert_called_once_with("whatsapp-web.js", "1.2.3", root/"transport-upstream", lock)
+            self.assertLess(stage.index("rm -rf /app/node_modules/whatsapp-web.js"),
+                            stage.index("COPY transport-upstream/ /app/node_modules/whatsapp-web.js/"))
+            self.assertIn("--test-name-pattern='^address-book deletion'", stage)
+            self.assertIn("grep -Fx '# pass 1'", stage)
 
     def test_only_witnessed_conflicts_can_use_upstream(self):
         self.assertFalse(covered_conflicts("whatsmeow", "0001-topomare-protocol-and-contact-support.patch", {"client.go","group.go"}))
