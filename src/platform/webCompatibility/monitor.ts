@@ -10,6 +10,7 @@ const LEASE_KEY = 'whatsappWeb.compatibility.lease.v1';
 const leaseSchema = z.object({ owner: z.string(), until: z.number() });
 const idleReport = z.object({ sessionReadyState: z.literal('not-started') });
 const descriptors = PRIVATE_PROBES.map(probe => probe.id);
+const DAY = 24 * HOUR;
 
 interface Checks {
   published(): Promise<string>;
@@ -49,9 +50,20 @@ async function checkAccount(account: AccountReport, checks: Checks, signal: Abor
   }
 }
 
-export async function checkWebCompatibility(previous: Report, targets: Target[], checks: Checks, signal: AbortSignal): Promise<Report> {
+export async function checkWebCompatibility(
+  previous: Report,
+  targets: Target[],
+  checks: Checks,
+  signal: AbortSignal,
+  consoleImage = previous.consoleImage
+): Promise<Report> {
   const report = structuredClone(previous);
   const observed = new Set<string>();
+  const changedImage = previous.consoleImage !== consoleImage;
+  if (changedImage) {
+    report.consoleImage = consoleImage;
+    report.testedBuilds = [];
+  }
   try {
     report.published = buildSchema.parse(await checks.published());
     observed.add(report.published);
@@ -63,18 +75,34 @@ export async function checkWebCompatibility(previous: Report, targets: Target[],
   else report.issues.target = 'In Accounts → WhatsApp Web, open session information and choose an account for live checks.';
   const previousAccounts = new Map(report.accounts.map(account => [account.sessionId, account]));
   report.accounts = [];
+  const checkAllAccounts = changedImage || report.published !== previous.published;
+  const now = Date.now();
   for (const target of targets) {
     signal.throwIfAborted();
-    const account = previousAccounts.get(target.sessionId) ?? { ...target, expectedProbes: [], viewportBuild: null, probesBuild: null, issues: {} };
+    const account = previousAccounts.get(target.sessionId) ?? {
+      ...target, expectedProbes: [], viewportBuild: null, probesBuild: null, checkedAt: 0, issues: {}
+    };
     account.label = target.label;
     if (target.designated) account.designated = true;
     else delete account.designated;
-    await checkAccount(account, checks, signal, observed);
+    if (checkAllAccounts || !account.checkedAt || now - account.checkedAt >= DAY) {
+      await checkAccount(account, checks, signal, observed);
+      account.checkedAt = Date.now();
+    }
     report.accounts.push(account);
   }
   signal.throwIfAborted();
   const previousFailures = Object.keys(report.issues).filter(key => key.startsWith('suite:'));
-  if (observed.size && (report.issues.runner || previousFailures.length || [...observed].some(build => !report.testedBuilds.includes(build)))) {
+  const retrySuites = Boolean(report.issues.runner || previousFailures.length);
+  if (retrySuites) {
+    // Include the builds from the last live check when retrying offline suites between browser runs.
+    if (report.published) observed.add(report.published);
+    for (const account of report.accounts) {
+      if (account.probesBuild) observed.add(account.probesBuild);
+      if (account.viewportBuild) observed.add(account.viewportBuild);
+    }
+  }
+  if (observed.size && (retrySuites || [...observed].some(build => !report.testedBuilds.includes(build)))) {
     try {
       const failures = await checks.suites(signal);
       signal.throwIfAborted();
@@ -133,17 +161,16 @@ export class WhatsAppWebCompatibilityMonitor {
       const changedImage = previous.consoleImage !== consoleImage;
       const next = previous.checkedAt + HOUR - now;
       if (!changedImage && next > 0 && JSON.stringify(targets) === JSON.stringify(previous.accounts.map(account => targetSchema.parse(account)))) return { delay: Math.min(next, 5 * 60_000) };
-      if (changedImage) { previous.consoleImage = consoleImage; previous.testedBuilds = []; }
       // 7 bounded suites (2 minutes each), a bounded bridge read and one bounded browser session.
       const value = { owner, until: now + (18 + 7 * targets.length) * 60_000 };
       await tx.botSetting.upsert({ where: { key: LEASE_KEY }, create: { key: LEASE_KEY, valueJson: value }, update: { valueJson: value } });
-      return { previous, targets };
+      return { previous, targets, consoleImage };
     });
     if (claim.delay !== undefined) return claim.delay;
     try {
       const report = await checkWebCompatibility(claim.previous!, claim.targets!, {
         ...this.checks, published: publishedWebBuild, suites: runWebCompatibilitySuites
-      }, this.controller.signal);
+      }, this.controller.signal, claim.consoleImage);
       await this.db.$transaction(async tx => {
         await monitorLock(tx);
         const lease = await tx.botSetting.findUnique({ where: { key: LEASE_KEY } });

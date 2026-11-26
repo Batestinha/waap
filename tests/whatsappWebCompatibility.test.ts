@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { checkWebCompatibility } from '../src/platform/webCompatibility/monitor';
-import { compatibilityIncidents, emptyReport } from '../src/platform/webCompatibility/report';
+import { compatibilityIncidents, emptyReport, HOUR, reportSchema } from '../src/platform/webCompatibility/report';
 import { checkLinkedViewport, type ViewportResult } from '../src/platform/webCompatibility/viewport';
 import { WhatsAppWebCompactAdapter } from '../src/platform/operatorConsole/whatsappWebCompact';
 import type { Browser } from 'puppeteer';
@@ -23,22 +23,49 @@ function checks() {
     viewport: vi.fn(async (): Promise<ViewportResult> => ({ build: firstBuild, status: 'passed', detail: '' })) };
 }
 
+function makeLiveChecksDue(state: ReturnType<typeof emptyReport>) {
+  for (const account of state.accounts) account.checkedAt -= 24 * HOUR;
+}
+
 describe('WABP WhatsApp Web compatibility checks', () => {
-  it('runs both suites on first sight and on a new linked build, and rechecks live behavior on the same build', async () => {
+  it('checks the public version hourly and launches live checks daily or when the public build changes', async () => {
     const runners = checks();
     let state = await checkWebCompatibility(emptyReport(), [target('test')], runners, signal);
     expect(state.issues).toEqual({});
     expect(runners.suites).toHaveBeenCalledOnce();
     runners.suites.mockClear();
     state = await checkWebCompatibility(state, [target('test')], runners, signal);
+    expect(runners.published).toHaveBeenCalledTimes(2);
     expect(runners.suites).not.toHaveBeenCalled();
+    expect(runners.viewport).toHaveBeenCalledOnce();
+    expect(runners.probes).toHaveBeenCalledOnce();
+    makeLiveChecksDue(state);
+    state = await checkWebCompatibility(state, [target('test')], runners, signal);
     expect(runners.viewport).toHaveBeenCalledTimes(2);
+    expect(runners.suites).not.toHaveBeenCalled();
+    runners.published.mockResolvedValue(secondBuild);
     runners.probes.mockResolvedValue(health(secondBuild, false));
     state = await checkWebCompatibility(state, [target('test')], runners, signal);
+    expect(runners.viewport).toHaveBeenCalledTimes(3);
     expect(runners.suites).toHaveBeenCalledOnce();
     expect(state.accounts[0]!.issues['probe:metadata.chatModel.read']).toContain('metadata.chatModel.read (missing)');
     expect(state.accounts[0]!.issues['probe:metadata.chatModel.read']).toContain(secondBuild);
     expect(state.accounts[0]!.issues['probe:community.create']).toBeUndefined();
+  });
+
+  it('checks legacy reports and runs live and offline checks after deployment even on the same build', async () => {
+    const runners = checks();
+    const state = await checkWebCompatibility(emptyReport(), [target('test')], runners, signal, 'first-image');
+    const legacy = reportSchema.parse({
+      ...state, accounts: state.accounts.map(account => ({ ...account, checkedAt: undefined }))
+    });
+    const refreshed = await checkWebCompatibility(legacy, [target('test')], runners, signal, 'first-image');
+    expect(runners.viewport).toHaveBeenCalledTimes(2);
+    expect(runners.suites).toHaveBeenCalledOnce();
+    const deployed = await checkWebCompatibility(refreshed, [target('test')], runners, signal, 'second-image');
+    expect(deployed.consoleImage).toBe('second-image');
+    expect(runners.viewport).toHaveBeenCalledTimes(3);
+    expect(runners.suites).toHaveBeenCalledTimes(2);
   });
 
   it('checks probes in the linked viewer when the runtime explicitly reports an idle provider', async () => {
@@ -55,6 +82,7 @@ describe('WABP WhatsApp Web compatibility checks', () => {
     expect(state.accounts[0]!.expectedProbes).toHaveLength(sample.probes.length);
 
     runners.probes.mockRejectedValue(new Error('Runtime unreachable'));
+    makeLiveChecksDue(state);
     const down = await checkWebCompatibility(state, [target('test')], runners, signal);
     expect(runners.viewport).toHaveBeenLastCalledWith('test', signal, false);
     expect(down.accounts[0]!.issues.probeSession).toBeTruthy();
@@ -65,15 +93,24 @@ describe('WABP WhatsApp Web compatibility checks', () => {
     let state = await checkWebCompatibility(emptyReport(), [target('test')], runners, signal);
     runners.probes.mockResolvedValue(health(firstBuild, false));
     runners.viewport.mockResolvedValue({ build: firstBuild, status: 'failed', detail: 'phone composer' });
+    makeLiveChecksDue(state);
     state = await checkWebCompatibility(state, [target('test')], runners, signal);
     const ids = compatibilityIncidents(state).map(entry => entry.id);
     expect(ids).toContain('whatsapp-web-compatibility:test:viewport');
     expect(ids).toContain('whatsapp-web-compatibility:test:probe:metadata.chatModel.read');
     runners.probes.mockResolvedValue({ sessionReadyState: 'not-started', probes: [] });
     runners.viewport.mockResolvedValue({ build: null, status: 'busy', detail: 'Test viewer is in use' });
+    makeLiveChecksDue(state);
     state = await checkWebCompatibility(state, [target('test')], runners, signal);
     expect(state.accounts[0]!.issues).toMatchObject({ viewport: expect.stringContaining('phone composer'),
       'probe:metadata.chatModel.read': expect.stringContaining('missing'), probeSession: expect.any(String), viewportSession: expect.any(String) });
+    const poll = checks();
+    poll.published.mockRejectedValueOnce(new Error('version feed unreachable'));
+    const pollOnly = await checkWebCompatibility(state, [target('test')], poll, signal);
+    expect(pollOnly.accounts).toEqual(state.accounts);
+    expect(pollOnly.issues.published).toBeTruthy();
+    expect(poll.viewport).not.toHaveBeenCalled();
+    makeLiveChecksDue(state);
     state = await checkWebCompatibility(state, [target('test')], checks(), signal);
     expect(compatibilityIncidents(state)).toEqual([]);
     expect(compatibilityIncidents(state, state.checkedAt + 4 * 3600_000)[0]?.id).toBe('whatsapp-web-compatibility:worker');
@@ -110,6 +147,10 @@ describe('WABP WhatsApp Web compatibility checks', () => {
     const onlySecond = [target('two')];
     state = await checkWebCompatibility(state, onlySecond, runners, signal);
     expect(state.accounts.map(account => account.sessionId)).toEqual(['two']);
+    expect(state.accounts[0]!.issues.probeSession).toBeTruthy();
+    expect(runners.viewport).toHaveBeenCalledTimes(2);
+    makeLiveChecksDue(state);
+    state = await checkWebCompatibility(state, onlySecond, runners, signal);
     expect(compatibilityIncidents(state)).toEqual([]);
     expect(runners.suites).toHaveBeenCalledOnce();
   });
@@ -133,10 +174,13 @@ describe('WABP WhatsApp Web compatibility checks', () => {
     } finally { install.mockRestore(); }
   });
 
-  it('clears the old account baseline when the operator selects a different test account', async () => {
+  it('checks a newly selected test account without reopening accounts that are current', async () => {
     const runners = checks();
     const state = await checkWebCompatibility(emptyReport(), [target('one')], runners, signal);
     runners.probes.mockResolvedValue({ ...health(), probes: health().probes.filter(p => p.id !== 'chat.list.read') });
-    expect((await checkWebCompatibility(state, [target('two')], runners, signal)).accounts[0]!.issues['probe:chat.list.read']).toBeUndefined();
+    const updated = await checkWebCompatibility(state, [target('one'), target('two')], runners, signal);
+    expect(updated.accounts[0]).toEqual(state.accounts[0]);
+    expect(updated.accounts[1]!.issues['probe:chat.list.read']).toBeUndefined();
+    expect(runners.viewport.mock.calls.map(([sessionId]) => sessionId)).toEqual(['one', 'two']);
   });
 });
