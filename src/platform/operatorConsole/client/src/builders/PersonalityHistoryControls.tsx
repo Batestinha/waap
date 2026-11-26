@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Alert, Button, Checkbox, Input, List, Popconfirm, Space, Tag, Typography } from 'antd';
 import { History, Search, Undo2 } from 'lucide-react';
-import type { ConsolePersonalityState, PersonalitySeedExample, PersonalitySeedPreview } from '../../../types';
+import type { ConsolePersonalityState, PersonalityHistoryCursor, PersonalitySeedExample, PersonalitySeedPreview } from '../../../types';
 import { api, errorMessage } from '../api/client';
 import { StringListInput } from '../components/SchemaForm';
 
@@ -20,30 +20,36 @@ export function PersonalityHistoryControls({ state, endpoint, disabled, change }
   const [from, setFrom] = useState(() => new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10));
   const [through, setThrough] = useState(today);
   const [preview, setPreview] = useState<PersonalitySeedPreview>();
+  const [cursor, setCursor] = useState<PersonalityHistoryCursor[]>();
   const [selected, setSelected] = useState<string[]>([]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const busy = disabled || pending;
-  const filter = { groupIds: groups, from, through };
+  const filter = { groupIds: groups, from, through, cursor };
   const valid = groups.length > 0 && Boolean(from && through) && from <= through && through <= today &&
     Date.parse(through) - Date.parse(from) < 366 * 86400000;
   function clear() {
     setPreview(undefined);
+    setCursor(undefined);
     setSelected([]);
     setError('');
   }
-  async function inspect() {
+  async function inspect(page?: PersonalityHistoryCursor[]) {
     clear();
+    setCursor(page);
     setPending(true);
     try {
       setPreview(await api<PersonalitySeedPreview>(endpoint, { method: 'POST', bodyJson: {
-        scopeId: state.scope.id, botIdentityId: state.bot.identityId, expected: state.expected, filter
+        scopeId: state.scope.id, botIdentityId: state.bot.identityId, expected: state.expected, filter: { ...filter, cursor: page }
       } }));
     } catch (reason) { setError(errorMessage(reason)); }
     finally { setPending(false); }
   }
   async function apply() {
-    if (await change('IMPORT', { filter, selected, confirm: true })) clear();
+    if (await change('IMPORT', { filter, selected, confirm: true })) {
+      setSelected([]);
+      setPreview(old => old && { ...old, examples: old.examples.map(e => selected.includes(e.id) ? { ...e, alreadyCounted: true } : e) });
+    }
   }
   return <Space direction="vertical" size="middle" className="full-width">
     <div><Button icon={<History size={14} />} aria-expanded={open} disabled={busy || !state.groups.length}
@@ -64,8 +70,8 @@ export function PersonalityHistoryControls({ state, endpoint, disabled, change }
       {!valid && <Typography.Text type="secondary">Choose at least one group and a date range of up to one year ending today or earlier.</Typography.Text>}
       {error && <Alert type="error" showIcon message={error} />}
       {preview && <>
-        <Typography.Text role="status">{preview.scanned} archive records reviewed · {preview.examples.length} suggested examples.
-          {preview.limited && ' This preview reached its limit. Narrow the dates or select fewer groups to review more history.'}</Typography.Text>
+        <Typography.Text role="status">{preview.scanned} archive records reviewed on this page · {preview.examples.length} suggested examples.
+          {preview.next.length > 0 && ' More records are available in this date range.'}</Typography.Text>
         {preview.examples.length ? <>
           <Typography.Text type="secondary">Select each example you endorse. For unverified replies, select it only if you recognize the assistant’s reply and the feedback applies to its style. Habits need support from multiple members on different days.</Typography.Text>
           <List dataSource={preview.examples} pagination={preview.examples.length > 8 ? { pageSize: 8, showSizeChanger: false } : false}
@@ -83,6 +89,10 @@ export function PersonalityHistoryControls({ state, endpoint, disabled, change }
             {state.mode === 'OFF' ? 'Import and start review' : 'Import selected evidence'} ({selected.length})
           </Button></div>
         </> : <Typography.Text>No eligible feedback or explicit term definitions were found in this preview.</Typography.Text>}
+        <Space wrap>
+          {preview.next.length > 0 && <Button disabled={busy || !!selected.length} onClick={() => void inspect(preview.next)}>Review older records</Button>}
+          {cursor && <Button disabled={busy || !!selected.length} onClick={() => void inspect()}>Back to newest records</Button>}
+        </Space>
       </>}
     </Space>}
     {!!state.imports.length && <List header="History imports" dataSource={state.imports} renderItem={batch =>

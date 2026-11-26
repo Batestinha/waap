@@ -7,15 +7,18 @@ import { IdentityAddressService } from '../identity/identityAddressService';
 import { deterministicPersonalityTurn, isMove, localTerm, reflectionEvidence } from '../nlAssistant/personality';
 import { personalityEvidenceKeys, personalityStanza } from '../nlAssistant/personalityStore';
 import { parseSerializedWhatsAppMessageId, whatsAppMessageIdAliases } from '../transport/messageIds';
-import type { ConsolePersonalityState, PersonalitySeedExample, PersonalitySeedPreview } from './types';
+import type { ConsolePersonalityState, PersonalityHistoryCursor, PersonalitySeedExample, PersonalitySeedPreview } from './types';
 
 const day = 86400_000;
 const exampleLimit = 120;
 const unique = (values: string[]) => new Set(values).size === values.length;
 export const historyFilter = z.object({
   groupIds: z.array(z.string().min(1).max(200)).min(1).max(20).refine(unique, 'Choose each group once.'),
-  from: z.string().date(), through: z.string().date()
-}).strict().refine(({ from, through }) => from <= through && Date.parse(through) - Date.parse(from) < 366 * day &&
+  from: z.string().date(), through: z.string().date(),
+  cursor: z.array(z.object({ groupId: z.string().min(1).max(200), timestamp: z.string().datetime(), id: z.string().min(1).max(200) }).strict())
+    .min(1).max(20).optional()
+}).strict().refine(({ cursor, groupIds }) => !cursor || (unique(cursor.map(c => c.groupId)) && cursor.every(c => groupIds.includes(c.groupId))),
+  'The history cursor belongs to different groups.').refine(({ from, through }) => from <= through && Date.parse(through) - Date.parse(from) < 366 * day &&
   through <= new Date().toISOString().slice(0, 10), 'Choose up to 366 days ending today or earlier.');
 export const exampleIds = z.array(z.string().regex(/^[a-f0-9]{64}$/)).min(1).max(exampleLimit).refine(unique);
 export function practiceLabel(value: string): string | undefined {
@@ -65,12 +68,14 @@ async function humanAuthors(tx: Prisma.TransactionClient, wids: string[]) {
 }
 
 async function groupVotes(tx: Prisma.TransactionClient, binding: string, scope: ConsolePersonalityState,
-  group: ConsolePersonalityState['groups'][number], since: Date, until: Date, now: Date, limit: number, suppressed: Set<string>) {
+  group: ConsolePersonalityState['groups'][number], since: Date, until: Date, now: Date, limit: number, maxVotes: number, suppressed: Set<string>, before?: PersonalityHistoryCursor) {
   const location = { runtimeBindingId: binding, chatId: group.id };
   const interval = { gte: since, lt: until };
-  const page = await tx.waMessage.findMany({ where: { ...location, timestamp: interval },
+  const page = await tx.waMessage.findMany({ where: { ...location, timestamp: interval, ...(before ? { OR: [
+    { timestamp: { lt: new Date(before.timestamp) } }, { timestamp: new Date(before.timestamp), id: { lt: before.id } }
+  ] } : {}) },
     orderBy: [{ timestamp: 'desc' }, { id: 'desc' }], take: limit + 1,
-    select: { waMsgId: true, fromMe: true, authorWid: true, timestamp: true, archiveDisposition: true, messageType: true,
+    select: { id: true, waMsgId: true, fromMe: true, authorWid: true, timestamp: true, archiveDisposition: true, messageType: true,
       reply: { select: { targetWaMsgId: true } }, reaction: { select: { targetWaMsgId: true, reactorWid: true, emoji: true, removed: true, reactedAt: true } } }
   });
   const sample = page.slice(0, limit);
@@ -111,6 +116,7 @@ async function groupVotes(tx: Prisma.TransactionClient, binding: string, scope: 
   const wids = [...new Set(sources.flatMap(row => row.reaction?.reactorWid ?? row.authorWid ?? []))];
   const actors = await humanAuthors(tx, wids);
   const votes: SeedVote[] = [];
+  let scanned = sample.length;
   for (const row of sources) {
     const reaction = row.reaction;
     const actor = actors.get(reaction?.reactorWid ?? row.authorWid ?? '');
@@ -138,8 +144,14 @@ async function groupVotes(tx: Prisma.TransactionClient, binding: string, scope: 
       example: { id, label, group: group.label, date: occurredAt.toISOString(), kind,
         direction: signal.weight > 0 ? 'supports' : 'discourages', feedback: excerpt(feedback),
         ...(reply ? { reply: excerpt(reply) } : {}), alreadyCounted: false } });
+    if (votes.length === maxVotes) {
+      scanned = sample.indexOf(row) + 1;
+      break;
+    }
   }
-  return { votes, scanned: sample.length, limited: page.length > limit };
+  const last = sample[scanned - 1];
+  const next = last && scanned < page.length ? { groupId: group.id, timestamp: last.timestamp.toISOString(), id: last.id } : undefined;
+  return { votes, scanned, next };
 }
 
 export async function historyPreview(tx: Prisma.TransactionClient, binding: string, state: ConsolePersonalityState, filter: z.infer<typeof historyFilter>) {
@@ -148,17 +160,20 @@ export async function historyPreview(tx: Prisma.TransactionClient, binding: stri
   const now = new Date(), since = new Date(filter.from), until = new Date(Date.parse(filter.through) + day);
   const suppressed = await new SensitiveMessageSuppressionService(tx, binding).suppressedProviderIds();
   const limit = Math.min(600, Math.floor(2400 / groups.length));
-  const preview: PersonalitySeedPreview = { examples: [], scanned: 0, limited: false };
+  const maxVotes = Math.floor(exampleLimit / groups.length);
+  const preview: PersonalitySeedPreview = { examples: [], scanned: 0, next: [] };
   const all: SeedVote[] = [];
   for (const group of groups) {
-    const result = await groupVotes(tx, binding, state, group!, since, until, now, limit, suppressed);
+    if (!group) continue;
+    const before = filter.cursor?.find(c => c.groupId === group.id);
+    if (filter.cursor && !before) continue;
+    const result = await groupVotes(tx, binding, state, group, since, until, now, limit, maxVotes, suppressed, before);
     preview.scanned += result.scanned;
-    preview.limited ||= result.limited;
+    if (result.next) preview.next.push(result.next);
     all.push(...result.votes);
   }
   all.sort((a,b) => b.occurredAt.getTime() - a.occurredAt.getTime() || a.example.id.localeCompare(b.example.id));
-  const votes = all.slice(0, exampleLimit);
-  preview.limited ||= all.length > exampleLimit;
+  const votes = all;
   if (state.expected && votes.length) {
     const profileId = state.expected.id;
     const keys = votes.map(v => personalityEvidenceKeys(profileId, v.groupWid, v.actor, v.reaction, v.stanza).sourceKey);

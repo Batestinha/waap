@@ -310,4 +310,34 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     expect(audit).not.toContain('Dawn Loop');
     expect(audit).not.toContain(first);
   });
+
+  it('continues through a busy day with tied timestamps without dropping or repeating evidence', async () => {
+    const owner = await identity(), { a, group } = await owner.group('archive-pages');
+    const member = await owner.member(group, a.scopeId);
+    const who = await db.waIdentity.findUniqueOrThrow({ where: { id: member.identityId } });
+    const timestamp = new Date(Date.now() - 5 * 86400000), date = timestamp.toISOString().slice(0,10);
+    const context = { scopeId: a.scopeId, runtimeBindingId: owner.runtimeBindingId };
+    const location = { runtimeBindingId: owner.runtimeBindingId, chatId: a.groupWid };
+    await db.waChat.create({ data: { ...location, context: 'GROUP' } });
+    const rows = Array.from({ length: 605 }, (_, i) => ({ ...location, id: owner.bot + '-' + String(i).padStart(4,'0'),
+      waMsgId: 'same-day-' + i, messageType: 'chat', timestamp, authorWid: who.wid }));
+    await db.waMessage.createMany({ data: rows });
+    await db.waMessageSearchDocument.createMany({ data: [rows[0]!, rows[604]!].map(r => ({
+      ...location, waMessageId: r.id, timestamp, authorWid: who.wid, messageType: 'chat',
+      bodyText: '“Volta” significa “passeio curto”.', searchText: '', bodyLength: 33
+    })) });
+    const service = new AssistantPersonalityService(db);
+    const request = { scopeId: a.scopeId, botIdentityId: a.botIdentityId, expected: null,
+      filter: { from: date, through: date, groupIds: [a.groupWid] } };
+    const first = await service.preview(context, request);
+    expect(first).toMatchObject({ scanned: 600 });
+    expect(first.examples).toHaveLength(1);
+    expect(first.next).toHaveLength(1);
+    const older = { ...request, filter: { ...request.filter, cursor: first.next } };
+    const second = await service.preview(context, older);
+    expect(second).toMatchObject({ scanned: 5, next: [] });
+    expect(second.examples).toHaveLength(1);
+    expect(second.examples[0]!.id).not.toBe(first.examples[0]!.id);
+    expect((await service.update(context, { ...older, mode: 'IMPORT', confirm: true, selected: [second.examples[0]!.id] }, randomUUID())).imports[0]?.count).toBe(1);
+  });
 });

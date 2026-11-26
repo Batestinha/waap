@@ -17,6 +17,7 @@ export function AssistantPersonalityPanel({ control, context }: OperatorControlB
 
 function ScopePersonality({ endpoint, title, modes }: { endpoint: string; title: string; modes: { value: string; label: string }[] }) {
   const [state, setState] = useState<ConsolePersonalityState>();
+  const [historyVersion, setHistoryVersion] = useState(0);
   const [refresh, setRefresh] = useState(0);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -47,6 +48,7 @@ function ScopePersonality({ endpoint, title, modes }: { endpoint: string; title:
         ...extra
       } });
       setState(updated);
+      if (mode !== 'IMPORT') setHistoryVersion(value => value + 1);
       const notices: Record<string, string> = {
         FORGET: 'Learning cleared and turned off', START_FRESH: 'Started learning with an empty history',
         IMPORT: 'Historical evidence imported', UNDO_IMPORT: 'History import undone'
@@ -82,7 +84,7 @@ function ScopePersonality({ endpoint, title, modes }: { endpoint: string; title:
                 <Tag>{practice.established ? 'Established' : 'Candidate'}</Tag></Space>
               <Typography.Text type="secondary">{practice.people} supporting members · {practice.days} supporting days · score {practice.score}</Typography.Text>
             </Space></List.Item>} /> : <Typography.Text type="secondary">No learned habits yet.</Typography.Text>}
-          <PersonalityHistoryControls key={`${state.expected?.id}:${state.expected?.generation}:${refresh}:${state.imports.map(batch => batch.id).join(',')}`}
+          <PersonalityHistoryControls key={`${refresh}:${historyVersion}`}
             state={state} endpoint={endpoint} disabled={loading || saving || Boolean(error)} change={change} />
           <Space wrap>
           <Popconfirm title={`Start fresh in ${state.scope.name}?`}

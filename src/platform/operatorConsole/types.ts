@@ -15,10 +15,11 @@ export interface PersonalitySeedExample {
   reply?: string;
   alreadyCounted: boolean;
 }
+export interface PersonalityHistoryCursor { groupId: string; timestamp: string; id: string }
 export interface PersonalitySeedPreview {
   examples: PersonalitySeedExample[];
   scanned: number;
-  limited: boolean;
+  next: PersonalityHistoryCursor[];
 }
 export interface ConsolePersonalityState {
   bot: { identityId: string | null; label: string };
