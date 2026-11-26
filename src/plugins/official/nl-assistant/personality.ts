@@ -8,7 +8,8 @@ import { composedReply, eligibleReply, reflectionEvidence, replyParts, type Pers
 import { logger } from '../../../platform/logging/logger';
 
 async function textOnly(model: AssistantModel, config: AssistantConfig, context: PersonalityModelContext, signal?: AbortSignal) {
-  const result = await runAssistant({ question: '', model, config, context, tools: [], history: [], maxSteps: 1, signal,
+  const question = context.mode === 'compose' ? context.question : context.feedback;
+  const result = await runAssistant({ question, model, config, context, tools: [], history: [], maxSteps: 1, signal,
     modelTurnTimeoutMs: Math.min(config.model.turnTimeoutSeconds * 1000, context.mode === 'compose' ? 12000 : 30000),
     executeTool: async () => { throw new Error('Personality processing has no tool access'); } });
   return result.kind === 'final' ? result.text : '';

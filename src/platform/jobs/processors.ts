@@ -33,6 +33,7 @@ import { BUNDLED_PLUGIN_SOURCES } from '../pluginRuntime/registry';
 import { PluginActionExecutor } from '../pluginRuntime/runtime/pluginActionExecutor';
 import { createPluginCommunityOperations } from '../pluginRuntime/runtime/pluginCommunityOperations';
 import { createPluginDatabaseRegistry } from '../pluginRuntime/runtime/pluginDatabase';
+import { AssistantPersonalityStore } from '../nlAssistant/personalityStore';
 import { PluginEventDispatcher } from '../pluginRuntime/runtime/pluginEventDispatcher';
 import { PluginServiceRegistry } from '../pluginRuntime/runtime/pluginServiceRegistry';
 import {
@@ -339,7 +340,11 @@ async function main(): Promise<void> {
   for (const plugin of pluginRuntime.plugins) {
     pluginServiceRegistry.register(plugin, plugin.registerServices?.(pluginServiceRegistrationContextFor(plugin)));
   }
+  let verifiedBotIdentityId: string | undefined;
+  const assistantPersonality = new AssistantPersonalityStore(prisma, pluginEphemeralStores.create('official.nl-assistant'),
+    config.RUNTIME_BINDING_ID, config.WHATSAPP_ACCOUNT_ID, () => verifiedBotIdentityId);
   const pluginEvents = new PluginEventDispatcher({
+    assistantPersonality,
     messageAttachmentStore: new MessageAttachmentStore(prisma, config.WHATSAPP_ACCOUNT_ID),
     currentMemberIdentityIdsForScope: freshScopeMembers,
     privateTextReceipt: pluginId => pluginTextReceipt(prisma, config.RUNTIME_BINDING_ID, pluginId),
@@ -473,6 +478,7 @@ async function main(): Promise<void> {
       `Standalone worker linked as ${accountMatch.actual}, but configured account ${configuredAccount.id} expects ${accountMatch.expected}; plugin-owned data reconciliation was refused.`
     );
   }
+  verifiedBotIdentityId = accountMatch.identityId;
   const ownedDataReconciliation = await reconcilePluginOwnedDataAtRuntimeStartup({
     db: prisma,
     transport,

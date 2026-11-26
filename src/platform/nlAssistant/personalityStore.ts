@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import type { PluginEphemeralStore } from '../pluginRuntime/runtime/pluginEphemeralStore';
@@ -68,10 +68,11 @@ export class AssistantPersonalityStore {
     } else if (mode === 'PAUSED') {
       await this.db.assistantPersonalityRoom.updateMany({ where: { ...where, mode: { not: mode } }, data: { mode, generation: { increment: 1 } } });
     } else {
-      await this.db.$transaction(async tx => {
-        await tx.assistantPersonalityRoom.upsert({ where: { botIdentityId_scopeId_groupWid: a }, create: { ...where, mode }, update: {} });
-        await tx.assistantPersonalityRoom.updateMany({ where: { ...where, mode: { not: mode } }, data: { mode, generation: { increment: 1 } } });
-      });
+      await this.db.$executeRaw`INSERT INTO "AssistantPersonalityRoom" (id, "botIdentityId", "scopeId", "groupWid", "scopeGroupId", mode)
+        VALUES (${randomUUID()}, ${a.botIdentityId}, ${a.scopeId}, ${a.groupWid}, ${link.id}, ${mode}::"AssistantLearningMode")
+        ON CONFLICT ("botIdentityId", "scopeId", "groupWid") DO UPDATE
+        SET mode = EXCLUDED.mode, generation = "AssistantPersonalityRoom".generation + 1
+        WHERE "AssistantPersonalityRoom"."scopeGroupId" = EXCLUDED."scopeGroupId" AND "AssistantPersonalityRoom".mode <> EXCLUDED.mode`;
     }
     return true;
   }
@@ -146,12 +147,23 @@ export class AssistantPersonalityStore {
         const [locked] = await tx.$queryRaw<{summary: Prisma.JsonValue}[]>`SELECT summary FROM "AssistantPersonalityRoom" WHERE id = ${room.id}
           AND generation = ${room.generation} AND mode <> 'PAUSED' FOR UPDATE`;
         if (!locked || a.botIdentityId !== this.ownIdentity()) return;
+        if (!await tx.scopeGroup.findFirst({ where: this.link(a), select: { id: true } })) return;
         const previous = await tx.assistantPracticeEvidence.findUnique({ where });
         if (!newerFeedback(feedback, previous)) return;
         const vote = { memberKey: feedback.memberKey, practice: signal?.practice.toLowerCase() ?? '', weight: signal?.weight ?? 0, occurredAt: new Date(feedback.occurredAt) };
         await tx.assistantPracticeEvidence.upsert({ where, create: { ...where.roomId_sourceKey, ...vote }, update: vote });
         const affected = [...new Set([previous?.practice, vote.practice].filter((p): p is string => !!p))];
-        if (affected.length) await this.refresh(tx, room.id, summary(locked.summary), affected, signal?.practice);
+        if (affected.length) {
+          // Retain the four latest days per member/practice and all votes still open to a reaction change.
+          await tx.$executeRaw`WITH days AS (
+            SELECT DISTINCT practice, "occurredAt"::date AS day FROM "AssistantPracticeEvidence"
+            WHERE "roomId" = ${room.id} AND "memberKey" = ${feedback.memberKey} AND practice IN (${Prisma.join(affected)})
+          ), ranked AS (SELECT *, dense_rank() OVER (PARTITION BY practice ORDER BY day DESC) AS position FROM days)
+          DELETE FROM "AssistantPracticeEvidence" e USING ranked r WHERE e."roomId" = ${room.id}
+            AND e."memberKey" = ${feedback.memberKey} AND e.practice = r.practice AND e."occurredAt"::date = r.day
+            AND r.position > 4 AND e."occurredAt" < (NOW() AT TIME ZONE 'UTC') - INTERVAL '8 days'`;
+          await this.refresh(tx, room.id, summary(locked.summary), affected, signal?.practice);
+        }
       });
     }
     await this.ephemeral.delete(feedbackKey(token));
