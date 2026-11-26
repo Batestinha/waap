@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ASSISTANT_SCOPE_REASONING_MODES } from './reasoningEffort';
 import { assistantReplyStyleSchema } from './replyStyle';
 import { validateValueTemplate, type ValueTemplateDefinition } from '../templates/conditionalTemplate';
 /** Whether a scope may send requests to the shared account list at all. */
@@ -102,7 +103,7 @@ export const assistantConfigSchema = z.object({
       (value) => (typeof value === 'string' && value !== 'deterministic' ? 'accounts' : value),
       z.enum(ASSISTANT_MODEL_PROVIDERS).default('deterministic')
     ),
-    reasoningEffort: z.enum(['minimal', 'low', 'medium', 'high']).default('medium'),
+    reasoningEffort: z.enum(ASSISTANT_SCOPE_REASONING_MODES).default('medium'),
     // Worker leases last five minutes; leave headroom for tool calls and saving.
     turnTimeoutSeconds: z.number().int().min(1).max(180).default(45)
   }).default({}),

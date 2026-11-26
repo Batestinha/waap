@@ -11,6 +11,7 @@ export * from './invocationPolicy';
 export * from './helpTools';
 export * from './limits';
 export * from './model';
+export { ASSISTANT_SCOPE_REASONING_MODES } from './reasoningEffort';
 export * from './quoteThread';
 export * from './quota';
 export * from './tools';

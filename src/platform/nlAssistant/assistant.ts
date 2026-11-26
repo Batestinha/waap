@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { AssistantConfig } from './config';
+import type { AssistantReasoningEffort } from './reasoningEffort';
 import type { AssistantModelContext } from './context';
 import { createAssistantModel, type AssistantModel } from './model';
 import type {
@@ -107,6 +108,7 @@ export async function runAssistant(input: AssistantRunInput): Promise<AssistantR
       }, input.modelTurnTimeoutMs ?? model.turnBudgetMs ?? input.config.model.turnTimeoutSeconds * 1000);
       let rawTurn: unknown;
       const startedAt = Date.now();
+      let requestedReasoningEffort: AssistantReasoningEffort | undefined;
       let providerMetadata: { requestId?: string | undefined; httpStatus?: number } = {};
       const diagnosticContext = { ...input.diagnostics, stage: 'model_turn', turn: history.length + 1,
         provider: input.config.model.provider, reasoningEffort: input.config.model.reasoningEffort,
@@ -119,12 +121,13 @@ export async function runAssistant(input: AssistantRunInput): Promise<AssistantR
         tools: input.tools,
         history,
         signal: controller.signal,
+        onReasoningEffort: (effort) => { requestedReasoningEffort = effort; },
         onResponseMetadata: (metadata) => { providerMetadata = metadata; }
         }), timedOut]);
         if (controller.signal.aborted) throw controller.signal.reason;
-        logger.info({ ...diagnosticContext, ...providerMetadata, durationMs: Date.now() - startedAt }, 'Assistant model turn completed');
+        logger.info({ ...diagnosticContext, ...providerMetadata, requestedReasoningEffort, durationMs: Date.now() - startedAt }, 'Assistant model turn completed');
       } catch (error) {
-        logger.warn({ ...diagnosticContext, ...providerMetadata, durationMs: Date.now() - startedAt,
+        logger.warn({ ...diagnosticContext, ...providerMetadata, requestedReasoningEffort, durationMs: Date.now() - startedAt,
           error: assistantErrorDetails(error) }, 'Assistant model turn failed');
         throw error;
       } finally {

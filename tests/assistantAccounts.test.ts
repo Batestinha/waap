@@ -9,6 +9,7 @@ import {
   assistantFailureDetail,
   assistantFailureUpdate,
   createExternalAssistantModel,
+  createSubscriptionAssistantModel,
   listAssistantAccountModels,
   classifyAssistantFailure,
   orderAssistantAttempts,
@@ -249,7 +250,7 @@ describe('account model lists', () => {
 describe('reasoning effort', () => {
   const config = { SECRET_ENCRYPTION_KEY: 'test-key-test-key-test-key-test-key-00' } as never;
   const encrypted = new SecretStore(config).encryptSecret('sk-real-key-value');
-  const sentBody = async (provider: 'openai' | 'anthropic' | 'openrouter' | 'google', model: string, effort: 'minimal' | 'low' | 'max' | undefined) => {
+  const sentBody = async (provider: 'openai' | 'anthropic' | 'openrouter' | 'google', model: string, effort: 'auto' | 'minimal' | 'low' | 'max' | undefined) => {
     let body: Record<string, any> = {};
     const fetchFn = (async (_url: string, init: RequestInit) => { body = JSON.parse(String(init.body)); return new Response('{}', { status: 500 }); }) as never;
     await createExternalAssistantModel(provider, { apiKey: 'k', model, reasoningEffort: effort, fetchFn }).decide(input).catch(() => undefined);
@@ -260,6 +261,73 @@ describe('reasoning effort', () => {
     expect((await sentBody('openai', 'gpt-6.1-sol', 'max')).reasoning).toEqual({ effort: 'max' });
     expect((await sentBody('anthropic', 'claude-opus-5-5', 'max')).output_config.effort).toBe('max');
     expect((await sentBody('openrouter', 'openai/gpt-5.5', 'low')).reasoning).toEqual({ effort: 'low' });
+  });
+
+  it.each([
+    ['Boas, malta! 👋', 'low'], ['Quanto é 12 × 4?', 'low'], ['A que horas começa o treino?', 'low'],
+    ['Translate “root cause” into Portuguese.', 'low'], ['What is a community scope?', 'medium'],
+    ['Como funciona o arquivo?', 'medium'], ['Explica a diferença entre uma conta e um grupo.', 'medium'],
+    ['Diagnostica a falha passo a passo.', 'high'], ['Compare the options within our budget.', 'high'],
+    ['Planeia os trajetos e avalia os custos.', 'high'], ['Prove there are infinitely many primes.', 'high']
+  ] as const)('requests %s with %s effort in Auto', async (question, effort) => {
+    const onReasoningEffort = vi.fn();
+    const fetchFn = vi.fn<typeof fetch>().mockResolvedValue(new Response('{}', { status: 503 }));
+    const model = createExternalAssistantModel('openai', { apiKey: 'k', reasoningEffort: 'auto', fetchFn });
+    await expect(model.decide({ ...input, question, onReasoningEffort })).rejects.toMatchObject({ status: 503 });
+    expect(JSON.parse(String(fetchFn.mock.calls[0]?.[1]?.body)).reasoning).toEqual({ effort });
+    expect(onReasoningEffort).toHaveBeenCalledWith(effort);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+
+  it('reassesses the same model on quoted follow-ups and tool continuations, independent of ambient chat', async () => {
+    const send = vi.fn<typeof fetch>().mockResolvedValue(new Response('{}', { status: 503 }));
+    const model = createExternalAssistantModel('openrouter', { apiKey: 'k', reasoningEffort: 'auto', fetchFn: send });
+    const source = { source: 'transport', text: 'Compare the options and evaluate their risks.' };
+    const context = { conversation: { messages: [source, { source: 'current_message', text: 'Why?' }] },
+      ambientConversation: { messages: [source] } } as unknown as AssistantModelInput['context'];
+    const result = { id: 'r', name: 'lookup', status: 'ok' as const, content: 'result' };
+    const step = { turn: { kind: 'tool_calls' as const, calls: [] }, results: [result] };
+    for (const turn of [
+      { question: 'Thanks!', history: [] }, { question: 'Why?', history: [] },
+      { question: 'Where is the gym?', history: [step] },
+      { question: 'Where is the gym?', history: [step, step] }, { question: 'Hi!', history: [{ ...step, results: [result, result] }] }
+    ]) await model.decide({ ...input, ...turn, context }).catch(() => undefined);
+    expect(send.mock.calls.map(([,init]) => JSON.parse(String(init?.body)).reasoning.effort))
+      .toEqual(['low', 'high', 'low', 'high', 'high']);
+  });
+
+  it('uses the same Auto resolution for subscription accounts and Anthropic API payloads', async () => {
+    const send = vi.fn<typeof fetch>().mockImplementation(async () => new Response(JSON.stringify({ text: '{"kind":"final","text":"Olá"}' })));
+    for (const provider of ['openai', 'anthropic'] as const) {
+      const model = createSubscriptionAssistantModel({ url: 'https://example.test', token: 'fixture', fetchFn: send },
+        account(provider, 0, { provider, accessType: 'subscription' }), { reasoningEffort: 'auto', timeoutMs: 1000 });
+      await model.decide({ ...input, question: 'Boas!' });
+      await model.decide({ ...input, question: 'Compara as alternativas e os custos.' });
+    }
+    expect(send.mock.calls.map(([,init]) => JSON.parse(String(init?.body)).effort)).toEqual(['low','high','low','high']);
+    expect((await sentBody('anthropic', 'claude-opus-5-5', 'auto')).output_config.effort).toBe('medium');
+    expect((await sentBody('anthropic', 'claude-sonnet-4-5', 'auto')).output_config.effort).toBeUndefined();
+    expect((await sentBody('google', 'gemini-x', 'auto')).generationConfig).not.toHaveProperty('effort');
+  });
+
+  it('uses the model default once if the API explicitly rejects the Auto level', async () => {
+    const fetchFn = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ error: { param: 'reasoning.effort', message: 'Unsupported value' } }, { status: 400 }))
+      .mockResolvedValueOnce(Response.json({ output_text: '{"kind":"final","text":"OK"}' }));
+    const onReasoningEffort = vi.fn();
+    const model = createExternalAssistantModel('openai', { apiKey: 'k', reasoningEffort: 'auto', fetchFn });
+    await expect(model.decide({ ...input, question: 'Thanks!', onReasoningEffort })).resolves.toMatchObject({ kind: 'final' });
+    expect(fetchFn.mock.calls.map(([,init]) => JSON.parse(String(init?.body)).reasoning)).toEqual([{ effort: 'low' }, undefined]);
+    expect(onReasoningEffort.mock.calls).toEqual([['low'], [undefined]]);
+  });
+
+  it('keeps unrelated request errors and explicit account settings under normal failover', async () => {
+    for (const [mode, param] of [['auto','text.format'], ['high','reasoning.effort']] as const) {
+      const fetchFn = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ error: { param, message: 'Invalid field' } }, { status: 400 }));
+      const model = createExternalAssistantModel('openai', { apiKey: 'k', reasoningEffort: mode, fetchFn });
+      await expect(model.decide(input)).rejects.toMatchObject({ status: 400 });
+      expect(fetchFn).toHaveBeenCalledTimes(1);
+    }
   });
 
   it('makes Claude follow the reply format, without limits its structured outputs reject', async () => {
@@ -292,10 +360,13 @@ describe('reasoning effort', () => {
       const create = assistantAccountModelFactory(config, { reasoningEffort: 'high' });
       await (await create(account('a', 0, { encryptedCredential: encrypted, reasoningEffort: 'max' }))).decide(input).catch(() => undefined);
       await (await create(account('b', 0, { encryptedCredential: encrypted, reasoningEffort: null }))).decide(input).catch(() => undefined);
+      const auto = assistantAccountModelFactory(config, { reasoningEffort: 'auto' });
+      await (await auto(account('c', 0, { encryptedCredential: encrypted, reasoningEffort: 'max' }))).decide({ ...input, question: 'Boas!' }).catch(() => undefined);
+      await (await auto(account('d', 0, { encryptedCredential: encrypted, reasoningEffort: null }))).decide({ ...input, question: 'Boas!' }).catch(() => undefined);
     } finally {
       globalThis.fetch = fetchFn;
     }
-    expect(seen).toEqual(['max', 'high']);
+    expect(seen).toEqual(['max', 'high', 'max', 'low']);
   });
 
   it('reads each model\'s levels from Anthropic', async () => {
