@@ -168,6 +168,11 @@ export function createAssistantHooks(
           ...(result.personalityTicket ? { assistantPersonalityTicket: result.personalityTicket } : {}),
           ...result.messageMentions
         });
+        if (result.visual) actions.push({
+          type: 'message.sendMedia', chatId: event.message.chatId, file: result.visual,
+          quotedMessageId: event.message.id, requiredRemoteChatId: event.message.chatId,
+          idempotencyKey: 'assistant:chart:' + event.message.id
+        });
       }
       return actions;
     }

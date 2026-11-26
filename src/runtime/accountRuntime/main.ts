@@ -2330,6 +2330,12 @@ async function main(): Promise<void> {
           context: input.message.context
         }
       });
+      const deliveredChat = sent.deliveryChatId ?? sent.privateDeliveryFallback?.chatId ?? sent.remoteChatId ?? input.message.chatId;
+      if (result.visual && deliveredChat === input.message.chatId) {
+        await transport.sendMedia(input.message.chatId, result.visual, {
+          idempotencyKey: 'assistant:chart:' + input.message.id, quotedMessageId: sent.messageId, requiredRemoteChatId: input.message.chatId
+        }).catch(error => logger.warn({ errorName: error instanceof Error ? error.name : 'unknown' }, 'Could not deliver assistant comparison chart'));
+      }
     }
     return true;
   };

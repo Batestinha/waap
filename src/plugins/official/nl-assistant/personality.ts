@@ -5,6 +5,7 @@ import { throwIfAborted } from '../../../platform/nlAssistant/cancellation';
 import type { AssistantPersonalityStore } from '../../../platform/nlAssistant/personalityStore';
 import { composedReply, eligibleReply, learnedProfile, reflectionEvidence, replyParts, type PersonalityModelContext,
   type PersonalityTicket, type ReflectionInput } from '../../../platform/nlAssistant/personality';
+import type { AssistantReplyAudience } from '../../../platform/nlAssistant/replyStyle';
 import { logger } from '../../../platform/logging/logger';
 
 async function textOnly(model: AssistantModel, config: AssistantConfig, context: PersonalityModelContext, signal?: AbortSignal) {
@@ -18,11 +19,22 @@ export async function interpretFeedback(input: ReflectionInput, model: Assistant
   const raw = await textOnly(model, config, { mode: 'reflect', ...input });
   return reflectionEvidence(raw, input);
 }
+export function assistantReplyAudience(input: {
+  chatId: string; chatSurface: 'group' | 'private'; context: string;
+  plane: 'managed_group' | 'platform_admin'; groupWid?: string | undefined; actorIdentityId: string;
+}): AssistantReplyAudience | undefined {
+  if (input.chatSurface === 'private' && input.context === 'private') return { memberIdentityId: input.actorIdentityId };
+  if (input.plane === 'managed_group' && input.chatSurface === 'group' && input.groupWid === input.chatId) {
+    return { groupWid: input.groupWid };
+  }
+  return undefined;
+}
+
 interface ReplyInput {
   store?: AssistantPersonalityStore | undefined;
   botIdentityId?: string | undefined;
   scopeId: string;
-  audience: { groupWid: string } | { memberIdentityId: string };
+  audience: AssistantReplyAudience;
   question: string;
   locale?: string | undefined;
   signal?: AbortSignal | undefined;

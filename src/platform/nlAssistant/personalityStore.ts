@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { PluginEphemeralStore } from '../pluginRuntime/runtime/pluginEphemeralStore';
 import type { PluginJobInput } from '../../../packages/plugin-sdk/src/jobs';
 import type { NormalizedMessage } from '../transport/transportTypes';
+import { configuredReplyStyle, type AssistantReplyAudience } from './replyStyle';
 import { parseSerializedWhatsAppMessageId } from '../transport/messageIds';
 import { personalityReflectionJob,
   type LearningMode, type PersonalityAddress, type ScopePersonality, type PersonalityTicket,
@@ -69,10 +70,26 @@ export class AssistantPersonalityStore {
     return this.readProfile(a, { chatId: a.groupWid });
   }
   async memberProfile(scopeId: string, actorIdentityId: string, botIdentityId: string): Promise<ScopePersonality | undefined> {
-    return this.readProfile({ scopeId, botIdentityId }, {
-      accessRecords: { some: { identityId: actorIdentityId, runtimeBindingId: this.binding, active: true,
+    return this.readProfile({ scopeId, botIdentityId }, this.audienceGroup({ memberIdentityId: actorIdentityId }));
+  }
+  private audienceGroup(audience: AssistantReplyAudience): Prisma.GroupRegistryWhereInput {
+    return 'groupWid' in audience ? { chatId: audience.groupWid } : {
+      accessRecords: { some: { identityId: audience.memberIdentityId, runtimeBindingId: this.binding, active: true,
         sourceKind: { in: ['MANAGED_GROUP_ADMIN', 'MANAGED_GROUP_MEMBER'] } } }
+    };
+  }
+  async replyStyle(scopeId: string, botIdentityId: string | undefined, audience: AssistantReplyAudience) {
+    if (!botIdentityId || botIdentityId !== this.ownIdentity()) return;
+    // Read the same direct scope values shown by the console. Per-member overrides
+    // and parent scopes cannot silently change this bot's presentation here.
+    const row = await this.db.pluginInstance.findFirst({
+      where: { scopeId, pluginId: 'official.nl-assistant', scope: {
+        whatsAppAccountId: this.account, account: { identityId: botIdentityId },
+        groups: { some: { group: { ...this.audienceGroup(audience), runtimeBindingId: this.binding, enrollmentStatus: 'ENROLLED' } } }
+      } }, select: { configJson: true }
     });
+    const config = row?.configJson;
+    if (config && typeof config === 'object' && !Array.isArray(config)) return configuredReplyStyle(config.replyStyle);
   }
   private async readProfile(key: PersonalityKey, group: Prisma.GroupRegistryWhereInput): Promise<ScopePersonality | undefined> {
     if (key.botIdentityId !== this.ownIdentity()) return;

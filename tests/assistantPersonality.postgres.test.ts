@@ -141,6 +141,31 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     expect((await store.groupProfile(a))!.summary).toEqual([]);
   });
 
+  it('reads the same reply style in enrolled rooms and scoped PMs independently of learning', async () => {
+    const first = await identity(), second = await identity();
+    const { a, group } = await first.group('style-one');
+    const other = await first.group('style-two', a.scopeId);
+    const unrelated = await first.group('style-three');
+    const member = await first.member(group, a.scopeId);
+    await db.pluginInstance.create({ data: {
+      pluginId: 'official.nl-assistant', scopeId: a.scopeId, enabled: true,
+      configJson: { replyStyle: { tone: 'professional', emoji: 'off', warmth: 'default' } }
+    } });
+    const style = { tone: 'professional', emoji: 'off' };
+    const current = () => first.store.replyStyle(a.scopeId, first.bot, { memberIdentityId: member.identityId });
+    expect(await current()).toEqual(style);
+    expect(await first.store.replyStyle(a.scopeId, first.bot, { groupWid: other.a.groupWid })).toEqual(style);
+    expect(await first.store.replyStyle(a.scopeId, first.bot, { groupWid: unrelated.a.groupWid })).toBeUndefined();
+    expect(await second.store.replyStyle(a.scopeId, second.bot, { groupWid: a.groupWid })).toBeUndefined();
+    expect(await first.store.replyStyle(a.scopeId, first.bot, { memberIdentityId: second.bot })).toBeUndefined();
+    await first.store.configure(a, 'ACTIVE');
+    await first.store.configure(a, 'PAUSED');
+    await first.store.configure(a, 'FORGET');
+    expect(await current()).toEqual(style);
+    await db.identityAccessRecord.update({ where: { id: member.id }, data: { active: false } });
+    expect(await current()).toBeUndefined();
+  });
+
   it('learns across enrolled groups, applies the same habits in current member PMs, and isolates bots and scopes', async () => {
     const first = await identity(), second = await identity();
     const origin = await first.group('walk'), sibling = await first.group('workshop', origin.a.scopeId);

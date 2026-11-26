@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { requestsBriefReply, requestsVerbatimReply } from './replyStyle';
 import type { AssistantRunResult } from './assistant';
 
 export const moves = ['open_decision', 'worked_example', 'guiding_question', 'compare_options', 'next_step', 'warm_welcome', 'light_humor'] as const;
@@ -118,7 +119,7 @@ export function replyParts(text: string): string[] {
   return parts.length <= 10 ? parts : [text];
 }
 export function composedReply(context: Extract<PersonalityModelContext,{ mode: 'compose' }>, raw: string, original: string): string {
-  if (/\b(?:verbatim|exact wording|word for word|literalmente|palavras exatas)\b/iu.test(context.question)
+  if (requestsVerbatimReply(context.question)
     || /^\s*(?:[-*] |\d+[.)] )/m.test(original) || original.includes('```')) return original;
   const plan = z.object({
     order: z.array(z.number().int().nonnegative()).max(10),
@@ -140,7 +141,7 @@ export function composedReply(context: Extract<PersonalityModelContext,{ mode: '
       text = text.replace(new RegExp(`(?<![\\p{L}\\p{M}])${meaning}(?![\\p{L}\\p{M}])`,'iu'), () => term);
     }
   }
-  if (followUp && context.profile.moves.length && !/[?？]/u.test(text)
+  if (followUp && !requestsBriefReply(context.question) && context.profile.moves.length && !/[?？]/u.test(text)
     && /^[¿\p{L}][\p{L}\p{M} ,’'–-]{4,135}[?？]$/u.test(followUp)) {
     text = plan.data.placement === 'before' ? followUp + '\n\n' + text : text + '\n\n' + followUp;
   }

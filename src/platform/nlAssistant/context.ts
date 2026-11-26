@@ -13,6 +13,7 @@ import type {
   PluginRuntimeCatalog
 } from '../pluginRuntime/runtime/pluginRuntimeContext';
 import type { AssistantConfig } from './config';
+import type { AssistantReplyStyle } from './replyStyle';
 import type { AssistantToolDescriptor } from './tools';
 import type { AssistantHelpModelContext } from './helpTools';
 
@@ -51,6 +52,7 @@ export interface AssistantContext {
     model: AssistantConfig['model'];
     invocationPolicy: AssistantInvocationPolicy;
   };
+  replyStyle?: AssistantReplyStyle | undefined;
   message?: AssistantMessageSummary | undefined;
   conversation?: AssistantConversationContext | undefined;
   ambientConversation?: AssistantAmbientConversationContext | undefined;
@@ -183,6 +185,7 @@ export async function buildAssistantContext(input: {
   managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
   actorWid: string;
   assistantConfig: AssistantConfig;
+  replyStyle?: AssistantReplyStyle | undefined;
   permission: PluginPermissionExplanation;
   catalog?: PluginRuntimeCatalog | undefined;
   botCapabilities?: PluginGroupCapabilities | undefined;
@@ -224,6 +227,7 @@ export async function buildAssistantContext(input: {
       model: input.assistantConfig.model,
       invocationPolicy: assistantInvocationPolicy(input.assistantConfig)
     },
+    ...(input.replyStyle ? { replyStyle: input.replyStyle } : {}),
     ...(input.message ? {
       message: summarizeMessage(
         input.message,

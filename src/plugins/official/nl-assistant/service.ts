@@ -77,7 +77,9 @@ import { explainManagedAssistantAccess } from './accessPolicy';
 import { summarizeOfficialPluginConfig } from './contextSummaries';
 import { executeAssistantToolCall } from './execution';
 import { isOpenAssistantTask, matchAssistantTask, privateFollowUpTask, runConfirmedAssistant, taskContinuation } from './taskWorkflow';
-import { personalizeReply } from './personality';
+import { renderAssistantReplyChart } from '../../../platform/nlAssistant/replyChart';
+import type { TransportFile } from '../../../platform/transport/transportTypes';
+import { assistantReplyAudience, personalizeReply } from './personality';
 import { assistantMessages } from './messages';
 
 const pluginId = 'official.nl-assistant';
@@ -170,6 +172,7 @@ type AssistantStatusTemplateInput = Pick<AssistantConversationInput,
   };
 
 export interface AssistantConversationResult {
+  visual?: TransportFile | undefined;
   personalityTicket?: import('../../../platform/nlAssistant/personality').PersonalityTicket | undefined;
   messageMentions?: TemplateMessageMentions | undefined;
   text: string;
@@ -618,7 +621,13 @@ async function askAssistantWithSignal(
     ...pluginAssistantTools
   ]);
   const tools = toolRegistry.list().map((tool) => tool.descriptor);
+  const audience = assistantReplyAudience({
+    chatId: input.message.chatId, context: input.message.context, plane: input.plane, chatSurface: input.chatSurface,
+    groupWid: input.groupWid, actorIdentityId: requireAssistantActorIdentityId(input.actor)
+  });
+  const replyStyle = audience && await input.runtime.assistantPersonality?.replyStyle(input.scopeId, input.botIdentityId, audience);
   const assistantContext = await buildAssistantContext({
+    replyStyle,
     plane: input.plane,
     scopeId: input.scopeId,
     ...(input.groupId ? { groupId: input.groupId } : {}),
@@ -779,17 +788,17 @@ async function askAssistantWithSignal(
     }
   }).finally(async () => { await stopAcknowledgement?.(); });
   const responseText = assistantRunResponseText(result, translate);
-  const audience = input.chatSurface === 'private' && input.message.context === 'private'
-    ? { memberIdentityId: requireAssistantActorIdentityId(input.actor) }
-    : input.plane === 'managed_group' && input.chatSurface === 'group' && input.groupWid === input.message.chatId
-      ? { groupWid: input.groupWid } : undefined;
   const reply = audience && assistantConfig.enabled && responseText === result.text
     ? await personalizeReply({ store: input.runtime.assistantPersonality, botIdentityId: input.botIdentityId,
       scopeId: input.scopeId, audience, question: input.question, locale: responseLocale?.locale,
       signal, result, config: assistantConfig, model })
     : { text: responseText };
+  const visual = result.kind === 'final' && reply.text.trim() && responseText === result.text
+    ? await renderAssistantReplyChart(result.chart, replyStyle, input.question, responseLocale?.locale) : undefined;
+  throwIfAborted(signal);
   return {
     text: reply.text,
+    ...(visual ? { visual } : {}),
     ...('ticket' in reply ? { personalityTicket: reply.ticket } : {}),
     reply: assistantResultShouldReply(result),
     pluginActions: [
