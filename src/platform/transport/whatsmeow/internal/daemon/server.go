@@ -1996,6 +1996,8 @@ func (s *Server) handleGroupParticipantSnapshot(w http.ResponseWriter, r *http.R
 	if !ok {
 		return
 	}
+	// Announcement-group members can supplement the roster but cannot change the bot's community permissions.
+	capabilities := s.groupCapabilities(info)
 	info, err := communityParticipantInfo(r.Context(), client, info)
 	if err != nil {
 		writeProviderError(w, err)
@@ -2013,6 +2015,7 @@ func (s *Server) handleGroupParticipantSnapshot(w http.ResponseWriter, r *http.R
 		ObservedAt:   time.Now().UTC().Format(time.RFC3339Nano),
 		BotWID:       botWID,
 		Metadata:     groupMetadataSnapshot(info),
+		Capabilities: capabilities,
 	})
 }
 
@@ -2038,6 +2041,10 @@ func (s *Server) handleGroupCapabilities(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
+	writeJSON(w, http.StatusOK, s.groupCapabilities(info))
+}
+
+func (s *Server) groupCapabilities(info *types.GroupInfo) rpc.GroupCapabilities {
 	botAliases := s.currentBotAliasJIDs()
 	var bot *types.GroupParticipant
 	for idx := range info.Participants {
@@ -2048,7 +2055,7 @@ func (s *Server) handleGroupCapabilities(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	botIsAdmin := bot != nil && (bot.IsAdmin || bot.IsSuperAdmin)
-	capabilities := rpc.GroupCapabilities{
+	return rpc.GroupCapabilities{
 		BotIsMember:       bot != nil,
 		BotIsAdmin:        botIsAdmin,
 		BotIsSuperAdmin:   bot != nil && bot.IsSuperAdmin,
@@ -2063,7 +2070,6 @@ func (s *Server) handleGroupCapabilities(w http.ResponseWriter, r *http.Request)
 		CanSetSubject:     botIsAdmin,
 		CanSetDescription: botIsAdmin,
 	}
-	writeJSON(w, http.StatusOK, capabilities)
 }
 
 func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {

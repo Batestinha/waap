@@ -1339,6 +1339,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       observedAt: string;
       botWid: string;
       metadata: GroupMetadataSnapshot;
+      capabilities?: GroupCapabilities | undefined;
     }>(
       'GET',
       `/v1/groups/${encodeURIComponent(chatId)}/participant-snapshot`,
@@ -1357,7 +1358,8 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       providerId: snapshot.providerId,
       observedAt: parseRpcDate(snapshot.observedAt, 'group participant snapshot observedAt'),
       botWid: snapshot.botWid,
-      metadata: snapshot.metadata
+      metadata: snapshot.metadata,
+      ...(snapshot.capabilities ? { capabilities: snapshot.capabilities } : {})
     };
   }
 

@@ -259,8 +259,7 @@ import { resolveWorkspaceOtpMessageSettings } from '../../platform/integrations/
 const PRIMARY_TRANSPORT_PROVIDER_REFRESH_INTERVAL_MS = 10_000;
 // Participant changes (join, leave, add, remove, promote, demote) refresh the affected group at once;
 // this sweep only catches settings changes the transports do not report (for example announce mode).
-const GROUP_CAPABILITY_REFRESH_INTERVAL_MS = 10 * 60 * 1000;
-const GROUP_PARTICIPANT_REFRESH_INTERVAL_MS = 15 * 60 * 1000;
+const GROUP_STATE_REFRESH_INTERVAL_MS = 15 * 60 * 1000;
 const OBJECT_STATE_ARCHIVE_RECOVERY_INTERVAL_MS = 30_000;
 const OBJECT_STATE_ARCHIVE_RECOVERY_BATCH_SIZE = 250;
 const GROUP_PARTICIPANT_SYNC_ACTIONS = new Set<NormalizedParticipantChangeEvent['action']>([
@@ -1446,10 +1445,9 @@ async function main(): Promise<void> {
   let readyHooksInFlight: Promise<void> | undefined;
   let primaryProviderRefreshTimer: ReturnType<typeof setInterval> | undefined;
   let primaryProviderRefreshInFlight: Promise<Partial<RuntimeStatus>> | undefined;
-  let capabilityRefreshTimer: ReturnType<typeof setInterval> | undefined;
-  let capabilityRefreshInFlight = false;
-  let participantRefreshTimer: ReturnType<typeof setInterval> | undefined;
-  let participantRefreshInFlight = false;
+  let groupStateRefreshTimer: ReturnType<typeof setInterval> | undefined;
+  let groupStateRefreshController: AbortController | undefined;
+  let groupStateRefreshInFlight: Promise<void> | undefined;
   let objectStateArchiveRecoveryTimer: ReturnType<typeof setInterval> | undefined;
   let objectStateArchiveRecoveryInFlight = false;
   let archiveRetentionTimer: ReturnType<typeof setInterval> | undefined;
@@ -1511,8 +1509,7 @@ async function main(): Promise<void> {
         delete runtimeStatus.botWid;
         delete runtimeStatus.pairingCode;
         delete runtimeStatus.qrCode;
-        stopCapabilityRefreshTimer();
-        stopParticipantRefreshTimer();
+        stopGroupStateRefreshTimer();
       }
     })
   });
@@ -1650,8 +1647,7 @@ async function main(): Promise<void> {
         logger.warn({ error: describeRuntimeError(error), source }, 'Unable to enqueue transport-ready outbox wake');
         return { eligibleMessages: 0, enqueued: false };
       });
-      startCapabilityRefreshTimer();
-      startParticipantRefreshTimer();
+      startGroupStateRefreshTimer();
       logger.info({
         botWid: normalizedBotWid,
         source,
@@ -1869,8 +1865,7 @@ async function main(): Promise<void> {
           if (primary?.message) {
             runtimeStatus.lastError = primary.message;
           }
-          stopCapabilityRefreshTimer();
-          stopParticipantRefreshTimer();
+          stopGroupStateRefreshTimer();
         }
         logger.info(
           { previousProviderId, providerId: nextProviderId, reason, ready: primary?.ready ?? false },
@@ -1946,48 +1941,25 @@ async function main(): Promise<void> {
     primaryProviderRefreshTimer = undefined;
   };
 
-  const refreshKnownGroupCapabilities = async (reason: string): Promise<void> => {
-    if (capabilityRefreshInFlight) {
-      logger.debug({ reason }, 'Skipping group capability refresh already in flight');
+  const refreshGroupState = (reason: string, signal: AbortSignal): void => {
+    if (groupStateRefreshInFlight || signal.aborted) {
       return;
     }
-    capabilityRefreshInFlight = true;
-    try {
-      const result = await groupManager.refreshCapabilitySnapshots(transport);
-      logger.info(
-        {
-          reason,
-          groupCount: result.groupCount,
-          snapshotCount: result.snapshotCount,
-          failureCount: result.failures.length
-        },
-        'Refreshed active group capability snapshots'
-      );
-      if (result.failures.length) {
-        logger.debug({ failures: result.failures }, 'Some group capability snapshots failed');
-      }
-    } catch (error) {
-      logger.warn({ reason, error }, 'Group capability refresh failed');
-    } finally {
-      capabilityRefreshInFlight = false;
-    }
-  };
-
-  const refreshEnrolledGroupParticipants = async (reason: string): Promise<void> => {
-    if (participantRefreshInFlight) {
-      logger.debug({ reason }, 'Skipping enrolled group participant refresh already in flight');
-      return;
-    }
-    participantRefreshInFlight = true;
-    try {
-      const result = await groupManager.syncEnrolledGroupMembers(transport);
-      logger.info({ reason, ...result }, 'Refreshed enrolled group participants');
-      if (result.failures.length) logger.warn({ reason, failures: result.failures }, 'Some group participant refreshes failed');
-    } catch (error) {
-      logger.warn({ reason, error }, 'Enrolled group participant refresh failed');
-    } finally {
-      participantRefreshInFlight = false;
-    }
+    groupStateRefreshInFlight = groupManager.refreshGroupStateSnapshots(transport, signal)
+      .then(({ failures, ...result }) => {
+        logger.info({ reason, ...result, failureCount: failures.length }, 'Refreshed active group state snapshots');
+        if (failures.length) {
+          logger.debug({ failures }, 'Some group state snapshots failed');
+        }
+      })
+      .catch((error) => {
+        if (!signal.aborted) {
+          logger.warn({ reason, error: describeRuntimeError(error) }, 'Group state refresh failed');
+        }
+      })
+      .finally(() => {
+        groupStateRefreshInFlight = undefined;
+      });
   };
 
   const syncParticipantChangeMembership = async (event: NormalizedParticipantChangeEvent): Promise<void> => {
@@ -2006,40 +1978,24 @@ async function main(): Promise<void> {
     }
   };
 
-  const startCapabilityRefreshTimer = (): void => {
-    if (capabilityRefreshTimer) {
+  const startGroupStateRefreshTimer = (): void => {
+    if (runtimeDraining || groupStateRefreshTimer) {
       return;
     }
-    void refreshKnownGroupCapabilities('ready');
-    capabilityRefreshTimer = setInterval(() => {
-      void refreshKnownGroupCapabilities('interval');
-    }, GROUP_CAPABILITY_REFRESH_INTERVAL_MS);
+    const controller = new AbortController();
+    groupStateRefreshController = controller;
+    refreshGroupState('ready', controller.signal);
+    groupStateRefreshTimer = setInterval(() => {
+      refreshGroupState('interval', controller.signal);
+    }, GROUP_STATE_REFRESH_INTERVAL_MS);
+    groupStateRefreshTimer.unref();
   };
 
-  const stopCapabilityRefreshTimer = (): void => {
-    if (!capabilityRefreshTimer) {
-      return;
-    }
-    clearInterval(capabilityRefreshTimer);
-    capabilityRefreshTimer = undefined;
-  };
-
-  const startParticipantRefreshTimer = (): void => {
-    if (participantRefreshTimer) {
-      return;
-    }
-    void refreshEnrolledGroupParticipants('ready');
-    participantRefreshTimer = setInterval(() => {
-      void refreshEnrolledGroupParticipants('interval');
-    }, GROUP_PARTICIPANT_REFRESH_INTERVAL_MS);
-  };
-
-  const stopParticipantRefreshTimer = (): void => {
-    if (!participantRefreshTimer) {
-      return;
-    }
-    clearInterval(participantRefreshTimer);
-    participantRefreshTimer = undefined;
+  const stopGroupStateRefreshTimer = (): void => {
+    clearInterval(groupStateRefreshTimer);
+    groupStateRefreshTimer = undefined;
+    groupStateRefreshController?.abort();
+    groupStateRefreshController = undefined;
   };
 
   const recoverPendingObjectStateArchiveUpdates = async (reason: string): Promise<void> => {
@@ -3222,8 +3178,7 @@ async function main(): Promise<void> {
           qrCodeJson: Prisma.JsonNull,
           pairingCodeJson: Prisma.JsonNull
         });
-        stopCapabilityRefreshTimer();
-        stopParticipantRefreshTimer();
+        stopGroupStateRefreshTimer();
       },
       onMessage: async (observation) => {
         const message = observation.message;
@@ -3540,13 +3495,12 @@ async function main(): Promise<void> {
       }
       try {
         stopPrimaryProviderRefreshTimer();
-        stopCapabilityRefreshTimer();
-        stopParticipantRefreshTimer();
+        stopGroupStateRefreshTimer();
         stopObjectStateArchiveRecoveryTimer();
         stopArchiveRetentionTimer();
         const inboundDrained = inboundIngress.beginDrain();
         await Promise.all([server.close(), inboundDrained]);
-        await primaryProviderRefreshInFlight;
+        await Promise.all([primaryProviderRefreshInFlight, groupStateRefreshInFlight]);
         // Readiness and refresh ingress are now fenced and drained, so the
         // embedded worker reference is stable and cannot be recreated after
         // this close.

@@ -496,6 +496,7 @@ type GroupParticipantSnapshot struct {
 	ObservedAt   string                `json:"observedAt"`
 	BotWID       string                `json:"botWid"`
 	Metadata     GroupMetadataSnapshot `json:"metadata"`
+	Capabilities GroupCapabilities     `json:"capabilities"`
 }
 
 type GroupMetadataSnapshot struct {

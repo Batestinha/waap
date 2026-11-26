@@ -286,6 +286,8 @@ export interface GroupParticipantSnapshot {
   observedAt: Date;
   botWid: string;
   metadata?: GroupMetadataSnapshot | undefined;
+  /** Bot permissions from the same group-info read as the participant list. */
+  capabilities?: GroupCapabilities | undefined;
 }
 
 export type GroupParticipantSnapshotOptions = GroupControlReadOptions;

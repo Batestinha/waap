@@ -2,9 +2,65 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GroupManager } from '../src/platform/governance/groups/groupManager';
 import { IdentityAccessService } from '../src/platform/governance/authz/accessPlanes';
 import { IdentityAddressService } from '../src/platform/identity/identityAddressService';
-import { TransportGroupNotFoundError } from '../src/platform/transport/transportErrors';
+import { TransportGroupNotFoundError, TransportRateLimitError } from '../src/platform/transport/transportErrors';
 
 afterEach(() => vi.restoreAllMocks());
+
+describe('scheduled group state refresh', () => {
+  const enrolledGroup = { id: 'group', chatId: 'principal@g.us', enrollmentStatus: 'ENROLLED' };
+
+  it('updates permissions and membership with one authoritative read', async () => {
+    const db = {
+      groupRegistry: { findMany: vi.fn(async () => [enrolledGroup]) },
+      groupCapabilitySnapshot: {
+        findFirst: vi.fn(async () => null),
+        create: vi.fn(async () => ({}))
+      }
+    };
+    const groups = new GroupManager(db as never, {} as never, 'account', 'binding');
+    const participants = [{ wid: 'member@lid', isAdmin: false, isSuperAdmin: false }];
+    const transport = {
+      getGroupParticipantSnapshot: vi.fn(async () => ({ participants, capabilities: { canSend: true } })),
+      getGroupCapabilities: vi.fn()
+    };
+    const sync = vi.spyOn(IdentityAccessService.prototype, 'syncManagedGroupParticipants').mockResolvedValue(1);
+    const { signal } = new AbortController();
+
+    await expect(groups.refreshGroupStateSnapshots(transport as never, signal)).resolves.toMatchObject({
+      groupCount: 1, participantCount: 1, snapshotCount: 1, deferredGroupCount: 0, failures: []
+    });
+    expect(transport.getGroupParticipantSnapshot).toHaveBeenCalledTimes(1);
+    expect(transport.getGroupParticipantSnapshot).toHaveBeenCalledWith(enrolledGroup.chatId, { signal });
+    expect(transport.getGroupCapabilities).not.toHaveBeenCalled();
+    expect(sync).toHaveBeenCalledWith(enrolledGroup.chatId, participants, transport);
+    expect(db.groupCapabilitySnapshot.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ groupId: enrolledGroup.id, canSend: true })
+    });
+  });
+
+  it('stops after a throttle without marking membership as failed or checking the remaining group', async () => {
+    const updateMany = vi.fn();
+    const db = { groupRegistry: { updateMany, findMany: vi.fn(async () => [
+      enrolledGroup, { id: 'next', chatId: 'next@g.us', enrollmentStatus: 'DISCOVERED' }
+    ]) } };
+    const groups = new GroupManager(db as never, {} as never, 'account', 'binding');
+    const retryAt = new Date('2026-11-26T03:10:36.580Z');
+    const transport = {
+      getGroupParticipantSnapshot: vi.fn().mockRejectedValue(new TransportRateLimitError({
+        providerId: 'transport-governor', method: 'getGroupParticipantSnapshot',
+        source: 'local_cooldown', outcome: 'not_attempted', retryAt
+      })),
+      getGroupCapabilities: vi.fn()
+    };
+
+    await expect(groups.refreshGroupStateSnapshots(transport as never, new AbortController().signal)).resolves.toMatchObject({
+      groupCount: 2, participantCount: 0, snapshotCount: 0, deferredGroupCount: 2, retryAt, failures: []
+    });
+    expect(transport.getGroupParticipantSnapshot).toHaveBeenCalledTimes(1);
+    expect(transport.getGroupCapabilities).not.toHaveBeenCalled();
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+});
 
 describe('managed group participant refresh', () => {
   it('continues to Principal when an earlier group fails', async () => {
