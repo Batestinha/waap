@@ -44,6 +44,9 @@ function AllEvidence({ endpoint, habit, profileId, groups }: EvidenceProps) {
   const [groupId, setGroupId] = useState<string>();
   const url = withQueryParams(endpoint, { practice: habit.key, profileId, view: 'all', after: cursors.at(-1), groupId });
   return <div className="personality-evidence-all">
+    {(habit.key.startsWith('conversation|') || habit.key.startsWith('expression|')) && <p>
+      One matching message represents a member’s contribution to this habit on a given UTC day. The learner keeps each member’s four most recent days for the habit.
+    </p>}
     <Select aria-label="Filter evidence by group" allowClear showSearch optionFilterProp="label" placeholder="All source groups"
       className="full-width" value={groupId} onChange={id => { setCursors([]); setGroupId(id); }}
       options={groups.map(group => ({ value: group.id, label: group.label + (group.retired ? ' (Retired)' : '') }))}
