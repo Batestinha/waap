@@ -155,7 +155,8 @@ def main():
         return
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (STATE / "run.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # A live repair can overlap the weekly timer. Finish this week's check once it releases the lock.
+        fcntl.flock(lock, fcntl.LOCK_EX)
         if PENDING.exists():
             resume(repo, json.loads(PENDING.read_bytes()))
         outcomes = []
