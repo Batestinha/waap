@@ -7,6 +7,8 @@ type PollSelectionRule = 'SINGLE' | 'MULTIPLE';
 export type FlowPromptOptionInput = string | {
   id: string;
   label: string;
+  /** Detail shown below the title in numbered text and alongside it in polls. */
+  description?: string | undefined;
   replyAliases?: string[] | undefined;
   control?: 'back' | 'skip' | 'keep' | undefined;
   exclusive?: true | undefined;
@@ -16,6 +18,8 @@ export type FlowPromptOptionInput = string | {
 export interface FlowPromptOption {
   id: string;
   label: string;
+  /** Detail shown below the title in numbered text and alongside it in polls. */
+  description?: string | undefined;
   number: number;
   replyAliases?: string[] | undefined;
   isFreeText?: boolean | undefined;

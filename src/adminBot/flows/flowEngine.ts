@@ -4035,6 +4035,7 @@ function flowPromptOptionsForStep(
   const businessOptions = (step.options ?? []).map((option, index) => ({
     id: `option-${index + 1}`,
     label: option.label,
+    ...(option.description ? { description: option.description } : {}),
     ...(option.replyAliases?.length ? { replyAliases: option.replyAliases } : {}),
     ...(option.exclusive ? { exclusive: true as const } : {})
   }));

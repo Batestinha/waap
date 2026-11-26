@@ -150,6 +150,21 @@ describe('HelpNavigationPrompt', () => {
     }));
   });
 
+  it('offers a large private menu as one numbered text prompt', async () => {
+    const fixture = flowEngineStub();
+    const navigation = new HelpNavigationPrompt(fixture.engine, vi.fn(), 'runtime-1', resolveStableIdentityById);
+    const choices = Array.from({ length: 13 }, (_, i) => ({
+      label: `Feature ${i + 1}`, description: 'Read more here.', query: `--feature feature${i + 1}`
+    }));
+    await navigation.start({ message: message('/help'), actor: actor(), page: { question: 'Help', choices }, t: translate });
+    const prompt = fixture.promptChoice.mock.calls[0]?.[0];
+    expect(prompt).toMatchObject({ presentation: 'text', combineTextEntries: true });
+    expect(prompt?.options).toHaveLength(13);
+    expect(prompt?.options[9]).toEqual({
+      id: '--feature feature10', label: 'Feature 10', description: 'Read more here.'
+    });
+  });
+
   it('falls back from a failed private poll to a registered text prompt', async () => {
     const fixture = flowEngineStub();
     fixture.promptChoice

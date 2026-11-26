@@ -6,11 +6,7 @@ import type { RegisteredCommand } from '../src/adminBot/router/commandRouter';
 import { buildHelpCatalog } from '../src/adminBot/router/helpCatalog';
 import { filterAvailableHelpCommands } from '../src/adminBot/router/helpAvailability';
 import { parseHelpQuery, resolveHelpMenu, resolveHelpQuery } from '../src/adminBot/router/helpQuery';
-import {
-  HELP_PAGE_SIZE,
-  helpNavigationPage,
-  renderHelpSelection
-} from '../src/adminBot/router/helpRenderer';
+import { renderHelpPage } from '../src/adminBot/router/helpRenderer';
 import type { GroupCapabilities } from '../src/platform/transport/transportTypes';
 
 const messages: Record<string, string> = {
@@ -190,17 +186,19 @@ describe('hierarchical help catalog', () => {
       availability: availability()
     });
 
-    const root = renderHelpSelection(catalog, resolveHelpQuery(catalog, ''), t);
+    const root = renderHelpPage(catalog, resolveHelpQuery(catalog, ''), t).text;
     expect(root).toContain('Do As');
     expect(root).toContain('/help doas');
     expect(root).not.toContain('/doas remove @person');
-    expect(helpNavigationPage(catalog, resolveHelpQuery(catalog, ''), t)).toEqual({
+    expect(renderHelpPage(catalog, resolveHelpQuery(catalog, ''), t).navigation).toEqual({
       question: 'Help\nFeatures available here:',
       choices: [{
-        label: 'Do As — Audited group administration.',
+        label: 'Do As',
+        description: 'Audited group administration.',
         query: '--feature doas'
       }, {
-        label: 'core.help.formatting.title — core.help.formatting.summary',
+        label: 'core.help.formatting.title',
+        description: 'core.help.formatting.summary',
         query: '--feature formatting'
       }]
     });
@@ -216,16 +214,16 @@ describe('hierarchical help catalog', () => {
       exact: true
     });
 
-    const feature = renderHelpSelection(catalog, resolveHelpQuery(catalog, 'doas'), t);
+    const feature = renderHelpPage(catalog, resolveHelpQuery(catalog, 'doas'), t).text;
     expect(feature).toContain('Messages');
     expect(feature).toContain('Members');
     expect(feature).not.toContain('/doas remove @person');
 
-    const topic = renderHelpSelection(catalog, resolveHelpQuery(catalog, 'doas members'), t);
+    const topic = renderHelpPage(catalog, resolveHelpQuery(catalog, 'doas members'), t).text;
     expect(topic).toContain('/doas remove @person [reason] [--confirm]');
     expect(topic).not.toContain('/doas send <text>');
 
-    const leaf = renderHelpSelection(catalog, resolveHelpQuery(catalog, '/doas remove'), t);
+    const leaf = renderHelpPage(catalog, resolveHelpQuery(catalog, '/doas remove'), t).text;
     expect(leaf).toContain('Usage: /doas remove @person [reason] [--confirm]');
     expect(leaf).toContain('Mention the exact person and confirm the change.');
     expect(leaf).toContain('/doas remove @person --confirm');
@@ -246,14 +244,14 @@ describe('hierarchical help catalog', () => {
     feature.topics[0]!.guide = ['Check the current member list.'];
     const selection = resolveHelpMenu(catalog, resolveHelpQuery(catalog, '--feature doas'));
     expect(selection).toMatchObject({ kind: 'leaf', leaf: { route: '/doas remove' } });
-    expect(helpNavigationPage(catalog, selection, t)).toBeUndefined();
-    const text = renderHelpSelection(catalog, selection, t);
+    expect(renderHelpPage(catalog, selection, t).navigation).toBeUndefined();
+    const text = renderHelpPage(catalog, selection, t).text;
     for (const detail of ['Manage group members.', 'Check the current member list.', 'Mention the exact person',
       '/doas remove @person --confirm', 'dangerous · confirmation required']) expect(text).toContain(detail);
   });
 
-  it('keeps a last page with just one visible entry navigable', async () => {
-    const commands = Array.from({ length: HELP_PAGE_SIZE }, (_, index) => command(`feature${index}`, '*', {
+  it('keeps a compact catalog together and paginates long descriptions at entry boundaries', async () => {
+    const commands = Array.from({ length: 12 }, (_, index) => command(`feature${index}`, '*', {
       plane: 'system',
       interaction: 'either_same_chat',
       mutation: 'none',
@@ -280,19 +278,28 @@ describe('hierarchical help catalog', () => {
       }
     });
 
+    const root = resolveHelpQuery(catalog, '');
+    const compact = renderHelpPage(catalog, root, localT);
+    expect(compact.navigation?.choices).toHaveLength(13);
+    expect(compact.navigation?.choices[9]?.query).toBe('--feature feature9');
+    expect(compact.text).toContain('*10. Feature 9*\nSummary 9\n/help feature9\n\n*11. Feature 10*');
+    expect(compact.text).not.toMatch(/--page|Page \d/);
+    expect(renderHelpPage(catalog, resolveHelpQuery(catalog, '--page 2'), localT)).toEqual(compact);
+
+    const large = { features: catalog.features.slice(0, 3).map(feature => ({
+      ...feature, summary: '🌿'.repeat(1500)
+    })) };
+    const first = renderHelpPage(large, resolveHelpMenu(large, root), localT);
+    expect(first.navigation?.choices.map(choice => choice.query)).toEqual([
+      '--feature feature0', '--feature feature1', '--page 2'
+    ]);
+    expect(first.text).toContain('/help --page 2');
     expect(parseHelpQuery('/help --page 2')).toEqual({ query: '', page: 2 });
-    const first = renderHelpSelection(catalog, resolveHelpQuery(catalog, ''), localT);
-    const secondPage = resolveHelpMenu(catalog, resolveHelpQuery(catalog, '--page=2'));
-    const second = renderHelpSelection(catalog, secondPage, localT);
-    const secondNavigation = helpNavigationPage(catalog, secondPage, localT);
-    expect(first).toContain('Feature 7');
-    expect(first).toContain('Next: /help --page 2');
-    expect(second).not.toContain('Feature 7');
-    expect(second).toContain('1. core.help.formatting.title');
-    expect(secondNavigation).toMatchObject({
+    const second = renderHelpPage(large, resolveHelpMenu(large, resolveHelpQuery(large, '--page=2')), localT);
+    expect(second.navigation).toMatchObject({
       question: expect.stringContaining('Page 2/2.'),
       choices: [
-        { label: 'core.help.formatting.title — core.help.formatting.summary', query: '--feature formatting' },
+        { label: 'Feature 2', query: '--feature feature2' },
         { label: 'Previous page (1)', query: '--page 1' }
       ]
     });
@@ -303,12 +310,12 @@ describe('hierarchical help catalog', () => {
     const feature = catalog.features.find(node => node.featureId === 'doas')!;
     const selection = resolveHelpMenu({ features: [feature] }, { kind: 'root', page: 1, exact: true });
     expect(selection.kind).toBe('topic');
-    expect(helpNavigationPage(catalog, selection, t)?.choices.map(choice => choice.query))
+    expect(renderHelpPage(catalog, selection, t).navigation?.choices.map(choice => choice.query))
       .toEqual(expect.arrayContaining(['/doas remove', '/doas send']));
 
     const guideOnly = resolveHelpMenu(catalog, resolveHelpQuery(catalog, '--topic formatting styles'));
     expect(guideOnly.kind).toBe('topic');
-    expect(helpNavigationPage(catalog, guideOnly, t)).toBeUndefined();
+    expect(renderHelpPage(catalog, guideOnly, t).navigation).toBeUndefined();
   });
 
   it('ranks natural-language matches and falls back to the root when none match', async () => {
@@ -443,17 +450,17 @@ describe('text formatting help', () => {
 
   it('teaches WhatsApp formatting to everyone who can see help, with markers shown as typed', async () => {
     const catalog = await buildHelpCatalog({ commands: [], manifests: [], t: translate, availability: availability() });
-    const root = renderHelpSelection(catalog, resolveHelpQuery(catalog, ''), translate);
-    expect(root).toContain('Text formatting — Bold, italics, lists and quotes in WhatsApp messages');
+    const root = renderHelpPage(catalog, resolveHelpQuery(catalog, ''), translate).text;
+    expect(root).toContain('Text formatting*\nBold, italics, lists and quotes in WhatsApp messages');
     expect(root).toContain('/help formatting');
 
-    const styles = renderHelpSelection(catalog, resolveHelpQuery(catalog, 'formatting styles'), translate);
+    const styles = renderHelpPage(catalog, resolveHelpQuery(catalog, 'formatting styles'), translate).text;
     expect(styles).toContain('• Bold: ```*text*``` → *text*');
     expect(styles).toContain('• Monospace: 3 backticks on each side → ```text```');
     expect(styles).not.toContain('Requirements');
     expect(styles).toContain('Examples:\n• Type ```*Saturday* at _9:00_, not ~Sunday~```');
-    expect(renderHelpSelection(catalog, resolveHelpQuery(catalog, 'formatting lists'), translate)).toContain('• Quote: ```> text```');
-    expect(renderHelpSelection(catalog, resolveHelpQuery(catalog, 'formatting shortcuts'), translate)).toContain('Ctrl+Shift+X strikethrough');
+    expect(renderHelpPage(catalog, resolveHelpQuery(catalog, 'formatting lists'), translate).text).toContain('• Quote: ```> text```');
+    expect(renderHelpPage(catalog, resolveHelpQuery(catalog, 'formatting shortcuts'), translate).text).toContain('Ctrl+Shift+X strikethrough');
     expect(resolveHelpQuery(catalog, 'formatação')).toMatchObject({ kind: 'feature', feature: { featureId: 'core.formatting' } });
   });
 

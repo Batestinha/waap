@@ -2,6 +2,7 @@ import { paginateInlineMentionMessage } from '../../platform/templates/resolvedM
 import type { TemplateMessageMentions } from '../../../packages/plugin-sdk/src/templates';
 import type { FlowPromptOptionInput, FlowPromptOption, FlowPromptFreeTextOptionInput, FlowPromptPromptInput, FlowPromptPromptResult, FlowPromptExpirationResult, FlowPromptLock, FlowPromptObservationResult } from '../../../packages/plugin-sdk/src/flow-prompts';
 export type { FlowPromptOptionInput, FlowPromptOption, FlowPromptFreeTextOptionInput, FlowPromptPromptInput, FlowPromptPromptResult, FlowPromptExpirationResult, FlowPromptLock, FlowPromptObservationResult } from '../../../packages/plugin-sdk/src/flow-prompts';
+import { formatDescribedFlowChoice } from './flowPromptText';
 import { randomUUID } from 'node:crypto';
 import { silentlyExpires } from './promptLifecyclePolicy';
 import { workflowDigest } from '../../platform/workflows/contracts';
@@ -1475,6 +1476,7 @@ function normalizeOptions(
     const rawLabel = typeof option === 'string' ? option : option.label;
     const id = rawId.trim();
     const label = rawLabel.trim();
+    const description = typeof option === 'string' ? undefined : option.description?.trim();
     if (!id || !label) {
       throw new Error('FlowPrompt options require non-empty ids and labels.');
     }
@@ -1508,6 +1510,7 @@ function normalizeOptions(
       id,
       label,
       number: index + 1,
+      ...(description ? { description } : {}),
       ...(replyAliases.length ? { replyAliases } : {}),
       ...(control ? { control } : {}),
       ...(exclusive === true ? { exclusive: true as const } : {}),
@@ -1652,6 +1655,7 @@ function readOptions(flowPrompt: Pick<FlowPrompt, 'optionsJson'>): FlowPromptOpt
     const row = option as {
       id?: unknown;
       label?: unknown;
+      description?: unknown;
       number?: unknown;
       replyAliases?: unknown;
       isFreeText?: unknown;
@@ -1670,6 +1674,7 @@ function readOptions(flowPrompt: Pick<FlowPrompt, 'optionsJson'>): FlowPromptOpt
       id: row.id,
       label: row.label,
       number,
+      ...(typeof row.description === 'string' && row.description ? { description: row.description } : {}),
       ...(replyAliases.length ? { replyAliases } : {}),
       ...(row.isFreeText === true ? { isFreeText: true } : {}),
       ...(row.control === 'back' || row.control === 'skip' || row.control === 'keep' ? { control: row.control } : {}),
@@ -1704,7 +1709,9 @@ function resolveSelectedOptionsFromRaw(
       continue;
     }
     const normalizedLabel = stripPollOptionNumber(optionName).toLowerCase();
-    const labelMatches = options.filter((option) => option.label.toLowerCase() === normalizedLabel);
+    const labelMatches = options.filter((option) =>
+      option.label.toLowerCase() === normalizedLabel || pollOptionLabel(option).toLowerCase() === normalizedLabel
+    );
     if (labelMatches.length === 1) {
       const option = labelMatches[0]!;
       selected.set(option.id, option);
@@ -2194,11 +2201,18 @@ function userLabelWithoutReference(label: string, wid: string): string {
   return label.endsWith(suffix) ? label.slice(0, -suffix.length) : label;
 }
 
+function pollOptionLabel(option: FlowPromptOption): string {
+  return option.description ? `${option.label} — ${option.description}` : option.label;
+}
+
 function renderPollOption(option: FlowPromptOption): string {
-  return `${option.number}) ${option.label}`;
+  return `${option.number}) ${pollOptionLabel(option)}`;
 }
 
 function renderNumberedEntries(options: FlowPromptOption[]): string {
+  if (options.some(option => option.description)) {
+    return options.map(option => formatDescribedFlowChoice(option.number, option)).join('\n\n');
+  }
   return options.map((option) => `*${option.number}*) ${option.label}`).join('\n');
 }
 

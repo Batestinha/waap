@@ -38,7 +38,7 @@ import {
   type HelpQuerySelection,
   type ParsedHelpQuery
 } from './helpQuery';
-import { helpNavigationPage, renderHelpSelection } from './helpRenderer';
+import { renderHelpPage } from './helpRenderer';
 import { requireStableIdentityAddress, type MessageActor } from '../../platform/identity/messageActor';
 import { IdentityAddressService } from '../../platform/identity/identityAddressService';
 import { accessPlaneAvailable, requiredPrincipalAvailable } from './helpAvailability';
@@ -338,20 +338,13 @@ export class HelpCommand {
       deterministicSelection
     );
     const selection = resolveHelpMenu(catalog, assistant?.selection ?? deterministicSelection);
-    const rendered = renderHelpSelection(catalog, selection, localizedContext.t);
-    const text = assistant?.intro
-      ? `${assistant.intro}\n\n${rendered}`
-      : rendered;
-    const navigation = helpNavigationPage(catalog, selection, localizedContext.t);
+    const { text, navigation } = renderHelpPage(catalog, selection, localizedContext.t, assistant?.intro);
     if (navigation && this.options.presentNavigation) {
-      const page = assistant?.intro
-        ? { ...navigation, question: `${assistant.intro}\n\n${navigation.question}` }
-        : navigation;
       try {
         await this.options.presentNavigation({
           message: localizedContext.message,
           actor: requiredHelpActor(localizedContext.actor),
-          page,
+          page: navigation,
           t: localizedContext.t,
           ...(visibility.privateManagedTargetId
             ? { privateManagedTargetId: visibility.privateManagedTargetId }
