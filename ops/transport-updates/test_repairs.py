@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from repairs import allowed, components, fingerprint, inspect_report, source_repair
+import run
 
 spec = importlib.util.spec_from_file_location("host_activation", Path(__file__).with_name("activate-host.py"))
 host = importlib.util.module_from_spec(spec)
@@ -48,6 +49,46 @@ class RepairTests(unittest.TestCase):
                 host.qualify_monitor(original, after)
         with self.assertRaises(RuntimeError):
             host.qualify_monitor(original, dict(report(), tested=[]))
+
+    def test_gate_waits_for_the_exact_image_and_a_fresh_offline_run(self):
+        original = report()
+        stale = dict(original, image="candidate", at=3000, offlineAt=100)
+        current = dict(stale, offlineAt=2500)
+        with patch.object(host, "compatibility_snapshot", side_effect=[original, stale, current]), patch.object(host.time, "sleep") as sleep:
+            result = host.await_monitor(original, "candidate", 2000)
+        self.assertEqual(sleep.call_count, 2)
+        self.assertEqual(result, {"checkedAt": 3000, "webBuild": original["build"], "fixtureAccounts": 1})
+
+    def test_verified_host_rollback_restores_source_and_releases_the_pending_pin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            origin, repo = root / "remote", root / "source"
+            def git(cwd, *args):
+                return subprocess.check_output(["git", *args], cwd=cwd, text=True, stderr=subprocess.DEVNULL).strip()
+            git(root, "init", "--bare", "-q", str(origin))
+            git(root, "init", "-q", str(repo))
+            git(repo, "config", "user.name", "Fixture")
+            git(repo, "config", "user.email", "fixture@invalid")
+            git(repo, "remote", "add", "origin", str(origin))
+            source = repo / "viewer"
+            source.write_text("baseline")
+            git(repo, "add", "viewer")
+            git(repo, "commit", "-qm", "baseline")
+            base = git(repo, "rev-parse", "HEAD")
+            source.write_text("candidate")
+            git(repo, "commit", "-qam", "candidate")
+            rev = git(repo, "rev-parse", "HEAD")
+            git(repo, "push", "-q", "origin", "HEAD:refs/heads/main")
+            git(repo, "update-ref", run.PIN, rev)
+            pending = root / "pending.json"
+            pending.write_text("{}")
+            with patch.object(run, "STATE", root), patch.object(run, "PENDING", pending), \
+                 patch.object(run, "promote", side_effect=subprocess.CalledProcessError(1, ["fixture"])), \
+                 patch.object(run, "remote", return_value="rolled-back"):
+                self.assertEqual(run.resume(repo, {"kind": "web-compatibility", "base": base, "revision": rev}), "rolled-back")
+            self.assertEqual(git(origin, "show", "main:viewer"), "baseline")
+            self.assertFalse(pending.exists())
+            self.assertTrue((root / ("rolled-back-" + rev + ".json")).exists())
 
     def test_same_build_repair_restores_only_an_isolated_source_change(self):
         with tempfile.TemporaryDirectory() as tmp:
