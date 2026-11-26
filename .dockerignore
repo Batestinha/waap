@@ -18,5 +18,8 @@ tests
 !tests/fixtures/whatsapp-web-compact.html
 !tests/fixtures/whatsapp-web-workspace.tsx
 !tests/fixtures/whatsapp-web-workspace-api.js
-!tests/wa/privateProbes.test.ts
+!tests/wa/**
+!tests/identityAddressTestDouble.ts
+!tests/support/**
+!tests/whatsappAdapter.test.ts
 ops/historical

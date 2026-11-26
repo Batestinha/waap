@@ -3,7 +3,7 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { PRIVATE_PROBES } from '../transport/privateProbes';
 import { applyProbeReport, buildSchema, emptyReport, HOUR, REPORT_KEY, reportSchema, TARGET_KEY, targetSchema, type AccountReport, type Report, type Target } from './report';
-import { runWebCompatibilitySuites } from './suites';
+import { offlineSuiteBudgetMs, runWebCompatibilitySuites } from './suites';
 import type { ViewportResult } from './viewport';
 import { LEASE_KEY, leaseSchema, monitorLock, TEMPORARY_RUNTIME_KEY, temporaryRuntimeSchema } from './runtime';
 
@@ -194,7 +194,7 @@ export class WhatsAppWebCompatibilityMonitor {
       if (!temporary && !changedImage && next > 0 && JSON.stringify(targets) === JSON.stringify(previous.accounts.map(account => targetSchema.parse(account)))) return { delay: Math.min(next, 5 * 60_000) };
       // Allow for two bounded host lifecycle actions and readiness on each designated account.
       const lifecycleMinutes = 42 * targets.filter(account => account.designated).length;
-      const value = { owner, until: now + (18 + 7 * targets.length + lifecycleMinutes) * 60_000 };
+      const value = { owner, until: now + offlineSuiteBudgetMs + (4 + 7 * targets.length + lifecycleMinutes) * 60_000 };
       await tx.botSetting.upsert({ where: { key: LEASE_KEY }, create: { key: LEASE_KEY, valueJson: value }, update: { valueJson: value } });
       return { previous, targets, consoleImage, pendingStop: temporary && temporaryRuntimeSchema.parse(temporary.valueJson) };
     });
