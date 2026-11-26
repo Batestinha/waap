@@ -123,4 +123,5 @@ tap its header, check the Group info controls at 390 and 240 CSS pixels, scroll
 to a detail action, and close the drawer back to the same group. Set the exact
 fixture group name under Accounts → WhatsApp Web → session information for
 each test account that should run this journey. A designated account without
-a configured group raises a setup incident.
+a configured group raises a setup incident. Keep at least one shared image
+in the fixture so each run exercises the inline gallery.

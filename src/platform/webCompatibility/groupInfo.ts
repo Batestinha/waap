@@ -20,6 +20,7 @@ export async function checkGroupInfo(page: Page, groupName: string): Promise<voi
   await page.locator('#main header [data-testid="conversation-info-header-button"]').click();
   const drawer = '[data-testid="chat-info-drawer"]';
   await page.waitForSelector(drawer + ' [data-testid="group-info-drawer-body"]', { visible: true });
+  await page.waitForSelector(drawer + ' [data-testid="media-gallery"]', { visible: true });
   for (const size of [{ width: 390, height: 740 }, { width: 240, height: 340 }]) {
     await page.setViewport(browserViewportForDisplay(size));
     await page.waitForFunction(selector => {
@@ -34,7 +35,7 @@ export async function checkGroupInfo(page: Page, groupName: string): Promise<voi
       return bounds && Math.abs(bounds.left) <= 2 && Math.abs(bounds.right - innerWidth) <= 2 &&
         Math.abs(bounds.top) <= 2 && Math.abs(bounds.bottom - innerHeight) <= 2 &&
         header && Math.abs(header.top) <= 2 && header.width >= innerWidth - 2 &&
-        !gallery?.closest('[data-wabp-part="dialog"], [data-wabp-part="dialog-host"]') && button && close &&
+        gallery && !gallery.closest('[data-wabp-part="dialog"], [data-wabp-part="dialog-host"]') && button && close &&
         close.contains(document.elementFromPoint(button.x + button.width / 2, button.y + button.height / 2)) &&
         controls.length > 0 && controls.every(el => {
           const rect = el.getBoundingClientRect();
