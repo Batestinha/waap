@@ -29,4 +29,25 @@ describe('schema field presentation', () => {
     expect(html).toContain('No fields.');
     expect(html).not.toContain('Add field');
   });
+
+  it('renders literal multiline messages in the shared editor without offering substitutions', () => {
+    const html = renderToStaticMarkup(<SchemaValueInput schema={{ type: 'string', max: 4000 }}
+      ui={{ widget: 'text', label: 'Rules', multiline: true, templateDialect: 'token-substitution-v1' }}
+      value={'Be kind.\nUse {braces} literally.'} onChange={() => {}} onCommit={() => {}} />);
+    expect(html).toContain('data-template-builder');
+    expect(html).toContain('<textarea');
+    expect(html).toContain('aria-label="Rules"');
+    expect(html).not.toContain('class="guided-token-button"');
+    expect(html).not.toContain('Template needs attention');
+  });
+
+  it('previews only declared substitutions and keeps literal braces in the sample', () => {
+    const html = renderToStaticMarkup(<SchemaValueInput schema={{ type: 'string', max: 2000 }}
+      ui={{ widget: 'text', label: 'Welcome', multiline: true, templateDialect: 'token-substitution-v1',
+        templateVariables: [{ token: 'name', label: 'Member name', sampleValue: 'Ana' }] }}
+      value="Hello {name}! Bring {kit}." onChange={() => {}} onCommit={() => {}} />);
+    expect(html).toContain('data-template-builder');
+    expect(html).toContain('Member name');
+    expect(html).toContain('Hello Ana! Bring {kit}.');
+  });
 });

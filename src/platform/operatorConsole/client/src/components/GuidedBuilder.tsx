@@ -156,6 +156,11 @@ function LegacyTokenTemplateInput(props: BuilderTokenTemplateInputProps): ReactE
     });
   };
   const conditionVariables = props.conditionVariables ?? [];
+  const substitutionOnly = props.templateDialect === 'token-substitution-v1' && conditionVariables.length === 0;
+  const samplePreview = substitutionOnly && props.variables.length > 0 && props.preview === undefined
+    ? props.value.replace(/\{([A-Za-z][A-Za-z0-9_-]*)\}/gu, (match, token: string) =>
+      props.variables.find(variable => variable.token === token)?.sampleValue ?? match)
+    : '';
   const allowedTokens = useMemo(
     () => [...new Set([...props.variables, ...conditionVariables].map((variable) => variable.token))],
     [conditionVariables, props.variables]
@@ -289,6 +294,7 @@ function LegacyTokenTemplateInput(props: BuilderTokenTemplateInputProps): ReactE
         ref={inputRef}
         disabled={props.disabled}
         maxLength={props.maxLength}
+        showCount={substitutionOnly && props.maxLength !== undefined}
         className={['guided-template-editor', props.multiline ? 'guided-template-editor-multiline' : undefined].filter(Boolean).join(' ')}
         aria-label={props.label}
         autoSize={props.multiline ? { minRows: 4, maxRows: 10 } : { minRows: 1, maxRows: 3 }}
@@ -303,7 +309,8 @@ function LegacyTokenTemplateInput(props: BuilderTokenTemplateInputProps): ReactE
           const active = templateActivation === 'always'
             || (templateActivation === 'when-used' && conditionalTemplateIsActive(event.target.value, allowedTokens))
             || (templateActivation === 'when-condition-used' && conditionalTemplateHasCondition(event.target.value));
-          if (!templateValidationIssues(event.target.value, allowedTokens, active, templateActivation).length) {
+          // Token substitutions leave all other text literal, including braces in rules and announcements.
+          if (substitutionOnly || !templateValidationIssues(event.target.value, allowedTokens, active, templateActivation).length) {
             props.onCommit?.(event.target.value);
           }
         }}
@@ -338,6 +345,10 @@ function LegacyTokenTemplateInput(props: BuilderTokenTemplateInputProps): ReactE
           </Button>
         ) : null}
       </div>
+      {samplePreview ? <div className="guided-template-preview">
+        <Typography.Text strong>Preview</Typography.Text>
+        <div className="template-preview-output" aria-live="polite">{samplePreview}</div>
+      </div> : null}
       {validationIssue ? <Alert type="error" showIcon message="Template needs attention" description={validationIssue} /> : null}
       {conditionDraft ? (
         <BuilderItemCard>
