@@ -19,9 +19,10 @@ describe('platform plugin settings workspaces', () => {
   it('declares the scoped personality panel in the bundled AI Assistant settings page', async () => {
     const modules = await new OperatorConsolePluginPageService({} as never).moduleManifests();
     const page = modules.flatMap(module => module.pages).find(row => row.path === '/bot/plugins/official.nl-assistant/settings');
-    expect(page?.rendererOptions?.settingsSections).toContainEqual({
-      id: 'personality', title: 'Personality', controlIds: ['plugin.official.nl-assistant.personality']
-    });
+    expect(page?.rendererOptions?.settingsSections).toContainEqual({ id: 'personality', title: 'Personality', controlIds: [
+      'plugin.official.nl-assistant.personality',
+      ...['tone', 'warmth', 'enthusiasm', 'emoji', 'visuals', 'headings', 'lists'].map(field => 'plugin.official.nl-assistant.replyStyle.' + field)
+    ] });
   });
 
   it('generates a sidebar workspace for a controls-only package in declared control order', () => {
