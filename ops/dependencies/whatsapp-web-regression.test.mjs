@@ -139,3 +139,23 @@ for (const field of ['_serialized', '$1']) {
     });
   }
 }
+
+for (const action of ['block', 'unblock']) {
+  test(`${action} stops before mutation when a contact has no LID mapping`, async () => {
+    const pn = { _serialized: 'fixture@c.us', isLid: () => false };
+    let mutations = 0;
+    const modules = {
+      WAWebCollections: { Contact: { find: async () => ({ id: pn }) } },
+      WAWebApiContact: { getAlternateUserWid: () => undefined },
+      WAWebBlockContactAction: {
+        blockContact: async () => { mutations++; },
+        unblockContact: async () => { mutations++; }
+      }
+    };
+    const window = { require: name => modules[name] };
+    const client = { pupPage: { evaluate: (fn, ...args) => vm.runInNewContext(`(${fn.toString()})(...args)`, { window, args }) } };
+    const model = new Contact(client, { id: pn });
+    await assert.rejects(model[action]());
+    assert.equal(mutations, 0);
+  });
+}

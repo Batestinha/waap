@@ -1,0 +1,45 @@
+diff --git a/node_modules/whatsapp-web.js/src/util/Injected/Utils.js b/node_modules/whatsapp-web.js/src/util/Injected/Utils.js
+index d3080502352b8a3c4e1b7b49720dce17601daf7d..a0f7a3f4a9070b70c6b1064a54892f0056cb6abc 100644
+--- a/node_modules/whatsapp-web.js/src/util/Injected/Utils.js
++++ b/node_modules/whatsapp-web.js/src/util/Injected/Utils.js
+@@ -110,6 +110,27 @@ exports.LoadUtils = () => {
+         },
+     );
+ 
++    // WhatsApp loads some feature modules only with their UI bundle.
++    window.WWebJS.requireLazy = async (moduleName, component) => {
++        let module = window.require(moduleName);
++        if (!module) {
++            let timer;
++            try {
++                await Promise.race([
++                    window.require('JSResourceForInteraction')(component).load(),
++                    new Promise((_, reject) => {
++                        timer = setTimeout(() => reject(new Error(`WhatsApp module ${moduleName} did not load in time`)), 10000);
++                    }),
++                ]);
++            } finally {
++                clearTimeout(timer);
++            }
++            module = window.require(moduleName);
++        }
++        if (!module) throw new Error(`WhatsApp module ${moduleName} is unavailable`);
++        return module;
++    };
++
+     window.WWebJS.forwardMessage = async (chatId, msgId) => {
+         const msg =
+             window.require('WAWebCollections').Msg.get(msgId) ||
+@@ -119,7 +140,11 @@ exports.LoadUtils = () => {
+                     .Msg.getMessagesById([msgId])
+             )?.messages?.[0];
+         const chat = await window.WWebJS.getChat(chatId, { getAsModel: false });
+-        return await window.require('WAWebChatForwardMessage').forwardMessages({
++        const { forwardMessages } = await window.WWebJS.requireLazy(
++            'WAWebChatForwardMessage',
++            'WAWebForwardMessageFlow.react',
++        );
++        return await forwardMessages({
+             chat: chat,
+             msgs: [msg],
+             multicast: true,
