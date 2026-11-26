@@ -165,6 +165,7 @@ export class CommandGuard {
     let groupId = targetScope && targetScope.source !== 'current_scope' ? undefined : resolved.groupId;
     let groupWid = resolved.groupWid;
     let managementMode = resolved.managementMode;
+    let suspendedRegistration = false;
     const handlerAuthorizesPrivateScope = context.message.context === 'private'
       && metadata.privateScopeAuthorization === 'handler';
 
@@ -196,6 +197,7 @@ export class CommandGuard {
         };
       }
 
+      suspendedRegistration = privateTarget.target.suspendedRegistration === true;
       scopeId = privateTarget.target.scopeId;
       groupId = privateTarget.target.groupId;
       groupWid = privateTarget.target.groupWid;
@@ -237,7 +239,7 @@ export class CommandGuard {
 
     const requiresCurrentManagedGroupMembership =
       metadata.requiresCurrentManagedGroupMembership ?? Boolean(metadata.pluginId && requiresManagedGroup);
-    if (requiresCurrentManagedGroupMembership && !handlerAuthorizesPrivateScope) {
+    if (requiresCurrentManagedGroupMembership && !handlerAuthorizesPrivateScope && !suspendedRegistration) {
       const currentMember = await this.access.hasCurrentManagedGroupMembershipForIdentity({
         identityId: actor.identityId,
         ...(scopeId ? { scopeId } : {}),
@@ -536,6 +538,26 @@ export class CommandGuard {
     };
   }
 
+  private async suspendedRegistrationTargets(identityId: string, pluginId: string): Promise<PrivateManagedTarget[]> {
+    const standings = await this.db.memberStanding.findMany({
+      where: { runtimeBindingId: this.runtimeBindingId, identityId, active: true, standing: 'SUSPENDED' },
+      select: { scope: { select: { id: true, name: true, groups: {
+        where: { group: { runtimeBindingId: this.runtimeBindingId, enrollmentStatus: 'ENROLLED' } },
+        orderBy: { groupId: 'asc' }, take: 1,
+        select: { group: { select: { id: true, chatId: true, managementMode: true } } }
+      } } } }
+    });
+    const targets: PrivateManagedTarget[] = [];
+    for (const { scope } of standings) {
+      const group = scope.groups[0]?.group;
+      if (!group || !await this.isPluginEnabled(pluginId, scope.id)) continue;
+      targets.push({ id: scope.id, scopeId: scope.id, displayName: scope.name, matchNames: [scope.name],
+        internalMatchIds: [scope.id], groupId: group.id, groupWid: group.chatId,
+        managementMode: group.managementMode, suspendedRegistration: true });
+    }
+    return targets;
+  }
+
   private async resolvePrivateManagedTarget(
     context: CommandContext,
     actor: CommandActorPrincipal,
@@ -546,13 +568,18 @@ export class CommandGuard {
   ): Promise<PrivateManagedTargetDecision> {
     switch (spec.mode) {
       case 'infer_group_or_community': {
-        const logicalTargets = await this.privateManagedTargets.list({
+        let logicalTargets = await this.privateManagedTargets.list({
           actorIdentityId: actor.identityId,
           pluginId,
           collapseCommunities: Boolean(spec.collapseCommunities),
           qualifyWithCommunity: Boolean(spec.qualifyWithCommunity),
           enabledFor: (candidatePluginId, scopeId) => this.isPluginEnabled(candidatePluginId, scopeId)
         });
+        if (pluginId === 'official.integration-manager' && context.command.namespace === 'register') {
+          const held = await this.suspendedRegistrationTargets(actor.identityId, pluginId);
+          const heldScopes = new Set(held.map(target => target.scopeId));
+          logicalTargets = [...logicalTargets.filter(target => !heldScopes.has(target.scopeId)), ...held];
+        }
         if (logicalTargets.length === 0) {
           return {
             kind: 'denied',

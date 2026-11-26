@@ -18,6 +18,8 @@ export interface PrivateManagedTarget {
   internalMatchIds: string[];
   /** Every available physical group behind this target; one entry unless communities collapse. */
   memberGroups?: PrivateManagedTargetGroup[] | undefined;
+  /** Only the private Integration Manager registration command uses this target. */
+  suspendedRegistration?: true;
 }
 
 export interface PrivateManagedTargetGroup {

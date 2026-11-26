@@ -21,7 +21,7 @@ import { createChatArchiveWebTokenVerifier, CHAT_ARCHIVE_WEB_AUDIENCE } from '..
 import { backfillChatArchiveScopeHistory } from '../../platform/chatArchive/chatArchiveScopeHistory';
 import { TopomareBrowserRegistrationService } from '../../platform/integrations/topomareBrowserRegistration/service';
 import { createFreshScopeMembershipReader } from '../../platform/governance/authz/freshScopeMembership';
-import { storedIntegrationScopeMemberIds } from '../../platform/governance/authz/storedIntegrationScopeMembers';
+import { storedRegistrationIdentityIds } from '../../platform/governance/authz/storedIntegrationScopeMembers';
 import { createPluginOperatorCapabilities } from '../../platform/pluginRuntime/runtime/pluginOperatorCapabilities';
 import { createPluginContactCapabilities } from '../../platform/pluginRuntime/runtime/pluginContactCapabilities';
 import { AccountPluginIdentityAccess } from '../../platform/pluginRuntime/runtime/pluginIdentityAccess';
@@ -972,7 +972,7 @@ async function main(): Promise<void> {
         eligibleScopes: async identityId => {
           const eligible = [];
           for (const scope of await registrationScopes()) {
-            const members = await storedIntegrationScopeMemberIds(prisma, scope.scopeId);
+            const members = await storedRegistrationIdentityIds(prisma, scope.scopeId);
             if (members?.includes(identityId)) eligible.push(scope);
           }
           return eligible;
@@ -3255,16 +3255,18 @@ async function main(): Promise<void> {
                 actorAddress.identityId
               ))
             ) {
+              const suspendedCommand = /^\/(?:register|chatarchive)(?:\s|$)/u.test(normalizedBody)
+                && (await memberStandings.activeStandingsForIdentities([actorAddress.identityId])).some(row => row.standing === 'suspended');
               const classification = await knownAccounts.classifyIdentity({
                 identityId: actorAddress.identityId,
                 transport
               });
-              if (!classification.known) {
+              if (!classification.known && !suspendedCommand) {
                 return;
               }
               const isHelpRequest = normalizedBody === '/help' || normalizedBody.startsWith('/help ');
               const isOwnerOnboardingRequest = normalizedBody === '/om new-owner' || normalizedBody.startsWith('/om new-owner ');
-              if (classification.type === 'bot_contact' && !isHelpRequest && !isOwnerOnboardingRequest) {
+              if (classification.type === 'bot_contact' && !isHelpRequest && !isOwnerOnboardingRequest && !suspendedCommand) {
                 return;
               }
             }

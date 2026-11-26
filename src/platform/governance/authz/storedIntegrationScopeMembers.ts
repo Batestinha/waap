@@ -3,8 +3,8 @@ import type { PrismaClient } from '@prisma/client';
 const INTEGRATION_MANAGER_PLUGIN_ID = 'official.integration-manager';
 const SCOPE_MEMBERSHIP_STATE_KEY = 'scope-memberships:v1';
 
-/** Members last published by Integration Manager. This does not ask WhatsApp. */
-export async function storedIntegrationScopeMemberIds(
+/** Identities eligible for registration. A pending return alone cannot start enrollment. */
+export async function storedRegistrationIdentityIds(
   db: PrismaClient,
   scopeId: string
 ): Promise<string[] | undefined> {
@@ -18,7 +18,7 @@ export async function storedIntegrationScopeMemberIds(
   const scope = scopes.find((item) =>
     Boolean(item) && typeof item === 'object' && (item as { scopeId?: unknown }).scopeId === scopeId);
   if (!scope || typeof scope !== 'object') return [];
-  const memberIdentityIds = (scope as { memberIdentityIds?: unknown }).memberIdentityIds;
-  if (!Array.isArray(memberIdentityIds)) return [];
-  return memberIdentityIds.filter((identityId): identityId is string => typeof identityId === 'string');
+  const ids = scope as { memberIdentityIds?: unknown; suspendedIdentityIds?: unknown };
+  return [ids.memberIdentityIds, ids.suspendedIdentityIds].flatMap(list =>
+    Array.isArray(list) ? list.filter((id): id is string => typeof id === 'string') : []);
 }
