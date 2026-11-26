@@ -100,6 +100,9 @@ export function applyReplyStyle(text: string, question: string, style: Assistant
   if (style?.emoji !== 'off' || requestsVerbatimReply(question)) return text;
   // Preserve code, quoted text, and URLs. Only authored prose loses decorative emoji.
   const protectedText = /(\x60\x60\x60[\s\S]*?(?:\x60\x60\x60|$)|\x60[^\x60\r\n]+\x60|^\s*>[^\r\n]*|https?:\/\/\S+|“[^”\r\n]+”|"[^"\r\n]+")/gmu;
-  return text.split(protectedText).map((part, index) => index % 2 ? part : Array.from(graphemes.segment(part), ({ segment }) => emoji.test(segment) ? '' : segment).join('')
-    .replace(/[ \t]+([,.!?;:])/g, '$1')).join('').trim();
+  return text.split(protectedText).map((part, index) => {
+    if (index % 2 || !emoji.test(part)) return part;
+    return Array.from(graphemes.segment(part), ({ segment }) => emoji.test(segment) ? '' : segment).join('')
+      .replace(/[ \t]+([,.!?;:])/g, '$1');
+  }).join('').trim();
 }

@@ -118,7 +118,8 @@ describe('assistant web search', () => {
   });
 
   it('splits the settings page into the same kind of sections other plugins use', () => {
-    const scopeControls = nlAssistantControls.filter((control) => control.storage.kind === 'plugin-scope-config');
+    const scopeControls = nlAssistantControls.filter((control) => control.storage.kind === 'plugin-scope-config'
+      || control.id === 'plugin.official.nl-assistant.personality');
     const page = pluginPackageModuleManifest({
       pluginId: 'official.nl-assistant',
       pluginName: 'AI Assistant',
