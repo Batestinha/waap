@@ -1,5 +1,5 @@
 diff --git a/node_modules/whatsapp-web.js/src/util/Injected/Utils.js b/node_modules/whatsapp-web.js/src/util/Injected/Utils.js
-index d3080502352b8a3c4e1b7b49720dce17601daf7d..a0f7a3f4a9070b70c6b1064a54892f0056cb6abc 100644
+index cc8f47f0963bb9f4b95e7527c5007cc5d73148ee..9109e1c1f1119d1225ef609bd43661e3168eb31a 100644
 --- a/node_modules/whatsapp-web.js/src/util/Injected/Utils.js
 +++ b/node_modules/whatsapp-web.js/src/util/Injected/Utils.js
 @@ -110,6 +110,27 @@ exports.LoadUtils = () => {
