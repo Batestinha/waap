@@ -3,6 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { assistantMessages } from '../../plugins/official/nl-assistant/messages';
 import { isSuppressedArchiveMessageId, SensitiveMessageSuppressionService } from '../chatArchive/sensitiveMessageSuppression';
+import { IdentityAddressService } from '../identity/identityAddressService';
 import { deterministicPersonalityTurn, isMove, localTerm, reflectionEvidence } from '../nlAssistant/personality';
 import { personalityEvidenceKeys, personalityStanza } from '../nlAssistant/personalityStore';
 import { parseSerializedWhatsAppMessageId, whatsAppMessageIdAliases } from '../transport/messageIds';
@@ -38,6 +39,9 @@ function excerpt(text: string): string {
 function archiveSignal(feedback: string, reply: string, reaction: boolean) {
   // Standalone group messages qualify only if they explicitly define both labels.
   const input = { feedback, reply, reaction };
+  const definition = feedback.trim().match(/^(?:(?:here|aqui)[, ]+)?["“«]([^"”»]+)["”»]\s+(?:means|is our name for|significa|quer dizer|é o nosso nome para)\s+["“«]([^"”»]+)["”»][.!]?$/iu);
+  if (definition && !reaction) return reflectionEvidence(JSON.stringify({ practice: { term: definition[1], meaning: definition[2] },
+    signal: 'correction', cue: feedback.trim().slice(0, 160) }), input);
   const result = reflectionEvidence(deterministicPersonalityTurn({ mode: 'reflect', ...input }), input);
   if (!result) return;
   if (localTerm(result.practice) || reaction) return result;
@@ -53,16 +57,11 @@ function outgoingAliases(id: string, group: string): string[] {
 
 // Resolve existing principals read-only. Ambiguous aliases, unknown senders and other bot accounts cannot supply votes.
 async function humanAuthors(tx: Prisma.TransactionClient, wids: string[]) {
-  const rows = await tx.waIdentity.findMany({
-    where: { OR: [{ wid: { in: wids } }, { aliases: { some: { wid: { in: wids } } } }] },
-    select: { id: true, wid: true, whatsAppAccount: { select: { id: true } },
-      aliases: { where: { wid: { in: wids } }, select: { wid: true } } }
-  });
-  const actors = new Map<string, string | null>();
-  for (const row of rows) for (const wid of [row.wid, ...row.aliases.map(alias => alias.wid)]) {
-    actors.set(wid, row.whatsAppAccount || (actors.has(wid) && actors.get(wid) !== row.id) ? null : row.id);
-  }
-  return actors;
+  const matches = await new IdentityAddressService().resolvePersistedStableIdentities(wids, 'whatsmeow', { db: tx, skipConflicts: true });
+  const accounts = await tx.whatsAppAccount.findMany({ where: { identityId: { in: matches.map(match => match.resolution.identityId) } },
+    select: { identityId: true } });
+  const bots = new Set(accounts.map(account => account.identityId));
+  return new Map(matches.filter(match => !bots.has(match.resolution.identityId)).map(match => [match.wid, match.resolution.identityId]));
 }
 
 async function groupVotes(tx: Prisma.TransactionClient, binding: string, scope: ConsolePersonalityState,
@@ -81,6 +80,9 @@ async function groupVotes(tx: Prisma.TransactionClient, binding: string, scope: 
     const target = row.reaction?.targetWaMsgId ?? row.reply?.targetWaMsgId;
     ids.add(row.waMsgId);
     if (target) for (const id of outgoingAliases(target, group.id)) ids.add(id);
+  }
+  for (const row of sample) {
+    if (row.fromMe && outgoingAliases(row.waMsgId, group.id).some(alias => ids.has(alias))) ids.add(row.waMsgId);
   }
   const visible = await tx.waMessageSearchDocument.findMany({
     where: { ...location, timestamp: interval, chat: { context: 'GROUP' }, redactedAt: null,

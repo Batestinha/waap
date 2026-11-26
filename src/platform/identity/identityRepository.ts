@@ -58,12 +58,12 @@ export class IdentityRepository {
     });
   }
 
-  async findAllByWids(wids: string[]): Promise<IdentityWithAliases[]> {
+  async findAllByWids(wids: string[], db: Pick<PrismaClient, 'waIdentity'> = this.db): Promise<IdentityWithAliases[]> {
     const cleanWids = unique(wids.filter(Boolean));
     if (cleanWids.length === 0) {
       return [];
     }
-    return await this.db.waIdentity.findMany({
+    return await db.waIdentity.findMany({
       where: {
         OR: [
           { wid: { in: cleanWids } },

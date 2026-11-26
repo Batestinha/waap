@@ -28,13 +28,14 @@ export function personalityEvidenceKeys(profileId: string, groupWid: string, act
   return { memberKey, sourceKey: digest(profileId, groupWid, reaction ? 'reaction' : 'reply', memberKey, stanzaId) };
 }
 function feedbackKey(token: Token): string { return 'personality:feedback:' + token.key; }
-function newerFeedback(input: PendingFeedback, existing: { occurredAt: Date; weight: number; seedBatchId: string | null } | null): boolean {
+function newerFeedback(input: Pick<PendingFeedback, 'occurredAt' | 'removed' | 'reaction' | 'feedback'>, existing: { occurredAt: Date; weight: number; seedBatchId: string | null } | null): boolean {
   if (!existing) return true;
   if (!input.reaction) return existing.seedBatchId !== null;
   const delta = input.occurredAt - existing.occurredAt.getTime();
   if (delta !== 0) return delta > 0;
   // Providers can group updates in the same second. Withdrawal wins a tie, followed by objection.
-  return existing.seedBatchId !== null || existing.weight !== 0 && (input.removed || (input.feedback === '👎' && existing.weight > 0));
+  const sameSeededReaction = existing.seedBatchId !== null && !input.removed && (input.feedback === '👎' ? existing.weight < 0 : existing.weight > 0);
+  return sameSeededReaction || existing.weight !== 0 && (input.removed || (input.feedback === '👎' && existing.weight > 0));
 }
 export function practiceSummary(value: Prisma.JsonValue): PracticeSummary[] {
   return z.array(z.object({ practice: z.string(), people: z.number(), days: z.number(), score: z.number(), span: z.number() })).parse(value);
@@ -127,7 +128,13 @@ export class AssistantPersonalityStore {
     const targetKey = personalityStanza(target, a.groupWid), eventId = personalityStanza(message.id, a.groupWid);
     if (!targetKey || !eventId) return;
     const delivered = await this.ephemeral.get<PersonalityTicket & { text: string }>(receiptKey(a, targetKey));
-    if (!delivered) return;
+    if (!delivered) {
+      // Imported replies can predate Redis receipts. A replacement can only change the same human's existing vote.
+      if (reaction && parseSerializedWhatsAppMessageId(target)?.fromMe !== false) {
+        await this.updateImportedReaction(a, actorId, targetKey, reaction.emoji, reaction.removed, reaction.senderTimestamp ?? message.timestamp);
+      }
+      return;
+    }
     const room = await this.groupProfile(a);
     if (!room || room.mode === 'PAUSED' || delivered.id !== room.id || delivered.generation !== room.generation) return;
     if (await this.db.whatsAppAccount.findUnique({ where: { identityId: actorId }, select: { id: true } })) return;
@@ -147,6 +154,25 @@ export class AssistantPersonalityStore {
     await this.ephemeral.set(feedbackKey(token), pending, exchangeTtl);
     await enqueue({ jobName: personalityReflectionJob, executionClass: 'maintenance', scopeId: a.scopeId, groupWid: a.groupWid,
       payload: token, dedupeKey: 'personality:' + token.key });
+  }
+  private async updateImportedReaction(a: PersonalityAddress, actorId: string, target: string, emoji: string, withdrawn: boolean, at: Date) {
+    const room = await this.groupProfile(a);
+    if (!room || room.mode === 'PAUSED') return;
+    const { sourceKey } = personalityEvidenceKeys(room.id, a.groupWid, actorId, true, target);
+    const where = { profileId_sourceKey: { profileId: room.id, sourceKey } };
+    const prior = await this.db.assistantScopeEvidence.findUnique({ where, select: { seededAt: true } });
+    if (!prior?.seededAt) return;
+    const removed = withdrawn || !['👍', '👎', '❤️', '❤'].includes(emoji);
+    const change = { reaction: true, occurredAt: at.getTime(), feedback: emoji, removed };
+    await this.db.$transaction(async tx => {
+      const [locked] = await tx.$queryRaw<{summary: Prisma.JsonValue}[]>`SELECT summary FROM "AssistantScopePersonality"
+        WHERE id = ${room.id} AND generation = ${room.generation} AND mode <> 'PAUSED' FOR UPDATE`;
+      if (!locked || a.botIdentityId !== this.ownIdentity() || !await tx.scopeGroup.findFirst({ where: this.link(a), select: { id: true } })) return;
+      const vote = await tx.assistantScopeEvidence.findUnique({ where });
+      if (!vote?.seededAt || !vote.practice || !newerFeedback(change, vote)) return;
+      await tx.assistantScopeEvidence.update({ where, data: { weight: removed ? 0 : emoji === '👎' ? -1 : 1, seedBatchId: null, occurredAt: at } });
+      await refreshPersonalitySummary(tx, room.id, practiceSummary(locked.summary), [vote.practice]);
+    });
   }
   async reflect(a: PersonalityAddress, payload: unknown, interpret: (input: ReflectionInput) => Promise<Signal | undefined>): Promise<void> {
     const parsed = tokenSchema.safeParse(payload);
@@ -169,8 +195,8 @@ export class AssistantPersonalityStore {
         if (!await tx.scopeGroup.findFirst({ where: this.link(a), select: { id: true } })) return;
         const previous = await tx.assistantScopeEvidence.findUnique({ where });
         if (!newerFeedback(feedback, previous)) return;
-        const vote = { memberKey: feedback.memberKey, practice: signal?.practice.toLowerCase() ?? '', weight: signal?.weight ?? 0, occurredAt: new Date(feedback.occurredAt) };
-        await tx.assistantScopeEvidence.upsert({ where, create: { ...where.profileId_sourceKey, ...vote }, update: { ...vote, seedBatchId: null, seededAt: null } });
+        const vote = { memberKey: feedback.memberKey, practice: signal?.practice.toLowerCase() ?? (previous?.seededAt ? previous.practice : ''), weight: signal?.weight ?? 0, occurredAt: new Date(feedback.occurredAt) };
+        await tx.assistantScopeEvidence.upsert({ where, create: { ...where.profileId_sourceKey, ...vote }, update: { ...vote, seedBatchId: null } });
         const affected = [...new Set([previous?.practice, vote.practice].filter((p): p is string => !!p))];
         if (affected.length) {
           // Retain the four latest days per member/practice and all votes still open to a reaction change.
@@ -189,12 +215,12 @@ export class AssistantPersonalityStore {
   }
 }
 
-export async function refreshPersonalitySummary(tx: Prisma.TransactionClient, id: string, prior: PracticeSummary[], affected: string[], spelling?: string | string[]): Promise<void> {
+export async function refreshPersonalitySummary(tx: Prisma.TransactionClient, id: string, prior: PracticeSummary[], affected?: string[], spelling?: string | string[]): Promise<void> {
   // Keep the four latest occasions per member and practice. A quiet room retains its habits while fresh contrary evidence can displace old support.
   const scores = await tx.$queryRaw<PracticeSummary[]>`
     WITH days AS (
       SELECT practice, "memberKey", "occurredAt"::date AS day, greatest(-3, least(3, sum(weight))) AS score
-      FROM "AssistantScopeEvidence" WHERE "profileId" = ${id} AND practice IN (${Prisma.join(affected)}) AND weight <> 0 GROUP BY 1,2,3
+      FROM "AssistantScopeEvidence" WHERE "profileId" = ${id} ${affected ? Prisma.sql`AND practice IN (${Prisma.join(affected)})` : Prisma.empty} AND weight <> 0 GROUP BY 1,2,3
     ), recent AS (
       SELECT *, row_number() OVER (PARTITION BY practice, "memberKey" ORDER BY day DESC) AS position FROM days
     ), members AS (
@@ -205,12 +231,12 @@ export async function refreshPersonalitySummary(tx: Prisma.TransactionClient, id
     )
     SELECT m.practice, count(*) FILTER (WHERE m.score > 0)::int AS people, sum(m.score)::int AS score, o.days, coalesce(o.span, 0) AS span
     FROM members m JOIN occasions o USING (practice) GROUP BY m.practice, o.days, o.span ORDER BY score DESC, practice LIMIT 40`;
+  const names = typeof spelling === 'string' ? [spelling] : spelling;
   for (const p of scores) {
     const old = prior.find(row => row.practice.toLowerCase() === p.practice);
-    const names = typeof spelling === 'string' ? [spelling] : spelling;
     p.practice = old?.practice ?? names?.find(name => name.toLowerCase() === p.practice) ?? p.practice;
   }
-  const merged = [...prior.filter(p => !affected.includes(p.practice.toLowerCase())), ...scores]
+  const merged = [...prior.filter(p => affected && !affected.includes(p.practice.toLowerCase())), ...scores]
     .sort((a, b) => b.score - a.score || a.practice.localeCompare(b.practice)).slice(0, 40);
   const encoded = JSON.stringify(merged);
   await tx.$executeRaw`UPDATE "AssistantScopePersonality" SET summary = ${encoded}::jsonb

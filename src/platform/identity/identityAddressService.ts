@@ -327,10 +327,11 @@ export class IdentityAddressService {
    */
   async resolvePersistedStableIdentities(
     wids: string[],
-    providerId: TransportProviderRuntimeId = this.defaultProviderId
+    providerId: TransportProviderRuntimeId = this.defaultProviderId,
+    options: { db?: Pick<PrismaClient, 'waIdentity'>; skipConflicts?: boolean } = {}
   ): Promise<PersistedStableIdentityMatch[]> {
     const requestedWids = [...new Set(wids.map((wid) => wid.trim()).filter(Boolean))];
-    const identities = await this.identities.findAllByWids(normalizedAliases(requestedWids));
+    const identities = await this.identities.findAllByWids(normalizedAliases(requestedWids), options.db);
     const identitiesByWid = new Map<string, IdentityWithAliases[]>();
     for (const identity of identities) {
       for (const wid of normalizedAliases([
@@ -354,6 +355,7 @@ export class IdentityAddressService {
       }
       const candidates = [...candidateById.values()];
       if (candidates.length > 1) {
+        if (options.skipConflicts) return [];
         throw new IdentityAddressConflictError(
           correlationWids,
           candidates.map((identity) => identity.id)

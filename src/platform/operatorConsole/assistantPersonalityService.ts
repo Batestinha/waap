@@ -96,7 +96,7 @@ async function changeImport(tx: Prisma.TransactionClient, context: ConsoleScope,
     affected = rows.map(row => row.practice);
   }
   const row = await profile();
-  await refreshPersonalitySummary(tx, row.id, practiceSummary(row.summary), [...new Set(affected.map(p => p.toLowerCase()))], affected);
+  await refreshPersonalitySummary(tx, row.id, practiceSummary(row.summary), undefined, affected);
   return { count, batchId };
 }
 
