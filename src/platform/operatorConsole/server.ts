@@ -159,6 +159,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     ...z.object({ runtimeBindingId: z.string().trim().min(1) }).parse(request.query)
   });
   server.get(personalityEndpoint, request => deps.operations.assistantPersonality.state(personalityContext(request)));
+  server.post(personalityEndpoint, request => deps.operations.assistantPersonality.preview(personalityContext(request), request.body));
   server.patch(personalityEndpoint, request => deps.operations.assistantPersonality.update(personalityContext(request),
     request.body, requireAuthenticatedPrincipal(authenticatedPrincipals, request).topomareUserId));
 

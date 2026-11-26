@@ -161,9 +161,10 @@ export class SensitiveMessageSuppressionService {
     return false;
   }
 
-  async suppressedProviderIds(): Promise<Set<string>> {
+  async suppressedProviderIds(messageIds?: string[]): Promise<Set<string>> {
     const rows = await this.db.sensitiveMessageSuppression.findMany({
-      where: { runtimeBindingId: this.runtimeBindingId }, select: { providerMessageId: true }
+      where: { runtimeBindingId: this.runtimeBindingId,
+        ...(messageIds ? { providerMessageId: { in: [...new Set(messageIds.map(providerId))] } } : {}) }, select: { providerMessageId: true }
     });
     return new Set(rows.map(row => row.providerMessageId));
   }

@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Alert, Button, Card, List, Popconfirm, Select, Space, Tag, Typography } from 'antd';
-import { RefreshCw, Trash2 } from 'lucide-react';
+import { RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
 import type { ConsolePersonalityState } from '../../../types';
 import { api, errorMessage, withQueryParams } from '../api/client';
 import type { OperatorControlBuilderProps } from './operatorControlBuilderRegistry';
+
+import { PersonalityHistoryControls } from './PersonalityHistoryControls';
 
 export function AssistantPersonalityPanel({ control, context }: OperatorControlBuilderProps) {
   const template = control.descriptor.ui.builderEndpoints?.state;
@@ -15,6 +17,7 @@ export function AssistantPersonalityPanel({ control, context }: OperatorControlB
 
 function ScopePersonality({ endpoint, title, modes }: { endpoint: string; title: string; modes: { value: string; label: string }[] }) {
   const [state, setState] = useState<ConsolePersonalityState>();
+  const [historyVersion, setHistoryVersion] = useState(0);
   const [refresh, setRefresh] = useState(0);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -35,19 +38,26 @@ function ScopePersonality({ endpoint, title, modes }: { endpoint: string; title:
     return () => controller.abort();
   }, [endpoint, refresh]);
 
-  async function change(mode: string) {
-    if (!state?.bot.identityId || loading || saving || error) return;
+  async function change(mode: string, extra: Record<string, unknown> = {}) {
+    if (!state?.bot.identityId || loading || saving || error) return false;
     setSaving(true);
     setNotice('');
     try {
       const updated = await api<ConsolePersonalityState>(endpoint, { method: 'PATCH', bodyJson: {
         scopeId: state.scope.id, botIdentityId: state.bot.identityId, expected: state.expected, mode,
-        ...(mode === 'FORGET' ? { confirm: true } : {})
+        ...extra
       } });
       setState(updated);
-      setNotice(mode === 'FORGET' ? `Learning cleared for ${updated.scope.name}.` : `Learning mode saved for ${updated.scope.name}.`);
+      if (mode !== 'IMPORT') setHistoryVersion(value => value + 1);
+      const notices: Record<string, string> = {
+        FORGET: 'Learning cleared and turned off', START_FRESH: 'Started learning with an empty history',
+        IMPORT: 'Historical evidence imported', UNDO_IMPORT: 'History import undone'
+      };
+      setNotice(`${notices[mode] ?? 'Learning mode saved'} for ${updated.scope.name}.`);
+      return true;
     } catch (reason) {
       setError(errorMessage(reason));
+      return false;
     } finally {
       setSaving(false);
     }
@@ -74,12 +84,22 @@ function ScopePersonality({ endpoint, title, modes }: { endpoint: string; title:
                 <Tag>{practice.established ? 'Established' : 'Candidate'}</Tag></Space>
               <Typography.Text type="secondary">{practice.people} supporting members · {practice.days} supporting days · score {practice.score}</Typography.Text>
             </Space></List.Item>} /> : <Typography.Text type="secondary">No learned habits yet.</Typography.Text>}
+          <PersonalityHistoryControls key={`${refresh}:${historyVersion}`}
+            state={state} endpoint={endpoint} disabled={loading || saving || Boolean(error)} change={change} />
+          <Space wrap>
+          <Popconfirm title={`Start fresh in ${state.scope.name}?`}
+            description="Clear this scope’s learned habits and history imports, then start learning from new group feedback. Your reply style settings are kept."
+            okText="Start fresh" okButtonProps={{ danger: true }} disabled={saving || loading || Boolean(error)}
+            onConfirm={() => change('START_FRESH', { confirm: true })}>
+            <Button icon={<RotateCcw size={14} />} disabled={saving || loading || Boolean(error)}>Start fresh</Button>
+          </Popconfirm>
           <Popconfirm title={`Forget learning in ${state.scope.name}?`}
-            description="This permanently removes the learned habits and evidence for this bot across the selected scope."
+            description="This clears all learned habits and evidence in the scope and turns learning off."
             okText="Forget learning" okButtonProps={{ danger: true }} disabled={!state.expected || saving || loading || Boolean(error)}
-            onConfirm={() => change('FORGET')}>
+            onConfirm={() => change('FORGET', { confirm: true })}>
             <Button danger icon={<Trash2 size={14} />} disabled={!state.expected || saving || loading || Boolean(error)}>Forget learning</Button>
           </Popconfirm>
+          </Space>
         </>)}
     </Space>
   </Card>;

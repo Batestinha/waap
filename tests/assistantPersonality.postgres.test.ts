@@ -208,4 +208,136 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     await first.store.reflect(origin.a, last.jobs[0], async () => { throw new Error('withdrawn work was replayed'); });
     expect((await first.store.groupProfile(origin.a))?.summary).toEqual([]);
   });
+
+  it('previews only eligible scoped evidence, imports selected votes once, and can undo or start fresh', async () => {
+    const owner = await identity();
+    const { a, group } = await owner.group('seed-home'), sibling = await owner.group('seed-neighbor', a.scopeId);
+    const other = await owner.group('seed-other'), peer = await identity();
+    const ctx = { runtimeBindingId: owner.runtimeBindingId, scopeId: a.scopeId };
+    const bot = { botIdentityId: a.botIdentityId, scopeId: a.scopeId };
+    const service = new AssistantPersonalityService(db);
+    const actor = randomUUID();
+    const one = await owner.member(group, a.scopeId), two = await owner.member(sibling.group, a.scopeId);
+    const wid = async (id: string) => (await db.waIdentity.findUniqueOrThrow({ where: { id }, select: { wid: true } })).wid;
+    const first = await wid(one.identityId), second = await wid(two.identityId);
+    const date = (daysAgo: number) => new Date(Date.now() - daysAgo * 86400000);
+    const filter = { groupIds: [a.groupWid, sibling.a.groupWid], from: date(70).toISOString().slice(0,10), through: date(1).toISOString().slice(0,10) };
+    await db.waIdentityAlias.create({ data: { identityId: one.identityId, wid: 'member-one@lid' } });
+    const message = async (chat: string, id: string, who: string, text: string, ago = 40, fromMe = false, target?: string) => {
+      await db.waChat.upsert({ where: { runtimeBindingId_chatId: { runtimeBindingId: ctx.runtimeBindingId, chatId: chat } },
+        create: { runtimeBindingId: ctx.runtimeBindingId, chatId: chat, context: chat.endsWith('@g.us') ? 'GROUP' : 'PRIVATE' }, update: {} });
+      const data = { runtimeBindingId: ctx.runtimeBindingId, chatId: chat, timestamp: date(ago), messageType: 'chat', fromMe, authorWid: who };
+      return db.waMessage.create({ data: { ...data, waMsgId: id, ...(target ? { reply: { create: { targetWaMsgId: target } } } : {}),
+        searchDocument: { create: { ...data, bodyText: text, searchText: text, bodyLength: text.length } } } });
+    };
+    const term = 'We call "regular walk" "Dawn Loop".';
+    await message(a.groupWid, 'term1', 'member-one@lid', term);
+    await message(sibling.a.groupWid, 'term2', second, 'Aqui, «Dawn Loop» significa «regular walk».', 39);
+    await message(a.groupWid, 'owned', 'bot@c.us', 'For example, use the hall.', 42, true);
+    await message(a.groupWid, 'unverified', first, 'Please give us an example.', 38, false, 'owned');
+    await message(a.groupWid, 'verified', 'bot@c.us', 'For example, try the hall.', 44, true);
+    await db.assistantThread.create({ data: { runtimeBindingId: ctx.runtimeBindingId, scopeId: a.scopeId, chatSurface: 'group',
+      starterInvocation: 'mention', expiresAt: date(-1), messages: { create: { runtimeBindingId: ctx.runtimeBindingId, scopeId: a.scopeId,
+        chatId: a.groupWid, role: 'assistant', providerMessageId: 'verified', fromMe: true, source: 'plugin_action_send',
+        messageType: 'chat', expiresAt: date(-1), messageTimestamp: date(44) } } } });
+    const reaction = async (target: string, removed = false) => {
+      const id = randomUUID();
+      return db.waMessage.create({ data: { runtimeBindingId: ctx.runtimeBindingId, waMsgId: id, chatId: a.groupWid, authorWid: first,
+        timestamp: date(38), messageType: 'reaction', archiveDisposition: 'semantic_system',
+        reaction: { create: { runtimeBindingId: ctx.runtimeBindingId, reactorWid: first, emoji: '👍', removed, targetWaMsgId: target, reactedAt: date(38) } } } });
+    };
+    await reaction('verified');
+    await reaction('owned');
+    const hidden = await message(a.groupWid, 'redacted', first, term);
+    await db.waMessageSearchDocument.update({ where: { waMessageId: hidden.id }, data: { redactedAt: new Date() } });
+    const expired = await message(a.groupWid, 'expired', first, term);
+    await db.waMessageSearchDocument.update({ where: { waMessageId: expired.id }, data: { expiresAt: date(1) } });
+    const edited = await message(a.groupWid, 'edited', first, term);
+    await db.waObjectStateEvent.create({ data: { runtimeBindingId: ctx.runtimeBindingId, sourceWaMsgId: 'edit', targetWaMessageId: edited.id,
+      targetWaMsgId: 'edited', eventKind: 'MESSAGE_EDIT', payloadJson: {}, occurredAt: date(2) } });
+    await message(a.groupWid, 'sensitive', first, term);
+    await db.sensitiveMessageSuppression.create({ data: { runtimeBindingId: ctx.runtimeBindingId, providerMessageId: 'sensitive', purpose: 'test' } });
+    await message(a.groupWid, 'otherbot', await wid(peer.bot), term);
+    await message(a.groupWid, 'old', first, term, 130);
+    await message(a.groupWid, 'ordinary', first, 'Here is an example of a regular walk.');
+    await message(other.a.groupWid, 'elsewhere', first, term);
+    await message('member@c.us', 'pm', first, term);
+    const request = { ...bot, expected: null, filter };
+    const preview = await service.preview(ctx, request);
+    expect(preview.examples.map(e => e.kind).sort()).toEqual(['reaction','term','term','unverified']);
+    expect(preview.examples.every(e => !e.alreadyCounted)).toBe(true);
+    expect((await service.state(ctx)).mode).toBe('OFF');
+    for (const groupIds of [['member@c.us'], [other.a.groupWid]]) {
+      await expect(service.preview(ctx, { ...request, filter: { ...filter, groupIds } })).rejects.toMatchObject({ statusCode: 409 });
+    }
+    const select = (kind: string) => preview.examples.filter(e => e.kind === kind).map(e => e.id);
+    const apply = { ...request, mode: 'IMPORT', confirm: true, selected: [...select('term'), ...select('reaction')] };
+    await expect(service.update(ctx, { ...apply, selected: ['a'.repeat(64)] }, actor)).rejects.toMatchObject({ statusCode: 409 });
+    const seeded = await service.update(ctx, apply, actor);
+    expect(seeded).toMatchObject({ mode: 'REVIEW', imports: [{ count: 3 }] });
+    expect(seeded.practices).toContainEqual(expect.objectContaining({ label: '“Dawn Loop” for “regular walk”', established: true, people: 2, days: 2 }));
+    const current = { ...request, expected: seeded.expected };
+    expect((await service.preview(ctx, current)).examples.filter(e => e.alreadyCounted)).toHaveLength(3);
+    expect((await service.update(ctx, { ...apply, expected: seeded.expected }, actor)).imports).toEqual(seeded.imports);
+    const active = await service.update(ctx, { ...bot, expected: seeded.expected, mode: 'ACTIVE' }, actor);
+    expect((await reply(owner.store, sibling.a, 'A regular walk today.', two.identityId)).text).toContain('Dawn Loop');
+    const room = (await owner.store.groupProfile(a))!;
+    const event = { id: 'withdrawal', chatId: a.groupWid, body: '', authorWid: first, senderWid: first,
+      fromMe: false, timestamp: new Date(), context: 'group' as const, hasMedia: false, type: 'reaction', links: [], mentions: [],
+      reaction: { targetMessageId: 'verified', emoji: '👎', removed: false } };
+    const unexpectedJob = async () => { throw new Error('Historical reaction changes are resolved locally'); };
+    await owner.store.observe(a, one.identityId, { ...event, reaction: { ...event.reaction, emoji: '', removed: true } }, unexpectedJob);
+    await owner.store.observe(a, one.identityId, { ...event, timestamp: new Date(event.timestamp.getTime() + 1000) }, unexpectedJob);
+    const undo = { ...bot, expected: active.expected, mode: 'UNDO_IMPORT', batchId: seeded.imports[0]!.id, confirm: true };
+    const undone = await service.update(ctx, undo, actor);
+    expect(undone.imports).toEqual([]);
+    expect(undone.practices).toEqual([expect.objectContaining({ score: -1 })]);
+    expect((await db.assistantScopeEvidence.findMany({ where: { profileId: room.id } }))).toHaveLength(1);
+    const recheck = { ...current, expected: active.expected };
+    const reviewed = await service.preview(ctx, recheck);
+    const unverified = reviewed.examples.find(e => e.kind === 'unverified')!;
+    await db.waMessageSearchDocument.update({ where: { waMessageId: (await db.waMessage.findUniqueOrThrow({
+      where: { runtimeBindingId_waMsgId: { runtimeBindingId: ctx.runtimeBindingId, waMsgId: 'owned' } } })).id }, data: { redactedAt: new Date() } });
+    await expect(service.update(ctx, { ...recheck, mode: 'IMPORT', selected: [unverified.id], confirm: true }, actor)).rejects.toMatchObject({ statusCode: 409 });
+    await db.pluginInstance.create({ data: { pluginId: 'official.nl-assistant', scopeId: a.scopeId, enabled: true, configJson: { replyStyle: { tone: 'professional' } } } });
+    await expect(service.update(ctx, { ...bot, expected: active.expected, mode: 'START_FRESH' }, actor)).rejects.toThrow();
+    const reset = await service.update(ctx, { ...bot, expected: active.expected, mode: 'START_FRESH', confirm: true }, actor);
+    expect(reset).toMatchObject({ mode: 'ACTIVE', practices: [], imports: [] });
+    expect(reset.expected!.id).not.toBe(room.id);
+    expect(await owner.store.replyStyle(a.scopeId, owner.bot, { groupWid: a.groupWid })).toEqual({ tone: 'professional' });
+    await expect(service.update(ctx, { ...apply, expected: active.expected }, actor)).rejects.toMatchObject({ statusCode: 409 });
+    const audit = JSON.stringify(await db.auditLog.findMany({ where: { scopeId: a.scopeId } }));
+    expect(audit).not.toContain('Dawn Loop');
+    expect(audit).not.toContain(first);
+  });
+
+  it('continues through a busy day with tied timestamps without dropping or repeating evidence', async () => {
+    const owner = await identity(), { a, group } = await owner.group('archive-pages');
+    const member = await owner.member(group, a.scopeId);
+    const who = await db.waIdentity.findUniqueOrThrow({ where: { id: member.identityId } });
+    const timestamp = new Date(Date.now() - 5 * 86400000), date = timestamp.toISOString().slice(0,10);
+    const context = { scopeId: a.scopeId, runtimeBindingId: owner.runtimeBindingId };
+    const location = { runtimeBindingId: owner.runtimeBindingId, chatId: a.groupWid };
+    await db.waChat.create({ data: { ...location, context: 'GROUP' } });
+    const rows = Array.from({ length: 605 }, (_, i) => ({ ...location, id: owner.bot + '-' + String(i).padStart(4,'0'),
+      waMsgId: 'same-day-' + i, messageType: 'chat', timestamp, authorWid: who.wid }));
+    await db.waMessage.createMany({ data: rows });
+    await db.waMessageSearchDocument.createMany({ data: [rows[0]!, rows[604]!].map(r => ({
+      ...location, waMessageId: r.id, timestamp, authorWid: who.wid, messageType: 'chat',
+      bodyText: '“Volta” significa “passeio curto”.', searchText: '', bodyLength: 33
+    })) });
+    const service = new AssistantPersonalityService(db);
+    const request = { scopeId: a.scopeId, botIdentityId: a.botIdentityId, expected: null,
+      filter: { from: date, through: date, groupIds: [a.groupWid] } };
+    const first = await service.preview(context, request);
+    expect(first).toMatchObject({ scanned: 600 });
+    expect(first.examples).toHaveLength(1);
+    expect(first.next).toHaveLength(1);
+    const older = { ...request, filter: { ...request.filter, cursor: first.next } };
+    const second = await service.preview(context, older);
+    expect(second).toMatchObject({ scanned: 5, next: [] });
+    expect(second.examples).toHaveLength(1);
+    expect(second.examples[0]!.id).not.toBe(first.examples[0]!.id);
+    expect((await service.update(context, { ...older, mode: 'IMPORT', confirm: true, selected: [second.examples[0]!.id] }, randomUUID())).imports[0]?.count).toBe(1);
+  });
 });

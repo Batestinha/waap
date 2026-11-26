@@ -255,10 +255,11 @@ describe('operator-console central authorization boundary', () => {
   it('requires an operator session and CSRF token to change scope personality', async () => {
     const config = testConfig();
     const state = vi.fn(async () => ({ groups: [] }));
+    const preview = vi.fn(async () => ({ examples: [] }));
     const update = vi.fn(async () => ({ mode: 'REVIEW' }));
     const server = createOperatorConsoleServer({
       config, auth: new OperatorConsoleAuth(config, async () => projectionResponse(canonicalOrigin)),
-      accountRuntimes: {} as never, operations: { assistantPersonality: { state, update } } as never,
+      accountRuntimes: {} as never, operations: { assistantPersonality: { state, update, preview } } as never,
       registry: { registerRoutes: vi.fn() } as never
     });
     const url = '/api/v1/plugins/official.nl-assistant/scope-1/personality?runtimeBindingId=runtime-1';
@@ -270,6 +271,9 @@ describe('operator-console central authorization boundary', () => {
       expect((await server.inject({ url, headers })).statusCode).toBe(200);
       expect((await server.inject({ method: 'PATCH', url, headers: withoutCsrf, payload })).statusCode).toBe(403);
       expect((await server.inject({ method: 'PATCH', url, headers, payload })).statusCode).toBe(200);
+      expect((await server.inject({ method: 'POST', url, headers: withoutCsrf, payload })).statusCode).toBe(403);
+      expect((await server.inject({ method: 'POST', url, headers, payload })).statusCode).toBe(200);
+      expect(preview).toHaveBeenCalledWith({ runtimeBindingId: 'runtime-1', scopeId: 'scope-1' }, payload);
       expect(update).toHaveBeenCalledOnce();
       expect(update).toHaveBeenCalledWith({ runtimeBindingId: 'runtime-1', scopeId: 'scope-1' }, payload, ownerUserId);
     } finally { await server.close(); }

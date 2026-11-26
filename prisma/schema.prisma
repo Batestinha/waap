@@ -1004,6 +1004,8 @@ model AssistantScopeEvidence {
   practice   String
   weight     Int
   occurredAt DateTime
+  seedBatchId String?
+  seededAt    DateTime?
   profile    AssistantScopePersonality @relation(fields: [profileId], references: [id], onDelete: Cascade)
 
   @@id([profileId, sourceKey])
