@@ -1274,12 +1274,14 @@ describe('operator console container runtime catalog', () => {
     const actions: string[] = [];
     let running = false;
     let failStop = false;
+    let failStart = false;
     const broker: LifecycleBroker = { async request(action, runtimeBindingId) {
       expect(binding.desiredRunning).toBe(false);
       expect(db.compatibilitySettings.has(TEMPORARY_RUNTIME_KEY)).toBe(true);
       actions.push(action);
       if (action === 'stop' && failStop) throw new Error('stop interrupted');
       running = action === 'start';
+      if (running && failStart) throw new Error('start response lost');
       return { schemaVersion: 'topomare.wabp.lifecycle-result.v1', action, runtimeBindingId,
         requestId: 'test', status: 'succeeded', exitCode: 0, output: '' };
     } };
@@ -1308,12 +1310,21 @@ describe('operator console container runtime catalog', () => {
       await service.restoreCompatibilityRuntime('session-a', 'check');
       expect(actions).toEqual(['start', 'stop', 'stop']);
       running = false;
+      failStart = true;
+      await expect(service.prepareCompatibilityRuntime('session-a', 'check', controller.signal)).rejects.toThrow('start response lost');
+      await replacement.restoreCompatibilityRuntime('session-a', 'check');
+      expect(running).toBe(false);
+      failStart = false;
+      await service.prepareCompatibilityRuntime('session-a', 'check', controller.signal);
+      await service.stopBot(binding.envFile);
+      await replacement.restoreCompatibilityRuntime('session-a', 'check');
+      expect(actions.slice(-2)).toEqual(['start', 'stop']);
       await service.prepareCompatibilityRuntime('session-a', 'check', controller.signal);
       await service.startBot(binding.envFile);
       await service.restoreCompatibilityRuntime('session-a', 'check');
       expect(binding.desiredRunning).toBe(true);
       expect(running).toBe(true);
-      expect(actions).toEqual(['start', 'stop', 'stop', 'start']);
+      expect(actions).toEqual(['start', 'stop', 'stop', 'start', 'stop', 'start', 'stop', 'start']);
     } finally { ready.mockRestore(); }
   });
 
