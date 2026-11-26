@@ -3,7 +3,7 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { PRIVATE_PROBES } from '../transport/privateProbes';
 import { applyProbeReport, buildSchema, emptyReport, HOUR, REPORT_KEY, reportSchema, TARGET_KEY, targetSchema, type AccountReport, type Report, type Target } from './report';
-import { runWebCompatibilitySuites } from './suites';
+import { offlineSuiteBudgetMs, runWebCompatibilitySuites } from './suites';
 import type { ViewportResult } from './viewport';
 import { LEASE_KEY, leaseSchema, monitorLock, TEMPORARY_RUNTIME_KEY, temporaryRuntimeSchema } from './runtime';
 
@@ -16,7 +16,7 @@ interface Checks {
   restoreRuntime(sessionId: string): Promise<void>;
   published(): Promise<string>;
   probes(sessionId: string): Promise<unknown>;
-  viewport(sessionId: string, signal: AbortSignal, checkIdleProbes: boolean): Promise<ViewportResult>;
+  viewport(sessionId: string, signal: AbortSignal, checkIdleProbes: boolean, groupName?: string): Promise<ViewportResult>;
   suites(signal: AbortSignal): Promise<string[]>;
 }
 
@@ -37,7 +37,7 @@ async function checkAccount(account: AccountReport, checks: Checks, signal: Abor
   }
   signal.throwIfAborted();
   try {
-    const layout = await checks.viewport(account.sessionId, signal, idleProvider);
+    const layout = await checks.viewport(account.sessionId, signal, idleProvider, account.groupName);
     if (idleProvider && layout.probeReport) recordProbes(layout.probeReport, 'viewer');
     if (layout.build) { account.viewportBuild = layout.build; observed.add(layout.build); }
     if (layout.status === 'passed' || layout.status === 'failed') {
@@ -83,10 +83,15 @@ export async function checkWebCompatibility(
     const account = previousAccounts.get(target.sessionId) ?? {
       ...target, expectedProbes: [], viewportBuild: null, probesBuild: null, checkedAt: 0, issues: {}
     };
+    const changedFixture = account.groupName !== target.groupName || account.designated !== target.designated;
     account.label = target.label;
+    if (target.groupName) account.groupName = target.groupName;
+    else delete account.groupName;
     if (target.designated) account.designated = true;
     else delete account.designated;
-    if (checkAllAccounts || !account.checkedAt || now - account.checkedAt >= DAY) {
+    if (target.designated && !target.groupName) account.issues.groupTarget = 'Choose a fixture group in the test account’s WhatsApp Web session information.';
+    else delete account.issues.groupTarget;
+    if (checkAllAccounts || changedFixture || !account.checkedAt || now - account.checkedAt >= DAY) {
       try {
         if (target.designated) {
           try {
@@ -124,13 +129,16 @@ export async function checkWebCompatibility(
       if (account.viewportBuild) observed.add(account.viewportBuild);
     }
   }
-  if (observed.size && (retrySuites || [...observed].some(build => !report.testedBuilds.includes(build)))) {
+  const dailySuitesDue = now - report.suitesCheckedAt >= DAY;
+  if (changedImage || dailySuitesDue || retrySuites || [...observed].some(build => !report.testedBuilds.includes(build))) {
     try {
       const failures = await checks.suites(signal);
       signal.throwIfAborted();
+      report.suitesCheckedAt = Date.now();
       delete report.issues.runner;
       for (const key of previousFailures) delete report.issues[key];
-      for (const name of failures) report.issues['suite:' + name] = 'Observed Web builds ' + [...observed].join(', ') + ' · ' + name;
+      for (const name of failures) report.issues['suite:' + name] = 'Offline regression failed · ' + name +
+        (observed.size ? ' · Web builds ' + [...observed].join(', ') : '');
       if (!failures.length) report.testedBuilds = [...new Set([...report.testedBuilds, ...observed])].slice(-32);
     } catch {
       signal.throwIfAborted();
@@ -189,7 +197,7 @@ export class WhatsAppWebCompatibilityMonitor {
       if (!temporary && !changedImage && next > 0 && JSON.stringify(targets) === JSON.stringify(previous.accounts.map(account => targetSchema.parse(account)))) return { delay: Math.min(next, 5 * 60_000) };
       // Allow for two bounded host lifecycle actions and readiness on each designated account.
       const lifecycleMinutes = 42 * targets.filter(account => account.designated).length;
-      const value = { owner, until: now + (18 + 7 * targets.length + lifecycleMinutes) * 60_000 };
+      const value = { owner, until: now + offlineSuiteBudgetMs + (4 + 7 * targets.length + lifecycleMinutes) * 60_000 };
       await tx.botSetting.upsert({ where: { key: LEASE_KEY }, create: { key: LEASE_KEY, valueJson: value }, update: { valueJson: value } });
       return { previous, targets, consoleImage, pendingStop: temporary && temporaryRuntimeSchema.parse(temporary.valueJson) };
     });

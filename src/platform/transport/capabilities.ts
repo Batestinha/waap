@@ -195,7 +195,6 @@ export const WEB_FEATURE_TRANSPORT_METHOD_NAMES = [
   'setCommunityGroupCreateEveryoneAllowed',
   'setAccountDisplayName',
   'setGroupPicture',
-  'deleteChat',
   'sendScheduledEvent'
 ] as const satisfies readonly TransportMethodName[];
 
@@ -244,7 +243,6 @@ export const BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES = [
   'linkCommunityGroup',
   'unlinkCommunityGroup',
   'leaveGroup',
-  'deleteChat',
   'sendScheduledEvent'
 ] as const satisfies readonly TransportMethodName[];
 

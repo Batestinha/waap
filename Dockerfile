@@ -24,6 +24,9 @@ RUN go test ./... \
     -o /out/wabp-whatsmeow-daemon ./cmd/wabp-whatsmeow-daemon \
   && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w -buildid=' \
     -o /out/wabp-lifecycle-broker ./cmd/wabp-lifecycle-broker
+RUN mkdir -p /out/compatibility \
+  && CGO_ENABLED=0 go test -c -trimpath -ldflags='-s -w' -o /out/compatibility/daemon.test ./internal/daemon \
+  && (cd internal/third_party/whatsmeow && CGO_ENABLED=0 go test -c -trimpath -ldflags='-s -w' -o /out/compatibility/vendor.test .)
 
 # docker:29.7.2-cli (Docker CLI 29.7.2, Compose 5.4.0), reviewed 2026-08-20.
 FROM docker.io/library/docker@sha256:000bb62ff495f986c9f5578eb67cc2cb98b91138eda81d7762d5371eb8a497fe AS docker-cli
@@ -100,11 +103,18 @@ COPY docs ./docs
 COPY language-packs ./language-packs
 COPY scripts ./scripts
 COPY tests/fixtures/whatsapp-web-compact.html tests/fixtures/whatsapp-web-workspace.tsx tests/fixtures/whatsapp-web-workspace-api.js ./tests/fixtures/
-COPY tests/wa/privateProbes.test.ts ./tests/wa/privateProbes.test.ts
+COPY tests/wa ./tests/wa
+COPY tests/identityAddressTestDouble.ts tests/whatsappAdapter.test.ts ./tests/
+COPY tests/whatsappWeb*.test.ts tests/operatorConsoleWhatsAppWebSessionService.test.ts tests/whatsappClientFactory.test.ts \
+     tests/pollVote*.test.ts tests/messageLedger.test.ts tests/stickerPackConformance.test.ts \
+     tests/transportFileLoader.test.ts tests/transportRawErrorLog.test.ts ./tests/
+COPY tests/support ./tests/support
+COPY tests/fixtures/normalized-message-payloads.json ./tests/fixtures/
 COPY src ./src
 COPY --chmod=0644 src/platform/integrations/piwigoGalleryCallback/contracts/upload-only-boundary.v1.json ./src/platform/integrations/piwigoGalleryCallback/contracts/upload-only-boundary.v1.json
 COPY --from=whatsmeow-daemon /out/wabp-whatsmeow-daemon /usr/local/bin/wabp-whatsmeow-daemon
 COPY --from=whatsmeow-daemon /out/wabp-lifecycle-broker /usr/local/bin/wabp-lifecycle-broker
+COPY --from=whatsmeow-daemon /out/compatibility/ /usr/local/lib/wabp-compatibility/
 
 RUN npm run prisma:generate \
   && npm run contracts:verify \

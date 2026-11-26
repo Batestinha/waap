@@ -43,6 +43,11 @@ html[data-wabp-compact="ready"] [data-wabp-part="panes"] {
   html[data-wabp-compact="ready"] [data-wabp-part="main"] { z-index: 4 !important; }
   html[data-wabp-compact="ready"] [data-wabp-part="drawer"] { z-index: 6 !important; }
   html[data-wabp-compact="ready"] [data-wabp-part="drawer"][data-wabp-drawer-top] { z-index: 7 !important; }
+  /* Group info centers native fixed-width quick actions in a padded card.
+     Wrap the row when its buttons no longer fit inside the viewer. */
+  html[data-wabp-compact="ready"] [data-testid="group-info-top-card-subtitle"] ~ div > [dir]:has(button) {
+    flex-wrap: wrap !important;
+  }
   /* WhatsApp keeps empty animated columns above the chat panes. Their borders
      otherwise draw vertical lines across the single-pane view. */
   html[data-wabp-compact="ready"] [data-wabp-part="empty"] {
@@ -199,12 +204,15 @@ export const WHATSAPP_WEB_COMPACT_SOURCE = String.raw`
       // wrappers, background layers, portals, or dialogs into opaque sheets.
       for (const node of panes.children) {
         if (keep.has(node)) continue;
-        if (node.querySelector('header') && !node.querySelector('[role="dialog"]')) {
+        // Groups with shared media have an inline role=dialog gallery below
+        // this header. It belongs to the drawer's scrolling body.
+        const infoHeader = node.querySelector('[data-testid="chat-info-drawer"] > header');
+        if (infoHeader || (node.querySelector('header') && !node.querySelector('[role="dialog"]'))) {
           tag(node, 'drawer'); keep.add(node);
           // Navigation drawers have their own desktop columns and animation
           // wrappers inside this pane. Expand the path to each native header,
           // preserving the content's own scrolling and header/body flex layout.
-          for (const header of node.querySelectorAll('header')) {
+          for (const header of infoHeader ? [infoHeader] : node.querySelectorAll('header')) {
             for (let frame = header.parentElement; frame && frame !== node; frame = frame.parentElement) {
               tag(frame, 'drawer-frame'); keep.add(frame);
             }

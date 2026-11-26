@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Alert, Button, Popover, Switch } from 'antd';
+import { Alert, Button, Input, Popover, Switch } from 'antd';
 import { Info, RefreshCw, Square } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
@@ -83,26 +83,35 @@ export function WhatsAppWebPanel(props: { whatsAppSessionId: string; label: stri
 
 function CompatibilityTargetSwitch(props: { sessionId: string; onAuthLost: () => void }): ReactElement {
   const path = '/api/v1/whatsapp-web/compatibility-target';
-  const target = useOptionalPageData<{ targets: { sessionId: string; designated?: boolean }[] }>(path, 0, props.onAuthLost);
+  type Targets = { targets: { sessionId: string; designated?: boolean; groupName?: string }[] };
+  const target = useOptionalPageData<Targets>(path, 0, props.onAuthLost);
+  const [saved, setSaved] = useState<Targets>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const save = async (enabled: boolean) => {
+  const save = async (enabled: boolean, groupName?: string | null) => {
     setSaving(true);
     setError('');
     try {
-      await api(path, { method: 'PUT', bodyJson: { sessionId: props.sessionId, enabled } });
-      target.reload();
+      setSaved(await api<Targets>(path, { method: 'PUT', bodyJson: { sessionId: props.sessionId, enabled, groupName } }));
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 401) props.onAuthLost();
       else setError(errorMessage(failure));
     } finally { setSaving(false); }
   };
-  const selected = target.data?.targets.find(item => item.sessionId === props.sessionId);
+  const selected = (saved ?? target.data)?.targets.find(item => item.sessionId === props.sessionId);
   return <div>
     <label><Switch size="small" aria-label="Use this account for live compatibility checks"
-      checked={Boolean(selected)} loading={saving} disabled={!target.data || target.loading}
+      checked={Boolean(selected)} loading={saving} disabled={!target.data || target.loading || saving}
       onChange={enabled => void save(enabled)} /> Use this account for live compatibility checks</label>
     {selected?.designated && <p>Designated WhatsApp Web compatibility test account.</p>}
+    {selected && <label>Group for the Group info check
+      <Input key={props.sessionId} size="small" defaultValue={selected.groupName} maxLength={128}
+        placeholder="Exact test group name" readOnly={saving}
+        onBlur={event => {
+          const name = event.currentTarget.value.trim();
+          if (name !== (selected.groupName ?? '')) void save(true, name || null);
+        }} />
+    </label>}
     {(error || target.error) && <Alert type="error" message={error || target.error} />}
   </div>;
 }

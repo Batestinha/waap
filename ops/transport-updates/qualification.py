@@ -30,8 +30,8 @@ RUN --network=none npm run deps:verify:baileys && npm run deps:verify:whatsapp-w
  && DATABASE_URL=postgresql://fixture:fixture@127.0.0.1:1/fixture REDIS_URL=redis://127.0.0.1:1 \
     SECRET_ENCRYPTION_KEY=0000000000000000000000000000000000000000000000000000000000000000 \
     NODE_OPTIONS=--max-old-space-size=1280 ./node_modules/.bin/vitest run --maxWorkers=1 \
-    tests/wa/baileys*.test.ts tests/wa/whatsmeowRpcAdapter.test.ts tests/wa/privateProbes.test.ts tests/whatsappWebCompatibility.test.ts \
- && HOME=/tmp XDG_CACHE_HOME=/tmp WABP_COMPACT_EVIDENCE_DIR= node --import tsx scripts/test-whatsapp-web-compact.ts \
+    tests/whatsappWebCompatibility.test.ts \
+ && HOME=/tmp node -e "require('./dist/src/platform/webCompatibility/suites.js').runWebCompatibilitySuites(new AbortController().signal).then(f=>{if(f.length){console.error('Failed compatibility suites',f);process.exitCode=1}})" \
  && node -e "for (const file of ['dist/src/runtime/accountRuntime/main.js','dist/src/platform/operatorConsole/server.js','/usr/local/bin/wabp-whatsmeow-daemon']) if (!require('fs').statSync(file).isFile()) process.exit(1)" \
  && touch /tmp/transport-qualified
 FROM updated AS release

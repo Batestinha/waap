@@ -14,6 +14,7 @@ import time
 import urllib.request
 
 import coordinated
+from monitor_health import await_baseline, await_monitor
 
 ETC = Path("/etc/topomare/wabp")
 SOURCE = Path("/opt/topomare/wabp/current").resolve()
@@ -213,7 +214,8 @@ def apply(request, preflight, prepare_only=False):
         journal = folder / "coordinated-deployment.json"
     state = read(journal) if journal.exists() else {}
     check(not state or state["request"] == request, "existing receipt belongs to a different candidate")
-    desired = (request["package"], request["version"])
+    repair = request.get("kind") == "web-compatibility"
+    desired = None if repair else (request["package"], request["version"])
     if state.get("status") == "active":
         coordinated.verify()
         verify_live(new, state["accounts"], "newReceipt", desired, True)
@@ -229,6 +231,8 @@ def apply(request, preflight, prepare_only=False):
         old_coordinated = coordinated.ENABLED_SHA.read_text().strip()
         check(old_digest == current["WABP_RELEASE_IMAGE_MANIFEST_SHA256"] and
               old_coordinated == current["WABP_COORDINATED_RELEASE_DIGEST"], "active WABP pointers disagree")
+        canary = repair or request.get("compatibilityCanary")
+        before = await_baseline(base["console"]) if canary and not preflight else None
         records = binding_records()
         manifest_tool("verify", "--manifest", MANIFEST, "--manifest-sha256", old_digest)
         verify_live(base, records, "oldReceipt", None, not legacy)
@@ -254,6 +258,8 @@ def apply(request, preflight, prepare_only=False):
                  "previousLinks":pointers, "composeSource":str(src), "baseSource":str(SOURCE),
                  "oldManifest":str(MANIFEST.resolve()), "oldDigest":old_digest, "oldCoordinated":old_coordinated,
                  "baseImages":base}
+        if before:
+            state["compatibilityBefore"] = before
         atomic_file(journal, (json.dumps(state, indent=2) + "\n").encode())
     if prepare_only:
         print("Prepared signed release " + state["plan"]["hash"], flush=True)
@@ -275,6 +281,9 @@ def apply(request, preflight, prepare_only=False):
             if r["running"]:
                 runtime("recycle", man, sha, coordinated_sha, r, source=source)
 
+    if "compatibilityBefore" in state and state["status"] == "prepared":
+        state["compatibilityBefore"] = await_baseline(state["baseImages"]["console"])
+        state["compatibilityStarted"] = int(time.time() * 1000)
     check(active_projects() == {r["project"] for r in records if r["running"]}, "active accounts changed during qualification")
     for r in records:
         if r["running"]:
@@ -301,6 +310,8 @@ def apply(request, preflight, prepare_only=False):
             coordinated.verify()
             start(new_man, digest, new_coordinated, src)
         await_live(new, records, "newReceipt", desired, True)
+        if "compatibilityBefore" in state:
+            state["compatibilityVerified"] = await_monitor(state["compatibilityBefore"], new["console"], state["compatibilityStarted"])
         record_status("active")
         print("Signed WABP release, broker and provider readiness verified: " + str(journal), flush=True)
     except BaseException:

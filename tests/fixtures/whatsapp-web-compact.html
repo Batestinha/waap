@@ -18,6 +18,12 @@
   footer { padding:12px;display:flex;gap:8px;background:#202c33 } textarea { width:100%;resize:none }
   .drawer { width:0;overflow:hidden;background:#111b21 } .drawer.open { width:340px }
   .drawer p { padding:20px } h1 { margin:0;font-size:20px }
+  [data-testid="chat-info-drawer"] { position:absolute; right:0; top:0; width:340px; height:100%; display:flex; flex-direction:column; background:#111b21 }
+  [data-testid="chat-info-drawer"] > header { flex:none }
+  .group-scroll { min-height:0; overflow:auto; flex:1 }
+  .group-card { display:flex; flex-direction:column; padding:20px }
+  .group-actions { display:flex; justify-content:center }
+  .group-actions button { width:76px; height:72px }
   .animated-columns { position:absolute;inset:0;display:flex;padding-left:64px;pointer-events:none }
   .empty-column { position:relative;z-index:300;border-left:1px solid #888;width:45%;height:100% }
   .modal-host { position:absolute;inset:0;left:64px;min-width:700px;display:flex;align-items:center;justify-content:center;z-index:500;background:#0008 }
@@ -27,7 +33,7 @@
 <div id="app"><div class="shell"><div id="layout">
   <header id="rail"><nav><button data-navbar-item-index="0" aria-label="Chats">C</button><button data-navbar-item-index="1" aria-label="Status">S</button><button data-navbar-item-index="2" aria-label="Settings">⚙</button></nav></header>
   <div class="animated-columns"><div class="empty-column"><span></span></div><div class="empty-column"><span></span></div></div>
-  <div class="side"><header><h1>Chats</h1><button id="show-notice" aria-label="Show update notice">+</button></header><div id="side"><input aria-label="Search chats" placeholder="Search chats"><div id="pane-side"><button id="open-chat">Weekend walk<small>Synthetic conversation for layout testing</small></button></div></div></div>
+  <div class="side"><header><h1>Chats</h1><button id="show-notice" aria-label="Show update notice">+</button></header><div id="side"><input aria-label="Search chats" placeholder="Search chats"><div id="pane-side"><button id="open-chat">Weekend walk<small>Synthetic conversation for layout testing</small></button><button id="open-group"><span title="Fixture group">Fixture group</span></button></div></div></div>
   <div class="conversation"></div><div class="drawer"></div>
 </div></div></div>
 <script>
@@ -46,5 +52,22 @@
     document.querySelector('#send').onclick=()=>{document.body.dataset.sent=document.querySelector('textarea').value;};
   };
   function closeDrawer(){drawer.innerHTML='';drawer.classList.remove('open');}
+  document.querySelector('#open-group').onclick = () => {
+    pane.innerHTML = '<div id="main"><header><button data-testid="conversation-info-header-button"><span data-testid="conversation-info-header-chat-title">Fixture group</span></button></header><div class="messages"></div><footer><textarea></textarea></footer></div>';
+    pane.querySelector('header button').onclick = () => {
+      drawer.classList.add('open');
+      drawer.dataset.testid = 'drawer-right';
+      drawer.innerHTML = '<span><div role="complementary"><div data-testid="chat-info-drawer">' +
+        '<header><button aria-label="Close">×</button><h1 data-testid="group-info-header">Group info</h1></header>' +
+        '<div class="group-scroll"><section data-testid="group-info-drawer-body"><div class="group-card">' +
+        '<h2>Fixture group</h2><div data-testid="group-info-top-card-subtitle">Group</div><div><div dir="ltr" class="group-actions">' +
+        ['Call','Video','Search','Add'].map(action => '<div><span><button>' + action + '</button></span></div>').join('') +
+        '</div></div></div><div><div role="none"><button data-testid="block-media-links-docs">Media, links and docs</button></div>' +
+        '<div><div role="dialog"><div data-testid="media-gallery"><button>Photo preview</button></div></div></div></div>' +
+        '<div style="height:800px"></div><button data-testid="block-starred-messages">Starred messages</button>' +
+        '</section></div></div></div></span>';
+      drawer.querySelector('header button').onclick = closeDrawer;
+    };
+  };
   document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(drawer.children.length)closeDrawer();else pane.innerHTML='';}});
 </script>

@@ -6,6 +6,7 @@ import { WhatsAppWebCompactAdapter, type CompactLayoutHealth } from '../operator
 import { browserViewportForDisplay } from '../operatorConsole/whatsappWebViewport';
 import type { TransportPrivateProbeHealthReport } from '../transport/transportTypes';
 import { buildSchema } from './report';
+import { checkGroupInfo } from './groupInfo';
 
 export interface ViewportResult {
   build: string | null;
@@ -27,6 +28,7 @@ async function readViewerProbes(page: Page) {
 
 export async function checkLinkedViewport(input: {
   browser: Browser; phone: string; matchesAccount: (page: Page) => Promise<boolean>; signal: AbortSignal; checkIdleProbes?: boolean;
+  groupName?: string | undefined;
 }): Promise<ViewportResult> {
   const page = (await input.browser.pages())[0] ?? await input.browser.newPage();
   let build: string | null = null;
@@ -69,6 +71,10 @@ export async function checkLinkedViewport(input: {
       if (pending) return result('unavailable', pending === 'sync' ?
         'WhatsApp Web is still loading or syncing the chat list in this viewer.' : 'Relink this account in its WhatsApp Web viewer.');
       throw new Error(stage);
+    }
+    if (input.groupName) {
+      stage = 'opening Group info, checking compact controls, and returning to the fixture group';
+      await checkGroupInfo(page, input.groupName);
     }
     // The dedicated account's self-chat exercises the composer without sending or reading messages.
     stage = 'self-chat composer';
