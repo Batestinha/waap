@@ -60,6 +60,22 @@ describe('scheduled group state refresh', () => {
     expect(transport.getGroupCapabilities).not.toHaveBeenCalled();
     expect(updateMany).not.toHaveBeenCalled();
   });
+
+  it('keeps a group enrolled if a legacy permissions lookup fails after a successful roster read', async () => {
+    const db = { groupRegistry: { findMany: vi.fn(async () => [enrolledGroup]) } };
+    const groups = new GroupManager(db as never, {} as never, 'account', 'binding');
+    vi.spyOn(IdentityAccessService.prototype, 'syncManagedGroupParticipants').mockResolvedValue(1);
+    const retire = vi.spyOn(groups, 'markLeftFromAuthoritativeAbsence');
+    const transport = {
+      getGroupParticipantSnapshot: vi.fn(async () => ({ participants: [] })),
+      getGroupCapabilities: vi.fn().mockRejectedValue(new TransportGroupNotFoundError())
+    };
+
+    await expect(groups.refreshGroupStateSnapshots(transport as never, new AbortController().signal)).resolves.toMatchObject({
+      participantCount: 1, snapshotCount: 0, failures: [{ chatId: enrolledGroup.chatId }]
+    });
+    expect(retire).not.toHaveBeenCalled();
+  });
 });
 
 describe('managed group participant refresh', () => {

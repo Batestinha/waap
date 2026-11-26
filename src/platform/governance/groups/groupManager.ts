@@ -1018,8 +1018,10 @@ export class GroupManager {
       }
       signal.throwIfAborted();
       const enrolled = group.enrollmentStatus === EnrollmentStatus.ENROLLED;
+      let rosterSynced = false;
       try {
         const roster = enrolled ? await this.syncGroupMemberSnapshot(group.chatId, transport, signal) : undefined;
+        rosterSynced = Boolean(roster);
         participantCount += roster?.participantCount ?? 0;
         const capabilities = roster?.capabilities ?? await transport.getGroupCapabilities(group.chatId, { signal });
         await this.storeCapabilitySnapshot(group.id, capabilities);
@@ -1037,7 +1039,7 @@ export class GroupManager {
             retryAt: rateLimit.retryAt
           };
         }
-        if (enrolled && isTransportGroupNotFoundError(error)) {
+        if (enrolled && !rosterSynced && isTransportGroupNotFoundError(error)) {
           await this.markLeftFromAuthoritativeAbsence(group.chatId);
           continue;
         }
@@ -1183,6 +1185,7 @@ export class GroupManager {
         const snapshot = backgroundSignal
           ? await transport.getGroupParticipantSnapshot(chatId, { signal: backgroundSignal })
           : await transport.getGroupParticipantSnapshot(chatId);
+        backgroundSignal?.throwIfAborted();
         participants = snapshot.participants;
         capabilities = snapshot.capabilities;
         if (snapshot.metadata) {
