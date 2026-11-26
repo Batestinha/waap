@@ -5,10 +5,10 @@ import { logger } from '../logging/logger';
 import { prisma } from '../db/prisma';
 import { SecretStore } from '../security/secretStore';
 import type { AssistantConfig } from './config';
+import { reasoningEffortForTurn, type AssistantReasoningEffort, type AssistantReasoningMode } from './reasoningEffort';
 import {
   ASSISTANT_REASONING_EFFORTS,
   AssistantProviderRequestError,
-  type AssistantReasoningEffort,
   DEFAULT_ASSISTANT_ENDPOINT_BY_PROVIDER,
   assistantProviderRequestError,
   DeterministicAssistantModel,
@@ -184,7 +184,7 @@ export async function assistantSubscriptionFetch(runtime: AssistantSubscriptionR
 }
 
 export function createSubscriptionAssistantModel(runtime: AssistantSubscriptionRuntime, account: AssistantAccountRecord, options: {
-  reasoningEffort?: AssistantReasoningEffort | undefined;
+  reasoningEffort?: AssistantReasoningMode | undefined;
   timeoutMs: number;
 }): AssistantModel {
   return {
@@ -195,7 +195,7 @@ export function createSubscriptionAssistantModel(runtime: AssistantSubscriptionR
         body: JSON.stringify({
           provider: account.provider,
           model: account.model,
-          effort: options.reasoningEffort ?? 'medium',
+          effort: reasoningEffortForTurn(options.reasoningEffort ?? 'medium', input),
           timeoutMs: options.timeoutMs,
           ...assistantSubscriptionRequest(input)
         })
@@ -341,7 +341,7 @@ export function assistantFailureDetail(error: unknown): string | undefined {
 export type AssistantAccountModelFactory = (account: AssistantAccountRecord) => Promise<AssistantModel> | AssistantModel;
 
 export function assistantAccountModelFactory(appConfig: AppConfig, options: {
-  reasoningEffort?: AssistantReasoningEffort | undefined;
+  reasoningEffort?: AssistantReasoningMode | undefined;
   subscription?: AssistantAccountModelFactory | undefined;
   subscriptionTimeoutMs?: number | undefined;
 } = {}): AssistantAccountModelFactory {
@@ -423,6 +423,7 @@ export class FailoverAssistantModel implements AssistantModel {
       }, timeoutMs);
     });
     try {
+      input.onReasoningEffort?.(undefined);
       const model = await this.options.createModel(account);
       // Raced so a provider call that ignores its signal cannot hold the turn.
       return await Promise.race([model.decide({ ...input, signal: controller.signal }), timedOut]);

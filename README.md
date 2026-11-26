@@ -389,6 +389,10 @@ The AI Assistant now requires requester confirmation of the complete proposal, t
 
 RBAC roles include `subowner`, `scope_admin`, `trusted_member`, `member`, and `guest`. `/pm why` explains why an action is allowed or denied, including plugin state, permissions, bot capability, and role hierarchy.
 
+### Assistant reasoning effort
+
+In **Plugins → AI Assistant → Settings → Model**, choose **Auto (by prompt)** under **Reasoning effort**, or run `/assistant config model.reasoningEffort=auto` in the scope. Auto requests low effort for greetings and quick lookups, medium for ordinary questions, and high for reasoning tasks such as comparing options against constraints. Quoted follow-ups and multiple tool results can raise the effort on a later turn. Accounts set to **Use scope setting** follow this choice. A fixed account override takes precedence.
+
 ### Assistant personality development
 
 In **Plugins → AI Assistant → Settings → Personality**, select the bot and the shared setting. Each bot has one persistent personality per scope. Feedback on its ordinary replies in any enrolled group contributes to that profile. Once established, habits and local vocabulary apply in all groups in the scope and in private replies to its current members. PMs use the normal assistant routing and permissions. Private messages never train the profile.

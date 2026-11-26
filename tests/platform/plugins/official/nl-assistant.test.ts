@@ -164,6 +164,14 @@ describe('official.nl-assistant', () => {
     for (const [input] of decide.mock.calls) expect(input.context).toMatchObject({ replyStyle: style, learnedPersonality });
   });
 
+  it('saves Auto through the scope command and can return to a fixed level', async () => {
+    const harness = assistantHarness();
+    await harness.run('/assistant config model.reasoningEffort=auto');
+    expect(harness.config.model).toMatchObject({ reasoningEffort: 'auto' });
+    await harness.run('/assistant config model.reasoningEffort=high');
+    expect(harness.config.model).toMatchObject({ reasoningEffort: 'high' });
+  });
+
   it('supports assistant status and on/off commands', async () => {
     const harness = assistantHarness();
 

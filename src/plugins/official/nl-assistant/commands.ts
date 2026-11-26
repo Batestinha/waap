@@ -6,6 +6,7 @@ import { requireStableIdentityAddress } from '../../../platform/identity/message
 import {
   assistantQuotaConfigSchema,
   ASSISTANT_MODEL_PROVIDERS,
+  ASSISTANT_SCOPE_REASONING_MODES,
   buildAssistantContext,
   commandInventoryForAssistant,
   createCoreAssistantTools,
@@ -618,7 +619,7 @@ function configPatch(args: string[], current: AssistantConfig): Record<string, u
         modelPatch = { ...(modelPatch ?? {}), provider: value };
         break;
       case 'model.reasoningEffort':
-        if (!['minimal', 'low', 'medium', 'high'].includes(value)) {
+        if (!ASSISTANT_SCOPE_REASONING_MODES.some(mode => mode === value)) {
           return undefined;
         }
         modelPatch = { ...(modelPatch ?? {}), reasoningEffort: value };

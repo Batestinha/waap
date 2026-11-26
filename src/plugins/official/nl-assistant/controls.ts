@@ -5,6 +5,7 @@ import type { ControlDescriptor, ControlSchemaMetadata, ControlUiHint } from '..
 import {
   ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGES,
   ASSISTANT_MODEL_PROVIDERS,
+  ASSISTANT_SCOPE_REASONING_MODES,
   ASSISTANT_WEB_SEARCH_API_KEY_SETTING,
   ASSISTANT_WEB_SEARCH_DIFFBOT_API_KEY_SETTING,
   ASSISTANT_WEB_SEARCH_ENDPOINT_SETTING,
@@ -188,7 +189,7 @@ export const nlAssistantControls: ControlDescriptor[] = [
     templateConditionVariables: assistantMessageConditionVariables,
     templateEmptyResult: 'suppress'
   }),
-  control('Model', 'model.reasoningEffort', 'Reasoning effort', 'Used by accounts set to follow this scope. Each account can set its own in Assistant accounts.', 80, { type: 'enum', enum: optionValues(['minimal', 'low', 'medium', 'high']) }, { widget: 'select' }),
+  control('Model', 'model.reasoningEffort', 'Reasoning effort', 'Auto chooses low effort for quick replies, medium for everyday questions and high for analysis or multi-step work. Account overrides take precedence.', 80, { type: 'enum', enum: ASSISTANT_SCOPE_REASONING_MODES.map(value => ({ value, label: value === 'auto' ? 'Auto (by prompt)' : value })) }, { widget: 'select' }),
   control('Model', 'model.turnTimeoutSeconds', 'Model turn timeout', 'Maximum seconds for one model turn before the durable worker retries it.', 90, { type: 'number', min: 1, max: 180 }, { widget: 'number' }),
   control('Model', 'maxQuestionLength', 'Max question length', 'Maximum accepted question length.', 110, { type: 'number', unit: 'items', min: 1, max: 4000 }, { widget: 'number' }),
   control('Context', 'ambientContext.enabled', 'Ambient context', 'Include the latest group messages as optional candidate context when the assistant is prompted.', 120, { type: 'boolean' }, { widget: 'toggle' }),

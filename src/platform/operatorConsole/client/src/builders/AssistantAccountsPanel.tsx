@@ -110,7 +110,7 @@ function EffortSelect(props: { account: AssistantAccount; scopeEffort: string; d
       value={account.reasoningEffort ?? 'scope'}
       disabled={props.disabled}
       options={[
-        { value: 'scope', label: `Effort: scope (${props.scopeEffort})` },
+        { value: 'scope', label: `Use scope setting (${props.scopeEffort === 'auto' ? 'Auto by prompt' : props.scopeEffort})` },
         ...levels.map((level) => ({ value: level, label: `Effort: ${level}` }))
       ]}
       onOpenChange={load}

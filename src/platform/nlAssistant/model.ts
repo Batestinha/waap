@@ -1,6 +1,7 @@
 import type { AssistantModelTurn, AssistantTurnHistoryEntry } from './assistant';
 import { parseAssistantModelTurn } from './assistant';
 import type { AssistantConfig } from './config';
+import { ASSISTANT_REASONING_EFFORTS, reasoningEffortForTurn, type AssistantReasoningEffort, type AssistantReasoningMode } from './reasoningEffort';
 import type { AssistantContext, AssistantModelContext, AssistantPluginSummary } from './context';
 import type { AssistantToolDescriptor } from './tools';
 import { throwIfAborted } from './cancellation';
@@ -24,6 +25,7 @@ export interface AssistantModelInput {
   tools: AssistantToolDescriptor[];
   history: AssistantTurnHistoryEntry[];
   signal?: AbortSignal | undefined;
+  onReasoningEffort?: ((effort: AssistantReasoningEffort | undefined) => void) | undefined;
   onResponseMetadata?: ((metadata: { requestId?: string | undefined; httpStatus: number }) => void) | undefined;
 }
 
@@ -33,8 +35,7 @@ export interface AssistantModel {
   readonly turnBudgetMs?: number | undefined;
 }
 
-export const ASSISTANT_REASONING_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
-export type AssistantReasoningEffort = typeof ASSISTANT_REASONING_EFFORTS[number];
+export { ASSISTANT_REASONING_EFFORTS, type AssistantReasoningEffort } from './reasoningEffort';
 
 /** Levels each provider can take, before narrowing to what a model reports. Gemini and Ollama have no such setting. */
 export const ASSISTANT_REASONING_EFFORTS_BY_PROVIDER: Record<'openai' | 'anthropic' | 'google' | 'openrouter' | 'ollama', readonly AssistantReasoningEffort[]> = {
@@ -74,7 +75,7 @@ export interface ProviderAssistantModelOptions {
   apiKey: string;
   model?: string | undefined;
   endpoint?: string | undefined;
-  reasoningEffort?: AssistantReasoningEffort | undefined;
+  reasoningEffort?: AssistantReasoningMode | undefined;
   fetchFn?: typeof fetch | undefined;
 }
 
@@ -82,7 +83,7 @@ export interface OpenAiAssistantModelOptions {
   apiKey: string;
   model?: string | undefined;
   endpoint?: string | undefined;
-  reasoningEffort?: AssistantReasoningEffort | undefined;
+  reasoningEffort?: AssistantReasoningMode | undefined;
   fetchFn?: typeof fetch | undefined;
 }
 
@@ -148,10 +149,26 @@ export function createExternalAssistantModel(provider: ExternalAssistantModelPro
   }
 }
 
+/** A model can expose fewer effort levels than its provider. An explicit rejection of the Auto
+ * level can use the model's default within the same turn and account timeout. */
+async function requestWithReasoning(mode: AssistantReasoningMode | undefined, input: AssistantModelInput,
+  send: (effort: AssistantReasoningEffort | undefined) => Promise<Response>): Promise<Response> {
+  const response = await send(mode && reasoningEffortForTurn(mode, input));
+  if (mode !== 'auto' || (response.status !== 400 && response.status !== 422)) return response;
+  const body = await response.clone().json().catch(() => undefined) as { error?: { param?: string; message?: string } } | undefined;
+  const param = body?.error?.param ?? '';
+  const message = body?.error?.message ?? '';
+  if (!/^(?:reasoning(?:[._]effort)?|output_config\.effort|effort)$/.test(param) &&
+      !(/\beffort\b/i.test(message) && /unsupported|not support|not permitted|not one of|must be one of|supported values/i.test(message))) return response;
+  throwIfAborted(input.signal);
+  input.onReasoningEffort?.(undefined);
+  return send(undefined);
+}
+
 export class OpenAiAssistantModel implements AssistantModel {
   readonly model: string;
   private readonly endpoint: string;
-  private readonly reasoningEffort: AssistantReasoningEffort;
+  private readonly reasoningEffort: AssistantReasoningMode;
   private readonly fetchFn: typeof fetch;
   private readonly apiKey: string;
 
@@ -167,7 +184,7 @@ export class OpenAiAssistantModel implements AssistantModel {
   }
 
   async decide(input: AssistantModelInput): Promise<AssistantModelTurn> {
-    const response = await this.fetchFn(this.endpoint, {
+    const response = await requestWithReasoning(this.reasoningEffort, input, effort => this.fetchFn(this.endpoint, {
       method: 'POST',
       ...(input.signal ? { signal: input.signal } : {}),
       headers: {
@@ -176,7 +193,7 @@ export class OpenAiAssistantModel implements AssistantModel {
       },
       body: JSON.stringify({
         model: this.model,
-        reasoning: { effort: this.reasoningEffort },
+        ...(effort ? { reasoning: { effort } } : {}),
         input: [
           {
             role: 'developer',
@@ -201,7 +218,7 @@ export class OpenAiAssistantModel implements AssistantModel {
           }
         }
       })
-    });
+    }));
 
     input.onResponseMetadata?.({ httpStatus: response.status,
       requestId: assistantProviderRequestId(response.headers?.get('x-request-id')) });
@@ -218,7 +235,7 @@ export class AnthropicAssistantModel implements AssistantModel {
   readonly model: string;
   private readonly endpoint: string;
   private readonly fetchFn: typeof fetch;
-  private readonly reasoningEffort: AssistantReasoningEffort | undefined;
+  private readonly reasoningEffort: AssistantReasoningMode | undefined;
   private readonly apiKey: string;
 
   constructor(options: ProviderAssistantModelOptions) {
@@ -233,7 +250,7 @@ export class AnthropicAssistantModel implements AssistantModel {
   }
 
   async decide(input: AssistantModelInput): Promise<AssistantModelTurn> {
-    const response = await this.fetchFn(this.endpoint, {
+    const response = await requestWithReasoning(anthropicModelTakesEffort(this.model) ? this.reasoningEffort : undefined, input, effort => this.fetchFn(this.endpoint, {
       method: 'POST',
       ...(input.signal ? { signal: input.signal } : {}),
       headers: {
@@ -247,12 +264,12 @@ export class AnthropicAssistantModel implements AssistantModel {
         max_tokens: 16000,
         output_config: {
           format: { type: 'json_schema', schema: turnJsonSchema(input, true) },
-          ...(this.reasoningEffort && anthropicModelTakesEffort(this.model) ? { effort: this.reasoningEffort } : {})
+          ...(effort ? { effort } : {})
         },
         system: assistantDeveloperPrompt(input),
         messages: [{ role: 'user', content: providerUserPrompt(input) }]
       })
-    });
+    }));
     if (!response.ok) {
       throw await assistantProviderRequestError('Anthropic', response);
     }
@@ -305,7 +322,7 @@ export class OpenRouterAssistantModel implements AssistantModel {
   readonly model: string;
   private readonly endpoint: string;
   private readonly fetchFn: typeof fetch;
-  private readonly reasoningEffort: AssistantReasoningEffort | undefined;
+  private readonly reasoningEffort: AssistantReasoningMode | undefined;
   private readonly apiKey: string;
 
   constructor(options: ProviderAssistantModelOptions) {
@@ -320,7 +337,7 @@ export class OpenRouterAssistantModel implements AssistantModel {
   }
 
   async decide(input: AssistantModelInput): Promise<AssistantModelTurn> {
-    const response = await this.fetchFn(this.endpoint, {
+    const response = await requestWithReasoning(this.reasoningEffort, input, effort => this.fetchFn(this.endpoint, {
       method: 'POST',
       ...(input.signal ? { signal: input.signal } : {}),
       headers: {
@@ -329,7 +346,7 @@ export class OpenRouterAssistantModel implements AssistantModel {
       },
       body: JSON.stringify({
         model: this.model,
-        ...(this.reasoningEffort ? { reasoning: { effort: this.reasoningEffort } } : {}),
+        ...(effort ? { reasoning: { effort } } : {}),
         messages: [
           { role: 'system', content: assistantDeveloperPrompt(input) },
           { role: 'user', content: providerUserPrompt(input) }
@@ -343,7 +360,7 @@ export class OpenRouterAssistantModel implements AssistantModel {
           }
         }
       })
-    });
+    }));
     if (!response.ok) {
       throw await assistantProviderRequestError('OpenRouter', response);
     }
