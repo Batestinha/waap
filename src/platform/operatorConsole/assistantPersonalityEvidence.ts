@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { isSuppressedArchiveMessageId, SensitiveMessageSuppressionService } from '../chatArchive/sensitiveMessageSuppression';
+import { humourEvents } from '../nlAssistant/personalityHumourArchive';
 import { personalityArchiveTextTypes } from '../nlAssistant/personalitySources';
 import { outgoingAliases, personalityExcerpt } from './assistantPersonalityHistory';
 import type { ConsolePersonalityState, PersonalityEvidenceEntry, PersonalityEvidencePage } from './types';
@@ -19,16 +20,60 @@ export const evidenceQuery = z.object({
 });
 
 interface Reference { sourceChatId: string | null; sourceMessageId: string | null; seedBatchId: string | null }
+async function linkedHumour(tx: Prisma.TransactionClient, binding: string, scopeId: string,
+  locations: Array<{ chatId: string; waMsgId: string }>, since: Date) {
+  const groups = new Map<string, Set<string>>();
+  for (const { chatId, waMsgId } of locations) {
+    const ids = groups.get(chatId) ?? new Set<string>();
+    ids.add(waMsgId);
+    groups.set(chatId, ids);
+  }
+  const now = new Date();
+  const result = [];
+  for (const [chatId, ids] of groups) {
+    const events = await humourEvents(tx, { runtimeBindingId: binding, chatId }, scopeId, [...ids], since, now);
+    result.push(...events.map(event => ({ chatId, event })));
+  }
+  return result;
+}
+
+export async function humourLabels(tx: Prisma.TransactionClient, binding: string, scopeId: string, profileId: string,
+  practices: string[], groups: string[], since: Date) {
+  const locations = [];
+  for (const practice of practices) {
+    const examples = await tx.assistantScopeEvidence.findMany({ where: { profileId, practice, sourceChatId: { in: groups }, weight: { gt: 0 } },
+      orderBy: { occurredAt: 'desc' }, take: 3, select: { sourceChatId: true, sourceMessageId: true } });
+    locations.push(...examples.flatMap(r => r.sourceChatId && r.sourceMessageId ? [{ chatId: r.sourceChatId, waMsgId: r.sourceMessageId }] : []));
+  }
+  const labels = new Map<string, string>();
+  for (const { event } of await linkedHumour(tx, binding, scopeId, locations, since)) {
+    for (const vote of event.votes) if (vote.label && practices.includes(vote.practice)) labels.set(vote.practice, vote.label);
+  }
+  return labels;
+}
+
 async function visibleSources(tx: Prisma.TransactionClient, binding: string, refs: Reference[], state: ConsolePersonalityState, practice: string) {
   const groups = new Map(state.groups.map(group => [group.id, group.label]));
   const selected = new Set(state.historyGroupIds);
-  const archivedPattern = practice.startsWith('conversation|') || practice.startsWith('expression|');
+  const humour = practice.startsWith('humour|');
+  const archivedPattern = humour || practice.startsWith('conversation|') || practice.startsWith('expression|');
   const locations = refs.flatMap(ref => ref.sourceMessageId && ref.sourceChatId && groups.has(ref.sourceChatId) &&
     (!(archivedPattern || ref.seedBatchId) || selected.has(ref.sourceChatId))
     ? [{ chatId: ref.sourceChatId, waMsgId: ref.sourceMessageId }] : []);
-  const sources = new Map<string, Pick<PersonalityEvidenceEntry, 'group' | 'kind' | 'excerpt'>>();
+  const sources = new Map<string, Pick<PersonalityEvidenceEntry, 'group' | 'kind' | 'excerpt' | 'relatedExcerpt'>>();
   if (!locations.length) return sources;
   const now = new Date();
+  if (humour) {
+    const results = await linkedHumour(tx, binding, state.scope.id, locations, new Date(state.conversationLearning?.since ?? 0));
+    for (const { event, chatId } of results) {
+      if (!event.votes.some(vote => vote.practice === practice)) continue;
+      const excerpt = personalityExcerpt(event.excerpt, practice);
+      const relatedExcerpt = event.targetText && personalityExcerpt(event.targetText, practice);
+      sources.set(JSON.stringify([chatId, event.sourceId]), { group: groups.get(chatId)!, kind: event.reaction ? 'reaction' : 'message',
+        ...(excerpt && { excerpt }), ...(relatedExcerpt && { relatedExcerpt }) });
+    }
+    return sources;
+  }
   const visibleDocument = { runtimeBindingId: binding, chatId: { in: locations.map(row => row.chatId) },
     chat: { context: 'GROUP' as const }, redactedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] };
   const rows = await tx.waMessage.findMany({

@@ -147,7 +147,7 @@ export function registerAssistantCommands(
       const audience = assistantReplyAudience({ ...pending, context: pending.message.context });
       const reply = audience && toolContext.context.caller.permission.allowed && toolContext.assistantConfig.enabled
         ? await personalizeReply({ store, botIdentityId: pending.botIdentityId, scopeId: pending.scopeId, audience,
-          question: pending.message.body, locale: toolContext.context.responseLocale?.locale, result, config: toolContext.assistantConfig, model })
+          humour: toolContext.context.learnedPersonality?.humour, question: pending.message.body, locale: toolContext.context.responseLocale?.locale, result, config: toolContext.assistantConfig, model })
         : { text: result.text };
       const deliveryKey = `${run.id}:response:${run.revision}`;
       const sent = await sender.sendText(pending.chatId, reply.text, { idempotencyKey: deliveryKey });
@@ -484,7 +484,8 @@ async function toolContextFromPending(
     ? context.i18n.translator(responseLocale.locale, responseLocale.languagePackScopes)
     : undefined;
   const audience = config.enabled && permission.allowed && assistantReplyAudience({ ...pending, context: pending.message.context });
-  const presentation = audience ? await context.assistantPersonality?.replyPresentation(pending.scopeId, pending.botIdentityId, audience) : undefined;
+  const presentation = audience ? await context.assistantPersonality?.replyPresentation(pending.scopeId, pending.botIdentityId, audience,
+    pending.message.body, pending.conversationContext?.conversation) : undefined;
   const assistantContext = await buildAssistantContext({
     ...presentation,
     plane: pending.plane,

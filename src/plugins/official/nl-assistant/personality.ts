@@ -31,6 +31,7 @@ export function assistantReplyAudience(input: {
 }
 
 interface ReplyInput {
+  humour?: { keepSerious: boolean } | undefined;
   store?: AssistantPersonalityStore | undefined;
   botIdentityId?: string | undefined;
   scopeId: string;
@@ -54,7 +55,7 @@ export async function personalizeReply(input: ReplyInput): Promise<{ text: strin
     if (!room || room.mode === 'PAUSED') return original;
     // Only group replies get a feedback receipt. A private conversation can use the profile but cannot train it.
     const receipt = address ? { ticket: { id: room.id, generation: room.generation } } : {};
-    if (room.mode === 'REVIEW') return { ...original, ...receipt };
+    if (room.mode === 'REVIEW' || input.humour?.keepSerious) return { ...original, ...receipt };
     const profile = learnedProfile(room.summary);
     if (!profile.moves.length && !profile.terms.length) return { ...original, ...receipt };
     const context = { mode: 'compose' as const, parts: replyParts(original.text), question: input.question, profile, locale: input.locale };

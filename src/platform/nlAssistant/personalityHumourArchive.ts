@@ -1,0 +1,206 @@
+import { createHash } from 'node:crypto';
+import { Prisma } from '@prisma/client';
+import { parseSerializedWhatsAppMessageId, whatsAppMessageIdAliases } from '../transport/messageIds';
+import { isSuppressedArchiveMessageId, SensitiveMessageSuppressionService } from '../chatArchive/sensitiveMessageSuppression';
+import { personalityArchiveTextTypes, personalityHumanAuthors } from './personalitySources';
+import { humourSignals, laughterEmoji } from './personalityHumour';
+
+type Tx = Prisma.TransactionClient;
+type Location = { runtimeBindingId: string; chatId: string };
+type Cursor = { time: string; id: string };
+function hash(parts: string[]) { return createHash('sha256').update(JSON.stringify(parts)).digest('hex'); }
+
+function aliases(id: string, group: string, author?: string | null, direction?: boolean): string[] {
+  const parsed = parseSerializedWhatsAppMessageId(id);
+  if (parsed && (parsed.remoteChatId !== group || (direction !== undefined && parsed.fromMe !== direction))) return [];
+  const stanza = parsed?.stanzaId ?? id;
+  const directions = parsed ? [parsed.fromMe] : direction !== undefined ? [direction] : [false, true];
+  return [...new Set([id, stanza, ...whatsAppMessageIdAliases(id), ...directions.flatMap(fromMe => {
+    const prefix = String(fromMe) + '_' + group + '_' + stanza;
+    return author ? [prefix, prefix + '_' + author] : [prefix];
+  })])];
+}
+
+async function visibleTexts(tx: Tx, location: Location, ids: string[], since: Date, now: Date) {
+  const rows = ids.length ? await tx.waMessageSearchDocument.findMany({
+    where: { ...location, chat: { context: 'GROUP' }, timestamp: { gte: since, lte: now },
+      messageType: { in: personalityArchiveTextTypes }, bodyLength: { gt: 0, lte: 4096 }, redactedAt: null,
+      OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+      message: { ...location, waMsgId: { in: ids }, archiveDisposition: 'user_content',
+        messageType: { in: personalityArchiveTextTypes }, objectStateEvents: { none: { eventKind: 'MESSAGE_EDIT' } } } },
+    select: { id: true, fromMe: true, timestamp: true, authorWid: true,
+      message: { select: { waMsgId: true, fromMe: true, reply: { select: { targetWaMsgId: true, targetAuthorWid: true } } } } }
+  }) : [];
+  const suppression = new SensitiveMessageSuppressionService(tx, location.runtimeBindingId);
+  const hidden = await suppression.suppressedProviderIds(rows.flatMap(r => [r.message.waMsgId, ...(r.message.reply ? [r.message.reply.targetWaMsgId] : [])]));
+  const visible = rows.filter(r => r.fromMe === r.message.fromMe && !isSuppressedArchiveMessageId(r.message.waMsgId, hidden) &&
+    !(r.message.reply && isSuppressedArchiveMessageId(r.message.reply.targetWaMsgId, hidden)));
+  const bodies = visible.length ? await tx.waMessageSearchDocument.findMany({
+    where: { ...location, id: { in: visible.map(r => r.id) } }, select: { id: true, bodyText: true }
+  }) : [];
+  const byId = new Map(bodies.map(d => [d.id, d.bodyText]));
+  return visible.flatMap(r => {
+    const text = byId.get(r.id);
+    return text ? [{ id: r.message.waMsgId, fromMe: r.fromMe, authorWid: r.authorWid, at: r.timestamp, reply: r.message.reply, text }] : [];
+  });
+}
+type Document = Awaited<ReturnType<typeof visibleTexts>>[number];
+function byAlias(docs: Document[], group: string) {
+  const map = new Map<string, Document | null>();
+  for (const doc of docs) for (const alias of aliases(doc.id, group, doc.authorWid, doc.fromMe)) {
+    map.set(alias, map.has(alias) && map.get(alias)?.id !== doc.id ? null : doc);
+  }
+  return (id: string) => map.get(id) ?? undefined;
+}
+export interface HumourObservation { practice: string; member: string; at: Date; label?: string }
+export interface HumourEvent {
+  family: string; sourceId: string; excerpt: string; targetText?: string; reaction: boolean; votes: HumourObservation[];
+}
+
+// Reopening an operator card checks both ends of the exchange with these same archive rules.
+export async function humourEvents(tx: Tx, location: Location, scopeId: string, ids: string[], since: Date, now: Date) {
+  if (!ids.length || !location.chatId.endsWith('@g.us')) return [];
+  const group = await tx.waChat.findUnique({ where: { runtimeBindingId_chatId: location }, select: { context: true } });
+  if (group?.context !== 'GROUP') return [];
+  const rows = await tx.waMessage.findMany({
+    where: { ...location, waMsgId: { in: ids }, fromMe: false, timestamp: { gte: since, lte: now },
+      archiveDisposition: { in: ['user_content','semantic_system'] }, objectStateEvents: { none: { eventKind: 'MESSAGE_EDIT' } } },
+    select: { waMsgId: true, timestamp: true, messageType: true,
+      reaction: { select: { runtimeBindingId: true, emoji: true, removed: true, targetWaMsgId: true, reactorWid: true, reactedAt: true } },
+      searchDocument: { select: { redactedAt: true, expiresAt: true, runtimeBindingId: true, chatId: true } } }
+  });
+  const sources = await visibleTexts(tx, location, rows.filter(r => r.messageType !== 'reaction').map(r => r.waMsgId), since, now);
+  const sourceDocs = new Map(sources.map(d => [d.id, d]));
+  const targetIds = [...sources.flatMap(d => d.reply ? aliases(d.reply.targetWaMsgId, location.chatId, d.reply.targetAuthorWid) : []),
+    ...rows.flatMap(r => r.reaction ? aliases(r.reaction.targetWaMsgId, location.chatId) : [])];
+  const targets = await visibleTexts(tx, location, [...new Set(targetIds)], since, now);
+  const targetFor = byAlias(targets, location.chatId);
+  const setupIds = targets.flatMap(d => d.reply ? aliases(d.reply.targetWaMsgId, location.chatId, d.reply.targetAuthorWid) : []);
+  const setups = await visibleTexts(tx, location, [...new Set(setupIds)], since, now);
+  const setupFor = byAlias(setups, location.chatId);
+  const bots = targets.filter(d => d.fromMe).flatMap(d => aliases(d.id, location.chatId));
+  const receipts = bots.length ? await tx.assistantThreadMessage.findMany({ where: { ...location, scopeId, fromMe: true, role: 'assistant',
+    expiresAt: { gt: now }, source: { in: ['assistant.workflow', 'plugin_action_send'] }, providerMessageId: { in: bots } },
+    select: { providerMessageId: true } }) : [];
+  const verified = new Set(receipts.flatMap(d => aliases(d.providerMessageId, location.chatId)));
+  const wids = [...sources, ...targets, ...setups].flatMap(d => d.authorWid ?? []).concat(rows.flatMap(r => r.reaction?.reactorWid ?? []));
+  const humans = await personalityHumanAuthors(tx, [...new Set(wids)]);
+  const hidden = await new SensitiveMessageSuppressionService(tx, location.runtimeBindingId).suppressedProviderIds(
+    rows.flatMap(r => r.reaction ? [r.waMsgId, r.reaction.targetWaMsgId] : []));
+  const events: HumourEvent[] = [];
+  for (const row of rows) {
+    const doc = sourceDocs.get(row.waMsgId), rx = row.reaction, sd = row.searchDocument;
+    if (rx && (row.messageType !== 'reaction' || rx.runtimeBindingId !== location.runtimeBindingId)) continue;
+    const actor = humans.get(rx?.reactorWid ?? doc?.authorWid ?? '');
+    if (!actor || (!rx && !doc)) continue;
+    const targetId = rx?.targetWaMsgId ?? doc?.reply?.targetWaMsgId;
+    const target = targetId ? targetFor(targetId) : undefined;
+    const origin = rx ? parseSerializedWhatsAppMessageId(rx.targetWaMsgId)?.stanzaId ?? rx.targetWaMsgId : row.waMsgId;
+    const family = hash([location.chatId, rx ? 'reaction' : 'message', actor, origin]).slice(0,32);
+    const at = rx?.reactedAt ?? row.timestamp, excerpt = rx?.emoji ?? doc?.text ?? '';
+    const event: HumourEvent = { family, sourceId: row.waMsgId, excerpt, reaction: !!rx, votes: [] };
+    // Even an empty or replaced reaction can invalidate votes attached to this event family.
+    if (rx) events.push(event);
+    if (rx && (rx.removed || !laughterEmoji.test(rx.emoji) || at < since || at > now ||
+      (sd && (sd.redactedAt || (sd.expiresAt && sd.expiresAt <= now) || sd.chatId !== location.chatId || sd.runtimeBindingId !== location.runtimeBindingId)) ||
+      [row.waMsgId, rx.targetWaMsgId].some(id => isSuppressedArchiveMessageId(id, hidden)))) continue;
+    const speaker = target?.authorWid ? humans.get(target.authorWid) : undefined;
+    if (targetId && (!target || target.at > at || (target.fromMe ? !verified.has(target.id) : !speaker || speaker === actor))) continue;
+    const setup = target?.reply ? setupFor(target.reply.targetWaMsgId) : undefined;
+    const setupText = setup && !setup.fromMe && setup.authorWid && humans.has(setup.authorWid) && setup.at <= target!.at ? setup.text : undefined;
+    if (target) event.targetText = target.text;
+    for (const signal of humourSignals(excerpt, target?.text, setupText, !!rx)) {
+      if (signal.by === 'speaker' && target?.fromMe && signal.practice.startsWith('humour|reference|')) continue;
+      const speakerUse = signal.by === 'speaker' && target && !target.fromMe;
+      event.votes.push({ practice: signal.practice, member: speakerUse ? speaker! : actor,
+        at: speakerUse ? target.at : at, ...(signal.label && { label: signal.label }) });
+    }
+    if (!rx && event.votes.length) events.push(event);
+  }
+  return events;
+}
+
+export async function humourArchivePage(tx: Tx, location: Location, scopeId: string, since: Date, cursor: Cursor | undefined, now: Date) {
+  const position = cursor && new Date(cursor.time);
+  const rows = await tx.waMessage.findMany({
+    where: { ...location, fromMe: false, messageType: { in: [...personalityArchiveTextTypes,'reaction'] },
+      timestamp: { gte: position ?? since, lte: now },
+      ...(position && cursor ? { OR: [{ timestamp: { gt: position } }, { timestamp: position, id: { gt: cursor.id } }] } : {}) },
+    orderBy: [{ timestamp: 'asc' }, { id: 'asc' }], take: 120, select: { id: true, waMsgId: true, timestamp: true }
+  });
+  const last = rows.at(-1);
+  if (last) return { cursor: { time: last.timestamp.toISOString(), id: last.id },
+    events: await humourEvents(tx, location, scopeId, rows.map(r => r.waMsgId), since, now) };
+}
+
+export async function recordHumourEvents(tx: Tx, profileId: string, group: string, events: HumourEvent[], changedIds: string[]) {
+  if (!events.length && !changedIds.length) return [];
+  const desired = new Map<string, Prisma.AssistantScopeEvidenceCreateManyInput>();
+  for (const event of events) for (const v of event.votes) {
+    const sourceKey = event.family + hash([v.practice]).slice(0,32);
+    desired.set(sourceKey, { profileId, sourceKey, memberKey: hash([profileId,v.member]), practice: v.practice, weight: 2,
+      occurredAt: v.at, sourceChatId: group, sourceMessageId: event.sourceId });
+  }
+  const existing = await tx.assistantScopeEvidence.findMany({ where: { profileId,
+    OR: [...events.map(e => ({ sourceKey: { gte: e.family+'0'.repeat(32), lte: e.family+'f'.repeat(32) } })),
+      ...(changedIds.length ? [{ sourceChatId: group, sourceMessageId: { in: changedIds }, practice: { startsWith: 'humour|' } }] : [])] },
+    select: { sourceKey: true, practice: true, sourceMessageId: true, memberKey: true, occurredAt: true } });
+  const obsolete = existing.filter(e => {
+    const v = desired.get(e.sourceKey);
+    if (v && e.sourceMessageId === v.sourceMessageId && e.memberKey === v.memberKey && +e.occurredAt === +v.occurredAt) {
+      desired.delete(e.sourceKey);
+      return false;
+    }
+    return true;
+  });
+  if (obsolete.length) await tx.assistantScopeEvidence.deleteMany({ where: { profileId, sourceKey: { in: obsolete.map(e => e.sourceKey) } } });
+  const data = [...desired.values()];
+  if (data.length) await tx.assistantScopeEvidence.createMany({ data, skipDuplicates: true });
+  const changed = [...new Set([...data, ...obsolete].map(v => v.practice))];
+  if (data.length) await tx.$executeRaw`WITH ranked AS (
+    SELECT "sourceKey", dense_rank() OVER (PARTITION BY practice, "memberKey" ORDER BY "occurredAt"::date DESC) AS day
+    FROM "AssistantScopeEvidence" WHERE "profileId"=${profileId} AND practice IN (${Prisma.join(changed)}) AND "memberKey" IN (${Prisma.join([...new Set(data.map(v => v.memberKey))])})
+  ) DELETE FROM "AssistantScopeEvidence" e USING ranked r WHERE e."profileId"=${profileId} AND e."sourceKey"=r."sourceKey" AND r.day>4`;
+  return changed;
+}
+
+/** Replayed old messages and replacement reactions can arrive behind the chronological cursor.
+ * Archive writes also advance processedAt, which has a binding-wide index. */
+type UpdateCursor = Cursor & { pending?: { group: string; targets: string[]; reply: string | null; reaction: string | null } | undefined };
+
+export async function changedHumourPage(tx: Tx, binding: string, groups: string[], scopeId: string, since: Date, cursor: UpdateCursor, now: Date) {
+  if (!groups.length) return;
+  const pending = cursor.pending && groups.includes(cursor.pending.group) ? cursor.pending : undefined;
+  let group: string, targets: string[], ids: string[] = [], position: Cursor = { time: cursor.time, id: cursor.id };
+  if (pending) {
+    ({ group, targets } = pending);
+  } else {
+    const time = new Date(cursor.time);
+    const rows = await tx.waMessage.findMany({ where: { runtimeBindingId: binding, chatId: { in: groups },
+      processedAt: { gte: time, lte: now }, timestamp: { gte: since, lte: now },
+      OR: [{ processedAt: { gt: time } }, { processedAt: time, id: { gt: cursor.id } }] },
+      orderBy: [{ processedAt: 'asc' }, { id: 'asc' }], take: 40,
+      select: { id: true, waMsgId: true, chatId: true, authorWid: true, fromMe: true, processedAt: true } });
+    if (!rows[0]) return;
+    group = rows[0].chatId;
+    const boundary = rows.findIndex(r => r.chatId !== group);
+    const batch = boundary < 0 ? rows : rows.slice(0, boundary);
+    const last = batch.at(-1)!;
+    targets = [...new Set(batch.flatMap(r => aliases(r.waMsgId, group, r.authorWid, r.fromMe)))];
+    ids = batch.map(r => r.waMsgId);
+    position = { time: last.processedAt!.toISOString(), id: last.id };
+  }
+  const location = { runtimeBindingId: binding, chatId: group };
+  // An edit or late-arriving target can affect many replies. Continue large threads across ticks.
+  const select = { id: true, message: { select: { waMsgId: true } } } as const;
+  const match = { targetWaMsgId: { in: targets }, message: location };
+  const replies = pending?.reply === null ? [] : await tx.waMessageReply.findMany({
+    where: { ...match, ...(pending?.reply && { id: { gt: pending.reply } }) }, orderBy: { id: 'asc' }, take: 121, select });
+  const reactions = pending?.reaction === null ? [] : await tx.waMessageReaction.findMany({
+    where: { ...match, runtimeBindingId: binding, ...(pending?.reaction && { id: { gt: pending.reaction } }) }, orderBy: { id: 'asc' }, take: 121, select });
+  ids = [...new Set([...ids, ...replies.slice(0,120).map(r => r.message.waMsgId), ...reactions.slice(0,120).map(r => r.message.waMsgId)])];
+  const reply = replies.length > 120 ? replies[119]!.id : null;
+  const reaction = reactions.length > 120 ? reactions[119]!.id : null;
+  const next: UpdateCursor = { ...position, ...(reply || reaction ? { pending: { group, targets, reply, reaction } } : {}) };
+  return { group, ids, cursor: next, events: await humourEvents(tx, location, scopeId, ids, since, now) };
+}

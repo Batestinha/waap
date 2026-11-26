@@ -332,6 +332,70 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     expect(audit).not.toContain(first);
   });
 
+  it('learns linked humour across selected groups, rechecks changed reactions and serves scoped cards and PMs', async () => {
+    const owner = await identity();
+    const { a, group } = await owner.group('humour-active');
+    const retired = await owner.group('humour-retired', a.scopeId), excluded = await owner.group('humour-excluded', a.scopeId);
+    await db.groupRegistry.update({ where: { id: retired.group }, data: { enrollmentStatus: 'LEFT' } });
+    const service = new AssistantPersonalityService(db);
+    const ctx = { runtimeBindingId: owner.runtimeBindingId, scopeId: a.scopeId };
+    const target = { botIdentityId: owner.bot, scopeId: a.scopeId, expected: null };
+    await service.update(ctx, { ...target, mode: 'SAVE_HISTORY_GROUPS', groupIds: [a.groupWid, retired.a.groupWid] }, 'operator');
+    const enabled = await service.update(ctx, { ...target, mode: 'LEARN_FROM_CONVERSATIONS', enabled: true }, 'operator');
+    const links = await Promise.all([0,1,2].map(() => owner.member(group, a.scopeId)));
+    const people = await Promise.all(links.map(link => db.waIdentity.findUniqueOrThrow({ where: { id: link.identityId } })));
+    const learner = new AssistantArchiveLearner(db, owner.runtimeBindingId, owner.accountId, () => owner.bot);
+    const { runtimeBindingId } = ctx;
+    for (const chatId of [a.groupWid, retired.a.groupWid, excluded.a.groupWid, 'private@c.us']) {
+      await db.waChat.create({ data: { runtimeBindingId, chatId, context: chatId.endsWith('@g.us') ? 'GROUP' : 'PRIVATE' } });
+    }
+    async function message(chatId: string, n: number, person: number, body: string, reply?: string) {
+      const timestamp = new Date(Date.now() - (8 - n) * 86400000);
+      const data = { runtimeBindingId, chatId, authorWid: people[person]!.wid, timestamp, messageType: 'chat' };
+      return db.waMessage.create({ data: { ...data, waMsgId: randomUUID(), ...(reply && { reply: { create: { targetWaMsgId: reply } } }),
+        searchDocument: { create: { ...data, bodyText: body, bodyLength: body.length, paginationTimestamp: timestamp, searchText: '' } } } });
+    }
+    const rxIds: string[] = [];
+    let lastJoke = '';
+    for (let day = 0; day < 4; day++) {
+      const chatId = day % 2 ? retired.a.groupWid : a.groupWid;
+      const actor = day % 3, listener = (day + 1) % 3;
+      const setup = await message(chatId, day, listener, 'Esqueci-me dos sapatos!');
+      const joke = await message(chatId, day + 0.001, actor, 'O clássico «pinguim de capacete»!', setup.waMsgId);
+      lastJoke = joke.waMsgId;
+      const timestamp = new Date(+joke.timestamp + 1000);
+      const waMsgId = randomUUID();
+      const r = await db.waMessage.create({ data: { waMsgId, chatId, runtimeBindingId, messageType: 'reaction', timestamp,
+        archiveDisposition: 'semantic_system', reaction: { create: { runtimeBindingId, reactorWid: people[listener]!.wid,
+          targetWaMsgId: 'false_' + chatId + '_' + joke.waMsgId, emoji: '😂', reactedAt: timestamp } } } });
+      rxIds.push(r.id);
+      await message(chatId, day + 0.002, listener, 'Essa foi boa!', joke.waMsgId);
+    }
+    await message(a.groupWid, 5, 1, 'Sem piadas sobre o estacionamento.');
+    await message(excluded.a.groupWid, 6, 1, 'Sem piadas sobre horários.');
+    await message('private@c.us', 6, 1, 'Sem piadas sobre as reservas.');
+    for (let tick = 0; tick < 12 && await learner.advance(); tick++) {}
+    const state = await service.state(ctx);
+    const habit = state.practices.find(p => p.key.startsWith('humour|reference|'))!;
+    expect(habit).toMatchObject({ label: 'Inside joke · “pinguim de capacete”', kind: 'humour', people: 3, days: 4, established: true });
+    expect(state.practices).toContainEqual(expect.objectContaining({ key: 'humour|timing|callback', established: true }));
+    expect(state.practices.some(p => p.key === 'humour|boundary|logistics')).toBe(false);
+    const query = { profileId: enabled.expected!.id, practice: 'humour|feedback|reaction', view: 'all' };
+    expect(await service.evidence(ctx, query)).toMatchObject({ total: 4, entries: Array.from({ length: 4 }, () =>
+      expect.objectContaining({ kind: 'reaction', excerpt: '😂', relatedExcerpt: 'O clássico «pinguim de capacete»!' })) });
+    const member = { memberIdentityId: people[0]!.id };
+    const pm = await owner.store.replyPresentation(a.scopeId, owner.bot, member, 'Pinguim de capacete?');
+    expect(pm?.learnedPersonality?.humour).toMatchObject({ observations: expect.arrayContaining([expect.objectContaining({ kind: 'reference', name: 'pinguim de capacete' })]) });
+    expect((await owner.store.replyPresentation(a.scopeId, owner.bot, member, 'E o estacionamento?'))?.learnedPersonality?.humour).toEqual({ keepSerious: true });
+    expect(await owner.store.replyPresentation(a.scopeId, owner.bot, { memberIdentityId: 'outsider' }, 'Pinguim de capacete?')).toBeUndefined();
+    expect(JSON.stringify(pm)).not.toContain('O clássico');
+    await db.waMessage.update({ where: { id: rxIds[0]! }, data: { processedAt: new Date(), reaction: { update: { removed: true } } } });
+    expect(await learner.advance()).toBe(true);
+    expect((await service.evidence(ctx, query)).total).toBe(3);
+    await db.sensitiveMessageSuppression.create({ data: { runtimeBindingId, providerMessageId: lastJoke, purpose: 'test' } });
+    expect((await service.evidence(ctx, query)).entries.filter(e => e.kind === 'record')).toHaveLength(1);
+  });
+
   it('learns conversational style automatically across members and archived retired groups', async () => {
     const owner = await identity();
     const { a, group } = await owner.group('conversation-active');
@@ -373,7 +437,7 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     expect(await learner.advance()).toBe(true);
     expect(await learner.advance()).toBe(false);
     const learned = await service.state(ctx);
-    expect(learned.conversationLearning).toEqual({ scanned: 5 });
+    expect(learned.conversationLearning).toMatchObject({ scanned: 5 });
     expect(learned.practices).toEqual(expect.arrayContaining([
       expect.objectContaining({ key: 'conversation|informal', kind: 'style', label: 'Conversational wording', people: 3, days: 3, established: false }),
       expect.objectContaining({ label: 'Occasional emoji', people: 3, days: 3, established: false })

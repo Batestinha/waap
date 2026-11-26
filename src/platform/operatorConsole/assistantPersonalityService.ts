@@ -3,11 +3,12 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { established, isMove, learningModes } from '../nlAssistant/personality';
 import { personalityEvidenceKeys, practiceSummary, refreshPersonalitySummary, setPersonalityMode } from '../nlAssistant/personalityStore';
+import { humourCard, humourEstablished } from '../nlAssistant/personalityHumour';
 import { conversationPracticeEstablished, conversationPracticeLabel, conversationStickerPractice } from '../nlAssistant/personalityConversation';
 import { conversationSetting, newConversationLearning, readConversationSetting } from '../nlAssistant/personalityArchiveLearning';
 import { historyGroupIds, historySetting, personalitySources, selectedPersonalitySources } from '../nlAssistant/personalitySources';
 import { exampleIds, historyFilter, historyGroupsFor, historyPreview, practiceLabel } from './assistantPersonalityHistory';
-import { evidenceQuery, personalityEvidencePage } from './assistantPersonalityEvidence';
+import { evidenceQuery, humourLabels, personalityEvidencePage } from './assistantPersonalityEvidence';
 import type { ConsolePersonalityPractice, ConsolePersonalityState } from './types';
 
 interface ConsoleScope { runtimeBindingId: string; scopeId: string }
@@ -34,7 +35,7 @@ function checkTarget(state: ConsolePersonalityState, change: z.infer<typeof targ
     state.expected?.id !== change.expected?.id || state.expected?.generation !== change.expected?.generation) throw conflict();
 }
 
-async function readState(db: Prisma.TransactionClient, { runtimeBindingId, scopeId }: ConsoleScope): Promise<ConsolePersonalityState> {
+async function readState(db: Prisma.TransactionClient, { runtimeBindingId, scopeId }: ConsoleScope, includeLabels = true): Promise<ConsolePersonalityState> {
   const scope = await db.scope.findFirst({
     where: { id: scopeId, account: { runtimeBinding: { id: runtimeBindingId } } },
     select: { id: true, name: true, whatsAppAccountId: true, account: { select: { identityId: true, displayName: true,
@@ -48,6 +49,9 @@ async function readState(db: Prisma.TransactionClient, { runtimeBindingId, scope
   });
   const practices = practiceSummary(profile ? profile.summary : []).flatMap<ConsolePersonalityPractice>(practice => {
     const key = practice.practice;
+    const humour = humourCard(key);
+    if (humour) return [{ key, kind: 'humour', ...humour, established: humourEstablished(practice),
+      people: practice.people, days: practice.days, score: practice.score }];
     const conversation = conversationPracticeLabel(key);
     const label = conversation ?? practiceLabel(key);
     if (!label) return [];
@@ -64,6 +68,14 @@ async function readState(db: Prisma.TransactionClient, { runtimeBindingId, scope
   });
   const learning = readConversationSetting(setting ? setting.valueJson : undefined);
   const conversationLearning = learning?.profileId === (profile || undefined)?.id ? learning : undefined;
+  if (includeLabels && profile) {
+    const keys = practices.filter(p => p.key.startsWith('humour|reference|') || p.key.startsWith('humour|subject|')).map(p => p.key);
+    const labels = await humourLabels(db, runtimeBindingId, scopeId, profile.id, keys, historyGroupIdsForScope, new Date(conversationLearning?.since ?? 0));
+    for (const practice of practices) {
+      const phrase = labels.get(practice.key);
+      if (phrase) practice.label = humourCard(practice.key, phrase)!.label;
+    }
+  }
   const batches = profile ? await db.assistantScopeEvidence.groupBy({
     by: ['seedBatchId', 'seededAt'], where: { profileId: profile.id, seedBatchId: { not: null } },
     _count: { _all: true }, orderBy: { seededAt: 'desc' }
@@ -71,7 +83,7 @@ async function readState(db: Prisma.TransactionClient, { runtimeBindingId, scope
   return { bot: { identityId, label: displayName || runtimeBinding?.displayName || runtimeBindingId },
     scope: { id: scope.id, name: scope.name }, mode: profile ? profile.mode : 'OFF',
     expected: profile ? { id: profile.id, generation: profile.generation } : null, practices, groups, historyGroupIds: historyGroupIdsForScope,
-    conversationLearning: conversationLearning ? { scanned: conversationLearning.scanned } : null,
+    conversationLearning: conversationLearning ? { scanned: conversationLearning.scanned, since: conversationLearning.since } : null,
     imports: batches.flatMap(batch => batch.seedBatchId && batch.seededAt
       ? [{ id: batch.seedBatchId, date: batch.seededAt.toISOString(), count: batch._count._all }] : []) };
 }
@@ -122,7 +134,7 @@ export class AssistantPersonalityService {
   }
   async evidence(context: ConsoleScope, input: unknown) {
     const query = evidenceQuery.parse(input);
-    return this.db.$transaction(async tx => personalityEvidencePage(tx, context.runtimeBindingId, await readState(tx, context), query),
+    return this.db.$transaction(async tx => personalityEvidencePage(tx, context.runtimeBindingId, await readState(tx, context, false), query),
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 10000 });
   }
   async preview(context: ConsoleScope, input: unknown) {
