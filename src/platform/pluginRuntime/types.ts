@@ -59,6 +59,7 @@ import type {
 } from './runtime/pluginRuntimeContext';
 
 export interface PluginCommandContext {
+  assistantPersonality?: import('../nlAssistant/personalityStore').AssistantPersonalityStore | undefined;
   polls?: import('../../../packages/plugin-sdk/src/host-polls').HostPolls | undefined;
   privatePolls?: import('../../../packages/plugin-sdk/src/host-polls').HostPrivatePolls | undefined;
   identityAccess?: import('../../../packages/plugin-sdk/src/identity-access').PluginIdentityAccess | undefined;

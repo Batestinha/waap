@@ -149,6 +149,7 @@ import { PluginEventDispatcher } from '../../platform/pluginRuntime/runtime/plug
 import { PluginExternalActionRegistry } from '../../platform/pluginRuntime/runtime/pluginExternalActionRegistry';
 import { PluginServiceRegistry } from '../../platform/pluginRuntime/runtime/pluginServiceRegistry';
 import { workflowAuthorizer } from '../../platform/workflows/authorization';
+import { AssistantPersonalityStore } from '../../platform/nlAssistant/personalityStore';
 import type { PluginRuntimeContext } from '../../platform/pluginRuntime/runtime/pluginRuntimeContext';
 import { PluginScopeResolver } from '../../platform/pluginRuntime/runtime/pluginScopeResolver';
 import { MemberStandingService } from '../../platform/governance/standing/memberStandingService';
@@ -574,6 +575,12 @@ async function main(): Promise<void> {
         sent.result.privateDeliveryFallback?.chatId ??
         sent.result.remoteChatId ??
         sent.action.chatId;
+      const ticket = sent.action.assistantPersonalityTicket;
+      if (ticket && chatId === sent.groupWid && chatId === sourceMessage.chatId) {
+        const address = assistantPersonality.address(sent.scopeId, chatId);
+        if (address) await assistantPersonality.sent(address, ticket, messageId, sent.action.text).catch(error =>
+          logger.warn({ error }, 'Could not record assistant personality reply'));
+      }
       const quotedMessageId = sent.action.quotedMessageId ?? quotedMessageIdFromQuotePolicy(sent.action.quotePolicy);
       const assistantMessage: NormalizedMessage = {
         id: messageId,
@@ -603,6 +610,8 @@ async function main(): Promise<void> {
     }
   });
   const assistantEphemeralStore = pluginEphemeralStores.create(assistantManifest.pluginId);
+  const assistantPersonality = new AssistantPersonalityStore(prisma, assistantEphemeralStore, config.RUNTIME_BINDING_ID,
+    config.WHATSAPP_ACCOUNT_ID, () => currentBotIdentityId);
   const assistantThreadStore = new PrismaAssistantThreadStore(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const assistantAmbientStore = new MemoryAssistantAmbientContextStore();
   await assistantThreadStore.deleteExpired().catch((error) => {
@@ -1267,6 +1276,7 @@ async function main(): Promise<void> {
     assistantRunRegistry,
     resolveAssistantQuoteThread: resolveAssistantQuoteThreadForRuntime,
     resolveAssistantAmbientConversation: resolveAssistantAmbientConversationForRuntime,
+    assistantPersonality,
     rememberAssistantQuoteThreadMessage: rememberAssistantQuoteThreadMessageForRuntime,
     sendAssistantStatusText: async (status) => {
       await transport.sendText(status.chatId, status.text, {
@@ -2692,6 +2702,7 @@ async function main(): Promise<void> {
       assistantTools,
       assistantRunRegistry,
       resolveAssistantQuoteThread: resolveAssistantQuoteThreadForRuntime,
+      ...(pluginId === assistantManifest.pluginId ? { assistantPersonality } : {}),
       rememberAssistantQuoteThreadMessage: rememberAssistantQuoteThreadMessageForRuntime,
       sendAssistantStatusText: async (status) => {
         await transport.sendText(status.chatId, status.text, {

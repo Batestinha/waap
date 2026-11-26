@@ -28,6 +28,8 @@ import { summarizeOfficialPluginConfig } from './contextSummaries';
 import { ASSISTANT_TASK_APPROVAL_PURPOSE, assistantTaskCheckDelayMs, recordAssistantTaskReply, registerAssistantTaskApproval, runConfirmedAssistant, taskContinuation } from './taskWorkflow';
 import { executeAssistantToolCall } from './execution';
 import { assistantMessages } from './messages';
+import { established, isMove, localTerm, type LearningMode } from '../../../platform/nlAssistant/personality';
+import { personalizeReply } from './personality';
 import { renderAssistantAcknowledgement } from './service';
 import type { TemplateMessageMentions } from '../../../platform/templates/conditionalTemplate';
 import { logger } from '../../../platform/logging/logger';
@@ -85,11 +87,13 @@ export function registerAssistantCommands(
       return execution.result;
     };
     let result: Awaited<ReturnType<typeof runConfirmedAssistant>>;
+    let model: AssistantModel;
     try {
+      model = options.model ?? await createAssistantModelFromSettings(toolContext.assistantConfig, context.config);
       result = await runConfirmedAssistant({ run, workerPass: true, question: run.state.request,
         context: toolContext.context, config: toolContext.assistantConfig, toolContext, registry,
         tools: registry.list().map((tool) => tool.descriptor),
-        model: options.model ?? await createAssistantModelFromSettings(toolContext.assistantConfig, context.config),
+        model,
         executeTool: (call) => execute(call), executeApproved: (call, activeContext) => execute(call, activeContext, true),
         deliverOutcome: async (text, idempotencyKey) => {
           const sent = await sender.sendText(pending.chatId, text, { idempotencyKey, quotedMessageId: pending.message.id });
@@ -137,10 +141,22 @@ export function registerAssistantCommands(
       await stopProgress();
     }
     if (result.text) {
-      const sent = await sender.sendText(pending.chatId, result.text, { idempotencyKey: `${run.id}:response:${run.revision}` });
+      const store = context.assistantPersonality;
+      const reply = pending.plane === 'managed_group' && pending.chatSurface === 'group' && pending.chatId === pending.groupWid
+        && toolContext.context.caller.permission.allowed && toolContext.assistantConfig.enabled
+        ? await personalizeReply({ store, botIdentityId: pending.botIdentityId, scopeId: pending.scopeId, groupWid: pending.groupWid,
+          question: pending.message.body, locale: toolContext.context.responseLocale?.locale, result, config: toolContext.assistantConfig, model })
+        : { text: result.text };
+      const sent = await sender.sendText(pending.chatId, reply.text, { idempotencyKey: `${run.id}:response:${run.revision}` });
       if (sent.messageId) {
         await recordAssistantTaskReply(context.flowEngine, run.id, sent.messageId);
-        await rememberAssistantTaskResponse(context, pending, result.text, sent.messageId);
+        await rememberAssistantTaskResponse(context, pending, reply.text, sent.messageId);
+        const deliveredChat = sent.deliveryChatId ?? sent.privateDeliveryFallback?.chatId ?? sent.remoteChatId ?? pending.chatId;
+        const address = deliveredChat === pending.groupWid && pending.botIdentityId && store?.address(pending.scopeId, deliveredChat, pending.botIdentityId);
+        if (store && address && 'ticket' in reply && reply.ticket) {
+          await store.sent(address, reply.ticket, sent.messageId, reply.text).catch(error =>
+            logger.warn({ errorName: error instanceof Error ? error.name : 'unknown' }, 'Could not record assistant personality reply'));
+        }
       }
     }
   }, {
@@ -220,6 +236,35 @@ export function registerAssistantCommands(
     }
     await runtime.setConfig(scopeId, patch);
     return { handled: true, text: ctx.t('official.nl-assistant.updated'), messageSlot: { key: 'official.nl-assistant.updated' } };
+  });
+
+  router.register('assistant', 'personality', groupPluginCommand(pluginId, {
+    auditAction: 'assistant.personality.manage',
+    assistant: { executable: false, optOutReason: 'Group administrators control learning consent.' },
+    help: assistantCommandHelp('personality', '/assistant personality [review|local|shared|pause|forget confirm]')
+  }), async ctx => {
+    const store = context.assistantPersonality;
+    const scopeId = requireScopeId(ctx);
+    const address = ctx.message.context === 'group' && ctx.groupWid === ctx.message.chatId
+      ? store?.address(scopeId, ctx.groupWid) : undefined;
+    const t = ctx.t;
+    if (!store || !address) return { handled: true, text: t('official.nl-assistant.personality.unavailable') };
+    const args = ctx.command.args.join(' ').trim().toLowerCase();
+    const modes: Record<string, LearningMode | 'FORGET'> = { review: 'REVIEW', local: 'LOCAL', shared: 'SHARED', pause: 'PAUSED', 'forget confirm': 'FORGET' };
+    if (args && args !== 'status') {
+      if (!Object.hasOwn(modes, args)) return { handled: true, text: t('official.nl-assistant.personality.usage') };
+      if (!await store.configure(address, modes[args]!)) return { handled: true, text: t('official.nl-assistant.personality.unavailable') };
+    }
+    const room = await store.room(address);
+    const lines = [t(`official.nl-assistant.personality.mode.${room?.mode ?? 'OFF'}`)];
+    for (const p of room?.summary.slice(0, 12) ?? []) {
+      const term = localTerm(p.practice);
+      const name = isMove(p.practice) ? t('official.nl-assistant.personality.move.' + p.practice)
+        : term ? t('official.nl-assistant.personality.term', term) : undefined;
+      if (name) lines.push(t('official.nl-assistant.personality.evidence', { name, people: p.people, days: p.days, score: p.score,
+        state: t('official.nl-assistant.personality.' + (established(p) ? 'established' : 'candidate')) }));
+    }
+    return { handled: true, text: lines.join('\n') };
   });
 
   router.register('assistant', 'quota', groupPluginCommand(pluginId, {
@@ -333,7 +378,7 @@ export function scheduleAssistantPreparationProgress(
 }
 
 function assistantCommandHelp(
-  command: 'status' | 'on' | 'off' | 'config' | 'quota',
+  command: 'status' | 'on' | 'off' | 'config' | 'quota' | 'personality',
   usage: string
 ) {
   return {
@@ -437,6 +482,7 @@ async function toolContextFromPending(
     botCapabilities,
     commandInventory,
     message: pending.message,
+    botIdentityId: pending.botIdentityId,
     ...(pending.conversationContext?.conversation ? { conversation: pending.conversationContext.conversation } : {}),
     ...(config.ambientContext.enabled && pending.conversationContext?.ambientConversation
       ? { ambientConversation: pending.conversationContext.ambientConversation } : {}),

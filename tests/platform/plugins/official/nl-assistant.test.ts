@@ -12,6 +12,7 @@ import { assistantManifest } from '../../../../src/plugins/official/nl-assistant
 import { nlAssistantPlugin } from '../../../../src/plugins/official/nl-assistant';
 import { registerAssistantCommands } from '../../../../src/plugins/official/nl-assistant/commands';
 import { askAssistant } from '../../../../src/plugins/official/nl-assistant/service';
+import { AssistantPersonalityStore } from '../../../../src/platform/nlAssistant/personalityStore';
 import { MemoryWorkflowRunStore } from '../../../../src/platform/workflows/memoryStore';
 import { createAssistantHooks } from '../../../../src/plugins/official/nl-assistant/hooks';
 import {
@@ -107,6 +108,38 @@ describe('official.nl-assistant', () => {
   it('is registered as a bundled official plugin', () => {
     expect(BUNDLED_PLUGINS.map((plugin) => plugin.manifest.pluginId)).toContain('official.nl-assistant');
     expect(nlAssistantPlugin.manifest.pluginId).toBe('official.nl-assistant');
+  });
+
+  it('uses the same opt-in generation for normal and deferred group replies and exposes group controls', async () => {
+    const personality = new AssistantPersonalityStore({} as never, new MemoryPluginEphemeralStore(), 'binding', 'account', () => 'identity-bot');
+    const ticket = { id: 'opted-in-room', generation: 3 };
+    vi.spyOn(personality, 'room').mockResolvedValue({ ...ticket, mode: 'REVIEW', summary: [] });
+    const sent = vi.spyOn(personality, 'sent').mockResolvedValue();
+    const configure = vi.spyOn(personality, 'configure').mockResolvedValue(true);
+    const model = fakeModel({ kind: 'final', text: 'The open decision is capacity.' });
+    const hooks = createAssistantHooks({ ...assistantRuntime({ enabled: true }), assistantPersonality: personality }, { model });
+    const actions = await hooks.onMessage?.(messageEvent({ body: '@bot Summarize Saturday.', mentionedWids: ['bot@mock'] }));
+    expect(actions).toContainEqual(expect.objectContaining({ type: 'message.sendText', assistantPersonalityTicket: ticket }));
+    expect(sent).not.toHaveBeenCalled();
+
+    const runs = new MemoryWorkflowRunStore();
+    let resume: ((run: Awaited<ReturnType<typeof runs.get>>, sender: unknown) => Promise<void>) | undefined;
+    const harness = assistantHarness({ config: { enabled: true, acknowledgement: { enabled: false } }, personality, model, flowEngine: {
+      workflowRuns: runs, workflowRuntimeBindingId: 'test-runtime', assistantContinuationQueue: {}, enqueueWorkflowRun: vi.fn(),
+      registerPromptHandler: vi.fn(), registerWorkflowRunHandler: (_: string, handler: typeof resume) => { resume = handler; }
+    } });
+    await harness.run('/assistant personality forget');
+    expect(configure).not.toHaveBeenCalled();
+    await harness.run('/assistant personality review');
+    const address = { botIdentityId: 'identity-bot', groupWid: 'group@g.us', scopeId: 'scope-1' };
+    expect(configure).toHaveBeenCalledWith(address, 'REVIEW');
+    await harness.run('/assistant personality forget confirm');
+    expect(configure).toHaveBeenCalledWith(address, 'FORGET');
+    const queued = await harness.ask('Summarize Saturday.', { group: true });
+    expect(queued.reply).toBe(false);
+    const sender = { sendText: vi.fn().mockResolvedValue({ messageId: 'sent-1' }) };
+    await resume!((await runs.list())[0], sender);
+    expect(sent).toHaveBeenCalledWith(address, ticket, 'sent-1', 'The open decision is capacity.');
   });
 
   it('supports assistant status and on/off commands', async () => {
@@ -2766,6 +2799,7 @@ async function seedLegacyToolApproval(harness: ReturnType<typeof assistantHarnes
 }
 
 function assistantHarness(input: {
+  personality?: AssistantPersonalityStore | undefined;
   config?: Record<string, unknown> | undefined;
   catalogEnabled?: Record<string, boolean> | undefined;
   catalogConfigs?: Record<string, Record<string, unknown>> | undefined;
@@ -2820,6 +2854,7 @@ function assistantHarness(input: {
   };
 
   registerAssistantCommands({
+    assistantPersonality: input.personality,
     router,
     permissions: {} as never,
     config: { RUNTIME_BINDING_ID: 'test-runtime' } as never,
@@ -2930,6 +2965,7 @@ function assistantHarness(input: {
       });
     },
     async ask(question: string, options: {
+      group?: boolean;
       actorWid?: string | undefined;
       plane?: 'managed_group' | 'platform_admin' | undefined;
       signal?: AbortSignal | undefined;
@@ -2939,8 +2975,8 @@ function assistantHarness(input: {
       const plane = options.plane ?? 'managed_group';
       const message = normalizedMessage({
         body: question,
-        context: 'private',
-        chatId: actorWid,
+        context: options.group ? 'group' : 'private',
+        chatId: options.group ? 'group@g.us' : actorWid,
         senderWid: actorWid,
         authorWid: actorWid,
         mentions: []
@@ -2959,13 +2995,15 @@ function assistantHarness(input: {
         scopeId: 'scope-1',
         ...(plane === 'managed_group' ? { groupId: 'group-1', groupWid: 'group@g.us', managementMode: 'MANAGE' as const } : {}),
         plane,
-        invocation: 'direct',
-        chatSurface: 'private',
+        invocation: options.group ? 'mention' : 'direct',
+        chatSurface: options.group ? 'group' : 'private',
+        ...(options.group ? { botIdentityId: 'identity-bot' } : {}),
         question,
         config: resolvedConfig,
         runtime: {
           config: { RUNTIME_BINDING_ID: 'test-runtime' } as never,
           flowEngine: (input.flowEngine ?? {}) as never,
+          assistantPersonality: input.personality,
           ephemeralStore,
           executeCommand: input.executeCommand,
           commandInventory: () => router.listCommands(),

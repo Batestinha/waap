@@ -389,6 +389,12 @@ The AI Assistant now requires requester confirmation of the complete proposal, t
 
 RBAC roles include `subowner`, `scope_admin`, `trusted_member`, `member`, and `guest`. `/pm why` explains why an action is allowed or denied, including plugin state, permissions, bot capability, and role hierarchy.
 
+### Assistant personality development
+
+In an enrolled group, a member with `plugin.configure` can run `/assistant personality` to inspect learning for the current bot and group. Groups start with learning off. Use `/assistant personality review` to collect evidence and inspect candidates, `local` to apply learned customs, or `shared` to also let established conversational habits influence this bot in its other participating groups. Local terms always belong to their original group. Use `pause` to suspend learning, use and sharing, or `forget confirm` to withdraw that group's evidence and contribution.
+
+Learning uses human replies and reactions to conversational answers the bot actually sent. Corrections and reuse carry more weight than emoji. Independent members and separate dates are required, and shared habits take at least a week of evidence. The personality job uses the configured assistant model with no tools. A short reply excerpt expires after seven days and pending feedback after thirty minutes. Long-lived evidence contains room-specific digests, the observed practice, date and weight. The assistant applies established habits to the ordering of ordinary replies, a relevant follow-up question or a local term.
+
 ## Flow Prompts
 
 In `/help`, a menu with one visible entry opens that entry automatically. Navigation stops at the first real choice or at the command's help, including topic guidance and examples. Pagination uses all entries visible to the caller.

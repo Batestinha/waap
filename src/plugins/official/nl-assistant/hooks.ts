@@ -8,6 +8,10 @@ import {
   type AssistantModel,
   type AssistantQuotaStore
 } from '../../../platform/nlAssistant';
+import { personalityReflectionJob } from '../../../platform/nlAssistant/personality';
+import { createAssistantModelFromSettings } from '../../../platform/nlAssistant/accounts';
+import { interpretFeedback } from './personality';
+import { logger } from '../../../platform/logging/logger';
 import { askAssistant } from './service';
 import { explainManagedAssistantAccess } from './accessPolicy';
 import { ASSISTANT_TASK_APPROVAL_PURPOSE } from './taskWorkflow';
@@ -25,8 +29,25 @@ export function createAssistantHooks(
   options: AssistantHookOptions = {}
 ): PluginRuntimeHooks {
   return {
+    async onPluginJob(event) {
+      const store = context.assistantPersonality;
+      if (event.jobName !== personalityReflectionJob || !store || !event.groupWid) return;
+      const address = store.address(event.scopeId, event.groupWid);
+      const config = parseAssistantConfig(await context.configFor(event.scopeId));
+      if (!address || !config.enabled) return;
+      await store.reflect(address, event.payload, async input =>
+        interpretFeedback(input, options.model ?? await createAssistantModelFromSettings(config, context.config), config));
+    },
     async onMessage(event) {
       const config = parseAssistantConfig(await context.configFor(event.scopeId, event.actorIdentityId));
+      const store = context.assistantPersonality;
+      const enqueue = context.enqueuePluginJob;
+      if (config.enabled && store && enqueue && event.botIdentityId && event.groupWid && !event.isCommandLike
+        && !event.message.fromMe && (event.message.replyTo || event.message.reaction)) {
+        const address = store.address(event.scopeId, event.groupWid, event.botIdentityId);
+        if (address) await store.observe(address, event.actorIdentityId, event.message, enqueue)
+          .catch(error => logger.warn({ errorName: error instanceof Error ? error.name : 'unknown' }, 'Could not queue assistant feedback'));
+      }
       const proposal = event.isQuoteReplyToBot && event.message.replyTo && context.flowEngine
         ? await context.flowEngine.resolveAssistantProposalReply({
           quotedMessageId: event.message.replyTo.messageId,
@@ -108,6 +129,7 @@ export function createAssistantHooks(
         config,
         runtime: {
           templateMentions: context,
+          assistantPersonality: context.assistantPersonality,
           config: context.config,
           executeAssistantToolPluginActions: context.executeAssistantToolPluginActions,
           ...(context.flowEngine ? { flowEngine: context.flowEngine } : {}),
@@ -143,6 +165,7 @@ export function createAssistantHooks(
           chatId: event.message.chatId,
           quotedMessageId: event.message.id,
           text: result.text,
+          ...(result.personalityTicket ? { assistantPersonalityTicket: result.personalityTicket } : {}),
           ...result.messageMentions
         });
       }

@@ -3,7 +3,6 @@ import type { AssistantTargetGroup, FlowEngine, FlowPromptLock } from '../../../
 import type { AssistantFlowOwner } from '../../../adminBot/flows/assistantFlow';
 import { requireStableIdentityAddress } from '../../../platform/identity/messageActor';
 import { runAssistant, type AssistantRunInput, type AssistantRunResult, type AssistantTurnHistoryEntry } from '../../../platform/nlAssistant/assistant';
-import { isAssistantHelpModelContext } from '../../../platform/nlAssistant/helpTools';
 import type { AssistantToolCall, AssistantToolContext, AssistantToolDescriptor, AssistantToolRegistry, AssistantToolResult } from '../../../platform/nlAssistant/tools';
 import { workflowDigest, type WorkflowNode, type WorkflowActionResult, type WorkflowPrincipal } from '../../../platform/workflows/contracts';
 import { assistantActionDescriptors, assistantActionInputSchema, assistantActionNode } from './actionTools';
@@ -355,7 +354,7 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
   };
   /** Discovery facts every task needs, given up front instead of costing model turns. */
   const taskModelContext = async (base: AssistantRunInput['context']): Promise<AssistantRunInput['context']> => {
-    if (isAssistantHelpModelContext(base)) return base;
+    if ('mode' in base) return base;
     // Discovery is a shortcut only: the tools still answer if it fails.
     const [actions, groups] = await Promise.all([
       (async () => engine.workflowActions ? engine.workflowActions.list(run.state.principal) : [])().catch(() => []),
@@ -846,6 +845,7 @@ function clean(value: unknown): Record<string, unknown> { return JSON.parse(JSON
 function pendingContext(context: AssistantToolContext): PendingAssistantToolExecution {
   return { id: context.message.id, plane: context.plane, invocation: context.invocation, chatSurface: context.chatSurface,
     threadRole: context.threadRole, calls: [], chatId: context.message.chatId, message: context.message,
+    ...(context.context.message?.botIdentityId ? { botIdentityId: context.context.message.botIdentityId } : {}),
     actorIdentityId: requireStableIdentityAddress(context.actor).identityId, scopeId: context.scopeId,
     ...(context.groupId ? { groupId: context.groupId } : {}), ...(context.groupWid ? { groupWid: context.groupWid } : {}),
     ...(context.managementMode ? { managementMode: context.managementMode } : {}), createdAt: new Date().toISOString(),

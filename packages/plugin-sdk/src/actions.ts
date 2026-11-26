@@ -13,6 +13,8 @@ export type PluginActionPrivateDeliveryFallback = PrivateDeliveryFallback;
 export type PluginAction =
   | {
       type: 'message.sendText';
+      /** Used only by the bundled assistant to associate a successful conversational reply with an opted-in room. */
+      assistantPersonalityTicket?: { id: string; generation: number } | undefined;
       /** Recheck the owning plugin’s delivery.v1 / allowDelivery service before every transport attempt. */
       deliveryCheck?: Record<string, unknown> | undefined;
       mentionedWids?: TemplateMessageMentions['mentionedWids'];
