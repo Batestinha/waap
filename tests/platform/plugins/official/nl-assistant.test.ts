@@ -110,14 +110,17 @@ describe('official.nl-assistant', () => {
     expect(nlAssistantPlugin.manifest.pluginId).toBe('official.nl-assistant');
   });
 
-  it('uses the same opt-in generation for normal and deferred group replies and checks scope management permission', async () => {
+  it('applies the scope style and learning rules to immediate and deferred group and private replies', async () => {
     const personality = new AssistantPersonalityStore({} as never, new MemoryPluginEphemeralStore(), 'binding', 'account', () => 'identity-bot');
     const ticket = { id: 'opted-in-room', generation: 3 };
+    const style = { tone: 'professional', emoji: 'off' } as const;
+    const replyStyle = vi.spyOn(personality, 'replyStyle').mockResolvedValue(style);
     vi.spyOn(personality, 'groupProfile').mockResolvedValue({ ...ticket, mode: 'REVIEW', summary: [] });
     const sent = vi.spyOn(personality, 'sent').mockResolvedValue();
     const configure = vi.spyOn(personality, 'configure').mockResolvedValue(true);
     const memberProfile = vi.spyOn(personality, 'memberProfile').mockResolvedValue({ ...ticket, mode: 'REVIEW', summary: [] });
     const model = fakeModel({ kind: 'final', text: 'The open decision is capacity.' });
+    const decide = vi.spyOn(model, 'decide');
     const hooks = createAssistantHooks({ ...assistantRuntime({ enabled: true }), assistantPersonality: personality }, { model });
     const actions = await hooks.onMessage?.(messageEvent({ body: '@bot Summarize Saturday.', mentionedWids: ['bot@mock'] }));
     expect(actions).toContainEqual(expect.objectContaining({ type: 'message.sendText', assistantPersonalityTicket: ticket }));
@@ -153,6 +156,10 @@ describe('official.nl-assistant', () => {
     await immediate.ask('Summarize Tuesday.', { actorWid: 'member@c.us' });
     expect(memberProfile).toHaveBeenCalledWith('scope-1', 'identity:member@c.us', 'identity-bot');
     expect(sent).toHaveBeenCalledTimes(1);
+    expect(replyStyle).toHaveBeenCalledWith('scope-1', 'identity-bot', { groupWid: 'group@g.us' });
+    expect(replyStyle).toHaveBeenCalledWith('scope-1', 'identity-bot', { memberIdentityId: 'identity:member@c.us' });
+    expect(decide.mock.calls).toHaveLength(4);
+    for (const [input] of decide.mock.calls) expect(input.context).toHaveProperty('replyStyle', style);
   });
 
   it('supports assistant status and on/off commands', async () => {
