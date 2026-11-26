@@ -3,22 +3,21 @@ import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { assistantMessages } from '../../plugins/official/nl-assistant/messages';
 import { isSuppressedArchiveMessageId, SensitiveMessageSuppressionService } from '../chatArchive/sensitiveMessageSuppression';
-import { IdentityAddressService } from '../identity/identityAddressService';
 import { deterministicPersonalityTurn, isMove, localTerm, reflectionEvidence } from '../nlAssistant/personality';
 import { personalityEvidenceKeys, personalityStanza } from '../nlAssistant/personalityStore';
+import { historyGroupIds, personalityArchiveTextTypes, personalityHumanAuthors } from '../nlAssistant/personalitySources';
+import { personalityHistoryGroupLimit } from '../nlAssistant/personalityConversation';
 import { parseSerializedWhatsAppMessageId, whatsAppMessageIdAliases } from '../transport/messageIds';
-import { PERSONALITY_HISTORY_GROUP_LIMIT, type ConsolePersonalityState, type PersonalityHistoryCursor,
-  type PersonalitySeedExample, type PersonalitySeedPreview } from './types';
+import type { ConsolePersonalityState, PersonalityHistoryCursor, PersonalitySeedExample, PersonalitySeedPreview } from './types';
 
 const day = 86400_000;
-const exampleLimit = PERSONALITY_HISTORY_GROUP_LIMIT;
+const exampleLimit = personalityHistoryGroupLimit;
 const unique = (values: string[]) => new Set(values).size === values.length;
-export const historyGroupIds = z.array(z.string().min(1).max(200)).max(PERSONALITY_HISTORY_GROUP_LIMIT).refine(unique, 'Choose each group once.');
 export const historyFilter = z.object({
   groupIds: historyGroupIds.refine(ids => ids.length > 0, 'Choose at least one group.'),
   from: z.string().date(), through: z.string().date(),
   cursor: z.array(z.object({ groupId: z.string().min(1).max(200), timestamp: z.string().datetime(), id: z.string().min(1).max(200) }).strict())
-    .min(1).max(PERSONALITY_HISTORY_GROUP_LIMIT).optional()
+    .min(1).max(personalityHistoryGroupLimit).optional()
 }).strict().refine(({ cursor, groupIds }) => !cursor || (unique(cursor.map(c => c.groupId)) && cursor.every(c => groupIds.includes(c.groupId))),
   'The history cursor belongs to different groups.').refine(({ from, through }) => from <= through && Date.parse(through) - Date.parse(from) < 366 * day &&
   through <= new Date().toISOString().slice(0, 10), 'Choose up to 366 days ending today or earlier.');
@@ -34,7 +33,6 @@ interface SeedVote {
   practice: string; weight: number; occurredAt: Date; example: PersonalitySeedExample;
 }
 
-const textTypes = ['chat', 'text', 'conversation', 'extended_text', 'extended_text_message', 'extendedtextmessage'];
 const directRequest = /\b(please|prefer|avoid|stop|skip|don't|do not|can you|could you|we like|give (?:us|me)|start with|podes|prefiro|preferimos|evita|dispensa|por favor|começa|queremos|gostamos|não uses|dá (?:um|uma))\b/iu;
 const objection = /\b(avoid|stop|skip|don't|do not|evita|dispensa|não uses)\b/iu;
 function excerpt(text: string): string {
@@ -58,15 +56,6 @@ function outgoingAliases(id: string, group: string): string[] {
   if (parsed && (!parsed.fromMe || parsed.remoteChatId !== group)) return [];
   const stanza = parsed?.stanzaId ?? id;
   return [...new Set([...whatsAppMessageIdAliases(id), stanza, 'true_' + group + '_' + stanza])];
-}
-
-// Resolve existing principals read-only. Ambiguous aliases, unknown senders and other bot accounts cannot supply votes.
-async function humanAuthors(tx: Prisma.TransactionClient, wids: string[]) {
-  const matches = await new IdentityAddressService().resolvePersistedStableIdentities(wids, 'whatsmeow', { db: tx, skipConflicts: true });
-  const accounts = await tx.whatsAppAccount.findMany({ where: { identityId: { in: matches.map(match => match.resolution.identityId) } },
-    select: { identityId: true } });
-  const bots = new Set(accounts.map(account => account.identityId));
-  return new Map(matches.filter(match => !bots.has(match.resolution.identityId)).map(match => [match.wid, match.resolution.identityId]));
 }
 
 async function groupVotes(tx: Prisma.TransactionClient, binding: string, scope: ConsolePersonalityState,
@@ -94,7 +83,7 @@ async function groupVotes(tx: Prisma.TransactionClient, binding: string, scope: 
   }
   const documents = await tx.waMessageSearchDocument.findMany({
     where: { ...location, timestamp: interval, chat: { context: 'GROUP' }, redactedAt: null,
-      OR: [{ expiresAt: null }, { expiresAt: { gt: now } }], bodyLength: { gt: 0, lte: 4096 }, messageType: { in: textTypes },
+      OR: [{ expiresAt: null }, { expiresAt: { gt: now } }], bodyLength: { gt: 0, lte: 4096 }, messageType: { in: personalityArchiveTextTypes },
       message: { ...location, waMsgId: { in: [...ids] }, archiveDisposition: 'user_content',
         objectStateEvents: { none: { eventKind: 'MESSAGE_EDIT' } } } },
     select: { id: true, fromMe: true, message: { select: { waMsgId: true, fromMe: true, reply: { select: { targetWaMsgId: true } } } } }
@@ -122,7 +111,7 @@ async function groupVotes(tx: Prisma.TransactionClient, binding: string, scope: 
   });
   const verified = new Set(receipts.flatMap(row => outgoingAliases(row.providerMessageId, group.id)));
   const wids = [...new Set(sources.flatMap(row => row.reaction?.reactorWid ?? row.authorWid ?? []))];
-  const actors = await humanAuthors(tx, wids);
+  const actors = await personalityHumanAuthors(tx, wids);
   const votes: SeedVote[] = [];
   let scanned = sample.length;
   for (const row of sources) {

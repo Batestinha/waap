@@ -3,8 +3,11 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { established, learningModes } from '../nlAssistant/personality';
 import { personalityEvidenceKeys, practiceSummary, refreshPersonalitySummary, setPersonalityMode } from '../nlAssistant/personalityStore';
-import { exampleIds, historyFilter, historyGroupIds, historyGroupsFor, historyPreview, practiceLabel } from './assistantPersonalityHistory';
-import { PERSONALITY_HISTORY_GROUP_LIMIT, type ConsolePersonalityState } from './types';
+import { conversationPracticeEstablished, conversationPracticeLabel } from '../nlAssistant/personalityConversation';
+import { conversationSetting, newConversationLearning, readConversationSetting } from '../nlAssistant/personalityArchiveLearning';
+import { historyGroupIds, historySetting, personalitySources, selectedPersonalitySources } from '../nlAssistant/personalitySources';
+import { exampleIds, historyFilter, historyGroupsFor, historyPreview, practiceLabel } from './assistantPersonalityHistory';
+import type { ConsolePersonalityState } from './types';
 
 interface ConsoleScope { runtimeBindingId: string; scopeId: string }
 const target = z.object({
@@ -17,6 +20,7 @@ const changeSchema = z.discriminatedUnion('mode', [
   target.extend({ mode: z.literal('FORGET'), confirm: z.literal(true) }).strict(),
   target.extend({ mode: z.literal('START_FRESH'), confirm: z.literal(true) }).strict(),
   target.extend({ mode: z.literal('SAVE_HISTORY_GROUPS'), groupIds: historyGroupIds }).strict(),
+  target.extend({ mode: z.literal('LEARN_FROM_CONVERSATIONS'), enabled: z.boolean() }).strict(),
   previewRequest.extend({ mode: z.literal('IMPORT'), selected: exampleIds, confirm: z.literal(true) }).strict(),
   target.extend({ mode: z.literal('UNDO_IMPORT'), batchId: z.string().uuid(), confirm: z.literal(true) }).strict()
 ]);
@@ -29,19 +33,11 @@ function checkTarget(state: ConsolePersonalityState, change: z.infer<typeof targ
     state.expected?.id !== change.expected?.id || state.expected?.generation !== change.expected?.generation) throw conflict();
 }
 
-function historySetting(scopeId: string, identityId: string, accountId: string) {
-  return { whatsAppAccountId: accountId, key: `assistant.personality.historyGroups.${scopeId}.${identityId}` };
-}
-
 async function readState(db: Prisma.TransactionClient, { runtimeBindingId, scopeId }: ConsoleScope): Promise<ConsolePersonalityState> {
   const scope = await db.scope.findFirst({
     where: { id: scopeId, account: { runtimeBinding: { id: runtimeBindingId } } },
     select: { id: true, name: true, whatsAppAccountId: true, account: { select: { identityId: true, displayName: true,
-      runtimeBinding: { select: { displayName: true } } } }, groups: {
-      where: { group: { runtimeBindingId, enrollmentStatus: { in: ['ENROLLED', 'LEFT'] } } },
-      select: { group: { select: { chatId: true, displayName: true, enrollmentStatus: true,
-        communityMetadata: { select: { isCommunity: true } } } } }
-    } }
+      runtimeBinding: { select: { displayName: true } } } } }
   });
   if (!scope) throw Object.assign(new Error('This scope is unavailable for the selected bot.'), { statusCode: 404 });
   const { identityId, displayName, runtimeBinding } = scope.account;
@@ -50,25 +46,19 @@ async function readState(db: Prisma.TransactionClient, { runtimeBindingId, scope
     select: { id: true, generation: true, mode: true, summary: true }
   });
   const practices = practiceSummary(profile ? profile.summary : []).flatMap(practice => {
-    const label = practiceLabel(practice.practice);
-    return label ? [{ label, established: established(practice), people: practice.people, days: practice.days, score: practice.score }] : [];
+    const inferred = conversationPracticeLabel(practice.practice);
+    const label = inferred ?? practiceLabel(practice.practice);
+    return label ? [{ label, established: inferred ? conversationPracticeEstablished(practice) : established(practice),
+      people: practice.people, days: practice.days, score: practice.score }] : [];
   });
-  const parents = await db.groupCommunityMetadata.findMany({ where: {
-    linkedParentChatId: { in: scope.groups.map(({ group }) => group.chatId) }, group: { runtimeBindingId }
-  }, select: { linkedParentChatId: true } });
-  const roots = new Set(parents.map(parent => parent.linkedParentChatId));
-  const groups = scope.groups.map(({ group }) => group).filter(group => group.chatId.endsWith('@g.us') &&
-    !group.communityMetadata?.isCommunity && !roots.has(group.chatId))
-    .map(group => ({ id: group.chatId, label: group.displayName || group.chatId, retired: group.enrollmentStatus === 'LEFT' }))
-    .sort((a, b) => Number(a.retired) - Number(b.retired) || a.label.localeCompare(b.label));
-  const saved = identityId && await db.runtimeSetting.findUnique({
-    where: { whatsAppAccountId_key: historySetting(scopeId, identityId, scope.whatsAppAccountId) },
-    select: { valueJson: true }
+  const groups = await personalitySources(db, scopeId, runtimeBindingId);
+  const historyGroupIdsForScope = await selectedPersonalitySources(db, identityId ? { botIdentityId: identityId, scopeId } : undefined,
+    scope.whatsAppAccountId, groups);
+  const setting = profile && identityId && await db.runtimeSetting.findUnique({
+    where: { whatsAppAccountId_key: conversationSetting(scope.whatsAppAccountId, scopeId, identityId) }, select: { valueJson: true }
   });
-  const selection = historyGroupIds.safeParse(saved ? saved.valueJson : undefined);
-  const historyGroupIdsForScope = selection.success
-    ? selection.data.filter(id => groups.some(group => group.id === id))
-    : groups.filter(group => !group.retired).slice(0, PERSONALITY_HISTORY_GROUP_LIMIT).map(group => group.id);
+  const learning = readConversationSetting(setting ? setting.valueJson : undefined);
+  const conversationLearning = learning?.profileId === (profile || undefined)?.id ? learning : undefined;
   const batches = profile ? await db.assistantScopeEvidence.groupBy({
     by: ['seedBatchId', 'seededAt'], where: { profileId: profile.id, seedBatchId: { not: null } },
     _count: { _all: true }, orderBy: { seededAt: 'desc' }
@@ -76,6 +66,7 @@ async function readState(db: Prisma.TransactionClient, { runtimeBindingId, scope
   return { bot: { identityId, label: displayName || runtimeBinding?.displayName || runtimeBindingId },
     scope: { id: scope.id, name: scope.name }, mode: profile ? profile.mode : 'OFF',
     expected: profile ? { id: profile.id, generation: profile.generation } : null, practices, groups, historyGroupIds: historyGroupIdsForScope,
+    conversationLearning: conversationLearning ? { scanned: conversationLearning.scanned } : null,
     imports: batches.flatMap(batch => batch.seedBatchId && batch.seededAt
       ? [{ id: batch.seedBatchId, date: batch.seededAt.toISOString(), count: batch._count._all }] : []) };
 }
@@ -137,24 +128,51 @@ export class AssistantPersonalityService {
       return await this.db.$transaction(async tx => {
         const state = await readState(tx, context);
         checkTarget(state, change);
+        const key = { botIdentityId: change.botIdentityId, scopeId: context.scopeId };
+        const scope = await tx.scope.findUniqueOrThrow({ where: { id: context.scopeId }, select: { whatsAppAccountId: true } });
+        const conversation = conversationSetting(scope.whatsAppAccountId, key.scopeId, key.botIdentityId);
+        const conversationWhere = { whatsAppAccountId_key: conversation };
+        const setConversation = async (profileId: string, fromHistory: boolean) => {
+          const valueJson = newConversationLearning(key.scopeId, profileId, new Date(), fromHistory);
+          await tx.runtimeSetting.upsert({ where: conversationWhere, create: { ...conversation, valueJson }, update: { valueJson } });
+        };
         let batch;
         if (change.mode === 'SAVE_HISTORY_GROUPS') {
           historyGroupsFor(state, change.groupIds);
-          const scope = await tx.scope.findUniqueOrThrow({ where: { id: context.scopeId }, select: { whatsAppAccountId: true } });
-          const setting = historySetting(context.scopeId, change.botIdentityId, scope.whatsAppAccountId);
+          const setting = historySetting(key, scope.whatsAppAccountId);
           const where = { whatsAppAccountId_key: setting };
           const current = await tx.runtimeSetting.findUnique({ where, select: { valueJson: true } });
           if (JSON.stringify(current?.valueJson) === JSON.stringify(change.groupIds)) return state;
           await tx.runtimeSetting.upsert({ where, create: { ...setting, valueJson: change.groupIds },
             update: { valueJson: change.groupIds } });
+        } else if (change.mode === 'LEARN_FROM_CONVERSATIONS') {
+          if (change.enabled === Boolean(state.conversationLearning)) return state;
+          if (change.enabled) {
+            if (!state.expected) await setPersonalityMode(tx, key, 'ACTIVE');
+            const profile = await tx.assistantScopePersonality.findUniqueOrThrow({
+              where: { botIdentityId_scopeId: key }, select: { id: true }
+            });
+            await setConversation(profile.id, true);
+          } else {
+            await tx.runtimeSetting.deleteMany({ where: conversation });
+          }
         } else if (change.mode === 'IMPORT' || change.mode === 'UNDO_IMPORT') {
           batch = await changeImport(tx, context, state, change);
           if (!batch) return state;
         } else {
           if (change.mode === state.mode || (!state.expected && (change.mode === 'PAUSED' || change.mode === 'FORGET'))) return state;
-          const key = { botIdentityId: change.botIdentityId, scopeId: context.scopeId };
           if (change.mode === 'START_FRESH') await setPersonalityMode(tx, key, 'FORGET');
           await setPersonalityMode(tx, key, change.mode === 'START_FRESH' ? 'ACTIVE' : change.mode);
+          if (change.mode === 'FORGET') await tx.runtimeSetting.deleteMany({ where: conversation });
+          if (change.mode === 'START_FRESH' && state.conversationLearning) {
+            const profile = await tx.assistantScopePersonality.findUniqueOrThrow({
+              where: { botIdentityId_scopeId: key }, select: { id: true }
+            });
+            await setConversation(profile.id, false);
+          }
+          if (state.mode === 'PAUSED' && (change.mode === 'REVIEW' || change.mode === 'ACTIVE') && state.conversationLearning && state.expected) {
+            await setConversation(state.expected.id, false);
+          }
         }
         await tx.auditLog.create({ data: {
           action: 'operator_console.assistant.personality', scopeId: context.scopeId,
