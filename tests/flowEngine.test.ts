@@ -434,7 +434,7 @@ describe('flow step resolution', () => {
         menu: {
           ...definition.steps.menu!,
           options: [
-            { label: 'A', value: 'a' },
+            { label: 'A', description: 'First choice.', value: 'a' },
             { label: 'B', value: 'b' },
             { label: 'C', value: 'c' }
           ],
@@ -463,7 +463,7 @@ describe('flow step resolution', () => {
       {
         chatId: 'owner@c.us',
         kind: 'text',
-        payload: { text: '*1*) A\n*2*) B\n*3*) C\n\nSend between 1 and 2 numbers in one message, for example 1 2.' }
+        payload: { text: '*1. A*\nFirst choice.\n\n*2. B*\n\n*3. C*\n\nSend between 1 and 2 numbers in one message, for example 1 2.' }
       }
     ]);
     expect(fixture.transport.sentMessages.some((sent) => sent.kind === 'poll')).toBe(false);

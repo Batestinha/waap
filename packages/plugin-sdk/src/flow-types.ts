@@ -15,6 +15,7 @@ export type FlowStepKind =
 
 export interface FlowOption {
   label: string;
+  description?: string | undefined;
   value: unknown;
   /** Exact text shortcuts accepted in addition to the displayed label and number. */
   replyAliases?: string[] | undefined;

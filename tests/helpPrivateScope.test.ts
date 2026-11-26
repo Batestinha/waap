@@ -124,10 +124,12 @@ describe('private scoped help target selection', () => {
       page: {
         question: 'Ajuda\nFuncionalidades disponíveis aqui:',
         choices: [{
-          label: 'Estado — Ver o estado.',
+          label: 'Estado',
+          description: 'Ver o estado.',
           query: '--feature status'
         }, {
-          label: 'core.help.formatting.title — core.help.formatting.summary',
+          label: 'core.help.formatting.title',
+          description: 'core.help.formatting.summary',
           query: '--feature formatting'
         }]
       }
@@ -202,8 +204,8 @@ describe('private scoped help target selection', () => {
     expect(rootPrompt).toMatchObject({
       question: 'Ajuda\nFuncionalidades disponíveis aqui:',
       options: [
-        { id: '--feature status', label: 'Estado — Ver o estado.' },
-        { id: '--feature formatting', label: 'core.help.formatting.title — core.help.formatting.summary' }
+        { id: '--feature status', label: 'Estado', description: 'Ver o estado.' },
+        { id: '--feature formatting', label: 'core.help.formatting.title', description: 'core.help.formatting.summary' }
       ]
     });
     persistedLock = {

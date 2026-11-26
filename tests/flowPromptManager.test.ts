@@ -1666,8 +1666,9 @@ describe('FlowPromptManager', () => {
       subjectId: 'help-subject',
       question: 'Help\nFeatures available here:',
       options: [
-        { id: 'assistant', label: 'Assistant' },
-        { id: 'events', label: 'Community events' }
+        { id: 'assistant', label: 'Assistant', description: 'Ask a question.' },
+        { id: 'events', label: 'Community events', description: 'Plan an event.' },
+        ...Array.from({ length: 8 }, (_, i) => ({ id: `feature-${i + 3}`, label: `Feature ${i + 3}` }))
       ],
       recipientWids: ['owner@c.us'],
       eligibleVoterIdentityIds: ['identity:owner@c.us'],
@@ -1682,7 +1683,13 @@ describe('FlowPromptManager', () => {
       chatId: 'owner@c.us',
       kind: 'text',
       payload: {
-        text: 'Help\nFeatures available here:\n\n*1*) Assistant\n*2*) Community events\n\nSend one number, for example 2.'
+        text: [
+          'Help\nFeatures available here:',
+          '*1. Assistant*\nAsk a question.',
+          '*2. Community events*\nPlan an event.',
+          ...Array.from({ length: 8 }, (_, i) => `*${i + 3}. Feature ${i + 3}*`),
+          'Send one number, for example 2.'
+        ].join('\n\n')
       }
     }]);
     expect(fixture.messages).toMatchObject([{
@@ -1693,7 +1700,7 @@ describe('FlowPromptManager', () => {
     const result = await fixture.manager.observeQuotedReply({
       quotedMessageId: prompt.messageIds[0]!,
       voterWid: 'owner@c.us',
-      body: '1',
+      body: '10',
       transport
     });
 
@@ -1701,10 +1708,31 @@ describe('FlowPromptManager', () => {
       handled: true,
       locked: true,
       lock: {
-        selectedOptions: [{ id: 'assistant', label: 'Assistant', number: 1 }]
+        selectedOptions: [{ id: 'feature-10', label: 'Feature 10', number: 10 }]
       }
     });
     expect(transport.sentMessages).toHaveLength(1);
+  });
+
+  it('sends plain poll titles with descriptions and resolves a name-only vote', async () => {
+    const fixture = createFlowPromptFixture();
+    const transport = new MockTransportAdapter();
+    const prompt = await fixture.manager.prompt({
+      purpose: 'test.described-options',
+      question: 'Choose',
+      options: [
+        { id: 'first', label: 'Archive — group', description: 'Read history.' },
+        { id: 'second', label: 'Archive — group', description: 'Search photos.' }
+      ],
+      recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us']
+    }, transport);
+    expect(transport.sentMessages[0]?.payload).toMatchObject({
+      options: ['1) Archive — group — Read history.', '2) Archive — group — Search photos.']
+    });
+    const vote = pollVote(prompt.messageIds[0]!, 'owner@c.us', 'Archive — group — Search photos.', 2);
+    const result = await fixture.manager.observeVote({ ...vote, selectedOptionNumbers: [] }, transport);
+    expect(result).toMatchObject({ locked: true, lock: { selectedOptions: [{ id: 'second', number: 2 }] } });
   });
 
   it('does not consume a runtime-bound plain reply owned by another account runtime', async () => {

@@ -14,6 +14,7 @@ import {
 } from '../../platform/identity/messageActor';
 import type { StableIdentityAddressResolution } from '../../platform/identity/identityAddressService';
 import type { TranslateFn } from '../../platform/i18n';
+import { WHATSAPP_POLL_MAX_OPTIONS } from '../../platform/transport/pollContract';
 import type { NormalizedMessage } from '../../platform/transport/transportTypes';
 import type { ParsedCommand } from './commandParser';
 import { parseCommand } from './commandParser';
@@ -156,12 +157,14 @@ export class HelpNavigationPrompt {
       question: input.page.question,
       options: input.page.choices.map((choice) => ({
         id: choice.query,
-        label: choice.label
+        label: choice.label,
+        ...(choice.description ? { description: choice.description } : {})
       })),
       recipientWids: [recipientWid],
       eligibleVoterIdentityIds: [actorAddress.identityId],
       selectionRule: PollSelectionRule.SINGLE,
-      ...(input.message.context === 'group' ? { presentation: 'text' as const } : {}),
+      ...(input.message.context === 'group' || input.page.choices.length > WHATSAPP_POLL_MAX_OPTIONS
+        ? { presentation: 'text' as const } : {}),
       combineTextEntries: true,
       announceLock: false,
       scheduleReconciliation: false,
