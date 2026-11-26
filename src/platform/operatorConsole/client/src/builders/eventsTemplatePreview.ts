@@ -40,6 +40,7 @@ export function eventTemplatePreviewValues(
     subgroupChatId: 'event-group@g.us',
     calendarId,
     calendarDisplayName: calendar?.label || calendarId,
+    calendarPageUrl: 'https://calendar.example/calendar',
     calendarSubscriptionUrl: 'https://calendar.example/events.ics?token=example',
     weatherDate: '2026-07-18',
     weatherLocation: 'Lisbon',

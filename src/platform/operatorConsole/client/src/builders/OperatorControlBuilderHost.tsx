@@ -318,10 +318,10 @@ function OfficialEventsMessagesBuilder(props: OperatorControlBuilderProps): Reac
     }) : null;
   const options = useOptionalPageData<JsonRecord>(optionsPath, props.refreshKey, props.onAuthLost);
   return <AsyncBoundary state={options}>{data => <ConfiguredMessagesBuilder {...props}
-    communityLocale={stringValue(data.locale, 'en')} textCapabilities={eventTextEditorCapabilities} />}</AsyncBoundary>;
+    communityLocale={stringValue(data.locale, 'en')} textCapabilities={(profile, path) => eventTextEditorCapabilities(profile, path, profileControl?.descriptor.ui.templateVariables ?? [])} />}</AsyncBoundary>;
 }
 
-function eventTextEditorCapabilities(raw: JsonRecord | undefined, path: Array<string | number>): TextEditorCapabilities {
+function eventTextEditorCapabilities(raw: JsonRecord | undefined, path: Array<string | number>, linkVariables: BuilderTemplateVariable[]): TextEditorCapabilities {
   if (path[0] === 'subgroupSuggestionConversion') return { variables: [{ token: 'creatorDisplayName', label: 'Suggestion creator', sampleValue: 'Ana' }],
     dialect: 'conditional-values-v2', mentions: { ...EVENT_BODY_MENTIONS, all: false }, activation: 'when-used', maxLength: 1000 };
   if (!raw || path[2] === 'label' || path.includes('responseClasses')) return { variables: [], dialect: 'token-substitution-v1' };
@@ -337,10 +337,10 @@ function eventTextEditorCapabilities(raw: JsonRecord | undefined, path: Array<st
   } else if (part === 'optionalPromptSuffix') {
     variables = eventOptionalPromptTemplateVariables(profile.questions); activation = 'when-used';
     if (!profile.questions.some(question => question.type === 'choice' && !question.required)) mentions = EVENT_BODY_MENTIONS;
-  } else if (part === 'eventGroupHint') { variables.push(...EVENTS_GROUP_HINT_TEMPLATE_TOKENS); mentions = EVENT_BODY_MENTIONS; }
-  else if (part === 'eventEditAnnouncement') { variables.push(...EVENTS_EDIT_ANNOUNCEMENT_TEMPLATE_TOKENS); mentions = EVENT_BODY_MENTIONS; }
+  } else if (part === 'eventGroupHint') { variables.push(...EVENTS_GROUP_HINT_TEMPLATE_TOKENS, ...linkVariables); mentions = EVENT_BODY_MENTIONS; }
+  else if (part === 'eventEditAnnouncement') { variables.push(...EVENTS_EDIT_ANNOUNCEMENT_TEMPLATE_TOKENS, ...linkVariables); mentions = EVENT_BODY_MENTIONS; }
   else if (part === 'weather') { variables.push(...EVENTS_WEATHER_TEMPLATE_TOKENS); mentions = EVENT_BODY_MENTIONS; }
-  else if (part === 'calendar' && path[3] === 'hint') { variables.push(...EVENTS_CALENDAR_HINT_TEMPLATE_TOKENS); mentions = EVENT_BODY_MENTIONS; }
+  else if (part === 'calendar' && path[3] === 'hint') { variables.push(...EVENTS_CALENDAR_HINT_TEMPLATE_TOKENS, ...linkVariables); mentions = EVENT_BODY_MENTIONS; }
   else if (part === 'poll' && path[3] === 'options') activation = 'when-used';
   return { variables: typedEventFields(variables), dialect: 'conditional-values-v2', mentions, activation };
 }
@@ -3514,6 +3514,7 @@ function OfficialEventsProfileBuilder(props: {
   onSaved: (nextConfig: JsonRecord, successMessage?: string, options?: OperatorControlBuilderSaveOptions) => void | Promise<void>;
 }): ReactElement {
   const { message, modal } = App.useApp();
+  const linkVariables = props.control.descriptor.ui.templateVariables ?? [];
   const builderRootRef = useRef<HTMLDivElement | null>(null);
   const [profiles, setProfiles] = useState<JsonRecord[]>(() => eventProfiles(props.config));
   const [calendars, setCalendars] = useState<EventCalendarDraft[]>(() => eventCalendarDrafts(props.config));
@@ -4340,7 +4341,7 @@ function OfficialEventsProfileBuilder(props: {
                   mentionSupport
                   textPath={['eventGroupHint', 'template']} value={draft.eventGroupHint.template}
                   multiline
-                  extraVariables={EVENTS_GROUP_HINT_TEMPLATE_TOKENS}
+                  extraVariables={[...EVENTS_GROUP_HINT_TEMPLATE_TOKENS, ...linkVariables]}
                   onChange={(template) => updateEventGroupHint({ template })}
                 />
                 <Space wrap>
@@ -4390,7 +4391,7 @@ function OfficialEventsProfileBuilder(props: {
                   mentionSupport
                   textPath={['eventEditAnnouncement', 'template']} value={draft.eventEditAnnouncement.template}
                   multiline
-                  extraVariables={EVENTS_EDIT_ANNOUNCEMENT_TEMPLATE_TOKENS}
+                  extraVariables={[...EVENTS_EDIT_ANNOUNCEMENT_TEMPLATE_TOKENS, ...linkVariables]}
                   onChange={(template) => updateEventEditAnnouncement({ template })}
                 />
               </Space>
@@ -4437,6 +4438,7 @@ function OfficialEventsProfileBuilder(props: {
                 onChange={(descriptionTemplate) => updateCalendar({ descriptionTemplate })}
               />
               <EventsCalendarHintBuilder
+                linkVariables={linkVariables}
                 profile={draft}
                 calendar={selectedCalendar}
                 value={draft.calendar.hint}
@@ -5032,13 +5034,14 @@ function EventsTemplateBuilder(props: {
 }
 
 function EventsCalendarHintBuilder(props: {
+  linkVariables: BuilderTemplateVariable[];
   profile: EventsProfileDraft;
   calendar: EventCalendarDraft | undefined;
   value: EventsProfileDraft['calendar']['hint'];
   onChange: (value: EventsProfileDraft['calendar']['hint']) => void;
 }): ReactElement {
   const locale = useContext(EventTemplateLocaleContext);
-  const variables = [...eventsTemplateVariables(props.profile, locale), ...EVENTS_CALENDAR_HINT_TEMPLATE_TOKENS];
+  const variables = [...eventsTemplateVariables(props.profile, locale), ...EVENTS_CALENDAR_HINT_TEMPLATE_TOKENS, ...props.linkVariables];
   const update = (patch: Partial<EventsProfileDraft['calendar']['hint']>) => {
     props.onChange({ ...props.value, ...patch });
   };
@@ -6365,9 +6368,9 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
     throw new Error('Weather forecast template is required.');
   }
   const allowedTokens = new Set([...questionKeys, ...EVENTS_PROFILE_TEMPLATE_TOKENS.map((item) => item.token), ...EVENTS_DATE_TEMPLATE_TOKENS.map((item) => item.token), ...EVENT_SPAN_TEMPLATE_TOKENS]);
-  const groupHintTokens = new Set([...allowedTokens, ...EVENTS_GROUP_HINT_TEMPLATE_TOKENS.map((item) => item.token)]);
-  const editAnnouncementTokens = new Set([...allowedTokens, ...EVENTS_EDIT_ANNOUNCEMENT_TEMPLATE_TOKENS.map((item) => item.token)]);
-  const calendarHintTokens = new Set([...allowedTokens, ...EVENTS_CALENDAR_HINT_TEMPLATE_TOKENS.map((item) => item.token)]);
+  const groupHintTokens = new Set([...allowedTokens, ...EVENTS_GROUP_HINT_TEMPLATE_TOKENS.map((item) => item.token), 'calendarPageUrl']);
+  const editAnnouncementTokens = new Set([...allowedTokens, ...EVENTS_EDIT_ANNOUNCEMENT_TEMPLATE_TOKENS.map((item) => item.token), 'calendarPageUrl']);
+  const calendarHintTokens = new Set([...allowedTokens, ...EVENTS_CALENDAR_HINT_TEMPLATE_TOKENS.map((item) => item.token), 'calendarPageUrl']);
   const weatherTokens = new Set([...allowedTokens, ...EVENTS_WEATHER_TEMPLATE_TOKENS.map((item) => item.token)]);
   for (const option of draft.poll.options) {
     validateEventsConditionalTextOrThrow('Poll option label', option.label, allowedTokens);
