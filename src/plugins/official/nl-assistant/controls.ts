@@ -47,7 +47,6 @@ function control(
     configurable,
     storage: { kind: 'plugin-scope-config', pluginId: 'official.nl-assistant', path },
     schema,
-    ...(path.startsWith('replyStyle.') ? { defaultValue: 'default' } : {}),
     ui: { helpText: description, ...ui },
     restartRequirement: 'NO_RESTART',
     dangerous: false,

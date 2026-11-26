@@ -15,7 +15,7 @@ async function context(replyStyle?: ReturnType<typeof configuredReplyStyle>) {
 
 describe('scope reply style', () => {
   it('keeps the existing prompt and response schema for scopes using defaults', async () => {
-    expect(config.replyStyle).toBeUndefined();
+    expect(configuredReplyStyle(config.replyStyle)).toBeUndefined();
     expect(configuredReplyStyle({ tone: 'default', visuals: 'default' })).toBeUndefined();
     expect(() => parseAssistantConfig({ replyStyle: { warmth: 'freeform' } })).toThrow();
     const request = assistantSubscriptionRequest({ context: await context(), question: 'Compare', tools: [], history: [] });

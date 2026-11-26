@@ -43,7 +43,7 @@ type StyleField = keyof typeof assistantReplyStyleFields;
 function optionSchema<K extends StyleField>(key: K) {
   type Value = typeof assistantReplyStyleFields[K]['options'][number][0];
   const values = assistantReplyStyleFields[key].options.map(([value]) => value) as [Value, ...Value[]];
-  return z.enum(values).optional();
+  return z.enum(values).default(values[0]);
 }
 
 export const assistantReplyStyleSchema = z.object({
@@ -56,14 +56,14 @@ export const assistantReplyStyleSchema = z.object({
   lists: optionSchema('lists')
 }).strict();
 
-export type AssistantReplyStyle = z.infer<typeof assistantReplyStyleSchema>;
+export type AssistantReplyStyle = Partial<z.infer<typeof assistantReplyStyleSchema>>;
 
 export type AssistantReplyAudience = { groupWid: string } | { memberIdentityId: string };
 
 export function configuredReplyStyle(input: unknown): AssistantReplyStyle | undefined {
   const parsed = assistantReplyStyleSchema.safeParse(input);
   if (!parsed.success) return;
-  const explicit = Object.fromEntries(Object.entries(parsed.data).filter(([, value]) => value !== 'default' && value !== undefined));
+  const explicit = Object.fromEntries(Object.entries(parsed.data).filter(([, value]) => value !== 'default'));
   return Object.keys(explicit).length ? explicit : undefined;
 }
 
