@@ -31,8 +31,24 @@ function newerFeedback(input: PendingFeedback, existing: { occurredAt: Date; wei
   // Providers can group updates in the same second. Withdrawal wins a tie, followed by objection.
   return existing.weight !== 0 && (input.removed || (input.feedback === '👎' && existing.weight > 0));
 }
-function summary(value: Prisma.JsonValue): PracticeSummary[] {
+export function practiceSummary(value: Prisma.JsonValue): PracticeSummary[] {
   return z.array(z.object({ practice: z.string(), people: z.number(), days: z.number(), score: z.number(), span: z.number() })).parse(value);
+}
+
+export async function setPersonalityMode(db: Prisma.TransactionClient, a: PersonalityAddress, scopeGroupId: string,
+  mode: LearningMode | 'FORGET'): Promise<void> {
+  const where = { ...a, scopeGroupId };
+  if (mode === 'FORGET') {
+    await db.assistantPersonalityRoom.deleteMany({ where });
+  } else if (mode === 'PAUSED') {
+    await db.assistantPersonalityRoom.updateMany({ where: { ...where, mode: { not: mode } }, data: { mode, generation: { increment: 1 } } });
+  } else {
+    await db.$executeRaw`INSERT INTO "AssistantPersonalityRoom" (id, "botIdentityId", "scopeId", "groupWid", "scopeGroupId", mode)
+      VALUES (${randomUUID()}, ${a.botIdentityId}, ${a.scopeId}, ${a.groupWid}, ${scopeGroupId}, ${mode}::"AssistantLearningMode")
+      ON CONFLICT ("botIdentityId", "scopeId", "groupWid") DO UPDATE
+      SET mode = EXCLUDED.mode, generation = "AssistantPersonalityRoom".generation + 1
+      WHERE "AssistantPersonalityRoom"."scopeGroupId" = EXCLUDED."scopeGroupId" AND "AssistantPersonalityRoom".mode <> EXCLUDED.mode`;
+  }
 }
 
 export class AssistantPersonalityStore {
@@ -55,25 +71,14 @@ export class AssistantPersonalityStore {
     const row = await this.db.assistantPersonalityRoom.findFirst({
       where: { ...a, link: this.link(a) }, select: { id: true, generation: true, mode: true, summary: true }
     });
-    if (row) return { ...row, summary: summary(row.summary) };
+    if (row) return { ...row, summary: practiceSummary(row.summary) };
     return undefined;
   }
   async configure(a: PersonalityAddress, mode: LearningMode | 'FORGET'): Promise<boolean> {
     if (a.botIdentityId !== this.ownIdentity()) return false;
     const link = await this.db.scopeGroup.findFirst({ where: this.link(a), select: { id: true } });
     if (!link) return false;
-    const where = { ...a, scopeGroupId: link.id };
-    if (mode === 'FORGET') {
-      await this.db.assistantPersonalityRoom.deleteMany({ where });
-    } else if (mode === 'PAUSED') {
-      await this.db.assistantPersonalityRoom.updateMany({ where: { ...where, mode: { not: mode } }, data: { mode, generation: { increment: 1 } } });
-    } else {
-      await this.db.$executeRaw`INSERT INTO "AssistantPersonalityRoom" (id, "botIdentityId", "scopeId", "groupWid", "scopeGroupId", mode)
-        VALUES (${randomUUID()}, ${a.botIdentityId}, ${a.scopeId}, ${a.groupWid}, ${link.id}, ${mode}::"AssistantLearningMode")
-        ON CONFLICT ("botIdentityId", "scopeId", "groupWid") DO UPDATE
-        SET mode = EXCLUDED.mode, generation = "AssistantPersonalityRoom".generation + 1
-        WHERE "AssistantPersonalityRoom"."scopeGroupId" = EXCLUDED."scopeGroupId" AND "AssistantPersonalityRoom".mode <> EXCLUDED.mode`;
-    }
+    await setPersonalityMode(this.db, a, link.id, mode);
     return true;
   }
   async profile(a: PersonalityAddress, room: PersonalityRoom): Promise<PersonalityProfile> {
@@ -162,7 +167,7 @@ export class AssistantPersonalityStore {
           DELETE FROM "AssistantPracticeEvidence" e USING ranked r WHERE e."roomId" = ${room.id}
             AND e."memberKey" = ${feedback.memberKey} AND e.practice = r.practice AND e."occurredAt"::date = r.day
             AND r.position > 4 AND e."occurredAt" < (NOW() AT TIME ZONE 'UTC') - INTERVAL '8 days'`;
-          await this.refresh(tx, room.id, summary(locked.summary), affected, signal?.practice);
+          await this.refresh(tx, room.id, practiceSummary(locked.summary), affected, signal?.practice);
         }
       });
     }

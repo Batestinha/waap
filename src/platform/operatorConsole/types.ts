@@ -1,7 +1,23 @@
+import type { AssistantLearningMode } from '@prisma/client';
 import type { NotificationCategory, NotificationPreferencesResponse } from './notificationPolicy';
 export type { NotificationCategory, NotificationPreferencesResponse } from './notificationPolicy';
 import type { ControlSchemaMetadata } from './controlCatalog/types';
 
+
+export interface ConsolePersonalityGroup {
+  linkId: string;
+  groupId: string;
+  chatId: string;
+  label: string;
+  mode: AssistantLearningMode | 'OFF';
+  expected: { id: string; generation: number } | null;
+  practices: Array<{ label: string; established: boolean; people: number; days: number; score: number }>;
+}
+
+export interface ConsolePersonalityState {
+  bot: { identityId: string | null; label: string };
+  groups: ConsolePersonalityGroup[];
+}
 
 export interface OperatorConsoleConfig {
   machineReadRuntimeBindingId?: string | undefined;

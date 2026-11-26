@@ -15,6 +15,7 @@ import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, v
 import { CSS } from '@dnd-kit/utilities';
 import { Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, Drawer, Empty, Input, InputNumber, Radio, Select, Space, Statistic, Switch, Tag, Tooltip, Typography } from 'antd';
 import { Copy, ExternalLink, Eye, EyeOff, GripVertical, History, Play, Plus, RefreshCw, Search, Settings, ShieldAlert, Trash2, Upload } from 'lucide-react';
+import { AssistantPersonalityPanel } from './AssistantPersonalityPanel';
 import { AssistantAccountsPanel } from './AssistantAccountsPanel';
 import { UpdateEditionsPanel } from './UpdateEditionsPanel';
 import { StickerGalleryPanel } from './StickerGalleryPanel';
@@ -412,6 +413,8 @@ registerOperatorControlBuilder('official.sticker-thief.gallery.v1', (props) => (
     onConfigSaved={props.onConfigSaved}
   />
 ));
+
+registerOperatorControlBuilder('official.nl-assistant.personality.v1', props => <AssistantPersonalityPanel {...props} />);
 
 registerOperatorControlBuilder('official.nl-assistant.accounts.v1', (props) => (
   <AssistantAccountsPanel

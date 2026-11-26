@@ -252,6 +252,29 @@ describe('operator-console central authorization boundary', () => {
     });
   });
 
+  it('requires an operator session and CSRF token to change group personality', async () => {
+    const config = testConfig();
+    const state = vi.fn(async () => ({ groups: [] }));
+    const update = vi.fn(async () => ({ mode: 'REVIEW' }));
+    const server = createOperatorConsoleServer({
+      config, auth: new OperatorConsoleAuth(config, async () => projectionResponse(canonicalOrigin)),
+      accountRuntimes: {} as never, operations: { assistantPersonality: { state, update } } as never,
+      registry: { registerRoutes: vi.fn() } as never
+    });
+    const url = '/api/v1/plugins/official.nl-assistant/scope-1/personality?runtimeBindingId=runtime-1';
+    const headers = authenticatedHeaders(canonicalOrigin);
+    const { 'x-topomare-csrf': _, ...withoutCsrf } = headers;
+    const payload = { expected: null, linkId: 'link', botIdentityId: 'bot', mode: 'REVIEW' };
+    try {
+      expect((await server.inject({ url, headers: { host: headers.host! } })).statusCode).toBe(401);
+      expect((await server.inject({ url, headers })).statusCode).toBe(200);
+      expect((await server.inject({ method: 'PATCH', url, headers: withoutCsrf, payload })).statusCode).toBe(403);
+      expect((await server.inject({ method: 'PATCH', url, headers, payload })).statusCode).toBe(200);
+      expect(update).toHaveBeenCalledOnce();
+      expect(update).toHaveBeenCalledWith({ runtimeBindingId: 'runtime-1', scopeId: 'scope-1' }, payload, ownerUserId);
+    } finally { await server.close(); }
+  });
+
   it('confines the browser reader to GET role and plugin catalog projections', async () => {
     const projectionFetch = vi.fn(async () => new Response(JSON.stringify({
       ...projectionPayload(canonicalOrigin), authorizationKind: 'machine-e2e',
@@ -291,6 +314,9 @@ describe('operator-console central authorization boundary', () => {
     for (const path of ['/api/v1/plugins/update-policy', '/api/v1/plugins/update-all']) {
       expect((await server.inject({ method: 'POST', url: path, headers })).statusCode).toBe(403);
     }
+    const personalityUrl = '/api/v1/plugins/official.nl-assistant/scope-1/personality?runtimeBindingId=runtime-1';
+    expect((await server.inject({ url: personalityUrl, headers })).statusCode).toBe(403);
+    expect((await server.inject({ method: 'PATCH', url: personalityUrl, headers, payload: {} })).statusCode).toBe(403);
     expect((await server.inject({ method: 'POST', url: '/api/v1/test-mutation', headers })).statusCode).toBe(403);
     expect((await server.inject({ url: '/api/settings', headers })).statusCode).toBe(403);
     expect((await server.inject({ url: '/api/v1/test-calendar.ics', headers })).statusCode).toBe(403);

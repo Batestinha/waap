@@ -128,6 +128,7 @@ import {
   runtimeBridgeErrorMessage
 } from './runtimeBridgeClient';
 import { PrismaAuditLogger } from '../audit/auditLog';
+import { AssistantPersonalityService } from './assistantPersonalityService';
 import { AssistantAccountsService } from './assistantAccountsService';
 import { logger } from '../logging/logger';
 import { PluginStoreService } from './pluginStoreService';
@@ -693,6 +694,7 @@ export class OperatorConsoleOperationsService {
   private readonly pluginStore: PluginStoreService;
   private readonly settings: BotSettingsService;
   readonly assistantAccounts: AssistantAccountsService;
+  readonly assistantPersonality: AssistantPersonalityService;
   private readonly chatArchive: ChatArchiveService;
   private readonly chatArchiveAccess: ChatArchiveAccessService;
   private readonly chatArchiveExporter: ChatArchiveExportService;
@@ -765,6 +767,7 @@ export class OperatorConsoleOperationsService {
     private readonly deps: OperatorConsoleOperationsServiceDeps = {}
   ) {
     this.assistantAccounts = new AssistantAccountsService(db, config);
+    this.assistantPersonality = new AssistantPersonalityService(db);
     this.groups = new GroupManager(db, new PrismaAuditLogger(db), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
     this.scopes = new ScopeManager(db, config.WHATSAPP_ACCOUNT_ID);
     this.permissions = new PermissionManager(db, new PrismaAuditLogger(db), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
