@@ -81,6 +81,17 @@ describe('WABP WhatsApp Web compatibility checks', () => {
     expect(state.accounts[0]!.issues['probe:community.create']).toBeUndefined();
   });
 
+  it('rechecks every offline suite daily even if the Web build stays the same', async () => {
+    const runners = checks();
+    let state = await checkWebCompatibility(emptyReport(), [target('one')], runners, signal);
+    state.suitesCheckedAt -= 24 * HOUR;
+    state = await checkWebCompatibility(state, [target('one')], runners, signal);
+    expect(runners.suites).toHaveBeenCalledTimes(2);
+    await checkWebCompatibility(state, [target('one')], runners, signal);
+    expect(runners.suites).toHaveBeenCalledTimes(2);
+    expect(runners.viewport).toHaveBeenCalledOnce();
+  });
+
   it('checks legacy reports and runs live and offline checks after deployment even on the same build', async () => {
     const runners = checks();
     const state = await checkWebCompatibility(emptyReport(), [target('test')], runners, signal, 'first-image');

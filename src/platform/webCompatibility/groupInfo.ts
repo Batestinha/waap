@@ -17,7 +17,14 @@ export async function checkGroupInfo(page: Page, groupName: string): Promise<voi
   {}, groupName);
   await page.locator(row).click();
   await waitForGroup();
-  await page.locator('#main header [data-testid="conversation-info-header-button"]').click();
+  const infoButton = '#main header [data-testid="conversation-info-header-button"]';
+  await page.waitForFunction(selector => {
+    const button = document.querySelector(selector);
+    if (!button) return false;
+    const rect = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+  }, {}, infoButton);
+  await page.locator(infoButton).click();
   const drawer = '[data-testid="chat-info-drawer"]';
   await page.waitForSelector(drawer + ' [data-testid="group-info-drawer-body"]', { visible: true });
   await page.waitForSelector(drawer + ' [data-testid="media-gallery"]', { visible: true });

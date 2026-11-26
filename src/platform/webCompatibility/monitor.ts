@@ -129,13 +129,16 @@ export async function checkWebCompatibility(
       if (account.viewportBuild) observed.add(account.viewportBuild);
     }
   }
-  if (observed.size && (retrySuites || [...observed].some(build => !report.testedBuilds.includes(build)))) {
+  const dailySuitesDue = now - report.suitesCheckedAt >= DAY;
+  if (changedImage || dailySuitesDue || retrySuites || [...observed].some(build => !report.testedBuilds.includes(build))) {
     try {
       const failures = await checks.suites(signal);
       signal.throwIfAborted();
+      report.suitesCheckedAt = Date.now();
       delete report.issues.runner;
       for (const key of previousFailures) delete report.issues[key];
-      for (const name of failures) report.issues['suite:' + name] = 'Observed Web builds ' + [...observed].join(', ') + ' · ' + name;
+      for (const name of failures) report.issues['suite:' + name] = 'Offline regression failed · ' + name +
+        (observed.size ? ' · Web builds ' + [...observed].join(', ') : '');
       if (!failures.length) report.testedBuilds = [...new Set([...report.testedBuilds, ...observed])].slice(-32);
     } catch {
       signal.throwIfAborted();

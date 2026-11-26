@@ -26,13 +26,13 @@ const accountSchema = targetSchema.extend({
 });
 export type AccountReport = z.infer<typeof accountSchema>;
 export const reportSchema = z.object({
-  checkedAt: z.number(), consoleImage: z.string().default(''), published: z.string().nullable(), testedBuilds: z.array(z.string()),
+  checkedAt: z.number(), suitesCheckedAt: z.number().default(0), consoleImage: z.string().default(''), published: z.string().nullable(), testedBuilds: z.array(z.string()),
   accounts: z.array(accountSchema), issues: z.record(z.string())
 });
 export type Report = z.infer<typeof reportSchema>;
 
 export function emptyReport(): Report {
-  return { checkedAt: 0, consoleImage: '', published: null, testedBuilds: [], accounts: [], issues: {} };
+  return { checkedAt: 0, suitesCheckedAt: 0, consoleImage: '', published: null, testedBuilds: [], accounts: [], issues: {} };
 }
 
 export function applyProbeReport(account: AccountReport, response: unknown, registered: string[]): void {
