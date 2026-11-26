@@ -20,6 +20,10 @@ GIT_ENV = {**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
            "GIT_AUTHOR_EMAIL": "transport@localhost", "GIT_COMMITTER_EMAIL": "transport@localhost"}
 
 
+class PatchConflict(ValueError):
+    """The current production pin should be kept until an overlap is resolved."""
+
+
 def git(cwd, *args, check=True):
     return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *args], cwd=cwd,
                           env=GIT_ENV, stdout=subprocess.PIPE, check=check)
@@ -91,9 +95,10 @@ def commit_tree(repo, module):
     return git(repo, "rev-parse", "HEAD").stdout.decode().strip()
 
 
-def covered_conflicts(name, label, files):
-    # Only these issue-specific overlaps have independent regression coverage.
-    # Qualification executes the witnesses after omitting the conflicting edit.
+def covered_conflicts(name, label, files, *, absorbed=False):
+    """Return the regression groups to run on the pristine upstream package."""
+    if not files:
+        return set()
     if name == "whatsapp-web.js":
         issue = label.removesuffix(".patch").split("+")[-1]
         witnesses = {
@@ -103,17 +108,19 @@ def covered_conflicts(name, label, files):
             "missing-contact-lid": {"src/structures/Contact.js"},
             "identifiers": {"src/structures/Base.js", "src/util/Injected/Utils.js"},
         }
-        return files <= witnesses.get(issue, set())
+        return {issue} if issue in witnesses and (absorbed or files <= witnesses[issue]) else set()
     if name == "baileys":
-        # The installed-library pairing and version-cache tests exercise these
-        # methods. Other protocol/signer edits need their own witness.
-        return files <= {"lib/Socket/socket.js", "lib/Utils/generics.js"}
+        witnesses = {"lib/Socket/socket.js": "pairing", "lib/Utils/generics.js": "version-cache"}
+        return {witnesses[f] for f in files & witnesses.keys()} if absorbed or files <= witnesses.keys() else set()
     witnesses = {
-        "0001-topomare-protocol-and-contact-support.patch": {"message.go", "msgsecret.go", "errors.go"},
-        "0002-complete-module-archive-checksums.patch": {"go.sum"},
-        "0004-contact-username-bootstrap.patch": {"store/sqlstore/upgrades/upgrades.go"},
+        "0001-topomare-protocol-and-contact-support.patch": ("event-response", {"msgsecret.go", "errors.go"}),
+        "0002-complete-module-archive-checksums.patch": ("checksums", {"go.sum"}),
+        "0004-contact-username-bootstrap.patch": ("contact-migration", {
+            "store/sqlstore/upgrades/upgrades.go", "store/sqlstore/upgrades/00-latest-schema.sql",
+            "store/sqlstore/upgrades/15-contact-username.sql"}),
     }
-    return files <= witnesses.get(Path(label).name, set())
+    issue, paths = witnesses.get(Path(label).name, (None, set()))
+    return {issue} if issue and (absorbed or files <= paths) else set()
 
 
 def replay(repo, module, old, new, patches, name):
@@ -129,6 +136,7 @@ def replay(repo, module, old, new, patches, name):
     shutil.copytree(new, dest)
     current = commit_tree(repo, module)
     results = []
+    proofs = set()
     for label, patch in patches:
         git(repo, "checkout", "-q", "--detach", before)
         directory = ["--directory=" + module] if name == "whatsmeow" else []
@@ -144,8 +152,10 @@ def replay(repo, module, old, new, patches, name):
             if not conflict_paths or not all(p.startswith(prefix) for p in conflict_paths):
                 raise ValueError("unexpected merge conflict paths")
             files = {p[len(prefix):] for p in conflict_paths}
-            if not covered_conflicts(name, label, files):
-                raise ValueError(f"{label} requires review: {', '.join(sorted(files))}")
+            groups = covered_conflicts(name, label, files)
+            if not groups:
+                raise PatchConflict(f"{label} requires review: {', '.join(sorted(files))}")
+            proofs.update(groups)
             print(f"{label}: testing upstream behavior at conflicts in {', '.join(sorted(files))}", flush=True)
             result = git(repo, *merge, "-Xours", current, after)
         merged = result.stdout.decode().splitlines()[0]
@@ -154,10 +164,14 @@ def replay(repo, module, old, new, patches, name):
         relative = ["--relative=" + module] if name == "whatsmeow" else []
         diff = git(repo, "diff", "--cached", "--binary", "--full-index", "--no-renames",
                    *relative, "HEAD", "--", module).stdout
+        if not diff:
+            paths = git(repo, "diff", "--name-only", "--relative=" + module,
+                        before, after, "--", module).stdout.decode().splitlines()
+            proofs.update(covered_conflicts(name, label, set(paths), absorbed=True))
         results.append((label, diff))
         current = commit_tree(repo, module)
         before = after
-    return dest, results
+    return dest, results, proofs
 
 
 def prepare_npm(root, scratch, name, old, new):
@@ -170,7 +184,7 @@ def prepare_npm(root, scratch, name, old, new):
     directory = root / "patches"
     patches = [(p.name, p) for p in sorted(directory.glob(prefix + "*.patch"))
                if p.name[len(prefix):].startswith((".", "+"))]
-    _, results = replay(scratch / "git", module, scratch / "old", scratch / "new", patches, name)
+    _, results, proofs = replay(scratch / "git", module, scratch / "old", scratch / "new", patches, name)
     subprocess.run(["npm", "install", "--package-lock-only", "--ignore-scripts", "--save-exact",
                     "--no-audit", "--no-fund", "--registry=" + REGISTRY, package + "@" + new],
                    cwd=root, check=True, env=dict(os.environ, npm_config_cache=str(scratch / "npm-cache")))
@@ -181,6 +195,7 @@ def prepare_npm(root, scratch, name, old, new):
         (directory / label).unlink()
         if data:
             (directory / label.replace(prefix, package.replace("/", "+") + "+" + new, 1)).write_bytes(data)
+    return proofs
 
 
 def prepare_go(root, scratch, old, new):
@@ -198,11 +213,13 @@ def prepare_go(root, scratch, old, new):
         raise ValueError("upstream license changed and requires review")
     directory = root / PROVENANCE.parent
     patches = [(p["path"], directory / p["path"]) for p in meta["patches"]]
-    merged, results = replay(scratch / "git", "module", Path(original["Dir"]), pristine, patches, "whatsmeow")
+    merged, results, proofs = replay(scratch / "git", "module", Path(original["Dir"]), pristine, patches, "whatsmeow")
     for old_test in source.rglob("*_test.go"):
         rel = old_test.relative_to(source)
-        if not (Path(original["Dir"]) / rel).exists() and not (merged / rel).is_file():
-            raise ValueError(f"local Go regression would be lost: {rel}")
+        if not (Path(original["Dir"]) / rel).exists():
+            candidate_test = merged / rel
+            if not candidate_test.is_file() or old_test.read_bytes() != candidate_test.read_bytes():
+                raise PatchConflict(f"local Go regression would be lost or altered: {rel}")
     old_upstream = meta["upstream"]
     archive_hash = sha256(Path(candidate["Zip"]).read_bytes())
     meta["upstream"] = {"url": f"{PROXY}/@v/{new}.zip", "sha256": archive_hash, "sum": candidate["Sum"],
@@ -231,15 +248,15 @@ def prepare_go(root, scratch, old, new):
                    env=dict(os.environ, GOWORK="off", GOTOOLCHAIN="local", GOMODCACHE=str(cache),
                             GOFLAGS="-modcacherw", GOPROXY="https://proxy.golang.org", GOSUMDB="sum.golang.org"))
     verify(candidate["Zip"])
+    return proofs
 
 
 def prepare(root, name, status=None):
     status = status or discover(root, name)
     print(json.dumps(status), flush=True)
     if not status["candidate"]:
-        return False
+        return set()
     with tempfile.TemporaryDirectory(prefix="transport-release-") as tmp:
         change = prepare_go if name == "whatsmeow" else prepare_npm
         args = [] if name == "whatsmeow" else [name]
-        change(root, Path(tmp), *args, status["current"], status["candidate"])
-    return True
+        return change(root, Path(tmp), *args, status["current"], status["candidate"])

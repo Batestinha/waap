@@ -12,7 +12,7 @@ import sys
 import tempfile
 
 sys.dont_write_bytecode = True
-from candidate import prepare
+from candidate import PatchConflict, prepare
 from promotion import promote
 from qualification import command, live_images, qualification
 from releases import discover, NPM
@@ -56,10 +56,13 @@ def checkout(repo, rev):
 def resume(repo, record):
     rev, base = record["revision"], record["base"]
     head = upstream(repo)
+    branch = "automation/transport-" + rev[:12]
     if head == base:
         if live_images() != record["baseImages"]:
-            raise RuntimeError("live WABP images changed; qualify against the new base")
-        branch = "automation/transport-" + rev[:12]
+            save(STATE / ("superseded-" + rev + ".json"), dict(record, reason="live images changed"))
+            clear_pending(repo, rev)
+            print("Live images changed before source promotion. Rechecking the new base.", flush=True)
+            return "superseded"
         subprocess.run(["git", "push", "origin", rev + ":refs/heads/" + branch], cwd=repo, check=True)
         pr = command(["gh", "pr", "list", "-R", REPO, "--head", branch, "--json", "url", "--jq", ".[0].url // empty"])
         if not pr:
@@ -74,11 +77,23 @@ def resume(repo, record):
         # never enables repository-wide automerge or overrides branch protection.
         subprocess.run(["git", "push", "origin", rev + ":refs/heads/main"], cwd=repo, check=True)
     elif subprocess.run(["git", "merge-base", "--is-ancestor", rev, head], cwd=repo).returncode:
-        raise RuntimeError("main changed since qualification; the candidate must be rebased")
+        save(STATE / ("superseded-" + rev + ".json"), dict(record, replacedBy=head))
+        clear_pending(repo, rev)
+        print("Main advanced before this candidate merged. Rechecking the new base.", flush=True)
+        return "superseded"
     with checkout(repo, rev) as work:
         promote(work, record)
-    PENDING.unlink(missing_ok=True)
+    clear_pending(repo, rev)
+    branch_ref = "refs/heads/" + branch
+    if command(["git", "ls-remote", "origin", branch_ref], cwd=repo).split()[:1] == [rev]:
+        subprocess.run(["git", "push", "--force-with-lease=" + branch_ref + ":" + rev, "origin", ":" + branch_ref],
+                       cwd=repo, check=True)
+    return "deployed"
+
+
+def clear_pending(repo, rev):
     subprocess.run(["git", "update-ref", "-d", PIN, rev], cwd=repo, check=True)
+    PENDING.unlink(missing_ok=True)
 
 
 def apply_candidate(repo, name):
@@ -87,20 +102,23 @@ def apply_candidate(repo, name):
         result = discover(work, name)
         if not result["candidate"]:
             return result
-        prepare(work, name, result)
+        try:
+            proofs = prepare(work, name, result)
+        except PatchConflict as exc:
+            return dict(result, status="held", reason=str(exc))
         subprocess.run(["git", "add", "-A"], cwd=work, check=True)
         subprocess.run(["git", "commit", "-m", f"Update {name} to upstream {result['candidate']}"], cwd=work, check=True)
         rev = command(["git", "rev-parse", "HEAD"], cwd=work)
-        with qualification(work, base, name) as (bases, publish):
+        with qualification(work, base, name, proofs) as (bases, publish):
             if upstream(repo) != base or live_images() != bases:
                 raise RuntimeError("source or deployment changed during qualification; retry on the new base")
             images = publish()
         record = {"revision": rev, "base": base, "baseImages": bases, "images": images,
-                  "package": NPM.get(name, name), "version": result["candidate"]}
+                  "package": NPM.get(name, name), "version": result["candidate"],
+                  "pristineUpstreamChecks": sorted(proofs)}
         subprocess.run(["git", "update-ref", PIN, rev], cwd=repo, check=True)
         save(PENDING, record)
-    resume(repo, record)
-    return dict(result, status="deployed", revision=rev)
+    return dict(result, status=resume(repo, record), revision=rev, pristineUpstreamChecks=sorted(proofs))
 
 
 def main():
@@ -124,13 +142,13 @@ def main():
             try:
                 outcome = apply_candidate(repo, name)
             except Exception as exc:
-                outcome = {"name": name, "status": "held", "reason": str(exc)}
+                outcome = {"name": name, "status": "error", "reason": str(exc)}
             outcomes.append(outcome)
             print(json.dumps(outcome), flush=True)
             if PENDING.exists():
                 break
         save(STATE / "last-run.json", {"checkedAt": datetime.now(timezone.utc).isoformat(), "providers": outcomes})
-        if any(r["status"] == "held" for r in outcomes):
+        if any(r["status"] == "error" for r in outcomes):
             sys.exit(1)
 
 
