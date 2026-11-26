@@ -161,7 +161,7 @@ def main():
         outcomes = []
         for name in (*NPM, "whatsmeow"):
             try:
-                outcome = apply_candidate(repo, name)
+                outcome = apply_candidate(repo, name, canary=True)
             except Exception as exc:
                 outcome = {"name": name, "status": "error", "reason": str(exc)}
             outcomes.append(outcome)
