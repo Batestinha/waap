@@ -76,7 +76,7 @@ fi
 
 def activate(request, *options):
     wait_for_release_lane()
-    # Send only the two fixed source files over this SSH connection. The privileged
+    # Send only the fixed controller source files over this SSH connection. The privileged
     # interpreter owns the short-lived directory and never imports from the remote checkout.
     bootstrap = """
 from pathlib import Path
@@ -84,12 +84,13 @@ import json, subprocess, sys, tempfile
 with tempfile.TemporaryDirectory(prefix="wabp-release-code-",dir="/run/topomare") as tmp:
     print("Release controller directory",tmp,flush=True)
     files=json.load(sys.stdin)
-    for name in ("coordinated.py","activate-host.py"):
+    for name in ("coordinated.py","monitor_health.py","activate-host.py"):
         (Path(tmp)/name).write_text(files[name])
     subprocess.run([sys.executable,str(Path(tmp)/"activate-host.py"),*sys.argv[1:]],check=True)
 """
-    payload = {name:(HERE / name).read_text() for name in ("coordinated.py","activate-host.py")}
-    args = shlex.join(["sudo","-n","env","PYTHONDONTWRITEBYTECODE=1","timeout","900","python3","-c",bootstrap,
+    payload = {name:(HERE / name).read_text() for name in ("coordinated.py","monitor_health.py","activate-host.py")}
+    seconds = "10800" if request.get("kind") == "web-compatibility" or request.get("compatibilityCanary") else "900"
+    args = shlex.join(["sudo","-n","env","PYTHONDONTWRITEBYTECODE=1","timeout",seconds,"python3","-c",bootstrap,
                        json.dumps(request),*options])
     subprocess.run(["ssh","-o","BatchMode=yes",HOST,args],input=json.dumps(payload),text=True,check=True)
 

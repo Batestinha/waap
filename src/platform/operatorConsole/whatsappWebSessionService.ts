@@ -205,13 +205,13 @@ export class OperatorConsoleWhatsAppWebSessionService {
     return this.statusWithSettings(await this.getSettings(), input.whatsAppSessionId ?? this.currentWhatsAppSessionId());
   }
 
-  checkTestViewport(sessionId: string, signal: AbortSignal, checkIdleProbes = false): Promise<ViewportResult> {
+  checkTestViewport(sessionId: string, signal: AbortSignal, checkIdleProbes = false, groupName?: string): Promise<ViewportResult> {
     if (this.compatibilityCheck || ((this.browser || this.starting) && this.currentWhatsAppSessionId() === sessionId)) {
       return Promise.resolve({ status: 'busy', build: null, detail: 'The test viewer is in use.' });
     }
     const controller = new AbortController();
     const bounded = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(210_000)]);
-    const done = this.inspectTestViewport(sessionId, bounded, checkIdleProbes).finally(() => { this.compatibilityCheck = undefined; });
+    const done = this.inspectTestViewport(sessionId, bounded, checkIdleProbes, groupName).finally(() => { this.compatibilityCheck = undefined; });
     this.compatibilityCheck = { sessionId, controller, done };
     return done;
   }
@@ -224,7 +224,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     }
   }
 
-  private async inspectTestViewport(sessionId: string, signal: AbortSignal, checkIdleProbes: boolean): Promise<ViewportResult> {
+  private async inspectTestViewport(sessionId: string, signal: AbortSignal, checkIdleProbes: boolean, groupName?: string): Promise<ViewportResult> {
     const session = await this.db.whatsAppSession.findUnique({ where: { id: sessionId },
       select: { account: { select: { identityId: true, phoneNumber: true } } } });
     const account = session?.account;
@@ -241,7 +241,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     let observed: string | null = null;
     try {
       signal.throwIfAborted();
-      return await checkLinkedViewport({ browser, phone, signal, checkIdleProbes, matchesAccount: async page => {
+      return await checkLinkedViewport({ browser, phone, signal, checkIdleProbes, groupName, matchesAccount: async page => {
         const wid = await this.readCurrentWhatsAppWebWid(page);
         if (!wid || wid === observed) return false;
         observed = wid;

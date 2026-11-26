@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import puppeteer from 'puppeteer';
 import { WhatsAppWebCompactAdapter, type CompactLayoutHealth } from '../src/platform/operatorConsole/whatsappWebCompact';
+import { checkGroupInfo } from '../src/platform/webCompatibility/groupInfo';
 
 // Offline fixture only. All requests are intercepted; never navigate a linked account here.
 async function main(): Promise<void> {
@@ -187,6 +188,9 @@ async function main(): Promise<void> {
     await page.keyboard.press('Escape');
     await page.waitForSelector('html[data-wabp-chat="false"]');
     await page.setViewport({width:380,height:780,deviceScaleFactor:2});
+    await checkGroupInfo(page, 'Fixture group');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('html[data-wabp-chat="false"]');
     await page.$eval('#layout', element => element.remove());
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-wabp-compact'));
     const deadline = Date.now()+18000;
@@ -194,7 +198,7 @@ async function main(): Promise<void> {
     assert.equal(health.at(-1)?.state,'unavailable','lost anchors trigger the server fallback beacon');
     assert.ok(health.every(value=>Object.keys(value).sort().join(',')==='backAvailable,chatOpen,navAvailable,state'),'beacons contain no content');
     adapter.close();
-    console.log('PASS compact list, no phantom borders, uncropped portal and nested modals, inline pinned message, chat, composer, navigation, drawer, Escape, portrait/landscape, desktop, isolated world, and anchor-loss fallback');
+    console.log('PASS compact list, dialogs, pinned message, chat, composer, navigation, drawers, Group info controls and return, portrait/landscape, desktop, isolated world, and anchor-loss fallback');
   } finally { await browser.close(); rmSync(profile,{recursive:true,force:true}); }
 }
 void main().catch(error=>{console.error(error);process.exitCode=1;});

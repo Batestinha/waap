@@ -1,4 +1,4 @@
-import { compatibilityIncidents, REPORT_KEY, reportSchema, TARGET_KEY, targetSchema, type Target } from '../webCompatibility/report';
+import { compatibilityIncidents, fixtureGroupName, REPORT_KEY, reportSchema, TARGET_KEY, targetSchema, type Target } from '../webCompatibility/report';
 import { pluginDeploymentConfig } from '../pluginRuntime/runtime/pluginDeploymentConfig';
 import { cleanupOperatorAttachments } from './operatorAttachmentStore';
 import { operatorGroupJoinSchema } from './whatsappOperations';
@@ -717,7 +717,10 @@ export class OperatorConsoleOperationsService {
   }
 
   async selectWebCompatibilityTarget(input: unknown): Promise<{ targets: Target[] }> {
-    const { sessionId, enabled, designated } = z.object({ sessionId: z.string().min(1).max(128), enabled: z.boolean(), designated: z.boolean().optional() }).strict().parse(input);
+    const { sessionId, enabled, designated, groupName } = z.object({
+      sessionId: z.string().min(1).max(128), enabled: z.boolean(), designated: z.boolean().optional(),
+      groupName: fixtureGroupName.nullable().optional()
+    }).strict().parse(input);
     return this.db.$transaction(async tx => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('wabp-web-compatibility', 0))`;
       const row = await tx.botSetting.findUnique({ where: { key: TARGET_KEY } });
@@ -728,9 +731,11 @@ export class OperatorConsoleOperationsService {
           account: { select: { displayName: true } }, whatsAppSession: { select: { displayName: true } }
         } });
         if (!binding) throw httpError(409, 'Choose an account with a bot runtime for the private-probe checks.');
-        const dedicated = designated ?? current.find(target => target.sessionId === sessionId)?.designated;
+        const previous = current.find(target => target.sessionId === sessionId);
+        const dedicated = designated ?? previous?.designated;
+        const group = groupName === undefined ? previous?.groupName : groupName;
         targets.push({ sessionId, label: binding.account.displayName || binding.whatsAppSession.displayName || sessionId,
-          ...(dedicated ? { designated: true } : {}) });
+          ...(dedicated ? { designated: true } : {}), ...(group ? { groupName: group } : {}) });
       }
       targets.sort((a, b) => a.sessionId.localeCompare(b.sessionId));
       await tx.botSetting.upsert({ where: { key: TARGET_KEY }, create: { key: TARGET_KEY, valueJson: targets }, update: { valueJson: targets } });

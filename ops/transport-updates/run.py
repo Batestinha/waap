@@ -14,7 +14,7 @@ import tempfile
 sys.dont_write_bytecode = True
 from candidate import PatchConflict, prepare
 from promotion import promote
-from qualification import command, live_images, qualification
+from qualification import command, live_images, qualification, remote
 from releases import discover, NPM
 
 REPO = "Batestinha/wabp"
@@ -68,10 +68,13 @@ def resume(repo, record):
         if not pr:
             with tempfile.TemporaryDirectory(prefix="wabp-transport-pr-") as tmp:
                 body = Path(tmp) / "body"
-                body.write_text("Updates the pinned upstream transport after patch replay, independent regression tests, "
-                                "the source typecheck and the guarded image build on strongsidecar.\n")
+                repair = record.get("kind") == "web-compatibility"
+                body.write_text(("Repairs a reported WhatsApp Web compatibility failure. " if repair else
+                                 "Updates the pinned upstream transport. ") +
+                                "The source typecheck and installed regression suites passed on the guarded builder.\n")
                 pr = command(["gh", "pr", "create", "-R", REPO, "--base", "main", "--head", branch,
-                              "--title", f"Update {record['package']} to {record['version']}", "--body-file", str(body)])
+                              "--title", ("Repair WhatsApp Web compatibility · " + record["component"]) if repair else
+                              f"Update {record['package']} to {record['version']}", "--body-file", str(body)])
         print(pr, flush=True)
         # A concurrent change makes this ordinary fast-forward push fail. Qualification
         # never enables repository-wide automerge or overrides branch protection.
@@ -81,8 +84,22 @@ def resume(repo, record):
         clear_pending(repo, rev)
         print("Main advanced before this candidate merged. Rechecking the new base.", flush=True)
         return "superseded"
-    with checkout(repo, rev) as work:
-        promote(work, record)
+    try:
+        with checkout(repo, rev) as work:
+            promote(work, record)
+    except subprocess.CalledProcessError:
+        if not (record.get("compatibilityCanary") or record.get("kind") == "web-compatibility"):
+            raise
+        journal = "/var/lib/topomare/release-candidate/wabp-transport-" + rev[:12] + "/deployment.json"
+        state = remote("sudo -n python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))[\"status\"])' " + journal)
+        if state != "rolled-back" or upstream(repo) != rev:
+            raise
+        with checkout(repo, rev) as work:
+            subprocess.run(["git", "revert", "--no-edit", rev], cwd=work, check=True)
+            subprocess.run(["git", "push", "origin", "HEAD:refs/heads/main"], cwd=work, check=True)
+        save(STATE / ("rolled-back-" + rev + ".json"), record)
+        clear_pending(repo, rev)
+        return "rolled-back"
     clear_pending(repo, rev)
     branch_ref = "refs/heads/" + branch
     if command(["git", "ls-remote", "origin", branch_ref], cwd=repo).split()[:1] == [rev]:
@@ -96,7 +113,7 @@ def clear_pending(repo, rev):
     PENDING.unlink(missing_ok=True)
 
 
-def apply_candidate(repo, name):
+def apply_candidate(repo, name, canary=False, still_needed=None):
     base = upstream(repo)
     with checkout(repo, base) as work:
         result = discover(work, name)
@@ -112,10 +129,14 @@ def apply_candidate(repo, name):
         with qualification(work, base, name, proofs) as (bases, publish):
             if upstream(repo) != base or live_images() != bases:
                 raise RuntimeError("source or deployment changed during qualification; retry on the new base")
+            if still_needed and not still_needed():
+                return dict(result, status="superseded")
             images = publish()
         record = {"revision": rev, "base": base, "baseImages": bases, "images": images,
                   "package": NPM.get(name, name), "version": result["candidate"],
                   "pristineUpstreamChecks": sorted(proofs)}
+        if canary:
+            record["compatibilityCanary"] = True
         subprocess.run(["git", "update-ref", PIN, rev], cwd=repo, check=True)
         save(PENDING, record)
     return dict(result, status=resume(repo, record), revision=rev, pristineUpstreamChecks=sorted(proofs))
@@ -140,7 +161,7 @@ def main():
         outcomes = []
         for name in (*NPM, "whatsmeow"):
             try:
-                outcome = apply_candidate(repo, name)
+                outcome = apply_candidate(repo, name, canary=True)
             except Exception as exc:
                 outcome = {"name": name, "status": "error", "reason": str(exc)}
             outcomes.append(outcome)

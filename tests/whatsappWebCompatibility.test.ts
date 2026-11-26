@@ -81,6 +81,17 @@ describe('WABP WhatsApp Web compatibility checks', () => {
     expect(state.accounts[0]!.issues['probe:community.create']).toBeUndefined();
   });
 
+  it('rechecks every offline suite daily even if the Web build stays the same', async () => {
+    const runners = checks();
+    let state = await checkWebCompatibility(emptyReport(), [target('one')], runners, signal);
+    state.suitesCheckedAt -= 24 * HOUR;
+    state = await checkWebCompatibility(state, [target('one')], runners, signal);
+    expect(runners.suites).toHaveBeenCalledTimes(2);
+    await checkWebCompatibility(state, [target('one')], runners, signal);
+    expect(runners.suites).toHaveBeenCalledTimes(2);
+    expect(runners.viewport).toHaveBeenCalledOnce();
+  });
+
   it('checks legacy reports and runs live and offline checks after deployment even on the same build', async () => {
     const runners = checks();
     const state = await checkWebCompatibility(emptyReport(), [target('test')], runners, signal, 'first-image');
@@ -104,7 +115,7 @@ describe('WABP WhatsApp Web compatibility checks', () => {
     runners.probes.mockResolvedValue({ sessionReadyState: 'not-started', probes: [] });
     runners.viewport.mockResolvedValue({ build: secondBuild, status: 'unavailable', detail: 'Viewer is syncing', probeReport: sample });
     const state = await checkWebCompatibility(emptyReport(), [target('test')], runners, signal);
-    expect(runners.viewport).toHaveBeenCalledWith('test', signal, true);
+    expect(runners.viewport).toHaveBeenCalledWith('test', signal, true, undefined);
     expect(state.accounts[0]).toMatchObject({ probesBuild: secondBuild, probeSource: 'viewer', issues: { viewportSession: 'Viewer is syncing' } });
     expect(state.accounts[0]!.issues.probeSession).toBeUndefined();
     expect(state.accounts[0]!.expectedProbes).toHaveLength(sample.probes.length);
@@ -112,8 +123,21 @@ describe('WABP WhatsApp Web compatibility checks', () => {
     runners.probes.mockRejectedValue(new Error('Runtime unreachable'));
     makeLiveChecksDue(state);
     const down = await checkWebCompatibility(state, [target('test')], runners, signal);
-    expect(runners.viewport).toHaveBeenLastCalledWith('test', signal, false);
+    expect(runners.viewport).toHaveBeenLastCalledWith('test', signal, false, undefined);
     expect(down.accounts[0]!.issues.probeSession).toBeTruthy();
+  });
+
+  it('runs the group journey when its fixture changes and flags a missing designated fixture', async () => {
+    const runners = checks();
+    const account = { ...target('test'), designated: true as const };
+    const previous = await checkWebCompatibility(emptyReport(), [account], runners, signal);
+    expect(previous.accounts[0]?.issues.groupTarget).toBeTruthy();
+    const configured = await checkWebCompatibility(previous, [{ ...account, groupName: 'Fixture' }], runners, signal);
+    expect(runners.viewport).toHaveBeenLastCalledWith('test', signal, false, 'Fixture');
+    expect(configured.accounts[0]?.issues.groupTarget).toBeUndefined();
+    const removed = await checkWebCompatibility(configured, [account], runners, signal);
+    expect(removed.accounts[0]?.groupName).toBeUndefined();
+    expect(removed.accounts[0]?.issues.groupTarget).toBeTruthy();
   });
 
   it('retains confirmed regressions through an unreachable session and resolves them on a verified recovery', async () => {
