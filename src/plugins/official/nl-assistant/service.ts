@@ -77,11 +77,13 @@ import { explainManagedAssistantAccess } from './accessPolicy';
 import { summarizeOfficialPluginConfig } from './contextSummaries';
 import { executeAssistantToolCall } from './execution';
 import { isOpenAssistantTask, matchAssistantTask, privateFollowUpTask, runConfirmedAssistant, taskContinuation } from './taskWorkflow';
+import { personalizeReply } from './personality';
 import { assistantMessages } from './messages';
 
 const pluginId = 'official.nl-assistant';
 
 export interface AssistantConversationRuntime {
+  assistantPersonality?: import('../../../platform/nlAssistant/personalityStore').AssistantPersonalityStore | undefined;
   templateMentions?: PluginTemplateMentionContext | undefined;
   executeAssistantToolPluginActions?: import('../../../platform/pluginRuntime/types').PluginCommandContext['executeAssistantToolPluginActions'];
   config: AppConfig;
@@ -168,6 +170,7 @@ type AssistantStatusTemplateInput = Pick<AssistantConversationInput,
   };
 
 export interface AssistantConversationResult {
+  personalityTicket?: import('../../../platform/nlAssistant/personality').PersonalityTicket | undefined;
   messageMentions?: TemplateMessageMentions | undefined;
   text: string;
   reply: boolean;
@@ -776,8 +779,14 @@ async function askAssistantWithSignal(
     }
   }).finally(async () => { await stopAcknowledgement?.(); });
   const responseText = assistantRunResponseText(result, translate);
+  const reply = input.plane === 'managed_group' && input.chatSurface === 'group' && responseText === result.text
+    ? await personalizeReply({ store: input.runtime.assistantPersonality, botIdentityId: input.botIdentityId,
+      scopeId: input.scopeId, groupWid: input.groupWid, question: input.question, locale: responseLocale?.locale,
+      signal, result, config: assistantConfig, model })
+    : { text: responseText };
   return {
-    text: responseText,
+    text: reply.text,
+    ...('ticket' in reply ? { personalityTicket: reply.ticket } : {}),
     reply: assistantResultShouldReply(result),
     pluginActions: [
       ...(quota.kind === 'allowed' ? assistantAuditRecordsToPluginActions(quota.auditRecords) : []),

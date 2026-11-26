@@ -13,6 +13,7 @@ import {
   isAssistantHelpModelContext
 } from './helpTools';
 import { whatsAppTextFromMarkdown } from '../whatsapp/whatsAppMarkdown';
+import { deterministicPersonalityTurn, isPersonalityContext, personalityPrompt } from './personality';
 import { ASSISTANT_WEB_SEARCH_TOOL } from './webSearch';
 
 export interface AssistantModelInput {
@@ -403,6 +404,7 @@ export function parseAssistantSubscriptionTurn(provider: string, text: string): 
 export class DeterministicAssistantModel implements AssistantModel {
   async decide(input: AssistantModelInput): Promise<AssistantModelTurn> {
     throwIfAborted(input.signal);
+    if (isPersonalityContext(input.context)) return { kind: 'final', text: deterministicPersonalityTurn(input.context) };
     if (isAssistantHelpModelContext(input.context)) {
       return deterministicHelpTurn(input);
     }
@@ -894,6 +896,7 @@ function isUnsafeRequest(input: string): boolean {
 }
 
 export function assistantDeveloperPrompt(input: AssistantModelInput): string {
+  if (isPersonalityContext(input.context)) return personalityPrompt(input.context);
   if (isAssistantHelpModelContext(input.context)) {
     return assistantHelpDeveloperPrompt();
   }

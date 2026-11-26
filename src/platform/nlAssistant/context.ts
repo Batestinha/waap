@@ -17,7 +17,7 @@ import type { AssistantToolDescriptor } from './tools';
 import type { AssistantHelpModelContext } from './helpTools';
 
 export type AssistantPlane = 'managed_group' | 'platform_admin';
-export type AssistantModelContext = AssistantContext | AssistantHelpModelContext;
+export type AssistantModelContext = AssistantContext | AssistantHelpModelContext | import('./personality').PersonalityModelContext;
 
 export interface AssistantWorkflowActionSummary {
   actionId: string;

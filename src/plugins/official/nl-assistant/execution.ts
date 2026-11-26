@@ -65,6 +65,7 @@ export interface AssistantToolApprovalRuntime {
 }
 
 export interface PendingAssistantToolExecution {
+  botIdentityId?: string | undefined;
   id: string;
   plane: AssistantPlane;
   invocation: AssistantInvocationKind;

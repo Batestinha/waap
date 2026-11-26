@@ -515,6 +515,7 @@ model AssistantModelAccount {
 }
 
 model WaIdentity {
+  assistantPersonalityRooms   AssistantPersonalityRoom[]
   id                          String                 @id @default(cuid())
   wid                         String                 @unique
   displayName                 String?
@@ -861,6 +862,7 @@ model IdentityAccessRecord {
 }
 
 model ScopeGroup {
+  assistantPersonalityRooms     AssistantPersonalityRoom[]
   id                            String         @id @default(cuid())
   scopeId                       String
   groupId                       String
@@ -970,6 +972,46 @@ model PluginQuotaUsage {
   @@index([identityId, periodKind, periodKey])
   @@index([scopeId, periodKind, periodKey])
   @@index([pluginId, provider, periodKind, periodKey])
+}
+
+enum AssistantLearningMode {
+  REVIEW
+  LOCAL
+  SHARED
+  PAUSED
+}
+
+model AssistantPersonalityRoom {
+  id            String                   @id @default(cuid())
+  botIdentityId String
+  scopeId       String
+  groupWid      String
+  scopeGroupId  String
+  mode          AssistantLearningMode
+  generation    Int                      @default(1)
+  summary       Json                     @default("[]")
+  portableMoves String[]                 @default([])
+  bot           WaIdentity               @relation(fields: [botIdentityId], references: [id], onDelete: Cascade)
+  link          ScopeGroup               @relation(fields: [scopeGroupId], references: [id], onDelete: Cascade)
+  evidence      AssistantPracticeEvidence[]
+
+  @@unique([botIdentityId, scopeId, groupWid])
+  @@index([botIdentityId, mode])
+  @@index([scopeGroupId])
+}
+
+// Source and member keys are salted per room. Chat text and provider IDs expire in Redis.
+model AssistantPracticeEvidence {
+  roomId      String
+  sourceKey   String
+  memberKey   String
+  practice    String
+  weight      Int
+  occurredAt  DateTime
+  room        AssistantPersonalityRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  @@id([roomId, sourceKey])
+  @@index([roomId, practice, occurredAt])
 }
 
 model AssistantThread {

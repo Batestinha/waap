@@ -1,6 +1,7 @@
 import type { PluginManifest } from '../../../platform/pluginRuntime/manifest';
 import { WABP_OFFICIAL_AUTHOR } from '../author';
 import { assistantConfigSchema } from '../../../platform/nlAssistant';
+import { personalityReflectionJob } from '../../../platform/nlAssistant/personality';
 import { assistantMessages } from './messages';
 
 export const assistantManifest: PluginManifest = {
@@ -8,7 +9,7 @@ export const assistantManifest: PluginManifest = {
   name: 'AI Assistant',
   author: WABP_OFFICIAL_AUTHOR,
   kind: 'managed_group',
-  version: '0.2.2',
+  version: '0.3.0',
   coreApiRange: '>=0.2.0',
   messageNamespace: 'official.nl-assistant',
   descriptionKey: 'official.nl-assistant.description',
@@ -18,6 +19,7 @@ export const assistantManifest: PluginManifest = {
     '/assistant on',
     '/assistant off',
     '/assistant config',
+    '/assistant personality',
     '/assistant quota'
   ],
   help: {
@@ -71,6 +73,7 @@ export const assistantManifest: PluginManifest = {
           '/assistant on',
           '/assistant off',
           '/assistant config',
+          '/assistant personality',
           '/assistant quota'
         ],
         instructionKeys: ['official.nl-assistant.help.manage.instruction'],
@@ -83,12 +86,12 @@ export const assistantManifest: PluginManifest = {
       }
     ]
   },
-  eventSubscriptions: ['message'],
+  eventSubscriptions: ['message', 'plugin.job'],
   requiredPermissions: ['plugin.configure'],
   requiredBotCapabilities: [],
   configSchema: assistantConfigSchema,
   dangerousActions: [],
-  backgroundJobs: [],
+  backgroundJobs: [personalityReflectionJob],
   cancellation: {
     workflows: [
       {

@@ -119,6 +119,7 @@ export interface PluginEventDispatcherDeps {
   assistantPlatformContext?: (() => Promise<AssistantPlatformContext>) | undefined;
   assistantTools?: AssistantTool[] | undefined;
   assistantRunRegistry?: AssistantRunRegistry | undefined;
+  assistantPersonality?: PluginRuntimeContext['assistantPersonality'];
   resolveAssistantQuoteThread?: ((input: {
     scopeId: string;
     message: NormalizedMessage;
@@ -1075,6 +1076,7 @@ export class PluginEventDispatcher {
       ...(this.deps.assistantPlatformContext ? { assistantPlatformContext: this.deps.assistantPlatformContext } : {}),
       ...(this.deps.assistantTools ? { assistantTools: this.deps.assistantTools } : {}),
       ...(this.deps.assistantRunRegistry ? { assistantRunRegistry: this.deps.assistantRunRegistry } : {}),
+      ...(pluginId === 'official.nl-assistant' && this.deps.assistantPersonality ? { assistantPersonality: this.deps.assistantPersonality } : {}),
       ...(this.deps.resolveAssistantQuoteThread ? { resolveAssistantQuoteThread: this.deps.resolveAssistantQuoteThread } : {}),
       ...(this.deps.resolveAssistantAmbientConversation ? { resolveAssistantAmbientConversation: this.deps.resolveAssistantAmbientConversation } : {}),
       ...(this.deps.rememberAssistantQuoteThreadMessage ? { rememberAssistantQuoteThreadMessage: this.deps.rememberAssistantQuoteThreadMessage } : {}),
