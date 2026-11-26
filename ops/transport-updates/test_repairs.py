@@ -1,4 +1,3 @@
-import importlib.util
 from pathlib import Path
 import subprocess
 import tempfile
@@ -9,9 +8,7 @@ from unittest.mock import patch
 from repairs import allowed, components, fingerprint, inspect_report, source_repair
 import run
 
-spec = importlib.util.spec_from_file_location("host_activation", Path(__file__).with_name("activate-host.py"))
-host = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(host)
+import monitor_health as host
 
 
 def report(issues=(), account_issues=()):

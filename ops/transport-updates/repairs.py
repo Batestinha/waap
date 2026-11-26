@@ -109,9 +109,9 @@ def fingerprint(report, component, candidate):
 
 
 def snapshot():
-    with (HERE / "activate-host.py").open("rb") as code:
+    with (HERE / "monitor_health.py").open("rb") as code:
         return json.loads(subprocess.check_output(["ssh", "-o", "BatchMode=yes", HOST,
-                           "sudo -n env PYTHONDONTWRITEBYTECODE=1 timeout 30 python3 - --compatibility-status"], stdin=code))
+                           "sudo -n env PYTHONDONTWRITEBYTECODE=1 timeout 30 python3 -"], stdin=code))
 
 
 def build_signature(report):

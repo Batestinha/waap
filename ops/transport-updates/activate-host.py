@@ -13,6 +13,9 @@ import tempfile
 import time
 import urllib.request
 
+import coordinated
+from monitor_health import compatibility_snapshot, await_monitor
+
 ETC = Path("/etc/topomare/wabp")
 SOURCE = Path("/opt/topomare/wabp/current").resolve()
 BINDINGS = ETC / "runtime-bindings"
@@ -66,23 +69,13 @@ def replace_vars(path, before, after):
     atomic_file(path, "".join(lines).encode(), path.stat())
 
 
-def link(path, before, after):
-    check(path.is_symlink() and str(path.resolve()) in (before, after), "concurrent pointer change: " + str(path))
-    if str(path.resolve()) == after:
-        return
-    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
-        swap = Path(tmp) / "link"
-        swap.symlink_to(after)
-        os.replace(swap, path)
-
-
-def manifest_tool(action, *args):
+def manifest_tool(action, *args, source=SOURCE):
     env = dict(item.split("=", 1) for item in subprocess.check_output(
         ["bash", "-c", "set -a; . /etc/topomare/wabp/runtime.env; env -0"], text=True).split("\0") if "=" in item)
     env = {k: v for k, v in env.items() if not k.startswith("COMPOSE_") or k == "COMPOSE_INFRA_MODE"}
     env["PYTHONDONTWRITEBYTECODE"] = "1"
-    subprocess.run(["python3", str(TOOL), action, "--mode", "production", "--repo-root", str(SOURCE),
-                    *map(str, args)], env=env, cwd=SOURCE, check=True, timeout=240, stdout=subprocess.DEVNULL)
+    subprocess.run(["python3", str(source / "ops/release/image_manifest.py"), action, "--mode", "production", "--repo-root", str(source),
+                    *map(str, args)], env=env, cwd=source, check=True, timeout=240, stdout=subprocess.DEVNULL)
 
 
 def active_projects():
@@ -110,7 +103,7 @@ def binding_records():
         values = m.parse_account_env(p)
         project, _, binding, _ = m.validate_account_env(values)
         receipt = values.get(MFA_KEY, "")
-        if project in active or receipt:
+        if binding:
             if project in active:
                 check(running_binding(project) == binding, "active binding differs from its reviewed descriptor")
             result.append({"file": p.name, "project": project, "running": project in active,
@@ -120,14 +113,14 @@ def binding_records():
     return result
 
 
-def runtime(action, manifest, digest, coordinated, record=None):
+def runtime(action, manifest, digest, release_digest, record=None, *, source):
     opts = ["--manifest", manifest, "--manifest-sha256", digest, "--security-overlay", ETC / "compose.security.yaml",
-            "--coordinated-release-digest", coordinated, "--action", action]
+            "--coordinated-release-digest", release_digest, "--action", action]
     if record:
         manifest_tool("account-run", *opts, "--env-root", BINDINGS, "--env-file", record["file"],
-                      "--expected-runtime-binding-id", record["binding"])
+                      "--expected-runtime-binding-id", record["binding"], source=source)
     else:
-        manifest_tool("console-run", *opts)
+        manifest_tool("console-run", *opts, source=source)
 
 
 def json_get(url, host):
@@ -136,7 +129,7 @@ def json_get(url, host):
         return json.load(r)
 
 
-def verify_live(refs, records, receipt_key, desired=None):
+def verify_live(refs, records, receipt_key, desired=None, broker=False):
     def inspect(project, service, ref):
         ids = output(["docker", "ps", "--filter", "label=com.docker.compose.project=" + project,
                       "--filter", "label=com.docker.compose.service=" + service, "--format", "{{.ID}}"]).splitlines()
@@ -150,7 +143,10 @@ if(got!==want) process.exit(1)"""
             subprocess.run(["docker", "exec", ids[0], "node", "-e", script, *desired], check=True, timeout=8)
         return ids[0]
     check(json_get("http://127.0.0.1:3100/health", "wabp.topomare.de").get("ok") is True, "console health failed")
-    inspect("whatsapp-bot-platform", "operator-console", refs["console"])
+    console = inspect("whatsapp-bot-platform", "operator-console", refs["console"])
+    if broker:
+        for record in records:
+            coordinated.broker_status(console, record["binding"])
     for r in records:
         if not r["running"]:
             continue
@@ -185,58 +181,7 @@ def await_live(*args):
             time.sleep(5)
 
 
-def compatibility_snapshot():
-    # Only project build identifiers, fixture presence and incident keys from the monitor.
-    query = """SELECT jsonb_build_object('image', v->'consoleImage', 'at', v->'checkedAt',
-      'build', v->'published', 'tested', v->'testedBuilds', 'offlineAt', v->'suitesCheckedAt',
-      'issues', ARRAY(SELECT jsonb_object_keys(v->'issues')),
-      'accounts', (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', a->'sessionId',
-        'fixture', COALESCE(length(a->>'groupName')>0, false), 'viewport', a->'viewportBuild',
-        'probes', a->'probesBuild', 'issues', ARRAY(SELECT jsonb_object_keys(a->'issues')))), '[]'::jsonb)
-        FROM jsonb_array_elements(v->'accounts') a))
-      FROM (SELECT "valueJson" AS v FROM "BotSetting" WHERE key='whatsappWeb.compatibility.report.v1') report;"""
-    row = output(["docker", "exec", "-i", "whatsapp-bot-platform-postgres-1", "sh", "-c",
-                  'exec psql -X -qAt -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" '
-                  '-d "${POSTGRES_DB:-${POSTGRES_USER:-postgres}}"'], input=query, timeout=12)
-    return json.loads(row) if row else {}
-
-
-def qualify_monitor(before, after):
-    """Accept a fresh run only if it exercised the established accounts and resolved test failures."""
-    check(after.get("build") in (after.get("tested") or []) and after.get("offlineAt"),
-          "candidate has no passing offline result for the published Web build")
-    check(not after["issues"], "candidate compatibility suites or monitor setup failed")
-    accounts = {a["id"]: a for a in after["accounts"]}
-    check(accounts and set(accounts) == {a["id"] for a in before["accounts"]},
-          "compatibility account selection changed during qualification")
-    check(any(a["fixture"] for a in accounts.values()), "no live group fixture was exercised")
-    for previous in before["accounts"]:
-        account = accounts[previous["id"]]
-        issues = set(account["issues"])
-        check(not issues - set(previous["issues"]), "new live compatibility incident on candidate")
-        check(not any(i == "viewport" or i.startswith("probe:") for i in issues),
-              "live regression persists on candidate")
-        if previous["fixture"] or account["fixture"]:
-            check(account["fixture"] and account["viewport"] and "viewportSession" not in issues,
-                  "fixture group journey could not run on candidate")
-        if any(i.startswith("probe:") for i in previous["issues"]):
-            check(account["probes"] and "probeSession" not in issues, "probe repair could not be verified")
-
-
-def await_monitor(before, image, started):
-    deadline = time.monotonic() + 65 * 60
-    while time.monotonic() < deadline:
-        report = compatibility_snapshot()
-        if (report.get("image") == image and report.get("at", 0) >= started and
-                (report.get("offlineAt") or 0) >= started):
-            qualify_monitor(before, report)
-            return {"checkedAt": report["at"], "webBuild": report["build"],
-                    "fixtureAccounts": sum(bool(a["fixture"]) for a in report["accounts"])}
-        time.sleep(20)
-    raise RuntimeError("candidate compatibility monitor did not return a fresh report")
-
-
-def apply(request, preflight):
+def apply(request, preflight, prepare_only=False):
     rev = request["revision"]
     check(re.fullmatch("[0-9a-f]{40}", rev), "invalid source commit")
     old, new = request["baseImages"], request["images"]
@@ -244,144 +189,135 @@ def apply(request, preflight):
     check(all(re.fullmatch(re.escape(REGISTRY) + "[0-9a-f]{64}", x) for x in new.values()), "invalid candidate image reference")
     release = "wabp-transport-" + rev[:12]
     folder = RECEIPTS / release
+    read = lambda path: json.loads(path.read_bytes())
     journal = folder / "deployment.json"
-    read = lambda p: json.loads(p.read_bytes())
-    if not preflight:
-        authority = read(folder / "release.json")
-        service = next(s for s in authority["services"] if s["name"] == "wabp")
-        signed_images = {image["name"]: image["reference"] for image in service["images"]}
-        check(service["source"]["commit"] == rev and all(signed_images.get(key) == new[role]
-              for role, key in ROLES.items()), "signed WABP inventory does not match the qualified images")
+    prior = read(journal) if journal.exists() else {}
+    legacy = bool(prior and "plan" not in prior)
+    if legacy:
+        check(prior["status"] == "active" and prior["request"] == request, "unexpected legacy release receipt")
+        journal = folder / "coordinated-deployment.json"
     state = read(journal) if journal.exists() else {}
     check(not state or state["request"] == request, "existing receipt belongs to a different candidate")
     repair = request.get("kind") == "web-compatibility"
     desired = None if repair else (request["package"], request["version"])
     if state.get("status") == "active":
-        verify_live(new, state["accounts"], "newReceipt", desired)
-        print("Verified active release " + str(journal))
+        coordinated.verify()
+        verify_live(new, state["accounts"], "newReceipt", desired, True)
+        print("Verified active release " + str(journal), flush=True)
         return
-    coordinated = Path("/etc/topomare/enabled-release-set.sha256").read_text().strip()
-    current = env_values(RELEASE_ENV)
-    check(current["WABP_COORDINATED_RELEASE_DIGEST"] == coordinated, "coordinated release changed")
-    # This host uses the WABP-specific release.env. A fleet-managed release.env
-    # must be promoted by the fleet release owner.
-    check(not RELEASE_ENV.is_symlink(), "the coordinated release manager owns WABP promotion")
-    if not state or state.get("status") == "rolled-back":
-        check(all(current[k] == old[role] for role, k in ROLES.items()), "a different WABP release is active")
+    if not state or state["status"] == "rolled-back":
+        current = env_values(RELEASE_ENV)
+        base = new if legacy else old
+        check(all(current[k] == base[role] for role, k in ROLES.items()), "a different WABP release is active")
         old_digest = DIGEST.read_text().strip()
-        check(old_digest == current["WABP_RELEASE_IMAGE_MANIFEST_SHA256"], "active manifest pointers disagree")
+        old_coordinated = coordinated.ENABLED_SHA.read_text().strip()
+        check(old_digest == current["WABP_RELEASE_IMAGE_MANIFEST_SHA256"] and
+              old_coordinated == current["WABP_COORDINATED_RELEASE_DIGEST"], "active WABP pointers disagree")
         records = binding_records()
         manifest_tool("verify", "--manifest", MANIFEST, "--manifest-sha256", old_digest)
-        verify_live(old, records, "oldReceipt")
+        verify_live(base, records, "oldReceipt", None, not legacy)
         if preflight:
-            print("Active console, account transports, WABP manifest and MFA readiness verified")
+            print("Verified current WABP runtime", flush=True)
             return
-        folder.mkdir(mode=0o700, exist_ok=True)
+        src = Path("/opt/topomare/wabp/releases") / rev
+        check(src.resolve() == src and read(src/".topomare-source.json")["commit"] == rev, "expected staged WABP source")
+        man = folder / "staged-wabp-manifest.json"
+        if not man.exists():
+            manifest_tool("record", "--output", man, "--application-ref", new["application"],
+                          "--operator-console-ref", new["console"], source=src)
+        digest = "sha256:" + hashlib.sha256(man.read_bytes()).hexdigest()
+        manifest_tool("verify", "--manifest", man, "--manifest-sha256", digest, source=src)
+        plan = coordinated.prepare(folder, src, man, request)
+        check("sha256:"+plan["previous"] == old_coordinated, "enabled release changed during preparation")
+        pointers = coordinated.capture(folder, plan)
         for r in records:
             if r["oldReceipt"]:
-                r["newReceipt"] = str(Path(r["oldReceipt"]).with_name("mfa-sender-runtime-release." + release + "." + r["project"] + ".production.json"))
-        state = {"request": request, "status": "prepared", "accounts": records, "coordinated": coordinated,
-                 "composeSource": str(SOURCE), "oldManifest": str(MANIFEST.resolve()),
-                 "oldDigestFile": str(DIGEST.resolve()), "oldDigest": old_digest}
+                r["newReceipt"] = str(Path(r["oldReceipt"]).with_name("mfa-sender-runtime-release." + release + "."
+                                     + plan["hash"][:12] + "." + r["project"] + ".production.json"))
+        state = {"request":request, "status":"prepared", "accounts":records, "plan":plan,
+                 "previousLinks":pointers, "composeSource":str(src), "baseSource":str(SOURCE),
+                 "oldManifest":str(MANIFEST.resolve()), "oldDigest":old_digest, "oldCoordinated":old_coordinated,
+                 "baseImages":base}
         if repair or request.get("compatibilityCanary"):
             before = compatibility_snapshot()
-            check(before.get("image") == old["console"] and before.get("accounts"), "baseline monitor unavailable")
+            check(before.get("image") == base["console"] and before.get("accounts"), "baseline monitor unavailable")
             state["compatibilityBefore"] = before
             state["compatibilityStarted"] = int(time.time() * 1000)
         atomic_file(journal, (json.dumps(state, indent=2) + "\n").encode())
+    if prepare_only:
+        print("Prepared signed release " + state["plan"]["hash"], flush=True)
+        return
     check(not preflight, "incomplete release requires resume")
-    check(state["coordinated"] == coordinated and state["composeSource"] == str(SOURCE), "deployment base changed")
-    records = state["accounts"]
-    check(active_projects() == {r["project"] for r in records if r["running"]}, "active accounts changed during qualification")
-    for r in records:
-        if r["running"]:
-            binding = running_binding(r["project"])
-            check(r.setdefault("binding", binding) == binding, "active binding changed during qualification")
-    new_man = folder / "manifest.json"
-    new_sha = folder / "manifest.sha256"
-    for ref in set(new.values()):
-        subprocess.run(["docker", "pull", "--quiet", ref], check=True, timeout=180)
-        actual = output(["docker", "image", "inspect", "-f", '{{index .Config.Labels "org.opencontainers.image.revision"}}', ref])
-        check(actual == rev, "qualified image revision mismatch")
-    if not new_man.exists():
-        manifest_tool("record", "--output", new_man, "--application-ref", new["application"], "--operator-console-ref", new["console"])
-    data = read(new_man)["images"]
-    check(data["application"]["configuredRef"] == new["application"] and data["operatorConsole"]["configuredRef"] == new["console"], "image pair mismatch")
-    digest = "sha256:" + hashlib.sha256(new_man.read_bytes()).hexdigest()
-    manifest_tool("verify", "--manifest", new_man, "--manifest-sha256", digest)
-    if not new_sha.exists():
-        atomic_file(new_sha, (digest + "\n").encode())
-    check(new_sha.read_text().strip() == digest, "candidate digest file mismatch")
-    old_vars = {key: old[role] for role, key in ROLES.items()}
-    new_vars = {key: new[role] for role, key in ROLES.items()}
-    old_vars["WABP_RELEASE_IMAGE_MANIFEST_SHA256"] = state["oldDigest"]
-    new_vars["WABP_RELEASE_IMAGE_MANIFEST_SHA256"] = digest
+    plan, records = state["plan"], state["accounts"]
+    src, new_man = Path(state["composeSource"]), Path(plan["manifest"])
+    digest, new_coordinated = plan["manifestDigest"], "sha256:"+plan["hash"]
 
     def record_status(status):
         state["status"] = status
         atomic_file(journal, (json.dumps(state, indent=2) + "\n").encode())
 
-    def switch(reverse):
-        prev, next_ = (new_vars, old_vars) if reverse else (old_vars, new_vars)
-        replace_vars(RELEASE_ENV, prev, next_)
-        for path, a, b in [(MANIFEST, state["oldManifest"], str(new_man)), (DIGEST, state["oldDigestFile"], str(new_sha))]:
-            link(path, b if reverse else a, a if reverse else b)
-
-    def start(man, sha):
-        subprocess.run(["systemctl", "try-restart", "topomare-wabp-lifecycle.service"], check=True, timeout=60)
-        runtime("start", man, sha, coordinated)
+    def start(man, sha, coordinated_sha, source):
+        subprocess.run(["systemctl", "daemon-reload"], check=True, timeout=60)
+        subprocess.run(["systemctl", "restart", "topomare-wabp-lifecycle.service"], check=True, timeout=60)
+        runtime("start", man, sha, coordinated_sha, source=source)
         for r in records:
             if r["running"]:
-                runtime("recycle", man, sha, coordinated, r)
+                runtime("recycle", man, sha, coordinated_sha, r, source=source)
 
+    check(active_projects() == {r["project"] for r in records if r["running"]}, "active accounts changed during qualification")
+    for r in records:
+        if r["running"]:
+            check(running_binding(r["project"]) == r["binding"], "active account binding changed")
     try:
-        for r in records:
-            if not r["oldReceipt"]:
-                continue
-            old_receipt = read(Path(r["oldReceipt"]))
-            path = Path(r["newReceipt"])
-            replace_vars(BINDINGS / r["file"], {MFA_KEY: r["oldReceipt"]}, {MFA_KEY: str(path)})
-            if not path.exists():
-                major, minor, patch = map(int, old_receipt["version"].split("+")[0].split("."))
-                manifest_tool("mfa-receipt", "--manifest", new_man, "--manifest-sha256", digest,
-                              "--env-root", BINDINGS, "--env-file", r["file"], "--output", path,
-                              "--delivery-url", next(route["deliveryUrl"] for route in old_receipt["componentEvidence"]["deliveryRoutes"]
-                                                     if route["purpose"] == "TOPOMARE_LOGIN_OTP"),
-                              "--release-id", release, "--version", f"{major}.{minor}.{patch+1}+transport.{rev[:12]}")
-            check(read(path)["artifactSha256"] == digest.removeprefix("sha256:"), "MFA receipt does not bind candidate manifest")
-        record_status("switching")
-        switch(False)
-        start(new_man, digest)
-        await_live(new, records, "newReceipt", desired)
+        with coordinated.lifecycle_lock():
+            for r in records:
+                if not r["oldReceipt"]:
+                    continue
+                old_receipt = read(Path(r["oldReceipt"]))
+                path = Path(r["newReceipt"])
+                replace_vars(BINDINGS / r["file"], {MFA_KEY:r["oldReceipt"]}, {MFA_KEY:str(path)})
+                if not path.exists():
+                    major, minor, patch = map(int, old_receipt["version"].split("+")[0].split("."))
+                    manifest_tool("mfa-receipt", "--manifest", new_man, "--manifest-sha256", digest,
+                                  "--env-root", BINDINGS, "--env-file", r["file"], "--output", path,
+                                  "--delivery-url", next(route["deliveryUrl"] for route in old_receipt["componentEvidence"]["deliveryRoutes"]
+                                                         if route["purpose"] == "TOPOMARE_LOGIN_OTP"),
+                                  "--release-id", release, "--version", f"{major}.{minor}.{patch+1}+transport.{rev[:12]}",
+                                  source=src)
+                check(read(path)["artifactSha256"] == digest.removeprefix("sha256:"), "MFA receipt does not bind candidate manifest")
+            record_status("switching")
+            coordinated.select(folder, plan, state["previousLinks"])
+            coordinated.verify()
+            start(new_man, digest, new_coordinated, src)
+        await_live(new, records, "newReceipt", desired, True)
         if "compatibilityBefore" in state:
             state["compatibilityVerified"] = await_monitor(state["compatibilityBefore"], new["console"], state["compatibilityStarted"])
         record_status("active")
-        print("WABP release and provider readiness verified: " + str(journal), flush=True)
+        print("Signed WABP release, broker and provider readiness verified: " + str(journal), flush=True)
     except BaseException:
-        for r in records:
-            if r["oldReceipt"]:
-                replace_vars(BINDINGS / r["file"], {MFA_KEY: r["newReceipt"]}, {MFA_KEY: r["oldReceipt"]})
+        with coordinated.lifecycle_lock():
+            for r in records:
+                if r["oldReceipt"]:
+                    replace_vars(BINDINGS / r["file"], {MFA_KEY:r["newReceipt"]}, {MFA_KEY:r["oldReceipt"]})
+            if state["status"] == "switching":
+                coordinated.select(folder, plan, state["previousLinks"], reverse=True)
+                start(state["oldManifest"], state["oldDigest"], state["oldCoordinated"], Path(state["baseSource"]))
         if state["status"] == "switching":
-            switch(True)
-            start(state["oldManifest"], state["oldDigest"])
-            await_live(old, records, "oldReceipt")
+            await_live(state["baseImages"], records, "oldReceipt", None, not legacy)
         record_status("rolled-back")
         raise
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("request", nargs="?")
+    parser.add_argument("request")
     parser.add_argument("--preflight", action="store_true")
-    parser.add_argument("--compatibility-status", action="store_true")
+    parser.add_argument("--prepare-only", action="store_true")
     args = parser.parse_args()
-    if args.compatibility_status:
-        print(json.dumps(compatibility_snapshot(), separators=(",", ":")))
-        raise SystemExit(0)
     def interrupted(signum, frame):
         raise RuntimeError("activation interrupted")
     signal.signal(signal.SIGTERM, interrupted)
     lock = Path("/run/lock/wabp-transport-release.lock")
     with lock.open("a") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
-        apply(json.loads(args.request), args.preflight)
+        apply(json.loads(args.request), args.preflight, args.prepare_only)
