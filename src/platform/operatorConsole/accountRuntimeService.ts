@@ -1,6 +1,8 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs';
 import { spawn, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
+import { recordTemporaryStart, TEMPORARY_RUNTIME_KEY, temporaryRuntimeSchema, type TemporaryRuntime } from '../webCompatibility/runtime';
 import {
   ConfigRestartRequirement,
   PluginInstallationStatus,
@@ -960,7 +962,79 @@ export class OperatorConsoleAccountRuntimeService {
     return this.runtimeState(envFile);
   }
 
+  /** Only the lifecycle transitions hold this lock. Operators can take over during the checks. */
+  private withLifecycleLock<T>(envFile: string, action: () => Promise<T>): Promise<T> {
+    return this.db.$transaction(async tx => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'wabp-runtime-lifecycle:' + envFile}, 0))`;
+      return action();
+    }, { timeout: 25 * 60_000 });
+  }
+
+  private async temporaryRuntime(): Promise<TemporaryRuntime | null> {
+    const row = await this.db.botSetting.findUnique({ where: { key: TEMPORARY_RUNTIME_KEY } });
+    return row ? temporaryRuntimeSchema.parse(row.valueJson) : null;
+  }
+
+  private async forgetTemporaryRuntime(runtime: TemporaryRuntime): Promise<void> {
+    await this.db.botSetting.deleteMany({ where: { key: TEMPORARY_RUNTIME_KEY, valueJson: { equals: runtime } } });
+  }
+
+  async prepareCompatibilityRuntime(sessionId: string, owner: string, signal: AbortSignal): Promise<void> {
+    const files = this.envFilesForWhatsAppSession(sessionId);
+    if (files.length !== 1) throw new Error('The designated test session requires one runtime binding.');
+    const envFile = files[0]!;
+    const target = this.runtimeBridgeTarget(envFile);
+    const started = await this.withLifecycleLock(envFile, async () => {
+      signal.throwIfAborted();
+      const binding = await this.db.runtimeBinding.findUnique({ where: { id: target.runtimeBindingId } });
+      if (!binding || binding.whatsAppSessionId !== sessionId || binding.envFile !== envFile) {
+        throw new Error('The designated test runtime binding changed.');
+      }
+      const managed = this.managed.get(envFile);
+      if (binding.desiredRunning || managed?.process || managed?.label) return false;
+      const metadata = this.metadataFor(envFile, this.envForFile(envFile), this.readEnvMap(envFile));
+      if (await this.findRespondingHealthTarget(metadata)) return false;
+      return this.startBotLocked(envFile, undefined, { owner, sessionId, envFile, bindingId: binding.id });
+    });
+    if (!started) return;
+
+    const ready = AbortSignal.any([signal, AbortSignal.timeout(120_000)]);
+    for (;;) {
+      ready.throwIfAborted();
+      try {
+        const status = await fetchRuntimeBridgeStatus(target);
+        if (status.whatsappReady && status.state === 'ready') return;
+      } catch (error) {
+        if (!(error instanceof RuntimeBridgeClientError) ||
+          !['runtime_bridge_unreachable', 'runtime_bridge_timeout', 'runtime_status_http_error'].includes(error.kind)) throw error;
+      }
+      await pause(2000, undefined, { signal: ready });
+    }
+  }
+
+  async restoreCompatibilityRuntime(sessionId: string, owner: string): Promise<void> {
+    const claim = await this.temporaryRuntime();
+    if (!claim || claim.sessionId !== sessionId || claim.owner !== owner) return;
+    await this.withLifecycleLock(claim.envFile, async () => {
+      const current = await this.temporaryRuntime();
+      if (current?.owner !== owner || current.sessionId !== sessionId || current.bindingId !== claim.bindingId) return;
+      const binding = await this.db.runtimeBinding.findUnique({ where: { id: claim.bindingId } });
+      if (binding?.envFile === claim.envFile && binding.whatsAppSessionId === sessionId && !binding.desiredRunning) {
+        const target = this.runtimeBridgeTarget(claim.envFile);
+        if (target.runtimeBindingId !== binding.id || target.whatsAppSessionId !== sessionId) throw new Error('The temporary runtime descriptor changed.');
+        await this.stopBotLocked(claim.envFile, true);
+        if (!this.lifecycleBroker) await this.waitForRuntimeStopped(claim.envFile, claim.bindingId);
+        this.appendRuntimeLog(claim.envFile, 'Restored the stopped runtime after the WhatsApp Web compatibility check.');
+      }
+      await this.forgetTemporaryRuntime(claim);
+    });
+  }
+
   async startBot(envFile: string, rawSettings?: unknown): Promise<void> {
+    await this.withLifecycleLock(envFile, () => this.startBotLocked(envFile, rawSettings));
+  }
+
+  private async startBotLocked(envFile: string, rawSettings?: unknown, temporary?: TemporaryRuntime): Promise<boolean> {
     this.assertKnownEnvFile(envFile);
     if (rawSettings !== undefined) {
       await this.saveSettings(envFile, rawSettings);
@@ -990,15 +1064,28 @@ export class OperatorConsoleAccountRuntimeService {
       }
       const duplicate = await this.findExternalBot(metadata, true, envFile);
       if (duplicate) {
+        if (temporary) return false;
+        const claim = await this.temporaryRuntime();
+        if (claim?.bindingId === metadata.runtimeBindingId && claim.sessionId === metadata.whatsAppSessionId) {
+          await this.setDesiredRunning(metadata.runtimeBindingId, true);
+          await this.forgetTemporaryRuntime(claim);
+          runtime.exit = { task: lifecycleFinalTask('start'), code: 0, signal: null, exitedAt: new Date().toISOString() };
+          this.appendRuntimeLog(envFile, 'Operator took over the running compatibility test bot.');
+          return false;
+        }
         blockLifecycle(runtime, 'duplicate-check', duplicate.message);
         this.appendRuntimeLog(envFile, duplicate.message);
         throw lifecycleConflict(duplicate.message);
       }
 
+      if (temporary) {
+        await recordTemporaryStart(this.db, temporary);
+        this.appendRuntimeLog(envFile, 'Temporarily starting the designated bot for WhatsApp Web compatibility checks.');
+      }
       if (this.lifecycleBroker) {
-        await this.setDesiredRunning(metadata.runtimeBindingId, true);
+        if (!temporary) await this.setDesiredRunning(metadata.runtimeBindingId, true);
         await this.runBrokerLifecycle(envFile, metadata, 'start');
-        return;
+        return true;
       }
       this.assertUnbrokeredLifecycleAllowed();
 
@@ -1011,9 +1098,10 @@ export class OperatorConsoleAccountRuntimeService {
       if (metadata.composeInfraMode === 'external') {
         this.appendRuntimeLog(envFile, 'Skipping local Docker infrastructure services; DATABASE_URL and REDIS_URL must point to reachable external services.');
         this.runMigrationThenBot(envFile, metadata, launch, generation);
-        return;
+        return true;
       }
       this.runInfrastructureThenMigration(envFile, metadata, launch, generation);
+      return true;
     } catch (error) {
       if (!runtime.process && !runtime.exit) {
         failLifecycle(runtime, 'preflight', error instanceof Error ? error.message : String(error));
@@ -1023,9 +1111,17 @@ export class OperatorConsoleAccountRuntimeService {
   }
 
   async stopBot(envFile: string): Promise<void> {
+    await this.withLifecycleLock(envFile, async () => {
+      await this.stopBotLocked(envFile);
+      const claim = await this.temporaryRuntime();
+      if (claim?.envFile === envFile) await this.forgetTemporaryRuntime(claim);
+    });
+  }
+
+  private async stopBotLocked(envFile: string, temporary = false): Promise<void> {
     this.assertKnownEnvFile(envFile);
     const metadata = this.metadataFor(envFile, this.envForFile(envFile), this.readEnvMap(envFile));
-    if (this.lifecycleBroker) await this.setDesiredRunning(metadata.runtimeBindingId, false);
+    if (this.lifecycleBroker && !temporary) await this.setDesiredRunning(metadata.runtimeBindingId, false);
     const runtime = this.ensureRuntime(envFile);
     beginLifecycle(runtime, 'stop');
     if (this.lifecycleBroker) {
@@ -1102,6 +1198,14 @@ export class OperatorConsoleAccountRuntimeService {
   }
 
   async restartBot(envFile: string): Promise<void> {
+    await this.withLifecycleLock(envFile, async () => {
+      await this.restartBotLocked(envFile);
+      const claim = await this.temporaryRuntime();
+      if (claim?.envFile === envFile) await this.forgetTemporaryRuntime(claim);
+    });
+  }
+
+  private async restartBotLocked(envFile: string): Promise<void> {
     this.assertKnownEnvFile(envFile);
     const runtime = this.ensureRuntime(envFile);
     if (runtime.process || runtime.label) {
@@ -1139,6 +1243,10 @@ export class OperatorConsoleAccountRuntimeService {
    * stale pre-release container cannot cross the immutable launch boundary.
    */
   async recycleBotRuntime(envFile: string, options: BotRuntimeRecycleOptions = {}): Promise<void> {
+    await this.withLifecycleLock(envFile, () => this.recycleBotRuntimeLocked(envFile, options));
+  }
+
+  private async recycleBotRuntimeLocked(envFile: string, options: BotRuntimeRecycleOptions): Promise<void> {
     this.assertKnownEnvFile(envFile);
     const runtime = this.ensureRuntime(envFile);
     if (runtime.process || runtime.label) {
@@ -2321,6 +2429,10 @@ export class OperatorConsoleAccountRuntimeService {
   }
 
   async setAutoRecoverEnabled(envFile: string, enabled: boolean): Promise<AccountRuntimeState> {
+    return this.withLifecycleLock(envFile, () => this.setAutoRecoverEnabledLocked(envFile, enabled));
+  }
+
+  private async setAutoRecoverEnabledLocked(envFile: string, enabled: boolean): Promise<AccountRuntimeState> {
     this.assertKnownEnvFile(envFile);
     const metadata = this.metadataFor(envFile, this.envForFile(envFile), this.readEnvMap(envFile));
     const observed = enabled ? await this.runtimeState(envFile) : null;

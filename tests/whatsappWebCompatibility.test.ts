@@ -19,6 +19,8 @@ function health(build = firstBuild, includeMetadata = true) {
 }
 function checks() {
   return { published: vi.fn(async () => firstBuild), suites: vi.fn(async (): Promise<string[]> => []),
+    prepareRuntime: vi.fn(async (_sessionId: string, _signal: AbortSignal) => {}),
+    restoreRuntime: vi.fn(async (_sessionId: string) => {}),
     probes: vi.fn(async (): Promise<unknown> => health()),
     viewport: vi.fn(async (): Promise<ViewportResult> => ({ build: firstBuild, status: 'passed', detail: '' })) };
 }
@@ -28,6 +30,32 @@ function makeLiveChecksDue(state: ReturnType<typeof emptyReport>) {
 }
 
 describe('WABP WhatsApp Web compatibility checks', () => {
+  it('borrows only the designated bot around both live checks and returns it on cancellation', async () => {
+    const runners = checks();
+    const targets = [target('monitored'), { ...target('dedicated'), designated: true as const }];
+    const state = await checkWebCompatibility(emptyReport(), targets, runners, signal);
+    expect(runners.prepareRuntime.mock.calls).toEqual([['dedicated', signal]]);
+    expect(runners.restoreRuntime.mock.calls).toEqual([['dedicated']]);
+    expect(runners.prepareRuntime.mock.invocationCallOrder[0]).toBeLessThan(runners.probes.mock.invocationCallOrder[1]!);
+    expect(runners.viewport.mock.invocationCallOrder[1]).toBeLessThan(runners.restoreRuntime.mock.invocationCallOrder[0]!);
+    await checkWebCompatibility(state, targets, runners, signal);
+    expect(runners.prepareRuntime).toHaveBeenCalledTimes(1);
+    const controller = new AbortController();
+    runners.prepareRuntime.mockImplementationOnce(async () => { controller.abort(); });
+    makeLiveChecksDue(state);
+    await expect(checkWebCompatibility(state, targets.slice(1), runners, controller.signal)).rejects.toThrow();
+    expect(runners.restoreRuntime).toHaveBeenCalledTimes(2);
+  });
+
+  it('still checks the viewport after a failed start and reports a failed restore', async () => {
+    const runners = checks();
+    runners.prepareRuntime.mockRejectedValueOnce(new Error('bridge unavailable'));
+    runners.restoreRuntime.mockRejectedValueOnce(new Error('stop unavailable'));
+    const state = await checkWebCompatibility(emptyReport(), [{ ...target('dedicated'), designated: true }], runners, signal);
+    expect(runners.viewport).toHaveBeenCalledOnce();
+    expect(state.accounts[0]!.issues).toMatchObject({ runtimeStart: expect.any(String), runtimeStop: expect.any(String) });
+  });
+
   it('checks the public version hourly and launches live checks daily or when the public build changes', async () => {
     const runners = checks();
     let state = await checkWebCompatibility(emptyReport(), [target('test')], runners, signal);

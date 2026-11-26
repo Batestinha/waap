@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseAppConfigInput } from '../src/platform/config/runtimeConfig';
 import { loadOperatorConsoleConfig } from '../src/platform/operatorConsole/config';
@@ -12,6 +13,9 @@ import {
 } from '../src/platform/operatorConsole/accountRuntimeService';
 import { OperatorConsoleOperationsService } from '../src/platform/operatorConsole/operationsService';
 import type { LifecycleBroker } from '../src/platform/operatorConsole/lifecycleBrokerClient';
+import * as bridge from '../src/platform/operatorConsole/runtimeBridgeClient';
+import { LEASE_KEY, TEMPORARY_RUNTIME_KEY } from '../src/platform/webCompatibility/runtime';
+import { TARGET_KEY } from '../src/platform/webCompatibility/report';
 import { TRAFFIC_PRESETS } from '../src/platform/operatorConsole/trafficPolicy';
 import { officialPluginInstallation } from './officialPluginInstallationsFixture';
 import { PluginRuntimeLoader } from '../src/platform/pluginRuntime/manager/pluginRuntimeLoader';
@@ -1257,6 +1261,71 @@ describe('operator console container runtime catalog', () => {
     expect(calls.filter(({ action }) => action !== 'status')).toEqual([
       { action: 'start', desired: true }, { action: 'stop', desired: false }
     ]);
+  });
+
+  it('restores only a runtime it started, including after a console restart or a failed stop', async () => {
+    const db = fakeDb();
+    const binding = { id: 'binding-a', whatsAppSessionId: 'session-a', whatsAppAccountId: 'account-a',
+      envFile: '.env.bot-a', appPort: 3210, appBaseUrl: 'http://localhost:3210', desiredRunning: false };
+    db.state.runtimeBindings.push(binding);
+    db.compatibilitySettings.set(TARGET_KEY, [{ sessionId: 'session-a', label: 'Test', designated: true }]);
+    db.compatibilitySettings.set(LEASE_KEY, { owner: 'check', until: Date.now() + 120_000 });
+    const controller = new AbortController();
+    const actions: string[] = [];
+    let running = false;
+    let failStop = false;
+    let failStart = false;
+    const broker: LifecycleBroker = { async request(action, runtimeBindingId) {
+      expect(binding.desiredRunning).toBe(false);
+      expect(db.compatibilitySettings.has(TEMPORARY_RUNTIME_KEY)).toBe(true);
+      actions.push(action);
+      if (action === 'stop' && failStop) throw new Error('stop interrupted');
+      running = action === 'start';
+      if (running && failStart) throw new Error('start response lost');
+      return { schemaVersion: 'topomare.wabp.lifecycle-result.v1', action, runtimeBindingId,
+        requestId: 'test', status: 'succeeded', exitCode: 0, output: '' };
+    } };
+    const ready = vi.spyOn(bridge, 'fetchRuntimeBridgeStatus').mockResolvedValue({
+      whatsappReady: true, state: 'ready'
+    } as Awaited<ReturnType<typeof bridge.fetchRuntimeBridgeStatus>>);
+    const setup = () => fixtureInstances({ db, envFile: binding.envFile, lifecycleBroker: broker,
+      envText: 'WHATSAPP_SESSION_ID=session-a\nRUNTIME_BINDING_ID=binding-a\nWHATSAPP_ACCOUNT_ID=account-a\nAPP_PORT=3210\nAPP_BASE_URL=http://localhost:3210\n',
+      healthResponding: async ({ port }) => port === binding.appPort && running }).accountRuntimes;
+    try {
+      const service = setup();
+      await service.prepareCompatibilityRuntime('session-a', 'check', controller.signal);
+      expect(ready).toHaveBeenCalledOnce();
+      await service.restoreCompatibilityRuntime('session-a', 'different-owner');
+      expect(actions).toEqual(['start']);
+      const replacement = setup();
+      failStop = true;
+      await expect(replacement.restoreCompatibilityRuntime('session-a', 'check')).rejects.toThrow('stop interrupted');
+      expect(db.compatibilitySettings.has(TEMPORARY_RUNTIME_KEY)).toBe(true);
+      failStop = false;
+      await replacement.restoreCompatibilityRuntime('session-a', 'check');
+      expect(running).toBe(false);
+      expect(db.compatibilitySettings.has(TEMPORARY_RUNTIME_KEY)).toBe(false);
+      running = true;
+      await service.prepareCompatibilityRuntime('session-a', 'check', controller.signal);
+      await service.restoreCompatibilityRuntime('session-a', 'check');
+      expect(actions).toEqual(['start', 'stop', 'stop']);
+      running = false;
+      failStart = true;
+      await expect(service.prepareCompatibilityRuntime('session-a', 'check', controller.signal)).rejects.toThrow('start response lost');
+      await replacement.restoreCompatibilityRuntime('session-a', 'check');
+      expect(running).toBe(false);
+      failStart = false;
+      await service.prepareCompatibilityRuntime('session-a', 'check', controller.signal);
+      await service.stopBot(binding.envFile);
+      await replacement.restoreCompatibilityRuntime('session-a', 'check');
+      expect(actions.slice(-2)).toEqual(['start', 'stop']);
+      await service.prepareCompatibilityRuntime('session-a', 'check', controller.signal);
+      await service.startBot(binding.envFile);
+      await service.restoreCompatibilityRuntime('session-a', 'check');
+      expect(binding.desiredRunning).toBe(true);
+      expect(running).toBe(true);
+      expect(actions).toEqual(['start', 'stop', 'stop', 'start', 'stop', 'start', 'stop', 'start']);
+    } finally { ready.mockRestore(); }
   });
 
   it('launches named release runtimes only from the attested immutable image', async () => {
@@ -2773,6 +2842,7 @@ function fakeDb(seed: {
   }> | undefined;
   mfaEvidenceAccountIds?: string[] | undefined;
 } = {}) {
+  const compatibilitySettings = new Map<string, unknown>();
   const state: {
     runtimeBindingConfig: typeof seed.runtimeBindingConfig;
     runtimeSetting: typeof seed.runtimeSetting;
@@ -3205,8 +3275,23 @@ function fakeDb(seed: {
       }
     },
     botSetting: {
-      findUnique: async () => state.botSetting ?? null,
-      deleteMany: async () => {
+      findUnique: async (input?: { where: { key: string } }) => {
+        const key = input?.where.key;
+        if (key?.startsWith('whatsappWeb.compatibility.')) {
+          return compatibilitySettings.has(key) ? { valueJson: compatibilitySettings.get(key), updatedAt: new Date() } : null;
+        }
+        return state.botSetting ?? null;
+      },
+      create: async ({ data }: { data: { key: string; valueJson: unknown } }) => {
+        if (compatibilitySettings.has(data.key)) throw new Error('Duplicate key');
+        compatibilitySettings.set(data.key, data.valueJson);
+      },
+      deleteMany: async (input?: { where: { key?: string; valueJson?: { equals: unknown } } }) => {
+        if (input?.where.key === TEMPORARY_RUNTIME_KEY) {
+          const match = isDeepStrictEqual(compatibilitySettings.get(TEMPORARY_RUNTIME_KEY), input.where.valueJson?.equals);
+          if (match) compatibilitySettings.delete(TEMPORARY_RUNTIME_KEY);
+          return { count: Number(match) };
+        }
         state.botSetting = undefined;
         return { count: 1 };
       },
@@ -3371,6 +3456,7 @@ function fakeDb(seed: {
     }
   };
   return Object.assign(db, {
+    compatibilitySettings,
     $executeRaw: vi.fn(async () => 1),
     $transaction: async <T>(callback: (tx: typeof db) => Promise<T>): Promise<T> => callback(db)
   });

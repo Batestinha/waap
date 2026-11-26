@@ -32,7 +32,7 @@ async function main(): Promise<void> {
   const compatibility = new WhatsAppWebCompatibilityMonitor(prisma, {
     probes: sessionId => operations.webCompatibilityProbeReport(sessionId),
     viewport: (sessionId, signal, checkIdleProbes) => whatsappWeb.checkTestViewport(sessionId, signal, checkIdleProbes)
-  });
+  }, accountRuntimes);
   const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
   const notifications = new OperatorConsoleNotificationCenterService({ accountRuntimes, operations });
   const server = createOperatorConsoleServer({ config, auth, accountRuntimes, operations, registry, whatsappLinks, whatsappWeb, notifications });
