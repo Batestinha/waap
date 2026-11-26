@@ -6,6 +6,8 @@ import {
 import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
 describe('WhatsApp account service', () => {
+  const profileName = 'Test WhatsApp profile';
+
   it('does not store phone, WID, or generated session IDs as account display names', async () => {
     const phoneDb = fakeDb();
     const identities = new IdentityAddressTestDouble();
@@ -30,8 +32,8 @@ describe('WhatsApp account service', () => {
     await expect(ensureWhatsAppAccountForResolvedIdentity(resolvedDb as never, identity, 'wa-link-f87919')).resolves.toMatchObject({
       displayName: null
     });
-    await expect(ensureWhatsAppAccountForResolvedIdentity(resolvedDb as never, identity, 'Magnelson')).resolves.toMatchObject({
-      displayName: 'Magnelson'
+    await expect(ensureWhatsAppAccountForResolvedIdentity(resolvedDb as never, identity, profileName)).resolves.toMatchObject({
+      displayName: profileName
     });
   });
 
@@ -47,12 +49,12 @@ describe('WhatsApp account service', () => {
     await expect(ensureWhatsAppAccountForPhone(
       db as never,
       '+351 920 121 402',
-      'Magnelson'
+      profileName
     )).resolves.toMatchObject({
       identityId: null,
       wid: null,
       phoneNumber: '351920121402',
-      displayName: 'Magnelson'
+      displayName: profileName
     });
 
     expect(resolveTypedPhone).not.toHaveBeenCalled();
@@ -68,13 +70,13 @@ describe('WhatsApp account service', () => {
     const pending = await ensureWhatsAppAccountForPhone(
       db as never,
       '+351 920 121 402',
-      'Magnelson'
+      profileName
     );
 
     const resolved = await ensureWhatsAppAccountForResolvedIdentity(
       db as never,
       await identities.resolveStableIdentity('118000720031768@lid'),
-      'Magnelson'
+      profileName
     );
 
     expect(resolved).toMatchObject({
@@ -96,12 +98,12 @@ describe('WhatsApp account service', () => {
     const fromPhone = await ensureWhatsAppAccountForResolvedIdentity(
       db as never,
       await identities.resolveStableIdentity('351920121402@c.us'),
-      'Magnelson'
+      profileName
     );
     const fromLid = await ensureWhatsAppAccountForResolvedIdentity(
       db as never,
       await identities.resolveStableIdentity('118000720031768@lid'),
-      'Magnelson'
+      profileName
     );
 
     expect(fromLid?.id).toBe(fromPhone?.id);

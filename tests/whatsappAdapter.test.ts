@@ -1449,8 +1449,9 @@ describe('WhatsappWebJsAdapter', () => {
   });
 
   it('reports the current push name from client info when ready', async () => {
+    const profileName = 'Test WhatsApp profile';
     fake.client = new FakeWhatsappClient();
-    (fake.client.info as { pushname?: string }).pushname = 'Magnelson';
+    (fake.client.info as { pushname?: string }).pushname = profileName;
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
     const onReady = vi.fn();
 
@@ -1458,15 +1459,16 @@ describe('WhatsappWebJsAdapter', () => {
       await adapter.start({ onReady });
       await fake.client.emit('ready');
 
-      expect(onReady).toHaveBeenCalledWith('owner@c.us', { displayName: 'Magnelson' });
+      expect(onReady).toHaveBeenCalledWith('owner@c.us', { displayName: profileName });
     } finally {
       await adapter.stop();
     }
   });
 
   it('falls back to the self contact push name when client info has no push name', async () => {
+    const profileName = 'Test contact profile';
     fake.client = new FakeWhatsappClient();
-    fake.client.getContactByIdResult = { isMe: true, pushname: 'Magnelson Contact', name: 'Saved Bot' };
+    fake.client.getContactByIdResult = { isMe: true, pushname: profileName, name: 'Saved Bot' };
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
     const onReady = vi.fn();
 
@@ -1474,7 +1476,7 @@ describe('WhatsappWebJsAdapter', () => {
       await adapter.start({ onReady });
       await fake.client.emit('ready');
 
-      expect(onReady).toHaveBeenCalledWith('owner@c.us', { displayName: 'Magnelson Contact' });
+      expect(onReady).toHaveBeenCalledWith('owner@c.us', { displayName: profileName });
     } finally {
       await adapter.stop();
     }

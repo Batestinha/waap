@@ -84,6 +84,8 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     await expect(service.update(ctx, { ...target, mode: 'ACTIVE', linkId: origin.linkId }, actor)).rejects.toThrow();
     const review = await service.update(ctx, { ...target, mode: 'REVIEW' }, actor);
     expect((await first.store.groupProfile(neighbor.a))?.mode).toBe('REVIEW');
+    const renamed = await db.whatsAppAccount.update({ where: { identityId: first.bot }, data: { displayName: 'Renamed test bot' } });
+    expect(await service.state(ctx)).toMatchObject({ bot: { identityId: first.bot, label: renamed.displayName }, expected: review.expected, mode: 'REVIEW' });
     await expect(service.update(ctx, { ...target, mode: 'ACTIVE' }, actor)).rejects.toMatchObject({ statusCode: 409 });
     await record(first.store, a, 1, 'The hall is free.', 'Give a concrete example.');
     expect((await service.state(ctx)).practices).toEqual([expect.objectContaining({ established: false, people: 1, days: 1 })]);

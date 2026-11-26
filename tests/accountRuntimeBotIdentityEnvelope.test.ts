@@ -9,7 +9,7 @@ describe('account runtime bot identity envelope', () => {
 
     await expect(messageMentionsIdentity({
       message: {
-        mentions: [{ wid: '219606660714619@lid', token: '@Magnelson' }]
+        mentions: [{ wid: '219606660714619@lid', token: '@Robô' }]
       },
       targetIdentityId: 'identity-bot',
       resolveIdentityId

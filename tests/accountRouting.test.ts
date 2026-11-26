@@ -213,7 +213,7 @@ describe('WhatsAppAccountRoutingService', () => {
   it('fails closed when the observed WhatsApp WID is owned by another account', async () => {
     const db = routingDbFixture({
       session: sessionFixture({ wid: '351920121402@c.us' }),
-      widOwnerAccountId: 'managed-magnelson'
+      widOwnerAccountId: 'other-managed-account'
     });
     const service = routingService(db);
 

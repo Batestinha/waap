@@ -51,6 +51,8 @@ const REQUIRED_CREATOR_PROVIDER_OBSERVATION = {
 } as const;
 
 describe('WhatsmeowRpcAdapter', () => {
+  const profileName = 'Perfil de ensaio';
+
   it('uses the membership error code without interpreting arbitrary forbidden responses', async () => {
     for (const code of ['group_not_member', undefined]) {
       const fetchImpl = vi.fn<typeof fetch>(async () => new Response(
@@ -390,14 +392,14 @@ describe('WhatsmeowRpcAdapter', () => {
       ready: true,
       connected: true,
       userJid: '351920121402:25@s.whatsapp.net',
-      displayName: 'Magnelson'
+      displayName: profileName
     }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
     const onReady = vi.fn();
 
     await adapter.start({ onReady });
 
-    expect(onReady).toHaveBeenCalledWith('351920121402@s.whatsapp.net', { displayName: 'Magnelson' });
+    expect(onReady).toHaveBeenCalledWith('351920121402@s.whatsapp.net', { displayName: profileName });
   });
 
   it('selects the intended account when starting against a shared device store', async () => {
@@ -593,10 +595,10 @@ describe('WhatsmeowRpcAdapter', () => {
       type: 'ready',
       at: '2026-07-15T12:00:00.000Z',
       botWid: '351920121402:25@s.whatsapp.net',
-      displayName: 'Magnelson'
+      displayName: profileName
     });
 
-    expect(onReady).toHaveBeenCalledWith('351920121402@s.whatsapp.net', { displayName: 'Magnelson' });
+    expect(onReady).toHaveBeenCalledWith('351920121402@s.whatsapp.net', { displayName: profileName });
   });
 
   it('returns pairing codes from the daemon RPC API', async () => {

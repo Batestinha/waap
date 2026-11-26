@@ -3467,10 +3467,11 @@ describe('BaileysAdapter', () => {
   });
 
   it('reports the current push name from the open Baileys socket user', async () => {
+    const profileName = 'Test socket profile';
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
     const baileys = fakeBaileysModule([], {
       connectionUpdates: [{ connection: 'open' }],
-      socketUser: { id: '351111111111:1@s.whatsapp.net', notify: 'Magnelson', name: 'Saved Bot' }
+      socketUser: { id: '351111111111:1@s.whatsapp.net', notify: profileName, name: 'Saved Bot' }
     });
     const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, {
       authPath,
@@ -3481,13 +3482,14 @@ describe('BaileysAdapter', () => {
     await adapter.start({ onReady });
     await waitUntil(() => onReady.mock.calls.length > 0);
 
-    expect(onReady).toHaveBeenCalledWith('351111111111@s.whatsapp.net', { displayName: 'Magnelson' });
+    expect(onReady).toHaveBeenCalledWith('351111111111@s.whatsapp.net', { displayName: profileName });
   });
 
   it('falls back to the Baileys auth credentials contact name', async () => {
+    const profileName = 'Test credentials profile';
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
     writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({
-      me: { id: '351111111111@s.whatsapp.net', notify: 'Magnelson Creds', name: 'Saved Creds' },
+      me: { id: '351111111111@s.whatsapp.net', notify: profileName, name: 'Saved Creds' },
       registered: true
     }));
     const baileys = fakeBaileysModule([], {
@@ -3503,7 +3505,7 @@ describe('BaileysAdapter', () => {
     await adapter.start({ onReady });
     await waitUntil(() => onReady.mock.calls.length > 0);
 
-    expect(onReady).toHaveBeenCalledWith('351111111111@s.whatsapp.net', { displayName: 'Magnelson Creds' });
+    expect(onReady).toHaveBeenCalledWith('351111111111@s.whatsapp.net', { displayName: profileName });
   });
 
   it('clears registered auth before relinking a connected but non-ready provider', async () => {

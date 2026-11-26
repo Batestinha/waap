@@ -752,14 +752,14 @@ describe('operator console', () => {
     expect(overview.incidents.filter((incident) => incident.referenceId === 'runtime-a')).toEqual([]);
   });
 
-  it('prefers account display names over phone-shaped runtime labels in the overview', () => {
+  it.each(['Harbor Bot', 'Bot de Ensaio'])('prefers the account name %s over phone-shaped runtime labels in the overview', (displayName) => {
     const overview = buildOperatorConsoleOverview({
       database: { ok: true, connected: true, migrated: true },
       launcher: {
-        selectedEnvFile: '.env.bot-magnelson',
+        selectedEnvFile: '.env.bot-example',
         accounts: [{
-          whatsAppAccountId: 'account-magnelson',
-          displayName: 'Magnelson',
+          whatsAppAccountId: 'account-example',
+          displayName,
           phoneNumber: '351920121402',
           formattedPhoneNumber: '+351920121402',
           wid: '351920121402@c.us',
@@ -779,23 +779,23 @@ describe('operator console', () => {
           }],
           sessionIds: ['wa-link-phone'],
           runtimeBindingId: 'bot-wa-351920121402',
-          envFile: '.env.bot-magnelson',
+          envFile: '.env.bot-example',
           running: false
         }],
         runtimes: [{
-          envFile: '.env.bot-magnelson',
-          envPath: '/repo/.env.bot-magnelson',
+          envFile: '.env.bot-example',
+          envPath: '/repo/.env.bot-example',
           composeInfraMode: 'local',
           whatsAppSessionId: 'wa-link-phone',
           runtimeBindingId: 'bot-wa-351920121402',
-          whatsAppAccountId: 'account-magnelson',
+          whatsAppAccountId: 'account-example',
           safeBindingId: 'bot-wa-351920121402',
-          safeAccountId: 'account-magnelson',
+          safeAccountId: 'account-example',
           appPort: 3201,
           appBaseUrl: 'http://localhost:3201',
           logPath: '/repo/logs/bot.log',
           pidPath: '/repo/tmp/bot.pid',
-          whatsAppAccountDisplayName: 'Magnelson',
+          whatsAppAccountDisplayName: displayName,
           whatsAppAccountWid: '351920121402@c.us',
           whatsAppAccountPhoneNumber: '351920121402',
           whatsAppAccountFormattedPhoneNumber: '+351920121402',
@@ -809,7 +809,7 @@ describe('operator console', () => {
             authStrategy: 'local',
             whatsAppSessionId: 'wa-link-phone',
             runtimeBindingId: 'bot-wa-351920121402',
-            whatsAppAccountId: 'account-magnelson',
+            whatsAppAccountId: 'account-example',
             clientId: 'wa-link-phone',
             storageScope: 'session',
             localAuthPath: null,
@@ -859,7 +859,7 @@ describe('operator console', () => {
         actorDisplayName: 'Operator',
         targetJson: {
           displayName: '+351920121402',
-          principalDisplayName: 'Magnelson',
+          principalDisplayName: displayName,
           principalWid: '351920121402@c.us'
         }
       }],
@@ -867,17 +867,17 @@ describe('operator console', () => {
     });
 
     expect(overview.runtimes[0]).toMatchObject({
-      label: 'Magnelson',
-      whatsAppAccountLabel: 'Magnelson'
+      label: displayName,
+      whatsAppAccountLabel: displayName
     });
     expect(overview.incidents).toEqual(expect.arrayContaining([
       expect.objectContaining({
-        primaryLabel: 'Magnelson',
-        detail: 'Magnelson is configured but not running.'
+        primaryLabel: displayName,
+        detail: `${displayName} is configured but not running.`
       })
     ]));
     expect(overview.incidents.some((incident) => incident.id.startsWith('provider-'))).toBe(false);
-    expect(overview.recentActivity[0]?.targetLabel).toBe('Magnelson');
+    expect(overview.recentActivity[0]?.targetLabel).toBe(displayName);
   });
 
   it('serves the operator-console manifest only with the central owner session', async () => {
@@ -2206,10 +2206,10 @@ describe('operator console', () => {
         accessPlanes: ['group_member'],
         scopesAndRoles: [{
           scopeId: 'scope-1',
-          scopeName: 'Vamos testar o Magnelson',
+          scopeName: 'Grupo de ensaio',
           groupId: 'group-1',
           groupWid: '120363425818396328@g.us',
-          groupDisplayName: 'Vamos testar o Magnelson',
+          groupDisplayName: 'Grupo de ensaio',
           roleName: 'member'
         }],
         botContact: true
@@ -2221,7 +2221,7 @@ describe('operator console', () => {
       principalDisplayName: 'Diogo Batista',
       roleName: 'member',
       scopeId: 'scope-1',
-      scopeName: 'Vamos testar o Magnelson',
+      scopeName: 'Grupo de ensaio',
       createdAt: new Date('2026-06-24T00:00:00.000Z')
     }]);
     const revokeRole = vi.spyOn(PermissionManager.prototype, 'revokeRole').mockResolvedValue(1);
