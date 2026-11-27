@@ -436,6 +436,13 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
     return '';
   };
   try {
+    if (run.status === 'awaiting_approval' && !(Date.parse(run.state.approvalExpiresAt ?? '') > Date.now())) {
+      await engine.cancelPromptBySubject({ purpose: ASSISTANT_TASK_APPROVAL_PURPOSE, subjectId: run.id, includeLocked: true });
+      await engine.cancelAssistantWorkflow(run.id, actorIdentityId);
+      run.status = 'cancelled';
+      await persist();
+      return { kind: 'stopped', text: taskText(context, 'expired'), history: continuation.history };
+    }
     if (input.workerPass && run.status === 'awaiting_input' && !run.state.approvedDigest) {
       return { kind: 'stopped', text: '', history: continuation.history };
     }
@@ -472,10 +479,6 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
       if (!engine.enqueueWorkflowRun) throw new Error('Workflow continuation queue is unavailable');
       followUpDelay = 0;
       return { kind: 'continuing', text: '', history: continuation.history };
-    }
-    if (run.status === 'awaiting_approval' && !(Date.parse(run.state.approvalExpiresAt ?? '') > Date.now())) {
-      run.status = 'preparing';
-      await persist();
     }
     if (run.status === 'awaiting_approval') {
       if (!input.workerPass) return { kind: 'pending_approval', text: '', history: continuation.history };

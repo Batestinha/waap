@@ -14,7 +14,7 @@ export function archiveCourier(input: {
   memberScope(scopeId: string): Promise<{ id: string; name: string }>;
   isBotAdmin(identityId: string): Promise<boolean>;
   explainAccess(input: {
-    actorIdentityId: string; action: string; scopeId: string; pluginId: string;
+    actorIdentityId: string; action: string; scopeId: string; pluginId?: string | undefined;
     resourceVisibilityGrantsAccess?: boolean;
   }): Promise<{ allowed: boolean }>;
   webChats: ArchiveOptions['webChats'];
@@ -27,8 +27,8 @@ export function archiveCourier(input: {
       ?.operationPermissions?.find(row => row.id === courierId + '.' + operation);
     if (!scopeId || !declared) return operation === 'get' || await input.isBotAdmin(identityId);
     return (await input.explainAccess({
-      actorIdentityId: identityId, action: declared.action, scopeId, pluginId: courierId,
-      ...(operation === 'get' ? { resourceVisibilityGrantsAccess: true } : {})
+      actorIdentityId: identityId, action: declared.action, scopeId,
+      ...(operation === 'get' ? { pluginId: courierId, resourceVisibilityGrantsAccess: true } : {})
     })).allowed;
   };
   const memberScopes: ArchiveOptions['memberScopes'] = async (identityId, groupWid) => {

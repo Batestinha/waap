@@ -1336,6 +1336,7 @@ function PluginOperationPermissions(props: OperatorControlBuilderProps): ReactEl
         <Typography.Paragraph>{stringValue(operation.description)}</Typography.Paragraph>
         <DesiredPermissionSelector action={action} pluginId={pluginId} scopeAccess={inventory}
           scopeMemberAccess={operation.defaultAccess === 'scope-member'}
+          pluginEnablementRequired={operation.defaultAccess !== 'bot-admin'}
           requireMembership={operation.defaultAccess === 'scope-member'}
           resourceVisibility={operation.defaultAccess === 'resource-visibility'}
           accounts={accounts} overrides={overrides} scopeId={scopeId} runtimeBindingId={runtimeBindingId}
@@ -1351,6 +1352,7 @@ interface DesiredPermissionSelectorProps {
   pluginId: string;
   scopeMemberAccess: boolean;
   requireMembership?: boolean | undefined;
+  pluginEnablementRequired?: boolean | undefined;
   resourceVisibility?: boolean | undefined;
   scopeAccess: JsonRecord;
   previousAction?: string | undefined;
@@ -1394,7 +1396,7 @@ export function DesiredPermissionSelector(props: DesiredPermissionSelectorProps)
     accounts: selectableAccounts, overrides: props.overrides, action: sourceAction,
     explicitIdentityIds: desiredIdentityIds, allowScopeMembers: props.scopeMemberAccess,
     requireMembership: props.requireMembership, resourceVisibility: props.resourceVisibility,
-    pluginEnabled: asArray(props.scopeAccess.enabledPluginIds).includes(props.pluginId)
+    pluginEnabled: props.pluginEnablementRequired === false || asArray(props.scopeAccess.enabledPluginIds).includes(props.pluginId)
   });
   const members = accessRows.filter(row => row.currentMember);
   const allowedCount = members.filter(row => row.allowed).length;

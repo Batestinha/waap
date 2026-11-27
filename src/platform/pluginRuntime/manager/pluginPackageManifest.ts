@@ -695,13 +695,15 @@ export function normalizePluginDependency(dependency: PluginDependency): Require
 function normalizeServiceDeclarations(
   services: NonNullable<PluginManifest['services']> | PluginPackageManifest['services']
 ) {
-  return services.map((service) => ({
+  return [...services].sort((left, right) => left.serviceId.localeCompare(right.serviceId)).map((service) => ({
     serviceId: service.serviceId,
     description: service.description,
-    methods: service.methods.map((method) => ({
+    methods: [...service.methods].sort((left, right) => left.name.localeCompare(right.name)).map((method) => ({
       name: method.name,
       access: method.access,
-      assistantRead: method.assistantRead,
+      assistantRead: method.assistantRead ? {
+        ...method.assistantRead, availability: method.availability ?? 'enabled'
+      } : undefined,
       description: method.description,
       requiredPermissions: method.requiredPermissions ?? [],
       timeoutMs: method.timeoutMs

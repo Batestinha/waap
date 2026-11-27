@@ -29,6 +29,38 @@ describe('PluginServiceRegistry', () => {
     expect(write).toHaveBeenCalledWith('provider.plugin', 'garden', 'alice', 'updates', true);
   });
 
+  it('rechecks membership when invoking a typed assistant read', async () => {
+    const explainPermission = vi.fn().mockResolvedValue({ allowed: true, reasons: [] });
+    const registry = new PluginServiceRegistry({
+      pluginManager: managerMock({ 'provider.plugin': true, 'official.nl-assistant': true }),
+      identityAddresses: identityAddressesMock(), audit: auditMock(), logger, explainPermission
+    });
+    const method = registration().methods[0]!;
+    const handler = vi.fn(async () => ({ ok: true }));
+    registry.register({ manifest: manifest({
+      services: [{ serviceId: 'provider.plugin.v1', methods: [{
+        name: 'echo', access: 'read', assistantRead: {
+          name: 'provider.plugin.echo', descriptionKey: 'provider.plugin.read', allowScopeMembers: true
+        }
+      }] }],
+      defaultMessages: { 'provider.plugin.read': 'Read community records' }
+    }) }, [{
+      serviceId: 'provider.plugin.v1',
+      methods: [{ ...method, handler, assistantSchema: { input: { type: 'object' }, output: { type: 'object' } } }]
+    }]);
+    const context = { actor: { identityAddress: identityAddressResolution('351900000001@c.us', ['351900000001@c.us']) },
+      scopeId: 'garden', groupWid: 'garden@g.us' } as Parameters<ReturnType<typeof registry.assistantReads>[number]['run']>[0];
+    const tool = registry.assistantReads()[0]!;
+    await expect(tool.authorize?.(context)).resolves.toMatchObject({ allowed: true });
+    expect(explainPermission).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'provider.plugin.echo', scopeId: 'garden', groupWid: 'garden@g.us',
+      requiresCurrentManagedGroupMembership: true, currentManagedGroupMembershipMode: 'effective_scope'
+    }));
+    explainPermission.mockResolvedValue({ allowed: false, reasons: ['Membership revoked'] });
+    await expect(tool.run(context, {})).rejects.toThrow('Permission denied');
+    expect(handler).not.toHaveBeenCalled();
+  });
+
   afterEach(() => {
     vi.useRealTimers();
   });

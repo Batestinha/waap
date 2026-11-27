@@ -441,6 +441,38 @@ describe('chat archive commands', () => {
     expect(h.exporter.exportChat).not.toHaveBeenCalled();
   });
 
+  it('prepares a unique group and sends a PDF and link only after a private yes', async () => {
+    const h = createHarness();
+    const options = {
+      memberScopes: vi.fn(async () => []), preference: vi.fn(async () => true),
+      canSend: vi.fn(async () => false), canGet: vi.fn(async () => true), send: vi.fn(async () => false),
+      webChats: vi.fn(async () => ({ 'scope-main': ['launch@g.us'] })),
+      webLink: vi.fn(async () => 'https://archive.example/chat')
+    };
+    const transport = new MockTransportAdapter();
+    await route(registeredRouter({ ...h.services, options }), transport, '/chatarchive --get');
+    const start = flowStart(h.flow.startFlowForIdentity.mock.calls[0]?.[0]);
+    expect(start.startStepId).toBe('format');
+    const state = flowState('format', start.initialData);
+    const prepared = await resolveFlowStepInputForEngine(start.definition, state, '1, 3');
+    expect(prepared.state.currentStepId).toBe('delivery-confirm');
+    expect(start.definition.steps['delivery-confirm']!.promptForState!(prepared.state))
+      .toMatch(/the PDF and the Chatarchive link.*Launch.*private message/);
+    expect(transport.sentMessages).toHaveLength(0);
+    const approved = await resolveFlowStepInputForEngine(start.definition, prepared.state, 'sim');
+    expect(approved.status).toBe('complete');
+    h.flow.getSessionSnapshot.mockResolvedValue({ ...completedSnapshot('pdf'), state: approved.state });
+    const lock = { ...completionLock(), purpose: `flow.${CHAT_ARCHIVE_FLOW_TYPE}.delivery-confirm` };
+    await h.flow.completionHandler()(lock, transport);
+    expect(transport.sentMessages.map(message => message.kind)).toEqual(['document', 'text', 'text']);
+    expect(options.webLink).toHaveBeenCalledWith('scope-main', 'launch@g.us', ACTOR_WID, expect.any(String), 'menu');
+
+    options.canGet.mockResolvedValue(false);
+    await h.flow.completionHandler()(lock, new MockTransportAdapter());
+    expect(h.exporter.exportChat).toHaveBeenCalledTimes(1);
+    expect(options.webLink).toHaveBeenCalledTimes(1);
+  });
+
   it('rechecks native reader access after preparation and before each document', async () => {
     const h = createHarness();
     registeredRouter(h.services);
