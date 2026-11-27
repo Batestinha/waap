@@ -17,7 +17,7 @@ def compatibility_snapshot():
       'busy', EXISTS(SELECT 1 FROM "BotSetting" WHERE key='whatsappWeb.compatibility.temporaryRuntime.v1'
          OR (key='whatsappWeb.compatibility.lease.v1' AND ("valueJson"->>'until')::bigint > extract(epoch from now())*1000)),
       'accounts', (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', a->'sessionId',
-        'fixture', COALESCE(length(a->>'groupName')>0, false), 'viewport', a->'viewportBuild',
+        'fixture', COALESCE(length(a->>'groupName')>0, false), 'viewport', a->'viewportBuild', 'languages', a->'viewportLanguages',
         'probes', a->'probesBuild', 'issues', ARRAY(SELECT jsonb_object_keys(a->'issues')))), '[]'::jsonb)
         FROM jsonb_array_elements(v->'accounts') a))
       FROM (SELECT "valueJson" AS v FROM "BotSetting" WHERE key='whatsappWeb.compatibility.report.v1') report;"""
@@ -37,7 +37,7 @@ def await_baseline(image):
     raise RuntimeError("previous console has not finished its live compatibility check")
 
 
-def qualify_monitor(before, after):
+def qualify_monitor(before, after, require_languages=False):
     """Accept a fresh run only if it exercised the established accounts and resolved test failures."""
     check(after.get("build") in (after.get("tested") or []) and after.get("offlineAt"),
           "candidate has no passing offline result for the published Web build")
@@ -55,17 +55,20 @@ def qualify_monitor(before, after):
         if previous["fixture"] or account["fixture"]:
             check(account["fixture"] and account["viewport"] and "viewportSession" not in issues,
                   "fixture group journey could not run on candidate")
+            if require_languages:
+                check({"en_GB", "pt_PT", "es_ES", "ar_AR"} <= set(account.get("languages") or []),
+                      "fixture did not complete the required WhatsApp language journeys")
         if any(i.startswith("probe:") for i in previous["issues"]):
             check(account["probes"] and "probeSession" not in issues, "probe repair could not be verified")
 
 
-def await_monitor(before, image, started):
+def await_monitor(before, image, started, require_languages=False):
     deadline = time.monotonic() + 65 * 60
     while time.monotonic() < deadline:
         report = compatibility_snapshot()
         if (report.get("image") == image and not report.get("busy") and report.get("at", 0) >= started and
                 (report.get("offlineAt") or 0) >= started):
-            qualify_monitor(before, report)
+            qualify_monitor(before, report, require_languages)
             return {"checkedAt": report["at"], "webBuild": report["build"],
                     "fixtureAccounts": sum(bool(a["fixture"]) for a in report["accounts"])}
         time.sleep(20)

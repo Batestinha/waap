@@ -550,21 +550,13 @@ Run the isolated destroy/restore gate from a clean checkout:
 npm run rehearsal:backup-restore
 ```
 
-To automatically apply dependency updates when `npm outdated` reports available wanted versions:
+The operator's weekly timer qualifies WABP runtime and transport updates on strongsidecar. To check runtime candidates from the operator checkout, run:
 
 ```bash
-docker compose run --rm operator-console npm run deps:update
+npm run deps:update -- --check
 ```
 
-The updater exits without changes when dependencies are current. When updates are available, it creates a backup first, then runs `npm install <package>@<wanted>` for each reported package so `package.json` and `package-lock.json` stay in sync. Review and test the resulting diff before deploying.
-
-Run automatic dependency update checks as a separate supervised process:
-
-```bash
-docker compose run --rm operator-console npm run deps:update:scheduler
-```
-
-The dependency update scheduler checks on startup by default, then every `DEPENDENCY_UPDATE_INTERVAL_MINUTES`. It uses the same updater path, so any detected update is preceded by a successful backup.
+Run `npm run deps:update` on the operator to release a qualified runtime candidate through the same signed lane. The console's dependency check verifies the inventory in its running image. The timer, version selection and rollback procedure are documented in [WABP dependency releases](ops/dependencies/README.md).
 
 ## Testing
 
