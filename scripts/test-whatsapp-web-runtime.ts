@@ -16,6 +16,8 @@ import { OperatorConsoleModuleRegistry } from '../src/platform/operatorConsole/m
 import { createOperatorConsoleServer } from '../src/platform/operatorConsole/server';
 import { OperatorConsoleWhatsAppWebSessionService } from '../src/platform/operatorConsole/whatsappWebSessionService';
 import { runWebCompatibilitySuite, webCompatibilitySuites } from '../src/platform/webCompatibility/suites';
+import { configureTurnFixture, observeMediaPeers, verifyRelayRenewal } from './whatsapp-web-runtime/turn-fixture';
+import { compareViewerDisplay } from './whatsapp-web-runtime/display-fixture';
 
 // The fixture runs on the WhatsApp origin. All Chromium requests outside the
 // fixture are blocked. Only the central session projection and database are doubles.
@@ -65,8 +67,12 @@ async function journey(native: boolean) {
   let supervisor: ReturnType<typeof spawn> | undefined;
   let supervisorExited: Promise<unknown> | undefined;
   let client: Browser | undefined;
+  let restoreTurn = () => {};
+  const relay = process.argv.includes('--relay');
+  const benchmark = process.argv.includes('--bench');
   try {
     if (native) {
+      if (relay) restoreTurn = await configureTurnFixture(root);
       process.env.WABP_WEB_RUNTIME_SOCKET = path.join(root, 'ipc', 'control.sock');
       process.env.WABP_WEB_MEDIA_ROLLOUT = 'fixtures';
       process.env.WABP_WEB_MEDIA_FIXTURES = 'fixture-a,fixture-b';
@@ -84,6 +90,8 @@ async function journey(native: boolean) {
     await build({ entryPoints: ['tests/fixtures/whatsapp-web-runtime.tsx'], bundle: true, platform: 'browser', format: 'iife',
       jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' }, outfile: path.join(staticDir, 'fixture.js') });
     await writeFile(path.join(staticDir, 'fixture.css'), await readFile('src/platform/operatorConsole/client/src/styles.css'));
+    const worker = 'whatsapp-web-notification-worker.js';
+    await writeFile(path.join(staticDir, worker), await readFile(path.join('src/platform/operatorConsole/client/public', worker)));
     await writeFile(path.join(staticDir, 'index.html'), '<!doctype html><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/fixture.css"><div id="root"></div><script src="/fixture.js"></script>');
     const origin = await server.listen({ host: '127.0.0.1', port: 0 });
     config.publicOrigin = origin;
@@ -116,6 +124,7 @@ async function journey(native: boolean) {
       else await page.locator('.ant-segmented ::-p-text(' + label + ')').click();
     }
     const page = await client.newPage();
+    if (relay || benchmark) await observeMediaPeers(page, relay);
     page.on('response', async response => {
       const url = new URL(response.url());
       if (response.status() >= 400 && url.pathname.includes('/media/sessions')) {
@@ -131,13 +140,14 @@ async function journey(native: boolean) {
     await page.waitForSelector('.whatsapp-web-frame-shell.interactive');
     await page.keyboard.type('native fixture');
     await remote.waitForFunction(() => document.querySelector('textarea')?.value === 'native fixture');
-    if (native) {
+    if (native && benchmark) await compareViewerDisplay(page, remote);
+    else if (native) {
       const only = process.argv.find(arg => arg.startsWith('--only='))?.slice(7);
-      if (!only || only === 'audio') await audioJourney(page, remote);
+      if (relay || !only || only === 'audio') await audioJourney(page, remote, relay);
       else if (only === 'camera' || only === 'display') await page.locator('[aria-label="Viewer media"]').click();
-      if (!only || only === 'camera') await cameraJourney(page, remote);
-      if (!only || only === 'display') await displayJourney(page, remote);
-      if (!only || only === 'integration') await browserIntegrationsJourney(page, remote);
+      if (!relay && (!only || only === 'camera')) await cameraJourney(page, remote);
+      if (!relay && (!only || only === 'display')) await displayJourney(page, remote);
+      if (!relay && (!only || only === 'integration')) await browserIntegrationsJourney(page, remote);
     }
     const overlay = await client.newPage();
     await overlay.setViewport({ width: 1280, height: 900 });
@@ -159,6 +169,7 @@ async function journey(native: boolean) {
   } finally {
     try { await client?.close(); await service.shutdown(); await server.close(); }
     finally {
+      restoreTurn();
       if (supervisor && supervisor.exitCode === null && supervisor.signalCode === null) {
         supervisor.kill('SIGTERM');
         const deadline = setTimeout(() => supervisor?.kill('SIGKILL'), 5000);
@@ -200,7 +211,7 @@ async function frequency(page: Page, microphone: boolean) {
     } finally { if (mic) stream.getTracks().forEach(track => track.stop()); await ctx.close(); }
   }, microphone);
 }
-async function audioJourney(operator: Page, destination: Page) {
+async function audioJourney(operator: Page, destination: Page, relay: boolean) {
   await destination.click('textarea');
   await destination.evaluate(async () => {
     const ctx = new AudioContext(); await ctx.resume();
@@ -221,6 +232,11 @@ async function audioJourney(operator: Page, destination: Page) {
     await operator.evaluate(() => document.querySelector('.ant-popover .ant-alert')?.textContent));
   const playback = await frequency(operator, false);
   assert.ok(Math.abs(playback - 523) < 25, 'Decoded playback tone at operator: ' + playback);
+  if (relay) {
+    await verifyRelayRenewal(operator);
+    assert.ok(Math.abs(await frequency(operator, false) - 523) < 25, 'Decoded playback must resume after TURN renewal');
+    console.log('Passed forced TURN over TLS and resumed decoded playback after minting fresh credentials.');
+  }
   await operator.locator('[aria-label="Stop Sound"]').click();
   await operator.waitForFunction(() => !document.querySelector('audio')?.srcObject);
   console.log('Passed playback monitor to operator, decoded tone ' + Math.round(playback) + ' Hz and mute.');
@@ -342,6 +358,29 @@ async function browserIntegrationsJourney(operator: Page, remote: Page) {
   await remote.waitForFunction(() => document.querySelector('textarea')?.value.includes('accessible input'));
   await operator.locator('.ant-modal-close').click();
   console.log('Passed sanitized native paste and controller actions through the semantic viewer.');
+
+  const origin = new URL(operator.url()).origin;
+  await operator.browser().defaultBrowserContext().overridePermissions(origin, ['notifications']);
+  await operator.locator('[aria-label="Connected WhatsApp notifications"]').click();
+  await operator.waitForSelector('[aria-label="Connected WhatsApp notifications"][aria-pressed="true"]');
+  await remote.evaluate(() => {
+    const notice = new Notification('Private fixture title', { body: 'Private fixture message' });
+    document.addEventListener('fixture-close-notice', () => notice.close(), { once: true });
+  });
+  await operator.waitForFunction(async () => {
+    const registrations = await navigator.serviceWorker.getRegistrations();
+    return (await registrations[0]?.getNotifications())?.some(notification =>
+      notification.title === 'WhatsApp' && notification.body === 'New activity in the connected WhatsApp workspace.' &&
+      notification.data?.runtimeBindingId === 'fixture-a');
+  });
+  await remote.evaluate(() => document.dispatchEvent(new Event('fixture-close-notice')));
+  await operator.waitForFunction(async () => {
+    const registrations = await navigator.serviceWorker.getRegistrations();
+    return (await registrations[0]?.getNotifications())?.length === 0;
+  });
+  await operator.locator('[aria-label="Connected WhatsApp notifications"]').click();
+  await operator.waitForSelector('[aria-label="Connected WhatsApp notifications"][aria-pressed="false"]');
+  console.log('Passed account-scoped native notification delivery and closure in the connected viewer.');
 }
 
 async function main() {

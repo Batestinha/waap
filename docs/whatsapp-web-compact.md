@@ -194,3 +194,11 @@ Chromium, GStreamer, the PulseAudio server and the loopback device. The
 scheduled compatibility monitor also runs the authenticated JPEG journey on
 image or WhatsApp Web build changes and during the daily check. JPEG remains
 available when WebRTC video stalls or its peer closes.
+
+With TURN egress available, set `WABP_WEB_QA_TURN_CONFIG` to a private
+two-line file containing the TURN Key ID and token. Run
+`npm run test:whatsapp-web-runtime -- --journey --relay` to require a TLS
+relay candidate pair and verify decoded playback after renewal. Run
+`npm run test:whatsapp-web-runtime -- --journey --bench` to compare JPEG and
+WebRTC bandwidth, frame rate, input latency and text luminance on the same
+synthetic motion sequence.

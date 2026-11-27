@@ -11,6 +11,7 @@ import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import puppeteer from 'puppeteer';
+import { nativeTurnServers } from './turn-tunnel.mjs';
 
 process.umask(0o077);
 const socket = process.env.WABP_WEB_RUNTIME_SOCKET || '/run/wabp-web/control.sock';
@@ -161,8 +162,9 @@ async function closePeer(browser, id) {
   if (peer.closing) return peer.closing;
   clearTimeout(peer.timeout);
   peer.closing = (async () => {
+    peer.lifetime.abort();
     await stop(peer.child);
-    if (peer.kind === 'camera') {
+    if (peer.kind === 'camera' && peer.child) {
       // Write opaque black after the decoder stops. A loopback retains its last frame.
       await execute('gst-launch-1.0', ['-q', 'videotestsrc', 'num-buffers=2', 'pattern=black', '!',
         'video/x-raw,format=YUY2,width=640,height=480,framerate=30/1', '!', 'v4l2sink', 'device=' + camera],
@@ -181,19 +183,24 @@ async function answer(browser, id, input) {
   if (!browser.media || !['sound', 'microphone', 'camera', 'display', 'share'].includes(input.kind) ||
       typeof input.offer !== 'string' || input.offer.length > 65536 || browser.peers.has(id) || browser.peers.size >= 12) throw new Error('Invalid peer');
   if (input.kind !== 'display' && [...browser.peers.values()].some(p => p.kind === input.kind)) throw new Error('Device in use');
-  const child = start('/usr/bin/python3', [new URL('peer.py', import.meta.url).pathname], { env: { ...browser.env, GST_DEBUG: '0', WABP_WEB_QA_TRACE: process.env.WABP_WEB_QA_TRACE || '' }, stdio: ['pipe', 'pipe', 'pipe'] });
-  // Forward only our bounded diagnostics. Native stderr can contain session descriptions.
-  child.stderr.setEncoding('utf8');
-  child.stderr.on('data', chunk => {
-    for (const line of chunk.split('\n')) if (/^Viewer media stage [a-z-]+$/.test(line) || /^Viewer media (negotiation failed|pipeline error) [\w-]+ [\w-]+( \d+)?$/.test(line)) console.error(line);
-  });
-  const peer = { id, kind: input.kind, child };
+  const peer = { id, kind: input.kind, lifetime: new AbortController() };
   browser.peers.set(id, peer);
   renew(browser, peer);
-  child.stdin.on('error', () => {});
-  child.stdin.end(JSON.stringify(input));
-  const deadline = setTimeout(() => { console.error('Viewer media ICE gathering timed out'); child.kill('SIGTERM'); }, 16000);
+  let deadline;
   try {
+    const signal = peer.lifetime.signal;
+    const iceServers = await nativeTurnServers(input.iceServers, signal);
+    signal.throwIfAborted();
+    const child = start('/usr/bin/python3', [new URL('peer.py', import.meta.url).pathname], { env: { ...browser.env, GST_DEBUG: '0', WABP_WEB_QA_TRACE: process.env.WABP_WEB_QA_TRACE || '' }, stdio: ['pipe', 'pipe', 'pipe'] });
+    peer.child = child;
+    // Forward only our bounded diagnostics. Native stderr can contain session descriptions.
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', chunk => {
+      for (const line of chunk.split('\n')) if (/^Viewer media stage [a-z-]+$/.test(line) || /^Viewer media (negotiation failed|pipeline error) [\w-]+ [\w-]+( \d+)?$/.test(line)) console.error(line);
+    });
+    child.stdin.on('error', () => {});
+    child.stdin.end(JSON.stringify({ ...input, iceServers }));
+    deadline = setTimeout(() => { console.error('Viewer media ICE gathering timed out'); child.kill('SIGTERM'); }, 16000);
     let response = '';
     for await (const chunk of child.stdout) {
       response += chunk.toString();
