@@ -124,8 +124,8 @@ to a detail action, and close the drawer back to the same group. Set the exact
 fixture group name under Accounts → WhatsApp Web → session information for
 each test account that should run this journey. A designated account without
 a configured group raises a setup incident. Keep at least one shared image
-in the fixture so each run exercises the inline gallery and the image message’s
-context menu.
+in the fixture so each run exercises the inline gallery. The message menu check
+uses a mounted message in the same group.
 
 For each configured fixture, the live monitor searches the chat list, opens
 in-chat search, checks the poll composer and sticker picker, and previews a

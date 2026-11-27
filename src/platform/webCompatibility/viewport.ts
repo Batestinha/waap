@@ -8,7 +8,7 @@ import type { TransportPrivateProbeHealthReport } from '../transport/transportTy
 import { buildSchema } from './report';
 import { checkGroupInfo } from './groupInfo';
 import { checkChatPanels, checkContactInfo, checkLanguage, fixtureLocales, viewerUrl } from './chatPanels';
-import { localizedNavigation } from './viewerLanguage';
+import { checkLocalizedDocument, localizedNavigation } from './viewerLanguage';
 
 export interface ViewportResult {
   build: string | null;
@@ -97,38 +97,49 @@ export async function checkLinkedViewport(input: {
       if (locale && input.groupName) {
         setStage('localized chat list');
         navigation!.select(locale);
-        await page.goto(viewerUrl(locale), { waitUntil: 'domcontentloaded', timeout: 30_000 });
-        await checkLanguage(page, locale);
-        if (!await verifyIdentity(15_000)) throw new Error(stage);
-        await checkGroupInfo(page, input.groupName, setStage);
-        await page.setViewport(browserViewportForDisplay({ width: 390, height: 740 }));
-        await checkChatPanels(page, locale, setStage);
-        await checkLanguage(page, locale);
+        const group = input.groupName;
+        await checkLocalizedDocument(page, viewerUrl(locale), input.signal, async () => {
+          setStage('localized chat list');
+          await page.setViewport(browserViewportForDisplay({ width: 390, height: 740 }));
+          await checkLanguage(page, locale);
+          if (!await verifyIdentity(15_000)) throw new Error(stage);
+          await checkGroupInfo(page, group, setStage);
+          await page.setViewport(browserViewportForDisplay({ width: 390, height: 740 }));
+          await checkChatPanels(page, locale, setStage);
+          await checkLanguage(page, locale);
+        });
       }
       setStage('self-chat composer');
       const url = locale ? viewerUrl(locale, input.phone) : 'https://web.whatsapp.com/send?phone=' + input.phone;
-      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
-      for (const size of [{ width: 390, height: 740 }, { width: 1280, height: 720 }]) {
-        setStage('self-chat composer at ' + size.width + ' × ' + size.height);
-        await page.setViewport(browserViewportForDisplay(size));
-        await page.waitForFunction(() => {
-          const main = document.querySelector('#main')?.getBoundingClientRect();
-          const composer = document.querySelector('#main footer [contenteditable="true"]')?.getBoundingClientRect();
-          const side = document.querySelector('#side')?.getBoundingClientRect();
-          if (!main || !composer || !side || !composer.height || !composer.width) return false;
-          const panelsFit = innerWidth <= 760 ? Math.abs(main.width - innerWidth) <= 2 :
-            side.width > 0 && main.width > 0 && (main.left >= side.right - 2 || side.left >= main.right - 2);
-          return panelsFit && composer.top >= 0 && composer.bottom <= innerHeight + 2 &&
-            composer.left >= 0 && composer.right <= innerWidth + 2;
-        });
-      }
+      const checkSelfChat = async () => {
+        for (const size of [{ width: 390, height: 740 }, { width: 1280, height: 720 }]) {
+          setStage('self-chat composer at ' + size.width + ' × ' + size.height);
+          await page.setViewport(browserViewportForDisplay(size));
+          await page.waitForFunction(() => {
+            const main = document.querySelector('#main')?.getBoundingClientRect();
+            const composer = document.querySelector('#main footer [contenteditable="true"]')?.getBoundingClientRect();
+            const side = document.querySelector('#side')?.getBoundingClientRect();
+            if (!main || !composer || !side || !composer.height || !composer.width) return false;
+            const panelsFit = innerWidth <= 760 ? Math.abs(main.width - innerWidth) <= 2 :
+              side.width > 0 && main.width > 0 && (main.left >= side.right - 2 || side.left >= main.right - 2);
+            return panelsFit && composer.top >= 0 && composer.bottom <= innerHeight + 2 &&
+              composer.left >= 0 && composer.right <= innerWidth + 2;
+          });
+        }
+        if (locale) {
+          setStage('contact information');
+          if (!await verifyIdentity(15_000)) throw new Error(stage);
+          await page.setViewport(browserViewportForDisplay({ width: 390, height: 740 }));
+          await checkContactInfo(page);
+          await checkLanguage(page, locale);
+        }
+      };
       if (locale) {
-        setStage('contact information');
-        if (!await verifyIdentity(15_000)) throw new Error(stage);
-        await page.setViewport(browserViewportForDisplay({ width: 390, height: 740 }));
-        await checkContactInfo(page);
-        await checkLanguage(page, locale);
+        await checkLocalizedDocument(page, url, input.signal, checkSelfChat);
         languages.push(locale.locale);
+      } else {
+        await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+        await checkSelfChat();
       }
     }
     return result('passed', '');

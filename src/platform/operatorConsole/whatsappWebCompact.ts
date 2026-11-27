@@ -91,18 +91,45 @@ html[data-wabp-compact="ready"] [data-wabp-part="panes"] {
   }
   /* Keep the editing tools in one scrollable row, leaving room for the photo
      and caption even in a short viewer. */
-  html[data-wabp-compact="ready"] [data-testid="drawer-middle"] :has(> div > [data-testid="media-editor-canvas"]) > :first-child { flex-wrap: nowrap !important; justify-content: flex-start !important; overflow-x: auto !important; padding: 4px !important; flex-shrink: 0 !important; min-width: 0 !important; }
-  html[data-wabp-compact="ready"] [data-testid="drawer-middle"] :has(> div > [data-testid="media-editor-canvas"]) > :first-child > * { flex: none !important; width: auto !important; min-width: 0 !important; }
-  html[data-wabp-compact="ready"] [data-testid="drawer-middle"] :has(> div > [data-testid="media-editor-canvas"]) > :first-child > * > span { width: auto !important; }
-  html[data-wabp-compact="ready"] [data-testid="drawer-middle"] :has(> div > div > [data-testid="media-caption-input-container"]) { width: 100% !important; max-width: 100% !important; margin-inline: 4px !important; }
-  html[data-wabp-compact="ready"] [data-testid="drawer-middle"] :has(> div > [data-testid="media-caption-input-container"]) { flex: 1 1 auto !important; min-width: 0 !important; }
-  html[data-wabp-compact="ready"] [data-testid="drawer-middle"] :has(> [data-testid="media-editor-canvas"]) { margin: 0 !important; min-height: 0 !important; }
-  html[data-wabp-compact="ready"] [data-testid="media-editor-canvas"] { max-width: 100% !important; max-height: 100% !important; display: flex !important; align-items: center; justify-content: center; }
-  html[data-wabp-compact="ready"] [data-testid="media-editor-canvas"] img { max-height: 100% !important; max-width: 100% !important; object-fit: contain !important; }
+  html[data-wabp-compact="ready"] [data-testid="drawer-middle"] :has(> div > [data-testid="media-editor-canvas"]) > :first-child {
+    flex-wrap: nowrap !important; justify-content: flex-start !important;
+    overflow-x: auto !important; padding: 4px !important;
+    flex-shrink: 0 !important; min-width: 0 !important;
+  }
+  html[data-wabp-compact="ready"] [data-testid="drawer-middle"] :has(> div > [data-testid="media-editor-canvas"]) > :first-child > * {
+    flex: none !important; width: auto !important;
+    min-width: 0 !important;
+  }
+  html[data-wabp-compact="ready"] [data-testid="drawer-middle"] :has(> div > [data-testid="media-editor-canvas"]) > :first-child > * > span {
+    width: auto !important;
+  }
+  html[data-wabp-compact="ready"] [data-testid="drawer-middle"] :has(> div > div > [data-testid="media-caption-input-container"]) {
+    width: 100% !important; max-width: 100% !important;
+    margin-inline: 4px !important;
+  }
+  html[data-wabp-compact="ready"] [data-testid="drawer-middle"] :has(> div > [data-testid="media-caption-input-container"]) {
+    flex: 1 1 auto !important; min-width: 0 !important;
+  }
+  html[data-wabp-compact="ready"] [data-testid="drawer-middle"] :has(> [data-testid="media-editor-canvas"]) {
+    margin: 0 !important; min-height: 0 !important;
+  }
+  html[data-wabp-compact="ready"] [data-testid="media-editor-canvas"] {
+    max-width: 100% !important; max-height: 100% !important;
+    display: flex !important; align-items: center;
+    justify-content: center;
+  }
+  html[data-wabp-compact="ready"] [data-testid="media-editor-canvas"] img {
+    max-height: 100% !important; max-width: 100% !important;
+    object-fit: contain !important;
+  }
   /* At short heights the poll form shrinks its options list to zero. Scroll
      the form between the fixed header and footer, including its switch. */
-  html[data-wabp-compact="ready"] [data-testid="poll-creation-modal"] :has(> [data-testid="poll-creation-one-more-option-hint"]) { overflow-y: auto !important; }
-  html[data-wabp-compact="ready"] [data-testid="poll-creation-modal"] :has(> [data-testid="poll-creation-one-more-option-hint"]) > * { flex-shrink: 0 !important; }
+  html[data-wabp-compact="ready"] [data-testid="poll-creation-modal"] :has(> [data-testid="poll-creation-one-more-option-hint"]) {
+    overflow-y: auto !important;
+  }
+  html[data-wabp-compact="ready"] [data-testid="poll-creation-modal"] :has(> [data-testid="poll-creation-one-more-option-hint"]) > * {
+    flex-shrink: 0 !important;
+  }
   /* The Media hub puts a title, tabs and actions in one desktop header. Keep
      native-sized tab labels on a second row instead of splitting words. */
   html[data-wabp-compact="ready"] [data-testid="media-hub-modal"] [data-testid="popup-contents"] > :first-child {

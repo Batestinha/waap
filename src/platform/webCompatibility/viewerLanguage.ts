@@ -23,3 +23,25 @@ export async function localizedNavigation(page: Page) {
     throw error;
   }
 }
+
+/** Restart a native journey only when WhatsApp replaced its document while
+ * running it. A failed control in the same document remains a regression. */
+export async function checkLocalizedDocument(page: Page, url: string, signal: AbortSignal, run: () => Promise<void>): Promise<void> {
+  const origin = () => page.evaluate(() => performance.timeOrigin);
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+  for (let attempt = 0; ; attempt++) {
+    const started = await origin();
+    try {
+      await run();
+      return;
+    } catch (error) {
+      signal.throwIfAborted();
+      if (attempt >= 2 || await origin().catch(() => started) === started) throw error;
+      // The replacement home document already contains the localized chat list.
+      // A deep link must be reopened to guarantee the same self-chat.
+      if (new URL(url).pathname === '/send') {
+        await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+      }
+    }
+  }
+}

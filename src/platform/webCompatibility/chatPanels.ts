@@ -33,10 +33,13 @@ export async function checkLanguage(page: Page, locale: FixtureLocale): Promise<
 async function messageMenu(page: Page): Promise<void> {
   const menu = '[role="menu"]:has([role="menuitem"])';
   await atCompactSizes(page, async () => {
-    // Only the approved image fixture is needed. No message bodies or sender details leave the page.
-    const selector = '#main [data-testid="msg-container"]:has([data-testid="image-thumb"])';
-    const bubble = await page.waitForSelector(selector, { visible: true });
-    if (!bubble) throw new Error('Fixture message unavailable');
+    // Use the fixture image when mounted. WhatsApp virtualizes older messages,
+    // so a recent bubble also exercises the native menu in a busy fixture chat.
+    const message = await page.waitForFunction(() => {
+      const bubbles = Array.from(document.querySelectorAll('#main [data-testid="msg-container"]'));
+      return bubbles.reverse().find(n => n.querySelector('[data-testid="image-thumb"]')) ?? bubbles[0] ?? false;
+    });
+    const bubble = message.asElement() as ElementHandle<Element>;
     try {
       await bubble.scrollIntoView();
       await bubble.click({ button: 'right' });
