@@ -180,7 +180,8 @@ def qualify_inventory(source, docker, *, check_sdk=False):
     checks = QUALIFY
     if check_sdk:
         checks = checks.replace("FROM updated AS verified", "FROM updated AS verified\n"
-                    "RUN npm ci --ignore-scripts --prefix packages/plugin-sdk\n"
+                    "RUN npm ci --include=dev --ignore-scripts --prefix packages/plugin-sdk\n"
+                    "RUN --network=none NODE_OPTIONS=--max-old-space-size=1280 npm --prefix packages/plugin-sdk run build\n"
                     "RUN --network=none NODE_OPTIONS=--max-old-space-size=1792 npm run operator-console:typecheck")
     return (docker + checks + "COPY --from=verified /tmp/runtime-inventory.json /usr/local/share/wabp-runtime-inventory.json\n"
             + f"RUN --network=none node ops/dependencies/runtime-verify.cjs --live {sha}\n")
