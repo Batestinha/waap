@@ -64,6 +64,10 @@ export async function permissionForTool(
     if (pluginId && context.catalog && !await context.catalog.enabledFor(pluginId, context.scopeId)) {
       return { allowed: false, reasons: ['The plugin is disabled for this scope.'] };
     }
+    if (pluginId && context.catalog?.assistantIntegrationEnabled
+        && !await context.catalog.assistantIntegrationEnabled(pluginId, context.scopeId)) {
+      return { allowed: false, reasons: ['The plugin’s Assistant integration is disabled for this scope.'] };
+    }
     if (tool.authorize) {
       if (!context.catalog) return { allowed: false, reasons: ['Plugin enablement is unavailable.'] };
       return await tool.authorize(context);

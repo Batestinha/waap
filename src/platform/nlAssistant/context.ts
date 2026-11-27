@@ -302,6 +302,7 @@ function summarizeCommand(command: RegisteredCommand): AssistantCommandSummary {
     ...(command.metadata.pluginId ? { pluginId: command.metadata.pluginId } : {}),
     ...(command.metadata.permission ? { permission: command.metadata.permission } : {}),
     ...(command.metadata.help ? { help: summarizeCommandHelp(command.metadata.help) } : {}),
+    ...(command.metadata.assistant ? { assistant: command.metadata.assistant } : {}),
     dangerous: Boolean(command.metadata.dangerous),
     mutation: command.metadata.mutation,
     requiredBotCapabilities: [...(command.metadata.requiredBotCapabilities ?? [])],

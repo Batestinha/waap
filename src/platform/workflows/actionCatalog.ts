@@ -10,6 +10,7 @@ import {
 export interface WorkflowActionCatalogDeps {
   manifests(): PluginManifest[];
   enabled(pluginId: string, scopeId: string): Promise<boolean>;
+  assistantIntegrationEnabled?(pluginId: string, scopeId: string): Promise<boolean>;
   services: PluginServiceRegistryProvider;
   authorize(principal: WorkflowPrincipal, pluginId: string, permissions: string[], capabilities: string[]): Promise<void>;
 }
@@ -24,6 +25,8 @@ export class WorkflowActionCatalog {
     const available: AvailableWorkflowAction[] = [];
     for (const manifest of this.deps.manifests()) {
       if (!await this.deps.enabled(manifest.pluginId, principal.scopeId)) continue;
+      if (principal.source === 'assistant' && this.deps.assistantIntegrationEnabled
+          && !await this.deps.assistantIntegrationEnabled(manifest.pluginId, principal.scopeId)) continue;
       for (const declaration of manifest.workflowActions ?? []) {
         const action = workflowActionDeclarationSchema.parse(declaration);
         if (!action.sources.includes(principal.source)) continue;

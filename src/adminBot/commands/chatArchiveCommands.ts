@@ -54,14 +54,14 @@ export function registerChatArchiveCommands(router: CommandRouter, services: Cha
       argumentHints: [
         'Use /chatarchive --get [--<groupname>--] for private delivery of PDF, HTML, or a Chatarchive link. Use /chatarchive for the guided browser, /chatarchive --search <query> to search readable chats, or /chatarchive --search --<groupname>-- <query> for a named group. In groups, search stays within that group’s scope.'
       ],
-      examples: ['/chatarchive', '/chatarchive --search meeting point', '/chatarchive --search --Praia da California-- marés'],
+      examples: ['/chatarchive --get', '/chatarchive --get --Praia da California--', '/chatarchive', '/chatarchive --search meeting point', '/chatarchive --search --Praia da California-- marés'],
       executable: true,
       requiresConfirmation: true
     },
     help: {
       familyKey: 'core.help.family.chatArchive',
       descriptionKey: 'core.help.description.chatArchive',
-      usage: '/chatarchive [--search [--<groupname>--] <query>]',
+      usage: '/chatarchive [--get [--<groupname>--] | --search [--<groupname>--] <query>]',
       order: 10
     }
   }, async (ctx) => startArchiveBrowser(ctx, services));

@@ -1,3 +1,4 @@
+import { discoverAssistantCommands } from '../../../platform/nlAssistant/discoveryCache';
 import { discoverAssistantTools } from '../../../platform/nlAssistant/tools';
 import type { FlowEngine } from '../../../adminBot/flows/flowEngine';
 import type { CommandRouter } from '../../../adminBot/router/commandRouter';
@@ -8,7 +9,6 @@ import {
   assistantInteractionAuditRecord,
   buildAssistantContext,
   checkAssistantQuota,
-  commandInventoryForAssistant,
   createAssistantHelpModelContext,
   createAssistantHelpTools,
   createCoreAssistantTools,
@@ -599,8 +599,9 @@ async function askAssistantWithSignal(
   throwIfAborted(signal);
   const ambientConversation = await resolveAmbientConversation(input, assistantConfig);
   throwIfAborted(signal);
-  const commandInventory = await commandInventoryForAssistant({
-    commands: input.runtime.commandInventory?.() ?? [],
+  const commandInventory = await discoverAssistantCommands({
+    message: input.message,
+    loadCommands: () => input.runtime.commandInventory?.() ?? [],
     plane: input.plane,
     actorIdentityId: requireStableIdentityAddress(input.actor).identityId,
     scopeId: input.scopeId,

@@ -99,8 +99,10 @@ export type PluginIdentityConfigMutationResult =
     };
 
 export interface PluginRuntimeCatalog {
+  commandDiscovery?: import('../../nlAssistant/discoveryCache').AssistantCommandDiscovery | undefined;
   listManifests(): PluginManifest[];
   enabledFor(pluginId: string, scopeId: string): Promise<boolean>;
+  assistantIntegrationEnabled?(pluginId: string, scopeId: string): Promise<boolean>;
   configFor(pluginId: string, scopeId: string, actorIdentityId?: string | undefined): Promise<Record<string, unknown>>;
 }
 

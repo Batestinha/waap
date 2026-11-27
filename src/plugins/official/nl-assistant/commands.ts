@@ -1,3 +1,4 @@
+import { discoverAssistantCommands } from '../../../platform/nlAssistant/discoveryCache';
 import { discoverAssistantTools, type AssistantToolRegistry } from '../../../platform/nlAssistant/tools';
 import { z } from 'zod';
 import type { PluginCommandContext } from '../../../platform/pluginRuntime/types';
@@ -9,7 +10,6 @@ import {
   ASSISTANT_MODEL_PROVIDERS,
   ASSISTANT_SCOPE_REASONING_MODES,
   buildAssistantContext,
-  commandInventoryForAssistant,
   createCoreAssistantTools,
   coreAssistantWebSearchOptions,
   createAssistantModelFromSettings,
@@ -35,7 +35,7 @@ import { assistantReplyAudience, personalizeReply } from './personality';
 import { renderAssistantAcknowledgement } from './service';
 import type { TemplateMessageMentions } from '../../../platform/templates/conditionalTemplate';
 import { logger } from '../../../platform/logging/logger';
-import { assistantErrorDetails } from '../../../platform/nlAssistant/diagnostics';
+import { assistantErrorDetails, measureAssistantStage } from '../../../platform/nlAssistant/diagnostics';
 
 const pluginId = 'official.nl-assistant';
 
@@ -95,9 +95,11 @@ export function registerAssistantCommands(
         context: toolContext.context, config: toolContext.assistantConfig, toolContext, registry,
         tools: registry.list().map((tool) => tool.descriptor),
         model,
-        executeTool: (call) => execute(call), executeApproved: (call, activeContext) => execute(call, activeContext, true),
+        executeTool: (call) => execute(call), executeApproved: (call, activeContext) => measureAssistantStage('plugin', { workflowId: run.id, operation: call.name },
+          () => execute(call, activeContext, true)),
         deliverOutcome: async (text, idempotencyKey) => {
-          const sent = await sender.sendText(pending.chatId, text, { idempotencyKey, quotedMessageId: pending.message.id });
+          const sent = await measureAssistantStage('delivery', { workflowId: run.id }, () =>
+            sender.sendText(pending.chatId, text, { idempotencyKey, quotedMessageId: pending.message.id }));
           if (sent.messageId) await rememberAssistantTaskResponse(context, pending, text, sent.messageId);
           return sent.messageId;
         }
@@ -149,7 +151,8 @@ export function registerAssistantCommands(
           humour: toolContext.context.learnedPersonality?.humour, question: pending.message.body, locale: toolContext.context.responseLocale?.locale, result, config: toolContext.assistantConfig, model })
         : { text: result.text };
       const deliveryKey = `${run.id}:response:${run.revision}`;
-      const sent = await sender.sendText(pending.chatId, reply.text, { idempotencyKey: deliveryKey });
+      const sent = await measureAssistantStage('delivery', { workflowId: run.id }, () =>
+        sender.sendText(pending.chatId, reply.text, { idempotencyKey: deliveryKey }));
       if (sent.messageId) {
         await recordAssistantTaskReply(context.flowEngine, run.id, sent.messageId);
         await rememberAssistantTaskResponse(context, pending, reply.text, sent.messageId);
@@ -466,8 +469,9 @@ async function discoverForPending(
   const botCapabilities = pending.plane === 'managed_group' && groupWid && context.botCapabilitiesFor
     ? await context.botCapabilitiesFor(groupWid).catch(() => undefined)
     : undefined;
-  const commandInventory = await commandInventoryForAssistant({
-    commands: context.commandInventory?.() ?? context.router.listCommands(),
+  const commandInventory = await discoverAssistantCommands({
+    message: pending.message,
+    loadCommands: () => context.commandInventory?.() ?? context.router.listCommands(),
     plane: pending.plane,
     actorIdentityId: pending.actorIdentityId,
     scopeId: pending.scopeId,

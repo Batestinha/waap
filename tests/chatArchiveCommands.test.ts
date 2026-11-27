@@ -467,6 +467,14 @@ describe('chat archive commands', () => {
     expect(transport.sentMessages.map(message => message.kind)).toEqual(['document', 'text', 'text']);
     expect(options.webLink).toHaveBeenCalledWith('scope-main', 'launch@g.us', ACTOR_WID, expect.any(String), 'menu');
 
+    const receipts = Object.fromEntries(h.flow.recordCompletedFlowDelivery.mock.calls.map(([, , key, id]) => [key, id]));
+    h.flow.getSessionSnapshot.mockResolvedValue({ ...completedSnapshot('pdf'), state: {
+      ...approved.state, data: { ...approved.state.data, deliveryReceipts: receipts }
+    } });
+    const retry = new MockTransportAdapter();
+    await h.flow.completionHandler()(lock, retry);
+    expect(retry.sentMessages.map(message => message.kind)).toEqual(['text']);
+
     options.canGet.mockResolvedValue(false);
     await h.flow.completionHandler()(lock, new MockTransportAdapter());
     expect(h.exporter.exportChat).toHaveBeenCalledTimes(1);
@@ -595,6 +603,7 @@ function createFlowDouble() {
   const getLockedPromptLock = vi.fn(async () => completionLock());
   const getSessionSnapshot = vi.fn<() => Promise<FlowSessionSnapshot | undefined>>(async () => undefined);
   const acknowledgePromptLock = vi.fn(async () => true);
+  const recordCompletedFlowDelivery = vi.fn(async (_sessionId: string, _flowType: string, _key: string, _messageId: string) => {});
   const engine = {
     register,
     registerPromptHandler,
@@ -602,6 +611,7 @@ function createFlowDouble() {
     startPrivateContinuation,
     getLockedPromptLock,
     getSessionSnapshot,
+    recordCompletedFlowDelivery,
     acknowledgePromptLock
   } as unknown as FlowEngine;
   return {
@@ -609,6 +619,7 @@ function createFlowDouble() {
     startFlowForIdentity,
     startPrivateContinuation,
     getSessionSnapshot,
+    recordCompletedFlowDelivery,
     acknowledgePromptLock,
     completionHandler(): FlowPromptLockHandler {
       if (!completion) throw new Error('Chat archive completion handler was not registered.');

@@ -590,7 +590,13 @@ async function completeChatArchiveFlow(
   const policy = await services.runtimeConfig.chatArchivePolicy(services.config);
   const failures: string[] = [];
   let sent = 0;
-  const sentKeys = new Set<string>();
+  const savedReceipts = z.record(z.string()).safeParse(snapshot.state.data.deliveryReceipts);
+  const sentKeys = new Set(Object.keys(savedReceipts.success ? savedReceipts.data : {}));
+  const recordDelivery = async (key: string, messageId: string | undefined) => {
+    await services.flowEngine.recordCompletedFlowDelivery(snapshot.id, CHAT_ARCHIVE_FLOW_TYPE, key, messageId ?? key);
+    sentKeys.add(key);
+    sent += 1;
+  };
   for (const candidate of selectedCandidates) {
     const search = effectiveSearch(snapshot.state);
     const content = contentValue(snapshot.state)?.content ?? 'full';
@@ -600,6 +606,11 @@ async function completeChatArchiveFlow(
       : content === 'snippet' && snippet ? ['snippet'] as const : ['full'] as const;
     for (const variant of variants) {
       for (const format of formats) {
+        const keyFor = (kind: 'full' | 'snippet') => pending.searchShortcut === undefined
+          ? `chatarchive:${snapshot.id}:${format}:${candidate.chatId}`
+          : `chatarchive:${snapshot.id}:${kind}:${format}:${candidate.chatId}`;
+        if (sentKeys.has(keyFor(variant))) { sent += 1; continue; }
+        let delivered: { key: string; messageId: string | undefined };
         try {
           const common = {
             actorWid: pending.actorWid,
@@ -614,35 +625,42 @@ async function completeChatArchiveFlow(
             ? await services.exporter.exportSearchSnippet({ ...common, query: search!.query, snapshotAt: new Date(search!.snapshotAt!) })
             : await services.exporter.exportChat({ ...common, fullTranscript: true });
           const deliveredVariant = document.filename.endsWith(`-archive-snippet.${format}`) ? 'snippet' : 'full';
-          const key = pending.searchShortcut === undefined
-            ? `chatarchive:${snapshot.id}:${format}:${candidate.chatId}`
-            : `chatarchive:${snapshot.id}:${deliveredVariant}:${format}:${candidate.chatId}`;
+          const key = keyFor(deliveredVariant);
           if (sentKeys.has(key)) continue;
           const current = await services.access.readableChatsForActor(pending.actorWid, await services.runtimeConfig.chatArchivePolicy(services.config));
           if (current.kind === 'some' && !current.chatIds.includes(candidate.chatId)) throw new Error('Archive access changed before delivery.');
-          await transport.sendDocument(responseChatId, {
+          const receipt = await transport.sendDocument(responseChatId, {
             filename: document.filename,
             mimeType: document.mimeType,
             buffer: document.buffer
           }, { idempotencyKey: key });
-          sentKeys.add(key);
-          sent += 1;
+          delivered = { key, messageId: receipt.messageId };
         } catch (error) {
           failures.push(`${candidate.title} (${format.toUpperCase()})`);
           logger.warn({ err: error, flowSessionId: snapshot.id, chatId: candidate.chatId, format },
             'Chat archive flow could not export or send a selected archive');
+          continue;
         }
+        // A persistence failure leaves the prompt locked for recovery. The
+        // identical transport idempotency key covers the send-to-commit window.
+        await recordDelivery(delivered.key, delivered.messageId);
       }
     }
   }
   if (wantsLink && chat && choice && pending.actorId && options) {
-    try {
-      const url = await options.webLink(choice, chat, pending.actorWid, pending.actorId, 'menu');
-      if (!url) throw new Error('Archive link is no longer available.');
-      await transport.sendText(responseChatId, url, { idempotencyKey: `chatarchive:${snapshot.id}:link:${chat}` });
+    const key = `chatarchive:${snapshot.id}:link:${chat}`;
+    if (sentKeys.has(key)) {
       sent += 1;
-    } catch {
-      failures.push(pending.copy.webLabel ?? 'Chatarchive');
+    } else {
+      let receipt: Awaited<ReturnType<TransportAdapter['sendText']>> | undefined;
+      try {
+        const url = await options.webLink(choice, chat, pending.actorWid, pending.actorId, 'menu');
+        if (!url) throw new Error('Archive link is no longer available.');
+        receipt = await transport.sendText(responseChatId, url, { idempotencyKey: key });
+      } catch {
+        failures.push(pending.copy.webLabel ?? 'Chatarchive');
+      }
+      if (receipt) await recordDelivery(key, receipt.messageId);
     }
   }
   const summary = failures.length === 0

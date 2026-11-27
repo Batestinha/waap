@@ -14,7 +14,7 @@ import { ASSISTANT_FINAL_TEXT_MAX_CHARACTERS } from './limits';
 import { logger } from '../logging/logger';
 import { assistantReplyChartSchema, parseAssistantReplyChart, type AssistantReplyChart } from './replyChart';
 import { applyReplyStyle, requestsPlainReply } from './replyStyle';
-import { assistantErrorDetails } from './diagnostics';
+import { assistantErrorDetails, measureAssistantStage } from './diagnostics';
 
 const MAX_ASSISTANT_STEPS = 32;
 
@@ -157,11 +157,11 @@ export async function runAssistant(input: AssistantRunInput): Promise<AssistantR
       const results: AssistantToolResult[] = [];
       for (const call of turn.calls) {
         throwIfAborted(input.signal);
-        results.push(await input.executeTool({
+        results.push(await measureAssistantStage('plugin', { ...input.diagnostics, operation: call.name }, () => input.executeTool({
           id: call.id,
           name: call.name,
           input: call.input ?? {}
-        }));
+        })));
         throwIfAborted(input.signal);
         if (results.at(-1)?.status === 'needs_approval') break;
       }

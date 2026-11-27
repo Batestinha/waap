@@ -69,6 +69,7 @@ export class CommandRouter {
   private readonly handlers = new Map<string, CommandRegistration>();
   private readonly acceptanceHandlers = new Set<(input: AcceptedCommand) => Promise<boolean | void>>();
   private registrationSequence = 0;
+  private inventoryGeneration = 0;
   private commandInventory: RegisteredCommand[] | undefined;
   constructor(
     private readonly guard: CommandGuard = new CommandGuard(),
@@ -116,6 +117,7 @@ export class CommandRouter {
     });
     this.registrationSequence += 1;
     this.commandInventory = undefined;
+    this.inventoryGeneration += 1;
   }
 
   /**
@@ -175,8 +177,13 @@ export class CommandRouter {
       });
     }
     this.commandInventory = undefined;
+    this.inventoryGeneration += 1;
     this.handlers.clear();
     for (const [key, registration] of replacement) this.handlers.set(key, registration);
+  }
+
+  commandInventoryGeneration(): number {
+    return this.inventoryGeneration;
   }
 
   listCommands(): RegisteredCommand[] {

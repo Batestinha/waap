@@ -108,6 +108,7 @@ export interface PluginEventDispatcherDeps {
   flowEngine?: FlowEngine | undefined;
   executeCommand?: ((input: PluginCommandExecutionInput) => Promise<PluginCommandExecutionResult>) | undefined;
   preflightCommand?: PluginCommandPreflight | undefined;
+  commandDiscovery?: import('../../nlAssistant/discoveryCache').AssistantCommandDiscovery | undefined;
   commandInventory?: (() => ReturnType<CommandRouter['listCommands']>) | undefined;
   assistantHelpSnapshotFor?: ((input: {
     message: NormalizedMessage;
@@ -1099,6 +1100,7 @@ export class PluginEventDispatcher {
         await this.deps.pluginManager.configure(pluginId, scopeId, { ...current, ...patch });
       },
       catalog: {
+        commandDiscovery: this.deps.commandDiscovery,
         listManifests: () => this.deps.plugins.map((candidate) => candidate.manifest),
         enabledFor: (candidatePluginId: string, scopeId: string) =>
           this.deps.pluginManager.isEnabled(candidatePluginId, scopeId),

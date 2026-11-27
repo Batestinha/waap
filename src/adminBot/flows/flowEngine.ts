@@ -2011,6 +2011,16 @@ export class FlowEngine {
     };
   }
 
+  async recordCompletedFlowDelivery(sessionId: string, flowType: string, key: string, messageId: string): Promise<void> {
+    await this.db.$executeRaw`
+      UPDATE "FlowSession" SET "stateJson" = jsonb_set("stateJson", '{data,deliveryReceipts}',
+        COALESCE("stateJson" #> '{data,deliveryReceipts}', '{}'::jsonb) || jsonb_build_object(${key}::text, ${messageId}::text)),
+        "updatedAt" = now()
+      WHERE id = ${sessionId} AND "runtimeBindingId" = ${this.runtimeBindingId} AND "flowType" = ${flowType}
+        AND status = 'COMPLETED' AND NOT (COALESCE("stateJson" #> '{data,deliveryReceipts}', '{}'::jsonb) ? ${key}::text)
+    `;
+  }
+
   async getSessionSnapshot(sessionId: string): Promise<FlowSessionSnapshot | undefined> {
     const session = await this.db.flowSession.findUnique({
       where: { id: sessionId }

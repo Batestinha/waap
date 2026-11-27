@@ -1,3 +1,5 @@
+import { AssistantCommandDiscovery } from '../../platform/nlAssistant/discoveryCache';
+import { commandDiscoveryRevision } from '../../platform/nlAssistant/discoveryRevision';
 import { pluginTextReceipt } from '../../platform/outbox/pluginTextReceipt';
 import { pluginDeploymentConfig } from '../../platform/pluginRuntime/runtime/pluginDeploymentConfig';
 import { createHash as favoriteStickerHash } from 'node:crypto';
@@ -721,7 +723,24 @@ async function main(): Promise<void> {
     pluginScopeResolver,
     config.RUNTIME_BINDING_ID
   );
+  const commandDiscovery = new AssistantCommandDiscovery(async (actorId, privateChat) =>
+    `${router.commandInventoryGeneration()}:${await commandDiscoveryRevision(prisma, {
+      accountId: config.WHATSAPP_ACCOUNT_ID, bindingId: config.RUNTIME_BINDING_ID, actorId, privateChat
+    })}`);
+  const assistantIntegrationEnabled = async (pluginId: string, scopeId: string): Promise<boolean> => {
+    const features = loadedPluginManifests.find(manifest => manifest.pluginId === pluginId)?.integrations
+      ?.flatMap(row => row.feature?.provider === 'official.nl-assistant'
+        && row.feature.consumer === pluginId && row.feature.settingsOwner === pluginId ? [row.feature] : []);
+    if (!features?.length) return true;
+    if (!await pluginManager.isEnabled('official.nl-assistant', scopeId)) return false;
+    const { config: settings } = await pluginManager.resolveConfig(pluginId, scopeId);
+    const prefix = `plugin.${pluginId}.`;
+    return features.some(feature => feature.controlIds.some(id => id.startsWith(prefix)
+      && (settings[id.slice(prefix.length)] ?? feature.defaultEnabled) === true));
+  };
   const assistantCatalog = {
+    assistantIntegrationEnabled,
+    commandDiscovery,
     listManifests: () => loadedPluginManifests,
     enabledFor: (pluginId: string, scopeId: string) => pluginManager.isEnabled(pluginId, scopeId),
     configFor: async (pluginId: string, scopeId: string, actorIdentityId?: string | undefined) =>
@@ -1112,6 +1131,7 @@ async function main(): Promise<void> {
   flowEngine.configureWorkflowActions({
     manifests: () => loadedPluginManifests,
     enabled: (pluginId, scopeId) => pluginManager.isEnabled(pluginId, scopeId),
+    assistantIntegrationEnabled,
     services: pluginServiceRegistry,
     authorize: workflowAuthorizer({ explainPermission: explainPluginPermission, capabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid) })
   });
@@ -1269,6 +1289,7 @@ async function main(): Promise<void> {
     getGroupParticipants: (groupWid) => transport.getGroupParticipants(groupWid)
   });
   pluginEventDispatcher = new PluginEventDispatcher({
+    commandDiscovery,
     messageAttachmentStore: new MessageAttachmentStore(prisma, config.WHATSAPP_ACCOUNT_ID),
     hostPollsFor,
     contactCapabilitiesFor: plugin => createPluginContactCapabilities({
@@ -2664,12 +2685,7 @@ async function main(): Promise<void> {
       clockFor: (scopeId: string, context?: ScopeClockContext) => pluginManager.clockFor(scopeId, context),
       configFor: async (scopeId: string, actorIdentityId?: string | undefined) => (await pluginManager.resolveConfig(pluginId, scopeId, actorIdentityId)).config,
       enabledFor: (scopeId: string) => pluginManager.isEnabled(pluginId, scopeId),
-      catalog: {
-        listManifests: () => loadedPluginManifests,
-        enabledFor: (candidatePluginId: string, scopeId: string) => pluginManager.isEnabled(candidatePluginId, scopeId),
-        configFor: async (candidatePluginId: string, scopeId: string, actorIdentityId?: string | undefined) =>
-          (await pluginManager.resolveConfig(candidatePluginId, scopeId, actorIdentityId)).config
-      },
+      catalog: assistantCatalog,
       botCapabilitiesFor: (groupWid: string) => transport.getGroupCapabilities(groupWid),
       getGroupMetadataSnapshot: (groupWid: string) => transport.getGroupMetadataSnapshot(groupWid),
       getCommunityLinkedGroups: (parentCommunityWid: string) =>
@@ -2798,12 +2814,7 @@ async function main(): Promise<void> {
         const current = (await pluginManager.resolveConfig(pluginId, scopeId)).config;
         await pluginManager.configure(pluginId, scopeId, { ...current, ...patch });
       },
-      catalog: {
-        listManifests: () => loadedPluginManifests,
-        enabledFor: (candidatePluginId: string, scopeId: string) => pluginManager.isEnabled(candidatePluginId, scopeId),
-        configFor: async (candidatePluginId: string, scopeId: string, actorIdentityId?: string | undefined) =>
-          (await pluginManager.resolveConfig(candidatePluginId, scopeId, actorIdentityId)).config
-      },
+      catalog: assistantCatalog,
       botCapabilitiesFor: (groupWid: string) => transport.getGroupCapabilities(groupWid),
       getGroupParticipants: (groupWid: string) => transport.getGroupParticipants(groupWid),
       getUserProfileNames: (wids: string[]) => transport.getUserProfileNames(wids),
