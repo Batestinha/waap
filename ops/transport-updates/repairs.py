@@ -12,10 +12,11 @@ import sys
 import time
 
 sys.dont_write_bytecode = True
-from qualification import HERE, HOST, command, live_images, qualification, remote
+from qualification import command, live_images, qualification, remote
 from releases import discover
 from run import apply_candidate, checkout, PENDING, PIN, resume, save, STATE, upstream
 from runtime import MANIFEST
+from promotion import read_monitor as snapshot
 
 
 VIEWER = {"viewer contracts", "compact layout", "touch", "files and clipboard", "workspace", "Back navigation", "keyboard"}
@@ -107,12 +108,6 @@ def fingerprint(report, component, candidate):
                 sorted(report["issues"]), sorted((a["id"], a["viewport"], a["probes"], sorted(a["issues"]))
                                                  for a in report["accounts"])]
     return hashlib.sha256(json.dumps(evidence).encode()).hexdigest()
-
-
-def snapshot():
-    with (HERE / "monitor_health.py").open("rb") as code:
-        return json.loads(subprocess.check_output(["ssh", "-o", "BatchMode=yes", HOST,
-                           "sudo -n env PYTHONDONTWRITEBYTECODE=1 timeout 30 python3 -"], stdin=code))
 
 
 def build_signature(report):

@@ -94,4 +94,4 @@ def os_candidate(docker, image, advance_base):
     stamp = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y%m%dT000000Z")
     plan = resolve_apt(image, packages, major, stamp)
     updated, inventory = apply_os_plan(docker, plan, advance_base)
-    return updated, inventory, sorted(plan["upgrades"])
+    return updated, inventory, plan["upgrades"]

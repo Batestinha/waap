@@ -38,6 +38,14 @@ def refresh_transport_inventory(work):
     return hashlib.sha256(document.encode()).hexdigest()
 
 
+def selection_sha256(inventory, upgrades):
+    # An identical set of package versions can appear in many daily snapshots.
+    # Retain the full snapshot-bound digest for signing and provenance.
+    os_inputs = {k: v for k, v in inventory["os"].items() if k != "snapshot"}
+    inputs = dict(inventory, os=dict(os_inputs, upgrades=upgrades))
+    return hashlib.sha256(json.dumps(inputs, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
 def plan(work, bases):
     docker = work / "Dockerfile"
     original = docker.read_text()
@@ -91,11 +99,12 @@ def plan(work, bases):
                "images": {name: {"current": v["current"], "candidate": v["candidate"], "version": v["version"]}
                           for name, v in image_inputs.items()},
                "debian": {"snapshot": os_inputs["snapshot"], "chromium": os_inputs["packages"]["chromium"],
-                          "upgradablePackages": upgraded}, "archive": os_inputs["archivePackages"],
+                          "upgradablePackages": sorted(upgraded)}, "archive": os_inputs["archivePackages"],
                "libraries": libraries}
     document = json.dumps(expected, indent=2, sort_keys=True) + "\n"
     if not modified and (work / MANIFEST).exists() and (work / MANIFEST).read_text() == document:
         return dict(summary, status="held" if held else "current", candidate=None)
     (work / MANIFEST).write_text(document)
     digest = hashlib.sha256(document.encode()).hexdigest()
-    return dict(summary, status="available", candidate=digest, manifest=str(MANIFEST))
+    return dict(summary, status="available", candidate=digest, selectionSha256=selection_sha256(expected, upgraded),
+                manifest=str(MANIFEST))

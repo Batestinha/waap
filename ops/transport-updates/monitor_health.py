@@ -9,6 +9,15 @@ def check(condition, message):
         raise RuntimeError(message)
 
 
+class CandidateCompatibilityError(RuntimeError):
+    def __init__(self, message, report):
+        super().__init__(message)
+        self.evidence = {"reason": message, "webBuild": report.get("build"), "checkedAt": report.get("at"),
+                         "issues": report.get("issues"), "fixtures": [
+                             {k: a.get(k) for k in ("viewport", "probes", "languages", "issues", "stage")}
+                             for a in report["accounts"] if a["fixture"]]}
+
+
 def compatibility_snapshot():
     # Only project build identifiers, fixture presence and incident keys from the monitor.
     query = """SELECT jsonb_build_object('image', v->'consoleImage', 'at', v->'checkedAt',
@@ -18,7 +27,8 @@ def compatibility_snapshot():
          OR (key='whatsappWeb.compatibility.lease.v1' AND ("valueJson"->>'until')::bigint > extract(epoch from now())*1000)),
       'accounts', (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', a->'sessionId',
         'fixture', COALESCE(length(a->>'groupName')>0, false), 'viewport', a->'viewportBuild', 'languages', a->'viewportLanguages',
-        'probes', a->'probesBuild', 'issues', ARRAY(SELECT jsonb_object_keys(a->'issues')))), '[]'::jsonb)
+        'probes', a->'probesBuild', 'stage', a->'issues'->'viewport',
+        'issues', ARRAY(SELECT jsonb_object_keys(a->'issues')))), '[]'::jsonb)
         FROM jsonb_array_elements(v->'accounts') a))
       FROM (SELECT "valueJson" AS v FROM "BotSetting" WHERE key='whatsappWeb.compatibility.report.v1') report;"""
     row = subprocess.check_output(["docker", "exec", "-i", "whatsapp-bot-platform-postgres-1", "sh", "-c",
@@ -58,6 +68,8 @@ def qualify_monitor(before, after, require_languages=False):
             if require_languages:
                 check({"en_GB", "pt_PT", "es_ES", "ar_AR"} <= set(account.get("languages") or []),
                       "fixture did not complete the required WhatsApp language journeys")
+                check(account.get("probes") and "probeSession" not in issues,
+                      "fixture did not return a private-probe report on candidate")
         if any(i.startswith("probe:") for i in previous["issues"]):
             check(account["probes"] and "probeSession" not in issues, "probe repair could not be verified")
 
@@ -68,7 +80,10 @@ def await_monitor(before, image, started, require_languages=False):
         report = compatibility_snapshot()
         if (report.get("image") == image and not report.get("busy") and report.get("at", 0) >= started and
                 (report.get("offlineAt") or 0) >= started):
-            qualify_monitor(before, report, require_languages)
+            try:
+                qualify_monitor(before, report, require_languages)
+            except RuntimeError as error:
+                raise CandidateCompatibilityError(str(error), report) from error
             return {"checkedAt": report["at"], "webBuild": report["build"],
                     "fixtureAccounts": sum(bool(a["fixture"]) for a in report["accounts"])}
         time.sleep(20)

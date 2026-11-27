@@ -14,7 +14,7 @@ import time
 import urllib.request
 
 import coordinated
-from monitor_health import await_baseline, await_monitor
+from monitor_health import await_baseline, await_monitor, CandidateCompatibilityError
 
 ETC = Path("/etc/topomare/wabp")
 SOURCE = Path("/opt/topomare/wabp/current").resolve()
@@ -334,7 +334,9 @@ def apply(request, preflight, prepare_only=False):
                                                           require_languages=bool(inventory))
         record_status("active")
         print("Signed WABP release, broker and provider readiness verified: " + str(journal), flush=True)
-    except BaseException:
+    except BaseException as failure:
+        if isinstance(failure, CandidateCompatibilityError):
+            state["compatibilityFailure"] = failure.evidence
         with coordinated.lifecycle_lock():
             for r in records:
                 if r["oldReceipt"]:

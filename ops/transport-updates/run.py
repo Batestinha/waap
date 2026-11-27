@@ -13,7 +13,7 @@ import tempfile
 
 sys.dont_write_bytecode = True
 from candidate import PatchConflict, prepare
-from promotion import activate, promote
+from promotion import activate, promote, read_monitor
 from qualification import command, live_images, qualification, remote
 from releases import discover, NPM
 from runtime import plan as runtime_plan, refresh_transport_inventory, MANIFEST, SOURCE_INPUTS
@@ -41,6 +41,13 @@ def upstream(repo):
     value = command(["git", "ls-remote", "--exit-code", "origin", "refs/heads/main"], cwd=repo).split()[0]
     subprocess.run(["git", "fetch", "--no-tags", "--quiet", "origin", value], cwd=repo, check=True)
     return value
+
+
+def delete_promotion_branch(repo, branch, rev):
+    ref = "refs/heads/" + branch
+    if command(["git", "ls-remote", "origin", ref], cwd=repo).split()[:1] == [rev]:
+        subprocess.run(["git", "push", "--force-with-lease=" + ref + ":" + rev, "origin", ":" + ref],
+                       cwd=repo, check=True)
 
 
 @contextmanager
@@ -100,14 +107,17 @@ def resume(repo, record):
         with checkout(repo, rev) as work:
             subprocess.run(["git", "revert", "--no-edit", rev], cwd=work, check=True)
             subprocess.run(["git", "push", "origin", "HEAD:refs/heads/main"], cwd=work, check=True)
+        if record.get("kind") == "runtime-dependencies":
+            receipt = json.loads(remote("sudo -n cat " + journal))
+            failure = receipt.get("compatibilityFailure", {})
+            record = dict(record, rejectedWebBuild=failure.get("webBuild") or receipt.get("compatibilityBefore", {}).get("build"),
+                          qualificationFailure=failure)
         save(STATE / ("rolled-back-" + rev + ".json"), record)
         clear_pending(repo, rev)
+        delete_promotion_branch(repo, branch, rev)
         return "rolled-back"
     clear_pending(repo, rev)
-    branch_ref = "refs/heads/" + branch
-    if command(["git", "ls-remote", "origin", branch_ref], cwd=repo).split()[:1] == [rev]:
-        subprocess.run(["git", "push", "--force-with-lease=" + branch_ref + ":" + rev, "origin", ":" + branch_ref],
-                       cwd=repo, check=True)
+    delete_promotion_branch(repo, branch, rev)
     return "deployed"
 
 
@@ -148,11 +158,56 @@ def apply_candidate(repo, name, canary=False, still_needed=None):
     return dict(result, status=resume(repo, record), revision=rev, pristineUpstreamChecks=sorted(proofs))
 
 
-def apply_runtime(repo, check_only=False):
+def held_runtime(repo, base, result, remember=False):
+    inputs = ["Dockerfile", ".dockerignore", *map(str, SOURCE_INPUTS), "patches", "vendor", "ops/vendor",
+              "ops/dependencies/runtime-verify.cjs", "src/platform/webCompatibility", "src/platform/transport",
+              "src/platform/operatorConsole/whatsapp*", "src/platform/operatorConsole/client/src/pages/whatsappWeb",
+              "src/platform/operatorConsole/accountRuntimeService.ts", "src/platform/operatorConsole/operationsService.ts",
+              "src/runtime/accountRuntime", "scripts/*whatsapp*", ":(icase,glob)tests/**/*whatsapp*"]
+    selection = result.get("selectionSha256")
+    for path in STATE.glob("rolled-back-*.json"):
+        record = json.loads(path.read_bytes())
+        if record.get("kind") != "runtime-dependencies":
+            continue
+        exact = record.get("runtimeManifestSha256") == result["candidate"]
+        if not exact and not (selection and selection == record.get("runtimeSelectionSha256")):
+            continue
+        diff = subprocess.run(["git", "diff", "--quiet", record["base"], base, "--", *inputs], cwd=repo)
+        if diff.returncode == 1:
+            continue
+        diff.check_returncode()
+        rejected = record.get("rejectedWebBuild")
+        if not rejected:
+            journal = "/var/lib/topomare/release-candidate/wabp-transport-" + record["revision"][:12] + "/deployment.json"
+            receipt = json.loads(remote("sudo -n cat " + journal))
+            rejected = (receipt.get("compatibilityFailure", {}).get("webBuild")
+                        or receipt.get("compatibilityBefore", {}).get("build"))
+        sample = read_monitor()
+        fixtures = [a for a in sample.get("accounts", []) if a["fixture"]]
+        failed_builds = {f["viewport"] for f in record.get("qualificationFailure", {}).get("fixtures", []) if f.get("viewport")}
+        if not failed_builds and rejected:
+            failed_builds.add(rejected)
+        # The published WhatsApp version can advance before either fixture loads it.
+        if failed_builds and not sample.get("busy") and fixtures and all(
+                a.get("viewport") and a["viewport"] not in failed_builds and not a["issues"] for a in fixtures):
+            continue
+        if remember and exact and selection and not record.get("runtimeSelectionSha256"):
+            save(path, dict(record, runtimeSelectionSha256=selection))
+        return {"status": "held", "rejectedRevision": record["revision"], "webBuild": rejected,
+                "reason": "This runtime inventory failed live qualification with the same WABP and WhatsApp Web inputs.",
+                "qualificationFailure": record.get("qualificationFailure", {})}
+    return None
+
+
+def apply_runtime(repo, check_only=False, retry_held=False):
     base = upstream(repo)
     with checkout(repo, base) as work:
         starting = live_images()
         result = runtime_plan(work, starting)
+        if result["candidate"] and not retry_held:
+            held = held_runtime(repo, base, result, remember=not check_only)
+            if held:
+                return dict(result, **held)
         if check_only or not result["candidate"]:
             return result
         subprocess.run(["git", "add", "--", "Dockerfile", str(MANIFEST), *map(str, SOURCE_INPUTS)],
@@ -166,7 +221,8 @@ def apply_runtime(repo, check_only=False):
             images = publish()
         record = {"kind": "runtime-dependencies", "revision": rev, "base": base, "baseImages": bases,
                   "images": images, "package": "WABP runtime", "version": version,
-                  "runtimeManifestSha256": result["candidate"], "compatibilityCanary": True}
+                  "runtimeManifestSha256": result["candidate"], "runtimeSelectionSha256": result["selectionSha256"],
+                  "compatibilityCanary": True}
         subprocess.run(["git", "update-ref", PIN, rev], cwd=repo, check=True)
         save(PENDING, record)
     return dict(result, status=resume(repo, record), revision=rev)
@@ -177,6 +233,7 @@ def main():
     parser.add_argument("--repo", type=Path, default=Path.home() / "whatsapp-bot-platform")
     parser.add_argument("--check", action="store_true", help="only report upstream release availability")
     parser.add_argument("--runtime-only", action="store_true", help="select only the WABP build and runtime dependencies")
+    parser.add_argument("--retry-held-runtime", action="store_true", help="requalify a previously rejected inventory after an external repair")
     args = parser.parse_args()
     repo = args.repo.resolve()
     if args.check:
@@ -184,7 +241,7 @@ def main():
             with checkout(repo, upstream(repo)) as work:
                 for name in (*NPM, "whatsmeow"):
                     print(json.dumps(discover(work, name)), flush=True)
-        print(json.dumps(apply_runtime(repo, check_only=True)), flush=True)
+        print(json.dumps(apply_runtime(repo, check_only=True, retry_held=args.retry_held_runtime)), flush=True)
         return
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (STATE / "run.lock").open("a") as lock:
@@ -195,7 +252,7 @@ def main():
         outcomes = []
         for name in (("runtime",) if args.runtime_only else (*NPM, "whatsmeow", "runtime")):
             try:
-                outcome = apply_runtime(repo) if name == "runtime" else apply_candidate(repo, name, canary=True)
+                outcome = apply_runtime(repo, retry_held=args.retry_held_runtime) if name == "runtime" else apply_candidate(repo, name, canary=True)
             except Exception as exc:
                 outcome = {"name": name, "status": "error", "reason": str(exc)}
             outcomes.append(outcome)
@@ -209,7 +266,7 @@ def main():
         print(json.dumps(stack), flush=True)
         save(STATE / ("last-runtime-run.json" if args.runtime_only else "last-run.json"), {"checkedAt": datetime.now(timezone.utc).isoformat(),
                                       "providers": outcomes, "stack": stack})
-        if stack["status"] != "healthy" or any(r["status"] == "error" for r in outcomes):
+        if stack["status"] != "healthy" or any(r["status"] in ("error", "rolled-back") for r in outcomes):
             sys.exit(1)
 
 

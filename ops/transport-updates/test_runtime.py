@@ -7,13 +7,13 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from monitor_health import qualify_monitor
+from monitor_health import CandidateCompatibilityError, await_monitor, qualify_monitor
 from runtime_images import image_candidate
 from qualification import qualify_inventory
-from runtime import MANIFEST, SOURCE_INPUTS, refresh_transport_inventory
+from runtime import MANIFEST, SOURCE_INPUTS, refresh_transport_inventory, selection_sha256
 from runtime_libraries import eligible_go_update, library_plan
 from runtime_os import apply_os_plan, source_packages
-from run import apply_runtime
+from run import apply_runtime, held_runtime
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -109,7 +109,86 @@ class RuntimeReleases(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "language"):
             qualify_monitor(report, report, True)
         fixture["languages"] += ["pt_PT", "es_ES", "ar_AR"]
+        with self.assertRaisesRegex(RuntimeError, "private-probe"):
+            qualify_monitor(report, report, True)
+        fixture["probes"] = fixture["viewport"]
         qualify_monitor(report, report, True)
+
+    def test_selection_matches_on_snapshot_date_only(self):
+        plan = {"os": {"snapshot": "20261126", "packages": {"chromium": "156.0.0"}},
+                "images": {"node": {"reference": "exact-base"}}}
+        changes = {"libc6": "2.36"}
+        digest = selection_sha256(plan, changes)
+        plan["os"]["snapshot"] = "20261203"
+        self.assertEqual(digest, selection_sha256(plan, changes))
+        self.assertNotEqual(digest, selection_sha256(plan, {"libc6": "2.37"}))
+        plan["os"]["packages"]["chromium"] = "156.0.1"
+        self.assertNotEqual(digest, selection_sha256(plan, changes))
+
+    def test_rollback_hold_survives_revert_unrelated_code_and_a_later_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def git(*args):
+                return subprocess.check_output(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@invalid",
+                                               *args], cwd=root, text=True).strip()
+            git("init", "-q")
+            adapter = root / "src/platform/operatorConsole/whatsappWebCompact.ts"
+            adapter.parent.mkdir(parents=True)
+            adapter.write_text("original")
+            git("add", "src")
+            git("commit", "-qm", "base")
+            base = git("rev-parse", "HEAD")
+            adapter.write_text("rejected")
+            git("commit", "-qam", "candidate")
+            rejected = git("rev-parse", "HEAD")
+            git("revert", "--no-edit", rejected)
+            (root / "src/unrelated.ts").touch()
+            git("add", "src")
+            git("commit", "-qm", "unrelated app change")
+            path = root / ("rolled-back-" + rejected + ".json")
+            record = {"kind": "runtime-dependencies", "base": base, "revision": rejected,
+                      "runtimeManifestSha256": "signed", "rejectedWebBuild": "1.0"}
+            path.write_text(json.dumps(record))
+            result = {"candidate": "signed", "selectionSha256": "versions"}
+            monitor = {"build": "published-newer", "accounts": [{"fixture": True, "viewport": "1.0", "issues": []}]}
+            with patch("run.STATE", root), patch("run.read_monitor", return_value=monitor):
+                self.assertEqual(held_runtime(root, "HEAD", result)["status"], "held")
+                self.assertEqual(json.loads(path.read_bytes()), record)
+                held_runtime(root, "HEAD", result, remember=True)
+                later = dict(result, candidate="new-snapshot")
+                self.assertEqual(held_runtime(root, "HEAD", later)["rejectedRevision"], rejected)
+                self.assertIsNone(held_runtime(root, "HEAD", dict(later, selectionSha256="fixed-library")))
+                monitor["accounts"][0]["viewport"] = "2.0"
+                self.assertIsNone(held_runtime(root, "HEAD", later))
+                monitor["accounts"][0]["viewport"] = "1.0"
+                adapter.write_text("fixed")
+                git("commit", "-qam", "adapter repair")
+                self.assertIsNone(held_runtime(root, "HEAD", later))
+
+    def test_explicit_retry_still_requires_qualification(self):
+        from contextlib import nullcontext
+        result = {"candidate": "digest", "selectionSha256": "selection", "status": "available"}
+        with patch("run.upstream", return_value="base"), patch("run.live_images", return_value={}), \
+                patch("run.checkout", return_value=nullcontext(ROOT)), patch("run.runtime_plan", return_value=result), \
+                patch("run.held_runtime", return_value={"status": "held"}), patch("run.subprocess.run"), \
+                patch("run.command", return_value="revision"), patch("run.qualification", side_effect=ValueError("fixture")), \
+                patch("run.resume") as release:
+            self.assertEqual(apply_runtime(ROOT)["status"], "held")
+            with self.assertRaisesRegex(ValueError, "fixture"):
+                apply_runtime(ROOT, retry_held=True)
+            release.assert_not_called()
+
+    def test_rollback_evidence_keeps_stage_and_omits_fixture_identifiers(self):
+        fixture = {"id": "private-id", "fixture": True, "viewport": "1.0", "languages": ["en_GB"],
+                   "stage": "pt_PT · attachment preview", "issues": ["viewport", "probeSession"]}
+        report = {"image": "candidate", "at": 20, "offlineAt": 20, "build": "1.0", "tested": ["1.0"],
+                  "issues": [], "accounts": [fixture]}
+        with patch("monitor_health.compatibility_snapshot", return_value=report), self.assertRaises(CandidateCompatibilityError) as caught:
+            await_monitor(report, "candidate", 10, True)
+        evidence = caught.exception.evidence
+        self.assertEqual(evidence["fixtures"][0]["stage"], fixture["stage"])
+        self.assertEqual(evidence["fixtures"][0]["issues"], fixture["issues"])
+        self.assertNotIn("private-id", json.dumps(evidence))
 
     def test_production_bundle_accepts_only_the_monitor_fixtures(self):
         with tempfile.TemporaryDirectory() as tmp:
