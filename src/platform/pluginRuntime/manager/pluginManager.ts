@@ -3119,7 +3119,8 @@ function packageManifestFromRuntime(manifest: PluginManifest): PluginPackageMani
   const identity = validatePluginIdentity(manifest.pluginId, manifest);
   // An empty declaration needs no new persisted fields. Older runtimes must
   // still be able to read bundled installations after an image rollback.
-  const subscriptions = manifest.memberSubscriptions?.length ? manifest.memberSubscriptions : undefined;
+  const subscriptions = manifest.operationCatalogVersion === 1 ? manifest.memberSubscriptions ?? []
+    : manifest.memberSubscriptions?.length ? manifest.memberSubscriptions : undefined;
   return pluginPackageManifestSchema.parse({
     schemaVersion: subscriptions ? PLUGIN_PACKAGE_SCHEMA_VERSION : 2,
     pluginId: manifest.pluginId,
