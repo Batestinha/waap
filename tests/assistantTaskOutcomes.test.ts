@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MemoryWorkflowRunStore } from '../src/platform/workflows/memoryStore';
 import { parseAssistantConfig } from '../src/platform/nlAssistant/config';
-import { StaticAssistantToolRegistry, type AssistantToolContext } from '../src/platform/nlAssistant/tools';
-import type { AssistantModelTurn } from '../src/platform/nlAssistant/assistant';
+import { ASSISTANT_RESPONSE_DISPATCHED_FIELD, StaticAssistantToolRegistry, type AssistantToolContext } from '../src/platform/nlAssistant/tools';
+import type { AssistantModelTurn, AssistantRunInput } from '../src/platform/nlAssistant/assistant';
 import {
-  assistantTaskCheckDelayMs, isOpenAssistantTask, pendingCheckDelayMs, runConfirmedAssistant, taskContinuation
+  assistantTaskCheckDelayMs, isOpenAssistantTask, pendingCheckDelayMs, privateFollowUpTask, runConfirmedAssistant, taskContinuation
 } from '../src/plugins/official/nl-assistant/taskWorkflow';
+import type { FlowEngine } from '../src/adminBot/flows/flowEngine';
 import type { WorkflowActionResult, WorkflowNode } from '../src/platform/workflows/contracts';
 import type { WorkflowRunRecord } from '../src/platform/workflows/store';
 import { testMessageActor } from './identityAddressTestDouble';
@@ -30,7 +31,7 @@ function fixture(options: { chatId?: string; deliver?: boolean } = {}) {
     workflowRuns: store, workflowRuntimeBindingId: 'runtime', enqueueWorkflowRun,
     promptChoice: vi.fn(async () => ({ flowPromptId: 'approval', messageIds: ['approval-message'] })),
     withAssistantWorkflow: async (_owner: unknown, run: () => Promise<unknown>) => run(),
-    inspectAssistantWorkflow: vi.fn(async () => ({ inputs: [], sessions: [], pendingHandlers: 0 })),
+    inspectAssistantWorkflow: vi.fn<FlowEngine['inspectAssistantWorkflow']>().mockResolvedValue({ inputs: [], sessions: [], pendingHandlers: 0 }),
     answerAssistantWorkflow: vi.fn(),
     workflowActions: { prepare, execute, inspect }
   };
@@ -44,12 +45,12 @@ function fixture(options: { chatId?: string; deliver?: boolean } = {}) {
   } as unknown as AssistantToolContext;
   const registry = new StaticAssistantToolRegistry([]);
   const deliverOutcome = vi.fn(async (_text: string, _key: string) => 'outcome-message');
-  const pass = (run?: WorkflowRunRecord, turns: AssistantModelTurn[] = []) => runConfirmedAssistant({
+  const pass = (run?: WorkflowRunRecord, turns: AssistantModelTurn[] = [], overrides: Partial<Parameters<typeof runConfirmedAssistant>[0]> = {}) => runConfirmedAssistant({
     question: context.message.body, context: context.context, config: context.assistantConfig,
     toolContext: context, registry, run, tools: [],
     model: { decide: vi.fn(async () => turns.shift() ?? { kind: 'final', text: 'Done.' }) },
     executeTool: vi.fn(), executeApproved: vi.fn(),
-    ...(options.deliver === false ? {} : { deliverOutcome })
+    ...(options.deliver === false ? {} : { deliverOutcome }), ...overrides
   });
   const approved = async () => {
     await pass(undefined, [call('assistant.task.propose', {
@@ -60,7 +61,7 @@ function fixture(options: { chatId?: string; deliver?: boolean } = {}) {
     return (await store.get(proposed.id))!;
   };
   const current = async (run: WorkflowRunRecord) => (await store.get(run.id))!;
-  return { store, context, registry, execute, inspect, enqueueWorkflowRun, deliverOutcome, pass, approved, current };
+  return { store, context, registry, engine, execute, inspect, enqueueWorkflowRun, deliverOutcome, pass, approved, current };
 }
 
 describe('assistant task outcomes after a crash', () => {
@@ -123,6 +124,117 @@ describe('assistant task outcomes after a crash', () => {
 });
 
 describe('assistant task outcomes', () => {
+  it('finishes when an unconfirmed read-only command has already sent its response', async () => {
+    const f = fixture({ chatId: 'requester@lid' });
+    const tool = createCoreAssistantTools().find(tool => tool.descriptor.name === 'command.execute')!;
+    f.registry.add(tool);
+    f.context.preflightCommand = vi.fn(async () => ({
+      status: 'allowed' as const, binding: 'forecast', requiresConfirmation: false
+    }));
+    const decide = vi.fn(async () => call('command.execute', { body: '/weather Setúbal' }));
+    const executeTool = vi.fn<AssistantRunInput['executeTool']>(async (command) => ({
+      id: command.id, name: command.name, status: 'ok', content: { [ASSISTANT_RESPONSE_DISPATCHED_FIELD]: true }
+    }));
+    expect(await f.pass(undefined, [], { model: { decide }, executeTool })).toMatchObject({
+      kind: 'tool_response_dispatched', text: ''
+    });
+    expect(decide).toHaveBeenCalledOnce();
+    expect(executeTool).toHaveBeenCalledOnce();
+  });
+
+  it('resumes an approved archive command from a plain private reply and confirms the additional choices', async () => {
+    const f = fixture({ chatId: 'requester@lid' });
+    const request = { ...f.context.message, body: 'Envia-me o histórico do grupo.' };
+    f.context.message = request;
+    const body = '/chatarchive --get --Principal--';
+    f.registry.add(createCoreAssistantTools().find(tool => tool.descriptor.name === 'command.execute')!);
+    f.context.preflightCommand = vi.fn(async () => ({
+      status: 'allowed' as const, binding: 'archive-command-binding', requiresConfirmation: true
+    }));
+    const step = { id: 'archive', tool: 'command.execute', input: { body }, inputs: [] };
+    await f.pass(undefined, [call('assistant.task.propose', { summary: 'Obter o histórico.', steps: [step] })]);
+    const original = (await f.store.list())[0]!;
+    const digest = original.state.proposalDigest!;
+    expect(await f.store.approve(original.id, 'requester', digest, 'confirm')).toBe(true);
+
+    const format = {
+      id: 'archive-format', type: 'prompt' as const, kind: 'choice' as const, purpose: 'flow.core.chatarchive.v2.format',
+      stepId: 'format', options: [{ id: 'html', label: 'Página HTML' }, { id: 'web', label: 'Abrir no site' }],
+      minSelections: 1, maxSelections: 2, revision: 'format-open'
+    };
+    const delivery = {
+      ...format, id: 'archive-delivery', purpose: 'flow.core.chatarchive.v2.delivery-confirm', stepId: 'delivery-confirm',
+      options: [{ id: 'confirm', label: 'Sim, enviar' }], maxSelections: 1, revision: 'delivery-open'
+    };
+    f.engine.inspectAssistantWorkflow.mockResolvedValue({ inputs: [format], sessions: [], pendingHandlers: 0 });
+    const executeApproved = vi.fn<Parameters<typeof runConfirmedAssistant>[0]['executeApproved']>(async (command, context) => {
+      expect(context.message.id).toBe(request.id);
+      expect(context.approvedCommandBinding).toBe('archive-command-binding');
+      return { id: command.id, name: command.name, status: 'ok', content: { outcome: 'executed' } };
+    });
+    expect(await f.pass(await f.current(original), [
+      call('command.execute', { body }), { kind: 'clarify', question: 'Em que formato queres o histórico?' }
+    ], { executeApproved })).toMatchObject({ kind: 'clarify' });
+    const waiting = await f.current(original);
+    expect(waiting).toMatchObject({ status: 'awaiting_input', state: { approvedDigest: digest } });
+    const staleModel = { decide: vi.fn() };
+    await f.pass(waiting, [], { workerPass: true, model: staleModel });
+    expect(staleModel.decide).not.toHaveBeenCalled();
+
+    f.context.message = { ...request, id: 'plain-reply', body: 'ligação e html' };
+    const matched = privateFollowUpTask(await f.store.list({ actorIdentityId: 'requester', chatId: request.chatId }));
+    expect(matched?.id).toBe(original.id);
+    expect(await f.pass(matched, [], { deferPreparation: true })).toMatchObject({ kind: 'continuing' });
+    const queued = await f.current(original);
+    expect(queued).toMatchObject({ status: 'ready', state: { approvedDigest: digest } });
+    expect(taskContinuation(queued).userInputs).toEqual([{ messageId: 'plain-reply', text: 'ligação e html' }]);
+    expect(f.enqueueWorkflowRun).toHaveBeenLastCalledWith(original.id, 0);
+
+    f.context.message = request;
+    const amended = { ...step, inputs: [
+      { field: 'format', label: 'Formato', values: ['Página HTML', 'Abrir no site'] },
+      { field: 'delivery-confirm', label: 'Envio', values: ['Sim, enviar'] }
+    ] };
+    const unsafeAmendment = { ...amended, input: { body: '/chatarchive --get --Outro--' } };
+    expect(await f.pass(queued, [
+      call('assistant.task.propose', { summary: 'Enviar outro grupo.', steps: [unsafeAmendment] })
+    ], { workerPass: true })).toMatchObject({
+      kind: 'continuing', history: expect.arrayContaining([expect.objectContaining({
+        results: [expect.objectContaining({ status: 'error', content: { error: expect.stringContaining('Keep already-started commands unchanged') } })]
+      })])
+    });
+    const revise = vi.fn<NonNullable<AssistantRunInput['model']>['decide']>(async () =>
+      call('assistant.task.propose', { summary: 'Enviar HTML e ligação.', steps: [amended] }));
+    expect(await f.pass(await f.current(original), [], { workerPass: true, model: { decide: revise } })).toMatchObject({ kind: 'pending_approval' });
+    expect(revise).toHaveBeenCalledWith(expect.objectContaining({ question: expect.stringContaining('ligação e html') }));
+    const revised = await f.current(original);
+    expect(revised.status).toBe('awaiting_approval');
+    expect(revised.state.approvedDigest).toBeUndefined();
+    expect(revised.state.proposalDigest).not.toBe(digest);
+    expect(f.engine.answerAssistantWorkflow).not.toHaveBeenCalled();
+    expect(await f.store.approve(original.id, 'requester', digest, 'confirm')).toBe(false);
+    expect(await f.store.approve(original.id, 'requester', revised.state.proposalDigest!, 'confirm')).toBe(true);
+    f.engine.answerAssistantWorkflow.mockImplementation(async (answer: { id: string }) => {
+      f.engine.inspectAssistantWorkflow.mockResolvedValue({
+        inputs: answer.id === format.id ? [delivery] : [], sessions: [], pendingHandlers: 0
+      });
+      return { accepted: true };
+    });
+    expect(await f.pass(await f.current(original), [
+      call('command.execute', { body }),
+      call('assistant.flow.answer', { step: 'archive', id: format.id, type: format.type, revision: format.revision,
+        approvedField: 'format', optionIds: ['web', 'html'] }),
+      call('assistant.flow.answer', { step: 'archive', id: delivery.id, type: delivery.type, revision: delivery.revision,
+        approvedField: 'delivery-confirm', optionIds: ['confirm'] }),
+      { kind: 'final', text: 'Enviei o histórico.' }
+    ], { executeApproved })).toMatchObject({ kind: 'final' });
+    expect(f.engine.answerAssistantWorkflow).toHaveBeenCalledTimes(2);
+    expect(f.engine.answerAssistantWorkflow).toHaveBeenNthCalledWith(1, expect.objectContaining({ optionIds: ['web', 'html'] }));
+    expect(f.engine.answerAssistantWorkflow).toHaveBeenNthCalledWith(2, expect.objectContaining({ optionIds: ['confirm'] }));
+    expect(executeApproved).toHaveBeenCalledOnce();
+    expect((await f.current(original)).status).toBe('completed');
+  });
+
   it('binds an ordinary command to the confirmed proposal and never reports a subsequent denial as completion', async () => {
     const f = fixture();
     const body = '/club rename New name';

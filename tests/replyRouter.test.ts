@@ -25,6 +25,7 @@ describe('routeReplyOrCommand flow prompt replies', () => {
       chatId: 'owner@c.us',
       voterWid: 'owner@c.us',
       body: '1',
+      incoming: expect.objectContaining({ id: 'message-1', context: 'private' }),
       fromMe: false,
       transport
     });
@@ -58,6 +59,7 @@ describe('routeReplyOrCommand flow prompt replies', () => {
       quotedMessageId: 'question-message',
       voterWid: 'owner@c.us',
       body: '1',
+      incoming: expect.objectContaining({ replyTo: { messageId: 'question-message' } }),
       fromMe: false,
       transport
     });
@@ -105,6 +107,7 @@ describe('routeReplyOrCommand flow prompt replies', () => {
       quotedMessageId: 'entries-message',
       voterWid: 'owner@c.us',
       body: '1',
+      incoming: expect.objectContaining({ replyTo: { messageId: 'entries-message' } }),
       fromMe: false,
       transport
     });

@@ -1977,7 +1977,7 @@ describe('official.nl-assistant', () => {
 
     const result = await harness.ask('lock the group');
 
-    expect(result.text).toContain('command.execute: ok');
+    expect(result.text).toContain('command.execute: denied');
     expect(result.text).toContain('command is not registered in the runtime command inventory');
     expect(result.pluginActions).toContainEqual(expect.objectContaining({
       type: 'audit.record',

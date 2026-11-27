@@ -752,8 +752,8 @@ async function askAssistantWithSignal(
     } else toolPluginActions.push(...executed.pluginActions);
     return executed.result;
   };
-  const deferPreparation = (!existingTask || (!existingTask.state.approvedDigest
-    && ['preparing', 'awaiting_input', 'awaiting_approval'].includes(existingTask.status)))
+  const deferPreparation = (!existingTask || existingTask.status === 'awaiting_input'
+    || (!existingTask.state.approvedDigest && ['preparing', 'awaiting_approval'].includes(existingTask.status)))
     && Boolean(input.runtime.flowEngine?.assistantContinuationQueue);
   let stopAcknowledgement: (() => Promise<void>) | undefined;
   const result = await runConfirmedAssistant({

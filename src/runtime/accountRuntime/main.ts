@@ -234,6 +234,7 @@ import { askAssistant, askAssistantHelp } from '../../plugins/official/nl-assist
 import { createAssistantFlowChoiceHelp } from '../../plugins/official/nl-assistant/flowHelp';
 import { cancelPendingAssistantToolApprovals } from '../../plugins/official/nl-assistant/execution';
 import { explainManagedAssistantAccess } from '../../plugins/official/nl-assistant/accessPolicy';
+import { privateFollowUpTask } from '../../plugins/official/nl-assistant/taskWorkflow';
 import { selectPrivateAssistantManagedTarget } from './privateAssistantTargetSelection';
 import { PrivateAssistantScopeFlow } from './privateAssistantScopeFlow';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult, PluginCommandPreflight } from '../../platform/pluginRuntime/runtime/pluginCommandExecution';
@@ -2230,7 +2231,7 @@ async function main(): Promise<void> {
       ? selectedTarget
         ? { kind: 'target' as const, target: selectedTarget, question: input.text }
         : { kind: false as const }
-      : quotedTarget ?? await resolvePrivateAssistantTarget(input.actor, input.text);
+      : quotedTarget ?? await resolvePrivateAssistantTarget(input.actor, input.text, input.message);
     if (!target.kind) {
       return false;
     }
@@ -2416,7 +2417,8 @@ async function main(): Promise<void> {
 
   const resolvePrivateAssistantTarget = async (
     actor: MessageActor,
-    text: string
+    text: string,
+    message: NormalizedMessage
   ): Promise<PrivateAssistantTargetResolution> => {
     const actorAddress = requireStableIdentityAddress(actor);
     const botAdmin = await identityAccess.hasPlaneForIdentity({
@@ -2424,10 +2426,14 @@ async function main(): Promise<void> {
       plane: 'bot_admin'
     });
     const targets = await resolveManagedPrivateAssistantTargets(actor);
+    const continuation = !message.replyTo
+      ? privateFollowUpTask(await flowEngine.workflowRuns.list({ actorIdentityId: actorAddress.identityId, chatId: message.chatId }))
+      : undefined;
     let selection = selectPrivateAssistantManagedTarget({
       targets,
       text,
-      preferPlatformDefault: botAdmin
+      preferPlatformDefault: botAdmin,
+      continuationScopeId: continuation?.state.principal.scopeId
     });
     if (selection.kind === 'platform-default') {
       const platformTarget = await resolvePlatformAssistantTarget();
