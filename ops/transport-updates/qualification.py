@@ -168,6 +168,24 @@ def isolated_npm_change(root, base, package):
     return old == new
 
 
+RUNTIME_MANIFEST = Path("ops/dependencies/runtime-release.json")
+
+
+def qualify_inventory(source, docker, *, check_sdk=False):
+    manifest = source / RUNTIME_MANIFEST
+    if not manifest.is_file():
+        return docker + QUALIFY
+    sha = hashlib.sha256(manifest.read_bytes()).hexdigest()
+    docker += f"RUN --network=none node ops/dependencies/runtime-verify.cjs --qualify {sha} > /tmp/runtime-inventory.json\n"
+    checks = QUALIFY
+    if check_sdk:
+        checks = checks.replace("FROM updated AS verified", "FROM updated AS verified\n"
+                    "RUN npm ci --ignore-scripts --prefix packages/plugin-sdk\n"
+                    "RUN --network=none NODE_OPTIONS=--max-old-space-size=1792 npm run operator-console:typecheck")
+    return (docker + checks + "COPY --from=verified /tmp/runtime-inventory.json /usr/local/share/wabp-runtime-inventory.json\n"
+            + f"RUN --network=none node ops/dependencies/runtime-verify.cjs --live {sha}\n")
+
+
 def small_context(source, ctx, name, base, bases):
     package = NPM[name]
     info = read_json(source / "package-lock.json")["packages"]["node_modules/" + package]
@@ -192,7 +210,7 @@ def small_context(source, ctx, name, base, bases):
     for role, ref in bases.items():
         (ctx / ("base-" + role)).write_text(ref)
     (ctx / "previous-lock.json").write_bytes(base_lock)
-    return rf"""ARG BASE_IMAGE
+    docker = rf"""ARG BASE_IMAGE
 FROM $BASE_IMAGE AS updated
 USER root
 WORKDIR /app
@@ -209,7 +227,8 @@ COPY --chown=62003:62003 ops/dependencies/ /app/ops/dependencies/
 COPY --chown=62003:62003 scripts/update-dependencies.mjs /app/scripts/
 RUN --network=none ./node_modules/.bin/patch-package --error-on-fail --patch-dir transport-selected-patches && rm -rf /app/transport-selected-patches
 USER 62003:62003
-""" + QUALIFY
+"""
+    return qualify_inventory(source, docker)
 
 
 NATIVE_EVIDENCE_COPY = "COPY ops/vendor/whatsmeow/ /app/ops/vendor/whatsmeow/"
@@ -225,7 +244,7 @@ def native_stages(docker):
 
 def isolated_native_change(source, base):
     paths = command(["git", "diff", "--name-only", base, "HEAD"], cwd=source).splitlines()
-    if any(p != "Dockerfile" and not p.startswith((str(NATIVE) + "/", "ops/vendor/whatsmeow/", "ops/transport-updates/"))
+    if any(p not in ("Dockerfile", str(RUNTIME_MANIFEST)) and not p.startswith((str(NATIVE) + "/", "ops/vendor/whatsmeow/", "ops/transport-updates/"))
            for p in paths):
         return False
     if any(p.startswith(str(NATIVE) + "/") and p.endswith((".ts", ".tsx", ".js", ".mjs", ".cjs")) for p in paths):
@@ -263,7 +282,8 @@ def full_context(source, ctx, name, native_bases=None):
     runtime_update = name == "runtime-dependencies"
     if name == "whatsmeow" or runtime_update:
         docker += DB_FIXTURE.format(builder="whatsmeow-daemon", prefix="", postgres=postgres_ref(ctx))
-    if runtime_update:
+    has_inventory = (source / RUNTIME_MANIFEST).is_file()
+    if has_inventory:
         docker += r"""
 FROM whatsmeow-daemon AS runtime-proof
 RUN --network=none go mod verify && cd /out && go env GOVERSION > go-runtime-proof \
@@ -283,22 +303,20 @@ RUN --network=none go mod verify && cd /out && go env GOVERSION > go-runtime-pro
         docker += "COPY --from=migration-fixture /var/lib/postgresql/migration-qualified /usr/local/share/wabp-migration-qualified\n"
         digest = hashlib.sha256((source / PROVENANCE).read_bytes()).hexdigest()
         docker += f"RUN --network=none echo '{digest}  /app/{PROVENANCE}' | sha256sum -c -\n"
+    if has_inventory:
+        docker += "COPY --from=runtime-proof /out/go-runtime-proof /usr/local/share/wabp-runtime-go\n"
+        if native_bases:
+            docker += "COPY --chown=62003:62003 ops/dependencies/ /app/ops/dependencies/\n"
+    docker = qualify_inventory(source, docker, check_sdk=runtime_update)
     if runtime_update:
-        sha = hashlib.sha256((source / "ops/dependencies/runtime-release.json").read_bytes()).hexdigest()
-        docker += ("COPY --from=runtime-proof /out/go-runtime-proof /usr/local/share/wabp-runtime-go\n"
-                   f"RUN --network=none node ops/dependencies/runtime-verify.cjs --qualify {sha} > /tmp/runtime-inventory.json\n")
-        docker += QUALIFY.replace("FROM updated AS verified", "FROM updated AS verified\n"
-                   "RUN npm ci --ignore-scripts --prefix packages/plugin-sdk\n"
-                   "RUN --network=none NODE_OPTIONS=--max-old-space-size=1792 npm run operator-console:typecheck")
-        docker += ("COPY --from=verified /tmp/runtime-inventory.json /usr/local/share/wabp-runtime-inventory.json\n"
-                   f"RUN --network=none node ops/dependencies/runtime-verify.cjs --live {sha}\n")
+        sha = hashlib.sha256((source / RUNTIME_MANIFEST).read_bytes()).hexdigest()
         # Identifiable BuildKit records let operators retire this inventory's private
         # cache by exact ID while shared content keeps its normal cache keys.
         stages = re.findall(r"(?m)^FROM \S+ AS ([a-z][a-z0-9-]*)$", docker)
         aliases = {s: f"wabp-{sha[:12]}-{s}" for s in stages}
         return re.sub(r"(?m)(^FROM | AS |--from=)(" + "|".join(sorted(stages, key=len, reverse=True)) +
                       r")(?=\s|$)", lambda m: m[1] + aliases[m[2]], docker)
-    return docker + QUALIFY
+    return docker
 
 
 @contextmanager
@@ -347,7 +365,7 @@ def qualification(source, base, name, proofs=()):
                         return
                     print("Build admission deferred. Rechecking host conditions in 60 seconds.", flush=True)
                     time.sleep(60)
-            roles = ["application", "console"] if name == "runtime-dependencies" or ((small or native) and bases["application"] != bases["console"]) else ["application"]
+            roles = ["application", "console"] if (source / RUNTIME_MANIFEST).is_file() or ((small or native) and bases["application"] != bases["console"]) else ["application"]
             for role in roles:
                 build("check", role)
             def publish():

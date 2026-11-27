@@ -16,6 +16,28 @@ SOURCE_INPUTS = (Path("package.json"), Path("package-lock.json"), Path("packages
                  Path("packages/plugin-sdk/package-lock.json"), NATIVE / "go.mod", NATIVE / "go.sum")
 
 
+def source_inventory(work):
+    lock = read_json(work / "package-lock.json")["packages"]
+    direct = {**lock[""].get("dependencies", {}), **lock[""].get("devDependencies", {})}
+    return {"npm": {name: lock["node_modules/"+name]["version"] for name, spec in sorted(direct.items())
+                    if not spec.startswith(("file:", "workspace:"))},
+            "sourceHashes": {str(p): source_hash(work / p) for p in SOURCE_INPUTS}}
+
+
+def refresh_transport_inventory(work):
+    path = work / MANIFEST
+    if not path.is_file():
+        return None
+    # A provider update changes its lock and native bytes while preserving the
+    # qualified Node, OS, Go and browser inputs.
+    spec = read_json(path)
+    spec.update(source_inventory(work))
+    document = json.dumps(spec, indent=2, sort_keys=True) + "\n"
+    if path.read_text() != document:
+        path.write_text(document)
+    return hashlib.sha256(document.encode()).hexdigest()
+
+
 def plan(work, bases):
     docker = work / "Dockerfile"
     original = docker.read_text()
@@ -58,16 +80,12 @@ def plan(work, bases):
     allowed = {"Dockerfile", *map(str, SOURCE_INPUTS)}
     if not set(modified) <= allowed:
         raise ValueError("runtime resolver changed an unexpected source path")
-    npm = read_json(work / "package-lock.json")
-    direct = {**npm["packages"][""].get("dependencies", {}), **npm["packages"][""].get("devDependencies", {})}
     expected = {
         "schemaVersion": 1,
         "images": {name: {"reference": "docker.io/library/" + CHANNELS[name][0] + "@" + (item["candidate"] or item["current"]),
                           "version": item["version"], "architectures": item["architectures"]} for name, item in image_inputs.items()},
         "os": os_inputs,
-        "npm": {name: npm["packages"]["node_modules/"+name]["version"] for name, spec in sorted(direct.items())
-                if not spec.startswith(("file:", "workspace:"))},
-        "sourceHashes": {str(p): source_hash(work / p) for p in SOURCE_INPUTS}
+        **source_inventory(work)
     }
     summary = {"name": "WABP runtime", "changes": changes, "held": held,
                "images": {name: {"current": v["current"], "candidate": v["candidate"], "version": v["version"]}

@@ -7,7 +7,9 @@ from unittest.mock import patch
 
 from monitor_health import qualify_monitor
 from runtime_images import image_candidate
-from runtime_libraries import library_plan
+from qualification import qualify_inventory
+from runtime import MANIFEST, SOURCE_INPUTS, refresh_transport_inventory
+from runtime_libraries import eligible_go_update, library_plan
 from runtime_os import apply_os_plan, source_packages
 from run import apply_runtime
 
@@ -57,6 +59,36 @@ class RuntimeReleases(unittest.TestCase):
                 library_plan(work, "npm")
             for p in work.iterdir():
                 self.assertEqual(p.read_text(), "original")
+
+    def test_transport_release_rebinds_inventory_and_measures_the_overlay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            for relative in SOURCE_INPUTS:
+                p = work / relative
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text("{}")
+            lock = {"packages": {"": {"dependencies": {"whatsapp-web.js": "1.35.0"}},
+                                 "node_modules/whatsapp-web.js": {"version": "1.35.0"}}}
+            (work / "package-lock.json").write_text(json.dumps(lock))
+            self.assertIsNone(refresh_transport_inventory(work))
+            manifest = work / MANIFEST
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text('{"os":{"snapshot":"immutable"}}')
+            sha = refresh_transport_inventory(work)
+            self.assertEqual(sha, refresh_transport_inventory(work))
+            spec = json.loads(manifest.read_bytes())
+            self.assertEqual(spec["npm"], {"whatsapp-web.js": "1.35.0"})
+            self.assertEqual(spec["os"], {"snapshot": "immutable"})
+            docker = qualify_inventory(work, "FROM baseline AS updated\n")
+            self.assertIn("--qualify " + sha, docker)
+            self.assertIn("--live " + sha, docker)
+
+    def test_module_with_only_pseudo_versions_can_move_forward(self):
+        old = "v0.0.0-20261010110000-111111111111"
+        new = "v0.0.0-20261110110000-222222222222"
+        self.assertTrue(eligible_go_update(old, new))
+        self.assertFalse(eligible_go_update(new, old))
+        self.assertFalse(eligible_go_update("v1.1.0", "v1.2.0-rc1"))
 
     def test_discovery_never_commits_or_promotes(self):
         from contextlib import nullcontext

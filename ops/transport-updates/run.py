@@ -16,7 +16,7 @@ from candidate import PatchConflict, prepare
 from promotion import activate, promote
 from qualification import command, live_images, qualification, remote
 from releases import discover, NPM
-from runtime import plan as runtime_plan, MANIFEST, SOURCE_INPUTS
+from runtime import plan as runtime_plan, refresh_transport_inventory, MANIFEST, SOURCE_INPUTS
 
 REPO = "Batestinha/wabp"
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "wabp-transport-updates"
@@ -126,6 +126,7 @@ def apply_candidate(repo, name, canary=False, still_needed=None):
             proofs = prepare(work, name, result)
         except PatchConflict as exc:
             return dict(result, status="held", reason=str(exc))
+        inventory = refresh_transport_inventory(work)
         subprocess.run(["git", "add", "-A"], cwd=work, check=True)
         subprocess.run(["git", "commit", "-m", f"Update {name} to upstream {result['candidate']}"], cwd=work, check=True)
         rev = command(["git", "rev-parse", "HEAD"], cwd=work)
@@ -138,7 +139,9 @@ def apply_candidate(repo, name, canary=False, still_needed=None):
         record = {"revision": rev, "base": base, "baseImages": bases, "images": images,
                   "package": NPM.get(name, name), "version": result["candidate"],
                   "pristineUpstreamChecks": sorted(proofs)}
-        if canary:
+        if inventory:
+            record["runtimeManifestSha256"] = inventory
+        if canary or inventory:
             record["compatibilityCanary"] = True
         subprocess.run(["git", "update-ref", PIN, rev], cwd=repo, check=True)
         save(PENDING, record)
@@ -204,7 +207,7 @@ def main():
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             stack = {"status": "error", "reason": f"production release or provider verification failed ({type(exc).__name__})"}
         print(json.dumps(stack), flush=True)
-        save(STATE / "last-run.json", {"checkedAt": datetime.now(timezone.utc).isoformat(),
+        save(STATE / ("last-runtime-run.json" if args.runtime_only else "last-run.json"), {"checkedAt": datetime.now(timezone.utc).isoformat(),
                                       "providers": outcomes, "stack": stack})
         if stack["status"] != "healthy" or any(r["status"] == "error" for r in outcomes):
             sys.exit(1)

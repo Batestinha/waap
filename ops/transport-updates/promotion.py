@@ -91,7 +91,8 @@ with tempfile.TemporaryDirectory(prefix="wabp-release-code-",dir="/run/topomare"
     subprocess.run([sys.executable,str(Path(tmp)/"activate-host.py"),*sys.argv[1:]],check=True)
 """
     payload = {name:(HERE / name).read_text() for name in ("coordinated.py","monitor_health.py","activate-host.py")}
-    seconds = "10800" if request.get("kind") == "web-compatibility" or request.get("compatibilityCanary") else "900"
+    # A staged runtime inventory also requires the live canary for older callers.
+    seconds = "900" if auditing or "--preflight" in options else "10800"
     args = shlex.join(["sudo","-n","env","PYTHONDONTWRITEBYTECODE=1","timeout",seconds,"python3","-c",bootstrap,
                        json.dumps(request),*options])
     result = subprocess.run(["ssh", "-o", "BatchMode=yes", HOST, args], input=json.dumps(payload), text=True,
