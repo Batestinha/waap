@@ -134,16 +134,23 @@ def run(config):
     loop = GLib.MainLoop()
     sent = False
 
-    def gathered(*args):
+    def gathered(require_relay=False, deadline=False):
         nonlocal sent
-        stage("gather-" + rtc.get_property("ice-gathering-state").value_nick)
+        gathering = rtc.get_property("ice-gathering-state")
+        complete = gathering == GstWebRTC.WebRTCICEGatheringState.COMPLETE
+        stage("gather-" + gathering.value_nick)
         description = rtc.get_property("local-description")
-        if sent or not description or rtc.get_property("ice-gathering-state") != GstWebRTC.WebRTCICEGatheringState.COMPLETE:
+        if sent or not description or not (complete or require_relay or deadline):
             return
         answer = description.sdp.as_text()
-        if not re.search(r"^a=candidate:", answer, re.M):
-            loop.quit()
+        relay = config["relayOnly"] or (require_relay and not complete)
+        pattern = r"^a=candidate:[^\r\n]+ typ relay\b" if relay else r"^a=candidate:"
+        if not re.search(pattern, answer, re.M | re.I):
+            if complete or deadline:
+                loop.quit()
             return
+        if not re.search(r"^a=end-of-candidates\r?$", answer, re.M):
+            answer = answer.rstrip("\r\n") + "\r\na=end-of-candidates\r\n"
         sent = True
         print(json.dumps({"answer": answer}), flush=True)
 
@@ -172,6 +179,9 @@ def run(config):
         answer = answer_reply.get_value("answer")
         promise_call(rtc, "set-local-description", answer)
         GLib.idle_add(gathered)
+        # Keep a stalled alternate address from stranding an allocated relay.
+        GLib.timeout_add(3000, gathered, True)
+        GLib.timeout_add(12000, gathered, False, True)
         stage("main-loop")
         loop.run()
     finally:

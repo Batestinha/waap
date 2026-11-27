@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Alert, Button, Popover, Space } from 'antd';
 import { AudioLines } from 'lucide-react';
 import { viewerApi } from './viewerConnection';
+import { gatherViewerOffer } from './viewerIce';
 
 type Kind = 'sound' | 'microphone' | 'camera' | 'share' | 'display';
 const labels: Record<Kind, string> = { sound: 'Sound', microphone: 'Microphone', camera: 'Camera', share: 'Share screen', display: 'WebRTC video' };
@@ -10,23 +11,6 @@ const route = '/api/v1/whatsapp-web/media/sessions';
 type Channel = { kind: Kind; lifetime: AbortController; source?: MediaStream; pc?: RTCPeerConnection;
   id?: string; renewal?: number; watch?: number; deadline?: number; active?: boolean; frameAt?: number };
 type Session = { id: string; iceServers: RTCIceServer[]; renewIceAfterMs: number; relayOnly: boolean };
-
-function waitForIce(pc: RTCPeerConnection, signal: AbortSignal) {
-  if (pc.iceGatheringState === 'complete') return Promise.resolve();
-  return new Promise<void>((resolve, reject) => {
-    const cleanup = () => {
-      clearTimeout(timer);
-      signal.removeEventListener('abort', abort);
-      pc.removeEventListener('icegatheringstatechange', change);
-    };
-    const abort = () => { cleanup(); reject(new Error('Media negotiation ended.')); };
-    const change = () => { if (pc.iceGatheringState === 'complete') { cleanup(); resolve(); } };
-    const timer = window.setTimeout(abort, 12000);
-    pc.addEventListener('icegatheringstatechange', change);
-    signal.addEventListener('abort', abort, { once: true });
-    if (signal.aborted) abort(); else change();
-  });
-}
 
 export function WhatsAppWebMedia({ viewerId, controller, target, events }: {
   viewerId: string; controller: boolean; target: HTMLElement | null; events: EventTarget;
@@ -138,8 +122,8 @@ export function WhatsAppWebMedia({ viewerId, controller, target, events }: {
       }
     };
     await pc.setLocalDescription(await pc.createOffer());
-    await waitForIce(pc, signal);
-    const { answer } = await request<{ answer: string }>(route + '/' + session.id + '/answer', 'POST', { offer: pc.localDescription!.sdp }, signal);
+    const offer = await gatherViewerOffer(pc, signal, session.relayOnly);
+    const { answer } = await request<{ answer: string }>(route + '/' + session.id + '/answer', 'POST', { offer }, signal);
     signal.throwIfAborted();
     await pc.setRemoteDescription({ type: 'answer', sdp: answer });
     channel.deadline = window.setTimeout(() => { if (!channel.active) failure(channel, labels[kind] + ' did not connect.'); }, 12000);
