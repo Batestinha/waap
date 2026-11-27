@@ -1,0 +1,73 @@
+# PalhacoteCore semantic humour
+
+PalhacoteCore starts in **Deterministic only** mode. Existing scopes, replies,
+practice thresholds, exact reference fingerprints and humour boundaries use the
+same paths. Semantic learning runs in the account runtime's archive worker and
+uses the original human speaker's member and day for scoring. Two distinct
+people reacting or replying can corroborate one remark. Their reactions add no
+speaker votes.
+
+## Activation
+
+1. Apply the WABP Prisma migrations as part of the normal release process.
+2. In **Assistant accounts**, add an Ollama API account with a provisioned
+   multilingual model and a private endpoint ending in `/api/chat`. Enter the
+   key directly in the encrypted account form. Disable **Use for conversational
+   replies** on a classification-only account.
+3. In the scope's **Personality** panel, enable conversation learning, choose
+   source groups, and select the Ollama account under **Humour recognition**.
+   Select **Local semantic classification**. Start in **Review** to collect
+   observations and compare the evidence before switching to **Active**.
+
+The account runtime must reach the endpoint. Its `localhost` is the container
+itself. The local route accepts a private IP, a tailnet IP, or the private
+service names documented in the provider adapter. Use a trusted Ollama server
+with cloud features disabled. WABP rejects public or redirected local endpoints
+and cloud model tags. A key issued for Ollama's hosted API does not provision a
+local server. WABP does not install the server or download a model.
+
+**Local classification with cloud escalation** additionally requires a selected
+OpenAI API account on the official Responses endpoint and confirmation for that
+scope. A validated local ambiguous result can trigger one escalation for the
+exchange. Local unavailability, invalid output, objections and rejected
+candidates do not trigger escalation. Switching provider routes or selecting
+**Deterministic only** clears that scope's semantic observations and cache.
+**Paused** stops processing and application. **Forget** clears the policy and
+associated observations.
+
+## Evidence and privacy
+
+Only corroborated remarks in eligible group archives are considered. Source
+visibility, group and bot identity, explicit objections and deterministic
+sensitive-context rules are checked before inference and before saving evidence.
+Providers receive only the remark and a linked, eligible setup when present,
+with request-local IDs and no author or audience identifiers. The worker stores
+archive IDs, a scoped fingerprint, verdict and practice labels. Evidence cards
+retrieve excerpts from the eligible archive. Stale results are reconciled from
+archive changes and bounded periodic rechecks. Archive data removed without a
+change notification is picked up on the next recheck of the candidate.
+
+## Limits and evaluation
+
+The worker runs one request at a time per account runtime. Operators can limit
+batch size, interval, UTC daily and monthly requests, UTC escalations, request
+bytes, generated tokens, timeouts, retries, and retained exchanges. Request
+quotas apply before provider dispatch and each retry spends another request.
+The input byte cap includes the transport payload. Provider-reported token usage
+is available in diagnostics for retained results. Provider billing and
+provider-added tokens are outside WABP's exact accounting.
+
+The default archive lookback is zero. An explicit lookback has a seven-day cap
+and reads at most sixteen bounded archive pages per scope on activation. A full
+candidate store drops newly discovered work until space becomes available. When
+a quota is exhausted, existing evidence can still be rechecked and deterministic
+learning continues.
+
+Use `tests/fixtures/palhacote-semantic-humour.json` for an initial pt-PT and
+English comparison with human labels. For each language, measure precision and
+recall over the same labels and count ambiguous or skipped items separately.
+The automated suite uses mocks. Measure actual quality and runtime resource use
+with the selected local model before activating it for replies.
+
+Semantic similarity and embedding-based reference memory are deferred. Exact
+reference fingerprints remain available.

@@ -1,0 +1,12 @@
+[
+  {"locale":"pt-PT","remark":"O relatório já tem mais versões do que a estrada tem buracos.","setup":"Enviei a décima segunda revisão do relatório esta manhã.","style":"dry"},
+  {"locale":"en","remark":"We could save another hour by making the next meeting about how to end this meeting.","setup":"We're running late again after spending most of the afternoon discussing ways to shorten our weekly call.","style":"sarcasm"},
+  {"locale":"pt-PT","remark":"O Rui chegou cedo. Vou avisar a comissão que trata dos feriados nacionais.","style":"teasing"},
+  {"locale":"en","remark":"The lift and I have an agreement. I push its buttons and it takes things to another level.","style":"wordplay"},
+  {"locale":"pt-PT","remark":"À terceira vez, o projetor terá direito a cartão de sócio.","setup":"O projetor voltou a desligar-se assim que começou a apresentação.","style":"absurdity"},
+  {"locale":"en","remark":"The rope's pension paperwork is on my desk.","setup":"You said last week that our oldest rope was going to retire before anyone in the club.","style":"absurdity"},
+  {"locale":"pt-PT","remark":"Chego às quatro. Deixo a chave na receção.","style":null},
+  {"locale":"en","remark":"You're useless. Everyone is sick of covering for you.","style":null},
+  {"locale":"pt-PT","remark":"O resgate demorou mais de uma hora.","style":null},
+  {"locale":"en","remark":"The minutes record three votes against the proposal.","setup":"Could you check how many people voted against it?","style":null}
+]

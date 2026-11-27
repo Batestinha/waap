@@ -153,6 +153,7 @@ import { PluginServiceRegistry } from '../../platform/pluginRuntime/runtime/plug
 import { workflowAuthorizer } from '../../platform/workflows/authorization';
 import { AssistantPersonalityStore } from '../../platform/nlAssistant/personalityStore';
 import { AssistantArchiveLearner } from '../../platform/nlAssistant/personalityArchiveLearning';
+import { AssistantSemanticHumourWorker } from '../../platform/nlAssistant/palhacoteCoreSemanticWorker';
 import type { PluginRuntimeContext } from '../../platform/pluginRuntime/runtime/pluginRuntimeContext';
 import { PluginScopeResolver } from '../../platform/pluginRuntime/runtime/pluginScopeResolver';
 import { MemberStandingService } from '../../platform/governance/standing/memberStandingService';
@@ -616,8 +617,10 @@ async function main(): Promise<void> {
   const assistantEphemeralStore = pluginEphemeralStores.create(assistantManifest.pluginId);
   const assistantPersonality = new AssistantPersonalityStore(prisma, assistantEphemeralStore, config.RUNTIME_BINDING_ID,
     config.WHATSAPP_ACCOUNT_ID, () => currentBotIdentityId);
-  const assistantArchiveLearner = new AssistantArchiveLearner(prisma, config.RUNTIME_BINDING_ID,
+  const assistantSemanticHumour = new AssistantSemanticHumourWorker(prisma, config, config.RUNTIME_BINDING_ID,
     config.WHATSAPP_ACCOUNT_ID, () => currentBotIdentityId);
+  const assistantArchiveLearner = new AssistantArchiveLearner(prisma, config.RUNTIME_BINDING_ID,
+    config.WHATSAPP_ACCOUNT_ID, () => currentBotIdentityId, assistantSemanticHumour);
   const assistantThreadStore = new PrismaAssistantThreadStore(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const assistantAmbientStore = new MemoryAssistantAmbientContextStore();
   await assistantThreadStore.deleteExpired().catch((error) => {

@@ -8,6 +8,7 @@ import { Section, SettingRow, StatusLabel } from '../components/modern';
 import { StringListInput } from '../components/SchemaForm';
 import { PersonalityHabits } from './PersonalityHabits';
 import { PersonalityHistoryControls } from './PersonalityHistoryControls';
+import { PersonalitySemanticHumour } from './PersonalitySemanticHumour';
 
 export function AssistantPersonalityPanel({ control, context, config }: OperatorControlBuilderProps) {
   const template = control.descriptor.ui.builderEndpoints?.state;
@@ -53,10 +54,10 @@ function ScopePersonality({ endpoint, title, modes, replyStyle }: {
         ...extra
       } });
       setState(updated);
-      if (mode !== 'IMPORT' && mode !== 'SAVE_HISTORY_GROUPS' && mode !== 'LEARN_FROM_CONVERSATIONS') setHistoryVersion(value => value + 1);
+      if (mode !== 'IMPORT' && mode !== 'SAVE_HISTORY_GROUPS' && mode !== 'LEARN_FROM_CONVERSATIONS' && mode !== 'SEMANTIC_HUMOUR') setHistoryVersion(value => value + 1);
       const notices: Record<string, string> = {
         FORGET: 'Learning cleared and turned off', START_FRESH: 'Started learning with an empty history',
-        IMPORT: 'Historical evidence imported', UNDO_IMPORT: 'History import undone', SAVE_HISTORY_GROUPS: 'History groups saved',
+        SEMANTIC_HUMOUR: 'Humour settings saved', IMPORT: 'Historical evidence imported', UNDO_IMPORT: 'History import undone', SAVE_HISTORY_GROUPS: 'History groups saved',
         LEARN_FROM_CONVERSATIONS: updated.conversationLearning ? 'Conversation learning enabled' : 'Conversation learning stopped'
       };
       setNotice(`${notices[mode] ?? 'Learning mode saved'} for ${updated.scope.name}.`);
@@ -87,6 +88,10 @@ function ScopePersonality({ endpoint, title, modes, replyStyle }: {
       </p>}
       {notice && <Typography.Text role="status">{notice}</Typography.Text>}
       <Collapse ghost className="personality-settings" items={[
+        ...(state.semanticHumour ? [{
+          key: 'humour', label: 'Humour recognition',
+          children: <PersonalitySemanticHumour key={refresh} state={state.semanticHumour} disabled={disabled} change={change} />
+        }] : []),
         {
           key: 'learning', label: <span><Settings size={15} />Learning settings</span>,
           children: <div className="m-setting-rows">

@@ -1,0 +1,56 @@
+import { z } from 'zod';
+import type { Prisma } from '@prisma/client';
+
+const account = z.string().min(1).max(160).nullable().default(null);
+const limit = (max: number, fallback: number, min = 1) => z.number().int().min(min).max(max).default(fallback);
+
+const fields = z.object({
+  mode: z.enum(['deterministic', 'local', 'hybrid']).default('deterministic'),
+  localAccountId: account,
+  cloudAccountId: account,
+  dailyRequests: limit(1000, 20, 0),
+  monthlyRequests: limit(10000, 300, 0),
+  dailyEscalations: limit(100, 2, 0),
+  monthlyEscalations: limit(1000, 20, 0),
+  inputBytes: limit(24576, 8192, 4096),
+  outputTokens: limit(4096, 768, 256),
+  batchSize: limit(8, 3),
+  intervalSeconds: limit(3600, 60, 15),
+  timeoutSeconds: limit(90, 25, 3),
+  retries: limit(3, 1, 0),
+  maxCandidates: limit(2000, 256, 8),
+  retentionDays: limit(90, 30),
+  historyDays: limit(7, 0, 0)
+}).strict();
+export const semanticHumourPatch = fields.partial();
+export const semanticHumourConfig = fields.superRefine((value, ctx) => {
+  if (value.mode !== 'deterministic' && !value.localAccountId) {
+    ctx.addIssue({ code: 'custom', path: ['localAccountId'], message: 'Select a local Ollama account.' });
+  }
+  if (value.mode === 'hybrid' && !value.cloudAccountId) {
+    ctx.addIssue({ code: 'custom', path: ['cloudAccountId'], message: 'Select an explicitly authorized cloud account.' });
+  }
+});
+export type SemanticHumourConfig = z.infer<typeof semanticHumourConfig>;
+export const defaultSemanticHumour = semanticHumourConfig.parse({});
+const storedConfig = z.object({ enabledAt: z.string().datetime(), config: semanticHumourConfig }).strict();
+export type SemanticHumourPolicy = z.infer<typeof storedConfig>;
+
+export function semanticHumourSetting(whatsAppAccountId: string, scopeId: string, botIdentityId: string) {
+  return { whatsAppAccountId, key: 'assistant.personality.semanticHumour.' + botIdentityId + '.' + scopeId };
+}
+export async function readSemanticHumourPolicy(db: Prisma.TransactionClient, accountId: string, scopeId: string, botIdentityId: string) {
+  const setting = await db.runtimeSetting.findUnique({
+    where: { whatsAppAccountId_key: semanticHumourSetting(accountId, scopeId, botIdentityId) }, select: { valueJson: true }
+  });
+  const result = storedConfig.safeParse(setting?.valueJson);
+  return result.success ? result.data : undefined;
+}
+
+export function semanticHumourSince(policy: SemanticHumourPolicy, archiveSince: Date) {
+  return new Date(Math.max(+archiveSince, Date.parse(policy.enabledAt) - policy.config.historyDays * 86_400_000));
+}
+
+export function semanticHumourQuotaKey(scopeId: string, cloud = false) {
+  return 'official.nl-assistant.humour.' + scopeId + (cloud ? '.cloud' : '');
+}

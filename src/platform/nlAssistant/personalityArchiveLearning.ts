@@ -4,12 +4,16 @@ import { isSuppressedArchiveMessageId, SensitiveMessageSuppressionService } from
 import { logger } from '../logging/logger';
 import { conversationPractices, conversationStickerPractice, isNewVoicePractice } from './personalityConversation';
 import { humourArchivePage, changedHumourPage, recordHumourEvents } from './palhacoteCoreArchive';
+import { readSemanticHumourPolicy, semanticHumourSince, type SemanticHumourPolicy } from './palhacoteCoreSemanticConfig';
+import { enqueueHumourCandidates } from './palhacoteCoreSemanticStore';
+import type { AssistantSemanticHumourWorker, SemanticHumourTarget } from './palhacoteCoreSemanticWorker';
 import { practiceSummary, personalityEvidenceKeys, refreshPersonalitySummary } from './personalityStore';
 import { personalityArchiveTextTypes, personalityHumanAuthors, personalitySources, selectedPersonalitySources } from './personalitySources';
 
 const prefix = 'assistant.personality.conversation.';
 const day = 86_400_000;
 const pageSize = 120;
+const semanticBackfillPages = 16;
 const cursorSchema = z.object({ time: z.string().datetime(), id: z.string() });
 const learningSchema = z.object({
   scopeId: z.string().min(1),
@@ -21,6 +25,8 @@ const learningSchema = z.object({
   humourUpdates: cursorSchema.extend({ pending: z.object({ group: z.string(), targets: z.array(z.string()),
     reply: z.string().nullable(), reaction: z.string().nullable() }).optional() }).optional(),
   voiceReplayThrough: z.record(z.string(), cursorSchema).optional(),
+  semanticBackfill: z.object({ key: z.string(), pages: z.number().int().nonnegative(),
+    cursors: z.record(z.string(), cursorSchema.nullable()) }).optional(),
   scanned: z.number().int().nonnegative()
 });
 type Learning = z.infer<typeof learningSchema>;
@@ -137,7 +143,7 @@ export class AssistantArchiveLearner {
   private readonly nextSource = new Map<string, number>();
 
   constructor(private readonly db: PrismaClient, private readonly binding: string, private readonly accountId: string,
-    private readonly ownIdentity: () => string | undefined) {}
+    private readonly ownIdentity: () => string | undefined, private readonly semantic?: Pick<AssistantSemanticHumourWorker, 'kick' | 'stop'>) {}
 
   start(): void {
     if (this.running) return;
@@ -148,7 +154,7 @@ export class AssistantArchiveLearner {
   async stop(): Promise<void> {
     this.running = false;
     clearTimeout(this.timer);
-    await this.inFlight;
+    await Promise.all([this.inFlight, this.semantic?.stop()]);
   }
 
   private schedule(delay: number): void {
@@ -172,7 +178,8 @@ export class AssistantArchiveLearner {
     const setting = settings[this.nextScope % settings.length];
     if (!setting) return false;
     this.nextScope = (this.nextScope + 1) % settings.length;
-    return this.db.$transaction(async tx => {
+    let semanticWork: { target: SemanticHumourTarget; policy: SemanticHumourPolicy } | undefined;
+    const progress = await this.db.$transaction(async tx => {
       const row = await tx.runtimeSetting.findUnique({ where: { id: setting.id }, select: { valueJson: true, updatedAt: true, key: true } });
       const learning = readConversationSetting(row?.valueJson);
       if (!row || !learning || row.key !== conversationSetting(this.accountId, learning.scopeId, identity).key) return false;
@@ -187,9 +194,18 @@ export class AssistantArchiveLearner {
       const replay = { ...(learning.voiceReplayThrough ?? learning.cursors) };
       const seen = learning.voiceReplayThrough ? learning.cursors : {};
       const since = new Date(learning.since);
+      const policy = this.semantic && await readSemanticHumourPolicy(tx, this.accountId, learning.scopeId, identity);
+      const semantic = policy && policy.config.mode !== 'deterministic' ? policy : undefined;
+      if (semantic) semanticWork = { target: { profileId: profile.id, scopeId: learning.scopeId, botIdentityId: identity, archiveSince: since }, policy: semantic };
       const humourSeen = learning.humourRevision === 2 ? learning.humourCursors ?? {} : {};
       const updates = learning.humourUpdates ?? { time: now.toISOString(), id: '' };
-      const changed = await changedHumourPage(tx, this.binding, groupIds, learning.scopeId, since, updates, now);
+      const changed = await changedHumourPage(tx, this.binding, groupIds, learning.scopeId, since, updates, now, Boolean(semantic));
+      const semanticSince = semantic && semanticHumourSince(semantic, since);
+      const historyUntil = semantic?.config.historyDays ? new Date(semantic.enabledAt) : undefined;
+      const backfillKey = historyUntil && semantic ? semantic.enabledAt + '/' + semantic.config.historyDays : undefined;
+      const backfill: Learning['semanticBackfill'] = backfillKey
+        ? learning.semanticBackfill?.key === backfillKey ? learning.semanticBackfill : { key: backfillKey, pages: 0, cursors: {} }
+        : undefined;
       const start = (this.nextSource.get(row.key) ?? 0) % groupIds.length;
       const end = Math.min(groupIds.length, 12);
       for (let step = 0; step < end; step++) {
@@ -197,8 +213,13 @@ export class AssistantArchiveLearner {
         const group = groupIds[index]!;
         this.nextSource.set(row.key, (index + 1) % groupIds.length);
         const page = await archivedConversationPage(tx, this.binding, group, since, seen[group], now, replay[group]);
-        const humour = await humourArchivePage(tx, { runtimeBindingId: this.binding, chatId: group }, learning.scopeId, since, humourSeen[group], now);
-        if (!page && !humour && !changed) continue;
+        const humour = await humourArchivePage(tx, { runtimeBindingId: this.binding, chatId: group }, learning.scopeId, since, humourSeen[group], now, Boolean(semantic));
+        const history = backfill && backfill.pages < semanticBackfillPages && historyUntil && semanticSince &&
+          semanticSince < historyUntil && backfill.cursors[group] !== null ? { cursor: backfill.cursors[group], from: semanticSince, to: historyUntil }
+          : undefined;
+        const historyPage = history ? await humourArchivePage(tx, { runtimeBindingId: this.binding, chatId: group },
+          learning.scopeId, history.from, history.cursor ?? undefined, history.to, true) : undefined;
+        if (!page && !humour && !changed && !history) continue;
         const [locked] = await tx.$queryRaw<{ summary: Prisma.JsonValue }[]>`SELECT summary FROM "AssistantScopePersonality"
           WHERE id = ${profile.id} AND generation = ${profile.generation} AND mode <> 'PAUSED' FOR UPDATE`;
         if (!locked || this.ownIdentity() !== identity) return false;
@@ -209,16 +230,27 @@ export class AssistantArchiveLearner {
         const humourCursors = Object.fromEntries(Object.entries(humourSeen).filter(([id]) => groupIds.includes(id)));
         if (humour) humourCursors[group] = humour.cursor;
         const valueJson = { ...learning, scanned: learning.scanned + (page?.scanned ?? 0), cursors, voiceReplayThrough,
-          humourRevision: 2, humourCursors, humourUpdates: changed?.cursor ?? updates };
+          humourRevision: 2, humourCursors, humourUpdates: changed?.cursor ?? updates,
+          ...(history && backfill && { semanticBackfill: { ...backfill, pages: backfill.pages + 1,
+            cursors: { ...backfill.cursors, [group]: historyPage?.cursor ?? null } } }) };
         const moved = await tx.runtimeSetting.updateMany({ where: { id: setting.id, updatedAt: row.updatedAt }, data: { valueJson } });
         if (!moved.count) return false;
         const affected = page?.observations.length ? await recordConversationPage(tx, profile.id, page.observations) : [];
         if (humour) affected.push(...await recordHumourEvents(tx, profile.id, group, humour.events, []));
         if (changed) affected.push(...await recordHumourEvents(tx, profile.id, changed.group, changed.events, changed.ids));
+        if (semantic && semanticSince) {
+          const window = semanticSince;
+          if (historyPage) await enqueueHumourCandidates(tx, profile.id, group, historyPage.events, [], window, now, semantic.config.maxCandidates);
+          if (humour) await enqueueHumourCandidates(tx, profile.id, group, humour.events, [], window, now, semantic.config.maxCandidates);
+          if (changed) await enqueueHumourCandidates(tx, profile.id, changed.group, changed.events,
+            [...new Set([...changed.ids, ...changed.targets])], window, now, semantic.config.maxCandidates);
+        }
         if (affected.length) await refreshPersonalitySummary(tx, profile.id, practiceSummary(locked.summary), [...new Set(affected)]);
         return true;
       }
       return false;
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 8000 });
+    if (semanticWork) this.semantic?.kick(semanticWork.target, semanticWork.policy);
+    return progress;
   }
 }

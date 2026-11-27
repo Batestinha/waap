@@ -29,8 +29,24 @@ export interface AssistantModelInput {
   onResponseMetadata?: ((metadata: { requestId?: string | undefined; httpStatus: number }) => void) | undefined;
 }
 
+export interface AssistantClassificationRequest {
+  system: string;
+  data: string;
+  schema: Record<string, unknown>;
+  inputBytes: number;
+  outputTokens: number;
+  signal: AbortSignal;
+}
+
+export interface AssistantClassificationResponse {
+  text: string;
+  inputTokens?: number | undefined;
+  outputTokens?: number | undefined;
+}
+
 export interface AssistantModel {
   decide(input: AssistantModelInput): Promise<unknown>;
+  classify?(input: AssistantClassificationRequest): Promise<AssistantClassificationResponse>;
   /** Replaces the single-turn timeout for a model that manages its own attempts. */
   readonly turnBudgetMs?: number | undefined;
 }
@@ -165,6 +181,40 @@ async function requestWithReasoning(mode: AssistantReasoningMode | undefined, in
   return send(undefined);
 }
 
+async function requestAssistantClassification(fetchFn: typeof fetch, endpoint: string, key: string,
+  options: AssistantClassificationRequest, payload: object, provider: string): Promise<unknown> {
+  const body = JSON.stringify(payload);
+  if (Buffer.byteLength(body) > options.inputBytes) throw new Error('Classification input limit exceeded');
+  const response = await fetchFn(endpoint, {
+    method: 'POST', redirect: 'error', signal: options.signal,
+    headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new AssistantProviderRequestError(provider, response.status, undefined, '');
+  }
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error('Missing classification response');
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  try {
+    for (;;) {
+      const part = await reader.read();
+      if (part.done) break;
+      bytes += part.value.byteLength;
+      if (bytes > 65_536) throw new Error('Classification response limit exceeded');
+      chunks.push(part.value);
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  return JSON.parse(Buffer.concat(chunks, bytes).toString('utf8')) as unknown;
+}
+
+function classificationTokenCount(value: unknown) {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 10_000_000 ? value : undefined;
+}
+
 export class OpenAiAssistantModel implements AssistantModel {
   readonly model: string;
   private readonly endpoint: string;
@@ -181,6 +231,20 @@ export class OpenAiAssistantModel implements AssistantModel {
     this.endpoint = options.endpoint?.trim() || DEFAULT_ASSISTANT_ENDPOINT_BY_PROVIDER.openai;
     this.reasoningEffort = options.reasoningEffort ?? 'medium';
     this.fetchFn = options.fetchFn ?? fetch;
+  }
+
+  async classify(input: AssistantClassificationRequest): Promise<AssistantClassificationResponse> {
+    const body = await requestAssistantClassification(this.fetchFn, this.endpoint, this.apiKey, input, {
+      model: this.model,
+      store: false,
+      max_output_tokens: input.outputTokens,
+      ...(/^(?:gpt-5|o[134])/u.test(this.model) ? { reasoning: { effort: this.reasoningEffort === 'minimal' ? 'minimal' : 'low' } } : {}),
+      input: [{ role: 'developer', content: input.system }, { role: 'user', content: input.data }],
+      text: { format: { type: 'json_schema', name: 'humour_classification', strict: true, schema: input.schema } }
+    }, 'OpenAI');
+    const usage = isRecord(body) && isRecord(body.usage) ? body.usage : undefined;
+    return { text: extractOpenAiOutputText(body), inputTokens: classificationTokenCount(usage?.input_tokens),
+      outputTokens: classificationTokenCount(usage?.output_tokens) };
   }
 
   async decide(input: AssistantModelInput): Promise<AssistantModelTurn> {
@@ -383,6 +447,16 @@ export class OllamaAssistantModel implements AssistantModel {
     this.model = options.model?.trim() || DEFAULT_ASSISTANT_MODEL_BY_PROVIDER.ollama;
     this.endpoint = options.endpoint?.trim() || DEFAULT_ASSISTANT_ENDPOINT_BY_PROVIDER.ollama;
     this.fetchFn = options.fetchFn ?? fetch;
+  }
+
+  async classify(input: AssistantClassificationRequest): Promise<AssistantClassificationResponse> {
+    const body = await requestAssistantClassification(this.fetchFn, this.endpoint, this.apiKey, input, {
+      model: this.model, stream: false, format: input.schema, think: false,
+      options: { num_predict: input.outputTokens, temperature: 0 },
+      messages: [{ role: 'system', content: input.system }, { role: 'user', content: input.data }]
+    }, 'Ollama');
+    return { text: extractOllamaText(body), inputTokens: isRecord(body) ? classificationTokenCount(body.prompt_eval_count) : undefined,
+      outputTokens: isRecord(body) ? classificationTokenCount(body.eval_count) : undefined };
   }
 
   async decide(input: AssistantModelInput): Promise<AssistantModelTurn> {

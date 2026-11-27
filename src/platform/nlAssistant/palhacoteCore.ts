@@ -35,7 +35,8 @@ const namedStyles: Record<Style, RegExp> = {
   absurdity: /\b(?:absurd[oa]?|surreal|nonsense)\b/u, wordplay: /\b(?:trocadilho|pun|jogo de palavras)\b/u,
   teasing: /\b(?:teasing|banter|picardia|provocacao amigavel)\b/u
 };
-const styleNames = Object.keys(styles) as Style[];
+export const humourStyles = Object.keys(styles) as [Style, ...Style[]];
+export const humourTimings = Object.keys(timing) as [keyof typeof timing, ...(keyof typeof timing)[]];
 const jokeFrame = /\b(?:a piada e|aqui vai (?:uma|a) piada|esta e para rir|piada (?:seca|interna)|knock knock|here.s a joke|the punchline|rimshot|ba dum tss)\b/u;
 const appreciativeStyle = /(?:\b(?:essa (?:foi|e)|that was|that.s) (?:mesmo |so )?(?:seca|dry|surreal|absurd[oa]?)\b.*[😂🤣]|\b(?:chorei|morri|rebentei) a rir\b)/u;
 const discussingHumour = /\b(?:gosto de|adoro|detesto|prefiro|o que e|aprend\w* sobre|livro sobre|like|love|hate|prefer|(?:book|article|talk) about|what is|definition of) (?:o |a |the )?(?:humou?r|sarcasm[o]?|trocadilhos?|dry (?:wit|humou?r)|deadpan|puns?|wordplay|teasing|banter)\b/u;
@@ -93,6 +94,16 @@ export function isLaughingReply(text: string) {
   return /(?:ha|ah|he|kk|rs|ja|lol|lmao)/u.test(source) && laugh.test(source.replace(/[😂🤣]/gu, '').trim());
 }
 
+export function explicitHumourObjection(text: string) {
+  return objection.test(fold(text));
+}
+
+export function eligibleSemanticHumourText(text: string) {
+  const normalized = fold(text);
+  return text.length <= 600 && usableMessage(text) && !seriousSubject(normalized) && !objection.test(normalized) &&
+    !/\b(?:\d[ .()+-]*){7,}/u.test(text);
+}
+
 function shortPlayfulRemark(text: string, setup?: string) {
   if (text.length > 110 || text.split(/\s+/u).length > 18 || text.includes('\n')) return false;
   const remark = fold(text);
@@ -128,14 +139,14 @@ export function humourSignals(text: string, target?: string, setup?: string, rea
     const ownRef = namedReference(text, false);
     if (ownRef) add(keyFor('reference', ownRef), 'source', ownRef);
     // A style mentioned in a review or question is not a performance of it.
-    if (!laughs && !source.endsWith('?') && !discussingHumour.test(source)) for (const style of styleNames) {
+    if (!laughs && !source.endsWith('?') && !discussingHumour.test(source)) for (const style of humourStyles) {
       if (style !== 'teasing' && styleCues[style].test(source)) add('humour|style|' + style);
     }
   }
   if (!target || !laughs) return [...into.values()];
   const joke = fold(target);
   if (discussingHumour.test(joke) && !explicitPraise) return [...into.values()];
-  const observed = styleNames.filter(style => styleCues[style].test(joke) || (!reaction && namedStyles[style].test(source)));
+  const observed = humourStyles.filter(style => styleCues[style].test(joke) || (!reaction && namedStyles[style].test(source)));
   if (setup && mishap.test(fold(setup))) {
     if (/^(?:perfeito|espetaculo|espetacular|maravilha|fantastico|que sorte|correu lindamente|just perfect|brilliant|great timing)[.!…😂🤣\s]*$/u.test(joke)) observed.push('sarcasm');
     if (/^(?:podia ser pior|nada de especial|acontece|not ideal|a slight setback|could be worse)[.!…\s]*$/u.test(joke)) observed.push('dry');

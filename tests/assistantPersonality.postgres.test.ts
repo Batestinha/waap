@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { AssistantPersonalityService } from '../src/platform/operatorConsole/assistantPersonalityService';
 import { AssistantPersonalityStore } from '../src/platform/nlAssistant/personalityStore';
 import { AssistantArchiveLearner, conversationSetting, readConversationSetting } from '../src/platform/nlAssistant/personalityArchiveLearning';
+import { AssistantSemanticHumourWorker } from '../src/platform/nlAssistant/palhacoteCoreSemanticWorker';
+import type { AppConfig } from '../src/platform/config/runtimeConfig';
 import { type PersonalityAddress } from '../src/platform/nlAssistant/personality';
 import { DeterministicAssistantModel } from '../src/platform/nlAssistant/model';
 import { parseAssistantConfig } from '../src/platform/nlAssistant/config';
@@ -414,6 +416,110 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     await db.waMessage.update({ where: { id: extra.id }, data: { processedAt: new Date(), reaction: { update: { removed: true } } } });
     for (let i = 0; i < 6 && await learner.advance(); i++) {}
     expect((await service.evidence(ctx, query)).total).toBe(3);
+  });
+
+  it('recovers scoped semantic classifications, reconciles audience changes, and reserves each cloud dispatch', async () => {
+    const owner = await identity();
+    const { a, group } = await owner.group('semantic-eligible');
+    const excluded = await owner.group('semantic-excluded', a.scopeId);
+    const service = new AssistantPersonalityService(db);
+    const ctx = { runtimeBindingId: owner.runtimeBindingId, scopeId: a.scopeId };
+    const target = { scopeId: a.scopeId, botIdentityId: owner.bot };
+    const actor = 'semantic-operator';
+    await service.update(ctx, { ...target, expected: null, mode: 'SAVE_HISTORY_GROUPS', groupIds: [a.groupWid] }, actor);
+    const review = await service.update(ctx, { ...target, expected: null, mode: 'REVIEW' }, actor);
+    const expected = review.expected!;
+    await service.update(ctx, { ...target, expected, mode: 'LEARN_FROM_CONVERSATIONS', enabled: true }, actor);
+    const [local, cloud] = await Promise.all(['ollama', 'openai'].map(provider =>
+      db.assistantModelAccount.create({ data: { label: 'test-' + provider, provider, accessType: 'api',
+        model: provider === 'ollama' ? 'test-local' : 'gpt-test', position: 0, encryptedCredential: 'unused-mock',
+        conversationEnabled: false } })));
+    const configure = (values: object, confirmCloud?: true) => service.update(ctx, {
+      ...target, expected, mode: 'SEMANTIC_HUMOUR', config: values, ...(confirmCloud && { confirmCloud })
+    }, actor);
+    await expect(configure({ mode: 'hybrid', localAccountId: local!.id, cloudAccountId: cloud!.id })).rejects.toMatchObject({ statusCode: 400 });
+    await configure({ mode: 'local', localAccountId: local!.id, historyDays: 1, dailyRequests: 1, batchSize: 3 });
+    const links = await Promise.all([0, 1, 2, 3].map(() => owner.member(group, a.scopeId)));
+    const people = await Promise.all(links.map(link => db.waIdentity.findUniqueOrThrow({ where: { id: link.identityId } })));
+    const { runtimeBindingId } = ctx;
+    for (const chatId of [a.groupWid, excluded.a.groupWid]) {
+      await db.waChat.create({ data: { runtimeBindingId, chatId, context: 'GROUP' } });
+    }
+    async function addExchange(remark: string, chatId = a.groupWid) {
+      const timestamp = new Date(Date.now() - 250);
+      const data = { runtimeBindingId, chatId, authorWid: people[0]!.wid, timestamp, messageType: 'chat' };
+      const message = await db.waMessage.create({ data: { ...data, waMsgId: randomUUID(), processedAt: new Date(),
+        searchDocument: { create: { ...data, bodyText: remark, bodyLength: remark.length, paginationTimestamp: timestamp, searchText: '' } } } });
+      const reactions = await Promise.all([1, 2, 3].map(index => db.waMessage.create({ data: {
+        waMsgId: randomUUID(), chatId, runtimeBindingId, messageType: 'reaction', timestamp: new Date(+timestamp + 100),
+        processedAt: new Date(), archiveDisposition: 'semantic_system',
+        reaction: { create: { runtimeBindingId, reactorWid: people[index]!.wid, targetWaMsgId: message.waMsgId,
+          emoji: '😂', reactedAt: new Date(+timestamp + 100) } }
+      } })));
+      return { ...message, reactions };
+    }
+    const first = await addExchange('O parlamento dos tachos aprovou a sopa.');
+    await addExchange('Let us open a subcommittee to investigate our lunch break.');
+    await addExchange('A corda pediu férias.');
+    await addExchange('O quintal está aberto amanhã.', excluded.a.groupWid);
+
+    const kick = vi.fn<AssistantSemanticHumourWorker['kick']>();
+    const learner = new AssistantArchiveLearner(db, runtimeBindingId, owner.accountId, () => owner.bot, { kick, stop: async () => {} });
+    const checkArchive = async () => {
+      for (let tick = 0; tick < 8 && await learner.advance(); tick++) {}
+      return kick.mock.calls.at(-1)!;
+    };
+    let call = await checkArchive();
+    const candidate = () => db.assistantHumourCandidate.findMany({ where: { profileId: expected.id } });
+    expect(await candidate()).toHaveLength(2);
+    const providerCalls: string[] = [];
+    const createClassifier = vi.fn(async (_app: AppConfig, _account: unknown, provider: 'ollama' | 'openai') => {
+      return async (input: { data: string }) => {
+        providerCalls.push(provider);
+        const rows = JSON.parse(input.data) as Array<{ id: string; remark: string }>;
+        const results = rows.map(row => ({
+          id: row.id, verdict: /subcommittee|ceiling tiles/u.test(row.remark) ? 'other' : provider === 'ollama' && row.remark.includes('agenda') ? 'ambiguous' : 'humour',
+          styles: [], timing: [], evidence: []
+        })).map((result, index) => result.verdict === 'humour' ? { ...result, styles: ['dry'],
+          evidence: [{ source: 'remark', excerpt: rows[index]!.remark.slice(0, 20) }] } : result);
+        return { text: JSON.stringify({ results }), inputTokens: 42, outputTokens: 12 };
+      };
+    });
+    const worker = () => new AssistantSemanticHumourWorker(db, {} as AppConfig, runtimeBindingId, owner.accountId, () => owner.bot, createClassifier);
+    await Promise.all([worker().advance(...call), worker().advance(...call)]);
+    expect(providerCalls).toEqual(['ollama']);
+    const semanticRows = () => db.assistantScopeEvidence.findMany({ where: { profileId: expected.id, semanticCandidateId: { not: null } } });
+    expect(await semanticRows()).toMatchObject([{ practice: 'humour|style|dry', sourceMessageId: first.waMsgId, weight: 2 }]);
+    expect((await service.state(ctx)).practices).toContainEqual(expect.objectContaining({ key: 'humour|style|dry', people: 1, established: false }));
+    expect((await service.evidence(ctx, { profileId: expected.id, practice: 'humour|style|dry' })).entries[0])
+      .toMatchObject({ provenance: 'semantic', excerpt: 'O parlamento dos tachos aprovou a sopa.' });
+    expect(JSON.stringify(await candidate())).not.toContain('parlamento');
+
+    const budgeted = await addExchange('The ceiling tiles just voted to adjourn.');
+    call = await checkArchive();
+    await db.assistantHumourCandidate.updateMany({ where: { profileId: expected.id }, data: { nextCheckAt: new Date(0) } });
+    await worker().advance(...call);
+    expect((await candidate()).find(row => row.targetId === budgeted.waMsgId)?.status).toBe('budget');
+    expect(providerCalls).toEqual(['ollama']);
+    expect(await semanticRows()).toHaveLength(1);
+    await db.waMessage.updateMany({ where: { id: { in: first.reactions.slice(0, 2).map(r => r.id) } }, data: { processedAt: new Date() } });
+    await db.waMessageReaction.updateMany({ where: { sourceWaMessageId: { in: first.reactions.slice(0, 2).map(r => r.id) } }, data: { removed: true } });
+    call = await checkArchive();
+    await worker().advance(...call);
+    expect(await semanticRows()).toHaveLength(0);
+
+    await configure({ mode: 'hybrid', cloudAccountId: cloud!.id, dailyRequests: 4, dailyEscalations: 1 }, true);
+    const current = await addExchange('O lápis pediu para tirar a agenda desta ata.');
+    call = await checkArchive();
+    await worker().advance(...call);
+    expect(providerCalls).toEqual(['ollama', 'ollama', 'openai']);
+    expect(await semanticRows()).toMatchObject([{ sourceMessageId: current.waMsgId }]);
+    await db.sensitiveMessageSuppression.create({ data: { runtimeBindingId, providerMessageId: current.waMsgId, purpose: 'test' } });
+    await db.assistantHumourCandidate.updateMany({ where: { profileId: expected.id }, data: { nextCheckAt: new Date(0) } });
+    await worker().advance(...call);
+    expect(await semanticRows()).toHaveLength(0);
+    await configure({ mode: 'deterministic' });
+    expect(await candidate()).toHaveLength(0);
   });
 
   it('learns conversational style automatically across members and archived retired groups', async () => {

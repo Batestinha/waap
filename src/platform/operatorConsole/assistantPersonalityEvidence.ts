@@ -1,7 +1,8 @@
 import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { isSuppressedArchiveMessageId, SensitiveMessageSuppressionService } from '../chatArchive/sensitiveMessageSuppression';
-import { humourEvents } from '../nlAssistant/palhacoteCoreArchive';
+import { humourEvents, semanticHumourExchange } from '../nlAssistant/palhacoteCoreArchive';
+import { cachedHumourResult } from '../nlAssistant/palhacoteCoreSemantic';
 import { personalityArchiveTextTypes } from '../nlAssistant/personalitySources';
 import { outgoingAliases, personalityExcerpt } from './assistantPersonalityHistory';
 import type { ConsolePersonalityState, PersonalityEvidenceEntry, PersonalityEvidencePage } from './types';
@@ -142,12 +143,32 @@ export async function personalityEvidencePage(tx: Prisma.TransactionClient, bind
   const rows = await tx.assistantScopeEvidence.findMany({
     where: { ...where, ...(after && { OR: [{ occurredAt: { lt: after.occurredAt } },
       { occurredAt: after.occurredAt, sourceKey: { gt: after.sourceKey } }] }) },
-    select: { occurredAt: true, weight: true, sourceKey: true, sourceMessageId: true, sourceChatId: true, seedBatchId: true },
+    select: { occurredAt: true, weight: true, sourceKey: true, sourceMessageId: true, sourceChatId: true, seedBatchId: true, semanticCandidateId: true },
     orderBy: [{ occurredAt: 'desc' }, { sourceKey: 'asc' }], take: limit + 1
   });
   const page = rows.slice(0, limit);
-  const sources = await visibleSources(tx, binding, page, state, practice);
+  const sources = await visibleSources(tx, binding, page.filter(row => !row.semanticCandidateId), state, practice);
+  const candidateIds = page.flatMap(row => row.semanticCandidateId ? [row.semanticCandidateId] : []);
+  if (candidateIds.length) {
+    const candidates = await tx.assistantHumourCandidate.findMany({
+      where: { profileId, id: { in: candidateIds }, chatId: { in: state.historyGroupIds } },
+      select: { id: true, chatId: true, targetId: true, result: true }
+    });
+    for (const candidate of candidates) {
+      const group = state.groups.find(group => group.id === candidate.chatId);
+      const result = cachedHumourResult.safeParse(candidate.result);
+      if (!group || !state.conversationLearning || !result.success || result.data.verdict !== 'humour' ||
+          !result.data.practices.includes(practice)) continue;
+      const exchange = await semanticHumourExchange(tx, { chatId: candidate.chatId, runtimeBindingId: binding },
+        candidate.targetId, new Date(0), new Date());
+      if (!exchange) continue;
+      const excerpt = personalityExcerpt(exchange.remark, practice);
+      sources.set(JSON.stringify([candidate.chatId, candidate.targetId]), { kind: 'message', group: group.label, sharedLaughter: true,
+        ...(excerpt && { excerpt }) });
+    }
+  }
   const entries = page.map((row): PersonalityEvidenceEntry => ({
+    ...(row.semanticCandidateId && { provenance: 'semantic' as const }),
     date: row.occurredAt.toISOString(), direction: row.weight > 0 ? 'supports' : 'discourages',
     ...(sources.get(JSON.stringify([row.sourceChatId, row.sourceMessageId])) ?? { kind: 'record' })
   }));

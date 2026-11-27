@@ -35,6 +35,7 @@ export interface AssistantAccount {
   reasoningEffort: string | null;
   reasoningEfforts: string[];
   enabled: boolean;
+  conversationEnabled?: boolean;
   credentialConfigured: boolean;
   identity: { email?: string; planType?: string } | null;
   health: string;
@@ -151,6 +152,7 @@ function AccountRow(props: {
         <Typography.Text strong>{account.label}</Typography.Text>
         <Tag>{PROVIDER_LABELS[account.provider] ?? account.provider}</Tag>
         <Tag color={account.accessType === 'subscription' ? 'purple' : 'blue'}>{account.accessType === 'subscription' ? 'Subscription' : 'API'}</Tag>
+        {account.conversationEnabled === false && <Tag>Excluded from replies</Tag>}
         <ModelSelect account={account} disabled={props.busy} onSelect={props.onModel} />
         <EffortSelect account={account} scopeEffort={props.scopeEffort} disabled={props.busy} onSelect={props.onEffort} />
         {account.identity?.email ? <Typography.Text type="secondary">{account.identity.email}</Typography.Text> : null}
@@ -319,12 +321,12 @@ export function AssistantAccountsPanel(props: {
   const openEditor = (target: AssistantAccount | 'new') => {
     form.resetFields();
     form.setFieldsValue(target === 'new'
-      ? { accessType: 'api', provider: 'openai' }
-      : { label: target.label, model: target.model, endpoint: target.endpoint });
+      ? { accessType: 'api', provider: 'openai', conversationEnabled: true }
+      : { label: target.label, model: target.model, endpoint: target.endpoint, conversationEnabled: target.conversationEnabled ?? true });
     setEditing(target);
   };
   const submit = async () => {
-    const values = await form.validateFields() as Record<string, string | undefined>;
+    const values = await form.validateFields() as Record<string, string | boolean | undefined>;
     const body = Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined && value !== ''));
     await run(async () => {
       if (editing === 'new') {
@@ -346,9 +348,9 @@ export function AssistantAccountsPanel(props: {
   });
 
   const now = Date.now();
-  const inUseId = accounts.find((account) => account.enabled && account.health !== 'needs_sign_in'
+  const inUseId = accounts.find((account) => account.enabled && account.conversationEnabled !== false && account.health !== 'needs_sign_in'
     && !(account.cooldownUntil && Date.parse(account.cooldownUntil) > now))?.id;
-  const activeCount = accounts.filter((account) => account.enabled).length;
+  const activeCount = accounts.filter((account) => account.enabled && account.conversationEnabled !== false).length;
   const newAccount = editing === 'new';
   const editingSubscription = editing === 'new' ? accessType === 'subscription' : editing?.accessType === 'subscription';
 
@@ -445,6 +447,9 @@ export function AssistantAccountsPanel(props: {
             rules={[{ max: 120 }]}
             extra={newAccount ? 'Optional. Subscription accounts take the signed-in email; others are named after the provider.' : undefined}
           ><Input autoComplete="off" /></Form.Item>
+          <Form.Item name="conversationEnabled" label="Use for conversational replies" valuePropName="checked">
+            <Switch />
+          </Form.Item>
           <Form.Item name="model" label="Model" extra={newAccount ? 'Leave empty for the provider default. You can pick from the account\'s models after adding it.' : 'Use this for a model the list does not show.'}
             rules={[{ pattern: /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/, message: 'That is not a model name.' }]}
           ><Input autoComplete="off" /></Form.Item>

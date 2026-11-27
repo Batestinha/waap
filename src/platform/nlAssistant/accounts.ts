@@ -134,7 +134,7 @@ export class PrismaAssistantAccountRouteStore implements AssistantAccountRouteSt
 
   async listActive(): Promise<AssistantAccountRecord[]> {
     return await this.db.assistantModelAccount.findMany({
-      where: { enabled: true },
+      where: { enabled: true, conversationEnabled: true },
       orderBy: { position: 'asc' }
     }) as AssistantAccountRecord[];
   }

@@ -1,6 +1,7 @@
 import type { AssistantScopeLearningMode } from '@prisma/client';
 import type { NotificationCategory, NotificationPreferencesResponse } from './notificationPolicy';
 export type { NotificationCategory, NotificationPreferencesResponse } from './notificationPolicy';
+import type { semanticHumourState } from './assistantSemanticHumourState';
 import type { ControlSchemaMetadata } from './controlCatalog/types';
 
 export { personalityHistoryGroupLimit as PERSONALITY_HISTORY_GROUP_LIMIT } from '../nlAssistant/personalityConversation';
@@ -18,6 +19,7 @@ export interface PersonalitySeedExample {
 }
 export interface PersonalityHistoryCursor { groupId: string; timestamp: string; id: string }
 export interface PersonalityEvidenceEntry {
+  provenance?: 'semantic';
   relatedExcerpt?: string;
   setupExcerpt?: string;
   sharedLaughter?: boolean;
@@ -53,6 +55,7 @@ export interface ConsolePersonalityState {
   mode: AssistantScopeLearningMode | 'OFF';
   groups: Array<{ id: string; label: string; retired: boolean }>;
   historyGroupIds: string[];
+  semanticHumour?: Awaited<ReturnType<typeof semanticHumourState>>;
   conversationLearning: { scanned: number; since?: string } | null;
   imports: Array<{ id: string; date: string; count: number }>;
   expected: { id: string; generation: number } | null;

@@ -36,6 +36,7 @@ const createSchema = z.object({
   model: modelIdSchema.or(z.literal('')).optional(),
   endpoint: z.string().url().or(z.literal('')).optional(),
   apiKey: z.string().min(1).max(8192).optional(),
+  conversationEnabled: z.boolean().optional(),
   enabled: z.boolean().optional()
 }).strict().superRefine((value, ctx) => {
   if (value.accessType === 'subscription') {
@@ -57,6 +58,7 @@ const updateSchema = z.object({
   apiKey: z.string().min(1).max(8192).optional(),
   // null returns the account to its scope's setting.
   reasoningEffort: z.enum(ASSISTANT_REASONING_EFFORTS).nullable().optional(),
+  conversationEnabled: z.boolean().optional(),
   enabled: z.boolean().optional()
 }).strict();
 
@@ -93,6 +95,7 @@ export function publicAssistantAccount(account: AccountRow) {
     reasoningEffort: account.reasoningEffort,
     reasoningEfforts: ASSISTANT_REASONING_EFFORTS_BY_PROVIDER[account.provider as keyof typeof ASSISTANT_REASONING_EFFORTS_BY_PROVIDER] ?? [],
     enabled: account.enabled,
+    conversationEnabled: account.conversationEnabled,
     position: account.position,
     credentialConfigured: Boolean(account.encryptedCredential),
     identity: account.identityJson,
@@ -141,6 +144,7 @@ export class AssistantAccountsService {
           model: input.model || DEFAULT_ASSISTANT_MODEL_BY_PROVIDER[input.provider],
           endpoint: input.endpoint || null,
           enabled: input.enabled ?? true,
+          conversationEnabled: input.conversationEnabled ?? true,
           position: (last._max.position ?? -1) + 1,
           encryptedCredential
         }
@@ -165,6 +169,7 @@ export class AssistantAccountsService {
         ...(input.model !== undefined ? { model: input.model } : {}),
         ...(input.endpoint !== undefined ? { endpoint: input.endpoint || null } : {}),
         ...(input.reasoningEffort !== undefined ? { reasoningEffort: input.reasoningEffort } : {}),
+        ...(input.conversationEnabled !== undefined ? { conversationEnabled: input.conversationEnabled } : {}),
         ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
         // A new key or model deserves a fresh start instead of an old penalty.
         ...(input.apiKey !== undefined || input.model !== undefined || input.endpoint !== undefined || input.reasoningEffort !== undefined ? {

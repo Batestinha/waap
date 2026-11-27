@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { parseSerializedWhatsAppMessageId, whatsAppMessageIdAliases } from '../transport/messageIds';
 import { isSuppressedArchiveMessageId, SensitiveMessageSuppressionService } from '../chatArchive/sensitiveMessageSuppression';
 import { personalityArchiveTextTypes, personalityHumanAuthors } from './personalitySources';
-import { humourSignals, isLaughingReply, laughterEmoji } from './palhacoteCore';
+import { eligibleSemanticHumourText, explicitHumourObjection, humourSignals, isHumourBoundary, isLaughingReply, laughterEmoji } from './palhacoteCore';
 
 type Tx = Prisma.TransactionClient;
 type Location = { runtimeBindingId: string; chatId: string };
@@ -52,7 +52,7 @@ function byAlias(docs: Document[], group: string) {
   }
   return (id: string) => map.get(id) ?? undefined;
 }
-interface DirectLaugh { sourceId: string; targetId: string; wid: string }
+interface DirectLaugh { sourceId: string; targetId: string; wid: string; text?: string }
 
 // Both lookups start with the indexed target ID. A bounded sample from a large thread
 // can establish corroboration without loading every participant or copying its history.
@@ -82,19 +82,67 @@ async function audienceResponses(tx: Tx, location: Location, targets: Document[]
   for (const reply of replies) {
     const target = reply.reply && resolve(reply.reply.targetWaMsgId);
     if (target && !reply.fromMe && reply.authorWid && reply.at >= target.at && isLaughingReply(reply.text)) {
-      reactions.push({ sourceId: reply.id, targetId: target.id, wid: reply.authorWid });
+      reactions.push({ sourceId: reply.id, targetId: target.id, wid: reply.authorWid, text: reply.text });
     }
   }
   return reactions;
 }
 
+function positiveHumour(signals: ReturnType<typeof humourSignals>) {
+  return signals.some(signal => !isHumourBoundary(signal.practice));
+}
+
+/** Reconstruct immediately before dispatch and again when committing evidence. */
+export async function semanticHumourExchange(tx: Tx, location: Location, targetId: string, since: Date, now: Date) {
+  if (!location.chatId.endsWith('@g.us')) return;
+  const [target] = await visibleTexts(tx, location, [targetId], since, now);
+  if (!target || target.fromMe || !target.authorWid || !eligibleSemanticHumourText(target.text) ||
+      positiveHumour(humourSignals(target.text))) return;
+  const setup = target.reply && byAlias(await visibleTexts(tx, location,
+    aliases(target.reply.targetWaMsgId, location.chatId, target.reply.targetAuthorWid), since, now), location.chatId)(target.reply.targetWaMsgId);
+  if (target.reply && (!setup || setup.fromMe || !setup.authorWid || setup.at > target.at || !eligibleSemanticHumourText(setup.text))) return;
+
+  const responses = await audienceResponses(tx, location, [target], since, now);
+  if (responses.length < 2) return;
+
+  // A thread too large to check is ineligible. The lookup starts at the indexed target ID.
+  const replies = await tx.waMessageReply.findMany({
+    where: { targetWaMsgId: { in: aliases(target.id, location.chatId, target.authorWid, false) },
+      message: { ...location, fromMe: false, timestamp: { gte: target.at, lte: now } } },
+    take: 49, orderBy: { id: 'asc' }, select: { message: { select: { waMsgId: true } } }
+  });
+  if (replies.length > 48) return;
+  const replyTexts = await visibleTexts(tx, location, replies.map(({ message }) => message.waMsgId), since, now);
+  if (replyTexts.some(reply => explicitHumourObjection(reply.text))) return;
+
+  const people = await personalityHumanAuthors(tx, [...new Set([target.authorWid, ...(setup?.authorWid ? [setup.authorWid] : []),
+    ...responses.map(response => response.wid), ...replyTexts.flatMap(reply => reply.authorWid ?? [])])]);
+  const author = people.get(target.authorWid);
+  if (!author || (setup?.authorWid && !people.has(setup.authorWid))) return;
+  const suppression = new SensitiveMessageSuppressionService(tx, location.runtimeBindingId);
+  const hidden = await suppression.suppressedProviderIds(responses.map(response => response.sourceId));
+  const isAudienceMember = (wid: string | null) => {
+    const member = wid && people.get(wid);
+    return Boolean(member && member !== author);
+  };
+  const audience = responses.filter(response => isAudienceMember(response.wid) && !isSuppressedArchiveMessageId(response.sourceId, hidden));
+  if (new Set(audience.map(response => people.get(response.wid))).size < 2 ||
+      audience.some(response => response.text === undefined && positiveHumour(humourSignals('😂', target.text, setup?.text, true, true))) ||
+      replyTexts.some(reply => isAudienceMember(reply.authorWid) &&
+        positiveHumour(humourSignals(reply.text, target.text, setup?.text, false, true)))) return;
+  return {
+    remark: target.text, setup: setup?.text, member: author, at: target.at,
+    sourceIds: [...new Set([target.id, ...(setup ? [setup.id] : []), ...audience.map(response => response.sourceId)])]
+  };
+}
+
 export interface HumourObservation { practice: string; member: string; at: Date; label?: string }
 export interface HumourEvent {
-  family: string; sourceId: string; excerpt: string; targetText?: string; setupText?: string; sharedLaughter?: boolean; reaction: boolean; votes: HumourObservation[];
+  family: string; sourceId: string; excerpt: string; targetText?: string; setupText?: string; sharedLaughter?: boolean; semanticTarget?: { id: string; at: Date }; reaction: boolean; votes: HumourObservation[];
 }
 
 // Reopening an operator card checks both ends of the exchange with these same archive rules.
-export async function humourEvents(tx: Tx, location: Location, scopeId: string, ids: string[], since: Date, now: Date) {
+export async function humourEvents(tx: Tx, location: Location, scopeId: string, ids: string[], since: Date, now: Date, semantic = false) {
   if (!ids.length || !location.chatId.endsWith('@g.us')) return [];
   const group = await tx.waChat.findUnique({ where: { runtimeBindingId_chatId: location }, select: { context: true } });
   if (group?.context !== 'GROUP') return [];
@@ -167,12 +215,16 @@ export async function humourEvents(tx: Tx, location: Location, scopeId: string, 
       event.votes.push({ practice: signal.practice, member: speakerUse ? speaker! : actor,
         at: speakerUse ? target.at : at, ...(signal.label && { label: signal.label }) });
     }
-    if (!rx && event.votes.length) events.push(event);
+    if (semantic && target && !target.fromMe && sharedLaughter && !event.votes.length &&
+        (rx || isLaughingReply(excerpt)) && eligibleSemanticHumourText(target.text)) {
+      event.semanticTarget = { id: target.id, at: target.at };
+    }
+    if (!rx && (event.votes.length || event.semanticTarget)) events.push(event);
   }
   return events;
 }
 
-export async function humourArchivePage(tx: Tx, location: Location, scopeId: string, since: Date, cursor: Cursor | undefined, now: Date) {
+export async function humourArchivePage(tx: Tx, location: Location, scopeId: string, since: Date, cursor: Cursor | undefined, now: Date, semantic = false) {
   const position = cursor && new Date(cursor.time);
   const rows = await tx.waMessage.findMany({
     where: { ...location, fromMe: false, messageType: { in: [...personalityArchiveTextTypes,'reaction'] },
@@ -182,7 +234,7 @@ export async function humourArchivePage(tx: Tx, location: Location, scopeId: str
   });
   const last = rows.at(-1);
   if (last) return { cursor: { time: last.timestamp.toISOString(), id: last.id },
-    events: await humourEvents(tx, location, scopeId, rows.map(r => r.waMsgId), since, now) };
+    events: await humourEvents(tx, location, scopeId, rows.map(r => r.waMsgId), since, now, semantic) };
 }
 
 export async function recordHumourEvents(tx: Tx, profileId: string, group: string, events: HumourEvent[], changedIds: string[]) {
@@ -193,7 +245,7 @@ export async function recordHumourEvents(tx: Tx, profileId: string, group: strin
     desired.set(sourceKey, { profileId, sourceKey, memberKey: hash([profileId,v.member]), practice: v.practice, weight: 2,
       occurredAt: v.at, sourceChatId: group, sourceMessageId: event.sourceId });
   }
-  const existing = await tx.assistantScopeEvidence.findMany({ where: { profileId,
+  const existing = await tx.assistantScopeEvidence.findMany({ where: { profileId, semanticCandidateId: null,
     OR: [...events.map(e => ({ sourceKey: { gte: e.family+'0'.repeat(32), lte: e.family+'f'.repeat(32) } })),
       ...(changedIds.length ? [{ sourceChatId: group, sourceMessageId: { in: changedIds }, practice: { startsWith: 'humour|' } }] : [])] },
     select: { sourceKey: true, practice: true, sourceMessageId: true, memberKey: true, occurredAt: true } });
@@ -220,7 +272,7 @@ export async function recordHumourEvents(tx: Tx, profileId: string, group: strin
  * Archive writes also advance processedAt, which has a binding-wide index. */
 type UpdateCursor = Cursor & { pending?: { group: string; targets: string[]; reply: string | null; reaction: string | null } | undefined };
 
-export async function changedHumourPage(tx: Tx, binding: string, groups: string[], scopeId: string, since: Date, cursor: UpdateCursor, now: Date) {
+export async function changedHumourPage(tx: Tx, binding: string, groups: string[], scopeId: string, since: Date, cursor: UpdateCursor, now: Date, semantic = false) {
   if (!groups.length) return;
   const pending = cursor.pending && groups.includes(cursor.pending.group) ? cursor.pending : undefined;
   let group: string, targets: string[], ids: string[] = [], position: Cursor = { time: cursor.time, id: cursor.id };
@@ -256,5 +308,5 @@ export async function changedHumourPage(tx: Tx, binding: string, groups: string[
   const reply = replies.length > 120 ? replies[119]!.id : null;
   const reaction = reactions.length > 120 ? reactions[119]!.id : null;
   const next: UpdateCursor = { ...position, ...(reply || reaction ? { pending: { group, targets, reply, reaction } } : {}) };
-  return { group, ids, cursor: next, events: await humourEvents(tx, location, scopeId, ids, since, now) };
+  return { group, ids, targets, cursor: next, events: await humourEvents(tx, location, scopeId, ids, since, now, semantic) };
 }

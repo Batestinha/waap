@@ -8,6 +8,10 @@ import { conversationPracticeEstablished, conversationPracticeLabel, conversatio
 import { conversationSetting, newConversationLearning, readConversationSetting } from '../nlAssistant/personalityArchiveLearning';
 import { historyGroupIds, historySetting, personalitySources, selectedPersonalitySources } from '../nlAssistant/personalitySources';
 import { exampleIds, historyFilter, historyGroupsFor, historyPreview, practiceLabel } from './assistantPersonalityHistory';
+import { defaultSemanticHumour, readSemanticHumourPolicy, semanticHumourConfig, semanticHumourPatch, semanticHumourSetting } from '../nlAssistant/palhacoteCoreSemanticConfig';
+import { humourAccountOptions } from '../nlAssistant/palhacoteCoreSemanticProvider';
+import { purgeSemanticHumour } from '../nlAssistant/palhacoteCoreSemanticStore';
+import { semanticHumourState } from './assistantSemanticHumourState';
 import { evidenceQuery, humourLabels, personalityEvidencePage } from './assistantPersonalityEvidence';
 import type { ConsolePersonalityPractice, ConsolePersonalityState } from './types';
 
@@ -23,6 +27,7 @@ const changeSchema = z.discriminatedUnion('mode', [
   target.extend({ mode: z.literal('START_FRESH'), confirm: z.literal(true) }).strict(),
   target.extend({ mode: z.literal('SAVE_HISTORY_GROUPS'), groupIds: historyGroupIds }).strict(),
   target.extend({ mode: z.literal('LEARN_FROM_CONVERSATIONS'), enabled: z.boolean() }).strict(),
+  target.extend({ mode: z.literal('SEMANTIC_HUMOUR'), config: semanticHumourPatch, confirmCloud: z.literal(true).optional() }).strict(),
   previewRequest.extend({ mode: z.literal('IMPORT'), selected: exampleIds, confirm: z.literal(true) }).strict(),
   target.extend({ mode: z.literal('UNDO_IMPORT'), batchId: z.string().uuid(), confirm: z.literal(true) }).strict()
 ]);
@@ -83,6 +88,8 @@ async function readState(db: Prisma.TransactionClient, { runtimeBindingId, scope
   return { bot: { identityId, label: displayName || runtimeBinding?.displayName || runtimeBindingId },
     scope: { id: scope.id, name: scope.name }, mode: profile ? profile.mode : 'OFF',
     expected: profile ? { id: profile.id, generation: profile.generation } : null, practices, groups, historyGroupIds: historyGroupIdsForScope,
+    ...(includeLabels && identityId && { semanticHumour: await semanticHumourState(db, runtimeBindingId, scope.whatsAppAccountId, scopeId,
+      identityId, profile ? profile.id : undefined, Boolean(conversationLearning && profile && profile.mode !== 'PAUSED')) }),
     conversationLearning: conversationLearning ? { scanned: conversationLearning.scanned, since: conversationLearning.since } : null,
     imports: batches.flatMap(batch => batch.seedBatchId && batch.seededAt
       ? [{ id: batch.seedBatchId, date: batch.seededAt.toISOString(), count: batch._count._all }] : []) };
@@ -159,8 +166,32 @@ export class AssistantPersonalityService {
           const valueJson = newConversationLearning(key.scopeId, profileId, new Date(), fromHistory);
           await tx.runtimeSetting.upsert({ where: conversationWhere, create: { ...conversation, valueJson }, update: { valueJson } });
         };
+        const semanticSetting = semanticHumourSetting(scope.whatsAppAccountId, key.scopeId, key.botIdentityId);
         let batch;
-        if (change.mode === 'SAVE_HISTORY_GROUPS') {
+        let semanticMode;
+        if (change.mode === 'SEMANTIC_HUMOUR') {
+          const current = await readSemanticHumourPolicy(tx, scope.whatsAppAccountId, key.scopeId, key.botIdentityId);
+          const config = semanticHumourConfig.parse({ ...(current?.config ?? defaultSemanticHumour), ...change.config });
+          const routeChanged = config.mode !== current?.config.mode || config.localAccountId !== current?.config.localAccountId ||
+            config.cloudAccountId !== current?.config.cloudAccountId;
+          if (config.mode === 'hybrid' && routeChanged && !change.confirmCloud) {
+            throw Object.assign(new Error('Confirm external processing for this scope.'), { statusCode: 400 });
+          }
+          if (config.mode !== 'deterministic' && routeChanged) {
+            const accounts = await humourAccountOptions(tx);
+            if (!accounts.some(account => account.id === config.localAccountId && account.provider === 'ollama') ||
+                (config.mode === 'hybrid' && !accounts.some(account => account.id === config.cloudAccountId && account.provider === 'openai'))) {
+              throw Object.assign(new Error('Choose an available classification account for each enabled provider.'), { statusCode: 400 });
+            }
+          }
+          if (JSON.stringify(current?.config) === JSON.stringify(config)) return state;
+          const enabledAt = routeChanged ? new Date().toISOString() : current?.enabledAt ?? new Date().toISOString();
+          const valueJson = { enabledAt, config };
+          await tx.runtimeSetting.upsert({ where: { whatsAppAccountId_key: semanticSetting },
+            create: { ...semanticSetting, valueJson }, update: { valueJson } });
+          if (routeChanged && state.expected) await purgeSemanticHumour(tx, state.expected.id);
+          semanticMode = config.mode;
+        } else if (change.mode === 'SAVE_HISTORY_GROUPS') {
           historyGroupsFor(state, change.groupIds);
           const setting = historySetting(key, scope.whatsAppAccountId);
           const where = { whatsAppAccountId_key: setting };
@@ -168,6 +199,7 @@ export class AssistantPersonalityService {
           if (JSON.stringify(current?.valueJson) === JSON.stringify(change.groupIds)) return state;
           await tx.runtimeSetting.upsert({ where, create: { ...setting, valueJson: change.groupIds },
             update: { valueJson: change.groupIds } });
+          if (state.expected) await purgeSemanticHumour(tx, state.expected.id, { chatId: { notIn: change.groupIds } });
         } else if (change.mode === 'LEARN_FROM_CONVERSATIONS') {
           if (change.enabled === Boolean(state.conversationLearning)) return state;
           if (change.enabled) {
@@ -178,6 +210,7 @@ export class AssistantPersonalityService {
             await setConversation(profile.id, true);
           } else {
             await tx.runtimeSetting.deleteMany({ where: conversation });
+            if (state.expected) await purgeSemanticHumour(tx, state.expected.id);
           }
         } else if (change.mode === 'IMPORT' || change.mode === 'UNDO_IMPORT') {
           batch = await changeImport(tx, context, state, change);
@@ -186,7 +219,7 @@ export class AssistantPersonalityService {
           if (change.mode === state.mode || (!state.expected && (change.mode === 'PAUSED' || change.mode === 'FORGET'))) return state;
           if (change.mode === 'START_FRESH') await setPersonalityMode(tx, key, 'FORGET');
           await setPersonalityMode(tx, key, change.mode === 'START_FRESH' ? 'ACTIVE' : change.mode);
-          if (change.mode === 'FORGET') await tx.runtimeSetting.deleteMany({ where: conversation });
+          if (change.mode === 'FORGET') await tx.runtimeSetting.deleteMany({ where: { OR: [conversation, semanticSetting] } });
           if (change.mode === 'START_FRESH' && state.conversationLearning) {
             const profile = await tx.assistantScopePersonality.findUniqueOrThrow({
               where: { botIdentityId_scopeId: key }, select: { id: true }
@@ -200,7 +233,7 @@ export class AssistantPersonalityService {
         await tx.auditLog.create({ data: {
           action: 'operator_console.assistant.personality', scopeId: context.scopeId,
           targetJson: { runtimeBindingId: context.runtimeBindingId, botIdentityId: change.botIdentityId, scopeId: context.scopeId },
-          metadataJson: { source: 'operator-console', topomareUserId: operatorPrincipalId, previousMode: state.mode, operation: change.mode, ...batch }
+          metadataJson: { source: 'operator-console', topomareUserId: operatorPrincipalId, previousMode: state.mode, operation: change.mode, ...(semanticMode && { semanticMode }), ...batch }
         } });
         return readState(tx, context);
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 15000 });

@@ -500,6 +500,7 @@ model AssistantModelAccount {
   endpoint            String?
   reasoningEffort     String?
   enabled             Boolean   @default(true)
+  conversationEnabled Boolean   @default(true)
   position            Int
   encryptedCredential String?
   identityJson        Json?
@@ -992,6 +993,7 @@ model AssistantScopePersonality {
   bot           WaIdentity                 @relation(fields: [botIdentityId], references: [id], onDelete: Cascade)
   scope         Scope                      @relation(fields: [scopeId], references: [id], onDelete: Cascade)
   evidence      AssistantScopeEvidence[]
+  humourCandidates AssistantHumourCandidate[]
 
   @@unique([botIdentityId, scopeId])
   @@index([scopeId])
@@ -1008,10 +1010,40 @@ model AssistantScopeEvidence {
   seededAt    DateTime?
   sourceChatId String?
   sourceMessageId String?
+  semanticCandidateId String?
+  semanticCandidate AssistantHumourCandidate? @relation(fields: [profileId, semanticCandidateId], references: [profileId, id], onDelete: Cascade)
   profile    AssistantScopePersonality @relation(fields: [profileId], references: [id], onDelete: Cascade)
 
   @@id([profileId, sourceKey])
   @@index([profileId, practice, occurredAt])
+  @@index([profileId, semanticCandidateId])
+}
+
+// Queue and classification cache. Text stays in the archive.
+model AssistantHumourCandidate {
+  id             String   @default(cuid())
+  profileId      String
+  chatId         String
+  targetId       String
+  discoveredAt   DateTime @default(now())
+  nextCheckAt    DateTime
+  leaseUntil     DateTime?
+  inputKey       String?
+  result         Json?
+  sourceIds      String[] @default([])
+  attempts       Int      @default(0)
+  status         String   @default("pending")
+  inputTokens    Int      @default(0)
+  outputTokens   Int      @default(0)
+  cacheHits      Int      @default(0)
+  profile        AssistantScopePersonality @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  evidence       AssistantScopeEvidence[]
+
+  @@id([profileId, id])
+  @@unique([profileId, chatId, targetId])
+  @@index([profileId, nextCheckAt])
+  @@index([profileId, status])
+  @@index([sourceIds], type: Gin)
 }
 
 // Historical group-only consent and evidence, retained for rollback and scoped erasure.

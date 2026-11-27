@@ -35,6 +35,8 @@ export interface AssistantQuotaReservationInput {
   scopeId: string;
   provider: string;
   quota: AssistantQuotaConfig;
+  /** Additional limits reserved atomically for this dispatch. */
+  additionalQuotas?: Array<{ key: string; config: AssistantQuotaConfig }> | undefined;
   now: Date;
 }
 
@@ -114,9 +116,10 @@ export class PrismaAssistantQuotaStore implements AssistantQuotaStore {
     try {
       const records = await this.db.$transaction(async (tx) => {
         const reserved: AssistantQuotaUsageRecord[] = [];
-        for (const dimension of dimensions) {
+        const limits = [{ key: input.quotaKey, config: input.quota }, ...(input.additionalQuotas ?? [])];
+        for (const { key, config } of limits) for (const dimension of assistantQuotaDimensions(input.scopeId, config, input.now)) {
           reserved.push(await incrementUsage(tx, {
-            pluginId: input.quotaKey,
+            pluginId: key,
             runtimeBindingId: this.runtimeBindingId,
             identityId: actorIdentityId,
             provider: input.provider,
