@@ -28,3 +28,8 @@ Version 0.5 adds explicit multi-selection to protocol v2: a `choice` action may
 set `selectionRule: "MULTIPLE"`; its response is one `choices` input containing
 unique `choiceIds`. Existing actions omit the field and retain single-choice
 behavior. Deploy a compatible connector before emitting multi-selection menus.
+
+Version 0.7 adds optional `capabilityContext` to v2 invocations and
+continuations. The connector obtains it from the enabled capability owner,
+and the receiving application validates the payload for its declared kind.
+Deploy a compatible Workspace API before sending this field.
