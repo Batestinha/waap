@@ -388,6 +388,44 @@ async function browserIntegrationsJourney(operator: Page, remote: Page) {
   await operator.locator(notificationButton).click();
   await operator.waitForSelector(notificationButton + '[aria-pressed="false"]');
   console.log('Passed account-scoped native notification delivery and closure in the connected viewer.');
+
+  await remote.evaluate(() => {
+    document.addEventListener('dragover', event => event.preventDefault());
+    document.addEventListener('drop', async event => {
+      event.preventDefault();
+      const file = event.dataTransfer?.files[0];
+      if (file) document.body.dataset.fixtureDrop = file.name + ':' + await file.text();
+    }, { once: true });
+  });
+  await operator.$eval('.whatsapp-web-frame-shell', element => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File(['fixture file bytes'], 'fixture.txt', { type: 'text/plain' }));
+    const area = element.getBoundingClientRect();
+    element.dispatchEvent(new DragEvent('drop', {
+      bubbles: true, cancelable: true, dataTransfer,
+      clientX: area.left + area.width / 2, clientY: area.top + area.height / 2
+    }));
+  });
+  await remote.waitForFunction(() => document.body.dataset.fixtureDrop === 'fixture.txt:fixture file bytes', { timeout: 8000 });
+
+  const tools = '[aria-label="Viewer tools"]';
+  const screenshot = operator.locator('button ::-p-text(Copy screenshot)');
+  await operator.evaluate(() => {
+    const fetchPage = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const response = await fetchPage(input, init);
+      if (response.ok && response.headers.get('content-type') === 'image/png' &&
+          new URL(response.url).pathname === '/api/v1/whatsapp-web/integration') {
+        const bytes = new Uint8Array(await response.clone().arrayBuffer());
+        document.body.dataset.fixtureScreenshot = String(bytes.subarray(0, 8));
+      }
+      return response;
+    };
+  });
+  await operator.locator(tools).click();
+  await screenshot.click();
+  await operator.waitForFunction(() => document.body.dataset.fixtureScreenshot === '137,80,78,71,13,10,26,10', { timeout: 8000 });
+  console.log('Passed native file drop bytes and authenticated PNG screenshot transfer.');
 }
 
 async function main() {
