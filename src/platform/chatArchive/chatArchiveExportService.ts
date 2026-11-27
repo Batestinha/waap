@@ -33,11 +33,15 @@ import {
   chatArchiveHtmlContentSecurityPolicy
 } from './chatArchiveHtmlEnhancement';
 import puppeteer from 'puppeteer';
+import sharp from 'sharp';
 
 export type ChatArchivePdfRenderer = (html: string) => Promise<Buffer>;
 const DEFAULT_PDF_RENDER_CONCURRENCY = 1;
 const MAX_PDF_RENDER_CONCURRENCY = 4;
 const DEFAULT_EMBEDDED_MEDIA_MAX_BYTES = 48 * 1024 * 1024;
+const PDF_PREVIEW_EDGE_PIXELS = 480;
+const PDF_PREVIEW_MAX_INPUT_PIXELS = 40_000_000;
+const PDF_PREVIEW_MAX_TOTAL_PIXELS = 20_000_000;
 export const MAX_EMBEDDED_AVATAR_DATA_URL_CHARS = 2 * 1024 * 1024;
 const ESTIMATED_ARCHIVE_DOCUMENT_STRUCTURAL_CHARACTERS = 64 * 1024;
 export const DEFAULT_CHAT_ARCHIVE_EXPORT_MAX_MESSAGES = 20_000;
@@ -799,9 +803,11 @@ export class ChatArchiveExportService {
         );
     const embedded = new Map<string, EmbeddedArchiveMedia>();
     let embeddedBytes = 0;
+    let previewPixels = 0;
     for (const entry of media) {
       const remainingBytes = options.maxBytes - embeddedBytes;
-      if (remainingBytes <= 0 || entry.sizeBytes === null || entry.sizeBytes === undefined || entry.sizeBytes > remainingBytes) {
+      if (remainingBytes <= 0 || (options.imagesOnly && previewPixels >= PDF_PREVIEW_MAX_TOTAL_PIXELS)) break;
+      if (entry.sizeBytes === null || entry.sizeBytes === undefined || entry.sizeBytes > remainingBytes) {
         continue;
       }
       const download = await this.archive.getMediaDownload(entry.id).catch(() => null);
@@ -812,10 +818,28 @@ export class ChatArchiveExportService {
         continue;
       }
       embeddedBytes += download.buffer.length;
+      let bytes = download.buffer;
+      let mimeType = download.media.mimeType || 'application/octet-stream';
+      if (options.imagesOnly) {
+        // CSS would shrink the image on the page, but Chromium still decodes
+        // its original dimensions. Bound the decoded pixels before rendering.
+        const preview = await sharp(bytes, { limitInputPixels: PDF_PREVIEW_MAX_INPUT_PIXELS })
+          .rotate()
+          .resize(PDF_PREVIEW_EDGE_PIXELS, PDF_PREVIEW_EDGE_PIXELS, { fit: 'inside', withoutEnlargement: true })
+          .webp({ quality: 80 })
+          .toBuffer({ resolveWithObject: true })
+          .catch(() => undefined);
+        if (!preview) continue;
+        const pixels = preview.info.width * preview.info.height;
+        if (previewPixels + pixels > PDF_PREVIEW_MAX_TOTAL_PIXELS) continue;
+        previewPixels += pixels;
+        bytes = preview.data;
+        mimeType = 'image/webp';
+      }
       embedded.set(entry.id, {
         filename: download.media.filename ?? undefined,
-        mimeType: download.media.mimeType || 'application/octet-stream',
-        dataUrl: dataUrl(download.media.mimeType || 'application/octet-stream', download.buffer)
+        mimeType,
+        dataUrl: dataUrl(mimeType, bytes)
       });
     }
     return embedded;
