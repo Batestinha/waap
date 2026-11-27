@@ -84,6 +84,9 @@ class RuntimeReleases(unittest.TestCase):
             docker = qualify_inventory(work, "FROM baseline AS updated\n")
             self.assertIn("--qualify " + sha, docker)
             self.assertIn("--live " + sha, docker)
+            full = qualify_inventory(work, "FROM app AS updated\n", check_sdk=True)
+            self.assertIn("npm ci --include=dev --ignore-scripts --prefix packages/plugin-sdk", full)
+            self.assertIn("npm --prefix packages/plugin-sdk run build", full)
 
     def test_module_with_only_pseudo_versions_can_move_forward(self):
         old = "v0.0.0-20261010110000-111111111111"
