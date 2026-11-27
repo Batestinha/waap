@@ -33,10 +33,16 @@ export async function sendTextResolvingSlot(input: SlotDeliveryDeps & {
   const steps = planMessageSlot(mentioned.text, attachments);
   if (steps.length === 0) return {};
   const baseKey = input.options?.idempotencyKey;
+  // Attachment-only slots still need a message to carry the reply.
+  const attachmentQuoteIndex = steps.some(step => step.role === 'body') ? -1 : steps.findIndex(({ attachment }) =>
+    attachment && !['poll', 'event', 'location', 'live-location', 'contacts'].includes(attachment.kind)
+  );
   let body: OutboundSendResult = {};
   for (const [index, step] of steps.entries()) {
     const idempotencyKey = baseKey ? `${baseKey}:slot:${index}` : undefined;
-    const result = await sendStep(input, step, mentioned, idempotencyKey);
+    const carriesQuote = step.role === 'body' || index === attachmentQuoteIndex;
+    const options = stepOptions(input.options, step, mentioned, idempotencyKey, carriesQuote);
+    const result = await sendStep(input, step, options);
     if (step.role === 'body') body = result;
     else if (!body.messageId) body = result;
   }
@@ -67,12 +73,10 @@ export function bindMessageSlotDelivery<T extends TransportAdapter>(transport: T
 }
 
 async function sendStep(
-  input: SlotDeliveryDeps & { transport: TransportAdapter; sendText: TransportAdapter['sendText']; chatId: string; options?: SendTextOptions | undefined },
+  input: SlotDeliveryDeps & { transport: TransportAdapter; sendText: TransportAdapter['sendText']; chatId: string },
   step: MessageSlotStep,
-  mentioned: MentionedText,
-  idempotencyKey: string | undefined
+  options: SendTextOptions
 ): Promise<OutboundSendResult> {
-  const options = stepOptions(input.options, step, mentioned, idempotencyKey);
   if (!step.attachment) return input.sendText(input.chatId, step.text ?? '', options);
   const attachment = step.attachment;
   const caption = step.caption ? step.text : undefined;
@@ -95,7 +99,7 @@ async function sendStep(
   if (attachment.kind === 'poll') {
     return input.transport.sendPoll(input.chatId, attachment.pollQuestion || 'Poll', attachment.pollOptions ?? [], {
       ...(attachment.pollMultiple ? { allowMultipleAnswers: true } : {}),
-      ...(idempotencyKey ? { idempotencyKey } : {})
+      ...(options.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : {})
     });
   }
   if (attachment.kind === 'event') {
@@ -135,7 +139,13 @@ async function sendStep(
   });
 }
 
-function stepOptions(options: SendTextOptions | undefined, step: MessageSlotStep, mentioned: MentionedText, idempotencyKey: string | undefined): SendTextOptions {
+function stepOptions(
+  options: SendTextOptions | undefined,
+  step: MessageSlotStep,
+  mentioned: MentionedText,
+  idempotencyKey: string | undefined,
+  carriesQuote: boolean
+): SendTextOptions {
   const side = step.role !== 'body';
   return {
     ...(options?.requiredProviderId ? { requiredProviderId: options.requiredProviderId } : {}),
@@ -144,9 +154,9 @@ function stepOptions(options: SendTextOptions | undefined, step: MessageSlotStep
     ...(options?.waitForServerAck ? { waitForServerAck: true } : {}),
     ...(options?.sensitiveContent ? { sensitiveContent: options.sensitiveContent } : {}),
     ...(idempotencyKey ? { idempotencyKey } : {}),
-    ...(!side && options?.quotePolicy ? { quotePolicy: options.quotePolicy } : {}),
-    ...(!side && options?.quotedMessageId ? { quotedMessageId: options.quotedMessageId } : {}),
-    ...(!side && options?.quotedMessageText ? { quotedMessageText: options.quotedMessageText } : {}),
+    ...(carriesQuote && options?.quotePolicy ? { quotePolicy: options.quotePolicy } : {}),
+    ...(carriesQuote && options?.quotedMessageId ? { quotedMessageId: options.quotedMessageId } : {}),
+    ...(carriesQuote && options?.quotedMessageText ? { quotedMessageText: options.quotedMessageText } : {}),
     ...(!side && options?.urlPreview ? { urlPreview: options.urlPreview } : {}),
     ...(!side && mentioned.mentionedWids?.length ? { mentionedWids: mentioned.mentionedWids } : {}),
     ...(!side && mentioned.mentionAll ? { mentionAll: true } : {}),

@@ -21,11 +21,14 @@ const SELECTED_AT = new Date('2026-09-01T10:00:00.000Z');
 const SENT_AT = new Date('2026-09-01T10:00:00.125Z');
 
 describe('OutboxService delivery selection', () => {
-  it('delivers an attachment-only slot as a sticker without sending text', async () => {
+  it.each(['', 'Stolen.'])('keeps the triggering sticker quote on a taunt with text %j', async (text) => {
     const key = 'official.sticker-thief.announce.line.1';
     const scopeId = 'scope-1';
+    const quotedMessageId = 'false_group@g.us_trigger_member@lid';
+    const quotePolicy = { mode: 'required', messageId: quotedMessageId, sourceChatId: 'group@g.us' };
+    const quote = { quotedMessageId, quotePolicy };
     const row = outboxRow({ chatId: 'group@g.us', payloadJson: {
-      kind: 'text', text: '', messageSlot: { key, scopeId }, idempotencyKey: 'announcement'
+      kind: 'text', text, messageSlot: { key, scopeId }, idempotencyKey: 'announcement', ...quote
     } });
     const path = resolve('tests/outboxService.test.ts');
     const buffer = await readFile(path);
@@ -33,6 +36,9 @@ describe('OutboxService delivery selection', () => {
       ...sendDb(row),
       runtimeSetting: { findUnique: vi.fn(async () => ({ valueJson: { version: 1, slots: { [key]: [{
         id: 'd7ecd56b-8dff-46fb-90b8-54829c1c0c0b', kind: 'sticker', placement: 'after',
+        mediaId: '430d4782-aee7-4087-952f-63bdc67c84a2'
+      }, {
+        id: 'baf52945-2bee-4c26-a54b-8a8a1a0d0af5', kind: 'sticker', placement: 'after',
         mediaId: '430d4782-aee7-4087-952f-63bdc67c84a2'
       }] } } })) },
       operatorConsoleAttachment: { findFirst: vi.fn(async () => ({
@@ -48,9 +54,16 @@ describe('OutboxService delivery selection', () => {
     });
 
     await expect(outboxService(db).sendNext(slotTransport)).resolves.toMatchObject({ kind: 'sent' });
-    expect(sendText).not.toHaveBeenCalled();
-    expect(sendMedia).toHaveBeenCalledExactlyOnceWith(row.chatId, { buffer, filename: 'sticker.webp', mimeType: 'image/webp' },
-      { sticker: true, idempotencyKey: 'announcement:slot:0' });
+    if (text) {
+      expect(sendText).toHaveBeenCalledExactlyOnceWith(row.chatId, text, { idempotencyKey: 'announcement:slot:0', ...quote });
+    } else {
+      expect(sendText).not.toHaveBeenCalled();
+    }
+    const file = { buffer, filename: 'sticker.webp', mimeType: 'image/webp' };
+    expect(sendMedia.mock.calls).toEqual([
+      [row.chatId, file, { sticker: true, idempotencyKey: text ? 'announcement:slot:1' : 'announcement:slot:0', ...(text ? {} : quote) }],
+      [row.chatId, file, { sticker: true, idempotencyKey: text ? 'announcement:slot:2' : 'announcement:slot:1' }]
+    ]);
   });
 
   it('restores a persisted native preview together with the stable send and quote', async () => {
