@@ -136,6 +136,8 @@ class RuntimeReleases(unittest.TestCase):
             adapter = root / "src/platform/operatorConsole/whatsappWebCompact.ts"
             adapter.parent.mkdir(parents=True)
             adapter.write_text("original")
+            service = adapter.with_name("operationsService.ts")
+            service.write_text("showCommandHelp()\ngetPrivateProbeStatuses()\n")
             git("add", "src")
             git("commit", "-qm", "base")
             base = git("rev-parse", "HEAD")
@@ -144,6 +146,7 @@ class RuntimeReleases(unittest.TestCase):
             rejected = git("rev-parse", "HEAD")
             git("revert", "--no-edit", rejected)
             (root / "src/unrelated.ts").touch()
+            service.write_text("showExpandedCommandHelp()\ngetPrivateProbeStatuses()\n")
             git("add", "src")
             git("commit", "-qm", "unrelated app change")
             path = root / ("rolled-back-" + rejected + ".json")
@@ -162,6 +165,10 @@ class RuntimeReleases(unittest.TestCase):
                 monitor["accounts"][0]["viewport"] = "2.0"
                 self.assertIsNone(held_runtime(root, "HEAD", later))
                 monitor["accounts"][0]["viewport"] = "1.0"
+                service.write_text("showExpandedCommandHelp()\ngetPrivateProbeStatuses({ startIfIdle: true })\n")
+                git("commit", "-qam", "repair private probe wiring")
+                self.assertIsNone(held_runtime(root, "HEAD", later))
+                git("revert", "--no-edit", "HEAD")
                 adapter.write_text("fixed")
                 git("commit", "-qam", "adapter repair")
                 self.assertIsNone(held_runtime(root, "HEAD", later))

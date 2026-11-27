@@ -178,8 +178,8 @@ def held_runtime(repo, base, result, remember=False):
     inputs = ["Dockerfile", ".dockerignore", *map(str, SOURCE_INPUTS), "patches", "vendor", "ops/vendor",
               "ops/dependencies/runtime-verify.cjs", "src/platform/webCompatibility", "src/platform/transport",
               "src/platform/operatorConsole/whatsapp*", "src/platform/operatorConsole/client/src/pages/whatsappWeb",
-              "src/platform/operatorConsole/accountRuntimeService.ts", "src/platform/operatorConsole/operationsService.ts",
-              "src/runtime/accountRuntime", "scripts/*whatsapp*", "tests/wa", ":(icase,glob)tests/**/*whatsapp*",
+              "src/platform/operatorConsole/accountRuntimeService.ts", ":(icase,glob)src/runtime/accountRuntime/*probe*",
+              "scripts/*whatsapp*", "tests/wa", ":(icase,glob)tests/**/*whatsapp*",
               "ops/dependencies/*-regression.test.mjs"]
     selection = result.get("selectionSha256")
     for path in STATE.glob("rolled-back-*.json"):
@@ -193,6 +193,15 @@ def held_runtime(repo, base, result, remember=False):
         if diff.returncode == 1:
             continue
         diff.check_returncode()
+        # These two entry points also implement unrelated assistant and plugin
+        # commands. A change to the actual browser or probe wiring releases the hold.
+        wiring = subprocess.run(["git", "diff", "--quiet", "-G",
+                                 "([pP]rivate[Pp]robe|[wW]eb[Cc]ompatibility|[wW]hats[Aa]pp[Ww]eb|[bB]rowser|[pP]uppeteer)",
+                                 record["base"], base, "--", "src/platform/operatorConsole/operationsService.ts",
+                                 "src/runtime/accountRuntime/main.ts"], cwd=repo)
+        if wiring.returncode == 1:
+            continue
+        wiring.check_returncode()
         rejected = record.get("rejectedWebBuild")
         if not rejected:
             journal = "/var/lib/topomare/release-candidate/wabp-transport-" + record["revision"][:12] + "/deployment.json"
