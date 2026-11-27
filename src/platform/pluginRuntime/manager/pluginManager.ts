@@ -3117,8 +3117,11 @@ function packageManifestFromRuntime(manifest: PluginManifest): PluginPackageMani
   // Bundled plugins have no wa-plugin.json, so their own manifest must declare
   // the title and author that a package would.
   const identity = validatePluginIdentity(manifest.pluginId, manifest);
+  // An empty declaration needs no new persisted fields. Older runtimes must
+  // still be able to read bundled installations after an image rollback.
+  const subscriptions = manifest.memberSubscriptions?.length ? manifest.memberSubscriptions : undefined;
   return pluginPackageManifestSchema.parse({
-    schemaVersion: manifest.memberSubscriptions === undefined ? 2 : PLUGIN_PACKAGE_SCHEMA_VERSION,
+    schemaVersion: subscriptions ? PLUGIN_PACKAGE_SCHEMA_VERSION : 2,
     pluginId: manifest.pluginId,
     name: identity.name,
     author: identity.author,
@@ -3141,7 +3144,7 @@ function packageManifestFromRuntime(manifest: PluginManifest): PluginPackageMani
     cancellation: manifest.cancellation,
     externalActions: manifest.externalActions ?? [],
     consoleOperations: manifest.consoleOperations ?? [],
-    ...(manifest.memberSubscriptions && { memberSubscriptions: manifest.memberSubscriptions }),
+    ...(subscriptions && { memberSubscriptions: subscriptions }),
     services: manifest.services ?? [],
     workflowActions: manifest.workflowActions ?? [],
     dependencies: manifest.dependencies ?? [],

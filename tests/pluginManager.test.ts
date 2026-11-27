@@ -125,11 +125,12 @@ describe('PluginManager', () => {
     });
   });
 
-  it('refreshes existing bundled installation metadata during definition sync', async () => {
+  it('refreshes bundled metadata without upgrading the stored schema for an empty subscription declaration', async () => {
     const store = createPluginDb();
     const manifest = validatePluginManifest({
       ...TEST_PLUGIN_MANIFESTS[0]!,
       version: '0.2.0',
+      memberSubscriptions: [],
       assistant: {
         summary: 'Updated bundled assistant metadata.'
       }
@@ -171,9 +172,11 @@ describe('PluginManager', () => {
         assistant: expect.objectContaining({ summary: 'Updated bundled assistant metadata.' })
       }),
       packageManifestJson: expect.objectContaining({
+        schemaVersion: 2,
         assistant: expect.objectContaining({ summary: 'Updated bundled assistant metadata.' })
       })
     });
+    expect(store.pluginInstallations[0]?.packageManifestJson).not.toHaveProperty('memberSubscriptions');
   });
 
   it('refreshes official catalog directory installation metadata during definition sync', async () => {
