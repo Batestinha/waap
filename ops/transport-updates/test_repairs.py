@@ -82,6 +82,8 @@ class RepairTests(unittest.TestCase):
             git(repo, "commit", "-qam", "candidate")
             rev = git(repo, "rev-parse", "HEAD")
             git(repo, "push", "-q", "origin", "HEAD:refs/heads/main")
+            branch_ref = "refs/heads/automation/transport-" + rev[:12]
+            git(repo, "push", "-q", "origin", "HEAD:" + branch_ref)
             git(repo, "update-ref", run.PIN, rev)
             pending = root / "pending.json"
             pending.write_text("{}")
@@ -91,6 +93,7 @@ class RepairTests(unittest.TestCase):
                 self.assertEqual(run.resume(repo, {"kind": "web-compatibility", "base": base, "revision": rev}), "rolled-back")
             self.assertEqual(git(origin, "show", "main:viewer"), "baseline")
             self.assertFalse(pending.exists())
+            self.assertFalse(git(repo, "ls-remote", "origin", branch_ref))
             self.assertTrue((root / ("rolled-back-" + rev + ".json")).exists())
 
     def test_same_build_repair_restores_only_an_isolated_source_change(self):

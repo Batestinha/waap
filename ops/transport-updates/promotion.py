@@ -11,6 +11,12 @@ import time
 from qualification import HERE, HOST, command, remote
 
 
+def read_monitor():
+    with (HERE / "monitor_health.py").open("rb") as code:
+        return json.loads(subprocess.check_output(["ssh", "-o", "BatchMode=yes", HOST,
+                    "sudo -n env PYTHONDONTWRITEBYTECODE=1 timeout 30 python3 -"], stdin=code))
+
+
 def wait_for_release_lane():
     deadline = time.monotonic() + 1800
     while True:
