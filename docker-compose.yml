@@ -193,6 +193,8 @@ services:
 
   whatsapp-web-runtime:
     image: ${WABP_OPERATOR_CONSOLE_IMAGE:-whatsapp-bot-platform:local}
+    # Chromium records hostname and PID in each persistent profile's SingletonLock.
+    hostname: wabp-whatsapp-web-runtime
     profiles: ["whatsapp-web-runtime"]
     user: "62003:62003"
     read_only: true

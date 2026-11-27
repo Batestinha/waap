@@ -247,8 +247,17 @@ export class OperatorConsoleWhatsAppWebSessionService {
       return { status: 'unavailable', build: null, detail: 'Link the test account in its WhatsApp Web workspace first.' };
     }
     signal.throwIfAborted();
-    const browser = process.env.WABP_WEB_RUNTIME_SOCKET ? await launchRuntimeBrowser(profile, false) : await this.chromium.launch({ headless: true, userDataDir: profile, args: puppeteerArgs(),
-      ...(process.env.PUPPETEER_EXECUTABLE_PATH ? { executablePath: process.env.PUPPETEER_EXECUTABLE_PATH } : {}) });
+    let browser: Browser;
+    try {
+      browser = process.env.WABP_WEB_RUNTIME_SOCKET ? await launchRuntimeBrowser(profile, false) : await this.chromium.launch({
+        headless: true, userDataDir: profile, args: puppeteerArgs(),
+        ...(process.env.PUPPETEER_EXECUTABLE_PATH ? { executablePath: process.env.PUPPETEER_EXECUTABLE_PATH } : {})
+      });
+    } catch {
+      signal.throwIfAborted();
+      return { status: 'unavailable', build: null,
+        detail: 'Chromium could not open the linked profile. Check the viewer runtime and the owner of the browser profile lock.' };
+    }
     const close = () => { void browser.close().catch(() => undefined); };
     signal.addEventListener('abort', close, { once: true });
     let observed: string | null = null;

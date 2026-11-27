@@ -209,6 +209,7 @@ if "config" in remaining:
         },
         "whatsapp-web-runtime": {
             "image": console, "pull_policy": "never", "user": "62003:62003", "cap_drop": ["ALL"], "read_only": True,
+            "hostname": "wabp-whatsapp-web-runtime",
             "security_opt": ["no-new-privileges:true"], "devices": ["/dev/video71:/dev/video71:rw"],
             "volumes": [{"type":"volume", "source":key, "target":target} for key, target in
                 [("whatsapp-web-ipc","/run/wabp-web"), ("whatsapp-auth","/app/data/wwebjs_auth"),

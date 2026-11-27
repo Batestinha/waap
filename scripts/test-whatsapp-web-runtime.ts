@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -72,6 +72,10 @@ async function journey(native: boolean) {
   const benchmark = process.argv.includes('--bench');
   try {
     if (native) {
+      // Emulate a replaced Linux container whose Chromium could not clean up its profile.
+      const previous = path.join(root, 'fixture-a', 'operator-console-browser');
+      await mkdir(previous, { recursive: true });
+      await symlink(hostname() + '-2147483647', path.join(previous, 'SingletonLock'));
       if (relay) restoreTurn = await configureTurnFixture(root);
       process.env.WABP_WEB_RUNTIME_SOCKET = path.join(root, 'ipc', 'control.sock');
       process.env.WABP_WEB_MEDIA_ROLLOUT = 'fixtures';
