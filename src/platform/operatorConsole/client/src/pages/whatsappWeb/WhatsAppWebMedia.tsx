@@ -170,7 +170,7 @@ export function WhatsAppWebMedia({ viewerId, controller, target }: {
   const active = [...channels.values()].map(channel => labels[channel.kind]);
   return <>
     <Popover trigger="click" title="Viewer media" content={<Space direction="vertical">
-      {(Object.keys(labels) as Kind[]).map(kind => <Button key={kind} disabled={kind !== 'display' && !controller}
+      {(Object.keys(labels) as Kind[]).map(kind => <Button key={kind} aria-label={(channels.has(kind) ? 'Stop ' : 'Start ') + labels[kind]} disabled={kind !== 'display' && !controller}
         aria-pressed={channels.has(kind)} onClick={() => void toggle(kind)}>
         {channels.has(kind) ? 'Stop ' : 'Start '}{labels[kind]}</Button>)}
       {channels.has('sound') && <Button onClick={() => void audio.current?.play().then(() => setError('')).catch(() => setError('Playback is unavailable.'))}>Play sound</Button>}

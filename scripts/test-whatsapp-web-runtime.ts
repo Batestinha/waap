@@ -71,7 +71,7 @@ async function journey(native: boolean) {
       process.env.WABP_WEB_MEDIA_ROLLOUT = 'fixtures';
       process.env.WABP_WEB_MEDIA_FIXTURES = 'fixture-a,fixture-b';
       supervisor = spawn(process.execPath, ['scripts/whatsapp-web-runtime/server.mjs'], {
-        env: { ...process.env, WABP_WEB_PROFILE_ROOTS: root }, stdio: ['ignore', 'ignore', 'inherit']
+        env: { ...process.env, WABP_WEB_PROFILE_ROOTS: root, WABP_WEB_QA_TRACE: '1' }, stdio: ['ignore', 'ignore', 'inherit', 'ipc']
       });
       supervisorExited = once(supervisor, 'exit');
       for (let i = 0; i < 40; i++) {
@@ -194,16 +194,32 @@ async function audioJourney(operator: Page, destination: Page) {
     const ctx = new AudioContext(); await ctx.resume();
     const tone = ctx.createOscillator(); tone.frequency.value = 523; tone.connect(ctx.destination); tone.start();
   });
-  await operator.click('[aria-label="Viewer media"]');
-  await operator.locator('::-p-text(Start Sound)').click();
+  await operator.bringToFront();
+  await operator.locator('[aria-label="Viewer media"]').click();
+  const hit = await operator.$eval('[aria-label="Viewer media"]', button => {
+    const rect = button.getBoundingClientRect();
+    const target = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    return button.contains(target) || target?.closest('button') === button ? 'media' : target?.tagName;
+  });
+  assert.equal(hit, 'media', 'Viewer toolbar must be reachable');
+  await operator.waitForSelector('[aria-label="Start Sound"]', { visible: true });
+  await operator.click('[aria-label="Start Sound"]');
   await operator.waitForFunction(() => Boolean(document.querySelector('audio')?.srcObject) || Boolean(document.querySelector('.ant-popover .ant-alert')));
   assert.ok(await operator.$eval('audio', audio => Boolean(audio.srcObject)), 'Audio negotiation: ' +
     await operator.evaluate(() => document.querySelector('.ant-popover .ant-alert')?.textContent));
   const playback = await frequency(operator, false);
   assert.ok(Math.abs(playback - 523) < 25, 'Decoded playback tone at operator: ' + playback);
-  await operator.locator('::-p-text(Stop Sound)').click();
+  await operator.click('[aria-label="Stop Sound"]');
   await operator.waitForFunction(() => !document.querySelector('audio')?.srcObject);
   console.log('Passed playback monitor to operator, decoded tone ' + Math.round(playback) + ' Hz and mute.');
+  await operator.waitForSelector('[aria-label="Start Microphone"]', { visible: true });
+  await operator.click('[aria-label="Start Microphone"]');
+  await destination.waitForFunction(async () => (await navigator.permissions.query({ name: 'microphone' as PermissionName })).state === 'granted');
+  const microphone = await frequency(destination, true);
+  assert.ok(Math.abs(microphone - 997) < 25, 'Decoded microphone tone at remote Chromium: ' + microphone);
+  await operator.click('[aria-label="Stop Microphone"]');
+  await destination.waitForFunction(async () => (await navigator.permissions.query({ name: 'microphone' as PermissionName })).state === 'denied');
+  console.log('Passed operator microphone to remote Chromium, decoded tone ' + Math.round(microphone) + ' Hz and revoked permission.');
 }
 async function main() {
   if (!process.argv.includes('--journey')) {

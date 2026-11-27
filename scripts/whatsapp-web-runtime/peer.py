@@ -1,6 +1,7 @@
 """One WebRTC peer and one authorized device. Signaling is private stdin/stdout."""
 import json
 import re
+import os
 import signal
 import sys
 import traceback
@@ -12,6 +13,11 @@ for library in ("Gst", "GstWebRTC", "GstSdp", "GstVideo"):
 from gi.repository import GLib, Gst, GstSdp, GstWebRTC, GstVideo
 
 Gst.init(None)
+
+
+def stage(name):
+    if os.environ.get("WABP_WEB_QA_TRACE") == "1":
+        print("Viewer media stage", name, file=sys.stderr, flush=True)
 
 
 def set_ice(rtc, config):
@@ -29,6 +35,7 @@ def set_ice(rtc, config):
 
 
 def parse_offer(config, outgoing, medium, codec):
+    stage("offer")
     status, sdp = GstSdp.SDPMessage.new_from_text(config["offer"])
     if status != GstSdp.SDPResult.OK or sdp.medias_len() != 1:
         raise ValueError("Expected one media description")
@@ -80,6 +87,7 @@ def share_window(sink):
 
 
 def promise_call(rtc, method, argument):
+    stage(method)
     promise = Gst.Promise.new()
     rtc.emit(method, argument, promise)
     if promise.wait() != Gst.PromiseResult.REPLIED:
@@ -87,7 +95,7 @@ def promise_call(rtc, method, argument):
     reply = promise.get_reply()
     if reply and reply.has_field("error"):
         raise RuntimeError("Description rejected")
-    return reply
+    return promise
 
 
 def run(config):
@@ -121,11 +129,13 @@ def run(config):
                 pad.link(sink.get_static_pad("sink"))
         rtc.connect("pad-added", link_input)
 
+    stage("pipeline")
     loop = GLib.MainLoop()
     sent = False
 
     def gathered(*args):
         nonlocal sent
+        stage("gather-" + rtc.get_property("ice-gathering-state").value_nick)
         description = rtc.get_property("local-description")
         if sent or not description or rtc.get_property("ice-gathering-state") != GstWebRTC.WebRTCICEGatheringState.COMPLETE:
             return
@@ -154,9 +164,14 @@ def run(config):
         if pipe.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
             raise RuntimeError("Device unavailable")
         promise_call(rtc, "set-remote-description", offer)
-        answer = promise_call(rtc, "create-answer", None).get_value("answer")
+        # The native reply structure belongs to the promise. Keep the owner
+        # alive through set-local-description (especially on Debian GStreamer 1.22).
+        answer_promise = promise_call(rtc, "create-answer", None)
+        answer_reply = answer_promise.get_reply()
+        answer = answer_reply.get_value("answer")
         promise_call(rtc, "set-local-description", answer)
         GLib.idle_add(gathered)
+        stage("main-loop")
         loop.run()
     finally:
         pipe.set_state(Gst.State.NULL)
