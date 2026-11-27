@@ -37,10 +37,14 @@ def call(bus, sender, path, interface, method, parameters, invocation):
     invocation.return_value(result)
 
 
+def ready(_connection, _name):
+    print("ready", flush=True)
+
+
 bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 description = Gio.DBusNodeInfo.new_for_xml(SPEC)
 bus.register_object(PATH, description.interfaces[0], call, None, None)
-Gio.bus_own_name_on_connection(bus, NAME, Gio.BusNameOwnerFlags.NONE, None, None)
+Gio.bus_own_name_on_connection(bus, NAME, Gio.BusNameOwnerFlags.NONE, ready, None)
 loop = GLib.MainLoop()
 GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (loop.quit(), False)[1])
 loop.run()

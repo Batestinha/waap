@@ -49,7 +49,10 @@ async function prepareDevices(instance) {
   await once(instance.bus.stdout, 'data', { signal: AbortSignal.timeout(3000) });
   instance.notifications = start('/usr/bin/python3', [new URL('notifications.py', import.meta.url).pathname],
     { env, stdio: ['ignore', 'pipe', 'ignore'] });
-  createInterface({ input: instance.notifications.stdout }).on('line', line => {
+  const notifications = createInterface({ input: instance.notifications.stdout });
+  const [readiness] = await once(notifications, 'line', { signal: AbortSignal.timeout(4000) });
+  if (readiness !== 'ready') throw new Error('Private notifications unavailable');
+  notifications.on('line', line => {
     if (/^(show|close) [0-9]{1,10}$/.test(line)) for (const sink of instance.listeners) {
       if (!sink.write(line + '\n')) sink.destroy();
     }

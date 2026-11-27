@@ -10,6 +10,7 @@ export function WhatsAppWebConnectedEvents({ viewerId, runtimeBindingId, control
 }) {
   const [prompt, setPrompt] = useState<Exclude<WorkspaceEvent, { kind: 'notification' }> | null>(null);
   const [enabled, setEnabled] = useState(false);
+  const subscribed = useRef(false);
   const [error, setError] = useState('');
   const registration = useRef<ServiceWorkerRegistration | null>(null);
   const alive = useRef(true);
@@ -34,7 +35,7 @@ export function WhatsAppWebConnectedEvents({ viewerId, runtimeBindingId, control
     const receive = (e: Event) => {
       const data = (e as CustomEvent<WorkspaceEvent>).detail;
       if (data.kind !== 'notification') { if (controller) setPrompt(data); return; }
-      if (!enabled) return;
+      if (!subscribed.current) return;
       const tag = 'wabp-' + viewerId + '-' + data.id;
       if (data.action === 'close') {
         visible.current.get(tag)?.close(); visible.current.delete(tag); tags.current.delete(tag);
@@ -55,7 +56,7 @@ export function WhatsAppWebConnectedEvents({ viewerId, runtimeBindingId, control
     };
     events.addEventListener('event', receive);
     return () => events.removeEventListener('event', receive);
-  }, [events, controller, enabled, runtimeBindingId, viewerId]);
+  }, [events, controller, runtimeBindingId, viewerId]);
 
   async function toggle() {
     setError('');
@@ -80,7 +81,13 @@ export function WhatsAppWebConnectedEvents({ viewerId, runtimeBindingId, control
       }
     }
     if (!alive.current) return;
-    await viewerTool(viewerId, 'notifications', { enabled: on });
+    subscribed.current = on;
+    try {
+      await viewerTool(viewerId, 'notifications', { enabled: on });
+    } catch (error) {
+      subscribed.current = enabled;
+      throw error;
+    }
     if (!on) clear();
     if (alive.current) setEnabled(on);
   }
