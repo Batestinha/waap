@@ -2,7 +2,7 @@
 
 ## Plugin relationships
 
-Declare `dependencies` and `integrations` in both the runtime manifest and `wa-plugin.json`. Use an empty array when there are no entries. Each dependency names a `pluginId` and `versionRange` that WABP must resolve before the plugin can run. Each integration also includes a `description` of up to 280 characters describing the feature it enables. WABP shows these peers under **Supports**. A plugin must handle an integration being unavailable, including when the peer is disabled in the active scope. The registry version copies both arrays from the package.
+Declare `dependencies` and `integrations` in both the runtime manifest and `wa-plugin.json`. Use an empty array when there are no entries. Each dependency names a `pluginId` and `versionRange` that WABP must resolve before the plugin can run. Each integration also includes a `description` of up to 280 characters describing the feature it enables. WABP shows these peers under **Supports**. A plugin must handle an integration being unavailable, including when the peer is disabled in the active scope. The registry version copies both arrays from the package. Use core API `^0.3.31` or a later compatible range so the host retains those declarations on installation.
 
 Version 0.3.18 supplies portable plugin manifests, service declarations, command parsing and registration, assistant tool contracts, archive export contracts, durable flow and state interfaces, metadata-driven console controls, conditional templates, workflows, ephemeral storage and IANA timezone validation. Runtime services, account ownership and persistence stay in WABP and are passed through plugin contexts. The SDK never imports host source, production configuration or optional plugins.
 
