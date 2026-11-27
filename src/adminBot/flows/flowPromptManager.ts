@@ -961,7 +961,7 @@ export class FlowPromptManager {
     if (message.messageKind === FLOW_PROMPT_MESSAGE_KIND_HELP_OFFER) {
       const help = this.flowChoiceHelpInput(message, voter.identityId, input);
       if (help) await this.choiceHelp?.accept(help).catch(() => false);
-      return { handled: true, locked: false, reason: 'invalid_selection' };
+      return { handled: true, locked: false, reason: 'help_handled' };
     }
     const options = readOptions(message.flowPrompt);
     if (isSlashPrefixedReply(input.body) && hasFreeTextOption(options)) {
@@ -970,7 +970,7 @@ export class FlowPromptManager {
     const parsed = parseFlowPromptReply(input.body, options, message.flowPrompt);
     if (parsed.ok && parsed.selectedOptions.some(option => option.isFreeText)
       && await this.handleExplicitChoiceHelp(message, voter.identityId, input)) {
-      return { handled: true, locked: false, reason: 'invalid_selection' };
+      return { handled: true, locked: false, reason: 'help_handled' };
     }
     if (!parsed.ok) {
       if (message.flowPrompt.purpose === ASSISTANT_PROPOSAL_PURPOSE
@@ -1072,7 +1072,7 @@ export class FlowPromptManager {
       const voter = await this.identityAddresses.resolveStableIdentity(input.voterWid);
       if (parsed.ok && parsed.selectedOptions.some(option => option.isFreeText)
         && await this.handleExplicitChoiceHelp(message, voter.identityId, input)) {
-        return { handled: true, locked: false, reason: 'invalid_selection' };
+        return { handled: true, locked: false, reason: 'help_handled' };
       }
       if (!parsed.ok) {
         return this.rejectInvalidReply({
@@ -1192,7 +1192,7 @@ export class FlowPromptManager {
       const t = await this.replyFeedbackTranslator(input.flowPrompt, input);
       const help = this.flowChoiceHelpInput({ ...input.message, flowPrompt: input.flowPrompt }, input.voterIdentityId, { ...input, t });
       const recovery = help ? await this.choiceHelp?.invalid(help, input.error).catch(() => undefined) : undefined;
-      if (recovery === 'answered') return { handled: true, locked: false, reason: 'invalid_selection' };
+      if (recovery === 'answered') return { handled: true, locked: false, reason: 'help_handled' };
       const feedback = [
         renderChoiceReplyError(input.error, t),
         renderFlowPromptChoiceInstruction(input.flowPrompt, input.message, t),

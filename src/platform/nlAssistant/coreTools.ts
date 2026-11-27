@@ -32,6 +32,9 @@ const commandExecuteOutputSchema = z.object({
   outcome: z.enum(['executed', 'blocked', 'denied', 'needs_input', 'failed', 'unhandled']),
   handled: z.boolean(),
   responseText: z.string().optional(),
+  selection: z.object({ question: z.string().optional(), choices: z.array(z.object({
+    id: z.string(), label: z.string(), scopeId: z.string()
+  })) }).optional(),
   [ASSISTANT_RESPONSE_DISPATCHED_FIELD]: z.boolean().optional()
 }).strict();
 
@@ -308,6 +311,7 @@ function commandExecuteTool(): AssistantTool<z.infer<typeof commandExecuteInputS
         outcome: { type: 'string', enum: ['executed', 'blocked', 'denied', 'needs_input', 'failed', 'unhandled'] },
         handled: { type: 'boolean' },
         responseText: { type: 'string' },
+        selection: { type: 'object' },
         [ASSISTANT_RESPONSE_DISPATCHED_FIELD]: { type: 'boolean' }
       }, ['commandBody', 'outcome', 'handled']),
       mutation: 'durable',
@@ -353,6 +357,7 @@ function commandExecuteTool(): AssistantTool<z.infer<typeof commandExecuteInputS
           commandBody: result.commandBody,
           outcome: result.outcome ?? (result.handled ? 'executed' as const : 'unhandled' as const),
           handled: result.handled,
+          ...(result.selection ? { selection: result.selection } : {}),
           ...(result.responseText ? {
             responseText: result.responseText,
             [ASSISTANT_RESPONSE_DISPATCHED_FIELD]: true

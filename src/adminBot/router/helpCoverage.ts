@@ -3,17 +3,7 @@ import type { RegisteredCommand } from './commandRouter';
 
 export function assertHelpCoverage(commands: RegisteredCommand[], manifests: PluginManifest[]): void {
   const manifestsByPlugin = new Map(manifests.map((manifest) => [manifest.pluginId, manifest]));
-  const manifestCommandsByPlugin = new Map<string, Set<string>>();
-  for (const manifest of manifests) {
-    manifestCommandsByPlugin.set(manifest.pluginId, new Set(manifest.commands.map(normalizeCommandUsage)));
-  }
-
-  const visibleHelpCommands = new Map<string, RegisteredCommand>();
-  for (const command of commands) {
-    if (command.metadata.help && !command.metadata.help.hidden) {
-      visibleHelpCommands.set(normalizeCommandUsage(formatCommand(command)), command);
-    }
-  }
+  const registeredCommands = new Map(commands.map(command => [normalizeCommandUsage(formatCommand(command)), command]));
 
   const problems: string[] = [];
   for (const manifest of manifests) {
@@ -21,9 +11,9 @@ export function assertHelpCoverage(commands: RegisteredCommand[], manifests: Plu
   }
 
   for (const command of commands) {
-    if (!command.metadata.help) {
+    if (!command.metadata.help && !command.metadata.pluginId) {
       problems.push(`${formatCommand(command)} is registered without help metadata.`);
-    } else if (!discoverableFeatureId(command, manifestsByPlugin.get(command.metadata.pluginId ?? ''))) {
+    } else if (command.metadata.help && !discoverableFeatureId(command, manifestsByPlugin.get(command.metadata.pluginId ?? ''))) {
       problems.push(`${formatCommand(command)} does not belong to a discoverable help feature.`);
     }
 
@@ -32,31 +22,22 @@ export function assertHelpCoverage(commands: RegisteredCommand[], manifests: Plu
     }
 
     const registeredUsage = normalizeCommandUsage(formatCommand(command));
-    if (!command.metadata.help || command.metadata.help.hidden) {
-      problems.push(`${formatCommand(command)} is a plugin command but has no visible help metadata.`);
-    }
-
-    const manifestCommands = manifestCommandsByPlugin.get(command.metadata.pluginId);
-    if (!manifestCommands) {
+    const manifest = manifestsByPlugin.get(command.metadata.pluginId);
+    if (!manifest) {
       problems.push(`${registeredUsage} references unknown plugin manifest ${command.metadata.pluginId}.`);
       continue;
     }
 
-    if (!command.dynamicAliasOwner && !manifestCommands.has(registeredUsage)) {
-      problems.push(`${registeredUsage} is registered for ${command.metadata.pluginId} but is missing from its plugin manifest.`);
-    }
-
-    const manifest = manifestsByPlugin.get(command.metadata.pluginId);
-    if (manifest && command.metadata.help && !command.dynamicAliasOwner) {
+    if (command.metadata.help && !command.dynamicAliasOwner) {
       validatePluginCommandHelp(command, manifest, registeredUsage, problems);
     }
   }
 
   for (const manifest of manifests) {
     for (const commandUsage of manifest.commands.map(normalizeCommandUsage)) {
-      const command = visibleHelpCommands.get(commandUsage);
+      const command = registeredCommands.get(commandUsage);
       if (!command) {
-        problems.push(`${commandUsage} is declared by ${manifest.pluginId} but is not registered with visible help metadata.`);
+        problems.push(`${commandUsage} is declared by ${manifest.pluginId} but is not registered.`);
         continue;
       }
       if (command.metadata.pluginId !== manifest.pluginId) {

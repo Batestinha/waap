@@ -25,6 +25,7 @@ export interface PluginCommandExecutionResult {
   handled: boolean;
   metadata: ResolvedCommandMetadata;
   outcome?: RoutedCommandResult['outcome'];
+  selection?: RoutedCommandResult['privateManagedTargetSelection'];
   scopeId?: string | undefined;
   groupId?: string | undefined;
   groupWid?: string | undefined;

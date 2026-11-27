@@ -717,11 +717,13 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
             ...context, workflowOperationId: `${run.id}:${step.id}`, approvedCommandBinding: continuation.preparedCommands?.[step.id]
           }));
           const content = executed.content as { outcome?: unknown } | undefined;
-          const snapshot = step.tool === 'command.execute' && content?.outcome === 'executed'
+          const snapshot = step.tool === 'command.execute' && (content?.outcome === 'executed' || content?.outcome === 'needs_input')
             ? await engine.inspectAssistantWorkflow(owner(step.id)) : undefined;
           const response = snapshot?.inputs.length || snapshot?.pendingHandlers
             ? { ...executed, content: { ...content, outcome: 'needs_input', inputs: snapshot.inputs } } : executed;
-          continuation.receipts[step.id] = { status: executed.status === 'ok' ? 'completed' : 'uncertain', result: response };
+          const executionRecorded = executed.status === 'ok'
+            && (content?.outcome !== 'needs_input' || Boolean(snapshot?.sessions.length || snapshot?.inputs.length || snapshot?.pendingHandlers));
+          continuation.receipts[step.id] = { status: executionRecorded ? 'completed' : 'uncertain', result: response };
           await persist();
           return response;
         } catch (error) {

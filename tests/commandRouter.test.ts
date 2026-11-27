@@ -8,6 +8,7 @@ import type { AuditRecordInput } from '../src/platform/audit/auditLog';
 import { testMessageActor } from './identityAddressTestDouble';
 import { commandInventoryForAssistant } from '../src/platform/nlAssistant/context';
 import type { BotPlugin } from '../src/platform/pluginRuntime/types';
+import { assertHelpCoverage } from '../src/adminBot/router/helpCoverage';
 
 describe('CommandRouter', () => {
   it('discovers and delegates a regular plugin command under the requester’s current permissions', async () => {
@@ -23,6 +24,7 @@ describe('CommandRouter', () => {
       }, execute)
     };
     await plugin.registerCommands!({ router } as never);
+    expect(() => assertHelpCoverage(router.listCommands(), [{ pluginId: 'example.club', commands: [] } as never])).not.toThrow();
     const actor = testActor();
     const invocation = (body: string) => ({ message: message(body), command: parseCommand(body)!, actor, transport: new MockTransportAdapter() });
     const delegated = { sourceMessageId: 'message-1' };

@@ -1183,6 +1183,7 @@ async function main(): Promise<void> {
       commandBody: input.body,
       handled: result.handled,
       outcome: result.outcome,
+      selection: result.privateManagedTargetSelection,
       metadata: result.metadata,
       ...(result.scopeId ? { scopeId: result.scopeId } : {}),
       ...(result.groupId ? { groupId: result.groupId } : {}),
