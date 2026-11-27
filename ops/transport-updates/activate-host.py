@@ -129,16 +129,21 @@ def json_get(url, host):
         return json.load(r)
 
 
-def verify_live(refs, records, receipt_key, desired=None, broker=False):
+def runtime_manifest_sha(source):
+    manifest = source / "ops/dependencies/runtime-release.json"
+    return hashlib.sha256(manifest.read_bytes()).hexdigest() if manifest.is_file() else None
+
+
+def verify_live(refs, records, receipt_key, desired=None, broker=False, inventory=None):
     def inspect(project, service, ref):
         ids = output(["docker", "ps", "--filter", "label=com.docker.compose.project=" + project,
                       "--filter", "label=com.docker.compose.service=" + service, "--format", "{{.ID}}"]).splitlines()
         check(len(ids) == 1, "expected one running " + service)
         check(output(["docker", "inspect", "-f", "{{.Config.Image}}", ids[0]]) == ref, "unexpected running " + service + " image")
-        if desired and desired[0] == "runtime-dependencies":
+        if inventory:
             subprocess.run(["docker", "exec", ids[0], "node", "/app/ops/dependencies/runtime-verify.cjs",
-                            "--live", desired[1]], check=True, timeout=30)
-        elif desired:
+                            "--live", inventory], check=True, timeout=30, stdout=subprocess.DEVNULL)
+        if desired:
             script = """const fs=require('fs'), [name, want]=process.argv.slice(1);
 const got=name==='whatsmeow' ? require('/app/ops/vendor/whatsmeow/provenance.json').version :
 JSON.parse(fs.readFileSync('/app/node_modules/'+name+'/package.json')).version;
@@ -189,7 +194,8 @@ def audit_current():
     current = env_values(RELEASE_ENV)
     refs = {role: current[key] for role, key in ROLES.items()}
     records = binding_records()
-    verify_live(refs, records, "oldReceipt", None, True)
+    inventory = runtime_manifest_sha(Path("/opt/topomare/wabp/releases") / authority["commit"])
+    verify_live(refs, records, "oldReceipt", None, True, inventory)
     check(current == env_values(RELEASE_ENV) and
           current["WABP_COORDINATED_RELEASE_DIGEST"] == "sha256:" + authority["releaseSetSha256"] and
           current["WABP_RELEASE_IMAGE_MANIFEST_SHA256"] == DIGEST.read_text().strip(),
@@ -197,7 +203,8 @@ def audit_current():
     return {"status": "healthy", "release": authority["releaseSetId"], "source": authority["commit"],
             "coordinatedDigest": "sha256:" + authority["releaseSetSha256"],
             "manifestDigest": current["WABP_RELEASE_IMAGE_MANIFEST_SHA256"],
-            "activeAccounts": sum(r["running"] for r in records), "brokerBindings": len(records)}
+            "activeAccounts": sum(r["running"] for r in records), "brokerBindings": len(records),
+            "runtimeManifestSha256": inventory}
 
 
 def apply(request, preflight, prepare_only=False):
@@ -218,15 +225,18 @@ def apply(request, preflight, prepare_only=False):
     state = read(journal) if journal.exists() else {}
     check(not state or state["request"] == request, "existing receipt belongs to a different candidate")
     repair = request.get("kind") == "web-compatibility"
-    desired = None if repair else (request["package"], request["version"])
-    if request.get("kind") == "runtime-dependencies":
-        sha = request.get("runtimeManifestSha256", "")
-        check(re.fullmatch("[0-9a-f]{64}", sha) and request.get("compatibilityCanary") is True,
-              "runtime release requires a pinned inventory and live compatibility canary")
-        desired = ("runtime-dependencies", sha)
+    runtime_update = request.get("kind") == "runtime-dependencies"
+    desired = None if repair or runtime_update else (request["package"], request["version"])
+    inventory = request.get("runtimeManifestSha256")
+    if runtime_update:
+        check(inventory and request.get("compatibilityCanary") is True, "runtime release requires an inventory and canary")
+    if inventory is not None:
+        check(re.fullmatch("[0-9a-f]{64}", inventory), "invalid runtime inventory digest")
+    else:
+        inventory = runtime_manifest_sha(Path("/opt/topomare/wabp/releases") / rev)
     if state.get("status") == "active":
         coordinated.verify()
-        verify_live(new, state["accounts"], "newReceipt", desired, True)
+        verify_live(new, state["accounts"], "newReceipt", desired, True, inventory)
         print("Verified active release " + str(journal), flush=True)
         return
     if not state or state["status"] == "rolled-back":
@@ -239,16 +249,17 @@ def apply(request, preflight, prepare_only=False):
         old_coordinated = coordinated.ENABLED_SHA.read_text().strip()
         check(old_digest == current["WABP_RELEASE_IMAGE_MANIFEST_SHA256"] and
               old_coordinated == current["WABP_COORDINATED_RELEASE_DIGEST"], "active WABP pointers disagree")
-        canary = repair or request.get("compatibilityCanary")
+        canary = repair or request.get("compatibilityCanary") or inventory
         before = await_baseline(base["console"]) if canary and not preflight else None
         records = binding_records()
         manifest_tool("verify", "--manifest", MANIFEST, "--manifest-sha256", old_digest)
-        verify_live(base, records, "oldReceipt", None, not legacy)
+        verify_live(base, records, "oldReceipt", None, not legacy, runtime_manifest_sha(SOURCE))
         if preflight:
             print("Verified current WABP runtime", flush=True)
             return
         src = Path("/opt/topomare/wabp/releases") / rev
         check(src.resolve() == src and read(src/".topomare-source.json")["commit"] == rev, "expected staged WABP source")
+        check(runtime_manifest_sha(src) == inventory, "release request differs from the staged runtime inventory")
         man = folder / "staged-wabp-manifest.json"
         if not man.exists():
             manifest_tool("record", "--output", man, "--application-ref", new["application"],
@@ -317,10 +328,10 @@ def apply(request, preflight, prepare_only=False):
             coordinated.select(folder, plan, state["previousLinks"])
             coordinated.verify()
             start(new_man, digest, new_coordinated, src)
-        await_live(new, records, "newReceipt", desired, True)
+        await_live(new, records, "newReceipt", desired, True, inventory)
         if "compatibilityBefore" in state:
             state["compatibilityVerified"] = await_monitor(state["compatibilityBefore"], new["console"], state["compatibilityStarted"],
-                                                          require_languages=request.get("kind") == "runtime-dependencies")
+                                                          require_languages=bool(inventory))
         record_status("active")
         print("Signed WABP release, broker and provider readiness verified: " + str(journal), flush=True)
     except BaseException:
@@ -332,7 +343,7 @@ def apply(request, preflight, prepare_only=False):
                 coordinated.select(folder, plan, state["previousLinks"], reverse=True)
                 start(state["oldManifest"], state["oldDigest"], state["oldCoordinated"], Path(state["baseSource"]))
         if state["status"] == "switching":
-            await_live(state["baseImages"], records, "oldReceipt", None, not legacy)
+            await_live(state["baseImages"], records, "oldReceipt", None, not legacy, runtime_manifest_sha(Path(state["baseSource"])))
         record_status("rolled-back")
         raise
 

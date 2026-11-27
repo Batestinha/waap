@@ -15,6 +15,7 @@ sys.dont_write_bytecode = True
 from qualification import HERE, HOST, command, live_images, qualification, remote
 from releases import discover
 from run import apply_candidate, checkout, PENDING, PIN, resume, save, STATE, upstream
+from runtime import MANIFEST
 
 
 VIEWER = {"viewer contracts", "compact layout", "touch", "files and clipboard", "workspace", "Back navigation", "keyboard"}
@@ -134,6 +135,8 @@ def qualify_source(repo, base, component, fix, still_needed):
             images = publish()
         record = {"kind": "web-compatibility", "component": component, "revision": rev, "base": base,
                   "images": images, "baseImages": bases}
+        if (work / MANIFEST).is_file():
+            record["runtimeManifestSha256"] = hashlib.sha256((work / MANIFEST).read_bytes()).hexdigest()
         subprocess.run(["git", "update-ref", PIN, rev], cwd=repo, check=True)
         save(PENDING, record)
     return resume(repo, record)

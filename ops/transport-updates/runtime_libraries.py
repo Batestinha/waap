@@ -10,6 +10,16 @@ import tempfile
 from releases import MODULE, NATIVE, NPM, read_json
 
 SEMVER = re.compile(r"v?([0-9]+)\.([0-9]+)\.([0-9]+)(?:\+incompatible)?$")
+PSEUDO = re.compile(r"v\d+\.\d+\.\d+-(?:[0-9A-Za-z.-]+\.)?(\d{14})-[0-9a-f]{12}(?:\+incompatible)?$")
+
+
+def eligible_go_update(old, new):
+    if not new or old == new:
+        return False
+    if SEMVER.fullmatch(new):
+        return True
+    before, after = PSEUDO.fullmatch(old), PSEUDO.fullmatch(new)
+    return bool(before and after and after[1] > before[1])
 
 
 def resolver(args, cwd, env):
@@ -92,7 +102,7 @@ def go_plan(work, cache):
     targets = {}
     for row in json_stream(resolver(["go", "list", "-m", "-u", "-json", *sorted(direct)], directory, env)):
         old, new = row.get("Version", ""), row.get("Update", {}).get("Version", "")
-        if row["Path"] != MODULE and not row.get("Replace") and SEMVER.fullmatch(new) and old != new:
+        if row["Path"] != MODULE and not row.get("Replace") and eligible_go_update(old, new):
             targets[row["Path"]] = new
     if targets:
         resolver(["go", "get", *[p+"@"+v for p, v in sorted(targets.items())]], directory, env)
