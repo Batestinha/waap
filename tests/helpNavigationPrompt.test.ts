@@ -189,7 +189,9 @@ describe('HelpNavigationPrompt', () => {
       .mockRejectedValueOnce(new Error('poll unavailable'))
       .mockResolvedValueOnce({
         flowPromptId: 'help-text-prompt',
-        messageIds: ['help-text-message']
+        messageIds: ['help-text-message'],
+        hasPollMessages: false,
+        deliveryCompletedNow: true
       });
     const navigation = new HelpNavigationPrompt(fixture.engine, vi.fn(), 'runtime-1', resolveStableIdentityById);
 
@@ -413,7 +415,12 @@ describe('HelpNavigationPrompt', () => {
     fixture.promptChoice.mockImplementationOnce(async () => {
       entered.resolve();
       await release.promise;
-      return { flowPromptId: 'slow-menu', messageIds: ['slow-message'] };
+      return {
+        flowPromptId: 'slow-menu',
+        messageIds: ['slow-message'],
+        hasPollMessages: true,
+        deliveryCompletedNow: true
+      };
     });
     const navigation = new HelpNavigationPrompt(fixture.engine, vi.fn(), 'runtime-1', resolveStableIdentityById);
     const initial = navigation.start(menu());
@@ -535,7 +542,12 @@ function flowEngineStub() {
   const promptChoice = vi.fn(async (input: any) => {
     const id = `help-prompt-${++nextId}`;
     activePrompts.set(id, input);
-    return { flowPromptId: id, messageIds: [`message-${id}`] };
+    return {
+      flowPromptId: id,
+      messageIds: [`message-${id}`],
+      hasPollMessages: input.presentation !== 'text',
+      deliveryCompletedNow: true
+    };
   });
   const persistedLocks = new Map<string, FlowPromptLock>();
   const cancelPromptBySubject = vi.fn(async (input: {
