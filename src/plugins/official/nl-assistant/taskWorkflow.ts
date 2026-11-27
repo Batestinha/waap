@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { AssistantTargetGroup, FlowEngine, FlowPromptLock } from '../../../adminBot/flows/flowEngine';
-import type { AssistantFlowOwner } from '../../../adminBot/flows/assistantFlow';
+import type { AssistantFlowInput, AssistantFlowOwner } from '../../../adminBot/flows/assistantFlow';
 import { requireStableIdentityAddress } from '../../../platform/identity/messageActor';
 import { runAssistant, type AssistantRunInput, type AssistantRunResult, type AssistantTurnHistoryEntry } from '../../../platform/nlAssistant/assistant';
 import type { AssistantToolCall, AssistantToolContext, AssistantToolDescriptor, AssistantToolRegistry, AssistantToolResult } from '../../../platform/nlAssistant/tools';
@@ -15,7 +15,11 @@ import { resolveCommandRoute } from '../../../adminBot/router/commandRoute';
 import type { NormalizedMessage, TransportAdapter } from '../../../platform/transport/transportTypes';
 
 export const ASSISTANT_TASK_APPROVAL_PURPOSE = 'official.nl-assistant.task.confirm.v1';
-const fieldSchema = z.object({ field: z.string().min(1).max(300), sourceField: z.string().min(1).max(300).optional(), label: z.string().min(1).max(300), values: z.array(z.string().max(12000)).min(1).max(100) }).strict();
+const fieldSchema = z.object({
+  field: z.string().min(1).max(300), sourceField: z.string().min(1).max(300).optional(),
+  label: z.string().min(1).max(300), values: z.array(z.string().max(12000)).min(1).max(100),
+  choice: z.object({ promptId: z.string(), revision: z.string(), optionIds: z.array(z.string()) }).strict().optional()
+}).strict();
 export const assistantTaskSpecificationSchema = z.object({
   summary: z.string().min(1).max(12000),
   steps: z.array(z.object({
@@ -75,7 +79,7 @@ const stringSchema = { type: 'string' };
 export const assistantTaskDescriptors: AssistantToolDescriptor[] = [
   ...assistantActionDescriptors,
   {
-    name: 'assistant.task.propose', description: 'Prepare a complete task for the original requester to confirm before commands or live menus start. Include exact tools, inputs and menu field values (field = step ID or standalone purpose). Replaces an earlier proposal; changed values need fresh approval.',
+    name: 'assistant.task.propose', description: 'Prepare a complete task for the original requester to confirm. Include exact tools, inputs and menu field values (field = step ID or standalone purpose). For a choice in an open menu, use the option IDs from inspection. Changed values need fresh approval.',
     inputSchema: objectSchema({ summary: stringSchema, steps: { type: 'array', items: objectSchema({
       id: stringSchema, tool: stringSchema, input: { type: 'object', additionalProperties: true },
       inputs: { type: 'array', items: objectSchema({ field: stringSchema, label: stringSchema, values: { type: 'array', items: stringSchema } }, ['field', 'label', 'values']) }
@@ -113,14 +117,28 @@ export function normalizeAssistantProposalIds(input: unknown): unknown {
     return { ...step, id, inputs: step.inputs.map((rawField: unknown) => {
       if (!rawField || typeof rawField !== 'object' || Array.isArray(rawField)) return rawField;
       const field = rawField as Record<string, unknown>;
-      // sourceField is an internal mapping, never a model-supplied override.
-      const { sourceField: _ignored, ...untrustedField } = field;
+      // Only the workflow can bind a proposed field to a menu.
+      const { sourceField: _sourceField, choice: _choice, ...untrustedField } = field;
       if (typeof field.field !== 'string') return untrustedField;
       const original = field.field;
       const distinct = distinctId(original, usedFields, 300);
       return { ...untrustedField, field: distinct, ...(distinct !== original ? { sourceField: original } : {}) };
     }) };
   }) };
+}
+
+function resolveMenuChoices(prompt: AssistantFlowInput, values: string[]): AssistantFlowInput['options'] | undefined {
+  const selected: AssistantFlowInput['options'] = [];
+  for (const value of values) {
+    const matches = prompt.options.filter((option) => !option.freeText && (option.id === value || option.label === value));
+    if (matches.length !== 1 || selected.some((option) => option.id === matches[0]!.id)) return undefined;
+    selected.push(matches[0]!);
+  }
+  return selected;
+}
+
+function sameMenuValues(left: string[], right: string[]): boolean {
+  return workflowDigest([...left].sort()) === workflowDigest([...right].sort());
 }
 
 function distinctId(value: string, used: Set<string>, limit: number): string {
@@ -634,13 +652,39 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
             return result(call, 'ok', await engine.prepareAssistantCommand({ body, context, answers }));
           }
           if (call.name === 'assistant.task.propose') {
+            let openSteps: Awaited<ReturnType<typeof inspect>> = [];
             if (run.state.approvedDigest) {
               ensureApproved();
-              if (!continuation.menuReplyMessageId || !(await inspect()).some((step) => step.inputs.length)) {
+              if (continuation.menuReplyMessageId) openSteps = await inspect();
+              if (!openSteps.some((step) => step.inputs.length)) {
                 throw new Error('Only revise a confirmed task after the requester replies to an open menu question');
               }
             }
             const specification = assistantTaskSpecificationSchema.parse(normalizeAssistantProposalIds(call.input));
+            for (const step of specification.steps) {
+              const openInputs = openSteps.find((candidate) => candidate.step === step.id)?.inputs ?? [];
+              const prior = continuation.specification?.steps.find((candidate) => candidate.id === step.id);
+              for (const field of step.inputs) {
+                const previous = prior?.inputs.find((candidate) => candidate.field === field.field);
+                if (previous?.choice && continuation.answeredFields?.[`${step.id}:${field.field}`]) {
+                  if (sameMenuValues(field.values, previous.choice.optionIds)) field.values = previous.values;
+                  field.choice = previous.choice;
+                  continue;
+                }
+                const prompts = openInputs.filter((prompt) => prompt.type === 'prompt'
+                  && (prompt.stepId ?? prompt.purpose) === (field.sourceField ?? field.field));
+                if (prompts.length > 1) throw new Error('The proposed field matches more than one open menu');
+                const prompt = prompts[0];
+                if (!prompt) continue;
+                const choices = resolveMenuChoices(prompt, field.values);
+                if (!choices && field.values.length === 1 && prompt.options.some((option) => option.freeText)) continue;
+                if (!choices || choices.length < prompt.minSelections || choices.length > prompt.maxSelections) {
+                  throw new Error('Use the exact option IDs and selection limits from the open menu');
+                }
+                field.values = choices.map((option) => option.label);
+                field.choice = { promptId: prompt.id, revision: prompt.revision, optionIds: choices.map((option) => option.id) };
+              }
+            }
             const preparedActions: Record<string, WorkflowNode> = {};
             const preparedCommands: Record<string, string> = {};
             const stepGroups: Record<string, string> = {};
@@ -713,12 +757,15 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
             const snapshot = await engine.inspectAssistantWorkflow(owner(answer.step));
             const prompt = snapshot.inputs.find((candidate) => candidate.id === answer.id && candidate.type === answer.type);
             if (!prompt || (prompt.stepId ?? prompt.purpose) !== (field.sourceField ?? field.field)) throw new Error('Approved field does not match this prompt');
-            const values = answer.text !== undefined ? [answer.text] : (answer.optionIds ?? []).map((id) => {
-              const option = prompt.options.find((candidate) => candidate.id === id);
-              if (!option) throw new Error('Unknown option');
-              return option.label;
-            });
-            if (workflowDigest([...values].sort()) !== workflowDigest([...field.values].sort())) throw new Error('Answer differs from the confirmed values; prepare an updated proposal');
+            if (field.choice && (field.choice.promptId !== prompt.id || field.choice.revision !== prompt.revision)) {
+              throw new Error('The confirmed menu has changed; prepare an updated proposal');
+            }
+            const expected = field.choice?.optionIds ?? (answer.text === undefined
+              ? resolveMenuChoices(prompt, field.values)?.map((option) => option.id) : field.values);
+            const actual = answer.text === undefined ? answer.optionIds ?? [] : field.choice ? undefined : [answer.text];
+            if (!expected || !actual || !sameMenuValues(actual, expected)) {
+              throw new Error('Answer differs from the confirmed values; prepare an updated proposal');
+            }
             const applied = await engine.answerAssistantWorkflow({ ...answer, owner: owner(answer.step), actor: context.actor });
             if (applied.accepted) {
               continuation.answeredFields = { ...(continuation.answeredFields ?? {}), [`${answer.step}:${field.field}`]: field.values };
