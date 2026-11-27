@@ -10,6 +10,7 @@ SPEC = """<node><interface name="org.freedesktop.Notifications">
 <method name="GetServerInformation"><arg direction="out" type="s"/><arg direction="out" type="s"/><arg direction="out" type="s"/><arg direction="out" type="s"/></method>
 <method name="Notify"><arg direction="in" type="s"/><arg direction="in" type="u"/><arg direction="in" type="s"/><arg direction="in" type="s"/><arg direction="in" type="s"/><arg direction="in" type="as"/><arg direction="in" type="a{sv}"/><arg direction="in" type="i"/><arg direction="out" type="u"/></method>
 <method name="CloseNotification"><arg direction="in" type="u"/></method>
+<signal name="ActionInvoked"><arg type="u"/><arg type="s"/></signal>
 <signal name="NotificationClosed"><arg type="u"/><arg type="u"/></signal>
 </interface></node>"""
 identifiers = itertools.count(1)
@@ -17,7 +18,7 @@ identifiers = itertools.count(1)
 
 def call(bus, sender, path, interface, method, parameters, invocation):
     if method == "GetCapabilities":
-        result = GLib.Variant("(as)", (["body"],))
+        result = GLib.Variant("(as)", (["body", "actions"],))
     elif method == "GetServerInformation":
         result = GLib.Variant("(ssss)", ("WABP", "WABP", "1", "1.2"))
     elif method == "Notify":
