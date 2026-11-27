@@ -17,12 +17,18 @@ import { api, errorMessage } from '../../api/client';
 import type { PluginStoreResponse, PluginStoreRuntimeActivationSummary } from '../../types';
 
 const TRUST_LEVELS = ['VERIFIED', 'LOCAL_DEV', 'UNSAFE'];
+const PLUGIN_NAME_ORDER = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+
+function pluginTitle(plugin: JsonRecord): string {
+  return stringValue(plugin.name, stringValue(plugin.pluginId));
+}
 
 export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'installed' }): ReactElement {
   const store = usePageData<PluginStoreResponse>('/api/v1/plugin-store', props.refreshKey, props.onAuthLost);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<string | undefined>();
   const [search, setSearch] = useSearchParams();
+  const sortDescending = search.get('sort') === 'desc';
   const selectedPluginId = search.get('plugin') ?? '';
   const machineRead = props.page.rendererOptions?.machineRead === true;
   const view = machineRead ? 'store' : search.get('view') ?? 'installed';
@@ -36,8 +42,11 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
   };
   const [dismissed, setDismissed] = useState<string[]>([]);
   return <AsyncBoundary state={store}>{data => {
-    const plugins = asArray(data.plugins).map(asRecord);
-    const pluginNames = new Map(plugins.map(plugin => [stringValue(plugin.pluginId), stringValue(plugin.name, stringValue(plugin.pluginId))]));
+    const plugins = asArray(data.plugins).map(asRecord).sort((left, right) => {
+      const byName = PLUGIN_NAME_ORDER.compare(pluginTitle(left), pluginTitle(right));
+      return (sortDescending ? -byName : byName) || stringValue(left.pluginId).localeCompare(stringValue(right.pluginId));
+    });
+    const pluginNames = new Map(plugins.map(plugin => [stringValue(plugin.pluginId), pluginTitle(plugin)]));
     const notice = asArray(data.administrationMigrations).map(asRecord).find(row => row.scopeId === search.get('scopeId') &&
       !dismissed.includes(String(row.id)) && !localStorage.getItem('wabp.community-admin.notice.' + row.id));
     const filtered = plugins.filter(plugin => (view !== 'installed' || plugin.installed === true)
@@ -69,6 +78,13 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
         <div className="plugin-store-toolbar">
           <Input allowClear prefix={<Search size={16} />} aria-label="Search plugins" placeholder="Search plugins by name, author, purpose or ID" value={query} onChange={event => setQuery(event.target.value)} />
           <Select aria-label="Plugin category" allowClear placeholder="All categories" value={category} onChange={setCategory} options={categories.map(value => ({value,label:value}))} style={{minWidth:160}} />
+          <Select
+            aria-label="Sort plugins by name"
+            value={sortDescending ? 'desc' : 'asc'}
+            onChange={value => updateQuery({ sort: value === 'desc' ? 'desc' : null })}
+            options={[{ value: 'asc', label: 'Name (A–Z)' }, { value: 'desc', label: 'Name (Z–A)' }]}
+            style={{ minWidth: 145 }}
+          />
           {sideloadQuery ? <Button icon={<Plus size={16} />} onClick={() => updateQuery({ [sideloadQuery]:'1' })}>Sideload</Button> : null}
         </div>
         {filtered.length ? <div className="plugin-store-grid">{filtered.map(plugin => {
@@ -77,7 +93,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
           const workspacePages = props.manifest.modules.find(module => module.id === `plugin:${pluginId}`)?.pages ?? [];
           const target = settingsPage ?? workspacePages[0];
           return <Card className="plugin-store-card" key={pluginId}>
-            <div className="plugin-store-identity"><PluginIcon plugin={plugin} /><div><Typography.Title level={4} style={{margin:0}}>{stringValue(plugin.name,pluginId)}</Typography.Title><PluginAuthorLine plugin={plugin} /></div></div>
+            <div className="plugin-store-identity"><PluginIcon plugin={plugin} /><div><Typography.Title level={4} style={{margin:0}}>{pluginTitle(plugin)}</Typography.Title><PluginAuthorLine plugin={plugin} /></div></div>
             <Typography.Paragraph className="plugin-store-description" type="secondary">{stringValue(plugin.description)}</Typography.Paragraph>
             <PluginRelationshipSummary dependencies={plugin.dependencies} integrations={plugin.integrations} names={pluginNames} />
             {plugin.supersededBy ? <Typography.Paragraph>Replaced by {stringValue(plugin.replacementName, stringValue(plugin.supersededBy))}</Typography.Paragraph> : null}

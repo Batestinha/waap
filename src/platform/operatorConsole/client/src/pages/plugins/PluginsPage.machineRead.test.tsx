@@ -55,6 +55,20 @@ describe('machine reader plugin catalog', () => {
     { pluginId:'example.manager', name:'Integration Manager', installed:true, installedVersion:'0.9.0' },
     { pluginId:'example.calendar', name:'Calendar', installed:false }
   ];
+
+  it.each([
+    ['view=store', ['Calendar', 'Integration Manager', 'Photos']],
+    ['view=installed&sort=desc', ['Photos', 'Integration Manager']],
+    ['view=updates', ['Integration Manager', 'Photos']]
+  ])('orders plugin cards by display name for %s', (query, expected) => {
+    const plugins = catalog.map(plugin => ({ ...plugin, updateAvailable: plugin.installed }));
+    usePageData.mockReturnValue({ data: { plugins }, loading: false, error: '', reload: vi.fn() });
+    const html = renderToStaticMarkup(<MemoryRouter initialEntries={[`/plugins/wabs?${query}`]}>
+      <PluginsPage {...props} page={{ ...props.page, rendererOptions: {} }} />
+    </MemoryRouter>);
+    expect(Array.from(html.matchAll(/<h4\b[^>]*>([^<]+)<\/h4>/g), match => match[1])).toEqual(expected);
+  });
+
   it('shows requirements and integrations by name on the read-only catalog cards', () => {
     usePageData.mockReturnValue({data:{plugins:catalog},loading:false,error:'',reload:vi.fn()});
     const html=renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/wabs']}><PluginsPage {...props} /></MemoryRouter>);
