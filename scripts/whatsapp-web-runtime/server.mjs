@@ -53,9 +53,10 @@ async function prepareDevices(instance) {
   const [readiness] = await once(notifications, 'line', { signal: AbortSignal.timeout(4000) });
   if (readiness !== 'ready') throw new Error('Private notifications unavailable');
   notifications.on('line', line => {
-    if (/^(show|close) [0-9]{1,10}$/.test(line)) for (const sink of instance.listeners) {
-      if (!sink.write(line + '\n')) sink.destroy();
-    }
+    const action = /^(show|close) [0-9]{1,10}$/.exec(line)?.[1];
+    if (!action) return;
+    if (process.env.WABP_WEB_QA_TRACE === '1') console.error('Viewer notification', action, instance.listeners.size);
+    for (const sink of instance.listeners) if (!sink.write(line + '\n')) sink.destroy();
   });
   const display = start('Xvfb', ['-displayfd', '1', '-screen', '0', '4096x2304x24', '-nolisten', 'tcp', '-noreset'],
     { env, stdio: ['ignore', 'pipe', 'ignore'] });

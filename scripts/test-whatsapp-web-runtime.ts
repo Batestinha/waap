@@ -368,6 +368,7 @@ async function browserIntegrationsJourney(operator: Page, remote: Page) {
     Boolean(document.querySelector('.ant-modal .ant-alert')), {}, notificationButton);
   assert.equal(await operator.$eval(notificationButton, button => button.getAttribute('aria-pressed')), 'true',
     await operator.evaluate(() => document.querySelector('.ant-modal .ant-alert')?.textContent ?? 'Notification opt-in failed'));
+  assert.equal(await remote.evaluate(() => Notification.permission), 'granted');
   await remote.evaluate(() => {
     const notice = new Notification('Private fixture title', { body: 'Private fixture message' });
     document.addEventListener('fixture-close-notice', () => notice.close(), { once: true });
@@ -376,8 +377,9 @@ async function browserIntegrationsJourney(operator: Page, remote: Page) {
     const registrations = await navigator.serviceWorker.getRegistrations();
     return (await registrations[0]?.getNotifications())?.some(notification =>
       notification.title === 'WhatsApp' && notification.body === 'New activity in the connected WhatsApp workspace.' &&
-      notification.data?.runtimeBindingId === 'fixture-a');
+      notification.data?.runtimeBindingId === 'fixture-a') || Boolean(document.querySelector('.ant-modal .ant-alert'));
   });
+  assert.equal(await operator.evaluate(() => document.querySelector('.ant-modal .ant-alert')?.textContent ?? ''), '');
   await remote.evaluate(() => document.dispatchEvent(new Event('fixture-close-notice')));
   await operator.waitForFunction(async () => {
     const registrations = await navigator.serviceWorker.getRegistrations();
