@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { once } from 'node:events';
+import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import puppeteer from 'puppeteer';
@@ -40,6 +41,18 @@ async function stop(child) {
 
 async function prepareDevices(instance) {
   const { env, home } = instance;
+  env.DBUS_SESSION_BUS_ADDRESS = 'unix:path=' + path.join(home, 'session.bus');
+  env.XDG_CURRENT_DESKTOP = 'GNOME';
+  instance.bus = start('dbus-daemon', ['--session', '--nofork', '--nopidfile', '--address=' + env.DBUS_SESSION_BUS_ADDRESS, '--print-address=1'],
+    { env, stdio: ['ignore', 'pipe', 'ignore'] });
+  await once(instance.bus.stdout, 'data', { signal: AbortSignal.timeout(3000) });
+  instance.notifications = start('/usr/bin/python3', [new URL('notifications.py', import.meta.url).pathname],
+    { env, stdio: ['ignore', 'pipe', 'ignore'] });
+  createInterface({ input: instance.notifications.stdout }).on('line', line => {
+    if (/^(show|close) [0-9]{1,10}$/.test(line)) for (const sink of instance.listeners) {
+      if (!sink.write(line + '\n')) sink.destroy();
+    }
+  });
   const display = start('Xvfb', ['-displayfd', '1', '-screen', '0', '4096x2304x24', '-nolisten', 'tcp', '-noreset'],
     { env, stdio: ['ignore', 'pipe', 'ignore'] });
   instance.display = display;
@@ -71,10 +84,11 @@ async function closeBrowser(instance) {
   instance.closing = (async () => {
     clearTimeout(instance.connectDeadline);
     instance.control?.destroy();
+    for (const listener of instance.listeners) listener.end();
     instance.channel?.close();
     await Promise.allSettled([...instance.peers.keys()].map(id => closePeer(instance, id)));
     await stop(instance.chromium);
-    await Promise.all([stop(instance.display), stop(instance.pulse)]);
+    await Promise.all([stop(instance.display), stop(instance.pulse), stop(instance.notifications), stop(instance.bus)]);
     if (instance.files) await rm(instance.files, { recursive: true, force: true });
     if (instance.home) await rm(instance.home, { recursive: true, force: true });
   })().finally(() => {
@@ -91,17 +105,26 @@ async function launch(input) {
   const profile = await realpath(input.profile);
   if (!roots.some(root => profile.startsWith(root + '/'))) throw new Error('Profile is outside the mounted LocalAuth roots');
   if (profiles.has(profile) || (input.media && interactive) || profiles.size >= 2) throw new Error('Browser profile is in use');
-  const instance = { id: randomUUID(), profile, media: input.media === true, peers: new Map() };
+  const instance = { id: randomUUID(), profile, media: input.media === true, peers: new Map(), listeners: new Set() };
   profiles.add(profile);
   if (instance.media) interactive = true;
   try {
     instance.home = await mkdtemp(path.join(os.tmpdir(), 'wabp-browser-'));
     instance.files = await mkdtemp(path.join(shared, 'session-'));
     instance.env = { PATH: process.env.PATH, HOME: instance.home, XDG_RUNTIME_DIR: instance.home, LANG: 'C.UTF-8' };
-    if (instance.media) await prepareDevices(instance);
+    if (instance.media) {
+      instance.env.WABP_SHARE_WINDOW = 'WABP shared screen ' + instance.id;
+      try { await prepareDevices(instance); } catch {
+        await Promise.all([stop(instance.display), stop(instance.pulse), stop(instance.bus), stop(instance.notifications)]);
+        for (const key of ['DISPLAY', 'PULSE_SERVER', 'PULSE_SINK', 'PULSE_SOURCE', 'DBUS_SESSION_BUS_ADDRESS']) delete instance.env[key];
+        instance.media = false;
+        interactive = false;
+      }
+    }
     const chromeArgs = puppeteer.defaultArgs({ userDataDir: profile, headless: !instance.media,
       args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-background-networking', '--disable-session-crashed-bubble',
-        '--remote-debugging-pipe', ...(instance.media ? ['--app=about:blank', '--window-position=0,0', '--window-size=1280,900'] : [])] })
+        '--remote-debugging-pipe', ...(instance.media ? ['--app=about:blank', '--window-position=0,0', '--window-size=1280,900', '--force-device-scale-factor=1',
+          '--auto-select-window-capture-source-by-title=' + instance.env.WABP_SHARE_WINDOW] : [])] })
       .filter(arg => !(instance.media && (arg === '--mute-audio' || arg === 'about:blank')));
     // flock survives exec and protects this exact profile across runtime processes.
     const chrome = start('flock', ['-n', '-F', path.join(profile, '.wabp-writer'),
@@ -125,10 +148,10 @@ async function launch(input) {
     browsers.set(instance.id, instance);
     instance.connectDeadline = setTimeout(() => void closeBrowser(instance), 12000);
     void chrome.done.then(() => closeBrowser(instance));
-    for (const device of [instance.display, instance.pulse]) {
+    for (const device of instance.media ? [instance.display, instance.pulse] : []) {
       if (device) void device.done.then(() => closeBrowser(instance));
     }
-    return { id: instance.id, endpoint, files: instance.files };
+    return { id: instance.id, endpoint, files: instance.files, media: instance.media };
   } catch (error) { await closeBrowser(instance); throw error; }
 }
 
@@ -158,11 +181,11 @@ async function answer(browser, id, input) {
   if (!browser.media || !['sound', 'microphone', 'camera', 'display', 'share'].includes(input.kind) ||
       typeof input.offer !== 'string' || input.offer.length > 65536 || browser.peers.has(id) || browser.peers.size >= 12) throw new Error('Invalid peer');
   if (input.kind !== 'display' && [...browser.peers.values()].some(p => p.kind === input.kind)) throw new Error('Device in use');
-  const child = start('/usr/bin/python3', [new URL('peer.py', import.meta.url).pathname], { env: { ...browser.env, GST_DEBUG: '0' }, stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = start('/usr/bin/python3', [new URL('peer.py', import.meta.url).pathname], { env: { ...browser.env, GST_DEBUG: '0', WABP_WEB_QA_TRACE: process.env.WABP_WEB_QA_TRACE || '' }, stdio: ['pipe', 'pipe', 'pipe'] });
   // Forward only our bounded diagnostics. Native stderr can contain session descriptions.
   child.stderr.setEncoding('utf8');
   child.stderr.on('data', chunk => {
-    for (const line of chunk.split('\n')) if (/^Viewer media (negotiation failed|pipeline error) [\w-]+ [\w-]+( \d+)?$/.test(line)) console.error(line);
+    for (const line of chunk.split('\n')) if (/^Viewer media stage [a-z-]+$/.test(line) || /^Viewer media (negotiation failed|pipeline error) [\w-]+ [\w-]+( \d+)?$/.test(line)) console.error(line);
   });
   const peer = { id, kind: input.kind, child };
   browser.peers.set(id, peer);
@@ -220,6 +243,16 @@ async function route(req) {
 
 await mkdir(shared, { recursive: true, mode: 0o700 });
 const server = http.createServer((req, res) => {
+  const eventRoute = req.method === 'GET' && /^\/browsers\/([a-f0-9-]{36})\/notifications$/.exec(req.url);
+  if (eventRoute) {
+    const browser = browsers.get(eventRoute[1]);
+    if (!browser?.media || browser.closing || browser.listeners.size >= 1) { res.writeHead(409); res.end(); return; }
+    browser.listeners.add(res);
+    res.writeHead(200, { 'content-type': 'text/plain', 'cache-control': 'no-store' });
+    res.flushHeaders();
+    res.on('close', () => browser.listeners.delete(res));
+    return;
+  }
   void route(req).then(body => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); })
     .catch(() => { res.writeHead(409); res.end('{"error":"Runtime operation unavailable"}'); });
 });
@@ -236,8 +269,9 @@ if (existsSync(socket)) {
 server.listen(socket);
 await once(server, 'listening');
 await chmod(socket, 0o600);
-for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, async () => {
+async function shutdown() {
   server.close();
   await Promise.allSettled([...browsers.values()].map(closeBrowser));
   process.exit(0);
-});
+}
+for (const signal of ['SIGTERM', 'SIGINT', 'disconnect']) process.once(signal, shutdown);

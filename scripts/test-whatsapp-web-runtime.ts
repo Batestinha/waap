@@ -91,9 +91,14 @@ async function journey(native: boolean) {
     assert.equal((await fetch(origin + '/api/v1/whatsapp-web/status')).status, 401);
     const wave = path.join(root, 'operator-tone.wav');
     await writeFile(wave, toneWav(997));
+    const video = path.join(root, 'operator-pattern.y4m');
+    const pattern = [Buffer.from('YUV4MPEG2 W64 H48 F30:1 Ip A1:1 C420jpeg\n')];
+    for (let frame = 0; frame < 30; frame++) pattern.push(Buffer.from('FRAME\n'),
+      Buffer.alloc(64 * 48, frame < 15 ? 65 : 200), Buffer.alloc(64 * 48 / 2, 128));
+    await writeFile(video, Buffer.concat(pattern));
     client = await puppeteer.launch({ args: [...args, '--autoplay-policy=no-user-gesture-required',
       '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--allow-loopback-in-peer-connection',
-      '--use-file-for-fake-audio-capture=' + wave], headless: true, userDataDir: path.join(root, 'operator') });
+      '--use-file-for-fake-audio-capture=' + wave, '--use-file-for-fake-video-capture=' + video], headless: true, userDataDir: path.join(root, 'operator') });
     await client.setCookie(...[[TOPOMARE_SESSION_COOKIE, session], [TOPOMARE_CSRF_COOKIE, csrf]].map(([name, value]) => ({
       name: name!, value: value!, domain: '127.0.0.1', path: '/', secure: true, httpOnly: name === TOPOMARE_SESSION_COOKIE
     })));
@@ -126,7 +131,11 @@ async function journey(native: boolean) {
     await page.waitForSelector('.whatsapp-web-frame-shell.interactive');
     await page.keyboard.type('native fixture');
     await remote.waitForFunction(() => document.querySelector('textarea')?.value === 'native fixture');
-    if (native) await audioJourney(page, remote);
+    if (native) {
+      if (!process.argv.includes('--camera-only')) await audioJourney(page, remote);
+      else await page.locator('[aria-label="Viewer media"]').click();
+      await cameraJourney(page, remote);
+    }
     const overlay = await client.newPage();
     await overlay.setViewport({ width: 1280, height: 900 });
     overlay.on('pageerror', error => console.error('Overlay fixture', error.message));
@@ -203,24 +212,56 @@ async function audioJourney(operator: Page, destination: Page) {
   });
   assert.equal(hit, 'media', 'Viewer toolbar must be reachable');
   await operator.waitForSelector('[aria-label="Start Sound"]', { visible: true });
-  await operator.click('[aria-label="Start Sound"]');
+  await operator.locator('[aria-label="Start Sound"]').click();
   await operator.waitForFunction(() => Boolean(document.querySelector('audio')?.srcObject) || Boolean(document.querySelector('.ant-popover .ant-alert')));
   assert.ok(await operator.$eval('audio', audio => Boolean(audio.srcObject)), 'Audio negotiation: ' +
     await operator.evaluate(() => document.querySelector('.ant-popover .ant-alert')?.textContent));
   const playback = await frequency(operator, false);
   assert.ok(Math.abs(playback - 523) < 25, 'Decoded playback tone at operator: ' + playback);
-  await operator.click('[aria-label="Stop Sound"]');
+  await operator.locator('[aria-label="Stop Sound"]').click();
   await operator.waitForFunction(() => !document.querySelector('audio')?.srcObject);
   console.log('Passed playback monitor to operator, decoded tone ' + Math.round(playback) + ' Hz and mute.');
   await operator.waitForSelector('[aria-label="Start Microphone"]', { visible: true });
-  await operator.click('[aria-label="Start Microphone"]');
+  await operator.locator('[aria-label="Start Microphone"]').click();
   await destination.waitForFunction(async () => (await navigator.permissions.query({ name: 'microphone' as PermissionName })).state === 'granted');
   const microphone = await frequency(destination, true);
   assert.ok(Math.abs(microphone - 997) < 25, 'Decoded microphone tone at remote Chromium: ' + microphone);
-  await operator.click('[aria-label="Stop Microphone"]');
+  await operator.locator('[aria-label="Stop Microphone"]').click();
   await destination.waitForFunction(async () => (await navigator.permissions.query({ name: 'microphone' as PermissionName })).state === 'denied');
   console.log('Passed operator microphone to remote Chromium, decoded tone ' + Math.round(microphone) + ' Hz and revoked permission.');
 }
+async function cameraJourney(operator: Page, remote: Page) {
+  await operator.locator('[aria-label="Start Camera"]').click();
+  await remote.waitForFunction(async () => (await navigator.permissions.query({ name: 'camera' as PermissionName })).state === 'granted');
+  await remote.waitForFunction(async () => (await navigator.mediaDevices.enumerateDevices()).some(device =>
+    device.kind === 'videoinput' && device.label.includes('WABP-Viewer-Camera')));
+  await remote.evaluate(async () => {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+    const video = document.createElement('video'); video.muted = true; video.playsInline = true;
+    video.srcObject = stream; video.id = 'camera-preview'; document.body.append(video); await video.play();
+    const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+    const interval = window.setInterval(() => {
+      if (!video.isConnected) { clearInterval(interval); return; }
+      ctx.drawImage(video, 0, 0, 1, 1);
+      const level = ctx.getImageData(0, 0, 1, 1).data[0]!;
+      video.dataset.level = String(level);
+      if (level > 30 && level < 90) video.dataset.dark = 'true';
+      if (level > 175) video.dataset.light = 'true';
+    }, 60);
+  });
+  await remote.waitForSelector('#camera-preview[data-dark][data-light]');
+  await operator.locator('[aria-label="Stop Camera"]').click();
+  await remote.waitForFunction(async () => (await navigator.permissions.query({ name: 'camera' as PermissionName })).state === 'denied');
+  await remote.waitForFunction(() => {
+    const preview = document.querySelector<HTMLVideoElement>('#camera-preview')!;
+    const track = (preview.srcObject as MediaStream).getVideoTracks()[0]!;
+    return track.readyState === 'ended' || track.muted || Number(preview.dataset.level) < 10;
+  });
+  await remote.$eval('#camera-preview', node => { ((node as HTMLVideoElement).srcObject as MediaStream).getTracks().forEach(track => track.stop()); node.remove(); });
+  console.log('Passed changing camera pattern in native Chromium preview and cleared capture after release.');
+}
+
 async function main() {
   if (!process.argv.includes('--journey')) {
     for (const key of ['viewer contracts', 'keyboard', 'compact layout', 'touch', 'files and clipboard', 'workspace', 'Back navigation']) {

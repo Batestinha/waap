@@ -78,7 +78,7 @@ def share_window(sink):
     screen = connection.screen()
     window = screen.root.create_window(0, 0, 1280, 720, 0, screen.root_depth,
                                        X.InputOutput, X.CopyFromParent, background_pixel=screen.black_pixel)
-    window.set_wm_name("WABP shared screen")
+    window.set_wm_name(os.environ["WABP_SHARE_WINDOW"])
     window.map()
     window.configure(stack_mode=X.Below)
     connection.sync()
