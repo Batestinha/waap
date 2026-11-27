@@ -1,5 +1,5 @@
 import { setTimeout as pause } from 'node:timers/promises';
-import type { Browser, Page } from 'puppeteer';
+import type { Browser, Dialog, Page } from 'puppeteer';
 import { Client } from 'whatsapp-web.js';
 import { executePrivateProbe, getPrivateProbeHealthReport, installedWhatsappWebJsVersion } from '../transport/privateProbes';
 import { WhatsAppWebCompactAdapter, type CompactLayoutHealth } from '../operatorConsole/whatsappWebCompact';
@@ -34,6 +34,11 @@ export async function checkLinkedViewport(input: {
   groupName?: string | undefined;
 }): Promise<ViewportResult> {
   const page = (await input.browser.pages())[0] ?? await input.browser.newPage();
+  // The native editor can retain a beforeunload guard after its discard sheet
+  // closes. The fixture owns this tab and explicitly navigates between locales.
+  const leaveDraft = (dialog: Dialog) => {
+    void (dialog.type() === 'beforeunload' ? dialog.accept() : dialog.dismiss()).catch(() => undefined);
+  };
   let build: string | null = null;
   let stage = 'compact layout initialization';
   let matched = false;
@@ -81,7 +86,10 @@ export async function checkLinkedViewport(input: {
         'WhatsApp Web is still loading or syncing the chat list in this viewer.' : 'Relink this account in its WhatsApp Web viewer.');
       throw new Error(stage);
     }
-    if (input.groupName) navigation = await localizedNavigation(page);
+    if (input.groupName) {
+      page.on('dialog', leaveDraft);
+      navigation = await localizedNavigation(page);
+    }
     for (const locale of input.groupName ? fixtureLocales : [undefined]) {
       const setStage = (name: string) => { stage = locale ? locale.locale + ' · ' + name : name; };
       input.signal.throwIfAborted();
@@ -128,6 +136,7 @@ export async function checkLinkedViewport(input: {
     input.signal.throwIfAborted();
     return result(matched ? 'failed' : 'unavailable', matched ? stage : 'The linked test browser could not be opened or verified.');
   } finally {
+    if (input.groupName) page.off('dialog', leaveDraft);
     await navigation?.close();
     adapter?.close();
   }

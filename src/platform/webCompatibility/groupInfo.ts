@@ -5,7 +5,8 @@ import { atCompactSizes, checkControl, compactSizes } from './panelControls';
 /** Follow the native controls of the configured fixture chat. Record geometry only. */
 export async function checkGroupInfo(page: Page, groupName: string, setStage?: (name: string) => void): Promise<void> {
   const title = await page.evaluate(name => '[title="' + CSS.escape(name) + '"]', groupName);
-  const row = '#pane-side ' + title;
+  // Search also lists individual matching messages with the same chat title.
+  const row = '#pane-side [data-testid="cell-frame-container"] [data-testid="cell-frame-title"] ' + title;
   setStage?.('chat list search');
   if (setStage || !await page.$(row)) {
     const searchBox = '#side input[type="text"], #side [contenteditable="true"][role="textbox"], #side [contenteditable="true"][role="searchbox"]';
@@ -34,7 +35,14 @@ export async function checkGroupInfo(page: Page, groupName: string, setStage?: (
   await page.locator(infoButton).click();
   const drawer = '[data-testid="chat-info-drawer"]';
   await page.waitForSelector(drawer + ' [data-testid="group-info-drawer-body"]', { visible: true });
-  await page.waitForSelector(drawer + ' [data-testid="media-gallery"]', { visible: true });
+  setStage?.('Group info media gallery');
+  // WhatsApp can defer mounting shared thumbnails until the media section
+  // reaches the drawer's scrollport, especially after a localized reload.
+  const media = await page.waitForSelector(drawer + ' [data-testid="block-media-links-docs"]', { visible: true });
+  if (!media) throw new Error('Group media section unavailable');
+  await media.evaluate(n => n.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await media.dispose();
+  await page.waitForSelector(drawer + ' [data-testid="media-gallery"]', { visible: true, timeout: 30_000 });
   for (const size of compactSizes) {
     setStage?.('Group info at ' + size.width + ' × ' + size.height);
     await page.setViewport(browserViewportForDisplay(size));

@@ -190,7 +190,7 @@ async function main(): Promise<void> {
     await page.evaluate(() => {
       const fixtures = document.createElement('div');
       fixtures.id = 'compact-panel-fixtures';
-      fixtures.innerHTML = '<div style="position:fixed;left:-202px;bottom:70px;width:560px">' +
+      fixtures.innerHTML = '<div style="position:fixed;left:-202px;bottom:70px;width:560px;z-index:50">' +
         '<ul data-testid="expressions-panel" style="width:560px;height:508px;margin:0;padding:0;background:white"><button id="stickers-tab">Stickers</button></ul></div>';
       document.body.append(fixtures);
     });
