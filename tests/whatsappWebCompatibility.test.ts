@@ -108,12 +108,12 @@ describe('WABP WhatsApp Web compatibility checks', () => {
     expect(runners.suites).toHaveBeenCalledTimes(2);
   });
 
-  it('checks probes in the linked viewer when the runtime explicitly reports an idle provider', async () => {
+  it.each(['not-started', 'client-created'])('checks probes in the linked viewer when the runtime provider is %s', async provider => {
     const runners = checks();
     const sample = await getPrivateProbeHealthReport({ sessionReadyState: 'ready' });
     sample.whatsappWebBuild = secondBuild;
     for (const probe of sample.probes) probe.status = 'available';
-    runners.probes.mockResolvedValue({ sessionReadyState: 'not-started', probes: [] });
+    runners.probes.mockResolvedValue({ sessionReadyState: provider, probes: [] });
     runners.viewport.mockResolvedValue({ build: secondBuild, status: 'unavailable', detail: 'Viewer is syncing', probeReport: sample });
     const state = await checkWebCompatibility(emptyReport(), [target('test')], runners, signal);
     expect(runners.viewport).toHaveBeenCalledWith('test', signal, true, undefined);

@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { ElementHandle, Page } from 'puppeteer';
+import { runtimeBrowsers } from '../operatorConsole/whatsappWebRuntime';
 import { atCompactSizes, checkControl, control, fits, waitForDismissal } from './panelControls';
 
 export const fixtureLocales = [
@@ -126,12 +127,14 @@ async function stickers(page: Page): Promise<void> {
   await waitForDismissal(page, panel);
 }
 
-async function attachmentPreview(page: Page, locale: FixtureLocale): Promise<void> {
-  // Pass a local one-pixel PNG through the native media file chooser.
-  const dir = await mkdtemp(path.join(tmpdir(), 'wabp-preview-'));
+async function attachmentPreview(page: Page, locale: FixtureLocale, stage: (name: string) => void): Promise<void> {
+  // A remote Chromium file chooser resolves paths in its own container.
+  const files = runtimeBrowsers.get(page.browser())?.files ?? tmpdir();
+  const dir = await mkdtemp(path.join(files, 'wabp-preview-'));
   try {
     const file = path.join(dir, 'fixture.png');
-    await writeFile(file, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jP1sAAAAASUVORK5CYII=', 'base64'));
+    await writeFile(file, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACAAAAAYCAIAAAAUMWhjAAAAJElEQVR4nGOQi1pKU8QwasGoBaMWjFowasGoBaMWjFowNCwAAOvKVy5LtIxwAAAAAElFTkSuQmCC', 'base64'));
+    stage('attachment file chooser');
     await openAttachment(page);
     const photos = await control(page, '[role="menuitem"]', 'ic-filter-filled');
     try {
@@ -140,16 +143,19 @@ async function attachmentPreview(page: Page, locale: FixtureLocale): Promise<voi
     } finally { await photos.dispose(); }
     const editor = '[data-testid="drawer-middle"]:has([data-testid="media-editor-canvas"])';
     const canvas = editor + ' [data-testid="media-editor-canvas"]';
+    stage('attachment image decoding');
     await page.waitForFunction(selector => {
       const img = document.querySelector(selector + ' img') as HTMLImageElement | null;
       return img?.complete && img.naturalWidth > 0;
     }, {}, canvas);
     await atCompactSizes(page, async () => {
+      stage('attachment preview controls');
       await fits(page, editor);
       await checkControl(page, canvas + ' img');
       await checkControl(page, editor + ' [data-testid="media-caption-input-container"][contenteditable=true]');
       await checkControl(page, editor + ' button,' + editor + ' [role=button]', false, 'ic-send-filled');
     });
+    stage('attachment discard');
     await page.keyboard.press('Escape');
     // WhatsApp can replace the confirmation button during its opening animation.
     // Resolve its exact accessible name at click time, scoped to the discard sheet.
@@ -163,7 +169,7 @@ export async function checkChatPanels(page: Page, locale: FixtureLocale, stage: 
   stage('conversation search'); await conversationSearch(page);
   stage('poll composer'); await poll(page);
   stage('sticker picker'); await stickers(page);
-  stage('attachment preview'); await attachmentPreview(page, locale);
+  stage('attachment preview'); await attachmentPreview(page, locale, stage);
 }
 
 export async function checkContactInfo(page: Page): Promise<void> {

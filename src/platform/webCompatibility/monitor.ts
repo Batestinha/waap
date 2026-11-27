@@ -7,7 +7,7 @@ import { offlineSuiteBudgetMs, runWebCompatibilitySuites } from './suites';
 import type { ViewportResult } from './viewport';
 import { LEASE_KEY, leaseSchema, monitorLock, TEMPORARY_RUNTIME_KEY, temporaryRuntimeSchema } from './runtime';
 
-const idleReport = z.object({ sessionReadyState: z.literal('not-started') });
+const pendingProviderReport = z.object({ sessionReadyState: z.enum(['not-started', 'client-created']) });
 const descriptors = PRIVATE_PROBES.map(probe => probe.id);
 const DAY = 24 * HOUR;
 
@@ -21,7 +21,7 @@ interface Checks {
 }
 
 async function checkAccount(account: AccountReport, checks: Checks, signal: AbortSignal, observed: Set<string>): Promise<void> {
-  let idleProvider = false;
+  let checkViewerProbes = false;
   account.viewportLanguages = [];
   const recordProbes = (sample: unknown, source: 'runtime' | 'viewer') => {
     applyProbeReport(account, sample, descriptors);
@@ -30,16 +30,16 @@ async function checkAccount(account: AccountReport, checks: Checks, signal: Abor
   };
   try {
     const sample = await checks.probes(account.sessionId);
-    idleProvider = idleReport.safeParse(sample).success;
-    if (idleProvider) account.issues.probeSession = 'The idle Web provider needs a connected test viewer to check its probes.';
+    checkViewerProbes = pendingProviderReport.safeParse(sample).success;
+    if (checkViewerProbes) account.issues.probeSession = 'The Web provider is not ready. A connected test viewer is needed to check its probes.';
     else recordProbes(sample, 'runtime');
   } catch {
     account.issues.probeSession = 'Check the runtime and its linked WhatsApp Web feature provider. A fresh probe report was unavailable.';
   }
   signal.throwIfAborted();
   try {
-    const layout = await checks.viewport(account.sessionId, signal, idleProvider, account.groupName);
-    if (idleProvider && layout.probeReport) recordProbes(layout.probeReport, 'viewer');
+    const layout = await checks.viewport(account.sessionId, signal, checkViewerProbes, account.groupName);
+    if (checkViewerProbes && layout.probeReport) recordProbes(layout.probeReport, 'viewer');
     if (layout.build) { account.viewportBuild = layout.build; observed.add(layout.build); }
     if (layout.status === 'passed' || layout.status === 'failed') {
       account.viewportLanguages = layout.languages ?? [];

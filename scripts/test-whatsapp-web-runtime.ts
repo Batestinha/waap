@@ -111,6 +111,7 @@ async function journey(native: boolean) {
       name: name!, value: value!, domain: '127.0.0.1', path: '/', secure: true, httpOnly: name === TOPOMARE_SESSION_COOKIE
     })));
     async function surface(page: Page, account: string, overlay = false) {
+      await page.bringToFront();
       await page.goto(origin + (overlay ? '/other' : '/platform/whatsapp-web') + '?account=' + account);
       if (overlay) {
         await page.waitForSelector('.whatsapp-web-overlay-button');
