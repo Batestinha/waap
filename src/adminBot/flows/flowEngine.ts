@@ -2148,6 +2148,9 @@ export class FlowEngine {
         status: FlowSessionStatus.ACTIVE,
         conversationContext,
         identityId: actorAddress.identityId,
+        // Assistant-owned menus are advanced through their workflow. Treating
+        // one as a regular chat menu would swallow replies to the assistant.
+        stateJson: { path: ['data', ASSISTANT_FLOW_OWNER], equals: Prisma.AnyNull },
         ...(message.context === 'group' ? { chatId: message.chatId } : {})
       },
       orderBy: [
