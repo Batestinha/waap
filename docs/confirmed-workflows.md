@@ -1,8 +1,8 @@
 # Confirmed assistant tasks and poll consequences
 
-The AI Assistant prepares a concrete interpretation of an action request before executing it. Only the requester can confirm that proposal. The legacy `requireConfirmation` setting cannot disable this gate. Read tools remain immediate; the command eligibility rules still exclude permission escalation, ownership changes, plugin management and other protected commands.
+The AI Assistant prepares a concrete interpretation of an action request before executing it. Only the requester can confirm that proposal. The legacy `requireConfirmation` setting cannot disable this gate. Read-only commands and tools remain immediate. The command router uses the requester’s current permissions, normal command guards, and resolved targets for both preparation and execution.
 
-After confirmation, the assistant executes the saved steps and advances the FlowEngine sessions and prompts owned by that task. It uses the actual menu choices, input validation, optimistic revisions and completion handlers. Ordinary manual sessions are never eligible for assistant continuation. An input that differs from the approved specification requires a revised proposal. Async business operations expose completion receipts so a queued publication is reported as pending.
+After confirmation, the assistant executes the saved steps and advances the FlowEngine sessions and prompts owned by that task. It uses the actual menu choices, input validation, optimistic revisions and completion handlers. An input that differs from the approved specification requires a revised proposal. Async business operations expose completion receipts so a queued publication is reported as pending. For choices in a manually started flow, the assistant can explain the current step. The requester selects the answer through that flow’s own prompt.
 
 `maxWorkflowTurns` defaults to 32 and accepts up to 128. Three unsuccessful or repeated attempts pause a turn. Tasks, proposals, approvals and operation receipts survive restarts; internal resumes reuse the original quota reservation. Assistant continuations use the account runtime's dedicated queue because that process owns its command and tool registrations. General workers execute declared action graphs and forward assistant continuations to their owning queue.
 
@@ -37,6 +37,12 @@ A plugin manifest's `workflowActions` entries specify a namespaced action ID and
 
 The service's execute method is a mutation; the other three are reads. The provider owns domain validation and idempotency. Preparation cannot send messages, create live sessions or mutate domain records. Input bindings must refer to declared types. Overlapping effects require an explicit dependency unless conditions make the branches mutually exclusive. Action graphs accept up to 64 nodes and reject missing dependencies and cycles.
 
-`assistant.actions.list`, `.describe` and `.prepare` expose these contracts. `.execute` is allowed only as an exact step of the confirmed task; the server supplies its own prepared guard. For commands, register read-only `registerAssistantCommandPreparation` and, when completion outlives the menu, `registerAssistantCommandVerification`. Commands without preparation metadata can start only after confirmation and must obtain an updated proposal for any additional menu decisions.
+`assistant.actions.list`, `.describe` and `.prepare` expose these contracts. `.execute` is allowed only as an exact step of the confirmed task. The server supplies its prepared guard.
+
+## Registering a command
+
+Register the command once through `registerCommands`. The router discovers it by its registered syntax and uses any ordinary help metadata. Optional `metadata.input` supplies usage, a JSON schema, validation, and a read-only preview. The command inventory exposes the schema and uses the same usage string as typed help.
+
+The proposal binds mutating commands to the requester, original chat, exact arguments, and resolved target. The router rechecks current permission and target resolution when the command runs. Existing command preparation and verification hooks still work with installed plugins. For commands that open a menu, the assistant can submit the exact values the requester approved. Additional choices require the requester’s input.
 
 The additive PostgreSQL migration is `20260912000100_confirmed_workflows`; Poll Assistant uses data version 5 and Community Events version 18. No existing poll is assigned new consequences by migration. Existing specialized event start-time agreements retain their original owner and are not executed twice through this mechanism.
