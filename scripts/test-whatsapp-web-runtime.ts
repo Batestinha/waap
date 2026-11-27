@@ -357,12 +357,17 @@ async function browserIntegrationsJourney(operator: Page, remote: Page) {
   await operator.locator('button ::-p-text(Insert text)').click();
   await remote.waitForFunction(() => document.querySelector('textarea')?.value.includes('accessible input'));
   await operator.locator('.ant-modal-close').click();
+  await operator.waitForSelector('.ant-modal-wrap', { hidden: true });
   console.log('Passed sanitized native paste and controller actions through the semantic viewer.');
 
   const origin = new URL(operator.url()).origin;
   await operator.browser().defaultBrowserContext().overridePermissions(origin, ['notifications']);
-  await operator.locator('[aria-label="Connected WhatsApp notifications"]').click();
-  await operator.waitForSelector('[aria-label="Connected WhatsApp notifications"][aria-pressed="true"]');
+  const notificationButton = '[aria-label="Connected WhatsApp notifications"]';
+  await operator.locator(notificationButton).click();
+  await operator.waitForFunction(button => document.querySelector(button)?.getAttribute('aria-pressed') === 'true' ||
+    Boolean(document.querySelector('.ant-modal .ant-alert')), {}, notificationButton);
+  assert.equal(await operator.$eval(notificationButton, button => button.getAttribute('aria-pressed')), 'true',
+    await operator.evaluate(() => document.querySelector('.ant-modal .ant-alert')?.textContent ?? 'Notification opt-in failed'));
   await remote.evaluate(() => {
     const notice = new Notification('Private fixture title', { body: 'Private fixture message' });
     document.addEventListener('fixture-close-notice', () => notice.close(), { once: true });
@@ -378,8 +383,8 @@ async function browserIntegrationsJourney(operator: Page, remote: Page) {
     const registrations = await navigator.serviceWorker.getRegistrations();
     return (await registrations[0]?.getNotifications())?.length === 0;
   });
-  await operator.locator('[aria-label="Connected WhatsApp notifications"]').click();
-  await operator.waitForSelector('[aria-label="Connected WhatsApp notifications"][aria-pressed="false"]');
+  await operator.locator(notificationButton).click();
+  await operator.waitForSelector(notificationButton + '[aria-pressed="false"]');
   console.log('Passed account-scoped native notification delivery and closure in the connected viewer.');
 }
 
