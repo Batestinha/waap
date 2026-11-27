@@ -70,6 +70,66 @@ html[data-wabp-compact="ready"] [data-wabp-part="panes"] {
   }
   /* Keep the native minimum width on checkbox/switch wrappers. Their input
      and visual track are absolute; removing that minimum collapses both. */
+  html[data-wabp-compact="ready"] [role="menu"][data-wabp-menu-fit] {
+    max-width: calc(100vw - 8px) !important; box-sizing: border-box !important;
+    max-height: var(--wabp-menu-room) !important; overflow-y: auto !important;
+    translate: var(--wabp-menu-shift) 0;
+  }
+  /* The expressions popover uses a desktop pixel offset on its portal. */
+  html[data-wabp-compact="ready"] :has(> [data-testid="expressions-panel"]) {
+    inset-inline: 0 !important; bottom: 70px !important; margin-inline: auto !important;
+    width: min(560px, 100vw) !important; max-height: calc(100dvh - 76px) !important;
+  }
+  html[data-wabp-compact="ready"] [data-testid="expressions-panel"] {
+    width: 100% !important; min-width: 0 !important; max-height: calc(100dvh - 82px) !important;
+    box-sizing: border-box !important;
+  }
+  /* The attachment editor occupies a separate desktop column without a native header. */
+  html[data-wabp-compact="ready"] [data-testid="drawer-middle"]:has([data-testid="media-editor-canvas"]) {
+    position: fixed !important; inset: 0 !important; width: 100% !important; min-width: 0 !important;
+    max-width: 100% !important; height: 100% !important; z-index: 8 !important;
+  }
+  /* Keep the editing tools in one scrollable row, leaving room for the photo
+     and caption even in a short viewer. */
+  html[data-wabp-compact="ready"] [data-testid="drawer-middle"] :has(> div > [data-testid="media-editor-canvas"]) > :first-child {
+    flex-wrap: nowrap !important; justify-content: flex-start !important;
+    overflow-x: auto !important; padding: 4px !important;
+    flex-shrink: 0 !important; min-width: 0 !important;
+  }
+  html[data-wabp-compact="ready"] [data-testid="drawer-middle"] :has(> div > [data-testid="media-editor-canvas"]) > :first-child > * {
+    flex: none !important; width: auto !important;
+    min-width: 0 !important;
+  }
+  html[data-wabp-compact="ready"] [data-testid="drawer-middle"] :has(> div > [data-testid="media-editor-canvas"]) > :first-child > * > span {
+    width: auto !important;
+  }
+  html[data-wabp-compact="ready"] [data-testid="drawer-middle"] :has(> div > div > [data-testid="media-caption-input-container"]) {
+    width: 100% !important; max-width: 100% !important;
+    margin-inline: 4px !important;
+  }
+  html[data-wabp-compact="ready"] [data-testid="drawer-middle"] :has(> div > [data-testid="media-caption-input-container"]) {
+    flex: 1 1 auto !important; min-width: 0 !important;
+  }
+  html[data-wabp-compact="ready"] [data-testid="drawer-middle"] :has(> [data-testid="media-editor-canvas"]) {
+    margin: 0 !important; min-height: 0 !important;
+  }
+  html[data-wabp-compact="ready"] [data-testid="media-editor-canvas"] {
+    max-width: 100% !important; max-height: 100% !important;
+    display: flex !important; align-items: center;
+    justify-content: center;
+  }
+  html[data-wabp-compact="ready"] [data-testid="media-editor-canvas"] img {
+    max-height: 100% !important; max-width: 100% !important;
+    object-fit: contain !important;
+  }
+  /* At short heights the poll form shrinks its options list to zero. Scroll
+     the form between the fixed header and footer, including its switch. */
+  html[data-wabp-compact="ready"] [data-testid="poll-creation-modal"] :has(> [data-testid="poll-creation-one-more-option-hint"]) {
+    overflow-y: auto !important;
+  }
+  html[data-wabp-compact="ready"] [data-testid="poll-creation-modal"] :has(> [data-testid="poll-creation-one-more-option-hint"]) > * {
+    flex-shrink: 0 !important;
+  }
   /* The Media hub puts a title, tabs and actions in one desktop header. Keep
      native-sized tab labels on a second row instead of splitting words. */
   html[data-wabp-compact="ready"] [data-testid="media-hub-modal"] [data-testid="popup-contents"] > :first-child {
@@ -162,6 +222,20 @@ export const WHATSAPP_WEB_COMPACT_SOURCE = String.raw`
     const emptyColumn = (node, depth = 0) => depth < 5 && ['DIV','SPAN'].includes(node.tagName) &&
       !node.hasAttribute('role') && [...node.childNodes].every(child =>
         child.nodeType === 8 || (child.nodeType === 1 && emptyColumn(child, depth + 1)));
+    // Native fixed-position menus can extend past the bottom at short heights.
+    // Keep their anchor and give each menu its own reachable scrolling area.
+    const fitMenus = () => {
+      if (innerWidth > 760) return;
+      for (const menu of document.querySelectorAll('[role="menu"]:has([role="menuitem"])')) {
+        const rect = menu.getBoundingClientRect();
+        if (!rect.height) continue;
+        const left = rect.left - (parseFloat(getComputedStyle(menu).translate) || 0);
+        const width = Math.min(rect.width, innerWidth - 8);
+        menu.style.setProperty('--wabp-menu-shift', (Math.max(4, Math.min(left, innerWidth - width - 4)) - left) + 'px');
+        menu.style.setProperty('--wabp-menu-room', Math.max(1, innerHeight - Math.max(0, rect.top) - 6) + 'px');
+        menu.setAttribute('data-wabp-menu-fit', '');
+      }
+    };
     const inspect = () => {
       pending = null;
       const app = document.getElementById('app');
@@ -263,9 +337,11 @@ export const WHATSAPP_WEB_COMPACT_SOURCE = String.raw`
       shells.clear(); for (const node of nextShells) shells.add(node);
       root.setAttribute('data-wabp-chat', String(Boolean(main)));
       root.setAttribute('data-wabp-compact', 'ready');
+      fitMenus();
       send('ready', Boolean(main));
     };
     const schedule = () => { if (!pending) pending = setTimeout(inspect, 120); };
+    window.addEventListener('resize', schedule);
     document.addEventListener('focusin', schedule, true);
     new MutationObserver(schedule).observe(document.body, {subtree:true, childList:true, attributes:true, attributeFilter:['id','data-navbar-item-index','role','aria-modal']});
     inspect();

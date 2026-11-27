@@ -1,5 +1,5 @@
 import { setTimeout as pause } from 'node:timers/promises';
-import type { Browser, Page } from 'puppeteer';
+import type { Browser, Dialog, Page } from 'puppeteer';
 import { Client } from 'whatsapp-web.js';
 import { executePrivateProbe, getPrivateProbeHealthReport, installedWhatsappWebJsVersion } from '../transport/privateProbes';
 import { WhatsAppWebCompactAdapter, type CompactLayoutHealth } from '../operatorConsole/whatsappWebCompact';
@@ -7,11 +7,14 @@ import { browserViewportForDisplay } from '../operatorConsole/whatsappWebViewpor
 import type { TransportPrivateProbeHealthReport } from '../transport/transportTypes';
 import { buildSchema } from './report';
 import { checkGroupInfo } from './groupInfo';
+import { checkChatPanels, checkContactInfo, checkLanguage, fixtureLocales, viewerUrl } from './chatPanels';
+import { checkLocalizedDocument, localizedNavigation } from './viewerLanguage';
 
 export interface ViewportResult {
   build: string | null;
   status: 'passed' | 'failed' | 'unavailable' | 'busy';
   detail: string;
+  languages?: string[];
   probeReport?: TransportPrivateProbeHealthReport;
 }
 
@@ -31,14 +34,30 @@ export async function checkLinkedViewport(input: {
   groupName?: string | undefined;
 }): Promise<ViewportResult> {
   const page = (await input.browser.pages())[0] ?? await input.browser.newPage();
+  // The native editor can retain a beforeunload guard after its discard sheet
+  // closes. The fixture owns this tab and explicitly navigates between locales.
+  const leaveDraft = (dialog: Dialog) => {
+    void (dialog.type() === 'beforeunload' ? dialog.accept() : dialog.dismiss()).catch(() => undefined);
+  };
   let build: string | null = null;
   let stage = 'compact layout initialization';
   let matched = false;
   let probes: ViewportResult['probeReport'];
+  const languages: string[] = [];
   const result = (status: ViewportResult['status'], detail: string): ViewportResult =>
-    ({ build, status, detail, ...(probes ? { probeReport: probes } : {}) });
+    ({ build, status, detail, languages, ...(probes ? { probeReport: probes } : {}) });
   let health: CompactLayoutHealth | undefined;
   let adapter: WhatsAppWebCompactAdapter | undefined;
+  let navigation: Awaited<ReturnType<typeof localizedNavigation>> | undefined;
+  const verifyIdentity = async (timeout: number): Promise<boolean> => {
+    const deadline = Date.now() + timeout;
+    do {
+      input.signal.throwIfAborted();
+      if (await input.matchesAccount(page)) return true;
+      await pause(500, undefined, { signal: input.signal });
+    } while (Date.now() < deadline);
+    return false;
+  };
   try {
     page.setDefaultTimeout(15_000);
     const agent = await input.browser.userAgent();
@@ -46,12 +65,7 @@ export async function checkLinkedViewport(input: {
     await page.setViewport(browserViewportForDisplay({ width: 390, height: 740 }));
     adapter = await WhatsAppWebCompactAdapter.install(page, value => { health = value; });
     await page.goto('https://web.whatsapp.com/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
-    const deadline = Date.now() + 45_000;
-    while (!matched && Date.now() < deadline) {
-      input.signal.throwIfAborted();
-      matched = await input.matchesAccount(page);
-      if (!matched) await pause(1000, undefined, { signal: input.signal });
-    }
+    matched = await verifyIdentity(45_000);
     if (!matched) return result('unavailable', 'Open WhatsApp Web for the test account and verify its linked identity.');
     stage = 'phone chat list';
     const ready = await page.waitForFunction(() => {
@@ -73,31 +87,68 @@ export async function checkLinkedViewport(input: {
       throw new Error(stage);
     }
     if (input.groupName) {
-      stage = 'opening Group info, checking compact controls, and returning to the fixture group';
-      await checkGroupInfo(page, input.groupName);
+      page.on('dialog', leaveDraft);
+      navigation = await localizedNavigation(page);
     }
-    // The dedicated account's self-chat exercises the composer without sending or reading messages.
-    stage = 'self-chat composer';
-    await page.goto('https://web.whatsapp.com/send?phone=' + input.phone, { waitUntil: 'domcontentloaded', timeout: 30_000 });
-    for (const size of [{ width: 390, height: 740 }, { width: 1280, height: 720 }]) {
-      stage = 'composer and panels at ' + size.width + ' × ' + size.height;
-      await page.setViewport(browserViewportForDisplay(size));
-      await page.waitForFunction(() => {
-        const main = document.querySelector('#main')?.getBoundingClientRect();
-        const composer = document.querySelector('#main footer [contenteditable="true"]')?.getBoundingClientRect();
-        const side = document.querySelector('#side')?.getBoundingClientRect();
-        if (!main || !composer || !side || !composer.height || !composer.width) return false;
-        const panelsFit = innerWidth <= 760 ? Math.abs(main.width - innerWidth) <= 2 :
-          side.width > 0 && main.left >= side.right - 2 && main.width > 0;
-        return panelsFit && composer.top >= 0 && composer.bottom <= innerHeight + 2 &&
-          composer.left >= 0 && composer.right <= innerWidth + 2;
-      });
+    for (const locale of input.groupName ? fixtureLocales : [undefined]) {
+      const setStage = (name: string) => { stage = locale ? locale.locale + ' · ' + name : name; };
+      input.signal.throwIfAborted();
+      await page.setViewport(browserViewportForDisplay({ width: 390, height: 740 }));
+      if (locale && input.groupName) {
+        setStage('localized chat list');
+        navigation!.select(locale);
+        const group = input.groupName;
+        await checkLocalizedDocument(page, viewerUrl(locale), input.signal, async () => {
+          setStage('localized chat list');
+          await page.setViewport(browserViewportForDisplay({ width: 390, height: 740 }));
+          await checkLanguage(page, locale);
+          if (!await verifyIdentity(15_000)) throw new Error(stage);
+          await checkGroupInfo(page, group, setStage);
+          await page.setViewport(browserViewportForDisplay({ width: 390, height: 740 }));
+          await checkChatPanels(page, locale, setStage);
+          await checkLanguage(page, locale);
+        });
+      }
+      setStage('self-chat composer');
+      const url = locale ? viewerUrl(locale, input.phone) : 'https://web.whatsapp.com/send?phone=' + input.phone;
+      const checkSelfChat = async () => {
+        for (const size of [{ width: 390, height: 740 }, { width: 1280, height: 720 }]) {
+          setStage('self-chat composer at ' + size.width + ' × ' + size.height);
+          await page.setViewport(browserViewportForDisplay(size));
+          await page.waitForFunction(() => {
+            const main = document.querySelector('#main')?.getBoundingClientRect();
+            const composer = document.querySelector('#main footer [contenteditable="true"]')?.getBoundingClientRect();
+            const side = document.querySelector('#side')?.getBoundingClientRect();
+            if (!main || !composer || !side || !composer.height || !composer.width) return false;
+            const panelsFit = innerWidth <= 760 ? Math.abs(main.width - innerWidth) <= 2 :
+              side.width > 0 && main.width > 0 && (main.left >= side.right - 2 || side.left >= main.right - 2);
+            return panelsFit && composer.top >= 0 && composer.bottom <= innerHeight + 2 &&
+              composer.left >= 0 && composer.right <= innerWidth + 2;
+          });
+        }
+        if (locale) {
+          setStage('contact information');
+          if (!await verifyIdentity(15_000)) throw new Error(stage);
+          await page.setViewport(browserViewportForDisplay({ width: 390, height: 740 }));
+          await checkContactInfo(page);
+          await checkLanguage(page, locale);
+        }
+      };
+      if (locale) {
+        await checkLocalizedDocument(page, url, input.signal, checkSelfChat);
+        languages.push(locale.locale);
+      } else {
+        await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+        await checkSelfChat();
+      }
     }
     return result('passed', '');
   } catch {
     input.signal.throwIfAborted();
     return result(matched ? 'failed' : 'unavailable', matched ? stage : 'The linked test browser could not be opened or verified.');
   } finally {
+    if (input.groupName) page.off('dialog', leaveDraft);
+    await navigation?.close();
     adapter?.close();
   }
 }

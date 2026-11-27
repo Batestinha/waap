@@ -3,7 +3,8 @@ import { checkWebCompatibility } from '../src/platform/webCompatibility/monitor'
 import { compatibilityIncidents, emptyReport, HOUR, reportSchema } from '../src/platform/webCompatibility/report';
 import { checkLinkedViewport, type ViewportResult } from '../src/platform/webCompatibility/viewport';
 import { WhatsAppWebCompactAdapter } from '../src/platform/operatorConsole/whatsappWebCompact';
-import type { Browser } from 'puppeteer';
+import type { Browser, Page } from 'puppeteer';
+import { checkLocalizedDocument } from '../src/platform/webCompatibility/viewerLanguage';
 import { getPrivateProbeHealthReport } from '../src/platform/transport/privateProbes';
 
 const signal = new AbortController().signal;
@@ -166,6 +167,32 @@ describe('WABP WhatsApp Web compatibility checks', () => {
     state = await checkWebCompatibility(state, [target('test')], checks(), signal);
     expect(compatibilityIncidents(state)).toEqual([]);
     expect(compatibilityIncidents(state, state.checkedAt + 4 * 3600_000)[0]?.id).toBe('whatsapp-web-compatibility:worker');
+  });
+
+  it('replays a journey following a native document replacement and preserves a layout failure', async () => {
+    const page = { goto: vi.fn(), evaluate: vi.fn() };
+    const run = vi.fn().mockRejectedValueOnce(new Error('reloading')).mockResolvedValueOnce(undefined);
+    page.evaluate.mockResolvedValueOnce(1).mockResolvedValue(2);
+    const url = 'https://web.whatsapp.com/?locale=pt_PT&lang=pt';
+    await checkLocalizedDocument(page as unknown as Page, url, signal, run);
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(page.goto).toHaveBeenCalledTimes(1);
+    const broken = vi.fn().mockRejectedValue(new Error('covered control'));
+    await expect(checkLocalizedDocument(page as unknown as Page, url, signal, broken)).rejects.toThrow('covered control');
+    expect(broken).toHaveBeenCalledOnce();
+  });
+
+  it('records completed UI languages and identifies the panel that failed on the next check', async () => {
+    const runners = checks();
+    const targets = [{ ...target('linked'), groupName: 'Fixture group' }];
+    runners.viewport.mockResolvedValueOnce({ status: 'passed', build: firstBuild, detail: '', languages: ['en', 'pt', 'es'] });
+    const first = await checkWebCompatibility(emptyReport(), targets, runners, signal);
+    expect(first.accounts[0]?.viewportLanguages).toEqual(['en', 'pt', 'es']);
+    makeLiveChecksDue(first);
+    runners.viewport.mockResolvedValueOnce({ status: 'failed', build: firstBuild, detail: 'es · sticker picker', languages: ['en', 'pt'] });
+    const next = await checkWebCompatibility(first, targets, runners, signal);
+    expect(next.accounts[0]?.viewportLanguages).toEqual(['en', 'pt']);
+    expect(compatibilityIncidents(next).map(i => i.detail)).toContain('Web build ' + firstBuild + ' · es · sticker picker');
   });
 
   it('uses public builds without a linked session, retries failed suites and preserves outcomes if the feed is unavailable', async () => {

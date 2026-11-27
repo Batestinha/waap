@@ -124,14 +124,25 @@ to a detail action, and close the drawer back to the same group. Set the exact
 fixture group name under Accounts → WhatsApp Web → session information for
 each test account that should run this journey. A designated account without
 a configured group raises a setup incident. Keep at least one shared image
-in the fixture so each run exercises the inline gallery.
+in the fixture so each run exercises the inline gallery. The message menu check
+uses a mounted message in the same group.
+
+For each configured fixture, the live monitor searches the chat list, opens
+in-chat search, checks the poll composer and sticker picker, and previews a
+local one-pixel PNG through the native file chooser. It opens Contact info in
+the account’s own chat. It checks viewport bounds and pointer targets at
+390 × 740 and 240 × 340, dismisses drafts, and returns to the composer.
+The language matrix covers English (UK), Portuguese (Portugal), Spanish
+(Spain) and right-to-left Arabic. The test tab requests each native locale on
+navigation and checks WhatsApp’s translated chat filter. The monitor records
+each completed locale and identifies the locale and panel on failure.
 
 The console checks the published Web build hourly. It reruns live journeys and
 the offline suites daily, and on image or Web build changes. Offline
 checks cover installed Baileys and whatsapp-web.js patches, the compiled
 whatsmeow daemon and vendored package tests, the platform adapters and private
 probe fixtures, and Chromium viewer interactions. Live probe checks report
-capability availability. The group journey only opens, scrolls and closes.
+capability availability.
 
 On the operator machine, `wabp-compatibility-repairs.timer` checks the latest
 monitor result every fifteen minutes. It responds to confirmed suite, layout

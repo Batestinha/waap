@@ -5,6 +5,7 @@ import path from 'node:path';
 import puppeteer from 'puppeteer';
 import { WhatsAppWebCompactAdapter, type CompactLayoutHealth } from '../src/platform/operatorConsole/whatsappWebCompact';
 import { checkGroupInfo } from '../src/platform/webCompatibility/groupInfo';
+import { atCompactSizes, checkControl, fits } from '../src/platform/webCompatibility/panelControls';
 
 // Offline fixture only. All requests are intercepted; never navigate a linked account here.
 async function main(): Promise<void> {
@@ -185,6 +186,46 @@ async function main(): Promise<void> {
     assert.equal((await bounds('#rail')).visible,'visible');
     assert.equal((await bounds('.side')).width,512,'desktop layout retains its own column sizes');
     assert.deepEqual(await page.$$eval('.empty-column', nodes => nodes.map(node => getComputedStyle(node).borderLeftWidth)),['1px','1px'],'desktop keeps its panel geometry');
+    // Reproduce the native portal offsets and the middle editor column seen on linked accounts.
+    await page.evaluate(() => {
+      const fixtures = document.createElement('div');
+      fixtures.id = 'compact-panel-fixtures';
+      fixtures.innerHTML = '<div style="position:fixed;left:-202px;bottom:70px;width:560px;z-index:50">' +
+        '<ul data-testid="expressions-panel" style="width:560px;height:508px;margin:0;padding:0;background:white"><button id="stickers-tab">Stickers</button></ul></div>';
+      document.body.append(fixtures);
+    });
+    await atCompactSizes(page, async () => {
+      await fits(page, '[data-testid="expressions-panel"]');
+      await checkControl(page, '#stickers-tab');
+    });
+    await page.$eval('#compact-panel-fixtures', n => {
+      n.innerHTML = '<div data-testid="drawer-middle" style="position:absolute;left:240px;width:150px;top:0;height:100%;background:white">' +
+        '<div data-testid="media-editor-canvas"></div><button id="preview-close">Close</button></div>';
+    });
+    await atCompactSizes(page, async () => {
+      const editor = await bounds('[data-testid="drawer-middle"]');
+      assert.equal(editor.x, 0);
+      assert.equal(editor.width, await page.evaluate(() => innerWidth));
+      await checkControl(page, '#preview-close');
+    });
+    await page.$eval('#compact-panel-fixtures', n => {
+      n.innerHTML = '<div style="position:fixed;left:95px;top:170px;z-index:100"><div role="menu" style="width:210px;background:white">' +
+        Array.from({length:10}, (_, i) => '<button role="menuitem" style="display:block;height:40px">Action ' + i + '</button>').join('') + '</div></div>';
+    });
+    await atCompactSizes(page, async () => {
+      await fits(page, '#compact-panel-fixtures [role="menu"]');
+      await page.$eval('#compact-panel-fixtures button:last-child', n => n.scrollIntoView({block:'nearest'}));
+      await checkControl(page, '#compact-panel-fixtures button:last-child');
+    });
+    await page.$eval('#compact-panel-fixtures', n => {
+      n.innerHTML = '<div data-testid="poll-creation-modal" style="position:fixed;inset:8px;z-index:100;background:white">' +
+        '<div style="display:flex;flex-direction:column;height:100px;overflow:hidden"><div style="min-height:95px">Question</div>' +
+        '<div style="overflow:auto"><button id="poll-option" style="height:45px">Option</button></div>' +
+        '<div data-testid="poll-creation-one-more-option-hint" style="min-height:40px">Options</div></div></div>';
+    });
+    await page.$eval('#poll-option', n => n.scrollIntoView({block:'center'}));
+    await checkControl(page, '#poll-option');
+    await page.$eval('#compact-panel-fixtures', n => n.remove());
     await page.keyboard.press('Escape');
     await page.waitForSelector('html[data-wabp-chat="false"]');
     await page.setViewport({width:380,height:780,deviceScaleFactor:2});
