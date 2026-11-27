@@ -217,6 +217,14 @@ async function main(): Promise<void> {
       await page.$eval('#compact-panel-fixtures button:last-child', n => n.scrollIntoView({block:'nearest'}));
       await checkControl(page, '#compact-panel-fixtures button:last-child');
     });
+    await page.$eval('#compact-panel-fixtures', n => {
+      n.innerHTML = '<div data-testid="poll-creation-modal" style="position:fixed;inset:8px;z-index:100;background:white">' +
+        '<div style="display:flex;flex-direction:column;height:100px;overflow:hidden"><div style="min-height:95px">Question</div>' +
+        '<div style="overflow:auto"><button id="poll-option" style="height:45px">Option</button></div>' +
+        '<div data-testid="poll-creation-one-more-option-hint" style="min-height:40px">Options</div></div></div>';
+    });
+    await page.$eval('#poll-option', n => n.scrollIntoView({block:'center'}));
+    await checkControl(page, '#poll-option');
     await page.$eval('#compact-panel-fixtures', n => n.remove());
     await page.keyboard.press('Escape');
     await page.waitForSelector('html[data-wabp-chat="false"]');

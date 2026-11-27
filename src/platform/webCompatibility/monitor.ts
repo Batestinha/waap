@@ -22,6 +22,7 @@ interface Checks {
 
 async function checkAccount(account: AccountReport, checks: Checks, signal: AbortSignal, observed: Set<string>): Promise<void> {
   let idleProvider = false;
+  account.viewportLanguages = [];
   const recordProbes = (sample: unknown, source: 'runtime' | 'viewer') => {
     applyProbeReport(account, sample, descriptors);
     account.probeSource = source;

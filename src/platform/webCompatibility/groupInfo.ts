@@ -3,24 +3,27 @@ import { browserViewportForDisplay } from '../operatorConsole/whatsappWebViewpor
 import { atCompactSizes, checkControl, compactSizes } from './panelControls';
 
 /** Follow the native controls of the configured fixture chat. Record geometry only. */
-export async function checkGroupInfo(page: Page, groupName: string, search = false): Promise<void> {
+export async function checkGroupInfo(page: Page, groupName: string, setStage?: (name: string) => void): Promise<void> {
   const title = await page.evaluate(name => '[title="' + CSS.escape(name) + '"]', groupName);
   const row = '#pane-side ' + title;
-  if (search || !await page.$(row)) {
+  setStage?.('chat list search');
+  if (setStage || !await page.$(row)) {
     const searchBox = '#side input[type="text"], #side [contenteditable="true"][role="textbox"], #side [contenteditable="true"][role="searchbox"]';
     await page.locator(searchBox).fill(groupName);
     await page.waitForSelector(row, { visible: true });
-    if (search) await atCompactSizes(page, async () => {
+    if (setStage) await atCompactSizes(page, async () => {
       await checkControl(page, searchBox);
       await checkControl(page, row);
     });
   }
+  setStage?.('opening the fixture group');
   if (await page.$$eval(row, entries => entries.length) !== 1) throw new Error('Ambiguous compatibility group');
   const waitForGroup = () => page.waitForFunction(name =>
     document.querySelector('#main header [data-testid="conversation-info-header-chat-title"]')?.textContent === name,
   {}, groupName);
   await page.locator(row).click();
   await waitForGroup();
+  setStage?.('opening Group info');
   const infoButton = '#main header [data-testid="conversation-info-header-button"]';
   await page.waitForFunction(selector => {
     const button = document.querySelector(selector);
@@ -33,6 +36,7 @@ export async function checkGroupInfo(page: Page, groupName: string, search = fal
   await page.waitForSelector(drawer + ' [data-testid="group-info-drawer-body"]', { visible: true });
   await page.waitForSelector(drawer + ' [data-testid="media-gallery"]', { visible: true });
   for (const size of compactSizes) {
+    setStage?.('Group info at ' + size.width + ' × ' + size.height);
     await page.setViewport(browserViewportForDisplay(size));
     await page.waitForFunction(selector => {
       const pane = document.querySelector(selector);
@@ -61,6 +65,7 @@ export async function checkGroupInfo(page: Page, groupName: string, search = fal
       return el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
     }, {}, action);
   }
+  setStage?.('closing Group info');
   await page.locator(drawer + ' header button').click();
   await page.waitForSelector(drawer + ' [data-testid="group-info-drawer-body"]', { hidden: true });
   await waitForGroup();

@@ -44,6 +44,15 @@ export async function checkLinkedViewport(input: {
   let health: CompactLayoutHealth | undefined;
   let adapter: WhatsAppWebCompactAdapter | undefined;
   let navigation: Awaited<ReturnType<typeof localizedNavigation>> | undefined;
+  const verifyIdentity = async (timeout: number): Promise<boolean> => {
+    const deadline = Date.now() + timeout;
+    do {
+      input.signal.throwIfAborted();
+      if (await input.matchesAccount(page)) return true;
+      await pause(500, undefined, { signal: input.signal });
+    } while (Date.now() < deadline);
+    return false;
+  };
   try {
     page.setDefaultTimeout(15_000);
     const agent = await input.browser.userAgent();
@@ -51,12 +60,7 @@ export async function checkLinkedViewport(input: {
     await page.setViewport(browserViewportForDisplay({ width: 390, height: 740 }));
     adapter = await WhatsAppWebCompactAdapter.install(page, value => { health = value; });
     await page.goto('https://web.whatsapp.com/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
-    const deadline = Date.now() + 45_000;
-    while (!matched && Date.now() < deadline) {
-      input.signal.throwIfAborted();
-      matched = await input.matchesAccount(page);
-      if (!matched) await pause(1000, undefined, { signal: input.signal });
-    }
+    matched = await verifyIdentity(45_000);
     if (!matched) return result('unavailable', 'Open WhatsApp Web for the test account and verify its linked identity.');
     stage = 'phone chat list';
     const ready = await page.waitForFunction(() => {
@@ -87,9 +91,8 @@ export async function checkLinkedViewport(input: {
         navigation!.select(locale);
         await page.goto(viewerUrl(locale), { waitUntil: 'domcontentloaded', timeout: 30_000 });
         await checkLanguage(page, locale);
-        if (!await input.matchesAccount(page)) throw new Error(stage);
-        setStage('chat list search and Group info');
-        await checkGroupInfo(page, input.groupName, true);
+        if (!await verifyIdentity(15_000)) throw new Error(stage);
+        await checkGroupInfo(page, input.groupName, setStage);
         await page.setViewport(browserViewportForDisplay({ width: 390, height: 740 }));
         await checkChatPanels(page, locale, setStage);
         await checkLanguage(page, locale);
@@ -113,6 +116,7 @@ export async function checkLinkedViewport(input: {
       }
       if (locale) {
         setStage('contact information');
+        if (!await verifyIdentity(15_000)) throw new Error(stage);
         await page.setViewport(browserViewportForDisplay({ width: 390, height: 740 }));
         await checkContactInfo(page);
         await checkLanguage(page, locale);
