@@ -226,6 +226,8 @@ def apply(request, preflight, prepare_only=False):
     check(not state or state["request"] == request, "existing receipt belongs to a different candidate")
     repair = request.get("kind") == "web-compatibility"
     runtime_update = request.get("kind") == "runtime-dependencies"
+    if state.get("status") == "rolled-back" and (runtime_update or repair or request.get("compatibilityCanary")):
+        raise ValueError("candidate already rolled back; a new qualified revision is required")
     desired = None if repair or runtime_update else (request["package"], request["version"])
     inventory = request.get("runtimeManifestSha256")
     if runtime_update:
