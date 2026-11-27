@@ -11,6 +11,7 @@ export const ASSISTANT_RESPONSE_DISPATCHED_FIELD = 'assistantResponseDispatched'
 export interface AssistantToolDescriptor {
   name: string;
   description: string;
+  descriptionKey?: string | undefined;
   inputSchema: Record<string, unknown>;
   outputSchema: Record<string, unknown>;
   permission?: string | undefined;

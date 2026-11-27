@@ -45,10 +45,23 @@ export const PLUGIN_BACKGROUND_JOB_AVAILABILITY = ['enabled', 'installed'] as co
 
 export type PluginBackgroundJobAvailability = (typeof PLUGIN_BACKGROUND_JOB_AVAILABILITY)[number];
 
+export interface PluginFeatureSettings {
+  id: string;
+  provider: string;
+  consumer: string;
+  settingsOwner: string;
+  controlIds: string[];
+  /** An optional feature must declare the default of its first (switch) control. */
+  defaultEnabled?: boolean | undefined;
+  /** A matching feature declaration in both plugins exposes the owner's controls in both menus. */
+  shared?: boolean | undefined;
+}
+
 export interface PluginDependency {
   pluginId: string;
   versionRange: string;
   optional?: boolean | undefined;
+  feature?: PluginFeatureSettings | undefined;
 }
 
 /** A feature available when a compatible peer plugin is present. */
@@ -56,6 +69,7 @@ export interface PluginIntegration {
   pluginId: string;
   versionRange: string;
   description: string;
+  feature?: PluginFeatureSettings | undefined;
 }
 
 export function pluginRelationshipProblem(
@@ -67,10 +81,27 @@ export function pluginRelationshipProblem(
   if (!Array.isArray(integrations)) return 'Declare integrations as an array.';
   if (dependencies.some(row => row.optional)) return 'Declare optional peer features in integrations.';
   const targets = new Set<string>();
+  const features = new Set<string>();
   for (const row of [...dependencies, ...integrations]) {
     if (row.pluginId === pluginId) return 'A plugin cannot declare itself as a dependency or integration.';
-    if (targets.has(row.pluginId)) return `Declare the relationship with ${row.pluginId} only once.`;
-    targets.add(row.pluginId);
+    const feature = row.feature;
+    if (feature) {
+      if (!/^[a-z][a-z0-9.-]+$/.test(feature.id) || features.has(feature.id)
+        || ![feature.provider, feature.consumer].includes(pluginId)
+        || ![feature.provider, feature.consumer].includes(row.pluginId)
+        || ![feature.provider, feature.consumer].includes(feature.settingsOwner)
+        || (!feature.shared && feature.settingsOwner !== feature.consumer)
+        || !feature.controlIds.every(id => id.startsWith(`plugin.${feature.settingsOwner}.`))) {
+        return `Invalid or duplicate feature ${feature.id}.`;
+      }
+      if ('description' in row && (typeof feature.defaultEnabled !== 'boolean' || !feature.controlIds.length)) {
+        return `Declare a switch and default for optional feature ${feature.id}.`;
+      }
+      features.add(feature.id);
+    } else {
+      if (targets.has(row.pluginId)) return `Declare the relationship with ${row.pluginId} only once.`;
+      targets.add(row.pluginId);
+    }
   }
   for (const row of integrations) {
     if (!/^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/.test(row.pluginId) || !isSemverRange(row.versionRange)) {

@@ -7,6 +7,15 @@ export type PluginServiceAccess = (typeof PLUGIN_SERVICE_ACCESS)[number];
 export const PLUGIN_SERVICE_ID_PATTERN = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+\.v[0-9]+$/;
 export const PLUGIN_SERVICE_METHOD_PATTERN = /^[A-Za-z][A-Za-z0-9_.-]*$/;
 
+export interface PluginAssistantReadDeclaration {
+  /** Unique tool name, prefixed with the owning plugin ID. */
+  name: string;
+  descriptionKey: string;
+  /** Effective-scope membership is required. When true it can also grant access. */
+  allowScopeMembers: boolean;
+  membership?: 'effective_scope' | 'current_group' | undefined;
+}
+
 export interface PluginServiceMethodDeclaration {
   name: string;
   access: PluginServiceAccess;
@@ -15,6 +24,7 @@ export interface PluginServiceMethodDeclaration {
    * queryable after the provider is disabled (for example, stored ownership).
    */
   availability?: 'enabled' | 'installed' | undefined;
+  assistantRead?: PluginAssistantReadDeclaration | undefined;
   description?: string | undefined;
   requiredPermissions?: string[] | undefined;
   timeoutMs?: number | undefined;
@@ -48,6 +58,8 @@ export interface PluginServiceMethodRegistration<Input = unknown, Output = unkno
   access: PluginServiceAccess;
   inputSchema: z.ZodType<Input>;
   outputSchema: z.ZodType<Output>;
+  /** JSON Schema for the assistant-facing view of the typed method. */
+  assistantSchema?: { input: Record<string, unknown>; output: Record<string, unknown> } | undefined;
   requiredPermissions?: string[] | undefined;
   timeoutMs?: number | undefined;
   handler(input: Input, context: PluginServiceCallContext): Promise<Output> | Output;

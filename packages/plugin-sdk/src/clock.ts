@@ -88,3 +88,23 @@ export interface ScopeClock extends ScopeTimezoneResolution {
   localDate(instant: Date | number): { year: number; month: number; day: number };
 }
 
+
+/** Resolve the first instant on or after a local calendar date. */
+export function startOfScopeDate(clock: Pick<ScopeClock, 'localDate'>, date: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Use a local date in YYYY-MM-DD format.');
+  const midnight = Date.parse(`${date}T00:00:00Z`);
+  if (!Number.isFinite(midnight) || new Date(midnight).toISOString().slice(0, 10) !== date) {
+    throw new Error('Invalid local calendar date.');
+  }
+  const [year, month, day] = date.split('-').map(Number);
+  const target = year! * 10000 + month! * 100 + day!;
+  let lo = midnight - 36 * 60 * 60 * 1000;
+  let hi = midnight + 36 * 60 * 60 * 1000;
+  while (lo < hi) {
+    const mid = lo + Math.floor((hi - lo) / 2);
+    const local = clock.localDate(mid);
+    if (local.year * 10000 + local.month * 100 + local.day < target) lo = mid + 1;
+    else hi = mid;
+  }
+  return new Date(lo).toISOString();
+}
