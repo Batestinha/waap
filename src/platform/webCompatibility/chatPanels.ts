@@ -26,7 +26,7 @@ export async function checkLanguage(page: Page, locale: FixtureLocale): Promise<
   await page.waitForFunction(({ language, all }) =>
     document.documentElement.lang.split('-')[0] === language &&
     document.documentElement.dir === (language === 'ar' ? 'rtl' : 'ltr') &&
-    Array.from(document.querySelectorAll('#side [data-testid="filter-button"]')).some(n => n.textContent?.trim() === all),
+    Array.from(document.querySelectorAll('#side [data-testid="chat_list_filters_row"] [data-testid="filter-button"]')).some(n => n.textContent?.trim() === all),
   {}, locale);
 }
 
@@ -151,10 +151,9 @@ async function attachmentPreview(page: Page, locale: FixtureLocale): Promise<voi
       await checkControl(page, editor + ' button,' + editor + ' [role=button]', false, 'ic-send-filled');
     });
     await page.keyboard.press('Escape');
-    const discard = await page.waitForFunction(label =>
-      Array.from(document.querySelectorAll('[role="dialog"] button')).find(n => n.textContent?.trim() === label) ?? false,
-    {}, locale.discard);
-    try { await (discard.asElement() as ElementHandle<Element>).click(); } finally { await discard.dispose(); }
+    // WhatsApp can replace the confirmation button during its opening animation.
+    // Resolve its exact accessible name at click time, scoped to the discard sheet.
+    await page.locator('[role="dialog"] ::-p-aria([name="' + locale.discard + '"][role="button"])').click();
     await waitForDismissal(page, editor);
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
