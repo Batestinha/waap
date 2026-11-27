@@ -1,12 +1,13 @@
 [Unit]
 Description=WABP private Ollama service
 After=docker.service
-Requires=docker.service
+
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
 EnvironmentFile=/etc/topomare/wabp/ollama.env
+ExecStartPre=/usr/bin/docker info --format={{.ServerVersion}}
 ExecStart=/usr/bin/docker compose -f /etc/topomare/wabp/ollama/compose.yaml up -d --wait --no-build --pull never
 ExecStop=/usr/bin/docker compose -f /etc/topomare/wabp/ollama/compose.yaml stop
 
