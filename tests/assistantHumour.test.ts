@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { humourCard, humourSignals, scopedHumour } from '../src/platform/nlAssistant/personalityHumour';
+import { humourCard, humourSignals, scopedHumour } from '../src/platform/nlAssistant/palhacoteCore';
 import { learnedScopeVoice } from '../src/platform/nlAssistant/personalityConversation';
 import { assistantSubscriptionRequest } from '../src/platform/nlAssistant/model';
 import { parseAssistantConfig } from '../src/platform/nlAssistant/config';

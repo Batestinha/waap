@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { isSuppressedArchiveMessageId, SensitiveMessageSuppressionService } from '../chatArchive/sensitiveMessageSuppression';
 import { logger } from '../logging/logger';
 import { conversationPractices, conversationStickerPractice, isNewVoicePractice } from './personalityConversation';
-import { humourArchivePage, changedHumourPage, recordHumourEvents } from './personalityHumourArchive';
+import { humourArchivePage, changedHumourPage, recordHumourEvents } from './palhacoteCoreArchive';
 import { practiceSummary, personalityEvidenceKeys, refreshPersonalitySummary } from './personalityStore';
 import { personalityArchiveTextTypes, personalityHumanAuthors, personalitySources, selectedPersonalitySources } from './personalitySources';
 

@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { parseSerializedWhatsAppMessageId, whatsAppMessageIdAliases } from '../transport/messageIds';
 import { isSuppressedArchiveMessageId, SensitiveMessageSuppressionService } from '../chatArchive/sensitiveMessageSuppression';
 import { personalityArchiveTextTypes, personalityHumanAuthors } from './personalitySources';
-import { humourSignals, isLaughingReply, laughterEmoji } from './personalityHumour';
+import { humourSignals, isLaughingReply, laughterEmoji } from './palhacoteCore';
 
 type Tx = Prisma.TransactionClient;
 type Location = { runtimeBindingId: string; chatId: string };

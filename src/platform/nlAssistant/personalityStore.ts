@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { PluginEphemeralStore } from '../pluginRuntime/runtime/pluginEphemeralStore';
 import type { PluginJobInput } from '../../../packages/plugin-sdk/src/jobs';
 import type { NormalizedMessage } from '../transport/transportTypes';
-import { scopedHumour } from './personalityHumour';
+import { scopedHumour } from './palhacoteCore';
 import type { AssistantConversationContext } from './context';
 import { configuredReplyStyle, type AssistantReplyAudience } from './replyStyle';
 import { learnedConversationStyle, learnedScopeVoice } from './personalityConversation';

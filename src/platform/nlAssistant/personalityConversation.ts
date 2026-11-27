@@ -1,4 +1,4 @@
-import type { scopedHumour } from './personalityHumour';
+import type { scopedHumour } from './palhacoteCore';
 import { isMove, learnedProfile, type PracticeSummary } from './personality';
 import type { AssistantReplyStyle } from './replyStyle';
 import { conversationExpressions, groupExpression } from './personalityExpressions';

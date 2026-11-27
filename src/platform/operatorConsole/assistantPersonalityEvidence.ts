@@ -1,7 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { isSuppressedArchiveMessageId, SensitiveMessageSuppressionService } from '../chatArchive/sensitiveMessageSuppression';
-import { humourEvents } from '../nlAssistant/personalityHumourArchive';
+import { humourEvents } from '../nlAssistant/palhacoteCoreArchive';
 import { personalityArchiveTextTypes } from '../nlAssistant/personalitySources';
 import { outgoingAliases, personalityExcerpt } from './assistantPersonalityHistory';
 import type { ConsolePersonalityState, PersonalityEvidenceEntry, PersonalityEvidencePage } from './types';

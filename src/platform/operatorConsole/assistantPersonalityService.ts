@@ -3,7 +3,7 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { established, isMove, learningModes } from '../nlAssistant/personality';
 import { personalityEvidenceKeys, practiceSummary, refreshPersonalitySummary, setPersonalityMode } from '../nlAssistant/personalityStore';
-import { humourCard, humourEstablished } from '../nlAssistant/personalityHumour';
+import { humourCard, humourEstablished } from '../nlAssistant/palhacoteCore';
 import { conversationPracticeEstablished, conversationPracticeLabel, conversationStickerPractice } from '../nlAssistant/personalityConversation';
 import { conversationSetting, newConversationLearning, readConversationSetting } from '../nlAssistant/personalityArchiveLearning';
 import { historyGroupIds, historySetting, personalitySources, selectedPersonalitySources } from '../nlAssistant/personalitySources';
