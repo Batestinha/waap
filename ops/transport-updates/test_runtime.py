@@ -1,4 +1,5 @@
 import copy
+import importlib.util
 import json
 from pathlib import Path
 import shutil
@@ -177,6 +178,23 @@ class RuntimeReleases(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "fixture"):
                 apply_runtime(ROOT, retry_held=True)
             release.assert_not_called()
+
+    def test_restarting_a_rejected_activation_cannot_switch_the_images(self):
+        spec = importlib.util.spec_from_file_location("activation_fixture", Path(__file__).with_name("activate-host.py"))
+        host = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(host)
+        rev = "a" * 40
+        refs = {role: host.REGISTRY + "0" * 64 for role in host.ROLES}
+        request = {"kind": "runtime-dependencies", "revision": rev, "images": refs, "baseImages": refs,
+                   "runtimeManifestSha256": "1" * 64, "compatibilityCanary": True}
+        with tempfile.TemporaryDirectory() as tmp:
+            release = Path(tmp) / ("wabp-transport-" + rev[:12])
+            release.mkdir()
+            (release / "deployment.json").write_text(json.dumps({"request": request, "plan": {}, "status": "rolled-back"}))
+            with patch.object(host, "RECEIPTS", Path(tmp)), patch.object(host.coordinated, "select") as select, \
+                    self.assertRaisesRegex(ValueError, "already rolled back"):
+                host.apply(request, preflight=False)
+            select.assert_not_called()
 
     def test_rollback_evidence_keeps_stage_and_omits_fixture_identifiers(self):
         fixture = {"id": "private-id", "fixture": True, "viewport": "1.0", "languages": ["en_GB"],

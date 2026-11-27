@@ -61,6 +61,24 @@ def checkout(repo, rev):
             subprocess.run(["git", "worktree", "remove", "--force", str(work)], cwd=repo, check=True)
 
 
+def restore_candidate_source(repo, rev, base):
+    head = upstream(repo)
+    # The canary can outlive an unrelated merge, or the source revert can finish
+    # just before the operator restarts. Preserve everything outside this change.
+    subprocess.run(["git", "merge-base", "--is-ancestor", rev, head], cwd=repo, check=True)
+    names = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z", base, rev],
+                                    cwd=repo).split(b"\0")
+    paths = [os.fsdecode(p) for p in names if p]
+    delta = subprocess.run(["git", "--literal-pathspecs", "diff", "--quiet", base, head, "--", *paths], cwd=repo)
+    if delta.returncode == 0:
+        return
+    if delta.returncode != 1:
+        delta.check_returncode()
+    with checkout(repo, head) as work:
+        subprocess.run(["git", "revert", "--no-edit", rev], cwd=work, check=True)
+        subprocess.run(["git", "push", "origin", "HEAD:refs/heads/main"], cwd=work, check=True)
+
+
 def resume(repo, record):
     rev, base = record["revision"], record["base"]
     head = upstream(repo)
@@ -102,11 +120,9 @@ def resume(repo, record):
             raise
         journal = "/var/lib/topomare/release-candidate/wabp-transport-" + rev[:12] + "/deployment.json"
         state = remote("sudo -n python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))[\"status\"])' " + journal)
-        if state != "rolled-back" or upstream(repo) != rev:
+        if state != "rolled-back":
             raise
-        with checkout(repo, rev) as work:
-            subprocess.run(["git", "revert", "--no-edit", rev], cwd=work, check=True)
-            subprocess.run(["git", "push", "origin", "HEAD:refs/heads/main"], cwd=work, check=True)
+        restore_candidate_source(repo, rev, base)
         if record.get("kind") == "runtime-dependencies":
             receipt = json.loads(remote("sudo -n cat " + journal))
             failure = receipt.get("compatibilityFailure", {})
@@ -163,7 +179,8 @@ def held_runtime(repo, base, result, remember=False):
               "ops/dependencies/runtime-verify.cjs", "src/platform/webCompatibility", "src/platform/transport",
               "src/platform/operatorConsole/whatsapp*", "src/platform/operatorConsole/client/src/pages/whatsappWeb",
               "src/platform/operatorConsole/accountRuntimeService.ts", "src/platform/operatorConsole/operationsService.ts",
-              "src/runtime/accountRuntime", "scripts/*whatsapp*", ":(icase,glob)tests/**/*whatsapp*"]
+              "src/runtime/accountRuntime", "scripts/*whatsapp*", "tests/wa", ":(icase,glob)tests/**/*whatsapp*",
+              "ops/dependencies/*-regression.test.mjs"]
     selection = result.get("selectionSha256")
     for path in STATE.glob("rolled-back-*.json"):
         record = json.loads(path.read_bytes())

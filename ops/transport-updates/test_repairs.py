@@ -84,6 +84,10 @@ class RepairTests(unittest.TestCase):
             git(repo, "push", "-q", "origin", "HEAD:refs/heads/main")
             branch_ref = "refs/heads/automation/transport-" + rev[:12]
             git(repo, "push", "-q", "origin", "HEAD:" + branch_ref)
+            (repo / "another-feature").write_text("retain")
+            git(repo, "add", "another-feature")
+            git(repo, "commit", "-qm", "concurrent feature")
+            git(repo, "push", "-q", "origin", "HEAD:refs/heads/main")
             git(repo, "update-ref", run.PIN, rev)
             pending = root / "pending.json"
             pending.write_text("{}")
@@ -92,6 +96,10 @@ class RepairTests(unittest.TestCase):
                  patch.object(run, "remote", return_value="rolled-back"):
                 self.assertEqual(run.resume(repo, {"kind": "web-compatibility", "base": base, "revision": rev}), "rolled-back")
             self.assertEqual(git(origin, "show", "main:viewer"), "baseline")
+            self.assertEqual(git(origin, "show", "main:another-feature"), "retain")
+            restored = git(origin, "rev-parse", "main")
+            run.restore_candidate_source(repo, rev, base)
+            self.assertEqual(git(origin, "rev-parse", "main"), restored)
             self.assertFalse(pending.exists())
             self.assertFalse(git(repo, "ls-remote", "origin", branch_ref))
             self.assertTrue((root / ("rolled-back-" + rev + ".json")).exists())
