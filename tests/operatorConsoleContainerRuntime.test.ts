@@ -199,12 +199,7 @@ describe('operator console container runtime catalog', () => {
     expect(db.state.pluginInstances[0]?.enabled).toBe(true);
     expect(db.state.pluginInstances[0]?.configJson).toMatchObject({
       enabled: true,
-      fanout: {
-        enabled: false,
-        requireExplicitFlag: true,
-        maxTargets: 25,
-        includeParentByDefault: false
-      }
+      maxWorkflowTurns: 25
     });
   });
 

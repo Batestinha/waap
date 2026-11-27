@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { memberSubscriptionService, validateMemberSubscriptions, type MemberSubscription } from '../packages/plugin-sdk/src/member-subscriptions';
+import { CommandRouter } from '../src/adminBot/router/commandRouter';
+import { parseCommand } from '../src/adminBot/router/commandParser';
+import { registerSubscriptions } from '../src/adminBot/commands/subscriptions';
+import { testMessageActor } from './identityAddressTestDouble';
+import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 import type { PluginManifest } from '../packages/plugin-sdk/src/manifest';
 import { MemberSubscriptions } from '../src/platform/pluginRuntime/runtime/memberSubscriptions';
 
@@ -28,6 +33,26 @@ function fixture() {
 }
 
 describe('member subscriptions', () => {
+  it('routes group requests to private navigation and rechecks the selected scope for typed changes', async () => {
+    const { manager } = fixture();
+    vi.spyOn(manager, 'scopes').mockResolvedValue([{ id: 'beds', name: 'Garden beds' }]);
+    const actor = await testMessageActor('alice@c.us');
+    const id = actor.identityAddress!.identityId;
+    const list = vi.spyOn(manager, 'list').mockResolvedValue([{ key: pluginId + '.news', declaration: internal, state: { choice: 'off' } }]);
+    const set = vi.spyOn(manager, 'set').mockResolvedValue({ choice: 'weekly' });
+    const present = vi.fn().mockResolvedValue(undefined);
+    const router = new CommandRouter({ authorize: async () => ({ allowed: true, scopeId: 'beds' }) } as never);
+    registerSubscriptions(router, manager, present);
+    const route = (body: string) => router.route({ actor, command: parseCommand(body)!, transport: new MockTransportAdapter(),
+      message: { id: 'm', chatId: 'group@g.us', context: 'group', body, fromMe: false } as NormalizedMessage });
+    await route('/subscriptions');
+    expect(list).toHaveBeenCalledWith(id, 'beds');
+    expect(present).toHaveBeenCalledWith(expect.objectContaining({ namespace: 'subscriptions', actor, privateManagedTargetId: 'beds' }));
+    const result = await route('/subscriptions example.garden.news weekly');
+    expect(set).toHaveBeenCalledWith(id, 'beds', pluginId + '.news', 'weekly');
+    expect(result.response).toMatchObject({ kind: 'text', chatId: actor.identityAddress!.deliveryChatId, disablePrivateDeliveryFallback: true });
+  });
+
   it('discovers third-party declarations, binds each to the member and its declared scope, and preserves external uncertainty', async () => {
     const { manager, call } = fixture();
     const rows = await manager.list('alice', 'beds');

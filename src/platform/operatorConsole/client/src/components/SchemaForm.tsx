@@ -6,7 +6,7 @@ import type { ReactElement, ReactNode } from 'react';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { SelectProps } from 'antd';
 import { Alert, Button, Card, Form, Input, InputNumber, Select, Space, Switch, Tooltip, Typography } from 'antd';
-import { CircleHelp, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, CircleHelp, Plus, Trash2 } from 'lucide-react';
 import type { ControlSchemaMetadata, ControlUiHint, ControlValueOption, ControlValueResponse } from '../types';
 import { api, errorMessage } from '../api/client';
 import { useOperatorDraftActivity } from '../app/editActivity';
@@ -561,15 +561,25 @@ function ArrayInput(props: {
   onCommit: (value: unknown[]) => void;
 }): ReactElement {
   const itemSchema = props.schema.items ?? { type: 'string' as const };
+  const requiredFields = Object.entries(itemSchema.properties ?? {}).filter(([, field]) => field.required);
+  const complete = (row: unknown) => requiredFields.every(([key]) =>
+    row !== null && typeof row === 'object' && String(Reflect.get(row, key) ?? '').trim().length > 0);
+  const move = (index: number, offset: number) => {
+    const next = [...props.value];
+    const [entry] = next.splice(index, 1);
+    next.splice(index + offset, 0, entry);
+    props.onChange(next);
+    if (next.every(complete)) props.onCommit(next);
+  };
   const update = (index: number, value: unknown, commit = false) => {
     const next = props.value.map((entry, entryIndex) => entryIndex === index ? value : entry);
     props.onChange(next);
-    if (commit) props.onCommit(next);
+    if (commit && next.every(complete)) props.onCommit(next);
   };
   const add = () => {
     const next = [...props.value, defaultForSchema(itemSchema)];
     props.onChange(next);
-    props.onCommit(next);
+    if (next.every(complete)) props.onCommit(next);
   };
   const remove = (index: number) => {
     const next = props.value.filter((_, entryIndex) => entryIndex !== index);
@@ -583,7 +593,13 @@ function ArrayInput(props: {
           size="small"
           key={index}
           className="schema-array-item"
-          extra={<Button aria-label="Remove entry" disabled={Boolean(props.disabled)} danger type="text" icon={<Trash2 size={15} />} onClick={() => remove(index)} />}
+          extra={<Space size={0}>
+            {itemSchema.type === 'object' && props.value.length > 1 && <>
+              <Button aria-label="Move entry up" disabled={props.disabled || index === 0} type="text" icon={<ArrowUp size={15} />} onClick={() => move(index, -1)} />
+              <Button aria-label="Move entry down" disabled={props.disabled || index === props.value.length - 1} type="text" icon={<ArrowDown size={15} />} onClick={() => move(index, 1)} />
+            </>}
+            <Button aria-label="Remove entry" disabled={Boolean(props.disabled)} danger type="text" icon={<Trash2 size={15} />} onClick={() => remove(index)} />
+          </Space>}
         >
           <SchemaValueInput
             schema={itemSchema}

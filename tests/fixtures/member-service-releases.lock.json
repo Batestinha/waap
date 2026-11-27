@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "registry": {
+    "commit": "b032615690da079d03a32aa512445f3b0240fb9d",
+    "sha256": "62940bdbd6c39da53e7ec653b8618f92d68acc6188cac4d65915f966c79f5409"
+  },
+  "plugins": [
+    {
+      "pluginId": "official.community-admin",
+      "version": "1.1.0",
+      "sourceCommit": "b387465b945213af7a8beccc99aec26e1f8a5533",
+      "checksumSha256": "820600198557db5597d1f34127dc2483c299731a8e03297fcef311107da63e3e"
+    },
+    {
+      "pluginId": "official.onboarding",
+      "version": "0.3.0",
+      "sourceCommit": "b986d7ce0146434bd3945013835e2fef72ae0ae9",
+      "checksumSha256": "ec49261a9cf476060a89d36c061a7548f8fa895d1b58f6c1992ade7513042f85"
+    },
+    {
+      "pluginId": "official.send-group-history",
+      "version": "0.8.0",
+      "sourceCommit": "c7a38c775ccdfe5dd568399d211d2d58e7ddbbb8",
+      "checksumSha256": "4d42be725d65ba7daead2b1ba286664bfaa23b9cc86a1314674161d887174784"
+    },
+    {
+      "pluginId": "official.sticker-thief",
+      "version": "0.10.0",
+      "sourceCommit": "9fc83599d6209aa57c2458a17888292c78d257d8",
+      "checksumSha256": "7eb14f5b3f2ec34878958dbd5833629bc8b19b6dc4a033e1a95b8546626b90d4"
+    },
+    {
+      "pluginId": "official.workspace-calendar",
+      "version": "1.1.0",
+      "sourceCommit": "cd03f9139bac029ab37d633900b82426b198b400",
+      "checksumSha256": "00bc35b2d80a348760e3d8246cd747f0fbd355c67787e03ad183aa8be01f4b00"
+    },
+    {
+      "pluginId": "official.integration-manager",
+      "version": "1.3.0",
+      "sourceCommit": "da13af549b76655459e3f4a7da11db75076ed7f1",
+      "checksumSha256": "f1ab3dcd348a1fdbf7461cce5998ff362f6c02aa4983d8d371e0045f9eb5fdc3"
+    }
+  ]
+}

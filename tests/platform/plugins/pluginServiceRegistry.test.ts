@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
+import { memberSubscriptionService, registerMemberSubscription, type MemberSubscription } from '../../../packages/plugin-sdk/src/member-subscriptions';
 import { logger } from '../../../src/platform/logging/logger';
 import { PluginServiceRegistry } from '../../../src/platform/pluginRuntime/runtime/pluginServiceRegistry';
 import type { PluginManifest } from '../../../src/platform/pluginRuntime/manifest';
@@ -10,6 +11,24 @@ import {
 import { identityAddressResolution } from '../../identityAddressTestDouble';
 
 describe('PluginServiceRegistry', () => {
+  it('binds the boolean writer to the requesting member and rejects ordinary plugin calls to member offers', async () => {
+    const offer: MemberSubscription = { kind: 'internal', id: 'news', labelKey: 'provider.plugin.news', scope: 'current',
+      serviceId: 'provider.plugin.news.v1', booleanSetting: 'updates', choices: ['on', 'off'].map(id => ({ id, labelKey: 'provider.plugin.' + id })) };
+    const write = vi.fn().mockResolvedValue(undefined);
+    const registry = new PluginServiceRegistry({ pluginManager: managerMock({ 'provider.plugin': true, 'caller.plugin': true }),
+      identityAddresses: identityAddressesMock(), audit: auditMock(), logger, setMemberBoolean: write });
+    const provider = { ...manifest(), services: [memberSubscriptionService(offer)], memberSubscriptions: [offer],
+      configSchema: z.object({ updates: z.boolean().default(false) }),
+      defaultMessages: { 'provider.plugin.news': 'News', 'provider.plugin.on': 'On', 'provider.plugin.off': 'Off' } };
+    registry.register({ manifest: provider }, [registerMemberSubscription(offer, async () => ({ choice: 'off' }),
+      async (call, choice) => { await call.setMemberBoolean!(choice === 'on'); return { choice }; })]);
+    const input = { serviceId: offer.serviceId, method: 'set', scopeId: 'garden', actorIdentityId: 'alice', input: { choice: 'on' } };
+    await expect(registry.forPlugin('caller.plugin').call(input)).rejects.toThrow('member invocation');
+    expect(write).not.toHaveBeenCalled();
+    await expect(registry.callForMember(input)).resolves.toEqual({ choice: 'on' });
+    expect(write).toHaveBeenCalledWith('provider.plugin', 'garden', 'alice', 'updates', true);
+  });
+
   afterEach(() => {
     vi.useRealTimers();
   });

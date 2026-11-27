@@ -61,6 +61,7 @@
     "language-pack:baselines": "tsx src/tools/languagePackBaselines.ts",
     "plugin-sdk:build": "tsc -p packages/plugin-sdk/tsconfig.json && node scripts/check-plugin-sdk-exports.mjs",
     "contracts:verify": "node scripts/verify-vendored-contracts.mjs",
+    "test:member-packages": "tsx scripts/verify-member-service-packages.ts",
     "test:fixtures": "node scripts/prepare-official-plugin-tests.mjs",
     "postinstall": "patch-package --error-on-fail && npm run deps:verify:baileys && npm run deps:verify:whatsapp-web",
     "deps:verify:baileys": "node --test ops/dependencies/baileys-regression.test.mjs",

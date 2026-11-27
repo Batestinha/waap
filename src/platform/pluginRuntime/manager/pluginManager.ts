@@ -935,7 +935,7 @@ export class PluginManager {
   async scopeConfigurationChanged(manifest: PluginManifest, scopeId: string, enabled = true): Promise<void> {
     const enqueue = this.options.enqueueScopeConfigurationChange;
     if (!enqueue) return;
-    if (enabled && manifest.backgroundJobs?.includes('scope.configuration.changed')) await enqueue(manifest.pluginId, scopeId);
+    if (enabled && manifest.backgroundJobs?.includes('scope.configuration.changed')) await enqueue(manifest.pluginId, scopeId, 'scope.configuration.changed');
     const listeners = this.manifests.filter(candidate => candidate.pluginId !== manifest.pluginId && candidate.backgroundJobs?.includes('scope.help.changed'));
     if (!listeners.length) return;
     const changedLineage = await this.scopeLineage(scopeId);
