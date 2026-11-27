@@ -44,6 +44,7 @@
     "prisma:migrate:topomare-mfa": "node scripts/apply-topomare-mfa-migration.mjs",
     "rehearsal:backup-restore": "bash ops/wabp-backup-restore-rehearsal/run.sh",
     "start": "node dist/src/runtime/accountRuntime/main.js",
+    "test:whatsapp-web-runtime": "node scripts/run-whatsapp-web-runtime.cjs",
     "test:release-boundary": "node --test scripts/tests/release-image-manifest.test.mjs",
     "test:topomare-mfa-postgres:predeploy": "node scripts/require-topomare-mfa-postgres-test-url.mjs && vitest run tests/topomareMfaWhatsappReceiptStore.postgres.test.ts tests/topomareMfaRuntimeBindingConfigSync.postgres.test.ts",
     "test:production-container-contract": "node scripts/check-production-container-contract.mjs && vitest run tests/piwigoGalleryUploadOnlyBoundary.test.ts tests/piwigoGalleryCatalogParity.test.ts",

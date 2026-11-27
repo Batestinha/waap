@@ -287,6 +287,7 @@ function WhatsAppWebFloatingWindow(props: {
       <div className="whatsapp-web-floating-body" hidden={overlay.minimized}>
           <RemoteWhatsAppWeb
             surface="overlay"
+            runtimeBindingId={props.selectedBot.runtimeBindingId}
             compact
             paused={overlay.minimized}
             layout={overlay.layout ?? 'desktop'}

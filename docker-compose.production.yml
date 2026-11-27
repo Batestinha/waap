@@ -93,12 +93,23 @@ services:
       BOT_INTERNAL_ADMIN_TOKEN: ""
       BOT_INTERNAL_ADMIN_TOKEN_FILE: /run/piwigo-wabp/wabp-bot-admin-token.txt
 
+  whatsapp-web-runtime:
+    build: !reset null
+    pull_policy: never
+    restart: "no"
+    image: ${WABP_OPERATOR_CONSOLE_IMAGE:?WABP_OPERATOR_CONSOLE_IMAGE is release-manifest-owned}
+    volumes: !override
+      - { type: volume, source: whatsapp-web-ipc, target: /run/wabp-web, volume: { nocopy: true } }
+      - { type: volume, source: whatsapp-auth, target: /app/data/wwebjs_auth, volume: { nocopy: true } }
+      - { type: volume, source: operator-console-whatsapp-web, target: /app/data/operator-console-whatsapp-web, volume: { nocopy: true } }
+
   operator-console:
     <<: *wabp-production-application
     build: !reset null
     extra_hosts: !reset []
     image: ${WABP_OPERATOR_CONSOLE_IMAGE:?WABP_OPERATOR_CONSOLE_IMAGE is release-manifest-owned}
     restart: "no"
+    secrets: [wabp-web-turn-token]
     # The console backend and its on-demand WhatsApp Web Chromium share this budget.
     mem_limit: 2g
     memswap_limit: 2560m
@@ -131,6 +142,7 @@ services:
       BOT_INTERNAL_ADMIN_TOKEN: ""
       BOT_INTERNAL_ADMIN_TOKEN_FILE: /run/piwigo-wabp/wabp-bot-admin-token.txt
     volumes: !override
+      - { type: volume, source: whatsapp-web-ipc, target: /run/wabp-web, volume: { nocopy: true } }
       - { type: volume, source: whatsapp-auth, target: /app/data/wwebjs_auth, volume: { nocopy: true } }
       - { type: volume, source: baileys-auth, target: /app/data/baileys_auth, volume: { nocopy: true } }
       - { type: volume, source: operator-console-whatsapp-web, target: /app/data/operator-console-whatsapp-web, volume: { nocopy: true } }

@@ -16,7 +16,7 @@ export interface WhatsAppWebFilesStatus {
   error: string | null;
 }
 type Choice = NonNullable<WhatsAppWebFilesStatus['chooser']> & {
-  node: number; directory: string; paths: string[]; busy: boolean; abort: AbortController;
+  node?: number; drop?: { x: number; y: number }; directory: string; paths: string[]; busy: boolean; abort: AbortController;
 };
 type Download = WhatsAppWebFilesStatus['downloads'][number];
 
@@ -39,8 +39,8 @@ export class WhatsAppWebFiles {
     private readonly changed: () => void
   ) {}
 
-  static async attach(cdp: CDPSession, controller: () => string | null, changed: () => void): Promise<WhatsAppWebFiles> {
-    const bridge = new WhatsAppWebFiles(cdp, await mkdtemp(path.join(tmpdir(), 'wabp-web-files-')), controller, changed);
+  static async attach(cdp: CDPSession, controller: () => string | null, changed: () => void, directory = tmpdir()): Promise<WhatsAppWebFiles> {
+    const bridge = new WhatsAppWebFiles(cdp, await mkdtemp(path.join(directory, 'wabp-web-files-')), controller, changed);
     try {
       await mkdir(path.join(bridge.root, 'downloads'), { mode: 0o700 });
       cdp.on('Page.fileChooserOpened', event => bridge.track(bridge.open(event)));
@@ -58,7 +58,7 @@ export class WhatsAppWebFiles {
   status(): WhatsAppWebFilesStatus {
     const c = this.choice;
     return {
-      chooser: c ? { id: c.id, viewerId: c.viewerId, multiple: c.multiple, accept: c.accept } : null,
+      chooser: c && !c.drop ? { id: c.id, viewerId: c.viewerId, multiple: c.multiple, accept: c.accept } : null,
       downloads: [...this.downloads.values()].map(d => ({ ...d })), error: this.error
     };
   }
@@ -93,14 +93,41 @@ export class WhatsAppWebFiles {
     } finally { c.busy = false; this.pending.delete(operation); }
   }
 
+  async beginDrop(viewerId: string, point: { x: number; y: number }): Promise<string> {
+    if (this.closed || this.controller() !== viewerId || this.choice) throw new Error('Finish the current file selection first.');
+    const id = randomUUID();
+    const choice: Choice = { id, viewerId, drop: point, multiple: true, accept: '', directory: path.join(this.root, id),
+      paths: [], busy: false, abort: new AbortController() };
+    this.choice = choice;
+    try {
+      await mkdir(choice.directory, { mode: 0o700 });
+      this.authorizeChoice(viewerId, id);
+      this.expire(async () => {
+        if (this.choice === choice) { choice.abort.abort(); this.choice = null; this.changed(); }
+        await rm(choice.directory, { recursive: true, force: true });
+      });
+      return id;
+    } catch (error) {
+      if (this.choice === choice) this.choice = null;
+      await rm(choice.directory, { recursive: true, force: true });
+      throw error;
+    }
+  }
+
   async finish(viewerId: string, requestId: string, cancel = false): Promise<void> {
     const c = this.authorizeChoice(viewerId, requestId);
     if (c.busy && !cancel) throw new Error('Wait for the upload to finish.');
     if (cancel) c.abort.abort();
     else if (!c.paths.length) throw new Error('Choose a file first.');
-    this.choice = null;
-    try { await this.cdp.send('DOM.setFileInputFiles', { backendNodeId: c.node, files: cancel ? [] : c.paths }); }
-    finally { this.changed(); }
+    try {
+      if (c.node) await this.cdp.send('DOM.setFileInputFiles', { backendNodeId: c.node, files: cancel ? [] : c.paths });
+      else if (c.drop && !cancel) {
+        for (const type of ['dragEnter', 'dragOver', 'drop'] as const) {
+          this.authorizeChoice(viewerId, requestId);
+          await this.cdp.send('Input.dispatchDragEvent', { type, ...c.drop, data: { items: [], files: c.paths, dragOperationsMask: 1 } });
+        }
+      }
+    } finally { if (this.choice === c) this.choice = null; this.changed(); }
   }
 
   controlChanged(): void {
@@ -108,7 +135,8 @@ export class WhatsAppWebFiles {
       const c = this.choice;
       this.choice = null;
       c.abort.abort();
-      this.track(this.cdp.send('DOM.setFileInputFiles', { backendNodeId: c.node, files: [] }).catch(() => undefined));
+      if (c.node) this.track(this.cdp.send('DOM.setFileInputFiles', { backendNodeId: c.node, files: [] }).catch(() => undefined));
+      this.track(rm(c.directory, { recursive: true, force: true }));
     }
     for (const d of this.downloads.values()) if (d.viewerId !== this.controller()) this.removeDownload(d);
     this.changed();
@@ -146,7 +174,7 @@ export class WhatsAppWebFiles {
     const c: Choice = { id, viewerId, node: event.backendNodeId, multiple: event.mode === 'selectMultiple', accept: '', directory: path.join(this.root, id), paths: [], busy: false, abort: new AbortController() };
     this.choice = c;
     this.error = null;
-    const result = await this.cdp.send('DOM.describeNode', { backendNodeId: c.node });
+    const result = await this.cdp.send('DOM.describeNode', { backendNodeId: event.backendNodeId });
     if (this.choice !== c || this.closed) return;
     const attrs = result.node.attributes ?? [];
     const index = attrs.indexOf('accept');

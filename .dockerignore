@@ -17,6 +17,7 @@ tests
 !tests/fixtures/normalized-message-payloads.json
 !tests/fixtures/whatsapp-web-compact.html
 !tests/fixtures/whatsapp-web-workspace.tsx
+!tests/fixtures/whatsapp-web-runtime.tsx
 !tests/fixtures/whatsapp-web-workspace-api.js
 !tests/wa/**
 !tests/identityAddressTestDouble.ts

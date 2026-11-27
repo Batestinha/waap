@@ -167,3 +167,38 @@ Promotion uses both pinned images and the normal release controller. The
 production monitor must return a fresh result for the new image, including
 the real fixture journey and the offline suites. The controller checks for
 new incidents and rolls back a candidate that fails verification.
+
+## Media runtime qualification
+
+The signed console image also supplies the `whatsapp-web-runtime` service.
+When enabled, the console uses `/run/wabp-web/control.sock` in the shared
+private volume. The runtime runs as UID/GID 62003. Both services see the same
+existing LocalAuth volumes, so account-specific paths within those volumes
+continue to resolve to the existing profiles.
+
+Provision `/dev/video71` through the host's v4l2loopback configuration with
+`exclusive_caps=1`. Give the runtime's supplemental video group read and
+write access to that node and map it only into `whatsapp-web-runtime`. The
+host must create the node before the signed console plane starts.
+
+Keep `WABP_WEB_MEDIA_ROLLOUT=off` until the fixture release is staged. For
+fixture qualification set `WABP_WEB_RUNTIME_SOCKET=/run/wabp-web/control.sock`,
+`WABP_WEB_MEDIA_ROLLOUT=fixtures`, and `WABP_WEB_MEDIA_FIXTURES` to the two
+designated WhatsApp session IDs. Set `WABP_WEB_TURN_KEY_ID` to the Cloudflare
+Realtime TURN Key ID and `WABP_WEB_TURN_HOST_FILE` to the host secret file
+containing only its token. The Compose secret mounts read-only inside the
+console. Use root ownership and mode 0440 with group 62003 for the token file.
+
+Run `npm run test:whatsapp-web-runtime` in the admitted QA lane with pinned
+Chromium, GStreamer, the PulseAudio server and the loopback device. The
+scheduled compatibility monitor also runs the authenticated JPEG journey on
+image or WhatsApp Web build changes and during the daily check. JPEG remains
+available when WebRTC video stalls or its peer closes.
+
+With TURN egress available, set `WABP_WEB_QA_TURN_CONFIG` to a private
+two-line file containing the TURN Key ID and token. Run
+`npm run test:whatsapp-web-runtime -- --journey --relay` to require a TLS
+relay candidate pair and verify decoded playback after renewal. Run
+`npm run test:whatsapp-web-runtime -- --journey --bench` to compare JPEG and
+WebRTC bandwidth, frame rate, input latency and text luminance on the same
+synthetic motion sequence.

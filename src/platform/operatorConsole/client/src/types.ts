@@ -590,6 +590,7 @@ export interface WhatsAppWebSettings {
 }
 
 export interface WhatsAppWebStatus {
+  mediaAvailable?: boolean;
   state: 'stopped' | 'starting' | 'running' | 'failed';
   running: boolean;
   starting: boolean;

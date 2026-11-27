@@ -191,6 +191,34 @@ services:
       start_period: 180s
       start_interval: 5s
 
+  whatsapp-web-runtime:
+    image: ${WABP_OPERATOR_CONSOLE_IMAGE:-whatsapp-bot-platform:local}
+    profiles: ["whatsapp-web-runtime"]
+    user: "62003:62003"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    group_add: ["${WABP_WEB_VIDEO_GID:-44}"]
+    devices: ["/dev/video71:/dev/video71:rw"]
+    mem_limit: 2g
+    memswap_limit: 2560m
+    cpus: 2.0
+    shm_size: 128m
+    tmpfs: ["/tmp:rw,nosuid,nodev,mode=1777,size=384m"]
+    environment:
+      HOME: /tmp
+      WABP_WEB_RUNTIME_SOCKET: /run/wabp-web/control.sock
+    command: ["node", "scripts/whatsapp-web-runtime/server.mjs"]
+    healthcheck:
+      test: ["CMD", "node", "scripts/whatsapp-web-runtime/health.mjs"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    volumes:
+      - whatsapp-web-ipc:/run/wabp-web
+      - whatsapp-auth:/app/data/wwebjs_auth
+      - operator-console-whatsapp-web:/app/data/operator-console-whatsapp-web
+
   operator-console:
     <<: *wa-bot-app
     image: ${WABP_OPERATOR_CONSOLE_IMAGE:-whatsapp-bot-platform:local}
@@ -199,6 +227,11 @@ services:
       - label=disable
     command: ["node", "dist/src/platform/operatorConsole/bootstrap.js"]
     environment:
+      WABP_WEB_RUNTIME_SOCKET: ${WABP_WEB_RUNTIME_SOCKET:-}
+      WABP_WEB_MEDIA_ROLLOUT: ${WABP_WEB_MEDIA_ROLLOUT:-off}
+      WABP_WEB_MEDIA_FIXTURES: ${WABP_WEB_MEDIA_FIXTURES:-}
+      WABP_WEB_TURN_KEY_ID: ${WABP_WEB_TURN_KEY_ID:-}
+      WABP_WEB_TURN_TOKEN_FILE: ${WABP_WEB_TURN_HOST_FILE:+/run/secrets/wabp-web-turn-token}
       COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}
       BOT_ENV_FILE: ${BOT_ENV_FILE:-}
       NODE_ENV: ${NODE_ENV:-production}
@@ -283,6 +316,7 @@ services:
     ports:
       - "127.0.0.1:${OPERATOR_CONSOLE_PORT:-3100}:${OPERATOR_CONSOLE_PORT:-3100}"
     volumes:
+      - whatsapp-web-ipc:/run/wabp-web
       - whatsapp-auth:/app/data/wwebjs_auth
       - baileys-auth:/app/data/baileys_auth
       - operator-console-whatsapp-web:/app/data/operator-console-whatsapp-web
@@ -333,7 +367,17 @@ services:
       - backup
     restart: "no"
 
+secrets:
+  wabp-web-turn-token:
+    file: ${WABP_WEB_TURN_HOST_FILE:-/dev/null}
+
 volumes:
+  whatsapp-web-ipc:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=256m,uid=62003,gid=62003,mode=0700,nosuid,nodev,noexec"
   postgres-data:
     name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_postgres-data
   redis-data:

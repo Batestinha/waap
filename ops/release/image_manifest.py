@@ -103,13 +103,14 @@ ACCOUNT_BASE_COMPOSE_FILES = (*COMPOSE_FILES, "docker-compose.external-infra.yml
 WORKSPACE_CONNECTOR_COMPOSE_FILE = "docker-compose.workspace-connector.yml"
 MFA_COMPOSE_FILE = "docker-compose.topomare-mfa.yml"
 ACCOUNT_COMPOSE_FILES = (*ACCOUNT_BASE_COMPOSE_FILES, WORKSPACE_CONNECTOR_COMPOSE_FILE, MFA_COMPOSE_FILE)
-COMPOSE_PROFILES = ("tools", "account-runtime", "worker", "backup")
+COMPOSE_PROFILES = ("tools", "account-runtime", "worker", "backup", "whatsapp-web-runtime")
 COMPOSE_SERVICES = {
     "postgres",
     "redis",
     "migrate",
     "bot",
     "operator-console",
+    "whatsapp-web-runtime",
     "worker",
     "backup",
 }
@@ -118,11 +119,12 @@ PROFILE_SERVICES = {
     "bot": "account-runtime",
     "worker": "worker",
     "backup": "backup",
+    "whatsapp-web-runtime": "whatsapp-web-runtime",
 }
 
 APPLICATION_IMAGE_SPECS = (
     ("application", "WABP_APPLICATION_IMAGE", ("migrate", "bot", "worker", "backup")),
-    ("operatorConsole", "WABP_OPERATOR_CONSOLE_IMAGE", ("operator-console",)),
+    ("operatorConsole", "WABP_OPERATOR_CONSOLE_IMAGE", ("operator-console", "whatsapp-web-runtime")),
 )
 EXTERNAL_IMAGE_SPECS = (
     (
@@ -1294,10 +1296,36 @@ def validate_release_compose_model(rendered: dict[str, Any], mode: str) -> None:
                 "lifecycle-broker port targeting TCP 5432."
             )
 
+    runtime = services.get("whatsapp-web-runtime")
+    if runtime is not None:
+        if runtime.get("user") != "62003:62003" or runtime.get("privileged"):
+            fail("The WhatsApp Web runtime must use the reserved unprivileged WABP account.")
+        if runtime.get("cap_drop") != ["ALL"] or runtime.get("cap_add") or not runtime.get("read_only") or runtime.get("ports"):
+            fail("The WhatsApp Web runtime must have a read-only root, dropped capabilities and private control.")
+        if "no-new-privileges:true" not in (runtime.get("security_opt") or []):
+            fail("The WhatsApp Web runtime must enable no-new-privileges.")
+        devices = runtime.get("devices")
+        expected_camera = {"source": "/dev/video71", "target": "/dev/video71", "permissions": "rw"}
+        if devices != [expected_camera] and devices != ["/dev/video71:/dev/video71:rw"]:
+            fail("The WhatsApp Web runtime must own only the dedicated camera.")
+        expected_mounts = {"whatsapp-web-ipc": "/run/wabp-web", "whatsapp-auth": "/app/data/wwebjs_auth",
+                           "operator-console-whatsapp-web": "/app/data/operator-console-whatsapp-web"}
+        mounts = runtime.get("volumes") or []
+        if len(mounts) != len(expected_mounts) or any(m.get("type") != "volume" or expected_mounts.get(m.get("source")) != m.get("target") for m in mounts):
+            fail("The WhatsApp Web runtime may mount only its private sockets and browser profile volumes.")
+
     operator_console = services.get("operator-console")
     if not isinstance(operator_console, dict):
         fail("Canonical Compose render has no operator-console service.")
     operator_environment = environment_map(operator_console, "operator-console")
+    web_socket = operator_environment.get("WABP_WEB_RUNTIME_SOCKET", "")
+    rollout = operator_environment.get("WABP_WEB_MEDIA_ROLLOUT", "off")
+    if web_socket not in ("", "/run/wabp-web/control.sock"):
+        fail("Rendered release operator-console may use only the fixed WhatsApp Web runtime socket.")
+    if rollout not in ("off", "fixtures", "public") or (rollout != "off" and not web_socket):
+        fail("Rendered WhatsApp Web media rollout requires the private runtime socket.")
+    if bool(operator_environment.get("WABP_WEB_TURN_KEY_ID")) != bool(operator_environment.get("WABP_WEB_TURN_TOKEN_FILE")):
+        fail("Rendered WhatsApp Web TURN requires a key ID and a mounted secret file.")
     if operator_environment.get("WABP_MANAGED_RUNTIME_LAUNCH_MODE") != "release":
         fail(
             "Rendered release operator-console must use the attested release managed "
@@ -1535,7 +1563,7 @@ def verify_manifest(
         payload["mode"],
         payload["sourceCommit"],
     )
-    _, model_digest = render_and_validate_compose(
+    model, model_digest = render_and_validate_compose(
         payload["images"], repo_root, environment, payload["mode"]
     )
     if model_digest != payload["compose"]["modelSha256"]:
@@ -1547,6 +1575,9 @@ def verify_manifest(
     if git_head(repo_root) != payload["sourceCommit"]:
         fail("Source HEAD changed while release verification was running.")
     require_clean_checkout(repo_root)
+    # Compose also reads .env, which is absent from the process environment.
+    operator_environment = environment_map(model["services"]["operator-console"], "operator-console")
+    environment["WABP_WEB_RUNTIME_SOCKET"] = operator_environment.get("WABP_WEB_RUNTIME_SOCKET", "")
     return payload, file_digest, environment
 
 
@@ -2076,14 +2107,17 @@ def console_run_command(args: argparse.Namespace) -> None:
     environment["WABP_RELEASE_SOURCE_COMMIT"] = payload["sourceCommit"]
     environment["WABP_MANAGED_RUNTIME_LAUNCH_MODE"] = "release"
     environment["WABP_COORDINATED_RELEASE_DIGEST"] = coordinated_digest
+    console_services = ["operator-console"]
+    use_web_runtime = bool(environment.get("WABP_WEB_RUNTIME_SOCKET"))
+    if use_web_runtime:
+        console_services.insert(0, "whatsapp-web-runtime")
     if args.action == "start":
-        subcommand = [
-            "up", "-d", "--no-build", "--pull", "never", "operator-console"
-        ]
+        wait = ["--wait", "--wait-timeout", "45"] if use_web_runtime else []
+        subcommand = ["up", "-d", "--no-build", "--pull", "never", *wait, *console_services]
     elif args.action == "stop":
-        subcommand = ["stop", "operator-console"]
+        subcommand = ["stop", *reversed(console_services)]
     else:
-        subcommand = ["ps", "operator-console"]
+        subcommand = ["ps", *console_services]
     command = canonical_compose_argv(
         repo_root,
         profiles=[],

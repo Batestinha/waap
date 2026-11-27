@@ -139,7 +139,7 @@ function AccountDetail(props: {
           <DangerRow title="Delete this account" description="Removes the account, its phone links and its bot from WABP. The phone keeps WhatsApp." action={<DeleteAccountButton account={props.account} onDeleted={props.onDeleted} />} />
         </DangerZone> : null}
       </> : null}
-      {props.tab === 'web' ? <WhatsAppWebPanel whatsAppSessionId={props.account.whatsAppSessionId} label={props.account.displayLabel}
+      {props.tab === 'web' ? <WhatsAppWebPanel runtimeBindingId={runtime?.runtimeBindingId} whatsAppSessionId={props.account.whatsAppSessionId} label={props.account.displayLabel}
         refreshKey={props.routed.refreshKey} onAuthLost={props.routed.onAuthLost} toolbarHost={webToolbarTarget} /> : null}
     </DetailBody>
   </>;
