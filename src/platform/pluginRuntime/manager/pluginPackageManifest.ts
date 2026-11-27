@@ -301,6 +301,18 @@ export const pluginAuthorSchema = z.object({
   url: z.string().optional()
 }).strict();
 
+export const pluginOperationPermissionsSchema = z.array(z.object({
+  id: z.string().regex(/^[a-z][a-z0-9.-]+$/).max(128),
+  action: z.string().min(1).max(128),
+  title: z.string().trim().min(1).max(120),
+  description: z.string().trim().min(1).max(600),
+  titleKey: z.string().min(1).max(160).optional(),
+  descriptionKey: z.string().min(1).max(160).optional(),
+  allowScopeMembersConfigPath: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_.]*$/u).optional(),
+  requiresScopeMembership: z.boolean().optional(),
+  defaultAccess: z.enum(['scope-member', 'bot-admin', 'resource-visibility', 'explicit'])
+}).strict()).max(64);
+
 export const pluginPackageManifestSchema = z.object({
   schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(PLUGIN_PACKAGE_SCHEMA_VERSION)]),
   pluginId: pluginIdSchema,
@@ -317,17 +329,7 @@ export const pluginPackageManifestSchema = z.object({
   eventSubscriptions: z.array(z.enum(PLUGIN_EVENT_SUBSCRIPTIONS)).default([]),
   requiredPermissions: z.array(z.string().min(1)).default([]),
   operationCatalogVersion: z.literal(1).optional(),
-  operationPermissions: z.array(z.object({
-    id: z.string().regex(/^[a-z][a-z0-9.-]+$/).max(128),
-    action: z.string().min(1).max(128),
-    title: z.string().trim().min(1).max(120),
-    description: z.string().trim().min(1).max(600),
-    titleKey: z.string().min(1).max(160).optional(),
-    descriptionKey: z.string().min(1).max(160).optional(),
-    allowScopeMembersConfigPath: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_.]*$/u).optional(),
-    requiresScopeMembership: z.boolean().optional(),
-    defaultAccess: z.enum(['scope-member', 'bot-admin', 'resource-visibility', 'explicit'])
-  }).strict()).max(64).optional(),
+  operationPermissions: pluginOperationPermissionsSchema.optional(),
   roles: z.array(pluginRoleDeclarationSchema).default([]),
   requiredBotCapabilities: z.array(z.string().min(1)).default([]),
   dangerousActions: z.array(z.string().min(1)).default([]),
@@ -625,10 +627,16 @@ export function assertPluginPackageDeclaresRelationships(packageManifest: Plugin
 }
 
 export function assertRegistryRelationshipsMatchPackage(
-  release: Pick<PluginPackageManifest, 'dependencies' | 'integrations' | 'memberSubscriptions'>,
+  release: Pick<PluginPackageManifest, 'dependencies' | 'integrations' | 'memberSubscriptions'
+    | 'operationCatalogVersion' | 'operationPermissions'>,
   packageManifest: PluginPackageManifest
 ): void {
   compareJson('memberSubscriptions', release.memberSubscriptions, packageManifest.memberSubscriptions, 'Registry');
+  if (release.operationCatalogVersion === 1 || packageManifest.operationCatalogVersion === 1) {
+    compareJson('operationCatalogVersion', release.operationCatalogVersion, packageManifest.operationCatalogVersion, 'Registry');
+    compareJson('operationPermissions', release.operationPermissions, packageManifest.operationPermissions, 'Registry');
+  }
+
   compareDependencies(release.dependencies, packageManifest.dependencies, 'Registry');
   compareJson('integrations', release.integrations, packageManifest.integrations, 'Registry');
 }
@@ -667,6 +675,14 @@ export function assertRuntimeManifestMatchesPackage(
   compareArray('requiredPermissions', runtimeManifest.requiredPermissions, packageManifest.requiredPermissions);
   compareJson('operationCatalogVersion', runtimeManifest.operationCatalogVersion, packageManifest.operationCatalogVersion);
   compareJson('operationPermissions', runtimeManifest.operationPermissions, packageManifest.operationPermissions);
+  if (packageManifest.operationCatalogVersion === 1) {
+    for (const operation of packageManifest.operationPermissions ?? []) {
+      for (const key of [operation.titleKey, operation.descriptionKey]) {
+        if (key && !runtimeManifest.defaultMessages[key]) throw new Error(`Operation ${operation.id} lacks localization for ${key}.`);
+      }
+    }
+  }
+
   compareJson('roles', runtimeManifest.roles ?? [], packageManifest.roles);
   compareArray('requiredBotCapabilities', runtimeManifest.requiredBotCapabilities, packageManifest.requiredBotCapabilities);
   compareArray('dangerousActions', runtimeManifest.dangerousActions, packageManifest.dangerousActions);

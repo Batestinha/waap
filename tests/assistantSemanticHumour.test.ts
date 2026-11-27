@@ -3,7 +3,7 @@ import { eligibleSemanticHumourText, humourSignals } from '../src/platform/nlAss
 import { parseSemanticHumourBatch, semanticHumourFingerprint, semanticHumourSchema, semanticHumourSystem } from '../src/platform/nlAssistant/palhacoteCoreSemantic';
 import { eligibleHumourAccount } from '../src/platform/nlAssistant/palhacoteCoreSemanticProvider';
 import { semanticHumourConfig, semanticHumourSince } from '../src/platform/nlAssistant/palhacoteCoreSemanticConfig';
-import { OllamaAssistantModel, OpenAiAssistantModel } from '../src/platform/nlAssistant/model';
+import { OllamaAssistantModel, OpenAiAssistantModel, testAssistantModel } from '../src/platform/nlAssistant/model';
 import fixture from './fixtures/palhacote-semantic-humour.json';
 
 const exchanges = [{ remark: 'A reunião devia ter uma reunião própria.' }, { remark: 'A tua irmã está melhor?' }];
@@ -76,6 +76,17 @@ describe('classifier provider requests', () => {
     expect(payload.tools).toBeUndefined();
     await expect(model.classify({ ...request, data: 'x'.repeat(8193) })).rejects.toThrow('input limit');
     expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+
+  it('tests a local account without the full conversation prompt', async () => {
+    const signal = new AbortController().signal;
+    const fetchFn = vi.fn<typeof fetch>(async () => Response.json({ message: { content: '{"kind":"final","text":"ready"}' } }));
+    const model = new OllamaAssistantModel({ apiKey: 'mock', fetchFn });
+    await expect(testAssistantModel(model, 'ollama', signal)).resolves.toEqual({ kind: 'final', text: 'ready' });
+    const request = fetchFn.mock.calls[0]?.[1];
+    expect(request).toMatchObject({ redirect: 'error', signal });
+    expect(JSON.parse(String(request?.body))).toMatchObject({ think: false, options: { num_predict: 32 } });
+    expect(String(request?.body).length).toBeLessThan(1500);
   });
 
   it('cancels a provider request without consuming any further response data', async () => {

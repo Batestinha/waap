@@ -141,6 +141,21 @@ export function createAssistantModel(config: AssistantConfig): AssistantModel {
 }
 
 export async function testAssistantModel(model: AssistantModel, provider: ExternalAssistantModelProvider, signal?: AbortSignal): Promise<AssistantModelTurn> {
+  if (provider === 'ollama' && model.classify) {
+    const { text } = await model.classify({
+      system: 'Return only the JSON object specified by the schema.',
+      data: '{"kind":"final","text":"ready"}',
+      schema: {
+        type: 'object', additionalProperties: false, required: ['kind', 'text'],
+        properties: { kind: { type: 'string', enum: ['final'] }, text: { type: 'string', enum: ['ready'] } }
+      },
+      inputBytes: 2048, outputTokens: 32, signal: signal ?? AbortSignal.timeout(30_000)
+    });
+    const turn = parseProviderAssistantTurn('Ollama', text);
+    if (turn.kind !== 'final' || turn.text !== 'ready') throw new Error('Ollama returned an invalid connectivity check.');
+    return turn;
+  }
+
   return parseAssistantModelTurn(await model.decide({
     question: 'Return a short provider connectivity check.',
     context: providerTestContext(provider),

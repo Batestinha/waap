@@ -5,6 +5,7 @@ import { describe, expect, it, afterEach } from 'vitest';
 import {
   assertPluginPackageDeclaresIdentity,
   assertPluginPackageDeclaresRelationships,
+  assertRegistryRelationshipsMatchPackage,
   assertRuntimeManifestMatchesPackage,
   isPackageCompatibleWithCore,
   pluginPackageManifestSchema,
@@ -416,6 +417,23 @@ describe('plugin package manifest', () => {
     expect(() => pluginPackageManifestSchema.parse(declaredManifest({ schemaVersion: 3 }))).toThrow('Declare member subscriptions');
     expect(pluginPackageManifestSchema.parse(declaredManifest({ schemaVersion: 3, memberSubscriptions: [] })).memberSubscriptions).toEqual([]);
     expect(pluginPackageManifestSchema.parse(declaredManifest({ schemaVersion: 2 })).memberSubscriptions).toBeUndefined();
+  });
+
+  it('checks catalog-versioned permission declarations against the published package', () => {
+    const operationPermissions = [{
+      id: 'vendor.plugin.read', action: 'vendor.plugin.read', title: 'Read', description: 'Read the scoped data.',
+      titleKey: 'vendor.plugin.read.title', descriptionKey: 'vendor.plugin.read.description', defaultAccess: 'explicit'
+    }];
+    const manifest = pluginPackageManifestSchema.parse(declaredManifest({
+      commands: [], dependencies: [], integrations: [], memberSubscriptions: [], operationCatalogVersion: 1,
+      requiredPermissions: ['vendor.plugin.read'], operationPermissions
+    }));
+    const release = { ...manifest };
+    expect(() => assertRegistryRelationshipsMatchPackage(release, manifest)).not.toThrow();
+    expect(() => assertRegistryRelationshipsMatchPackage({ ...release, operationPermissions: [] }, manifest))
+      .toThrow('operationPermissions');
+    expect(() => assertRegistryRelationshipsMatchPackage({ ...release, operationCatalogVersion: undefined }, manifest))
+      .toThrow('operationCatalogVersion');
   });
 
   it('keeps schemaVersion 1 packages readable but never installable', () => {
