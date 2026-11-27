@@ -42,6 +42,7 @@ import { z, ZodError } from 'zod';
 import { MessageAttachmentStore, messageSlotAttachmentSchema } from '../delivery/messageAttachmentStore';
 import { pluginPackageManifestSchema } from '../pluginRuntime/manager/pluginPackageManifest';
 import { prisma } from '../db/prisma';
+import { assertCommandOperationCoverage, commandOperationId } from '../../adminBot/router/commandOperations';
 import { CommandRouter } from '../../adminBot/router/commandRouter';
 import { CommandGuard } from '../../adminBot/router/commandGuard';
 import { registerHelpCommand } from '../../adminBot/router/help';
@@ -3638,11 +3639,15 @@ export class OperatorConsoleOperationsService {
     }
 
     const actionsByCommand = operatorConsoleActionsByCommand();
-    return router.listCommands().map((command) => {
+    const commands = router.listCommands();
+    const manifests = new Map(loadedPlugins.map(({ manifest }) => [manifest.pluginId, manifest]));
+    assertCommandOperationCoverage(commands, [...manifests.values()]);
+    return commands.map((command) => {
       const commandName = registeredCommandName(command);
       const operatorConsoleActions = actionsByCommand.get(commandName) ?? [];
       return {
         command: commandName,
+        operationId: commandOperationId(command, manifests.get(command.metadata.pluginId ?? '')),
         namespace: command.namespace,
         subcommand: command.subcommand,
         pluginId: command.metadata.pluginId,

@@ -1,3 +1,4 @@
+import { commandOperationId } from '../../adminBot/router/commandOperations';
 import type { RegisteredCommand } from '../../adminBot/router/commandRouter';
 import type { CommandRouteIdentity } from '../../adminBot/router/commandRoute';
 import type { CommandAssistantMetadata, CommandHelpMetadata } from '../../adminBot/router/commandMetadata';
@@ -149,6 +150,7 @@ export interface AssistantPluginSummary {
 }
 
 export interface AssistantCommandSummary {
+  operationId?: string | undefined;
   route: CommandRouteIdentity;
   usage: string;
   pluginId?: string | undefined;
@@ -292,12 +294,13 @@ function summarizeResponseLocale(
 }
 
 export function commandInventoryFromRouter(commands: RegisteredCommand[]): AssistantCommandSummary[] {
-  return commands.map(summarizeCommand);
+  return commands.map(command => summarizeCommand(command));
 }
 
-function summarizeCommand(command: RegisteredCommand): AssistantCommandSummary {
+function summarizeCommand(command: RegisteredCommand, manifest?: PluginManifest): AssistantCommandSummary {
   return {
     route: commandRouteIdentity(command),
+    operationId: commandOperationId(command, manifest),
     usage: command.metadata.input?.usage ?? command.metadata.help?.usage ?? formatRegisteredCommand(command),
     ...(command.metadata.pluginId ? { pluginId: command.metadata.pluginId } : {}),
     ...(command.metadata.permission ? { permission: command.metadata.permission } : {}),
@@ -323,10 +326,12 @@ export async function commandInventoryForAssistant(input: {
   preflight?: ((command: string) => Promise<CommandPreflight>) | undefined;
 }): Promise<AssistantCommandSummary[]> {
   const summaries: AssistantCommandSummary[] = [];
+  const manifests = new Map(input.catalog?.listManifests().map(manifest => [manifest.pluginId, manifest]));
   for (const command of input.commands) {
+    const manifest = manifests.get(command.metadata.pluginId ?? '');
     if (input.preflight) {
       const verdict = await input.preflight(formatRegisteredCommand(command));
-      if (verdict.status === 'allowed' || verdict.status === 'needs_input') summaries.push(summarizeCommand(command));
+      if (verdict.status === 'allowed' || verdict.status === 'needs_input') summaries.push(summarizeCommand(command, manifest));
       continue;
     }
     if (!commandVisibleForPlane(command, input.plane)) {
@@ -369,7 +374,7 @@ export async function commandInventoryForAssistant(input: {
     if (!botCapabilitiesSatisfy(command.metadata.requiredBotCapabilities ?? [], input.botCapabilities, input.groupWid)) {
       continue;
     }
-    summaries.push(summarizeCommand(command));
+    summaries.push(summarizeCommand(command, manifest));
   }
   return summaries;
 }

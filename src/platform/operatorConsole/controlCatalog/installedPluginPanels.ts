@@ -5,14 +5,16 @@ import type { ControlDescriptor } from './types';
 // Host-rendered panels are not config paths. Preserve their backend metadata when
 // an installed package declares the operation used by the existing console view.
 export function installedPluginPanelDescriptors(manifest: PluginPackageManifest): ControlDescriptor[] {
-  const permissions = (manifest.operationPermissions ?? []).length ? [defineControl({
+  // Gallery upload permissions are rendered alongside the account binding.
+  const operations = (manifest.operationPermissions ?? []).filter(operation => operation.action !== 'piwigo-gallery.upload');
+  const permissions = operations.length ? [defineControl({
     id: `plugin.${manifest.pluginId}.operationPermissions`, label: 'Permissions',
     description: 'Choose who may use each operation.',
     plane: 'plugin-scope-config', domain: 'plugin-management', section: 'Permissions',
     order: 80, visibility: 'bot_admin', configurable: false,
     storage: { kind: 'internal', reason: 'Uses the shared permission management action.' },
     schema: { type: 'array', items: { type: 'object', properties: {} } },
-    defaultValue: manifest.operationPermissions,
+    defaultValue: operations,
     ui: { widget: 'builder', builderId: 'generic.operation-permissions.v1' },
     restartRequirement: 'NO_RESTART', dangerous: false, sensitivity: { sensitive: false, redact: 'none' },
     auditExemptReason: 'Changes use the audited permission reconciliation action.',

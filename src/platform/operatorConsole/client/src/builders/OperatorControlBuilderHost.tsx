@@ -1335,9 +1335,11 @@ function PluginOperationPermissions(props: OperatorControlBuilderProps): ReactEl
       return <Card key={stringValue(operation.id)} title={title}>
         <Typography.Paragraph>{stringValue(operation.description)}</Typography.Paragraph>
         <DesiredPermissionSelector action={action} pluginId={pluginId} scopeAccess={inventory}
-          scopeMemberAccess={operation.defaultAccess === 'scope-member'}
+          scopeMemberAccess={operation.defaultAccess === 'scope-member' ||
+            (typeof operation.allowScopeMembersConfigPath === 'string'
+              && operation.allowScopeMembersConfigPath.split('.').reduce<unknown>((value, key) => asRecord(value)[key], props.config) === true)}
           pluginEnablementRequired={operation.defaultAccess !== 'bot-admin'}
-          requireMembership={operation.defaultAccess === 'scope-member'}
+          requireMembership={operation.requiresScopeMembership === true || operation.defaultAccess === 'scope-member'}
           resourceVisibility={operation.defaultAccess === 'resource-visibility'}
           accounts={accounts} overrides={overrides} scopeId={scopeId} runtimeBindingId={runtimeBindingId}
           inventoryLoading={permissions.loading} subjectLabel={title} reason={title}

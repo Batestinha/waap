@@ -94,8 +94,16 @@ export const assistantManifest: PluginManifest = {
     ]
   },
   memberSubscriptions: [],
+  operationCatalogVersion: 1,
+  operationPermissions: [{
+    id: 'official.nl-assistant.ask', action: 'assistant.allowed',
+    title: 'Ask the assistant', description: 'Start and continue a conversation with the assistant.',
+    titleKey: 'official.nl-assistant.help.ask.title', descriptionKey: 'official.nl-assistant.help.ask.summary',
+    defaultAccess: 'explicit', requiresScopeMembership: true,
+    allowScopeMembersConfigPath: 'access.allowScopeMemberMentions'
+  }],
   eventSubscriptions: ['message', 'plugin.job'],
-  requiredPermissions: ['plugin.configure'],
+  requiredPermissions: ['plugin.configure', 'assistant.allowed'],
   requiredBotCapabilities: [],
   configSchema: assistantConfigSchema,
   dangerousActions: [],

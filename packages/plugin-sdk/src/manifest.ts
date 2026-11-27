@@ -304,10 +304,15 @@ export interface PluginOperationPermission {
   action: string;
   title: string;
   description: string;
+  titleKey?: string | undefined;
+  descriptionKey?: string | undefined;
+  allowScopeMembersConfigPath?: string | undefined;
+  requiresScopeMembership?: boolean | undefined;
   defaultAccess: 'scope-member' | 'bot-admin' | 'resource-visibility' | 'explicit';
 }
 
 export interface PluginManifest {
+  operationCatalogVersion?: 1 | undefined;
   operationPermissions?: PluginOperationPermission[] | undefined;
   memberSubscriptions?: import('./member-subscriptions').MemberSubscription[] | undefined;
   workspaceCapabilities?: WorkspaceCapability[] | undefined;

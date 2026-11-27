@@ -737,6 +737,7 @@ export interface OperatorConsoleNotificationSummary {
 }
 
 export interface OperatorConsoleCommandSummary {
+  operationId?: string | undefined;
   command: string;
   namespace: string;
   subcommand: string;

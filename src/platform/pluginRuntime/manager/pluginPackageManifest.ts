@@ -316,11 +316,16 @@ export const pluginPackageManifestSchema = z.object({
   commands: z.array(helpCommandSchema).default([]),
   eventSubscriptions: z.array(z.enum(PLUGIN_EVENT_SUBSCRIPTIONS)).default([]),
   requiredPermissions: z.array(z.string().min(1)).default([]),
+  operationCatalogVersion: z.literal(1).optional(),
   operationPermissions: z.array(z.object({
     id: z.string().regex(/^[a-z][a-z0-9.-]+$/).max(128),
     action: z.string().min(1).max(128),
     title: z.string().trim().min(1).max(120),
     description: z.string().trim().min(1).max(600),
+    titleKey: z.string().min(1).max(160).optional(),
+    descriptionKey: z.string().min(1).max(160).optional(),
+    allowScopeMembersConfigPath: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_.]*$/u).optional(),
+    requiresScopeMembership: z.boolean().optional(),
     defaultAccess: z.enum(['scope-member', 'bot-admin', 'resource-visibility', 'explicit'])
   }).strict()).max(64).optional(),
   roles: z.array(pluginRoleDeclarationSchema).default([]),
@@ -351,10 +356,22 @@ export const pluginPackageManifestSchema = z.object({
     internalConfigPaths: []
   })
 }).superRefine((manifest, ctx) => {
+  if (manifest.operationCatalogVersion === 1) {
+    if (new Set(manifest.commands.map(command => command.trim().toLowerCase())).size !== manifest.commands.length) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['commands'], message: 'Operation command routes must be unique.' });
+    }
+    if (manifest.commands.length && !manifest.help) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['help'], message: 'Command operations require localized help metadata.' });
+    }
+    if (manifest.memberSubscriptions === undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['memberSubscriptions'], message: 'Declare member subscription operations, including an empty list when there are none.' });
+    }
+  }
   const operations = manifest.operationPermissions ?? [];
   for (const [index, operation] of operations.entries()) {
     if (!operation.id.startsWith(manifest.pluginId + '.') || !manifest.requiredPermissions.includes(operation.action)
-      || operations.findIndex(row => row.id === operation.id) !== index) {
+      || operations.findIndex(row => row.id === operation.id || row.action === operation.action) !== index
+      || [operation.titleKey, operation.descriptionKey].some(key => key && !key.startsWith(manifest.messageNamespace + '.'))) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['operationPermissions', index],
         message: 'Each operation must have a unique ID owned by the plugin and a declared permission.' });
     }
@@ -559,6 +576,7 @@ export function packageManifestToStoredManifest(packageManifest: PluginPackageMa
     commands: packageManifest.commands,
     eventSubscriptions: packageManifest.eventSubscriptions,
     requiredPermissions: packageManifest.requiredPermissions,
+    operationCatalogVersion: packageManifest.operationCatalogVersion,
     operationPermissions: packageManifest.operationPermissions,
     roles: packageManifest.roles,
     requiredBotCapabilities: packageManifest.requiredBotCapabilities,
@@ -647,6 +665,7 @@ export function assertRuntimeManifestMatchesPackage(
   compareArray('commands', runtimeManifest.commands, packageManifest.commands);
   compareArray('eventSubscriptions', runtimeManifest.eventSubscriptions ?? [], packageManifest.eventSubscriptions);
   compareArray('requiredPermissions', runtimeManifest.requiredPermissions, packageManifest.requiredPermissions);
+  compareJson('operationCatalogVersion', runtimeManifest.operationCatalogVersion, packageManifest.operationCatalogVersion);
   compareJson('operationPermissions', runtimeManifest.operationPermissions, packageManifest.operationPermissions);
   compareJson('roles', runtimeManifest.roles ?? [], packageManifest.roles);
   compareArray('requiredBotCapabilities', runtimeManifest.requiredBotCapabilities, packageManifest.requiredBotCapabilities);

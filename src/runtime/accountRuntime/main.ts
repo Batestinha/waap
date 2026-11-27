@@ -102,6 +102,7 @@ import { registerHelpCommand, resolveHelpPrincipals } from '../../adminBot/route
 import { buildHelpCatalog } from '../../adminBot/router/helpCatalog';
 import { createNewcomerGuideFor } from '../../platform/pluginRuntime/runtime/pluginNewcomerGuide';
 import { createPluginPermissionHolders } from '../../platform/governance/authz/pluginPermissionHolders';
+import { assertCommandOperationCoverage } from '../../adminBot/router/commandOperations';
 import { assertHelpCoverage } from '../../adminBot/router/helpCoverage';
 import { OWNER_ONBOARDING_DECISION_PURPOSE, OwnerManager } from '../../platform/governance/owners/ownerManager';
 import { registerOwnerCommands } from '../../adminBot/commands/ownerCommands';
@@ -3134,7 +3135,9 @@ async function main(): Promise<void> {
       throw new Error(`Plugin ${plugin.manifest.pluginId} must register cancellation workflow ${missingHandler.id}.`);
     }
   }
-  assertHelpCoverage(router.listCommands(), loadedPluginManifests);
+  const registeredCommands = router.listCommands();
+  assertHelpCoverage(registeredCommands, loadedPluginManifests);
+  assertCommandOperationCoverage(registeredCommands, loadedPluginManifests);
 
   let pluginRuntimeInitializationInFlight: Promise<void> | undefined;
   let pluginRuntimeInitialized = false;
