@@ -225,11 +225,12 @@ import {
 } from '../../platform/nlAssistant';
 import { assistantManifest } from '../../plugins/official/nl-assistant/manifest';
 import { askAssistant, askAssistantHelp } from '../../plugins/official/nl-assistant/service';
+import { createAssistantFlowChoiceHelp } from '../../plugins/official/nl-assistant/flowHelp';
 import { cancelPendingAssistantToolApprovals } from '../../plugins/official/nl-assistant/execution';
 import { explainManagedAssistantAccess } from '../../plugins/official/nl-assistant/accessPolicy';
 import { selectPrivateAssistantManagedTarget } from './privateAssistantTargetSelection';
 import { PrivateAssistantScopeFlow } from './privateAssistantScopeFlow';
-import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '../../platform/pluginRuntime/runtime/pluginCommandExecution';
+import type { PluginCommandExecutionInput, PluginCommandExecutionResult, PluginCommandPreflight } from '../../platform/pluginRuntime/runtime/pluginCommandExecution';
 import type {
   PluginCancellationRegistration,
   PluginCommandContext,
@@ -1143,38 +1144,45 @@ async function main(): Promise<void> {
           ...(input.signal ? { signal: input.signal } : {})
         });
       };
-  const executeCommand = async (input: PluginCommandExecutionInput): Promise<PluginCommandExecutionResult> => {
-    const command = parseCommand(input.body);
-    if (!command) {
-      throw new Error(`Assistant proposed an invalid command: ${input.body}`);
-    }
+  const delegatedCommandInput = (input: PluginCommandExecutionInput) => {
+    const mentions = input.message.mentions.filter(mention => input.body.split(/\s+/u).includes(mention.token));
+    const command = parseCommand(input.body, mentions.map(mention => mention.wid));
+    if (!command || !input.actor) return undefined;
     const message: NormalizedMessage = {
       ...input.message,
-      id: `${input.message.id}:assistant-command:${command.namespace}:${command.subcommand ?? '*'}`,
+      id: isAttachmentMessage(input.message) ? input.message.id
+        : input.operationId ?? `${input.message.id}:assistant-command:${command.namespace}:${command.subcommand ?? '*'}`,
       body: input.body,
-      type: 'chat',
-      hasMedia: false,
-      links: [],
       mentions: mentionsFromWids(command.mentions, input.body)
     };
+    return {
+      message, command, transport, actor: input.actor,
+      scopeId: input.scopeId, signal: input.signal,
+      privateManagedTargetId: input.privateTargetId,
+      delegated: { sourceMessageId: input.message.id, approvedBinding: input.approvedBinding }
+    };
+  };
+  const preflightCommand: PluginCommandPreflight = async (input, options) => {
+    const invocation = delegatedCommandInput(input);
+    return invocation ? router.preflight(invocation, invocation.delegated, options) : { status: 'unhandled' };
+  };
+  const executeCommand = async (input: PluginCommandExecutionInput): Promise<PluginCommandExecutionResult> => {
+    const invocation = delegatedCommandInput(input);
+    if (!invocation) throw new Error('Invalid delegated command or missing requester');
     const result = await executeParsedCommand({
-      message,
-      command,
+      ...invocation,
       commandRouter: router,
-      transport,
-      ...(input.actor ? { actor: input.actor } : {}),
       outbox,
       queue,
-      ...(input.scopeId ? { scopeId: input.scopeId } : {}),
       pluginActionExecutor,
       pluginManifests: loadedPluginManifests,
-      dispatchResponse: input.dispatchResponse,
-      ...(input.signal ? { signal: input.signal } : {})
+      dispatchResponse: input.dispatchResponse
     });
     const responseText = commandResponseText(result.response);
     return {
       commandBody: input.body,
       handled: result.handled,
+      outcome: result.outcome,
       metadata: result.metadata,
       ...(result.scopeId ? { scopeId: result.scopeId } : {}),
       ...(result.groupId ? { groupId: result.groupId } : {}),
@@ -1272,6 +1280,7 @@ async function main(): Promise<void> {
     i18n,
     flowEngine,
     executeCommand,
+    preflightCommand,
     commandInventory: () => router.listCommands(),
     assistantHelpSnapshotFor: buildScopedAssistantHelpSnapshot,
     assistantPlatformContext,
@@ -2274,6 +2283,7 @@ async function main(): Promise<void> {
         ephemeralStore: assistantEphemeralStore,
         assistantPersonality,
         executeCommand,
+        preflightCommand,
         executeAssistantToolPluginActions,
         commandInventory: () => router.listCommands(),
         catalog: assistantCatalog,
@@ -2706,7 +2716,7 @@ async function main(): Promise<void> {
       dismantleManagedGroup: pluginCommunityOperations.dismantleManagedGroup,
       getGroupInviteCode: (groupWid: string) => transport.getGroupInviteCode(groupWid),
       explainPermission: explainPluginPermission,
-      executeCommand,
+      ...(pluginId === assistantManifest.pluginId ? { executeCommand, preflightCommand } : {}),
       executeAssistantToolPluginActions,
       commandInventory: () => router.listCommands(),
       assistantPlatformContext,
@@ -2904,6 +2914,43 @@ async function main(): Promise<void> {
   assistantTools.push(...loadedPlugins.flatMap((plugin) =>
     plugin.registerAssistantTools?.(pluginCommandContextFor(plugin, [])) ?? []
   ));
+
+  flowEngine.enableChoiceHelp(createAssistantFlowChoiceHelp({
+    appConfig: config,
+    store: assistantEphemeralStore,
+    mentionsBot: messageMentionsCurrentBot,
+    authorize: async (input) => {
+      const session = input.sessionId ? await flowEngine.getSessionSnapshot(input.sessionId) : undefined;
+      if (input.sessionId && (!session || session.status !== 'ACTIVE' || session.identityId !== input.actorIdentityId
+        || (input.stepId && session.state.currentStepId !== input.stepId) || session.expiresAt <= new Date())) return undefined;
+      const originChat = input.message.context === 'group' ? input.chatId : session?.originChatId;
+      const scopes = originChat?.endsWith('@g.us') ? await pluginScopeResolver.resolveGroupScopes(originChat) : [];
+      const group = session?.scopeId ? scopes.find(entry => entry.scopeId === session.scopeId)
+        : scopes.length === 1 ? scopes[0] : undefined;
+      const scopeId = session?.scopeId ?? group?.scopeId;
+      if (!scopeId || !await pluginManager.isEnabled(assistantManifest.pluginId, scopeId)) return undefined;
+      const settings = parseAssistantConfig((await pluginManager.resolveConfig(assistantManifest.pluginId, scopeId, input.actorIdentityId)).config);
+      if (!settings.enabled) return undefined;
+      const permission = await explainManagedAssistantAccess({
+        actorIdentityId: input.actorIdentityId, scopeId, groupId: group?.groupId, groupWid: group?.groupWid,
+        config: settings, explainPermission: explainPluginPermission
+      });
+      if (!permission.allowed) return undefined;
+      const locale = await i18n.resolveLocale({ message: input.message, scopeId });
+      return { scopeId, groupId: group?.groupId, groupWid: group?.groupWid, config: settings, locale: locale.locale };
+    },
+    deliver: async (input, scope, text, actions) => {
+      if (actions.length) await pluginActionExecutor.executeMany({
+        pluginId: assistantManifest.pluginId, manifest: assistantManifest, scopeId: scope.scopeId,
+        groupId: scope.groupId, groupWid: scope.groupWid, actorIdentityId: input.actorIdentityId,
+        deliveryClass: OutboxDeliveryClass.INTERACTIVE, actions
+      });
+      await transport.sendText(input.chatId, text, {
+        ...assistantReplyQuoteOptions(input.message, 'assistant.flow.help'),
+        idempotencyKey: `assistant-flow-help:${input.message.id}`
+      });
+    }
+  }));
 
   registerHelpCommand(router, {
     catalog: assistantCatalog,

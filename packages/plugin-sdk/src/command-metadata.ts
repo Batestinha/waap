@@ -62,6 +62,20 @@ export interface CommandTargetSpec {
   currentOnlyJustification?: string | undefined;
 }
 
+export interface CommandInput {
+  args: readonly string[];
+  rawArgs: string;
+  targets: Readonly<import('./command-targets').ResolvedCommandTargets>;
+}
+
+/** Shared syntax and optional read-only preparation for a registered command. */
+export interface CommandInputContract {
+  usage: string;
+  schema?: Record<string, unknown> | undefined;
+  validate?(input: CommandInput): string | undefined;
+  preview?(input: CommandInput): Record<string, unknown>;
+}
+
 export interface CommandAssistantMetadata {
   summary?: string | undefined;
   intentTags?: string[] | undefined;
@@ -137,6 +151,8 @@ export interface CommandMetadata {
   /** Skip the generic 60-second dangerous-command throttle; authorization and auditing still apply. */
   rateLimitExempt?: boolean | undefined;
   help?: CommandHelpMetadata | undefined;
+  input?: CommandInputContract | undefined;
+  startsAssistantRun?: boolean | undefined;
   assistant?: CommandAssistantMetadata | undefined;
 }
 

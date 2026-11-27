@@ -6,8 +6,57 @@ import { parseCommand } from '../src/adminBot/router/commandParser';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 import type { AuditRecordInput } from '../src/platform/audit/auditLog';
 import { testMessageActor } from './identityAddressTestDouble';
+import { commandInventoryForAssistant } from '../src/platform/nlAssistant/context';
+import type { BotPlugin } from '../src/platform/pluginRuntime/types';
 
 describe('CommandRouter', () => {
+  it('discovers and delegates a regular plugin command under the requester’s current permissions', async () => {
+    let allowed = true;
+    let groupId = 'group-1';
+    const authorize = vi.fn(async () => ({ allowed, scopeId: 'scope-1', groupId }));
+    const enforceRateLimit = vi.fn(async (_context, _metadata, decision) => decision);
+    const router = new CommandRouter({ authorize, enforceRateLimit } as never);
+    const execute = vi.fn(async () => ({ handled: true, text: 'Updated' }));
+    const plugin: Pick<BotPlugin, 'registerCommands'> = {
+      registerCommands: ({ router }) => router.register('club', 'rename', {
+        pluginId: 'example.club', plane: 'system', permission: 'club.manage', dangerous: true, mutation: 'durable'
+      }, execute)
+    };
+    await plugin.registerCommands!({ router } as never);
+    const actor = testActor();
+    const invocation = (body: string) => ({ message: message(body), command: parseCommand(body)!, actor, transport: new MockTransportAdapter() });
+    const delegated = { sourceMessageId: 'message-1' };
+    const discover = () => commandInventoryForAssistant({
+      commands: router.listCommands(), plane: 'managed_group', actorIdentityId: actor.identityAddress!.identityId,
+      preflight: body => router.preflight(invocation(body), delegated, { includePreview: false })
+    });
+    await expect(discover()).resolves.toMatchObject([{ usage: '/club rename' }]);
+    const rename = invocation('/club rename New name');
+    const prepared = await router.preflight(rename, delegated);
+    expect(prepared).toMatchObject({ status: 'allowed', requiresConfirmation: true });
+    expect(execute).not.toHaveBeenCalled();
+    expect(enforceRateLimit).not.toHaveBeenCalled();
+    expect(prepared.status === 'allowed').toBe(true);
+    if (prepared.status !== 'allowed') throw new Error('Expected a prepared command');
+    const confirmed = { ...delegated, approvedBinding: prepared.binding };
+    await expect(router.route(rename, delegated)).resolves.toMatchObject({ outcome: 'denied' });
+    groupId = 'group-2';
+    await expect(router.route(rename, confirmed)).resolves.toMatchObject({ outcome: 'denied' });
+    groupId = 'group-1';
+    allowed = false;
+    await expect(discover()).resolves.toEqual([]);
+    await expect(router.route(rename, confirmed)).resolves.toMatchObject({ outcome: 'denied' });
+    expect(execute).not.toHaveBeenCalled();
+    expect(enforceRateLimit).not.toHaveBeenCalled();
+    allowed = true;
+    await expect(router.route(invocation('/club rename Different name'), confirmed)).resolves.toMatchObject({ outcome: 'denied' });
+    await expect(router.route(rename, confirmed)).resolves.toMatchObject({ outcome: 'executed', response: { text: 'Updated' } });
+    expect(execute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ actor, scopeId: 'scope-1', groupId: 'group-1' }));
+    expect(enforceRateLimit).toHaveBeenCalledOnce();
+    await expect(router.route(rename)).resolves.toMatchObject({ outcome: 'executed', response: { text: 'Updated' } });
+    expect(execute).toHaveBeenCalledTimes(2);
+  });
+
   it('rejects duplicate namespace/subcommand registrations', () => {
     const router = new CommandRouter();
     router.register('Plugin', 'Run', async () => ({ handled: true, text: 'first' }));

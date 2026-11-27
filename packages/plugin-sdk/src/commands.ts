@@ -61,6 +61,7 @@ export interface CommandContext extends CommandRouteInput {
 
 export interface CommandResult {
   handled: boolean;
+  outcome?: 'executed' | 'denied' | 'needs_input' | 'failed' | 'unhandled' | undefined;
   text?: UserFacingText;
   /** Attachments for `text`, when the handler does not build `response` itself. */
   messageSlot?: MessageSlotRef | undefined;

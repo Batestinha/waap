@@ -58,6 +58,8 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'flow.unknownNextStep': 'Unknown next step {stepId}.',
   'flow.choice.noneProvided': 'No choice provided.',
   'flow.choice.unrecognized': 'I did not recognize that choice.',
+  'flow.choice.helpOffer': 'Want help with this step? Reply Yes to this message.',
+  'flow.choice.helpStep': '{question}\n\n{options}\n\nSelect between {min} and {max} of the listed options.',
   'flow.choice.ambiguousLabel': 'More than one option has that label. Use the option number instead.',
   'flow.choice.outOfRange': 'Out-of-range choice(s): {choices}. Use a number from 1 to {count}.',
   'flow.choice.minSelections': 'Select at least {count} option(s).',

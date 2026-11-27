@@ -9,7 +9,7 @@ import { assistantActionDescriptors, assistantActionInputSchema, assistantAction
 import type { WorkflowRunRecord } from '../../../platform/workflows/store';
 import type { PendingAssistantToolExecution } from './execution';
 import { assistantMessages } from './messages';
-import { commandExecutionRejection } from '../../../platform/nlAssistant/coreTools';
+import { commandExecutionRejection, commandExecuteInputSchema, commandInputForAssistant } from '../../../platform/nlAssistant/coreTools';
 import { parseCommand } from '../../../adminBot/router/commandParser';
 import { resolveCommandRoute } from '../../../adminBot/router/commandRoute';
 import type { NormalizedMessage, TransportAdapter } from '../../../platform/transport/transportTypes';
@@ -49,6 +49,7 @@ interface Continuation {
   /** A pending task is not inspected again before this time. */
   nextCheckAt?: string | undefined;
   preparedActions?: Record<string, WorkflowNode> | undefined;
+  preparedCommands?: Record<string, string> | undefined;
   replyMessageIds?: string[] | undefined;
   quotaReserved: boolean;
   failureCount?: number | undefined;
@@ -90,8 +91,8 @@ export const assistantTaskDescriptors: AssistantToolDescriptor[] = [
     outputSchema: { type: 'object' }, mutation: 'durable', dangerous: false, approval: 'never'
   },
   {
-    name: 'assistant.commands.prepare', description: 'Read the registered command preparation contract and available menu fields without running a command or starting a live flow.',
-    inputSchema: objectSchema({ body: stringSchema, answers: { type: 'object', additionalProperties: { type: 'string' } } }, ['body']), outputSchema: { type: 'object' }, mutation: 'none', dangerous: false, approval: 'never'
+    name: 'assistant.commands.prepare', description: 'Check the exact command and target as this requester, and read any registered preview, without running a command or starting a flow.',
+    inputSchema: objectSchema({ body: stringSchema, targetId: stringSchema, answers: { type: 'object', additionalProperties: { type: 'string' } } }, ['body']), outputSchema: { type: 'object' }, mutation: 'none', dangerous: false, approval: 'never'
   }
 ];
 
@@ -275,7 +276,7 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
   const engine = context.flowEngine;
   if (!engine?.workflowRuns) {
     return runAssistant({ ...input, executeTool: async (call) => {
-      return !taskCallNeedsApproval(context, input.registry, call) ? input.executeTool(call)
+      return !await taskCallNeedsApproval(context, input.registry, call) ? input.executeTool(call)
         : result(call, 'denied', { error: 'Confirmed task execution is unavailable in this runtime.' });
     } });
   }
@@ -590,7 +591,15 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
             throw new Error('Unknown action tool');
           }
           if (call.name === 'assistant.commands.prepare') {
-            const { body, answers } = z.object({ body: z.string().min(1).max(2000), answers: z.record(z.string()).optional() }).strict().parse(call.input);
+            const { body, targetId, answers } = commandExecuteInputSchema.extend({ answers: z.record(z.string()).optional() }).parse(call.input);
+            if (!context.assistantConfig.allowCommandExecution) throw new Error('Command execution is disabled');
+            if (context.preflightCommand) {
+              const verdict = await context.preflightCommand(commandInputForAssistant(context, body, targetId));
+              if (verdict.status !== 'allowed') return result(call, verdict.status === 'denied' ? 'denied' : 'ok', verdict);
+              const { binding: _binding, ...visible } = verdict;
+              const preparation = visible.preview ?? await engine.prepareAssistantCommand({ body, context, answers });
+              return result(call, 'ok', { ...visible, preparation });
+            }
             const rejection = commandExecutionRejection(context, body);
             if (rejection) throw new Error(rejection.reason);
             return result(call, 'ok', await engine.prepareAssistantCommand({ body, context, answers }));
@@ -599,6 +608,7 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
             if (run.state.approvedDigest) throw new Error('The confirmed task is already running; do not replace it with a new proposal');
             const specification = assistantTaskSpecificationSchema.parse(normalizeAssistantProposalIds(call.input));
             const preparedActions: Record<string, WorkflowNode> = {};
+            const preparedCommands: Record<string, string> = {};
             const stepGroups: Record<string, string> = {};
             for (const step of specification.steps) {
               if (step.tool === 'assistant.actions.execute') {
@@ -614,8 +624,22 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
               if (!tool || step.tool.startsWith('assistant.task.') || step.tool.startsWith('assistant.flow.')) throw new Error(`Unavailable task tool ${step.tool}`);
               tool.inputSchema.parse(step.input);
               if (step.tool === 'command.execute') {
-                const rejection = commandExecutionRejection(context, String(step.input.body));
-                if (rejection) throw new Error(rejection.reason);
+                const { body, targetId } = commandExecuteInputSchema.parse(step.input);
+                if (context.preflightCommand) {
+                  if (continuation.receipts[step.id] && continuation.preparedCommands?.[step.id]) {
+                    preparedCommands[step.id] = continuation.preparedCommands[step.id]!;
+                    continue;
+                  }
+                  const verdict = await context.preflightCommand(commandInputForAssistant(context, body, targetId), { includePreview: false });
+                  if (verdict.status !== 'allowed') throw new Error(verdict.reason ?? 'Use command preparation to resolve the command and target');
+                  preparedCommands[step.id] = verdict.binding;
+                  const group = privateRun && verdict.groupWid
+                    ? (await targetGroups()).find(group => group.groupWid === verdict.groupWid)?.displayName : undefined;
+                  if (group) stepGroups[step.id] = group;
+                } else {
+                  const rejection = commandExecutionRejection(context, body);
+                  if (rejection) throw new Error(rejection.reason);
+                }
               }
             }
             if (continuation.specification) for (const prior of continuation.specification.steps) {
@@ -632,6 +656,7 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
             }
             continuation.specification = specification;
             continuation.preparedActions = preparedActions;
+            continuation.preparedCommands = Object.keys(preparedCommands).length ? preparedCommands : undefined;
             continuation.stepGroups = stepGroups;
             run.state.summary = specification.summary;
             run.state.continuation = clean(continuation);
@@ -664,7 +689,9 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
             }
             return result(call, 'ok', applied);
           }
-          if (!taskCallNeedsApproval(context, input.registry, call)) return input.executeTool(call);
+          const inProposal = Boolean(run.state.approvedDigest && continuation.specification?.steps.some(
+            step => step.tool === call.name && workflowDigest(step.input) === workflowDigest(call.input)));
+          if (!inProposal && !await taskCallNeedsApproval(context, input.registry, call)) return input.executeTool(call);
           ensureApproved();
           const matches = continuation.specification!.steps.filter((step) => step.tool === call.name && workflowDigest(step.input) === workflowDigest(call.input));
           const step = matches.find((candidate) => !continuation.receipts[candidate.id]) ?? matches.at(-1);
@@ -686,10 +713,17 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
           if (receipt) return result(call, 'error', { error: 'The previous attempt has no conclusive receipt. Inspect its flow before retrying; this command will not be repeated automatically.' });
           continuation.receipts[step.id] = { status: 'running' };
           await persist();
-          const executed = await engine.withAssistantWorkflow(owner(step.id), () => input.executeApproved(call, { ...context, workflowOperationId: `${run.id}:${step.id}` }));
-          continuation.receipts[step.id] = { status: executed.status === 'ok' ? 'completed' : 'uncertain', result: executed };
+          const executed = await engine.withAssistantWorkflow(owner(step.id), () => input.executeApproved(call, {
+            ...context, workflowOperationId: `${run.id}:${step.id}`, approvedCommandBinding: continuation.preparedCommands?.[step.id]
+          }));
+          const content = executed.content as { outcome?: unknown } | undefined;
+          const snapshot = step.tool === 'command.execute' && content?.outcome === 'executed'
+            ? await engine.inspectAssistantWorkflow(owner(step.id)) : undefined;
+          const response = snapshot?.inputs.length || snapshot?.pendingHandlers
+            ? { ...executed, content: { ...content, outcome: 'needs_input', inputs: snapshot.inputs } } : executed;
+          continuation.receipts[step.id] = { status: executed.status === 'ok' ? 'completed' : 'uncertain', result: response };
           await persist();
-          return executed;
+          return response;
         } catch (error) {
           if (call.name === 'assistant.task.propose' && run.status === 'awaiting_approval') throw error;
           return result(call, 'error', { error: error instanceof Error ? error.message : String(error) });
@@ -828,11 +862,18 @@ function taskAliases(context: AssistantToolContext, key: string): string[] {
 function result(call: AssistantToolCall, status: AssistantToolResult['status'], content: unknown): AssistantToolResult {
   return { id: call.id, name: call.name, status, content };
 }
-function taskCallNeedsApproval(context: AssistantToolContext, registry: AssistantToolRegistry, call: AssistantToolCall): boolean {
+async function taskCallNeedsApproval(context: AssistantToolContext, registry: AssistantToolRegistry, call: AssistantToolCall): Promise<boolean> {
   if (call.name === 'assistant.actions.execute') return true;
   const tool = registry.get(call.name);
   if (!tool) return false; // The regular executor returns an unknown-tool error.
   if (call.name === 'command.execute') {
+    if (context.preflightCommand) {
+      const parsed = commandExecuteInputSchema.safeParse(call.input);
+      if (!parsed.success) return false;
+      const { body, targetId } = parsed.data;
+      const verdict = await context.preflightCommand(commandInputForAssistant(context, body, targetId), { includePreview: false });
+      return verdict.status === 'allowed' && verdict.requiresConfirmation;
+    }
     const body = (call.input as { body?: unknown } | null)?.body;
     if (typeof body !== 'string' || commandExecutionRejection(context, body)) return false;
     const command = parseCommand(body);
@@ -878,5 +919,6 @@ function renderTaskStep(step: Specification['steps'][number], continuation: Cont
       })) : []),
     ...(prepared?.entries?.length ? [] : step.inputs.map((field) => ({ title: field.label, value: field.values.join(', ') })))
   ];
-  return entries.map(({ title, value }) => `*${title.replace(/[\r\n*]/g, ' ').trim()}*\n${value}`).join('\n\n');
+  const command = step.tool === 'command.execute' ? String(step.input.body) : '';
+  return [command, ...entries.map(({ title, value }) => `*${title.replace(/[\r\n*]/g, ' ').trim()}*\n${value}`)].filter(Boolean).join('\n\n');
 }

@@ -1,6 +1,6 @@
 import { OutboxDeliveryClass } from '@prisma/client';
 import { parseIncomingMessage } from './commandParser';
-import type { CommandRouter } from './commandRouter';
+import type { CommandRouter, DelegatedCommand } from './commandRouter';
 import type { ParsedCommand } from './commandParser';
 import { dispatchCommandResponse } from './responseDispatcher';
 import type { NormalizedMessage, TransportAdapter } from '../../platform/transport/transportTypes';
@@ -29,6 +29,7 @@ export interface ActiveFlowLookup {
     quotedMessageId: string;
     voterWid: string;
     body: string;
+    incoming?: NormalizedMessage | undefined;
     fromMe?: boolean | undefined;
     transport?: TransportAdapter | undefined;
     t?: TranslateFn | undefined;
@@ -38,6 +39,7 @@ export interface ActiveFlowLookup {
     chatId: string;
     voterWid: string;
     body: string;
+    incoming?: NormalizedMessage | undefined;
     fromMe?: boolean | undefined;
     transport?: TransportAdapter | undefined;
     t?: TranslateFn | undefined;
@@ -91,6 +93,7 @@ export async function routeReplyOrCommand(input: {
       quotedMessageId: message.replyTo.messageId,
       voterWid: message.senderWid,
       body: message.body,
+      incoming: message,
       fromMe: message.fromMe,
       transport: input.transport,
       ...(t ? { t } : {})
@@ -119,6 +122,7 @@ export async function routeReplyOrCommand(input: {
         chatId: message.chatId,
         voterWid: message.senderWid,
         body: parsed.text,
+        incoming: message,
         fromMe: message.fromMe,
         transport: input.transport,
         ...(t ? { t } : {})
@@ -188,6 +192,7 @@ export async function executeParsedCommand(input: {
   pluginActionExecutor?: PluginActionExecutor | undefined;
   pluginManifests?: PluginManifest[] | undefined;
   dispatchResponse?: boolean | undefined;
+  delegated?: DelegatedCommand | undefined;
 }) {
   const result = await input.commandRouter.route({
     message: input.message,
@@ -197,7 +202,7 @@ export async function executeParsedCommand(input: {
     ...(input.scopeId ? { scopeId: input.scopeId } : {}),
     ...(input.privateManagedTargetId ? { privateManagedTargetId: input.privateManagedTargetId } : {}),
     ...(input.signal ? { signal: input.signal } : {})
-  });
+  }, input.delegated);
 
   if (result.pluginActions?.length) {
     const pluginId = result.metadata.pluginId;

@@ -17,9 +17,20 @@ import type { AssistantReplyStyle } from './replyStyle';
 import type { LearnedScopeVoice } from './personalityConversation';
 import type { AssistantToolDescriptor } from './tools';
 import type { AssistantHelpModelContext } from './helpTools';
+import type { CommandPreflight } from '../../adminBot/router/commandRouter';
 
 export type AssistantPlane = 'managed_group' | 'platform_admin';
-export type AssistantModelContext = AssistantContext | AssistantHelpModelContext | import('./personality').PersonalityModelContext;
+export type AssistantModelContext = AssistantContext | AssistantHelpModelContext | AssistantFlowHelpContext | import('./personality').PersonalityModelContext;
+
+export interface AssistantFlowHelpContext {
+  mode: 'flow_help';
+  locale: string;
+  prompt: string;
+  options: { number: number; label: string; description?: string | undefined }[];
+  minSelections: number;
+  maxSelections: number;
+  fallback: string;
+}
 
 export interface AssistantWorkflowActionSummary {
   actionId: string;
@@ -147,6 +158,7 @@ export interface AssistantCommandSummary {
   dangerous: boolean;
   mutation: 'none' | 'cache' | 'durable';
   requiredBotCapabilities: string[];
+  inputSchema?: Record<string, unknown> | undefined;
 }
 
 export interface CommandHelpSummary {
@@ -280,16 +292,21 @@ function summarizeResponseLocale(
 }
 
 export function commandInventoryFromRouter(commands: RegisteredCommand[]): AssistantCommandSummary[] {
-  return commands.map((command) => ({
+  return commands.map(summarizeCommand);
+}
+
+function summarizeCommand(command: RegisteredCommand): AssistantCommandSummary {
+  return {
     route: commandRouteIdentity(command),
-    usage: formatRegisteredCommand(command),
+    usage: command.metadata.input?.usage ?? command.metadata.help?.usage ?? formatRegisteredCommand(command),
     ...(command.metadata.pluginId ? { pluginId: command.metadata.pluginId } : {}),
     ...(command.metadata.permission ? { permission: command.metadata.permission } : {}),
     ...(command.metadata.help ? { help: summarizeCommandHelp(command.metadata.help) } : {}),
     dangerous: Boolean(command.metadata.dangerous),
     mutation: command.metadata.mutation,
-    requiredBotCapabilities: [...(command.metadata.requiredBotCapabilities ?? [])]
-  }));
+    requiredBotCapabilities: [...(command.metadata.requiredBotCapabilities ?? [])],
+    ...(command.metadata.input?.schema ? { inputSchema: command.metadata.input.schema } : {})
+  };
 }
 
 export async function commandInventoryForAssistant(input: {
@@ -302,9 +319,15 @@ export async function commandInventoryForAssistant(input: {
   catalog?: PluginRuntimeCatalog | undefined;
   botCapabilities?: PluginGroupCapabilities | undefined;
   explainPermission?: ((input: HelpPermissionInput) => Promise<PluginPermissionExplanation>) | undefined;
+  preflight?: ((command: string) => Promise<CommandPreflight>) | undefined;
 }): Promise<AssistantCommandSummary[]> {
   const summaries: AssistantCommandSummary[] = [];
   for (const command of input.commands) {
+    if (input.preflight) {
+      const verdict = await input.preflight(formatRegisteredCommand(command));
+      if (verdict.status === 'allowed' || verdict.status === 'needs_input') summaries.push(summarizeCommand(command));
+      continue;
+    }
     if (!commandVisibleForPlane(command, input.plane)) {
       continue;
     }
@@ -345,17 +368,7 @@ export async function commandInventoryForAssistant(input: {
     if (!botCapabilitiesSatisfy(command.metadata.requiredBotCapabilities ?? [], input.botCapabilities, input.groupWid)) {
       continue;
     }
-    summaries.push({
-      route: commandRouteIdentity(command),
-      usage: formatRegisteredCommand(command),
-      ...(command.metadata.pluginId ? { pluginId: command.metadata.pluginId } : {}),
-      ...(command.metadata.permission ? { permission: command.metadata.permission } : {}),
-      ...(command.metadata.help ? { help: summarizeCommandHelp(command.metadata.help) } : {}),
-      ...(command.metadata.assistant ? { assistant: command.metadata.assistant } : {}),
-      dangerous: Boolean(command.metadata.dangerous),
-      mutation: command.metadata.mutation,
-      requiredBotCapabilities: [...(command.metadata.requiredBotCapabilities ?? [])]
-    });
+    summaries.push(summarizeCommand(command));
   }
   return summaries;
 }

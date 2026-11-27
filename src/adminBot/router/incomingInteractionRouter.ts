@@ -20,7 +20,7 @@ export async function routeIncomingInteraction(input: {
 }): Promise<void> {
   const { message, flowLookup, transport } = input;
   if (!isAttachmentMessage(message)) {
-    const reply = { voterWid: message.senderWid, body: message.body, fromMe: message.fromMe, transport,
+    const reply = { voterWid: message.senderWid, body: message.body, fromMe: message.fromMe, transport, incoming: message,
       ...(input.resolveTranslator ? { resolveT: input.resolveTranslator } : {}) };
     const prompt = message.replyTo
       ? await flowLookup.observeQuotedReply({ ...reply, quotedMessageId: message.replyTo.messageId })

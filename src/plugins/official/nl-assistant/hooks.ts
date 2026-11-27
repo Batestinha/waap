@@ -136,6 +136,7 @@ export function createAssistantHooks(
           ephemeralStore: context.ephemeralStore,
           ...(context.mediaStore ? { mediaStore: context.mediaStore } : {}),
           ...(context.executeCommand ? { executeCommand: context.executeCommand } : {}),
+          ...(context.preflightCommand ? { preflightCommand: context.preflightCommand } : {}),
           ...(context.commandInventory ? { commandInventory: context.commandInventory } : {}),
           ...(context.catalog ? { catalog: context.catalog } : {}),
           ...(context.botCapabilitiesFor ? { botCapabilitiesFor: context.botCapabilitiesFor } : {}),

@@ -52,7 +52,8 @@ import type {
 } from './pluginCommunityOperations';
 import type {
   PluginCommandExecutionInput,
-  PluginCommandExecutionResult
+  PluginCommandExecutionResult,
+  PluginCommandPreflight
 } from './pluginCommandExecution';
 import type { PluginAction } from './pluginActionTypes';
 import type {
@@ -219,6 +220,7 @@ export interface PluginRuntimeContext {
     targetIdentityId?: string | undefined;
   }): Promise<PluginPermissionExplanation>;
   executeCommand?(input: PluginCommandExecutionInput): Promise<PluginCommandExecutionResult>;
+  preflightCommand?: PluginCommandPreflight | undefined;
   executeAssistantToolPluginActions?(input: {
     tool: AssistantTool;
     actorIdentityId: string;

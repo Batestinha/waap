@@ -36,7 +36,7 @@ import type { PluginServiceCaller, PluginServiceRegistration } from './pluginSer
 import type { PluginExternalActionRegistration } from './pluginExternalActions';
 import type { PluginDataStore } from './manager/pluginDataStore';
 import type { PluginAction } from './runtime/pluginActionTypes';
-import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from './runtime/pluginCommandExecution';
+import type { PluginCommandExecutionInput, PluginCommandExecutionResult, PluginCommandPreflight } from './runtime/pluginCommandExecution';
 import type { PluginEphemeralStore } from './runtime/pluginEphemeralStore';
 import type { PluginMediaStore } from './runtime/pluginMediaStore';
 import type { PluginDatabaseRegistry } from './runtime/pluginDatabase';
@@ -165,6 +165,7 @@ export interface PluginCommandContext {
     dedupeKey?: string | undefined;
   }): Promise<void>;
   executeCommand?(input: PluginCommandExecutionInput): Promise<PluginCommandExecutionResult>;
+  preflightCommand?: PluginCommandPreflight | undefined;
   executeAssistantToolPluginActions?(input: {
     tool: AssistantTool;
     actorIdentityId: string;

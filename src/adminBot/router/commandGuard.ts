@@ -32,6 +32,7 @@ export type {
 
 export interface GuardDecision {
   allowed: boolean;
+  missingInput?: boolean | undefined;
   reason?: string | undefined;
   reasonKey?: string | undefined;
   reasonParams?: MessageParams | undefined;
@@ -93,7 +94,9 @@ export class CommandGuard {
     });
   }
 
-  async authorize(context: CommandContext, metadata: ResolvedCommandMetadata): Promise<GuardDecision> {
+  async authorize(context: CommandContext, metadata: ResolvedCommandMetadata, options?: {
+    consumeRateLimit?: boolean | undefined;
+  }): Promise<GuardDecision> {
     if (metadata.invocation === 'private_only' && context.message.context !== 'private') {
       const resolved = await this.resolveScope(context);
       return {
@@ -148,16 +151,6 @@ export class CommandGuard {
       groupId: resolved.groupId,
       groupWid: resolved.groupWid
     });
-    if (!targetResolution.ok) {
-      return {
-        allowed: false,
-        reason: targetResolution.reason,
-        reasonKey: targetResolution.reasonKey,
-        reasonParams: targetResolution.reasonParams,
-        targets: targetResolution.targets,
-        remainingArgs: targetResolution.remainingArgs
-      };
-    }
     let targets = targetResolution.targets;
     let remainingArgs = targetResolution.remainingArgs;
     const targetScope = targets.scope;
@@ -333,35 +326,22 @@ export class CommandGuard {
       }
     }
 
-    if (metadata.dangerous && !metadata.rateLimitExempt) {
-      const action = metadata.auditAction ?? metadata.permission ?? `${metadata.plane}.dangerous`;
-      const rateLimit = await this.rateLimiter.attempt({
-        actorIdentityId: actor.identityId,
-        action,
-        scopeId,
-        groupId
-      });
-      if (!rateLimit.allowed) {
-        const retryAfterSeconds = Math.max(1, Math.ceil((rateLimit.retryAfterMs ?? 0) / 1000));
-        return {
-          allowed: false,
-          reason: context.t('core.guard.rateLimitExceeded', { retryAfterSeconds }),
-          reasonKey: 'core.guard.rateLimitExceeded',
-          reasonParams: { retryAfterSeconds }
-        };
-      }
+    if (!targetResolution.ok) {
       return {
-        allowed: true,
+        allowed: false,
+        missingInput: true,
+        reason: targetResolution.reason,
+        reasonKey: targetResolution.reasonKey,
+        reasonParams: targetResolution.reasonParams,
         scopeId,
         groupId,
         groupWid,
-        managementMode,
         targets,
         remainingArgs
       };
     }
 
-    return {
+    const decision: GuardDecision = {
       allowed: true,
       scopeId,
       groupId,
@@ -369,6 +349,28 @@ export class CommandGuard {
       managementMode,
       targets,
       remainingArgs
+    };
+    return options?.consumeRateLimit === false ? decision : this.enforceRateLimit(context, metadata, decision);
+  }
+
+  async enforceRateLimit(context: CommandContext, metadata: ResolvedCommandMetadata, decision: GuardDecision): Promise<GuardDecision> {
+    if (!decision.allowed || !metadata.dangerous || metadata.rateLimitExempt) return decision;
+    const actor = commandActorPrincipal(context);
+    if (!actor) return { allowed: false, reasonKey: 'core.guard.senderIdentityUnknown' };
+    const rateLimit = await this.rateLimiter.attempt({
+      actorIdentityId: actor.identityId,
+      action: metadata.auditAction ?? metadata.permission ?? `${metadata.plane}.dangerous`,
+      scopeId: decision.scopeId,
+      groupId: decision.groupId
+    });
+    if (rateLimit.allowed) return decision;
+    const retryAfterSeconds = Math.max(1, Math.ceil((rateLimit.retryAfterMs ?? 0) / 1000));
+    return {
+      ...decision,
+      allowed: false,
+      reason: context.t('core.guard.rateLimitExceeded', { retryAfterSeconds }),
+      reasonKey: 'core.guard.rateLimitExceeded',
+      reasonParams: { retryAfterSeconds }
     };
   }
 

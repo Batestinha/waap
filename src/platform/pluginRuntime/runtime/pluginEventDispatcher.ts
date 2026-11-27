@@ -53,7 +53,7 @@ import type { PluginChatArchiveExportInput, PluginPermissionExplanation, PluginR
 import type { MessageAttachmentStore } from '../../delivery/messageAttachmentStore';
 import type { FlowEngine } from '../../../adminBot/flows/flowEngine';
 import type { CommandRouter } from '../../../adminBot/router/commandRouter';
-import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from './pluginCommandExecution';
+import type { PluginCommandExecutionInput, PluginCommandExecutionResult, PluginCommandPreflight } from './pluginCommandExecution';
 import type {
   AssistantChatSurface,
   AssistantConversationContext,
@@ -107,6 +107,7 @@ export interface PluginEventDispatcherDeps {
   messageAttachmentStore?: Pick<MessageAttachmentStore, 'effective'> | undefined;
   flowEngine?: FlowEngine | undefined;
   executeCommand?: ((input: PluginCommandExecutionInput) => Promise<PluginCommandExecutionResult>) | undefined;
+  preflightCommand?: PluginCommandPreflight | undefined;
   commandInventory?: (() => ReturnType<CommandRouter['listCommands']>) | undefined;
   assistantHelpSnapshotFor?: ((input: {
     message: NormalizedMessage;
@@ -1070,7 +1071,8 @@ export class PluginEventDispatcher {
         }
       } : {}),
       ...(this.deps.flowEngine ? { flowEngine: this.deps.flowEngine } : {}),
-      ...(this.deps.executeCommand ? { executeCommand: this.deps.executeCommand } : {}),
+      ...(pluginId === 'official.nl-assistant' && this.deps.executeCommand ? { executeCommand: this.deps.executeCommand } : {}),
+      ...(pluginId === 'official.nl-assistant' && this.deps.preflightCommand ? { preflightCommand: this.deps.preflightCommand } : {}),
       ...(this.deps.commandInventory ? { commandInventory: this.deps.commandInventory } : {}),
       ...(this.deps.assistantHelpSnapshotFor ? { assistantHelpSnapshotFor: this.deps.assistantHelpSnapshotFor } : {}),
       ...(this.deps.assistantPlatformContext ? { assistantPlatformContext: this.deps.assistantPlatformContext } : {}),

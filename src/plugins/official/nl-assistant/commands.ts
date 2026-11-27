@@ -442,6 +442,7 @@ async function toolContextFromPending(
     throw new Error('Authoritative identity resolution is unavailable for assistant approval recovery.');
   }
   const actorIdentityAddress = await context.resolveStableIdentityById(pending.actorIdentityId);
+  const actor = { wid: actorIdentityAddress.canonicalWid, identityAddress: actorIdentityAddress, fromMe: pending.message.fromMe };
   const config = parseAssistantConfig(await runtime.configFor(pending.scopeId, pending.actorIdentityId));
   const permissionAction = pending.plane === 'platform_admin' ? 'ops.read' : 'assistant.allowed';
   const permission = await context.explainPermission?.({
@@ -473,6 +474,9 @@ async function toolContextFromPending(
     ...(pending.plane === 'managed_group' && groupWid ? { groupWid } : {}),
     ...(context.catalog ? { catalog: context.catalog } : {}),
     botCapabilities,
+    ...(context.preflightCommand ? { preflight: (body: string) => context.preflightCommand!({
+      body, actor, message: pending.message, scopeId: pending.scopeId
+    }, { includePreview: false }) } : {}),
     ...(context.explainPermission ? { explainPermission: context.explainPermission } : {})
   });
   const registry = new StaticAssistantToolRegistry([
@@ -521,11 +525,7 @@ async function toolContextFromPending(
     chatSurface: pending.chatSurface,
     threadRole: pending.threadRole,
     message: pending.message,
-    actor: {
-      wid: actorIdentityAddress.canonicalWid,
-      identityAddress: actorIdentityAddress,
-      fromMe: false
-    },
+    actor,
     scopeId: pending.scopeId,
     ...(pending.groupId ? { groupId: pending.groupId } : {}),
     ...(groupWid ? { groupWid } : {}),
@@ -539,6 +539,7 @@ async function toolContextFromPending(
     flowEngine: context.flowEngine,
     ephemeralStore: runtime.ephemeralStore,
     ...(permission.allowed && context.executeCommand ? { executeCommand: context.executeCommand } : {}),
+    ...(permission.allowed && context.preflightCommand ? { preflightCommand: context.preflightCommand } : {}),
     ...(context.explainPermission ? { explainPermission: context.explainPermission } : {}),
     ...(context.assistantPlatformContext ? { assistantPlatformContext: context.assistantPlatformContext } : {})
   };

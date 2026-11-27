@@ -19,7 +19,8 @@ import {
 import { prisma } from '../../platform/db/prisma';
 import type { AuditLogger } from '../../platform/audit/auditLog';
 import { PrismaAuditLogger } from '../../platform/audit/auditLog';
-import type { PollVoteUpdate, PrivateDeliveryFallback, PrivateDeliveryFallbackResult, SendTextOptions, TransportAdapter } from '../../platform/transport/transportTypes';
+import type { NormalizedMessage, PollVoteUpdate, PrivateDeliveryFallback, PrivateDeliveryFallbackResult, SendTextOptions, TransportAdapter } from '../../platform/transport/transportTypes';
+import type { FlowChoiceHelp, FlowChoiceHelpInput } from './flowChoiceHelp';
 import {
   isDefinitelyNotSentTransportError,
   isPrivateAddressUnavailableTransportError,
@@ -73,6 +74,7 @@ const CONTINUATION_POLL_TITLE = '⬇️';
 export const FLOW_PROMPT_RECONCILE_DELAYS_MS = [5_000, 15_000, 30_000, 60_000, 120_000, 240_000];
 const FLOW_PROMPT_MESSAGE_KIND_POLL = 'poll';
 const FLOW_PROMPT_MESSAGE_KIND_TEXT = 'text';
+const FLOW_PROMPT_MESSAGE_KIND_HELP_OFFER = 'flow-help-offer';
 
 export type FlowPromptTranslatorResolver = (
   flowSessionId: string
@@ -128,6 +130,7 @@ const ASSISTANT_PROPOSAL_PURPOSE = 'official.nl-assistant.task.confirm.v1';
 export class FlowPromptManager {
   private readonly userLabels: UserLabelService;
   private readonly promptTranslators = new Map<string, TranslateFn>();
+  choiceHelp?: FlowChoiceHelp | undefined;
 
   constructor(
     private readonly db: PrismaClient = prisma,
@@ -937,6 +940,7 @@ export class FlowPromptManager {
     quotedMessageId: string;
     voterWid: string;
     body: string;
+    incoming?: NormalizedMessage | undefined;
     fromMe?: boolean | undefined;
     transport?: TransportAdapter | undefined;
     t?: TranslateFn | undefined;
@@ -953,12 +957,21 @@ export class FlowPromptManager {
     if (!message || !promptSubjectBelongsToRuntime(message.flowPrompt.subjectType, this.runtimeBindingId)) {
       return { handled: false };
     }
+    const voter = await this.identityAddresses.resolveStableIdentity(input.voterWid);
+    if (message.messageKind === FLOW_PROMPT_MESSAGE_KIND_HELP_OFFER) {
+      const help = this.flowChoiceHelpInput(message, voter.identityId, input);
+      if (help) await this.choiceHelp?.accept(help).catch(() => false);
+      return { handled: true, locked: false, reason: 'invalid_selection' };
+    }
     const options = readOptions(message.flowPrompt);
     if (isSlashPrefixedReply(input.body) && hasFreeTextOption(options)) {
       return { handled: false };
     }
     const parsed = parseFlowPromptReply(input.body, options, message.flowPrompt);
-    const voter = await this.identityAddresses.resolveStableIdentity(input.voterWid);
+    if (parsed.ok && parsed.selectedOptions.some(option => option.isFreeText)
+      && await this.handleExplicitChoiceHelp(message, voter.identityId, input)) {
+      return { handled: true, locked: false, reason: 'invalid_selection' };
+    }
     if (!parsed.ok) {
       if (message.flowPrompt.purpose === ASSISTANT_PROPOSAL_PURPOSE
         && message.flowPrompt.status === FlowPromptStatus.OPEN
@@ -971,6 +984,7 @@ export class FlowPromptManager {
         message,
         voterIdentityId: voter.identityId,
         error: parsed.error,
+        incoming: input.incoming,
         transport: input.transport,
         t: input.t,
           resolveT: input.resolveT
@@ -998,6 +1012,7 @@ export class FlowPromptManager {
     chatId: string;
     voterWid: string;
     body: string;
+    incoming?: NormalizedMessage | undefined;
     fromMe?: boolean | undefined;
     transport?: TransportAdapter | undefined;
     t?: TranslateFn | undefined;
@@ -1036,6 +1051,7 @@ export class FlowPromptManager {
     }) as FlowPromptMessageWithPoll[];
     const seenFlowPromptIds = new Set<string>();
     for (const message of messages) {
+      if (message.messageKind === FLOW_PROMPT_MESSAGE_KIND_HELP_OFFER) continue;
       if (input.navigationSessionId && message.flowPrompt.flowSessionId !== input.navigationSessionId) continue;
       if (!promptSubjectBelongsToRuntime(message.flowPrompt.subjectType, this.runtimeBindingId)) {
         continue;
@@ -1054,12 +1070,17 @@ export class FlowPromptManager {
       }
       const parsed = parseFlowPromptReply(input.body, options, message.flowPrompt);
       const voter = await this.identityAddresses.resolveStableIdentity(input.voterWid);
+      if (parsed.ok && parsed.selectedOptions.some(option => option.isFreeText)
+        && await this.handleExplicitChoiceHelp(message, voter.identityId, input)) {
+        return { handled: true, locked: false, reason: 'invalid_selection' };
+      }
       if (!parsed.ok) {
         return this.rejectInvalidReply({
           flowPrompt: message.flowPrompt,
           message,
           voterIdentityId: voter.identityId,
           error: parsed.error,
+          incoming: input.incoming,
           transport: input.transport,
           t: input.t,
           resolveT: input.resolveT
@@ -1149,6 +1170,7 @@ export class FlowPromptManager {
     message: FlowPromptMessage;
     voterIdentityId: string;
     error: ChoiceReplyError;
+    incoming?: NormalizedMessage | undefined;
     transport?: TransportAdapter | undefined;
     t?: TranslateFn | undefined;
     resolveT?: (() => Promise<TranslateFn | undefined>) | undefined;
@@ -1168,10 +1190,14 @@ export class FlowPromptManager {
     }
     if (input.transport) {
       const t = await this.replyFeedbackTranslator(input.flowPrompt, input);
+      const help = this.flowChoiceHelpInput({ ...input.message, flowPrompt: input.flowPrompt }, input.voterIdentityId, { ...input, t });
+      const recovery = help ? await this.choiceHelp?.invalid(help, input.error).catch(() => undefined) : undefined;
+      if (recovery === 'answered') return { handled: true, locked: false, reason: 'invalid_selection' };
       const feedback = [
         renderChoiceReplyError(input.error, t),
-        renderFlowPromptChoiceInstruction(input.flowPrompt, input.message, t)
-      ].join('\n\n');
+        renderFlowPromptChoiceInstruction(input.flowPrompt, input.message, t),
+        recovery === 'offer' ? t('core.flow.choice.helpOffer') : ''
+      ].filter(Boolean).join('\n\n');
       const sent = await input.transport.sendText(input.message.chatId, feedback, {
         quotedMessageId: input.message.pollWaMsgId,
         requiredRemoteChatId: input.message.chatId
@@ -1182,14 +1208,55 @@ export class FlowPromptManager {
             flowPromptId: input.flowPrompt.id,
             chatId: input.message.chatId,
             pollWaMsgId: sent.messageId,
-            messageKind: FLOW_PROMPT_MESSAGE_KIND_TEXT
+            messageKind: recovery === 'offer' ? FLOW_PROMPT_MESSAGE_KIND_HELP_OFFER : FLOW_PROMPT_MESSAGE_KIND_TEXT
           }
         }).catch((error) => {
           logger.warn({ error, flowPromptId: input.flowPrompt.id }, 'Unable to persist FlowPrompt retry reply anchor');
         });
+        if (help && recovery === 'offer') await this.choiceHelp?.offered(help, sent.messageId).catch(() => undefined);
       }
     }
     return { handled: true, locked: false, reason: 'invalid_selection' };
+  }
+
+  private flowChoiceHelpInput(
+    message: FlowPromptMessageWithPoll,
+    actorIdentityId: string,
+    input: { incoming?: NormalizedMessage | undefined; t?: TranslateFn | undefined }
+  ): FlowChoiceHelpInput | undefined {
+    const prompt = message.flowPrompt;
+    if (!this.choiceHelp || !input.incoming || prompt.purpose === ASSISTANT_PROPOSAL_PURPOSE
+      || input.incoming.chatId !== message.chatId || prompt.status !== FlowPromptStatus.OPEN
+      || (prompt.expiresAt && prompt.expiresAt <= new Date()) || !isEligibleVoterIdentity(prompt, actorIdentityId)) return undefined;
+    const options = readOptions(prompt).filter(option => !option.isFreeText);
+    if (!options.length) return undefined;
+    return {
+      promptId: prompt.id,
+      sessionId: prompt.flowSessionId ?? undefined,
+      stepId: prompt.stepId ?? undefined,
+      actorIdentityId,
+      chatId: message.chatId,
+      message: input.incoming,
+      question: prompt.question,
+      options: options.map(({ number, label, description }) => ({ number, label, description })),
+      minSelections: prompt.minSelections,
+      maxSelections: prompt.maxSelections ?? options.length,
+      t: input.t ?? this.fallbackT,
+      isCurrent: async () => {
+        const current = await this.db.flowPrompt.findUnique({ where: { id: prompt.id }, select: { status: true, expiresAt: true } });
+        return Boolean(current?.status === FlowPromptStatus.OPEN && (!current.expiresAt || current.expiresAt > new Date()));
+      }
+    };
+  }
+
+  private async handleExplicitChoiceHelp(
+    message: FlowPromptMessageWithPoll,
+    actorIdentityId: string,
+    input: { incoming?: NormalizedMessage | undefined; t?: TranslateFn | undefined }
+  ): Promise<boolean> {
+    if (!input.incoming?.mentions.length) return false;
+    const help = this.flowChoiceHelpInput(message, actorIdentityId, input);
+    return help ? await this.choiceHelp!.explicit(help).catch(() => false) : false;
   }
 
   private async consumeSelection(input: {
