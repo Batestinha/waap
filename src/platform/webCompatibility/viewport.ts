@@ -7,11 +7,14 @@ import { browserViewportForDisplay } from '../operatorConsole/whatsappWebViewpor
 import type { TransportPrivateProbeHealthReport } from '../transport/transportTypes';
 import { buildSchema } from './report';
 import { checkGroupInfo } from './groupInfo';
+import { checkChatPanels, checkContactInfo, checkLanguage, fixtureLocales, viewerUrl } from './chatPanels';
+import { localizedNavigation } from './viewerLanguage';
 
 export interface ViewportResult {
   build: string | null;
   status: 'passed' | 'failed' | 'unavailable' | 'busy';
   detail: string;
+  languages?: string[];
   probeReport?: TransportPrivateProbeHealthReport;
 }
 
@@ -35,10 +38,12 @@ export async function checkLinkedViewport(input: {
   let stage = 'compact layout initialization';
   let matched = false;
   let probes: ViewportResult['probeReport'];
+  const languages: string[] = [];
   const result = (status: ViewportResult['status'], detail: string): ViewportResult =>
-    ({ build, status, detail, ...(probes ? { probeReport: probes } : {}) });
+    ({ build, status, detail, languages, ...(probes ? { probeReport: probes } : {}) });
   let health: CompactLayoutHealth | undefined;
   let adapter: WhatsAppWebCompactAdapter | undefined;
+  let navigation: Awaited<ReturnType<typeof localizedNavigation>> | undefined;
   try {
     page.setDefaultTimeout(15_000);
     const agent = await input.browser.userAgent();
@@ -72,32 +77,54 @@ export async function checkLinkedViewport(input: {
         'WhatsApp Web is still loading or syncing the chat list in this viewer.' : 'Relink this account in its WhatsApp Web viewer.');
       throw new Error(stage);
     }
-    if (input.groupName) {
-      stage = 'opening Group info, checking compact controls, and returning to the fixture group';
-      await checkGroupInfo(page, input.groupName);
-    }
-    // The dedicated account's self-chat exercises the composer without sending or reading messages.
-    stage = 'self-chat composer';
-    await page.goto('https://web.whatsapp.com/send?phone=' + input.phone, { waitUntil: 'domcontentloaded', timeout: 30_000 });
-    for (const size of [{ width: 390, height: 740 }, { width: 1280, height: 720 }]) {
-      stage = 'composer and panels at ' + size.width + ' × ' + size.height;
-      await page.setViewport(browserViewportForDisplay(size));
-      await page.waitForFunction(() => {
-        const main = document.querySelector('#main')?.getBoundingClientRect();
-        const composer = document.querySelector('#main footer [contenteditable="true"]')?.getBoundingClientRect();
-        const side = document.querySelector('#side')?.getBoundingClientRect();
-        if (!main || !composer || !side || !composer.height || !composer.width) return false;
-        const panelsFit = innerWidth <= 760 ? Math.abs(main.width - innerWidth) <= 2 :
-          side.width > 0 && main.left >= side.right - 2 && main.width > 0;
-        return panelsFit && composer.top >= 0 && composer.bottom <= innerHeight + 2 &&
-          composer.left >= 0 && composer.right <= innerWidth + 2;
-      });
+    if (input.groupName) navigation = await localizedNavigation(page);
+    for (const locale of input.groupName ? fixtureLocales : [undefined]) {
+      const setStage = (name: string) => { stage = locale ? locale.locale + ' · ' + name : name; };
+      input.signal.throwIfAborted();
+      await page.setViewport(browserViewportForDisplay({ width: 390, height: 740 }));
+      if (locale && input.groupName) {
+        setStage('localized chat list');
+        navigation!.select(locale);
+        await page.goto(viewerUrl(locale), { waitUntil: 'domcontentloaded', timeout: 30_000 });
+        await checkLanguage(page, locale);
+        if (!await input.matchesAccount(page)) throw new Error(stage);
+        setStage('chat list search and Group info');
+        await checkGroupInfo(page, input.groupName, true);
+        await page.setViewport(browserViewportForDisplay({ width: 390, height: 740 }));
+        await checkChatPanels(page, locale, setStage);
+        await checkLanguage(page, locale);
+      }
+      setStage('self-chat composer');
+      const url = locale ? viewerUrl(locale, input.phone) : 'https://web.whatsapp.com/send?phone=' + input.phone;
+      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+      for (const size of [{ width: 390, height: 740 }, { width: 1280, height: 720 }]) {
+        setStage('self-chat composer at ' + size.width + ' × ' + size.height);
+        await page.setViewport(browserViewportForDisplay(size));
+        await page.waitForFunction(() => {
+          const main = document.querySelector('#main')?.getBoundingClientRect();
+          const composer = document.querySelector('#main footer [contenteditable="true"]')?.getBoundingClientRect();
+          const side = document.querySelector('#side')?.getBoundingClientRect();
+          if (!main || !composer || !side || !composer.height || !composer.width) return false;
+          const panelsFit = innerWidth <= 760 ? Math.abs(main.width - innerWidth) <= 2 :
+            side.width > 0 && main.width > 0 && (main.left >= side.right - 2 || side.left >= main.right - 2);
+          return panelsFit && composer.top >= 0 && composer.bottom <= innerHeight + 2 &&
+            composer.left >= 0 && composer.right <= innerWidth + 2;
+        });
+      }
+      if (locale) {
+        setStage('contact information');
+        await page.setViewport(browserViewportForDisplay({ width: 390, height: 740 }));
+        await checkContactInfo(page);
+        await checkLanguage(page, locale);
+        languages.push(locale.locale);
+      }
     }
     return result('passed', '');
   } catch {
     input.signal.throwIfAborted();
     return result(matched ? 'failed' : 'unavailable', matched ? stage : 'The linked test browser could not be opened or verified.');
   } finally {
+    await navigation?.close();
     adapter?.close();
   }
 }

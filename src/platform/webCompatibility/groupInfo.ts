@@ -1,15 +1,19 @@
 import type { Page } from 'puppeteer';
 import { browserViewportForDisplay } from '../operatorConsole/whatsappWebViewport';
+import { atCompactSizes, checkControl, compactSizes } from './panelControls';
 
 /** Follow the native controls of the configured fixture chat. Record geometry only. */
-export async function checkGroupInfo(page: Page, groupName: string): Promise<void> {
+export async function checkGroupInfo(page: Page, groupName: string, search = false): Promise<void> {
   const title = await page.evaluate(name => '[title="' + CSS.escape(name) + '"]', groupName);
   const row = '#pane-side ' + title;
-  if (!await page.$(row)) {
-    const search = '#side input[type="text"], #side [contenteditable="true"][role="textbox"], #side [contenteditable="true"][role="searchbox"]';
-    await page.locator(search).click();
-    await page.keyboard.type(groupName);
+  if (search || !await page.$(row)) {
+    const searchBox = '#side input[type="text"], #side [contenteditable="true"][role="textbox"], #side [contenteditable="true"][role="searchbox"]';
+    await page.locator(searchBox).fill(groupName);
     await page.waitForSelector(row, { visible: true });
+    if (search) await atCompactSizes(page, async () => {
+      await checkControl(page, searchBox);
+      await checkControl(page, row);
+    });
   }
   if (await page.$$eval(row, entries => entries.length) !== 1) throw new Error('Ambiguous compatibility group');
   const waitForGroup = () => page.waitForFunction(name =>
@@ -28,7 +32,7 @@ export async function checkGroupInfo(page: Page, groupName: string): Promise<voi
   const drawer = '[data-testid="chat-info-drawer"]';
   await page.waitForSelector(drawer + ' [data-testid="group-info-drawer-body"]', { visible: true });
   await page.waitForSelector(drawer + ' [data-testid="media-gallery"]', { visible: true });
-  for (const size of [{ width: 390, height: 740 }, { width: 240, height: 340 }]) {
+  for (const size of compactSizes) {
     await page.setViewport(browserViewportForDisplay(size));
     await page.waitForFunction(selector => {
       const pane = document.querySelector(selector);

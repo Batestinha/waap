@@ -41,6 +41,7 @@ async function checkAccount(account: AccountReport, checks: Checks, signal: Abor
     if (idleProvider && layout.probeReport) recordProbes(layout.probeReport, 'viewer');
     if (layout.build) { account.viewportBuild = layout.build; observed.add(layout.build); }
     if (layout.status === 'passed' || layout.status === 'failed') {
+      account.viewportLanguages = layout.languages ?? [];
       if (layout.status === 'failed') account.issues.viewport = 'Web build ' + (layout.build ?? 'unknown') + ' · ' + layout.detail;
       else delete account.issues.viewport;
       if (layout.build) delete account.issues.viewportSession;
@@ -81,7 +82,7 @@ export async function checkWebCompatibility(
   for (const target of targets) {
     signal.throwIfAborted();
     const account = previousAccounts.get(target.sessionId) ?? {
-      ...target, expectedProbes: [], viewportBuild: null, probesBuild: null, checkedAt: 0, issues: {}
+      ...target, expectedProbes: [], viewportBuild: null, viewportLanguages: [], probesBuild: null, checkedAt: 0, issues: {}
     };
     const changedFixture = account.groupName !== target.groupName || account.designated !== target.designated;
     account.label = target.label;
@@ -197,7 +198,7 @@ export class WhatsAppWebCompatibilityMonitor {
       if (!temporary && !changedImage && next > 0 && JSON.stringify(targets) === JSON.stringify(previous.accounts.map(account => targetSchema.parse(account)))) return { delay: Math.min(next, 5 * 60_000) };
       // Allow for two bounded host lifecycle actions and readiness on each designated account.
       const lifecycleMinutes = 42 * targets.filter(account => account.designated).length;
-      const value = { owner, until: now + offlineSuiteBudgetMs + (4 + 7 * targets.length + lifecycleMinutes) * 60_000 };
+      const value = { owner, until: now + offlineSuiteBudgetMs + (4 + 7 * targets.length + 6 * targets.filter(t => t.groupName).length + lifecycleMinutes) * 60_000 };
       await tx.botSetting.upsert({ where: { key: LEASE_KEY }, create: { key: LEASE_KEY, valueJson: value }, update: { valueJson: value } });
       return { previous, targets, consoleImage, pendingStop: temporary && temporaryRuntimeSchema.parse(temporary.valueJson) };
     });

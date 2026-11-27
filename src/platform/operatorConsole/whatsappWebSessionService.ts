@@ -210,7 +210,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       return Promise.resolve({ status: 'busy', build: null, detail: 'The test viewer is in use.' });
     }
     const controller = new AbortController();
-    const bounded = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(210_000)]);
+    const bounded = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(groupName ? 9 * 60_000 : 210_000)]);
     const done = this.inspectTestViewport(sessionId, bounded, checkIdleProbes, groupName).finally(() => { this.compatibilityCheck = undefined; });
     this.compatibilityCheck = { sessionId, controller, done };
     return done;
@@ -239,13 +239,17 @@ export class OperatorConsoleWhatsAppWebSessionService {
     const close = () => { void browser.close().catch(() => undefined); };
     signal.addEventListener('abort', close, { once: true });
     let observed: string | null = null;
+    let identityMatches = false;
     try {
       signal.throwIfAborted();
       return await checkLinkedViewport({ browser, phone, signal, checkIdleProbes, groupName, matchesAccount: async page => {
         const wid = await this.readCurrentWhatsAppWebWid(page);
-        if (!wid || wid === observed) return false;
-        observed = wid;
-        return (await this.identityAddresses.findByWid(wid))?.id === account.identityId;
+        if (!wid) return false;
+        if (wid !== observed) {
+          identityMatches = (await this.identityAddresses.findByWid(wid))?.id === account.identityId;
+          observed = wid;
+        }
+        return identityMatches;
       } });
     } finally {
       signal.removeEventListener('abort', close);
