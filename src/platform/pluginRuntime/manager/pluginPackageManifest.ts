@@ -334,7 +334,7 @@ export const pluginPackageManifestSchema = z.object({
     if (problem) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [problem.field], message: problem.message });
   } else if (manifest.author !== undefined) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['author'],
-      message: `Declaring an author requires schemaVersion ${PLUGIN_PACKAGE_SCHEMA_VERSION}` });
+      message: 'Declaring an author requires schemaVersion 2 or later' });
   }
   if (manifest.schemaVersion === 3 && !manifest.memberSubscriptions) ctx.addIssue({ code: 'custom', path: ['memberSubscriptions'], message: 'Declare member subscriptions, using [] for none.' });
   try { validateMemberSubscriptions(manifest); } catch (error) { ctx.addIssue({ code: 'custom', path: ['memberSubscriptions'], message: String(error) }); }

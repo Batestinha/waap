@@ -1,3 +1,4 @@
+import { migrateMemberRules } from "./memberRulesMigration";
 import { workspaceDependency, managerId } from './workspacePluginCutover';
 import { assertCommunityAdminPredecessorNotInstallable } from './retiredCommunityAdminPlugins';
 import { configuredTextLocale } from '../../i18n/configuredTextContext';
@@ -392,6 +393,7 @@ export class PluginManager {
    * concurrently.
    */
   async prepareSourceBackedDatabases(): Promise<void> {
+    await migrateMemberRules(this.db, this.whatsAppAccountId, this.manifests);
     for (const source of this.runtimePluginSources.values()) {
       if ((source.plugin.manifest.databases ?? []).length === 0) {
         continue;
@@ -930,7 +932,7 @@ export class PluginManager {
     return summaries;
   }
 
-  private async scopeConfigurationChanged(manifest: PluginManifest, scopeId: string, enabled = true): Promise<void> {
+  async scopeConfigurationChanged(manifest: PluginManifest, scopeId: string, enabled = true): Promise<void> {
     const enqueue = this.options.enqueueScopeConfigurationChange;
     if (!enqueue) return;
     if (enabled && manifest.backgroundJobs?.includes('scope.configuration.changed')) await enqueue(manifest.pluginId, scopeId);
@@ -1007,7 +1009,7 @@ export class PluginManager {
         }
       }
     });
-    if (current?.enabled) await this.scopeConfigurationChanged(manifest, scopeId);
+    await this.scopeConfigurationChanged(manifest, scopeId, current?.enabled === true);
   }
 
   async configureIdentity(
@@ -1197,7 +1199,7 @@ export class PluginManager {
       },
       update: { configJson: nextConfig as Prisma.InputJsonObject }
     });
-    if (current?.enabled) await this.scopeConfigurationChanged(manifest, scopeId);
+    await this.scopeConfigurationChanged(manifest, scopeId, current?.enabled === true);
     await this.auditPluginConfigMutation({
       actorIdentityId,
       scopeId,
@@ -1250,7 +1252,7 @@ export class PluginManager {
       },
       update: { configJson: {} }
     });
-    if (current?.enabled) await this.scopeConfigurationChanged(manifest, scopeId);
+    await this.scopeConfigurationChanged(manifest, scopeId, current?.enabled === true);
     await this.auditPluginConfigMutation({
       actorIdentityId,
       scopeId,
@@ -1455,6 +1457,17 @@ export class PluginManager {
     const installation = await this.withPluginDataMigrationLock(
       prepared.packageManifest.pluginId,
       async (ledger) => {
+        const { pluginId, commands } = prepared.packageManifest;
+        if ((pluginId === 'official.community-admin' || pluginId === 'official.onboarding') && commands.includes('/rules')) {
+          await ledger.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('official.rules-command-owner', 0))`;
+          const peer = await ledger.pluginInstallation.findFirst({
+            where: { status: PluginInstallationStatus.INSTALLED, pluginId: pluginId === 'official.community-admin' ? 'official.onboarding' : 'official.community-admin' },
+            select: { packageManifestJson: true }
+          });
+          if (peer && pluginPackageManifestSchema.parse(peer.packageManifestJson).commands.includes('/rules')) {
+            throw new Error('Upgrade Onboarding to 0.3.0 or later before installing the Admin rules command.');
+          }
+        }
         const removing = await ledger.pluginInstallation.findFirst({
           where: {
             pluginId: prepared.packageManifest.pluginId,
@@ -2905,7 +2918,7 @@ export class PluginManager {
     ].join('\n');
   }
 
-  private getManifest(pluginId: string): PluginManifest | undefined {
+  getManifest(pluginId: string): PluginManifest | undefined {
     return this.manifests.find((manifest) => manifest.pluginId === pluginId);
   }
 

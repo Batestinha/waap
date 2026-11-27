@@ -3,6 +3,19 @@ import type { MessageCatalog } from './types';
 export const CORE_MESSAGE_NAMESPACE = 'core';
 
 export const CORE_EN_MESSAGES: MessageCatalog = {
+  'subscriptions.title': "Subscriptions",
+  'subscriptions.help': "See and manage subscriptions in this community or group.",
+  'subscriptions.internal': "Internal subscriptions",
+  'subscriptions.external': "External subscriptions",
+  'subscriptions.externalStatus': "Status unknown · managed externally",
+  'subscriptions.feedOn': "Feed issued",
+  'subscriptions.feedOff': "No feed issued",
+  'subscriptions.empty': "No subscriptions are available to you here.",
+  'subscriptions.unavailable': "Currently unavailable",
+  'subscriptions.pickScope': "Choose your community or group.",
+  'subscriptions.saved': "{name} — {state}",
+  'subscriptions.next': "Next page",
+  'subscriptions.previous': "Previous page",
   'router.unknownCommand': 'Unknown command. Try /help.',
   'router.notAuthorized': 'Not authorized.',
   'router.commandFailed': 'Command failed. Check the bot logs for details.',

@@ -21,6 +21,7 @@ type PluginManagerForServices = {
 };
 
 interface RegisteredPluginServiceMethod {
+  memberOffer?: NonNullable<PluginManifest['memberSubscriptions']>[number] | undefined;
   providerPluginId: string;
   serviceId: string;
   availability: 'enabled' | 'installed';
@@ -39,6 +40,7 @@ interface PluginServiceCallCancellation {
 
 export interface PluginServiceRegistryDeps {
   pluginManager: PluginManagerForServices;
+  setMemberBoolean?: ((pluginId: string, scopeId: string, identityId: string, setting: string, value: boolean) => Promise<void>) | undefined;
   identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentityById'>;
   audit: AuditLogger;
   logger: Logger;
@@ -66,6 +68,16 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
   constructor(private readonly deps: PluginServiceRegistryDeps) {}
 
   register(plugin: { manifest: PluginManifest }, registrations: PluginServiceRegistration[] | void): void {
+    for (const offer of plugin.manifest.memberSubscriptions ?? []) {
+      const labels = [offer.labelKey, ...(offer.kind === 'internal' ? offer.choices.map(choice => choice.labelKey) : [])];
+      if (labels.some(key => !plugin.manifest.defaultMessages[key]?.trim())) throw new Error('Missing subscription label in the provider catalog.');
+      if (offer.kind === 'internal' && offer.booleanSetting) {
+        const defaults = plugin.manifest.configSchema.parse({});
+        if (offer.booleanSetting === 'enabled' || typeof defaults[offer.booleanSetting] !== 'boolean') {
+          throw new Error('A member subscription writer must target a boolean preference.');
+        }
+      }
+    }
     this.pluginOwnedData.set(plugin.manifest.pluginId, plugin.manifest.ownedData ?? []);
     const declaredServices = plugin.manifest.services ?? [];
     const declaredById = new Map(declaredServices.map((service) => [service.serviceId, service]));
@@ -92,6 +104,10 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
       }
       this.serviceOwners.set(registration.serviceId, plugin.manifest.pluginId);
 
+      const memberOffer = plugin.manifest.memberSubscriptions?.find(offer => offer.serviceId === registration.serviceId);
+      if (memberOffer && declared.methods.some(d => !registration.methods.some(m => m.name === d.name))) {
+        throw new Error('Subscription provider is missing a declared handler.');
+      }
       const declaredMethods = new Map(declared.methods.map((method) => [method.name, method]));
       const registeredMethodNames = new Set<string>();
       for (const method of registration.methods) {
@@ -111,6 +127,7 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
           throw new Error(`Service method ${registration.serviceId}.${method.name} is already registered.`);
         }
         this.methods.set(key, {
+          memberOffer,
           providerPluginId: plugin.manifest.pluginId,
           serviceId: registration.serviceId,
           availability: declaredMethod.availability ?? 'enabled',
@@ -151,8 +168,17 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
     });
   }
 
-  async call<Output = unknown>(callerPluginId: string, input: PluginServiceCallInput): Promise<Output> {
+  call<Output = unknown>(callerPluginId: string, input: PluginServiceCallInput): Promise<Output> {
+    return this.invoke(callerPluginId, input, false);
+  }
+
+  callForMember(input: PluginServiceCallInput & { actorIdentityId: string }): Promise<unknown> {
+    return this.invoke('core.subscriptions', input, true);
+  }
+
+  private async invoke<Output>(callerPluginId: string, input: PluginServiceCallInput, member: boolean): Promise<Output> {
     const record = this.resolveCallRecord(input);
+    if (member !== Boolean(record.memberOffer)) throw new PluginServiceNotInvokedError('Subscription methods require a member invocation.');
     const label = `${input.serviceId}.${input.method}`;
     const cancellation = this.createCallCancellation(
       record.method.timeoutMs ?? this.deps.defaultTimeoutMs ?? 10000,
@@ -165,7 +191,7 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
         throw this.cancelledBeforeInvocation(cancellation.signal, label);
       }
       const preparation = settlePluginService(
-        this.prepareCall(callerPluginId, input, record)
+        this.prepareCall(callerPluginId, input, record, member)
       );
       const preparedFirst = await Promise.race([preparation, cancellation.cancelled]);
       if ('kind' in preparedFirst) {
@@ -232,7 +258,8 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
   private async prepareCall(
     callerPluginId: string,
     input: PluginServiceCallInput,
-    record: RegisteredPluginServiceMethod
+    record: RegisteredPluginServiceMethod,
+    member: boolean
   ): Promise<{
     context: PluginServiceCallContext;
     parsedInput: unknown;
@@ -248,7 +275,7 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
       const installedJobCaller = installedJobInvocation?.active === true
         && installedJobInvocation.pluginId === callerPluginId;
       if (
-        !installedJobCaller
+        !member && !installedJobCaller
         && !(await this.deps.pluginManager.isEnabled(callerPluginId, input.scopeId))
       ) {
         throw new Error(`Plugin service caller ${callerPluginId} is not enabled for scope ${input.scopeId}.`);
@@ -258,8 +285,14 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
         ? await this.deps.identityAddresses.resolveStableIdentityById(input.actorIdentityId)
         : undefined;
       await this.authorize(record, input);
+      const setting = record.memberOffer?.kind === 'internal' && record.method.name === 'set' ? record.memberOffer.booleanSetting : undefined;
+      const actorId = input.actorIdentityId;
+      if (member && (!actorId || !actorAddress)) throw new Error('A verified member is required.');
       const context: PluginServiceCallContext = {
         callerPluginId,
+        ...(member && setting && actorId && this.deps.setMemberBoolean ? {
+          setMemberBoolean: (value: boolean) => this.deps.setMemberBoolean!(record.providerPluginId, input.scopeId, actorId, setting, value)
+        } : {}),
         callerOwnedData: this.pluginOwnedData.get(callerPluginId) ?? [],
         providerPluginId: record.providerPluginId,
         serviceId: record.serviceId,

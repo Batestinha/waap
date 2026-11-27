@@ -288,6 +288,10 @@ Add `--check-translations` to also fail on missing, failed, or stale machine-tra
 docker compose run --rm operator-console npm run language-pack:check -- --locale pt-BR --out ./language-packs/pt-BR --check-translations
 ```
 
+Members can open `/subscriptions` in a managed group or in a private chat. The bot shows the enabled providers for the selected scope and sends choices privately. Community updates, archive delivery and sticker digests use their existing member preferences. Workspace Hub calendar feeds are managed on the authenticated calendar page.
+
+Group Administration Assistant publishes the scoped rulebook through `/rules` and applies the configured moderation checks. Onboarding reads the published text for welcomes and update drafts.
+
 ## Command Planes And Conversations
 
 Commands are classified by two independent concepts:

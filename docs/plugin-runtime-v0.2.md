@@ -46,6 +46,14 @@ Service-only plugins may omit commands, event subscriptions, hooks, jobs, and as
 
 The ephemeral store also exposes an atomic expiring set-if-absent operation for distributed provider request leases. Provider plugins should use it when calls may originate from both the account runtime and worker, then recheck their response cache after acquiring the lease.
 
+## Member subscriptions
+
+Schema 3 packages declare `memberSubscriptions` in the runtime manifest, the safe package manifest and WABS release metadata. Use `[]` for plugins with no offers. Existing schema 2 packages continue to load. The `@wabs/plugin-sdk/member-subscriptions` export supplies declaration validation, service metadata and handler registration.
+
+Each offer has a provider-local ID, a localized title, a provider-owned service ID and a scope (`current` or `community`). An internal offer declares localized choices and implements `read` and `set` using its existing member preference store. Repeating a choice must preserve scheduled work. Both methods receive the host-verified actor and scope and return `{ choice }` or `null` for an ineligible member. The host can bind a declared boolean identity setting to the caller when a setter runs.
+
+An external offer implements only `read`. It returns a credential-free HTTPS management page and a choice of `on`, `off` or `null` for unknown status. The authenticated provider owns changes. In the Calendar integration, the choice describes issuance of the Workspace Hub feed. Members open `/subscriptions` to discover eligible offers and make changes privately.
+
 ## Controlled Actions
 
 Plugins request side effects by returning controlled actions such as `message.sendText`, `message.sendDocument`, `message.sendMedia`, `message.sendSticker`, `message.delete`, participant add/remove/promote/demote, group locks, invite revoke, subject/description updates, membership approval/rejection, `plugin.enqueueJob`, and `audit.record`.

@@ -75,6 +75,7 @@ import {
 } from '../outbox/outboxDeliveryQueue';
 import { PluginManager } from '../pluginRuntime/manager/pluginManager';
 import { registerPluginCommands } from '../../adminBot/commands/pluginCommands';
+import { registerSubscriptions } from '../../adminBot/commands/subscriptions';
 import { registerChatArchiveCommands } from '../../adminBot/commands/chatArchiveCommands';
 import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../pluginRuntime/manager/pluginConfig';
 import { PluginRuntimeLoader } from '../pluginRuntime/manager/pluginRuntimeLoader';
@@ -3612,6 +3613,7 @@ export class OperatorConsoleOperationsService {
     );
     const archive = this.chatArchiveForRuntime(context);
     const access = this.chatArchiveAccessForRuntime(context);
+    registerSubscriptions(router);
     registerChatArchiveCommands(router, {
       archive,
       access,

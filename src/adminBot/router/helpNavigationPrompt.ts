@@ -25,6 +25,7 @@ const HELP_NAVIGATION_TIMEOUT_MS = 10 * 60_000;
 
 const helpNavigationSubjectSchema = z.object({
   version: z.literal(2),
+  namespace: z.enum(['help', 'subscriptions']).optional(),
   navigationId: z.string().optional(),
   turnId: z.string().optional(),
   runtimeBindingId: z.string().min(1),
@@ -40,6 +41,7 @@ const helpNavigationSubjectSchema = z.object({
 type HelpNavigationSubject = z.infer<typeof helpNavigationSubjectSchema>;
 
 export interface HelpNavigationPromptStartInput {
+  namespace?: 'help' | 'subscriptions';
   message: NormalizedMessage;
   actor: MessageActor;
   page: HelpNavigationPage;
@@ -135,6 +137,7 @@ export class HelpNavigationPrompt {
     }
     const subject = helpNavigationSubjectSchema.parse({
       version: 2,
+      namespace: input.namespace,
       navigationId: randomUUID(),
       turnId: turn,
       runtimeBindingId: this.runtimeBindingId,
@@ -294,8 +297,9 @@ export class HelpNavigationPrompt {
         this.clearLocalReconciliation(lock.flowPromptId);
         return true;
       }
-      const command = parseCommand(`/help ${query}`);
-      if (!command || command.namespace !== 'help') {
+      const namespace = subject.namespace ?? 'help';
+      const command = parseCommand(`/${namespace} ${query}`);
+      if (!command || command.namespace !== namespace) {
         await transport?.sendText(actorAddress.deliveryChatId, subject.commandFailedText);
         await this.flowEngine.acknowledgePromptLock(lock.flowPromptId);
         this.clearLocalReconciliation(lock.flowPromptId);

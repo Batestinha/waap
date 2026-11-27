@@ -18,6 +18,24 @@ const identityAddresses = new IdentityAddressTestDouble([{
 const resolveStableIdentityById = (identityId: string) => identityAddresses.resolveStableIdentityById(identityId);
 
 describe('HelpNavigationPrompt', () => {
+  it('resumes a private subscription choice after reloading the prompt handler', async () => {
+    const fixture = flowEngineStub();
+    const execute = vi.fn();
+    const first = new HelpNavigationPrompt(fixture.engine, vi.fn(), 'runtime-1', resolveStableIdentityById);
+    const choice = 'example.garden.news on';
+    await first.start({ ...menu(), namespace: 'subscriptions', privateManagedTargetId: 'garden',
+      page: { question: 'News', choices: [{ query: choice, label: 'On' }] } });
+    const prompt = fixture.promptChoice.mock.calls[0]![0];
+    new HelpNavigationPrompt(fixture.engine, execute, 'runtime-1', resolveStableIdentityById);
+    const lock: FlowPromptLock = { flowPromptId: 'help-prompt-1', purpose: HELP_NAVIGATION_PROMPT_PURPOSE,
+      subjectType: prompt.subjectType, subjectId: prompt.subjectId, voterIdentityId: 'identity:owner@c.us', voterWid: 'owner@c.us',
+      selectedOptions: [{ id: choice, label: 'On', number: 1 }], selectionRule: PollSelectionRule.SINGLE };
+    fixture.persistLock(lock);
+    await fixture.promptHandler?.(lock, new MockTransportAdapter());
+    expect(execute).toHaveBeenCalledWith(expect.objectContaining({ privateManagedTargetId: 'garden',
+      command: expect.objectContaining({ rawBody: '/subscriptions ' + choice }) }));
+  });
+
   it('persists scoped navigation and resumes the selected deterministic help query through a reloaded handler', async () => {
     const fixture = flowEngineStub();
     const firstExecute = vi.fn();

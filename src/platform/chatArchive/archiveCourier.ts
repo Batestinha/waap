@@ -7,6 +7,7 @@ const courierId = 'official.send-group-history';
 const manualSend = courierId + '.manualSend';
 
 export function archiveCourier(input: {
+  memberSubscriptions?: import('../pluginRuntime/runtime/memberSubscriptions').MemberSubscriptions;
   targets: Pick<PrivateManagedTargetResolver, 'list'>;
   plugins: Pick<PluginManager, 'resolveConfig' | 'isEnabled' | 'configureIdentity' | 'listEnabledScopes' | 'listManifests'>;
   actions: Pick<PluginExternalActionRegistry, 'execute' | 'handles'>;
@@ -40,6 +41,14 @@ export function archiveCourier(input: {
     canSend: async id => supportsPreferences() && await input.isBotAdmin(id),
     async preference(scopeId, identityId, value) {
       if (!(await memberScopes(identityId)).some(scope => scope.id === scopeId)) throw new Error('No active Courier membership in this scope.');
+      const offer = input.plugins.listManifests().find(m => m.pluginId === courierId)?.memberSubscriptions?.find(o => o.id === 'history');
+      if (offer && input.memberSubscriptions) {
+        const key = courierId + '.' + offer.id;
+        const state = value === undefined ? (await input.memberSubscriptions.list(identityId, scopeId)).find(o => o.key === key)?.state
+          : await input.memberSubscriptions.set(identityId, scopeId, key, value ? 'on' : 'off');
+        if (!state) throw new Error('Archive delivery preference is unavailable.');
+        return state.choice === 'on';
+      }
       const current = (await input.plugins.resolveConfig(courierId, scopeId, identityId)).config.automaticHistory !== false;
       if (value === undefined || value === current) return current;
       const result = await input.plugins.configureIdentity(courierId, scopeId, identityId, { automaticHistory: value }, identityId);

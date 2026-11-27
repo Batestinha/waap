@@ -1,0 +1,69 @@
+import { describe, expect, it, vi } from 'vitest';
+import { memberSubscriptionService, validateMemberSubscriptions, type MemberSubscription } from '../packages/plugin-sdk/src/member-subscriptions';
+import type { PluginManifest } from '../packages/plugin-sdk/src/manifest';
+import { MemberSubscriptions } from '../src/platform/pluginRuntime/runtime/memberSubscriptions';
+
+const pluginId = 'example.garden';
+const internal: MemberSubscription = { id: 'news', kind: 'internal', scope: 'current',
+  labelKey: pluginId + '.news', serviceId: pluginId + '.news.v1',
+  choices: ['off', 'weekly'].map(id => ({ id, labelKey: pluginId + '.' + id })) };
+const external: MemberSubscription = { id: 'feed', kind: 'external', scope: 'community',
+  labelKey: pluginId + '.feed', serviceId: pluginId + '.feed.v1' };
+function fixture() {
+  const offers = [internal, external];
+  const manifest = { pluginId, memberSubscriptions: offers, services: offers.map(memberSubscriptionService) } as PluginManifest;
+  const enabled = vi.fn(async () => true);
+  const members = vi.fn(async (_scope: string) => ['alice']);
+  let value = 'off';
+  const call = vi.fn(async (input: { actorIdentityId: string; scopeId: string; serviceId: string; method: string; input: unknown }) => {
+    if (input.serviceId === external.serviceId) return { choice: null, manageUrl: 'https://garden.example/account' };
+    if (input.method === 'set') value = (input.input as { choice: string }).choice;
+    return { choice: value };
+  });
+  const manager = new MemberSubscriptions({ plugins: { isEnabled: enabled, resolveConfig: async () => ({ config: {}, sources: [] }),
+    listEnabledPluginIds: async () => [pluginId], getManifest: id => id === pluginId ? manifest : undefined },
+    services: { callForMember: call }, targets: { list: async () => [] }, members,
+    memberScope: async () => ({ id: 'community', name: 'Garden' }) });
+  return { manager, members, enabled, call, manifest };
+}
+
+describe('member subscriptions', () => {
+  it('discovers third-party declarations, binds each to the member and its declared scope, and preserves external uncertainty', async () => {
+    const { manager, call } = fixture();
+    const rows = await manager.list('alice', 'beds');
+    expect(rows.map(row => [row.key, row.state?.choice])).toEqual([[pluginId + '.news', 'off'], [pluginId + '.feed', null]]);
+    expect(call.mock.calls.map(([input]) => [input.actorIdentityId, input.scopeId])).toEqual([['alice', 'beds'], ['alice', 'community']]);
+    expect(await manager.set('alice', 'beds', pluginId + '.news', 'weekly')).toEqual({ choice: 'weekly' });
+    expect(await manager.set('alice', 'beds', pluginId + '.news', 'weekly')).toEqual({ choice: 'weekly' });
+    expect(call.mock.calls.filter(([input]) => input.method === 'set')).toHaveLength(1);
+    expect(await manager.set('alice', 'beds', pluginId + '.feed', 'on')).toBeNull();
+  });
+
+  it('rechecks a disabled plugin, a departed actor and an owner-scope mismatch before mutation', async () => {
+    const { manager, enabled, members, call } = fixture();
+    enabled.mockResolvedValue(false);
+    expect(await manager.list('alice', 'beds')).toEqual([]);
+    enabled.mockResolvedValue(true);
+    members.mockImplementation(async id => id === 'community' ? [] : ['alice']);
+    expect((await manager.list('alice', 'beds')).map(row => row.key)).toEqual([pluginId + '.news']);
+    members.mockResolvedValue([]);
+    expect(await manager.set('alice', 'beds', pluginId + '.news', 'weekly')).toBeNull();
+    expect(call.mock.calls.some(([input]) => input.method === 'set')).toBe(false);
+  });
+
+  it('isolates a failed provider without reporting that the member opted out', async () => {
+    const { manager, call } = fixture();
+    call.mockRejectedValueOnce(new Error('timeout'));
+    const rows = await manager.list('alice', 'beds');
+    expect(rows[0]).toMatchObject({ unavailable: true, state: null });
+    expect(rows[1]?.state?.manageUrl).toBe('https://garden.example/account');
+  });
+
+  it('requires distinct, owned offers with matching method contracts', () => {
+    const { manifest } = fixture();
+    expect(() => validateMemberSubscriptions(manifest)).not.toThrow();
+    expect(() => validateMemberSubscriptions({ ...manifest, memberSubscriptions: [internal, internal] })).toThrow();
+    expect(() => validateMemberSubscriptions({ ...manifest, services: [] })).toThrow();
+    expect(() => validateMemberSubscriptions({ ...manifest, memberSubscriptions: [{ ...external, serviceId: 'other.feed' }] })).toThrow();
+  });
+});

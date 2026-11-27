@@ -9,6 +9,8 @@ import type { ChatOperation } from '../../../packages/plugin-sdk/src/operator-wh
 import { configuredRegistrationScopes } from '../../platform/integrations/topomareBrowserRegistration/scopes';
 import { pluginCancellationSummary } from './pluginCancellationResults';
 import type { PluginCancellationResult } from '../../../packages/plugin-sdk/src/cancellations';
+import { MemberSubscriptions } from '../../platform/pluginRuntime/runtime/memberSubscriptions';
+import { registerSubscriptions } from '../../adminBot/commands/subscriptions';
 import { archiveCourier, authorizeArrivalArchive } from '../../platform/chatArchive/archiveCourier';
 import { chatArchiveNavigationUrl, createChatArchiveGroupUrlResolver } from '../../platform/chatArchive/chatArchiveGroupUrl';
 import { ChatArchiveNoticeService } from '../../platform/chatArchive/chatArchiveNotice';
@@ -829,7 +831,11 @@ async function main(): Promise<void> {
     identityAddresses,
     audit: new PrismaAuditLogger(prisma),
     logger,
-    explainPermission: explainPluginPermission
+    explainPermission: explainPluginPermission,
+    async setMemberBoolean(pluginId, scopeId, identityId, setting, value) {
+      const result = await pluginManager.configureIdentity(pluginId, scopeId, identityId, { [setting]: value }, identityId);
+      if (result.kind !== 'updated') throw new Error('Member preference could not be saved.');
+    }
   });
   const loadedPluginIds = new Set(loadedPlugins.map((plugin) => plugin.manifest.pluginId));
   const pluginExternalActionRegistry = new PluginExternalActionRegistry({
@@ -3051,8 +3057,12 @@ async function main(): Promise<void> {
   registerScopeCommands(router, scopeManager);
   registerAuditCommands(router, auditService);
   registerOpsCommands(router, opsService, outbox);
+  const memberSubscriptions = new MemberSubscriptions({ plugins: pluginManager, services: pluginServiceRegistry,
+    targets: privateManagedTargetResolver, members: freshScopeMembers,
+    memberScope: (scopeId, id) => pluginScopeResolver.memberScopeFor(scopeId, s => pluginManager.isEnabled(id, s)) });
+  registerSubscriptions(router, memberSubscriptions, input => helpNavigationPrompt.start(input));
   registerChatArchiveCommands(router, {
-    options: archiveCourier({ targets: privateManagedTargetResolver, plugins: pluginManager, actions: pluginExternalActionRegistry,
+    options: archiveCourier({ memberSubscriptions, targets: privateManagedTargetResolver, plugins: pluginManager, actions: pluginExternalActionRegistry,
       memberScope: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => pluginManager.isEnabled('official.send-group-history', id)),
       isBotAdmin: identityId => identityAccess.hasPlaneForIdentity({ identityId, plane: 'bot_admin' }),
       webChats: async (id, choices) => {
@@ -3323,8 +3333,9 @@ async function main(): Promise<void> {
                 return;
               }
               const isHelpRequest = normalizedBody === '/help' || normalizedBody.startsWith('/help ');
+              const isSubscriptionsRequest = normalizedBody === '/subscriptions' || normalizedBody.startsWith('/subscriptions ');
               const isOwnerOnboardingRequest = normalizedBody === '/om new-owner' || normalizedBody.startsWith('/om new-owner ');
-              if (classification.type === 'bot_contact' && !isHelpRequest && !isOwnerOnboardingRequest && !suspendedCommand) {
+              if (classification.type === 'bot_contact' && !isHelpRequest && !isSubscriptionsRequest && !isOwnerOnboardingRequest && !suspendedCommand) {
                 return;
               }
             }

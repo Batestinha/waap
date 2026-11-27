@@ -412,6 +412,12 @@ describe('plugin package manifest', () => {
     }
   });
 
+  it('requires an explicit offer list for schema 3 and accepts historical schema 2 metadata', () => {
+    expect(() => pluginPackageManifestSchema.parse(declaredManifest({ schemaVersion: 3 }))).toThrow('Declare member subscriptions');
+    expect(pluginPackageManifestSchema.parse(declaredManifest({ schemaVersion: 3, memberSubscriptions: [] })).memberSubscriptions).toEqual([]);
+    expect(pluginPackageManifestSchema.parse(declaredManifest({ schemaVersion: 2 })).memberSubscriptions).toBeUndefined();
+  });
+
   it('keeps schemaVersion 1 packages readable but never installable', () => {
     const legacy = pluginPackageManifestSchema.parse(packageManifest());
     expect(legacy.author).toBeUndefined();

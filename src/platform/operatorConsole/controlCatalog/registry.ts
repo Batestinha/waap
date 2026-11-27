@@ -21,7 +21,7 @@ import { messageCatalogControl } from './messageCatalogControls';
 import { configuredTextTranslationProvider, translateChangedConfiguredText, translateConfiguredText } from '../../i18n/configuredTextTranslation';
 import type { TranslationProvider } from '../../i18n/languagePackTranslation';
 import { BUNDLED_OFFICIAL_PLUGINS, BUNDLED_OFFICIAL_PLUGIN_CONTROLS } from '../../../plugins/official';
-import { getPluginManifest } from '../../pluginRuntime/registry';
+import { getPluginManifest, PLUGIN_MANIFESTS } from '../../pluginRuntime/registry';
 import type { PluginManifest } from '../../pluginRuntime/manifest';
 import { PluginManager } from '../../pluginRuntime/manager/pluginManager';
 import { pluginManagerOptionsFromConfig } from '../../pluginRuntime/manager/pluginConfig';
@@ -824,15 +824,8 @@ export class ControlCatalogService {
     }
     if (isTopLevelPluginEnablementControl(descriptor)) {
       const enabled = value === undefined ? false : z.boolean().parse(value);
-      await new PluginManager(
-        this.db,
-        [manifest],
-        undefined,
-        {
-          ...pluginManagerOptionsFromConfig(this.appConfigForRuntime(runtime)),
-          runtimeBindingId: runtime.runtimeBindingId
-        }
-      ).setEnabled(descriptor.storage.pluginId, scopeId, enabled);
+      const manager = await this.scopeConfigurationManager(runtime, manifest);
+      await manager.setEnabled(descriptor.storage.pluginId, scopeId, enabled);
       if (enabled && manifest.configuration?.changedActionId) {
         this.schedulePluginConfigurationAction(runtime, manifest.pluginId);
       }
@@ -935,24 +928,32 @@ export class ControlCatalogService {
     // The settings page writes config directly. Plugins such as the group
     // administration assistant apply that config from scope.configuration.changed,
     // which PluginManager.configure queues and this path otherwise skipped.
-    if (existing?.enabled === true) {
-      await this.enqueueDeclaredScopeConfigurationChange(runtime, manifest, scopeId);
-    }
+    const manager = await this.scopeConfigurationManager(runtime, manifest);
+    await manager.scopeConfigurationChanged(manifest, scopeId, existing?.enabled === true);
     if (manifest.configuration?.changedActionId) {
       this.schedulePluginConfigurationAction(runtime, manifest.pluginId);
     }
   }
 
-  private async enqueueDeclaredScopeConfigurationChange(
-    runtime: RuntimeControlContext,
-    manifest: PluginManifest,
-    scopeId: string
-  ): Promise<void> {
-    if (!manifest.backgroundJobs?.includes('scope.configuration.changed')) {
-      return;
+  private async scopeConfigurationManager(runtime: RuntimeControlContext, manifest: PluginManifest) {
+    const observers = new Map(PLUGIN_MANIFESTS.map(item => [item.pluginId, item]));
+    if (this.hasInstallationModel()) {
+      const installed = await this.db.pluginInstallation.findMany({
+        where: { status: PluginInstallationStatus.INSTALLED }, select: { pluginId: true, packageManifestJson: true }
+      });
+      for (const item of installed) {
+        const metadata = pluginPackageManifestSchema.safeParse(item.packageManifestJson);
+        if (metadata.success && metadata.data.backgroundJobs?.includes('scope.help.changed') && item.pluginId !== manifest.pluginId) {
+          const observer = await this.pluginManifest(item.pluginId);
+          if (observer) observers.set(item.pluginId, observer);
+        }
+      }
     }
-    await pluginManagerOptionsFromConfig(this.appConfigForRuntime(runtime))
-      .enqueueScopeConfigurationChange?.(manifest.pluginId, scopeId, 'scope.configuration.changed');
+    observers.set(manifest.pluginId, manifest);
+    return new PluginManager(this.db, [...observers.values()], undefined, {
+      ...pluginManagerOptionsFromConfig(this.appConfigForRuntime(runtime)), runtimeBindingId: runtime.runtimeBindingId,
+      whatsAppAccountId: runtime.whatsAppAccountId
+    });
   }
 
   private schedulePluginConfigurationAction(runtime: RuntimeControlContext, pluginId: string): void {
