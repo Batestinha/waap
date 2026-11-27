@@ -1,6 +1,8 @@
 import copy
 import json
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -105,3 +107,27 @@ class RuntimeReleases(unittest.TestCase):
             qualify_monitor(report, report, True)
         fixture["languages"] += ["pt_PT", "es_ES", "ar_AR"]
         qualify_monitor(report, report, True)
+
+    def test_production_bundle_accepts_only_the_monitor_fixtures(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            for directory in ("scripts", "tests/wa", "src/plugins/official/nl-assistant",
+                              "dist/src/plugins/official/nl-assistant", "language-packs/pt-PT"):
+                (work / directory).mkdir(parents=True)
+            checker = "scripts/check-plugin-bundle.mjs"
+            shutil.copyfile(ROOT / checker, work / checker)
+            (work / "package.json").write_text('{"dependencies":{}}')
+            pack = work / "language-packs/pt-PT"
+            (pack / "language-pack.json").write_text('{"namespaces":["core","official.nl-assistant"]}')
+            (pack / "official.nl-assistant.json").write_text("{}")
+            (work / ".dockerignore").write_text("tests\n!tests/wa/**\n")
+            fixture = work / "tests/wa/journey.ts"
+            fixture.touch()
+            result = lambda: subprocess.run(["node", checker, "--image"], cwd=work, capture_output=True, text=True)
+            self.assertEqual(result().returncode, 0)
+            extra = work / "tests/development.ts"
+            extra.touch()
+            self.assertIn("Undeclared test input", result().stderr)
+            extra.unlink()
+            fixture.unlink()
+            self.assertIn("Missing production compatibility fixture", result().stderr)

@@ -335,7 +335,8 @@ def qualification(source, base, name, proofs=()):
             pending = command(["git", "diff", "--name-only", installed, base], cwd=source).splitlines()
             test_files = {"ops/dependencies/baileys-regression.test.mjs", "ops/dependencies/whatsapp-web-regression.test.mjs"}
             if name == "runtime-dependencies":
-                test_files.update({"ops/dependencies/runtime-verify.cjs", "scripts/update-dependencies.mjs"})
+                test_files.update({"ops/dependencies/runtime-verify.cjs", "scripts/update-dependencies.mjs",
+                                   "scripts/check-plugin-bundle.mjs"})
             if any(not (p.startswith(("ops/transport-updates/", ".github/", "docs/")) or
                         p.endswith(".md") or p in test_files) for p in pending):
                 raise ValueError("source and live release differ outside transport maintenance; requalify on a common base")

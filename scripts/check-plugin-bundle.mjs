@@ -23,8 +23,21 @@ if (process.argv.includes('--compiled') || process.argv.includes('--image')) {
   assert.equal(existsSync(path.join(root, 'node_modules/geo-tz')), false);
 }
 if (process.argv.includes('--image')) {
-  for (const relative of ['.cache', 'tests', 'ops/historical']) {
+  for (const relative of ['.cache', 'ops/historical']) {
     assert.equal(existsSync(path.join(root, relative)), false, `Development inputs were copied into the image: ${relative}`);
+  }
+  const patterns = readFileSync(path.join(root, '.dockerignore'), 'utf8').split(/\r?\n/)
+    .filter(line => line.startsWith('!tests/')).map(line => line.slice(1));
+  assert.ok(patterns.length > 0, 'The production compatibility fixtures must be declared in .dockerignore');
+  const files = readdirSync(path.join(root, 'tests'), { recursive: true, withFileTypes: true })
+    .filter(entry => !entry.isDirectory()).map(entry => {
+      const relative = path.relative(root, path.join(entry.parentPath, entry.name));
+      assert.ok(entry.isFile() && patterns.some(pattern => path.matchesGlob(relative, pattern)),
+        `Undeclared test input in the production image: ${relative}`);
+      return relative;
+    });
+  for (const pattern of patterns) {
+    assert.ok(files.some(file => path.matchesGlob(file, pattern)), `Missing production compatibility fixture: ${pattern}`);
   }
 }
 console.log('Verified the NL Assistant bundle and external plugin boundaries.');
