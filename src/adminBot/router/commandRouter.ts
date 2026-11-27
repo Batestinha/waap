@@ -6,7 +6,7 @@ import { withScopeClockContext } from '../../platform/governance/scopes/scopeClo
 import type { ParsedCommand } from './commandParser';
 import type { NormalizedMessage, TransportAdapter } from '../../platform/transport/transportTypes';
 import { logger } from '../../platform/logging/logger';
-import { CommandGuard } from './commandGuard';
+import { CommandGuard, type GuardDecision } from './commandGuard';
 import {
   resolveCommandMetadata,
   SYSTEM_SAME_CHAT,
@@ -234,7 +234,7 @@ export class CommandRouter {
     };
   }
 
-  async preflight(context: CommandRouteInput, delegated: DelegatedCommand, options?: { includePreview?: boolean }): Promise<CommandPreflight> {
+  async preflight(context: CommandRouteInput, delegated: DelegatedCommand, options?: { includePreview?: boolean | undefined }): Promise<CommandPreflight> {
     const resolved = await this.resolve(context);
     if (!resolved.registration) return { status: 'unhandled' };
     const { registration, actorContext, decision, commandInput } = resolved;

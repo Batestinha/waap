@@ -2359,7 +2359,7 @@ describe('official.nl-assistant', () => {
     expect(executeCommand).not.toHaveBeenCalled();
   });
 
-  it('blocks assistant self-escalation commands even when execution is enabled', async () => {
+  it('requires a confirmed task for assistant settings changes even when execution is enabled', async () => {
     const executeCommand = vi.fn();
     const harness = assistantHarness({
       config: { enabled: true, allowCommandExecution: true, requireConfirmation: false },
@@ -2376,8 +2376,7 @@ describe('official.nl-assistant', () => {
 
     const result = await harness.ask('enable yourself');
 
-    expect(result.text).toContain('Command execution blocked');
-    expect(result.text).toContain('assistant self-configuration');
+    expect(result.text).toContain('Confirmed task execution is unavailable');
     expect(executeCommand).not.toHaveBeenCalled();
   });
 

@@ -753,6 +753,7 @@ export interface OperatorConsoleCommandSummary {
   newcomerGuideEligible: boolean;
   operatorConsoleStatus: OperatorConsoleCommandSurfaceStatus;
   operatorConsoleActionIds: string[];
+  inputSchema?: Record<string, unknown> | undefined;
 }
 
 export type OperatorConsoleCommandSurfaceStatus =
