@@ -95,8 +95,7 @@ export function registerAssistantCommands(
         context: toolContext.context, config: toolContext.assistantConfig, toolContext, registry,
         tools: registry.list().map((tool) => tool.descriptor),
         model,
-        executeTool: (call) => execute(call), executeApproved: (call, activeContext) => measureAssistantStage('plugin', { workflowId: run.id, operation: call.name },
-          () => execute(call, activeContext, true)),
+        executeTool: (call) => execute(call), executeApproved: (call, activeContext) => execute(call, activeContext, true),
         deliverOutcome: async (text, idempotencyKey) => {
           const sent = await measureAssistantStage('delivery', { workflowId: run.id }, () =>
             sender.sendText(pending.chatId, text, { idempotencyKey, quotedMessageId: pending.message.id }));

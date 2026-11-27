@@ -13,6 +13,7 @@ export function selectPrivateAssistantManagedTarget<T extends PrivateManagedTarg
   targets: T[];
   text: string;
   preferPlatformDefault: boolean;
+  continuationScopeId?: string | undefined;
 }): PrivateAssistantManagedTargetSelection<T> {
   const explicit = selectPrivateManagedTargetPrefix(input.targets, input.text);
   if (explicit.kind === 'selected') {
@@ -28,6 +29,10 @@ export function selectPrivateAssistantManagedTarget<T extends PrivateManagedTarg
       kind: 'ambiguous',
       targets: input.targets.filter((target) => selectedIds.has(target.id))
     };
+  }
+  const continuation = input.targets.find((target) => target.scopeId === input.continuationScopeId);
+  if (continuation) {
+    return { kind: 'selected', target: continuation, question: input.text };
   }
   if (input.preferPlatformDefault) {
     return { kind: 'platform-default' };

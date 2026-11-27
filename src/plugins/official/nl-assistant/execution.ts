@@ -319,7 +319,7 @@ async function executeApprovedTool(
     const commandOutcome = parsedOutput.success && call.name === 'command.execute'
       ? (parsedOutput.data as { outcome?: unknown }).outcome : undefined;
     const status = !parsedOutput.success || commandOutcome === 'failed' || commandOutcome === 'unhandled'
-      ? 'error' as const : commandOutcome === 'denied' ? 'denied' as const : 'ok' as const;
+      ? 'error' as const : commandOutcome === 'denied' || commandOutcome === 'blocked' ? 'denied' as const : 'ok' as const;
     return {
       result: {
         id: call.id,

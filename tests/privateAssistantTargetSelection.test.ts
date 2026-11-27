@@ -24,6 +24,19 @@ describe('private assistant target selection', () => {
       preferPlatformDefault: true
     })).toEqual({ kind: 'platform-default' });
   });
+
+  it('keeps a plain reply in the authorized scope of the active clarification', () => {
+    const targets = [target('family', 'Family Dinner'), target('team', 'Project Team')];
+    expect(selectPrivateAssistantManagedTarget({
+      targets, text: 'ligação e html', preferPlatformDefault: true, continuationScopeId: 'scope-team'
+    })).toMatchObject({ kind: 'selected', target: targets[1], question: 'ligação e html' });
+    expect(selectPrivateAssistantManagedTarget({
+      targets, text: 'Family Dinner: summarize this week', preferPlatformDefault: true, continuationScopeId: 'scope-team'
+    })).toMatchObject({ kind: 'selected', target: targets[0], question: 'summarize this week' });
+    expect(selectPrivateAssistantManagedTarget({
+      targets, text: 'ligação e html', preferPlatformDefault: false, continuationScopeId: 'scope-inaccessible'
+    })).toEqual({ kind: 'ambiguous', targets });
+  });
 });
 
 function target(id: string, displayName: string): PrivateManagedTarget {
