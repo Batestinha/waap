@@ -6,7 +6,7 @@ import type { CommandRouter } from '../../adminBot/router/commandRouter';
 import type { MessageActor } from '../identity/messageActor';
 import type { AppConfig } from '../config/runtimeConfig';
 import type { TranslateFn } from '../i18n';
-import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '../pluginRuntime/runtime/pluginCommandExecution';
+import type { PluginCommandExecutionInput, PluginCommandExecutionResult, PluginCommandPreflight } from '../pluginRuntime/runtime/pluginCommandExecution';
 import type { PluginEphemeralStore } from '../pluginRuntime/runtime/pluginEphemeralStore';
 import type { PluginMediaStore } from '../pluginRuntime/runtime/pluginMediaStore';
 import type { PluginPermissionExplanation, PluginRuntimeCatalog } from '../pluginRuntime/runtime/pluginRuntimeContext';
@@ -37,8 +37,10 @@ export interface AssistantToolContext {
   mediaStore?: PluginMediaStore | undefined;
   flowEngine?: FlowEngine | undefined;
   workflowOperationId?: string | undefined;
+  approvedCommandBinding?: string | undefined;
   ephemeralStore: PluginEphemeralStore;
   executeCommand?: ((input: PluginCommandExecutionInput) => Promise<PluginCommandExecutionResult>) | undefined;
+  preflightCommand?: PluginCommandPreflight | undefined;
   explainPermission?: ((input: {
     actorIdentityId: string;
     action: string;

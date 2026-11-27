@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { TemplateMessageMentions } from '../../../packages/plugin-sdk/src/templates';
 import { canNavigateBack, resolveFlowStepInput, resolveFlowStepInputForEngine, resolveFlowMenuStep, isSymbolOnlyFlowInput, resolveChoiceControlInput, recordStepAndAdvance, preserveInitialPromptDelivery, nextStepIdFor, flowValueKey, continueToStep, flowStepForState, isFlowCancelCommand, isFlowBackCommand } from '../../../packages/plugin-sdk/src/flow-input';
+import type { FlowChoiceHelp } from './flowChoiceHelp';
 export { resolveFlowStepInput } from '../../../packages/plugin-sdk/src/flow-input';
 import { FLOW_NAVIGATION_OPTION_IDS, flowNavigationInput, flowNavigationHelp, flowSavedAnswer, initializeFlowNavigationData } from '../../../packages/plugin-sdk/src/flow-input';
 import type { FlowPromptLockHandler, FlowPromptLockHandlerOptions, FlowSessionSnapshot, FlowDefinitionResolverRegistration, FlowStartResult, FlowStartOrigin, FlowStartOptions, FlowStartInput, FlowPrivateContinuationStartInput, FlowIdentityStartInput, FlowIdentityStartInspection } from '../../../packages/plugin-sdk/src/flow-engine';
@@ -1037,10 +1038,15 @@ export class FlowEngine {
     return this.prompts.observeVote(vote, transport, source);
   }
 
+  enableChoiceHelp(help: FlowChoiceHelp): void {
+    this.prompts.choiceHelp = help;
+  }
+
   observeQuotedReply(input: {
     quotedMessageId: string;
     voterWid: string;
     body: string;
+    incoming?: NormalizedMessage | undefined;
     fromMe?: boolean | undefined;
     transport?: TransportAdapter | undefined;
     t?: TranslateFn | undefined;
@@ -1053,6 +1059,7 @@ export class FlowEngine {
     chatId: string;
     voterWid: string;
     body: string;
+    incoming?: NormalizedMessage | undefined;
     fromMe?: boolean | undefined;
     transport?: TransportAdapter | undefined;
     t?: TranslateFn | undefined;
@@ -2095,6 +2102,7 @@ export class FlowEngine {
         chatId: message.chatId,
         voterWid: message.senderWid,
         body: input,
+        incoming: message,
         ...(navigation ? { navigationSessionId: session.id } : {}),
         fromMe: message.fromMe,
         transport: this.transport,

@@ -6,7 +6,7 @@ import { withScopeClockContext } from '../../platform/governance/scopes/scopeClo
 import type { ParsedCommand } from './commandParser';
 import type { NormalizedMessage, TransportAdapter } from '../../platform/transport/transportTypes';
 import { logger } from '../../platform/logging/logger';
-import { CommandGuard } from './commandGuard';
+import { CommandGuard, type GuardDecision } from './commandGuard';
 import {
   resolveCommandMetadata,
   SYSTEM_SAME_CHAT,
@@ -20,6 +20,10 @@ import { I18nService } from '../../platform/i18n';
 import { isAssistantCancellation, throwIfAborted } from '../../platform/nlAssistant/cancellation';
 import { isReservedCoreCommandNamespace } from '../../platform/commands/reservedCommands';
 import { commandRouteCandidates } from './commandRoute';
+import { workflowDigest } from '../../platform/workflows/contracts';
+import { delegatedCommandExecution, isDelegatedCommandRunning } from './commandDelegation';
+import type { CommandInput } from './commandMetadata';
+import { requireStableIdentityAddress } from '../../platform/identity/messageActor';
 
 function attachMessageSlot(
   response: CommandResponse | undefined,
@@ -50,6 +54,16 @@ export interface AcceptedCommand {
   command: ParsedCommand;
   kind: 'command' | 'target-selection';
 }
+
+export interface DelegatedCommand {
+  sourceMessageId: string;
+  approvedBinding?: string | undefined;
+}
+
+export type CommandPreflight =
+  | { status: 'allowed'; binding: string; requiresConfirmation: boolean; groupWid?: string | undefined; preview?: Record<string, unknown> | undefined }
+  | { status: 'denied' | 'unhandled'; reason?: string | undefined }
+  | { status: 'needs_input'; reason?: string | undefined; selection?: RoutedCommandResult['privateManagedTargetSelection'] };
 
 export class CommandRouter {
   private readonly handlers = new Map<string, CommandRegistration>();
@@ -180,7 +194,7 @@ export class CommandRouter {
     return resolveMessageActor(message, this.identityAddresses, transport);
   }
 
-  async route(context: CommandRouteInput): Promise<RoutedCommandResult> {
+  private async resolve(context: CommandRouteInput) {
     const actor = context.actor ?? await this.resolveActor(context.message, context.transport);
     throwIfAborted(context.signal);
     const resolvedLocale = await this.i18n.resolveLocale({
@@ -193,16 +207,10 @@ export class CommandRouter {
       .map((route) => this.handlers.get(commandKey(route.namespace, route.subcommand)))
       .find((candidate): candidate is CommandRegistration => Boolean(candidate));
 
-    if (!registration) {
-      return {
-        metadata: resolveCommandMetadata(SYSTEM_SAME_CHAT),
-        handled: false,
-        response: attachMessageSlot({ kind: 'text', text: t('core.router.unknownCommand'), messageSlot: { key: 'core.router.unknownCommand' } }, { key: 'core.router.unknownCommand' }, context.scopeId)
-      };
-    }
+    if (!registration) return { registration, t };
 
     const routeCommand = commandForRegistration(context.command, registration.subcommand);
-    const baseActorContext = {
+    const actorContext = {
       ...context,
       command: routeCommand,
       locale: resolvedLocale.locale,
@@ -212,10 +220,64 @@ export class CommandRouter {
       targets: {},
       remainingArgs: routeCommand.args
     };
-
     throwIfAborted(context.signal);
-    const decision = await this.guard.authorize(baseActorContext, registration.metadata);
-    const effectiveScopeId = context.scopeId ?? decision.scopeId;
+    const decision = await this.guard.authorize(actorContext, registration.metadata, { consumeRateLimit: false });
+    const commandInput: CommandInput = {
+      args: decision.remainingArgs ?? routeCommand.args,
+      rawArgs: routeCommand.rawArgs,
+      targets: decision.targets ?? {}
+    };
+    const inputError = decision.allowed ? registration.metadata.input?.validate?.(commandInput) : undefined;
+    return {
+      registration, actorContext, resolvedLocale, commandInput,
+      decision: inputError ? { ...decision, allowed: false, missingInput: true, reason: inputError } : decision
+    };
+  }
+
+  async preflight(context: CommandRouteInput, delegated: DelegatedCommand, options?: { includePreview?: boolean | undefined }): Promise<CommandPreflight> {
+    const resolved = await this.resolve(context);
+    if (!resolved.registration) return { status: 'unhandled' };
+    const { registration, actorContext, decision, commandInput } = resolved;
+    if (registration.metadata.startsAssistantRun || isDelegatedCommandRunning()) return { status: 'denied' };
+    if (decision.privateManagedTargetSelection || decision.missingInput) {
+      return { status: 'needs_input', reason: decision.reason, selection: decision.privateManagedTargetSelection };
+    }
+    if (!decision.allowed) return { status: 'denied', reason: decision.silent ? undefined : decision.reason };
+    return {
+      status: 'allowed',
+      binding: delegatedCommandBinding(registration, actorContext, decision, delegated),
+      requiresConfirmation: commandRequiresConfirmation(registration.metadata),
+      groupWid: decision.groupWid,
+      preview: options?.includePreview === false ? undefined : registration.metadata.input?.preview?.(commandInput)
+    };
+  }
+
+  async route(context: CommandRouteInput, delegated?: DelegatedCommand): Promise<RoutedCommandResult> {
+    const resolved = await this.resolve(context);
+    if (!resolved.registration) {
+      const { t } = resolved;
+      return {
+        metadata: resolveCommandMetadata(SYSTEM_SAME_CHAT),
+        outcome: 'unhandled',
+        handled: false,
+        response: attachMessageSlot({ kind: 'text', text: t('core.router.unknownCommand'), messageSlot: { key: 'core.router.unknownCommand' } }, { key: 'core.router.unknownCommand' }, context.scopeId)
+      };
+    }
+
+    const { registration, actorContext: baseActorContext, resolvedLocale } = resolved;
+    const { actor, command: routeCommand } = baseActorContext;
+    let { decision } = resolved;
+    if (delegated && (isDelegatedCommandRunning() || registration.metadata.startsAssistantRun)) {
+      decision = { allowed: false, reasonKey: 'core.router.notAuthorized' };
+    } else if (delegated && decision.allowed
+        && (delegated.approvedBinding || commandRequiresConfirmation(registration.metadata))
+        && delegated.approvedBinding !== delegatedCommandBinding(registration, baseActorContext, decision, delegated)) {
+      decision = { ...decision, allowed: false, reasonKey: 'core.router.notAuthorized' };
+    }
+    if (decision.allowed && registration.metadata.dangerous && !registration.metadata.rateLimitExempt) {
+      decision = await this.guard.enforceRateLimit(baseActorContext, registration.metadata, decision);
+    }
+    const effectiveScopeId = decision.scopeId ?? context.scopeId;
     const scopedLocale = effectiveScopeId
       ? await this.i18n.resolveLocale({
           message: context.message,
@@ -237,7 +299,7 @@ export class CommandRouter {
           kind: decision.privateManagedTargetSelection ? 'target-selection' : 'command'
         });
         if (accepted === false) {
-          return { metadata: registration.metadata, handled: true, response: { kind: 'none' } };
+          return { metadata: registration.metadata, outcome: 'denied', handled: true, response: { kind: 'none' } };
         }
       }
     }
@@ -245,6 +307,7 @@ export class CommandRouter {
       await this.auditCommand(registration, actorContext, effectiveScopeId, decision.groupId, 'deferred', 'private_managed_target_selection');
       return {
         metadata: registration.metadata,
+        outcome: 'needs_input',
         handled: true,
         ...(effectiveScopeId ? { scopeId: effectiveScopeId } : {}),
         ...(decision.targets ? { targets: decision.targets } : {}),
@@ -262,6 +325,7 @@ export class CommandRouter {
       await this.auditCommand(registration, actorContext, effectiveScopeId, decision.groupId, 'denied', denialText);
       return {
         metadata: registration.metadata,
+        outcome: decision.missingInput ? 'needs_input' : 'denied',
         handled: true,
         ...(effectiveScopeId ? { scopeId: effectiveScopeId } : {}),
         ...(decision.groupId ? { groupId: decision.groupId } : {}),
@@ -276,7 +340,7 @@ export class CommandRouter {
     throwIfAborted(context.signal);
     let result: CommandResult;
     try {
-      result = await withConfiguredTextLocale(effectiveScopeId, actorContext.locale, this.i18n.localeFallbackChain(scopedLocale.locale, scopedLocale.languagePackScopes), () => withScopeClockContext({ scopeId: effectiveScopeId, groupWid: decision.groupWid }, () => registration.handler({
+      const run = () => withConfiguredTextLocale(effectiveScopeId, actorContext.locale, this.i18n.localeFallbackChain(scopedLocale.locale, scopedLocale.languagePackScopes), () => withScopeClockContext({ scopeId: effectiveScopeId, groupWid: decision.groupWid }, () => registration.handler({
         ...actorContext,
         ...(effectiveScopeId ? { scopeId: effectiveScopeId } : {}),
         ...(decision.groupId ? { groupId: decision.groupId } : {}),
@@ -285,6 +349,7 @@ export class CommandRouter {
         targets: decision.targets ?? {},
         remainingArgs: decision.remainingArgs ?? context.command.args
       })));
+      result = await (delegated ? delegatedCommandExecution.run(true, run) : run());
     } catch (error) {
       if (isAssistantCancellation(error)) {
         throw error;
@@ -304,6 +369,7 @@ export class CommandRouter {
       );
       return {
         metadata: registration.metadata,
+        outcome: 'failed',
         handled: true,
         ...(effectiveScopeId ? { scopeId: effectiveScopeId } : {}),
         ...(decision.groupId ? { groupId: decision.groupId } : {}),
@@ -314,10 +380,13 @@ export class CommandRouter {
         response: attachMessageSlot({ kind: 'text', text: scopedT('core.router.commandFailed'), messageSlot: { key: 'core.router.commandFailed' } }, { key: 'core.router.commandFailed' }, effectiveScopeId)
       };
     }
-    await this.auditCommand(registration, actorContext, effectiveScopeId, decision.groupId, 'allowed');
+    const outcome = result.outcome ?? (result.privateManagedTargetSelection ? 'needs_input' : result.handled ? 'executed' : 'unhandled');
+    await this.auditCommand(registration, actorContext, effectiveScopeId, decision.groupId,
+      outcome === 'failed' || outcome === 'denied' ? outcome : outcome === 'needs_input' ? 'deferred' : 'allowed');
     return {
       ...result,
       metadata: registration.metadata,
+      outcome,
       ...(effectiveScopeId ? { scopeId: effectiveScopeId } : {}),
       ...(decision.groupId ? { groupId: decision.groupId } : {}),
       ...(decision.groupWid ? { groupWid: decision.groupWid } : {}),
@@ -346,7 +415,7 @@ export class CommandRouter {
     try {
       const actor = this.resolveAuditActor ? await this.findAuditActor(context.message.senderWid) : null;
       await this.audit.record({
-        actorIdentityId: actor?.id,
+        actorIdentityId: context.actor.identityAddress?.identityId ?? actor?.id,
         scopeId,
         groupId,
         action: registration.metadata.auditAction,
@@ -374,6 +443,32 @@ export class CommandRouter {
       return null;
     }
   }
+}
+
+export function commandRequiresConfirmation(metadata: ResolvedCommandMetadata): boolean {
+  return metadata.mutation !== 'none' || Boolean(metadata.dangerous);
+}
+
+function delegatedCommandBinding(
+  registration: CommandRegistration,
+  context: CommandContext & { actor: MessageActor },
+  decision: GuardDecision,
+  delegated: DelegatedCommand
+): string {
+  return workflowDigest({
+    route: [registration.namespace, registration.subcommand, registration.metadata.pluginId ?? null, registration.dynamicAliasOwner ?? null],
+    command: context.command.rawBody,
+    arguments: decision.remainingArgs ?? context.command.args,
+    mentions: context.command.mentions,
+    actor: requireStableIdentityAddress(context.actor).identityId,
+    chat: context.message.chatId,
+    sourceMessage: delegated.sourceMessageId,
+    quotedMessage: context.message.replyTo?.messageId ?? null,
+    scope: decision.scopeId ?? context.scopeId ?? null,
+    group: decision.groupId ?? decision.groupWid ?? null,
+    targets: Object.entries(decision.targets ?? {}).map(([name, target]) =>
+      [name, target?.kind ?? null, target?.id ?? null, target?.dbId ?? null]).sort(([left], [right]) => String(left).localeCompare(String(right)))
+  });
 }
 
 export function commandKey(namespace: string, subcommand: string): string {

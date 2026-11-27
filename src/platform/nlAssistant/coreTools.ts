@@ -12,13 +12,15 @@ import {
 import { throwIfAborted } from './cancellation';
 import type { AssistantConfig } from './config';
 import { createAssistantWebSearchTool, type AssistantWebSearchFn } from './webSearch';
+import type { PluginCommandExecutionInput } from '../pluginRuntime/runtime/pluginCommandExecution';
 
 const queryInputSchema = z.object({
   query: z.string().max(1000).optional()
 }).strict();
 
-const commandExecuteInputSchema = z.object({
-  body: z.string().min(1).max(2000).regex(/^\/[A-Za-z][A-Za-z0-9_-]*(?:\s+.*)?$/)
+export const commandExecuteInputSchema = z.object({
+  body: z.string().min(1).max(2000).regex(/^\/[A-Za-z][A-Za-z0-9_-]*(?:\s+.*)?$/),
+  targetId: z.string().min(1).max(160).optional()
 }).strict();
 
 const linesOutputSchema = z.object({
@@ -27,9 +29,12 @@ const linesOutputSchema = z.object({
 
 const commandExecuteOutputSchema = z.object({
   commandBody: z.string(),
-  outcome: z.enum(['executed', 'blocked', 'unhandled']),
+  outcome: z.enum(['executed', 'blocked', 'denied', 'needs_input', 'failed', 'unhandled']),
   handled: z.boolean(),
   responseText: z.string().optional(),
+  selection: z.object({ question: z.string().optional(), choices: z.array(z.object({
+    id: z.string(), label: z.string(), scopeId: z.string()
+  })) }).optional(),
   [ASSISTANT_RESPONSE_DISPATCHED_FIELD]: z.boolean().optional()
 }).strict();
 
@@ -291,20 +296,22 @@ function commandExecuteTool(): AssistantTool<z.infer<typeof commandExecuteInputS
   return {
     descriptor: {
       name: 'command.execute',
-      description: 'Execute one inventory-visible bot command through the normal command parser, guard, access-plane checks, response dispatch, plugin action, rate-limit, and audit path. Commands outside the filtered inventory or blocked command families are rejected.',
+      description: 'Run one registered bot command through the regular command router with the requester’s identity and permissions. Use the ordinary command syntax and confirm changes through the task proposal.',
       inputSchema: jsonSchemaForZodObject({
         body: {
           type: 'string',
           minLength: 1,
           maxLength: 2000,
           pattern: '^/[A-Za-z][A-Za-z0-9_-]*(?:\\s+.*)?$'
-        }
+        },
+        targetId: { type: 'string', description: 'A target ID offered by command preparation after the requester selects it.' }
       }, ['body']),
       outputSchema: jsonSchemaForZodObject({
         commandBody: { type: 'string' },
-        outcome: { type: 'string', enum: ['executed', 'blocked', 'unhandled'] },
+        outcome: { type: 'string', enum: ['executed', 'blocked', 'denied', 'needs_input', 'failed', 'unhandled'] },
         handled: { type: 'boolean' },
         responseText: { type: 'string' },
+        selection: { type: 'object' },
         [ASSISTANT_RESPONSE_DISPATCHED_FIELD]: { type: 'boolean' }
       }, ['commandBody', 'outcome', 'handled']),
       mutation: 'durable',
@@ -319,7 +326,7 @@ function commandExecuteTool(): AssistantTool<z.infer<typeof commandExecuteInputS
     },
     async run(ctx, input) {
       throwIfAborted(ctx.signal);
-      const rejection = commandExecutionRejection(ctx, input.body);
+      const rejection = ctx.preflightCommand ? undefined : commandExecutionRejection(ctx, input.body);
       if (rejection) {
         return {
           content: {
@@ -331,7 +338,7 @@ function commandExecuteTool(): AssistantTool<z.infer<typeof commandExecuteInputS
           pluginActions: [commandBlockedAuditAction(ctx, rejection)]
         };
       }
-      if (!ctx.executeCommand) {
+      if (!ctx.assistantConfig.allowCommandExecution || !ctx.context.caller.permission.allowed || !ctx.executeCommand) {
         const unavailable = { reason: 'command execution is unavailable in this runtime' };
         return {
           content: {
@@ -343,23 +350,17 @@ function commandExecuteTool(): AssistantTool<z.infer<typeof commandExecuteInputS
           pluginActions: [commandBlockedAuditAction(ctx, unavailable)]
         };
       }
-      const result = await ctx.executeCommand({
-        body: input.body,
-        message: executionMessage(ctx, input.body),
-        actor: ctx.actor,
-        scopeId: ctx.scopeId,
-        dispatchResponse: !ctx.workflowOperationId,
-        ...(ctx.signal ? { signal: ctx.signal } : {})
-      });
+      const result = await ctx.executeCommand(commandInputForAssistant(ctx, input.body, input.targetId));
       throwIfAborted(ctx.signal);
       return {
         content: {
           commandBody: result.commandBody,
-          outcome: result.handled ? 'executed' as const : 'unhandled' as const,
+          outcome: result.outcome ?? (result.handled ? 'executed' as const : 'unhandled' as const),
           handled: result.handled,
+          ...(result.selection ? { selection: result.selection } : {}),
           ...(result.responseText ? {
             responseText: result.responseText,
-            [ASSISTANT_RESPONSE_DISPATCHED_FIELD]: !ctx.workflowOperationId
+            [ASSISTANT_RESPONSE_DISPATCHED_FIELD]: true
           } : {})
         }
       };
@@ -422,16 +423,6 @@ export function commandExecutionRejection(ctx: AssistantToolContext, command: st
   if (!parsed) {
     return { reason: 'command does not parse' };
   }
-  if (parsed.namespace === 'assistant' && parsed.subcommand !== 'status') {
-    return { reason: 'assistant self-configuration and recursive assistant commands are not executable' };
-  }
-  if (['pm', 'om', 'so'].includes(parsed.namespace)) {
-    return { reason: 'permission, owner, and subowner administration commands are not assistant-executable' };
-  }
-  if (parsed.namespace === 'plugin' && (!parsed.subcommand || !['list', 'registry', 'status', 'verify', 'test'].includes(parsed.subcommand))) {
-    return { reason: 'plugin lifecycle, trust, and configuration mutations are not assistant-executable' };
-  }
-
   const registered = ctx.commandInventory ? resolveCommandRoute(ctx.commandInventory(), parsed) : undefined;
   if (!registered) {
     return { reason: 'command is not registered in the runtime command inventory' };
@@ -465,16 +456,17 @@ function commandBlockedAuditAction(
   };
 }
 
-function executionMessage(ctx: AssistantToolContext, command: string) {
+export function commandInputForAssistant(ctx: AssistantToolContext, body: string, privateTargetId?: string): PluginCommandExecutionInput {
   return {
-    ...ctx.message,
-    ...(ctx.workflowOperationId ? { id: ctx.workflowOperationId } : {}),
-    id: `${ctx.message.id}:assistant-tool-command:${Date.now()}`,
-    body: command,
-    type: 'chat',
-    hasMedia: false,
-    links: [],
-    mentionedWids: parseCommand(command)?.mentions ?? []
+    body,
+    message: ctx.message,
+    actor: ctx.actor,
+    scopeId: ctx.scopeId,
+    privateTargetId,
+    dispatchResponse: true,
+    signal: ctx.signal,
+    operationId: ctx.workflowOperationId,
+    approvedBinding: ctx.approvedCommandBinding
   };
 }
 

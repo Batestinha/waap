@@ -97,5 +97,5 @@ export interface FlowPromptLock {
 
 export type FlowPromptObservationResult =
   | { handled: false }
-  | { handled: true; locked: false; reason: 'already_closed' | 'expired' | 'ineligible_voter' | 'invalid_selection' | 'lost_race' | 'unsupported_multiple_poll' }
+  | { handled: true; locked: false; reason: 'already_closed' | 'expired' | 'ineligible_voter' | 'invalid_selection' | 'help_handled' | 'lost_race' | 'unsupported_multiple_poll' }
   | { handled: true; locked: true; lock: FlowPromptLock };

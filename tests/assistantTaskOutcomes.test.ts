@@ -9,6 +9,7 @@ import {
 import type { WorkflowActionResult, WorkflowNode } from '../src/platform/workflows/contracts';
 import type { WorkflowRunRecord } from '../src/platform/workflows/store';
 import { testMessageActor } from './identityAddressTestDouble';
+import { createCoreAssistantTools } from '../src/platform/nlAssistant/coreTools';
 
 const call = (name: string, input: unknown): AssistantModelTurn => ({ kind: 'tool_calls', calls: [{ id: name, name, input }] });
 const action = { actionId: 'fixture.poll.create', version: 1, input: { question: 'Crashpads?' } };
@@ -59,7 +60,7 @@ function fixture(options: { chatId?: string; deliver?: boolean } = {}) {
     return (await store.get(proposed.id))!;
   };
   const current = async (run: WorkflowRunRecord) => (await store.get(run.id))!;
-  return { store, execute, inspect, enqueueWorkflowRun, deliverOutcome, pass, approved, current };
+  return { store, context, registry, execute, inspect, enqueueWorkflowRun, deliverOutcome, pass, approved, current };
 }
 
 describe('assistant task outcomes after a crash', () => {
@@ -122,6 +123,37 @@ describe('assistant task outcomes after a crash', () => {
 });
 
 describe('assistant task outcomes', () => {
+  it('binds an ordinary command to the confirmed proposal and never reports a subsequent denial as completion', async () => {
+    const f = fixture();
+    const body = '/club rename New name';
+    f.registry.add(createCoreAssistantTools().find(tool => tool.descriptor.name === 'command.execute')!);
+    f.context.preflightCommand = vi.fn(async () => ({
+      status: 'allowed' as const, binding: 'binding-for-group-and-command', requiresConfirmation: true
+    }));
+    const step = { id: 'rename', tool: 'command.execute', input: { body }, inputs: [] };
+    await expect(f.pass(undefined, [call('assistant.task.propose', { summary: 'Rename the club.', steps: [step] })]))
+      .resolves.toMatchObject({ kind: 'pending_approval' });
+    const run = (await f.store.list())[0]!;
+    expect(taskContinuation(run).preparedCommands).toEqual({ rename: 'binding-for-group-and-command' });
+    await expect(f.store.approve(run.id, 'another-requester', run.state.proposalDigest!, 'confirm')).resolves.toBe(false);
+    await expect(f.store.approve(run.id, 'requester', run.state.proposalDigest!, 'confirm')).resolves.toBe(true);
+    const executeApproved = vi.fn(async (command, context: AssistantToolContext) => ({
+      id: command.id, name: command.name, status: 'denied' as const, content: { outcome: 'denied', binding: context.approvedCommandBinding }
+    }));
+    const turns = [call('command.execute', { body }), { kind: 'final', text: 'Renamed.' } satisfies AssistantModelTurn];
+    const response = await runConfirmedAssistant({
+      question: f.context.message.body, context: f.context.context, config: f.context.assistantConfig,
+      toolContext: f.context, registry: f.registry, run: await f.current(run), tools: [],
+      model: { decide: async () => turns.shift() }, executeTool: vi.fn(), executeApproved
+    });
+    expect(executeApproved).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ input: { body } }), expect.objectContaining({
+      approvedCommandBinding: 'binding-for-group-and-command', workflowOperationId: `${run.id}:rename`
+    }));
+    expect(response.kind).toBe('stopped');
+    expect(response.text).not.toBe('Renamed.');
+    expect((await f.current(run)).status).not.toBe('completed');
+  });
+
   it('ends a task whose operation failed for good and tells the requester why', async () => {
     const f = fixture();
     const run = await f.approved();

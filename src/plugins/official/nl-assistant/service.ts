@@ -1,5 +1,6 @@
 import type { FlowEngine } from '../../../adminBot/flows/flowEngine';
 import type { CommandRouter } from '../../../adminBot/router/commandRouter';
+import { isDelegatedCommandRunning } from '../../../adminBot/router/commandDelegation';
 import { requireStableIdentityAddress, type MessageActor } from '../../../platform/identity/messageActor';
 import {
   assistantFailureAuditRecord,
@@ -55,7 +56,7 @@ import type { AppConfig } from '../../../platform/config/runtimeConfig';
 import { logger } from '../../../platform/logging/logger';
 import { assistantErrorDetails } from '../../../platform/nlAssistant/diagnostics';
 import type { PluginAction } from '../../../platform/pluginRuntime/runtime/pluginActionTypes';
-import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '../../../platform/pluginRuntime/runtime/pluginCommandExecution';
+import type { PluginCommandExecutionInput, PluginCommandExecutionResult, PluginCommandPreflight } from '../../../platform/pluginRuntime/runtime/pluginCommandExecution';
 import type { PluginEphemeralStore } from '../../../platform/pluginRuntime/runtime/pluginEphemeralStore';
 import type { PluginMediaStore } from '../../../platform/pluginRuntime/runtime/pluginMediaStore';
 import type { PluginRuntimeCatalog, PluginPermissionExplanation } from '../../../platform/pluginRuntime/runtime/pluginRuntimeContext';
@@ -93,6 +94,7 @@ export interface AssistantConversationRuntime {
   mediaStore?: PluginMediaStore | undefined;
   flowEngine?: FlowEngine | undefined;
   executeCommand?: ((input: PluginCommandExecutionInput) => Promise<PluginCommandExecutionResult>) | undefined;
+  preflightCommand?: PluginCommandPreflight | undefined;
   commandInventory?: (() => ReturnType<CommandRouter['listCommands']>) | undefined;
   catalog?: PluginRuntimeCatalog | undefined;
   botCapabilitiesFor?: ((groupWid: string) => Promise<GroupCapabilities | undefined>) | undefined;
@@ -465,6 +467,7 @@ export async function askAssistantHelp(
 }
 
 export async function askAssistant(input: AssistantConversationInput): Promise<AssistantConversationResult> {
+  if (isDelegatedCommandRunning()) return { text: '', reply: false, pluginActions: [] };
   if (input.helpSnapshot && isAssistantHelpQuery(input.question)) {
     return askAssistantFromHelpCatalog(input);
   }
@@ -604,6 +607,9 @@ async function askAssistantWithSignal(
     ...(input.plane === 'managed_group' && groupWid ? { groupWid } : {}),
     ...(input.runtime.catalog ? { catalog: input.runtime.catalog } : {}),
     botCapabilities,
+    ...(input.runtime.preflightCommand ? { preflight: (body: string) => input.runtime.preflightCommand!({
+      body, message: input.message, actor: input.actor, scopeId: input.scopeId, signal
+    }, { includePreview: false }) } : {}),
     ...(input.runtime.explainPermission ? { explainPermission: input.runtime.explainPermission } : {})
   });
   throwIfAborted(signal);
@@ -723,6 +729,7 @@ async function askAssistantWithSignal(
     ...(input.runtime.flowEngine ? { flowEngine: input.runtime.flowEngine } : {}),
     ephemeralStore: input.runtime.ephemeralStore,
     ...(input.runtime.executeCommand ? { executeCommand: input.runtime.executeCommand } : {}),
+    ...(input.runtime.preflightCommand ? { preflightCommand: input.runtime.preflightCommand } : {}),
     ...(input.runtime.explainPermission ? { explainPermission: input.runtime.explainPermission } : {}),
     ...(input.runtime.assistantPlatformContext ? { assistantPlatformContext: input.runtime.assistantPlatformContext } : {})
   };

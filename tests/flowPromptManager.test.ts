@@ -18,12 +18,56 @@ import {
   type PollVoteEvent,
   type PollVoteUpdate
 } from './support/transportTypes';
+import type { NormalizedMessage } from './support/transportTypes';
+import { createAssistantFlowChoiceHelp } from '../src/plugins/official/nl-assistant/flowHelp';
+import { MemoryPluginEphemeralStore } from '../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
+import { parseAssistantConfig } from '../src/platform/nlAssistant/config';
 import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 import type { TranslateFn } from '../src/platform/i18n';
 
 describe('FlowPromptManager', () => {
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('answers clear questions and handles opt-in help without consuming the choice', async () => {
+    const fixture = createFlowPromptFixture();
+    const transport = new MockTransportAdapter();
+    const deliver = vi.fn(async () => undefined);
+    fixture.manager.choiceHelp = createAssistantFlowChoiceHelp({
+      appConfig: { RUNTIME_BINDING_ID: 'runtime' } as never,
+      store: new MemoryPluginEphemeralStore(),
+      authorize: async () => ({ scopeId: 'scope', config: parseAssistantConfig({ enabled: true }), locale: 'en' }),
+      mentionsBot: async () => false,
+      deliver
+    });
+    const chatId = 'owner@c.us';
+    const prompt = await fixture.manager.prompt({
+      purpose: 'test.flow', question: 'Choose a destination', options: [
+        { id: 'yes', label: 'Yes', description: 'Publish the item' }, { id: 'no', label: 'No' }
+      ], recipientWids: [chatId], eligibleVoterIdentityIds: ['identity:owner@c.us'], presentation: 'text'
+    }, transport);
+    const original = prompt.messageIds[0]!;
+    const reply = (body: string, id: string, quotedMessageId = original, voterWid = chatId) =>
+      fixture.manager.observeQuotedReply({ quotedMessageId, voterWid, body, transport, incoming: {
+        id, body, chatId, senderWid: voterWid, authorWid: voterWid, fromMe: false, timestamp: new Date(),
+        context: 'private', type: 'chat', hasMedia: false, links: [], mentions: [], replyTo: { messageId: quotedMessageId }
+      } satisfies NormalizedMessage });
+    await reply('What does option 1 mean?', 'question');
+    expect(deliver).toHaveBeenCalledOnce();
+    expect(JSON.stringify(deliver.mock.calls)).toContain('Publish the item');
+    expect(fixture.flowPrompts[0].status).toBe(FlowPromptStatus.OPEN);
+    await reply('9', 'error-1');
+    expect(JSON.stringify(transport.sentMessages.at(-1)?.payload)).not.toContain('Want help');
+    await reply('9', 'error-2');
+    expect(JSON.stringify(transport.sentMessages.at(-1)?.payload)).toContain('Want help');
+    const offer = fixture.messages.at(-1)!.pollWaMsgId;
+    await reply('Yes', 'other', offer, 'other@c.us');
+    expect(deliver).toHaveBeenCalledOnce();
+    await reply('Yes', 'help-accepted', offer);
+    expect(deliver).toHaveBeenCalledTimes(2);
+    expect(fixture.flowPrompts[0].status).toBe(FlowPromptStatus.OPEN);
+    await expect(reply('Yes', 'actual-choice')).resolves.toMatchObject({ handled: true, locked: true });
   });
 
   it('retains private reply ownership while a recoverable human choice is awaiting acknowledgement', async () => {

@@ -361,7 +361,7 @@ function formattingHelpFeature(t: TranslateFn): HelpFeatureNode {
 function leafFor(command: RegisteredCommand, t: TranslateFn): HelpLeafNode {
   const help = command.metadata.help!;
   const route = commandRoute(command);
-  const usage = help.usage ?? route;
+  const usage = command.metadata.input?.usage ?? help.usage ?? route;
   const description = t(help.descriptionKey);
   const title = help.titleKey ? t(help.titleKey) : usage;
   const examples = (help.exampleKeys ?? []).map((key) => t(key));

@@ -53,6 +53,8 @@
   "flow.unknownNextStep": "Próximo passo desconhecido {stepId}.",
   "flow.choice.noneProvided": "Nenhuma opção indicada.",
   "flow.choice.unrecognized": "Não reconheci essa opção.",
+  "flow.choice.helpOffer": "Queres ajuda com este passo? Responde Sim a esta mensagem.",
+  "flow.choice.helpStep": "{question}\n\n{options}\n\nEscolhe entre {min} e {max} das opções apresentadas.",
   "flow.choice.ambiguousLabel": "Há mais de uma opção com esse nome. Usa o número da opção.",
   "flow.choice.outOfRange": "Opção(ões) fora do intervalo: {choices}. Usa um número de 1 a {count}.",
   "flow.choice.minSelections": "Seleciona pelo menos {count} opção(ões).",

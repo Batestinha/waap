@@ -328,11 +328,15 @@ async function executeApprovedTool(
     const output = await tool.run(context, parsedInput);
     throwIfAborted(signal);
     const parsedOutput = tool.outputSchema.safeParse(output.content);
+    const commandOutcome = parsedOutput.success && call.name === 'command.execute'
+      ? (parsedOutput.data as { outcome?: unknown }).outcome : undefined;
+    const status = !parsedOutput.success || commandOutcome === 'failed' || commandOutcome === 'unhandled'
+      ? 'error' as const : commandOutcome === 'denied' ? 'denied' as const : 'ok' as const;
     return {
       result: {
         id: call.id,
         name: call.name,
-        status: parsedOutput.success ? 'ok' : 'error',
+        status,
         content: parsedOutput.success
           ? parsedOutput.data
           : { error: `Tool returned invalid output: ${parsedOutput.error.message}` }
@@ -346,7 +350,7 @@ async function executeApprovedTool(
             tool: call.name
           },
           metadataJson: {
-            status: parsedOutput.success ? 'ok' : 'invalid-output'
+            status: parsedOutput.success ? status : 'invalid-output'
           }
         }
       ]

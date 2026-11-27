@@ -144,6 +144,7 @@ export function proposalDigest(state: WorkflowRunState): string {
     proposalVersion: state.proposalVersion ?? 0,
     program: state.program ?? null, sourceResult: state.sourceResult ?? null,
     specification: state.continuation?.specification ?? null, preparedActions: state.continuation?.preparedActions ?? null,
+    ...(state.continuation?.preparedCommands ? { preparedCommands: state.continuation.preparedCommands } : {}),
     frozenPolicy: state.continuation?.frozenPolicy ?? null });
 }
 export function hasFrozenPolicyAuthorization(state: WorkflowRunState, sourceId?: string): boolean {
