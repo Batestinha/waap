@@ -78,15 +78,39 @@ describe('plugin dependencies', () => {
       registryPlugin('vendor.app', fixture.appDir, [{ pluginId: 'vendor.dep', versionRange: '^1.0.0', optional: false }])
     ]).install('vendor.app')).rejects.toThrow('missing dependency');
 
+    createPluginPackage(fixture.appDir, { pluginId: 'vendor.app', version: '1.0.0', dependencies: [{ pluginId: 'vendor.dep', versionRange: '^2.0.0' }] });
     await expect(fixture.manager([
       registryPlugin('vendor.dep', fixture.depDir, [], '1.0.0'),
       registryPlugin('vendor.app', fixture.appDir, [{ pluginId: 'vendor.dep', versionRange: '^2.0.0', optional: false }])
     ]).install('vendor.app')).rejects.toThrow('requires vendor.dep@^2.0.0');
 
+    createPluginPackage(fixture.appDir, { pluginId: 'vendor.app', version: '1.0.0', dependencies: [{ pluginId: 'vendor.dep', versionRange: '^1.0.0' }] });
+    createPluginPackage(fixture.depDir, { pluginId: 'vendor.dep', version: '1.0.0', dependencies: [{ pluginId: 'vendor.app', versionRange: '^1.0.0' }] });
     await expect(fixture.manager([
       registryPlugin('vendor.dep', fixture.depDir, [{ pluginId: 'vendor.app', versionRange: '^1.0.0', optional: false }]),
       registryPlugin('vendor.app', fixture.appDir, [{ pluginId: 'vendor.dep', versionRange: '^1.0.0', optional: false }])
     ]).install('vendor.app')).rejects.toThrow('cycle');
+  });
+
+  it('installs a plugin without installing its supported peers', async () => {
+    const fixture = dependencyFixture();
+    const integrations = [{ pluginId: 'vendor.dep', versionRange: '^1.0.0', description: 'Adds calendar links to messages.' }];
+    createPluginPackage(fixture.appDir, { pluginId: 'vendor.app', version: '1.0.0', integrations });
+    const release = registryPlugin('vendor.app', fixture.appDir);
+    const manager = fixture.manager([{ ...release, versions: release.versions.map(version => ({ ...version, integrations })) }]);
+
+    await expect(manager.install('vendor.app')).resolves.toMatchObject({ pluginId: 'vendor.app' });
+    expect(fixture.store.pluginInstallations.map(row => row.pluginId)).toEqual(['vendor.app']);
+  });
+
+  it('rejects mismatched relationship metadata before installing prerequisites', async () => {
+    const fixture = dependencyFixture();
+    const release = registryPlugin('vendor.app', fixture.appDir, [{ pluginId: 'vendor.dep', versionRange: '^1.0.0' }]);
+    release.versions[0]!.integrations.push({ pluginId: 'vendor.extra', versionRange: '*', description: 'Adds a feature.' });
+    const manager = fixture.manager([registryPlugin('vendor.dep', fixture.depDir), release]);
+
+    await expect(manager.install('vendor.app')).rejects.toThrow('Registry manifest integrations does not match');
+    expect(fixture.store.pluginInstallations).toHaveLength(0);
   });
 
   it('blocks enable when a required dependency is disabled in the same scope', async () => {
@@ -196,7 +220,8 @@ function registryPlugin(pluginId: string, sourceDir: string, dependencies: any[]
       coreApiRange: '>=0.1.0',
       source: { kind: 'directory', uri: sourceDir },
       cancellation: { workflows: [] },
-      dependencies
+      dependencies,
+      integrations: [] as Array<{ pluginId: string; versionRange: string; description: string }>
     }]
   };
 }

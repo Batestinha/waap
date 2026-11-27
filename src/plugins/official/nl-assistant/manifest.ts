@@ -14,6 +14,13 @@ export const assistantManifest: PluginManifest = {
   messageNamespace: 'official.nl-assistant',
   descriptionKey: 'official.nl-assistant.description',
   defaultMessages: assistantMessages,
+  dependencies: [],
+  integrations: [
+    { pluginId: 'official.community-admin', versionRange: '^1.0.0', description: 'Offers eligible group administrative actions.' },
+    { pluginId: 'official.community-events', versionRange: '*', description: 'Offers workflows for editing and cancelling events.' },
+    { pluginId: 'official.poll-assistant', versionRange: '*', description: 'Lets members create polls through the assistant.' },
+    { pluginId: 'official.weather', versionRange: '*', description: 'Answers questions about current conditions and forecasts.' }
+  ],
   commands: [
     '/assistant status',
     '/assistant on',

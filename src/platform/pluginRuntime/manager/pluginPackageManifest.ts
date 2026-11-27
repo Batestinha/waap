@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { workflowActionDeclarationSchema } from '../../workflows/contracts';
 import type { BotPlugin } from '../types';
 import type { HelpAvailabilityMetadata, PluginAssistantMetadata, PluginCancellationManifest, PluginCancellationWorkflow, PluginDatabaseManifest, PluginDependency, PluginHelpMetadata, PluginKind, PluginManifest, PluginRoleDeclaration } from '../manifest';
-import { pluginIdentityProblem } from '../manifest';
+import { pluginIdentityProblem, pluginRelationshipProblem } from '../manifest';
 import {
   PLUGIN_BACKGROUND_JOB_AVAILABILITY,
   PLUGIN_CANCELLATION_MODES,
@@ -59,6 +59,12 @@ export const pluginDependencySchema = z.object({
   versionRange: semverRangeSchema,
   optional: z.boolean().optional().default(false)
 });
+
+export const pluginIntegrationSchema = z.object({
+  pluginId: pluginIdSchema,
+  versionRange: semverRangeSchema,
+  description: z.string().trim().min(1).max(280)
+}).strict();
 
 export const pluginAssistantWorkflowSchema = z.object({
   intent: z.string().min(1).max(120),
@@ -294,7 +300,8 @@ export const pluginPackageManifestSchema = z.object({
   workspaceCapabilities: z.array(workspaceCapabilitySchema).optional(),
   services: z.array(pluginServiceDeclarationSchema).default([]),
   workflowActions: z.array(workflowActionDeclarationSchema).default([]),
-  dependencies: z.array(pluginDependencySchema).default([]),
+  dependencies: z.array(pluginDependencySchema).optional(),
+  integrations: z.array(pluginIntegrationSchema).optional(),
   databases: z.array(pluginDatabaseManifestSchema).default([]),
   ownedData: z.array(pluginOwnedDataDeclarationSchema).default([]),
   dataVersion: z.string().min(1).optional(),
@@ -309,6 +316,8 @@ export const pluginPackageManifestSchema = z.object({
     internalConfigPaths: []
   })
 }).superRefine((manifest, ctx) => {
+  const relationshipProblem = pluginRelationshipProblem(manifest.pluginId, manifest);
+  if (relationshipProblem) ctx.addIssue({ code: z.ZodIssueCode.custom, message: relationshipProblem });
   const roleKeys = new Set<string>();
   for (const [index, role] of manifest.roles.entries()) {
     if (roleKeys.has(role.key)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['roles', index, 'key'], message: 'Duplicate plugin role' });
@@ -455,7 +464,7 @@ export const pluginPackageManifestSchema = z.object({
       }
     }
   }
-});
+}).transform(manifest => ({ ...manifest, dependencies: manifest.dependencies ?? [] }));
 
 export type PluginPackageManifest = z.infer<typeof pluginPackageManifestSchema>;
 export type PluginPackageManifestInput = z.input<typeof pluginPackageManifestSchema>;
@@ -517,6 +526,7 @@ export function packageManifestToStoredManifest(packageManifest: PluginPackageMa
     services: packageManifest.services,
     workflowActions: packageManifest.workflowActions,
     dependencies: packageManifest.dependencies,
+    integrations: packageManifest.integrations,
     databases: packageManifest.databases,
     ownedData: packageManifest.ownedData,
     dataVersion: packageManifest.dataVersion,
@@ -541,6 +551,20 @@ export function assertPluginPackageDeclaresIdentity(packageManifest: PluginPacka
       `Plugin packages must use ${PLUGIN_PACKAGE_MANIFEST_FILE} schemaVersion ${PLUGIN_PACKAGE_SCHEMA_VERSION} with "name" (the title) and "author".`
     );
   }
+}
+
+export function assertPluginPackageDeclaresRelationships(packageManifest: PluginPackageManifest): void {
+  if (packageManifest.integrations === undefined) {
+    throw new Error(`${packageManifest.pluginId}@${packageManifest.version} must declare dependencies and integrations in ${PLUGIN_PACKAGE_MANIFEST_FILE}. Use [] when there are none.`);
+  }
+}
+
+export function assertRegistryRelationshipsMatchPackage(
+  release: Pick<PluginPackageManifest, 'dependencies' | 'integrations'>,
+  packageManifest: PluginPackageManifest
+): void {
+  compareDependencies(release.dependencies, packageManifest.dependencies, 'Registry');
+  compareJson('integrations', release.integrations, packageManifest.integrations, 'Registry');
 }
 
 export function isPackageCompatibleWithCore(packageManifest: Pick<PluginPackageManifest, 'coreApiRange'>): boolean {
@@ -594,6 +618,11 @@ export function assertRuntimeManifestMatchesPackage(
   compareJson('services', normalizeServiceDeclarations(runtimeManifest.services ?? []), normalizeServiceDeclarations(packageManifest.services));
   compareJson('workflowActions', (runtimeManifest.workflowActions ?? []).map((action) => workflowActionDeclarationSchema.parse(action)), packageManifest.workflowActions);
   compareDependencies(runtimeManifest.dependencies ?? [], packageManifest.dependencies);
+  if (packageManifest.integrations !== undefined) {
+    const problem = pluginRelationshipProblem(packageManifest.pluginId, runtimeManifest);
+    if (problem) throw new Error(`Runtime plugin manifest: ${problem}`);
+  }
+  compareJson('integrations', runtimeManifest.integrations, packageManifest.integrations);
   compareJson('databases', runtimeManifest.databases ?? [], packageManifest.databases);
   compareJson('ownedData', runtimeManifest.ownedData ?? [], packageManifest.ownedData);
   compareField('dataVersion', runtimeManifest.dataVersion ?? '', packageManifest.dataVersion ?? '');
@@ -652,15 +681,15 @@ function compareArray(field: string, runtimeValue: string[], packageValue: strin
   }
 }
 
-function compareDependencies(runtimeValue: PluginDependency[], packageValue: PluginDependency[]): void {
+function compareDependencies(runtimeValue: PluginDependency[], packageValue: PluginDependency[], source = 'Runtime plugin'): void {
   const normalizedRuntime = runtimeValue.map(normalizePluginDependency);
   const normalizedPackage = packageValue.map(normalizePluginDependency);
   if (JSON.stringify(normalizedRuntime) !== JSON.stringify(normalizedPackage)) {
-    throw new Error('Runtime plugin manifest dependencies do not match package manifest.');
+    throw new Error(`${source} manifest dependencies do not match package manifest.`);
   }
 }
 
-function compareJson(field: string, runtimeValue: unknown, packageValue: unknown): void {
+function compareJson(field: string, runtimeValue: unknown, packageValue: unknown, source = 'Runtime plugin'): void {
   // PostgreSQL JSONB reorders object keys. Compare JSON values, retaining array
   // order and the existing omission of undefined optional metadata fields.
   const runtimeJson = JSON.stringify(runtimeValue);
@@ -668,7 +697,7 @@ function compareJson(field: string, runtimeValue: unknown, packageValue: unknown
   const matches = runtimeJson === packageJson || (runtimeJson !== undefined && packageJson !== undefined &&
     isDeepStrictEqual(JSON.parse(runtimeJson), JSON.parse(packageJson)));
   if (!matches) {
-    throw new Error(`Runtime plugin manifest ${field} does not match package manifest.`);
+    throw new Error(`${source} manifest ${field} does not match package manifest.`);
   }
 }
 

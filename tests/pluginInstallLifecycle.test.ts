@@ -661,6 +661,7 @@ describe('plugin install lifecycle', () => {
             externalActions: [],
             services: [],
             dependencies: [],
+            integrations: [],
             databases: [],
             ownedData: []
           }]
@@ -889,6 +890,7 @@ function registryArchiveManager(input: {
           externalActions: [],
           services: [],
           dependencies: [],
+          integrations: [],
           databases: [],
           ownedData: []
         }]

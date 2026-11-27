@@ -43,6 +43,8 @@ import { satisfiesSemverRange } from '../semver';
 import { PLUGIN_CORE_API_VERSION } from '../coreApiVersion';
 import {
   assertPluginPackageDeclaresIdentity,
+  assertPluginPackageDeclaresRelationships,
+  assertRegistryRelationshipsMatchPackage,
   assertRuntimeManifestMatchesPackage,
   extractBotPlugin,
   isPackageCompatibleWithCore,
@@ -1382,7 +1384,20 @@ export class PluginManager {
     if (!selection.compatible) {
       throw new Error(`Plugin ${pluginId}@${selection.version.version} requires core API ${selection.version.coreApiRange}; current core API is ${PLUGIN_CORE_API_VERSION}.`);
     }
+    if (selection.version.integrations === undefined) {
+      throw new Error(`Registry release ${pluginId}@${selection.version.version} must declare dependencies and integrations.`);
+    }
     await beforeChange?.(pluginId, selection.version.version);
+    const prepared = await this.packageSource.prepare({
+      source: registrySourceToInstallSource(selection.version),
+      registryVersion: selection.version,
+      trustLevel: registryTrustToInstallationTrust(selection.plugin.trust)
+    });
+    if (prepared.packageManifest.pluginId !== pluginId || prepared.packageManifest.version !== selection.version.version) {
+      throw new Error('Registry release identity does not match the downloaded plugin package');
+    }
+    assertPluginPackageDeclaresRelationships(prepared.packageManifest);
+    assertRegistryRelationshipsMatchPackage(selection.version, prepared.packageManifest);
     for (const declared of selection.version.dependencies.map(normalizePluginDependency)) {
       const dependency = workspaceDependency(declared, this.manifests.some(item => item.pluginId === managerId));
       if (dependency.optional) {
@@ -1408,14 +1423,6 @@ export class PluginManager {
       );
     }
 
-    const prepared = await this.packageSource.prepare({
-      source: registrySourceToInstallSource(selection.version),
-      registryVersion: selection.version,
-      trustLevel: registryTrustToInstallationTrust(selection.plugin.trust)
-    });
-    if (prepared.packageManifest.pluginId !== pluginId || prepared.packageManifest.version !== selection.version.version) {
-      throw new Error('Registry release identity does not match the downloaded plugin package');
-    }
     await beforeChange?.(pluginId, selection.version.version);
     const result = await this.installPreparedPackage(prepared, actorIdentityId);
     changedPluginIds.add(result.pluginId);
@@ -1428,6 +1435,7 @@ export class PluginManager {
     // Every install and update an operator chooses must declare its own title and author.
     // Release adoption re-prepares already-installed packages through its own path.
     assertPluginPackageDeclaresIdentity(prepared.packageManifest);
+    assertPluginPackageDeclaresRelationships(prepared.packageManifest);
     if (await this.removingInstallation(prepared.packageManifest.pluginId)) {
       throw new Error(`Plugin ${prepared.packageManifest.pluginId} is currently being removed and cannot be installed or updated.`);
     }
@@ -3123,6 +3131,7 @@ function packageManifestFromRuntime(manifest: PluginManifest): PluginPackageMani
     services: manifest.services ?? [],
     workflowActions: manifest.workflowActions ?? [],
     dependencies: manifest.dependencies ?? [],
+    integrations: manifest.integrations,
     databases: manifest.databases ?? [],
     ownedData: manifest.ownedData ?? [],
     ...(manifest.assistant ? { assistant: manifest.assistant } : {}),
@@ -3180,6 +3189,7 @@ function storedManifestFromRuntime(manifest: PluginManifest): Record<string, unk
     externalActions: manifest.externalActions ?? [],
     consoleOperations: manifest.consoleOperations ?? [],
     dependencies: manifest.dependencies ?? [],
+    integrations: manifest.integrations,
     services: manifest.services ?? [],
     workflowActions: manifest.workflowActions ?? [],
     databases: manifest.databases ?? [],

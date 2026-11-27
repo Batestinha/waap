@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { PluginDependencyList, PluginDependencySummary } from './PluginDependencies';
+import { PluginRelationshipList, PluginRelationshipSummary } from './PluginRelationships';
 import { PluginSideloadForm } from '../developer/PluginSideloadForm';
 import { Alert, App, Button, Card, Checkbox, Collapse, Descriptions, Drawer, Empty, Form, Input, List, Select, Space, Tabs, Tag, Typography } from 'antd';
 import { CheckCircle2, ChevronLeft, Download, Package, Plus, RefreshCw, Search, Settings, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react';
@@ -79,7 +79,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
           return <Card className="plugin-store-card" key={pluginId}>
             <div className="plugin-store-identity"><PluginIcon plugin={plugin} /><div><Typography.Title level={4} style={{margin:0}}>{stringValue(plugin.name,pluginId)}</Typography.Title><PluginAuthorLine plugin={plugin} /></div></div>
             <Typography.Paragraph className="plugin-store-description" type="secondary">{stringValue(plugin.description)}</Typography.Paragraph>
-            <PluginDependencySummary value={plugin.dependencies} names={pluginNames} />
+            <PluginRelationshipSummary dependencies={plugin.dependencies} integrations={plugin.integrations} names={pluginNames} />
             {plugin.supersededBy ? <Typography.Paragraph>Replaced by {stringValue(plugin.replacementName, stringValue(plugin.supersededBy))}</Typography.Paragraph> : null}
             <Space wrap>{plugin.installed ? <Tag color="green">Installed · {stringValue(plugin.installedVersion)}</Tag> : <Tag>{stringValue(plugin.latestCompatibleVersion, stringValue(plugin.latestVersion))}</Tag>}{plugin.updateAvailable ? <Tag color="gold">Update available</Tag> : null}{plugin.compatible === false ? <Tag color="red">Incompatible</Tag> : null}</Space>
             {machineRead && pluginId === 'official.community-admin' && settingsPage && search.get('scopeId') ?
@@ -388,15 +388,15 @@ function PluginPackagePanel(props: { names: Map<string, string>; plugin: JsonRec
           <Descriptions.Item label="Commands">{asArray(props.plugin.commands).map((item) => <Tag key={String(item)}>{String(item)}</Tag>)}</Descriptions.Item>
         </Descriptions>
       </Card>
-      <Card title="Dependencies">
+      <Card title="Plugin relationships">
         {Array.isArray(props.detail.updateDependencyStatus)
           ? <Space direction="vertical" size="middle" className="full-width">
               <div><Typography.Text strong>Installed version {stringValue(props.plugin.installedVersion)}</Typography.Text>
-                <PluginDependencyList value={props.detail.dependencyStatus} names={props.names} /></div>
+                <PluginRelationshipList dependencies={props.detail.dependencyStatus} integrations={props.detail.integrationStatus} names={props.names} /></div>
               <div><Typography.Text strong>Update to {stringValue(props.plugin.latestCompatibleVersion)}</Typography.Text>
-                <PluginDependencyList value={props.detail.updateDependencyStatus} names={props.names} /></div>
+                <PluginRelationshipList dependencies={props.detail.updateDependencyStatus} integrations={props.detail.updateIntegrationStatus} names={props.names} /></div>
             </Space>
-          : <PluginDependencyList value={props.detail.dependencyStatus} names={props.names} />}
+          : <PluginRelationshipList dependencies={props.detail.dependencyStatus} integrations={props.detail.integrationStatus} names={props.names} />}
       </Card>
       <Card title="Package actions">
         <Space direction="vertical" className="full-width">

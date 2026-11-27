@@ -50,6 +50,38 @@ export interface PluginDependency {
   optional?: boolean | undefined;
 }
 
+/** A feature available when a compatible peer plugin is present. */
+export interface PluginIntegration {
+  pluginId: string;
+  versionRange: string;
+  description: string;
+}
+
+export function pluginRelationshipProblem(
+  pluginId: string,
+  { dependencies, integrations }: Pick<PluginManifest, 'dependencies' | 'integrations'>
+): string | undefined {
+  if (integrations === undefined) return undefined;
+  if (!Array.isArray(dependencies)) return 'Declare dependencies explicitly, using [] when there are none.';
+  if (!Array.isArray(integrations)) return 'Declare integrations as an array.';
+  if (dependencies.some(row => row.optional)) return 'Declare optional peer features in integrations.';
+  const targets = new Set<string>();
+  for (const row of [...dependencies, ...integrations]) {
+    if (row.pluginId === pluginId) return 'A plugin cannot declare itself as a dependency or integration.';
+    if (targets.has(row.pluginId)) return `Declare the relationship with ${row.pluginId} only once.`;
+    targets.add(row.pluginId);
+  }
+  for (const row of integrations) {
+    if (!/^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/.test(row.pluginId) || !isSemverRange(row.versionRange)) {
+      return `Invalid integration target or version range for ${row.pluginId}.`;
+    }
+    if (typeof row.description !== 'string' || !row.description.trim() || row.description.length > 280) {
+      return `Describe what the integration with ${row.pluginId} enables in 1–280 characters.`;
+    }
+  }
+  return undefined;
+}
+
 /** Who wrote a plugin. WABP shows it next to the plugin's title wherever plugins are listed. */
 export interface PluginAuthor {
   name: string;
@@ -269,6 +301,7 @@ export interface PluginManifest {
   services?: PluginServiceDeclaration[] | undefined;
   workflowActions?: WorkflowActionDeclaration[] | undefined;
   dependencies?: PluginDependency[] | undefined;
+  integrations?: PluginIntegration[] | undefined;
   databases?: PluginDatabaseManifest[] | undefined;
   ownedData?: PluginOwnedDataDeclaration[] | undefined;
   package?: PluginPackageMetadata | undefined;
@@ -361,6 +394,8 @@ export function validatePluginManifest(manifest: PluginManifest): PluginManifest
       throw new Error(`Invalid dependency range for ${manifest.pluginId}: ${dependency.pluginId}@${dependency.versionRange}`);
     }
   }
+  const relationshipProblem = pluginRelationshipProblem(manifest.pluginId, manifest);
+  if (relationshipProblem) throw new Error(relationshipProblem);
   validateServiceDeclarations(manifest);
   validateExternalActionDeclarations(manifest);
   const workflowIds = new Set<string>();

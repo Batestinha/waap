@@ -6,17 +6,17 @@ import { adoptPluginRelease, adoptionDigest, capturePluginAdoptionSnapshot, prep
 import type { PreparedPluginPackage } from '../src/platform/pluginRuntime/manager/pluginPackageSource';
 
 const packages = JSON.parse(readFileSync(path.resolve('.cache/official-plugin-tests/installed-packages.json'), 'utf8')) as PreparedPluginPackage[];
-const poll = packages.find(prepared => prepared.packageManifest.pluginId === 'official.poll-assistant')!;
+const archivedPlugin = packages.find(prepared => prepared.packageManifest.pluginId === 'official.address-book-sync')!;
 const policy = { allowLocalDev: false, allowUnverifiedLoad: false };
 const verifyArtifacts = vi.fn(async () => undefined);
 
 function installation(): PluginInstallation {
-  return { id: 'preserved-installation', pluginId: poll.packageManifest.pluginId, version: '0.4.0', status: 'INSTALLED',
-    sourceKind: 'DIRECTORY', sourceUri: 'file:///app/src/plugins/official-catalog/poll-assistant',
-    installedPath: '/app/src/plugins/official-catalog/poll-assistant', packageName: null,
+  return { id: 'preserved-installation', pluginId: archivedPlugin.packageManifest.pluginId, version: '0.2.1', status: 'INSTALLED',
+    sourceKind: 'DIRECTORY', sourceUri: 'file:///app/src/plugins/official-catalog/address-book-sync',
+    installedPath: '/app/src/plugins/official-catalog/address-book-sync', packageName: null,
     checksumSha256: null, trustLevel: 'OFFICIAL',
-    manifestJson: { pluginId: poll.packageManifest.pluginId, version: '0.4.0' },
-    packageManifestJson: { pluginId: poll.packageManifest.pluginId, version: '0.4.0' }, compatibilityJson: {}, dependencyJson: [],
+    manifestJson: { pluginId: archivedPlugin.packageManifest.pluginId, version: '0.2.1' },
+    packageManifestJson: { pluginId: archivedPlugin.packageManifest.pluginId, version: '0.2.1' }, compatibilityJson: {}, dependencyJson: [],
     dataVersion: '5', installedAt: new Date('2026-06-01T00:00:00Z'), updatedAt: new Date('2026-06-01T00:00:00Z'),
     removedAt: null, removalStateJson: null, lastVerifiedAt: null, lastError: null };
 }
@@ -25,14 +25,14 @@ type Row = Record<string, any>;
 function database() {
   const tables: Record<string, Row[]> = {
     pluginInstallation: [installation()],
-    pluginInstance: [{ id: 'scope-plugin', pluginId: poll.packageManifest.pluginId, scopeId: 'scope', enabled: true,
+    pluginInstance: [{ id: 'scope-plugin', pluginId: archivedPlugin.packageManifest.pluginId, scopeId: 'scope', enabled: true,
       configJson: { enabled: true, unknownLegacySetting: { retain: 'exactly' }, messages: { resultTemplate: 'custom {question}' } } }],
-    pluginIdentityConfig: [{ id: 'identity-override', pluginId: poll.packageManifest.pluginId, scopeId: 'scope', configJson: { retainedOverride: true } }],
+    pluginIdentityConfig: [{ id: 'identity-override', pluginId: archivedPlugin.packageManifest.pluginId, scopeId: 'scope', configJson: { retainedOverride: true } }],
     scope: [{ id: 'scope', parentScopeId: null, locale: 'pt-PT', timezone: 'Europe/Lisbon' }],
     scopeGroup: [{ id: 'scope-group', scopeId: 'scope', groupId: 'group', directlyAttached: true }],
-    pluginDataRecord: [{ id: 'existing-record', pluginId: poll.packageManifest.pluginId, valueJson: { retain: true } }],
-    pluginDataMigration: [{ id: 'migration-five', pluginId: poll.packageManifest.pluginId, toDataVersion: '5', status: 'APPLIED' }],
-    languagePackInstallation: [{ id: 'custom-pt', catalogsJson: { 'official.poll-assistant': { greeting: 'Texto personalizado' } } }],
+    pluginDataRecord: [{ id: 'existing-record', pluginId: archivedPlugin.packageManifest.pluginId, valueJson: { retain: true } }],
+    pluginDataMigration: [{ id: 'migration-five', pluginId: archivedPlugin.packageManifest.pluginId, toDataVersion: '5', status: 'APPLIED' }],
+    languagePackInstallation: [{ id: 'custom-pt', catalogsJson: { 'official.address-book-sync': { greeting: 'Texto personalizado' } } }],
     localePreference: [{ id: 'locale', locale: 'pt-PT' }], botSetting: [{ key: 'custom-policy', valueJson: { retained: true } }],
     runtimeSetting: [{ id: 'runtime-policy', valueJson: { retained: true } }]
   };
@@ -65,7 +65,7 @@ function database() {
 async function fixture() {
   const state = database();
   const snapshot = await capturePluginAdoptionSnapshot(state.db);
-  const input = { snapshot, packages: [poll], policy, previousSourceCommit: '1'.repeat(40), sourceCommit: '2'.repeat(40),
+  const input = { snapshot, packages: [archivedPlugin], policy, previousSourceCommit: '1'.repeat(40), sourceCommit: '2'.repeat(40),
     coordinatedReleaseSha256: '3'.repeat(64), recoveryReceiptSha256: '4'.repeat(64) };
   const plan = await preparePluginAdoption(input);
   return { ...state, snapshot, input, plan };
@@ -79,8 +79,8 @@ describe('in-place plugin package adoption', () => {
     const after = await capturePluginAdoptionSnapshot(db);
     expect(after.protectedStateSha256).toBe(snapshot.protectedStateSha256);
     expect(after.inventorySha256).toBe(plan.afterInventorySha256);
-    expect(tables.pluginInstallation![0]).toMatchObject({ id: 'preserved-installation', version: poll.packageManifest.version, sourceKind: 'ARCHIVE',
-      installedPath: poll.packageDir, checksumSha256: poll.checksumSha256, dataVersion: '5', installedAt: originalInstalledAt });
+    expect(tables.pluginInstallation![0]).toMatchObject({ id: 'preserved-installation', version: archivedPlugin.packageManifest.version, sourceKind: 'ARCHIVE',
+      installedPath: archivedPlugin.packageDir, checksumSha256: archivedPlugin.checksumSha256, dataVersion: '5', installedAt: originalInstalledAt });
     expect(Object.keys(plan.changes[0]!.after)).not.toContain('dataVersion');
     expect(await adoptPluginRelease(db, plan, verifyArtifacts)).toMatchObject({ changed: false });
   }, 30_000);
@@ -103,7 +103,7 @@ describe('in-place plugin package adoption', () => {
     const accepted = (await capturePluginAdoptionSnapshot(db)).protectedStateSha256;
     expect(await rollbackPluginRelease(db, plan, verifyArtifacts)).toMatchObject({ state: 'rolled-back', changed: true });
     expect((await capturePluginAdoptionSnapshot(db)).protectedStateSha256).toBe(accepted);
-    expect(tables.pluginInstallation![0]).toMatchObject({ id: 'preserved-installation', version: '0.4.0', dataVersion: '6' });
+    expect(tables.pluginInstallation![0]).toMatchObject({ id: 'preserved-installation', version: '0.2.1', dataVersion: '6' });
     expect(await rollbackPluginRelease(db, plan, verifyArtifacts)).toMatchObject({ changed: false });
   });
 
@@ -133,7 +133,7 @@ describe('in-place plugin package adoption', () => {
 
   it('rejects a mismatched archive checksum even when metadata claims official trust', async () => {
     const { input } = await fixture();
-    await expect(preparePluginAdoption({ ...input, packages: [{ ...poll, trustLevel: 'OFFICIAL', checksumSha256: '0'.repeat(64) }] }))
+    await expect(preparePluginAdoption({ ...input, packages: [{ ...archivedPlugin, trustLevel: 'OFFICIAL', checksumSha256: '0'.repeat(64) }] }))
       .rejects.toThrow('artifact identity does not match');
   });
   it('rolls back the database transaction if an installation disappears during the write', async () => {
@@ -155,9 +155,9 @@ describe('in-place plugin package adoption', () => {
     await adoptPluginRelease(db, plan, verifyArtifacts);
     expect(tables.pluginInstance![1]!.configJson).toEqual({ preserve: true });
     await expect(preparePluginAdoption({ ...input, packages: [] })).rejects.toThrow('exactly cover');
-    await expect(preparePluginAdoption({ ...input, packages: [poll, packages.find(prepared => prepared.packageManifest.pluginId === 'official.geocoder')!] }))
+    await expect(preparePluginAdoption({ ...input, packages: [archivedPlugin, packages.find(prepared => prepared.packageManifest.pluginId === 'official.geocoder')!] }))
       .rejects.toThrow('exactly cover');
-    await expect(preparePluginAdoption({ ...input, preservedUnavailablePluginIds: [poll.packageManifest.pluginId] }))
+    await expect(preparePluginAdoption({ ...input, preservedUnavailablePluginIds: [archivedPlugin.packageManifest.pluginId] }))
       .rejects.toThrow('Enabled plugin');
   });
 });

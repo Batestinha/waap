@@ -7,6 +7,7 @@ import type { AppConfig } from '../src/platform/config/runtimeConfig';
 import { CONSOLE_REGISTRY_CACHE_TTL_MS, PluginStoreService } from '../src/platform/operatorConsole/pluginStoreService';
 import { piwigoGalleryManifest } from '../.cache/official-plugin-tests/piwigo-gallery/src/manifest';
 import { PluginManager } from '../src/platform/pluginRuntime/manager/pluginManager';
+import { assistantManifest } from '../src/plugins/official/nl-assistant/manifest';
 import { PluginRuntimeLoader } from '../src/platform/pluginRuntime/manager/pluginRuntimeLoader';
 import { createArchiveFromDirectory, createPluginDb, createPluginPackage } from './pluginLifecycleTestUtils';
 import { officialPluginInstallation } from './officialPluginInstallationsFixture';
@@ -100,22 +101,22 @@ describe('PluginStoreService', () => {
     const store = createPluginDb();
     addPluginStoreDbModels(store);
     const old = { pluginId: 'vendor.shared', versionRange: '^1.0.0', optional: false };
-    const next = [{...old, versionRange: '^2.0.0'}, {pluginId:'vendor.calendar', versionRange:'*', optional:true}];
+    const next = { ...old, versionRange: '^2.0.0' };
+    const integration = { pluginId: 'vendor.calendar', versionRange: '*', description: 'Publishes dates to the calendar.' };
     const manifest = { ...packageManifest('vendor.app', '1.0.0'), dependencies: [old] };
     store.pluginInstallations.push(installedPlugin('vendor.app', {version:'1.0.0',packageManifestJson:manifest}),
       installedPlugin('vendor.shared', {version:'1.4.0'}));
     const registry = registryIndex('vendor.app');
     const entry = registry.plugins[0]!;
     const file = registryFile({...registry, plugins:[{...entry, versions:[
-      {...entry.versions[0], version:'2.0.0', dependencies:next}
+      {...entry.versions[0], version:'2.0.0', dependencies:[next], integrations:[integration]}
     ]}]});
     vi.spyOn(PluginRuntimeLoader.prototype, 'loadInstallation').mockResolvedValue(undefined);
     const service = new PluginStoreService(store.db, config({PLUGIN_REGISTRY_INDEX_PATHS:[file]}));
     const detail = await service.getPlugin('vendor.app');
     expect(detail.dependencyStatus).toMatchObject([{...old,installed:true,installedVersion:'1.4.0'}]);
-    expect(detail.updateDependencyStatus).toMatchObject([
-      {...next[0],installed:false,installedVersion:'1.4.0'}, {...next[1],installed:false}
-    ]);
+    expect(detail.updateDependencyStatus).toMatchObject([{ ...next, installed: false, installedVersion: '1.4.0' }]);
+    expect(detail.updateIntegrationStatus).toMatchObject([{ ...integration, installed: false }]);
     Object.assign(store.pluginInstallations[0]!, { packageManifestJson: {}, dependencyJson: [null, old] });
     const legacy = await service.getPlugin('vendor.app');
     expect(legacy.dependencyStatus).toEqual(detail.dependencyStatus);
@@ -270,9 +271,9 @@ describe('PluginStoreService', () => {
     addPluginStoreDbModels(store);
     const service = new PluginStoreService(store.db, config());
 
-    await expect(service.install('official.nl-assistant', OPERATOR_IDENTITY_ID, '0.2.0')).resolves.toMatchObject({
+    await expect(service.install('official.nl-assistant', OPERATOR_IDENTITY_ID, assistantManifest.version)).resolves.toMatchObject({
       pluginId: 'official.nl-assistant',
-      version: '0.2.0',
+      version: assistantManifest.version,
       status: 'INSTALLED',
       trustLevel: 'OFFICIAL',
       sourceKind: 'BUNDLED'
@@ -807,6 +808,7 @@ function registryIndex(pluginId: string) {
         backgroundJobs: [],
         cancellation: { workflows: [] },
         dependencies: [],
+        integrations: [],
         operatorConsole: {
           configPaths: ['enabled'],
           controls: [{
