@@ -1,4 +1,5 @@
 export * from './version';
+export * from './member-subscriptions';
 export * from './manifest';
 export * from './service-plugin';
 export * from './services';

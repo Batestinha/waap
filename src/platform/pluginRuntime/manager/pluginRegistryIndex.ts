@@ -1,4 +1,5 @@
 import { workspaceCapabilitySchema } from '../../../../packages/plugin-sdk/src/workspace-capabilities';
+import { memberSubscriptionSchema, validateMemberSubscriptions } from '../../../../packages/plugin-sdk/src/member-subscriptions';
 import { pluginConsoleOperationDeclarationSchema, validatePluginConsoleOperations } from '../../../../packages/plugin-sdk/src/console-operations';
 import { scopeClockMetadataSchema } from '../../governance/scopes/scopeClock';
 import { pluginConfigurationMetadataSchema, validatePluginConfigurationMetadata } from '../../../../packages/plugin-sdk/src/configuration';
@@ -59,6 +60,7 @@ export const registryPluginVersionSchema = z.object({
   cancellation: pluginCancellationManifestSchema,
   externalActions: z.array(pluginExternalActionDeclarationSchema).default([]),
   workspaceCapabilities: z.array(workspaceCapabilitySchema).optional(),
+  memberSubscriptions: z.array(memberSubscriptionSchema).optional(),
   services: z.array(pluginServiceDeclarationSchema).default([]),
   workflowActions: z.array(workflowActionDeclarationSchema).optional(),
   dependencies: z.array(pluginDependencySchema).optional(),
@@ -136,6 +138,7 @@ export const registryPluginSchema = z.object({
   for (const [index, version] of plugin.versions.entries()) {
     const relationshipProblem = pluginRelationshipProblem(plugin.pluginId, version);
     if (relationshipProblem) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['versions', index], message: relationshipProblem });
+    try { validateMemberSubscriptions({ pluginId: plugin.pluginId, ...version }); } catch (error) { ctx.addIssue({ code: 'custom', path: ['versions', index, 'memberSubscriptions'], message: String(error) }); }
     try { validatePluginConsoleOperations({ pluginId: plugin.pluginId, ...version }); } catch (error) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['versions', index, 'consoleOperations'], message: error instanceof Error ? error.message : String(error) });
     }

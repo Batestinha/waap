@@ -1,4 +1,5 @@
 import { workspaceCapabilitySchema } from '../../../../packages/plugin-sdk/src/workspace-capabilities';
+import { memberSubscriptionSchema, validateMemberSubscriptions } from '../../../../packages/plugin-sdk/src/member-subscriptions';
 import { pluginConsoleOperationDeclarationSchema, validatePluginConsoleOperations } from '../../../../packages/plugin-sdk/src/console-operations';
 import { pluginOwnsRolePermission } from '../../../../packages/plugin-sdk/src/manifest';
 import { pluginConfigurationMetadataSchema, validatePluginConfigurationMetadata } from '../../../../packages/plugin-sdk/src/configuration';
@@ -40,7 +41,7 @@ export const PLUGIN_PACKAGE_MANIFEST_FILE = 'wa-plugin.json';
  * title (`name`) and `author`; WABP installs only version 2 packages. Version 1
  * stays readable so packages installed before the rule keep loading until updated.
  */
-export const PLUGIN_PACKAGE_SCHEMA_VERSION = 2;
+export const PLUGIN_PACKAGE_SCHEMA_VERSION = 3;
 export const MAX_PLUGIN_PACKAGE_MANIFEST_BYTES = 1024 * 1024;
 
 export const pluginIdSchema = z
@@ -275,7 +276,7 @@ export const pluginAuthorSchema = z.object({
 }).strict();
 
 export const pluginPackageManifestSchema = z.object({
-  schemaVersion: z.union([z.literal(1), z.literal(PLUGIN_PACKAGE_SCHEMA_VERSION)]),
+  schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(PLUGIN_PACKAGE_SCHEMA_VERSION)]),
   pluginId: pluginIdSchema,
   name: z.string().min(1).max(120),
   author: pluginAuthorSchema.optional(),
@@ -298,6 +299,7 @@ export const pluginPackageManifestSchema = z.object({
   externalActions: z.array(pluginExternalActionDeclarationSchema).default([]),
   consoleOperations: z.array(pluginConsoleOperationDeclarationSchema).default([]),
   workspaceCapabilities: z.array(workspaceCapabilitySchema).optional(),
+  memberSubscriptions: z.array(memberSubscriptionSchema).optional(),
   services: z.array(pluginServiceDeclarationSchema).default([]),
   workflowActions: z.array(workflowActionDeclarationSchema).default([]),
   dependencies: z.array(pluginDependencySchema).optional(),
@@ -327,13 +329,15 @@ export const pluginPackageManifestSchema = z.object({
     }
     if (new Set(role.permissions).size !== role.permissions.length) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['roles', index, 'permissions'], message: 'Duplicate role permission' });
   }
-  if (manifest.schemaVersion === PLUGIN_PACKAGE_SCHEMA_VERSION) {
+  if (manifest.schemaVersion >= 2) {
     const problem = pluginIdentityProblem(manifest.pluginId, manifest);
     if (problem) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [problem.field], message: problem.message });
   } else if (manifest.author !== undefined) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['author'],
       message: `Declaring an author requires schemaVersion ${PLUGIN_PACKAGE_SCHEMA_VERSION}` });
   }
+  if (manifest.schemaVersion === 3 && !manifest.memberSubscriptions) ctx.addIssue({ code: 'custom', path: ['memberSubscriptions'], message: 'Declare member subscriptions, using [] for none.' });
+  try { validateMemberSubscriptions(manifest); } catch (error) { ctx.addIssue({ code: 'custom', path: ['memberSubscriptions'], message: String(error) }); }
   try { validatePluginConsoleOperations(manifest); } catch (error) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['consoleOperations'], message: error instanceof Error ? error.message : String(error) });
   }
@@ -523,6 +527,7 @@ export function packageManifestToStoredManifest(packageManifest: PluginPackageMa
     externalActions: packageManifest.externalActions,
     consoleOperations: packageManifest.consoleOperations,
     ...(packageManifest.workspaceCapabilities ? { workspaceCapabilities: packageManifest.workspaceCapabilities } : {}),
+    memberSubscriptions: packageManifest.memberSubscriptions,
     services: packageManifest.services,
     workflowActions: packageManifest.workflowActions,
     dependencies: packageManifest.dependencies,
@@ -545,10 +550,10 @@ export function packageManifestToStoredManifest(packageManifest: PluginPackageMa
  * and release adoption may re-prepare exactly those installed bytes.
  */
 export function assertPluginPackageDeclaresIdentity(packageManifest: PluginPackageManifest): void {
-  if (packageManifest.schemaVersion !== PLUGIN_PACKAGE_SCHEMA_VERSION || !packageManifest.author) {
+  if (packageManifest.schemaVersion < 2 || !packageManifest.author) {
     throw new Error(
       `${packageManifest.pluginId}@${packageManifest.version} does not declare its title and author. ` +
-      `Plugin packages must use ${PLUGIN_PACKAGE_MANIFEST_FILE} schemaVersion ${PLUGIN_PACKAGE_SCHEMA_VERSION} with "name" (the title) and "author".`
+      `Plugin packages must use ${PLUGIN_PACKAGE_MANIFEST_FILE} schemaVersion 2 or later with "name" (the title) and "author".`
     );
   }
 }
@@ -560,9 +565,10 @@ export function assertPluginPackageDeclaresRelationships(packageManifest: Plugin
 }
 
 export function assertRegistryRelationshipsMatchPackage(
-  release: Pick<PluginPackageManifest, 'dependencies' | 'integrations'>,
+  release: Pick<PluginPackageManifest, 'dependencies' | 'integrations' | 'memberSubscriptions'>,
   packageManifest: PluginPackageManifest
 ): void {
+  compareJson('memberSubscriptions', release.memberSubscriptions, packageManifest.memberSubscriptions, 'Registry');
   compareDependencies(release.dependencies, packageManifest.dependencies, 'Registry');
   compareJson('integrations', release.integrations, packageManifest.integrations, 'Registry');
 }
@@ -615,6 +621,7 @@ export function assertRuntimeManifestMatchesPackage(
     normalizeExternalActionDeclarations(packageManifest.externalActions)
   );
   compareJson('workspaceCapabilities', runtimeManifest.workspaceCapabilities ?? [], packageManifest.workspaceCapabilities ?? []);
+  compareJson('memberSubscriptions', runtimeManifest.memberSubscriptions, packageManifest.memberSubscriptions);
   compareJson('services', normalizeServiceDeclarations(runtimeManifest.services ?? []), normalizeServiceDeclarations(packageManifest.services));
   compareJson('workflowActions', (runtimeManifest.workflowActions ?? []).map((action) => workflowActionDeclarationSchema.parse(action)), packageManifest.workflowActions);
   compareDependencies(runtimeManifest.dependencies ?? [], packageManifest.dependencies);

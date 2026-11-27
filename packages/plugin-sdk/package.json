@@ -1,6 +1,6 @@
 {
   "name": "@wabs/plugin-sdk",
-  "version": "0.3.42",
+  "version": "0.3.43",
   "description": "Portable contracts and helpers for WABP plugins.",
   "license": "MIT",
   "type": "commonjs",
@@ -19,6 +19,10 @@
     "./templates": {
       "types": "./dist/templates.d.ts",
       "default": "./dist/templates.js"
+    },
+    "./member-subscriptions": {
+      "types": "./dist/member-subscriptions.d.ts",
+      "default": "./dist/member-subscriptions.js"
     },
     "./services": {
       "types": "./dist/services.d.ts",
@@ -342,6 +346,7 @@
       "templates": [
         "dist/templates.d.ts"
       ],
+      "member-subscriptions": ["dist/member-subscriptions.d.ts"],
       "services": [
         "dist/services.d.ts"
       ],

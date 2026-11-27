@@ -93,6 +93,7 @@ export const assistantManifest: PluginManifest = {
       }
     ]
   },
+  memberSubscriptions: [],
   eventSubscriptions: ['message', 'plugin.job'],
   requiredPermissions: ['plugin.configure'],
   requiredBotCapabilities: [],

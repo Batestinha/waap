@@ -28,6 +28,8 @@ export interface PluginServiceDeclaration {
 
 export interface PluginServiceCallContext {
   callerPluginId: string;
+  /** Available to a declared member setter, scoped to its verified invoker and preference. */
+  setMemberBoolean?: ((value: boolean) => Promise<void>) | undefined;
   callerOwnedData?: readonly PluginOwnedDataDeclaration[] | undefined;
   providerPluginId: string;
   serviceId: string;

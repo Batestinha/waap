@@ -2,6 +2,7 @@ import { validateWorkspaceOwners, type WorkspaceCapability } from './workspace-c
 import type { z } from 'zod';
 import { validatePluginConsoleOperations, type PluginConsoleOperationDeclaration } from './console-operations';
 import { validatePluginConfigurationMetadata, type PluginConfigurationMetadata } from './configuration';
+import { validateMemberSubscriptions } from './member-subscriptions';
 import { scopeClockMetadataSchema, type ScopeClockMetadata } from './clock';
 import { workflowActionDeclarationSchema, type WorkflowActionDeclaration } from './workflows';
 import type { MessageCatalog } from './i18n';
@@ -267,6 +268,7 @@ export function pluginOwnsRolePermission(pluginId: string, action: string): bool
 }
 
 export interface PluginManifest {
+  memberSubscriptions?: import('./member-subscriptions').MemberSubscription[] | undefined;
   workspaceCapabilities?: WorkspaceCapability[] | undefined;
   consoleOperations?: PluginConsoleOperationDeclaration[] | undefined;
   configuration?: PluginConfigurationMetadata | undefined;
@@ -312,6 +314,7 @@ export interface PluginManifest {
 
 export function validatePluginManifest(manifest: PluginManifest): PluginManifest {
   validateWorkspaceOwners([manifest]);
+  validateMemberSubscriptions(manifest);
   validatePluginConsoleOperations(manifest);
   validatePluginConfigurationMetadata(manifest);
   if (manifest.scopeClock) scopeClockMetadataSchema.parse(manifest.scopeClock);

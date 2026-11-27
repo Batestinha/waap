@@ -3105,7 +3105,7 @@ function packageManifestFromRuntime(manifest: PluginManifest): PluginPackageMani
   // the title and author that a package would.
   const identity = validatePluginIdentity(manifest.pluginId, manifest);
   return pluginPackageManifestSchema.parse({
-    schemaVersion: PLUGIN_PACKAGE_SCHEMA_VERSION,
+    schemaVersion: manifest.memberSubscriptions === undefined ? 2 : PLUGIN_PACKAGE_SCHEMA_VERSION,
     pluginId: manifest.pluginId,
     name: identity.name,
     author: identity.author,
@@ -3128,6 +3128,7 @@ function packageManifestFromRuntime(manifest: PluginManifest): PluginPackageMani
     cancellation: manifest.cancellation,
     externalActions: manifest.externalActions ?? [],
     consoleOperations: manifest.consoleOperations ?? [],
+    ...(manifest.memberSubscriptions && { memberSubscriptions: manifest.memberSubscriptions }),
     services: manifest.services ?? [],
     workflowActions: manifest.workflowActions ?? [],
     dependencies: manifest.dependencies ?? [],
@@ -3190,6 +3191,7 @@ function storedManifestFromRuntime(manifest: PluginManifest): Record<string, unk
     consoleOperations: manifest.consoleOperations ?? [],
     dependencies: manifest.dependencies ?? [],
     integrations: manifest.integrations,
+    ...(manifest.memberSubscriptions && { memberSubscriptions: manifest.memberSubscriptions }),
     services: manifest.services ?? [],
     workflowActions: manifest.workflowActions ?? [],
     databases: manifest.databases ?? [],

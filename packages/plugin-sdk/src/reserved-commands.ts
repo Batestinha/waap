@@ -1,4 +1,4 @@
-export const RESERVED_CORE_COMMAND_NAMESPACES = ['back', 'cancel', 'stop', 'skip', 'keep', 'chatarchive'] as const;
+export const RESERVED_CORE_COMMAND_NAMESPACES = ['back', 'cancel', 'stop', 'skip', 'keep', 'chatarchive', 'subscriptions'] as const;
 
 export const CORE_FLOW_CONTROL_COMMAND_NAMESPACES = ['back', 'cancel', 'stop', 'skip', 'keep'] as const;
 
