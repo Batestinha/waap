@@ -1,12 +1,12 @@
 import type { ServerResponse } from 'node:http';
 
-type Event = 'connection' | 'status' | 'frame' | 'error' | 'heartbeat' | 'clipboard';
+export type WhatsAppWebStreamEvent = 'connection' | 'integration' | 'display' | 'status' | 'frame' | 'error' | 'heartbeat' | 'clipboard';
 
 /** One socket write plus the latest frame/status: slow viewers cannot accumulate
  * stale JPEGs. Serialize only when writable, so dropped frames cost no JSON copy.
  */
 export function createWhatsAppWebStream(raw: Pick<ServerResponse, 'write' | 'on' | 'off' | 'destroyed' | 'writableEnded'>) {
-  const pending = new Map<Event, unknown>();
+  const pending = new Map<WhatsAppWebStreamEvent, unknown>();
   let blocked = false;
   let closed = false;
   const flush = () => {
@@ -31,7 +31,7 @@ export function createWhatsAppWebStream(raw: Pick<ServerResponse, 'write' | 'on'
   raw.on('close', close);
   raw.on('error', close);
   return {
-    send(event: Event, data: unknown): void {
+    send(event: WhatsAppWebStreamEvent, data: unknown): void {
       if (closed || raw.destroyed || raw.writableEnded || (blocked && event === 'heartbeat')) return;
       pending.set(event, data);
       flush();

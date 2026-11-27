@@ -231,7 +231,7 @@ services:
       WABP_WEB_MEDIA_ROLLOUT: ${WABP_WEB_MEDIA_ROLLOUT:-off}
       WABP_WEB_MEDIA_FIXTURES: ${WABP_WEB_MEDIA_FIXTURES:-}
       WABP_WEB_TURN_KEY_ID: ${WABP_WEB_TURN_KEY_ID:-}
-      WABP_WEB_TURN_TOKEN_FILE: ${WABP_WEB_TURN_TOKEN_FILE:-}
+      WABP_WEB_TURN_TOKEN_FILE: ${WABP_WEB_TURN_HOST_FILE:+/run/secrets/wabp-web-turn-token}
       COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}
       BOT_ENV_FILE: ${BOT_ENV_FILE:-}
       NODE_ENV: ${NODE_ENV:-production}
@@ -366,6 +366,10 @@ services:
     profiles:
       - backup
     restart: "no"
+
+secrets:
+  wabp-web-turn-token:
+    file: ${WABP_WEB_TURN_HOST_FILE:-/dev/null}
 
 volumes:
   whatsapp-web-ipc:

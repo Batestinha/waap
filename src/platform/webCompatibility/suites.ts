@@ -20,7 +20,8 @@ export const webCompatibilitySuites: Record<string, string[]> = {
   'files and clipboard': ['--import', 'tsx', 'scripts/test-whatsapp-web-files.ts'],
   'workspace': ['scripts/test-whatsapp-web-workspace.cjs'],
   'Back navigation': ['scripts/test-whatsapp-web-back.cjs'],
-  'keyboard': ['--test', 'scripts/tests/whatsapp-web-keyboard.test.mjs']
+  'keyboard': ['--test', 'scripts/tests/whatsapp-web-keyboard.test.mjs'],
+  'authenticated Chromium viewer': ['scripts/run-whatsapp-web-runtime.cjs', '--journey', '--jpeg']
 };
 
 const suiteTimeoutMs = 120_000;

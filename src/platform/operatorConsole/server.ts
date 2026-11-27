@@ -333,6 +333,12 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   });
   server.post('/api/v1/whatsapp-web/files/complete', req => { requireViewer(req, req.body); return whatsappWeb.finishFiles(req.body); });
   server.get('/api/v1/whatsapp-web/files/download', (req, reply) => { requireViewer(req, req.query); return whatsappWeb.downloadFile(req.query, reply); });
+  server.post('/api/v1/whatsapp-web/integration', { bodyLimit: 192 * 1024 }, async (req, reply) => {
+    reply.header('cache-control', 'no-store');
+    const result = await whatsappWeb.integration(requireViewer(req, req.body), req.body);
+    if (Buffer.isBuffer(result)) return reply.type('image/png').send(result);
+    return result;
+  });
   const mediaRoute = '/api/v1/whatsapp-web/media/sessions';
   const peerId = (req: FastifyRequest) => z.object({ id: z.string().uuid() }).parse(req.params).id;
   server.post(mediaRoute, (req, reply) => {

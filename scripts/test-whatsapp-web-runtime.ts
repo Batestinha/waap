@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
-import { runtimeRequest } from '../src/platform/operatorConsole/whatsappWebRuntime';
+import { runtimeBrowsers, runtimeRequest } from '../src/platform/operatorConsole/whatsappWebRuntime';
 import { build } from 'esbuild';
 import puppeteer, { type Browser, type Page } from 'puppeteer';
 import { OperatorConsoleAuth, TOPOMARE_CSRF_COOKIE, TOPOMARE_SESSION_COOKIE } from '../src/platform/operatorConsole/auth';
@@ -132,9 +132,12 @@ async function journey(native: boolean) {
     await page.keyboard.type('native fixture');
     await remote.waitForFunction(() => document.querySelector('textarea')?.value === 'native fixture');
     if (native) {
-      if (!process.argv.includes('--camera-only')) await audioJourney(page, remote);
-      else await page.locator('[aria-label="Viewer media"]').click();
-      await cameraJourney(page, remote);
+      const only = process.argv.find(arg => arg.startsWith('--only='))?.slice(7);
+      if (!only || only === 'audio') await audioJourney(page, remote);
+      else if (only === 'camera' || only === 'display') await page.locator('[aria-label="Viewer media"]').click();
+      if (!only || only === 'camera') await cameraJourney(page, remote);
+      if (!only || only === 'display') await displayJourney(page, remote);
+      if (!only || only === 'integration') await browserIntegrationsJourney(page, remote);
     }
     const overlay = await client.newPage();
     await overlay.setViewport({ width: 1280, height: 900 });
@@ -260,6 +263,85 @@ async function cameraJourney(operator: Page, remote: Page) {
   });
   await remote.$eval('#camera-preview', node => { ((node as HTMLVideoElement).srcObject as MediaStream).getTracks().forEach(track => track.stop()); node.remove(); });
   console.log('Passed changing camera pattern in native Chromium preview and cleared capture after release.');
+}
+
+async function displayJourney(operator: Page, remote: Page) {
+  const state = randomUUID();
+  await remote.evaluate(token => {
+    sessionStorage.fixtureInteraction = token;
+    const pattern = document.createElement('div');
+    pattern.id = 'qa-display';
+    pattern.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:999;background:linear-gradient(90deg,#f00 0 45%,#00f 55% 100%)';
+    document.body.append(pattern);
+  }, state);
+  const sessionCreated = operator.waitForResponse(response => response.url().endsWith('/media/sessions') && response.status() === 200);
+  await operator.locator('[aria-label="Start WebRTC video"]').click();
+  const { id } = await (await sessionCreated).json();
+  await operator.waitForSelector('video.whatsapp-web-media-video.decoded', { timeout: 20000 });
+  await operator.waitForFunction(() => {
+    const video = document.querySelector<HTMLVideoElement>('video.whatsapp-web-media-video');
+    if (!video || video.readyState < 2) return false;
+    const canvas = document.createElement('canvas'); canvas.width = 10; canvas.height = 10;
+    const ctx = canvas.getContext('2d')!; ctx.drawImage(video, 0, 0, 10, 10);
+    const a = ctx.getImageData(1, 5, 1, 1).data; const b = ctx.getImageData(8, 5, 1, 1).data;
+    return a[0]! > 180 && a[2]! < 60 && b[2]! > 180 && b[0]! < 60;
+  });
+  const instance = runtimeBrowsers.get(remote.browser())!;
+  await runtimeRequest('DELETE', '/browsers/' + instance.id + '/peers/' + id);
+  await operator.waitForFunction(() => !document.querySelector('video.whatsapp-web-media-video.decoded'), { timeout: 22000 });
+  await operator.waitForSelector('img.whatsapp-web-frame[src^="data:image/jpeg"]', { visible: true });
+  await remote.$eval('#qa-display', el => { (el as HTMLElement).style.background = '#0f0'; });
+  await operator.waitForFunction(() => {
+    const image = document.querySelector<HTMLImageElement>('img.whatsapp-web-frame');
+    if (!image?.complete || !image.naturalWidth) return false;
+    const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1;
+    const ctx = canvas.getContext('2d')!; ctx.drawImage(image, 0, 0, 1, 1);
+    const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+    return g! > 180 && r! < 60 && b! < 60;
+  });
+  await remote.$eval('#qa-display', el => el.remove());
+  assert.equal(await remote.evaluate(() => sessionStorage.fixtureInteraction), state);
+  await operator.locator('[aria-label="Viewer media"]').click();
+  await operator.locator('[aria-label="Show WhatsApp keyboard"]').click();
+  await operator.keyboard.type(' after video');
+  await remote.waitForFunction(() => document.querySelector('textarea')?.value.includes('after video'));
+  console.log('Passed Xvfb to decoded VP8 landmarks, helper loss, same-session JPEG recovery and continued typing.');
+}
+
+async function browserIntegrationsJourney(operator: Page, remote: Page) {
+  await remote.evaluate(() => {
+    const input = document.querySelector('textarea')!;
+    input.focus();
+    input.addEventListener('paste', event => {
+      input.dataset.pastedHtml = event.clipboardData?.getData('text/html');
+      input.dataset.pastedText = event.clipboardData?.getData('text/plain');
+    });
+  });
+  const response = operator.waitForResponse(res => new URL(res.url()).pathname === '/api/v1/whatsapp-web/integration');
+  await operator.$eval('.whatsapp-web-keyboard-bridge', element => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/html', '<strong onclick="alert(1)">formatted</strong><script>bad()</script>');
+    clipboardData.setData('text/plain', 'formatted');
+    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  });
+  const result = await response;
+  assert.equal(result.status(), 200, JSON.stringify(await result.json()));
+  await remote.waitForFunction(() => Object.hasOwn(document.querySelector('textarea')!.dataset, 'pastedText'), { timeout: 8000 });
+  const paste = await remote.$eval('textarea', input => ({
+    html: new DOMParser().parseFromString(input.dataset.pastedHtml ?? '', 'text/html').body.innerHTML,
+    text: input.dataset.pastedText
+  }));
+  assert.equal(paste.html, '<strong>formatted</strong>');
+  assert.equal(paste.text, 'formatted');
+
+  await operator.locator('[aria-label="Viewer tools"]').click();
+  await operator.locator('button ::-p-text(Semantic view)').click();
+  await operator.locator('button ::-p-text(Focus Compose)').click();
+  await operator.locator('[aria-label="Text for focused WhatsApp control"]').fill(' accessible input');
+  await operator.locator('button ::-p-text(Insert text)').click();
+  await remote.waitForFunction(() => document.querySelector('textarea')?.value.includes('accessible input'));
+  await operator.locator('.ant-modal-close').click();
+  console.log('Passed sanitized native paste and controller actions through the semantic viewer.');
 }
 
 async function main() {

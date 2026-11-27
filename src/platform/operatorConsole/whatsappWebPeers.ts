@@ -14,9 +14,11 @@ function denied(): never { throw Object.assign(new Error('This viewer media sess
 
 export class WhatsAppWebPeers {
   private peers = new Map<string, Peer>();
+  private temporary = new Set<{ viewerId: string; context: ViewerMediaContext; permission: Permission }>();
   private permissions = new WeakMap<Browser, Promise<void>>();
   constructor(private contextFor: (viewerId: string) => ViewerMediaContext | undefined,
-    private region: () => Promise<{ x: number; y: number; width: number; height: number }>) {}
+    private region: () => Promise<{ x: number; y: number; width: number; height: number }>,
+    private restoreJpeg: (viewerId: string) => void = () => {}) {}
 
   async create(raw: unknown) {
     const { viewerId, kind, relayOnly } = requestSchema.parse(raw);
@@ -77,8 +79,34 @@ export class WhatsAppWebPeers {
   hasDecodedDisplay(viewerId: string) {
     return [...this.peers.values()].some(p => p.viewerId === viewerId && p.decoded);
   }
-  revoke(viewerId?: string) {
-    return Promise.all([...this.peers.values()].filter(p => !viewerId || p.viewerId === viewerId).map(p => this.remove(p)));
+  async resetDisplay(restart: (viewerId: string, id: string) => void) {
+    await Promise.all([...this.peers.values()].filter(peer => peer.kind === 'display').map(async peer => {
+      await this.remove(peer);
+      if (this.contextFor(peer.viewerId)?.connection === peer.context.connection) restart(peer.viewerId, peer.id);
+    }));
+  }
+  async revoke(viewerId?: string) {
+    const browsers = new Set<Browser>();
+    for (const grant of this.temporary) if (!viewerId || grant.viewerId === viewerId) {
+      this.temporary.delete(grant);
+      browsers.add(grant.context.browser);
+    }
+    const closing = [...this.peers.values()].filter(p => !viewerId || p.viewerId === viewerId).map(p => this.remove(p));
+    await Promise.allSettled([...closing, ...[...browsers].map(browser => this.syncPermissions(browser))]);
+  }
+  async grant(viewerId: string, permission: Permission) {
+    const context = this.contextFor(viewerId);
+    if (!context || (!context.controller && permission !== 'notifications')) denied();
+    const grant = { viewerId, context, permission };
+    this.temporary.add(grant);
+    const release = async () => {
+      if (this.temporary.delete(grant)) await this.syncPermissions(context.browser);
+    };
+    try {
+      await this.syncPermissions(context.browser);
+      if (!this.temporary.has(grant)) denied();
+      return release;
+    } catch (error) { await release().catch(() => undefined); throw error; }
   }
   private check(id: string, viewerId: string) {
     const p = this.peers.get(id);
@@ -96,6 +124,7 @@ export class WhatsAppWebPeers {
   private async remove(p: Peer) {
     if (!this.peers.delete(p.id)) return;
     clearTimeout(p.timer);
+    if (p.decoded) this.restoreJpeg(p.viewerId);
     await Promise.allSettled([this.syncPermissions(p.context.browser),
       ...(p.started ? [runtimeRequest('DELETE', this.route(p))] : [])]);
   }
@@ -105,6 +134,7 @@ export class WhatsAppWebPeers {
       for (const p of this.peers.values()) {
         if (p.context.browser === browser && p.negotiated && (p.kind === 'microphone' || p.kind === 'camera')) permissions.add(p.kind);
       }
+      for (const grant of this.temporary) if (grant.context.browser === browser) permissions.add(grant.permission);
       await browser.defaultBrowserContext().overridePermissions(origin, [...permissions]);
     });
     this.permissions.set(browser, run);

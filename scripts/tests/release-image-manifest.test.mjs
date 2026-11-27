@@ -140,6 +140,12 @@ if "config" in remaining:
         "TAILSCALE_OPERATOR_START_ON_BOOT": "false",
         "TAILSCALE_OPERATOR_RESTART_POLICY": "no",
     }
+    if os.path.isfile(".env"):
+        with open(".env", encoding="utf-8") as config:
+            for line in config:
+                name, _, value = line.strip().partition("=")
+                if name.startswith("WABP_WEB_"):
+                    operator_environment[name] = os.environ.get(name, value)
     operator_volumes = [
         {"type": "volume", "source": "app-logs", "target": "/app/logs"},
         {"type": "volume", "source": "runtime-config", "target": "/runtime-bindings"},
@@ -221,6 +227,8 @@ if "config" in remaining:
         "worker": {"image": application, "environment": release_environment, "pull_policy": "never"},
         "backup": {"image": application, "environment": release_environment, "pull_policy": "never"},
     }
+    if account_render:
+        services.pop("whatsapp-web-runtime")
     for value in services.values():
         value["restart"] = "no"
     if os.environ.get("FAKE_COMPOSE_RESTART"):
@@ -334,10 +342,7 @@ if "up" in remaining:
     }
     print(json.dumps(result, sort_keys=True))
     raise SystemExit(0)
-if remaining in (
-    ["stop", "operator-console"],
-    ["ps", "operator-console"],
-):
+if remaining[0] in ("stop", "ps") and "operator-console" in remaining[1:] and set(remaining[1:]) <= {"operator-console", "whatsapp-web-runtime"}:
     print(json.dumps({
         "accountBotsControlled": False,
         "arguments": remaining,
@@ -599,6 +604,29 @@ test('controls only the operator-console plane through the attested release', as
     const output = JSON.parse(invoked.stdout);
     assert.equal(output.accountBotsControlled, false);
     assert.deepEqual(output.arguments, expected);
+  }
+});
+
+test('starts and stops the private WhatsApp Web runtime when the attested Compose env enables it', async (t) => {
+  const f = await fixture();
+  t.after(() => rm(f.root, { recursive: true, force: true }));
+  await writeFile(path.join(f.repo, '.env'), [
+    'WABP_WEB_RUNTIME_SOCKET=/run/wabp-web/control.sock',
+    'WABP_WEB_MEDIA_ROLLOUT=fixtures',
+    'WABP_WEB_MEDIA_FIXTURES=fixture-a,fixture-b',
+    ''
+  ].join('\n'));
+  const recorded = invoke(f, recordArgs(f, 'local-rehearsal', imageId));
+  assert.equal(recorded.status, 0, recorded.stderr);
+  const { manifestSha256 } = JSON.parse(recorded.stdout);
+  for (const [action, expected] of [
+    ['start', ['up', '-d', '--no-build', '--pull', 'never', '--wait', '--wait-timeout', '45', 'whatsapp-web-runtime', 'operator-console']],
+    ['stop', ['stop', 'operator-console', 'whatsapp-web-runtime']],
+    ['status', ['ps', 'whatsapp-web-runtime', 'operator-console']]
+  ]) {
+    const invoked = invoke(f, consoleRunArgs(f, manifestSha256, action));
+    assert.equal(invoked.status, 0, invoked.stderr);
+    assert.deepEqual(JSON.parse(invoked.stdout).arguments, expected);
   }
 });
 

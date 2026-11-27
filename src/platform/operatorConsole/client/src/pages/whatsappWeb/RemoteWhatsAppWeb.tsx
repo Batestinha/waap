@@ -8,6 +8,8 @@ import { errorMessage, withQueryParams } from '../../api/client';
 import { remotePoint } from './remoteInput';
 import { RemoteTouch } from './remoteTouch';
 import { RemoteCommands } from './remoteCommands';
+import { WhatsAppWebConnectedEvents } from './WhatsAppWebConnectedEvents';
+import { WhatsAppWebTools, dropViewerFiles, viewerTool } from './WhatsAppWebTools';
 import { WhatsAppWebMedia } from './WhatsAppWebMedia';
 import { WhatsAppWebFileTransfer } from './WhatsAppWebFileTransfer';
 import { useWhatsAppWebBack } from './WhatsAppWebBackNavigation';
@@ -34,6 +36,7 @@ interface MessageNotifier {
 
 export function RemoteWhatsAppWeb(props: {
   surface: WhatsAppWebSurface;
+  runtimeBindingId?: string | undefined;
   compact?: boolean | undefined;
   whatsAppSessionId: string;
   defaultMode: WhatsAppWebControlMode;
@@ -79,6 +82,7 @@ export function RemoteWhatsAppWeb(props: {
   const pendingFrameRef = useRef<WhatsAppWebFrame | null>(null);
   const [streamError, setStreamError] = useState('');
   const [mode, setModeState] = useState<WhatsAppWebControlMode>(() => readMode(props.defaultMode));
+  const workspaceEvents = useMemo(() => new EventTarget(), [viewerId]);
   const [connection, setConnection] = useState('');
   const controlledHere = status?.controllerViewerId === viewerId;
   const canSendInput = !props.paused && mode === 'interactive' && controlledHere && status?.running === true;
@@ -117,6 +121,12 @@ export function RemoteWhatsAppWeb(props: {
       width: initialSize?.width,
       height: initialSize?.height
     }));
+    source.addEventListener('display', event => {
+      workspaceEvents.dispatchEvent(new CustomEvent('display', { detail: JSON.parse((event as MessageEvent).data) }));
+    });
+    source.addEventListener('integration', event => {
+      workspaceEvents.dispatchEvent(new CustomEvent('event', { detail: JSON.parse((event as MessageEvent).data) }));
+    });
     source.addEventListener('connection', event => {
       const { credential } = JSON.parse((event as MessageEvent).data);
       if (typeof credential !== 'string') return;
@@ -155,7 +165,7 @@ export function RemoteWhatsAppWeb(props: {
       setViewerCredential(viewerId);
       setConnection('');
     };
-  }, [props.surface, props.whatsAppSessionId, updateStatus, viewerId]);
+  }, [props.surface, props.whatsAppSessionId, updateStatus, viewerId, workspaceEvents]);
 
   useEffect(() => {
     const element = frameBoxRef.current;
@@ -332,8 +342,12 @@ export function RemoteWhatsAppWeb(props: {
         onChange={value => setMode(value as WhatsAppWebControlMode)}
         options={modeOptions.map(option => ({ value: option.key, icon: option.icon, label: option.label }))} />}
       {canSendInput ? <Tooltip title="Show keyboard"><Button type="text" size="small" icon={<Keyboard size={16} />} aria-label="Show WhatsApp keyboard" onClick={() => focusKeyboardBridge(keyboardBridgeRef.current)} /></Tooltip> : null}
-      {status?.mediaAvailable && connection && !props.paused ? <WhatsAppWebMedia key={viewerId + connection}
-        viewerId={viewerId} controller={canSendInput} target={frameBoxRef.current} /> : null}
+      {status?.mediaAvailable && connection && !props.paused ? <WhatsAppWebMedia key={'WhatsAppWebMedia:' + viewerId + connection}
+        viewerId={viewerId} controller={canSendInput} target={frameBoxRef.current} events={workspaceEvents} /> : null}
+      {status?.mediaAvailable && connection && !props.paused && <WhatsAppWebTools key={'WhatsAppWebTools:' + viewerId + connection}
+        viewerId={viewerId} controller={canSendInput} surface={frameBoxRef.current} />}
+      {status?.mediaAvailable && connection && !props.paused && props.runtimeBindingId && <WhatsAppWebConnectedEvents key={'WhatsAppWebConnectedEvents:' + viewerId + connection}
+        viewerId={viewerId} runtimeBindingId={props.runtimeBindingId} controller={canSendInput} events={workspaceEvents} />}
       <WhatsAppWebFileTransfer files={status?.files} viewerId={viewerId} enabled={canSendInput} />
       {controlledElsewhere ? (
         props.compact
@@ -477,8 +491,26 @@ export function RemoteWhatsAppWeb(props: {
           }
           sendInput({ kind: 'key', type: 'up', key: event.key, code: event.code, modifiers: keyModifiers(event) });
         }}
+        onDragOver={event => { if (canSendInput && status?.mediaAvailable && event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
+        onDrop={event => {
+          if (!canSendInput || !status?.mediaAvailable || !event.dataTransfer.files.length) return;
+          event.preventDefault();
+          const point = imagePointFromElement(event.currentTarget, event.clientX, event.clientY);
+          if (point) void dropViewerFiles(viewerId, [...event.dataTransfer.files], point).catch(e => message.error(errorMessage(e)));
+        }}
         onPaste={(event) => {
           if (!canSendInput) return;
+          if (status?.mediaAvailable) {
+            const files = [...event.clipboardData.files];
+            const html = event.clipboardData.getData('text/html');
+            if (files.length || html) {
+              event.preventDefault(); event.stopPropagation();
+              const result = files.length ? dropViewerFiles(viewerId, files, { x: (frame?.width ?? 240) / 2, y: (frame?.height ?? 160) / 2 })
+                : viewerTool(viewerId, 'paste', { html, text: event.clipboardData.getData('text/plain') });
+              void result.catch(e => message.error(errorMessage(e)));
+              return;
+            }
+          }
           event.preventDefault();
           event.stopPropagation();
           const text = event.clipboardData.getData('text');

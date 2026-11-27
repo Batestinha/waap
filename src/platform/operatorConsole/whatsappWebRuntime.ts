@@ -1,5 +1,6 @@
 import http from 'node:http';
 import net from 'node:net';
+import { createInterface } from 'node:readline';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import puppeteer, { type Browser, type ConnectionTransport } from 'puppeteer';
@@ -46,7 +47,7 @@ export async function runtimeRequest(method: string, route: string, body?: unkno
 }
 
 export async function launchRuntimeBrowser(profile: string, media: boolean): Promise<Browser> {
-  const instance = z.object({ id: z.string().uuid(), endpoint: z.string(), files: z.string() }).parse(
+  const instance = z.object({ id: z.string().uuid(), endpoint: z.string(), files: z.string(), media: z.boolean() }).parse(
     await runtimeRequest('POST', '/browsers', { profile, media }));
   const socket = net.connect(instance.endpoint);
   try {
@@ -69,11 +70,25 @@ export async function launchRuntimeBrowser(profile: string, media: boolean): Pro
     socket.on('error', () => socket.destroy());
     socket.once('close', () => transport.onclose?.());
     const browser = await puppeteer.connect({ transport, defaultViewport: null, protocolTimeout: 15000 });
-    runtimeBrowsers.set(browser, { ...instance, media });
+    runtimeBrowsers.set(browser, instance);
     return browser;
   } catch (error) {
     socket.destroy();
     await runtimeRequest('DELETE', '/browsers/' + instance.id).catch(() => undefined);
     throw error;
   }
+}
+
+export function watchRuntimeNotifications(id: string, signal: AbortSignal, event: (kind: 'show' | 'close', id: string) => void) {
+  const req = http.get({ socketPath: process.env.WABP_WEB_RUNTIME_SOCKET, path: '/browsers/' + id + '/notifications', signal }, res => {
+    if (res.statusCode !== 200) { res.resume(); return; }
+    const lines = createInterface({ input: res });
+    lines.on('error', () => lines.close());
+    res.on('error', () => lines.close());
+    lines.on('line', line => {
+      const match = /^(show|close) ([0-9]{1,10})$/.exec(line);
+      if (match) event(match[1] === 'show' ? 'show' : 'close', id + '-' + match[2]);
+    });
+  });
+  req.on('error', () => req.destroy());
 }

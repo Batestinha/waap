@@ -14,6 +14,8 @@ const context = {
 createRoot(document.getElementById('root')!).render(<App><BrowserRouter>
   <WhatsAppWebOverlayProvider runtimeContext={context}>
     {location.pathname === '/platform/whatsapp-web' &&
-      <WhatsAppWebPanel autoOpen whatsAppSessionId={account} label={account} refreshKey={0} onAuthLost={() => {}} />}
+      <main style={{ display: 'flex', flexDirection: 'column', height: '100dvh' }}>
+        <WhatsAppWebPanel runtimeBindingId={account} autoOpen whatsAppSessionId={account} label={account} refreshKey={0} onAuthLost={() => {}} />
+      </main>}
   </WhatsAppWebOverlayProvider>
 </BrowserRouter></App>);

@@ -66,6 +66,7 @@ RUN set -eux; \
   apt-get install -y --no-install-recommends \
     ca-certificates=20250419~deb12u1 \
     chromium=151.0.7922.137-1~deb12u1 \
+    dbus-daemon \
     dumb-init=1.2.5-2 \
     ffmpeg \
     gir1.2-gst-plugins-bad-1.0 \

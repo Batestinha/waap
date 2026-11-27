@@ -28,8 +28,8 @@ function waitForIce(pc: RTCPeerConnection, signal: AbortSignal) {
   });
 }
 
-export function WhatsAppWebMedia({ viewerId, controller, target }: {
-  viewerId: string; controller: boolean; target: HTMLElement | null;
+export function WhatsAppWebMedia({ viewerId, controller, target, events }: {
+  viewerId: string; controller: boolean; target: HTMLElement | null; events: EventTarget;
 }) {
   const channels = useRef(new Map<Kind, Channel>()).current;
   const audio = useRef<HTMLAudioElement>(null);
@@ -82,6 +82,18 @@ export function WhatsAppWebMedia({ viewerId, controller, target }: {
     window.addEventListener('pagehide', clear);
     return () => { document.removeEventListener('visibilitychange', visibility); window.removeEventListener('pagehide', clear); clear(); };
   }, [channels]);
+
+  useEffect(() => {
+    const resize = (event: Event) => {
+      const display = channels.get('display');
+      if (display?.id && display.id === (event as CustomEvent<{ id: string }>).detail.id) {
+        close(display);
+        void toggle('display');
+      }
+    };
+    events.addEventListener('display', resize);
+    return () => events.removeEventListener('display', resize);
+  }, [events, channels]);
 
   async function negotiate(channel: Channel) {
     const signal = channel.lifetime.signal;
