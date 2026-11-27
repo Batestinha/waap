@@ -1297,6 +1297,8 @@ def validate_release_compose_model(rendered: dict[str, Any], mode: str) -> None:
 
     runtime = services.get("whatsapp-web-runtime")
     if runtime is not None:
+        if runtime.get("hostname") != "wabp-whatsapp-web-runtime":
+            fail("The WhatsApp Web runtime requires its stable Chromium profile hostname.")
         if mode == "production" and runtime.get("profiles"):
             fail("The production WhatsApp Web runtime must start with the canonical WABP stack.")
         if runtime.get("user") != "62003:62003" or runtime.get("privileged"):
