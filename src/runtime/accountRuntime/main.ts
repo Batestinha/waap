@@ -88,6 +88,7 @@ import { commandResponseText, executeParsedCommand, routeReplyOrCommand } from '
 import { parseCommand } from '../../adminBot/router/commandParser';
 import { coreFlowControlCommand } from '../../platform/commands/reservedCommands';
 import { PrivateManagedTargetFlow } from '../../adminBot/router/privateManagedTargetFlow';
+import { assistantFlowExecution } from '../../adminBot/flows/assistantFlow';
 import { isAttachmentMessage, routeIncomingInteraction } from '../../adminBot/router/incomingInteractionRouter';
 import { HelpNavigationPrompt } from '../../adminBot/router/helpNavigationPrompt';
 import {
@@ -1209,12 +1210,25 @@ async function main(): Promise<void> {
       pluginManifests: loadedPluginManifests,
       dispatchResponse: input.dispatchResponse
     });
+    const selection = result.privateManagedTargetSelection;
+    const handingOff = selection && input.approvedBinding && input.dispatchResponse !== false
+      && !assistantFlowExecution.getStore() && Boolean(input.actor);
+    if (handingOff) {
+      const locale = await i18n.resolveLocale({ message: input.message, actor: input.actor, scopeId: input.scopeId });
+      await privateManagedTargetFlow.start({
+        message: input.message,
+        command: invocation.command,
+        actor: input.actor!,
+        selection,
+        t: i18n.translator(locale.locale, locale.languagePackScopes)
+      });
+    }
     const responseText = commandResponseText(result.response);
     return {
       commandBody: input.body,
       handled: result.handled,
       outcome: result.outcome,
-      selection: result.privateManagedTargetSelection,
+      selection: handingOff ? undefined : selection,
       metadata: result.metadata,
       ...(result.scopeId ? { scopeId: result.scopeId } : {}),
       ...(result.groupId ? { groupId: result.groupId } : {}),

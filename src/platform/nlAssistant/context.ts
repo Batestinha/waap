@@ -327,13 +327,24 @@ export async function commandInventoryForAssistant(input: {
 }): Promise<AssistantCommandSummary[]> {
   const summaries: AssistantCommandSummary[] = [];
   const manifests = new Map(input.catalog?.listManifests().map(manifest => [manifest.pluginId, manifest]));
+  if (input.preflight) {
+    const { preflight } = input;
+    const batchSize = 4;
+    for (let index = 0; index < input.commands.length; index += batchSize) {
+      const checked = await Promise.all(input.commands.slice(index, index + batchSize).map(async command => ({
+        command,
+        verdict: await preflight(formatRegisteredCommand(command))
+      })));
+      for (const { command, verdict } of checked) {
+        if (verdict.status === 'allowed' || verdict.status === 'needs_input') {
+          summaries.push(summarizeCommand(command, manifests.get(command.metadata.pluginId ?? '')));
+        }
+      }
+    }
+    return summaries;
+  }
   for (const command of input.commands) {
     const manifest = manifests.get(command.metadata.pluginId ?? '');
-    if (input.preflight) {
-      const verdict = await input.preflight(formatRegisteredCommand(command));
-      if (verdict.status === 'allowed' || verdict.status === 'needs_input') summaries.push(summarizeCommand(command, manifest));
-      continue;
-    }
     if (!commandVisibleForPlane(command, input.plane)) {
       continue;
     }

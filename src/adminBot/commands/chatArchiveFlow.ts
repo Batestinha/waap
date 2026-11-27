@@ -14,6 +14,7 @@ import type { TransportAdapter } from '../../platform/transport/transportTypes';
 import type { CommandContext, CommandResult } from '../router/commandRouter';
 import type { FlowDefinition, FlowState } from '../flows/flowTypes';
 import type { FlowEngine, FlowPromptLock } from '../flows/flowEngine';
+import { assistantFlowExecution } from '../flows/assistantFlow';
 import { flowScopeSelection, withFlowScopeDisambiguation } from '../flows/scopeDisambiguation';
 
 export const CHAT_ARCHIVE_FLOW_TYPE = 'core.chatarchive.v2';
@@ -83,6 +84,7 @@ const flowCopySchema = z.object({
   matchOption: z.string().trim().min(1),
   formatPrompt: z.string().trim().min(1),
   privateDeliveryPrompt: z.string().optional(),
+  privateDeliveryChoiceConfirm: z.string().optional(),
   privateDeliveryConfirm: z.string().optional(),
   privateDeliveryYes: z.string().optional(),
   privateDeliveryNo: z.string().optional(),
@@ -106,6 +108,7 @@ const pendingArchiveFlowSchema = z.object({
   operatorSend: z.boolean().optional(),
   operatorSendScopes: z.array(z.string()).optional(),
   selfService: z.boolean().optional(),
+  formatAuthorizesDelivery: z.boolean().optional(),
   invocationId: z.string().optional(),
   displayName: z.string().optional(),
   candidates: z.array(archiveCandidateSchema).min(1),
@@ -165,6 +168,25 @@ export function registerChatArchiveFlow(services: ChatArchiveFlowServices): void
     services.flowEngine.registerPromptHandler(`flow.${CHAT_ARCHIVE_FLOW_TYPE}.${step}`, (lock, transport) =>
       completeChatArchiveFlow(lock, transport, services), { recoverLocked: true });
   }
+  services.flowEngine.registerAssistantCommandVerification?.('chatarchive.--get', async (owner, sessions) => {
+    const session = sessions.length === 1 ? sessions[0] : undefined;
+    if (session?.flowType !== CHAT_ARCHIVE_FLOW_TYPE || session.status !== FlowSessionStatus.COMPLETED) return;
+    const snapshot = await services.flowEngine.getSessionSnapshot(session.id);
+    if (!snapshot || snapshot.identityId !== owner.actorIdentityId) return;
+    const { state } = snapshot;
+    const pending = pendingArchiveFlow(state);
+    if (!pending?.selfService || selectedStrings(state.data[DELIVERY_CONFIRM_STEP_ID])[0] !== 'confirm') return;
+    const chats = selectedOutputChatIds(state);
+    const outputs = selectedStrings(state.data[FORMAT_STEP_ID]);
+    const receipts = z.record(z.string()).safeParse(state.data.deliveryReceipts);
+    if (chats.length !== 1 || !outputs.length || !receipts.success
+      || !outputs.every(output => receipts.data[archiveDeliveryKey(session.id, chats[0]!, output, 'full', pending.searchShortcut === undefined)])) return;
+    return {
+      status: 'completed',
+      output: { assistantResponseDispatched: true },
+      summary: archiveSentSummary(pending, outputs, outputs.length)
+    };
+  });
   registeredCompletionHandlers.add(services.flowEngine);
 }
 
@@ -195,7 +217,10 @@ export async function startChatArchiveFlow(
     locale: input.context.locale === 'pt-PT' ? 'pt-PT' : 'en',
     searchShortcut: Boolean(input.searchQuery),
     selectOneChat: input.selectOneChat ?? false,
-    ...(input.selfService ? { selfService: true } : {})
+    ...(input.selfService ? {
+      selfService: true,
+      formatAuthorizesDelivery: input.context.message.context === 'private' && !assistantFlowExecution.getStore()
+    } : {})
   });
   const initialData: Record<string, unknown> = { pending };
   let startStepId: string | undefined;
@@ -417,21 +442,31 @@ export function chatArchiveFlowDefinition(
         id: FORMAT_STEP_ID,
         kind: 'choice',
         prompt: fallback.formatPrompt,
-        promptForState: (state) => pendingArchiveFlow(state)?.selfService
-          ? copyForState(state, fallback).privateDeliveryPrompt : copyForState(state, fallback).formatPrompt,
+        promptForState: (state) => {
+          const pending = pendingArchiveFlow(state);
+          const copy = copyForState(state, fallback);
+          if (pending?.formatAuthorizesDelivery) {
+            const chat = archiveCandidatesForState(state).find(row => row.chatId === selectedArchiveChatIds(state)[0])?.title ?? '';
+            return renderTemplate(copy.privateDeliveryChoiceConfirm ?? fallback.privateDeliveryChoiceConfirm, { chat });
+          }
+          return pending?.selfService ? copy.privateDeliveryPrompt : copy.formatPrompt;
+        },
         optionsForState: (state) => {
           const copy = copyForState(state, fallback);
           return [
-            { label: copy.pdfLabel, value: 'pdf' },
-            { label: copy.htmlLabel, value: 'html' },
+            { label: copy.pdfLabel, value: 'pdf', replyAliases: ['pdf'] },
+            { label: copy.htmlLabel, value: 'html', replyAliases: ['html'] },
             ...(pendingArchiveFlow(state)?.selfService
-              ? (selfServiceWebAvailable(state) ? [{ label: copy.webLabel, value: 'web' }] : [])
+              ? (selfServiceWebAvailable(state) ? [{ label: copy.webLabel, value: 'web', replyAliases: ['link', 'ligação', 'ligacao'] }] : [])
               : [{ label: copy.bothLabel, value: 'both' }])
           ];
         },
         minSelections: 1,
         maxSelectionsForState: state => pendingArchiveFlow(state)?.selfService ? (selfServiceWebAvailable(state) ? 3 : 2) : 1,
-        nextStepIdForState: state => pendingArchiveFlow(state)?.selfService ? DELIVERY_CONFIRM_STEP_ID : undefined,
+        nextStepIdForState: state => {
+          const pending = pendingArchiveFlow(state);
+          return pending?.selfService && !pending.formatAuthorizesDelivery ? DELIVERY_CONFIRM_STEP_ID : undefined;
+        },
         privateOnly: true
       },
       [DELIVERY_CONFIRM_STEP_ID]: {
@@ -568,7 +603,8 @@ async function completeChatArchiveFlow(
   const formats = pending?.selfService ? selectedOutputs.filter((value): value is 'pdf' | 'html' =>
     value === 'pdf' || value === 'html') : exportFormats(selected);
   const wantsLink = pending?.selfService && selectedOutputs.includes('web');
-  if (pending?.selfService && selectedStrings(snapshot.state.data[DELIVERY_CONFIRM_STEP_ID])[0] !== 'confirm') {
+  if (pending?.selfService && !pending.formatAuthorizesDelivery
+    && selectedStrings(snapshot.state.data[DELIVERY_CONFIRM_STEP_ID])[0] !== 'confirm') {
     await services.flowEngine.acknowledgePromptLock(lock.flowPromptId);
     return true;
   }
@@ -606,9 +642,8 @@ async function completeChatArchiveFlow(
       : content === 'snippet' && snippet ? ['snippet'] as const : ['full'] as const;
     for (const variant of variants) {
       for (const format of formats) {
-        const keyFor = (kind: 'full' | 'snippet') => pending.searchShortcut === undefined
-          ? `chatarchive:${snapshot.id}:${format}:${candidate.chatId}`
-          : `chatarchive:${snapshot.id}:${kind}:${format}:${candidate.chatId}`;
+        const keyFor = (kind: 'full' | 'snippet') =>
+          archiveDeliveryKey(snapshot.id, candidate.chatId, format, kind, pending.searchShortcut === undefined);
         if (sentKeys.has(keyFor(variant))) { sent += 1; continue; }
         let delivered: { key: string; messageId: string | undefined };
         try {
@@ -648,7 +683,7 @@ async function completeChatArchiveFlow(
     }
   }
   if (wantsLink && chat && choice && pending.actorId && options) {
-    const key = `chatarchive:${snapshot.id}:link:${chat}`;
+    const key = archiveDeliveryKey(snapshot.id, chat, 'web', 'full', false);
     if (sentKeys.has(key)) {
       sent += 1;
     } else {
@@ -664,7 +699,7 @@ async function completeChatArchiveFlow(
     }
   }
   const summary = failures.length === 0
-    ? renderTemplate(pending.copy.sent, { count: sent, format: pending.selfService ? selectedOutputs.map(value => value === 'web' ? 'Chatarchive' : value.toUpperCase()).join(', ') : selected?.toUpperCase() ?? '' })
+    ? archiveSentSummary(pending, pending.selfService ? selectedOutputs : selected ? [selected] : [], sent)
     : sent > 0
       ? renderTemplate(pending.copy.partial, { sent, failed: failures.length, archives: failures.join(', ') })
       : renderTemplate(pending.copy.failed, { archives: failures.join(', ') });
@@ -690,6 +725,16 @@ async function completeChatArchiveFlow(
   });
   await services.flowEngine.acknowledgePromptLock(lock.flowPromptId);
   return true;
+}
+
+function archiveDeliveryKey(sessionId: string, chatId: string, output: string, variant: 'full' | 'snippet', legacy: boolean): string {
+  if (output === 'web') return `chatarchive:${sessionId}:link:${chatId}`;
+  return legacy ? `chatarchive:${sessionId}:${output}:${chatId}` : `chatarchive:${sessionId}:${variant}:${output}:${chatId}`;
+}
+
+function archiveSentSummary(pending: PendingArchiveFlow, outputs: string[], count: number): string {
+  const format = outputs.map(value => value === 'web' ? 'Chatarchive' : value.toUpperCase()).join(', ');
+  return renderTemplate(pending.copy.sent, { count, format });
 }
 
 function pendingArchiveFlow(state: FlowState): PendingArchiveFlow | undefined {
@@ -810,6 +855,7 @@ function archiveFlowCopy(t: TranslateFn) {
     matchOption: t('core.archive.flow.matchOption'),
     formatPrompt: t('core.archive.flow.formatPrompt'),
     privateDeliveryPrompt: t('core.archive.flow.privateDeliveryPrompt'),
+    privateDeliveryChoiceConfirm: t('core.archive.flow.privateDeliveryChoiceConfirm'),
     privateDeliveryConfirm: t('core.archive.flow.privateDeliveryConfirm'),
     privateDeliveryYes: t('core.archive.flow.privateDeliveryYes'),
     privateDeliveryNo: t('core.archive.flow.privateDeliveryNo'),

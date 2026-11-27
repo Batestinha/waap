@@ -266,6 +266,7 @@
   "archive.flow.matchesPrompt": "Escolhe uma ou mais conversas com resultados que queres descarregar.",
   "archive.flow.matchOption": "{label} — {count} ocorrências",
   "archive.flow.privateDeliveryPrompt": "O que queres que te envie em privado?",
+  "archive.flow.privateDeliveryChoiceConfirm": "Para confirmar que entendi, queres que te envie em privado o histórico de «{chat}»? Escolhe os formatos que queres receber.",
   "archive.flow.privateDeliveryConfirm": "Vou enviar-te por mensagem privada {formats} de «{chat}». Posso avançar?",
   "archive.flow.privateDeliveryYes": "Sim",
   "archive.flow.privateDeliveryNo": "Cancelar",

@@ -282,6 +282,7 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'archive.flow.refineHelp': "To refine the search, reply here with a more detailed query, without /chatarchive or --search. I will search only the conversation(s) already chosen. Use /back to go back or /cancel to cancel.",
   'archive.search.noGroup': "No readable archived group matches “{name}” in this search scope.",
   'archive.flow.privateDeliveryPrompt': 'What would you like me to send privately?',
+  'archive.flow.privateDeliveryChoiceConfirm': 'Just to make sure I understood, would you like me to send you the history of “{chat}” privately? Choose the formats you want.',
   'archive.flow.privateDeliveryConfirm': 'I’ll send you {formats} from “{chat}” in a private message. Shall I go ahead?',
   'archive.flow.privateDeliveryYes': 'Yes',
   'archive.flow.privateDeliveryNo': 'Cancel',
