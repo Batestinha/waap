@@ -181,6 +181,12 @@ Provision `/dev/video71` through the host's v4l2loopback configuration with
 write access to that node and map it only into `whatsapp-web-runtime`. The
 host must create the node before the signed console plane starts.
 
+Before staging the first release with the companion, use the signed host
+profile transition to add `whatsapp-web-runtime` to WABP's
+`securityServices`. Leave the current service overlay installed until WABP's
+coordinated activation selects the new source. That activation installs the
+matching overlay and restores the previous overlay and source on rollback.
+
 Keep `WABP_WEB_MEDIA_ROLLOUT=off` until the fixture release is staged. For
 fixture qualification set `WABP_WEB_RUNTIME_SOCKET=/run/wabp-web/control.sock`,
 `WABP_WEB_MEDIA_ROLLOUT=fixtures`, and `WABP_WEB_MEDIA_FIXTURES` to the two

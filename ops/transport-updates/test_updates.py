@@ -1,7 +1,9 @@
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import stat
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -114,6 +116,34 @@ class Releases(unittest.TestCase):
             with self.subTest(response=response), patch("coordinated.subprocess.check_output", return_value=json.dumps(response)):
                 with self.assertRaisesRegex(ValueError, "WABP authority verification"):
                     coordinated.verify()
+
+    def test_security_overlay_switch_and_restore_require_exact_recorded_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old, new = b"previous overlay\n", b"candidate overlay\n"
+            (root / "previous-security-overlay.yaml").write_bytes(old)
+            (root / "candidate-security-overlay.yaml").write_bytes(new)
+            installed = root / "compose.security.yaml"
+            installed.write_bytes(old)
+            record = {"previous": coordinated.digest(old), "candidate": coordinated.digest(new)}
+            original_lstat = Path.lstat
+
+            def metadata(path):
+                result = original_lstat(path)
+                if path == installed:
+                    return SimpleNamespace(st_mode=stat.S_IFREG | 0o644, st_uid=0, st_gid=0, st_size=result.st_size)
+                return result
+
+            with patch.object(coordinated, "SECURITY_OVERLAY", installed), patch.object(Path, "lstat", metadata):
+                coordinated.select_security_overlay(root, record)
+                self.assertEqual(installed.read_bytes(), new)
+                coordinated.select_security_overlay(root, record, reverse=True)
+                self.assertEqual(installed.read_bytes(), old)
+                changed = b"x" * len(old)
+                installed.write_bytes(changed)
+                with self.assertRaisesRegex(ValueError, "concurrent change"):
+                    coordinated.select_security_overlay(root, record)
+                self.assertEqual(installed.read_bytes(), changed)
 
     def test_only_witnessed_conflicts_can_use_upstream(self):
         self.assertFalse(covered_conflicts("whatsmeow", "0001-topomare-protocol-and-contact-support.patch", {"client.go","group.go"}))

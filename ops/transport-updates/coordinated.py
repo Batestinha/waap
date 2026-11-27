@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 import fcntl
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,7 @@ RECEIPTS = Path("/var/lib/topomare/release-receipts")
 ARTIFACTS = Path("/usr/local/libexec/topomare-host-artifacts")
 BROKER = ARTIFACTS.parent / "topomare-wabp-lifecycle-broker"
 CURRENT = Path("/opt/topomare/wabp/current")
+SECURITY_OVERLAY = CONFIG / "wabp/compose.security.yaml"
 UNIT_NAMES = ("topomare-wabp-coordinated-backup@.service", "topomare-wabp-lifecycle.service", "topomare-wabp-lifecycle.socket")
 PROFILE = "/etc/topomare/host-profile.json"
 CLI = "/usr/local/libexec/topomare-host-portability/cli.mjs"
@@ -97,10 +99,75 @@ def broker_binary(image, target):
             subprocess.run(["docker", "rm", "-v", cid], check=True, stdout=subprocess.DEVNULL)
 
 
+def manifest_tool(source):
+    spec = importlib.util.spec_from_file_location("image_manifest", source / "ops/release/image_manifest.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def prepare_security_overlay(folder, source):
+    previous_tool = manifest_tool(CURRENT.resolve())
+    candidate_tool = manifest_tool(source)
+    previous_tool.validate_security_overlay(SECURITY_OVERLAY, "production")
+    profile = json.loads(Path(PROFILE).read_bytes())
+    backend = profile["macBackend"]
+    require(backend in {"apparmor", "selinux"}, "unsupported WABP host security backend")
+    require(set(profile["services"]["wabp"]["securityServices"]) == candidate_tool.COMPOSE_SERVICES,
+            "signed host security allowlist does not cover the candidate WABP services")
+    before = SECURITY_OVERLAY.read_bytes()
+    after = candidate_tool.expected_security_overlay(backend)
+    if before == after:
+        return None
+    require(before == previous_tool.expected_security_overlay(backend), "active overlay differs from the host security backend")
+    immutable(folder / "previous-security-overlay.yaml", before)
+    immutable(folder / "candidate-security-overlay.yaml", after)
+    return {"previous": digest(before), "candidate": digest(after)}
+
+
+def select_security_overlay(folder, record, reverse=False):
+    before = (folder / "previous-security-overlay.yaml").read_bytes()
+    after = (folder / "candidate-security-overlay.yaml").read_bytes()
+    require(record == {"previous": digest(before), "candidate": digest(after)},
+            "WABP security overlay snapshots differ from the deployment record")
+    metadata = SECURITY_OVERLAY.lstat()
+    require(stat.S_ISREG(metadata.st_mode) and metadata.st_uid == metadata.st_gid == 0 and
+            stat.S_IMODE(metadata.st_mode) == 0o644 and metadata.st_size in {len(before), len(after)},
+            "unsafe installed WABP security overlay")
+    current = SECURITY_OVERLAY.read_bytes()
+    require(current in (before, after), "concurrent change to the WABP security overlay")
+    target = before if reverse else after
+    if current != target:
+        with tempfile.TemporaryDirectory(dir=SECURITY_OVERLAY.parent) as tmp:
+            staged = Path(tmp) / "overlay"
+            staged.write_bytes(target)
+            staged.chmod(0o644)
+            os.replace(staged, SECURITY_OVERLAY)
+
+
+def remove_runtime_companion(image):
+    labels = {"com.docker.compose.project": "whatsapp-bot-platform",
+              "com.docker.compose.service": "whatsapp-web-runtime"}
+    filters = [item for key, value in labels.items() for item in ("--filter", f"label={key}={value}")]
+    ids = subprocess.check_output(["docker", "ps", "-aq", "--no-trunc", *filters], text=True, timeout=10).splitlines()
+    if not ids:
+        return
+    require(len(ids) == 1 and re.fullmatch(r"[a-f0-9]{64}", ids[0]), "ambiguous WhatsApp Web runtime container")
+    container = ids[0]
+    inspection = '{{json .Config.Image}}\n{{json .Config.Labels}}'
+    ref, observed = map(json.loads, subprocess.check_output(
+        ["docker", "inspect", "--format", inspection, container], text=True, timeout=10).splitlines())
+    require(ref == image and all(observed.get(key) == value for key, value in labels.items()),
+            "WhatsApp Web runtime container does not belong to the rolling-back release")
+    subprocess.run(["docker", "stop", "--time", "20", container], check=True, timeout=30)
+    subprocess.run(["docker", "rm", container], check=True, timeout=10)
+
+
 def prepare(folder, src, manifest_path, request):
     data = manifest_path.read_bytes()
     man_hash = digest(data)
     signed = signed_inventory(folder, man_hash)
+    security_overlay = prepare_security_overlay(folder, src)
     authority = json.loads((folder/"release.json").read_bytes())
     h = signed["hash"]
     store = STORE / h
@@ -152,7 +219,8 @@ def prepare(folder, src, manifest_path, request):
                "releaseSetSha256":h, "profileId":signed["profileId"], "services":[
                    {"name":s["name"], "commit":s["source"]["commit"], "tree":s["source"]["tree"]} for s in authority["services"]]}
     return {"hash":h, "previous":signed["previous"], "manifest":str(store/"wabp-release-manifest.json"),
-            "manifestDigest":"sha256:"+man_hash, "links":links, "enabledReceipt":receipt}
+            "manifestDigest":"sha256:"+man_hash, "links":links, "enabledReceipt":receipt,
+            "securityOverlay":security_overlay}
 
 
 def capture(folder, plan):

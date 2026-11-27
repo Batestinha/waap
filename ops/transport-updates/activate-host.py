@@ -327,6 +327,8 @@ def apply(request, preflight, prepare_only=False):
                                   source=src)
                 check(read(path)["artifactSha256"] == digest.removeprefix("sha256:"), "MFA receipt does not bind candidate manifest")
             record_status("switching")
+            if plan.get("securityOverlay"):
+                coordinated.select_security_overlay(folder, plan["securityOverlay"])
             coordinated.select(folder, plan, state["previousLinks"])
             coordinated.verify()
             start(new_man, digest, new_coordinated, src)
@@ -344,6 +346,9 @@ def apply(request, preflight, prepare_only=False):
                 if r["oldReceipt"]:
                     replace_vars(BINDINGS / r["file"], {MFA_KEY:r["newReceipt"]}, {MFA_KEY:r["oldReceipt"]})
             if state["status"] == "switching":
+                if plan.get("securityOverlay"):
+                    coordinated.remove_runtime_companion(new["console"])
+                    coordinated.select_security_overlay(folder, plan["securityOverlay"], reverse=True)
                 coordinated.select(folder, plan, state["previousLinks"], reverse=True)
                 start(state["oldManifest"], state["oldDigest"], state["oldCoordinated"], Path(state["baseSource"]))
         if state["status"] == "switching":
