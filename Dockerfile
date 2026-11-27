@@ -66,22 +66,22 @@ RUN set -eux; \
   apt-get install -y --no-install-recommends \
     ca-certificates=20250419~deb12u1 \
     chromium=151.0.7922.137-1~deb12u1 \
-    dbus-daemon \
+    dbus-daemon=1.14.10-1~deb12u1 \
     dumb-init=1.2.5-2 \
     ffmpeg \
-    gir1.2-gst-plugins-bad-1.0 \
-    gir1.2-gst-plugins-base-1.0 \
-    gstreamer1.0-nice \
-    gstreamer1.0-plugins-bad \
-    gstreamer1.0-plugins-good \
-    gstreamer1.0-pulseaudio \
-    gstreamer1.0-tools \
-    gstreamer1.0-x \
-    pulseaudio \
-    pulseaudio-utils \
-    python3-gi \
-    python3-xlib \
-    xvfb \
+    gir1.2-gst-plugins-bad-1.0=1.22.0-4+deb12u7 \
+    gir1.2-gst-plugins-base-1.0=1.22.0-3+deb12u6 \
+    gstreamer1.0-nice=0.1.21-1 \
+    gstreamer1.0-plugins-bad=1.22.0-4+deb12u7 \
+    gstreamer1.0-plugins-good=1.22.0-5+deb12u3 \
+    gstreamer1.0-pulseaudio=1.22.0-5+deb12u3 \
+    gstreamer1.0-tools=1.22.0-2+deb12u1 \
+    gstreamer1.0-x=1.22.0-3+deb12u6 \
+    pulseaudio=16.1+dfsg1-2+b1 \
+    pulseaudio-utils=16.1+dfsg1-2+b1 \
+    python3-gi=3.42.2-3+b1 \
+    python3-xlib=0.33-2 \
+    xvfb=2:21.1.7-3+deb12u13 \
     fonts-liberation=1:1.07.4-11 \
     fonts-noto-color-emoji=2.042-0+deb12u1 \
     libjemalloc2=5.3.0-1 \
