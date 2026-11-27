@@ -425,7 +425,7 @@ describe('plugin package manifest', () => {
       titleKey: 'vendor.plugin.read.title', descriptionKey: 'vendor.plugin.read.description', defaultAccess: 'explicit'
     }];
     const manifest = pluginPackageManifestSchema.parse(declaredManifest({
-      commands: [], dependencies: [], integrations: [], memberSubscriptions: [], operationCatalogVersion: 1,
+      commands: [], eventSubscriptions: ['message'], dependencies: [], integrations: [], memberSubscriptions: [], operationCatalogVersion: 1,
       requiredPermissions: ['vendor.plugin.read'], operationPermissions
     }));
     const release = { ...manifest };
