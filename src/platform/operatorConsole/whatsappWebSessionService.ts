@@ -193,7 +193,8 @@ export class OperatorConsoleWhatsAppWebSessionService {
 
   constructor(
     private readonly config: OperatorConsoleConfig,
-    private readonly db: PrismaClient = prisma
+    private readonly db: PrismaClient = prisma,
+    private readonly chromium: Pick<typeof puppeteer, 'launch'> = puppeteer
   ) {
     this.settings = new BotSettingsService(db);
     this.audit = new PrismaAuditLogger(db);
@@ -234,7 +235,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       return { status: 'unavailable', build: null, detail: 'Link the test account in its WhatsApp Web workspace first.' };
     }
     signal.throwIfAborted();
-    const browser = await puppeteer.launch({ headless: true, userDataDir: profile, args: puppeteerArgs(),
+    const browser = await this.chromium.launch({ headless: true, userDataDir: profile, args: puppeteerArgs(),
       ...(process.env.PUPPETEER_EXECUTABLE_PATH ? { executablePath: process.env.PUPPETEER_EXECUTABLE_PATH } : {}) });
     const close = () => { void browser.close().catch(() => undefined); };
     signal.addEventListener('abort', close, { once: true });
@@ -526,7 +527,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     mkdirSync(profilePath, { recursive: true });
     removeStaleChromiumProfileLocks(profilePath);
     const executablePath = process.env.PUPPETEER_EXECUTABLE_PATH?.trim() || undefined;
-    const browser = await puppeteer.launch({
+    const browser = await this.chromium.launch({
       headless: true,
       userDataDir: profilePath,
       ...(executablePath ? { executablePath } : {}),
