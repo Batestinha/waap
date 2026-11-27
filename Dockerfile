@@ -68,6 +68,19 @@ RUN set -eux; \
     chromium=151.0.7922.137-1~deb12u1 \
     dumb-init=1.2.5-2 \
     ffmpeg \
+    gir1.2-gst-plugins-bad-1.0 \
+    gir1.2-gst-plugins-base-1.0 \
+    gstreamer1.0-nice \
+    gstreamer1.0-plugins-bad \
+    gstreamer1.0-plugins-good \
+    gstreamer1.0-pulseaudio \
+    gstreamer1.0-tools \
+    gstreamer1.0-x \
+    pulseaudio \
+    pulseaudio-utils \
+    python3-gi \
+    python3-xlib \
+    xvfb \
     fonts-liberation=1:1.07.4-11 \
     fonts-noto-color-emoji=2.042-0+deb12u1 \
     libjemalloc2=5.3.0-1 \

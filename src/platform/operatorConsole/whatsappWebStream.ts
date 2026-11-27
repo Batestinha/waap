@@ -1,6 +1,6 @@
 import type { ServerResponse } from 'node:http';
 
-type Event = 'status' | 'frame' | 'error' | 'heartbeat' | 'clipboard';
+type Event = 'connection' | 'status' | 'frame' | 'error' | 'heartbeat' | 'clipboard';
 
 /** One socket write plus the latest frame/status: slow viewers cannot accumulate
  * stale JPEGs. Serialize only when writable, so dropped frames cost no JSON copy.

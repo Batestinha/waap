@@ -42,7 +42,8 @@ export async function runWebCompatibilitySuite(args: string[], signal: AbortSign
   try {
     return await new Promise<boolean>((resolve, reject) => {
       const child = spawn(process.execPath, args, { detached: true, stdio: 'ignore',
-        env: { PATH: process.env.PATH, HOME: root, TMPDIR: root, NODE_ENV: 'test', GOMAXPROCS: '2',
+        env: { PATH: process.env.PATH, HOME: root, TMPDIR: root, NODE_ENV: 'test', GOMAXPROCS: '2', BOT_ENV_FILE: '/dev/null',
+          WHATSAPP_ACCOUNT_ID: 'fixture', WHATSAPP_SESSION_ID: 'fixture', RUNTIME_BINDING_ID: 'fixture',
           NODE_OPTIONS: '--max-old-space-size=512', PUPPETEER_EXECUTABLE_PATH: process.env.PUPPETEER_EXECUTABLE_PATH || '/usr/bin/chromium',
           DATABASE_URL: 'postgresql://fixture:fixture@127.0.0.1:1/fixture', REDIS_URL: 'redis://127.0.0.1:1',
           SECRET_ENCRYPTION_KEY: '0'.repeat(64) } });

@@ -1,5 +1,6 @@
 import type { PluginIntegrationSection } from '../pluginRuntime/manager/pluginIntegrationSettings';
 import type { Readable } from 'node:stream';
+import { WHATSAPP_WEB_FILE_LIMIT } from './whatsappWebFiles';
 import { OPERATOR_UPLOAD_LIMIT } from './operatorAttachmentStore';
 import { OperatorConsoleNotificationCenterService } from './notificationCenterService';
 import { machineReadApiAllowed, machineReadManifest, machineReadPluginStore } from './machineRead';
@@ -10,6 +11,7 @@ import fastify, { type FastifyError, type FastifyInstance, type FastifyReply, ty
 import { z } from 'zod';
 import type { OperatorConsoleConfig, OperatorConsoleFrontendStatus } from './types';
 import {
+  viewerSessionKey,
   OperatorConsoleAuth,
   OperatorConsoleAuthenticationError,
   type OperatorConsoleAuthBrokerKind,
@@ -104,6 +106,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     if (brokerRoute) {
       if ((brokerRoute.kind === 'logout' || brokerRoute.kind === 'workspace-logout')) {
         deps.auth.requireCsrf(request);
+        whatsappWeb.disconnectSession(viewerSessionKey(request));
       }
       return;
     }
@@ -312,6 +315,35 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     }
     return deps.operations.executeOperatorConsoleAction(actionId, request.body ?? {});
   });
+
+  const viewerOwner = (req: FastifyRequest) => requireAuthenticatedPrincipal(authenticatedPrincipals, req).topomareUserId;
+  const requireViewer = (req: FastifyRequest, data: unknown) =>
+    whatsappWeb.requireViewer(data, viewerOwner(req), viewerSessionKey(req), req.headers['x-wabp-viewer']);
+  server.get('/api/v1/whatsapp-web/stream', (req, reply) => {
+    const owner = viewerOwner(req);
+    return whatsappWeb.stream(req, reply, owner, viewerSessionKey(req), async () => {
+      const principal = await deps.auth.authenticateRequest(req);
+      return principal.permissions.full && principal.topomareUserId === owner;
+    });
+  });
+  server.post('/api/v1/whatsapp-web/control', req => { requireViewer(req, req.body); return whatsappWeb.setControl(req.body); });
+  server.post('/api/v1/whatsapp-web/input', req => { requireViewer(req, req.body); return whatsappWeb.dispatchInput(req.body); });
+  server.post('/api/v1/whatsapp-web/files', { bodyLimit: WHATSAPP_WEB_FILE_LIMIT }, req => {
+    requireViewer(req, req.query); return whatsappWeb.uploadFile(req.query, req.body);
+  });
+  server.post('/api/v1/whatsapp-web/files/complete', req => { requireViewer(req, req.body); return whatsappWeb.finishFiles(req.body); });
+  server.get('/api/v1/whatsapp-web/files/download', (req, reply) => { requireViewer(req, req.query); return whatsappWeb.downloadFile(req.query, reply); });
+  const mediaRoute = '/api/v1/whatsapp-web/media/sessions';
+  const peerId = (req: FastifyRequest) => z.object({ id: z.string().uuid() }).parse(req.params).id;
+  server.post(mediaRoute, (req, reply) => {
+    requireViewer(req, req.body); reply.header('cache-control', 'no-store'); return whatsappWeb.media.create(req.body);
+  });
+  server.post(mediaRoute + '/:id/answer', (req, reply) => {
+    reply.header('cache-control', 'no-store'); return whatsappWeb.media.answer(peerId(req), requireViewer(req, req.body), req.body);
+  });
+  server.patch(mediaRoute + '/:id', req => whatsappWeb.media.renew(peerId(req), requireViewer(req, req.body),
+    z.object({ decoded: z.boolean().default(false) }).parse(req.body).decoded));
+  server.delete(mediaRoute + '/:id', req => whatsappWeb.media.close(peerId(req), requireViewer(req, req.body)));
 
   deps.registry.registerRoutes(server, {
     config: deps.config,

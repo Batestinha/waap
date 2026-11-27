@@ -1,4 +1,8 @@
 import { checkLinkedViewport, type ViewportResult } from '../webCompatibility/viewport';
+import { randomBytes } from 'node:crypto';
+import { WhatsAppWebPeers } from './whatsappWebPeers';
+import { TARGET_KEY, targetSchema } from '../webCompatibility/report';
+import { launchRuntimeBrowser, runtimeBrowsers, runtimeRequest } from './whatsappWebRuntime';
 import { existsSync } from 'node:fs';
 import { whatsAppWebKeyPayload } from './whatsappWebKeyboard';
 import { planRemoteMouse, type RemoteMouseState } from './whatsappWebMouse';
@@ -53,6 +57,7 @@ export interface WhatsAppWebStatus {
   chatOpen: boolean;
   backAvailable?: boolean;
   navAvailable: boolean;
+  mediaAvailable?: boolean;
   files?: WhatsAppWebFilesStatus;
 }
 
@@ -61,9 +66,13 @@ export interface WhatsAppWebInputResult {
   text?: string;
 }
 
-type StreamSend = (event: 'status' | 'frame' | 'error' | 'heartbeat' | 'clipboard', data: unknown) => void;
+type StreamSend = (event: 'connection' | 'status' | 'frame' | 'error' | 'heartbeat' | 'clipboard', data: unknown) => void;
 
 interface Viewer {
+  owner: string;
+  sessionKey: string;
+  credential: string;
+  end: () => void;
   viewerId: string;
   surface: WhatsAppWebSurface;
   whatsAppSessionId: string;
@@ -194,7 +203,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
   constructor(
     private readonly config: OperatorConsoleConfig,
     private readonly db: PrismaClient = prisma,
-    private readonly chromium: Pick<typeof puppeteer, 'launch'> = puppeteer
+    private readonly chromium: Pick<typeof puppeteer, 'launch'> & { preparePage?: (page: Page) => Promise<void> } = puppeteer
   ) {
     this.settings = new BotSettingsService(db);
     this.audit = new PrismaAuditLogger(db);
@@ -235,7 +244,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       return { status: 'unavailable', build: null, detail: 'Link the test account in its WhatsApp Web workspace first.' };
     }
     signal.throwIfAborted();
-    const browser = await this.chromium.launch({ headless: true, userDataDir: profile, args: puppeteerArgs(),
+    const browser = process.env.WABP_WEB_RUNTIME_SOCKET ? await launchRuntimeBrowser(profile, false) : await this.chromium.launch({ headless: true, userDataDir: profile, args: puppeteerArgs(),
       ...(process.env.PUPPETEER_EXECUTABLE_PATH ? { executablePath: process.env.PUPPETEER_EXECUTABLE_PATH } : {}) });
     const close = () => { void browser.close().catch(() => undefined); };
     signal.addEventListener('abort', close, { once: true });
@@ -332,6 +341,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     }
     this.controllerViewerId = null;
     this.interactiveSurface = null;
+    await this.media.revoke();
     await this.auditEvent('operator_console.whatsapp_web.stopped', { reason, whatsAppSessionId: currentWhatsAppSessionId });
     await this.closeBrowser();
     this.activeWhatsAppSessionId = null;
@@ -371,27 +381,18 @@ export class OperatorConsoleWhatsAppWebSessionService {
     if (currentWhatsAppSessionId && input.whatsAppSessionId !== currentWhatsAppSessionId) {
       return this.status(input);
     }
-    if (input.mode === 'interactive') {
-      const switching = this.controllerViewerId !== input.viewerId;
-      if (switching) await this.releaseHeldMouse();
-      const released = switching ? this.cancelTouch() : Promise.resolve();
-      this.controllerViewerId = input.viewerId;
-      this.interactiveSurface = input.surface;
-      await released;
-      await this.auditEvent('operator_console.whatsapp_web.control.acquired', {
-        viewerId: input.viewerId,
-        surface: input.surface
-      });
-    } else if (this.controllerViewerId === input.viewerId) {
-      await this.releaseHeldMouse();
-      this.controllerViewerId = null;
-      this.interactiveSurface = null;
-      await this.cancelTouch();
-      await this.auditEvent('operator_console.whatsapp_web.control.released', {
-        viewerId: input.viewerId,
-        surface: input.surface,
-        mode: input.mode
-      });
+    const next = input.mode === 'interactive' ? input.viewerId : this.controllerViewerId === input.viewerId ? null : this.controllerViewerId;
+    const viewer = this.viewers.get(input.viewerId);
+    if (next === input.viewerId && viewer && (viewer.visible === false || viewer.whatsAppSessionId !== input.whatsAppSessionId)) return this.status(input);
+    if (this.controllerViewerId !== next) {
+      const previous = this.controllerViewerId;
+      this.controllerViewerId = next;
+      this.interactiveSurface = next ? input.surface : null;
+      const revoked = previous ? this.media.revoke(previous) : Promise.resolve();
+      this.files?.controlChanged();
+      await Promise.all([revoked, this.releaseHeldMouse(), this.cancelTouch()]);
+      await this.auditEvent(next ? 'operator_console.whatsapp_web.control.acquired' : 'operator_console.whatsapp_web.control.released',
+        { viewerId: input.viewerId, surface: input.surface, mode: input.mode });
     }
     this.files?.controlChanged();
     await this.applyViewport(this.preferredViewportForSession(input.whatsAppSessionId));
@@ -457,8 +458,37 @@ export class OperatorConsoleWhatsAppWebSessionService {
       .header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(file.name).replace(/'/g, '%27')}`).send(file.body);
   }
 
-  async stream(request: FastifyRequest, reply: FastifyReply): Promise<void> {
+  requireViewer(raw: unknown, owner: string, sessionKey: string, credential: unknown): string {
+    const { viewerId } = z.object({ viewerId: z.string().min(1).max(128) }).parse(raw);
+    const viewer = this.viewers.get(viewerId);
+    if (!viewer || viewer.owner !== owner || viewer.sessionKey !== sessionKey || viewer.credential !== credential) {
+      throw Object.assign(new Error('Reconnect this WhatsApp viewer.'), { statusCode: 403 });
+    }
+    return viewerId;
+  }
+
+  disconnectSession(sessionKey: string) {
+    for (const viewer of this.viewers.values()) if (viewer.sessionKey === sessionKey) viewer.end();
+  }
+
+  readonly media = new WhatsAppWebPeers(viewerId => {
+    const viewer = this.viewers.get(viewerId);
+    const runtime = this.browser && runtimeBrowsers.get(this.browser);
+    if (!viewer || viewer.visible === false || !this.browser || !runtime?.media || viewer.whatsAppSessionId !== this.browserWhatsAppSessionId ||
+        !this.page || new URL(this.page.url()).origin !== 'https://web.whatsapp.com') return undefined;
+    return { connection: viewer, browser: this.browser, instance: runtime.id, controller: viewerId === this.controllerViewerId };
+  }, async () => {
+    if (!this.page) throw new Error('Viewer is unavailable.');
+    return this.page.evaluate(() => ({
+      x: Math.max(0, window.screenX), y: Math.max(0, window.screenY + outerHeight - innerHeight),
+      width: innerWidth, height: innerHeight
+    }));
+  });
+
+  async stream(request: FastifyRequest, reply: FastifyReply, owner = '', sessionKey = '',
+    reauthenticate?: () => Promise<boolean>): Promise<void> {
     const query = streamQuerySchema.parse(request.query ?? {});
+    if (this.viewers.has(query.viewerId)) throw Object.assign(new Error('Viewer connection already open.'), { statusCode: 409 });
     reply.hijack();
     reply.raw.writeHead(200, {
       'content-type': 'text/event-stream; charset=utf-8',
@@ -471,6 +501,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     const send = stream.send;
 
     const viewer: Viewer = {
+      owner, sessionKey, credential: randomBytes(32).toString('base64url'), end: () => { close(); reply.raw.end(); },
       viewerId: query.viewerId,
       surface: query.surface,
       whatsAppSessionId: query.whatsAppSessionId,
@@ -479,7 +510,14 @@ export class OperatorConsoleWhatsAppWebSessionService {
       send
     };
     this.viewers.set(query.viewerId, viewer);
-    const heartbeat = setInterval(() => send('heartbeat', { at: new Date().toISOString() }), 15000);
+    let checking = false;
+    const heartbeat = setInterval(() => {
+      send('heartbeat', { at: new Date().toISOString() });
+      if (!reauthenticate || checking) return;
+      checking = true;
+      void reauthenticate().then(valid => { if (!valid && !closed) viewer.end(); }, () => { if (!closed) viewer.end(); })
+        .finally(() => { checking = false; });
+    }, 15000);
     heartbeat.unref();
     let closed = false;
     const close = () => {
@@ -496,6 +534,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     reply.raw.on('close', close);
     reply.raw.on('error', close);
     try {
+      send('connection', { credential: viewer.credential });
       send('status', await this.statusWithSettings(await this.getSettings(), query.whatsAppSessionId));
     } catch (error) {
       close();
@@ -525,9 +564,11 @@ export class OperatorConsoleWhatsAppWebSessionService {
   private async launchBrowser(whatsAppSessionId: string, source: WhatsAppWebSurface | 'manual', viewport: ViewportPatch): Promise<void> {
     const profilePath = await this.profilePath(whatsAppSessionId);
     mkdirSync(profilePath, { recursive: true });
-    removeStaleChromiumProfileLocks(profilePath);
+    if (!process.env.WABP_WEB_RUNTIME_SOCKET) removeStaleChromiumProfileLocks(profilePath);
     const executablePath = process.env.PUPPETEER_EXECUTABLE_PATH?.trim() || undefined;
-    const browser = await this.chromium.launch({
+    const browser = process.env.WABP_WEB_RUNTIME_SOCKET
+      ? await launchRuntimeBrowser(profilePath, await this.mediaAllowed(whatsAppSessionId))
+      : await this.chromium.launch({
       headless: true,
       userDataDir: profilePath,
       ...(executablePath ? { executablePath } : {}),
@@ -535,6 +576,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     });
     const [existingPage] = await browser.pages();
     const page = existingPage ?? await browser.newPage();
+    try { await this.chromium.preparePage?.(page); } catch (error) { await browser.close(); throw error; }
     this.browser = browser;
     this.page = page;
     this.browserWhatsAppSessionId = whatsAppSessionId;
@@ -548,6 +590,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     page.on('close', () => {
       this.failBrowser(browser, 'WhatsApp Web closed unexpectedly. Close and reopen the window to restart it.');
     });
+    if (runtimeBrowsers.get(browser)?.media) await browser.defaultBrowserContext().overridePermissions('https://web.whatsapp.com', []);
     await configureWhatsAppWebUserAgent(page, browser);
     this.compactHealth = { state: 'loading', chatOpen: false, navAvailable: false };
     this.compactUnavailable = false;
@@ -580,6 +623,16 @@ export class OperatorConsoleWhatsAppWebSessionService {
     await this.auditEvent('operator_console.whatsapp_web.started', { source, whatsAppSessionId });
   }
 
+  private async mediaAllowed(sessionId: string): Promise<boolean> {
+    if (process.env.WABP_WEB_MEDIA_ROLLOUT === 'public') return true;
+    if (process.env.WABP_WEB_MEDIA_ROLLOUT !== 'fixtures') return false;
+    const pair = new Set((process.env.WABP_WEB_MEDIA_FIXTURES || '').split(',').map(id => id.trim()).filter(Boolean));
+    if (pair.size !== 2 || !pair.has(sessionId)) return false;
+    const targets = await this.db.botSetting.findUnique({ where: { key: TARGET_KEY } });
+    return targetSchema.array().safeParse(targets?.valueJson).data?.some(target =>
+      target.sessionId === sessionId && target.designated === true && Boolean(target.groupName)) ?? false;
+  }
+
   private async startScreencast(page: Page): Promise<void> {
     const cdp = await page.createCDPSession();
     if (this.page !== page) {
@@ -588,7 +641,8 @@ export class OperatorConsoleWhatsAppWebSessionService {
     }
     this.cdp = cdp;
     await cdp.send('Page.enable');
-    this.files = await WhatsAppWebFiles.attach(cdp, () => this.controllerViewerId, () => this.broadcastStatus());
+    this.files = await WhatsAppWebFiles.attach(cdp, () => this.controllerViewerId, () => this.broadcastStatus(),
+      this.browser ? runtimeBrowsers.get(this.browser)?.files : undefined);
     await attachWhatsAppWebClipboard(cdp, text => {
       const viewer = this.controllerViewerId ? this.viewers.get(this.controllerViewerId) : undefined;
       if (this.cdp === cdp && viewer && viewer.visible !== false && viewer.whatsAppSessionId === this.currentWhatsAppSessionId()) viewer.send('clipboard', { text, at: Date.now() });
@@ -616,7 +670,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       if (viewer.whatsAppSessionId !== currentWhatsAppSessionId) {
         continue;
       }
-      viewer.send('frame', frame);
+      if (!this.media.hasDecodedDisplay(viewer.viewerId)) viewer.send('frame', frame);
     }
   }
 
@@ -730,6 +784,10 @@ export class OperatorConsoleWhatsAppWebSessionService {
     }
     viewer.viewport = { ...viewer.viewport, ...viewport };
     if (visible !== undefined) viewer.visible = visible;
+    if (visible === false) {
+      await this.media.revoke(viewerId);
+      if (this.controllerViewerId === viewerId) await this.setControl({ viewerId, whatsAppSessionId: viewer.whatsAppSessionId, surface: viewer.surface, mode: 'view_only' });
+    }
     if (!this.page) {
       return true;
     }
@@ -943,6 +1001,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
   private detachViewer(viewerId: string): void {
     const viewer = this.viewers.get(viewerId);
     this.viewers.delete(viewerId);
+    void this.media.revoke(viewerId);
     if (this.controllerViewerId === viewerId) {
       void this.cancelTouch();
       void this.releaseHeldMouse();
@@ -983,6 +1042,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
   }
 
   private detachBrowser(): Browser | null {
+    void this.media.revoke();
     this.identityPersistence.clear();
     if (this.files) this.filesCleanup = this.files.close();
     this.files = null;
@@ -1015,11 +1075,13 @@ export class OperatorConsoleWhatsAppWebSessionService {
 
   private async closeBrowser(): Promise<void> {
     const browser = this.detachBrowser();
+    const runtime = browser && runtimeBrowsers.get(browser);
     if (browser) {
       await browser.close().catch((error) => {
         this.lastError = errorMessage(error);
       });
     }
+    if (runtime) await runtimeRequest('DELETE', '/browsers/' + runtime.id).catch(() => undefined);
     await this.filesCleanup;
   }
 
@@ -1061,6 +1123,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       title: null,
       profilePath: selectedWhatsAppSessionId ? await this.profilePath(selectedWhatsAppSessionId) : null,
       ...identity,
+      mediaAvailable: Boolean(running && this.browser && runtimeBrowsers.get(this.browser)?.media),
       compactLayout: !running ? 'desktop' : this.compactUnavailable ? 'unavailable' : this.currentViewport?.deviceScaleFactor !== 2 ? 'desktop' : this.compactHealth.state === 'ready' ? 'active' : 'loading',
       chatOpen: running && this.compactHealth.chatOpen,
       backAvailable: running && (this.compactHealth.backAvailable ?? this.compactHealth.chatOpen),

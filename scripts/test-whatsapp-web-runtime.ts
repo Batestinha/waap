@@ -3,6 +3,10 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
+import { runtimeRequest } from '../src/platform/operatorConsole/whatsappWebRuntime';
 import { build } from 'esbuild';
 import puppeteer, { type Browser, type Page } from 'puppeteer';
 import { OperatorConsoleAuth, TOPOMARE_CSRF_COOKIE, TOPOMARE_SESSION_COOKIE } from '../src/platform/operatorConsole/auth';
@@ -19,7 +23,7 @@ const documentBody = `<!doctype html><style>html,body {margin:0} textarea {width
 <textarea aria-label="Compose" autofocus></textarea><input type="file" id="upload">
 <script>localStorage.visits=String(Number(localStorage.visits||0)+1)</script>`;
 const args = ['--no-sandbox', '--disable-dev-shm-usage', '--disable-background-networking'];
-async function journey() {
+async function journey(native: boolean) {
   const root = await mkdtemp(path.join(tmpdir(), 'wabp-runtime-test-'));
   const staticDir = path.join(root, 'dist/operator-console-client');
   const session = randomBytes(32).toString('base64url');
@@ -39,28 +43,43 @@ async function journey() {
       assert.ok(['fixture-a', 'fixture-b'].includes(where.id));
       return { localAuthPath: path.join(root, where.id), account: null };
     } },
-    auditLog: { create: async () => ({}) }, botSetting: { findUnique: async () => null }
+    auditLog: { create: async () => ({}) }, botSetting: { findUnique: async ({ where }: { where: { key: string } }) =>
+      where.key === 'whatsappWeb.compatibility.targets.v1' ? { valueJson: ['fixture-a', 'fixture-b'].map(id =>
+        ({ sessionId: id, label: id, designated: true, groupName: 'Test group' })) } : null }
   };
   let remote!: Page;
   const service = new OperatorConsoleWhatsAppWebSessionService(config, db as never, {
-    async launch(options) {
-      const browser = await puppeteer.launch({ ...options, args: [...args, '--host-resolver-rules=MAP * ~NOTFOUND'] });
-      try {
-        [remote] = await browser.pages() as [Page];
-        await remote.setRequestInterception(true);
-        remote.on('request', request => {
-          if (request.url() === 'https://web.whatsapp.com/' && request.isNavigationRequest()) {
-            void request.respond({ contentType: 'text/html', body: documentBody });
-          } else void request.abort();
-        });
-        return browser;
-      } catch (error) { await browser.close(); throw error; }
+    launch: options => puppeteer.launch({ ...options, args: [...args, '--host-resolver-rules=MAP * ~NOTFOUND'] }),
+    async preparePage(page) {
+      remote = page;
+      await remote.setRequestInterception(true);
+      remote.on('request', request => {
+        if (request.url() === 'https://web.whatsapp.com/' && request.isNavigationRequest()) {
+          void request.respond({ contentType: 'text/html', body: documentBody });
+        } else void request.abort();
+      });
     }
   });
   const server = createOperatorConsoleServer({ config, auth, registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
     accountRuntimes: {} as never, operations: { webCompatibilityTarget: async () => ({ targets: [] }) } as never, whatsappWeb: service });
+  let supervisor: ReturnType<typeof spawn> | undefined;
+  let supervisorExited: Promise<unknown> | undefined;
   let client: Browser | undefined;
   try {
+    if (native) {
+      process.env.WABP_WEB_RUNTIME_SOCKET = path.join(root, 'ipc', 'control.sock');
+      process.env.WABP_WEB_MEDIA_ROLLOUT = 'fixtures';
+      process.env.WABP_WEB_MEDIA_FIXTURES = 'fixture-a,fixture-b';
+      supervisor = spawn(process.execPath, ['scripts/whatsapp-web-runtime/server.mjs'], {
+        env: { ...process.env, WABP_WEB_PROFILE_ROOTS: root }, stdio: ['ignore', 'ignore', 'inherit']
+      });
+      supervisorExited = once(supervisor, 'exit');
+      for (let i = 0; i < 40; i++) {
+        try { await runtimeRequest('GET', '/health'); break; }
+        catch { await delay(100); }
+      }
+      assert.deepEqual(await runtimeRequest('GET', '/health'), { ready: true });
+    }
     await mkdir(staticDir, { recursive: true });
     await build({ entryPoints: ['tests/fixtures/whatsapp-web-runtime.tsx'], bundle: true, platform: 'browser', format: 'iife',
       jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' }, outfile: path.join(staticDir, 'fixture.js') });
@@ -70,13 +89,20 @@ async function journey() {
     config.publicOrigin = origin;
     config.allowedOrigins = [origin];
     assert.equal((await fetch(origin + '/api/v1/whatsapp-web/status')).status, 401);
-    client = await puppeteer.launch({ args, headless: true, userDataDir: path.join(root, 'operator') });
+    const wave = path.join(root, 'operator-tone.wav');
+    await writeFile(wave, toneWav(997));
+    client = await puppeteer.launch({ args: [...args, '--autoplay-policy=no-user-gesture-required',
+      '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--allow-loopback-in-peer-connection',
+      '--use-file-for-fake-audio-capture=' + wave], headless: true, userDataDir: path.join(root, 'operator') });
     await client.setCookie(...[[TOPOMARE_SESSION_COOKIE, session], [TOPOMARE_CSRF_COOKIE, csrf]].map(([name, value]) => ({
       name: name!, value: value!, domain: '127.0.0.1', path: '/', secure: true, httpOnly: name === TOPOMARE_SESSION_COOKIE
     })));
     async function surface(page: Page, account: string, overlay = false) {
       await page.goto(origin + (overlay ? '/other' : '/platform/whatsapp-web') + '?account=' + account);
-      if (overlay) await page.locator('[aria-label="Open WhatsApp Web overlay"]').click();
+      if (overlay) {
+        await page.waitForSelector('.whatsapp-web-overlay-button');
+        await page.click('.whatsapp-web-overlay-button');
+      }
       await page.waitForSelector('img.whatsapp-web-frame[src^="data:image/jpeg"]');
     }
     async function mode(page: Page, label: string) {
@@ -85,14 +111,26 @@ async function journey() {
       else await page.locator('.ant-segmented ::-p-text(' + label + ')').click();
     }
     const page = await client.newPage();
+    page.on('response', async response => {
+      const url = new URL(response.url());
+      if (response.status() >= 400 && url.pathname.includes('/media/sessions')) {
+        const body = await response.json().catch(() => ({}));
+        const known = ['WhatsApp browser runtime unavailable.', 'Invalid browser runtime response.', 'This viewer media session is no longer available.', 'Reconnect this WhatsApp viewer.', 'TURN configuration is incomplete.'];
+        console.error('Media fixture', url.pathname.endsWith('/answer') ? 'answer' : 'session', response.status(), known.includes(body.error) ? body.error : 'request failed');
+      }
+    });
+    page.on('pageerror', error => console.error('Fixture script error', error.name));
     await page.setViewport({ width: 1280, height: 820 });
     await surface(page, 'fixture-a');
     await mode(page, 'Interact');
     await page.waitForSelector('.whatsapp-web-frame-shell.interactive');
     await page.keyboard.type('native fixture');
     await remote.waitForFunction(() => document.querySelector('textarea')?.value === 'native fixture');
+    if (native) await audioJourney(page, remote);
     const overlay = await client.newPage();
-    await overlay.setViewport({ width: 390, height: 740, isMobile: true, hasTouch: true });
+    await overlay.setViewport({ width: 1280, height: 900 });
+    overlay.on('pageerror', error => console.error('Overlay fixture', error.message));
+    overlay.on('response', response => { if (response.status() >= 400) console.error('Fixture response', new URL(response.url()).pathname, response.status()); });
     await surface(overlay, 'fixture-a', true);
     await mode(overlay, 'Interact');
     await overlay.waitForSelector('.whatsapp-web-frame-shell.interactive');
@@ -100,6 +138,7 @@ async function journey() {
     await mode(overlay, 'Locked');
     await overlay.waitForSelector('.whatsapp-web-frame-shell:not(.interactive)');
     await overlay.close();
+    await page.setViewport({ width: 390, height: 740, isMobile: true, hasTouch: true });
     await surface(page, 'fixture-b');
     assert.equal(await remote.evaluate(() => localStorage.visits), '1');
     await surface(page, 'fixture-a');
@@ -107,8 +146,64 @@ async function journey() {
     console.log('Passed authenticated page, overlay, input, handoff, lock, account switch and profile reuse.');
   } finally {
     try { await client?.close(); await service.shutdown(); await server.close(); }
-    finally { await rm(root, { recursive: true, force: true }); }
+    finally {
+      if (supervisor && supervisor.exitCode === null && supervisor.signalCode === null) {
+        supervisor.kill('SIGTERM');
+        const deadline = setTimeout(() => supervisor?.kill('SIGKILL'), 5000);
+        try { await supervisorExited; } finally { clearTimeout(deadline); }
+      }
+      await rm(root, { recursive: true, force: true });
+    }
   }
+}
+function toneWav(hz: number) {
+  const rate = 48000;
+  const bytes = Buffer.alloc(44 + rate * 2);
+  bytes.write('RIFF'); bytes.writeUInt32LE(bytes.length - 8, 4); bytes.write('WAVEfmt ', 8);
+  bytes.writeUInt32LE(16, 16); bytes.writeUInt16LE(1, 20); bytes.writeUInt16LE(1, 22);
+  bytes.writeUInt32LE(rate, 24); bytes.writeUInt32LE(rate * 2, 28); bytes.writeUInt16LE(2, 32);
+  bytes.writeUInt16LE(16, 34); bytes.write('data', 36); bytes.writeUInt32LE(rate * 2, 40);
+  for (let i = 0; i < rate; i++) bytes.writeInt16LE(Math.round(11000 * Math.sin(2 * Math.PI * hz * i / rate)), 44 + 2 * i);
+  return bytes;
+}
+
+// Read the decoded signal at its destination. RTP and track counts alone cannot prove audio.
+async function frequency(page: Page, microphone: boolean) {
+  return page.evaluate(async mic => {
+    const stream = mic ? await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } })
+      : document.querySelector('audio')!.srcObject as MediaStream;
+    const ctx = new AudioContext();
+    const source = ctx.createMediaStreamSource(stream);
+    const fft = ctx.createAnalyser(); fft.fftSize = 4096;
+    source.connect(fft);
+    try {
+      await ctx.resume();
+      const bins = new Float32Array(fft.frequencyBinCount);
+      for (let n = 0; n < 40; n++) {
+        await new Promise(resolve => setTimeout(resolve, 100)); fft.getFloatFrequencyData(bins);
+        let peak = 1; for (let i = 2; i < bins.length; i++) if (bins[i]! > bins[peak]!) peak = i;
+        if (bins[peak]! > -45) return peak * ctx.sampleRate / fft.fftSize;
+      }
+      return 0;
+    } finally { if (mic) stream.getTracks().forEach(track => track.stop()); await ctx.close(); }
+  }, microphone);
+}
+async function audioJourney(operator: Page, destination: Page) {
+  await destination.click('textarea');
+  await destination.evaluate(async () => {
+    const ctx = new AudioContext(); await ctx.resume();
+    const tone = ctx.createOscillator(); tone.frequency.value = 523; tone.connect(ctx.destination); tone.start();
+  });
+  await operator.click('[aria-label="Viewer media"]');
+  await operator.locator('::-p-text(Start Sound)').click();
+  await operator.waitForFunction(() => Boolean(document.querySelector('audio')?.srcObject) || Boolean(document.querySelector('.ant-popover .ant-alert')));
+  assert.ok(await operator.$eval('audio', audio => Boolean(audio.srcObject)), 'Audio negotiation: ' +
+    await operator.evaluate(() => document.querySelector('.ant-popover .ant-alert')?.textContent));
+  const playback = await frequency(operator, false);
+  assert.ok(Math.abs(playback - 523) < 25, 'Decoded playback tone at operator: ' + playback);
+  await operator.locator('::-p-text(Stop Sound)').click();
+  await operator.waitForFunction(() => !document.querySelector('audio')?.srcObject);
+  console.log('Passed playback monitor to operator, decoded tone ' + Math.round(playback) + ' Hz and mute.');
 }
 async function main() {
   if (!process.argv.includes('--journey')) {
@@ -116,6 +211,6 @@ async function main() {
       assert.ok(await runWebCompatibilitySuite(webCompatibilitySuites[key]!, AbortSignal.timeout(150_000)), key);
     }
   }
-  await journey();
+  await journey(!process.argv.includes('--jpeg'));
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

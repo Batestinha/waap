@@ -1,4 +1,4 @@
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { Agent, request as httpRequest, type RequestOptions } from 'node:http';
 import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -647,4 +647,8 @@ function isSafeExternalLoginLocation(value: string | null): boolean {
   } catch {
     return false;
   }
+}
+
+export function viewerSessionKey(request: FastifyRequest): string {
+  return createHash('sha256').update(readCookie(request.headers.cookie, TOPOMARE_SESSION_COOKIE) ?? '').digest('hex');
 }

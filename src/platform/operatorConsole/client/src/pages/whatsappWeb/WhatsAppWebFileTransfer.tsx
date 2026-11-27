@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactElement } from 'react';
 import { App, Button, Modal, Popover, Space, Spin, Typography } from 'antd';
 import { Download } from 'lucide-react';
-import { api, errorMessage, withQueryParams } from '../../api/client';
+import { viewerApi, viewerHeaders } from './viewerConnection';
+import { errorMessage, withQueryParams } from '../../api/client';
 import type { WhatsAppWebStatus } from '../../types';
 
 export function WhatsAppWebFileTransfer({ files, viewerId, enabled }: {
@@ -13,7 +14,7 @@ export function WhatsAppWebFileTransfer({ files, viewerId, enabled }: {
   const downloads = enabled ? files?.downloads.filter(d => d.viewerId === viewerId) ?? [] : [];
   useEffect(() => { if (files?.error) message.error(files.error); }, [files?.error, message]);
   async function complete(id: string, cancel: boolean): Promise<void> {
-    await api('/api/v1/whatsapp-web/files/complete', { method: 'POST', bodyJson: { viewerId, requestId: id, cancel } });
+    await viewerApi(viewerId, '/api/v1/whatsapp-web/files/complete', { method: 'POST', bodyJson: { viewerId, requestId: id, cancel } });
   }
   async function select(selected: FileList | null): Promise<void> {
     if (!chooser || !selected?.length) return;
@@ -25,7 +26,7 @@ export function WhatsAppWebFileTransfer({ files, viewerId, enabled }: {
     }
     setBusy(true);
     try {
-      for (const file of list) await api(withQueryParams('/api/v1/whatsapp-web/files', { viewerId, requestId: id, filename: file.name }), {
+      for (const file of list) await viewerApi(viewerId, withQueryParams('/api/v1/whatsapp-web/files', { viewerId, requestId: id, filename: file.name }), {
         method: 'POST', body: file, headers: { 'content-type': 'application/octet-stream' }
       });
       await complete(id, false);
@@ -33,6 +34,18 @@ export function WhatsAppWebFileTransfer({ files, viewerId, enabled }: {
       message.error(errorMessage(error));
       await complete(id, true).catch(() => undefined);
     } finally { setBusy(false); }
+  }
+  async function download(id: string, name: string) {
+    const response = await fetch(withQueryParams('/api/v1/whatsapp-web/files/download', { viewerId, id }), {
+      headers: viewerHeaders(viewerId), credentials: 'same-origin', cache: 'no-store'
+    });
+    if (!response.ok) throw new Error('This download is unavailable.');
+    const href = URL.createObjectURL(await response.blob());
+    const link = document.createElement('a');
+    link.href = href;
+    link.download = name;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(href), 30000);
   }
   return <>
     <Modal title="Choose files for WhatsApp" open={Boolean(chooser)} footer={null} onCancel={() => chooser && void complete(chooser.id, true).catch(error => message.error(errorMessage(error)))}>
@@ -43,7 +56,7 @@ export function WhatsAppWebFileTransfer({ files, viewerId, enabled }: {
       </Space>
     </Modal>
     {downloads.length ? <Popover title="WhatsApp downloads" trigger="click" content={<Space direction="vertical" style={{ maxWidth: 280 }}>
-      {downloads.map(d => d.ready ? <Typography.Link key={d.id} href={withQueryParams('/api/v1/whatsapp-web/files/download', { viewerId, id: d.id })} download={d.name} style={{ overflowWrap: 'anywhere' }}>{d.name}</Typography.Link> : <Typography.Text key={d.id}>Downloading {d.name}…</Typography.Text>)}
+      {downloads.map(d => d.ready ? <Button key={d.id} type="link" onClick={() => void download(d.id, d.name).catch(error => message.error(errorMessage(error)))}>{d.name}</Button> : <Typography.Text key={d.id}>Downloading {d.name}…</Typography.Text>)}
       <Typography.Text type="secondary">Available for 30 minutes while you control this viewer.</Typography.Text>
     </Space>}><Button type="text" size="small" icon={<Download size={16} />} aria-label="WhatsApp downloads" /></Popover> : null}
   </>;

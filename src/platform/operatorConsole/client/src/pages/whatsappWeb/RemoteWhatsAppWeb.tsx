@@ -3,10 +3,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Alert, App, Button, Dropdown, Input, Modal, Segmented, Spin, Tooltip, Typography } from 'antd';
 import { ArrowLeft, ChevronDown, Keyboard, Menu, Eye, Lock, MonitorOff, MousePointer2, TriangleAlert } from 'lucide-react';
-import { api, errorMessage, withQueryParams } from '../../api/client';
+import { setViewerCredential, viewerApi } from './viewerConnection';
+import { errorMessage, withQueryParams } from '../../api/client';
 import { remotePoint } from './remoteInput';
 import { RemoteTouch } from './remoteTouch';
 import { RemoteCommands } from './remoteCommands';
+import { WhatsAppWebMedia } from './WhatsAppWebMedia';
 import { WhatsAppWebFileTransfer } from './WhatsAppWebFileTransfer';
 import { useWhatsAppWebBack } from './WhatsAppWebBackNavigation';
 import { StatusTag } from '../../components/StatusTag';
@@ -52,10 +54,10 @@ export function RemoteWhatsAppWeb(props: {
   const suppressDownUntilRef = useRef(0);
   const lastPointRef = useRef<{ x: number; y: number } | null>(null);
   const touchRef = useRef<{ id: number; started: number; startX: number; startY: number; timer: number } | null>(null);
-  const touchInput = useMemo(() => new RemoteTouch(event => api('/api/v1/whatsapp-web/input', {
+  const touchInput = useMemo(() => new RemoteTouch(event => viewerApi(viewerId, '/api/v1/whatsapp-web/input', {
     method: 'POST', bodyJson: { viewerId, ...event }
   })), [viewerId]);
-  const commands = useMemo(() => new RemoteCommands(body => api('/api/v1/whatsapp-web/input', {
+  const commands = useMemo(() => new RemoteCommands(body => viewerApi(viewerId, '/api/v1/whatsapp-web/input', {
     method: 'POST', bodyJson: { viewerId, ...body }
   }), () => {
     // A failed or backed-up pointer stays in Interact. Dropping to View only
@@ -77,6 +79,7 @@ export function RemoteWhatsAppWeb(props: {
   const pendingFrameRef = useRef<WhatsAppWebFrame | null>(null);
   const [streamError, setStreamError] = useState('');
   const [mode, setModeState] = useState<WhatsAppWebControlMode>(() => readMode(props.defaultMode));
+  const [connection, setConnection] = useState('');
   const controlledHere = status?.controllerViewerId === viewerId;
   const canSendInput = !props.paused && mode === 'interactive' && controlledHere && status?.running === true;
   const canCopyRef = useRef(false);
@@ -114,6 +117,14 @@ export function RemoteWhatsAppWeb(props: {
       width: initialSize?.width,
       height: initialSize?.height
     }));
+    source.addEventListener('connection', event => {
+      const { credential } = JSON.parse((event as MessageEvent).data);
+      if (typeof credential !== 'string') return;
+      setViewerCredential(viewerId, credential);
+      setConnection(credential);
+      lastResizeRef.current = null;
+      scheduleResizeRef.current?.();
+    });
     source.addEventListener('status', (event) => updateStatus(JSON.parse((event as MessageEvent).data) as WhatsAppWebStatus));
     source.addEventListener('clipboard', (event) => {
       const copy = JSON.parse((event as MessageEvent).data) as { text: string; at: number };
@@ -134,19 +145,21 @@ export function RemoteWhatsAppWeb(props: {
       const data = (event as MessageEvent).data;
       setStreamError(data ? String(data) : 'WhatsApp Web stream disconnected.');
     });
-    source.onerror = () => setStreamError('WhatsApp Web stream disconnected.');
+    source.onerror = () => {
+      setStreamError('WhatsApp Web stream disconnected.');
+      setViewerCredential(viewerId);
+      setConnection('');
+    };
     return () => {
       source.close();
-      void api('/api/v1/whatsapp-web/control', {
-        method: 'POST',
-        bodyJson: { viewerId, whatsAppSessionId: props.whatsAppSessionId, surface: props.surface, mode: 'view_only' }
-      }).catch(() => undefined);
+      setViewerCredential(viewerId);
+      setConnection('');
     };
   }, [props.surface, props.whatsAppSessionId, updateStatus, viewerId]);
 
   useEffect(() => {
     const element = frameBoxRef.current;
-    if (!element) {
+    if (!connection || !element) {
       return;
     }
     let animationFrame = 0;
@@ -159,7 +172,7 @@ export function RemoteWhatsAppWeb(props: {
       pending = null;
       inFlight = true;
       lastResizeRef.current = size;
-      void api('/api/v1/whatsapp-web/input', {
+      void viewerApi(viewerId, '/api/v1/whatsapp-web/input', {
         method: 'POST', bodyJson: { viewerId, kind: 'resize', ...size }
       }).catch(() => undefined).finally(() => { inFlight = false; flush(); });
     };
@@ -196,13 +209,14 @@ export function RemoteWhatsAppWeb(props: {
       observer?.disconnect();
       window.removeEventListener('resize', scheduleResize);
     };
-  }, [viewerId]);
+  }, [viewerId, connection]);
 
   useEffect(() => { scheduleResizeRef.current?.(); }, [props.layout, props.paused]);
 
   useEffect(() => {
+    if (!connection) return;
     if (mode === 'interactive' && !props.paused) {
-      void api<WhatsAppWebStatus>('/api/v1/whatsapp-web/control', {
+      void viewerApi<WhatsAppWebStatus>(viewerId, '/api/v1/whatsapp-web/control', {
         method: 'POST',
         bodyJson: { viewerId, whatsAppSessionId: props.whatsAppSessionId, surface: props.surface, mode }
       }).then(updateStatus).catch((error) => {
@@ -211,11 +225,11 @@ export function RemoteWhatsAppWeb(props: {
       });
       return;
     }
-    void api<WhatsAppWebStatus>('/api/v1/whatsapp-web/control', {
+    void viewerApi<WhatsAppWebStatus>(viewerId, '/api/v1/whatsapp-web/control', {
       method: 'POST',
       bodyJson: { viewerId, whatsAppSessionId: props.whatsAppSessionId, surface: props.surface, mode: props.paused ? 'view_only' : mode }
     }).then(updateStatus).catch(() => undefined);
-  }, [message, mode, props.paused, props.surface, props.whatsAppSessionId, updateStatus, viewerId]);
+  }, [connection, message, mode, props.paused, props.surface, props.whatsAppSessionId, updateStatus, viewerId]);
 
   useEffect(() => {
     pausedRef.current = Boolean(props.paused);
@@ -318,6 +332,8 @@ export function RemoteWhatsAppWeb(props: {
         onChange={value => setMode(value as WhatsAppWebControlMode)}
         options={modeOptions.map(option => ({ value: option.key, icon: option.icon, label: option.label }))} />}
       {canSendInput ? <Tooltip title="Show keyboard"><Button type="text" size="small" icon={<Keyboard size={16} />} aria-label="Show WhatsApp keyboard" onClick={() => focusKeyboardBridge(keyboardBridgeRef.current)} /></Tooltip> : null}
+      {status?.mediaAvailable && connection && !props.paused ? <WhatsAppWebMedia key={viewerId + connection}
+        viewerId={viewerId} controller={canSendInput} target={frameBoxRef.current} /> : null}
       <WhatsAppWebFileTransfer files={status?.files} viewerId={viewerId} enabled={canSendInput} />
       {controlledElsewhere ? (
         props.compact
@@ -563,7 +579,7 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 async function copyRemoteSelection(viewerId: string, message: MessageNotifier): Promise<void> {
-  const result = await api<WhatsAppWebInputResponse>('/api/v1/whatsapp-web/input', {
+  const result = await viewerApi<WhatsAppWebInputResponse>(viewerId, '/api/v1/whatsapp-web/input', {
     method: 'POST',
     bodyJson: { viewerId, kind: 'copySelection' }
   }).catch((error) => {
@@ -605,7 +621,7 @@ function buttonBit(button: 'left' | 'middle' | 'right' | 'none'): number {
 function postWheel(viewerId: string, element: HTMLElement, event: globalThis.WheelEvent): Promise<unknown> | void {
   const point = imagePointFromElement(element, event.clientX, event.clientY);
   if (!point) return;
-  return api('/api/v1/whatsapp-web/input', {
+  return viewerApi(viewerId, '/api/v1/whatsapp-web/input', {
     method: 'POST',
     bodyJson: { viewerId, kind: 'wheel', x: point.x, y: point.y, deltaX: event.deltaX, deltaY: event.deltaY }
   }).catch(() => undefined);
