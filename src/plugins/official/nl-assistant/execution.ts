@@ -14,6 +14,7 @@ import type {
   AssistantToolRegistry,
   AssistantToolResult
 } from '../../../platform/nlAssistant';
+import { permissionForTool } from '../../../platform/nlAssistant/tools';
 import { isAssistantCancellation, throwIfAborted } from '../../../platform/nlAssistant';
 import type { PluginCommandExecutionResult } from '../../../platform/pluginRuntime/runtime/pluginCommandExecution';
 import type { PluginEphemeralStore } from '../../../platform/pluginRuntime/runtime/pluginEphemeralStore';
@@ -53,7 +54,7 @@ export interface AssistantToolExecutionInput {
 export interface AssistantToolApprovalRuntime {
   flowEngine?: FlowEngine | undefined;
   ephemeralStore: PluginEphemeralStore;
-  toolRegistry(): AssistantToolRegistry;
+  toolRegistry(context: AssistantToolContext): AssistantToolRegistry | Promise<AssistantToolRegistry>;
   createToolContext(pending: PendingAssistantToolExecution): Promise<AssistantToolContext>;
   executePluginActions?(input: {
     tool: AssistantTool;
@@ -225,6 +226,7 @@ export function registerAssistantToolApprovalPromptHandler(runtime: AssistantToo
     if (!pending) {
       return false;
     }
+    if (pending.actorIdentityId !== lock.voterIdentityId) return false;
     await runtime.ephemeralStore.delete(pendingKey(pending.id));
     await clearPendingToolExecutionIndexes(runtime.ephemeralStore, pending);
     const toolContext = await runtime.createToolContext(pending);
@@ -236,21 +238,7 @@ export function registerAssistantToolApprovalPromptHandler(runtime: AssistantToo
       );
       return true;
     }
-    if (pending.actorIdentityId !== lock.voterIdentityId) {
-      await activeTransport.sendText(
-        pending.chatId,
-        translate(
-          toolContext,
-          'official.nl-assistant.approval.wrongRequester',
-          {},
-          'Assistant tool execution was not confirmed by the original requester.'
-        ),
-        assistantToolPendingQuoteOptions(pending)
-      );
-      return true;
-    }
-
-    const registry = runtime.toolRegistry();
+    const registry = await runtime.toolRegistry(toolContext);
     const results: AssistantToolResult[] = [];
     const pluginActions: PluginAction[] = [];
     for (const call of pending.calls) {
@@ -413,41 +401,6 @@ export async function cancelPendingAssistantToolApprovals(input: {
     }
   }
   return cancelled;
-}
-
-async function permissionForTool(
-  context: AssistantToolContext,
-  tool: AssistantTool
-): Promise<{ allowed: boolean; reasons: string[] }> {
-  if (tool.descriptor.pluginId && context.catalog) {
-    try {
-      const enabled = await context.catalog.enabledFor(tool.descriptor.pluginId, context.scopeId);
-      if (!enabled) {
-        return {
-          allowed: false,
-          reasons: [`Plugin ${tool.descriptor.pluginId} is not enabled for this scope.`]
-        };
-      }
-    } catch {
-      return {
-        allowed: false,
-        reasons: [`Plugin ${tool.descriptor.pluginId} enablement could not be verified.`]
-      };
-    }
-  }
-  if (!tool.descriptor.permission) {
-    return { allowed: true, reasons: ['Tool declares no standalone permission.'] };
-  }
-  return context.explainPermission?.({
-    actorIdentityId: requireStableIdentityAddress(context.actor).identityId,
-    action: tool.descriptor.permission,
-    scopeId: context.scopeId,
-    ...(tool.descriptor.pluginId ? { pluginId: tool.descriptor.pluginId } : {}),
-    ...(context.groupId ? { groupId: context.groupId } : {})
-  }) ?? {
-    allowed: false,
-    reasons: ['Permission explanation is unavailable.']
-  };
 }
 
 async function requiresApproval(

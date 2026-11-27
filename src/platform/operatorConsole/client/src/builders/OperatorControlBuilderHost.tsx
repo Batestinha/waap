@@ -307,6 +307,7 @@ interface PollPresetSaveRequest {
 }
 
 registerOperatorControlBuilder('official.community-events.messages.v1', props => <OfficialEventsMessagesBuilder {...props} />);
+registerOperatorControlBuilder('generic.operation-permissions.v1', props => <PluginOperationPermissions {...props} />);
 registerOperatorControlBuilder('generic.message-catalog.v1', props => <MessageCatalogBuilder {...props} />);
 
 function OfficialEventsMessagesBuilder(props: OperatorControlBuilderProps): ReactElement {
@@ -1316,10 +1317,41 @@ function operatorControlBuilderKey(builderId: string, context: JsonRecord): stri
   ].join(':');
 }
 
+function PluginOperationPermissions(props: OperatorControlBuilderProps): ReactElement {
+  const runtimeBindingId = stringValue(props.context.runtimeBindingId);
+  const scopeId = stringValue(props.context.scopeId);
+  const pluginId = stringValue(props.context.pluginId);
+  const permissions = useOptionalPageData<JsonRecord>(scopeId && runtimeBindingId
+    ? withQueryParams('/api/v1/permissions', { runtimeBindingId, filter: scopeId, scopeId }) : null,
+    props.refreshKey, props.onAuthLost);
+  const operations = asArray(props.control.descriptor.defaultValue).map(asRecord);
+  const inventory = asRecord(permissions.data?.scopeAccess);
+  return <AsyncBoundary state={permissions}>{data => <Space direction="vertical" className="full-width">
+    {operations.map(operation => {
+      const action = stringValue(operation.action);
+      const title = stringValue(operation.title);
+      const overrides = asArray(data.overrides).map(asRecord).filter(row => row.scopeId === scopeId && row.permissionAction === action);
+      const accounts = eventPermissionAccounts(inventory, overrides, scopeId);
+      return <Card key={stringValue(operation.id)} title={title}>
+        <Typography.Paragraph>{stringValue(operation.description)}</Typography.Paragraph>
+        <DesiredPermissionSelector action={action} pluginId={pluginId} scopeAccess={inventory}
+          scopeMemberAccess={operation.defaultAccess === 'scope-member'}
+          requireMembership={operation.defaultAccess === 'scope-member'}
+          resourceVisibility={operation.defaultAccess === 'resource-visibility'}
+          accounts={accounts} overrides={overrides} scopeId={scopeId} runtimeBindingId={runtimeBindingId}
+          inventoryLoading={permissions.loading} subjectLabel={title} reason={title}
+          successMessage="Access saved." onApplied={permissions.reload} />
+      </Card>;
+    })}
+  </Space>}</AsyncBoundary>;
+}
+
 interface DesiredPermissionSelectorProps {
   action: string;
   pluginId: string;
   scopeMemberAccess: boolean;
+  requireMembership?: boolean | undefined;
+  resourceVisibility?: boolean | undefined;
   scopeAccess: JsonRecord;
   previousAction?: string | undefined;
   accounts: JsonRecord[];
@@ -1361,6 +1393,7 @@ export function DesiredPermissionSelector(props: DesiredPermissionSelectorProps)
   const accessRows = permissionAccessRows({
     accounts: selectableAccounts, overrides: props.overrides, action: sourceAction,
     explicitIdentityIds: desiredIdentityIds, allowScopeMembers: props.scopeMemberAccess,
+    requireMembership: props.requireMembership, resourceVisibility: props.resourceVisibility,
     pluginEnabled: asArray(props.scopeAccess.enabledPluginIds).includes(props.pluginId)
   });
   const members = accessRows.filter(row => row.currentMember);

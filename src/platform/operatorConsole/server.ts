@@ -1,3 +1,4 @@
+import type { PluginIntegrationSection } from '../pluginRuntime/manager/pluginIntegrationSettings';
 import type { Readable } from 'node:stream';
 import { OPERATOR_UPLOAD_LIMIT } from './operatorAttachmentStore';
 import { OperatorConsoleNotificationCenterService } from './notificationCenterService';
@@ -332,10 +333,10 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
 }
 
 function createControlReadCoordinator(catalog: ControlCatalogService) {
-  const inFlight = new Map<string, Promise<{ controls: OperatorConsoleControlValue[] }>>();
+  const inFlight = new Map<string, Promise<{ controls: OperatorConsoleControlValue[]; integrations?: PluginIntegrationSection[] }>>();
   const successful = new Map<string, {
     expiresAt: number;
-    value: { controls: OperatorConsoleControlValue[] };
+    value: { controls: OperatorConsoleControlValue[]; integrations?: PluginIntegrationSection[] };
   }>();
   let running = 0;
   const waiting: Array<() => void> = [];
@@ -352,7 +353,7 @@ function createControlReadCoordinator(catalog: ControlCatalogService) {
   });
   let generation = 0;
 
-  const read = (query: OperatorConsoleControlQuery): Promise<{ controls: OperatorConsoleControlValue[] }> => {
+  const read = (query: OperatorConsoleControlQuery): Promise<{ controls: OperatorConsoleControlValue[]; integrations?: PluginIntegrationSection[] }> => {
     const key = JSON.stringify([query.runtimeBindingId ?? null, query.scopeId ?? null, query.pluginId ?? null]);
     const now = Date.now();
     for (const [cachedKey, cached] of successful) {
@@ -369,9 +370,14 @@ function createControlReadCoordinator(catalog: ControlCatalogService) {
 
     const scheduledGeneration = generation;
     const scheduled = schedule(async () => {
-      const descriptors = (await catalog.listControls())
+      const allDescriptors = await catalog.listControls();
+      const integrations = query.pluginId && catalog.integrationSections
+        ? await catalog.integrationSections(query.pluginId, query, allDescriptors)
+        : [];
+      const integrationControlIds = new Set(integrations.flatMap(section => section.controlIds));
+      const descriptors = allDescriptors
         .filter((control) => query.runtimeBindingId || !controlRequiresRuntime(control))
-        .filter((control) => !query.pluginId || (
+        .filter((control) => integrationControlIds.has(control.id) || !query.pluginId || (
           control.storage.kind === 'message-catalog' ? (control.storage.pluginId ?? control.storage.namespace) === query.pluginId : control.plane === 'plugin-scope-config' && (
             control.storage.kind === 'plugin-scope-config'
               ? control.storage.pluginId === query.pluginId
@@ -386,7 +392,7 @@ function createControlReadCoordinator(catalog: ControlCatalogService) {
             .map(readControl)
         ));
       }
-      const value = { controls };
+      const value = { controls, ...(integrations.length ? { integrations } : {}) };
       if (scheduledGeneration === generation) {
         if (successful.size >= CONTROL_READ_CACHE_MAX_ENTRIES) {
           const oldestKey = successful.keys().next().value as string | undefined;

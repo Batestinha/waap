@@ -2921,6 +2921,7 @@ async function main(): Promise<void> {
       plugin.registerExternalActions?.(pluginExternalActionRegistrationContextFor(plugin))
     );
   }
+  assistantTools.push(...pluginServiceRegistry.assistantReads());
   assistantTools.push(...loadedPlugins.flatMap((plugin) =>
     plugin.registerAssistantTools?.(pluginCommandContextFor(plugin, [])) ?? []
   ));
@@ -3068,6 +3069,7 @@ async function main(): Promise<void> {
     options: archiveCourier({ memberSubscriptions, targets: privateManagedTargetResolver, plugins: pluginManager, actions: pluginExternalActionRegistry,
       memberScope: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => pluginManager.isEnabled('official.send-group-history', id)),
       isBotAdmin: identityId => identityAccess.hasPlaneForIdentity({ identityId, plane: 'bot_admin' }),
+      explainAccess: input => pluginPolicy.explainIdentity(input),
       webChats: async (id, choices) => {
         if (!chatArchiveWeb) return {};
         const enabled = [];

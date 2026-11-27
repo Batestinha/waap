@@ -55,16 +55,28 @@ export const messageNamespaceSchema = z
 export const semverSchema = z.string().refine(isSemver, 'Invalid semver version');
 export const semverRangeSchema = z.string().refine(isSemverRange, 'Invalid semver range');
 
+const pluginFeatureSettingsSchema = z.object({
+  id: z.string().regex(/^[a-z][a-z0-9.-]+$/).max(120),
+  provider: pluginIdSchema,
+  consumer: pluginIdSchema,
+  settingsOwner: pluginIdSchema,
+  controlIds: z.array(z.string().min(1)).max(32),
+  defaultEnabled: z.boolean().optional(),
+  shared: z.boolean().optional()
+}).strict();
+
 export const pluginDependencySchema = z.object({
   pluginId: pluginIdSchema,
   versionRange: semverRangeSchema,
-  optional: z.boolean().optional().default(false)
+  optional: z.boolean().optional().default(false),
+  feature: pluginFeatureSettingsSchema.optional()
 });
 
 export const pluginIntegrationSchema = z.object({
   pluginId: pluginIdSchema,
   versionRange: semverRangeSchema,
-  description: z.string().trim().min(1).max(280)
+  description: z.string().trim().min(1).max(280),
+  feature: pluginFeatureSettingsSchema.optional()
 }).strict();
 
 export const pluginAssistantWorkflowSchema = z.object({
@@ -225,6 +237,12 @@ export const pluginServiceMethodSchema = z.object({
   name: z.string().regex(PLUGIN_SERVICE_METHOD_PATTERN, 'Invalid service method'),
   access: z.enum(PLUGIN_SERVICE_ACCESS),
   availability: z.enum(['enabled', 'installed']).optional(),
+  assistantRead: z.object({
+    name: z.string().regex(/^[a-z][a-z0-9.-]{1,62}$/),
+    descriptionKey: z.string().min(1),
+    allowScopeMembers: z.boolean(),
+    membership: z.enum(['effective_scope', 'current_group']).optional()
+  }).strict().optional(),
   description: z.string().min(1).max(1000).optional(),
   requiredPermissions: z.array(z.string().min(1)).default([]),
   timeoutMs: z.number().int().min(1).max(300000).optional()
@@ -245,6 +263,14 @@ export const pluginServiceDeclarationSchema = z.object({
       });
     }
     methodNames.add(method.name);
+    if (method.assistantRead && (method.access !== 'read' || method.availability === 'installed'
+      || (!method.assistantRead.allowScopeMembers && !method.requiredPermissions.length))) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Assistant reads must have an enabled read handler and an access policy',
+        path: ['methods', index, 'assistantRead']
+      });
+    }
     if (method.availability === 'installed' && method.access !== 'read') {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -290,6 +316,13 @@ export const pluginPackageManifestSchema = z.object({
   commands: z.array(helpCommandSchema).default([]),
   eventSubscriptions: z.array(z.enum(PLUGIN_EVENT_SUBSCRIPTIONS)).default([]),
   requiredPermissions: z.array(z.string().min(1)).default([]),
+  operationPermissions: z.array(z.object({
+    id: z.string().regex(/^[a-z][a-z0-9.-]+$/).max(128),
+    action: z.string().min(1).max(128),
+    title: z.string().trim().min(1).max(120),
+    description: z.string().trim().min(1).max(600),
+    defaultAccess: z.enum(['scope-member', 'bot-admin', 'resource-visibility', 'explicit'])
+  }).strict()).max(64).optional(),
   roles: z.array(pluginRoleDeclarationSchema).default([]),
   requiredBotCapabilities: z.array(z.string().min(1)).default([]),
   dangerousActions: z.array(z.string().min(1)).default([]),
@@ -318,6 +351,14 @@ export const pluginPackageManifestSchema = z.object({
     internalConfigPaths: []
   })
 }).superRefine((manifest, ctx) => {
+  const operations = manifest.operationPermissions ?? [];
+  for (const [index, operation] of operations.entries()) {
+    if (!operation.id.startsWith(manifest.pluginId + '.') || !manifest.requiredPermissions.includes(operation.action)
+      || operations.findIndex(row => row.id === operation.id) !== index) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['operationPermissions', index],
+        message: 'Each operation must have a unique ID owned by the plugin and a declared permission.' });
+    }
+  }
   const relationshipProblem = pluginRelationshipProblem(manifest.pluginId, manifest);
   if (relationshipProblem) ctx.addIssue({ code: z.ZodIssueCode.custom, message: relationshipProblem });
   const roleKeys = new Set<string>();
@@ -518,6 +559,7 @@ export function packageManifestToStoredManifest(packageManifest: PluginPackageMa
     commands: packageManifest.commands,
     eventSubscriptions: packageManifest.eventSubscriptions,
     requiredPermissions: packageManifest.requiredPermissions,
+    operationPermissions: packageManifest.operationPermissions,
     roles: packageManifest.roles,
     requiredBotCapabilities: packageManifest.requiredBotCapabilities,
     dangerousActions: packageManifest.dangerousActions,
@@ -605,6 +647,7 @@ export function assertRuntimeManifestMatchesPackage(
   compareArray('commands', runtimeManifest.commands, packageManifest.commands);
   compareArray('eventSubscriptions', runtimeManifest.eventSubscriptions ?? [], packageManifest.eventSubscriptions);
   compareArray('requiredPermissions', runtimeManifest.requiredPermissions, packageManifest.requiredPermissions);
+  compareJson('operationPermissions', runtimeManifest.operationPermissions, packageManifest.operationPermissions);
   compareJson('roles', runtimeManifest.roles ?? [], packageManifest.roles);
   compareArray('requiredBotCapabilities', runtimeManifest.requiredBotCapabilities, packageManifest.requiredBotCapabilities);
   compareArray('dangerousActions', runtimeManifest.dangerousActions, packageManifest.dangerousActions);
@@ -644,7 +687,8 @@ export function normalizePluginDependency(dependency: PluginDependency): Require
   return {
     pluginId: dependency.pluginId,
     versionRange: dependency.versionRange,
-    optional: dependency.optional ?? false
+    optional: dependency.optional ?? false,
+    feature: dependency.feature
   };
 }
 
@@ -657,6 +701,7 @@ function normalizeServiceDeclarations(
     methods: service.methods.map((method) => ({
       name: method.name,
       access: method.access,
+      assistantRead: method.assistantRead,
       description: method.description,
       requiredPermissions: method.requiredPermissions ?? [],
       timeoutMs: method.timeoutMs

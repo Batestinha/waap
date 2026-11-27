@@ -1,3 +1,4 @@
+import { discoverAssistantTools, type AssistantToolRegistry } from '../../../platform/nlAssistant/tools';
 import { z } from 'zod';
 import type { PluginCommandContext } from '../../../platform/pluginRuntime/types';
 import { groupPluginCommand, parseBoolean, parseUserReference, requireOfficialCommandRuntime, requireScopeId } from '../shared';
@@ -14,7 +15,6 @@ import {
   createAssistantModelFromSettings,
   PrismaAssistantAccountRouteStore,
   parseAssistantConfig,
-  StaticAssistantToolRegistry,
   type AssistantConfig,
   type AssistantModel,
   type AssistantQuotaConfig,
@@ -61,7 +61,7 @@ export function registerAssistantCommands(
     }
     const pending = taskContinuation(run).pending;
     pending.message.timestamp = new Date(pending.message.timestamp);
-    const toolContext = await toolContextFromPending(context, runtime, pending);
+    const { toolContext, registry } = await discoverForPending(context, runtime, pending);
     const stopProgress = scheduleAssistantPreparationProgress(context.flowEngine, run, sender,
       () => renderAssistantAcknowledgement(toolContext.assistantConfig, toolContext.translate, {
         message: pending.message, actor: toolContext.actor, scopeId: pending.scopeId,
@@ -70,7 +70,6 @@ export function registerAssistantCommands(
       }),
       toolContext.assistantConfig.acknowledgement.enabled
         ? toolContext.assistantConfig.acknowledgement.delaySeconds : -1);
-    const registry = new StaticAssistantToolRegistry([...createCoreAssistantTools(coreAssistantWebSearchOptions(toolContext.assistantConfig)), ...(context.assistantTools ?? [])]);
     const execute = async (call: import('../../../platform/nlAssistant').AssistantToolCall, activeContext = toolContext, approvedWorkflow = false) => {
       const execution = await executeAssistantToolCall({ call, approvedWorkflow,
         config: toolContext.assistantConfig, plane: pending.plane, invocation: pending.invocation,
@@ -179,11 +178,13 @@ export function registerAssistantCommands(
   registerAssistantToolApprovalPromptHandler({
     flowEngine: context.flowEngine,
     ephemeralStore: runtime.ephemeralStore,
-    toolRegistry: () => new StaticAssistantToolRegistry([
-      ...createCoreAssistantTools(),
-      ...(context.assistantTools ?? [])
-    ]),
-    createToolContext: (pending) => toolContextFromPending(context, runtime, pending),
+    toolRegistry: (toolContext) => discoverAssistantTools({
+      principal: toolContext, plugins: context.assistantTools ?? [],
+      core: createCoreAssistantTools(coreAssistantWebSearchOptions(toolContext.assistantConfig)),
+      allowCommandExecution: toolContext.assistantConfig.allowCommandExecution,
+      translate: toolContext.translate
+    }),
+    createToolContext: async (pending) => (await discoverForPending(context, runtime, pending)).toolContext,
     ...(context.executeAssistantToolPluginActions
       ? {
           executePluginActions: async ({ tool, pending, actions, signal }) =>
@@ -433,11 +434,11 @@ function statusPlaceholders(config: AssistantConfig, accounts: string): Record<s
   };
 }
 
-async function toolContextFromPending(
+async function discoverForPending(
   context: PluginCommandContext,
   runtime: ReturnType<typeof requireOfficialCommandRuntime>,
   pending: PendingAssistantToolExecution
-): Promise<AssistantToolContext> {
+): Promise<{ toolContext: AssistantToolContext; registry: AssistantToolRegistry }> {
   if (!context.resolveStableIdentityById) {
     throw new Error('Authoritative identity resolution is unavailable for assistant approval recovery.');
   }
@@ -479,14 +480,17 @@ async function toolContextFromPending(
     }, { includePreview: false }) } : {}),
     ...(context.explainPermission ? { explainPermission: context.explainPermission } : {})
   });
-  const registry = new StaticAssistantToolRegistry([
-    ...createCoreAssistantTools(coreAssistantWebSearchOptions(config)),
-    ...(context.assistantTools ?? [])
-  ]);
   const responseLocale = await context.i18n.resolveScopeLocale(pending.scopeId).catch(() => undefined);
   const translate = responseLocale
     ? context.i18n.translator(responseLocale.locale, responseLocale.languagePackScopes)
     : undefined;
+  const registry = await discoverAssistantTools({
+    principal: { actor, scopeId: pending.scopeId, groupId: pending.groupId, groupWid,
+      catalog: context.catalog, explainPermission: context.explainPermission },
+    plugins: config.enabled && permission.allowed ? context.assistantTools ?? [] : [],
+    core: config.enabled && permission.allowed ? createCoreAssistantTools(coreAssistantWebSearchOptions(config)) : [],
+    allowCommandExecution: config.allowCommandExecution, translate
+  });
   const audience = config.enabled && permission.allowed && assistantReplyAudience({ ...pending, context: pending.message.context });
   const presentation = audience ? await context.assistantPersonality?.replyPresentation(pending.scopeId, pending.botIdentityId, audience,
     pending.message.body, pending.conversationContext?.conversation) : undefined;
@@ -517,7 +521,7 @@ async function toolContextFromPending(
     summarizePluginConfig: summarizeOfficialPluginConfig
   });
 
-  return {
+  return { registry, toolContext: {
     appConfig: context.config,
     assistantConfig: config,
     plane: pending.plane,
@@ -542,7 +546,7 @@ async function toolContextFromPending(
     ...(permission.allowed && context.preflightCommand ? { preflightCommand: context.preflightCommand } : {}),
     ...(context.explainPermission ? { explainPermission: context.explainPermission } : {}),
     ...(context.assistantPlatformContext ? { assistantPlatformContext: context.assistantPlatformContext } : {})
-  };
+  } };
 }
 
 async function resolveTargetIdentityId(context: PluginCommandContext, targetWid: string): Promise<string> {

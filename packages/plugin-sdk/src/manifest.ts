@@ -298,7 +298,17 @@ export function pluginOwnsRolePermission(pluginId: string, action: string): bool
   return !pluginId.startsWith('plugin.') && !action.startsWith('plugin.') && action.startsWith(`${pluginId}.`);
 }
 
+export interface PluginOperationPermission {
+  /** Stable operation ID. Multiple entry points can use this same policy. */
+  id: string;
+  action: string;
+  title: string;
+  description: string;
+  defaultAccess: 'scope-member' | 'bot-admin' | 'resource-visibility' | 'explicit';
+}
+
 export interface PluginManifest {
+  operationPermissions?: PluginOperationPermission[] | undefined;
   memberSubscriptions?: import('./member-subscriptions').MemberSubscription[] | undefined;
   workspaceCapabilities?: WorkspaceCapability[] | undefined;
   consoleOperations?: PluginConsoleOperationDeclaration[] | undefined;

@@ -24,6 +24,7 @@ const QUERY_STEP_ID = 'query';
 const MATCHES_STEP_ID = 'matches';
 const CONTENT_STEP_ID = 'content';
 const FORMAT_STEP_ID = 'format';
+const DELIVERY_CONFIRM_STEP_ID = 'delivery-confirm';
 const FORMAT_PROMPT_PURPOSE = `flow.${CHAT_ARCHIVE_FLOW_TYPE}.${FORMAT_STEP_ID}`;
 const ALL_SCOPES_ID = 'core.chatarchive.scope.all';
 const ALL_CHATS_ID = 'core.chatarchive.chat.all';
@@ -81,6 +82,10 @@ const flowCopySchema = z.object({
   matchesPrompt: z.string().trim().min(1),
   matchOption: z.string().trim().min(1),
   formatPrompt: z.string().trim().min(1),
+  privateDeliveryPrompt: z.string().optional(),
+  privateDeliveryConfirm: z.string().optional(),
+  privateDeliveryYes: z.string().optional(),
+  privateDeliveryNo: z.string().optional(),
   htmlLabel: z.string().trim().min(1),
   pdfLabel: z.string().trim().min(1),
   bothLabel: z.string().trim().min(1),
@@ -99,6 +104,8 @@ const pendingArchiveFlowSchema = z.object({
   memberScopeOwners: z.record(z.string()).optional(),
   webChats: z.record(z.array(z.string())).optional(),
   operatorSend: z.boolean().optional(),
+  operatorSendScopes: z.array(z.string()).optional(),
+  selfService: z.boolean().optional(),
   invocationId: z.string().optional(),
   displayName: z.string().optional(),
   candidates: z.array(archiveCandidateSchema).min(1),
@@ -139,6 +146,7 @@ export interface StartChatArchiveFlowInput {
   searchQuery?: string | undefined;
   selectOneChat?: boolean | undefined;
   chooseScope?: boolean | undefined;
+  selfService?: boolean | undefined;
 }
 
 const registeredCompletionHandlers = new WeakSet<FlowEngine>();
@@ -153,7 +161,7 @@ export function registerChatArchiveFlow(services: ChatArchiveFlowServices): void
     (lock, transport) => completeChatArchiveFlow(lock, transport, services),
     { recoverLocked: true }
   );
-  for (const step of ['chats', 'matches', 'action', 'delivery', 'send-confirm']) {
+  for (const step of ['chats', 'matches', 'action', 'delivery', 'send-confirm', DELIVERY_CONFIRM_STEP_ID]) {
     services.flowEngine.registerPromptHandler(`flow.${CHAT_ARCHIVE_FLOW_TYPE}.${step}`, (lock, transport) =>
       completeChatArchiveFlow(lock, transport, services), { recoverLocked: true });
   }
@@ -176,7 +184,9 @@ export async function startChatArchiveFlow(
       actorId: actor.identityAddress.identityId, invocationId: input.context.message.id,
       displayName: actor.identityAddress.displayName ?? undefined,
       memberScopeOwners: Object.fromEntries(memberScopes.flatMap(scope => [scope.id, ...(scope.sourceScopeIds ?? [])].map(id => [id, scope.id]))),
-      operatorSend: await services.options.canSend(actor.identityAddress.identityId).catch(() => false),
+      operatorSendScopes: (await Promise.all(input.scopeChoices.map(async ({ scopeId }) =>
+        scopeId !== CHAT_ARCHIVE_OTHER_SCOPE_ID && await services.options!.canSend(actor.identityAddress.identityId, scopeId).catch(() => false)
+          ? scopeId : undefined))).filter((scopeId): scopeId is string => Boolean(scopeId)),
       webChats: await services.options.webChats(actor.identityAddress.identityId, input.scopeChoices).catch(() => ({}))
     } : {}),
     candidates: input.candidates,
@@ -184,10 +194,20 @@ export async function startChatArchiveFlow(
     copy: archiveFlowCopy(input.context.t),
     locale: input.context.locale === 'pt-PT' ? 'pt-PT' : 'en',
     searchShortcut: Boolean(input.searchQuery),
-    selectOneChat: input.selectOneChat ?? false
+    selectOneChat: input.selectOneChat ?? false,
+    ...(input.selfService ? { selfService: true } : {})
   });
   const initialData: Record<string, unknown> = { pending };
   let startStepId: string | undefined;
+  if (input.selfService && input.scopeChoices.length === 1) {
+    initialData.scope = [input.scopeChoices[0]!.scopeId];
+    if (input.candidates.length === 1) {
+      initialData.chats = [input.candidates[0]!.chatId];
+      startStepId = FORMAT_STEP_ID;
+    } else {
+      startStepId = CHATS_STEP_ID;
+    }
+  }
   if (input.searchQuery) {
     initialData.action = ['search'];
     initialData.chats = [ALL_CHATS_ID];
@@ -265,7 +285,7 @@ export function chatArchiveFlowDefinition(
         nextStepId: ACTION_STEP_ID,
         nextStepIdForState: (state) => pendingArchiveFlow(state)?.searchShortcut
           ? availableMatches(state).length ? (pendingArchiveFlow(state)?.selectOneChat ? CONTENT_STEP_ID : MATCHES_STEP_ID) : QUERY_STEP_ID
-          : ACTION_STEP_ID,
+          : pendingArchiveFlow(state)?.selfService ? FORMAT_STEP_ID : ACTION_STEP_ID,
         privateOnly: true
       },
       [ACTION_STEP_ID]: {
@@ -397,18 +417,41 @@ export function chatArchiveFlowDefinition(
         id: FORMAT_STEP_ID,
         kind: 'choice',
         prompt: fallback.formatPrompt,
-        promptForState: (state) => copyForState(state, fallback).formatPrompt,
+        promptForState: (state) => pendingArchiveFlow(state)?.selfService
+          ? copyForState(state, fallback).privateDeliveryPrompt : copyForState(state, fallback).formatPrompt,
         optionsForState: (state) => {
           const copy = copyForState(state, fallback);
           return [
             { label: copy.pdfLabel, value: 'pdf' },
             { label: copy.htmlLabel, value: 'html' },
-            { label: copy.bothLabel, value: 'both' }
+            ...(pendingArchiveFlow(state)?.selfService
+              ? (selfServiceWebAvailable(state) ? [{ label: copy.webLabel, value: 'web' }] : [])
+              : [{ label: copy.bothLabel, value: 'both' }])
           ];
         },
         minSelections: 1,
-        maxSelections: 1,
+        maxSelectionsForState: state => pendingArchiveFlow(state)?.selfService ? (selfServiceWebAvailable(state) ? 3 : 2) : 1,
+        nextStepIdForState: state => pendingArchiveFlow(state)?.selfService ? DELIVERY_CONFIRM_STEP_ID : undefined,
         privateOnly: true
+      },
+      [DELIVERY_CONFIRM_STEP_ID]: {
+        id: DELIVERY_CONFIRM_STEP_ID, kind: 'choice', prompt: fallback.privateDeliveryConfirm, privateOnly: true,
+        promptForState: state => {
+          const copy = copyForState(state, fallback);
+          const title = archiveCandidatesForState(state).find(row => row.chatId === selectedArchiveChatIds(state)[0])?.title ?? '';
+          const labels = selectedStrings(state.data[FORMAT_STEP_ID]).map(value => pendingArchiveFlow(state)?.locale === 'pt-PT'
+            ? value === 'web' ? 'a ligação para o Chatarchive' : `o ${value.toUpperCase()}`
+            : value === 'web' ? 'the Chatarchive link' : `the ${value.toUpperCase()}`);
+          return renderTemplate(copy.privateDeliveryConfirm, {
+            chat: title, formats: new Intl.ListFormat(pendingArchiveFlow(state)?.locale ?? 'en').format(labels)
+          });
+        },
+        optionsForState: state => {
+          const copy = copyForState(state, fallback);
+          return [{ label: copy.privateDeliveryYes, value: 'confirm', replyAliases: ['yes', 'sim'] },
+            { label: copy.privateDeliveryNo, value: 'cancel', replyAliases: ['no', 'não', 'nao'] }];
+        },
+        minSelections: 1, maxSelections: 1
       }
     }
   };
@@ -427,6 +470,16 @@ export function chatArchiveFlowDefinition(
     allOptionLabelForState: (state) => copyForState(state, fallback).allLabel,
     privateOnly: true
   });
+  const scopeStep = scoped.steps[SCOPE_STEP_ID]!;
+  if (scopeStep.kind === 'choice') {
+    const choices = scopeStep.optionsForState;
+    const maxSelections = scopeStep.maxSelectionsForState;
+    scopeStep.optionsForState = state => {
+      const options = choices?.(state) ?? [];
+      return pendingArchiveFlow(state)?.selfService ? options.filter(option => option.value !== ALL_SCOPES_ID) : options;
+    };
+    scopeStep.maxSelectionsForState = state => pendingArchiveFlow(state)?.selfService ? 1 : maxSelections?.(state);
+  }
   scoped.steps[SCOPE_STEP_ID]!.nextStepIdForState = (state) => {
     const pending = pendingArchiveFlow(state);
     if (!pending?.searchShortcut || pending.selectOneChat) return CHATS_STEP_ID;
@@ -464,12 +517,12 @@ async function completeChatArchiveFlow(
     return false;
   }
   if (lock.purpose === `flow.${CHAT_ARCHIVE_FLOW_TYPE}.chats` || lock.purpose === `flow.${CHAT_ARCHIVE_FLOW_TYPE}.matches`) {
-    if (snapshot.status === FlowSessionStatus.ACTIVE) await selectedArchiveNotice(services, snapshot);
+    if (snapshot.status === FlowSessionStatus.ACTIVE && !pendingArchiveFlow(snapshot.state)?.selfService) await selectedArchiveNotice(services, snapshot);
     await services.flowEngine.acknowledgePromptLock(lock.flowPromptId);
     return true;
   }
   if (snapshot.status === FlowSessionStatus.ACTIVE) {
-    if (lock.purpose !== `flow.${CHAT_ARCHIVE_FLOW_TYPE}.action`) return false;
+    if (lock.purpose !== `flow.${CHAT_ARCHIVE_FLOW_TYPE}.action` && lock.purpose !== FORMAT_PROMPT_PURPOSE) return false;
     await services.flowEngine.acknowledgePromptLock(lock.flowPromptId);
     return true;
   }
@@ -501,7 +554,7 @@ async function completeChatArchiveFlow(
         const current = (await options.memberScopes(pending.actorId)).find(scope => scope.id === owner && (choice === owner || scope.sourceScopeIds?.includes(choice)));
         const value = selectedStrings(snapshot.state.data.delivery)[0];
         if (current && (value === 'on' || value === 'off')) text = await options.preference(owner, pending.actorId, value === 'on') ? copy.prefOn : copy.prefOff;
-      } else if (action === 'send' && selectedStrings(snapshot.state.data['send-confirm'])[0] === 'confirm' && chat?.endsWith('@g.us') && await options.canSend(pending.actorId)
+      } else if (action === 'send' && selectedStrings(snapshot.state.data['send-confirm'])[0] === 'confirm' && chat?.endsWith('@g.us') && await options.canSend(pending.actorId, choice)
         && typeof snapshot.state.data.recipient === 'string') {
         text = await options.send(choice, chat, snapshot.state.data.recipient, snapshot.id) ? copy.sendDone : text;
       }
@@ -511,9 +564,16 @@ async function completeChatArchiveFlow(
     return true;
   }
   const selected = selectedFormat(snapshot.state);
-  const formats = exportFormats(selected);
+  const selectedOutputs = selectedStrings(snapshot.state.data[FORMAT_STEP_ID]);
+  const formats = pending?.selfService ? selectedOutputs.filter((value): value is 'pdf' | 'html' =>
+    value === 'pdf' || value === 'html') : exportFormats(selected);
+  const wantsLink = pending?.selfService && selectedOutputs.includes('web');
+  if (pending?.selfService && selectedStrings(snapshot.state.data[DELIVERY_CONFIRM_STEP_ID])[0] !== 'confirm') {
+    await services.flowEngine.acknowledgePromptLock(lock.flowPromptId);
+    return true;
+  }
   const responseChatId = snapshot.conversationChatId ?? snapshot.chatId;
-  if (!pending || selectedCandidates.length === 0 || formats.length === 0) {
+  if (!pending || selectedCandidates.length === 0 || (!formats.length && !wantsLink)) {
     await transport.sendText(responseChatId, pending?.copy.invalidSelection ?? defaultCoreT('core.archive.flow.invalidSelection'), {
       idempotencyKey: `chatarchive:${snapshot.id}:invalid`
     });
@@ -521,6 +581,12 @@ async function completeChatArchiveFlow(
     return true;
   }
 
+  if (pending.selfService && choice && pending.actorId && options?.canGet && !await options.canGet(pending.actorId, choice)) {
+    await transport.sendText(responseChatId, pending.copy.unavailable ?? defaultCoreT('core.archive.empty'),
+      { idempotencyKey: `chatarchive:${snapshot.id}:denied` });
+    await services.flowEngine.acknowledgePromptLock(lock.flowPromptId);
+    return true;
+  }
   const policy = await services.runtimeConfig.chatArchivePolicy(services.config);
   const failures: string[] = [];
   let sent = 0;
@@ -569,8 +635,18 @@ async function completeChatArchiveFlow(
       }
     }
   }
+  if (wantsLink && chat && choice && pending.actorId && options) {
+    try {
+      const url = await options.webLink(choice, chat, pending.actorWid, pending.actorId, 'menu');
+      if (!url) throw new Error('Archive link is no longer available.');
+      await transport.sendText(responseChatId, url, { idempotencyKey: `chatarchive:${snapshot.id}:link:${chat}` });
+      sent += 1;
+    } catch {
+      failures.push(pending.copy.webLabel ?? 'Chatarchive');
+    }
+  }
   const summary = failures.length === 0
-    ? renderTemplate(pending.copy.sent, { count: sent, format: selected?.toUpperCase() ?? '' })
+    ? renderTemplate(pending.copy.sent, { count: sent, format: pending.selfService ? selectedOutputs.map(value => value === 'web' ? 'Chatarchive' : value.toUpperCase()).join(', ') : selected?.toUpperCase() ?? '' })
     : sent > 0
       ? renderTemplate(pending.copy.partial, { sent, failed: failures.length, archives: failures.join(', ') })
       : renderTemplate(pending.copy.failed, { archives: failures.join(', ') });
@@ -652,6 +728,12 @@ function singleScope(state: FlowState): string | undefined {
   return scopes.length === 1 && scopes[0] !== CHAT_ARCHIVE_OTHER_SCOPE_ID ? scopes[0] : undefined;
 }
 
+function selfServiceWebAvailable(state: FlowState): boolean {
+  const chat = selectedArchiveChatIds(state)[0];
+  const scope = singleScope(state);
+  return Boolean(chat && scope && pendingArchiveFlow(state)?.webChats?.[scope]?.includes(chat));
+}
+
 function integrationChoices(state: FlowState, copy: ReturnType<typeof archiveFlowCopy>) {
   const pending = pendingArchiveFlow(state);
   const scope = singleScope(state);
@@ -661,7 +743,7 @@ function integrationChoices(state: FlowState, copy: ReturnType<typeof archiveFlo
   return [
     ...(oneGroup && pending.webChats?.[scope]?.includes(chats[0]!) ? [{ label: copy.webLabel, value: 'web' }] : []),
     ...(pending.memberScopeOwners?.[scope] || pending.memberScopeIds?.includes(scope) ? [{ label: copy.deliveryLabel, value: 'delivery' }] : []),
-    ...(oneGroup && pending.operatorSend ? [{ label: copy.sendLabel, value: 'send' }] : [])
+    ...(oneGroup && (pending.operatorSendScopes?.includes(scope) ?? pending.operatorSend) ? [{ label: copy.sendLabel, value: 'send' }] : [])
   ];
 }
 
@@ -709,6 +791,10 @@ function archiveFlowCopy(t: TranslateFn) {
     matchesPrompt: t('core.archive.flow.matchesPrompt'),
     matchOption: t('core.archive.flow.matchOption'),
     formatPrompt: t('core.archive.flow.formatPrompt'),
+    privateDeliveryPrompt: t('core.archive.flow.privateDeliveryPrompt'),
+    privateDeliveryConfirm: t('core.archive.flow.privateDeliveryConfirm'),
+    privateDeliveryYes: t('core.archive.flow.privateDeliveryYes'),
+    privateDeliveryNo: t('core.archive.flow.privateDeliveryNo'),
     htmlLabel: t('core.archive.flow.formatHtml'),
     pdfLabel: t('core.archive.flow.formatPdf'),
     bothLabel: t('core.archive.flow.formatBoth'),

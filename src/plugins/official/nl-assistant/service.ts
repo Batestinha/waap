@@ -1,3 +1,4 @@
+import { discoverAssistantTools } from '../../../platform/nlAssistant/tools';
 import type { FlowEngine } from '../../../adminBot/flows/flowEngine';
 import type { CommandRouter } from '../../../adminBot/router/commandRouter';
 import { isDelegatedCommandRunning } from '../../../adminBot/router/commandDelegation';
@@ -613,19 +614,18 @@ async function askAssistantWithSignal(
     ...(input.runtime.explainPermission ? { explainPermission: input.runtime.explainPermission } : {})
   });
   throwIfAborted(signal);
-  const pluginAssistantTools = await enabledAssistantTools(
-    input.runtime.assistantTools ?? [],
-    input.runtime.catalog,
-    input.scopeId
-  );
-  throwIfAborted(signal);
   const helpTools = input.helpSnapshot ? createAssistantHelpTools(input.helpSnapshot) : [];
-  const toolRegistry = new StaticAssistantToolRegistry([
-    ...createCoreAssistantTools({ helpTools, ...coreAssistantWebSearchOptions(assistantConfig) }).filter((tool) =>
-      assistantConfig.allowCommandExecution || tool.descriptor.name !== 'command.execute'
-    ),
-    ...pluginAssistantTools
-  ]);
+  const toolRegistry = await discoverAssistantTools({
+    principal: {
+      actor: input.actor, scopeId: input.scopeId, groupId: input.groupId, groupWid,
+      catalog: input.runtime.catalog, explainPermission: input.runtime.explainPermission
+    },
+    plugins: input.runtime.assistantTools ?? [],
+    core: createCoreAssistantTools({ helpTools, ...coreAssistantWebSearchOptions(assistantConfig) }),
+    allowCommandExecution: assistantConfig.allowCommandExecution,
+    translate
+  });
+  throwIfAborted(signal);
   const tools = toolRegistry.list().map((tool) => tool.descriptor);
   const audience = assistantReplyAudience({
     chatId: input.message.chatId, context: input.message.context, plane: input.plane, chatSurface: input.chatSurface,
@@ -949,24 +949,6 @@ function helpRunHasNoVisibleMatch(result: AssistantRunResult): boolean {
     }
   }
   return false;
-}
-
-async function enabledAssistantTools(
-  tools: AssistantTool[],
-  catalog: PluginRuntimeCatalog | undefined,
-  scopeId: string
-): Promise<AssistantTool[]> {
-  const visibility = await Promise.all(tools.map(async (tool) => {
-    if (!tool.descriptor.pluginId || !catalog) {
-      return true;
-    }
-    try {
-      return await catalog.enabledFor(tool.descriptor.pluginId, scopeId);
-    } catch {
-      return false;
-    }
-  }));
-  return tools.filter((_tool, index) => visibility[index]);
 }
 
 function deterministicHelpFallback(

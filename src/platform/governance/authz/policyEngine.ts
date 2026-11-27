@@ -54,6 +54,7 @@ export class PolicyEngine {
   }
 
   async explainIdentity(input: {
+    resourceVisibilityGrantsAccess?: boolean | undefined;
     actorIdentityId: string;
     action: string;
     scopeId: string;
@@ -207,6 +208,7 @@ export class PolicyEngine {
         assignment.role.permissions.map((permissionRow) => permissionRow.effect)
       ),
       allowCurrentManagedGroupMember: input.allowCurrentManagedGroupMember,
+      resourceVisibilityGrantsAccess: input.resourceVisibilityGrantsAccess,
       targetWid: input.targetWid,
       targetRoles: target?.roleAssignments.map((assignment) => assignment.role.name),
       targetIsSubowner: activeSubownerStatus(target) === 'ACTIVE'

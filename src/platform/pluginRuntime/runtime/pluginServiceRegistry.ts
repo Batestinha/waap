@@ -14,6 +14,8 @@ import {
   type PluginServiceRegistryProvider
 } from '../pluginServices';
 import type { PluginPermissionExplanation } from './pluginRuntimeContext';
+import type { AssistantTool } from '../../nlAssistant/tools';
+import { requireStableIdentityAddress } from '../../identity/messageActor';
 import type { IdentityAddressService } from '../../identity/identityAddressService';
 
 type PluginManagerForServices = {
@@ -21,6 +23,7 @@ type PluginManagerForServices = {
 };
 
 interface RegisteredPluginServiceMethod {
+  assistantAccess?: (input: PluginServiceCallInput) => Promise<void>;
   memberOffer?: NonNullable<PluginManifest['memberSubscriptions']>[number] | undefined;
   providerPluginId: string;
   serviceId: string;
@@ -52,10 +55,14 @@ export interface PluginServiceRegistryDeps {
     pluginId?: string | undefined;
     groupId?: string | undefined;
     groupWid?: string | undefined;
+    requiresCurrentManagedGroupMembership?: boolean | undefined;
+    currentManagedGroupMembershipMode?: 'effective_scope' | 'current_group' | undefined;
+    allowCurrentManagedGroupMember?: boolean | undefined;
   }) => Promise<PluginPermissionExplanation>) | undefined;
 }
 
 export class PluginServiceRegistry implements PluginServiceRegistryProvider {
+  private readonly reads = new Map<string, AssistantTool>();
   private readonly methods = new Map<string, RegisteredPluginServiceMethod>();
   private readonly serviceOwners = new Map<string, string>();
   private readonly pluginOwnedData = new Map<string, Readonly<NonNullable<PluginManifest['ownedData']>>>();
@@ -133,10 +140,74 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
           availability: declaredMethod.availability ?? 'enabled',
           method: {
             ...method,
-            requiredPermissions: method.requiredPermissions ?? declaredMethod.requiredPermissions ?? [],
+            requiredPermissions: [...new Set([...(declaredMethod.requiredPermissions ?? []), ...(method.requiredPermissions ?? [])])],
             timeoutMs: method.timeoutMs ?? declaredMethod.timeoutMs
           }
         });
+        if (declaredMethod.assistantRead) {
+          const { name, descriptionKey, allowScopeMembers, membership = 'effective_scope' } = declaredMethod.assistantRead;
+          const description = plugin.manifest.defaultMessages[descriptionKey];
+          const record = this.methods.get(key)!;
+          if (!name.startsWith(plugin.manifest.pluginId + '.') || !/^[a-z][a-z0-9.-]{1,62}$/.test(name)
+            || this.reads.has(name) || !description?.trim() || !method.assistantSchema || memberOffer
+            || record.availability !== 'enabled' || method.access !== 'read'
+            || (!allowScopeMembers && !declaredMethod.requiredPermissions?.length)
+            || !this.deps.explainPermission) {
+            throw new Error(`Invalid assistant read declaration for ${registration.serviceId}.${method.name}`);
+          }
+          const access = async (input: PluginServiceCallInput) => {
+            if (!input.actorIdentityId || (membership === 'current_group' && !input.groupWid && !input.groupId)) {
+              throw new Error('A verified requester and applicable group are required.');
+            }
+            const actorIdentityId = input.actorIdentityId;
+            // An explicit denial or revoked membership takes precedence over inherited access.
+            const actions = record.method.requiredPermissions?.length
+              ? record.method.requiredPermissions : [name];
+            for (const action of actions) {
+              const permission = await this.deps.explainPermission!({
+                actorIdentityId, action, pluginId: record.providerPluginId, scopeId: input.scopeId,
+                groupId: input.groupId, groupWid: input.groupWid,
+                requiresCurrentManagedGroupMembership: true,
+                currentManagedGroupMembershipMode: membership,
+                allowCurrentManagedGroupMember: allowScopeMembers
+              });
+              if (!permission.allowed) throw new Error('Permission denied for this plugin read.');
+            }
+          };
+          record.assistantAccess = access;
+          this.reads.set(name, {
+            descriptor: {
+              name, description, descriptionKey, pluginId: record.providerPluginId,
+              inputSchema: method.assistantSchema.input, outputSchema: method.assistantSchema.output,
+              mutation: 'none', approval: 'never', dangerous: false
+            },
+            inputSchema: method.inputSchema,
+            outputSchema: method.outputSchema,
+            authorize: async (context) => {
+              try {
+                await access({
+                  serviceId: record.serviceId, method: record.method.name, scopeId: context.scopeId,
+                  actorIdentityId: requireStableIdentityAddress(context.actor).identityId,
+                  groupId: context.groupId, groupWid: context.groupWid
+                });
+                return { allowed: true, reasons: [] };
+              } catch {
+                return { allowed: false, reasons: ['Permission denied for this plugin read.'] };
+              }
+            },
+            run: async (context, input) => ({
+              content: await this.invoke('official.nl-assistant', {
+                serviceId: record.serviceId, method: record.method.name, scopeId: context.scopeId,
+                actorIdentityId: requireStableIdentityAddress(context.actor).identityId,
+                groupId: context.groupId, groupWid: context.groupWid, managementMode: context.managementMode,
+                input, signal: context.signal
+              }, false)
+            })
+          });
+        }
+      }
+      if (declared.methods.some(method => method.assistantRead && !registeredMethodNames.has(method.name))) {
+        throw new Error(`Missing assistant read handler for ${registration.serviceId}`);
       }
     }
 
@@ -145,6 +216,10 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
         throw new Error(`Plugin ${plugin.manifest.pluginId} declared service ${declared.serviceId} but did not register it.`);
       }
     }
+  }
+
+  assistantReads(): AssistantTool[] {
+    return [...this.reads.values()];
   }
 
   forPlugin(pluginId: string): PluginServiceCaller {
@@ -176,7 +251,11 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
     return this.invoke('core.subscriptions', input, true);
   }
 
-  private async invoke<Output>(callerPluginId: string, input: PluginServiceCallInput, member: boolean): Promise<Output> {
+  private async invoke<Output>(
+    callerPluginId: string,
+    input: PluginServiceCallInput,
+    member: boolean
+  ): Promise<Output> {
     const record = this.resolveCallRecord(input);
     if (member !== Boolean(record.memberOffer)) throw new PluginServiceNotInvokedError('Subscription methods require a member invocation.');
     const label = `${input.serviceId}.${input.method}`;
@@ -284,7 +363,8 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
       const actorAddress = input.actorIdentityId
         ? await this.deps.identityAddresses.resolveStableIdentityById(input.actorIdentityId)
         : undefined;
-      await this.authorize(record, input);
+      if (record.assistantAccess) await record.assistantAccess(input);
+      else await this.authorize(record, input);
       const setting = record.memberOffer?.kind === 'internal' && record.method.name === 'set' ? record.memberOffer.booleanSetting : undefined;
       const actorId = input.actorIdentityId;
       if (member && (!actorId || !actorAddress)) throw new Error('A verified member is required.');

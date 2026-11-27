@@ -52,11 +52,11 @@ export function registerChatArchiveCommands(router: CommandRouter, services: Cha
       summary: 'Open the guided chat archive browser to download or search one or more readable conversations.',
       intentTags: ['archive', 'history', 'search', 'download', 'transcript', 'document', 'pdf', 'html'],
       argumentHints: [
-        'Use /chatarchive for the guided browser, /chatarchive --search <query> to search readable chats, or /chatarchive --search --<groupname>-- <query> for a named group. In groups, search stays within that group’s scope.'
+        'Use /chatarchive --get [--<groupname>--] for private delivery of PDF, HTML, or a Chatarchive link. Use /chatarchive for the guided browser, /chatarchive --search <query> to search readable chats, or /chatarchive --search --<groupname>-- <query> for a named group. In groups, search stays within that group’s scope.'
       ],
       examples: ['/chatarchive', '/chatarchive --search meeting point', '/chatarchive --search --Praia da California-- marés'],
       executable: true,
-      requiresConfirmation: false
+      requiresConfirmation: true
     },
     help: {
       familyKey: 'core.help.family.chatArchive',
@@ -68,7 +68,8 @@ export function registerChatArchiveCommands(router: CommandRouter, services: Cha
 }
 
 async function startArchiveBrowser(ctx: CommandContext, services: ChatArchiveCommandServices) {
-  const search = parseArchiveSearchArguments(ctx.command.rawArgs);
+  const deliver = /^--get(?:\s+--(.+?)--)?$/u.exec(ctx.command.rawArgs.trim());
+  const search = deliver ? undefined : parseArchiveSearchArguments(ctx.command.rawArgs);
   if (search === null) {
     return { handled: true, text: ctx.t('core.archive.usage'), messageSlot: { key: 'core.archive.usage' } };
   }
@@ -77,6 +78,28 @@ async function startArchiveBrowser(ctx: CommandContext, services: ChatArchiveCom
   });
   let inventory = await readableArchiveInventory(ctx, services);
   let chooseScope = false;
+  if (deliver) {
+    const wanted = deliver[1] && normalizeTitle(deliver[1]);
+    const groups = inventory.chats.filter(chat => chat.chatId.endsWith('@g.us'));
+    const exact = wanted ? groups.filter(chat => normalizeTitle(chatLabel(chat)) === wanted) : [];
+    const allowed = wanted ? (exact.length ? exact : groups.filter(chat => normalizeTitle(chatLabel(chat)).includes(wanted)))
+      : ctx.message.context === 'group' ? groups.filter(chat => chat.chatId === ctx.message.chatId) : groups;
+    const ids = new Set(allowed.map(chat => chat.chatId));
+    const visible = await Promise.all(inventory.scopeChoices.map(async scope =>
+      scope.scopeId === CHAT_ARCHIVE_OTHER_SCOPE_ID || !ctx.actor || !services.options?.canGet
+        || await services.options.canGet(ctx.actor.identityAddress.identityId, scope.scopeId)));
+    const choices = inventory.scopeChoices.filter((_scope, index) => visible[index]).map(scope => ({ ...scope,
+      chatIds: scope.chatIds.filter(chat => ids.has(chat))
+    })).filter(scope => scope.chatIds.length > 0);
+    if (!choices.length) {
+      return { handled: true, text: ctx.t('core.archive.empty'), messageSlot: { key: 'core.archive.empty' } };
+    }
+    return startChatArchiveFlow(services, {
+      context: ctx, candidates: archiveFlowCandidates(allowed.filter(chat =>
+        choices.some(scope => scope.chatIds.includes(chat.chatId))), ctx), scopeChoices: choices,
+      selfService: true, selectOneChat: true
+    });
+  }
   if (search && ctx.message.context === 'group') {
     const scopes = inventory.scopeChoices.filter(scope => ctx.scopeId
       ? scope.scopeId === ctx.scopeId

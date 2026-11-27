@@ -22,6 +22,7 @@ import { configuredTextTranslationProvider, translateChangedConfiguredText, tran
 import type { TranslationProvider } from '../../i18n/languagePackTranslation';
 import { BUNDLED_OFFICIAL_PLUGINS, BUNDLED_OFFICIAL_PLUGIN_CONTROLS } from '../../../plugins/official';
 import { getPluginManifest, PLUGIN_MANIFESTS } from '../../pluginRuntime/registry';
+import { pluginIntegrationSections, type IntegrationManifest } from '../../pluginRuntime/manager/pluginIntegrationSettings';
 import type { PluginManifest } from '../../pluginRuntime/manifest';
 import { PluginManager } from '../../pluginRuntime/manager/pluginManager';
 import { pluginManagerOptionsFromConfig } from '../../pluginRuntime/manager/pluginConfig';
@@ -127,6 +128,34 @@ export class ControlCatalogService {
 
   async listControls(): Promise<ControlDescriptor[]> {
     return (await this.allControls()).filter((control) => control.visibility !== 'internal');
+  }
+
+  async integrationSections(pluginId: string, context: ControlReadContext, controls: ControlDescriptor[]) {
+    if (!context.scopeId || !this.hasInstallationModel()) return [];
+    const installed = await this.db.pluginInstallation.findMany({
+      where: { status: PluginInstallationStatus.INSTALLED },
+      orderBy: { installedAt: 'desc' },
+      select: { packageManifestJson: true }
+    });
+    const manifests = new Map<string, IntegrationManifest>(PLUGIN_MANIFESTS.map(manifest => [manifest.pluginId, {
+      ...manifest, name: manifest.name ?? manifest.pluginId
+    }]));
+    for (const item of installed) {
+      const parsed = pluginPackageManifestSchema.safeParse(item.packageManifestJson);
+      if (parsed.success && !manifests.has(parsed.data.pluginId)) manifests.set(parsed.data.pluginId, parsed.data);
+    }
+    const sections = pluginIntegrationSections({ pluginId, manifests, controls });
+    if (!sections.length) return [];
+    const runtime = await this.runtimeControlContext(context);
+    const manager = new PluginManager(this.db, [], undefined, {
+      ...pluginManagerOptionsFromConfig(this.appConfigForRuntime(runtime)),
+      runtimeBindingId: runtime.runtimeBindingId, whatsAppAccountId: runtime.whatsAppAccountId
+    });
+    const enabled = new Set(await manager.listEnabledPluginIds(context.scopeId));
+    return sections.map(section => ({ ...section, features: section.features.map(feature => ({
+      ...feature, status: feature.status === 'compatible' && !enabled.has(section.peer)
+        ? 'disabled' as const : feature.status
+    })) }));
   }
 
   async getControlDescriptor(id: string): Promise<ControlDescriptor> {

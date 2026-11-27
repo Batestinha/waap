@@ -1,3 +1,4 @@
+import type { PluginIntegrationSection } from '../../../../../pluginRuntime/manager/pluginIntegrationSettings';
 import { Alert, Button, Descriptions, Select, Space, Typography } from 'antd';
 import { Info, Package } from 'lucide-react';
 import type { ReactElement } from 'react';
@@ -74,7 +75,7 @@ function EditablePluginSettings(props: RoutedPageProps) {
     const only = choices.length === 1 ? choices[0] : scopeRows.length === 1 ? scopeRows[0] : undefined;
     if (only) setParams({ runtimeBindingId, scopeId: stringValue(only.id) }, { replace: true });
   }, [runtimeBindingId, scopeId, allowAccountDefault, scopes.data]);
-  const controls = useOptionalPageData<{ controls: ControlValueResponse[]; locale?: string }>(runtimeBindingId && validScope
+  const controls = useOptionalPageData<{ controls: ControlValueResponse[]; locale?: string; integrations?: PluginIntegrationSection[] }>(runtimeBindingId && validScope
     ? withQueryParams('/api/v1/operator-console/controls', { runtimeBindingId, ...(scopeId ? { scopeId } : {}), pluginId }) : null, props.refreshKey, props.onAuthLost);
   const actions = useOperatorActionRunner(controls.reload, runtimeBindingId);
   const sections = asArray(options.settingsSections).map(asRecord).map(section => ({ id: stringValue(section.id, stringValue(section.title).toLowerCase().replace(/[^a-z0-9]+/g, '-')), title: stringValue(section.title), controlIds: asArray(section.controlIds).map(String) }));
@@ -100,7 +101,7 @@ function EditablePluginSettings(props: RoutedPageProps) {
       </div>
       {scopeId && scopes.data && !validScope ? <Alert type="warning" showIcon message="That shared setting belongs to another bot. Choose one of this bot's." /> : null}
       {validScope ? <AsyncBoundary state={controls}>{data => <PluginConfigEditor key={`${pluginId}:${runtimeBindingId}:${scopeId}`}
-        pluginId={pluginId} scopeId={scopeId} runtimeBindingId={runtimeBindingId} sections={sections}
+        pluginId={pluginId} scopeId={scopeId} runtimeBindingId={runtimeBindingId} sections={sections} {...(data.integrations ? { integrations: data.integrations } : {})}
         communityLocale={data.locale ?? 'en'} actions={props.manifest.modules.flatMap(module => module.actions ?? [])} runAction={actions.runAction} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}
         onChanged={() => {}} controls={data.controls} reloadControls={controls.reload} />}</AsyncBoundary>
         : !scopeId ? <EmptyState icon={<Package size={22} />} title="Choose where these settings apply" description="Plugins are set up separately for each shared setting, so each community can work its own way." /> : null}

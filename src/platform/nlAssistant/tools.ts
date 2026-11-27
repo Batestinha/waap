@@ -3,7 +3,7 @@ export type { AssistantToolMutation, AssistantToolApprovalPolicy, AssistantToolD
 export { ASSISTANT_RESPONSE_DISPATCHED_FIELD, jsonSchemaForZodObject, emptyObjectSchema, emptyJsonSchema } from '../../../packages/plugin-sdk/src/assistant-tools';
 import type { FlowEngine } from '../../adminBot/flows/flowEngine';
 import type { CommandRouter } from '../../adminBot/router/commandRouter';
-import type { MessageActor } from '../identity/messageActor';
+import { requireStableIdentityAddress, type MessageActor } from '../identity/messageActor';
 import type { AppConfig } from '../config/runtimeConfig';
 import type { TranslateFn } from '../i18n';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult, PluginCommandPreflight } from '../pluginRuntime/runtime/pluginCommandExecution';
@@ -47,11 +47,62 @@ export interface AssistantToolContext {
     scopeId: string;
     pluginId?: string | undefined;
     groupId?: string | undefined;
+    groupWid?: string | undefined;
   }) => Promise<PluginPermissionExplanation>) | undefined;
   assistantPlatformContext?: (() => Promise<{ summaries: string[] }>) | undefined;
 }
 
-export interface AssistantTool<I = unknown, O = unknown> extends PortableAssistantTool<I, O, AssistantToolContext> {}
+export type AssistantToolPrincipal = Pick<AssistantToolContext,
+  'actor' | 'scopeId' | 'groupId' | 'groupWid' | 'catalog' | 'explainPermission'>;
+
+export async function permissionForTool(
+  context: AssistantToolPrincipal,
+  tool: AssistantTool
+): Promise<PluginPermissionExplanation> {
+  const { pluginId, permission } = tool.descriptor;
+  try {
+    if (pluginId && context.catalog && !await context.catalog.enabledFor(pluginId, context.scopeId)) {
+      return { allowed: false, reasons: ['The plugin is disabled for this scope.'] };
+    }
+    if (tool.authorize) {
+      if (!context.catalog) return { allowed: false, reasons: ['Plugin enablement is unavailable.'] };
+      return await tool.authorize(context);
+    }
+    if (!permission) return { allowed: true, reasons: [] };
+    if (context.explainPermission) return await context.explainPermission({
+      actorIdentityId: requireStableIdentityAddress(context.actor).identityId, action: permission,
+      pluginId, scopeId: context.scopeId, groupId: context.groupId, groupWid: context.groupWid
+    });
+  } catch {
+    return { allowed: false, reasons: ['Tool authorization could not be verified.'] };
+  }
+  return { allowed: false, reasons: ['Permission explanation is unavailable.'] };
+}
+
+export async function discoverAssistantTools(input: {
+  principal: AssistantToolPrincipal;
+  plugins: AssistantTool[];
+  core: AssistantTool[];
+  allowCommandExecution: boolean;
+  translate?: TranslateFn | undefined;
+}): Promise<AssistantToolRegistry> {
+  const checks = await Promise.all(input.plugins.map(tool => permissionForTool(input.principal, tool)));
+  const eligible = input.plugins.filter((_tool, index) => checks[index]?.allowed).map(tool => {
+    const key = tool.descriptor.descriptionKey;
+    const translated = key && input.translate?.(key);
+    return translated && translated !== key
+      ? { ...tool, descriptor: { ...tool.descriptor, description: translated } }
+      : tool;
+  });
+  return new StaticAssistantToolRegistry([
+    ...input.core.filter(tool => input.allowCommandExecution || tool.descriptor.name !== 'command.execute'),
+    ...eligible
+  ]);
+}
+
+export interface AssistantTool<I = unknown, O = unknown> extends PortableAssistantTool<I, O, AssistantToolContext> {
+  authorize?(context: AssistantToolPrincipal): Promise<PluginPermissionExplanation>;
+}
 
 export interface AssistantToolRegistry {
   list(): AssistantTool[];

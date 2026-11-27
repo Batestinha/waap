@@ -17,6 +17,7 @@ export interface PolicySnapshot {
   actorPermissionEffects: Array<'ALLOW' | 'DENY'>;
   rolePermissionEffects: Array<'ALLOW' | 'DENY'>;
   allowCurrentManagedGroupMember?: boolean | undefined;
+  resourceVisibilityGrantsAccess?: boolean | undefined;
   targetWid?: string | undefined;
   targetRoles?: string[] | undefined;
   targetIsSubowner?: boolean | undefined;
@@ -90,6 +91,7 @@ export function evaluatePolicySnapshot(snapshot: PolicySnapshot): PolicyDecision
     snapshot.actorHasBotAdminAccessPlane ||
     snapshot.actorPermissionEffects.includes('ALLOW') ||
     snapshot.rolePermissionEffects.includes('ALLOW') ||
+    snapshot.resourceVisibilityGrantsAccess === true ||
     (snapshot.allowCurrentManagedGroupMember === true && snapshot.currentManagedGroupMembershipOk === true);
 
   if (!hasAllow) {

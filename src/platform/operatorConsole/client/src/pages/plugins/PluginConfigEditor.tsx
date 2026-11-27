@@ -1,3 +1,4 @@
+import type { PluginIntegrationSection } from '../../../../../pluginRuntime/manager/pluginIntegrationSettings';
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { App, Button, Select, Space, Tabs, Typography } from 'antd';
@@ -16,11 +17,16 @@ import { api, errorMessage } from '../../api/client';
 import { asRecord, stringValue, type JsonRecord } from '../../components/value';
 import type { ControlValueResponse, OperatorConsoleActionDescriptor } from '../../types';
 
-export function PluginConfigEditor(props: { pluginId: string; scopeId: string; actions: OperatorConsoleActionDescriptor[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void; onChanged: () => void; controls: ControlValueResponse[]; reloadControls: () => void; sections?: Array<{ id: string; title: string; controlIds: string[] }>; communityLocale: string }): ReactElement {
+export function PluginConfigEditor(props: { pluginId: string; scopeId: string; actions: OperatorConsoleActionDescriptor[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void; onChanged: () => void; controls: ControlValueResponse[]; reloadControls: () => void; sections?: Array<{ id: string; title: string; controlIds: string[] }>; communityLocale: string; integrations?: PluginIntegrationSection[] }): ReactElement {
   const { message } = App.useApp();
   const [settingsParams, setSettingsParams] = useSearchParams();
   const pluginControls = useMemo(() => pluginScopeControls(props.controls, props.pluginId), [props.controls, props.pluginId]);
-  const sections = useMemo(() => pluginSettingsSections(pluginControls.map(row => row.descriptor), props.sections), [pluginControls, props.sections]);
+  const integrations = props.integrations ?? [];
+  const integrationControls = new Set(integrations.flatMap(section => section.controlIds));
+  const sections = [
+    ...pluginSettingsSections(pluginControls.filter(row => !integrationControls.has(row.descriptor.id)).map(row => row.descriptor), props.sections),
+    ...integrations
+  ];
   const [search, setSearch] = useState('');
   const phone = useIsPhone();
   const textDrafts = useRef(new Map<string, TextDraft>());
@@ -44,7 +50,7 @@ export function PluginConfigEditor(props: { pluginId: string; scopeId: string; a
     }
   }, [serverConfig]);
 
-  if (!pluginControls.length) {
+  if (!pluginControls.length && !integrations.length) {
     return <Typography.Text type="secondary">This plugin has no settings here.</Typography.Text>;
   }
   const builderChanged = () => {
@@ -149,13 +155,13 @@ export function PluginConfigEditor(props: { pluginId: string; scopeId: string; a
     </div>;
   };
   const sectionFor = (id: string) => sections.find(section => section.controlIds.includes(id));
-  const results = pluginControls.filter(control => !control.redacted && !control.descriptor.sensitivity.sensitive).flatMap(control => {
+  const results = props.controls.filter(control => (pluginControls.includes(control) || integrationControls.has(control.descriptor.id)) && !control.redacted && !control.descriptor.sensitivity.sensitive).flatMap(control => {
     const descriptor = control.descriptor;
     const section = sectionFor(descriptor.id);
     const fields = section && !descriptor.ui.textDefinitions?.some(definition => definition.placement)
       ? [{ value: descriptor.id, label: `${section.title} · ${descriptor.label}`, section: section.id, text: '',
         search: `${descriptor.label} ${descriptor.id} ${JSON.stringify(control.effectiveValue)}` }] : [];
-    const authored = section && descriptor.storage.kind === 'plugin-scope-config'
+    const authored = pluginControls.includes(control) && section && descriptor.storage.kind === 'plugin-scope-config'
       ? configuredTextFields(textAt(config, descriptor.storage.path.split('.')), descriptor.storage.path.split('.'), descriptor.label)
         .map(field => ({ value: `field:${JSON.stringify(field.path)}`, text: `field:${JSON.stringify(field.path)}`,
           label: field.label, section: section.id, search: `${field.label} ${field.text}` })) : [];
@@ -169,13 +175,26 @@ export function PluginConfigEditor(props: { pluginId: string; scopeId: string; a
   });
   const active = sections.find(section => section.id === settingsParams.get('section') || section.title === settingsParams.get('section'))?.id ?? sections[0]?.id ?? '';
   const seenBuilders = new Set<string>();
-  const tabItems = sections.filter(section => section.controlIds.some(id => pluginControls.some(control => control.descriptor.id === id)) || pluginControls.some(control => control.descriptor.ui.textDefinitions?.some(definition => definition.placement?.sectionId === section.id))).map(section => {
-    return { key: section.id, label: sentenceCase(section.title), children: <Space direction="vertical" className="full-width" size="large">
+  const tabItems = sections.filter(section => section.controlIds.some(id => props.controls.some(control => control.descriptor.id === id)) || pluginControls.some(control => control.descriptor.ui.textDefinitions?.some(definition => definition.placement?.sectionId === section.id))).map(section => {
+    const integration = integrations.find(item => item.id === section.id);
+    const statusLabel = { missing: 'Peer unavailable', incompatible: 'Peer version is incompatible',
+      disabled: 'Peer disabled in this setting', compatible: 'Peer available' };
+    return { key: section.id, label: integration ? section.title : sentenceCase(section.title), children: <Space direction="vertical" className="full-width" size="large">
       {props.pluginId === 'official.community-admin' && section.title.toLowerCase() === 'people and roles' ?
         <Link to={`/bot/access?${new URLSearchParams({ runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId })}`}>Manage people and roles in Access</Link> : null}
+      {integration?.features.map(feature => <Typography.Text key={feature.id} type="secondary">
+        {feature.required ? 'Required dependency' : 'Optional feature'} · {statusLabel[feature.status]}
+      </Typography.Text>)}
       {section.controlIds.flatMap(id => {
-        const control = pluginControls.find(row => row.descriptor.id === id);
+        const control = props.controls.find(row => row.descriptor.id === id);
         if (!control) return [];
+        if (!pluginControls.includes(control)) {
+          return [<div key={id} id={`control-${id}`}>
+            <SchemaForm controls={[control]} showSectionTitles={false} sectionOrder="control"
+              runtimeBindingId={props.runtimeBindingId} scopeId={props.scopeId} onChanged={() => {}}
+              onMessage={(type, content) => void message[type](content)} />
+          </div>];
+        }
         const builder = control.descriptor.ui.builderId;
         const showBuilder = !builder || !seenBuilders.has(builder);
         if (!showBuilder && control.descriptor.ui.widget === 'builder') return [];

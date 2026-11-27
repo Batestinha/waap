@@ -8,6 +8,8 @@ export function permissionAccessRows(input: {
   explicitIdentityIds: string[];
   allowScopeMembers: boolean;
   pluginEnabled: boolean;
+  requireMembership?: boolean | undefined;
+  resourceVisibility?: boolean | undefined;
   now?: number;
 }) {
   const selected = new Set(input.explicitIdentityIds);
@@ -23,30 +25,34 @@ export function permissionAccessRows(input: {
       .filter(row => row.action === input.action)
       .map(row => row.effect as 'ALLOW' | 'DENY');
     const inherited = account.actorIsOwner === true || account.actorIsSubowner === true ||
-      account.actorHasBotAdminAccessPlane === true || roleEffects.includes('ALLOW') || input.allowScopeMembers;
+      account.actorHasBotAdminAccessPlane === true || input.resourceVisibility || roleEffects.includes('ALLOW') || input.allowScopeMembers;
     const decision = evaluatePolicySnapshot({
       actorWid: stringValue(account.wid), action: input.action,
       pluginId: 'selected-plugin', pluginEnabled: input.pluginEnabled,
-      currentManagedGroupMembershipRequired: true, currentManagedGroupMembershipOk: currentMember,
+      currentManagedGroupMembershipRequired: input.requireMembership ?? true, currentManagedGroupMembershipOk: currentMember,
       actorRoles: asArray(account.actorRoles).map(String),
       actorIsOwner: account.actorIsOwner === true,
       actorIsSubowner: account.actorIsSubowner === true,
       actorHasBotAdminAccessPlane: account.actorHasBotAdminAccessPlane === true,
-      actorPermissionEffects: explicit ? ['ALLOW'] : denied.has(identityId) ? ['DENY'] : [],
+      actorPermissionEffects: [...(explicit ? ['ALLOW' as const] : []), ...(denied.has(identityId) ? ['DENY' as const] : [])],
       rolePermissionEffects: roleEffects,
-      allowCurrentManagedGroupMember: input.allowScopeMembers
+      allowCurrentManagedGroupMember: input.allowScopeMembers,
+      resourceVisibilityGrantsAccess: input.resourceVisibility
     });
     const source = !input.pluginEnabled ? 'Plugin disabled in this scope'
-      : !currentMember ? 'Not a current scope member'
-      : !explicit && denied.has(identityId) ? 'Explicitly denied'
-      : account.actorIsOwner || account.actorIsSubowner || account.actorHasBotAdminAccessPlane ? 'Bot administrator'
+      : (input.requireMembership ?? true) && !currentMember ? 'Not a current scope member'
+      : denied.has(identityId) ? 'Explicitly denied'
+      : account.actorIsOwner ? 'Bound bot owner'
+      : account.actorIsSubowner ? 'Active bot subowner'
+      : account.actorHasBotAdminAccessPlane ? 'Bot administrator access record'
       : roleEffects.includes('ALLOW') ? 'Role permission'
-      : input.allowScopeMembers ? 'Active scope membership'
+      : input.resourceVisibility ? 'Archive visibility rules'
+      : input.allowScopeMembers && currentMember ? 'Active scope membership'
       : explicit ? 'Explicit grant' : 'No permission';
     return {
       account, identityId, currentMember, explicit, allowed: decision.allowed, source,
       inherited: decision.allowed && inherited,
-      editable: input.pluginEnabled && currentMember && !(decision.allowed && inherited)
+      editable: input.pluginEnabled && (!(input.requireMembership ?? true) || currentMember) && !(decision.allowed && inherited)
     };
   });
 }

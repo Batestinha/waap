@@ -13,11 +13,24 @@ export function archiveCourier(input: {
   actions: Pick<PluginExternalActionRegistry, 'execute' | 'handles'>;
   memberScope(scopeId: string): Promise<{ id: string; name: string }>;
   isBotAdmin(identityId: string): Promise<boolean>;
+  explainAccess(input: {
+    actorIdentityId: string; action: string; scopeId: string; pluginId: string;
+    resourceVisibilityGrantsAccess?: boolean;
+  }): Promise<{ allowed: boolean }>;
   webChats: ArchiveOptions['webChats'];
   webLink: ArchiveOptions['webLink'];
 }): ArchiveOptions {
   const supportsPreferences = () => input.actions.handles(manualSend) && input.plugins.listManifests().some(manifest =>
     manifest.pluginId === courierId && Object.hasOwn(manifest.configSchema.safeParse({}).data ?? {}, 'automaticHistory'));
+  const access = async (operation: 'get' | 'send', identityId: string, scopeId?: string) => {
+    const declared = input.plugins.listManifests().find(manifest => manifest.pluginId === courierId)
+      ?.operationPermissions?.find(row => row.id === courierId + '.' + operation);
+    if (!scopeId || !declared) return operation === 'get' || await input.isBotAdmin(identityId);
+    return (await input.explainAccess({
+      actorIdentityId: identityId, action: declared.action, scopeId, pluginId: courierId,
+      ...(operation === 'get' ? { resourceVisibilityGrantsAccess: true } : {})
+    })).allowed;
+  };
   const memberScopes: ArchiveOptions['memberScopes'] = async (identityId, groupWid) => {
     if (!supportsPreferences()) return [];
     const targets = await input.targets.list({ actorIdentityId: identityId, pluginId: courierId, collapseCommunities: true,
@@ -38,7 +51,8 @@ export function archiveCourier(input: {
     memberScopes,
     webChats: input.webChats,
     webLink: input.webLink,
-    canSend: async id => supportsPreferences() && await input.isBotAdmin(id),
+    canSend: async (id, scopeId) => supportsPreferences() && await access('send', id, scopeId),
+    canGet: (id, scopeId) => access('get', id, scopeId),
     async preference(scopeId, identityId, value) {
       if (!(await memberScopes(identityId)).some(scope => scope.id === scopeId)) throw new Error('No active Courier membership in this scope.');
       const offer = input.plugins.listManifests().find(m => m.pluginId === courierId)?.memberSubscriptions?.find(o => o.id === 'history');

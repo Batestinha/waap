@@ -5,12 +5,25 @@ import type { ControlDescriptor } from './types';
 // Host-rendered panels are not config paths. Preserve their backend metadata when
 // an installed package declares the operation used by the existing console view.
 export function installedPluginPanelDescriptors(manifest: PluginPackageManifest): ControlDescriptor[] {
+  const permissions = (manifest.operationPermissions ?? []).length ? [defineControl({
+    id: `plugin.${manifest.pluginId}.operationPermissions`, label: 'Permissions',
+    description: 'Choose who may use each operation.',
+    plane: 'plugin-scope-config', domain: 'plugin-management', section: 'Permissions',
+    order: 80, visibility: 'bot_admin', configurable: false,
+    storage: { kind: 'internal', reason: 'Uses the shared permission management action.' },
+    schema: { type: 'array', items: { type: 'object', properties: {} } },
+    defaultValue: manifest.operationPermissions,
+    ui: { widget: 'builder', builderId: 'generic.operation-permissions.v1' },
+    restartRequirement: 'NO_RESTART', dangerous: false, sensitivity: { sensitive: false, redact: 'none' },
+    auditExemptReason: 'Changes use the audited permission reconciliation action.',
+    relatedCommandIds: [], relatedActionIds: []
+  })] : [];
   if (manifest.pluginId !== 'official.community-events' || !manifest.consoleOperations.some((operation) =>
     operation.operationId === 'official.community-events.officialEventsForScope' && operation.access === 'read'
   )) {
-    return [];
+    return permissions;
   }
-  return [defineControl({
+  return [...permissions, defineControl({
     id: 'plugin.official.community-events.eventsPanel',
     label: 'Events',
     description: 'Published events recorded for this scope.',
