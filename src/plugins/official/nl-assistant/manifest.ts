@@ -95,7 +95,6 @@ export const assistantManifest: PluginManifest = {
   },
   memberSubscriptions: [],
   operationCatalogVersion: 1,
-  memberSubscriptions: [],
   operationPermissions: [{
     id: 'official.nl-assistant.ask', action: 'assistant.allowed',
     title: 'Ask the assistant', description: 'Start and continue a conversation with the assistant.',
