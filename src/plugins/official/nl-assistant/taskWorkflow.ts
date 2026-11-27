@@ -417,6 +417,12 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
       ? await engine.verifyAssistantCommand?.(String(step.input.body), owner(step.id), snapshot.sessions) : undefined;
     return { step: step.id, receipt: continuation.receipts[step.id] ?? null, ...snapshot, ...(outcome ? { outcome } : {}) };
   }));
+  const commandDispatchedOutcome = (snapshots: Awaited<ReturnType<typeof inspect>>): boolean => {
+    const snapshot = snapshots.length === 1 ? snapshots[0] : undefined;
+    return snapshot?.outcome?.status === 'completed' && snapshot.outcome.output.assistantResponseDispatched === true
+      && completedTaskReceipt(snapshot.receipt) && !snapshot.inputs.length && !snapshot.pendingHandlers
+      && snapshot.sessions.every((session) => session.status === 'COMPLETED');
+  };
   const ensureApproved = () => {
     if (!run.state.approvedDigest || run.state.approvedDigest !== run.state.proposalDigest) throw new Error('Prepare a task proposal and wait for the requester to confirm it first.');
     if (!context.assistantConfig.enabled || !context.context.caller.permission.allowed || !context.assistantConfig.allowCommandExecution) throw new Error('Task permission is no longer available');
@@ -549,6 +555,12 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
       }
       const tasks = continuation.specification?.steps ?? [];
       const commandSnapshots = tasks.some((step) => step.tool === 'command.execute') ? await inspect() : [];
+      if (commandDispatchedOutcome(commandSnapshots)) {
+        clearPendingCheck();
+        run.status = 'completed';
+        await persist();
+        return { kind: 'tool_response_dispatched', text: '', history: continuation.history };
+      }
       if (commandSnapshots.some((snapshot) => snapshot.outcome?.status === 'pending')
         && commandSnapshots.every((snapshot) => completedTaskReceipt(snapshot.receipt) && !snapshot.inputs.length && !snapshot.pendingHandlers)
         && input.question === run.state.request) {
@@ -847,6 +859,11 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
         || Object.values(continuation.receipts).some((receipt) => receipt.status === 'pending') ? 'pending' : 'awaiting_input';
       if (run.status === 'pending') await engine.enqueueWorkflowRun?.(run.id, 30000);
       if (!finished) { await persist(); return { ...response, kind: 'stopped', text: taskText(context, 'paused') }; }
+      if (commandDispatchedOutcome(snapshots)) {
+        clearPendingCheck();
+        await persist();
+        return { ...response, kind: 'tool_response_dispatched', text: '' };
+      }
     }
     await persist();
     return response;

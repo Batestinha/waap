@@ -165,6 +165,25 @@ export function registerChatArchiveFlow(services: ChatArchiveFlowServices): void
     services.flowEngine.registerPromptHandler(`flow.${CHAT_ARCHIVE_FLOW_TYPE}.${step}`, (lock, transport) =>
       completeChatArchiveFlow(lock, transport, services), { recoverLocked: true });
   }
+  services.flowEngine.registerAssistantCommandVerification?.('chatarchive.--get', async (owner, sessions) => {
+    const session = sessions.length === 1 ? sessions[0] : undefined;
+    if (session?.flowType !== CHAT_ARCHIVE_FLOW_TYPE || session.status !== FlowSessionStatus.COMPLETED) return;
+    const snapshot = await services.flowEngine.getSessionSnapshot(session.id);
+    if (!snapshot || snapshot.identityId !== owner.actorIdentityId) return;
+    const { state } = snapshot;
+    const pending = pendingArchiveFlow(state);
+    if (!pending?.selfService || selectedStrings(state.data[DELIVERY_CONFIRM_STEP_ID])[0] !== 'confirm') return;
+    const chats = selectedOutputChatIds(state);
+    const outputs = selectedStrings(state.data[FORMAT_STEP_ID]);
+    const receipts = z.record(z.string()).safeParse(state.data.deliveryReceipts);
+    if (chats.length !== 1 || !outputs.length || !receipts.success
+      || !outputs.every(output => receipts.data[archiveDeliveryKey(session.id, chats[0]!, output, 'full', pending.searchShortcut === undefined)])) return;
+    return {
+      status: 'completed',
+      output: { assistantResponseDispatched: true },
+      summary: archiveSentSummary(pending, outputs, outputs.length)
+    };
+  });
   registeredCompletionHandlers.add(services.flowEngine);
 }
 
@@ -606,9 +625,8 @@ async function completeChatArchiveFlow(
       : content === 'snippet' && snippet ? ['snippet'] as const : ['full'] as const;
     for (const variant of variants) {
       for (const format of formats) {
-        const keyFor = (kind: 'full' | 'snippet') => pending.searchShortcut === undefined
-          ? `chatarchive:${snapshot.id}:${format}:${candidate.chatId}`
-          : `chatarchive:${snapshot.id}:${kind}:${format}:${candidate.chatId}`;
+        const keyFor = (kind: 'full' | 'snippet') =>
+          archiveDeliveryKey(snapshot.id, candidate.chatId, format, kind, pending.searchShortcut === undefined);
         if (sentKeys.has(keyFor(variant))) { sent += 1; continue; }
         let delivered: { key: string; messageId: string | undefined };
         try {
@@ -648,7 +666,7 @@ async function completeChatArchiveFlow(
     }
   }
   if (wantsLink && chat && choice && pending.actorId && options) {
-    const key = `chatarchive:${snapshot.id}:link:${chat}`;
+    const key = archiveDeliveryKey(snapshot.id, chat, 'web', 'full', false);
     if (sentKeys.has(key)) {
       sent += 1;
     } else {
@@ -664,7 +682,7 @@ async function completeChatArchiveFlow(
     }
   }
   const summary = failures.length === 0
-    ? renderTemplate(pending.copy.sent, { count: sent, format: pending.selfService ? selectedOutputs.map(value => value === 'web' ? 'Chatarchive' : value.toUpperCase()).join(', ') : selected?.toUpperCase() ?? '' })
+    ? archiveSentSummary(pending, pending.selfService ? selectedOutputs : selected ? [selected] : [], sent)
     : sent > 0
       ? renderTemplate(pending.copy.partial, { sent, failed: failures.length, archives: failures.join(', ') })
       : renderTemplate(pending.copy.failed, { archives: failures.join(', ') });
@@ -690,6 +708,16 @@ async function completeChatArchiveFlow(
   });
   await services.flowEngine.acknowledgePromptLock(lock.flowPromptId);
   return true;
+}
+
+function archiveDeliveryKey(sessionId: string, chatId: string, output: string, variant: 'full' | 'snippet', legacy: boolean): string {
+  if (output === 'web') return `chatarchive:${sessionId}:link:${chatId}`;
+  return legacy ? `chatarchive:${sessionId}:${output}:${chatId}` : `chatarchive:${sessionId}:${variant}:${output}:${chatId}`;
+}
+
+function archiveSentSummary(pending: PendingArchiveFlow, outputs: string[], count: number): string {
+  const format = outputs.map(value => value === 'web' ? 'Chatarchive' : value.toUpperCase()).join(', ');
+  return renderTemplate(pending.copy.sent, { count, format });
 }
 
 function pendingArchiveFlow(state: FlowState): PendingArchiveFlow | undefined {
