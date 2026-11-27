@@ -118,6 +118,7 @@ export function WhatsAppWebMedia({ viewerId, controller, target, events }: {
     pc.ontrack = event => {
       const element = kind === 'sound' ? audio.current : video.current;
       if (!element || signal.aborted || pc !== channel.pc) return;
+      if (kind === 'display' && 'jitterBufferTarget' in event.receiver) event.receiver.jitterBufferTarget = 0;
       element.srcObject = new MediaStream([event.track]);
       void element.play().catch(() => { if (kind === 'sound') setError('Press Play to listen.'); });
       if (kind === 'display' && video.current) {

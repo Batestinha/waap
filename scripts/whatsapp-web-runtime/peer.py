@@ -60,8 +60,8 @@ def output_source(kind, region):
         raise ValueError("Invalid display region")
     fps = 36 if width * height <= 1_200_000 else 20
     return (f"ximagesrc use-damage=false show-pointer=false startx={x} starty={y} endx={x+width-1} endy={y+height-1} "
-            f"! video/x-raw,framerate={fps}/1 ! queue max-size-buffers=2 leaky=downstream ! videoconvert "
-            f"! vp8enc deadline=1 cpu-used=8 threads=2 target-bitrate=1600000 keyframe-max-dist={2 * fps} ! rtpvp8pay")
+            f"! video/x-raw,framerate={fps}/1 ! queue max-size-buffers=1 leaky=downstream ! videoconvert "
+            f"! vp8enc deadline=1 cpu-used=8 threads=2 lag-in-frames=0 target-bitrate=1600000 keyframe-max-dist={2 * fps} ! rtpvp8pay")
 
 
 def input_sink(kind):
