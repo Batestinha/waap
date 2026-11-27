@@ -14,6 +14,7 @@ import type { TransportAdapter } from '../../platform/transport/transportTypes';
 import type { CommandContext, CommandResult } from '../router/commandRouter';
 import type { FlowDefinition, FlowState } from '../flows/flowTypes';
 import type { FlowEngine, FlowPromptLock } from '../flows/flowEngine';
+import { assistantFlowExecution } from '../flows/assistantFlow';
 import { flowScopeSelection, withFlowScopeDisambiguation } from '../flows/scopeDisambiguation';
 
 export const CHAT_ARCHIVE_FLOW_TYPE = 'core.chatarchive.v2';
@@ -83,6 +84,7 @@ const flowCopySchema = z.object({
   matchOption: z.string().trim().min(1),
   formatPrompt: z.string().trim().min(1),
   privateDeliveryPrompt: z.string().optional(),
+  privateDeliveryChoiceConfirm: z.string().optional(),
   privateDeliveryConfirm: z.string().optional(),
   privateDeliveryYes: z.string().optional(),
   privateDeliveryNo: z.string().optional(),
@@ -106,6 +108,7 @@ const pendingArchiveFlowSchema = z.object({
   operatorSend: z.boolean().optional(),
   operatorSendScopes: z.array(z.string()).optional(),
   selfService: z.boolean().optional(),
+  formatAuthorizesDelivery: z.boolean().optional(),
   invocationId: z.string().optional(),
   displayName: z.string().optional(),
   candidates: z.array(archiveCandidateSchema).min(1),
@@ -214,7 +217,10 @@ export async function startChatArchiveFlow(
     locale: input.context.locale === 'pt-PT' ? 'pt-PT' : 'en',
     searchShortcut: Boolean(input.searchQuery),
     selectOneChat: input.selectOneChat ?? false,
-    ...(input.selfService ? { selfService: true } : {})
+    ...(input.selfService ? {
+      selfService: true,
+      formatAuthorizesDelivery: input.context.message.context === 'private' && !assistantFlowExecution.getStore()
+    } : {})
   });
   const initialData: Record<string, unknown> = { pending };
   let startStepId: string | undefined;
@@ -436,21 +442,31 @@ export function chatArchiveFlowDefinition(
         id: FORMAT_STEP_ID,
         kind: 'choice',
         prompt: fallback.formatPrompt,
-        promptForState: (state) => pendingArchiveFlow(state)?.selfService
-          ? copyForState(state, fallback).privateDeliveryPrompt : copyForState(state, fallback).formatPrompt,
+        promptForState: (state) => {
+          const pending = pendingArchiveFlow(state);
+          const copy = copyForState(state, fallback);
+          if (pending?.formatAuthorizesDelivery) {
+            const chat = archiveCandidatesForState(state).find(row => row.chatId === selectedArchiveChatIds(state)[0])?.title ?? '';
+            return renderTemplate(copy.privateDeliveryChoiceConfirm ?? fallback.privateDeliveryChoiceConfirm, { chat });
+          }
+          return pending?.selfService ? copy.privateDeliveryPrompt : copy.formatPrompt;
+        },
         optionsForState: (state) => {
           const copy = copyForState(state, fallback);
           return [
-            { label: copy.pdfLabel, value: 'pdf' },
-            { label: copy.htmlLabel, value: 'html' },
+            { label: copy.pdfLabel, value: 'pdf', replyAliases: ['pdf'] },
+            { label: copy.htmlLabel, value: 'html', replyAliases: ['html'] },
             ...(pendingArchiveFlow(state)?.selfService
-              ? (selfServiceWebAvailable(state) ? [{ label: copy.webLabel, value: 'web' }] : [])
+              ? (selfServiceWebAvailable(state) ? [{ label: copy.webLabel, value: 'web', replyAliases: ['link', 'ligação', 'ligacao'] }] : [])
               : [{ label: copy.bothLabel, value: 'both' }])
           ];
         },
         minSelections: 1,
         maxSelectionsForState: state => pendingArchiveFlow(state)?.selfService ? (selfServiceWebAvailable(state) ? 3 : 2) : 1,
-        nextStepIdForState: state => pendingArchiveFlow(state)?.selfService ? DELIVERY_CONFIRM_STEP_ID : undefined,
+        nextStepIdForState: state => {
+          const pending = pendingArchiveFlow(state);
+          return pending?.selfService && !pending.formatAuthorizesDelivery ? DELIVERY_CONFIRM_STEP_ID : undefined;
+        },
         privateOnly: true
       },
       [DELIVERY_CONFIRM_STEP_ID]: {
@@ -587,7 +603,8 @@ async function completeChatArchiveFlow(
   const formats = pending?.selfService ? selectedOutputs.filter((value): value is 'pdf' | 'html' =>
     value === 'pdf' || value === 'html') : exportFormats(selected);
   const wantsLink = pending?.selfService && selectedOutputs.includes('web');
-  if (pending?.selfService && selectedStrings(snapshot.state.data[DELIVERY_CONFIRM_STEP_ID])[0] !== 'confirm') {
+  if (pending?.selfService && !pending.formatAuthorizesDelivery
+    && selectedStrings(snapshot.state.data[DELIVERY_CONFIRM_STEP_ID])[0] !== 'confirm') {
     await services.flowEngine.acknowledgePromptLock(lock.flowPromptId);
     return true;
   }
@@ -838,6 +855,7 @@ function archiveFlowCopy(t: TranslateFn) {
     matchOption: t('core.archive.flow.matchOption'),
     formatPrompt: t('core.archive.flow.formatPrompt'),
     privateDeliveryPrompt: t('core.archive.flow.privateDeliveryPrompt'),
+    privateDeliveryChoiceConfirm: t('core.archive.flow.privateDeliveryChoiceConfirm'),
     privateDeliveryConfirm: t('core.archive.flow.privateDeliveryConfirm'),
     privateDeliveryYes: t('core.archive.flow.privateDeliveryYes'),
     privateDeliveryNo: t('core.archive.flow.privateDeliveryNo'),

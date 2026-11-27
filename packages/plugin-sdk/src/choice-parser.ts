@@ -27,9 +27,7 @@ export interface ChoiceReplyParseOptions {
 }
 
 /**
- * Parses one complete choice submission. Numeric input is the canonical path;
- * an exact, uniquely matching option label or alias is accepted as a forgiving
- * single-selection fallback.
+ * Parses one complete choice submission. A label or alias must match exactly.
  */
 export function parseChoiceReply(
   input: string,
@@ -58,16 +56,24 @@ export function parseChoiceReply(
     return validateSelectionCount(numericSelections, options);
   }
 
-  const normalizedLabel = normalizeChoiceLabel(submitted);
-  const labelMatches = options.options.filter((option) => (
-    normalizeChoiceLabel(option.label) === normalizedLabel
-    || matchesChoiceReplyAlias(submitted, option)
-  ));
+  const matchingOptions = (value: string) => options.options.filter((option) =>
+    normalizeChoiceLabel(option.label) === normalizeChoiceLabel(value) || matchesChoiceReplyAlias(value, option));
+  const labelMatches = matchingOptions(submitted);
   if (labelMatches.length > 1) {
     return { ok: false, error: { code: 'ambiguous_label' } };
   }
   if (labelMatches.length === 1) {
     return validateSelectionCount([labelMatches[0]!.number], options);
+  }
+
+  if ((options.maxSelections ?? options.options.length) > 1) {
+    const parts = submitted.split(/\s*[,;+/&]\s*|\s+(?:and|e|y)\s+/iu);
+    if (parts.length > 1) {
+      const matches = parts.map(matchingOptions);
+      if (matches.every((choices) => choices.length === 1)) {
+        return validateSelectionCount([...new Set(matches.map((choices) => choices[0]!.number))], options);
+      }
+    }
   }
   return { ok: false, error: { code: 'unrecognized' } };
 }
