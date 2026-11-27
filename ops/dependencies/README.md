@@ -64,7 +64,7 @@ they never pair a live account or send WhatsApp messages.
 
 ## Transport releases
 
-The operator machine runs `wabp-transport-updates.timer` every Monday at 07:20 Europe/Lisbon. Its persistent timer catches up after downtime. `ops/transport-updates/run.py --check` reports all three upstream selections. Run the same command without `--check` to qualify and release them. Install the checked-in runner and units with `ops/transport-updates/install.sh` on the operator machine. It uses that account's existing GitHub and strongsidecar SSH access.
+The operator machine runs `wabp-transport-updates.timer` every Monday at 07:20 Europe/Lisbon. Its persistent timer catches up after downtime. `ops/transport-updates/run.py --check` reports the three transport selections and the WABP runtime candidate. Run the same command without `--check` to qualify and release them. Install the checked-in runner and units with `ops/transport-updates/install.sh` on the operator machine. It uses that account's existing GitHub and strongsidecar SSH access.
 
 Baileys and whatsapp-web.js select newer nondeprecated stable npm releases. A release candidate tagged `latest` stays ineligible. A running release candidate moves forward to the same major's stable release or a newer version. Whatsmeow selects tagged stable Go modules when available. While the project has no stable tag, the job pins a descendant on upstream main at least seven days old and authenticates the exact Go module through the checksum database.
 
@@ -76,6 +76,12 @@ On the operator machine, inspect `journalctl --user -u wabp-transport-updates.se
 
 The 1.34.8 Web release includes the identifier and contact-action backports. Separate patches retain lazy forwarding, digits-only address-book deletion and missing-LID handling. The offline tests remain in place.
 
-## Other dependencies
+## Runtime and build dependencies
 
-Dependabot proposes weekly updates for npm, Go modules, Docker bases and GitHub Actions with a seven-day cooldown. First-party archives retain their own provenance and release process. Ordinary Dependabot PRs continue through the existing manual qualification and release path.
+The same weekly unit resolves Node.js 22 Bookworm slim, the Go 1.26 Bookworm builder, Docker CLI 29 and its bundled Compose plugin. It checks the official OCI index and both Linux architecture manifests and configurations before writing a digest. It resolves Debian Bookworm, updates and security packages against a dated, signed snapshot. This includes Chromium, its shared libraries, media tools, fonts and upgrades to packages inherited from the Node image. PostgreSQL 16 client tools use signed PGDG package metadata and individual SHA-256 pins for each architecture.
+
+The resolver updates npm lockfiles for the application and plugin SDK within their declared ranges. Exact third-party npm pins accept stable patch releases. It checks declared Go module updates against the Go proxy and checksum database. Local first-party archives and the patched WhatsApp transports retain their own releases. An incompatible library resolution is recorded under `held` in the weekly report. The installed lockfiles remain in qualification for every candidate.
+
+Use `ops/transport-updates/run.py --runtime-only --check` on the operator for discovery in a disposable checkout. Omit `--check` to qualify and release. A new image pair requires a full source build, both TypeScript checks, native PostgreSQL migration tests, the compact Chromium fixture and transport regressions. Both roles verify their runtime inventory before the fresh two-account WhatsApp canary. The release journal binds the runtime manifest digest to the two images. A failure after activation restores the previous signed release. An interrupted promotion resumes through the existing pending journal.
+
+The signed image contains the selected inputs in `/app/ops/dependencies/runtime-release.json` and the measured Debian inventory digest and native binary hashes in `/usr/local/share/wabp-runtime-inventory.json`. The application runs on linux/amd64. The resolver also checks availability of pinned linux/arm64 inputs. Host packages and the shared PostgreSQL and Redis servers have independent owners.

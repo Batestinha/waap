@@ -21,13 +21,16 @@ if p["ioFullAvg10"]>=5 or p["consecutiveIoSamples"] or p["emergencyMode"] or t["
 PY
 growth=8
 arguments=()
+if [[ -f ops/dependencies/runtime-release.json ]] && grep -q '^FROM .* AS wabp-[0-9a-f]\{12\}-app$' Transport.Dockerfile; then
+    growth=16
+fi
 if [[ -f base-$role ]]; then
     if [[ ! -f native-overlay ]]; then growth=1; fi
     base=$(cat "base-$role")
     [[ $base =~ ^[[:alnum:].:/_-]+@sha256:[a-f0-9]{64}$ ]]
     arguments+=(--build-arg "BASE_IMAGE=$base")
 fi
-output=(--output type=cacheonly)
+output=(--output type=cacheonly --metadata-file "$PWD/check-$role.json")
 if [[ $mode == publish ]]; then
     output=(--tag "169.254.74.1:5055/topomare/wabp-transport-updates:$role-$revision" --push --provenance=false --metadata-file "$PWD/image-$role.json")
 fi
@@ -36,4 +39,5 @@ sudo -n timeout 2700 /usr/local/libexec/topomare-guarded-build run --profile /et
     docker buildx build --builder topomare-guarded --platform linux/amd64 --progress=plain \
     --label "org.opencontainers.image.revision=$revision" --label "org.topomare.source.tree=$(cat source-tree)" \
     --label "de.topomare.source.tree=$(cat source-tree)" \
+    --label "de.topomare.wabp.role=$role" \
     "${arguments[@]}" "${output[@]}" -f Transport.Dockerfile .

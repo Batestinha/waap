@@ -260,8 +260,17 @@ def full_context(source, ctx, name, native_bases=None):
         native, runtime = native_stages(docker)
         copies = [line for line in runtime.splitlines() if line.startswith("COPY --from=whatsmeow-daemon ")]
         docker = "ARG BASE_IMAGE\n" + native
-    if name == "whatsmeow":
+    runtime_update = name == "runtime-dependencies"
+    if name == "whatsmeow" or runtime_update:
         docker += DB_FIXTURE.format(builder="whatsmeow-daemon", prefix="", postgres=postgres_ref(ctx))
+    if runtime_update:
+        docker += r"""
+FROM whatsmeow-daemon AS runtime-proof
+RUN --network=none go mod verify && cd /out && go env GOVERSION > go-runtime-proof \
+ && for binary in wabp-whatsmeow-daemon wabp-lifecycle-broker; do \
+      test "$(go version -m "$binary" | head -1 | awk '{print $2}')" = "$(go env GOVERSION)" \
+      && sha256sum "$binary" >> go-runtime-proof || exit 1; done
+"""
     if native_bases:
         docker += (f"\nFROM $BASE_IMAGE AS updated\nUSER root\nWORKDIR /app\n"
                    f"RUN --network=none rm -rf /app/{NATIVE} /app/ops/vendor/whatsmeow\n"
@@ -270,10 +279,25 @@ def full_context(source, ctx, name, native_bases=None):
                    "\n".join([*copies, NATIVE_EVIDENCE_COPY, "USER 62003:62003", ""]))
     else:
         docker += "\nFROM app AS updated\n"
-    if name == "whatsmeow":
+    if name == "whatsmeow" or runtime_update:
         docker += "COPY --from=migration-fixture /var/lib/postgresql/migration-qualified /usr/local/share/wabp-migration-qualified\n"
         digest = hashlib.sha256((source / PROVENANCE).read_bytes()).hexdigest()
         docker += f"RUN --network=none echo '{digest}  /app/{PROVENANCE}' | sha256sum -c -\n"
+    if runtime_update:
+        sha = hashlib.sha256((source / "ops/dependencies/runtime-release.json").read_bytes()).hexdigest()
+        docker += ("COPY --from=runtime-proof /out/go-runtime-proof /usr/local/share/wabp-runtime-go\n"
+                   f"RUN --network=none node ops/dependencies/runtime-verify.cjs --qualify {sha} > /tmp/runtime-inventory.json\n")
+        docker += QUALIFY.replace("FROM updated AS verified", "FROM updated AS verified\n"
+                   "RUN npm ci --ignore-scripts --prefix packages/plugin-sdk\n"
+                   "RUN --network=none NODE_OPTIONS=--max-old-space-size=1792 npm run operator-console:typecheck")
+        docker += ("COPY --from=verified /tmp/runtime-inventory.json /usr/local/share/wabp-runtime-inventory.json\n"
+                   f"RUN --network=none node ops/dependencies/runtime-verify.cjs --live {sha}\n")
+        # Identifiable BuildKit records let operators retire this inventory's private
+        # cache by exact ID while shared content keeps its normal cache keys.
+        stages = re.findall(r"(?m)^FROM \S+ AS ([a-z][a-z0-9-]*)$", docker)
+        aliases = {s: f"wabp-{sha[:12]}-{s}" for s in stages}
+        return re.sub(r"(?m)(^FROM | AS |--from=)(" + "|".join(sorted(stages, key=len, reverse=True)) +
+                      r")(?=\s|$)", lambda m: m[1] + aliases[m[2]], docker)
     return docker + QUALIFY
 
 
@@ -292,6 +316,8 @@ def qualification(source, base, name, proofs=()):
         if installed != base:
             pending = command(["git", "diff", "--name-only", installed, base], cwd=source).splitlines()
             test_files = {"ops/dependencies/baileys-regression.test.mjs", "ops/dependencies/whatsapp-web-regression.test.mjs"}
+            if name == "runtime-dependencies":
+                test_files.update({"ops/dependencies/runtime-verify.cjs", "scripts/update-dependencies.mjs"})
             if any(not (p.startswith(("ops/transport-updates/", ".github/", "docs/")) or
                         p.endswith(".md") or p in test_files) for p in pending):
                 raise ValueError("source and live release differ outside transport maintenance; requalify on a common base")
@@ -321,7 +347,7 @@ def qualification(source, base, name, proofs=()):
                         return
                     print("Build admission deferred. Rechecking host conditions in 60 seconds.", flush=True)
                     time.sleep(60)
-            roles = ["application", "console"] if (small or native) and bases["application"] != bases["console"] else ["application"]
+            roles = ["application", "console"] if name == "runtime-dependencies" or ((small or native) and bases["application"] != bases["console"]) else ["application"]
             for role in roles:
                 build("check", role)
             def publish():

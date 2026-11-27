@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Weekly WABP transport updates. Safe to rerun after an interrupted promotion."""
+"""Discover, qualify and release the transports and runtime dependencies used by WABP."""
 import argparse
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -16,6 +16,7 @@ from candidate import PatchConflict, prepare
 from promotion import activate, promote
 from qualification import command, live_images, qualification, remote
 from releases import discover, NPM
+from runtime import plan as runtime_plan, MANIFEST, SOURCE_INPUTS
 
 REPO = "Batestinha/wabp"
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "wabp-transport-updates"
@@ -69,7 +70,9 @@ def resume(repo, record):
             with tempfile.TemporaryDirectory(prefix="wabp-transport-pr-") as tmp:
                 body = Path(tmp) / "body"
                 repair = record.get("kind") == "web-compatibility"
-                body.write_text(("Repairs a reported WhatsApp Web compatibility failure. " if repair else
+                runtime = record.get("kind") == "runtime-dependencies"
+                body.write_text(("Rebuilds the WABP application and console from the pinned runtime inventory. "
+                                 if runtime else "Repairs a reported WhatsApp Web compatibility failure. " if repair else
                                  "Updates the pinned upstream transport. ") +
                                 "The source typecheck and installed regression suites passed on the guarded builder.\n")
                 pr = command(["gh", "pr", "create", "-R", REPO, "--base", "main", "--head", branch,
@@ -142,16 +145,43 @@ def apply_candidate(repo, name, canary=False, still_needed=None):
     return dict(result, status=resume(repo, record), revision=rev, pristineUpstreamChecks=sorted(proofs))
 
 
+def apply_runtime(repo, check_only=False):
+    base = upstream(repo)
+    with checkout(repo, base) as work:
+        starting = live_images()
+        result = runtime_plan(work, starting)
+        if check_only or not result["candidate"]:
+            return result
+        subprocess.run(["git", "add", "--", "Dockerfile", str(MANIFEST), *map(str, SOURCE_INPUTS)],
+                       cwd=work, check=True)
+        version = result["candidate"][:12]
+        subprocess.run(["git", "commit", "-m", "Refresh WABP runtime dependencies " + version], cwd=work, check=True)
+        rev = command(["git", "rev-parse", "HEAD"], cwd=work)
+        with qualification(work, base, "runtime-dependencies") as (bases, publish):
+            if starting != bases or live_images() != bases or upstream(repo) != base:
+                raise RuntimeError("live runtime or main changed during qualification")
+            images = publish()
+        record = {"kind": "runtime-dependencies", "revision": rev, "base": base, "baseImages": bases,
+                  "images": images, "package": "WABP runtime", "version": version,
+                  "runtimeManifestSha256": result["candidate"], "compatibilityCanary": True}
+        subprocess.run(["git", "update-ref", PIN, rev], cwd=repo, check=True)
+        save(PENDING, record)
+    return dict(result, status=resume(repo, record), revision=rev)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path.home() / "whatsapp-bot-platform")
     parser.add_argument("--check", action="store_true", help="only report upstream release availability")
+    parser.add_argument("--runtime-only", action="store_true", help="select only the WABP build and runtime dependencies")
     args = parser.parse_args()
     repo = args.repo.resolve()
     if args.check:
-        with checkout(repo, upstream(repo)) as work:
-            for name in (*NPM, "whatsmeow"):
-                print(json.dumps(discover(work, name)), flush=True)
+        if not args.runtime_only:
+            with checkout(repo, upstream(repo)) as work:
+                for name in (*NPM, "whatsmeow"):
+                    print(json.dumps(discover(work, name)), flush=True)
+        print(json.dumps(apply_runtime(repo, check_only=True)), flush=True)
         return
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (STATE / "run.lock").open("a") as lock:
@@ -160,9 +190,9 @@ def main():
         if PENDING.exists():
             resume(repo, json.loads(PENDING.read_bytes()))
         outcomes = []
-        for name in (*NPM, "whatsmeow"):
+        for name in (("runtime",) if args.runtime_only else (*NPM, "whatsmeow", "runtime")):
             try:
-                outcome = apply_candidate(repo, name, canary=True)
+                outcome = apply_runtime(repo) if name == "runtime" else apply_candidate(repo, name, canary=True)
             except Exception as exc:
                 outcome = {"name": name, "status": "error", "reason": str(exc)}
             outcomes.append(outcome)

@@ -135,7 +135,10 @@ def verify_live(refs, records, receipt_key, desired=None, broker=False):
                       "--filter", "label=com.docker.compose.service=" + service, "--format", "{{.ID}}"]).splitlines()
         check(len(ids) == 1, "expected one running " + service)
         check(output(["docker", "inspect", "-f", "{{.Config.Image}}", ids[0]]) == ref, "unexpected running " + service + " image")
-        if desired:
+        if desired and desired[0] == "runtime-dependencies":
+            subprocess.run(["docker", "exec", ids[0], "node", "/app/ops/dependencies/runtime-verify.cjs",
+                            "--live", desired[1]], check=True, timeout=30)
+        elif desired:
             script = """const fs=require('fs'), [name, want]=process.argv.slice(1);
 const got=name==='whatsmeow' ? require('/app/ops/vendor/whatsmeow/provenance.json').version :
 JSON.parse(fs.readFileSync('/app/node_modules/'+name+'/package.json')).version;
@@ -216,6 +219,11 @@ def apply(request, preflight, prepare_only=False):
     check(not state or state["request"] == request, "existing receipt belongs to a different candidate")
     repair = request.get("kind") == "web-compatibility"
     desired = None if repair else (request["package"], request["version"])
+    if request.get("kind") == "runtime-dependencies":
+        sha = request.get("runtimeManifestSha256", "")
+        check(re.fullmatch("[0-9a-f]{64}", sha) and request.get("compatibilityCanary") is True,
+              "runtime release requires a pinned inventory and live compatibility canary")
+        desired = ("runtime-dependencies", sha)
     if state.get("status") == "active":
         coordinated.verify()
         verify_live(new, state["accounts"], "newReceipt", desired, True)
@@ -311,7 +319,8 @@ def apply(request, preflight, prepare_only=False):
             start(new_man, digest, new_coordinated, src)
         await_live(new, records, "newReceipt", desired, True)
         if "compatibilityBefore" in state:
-            state["compatibilityVerified"] = await_monitor(state["compatibilityBefore"], new["console"], state["compatibilityStarted"])
+            state["compatibilityVerified"] = await_monitor(state["compatibilityBefore"], new["console"], state["compatibilityStarted"],
+                                                          require_languages=request.get("kind") == "runtime-dependencies")
         record_status("active")
         print("Signed WABP release, broker and provider readiness verified: " + str(journal), flush=True)
     except BaseException:
