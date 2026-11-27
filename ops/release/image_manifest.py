@@ -119,7 +119,6 @@ PROFILE_SERVICES = {
     "bot": "account-runtime",
     "worker": "worker",
     "backup": "backup",
-    "whatsapp-web-runtime": "whatsapp-web-runtime",
 }
 
 APPLICATION_IMAGE_SPECS = (
@@ -1298,6 +1297,8 @@ def validate_release_compose_model(rendered: dict[str, Any], mode: str) -> None:
 
     runtime = services.get("whatsapp-web-runtime")
     if runtime is not None:
+        if mode == "production" and runtime.get("profiles"):
+            fail("The production WhatsApp Web runtime must start with the canonical WABP stack.")
         if runtime.get("user") != "62003:62003" or runtime.get("privileged"):
             fail("The WhatsApp Web runtime must use the reserved unprivileged WABP account.")
         if runtime.get("cap_drop") != ["ALL"] or runtime.get("cap_add") or not runtime.get("read_only") or runtime.get("ports"):
@@ -2108,7 +2109,7 @@ def console_run_command(args: argparse.Namespace) -> None:
     environment["WABP_MANAGED_RUNTIME_LAUNCH_MODE"] = "release"
     environment["WABP_COORDINATED_RELEASE_DIGEST"] = coordinated_digest
     console_services = ["operator-console"]
-    use_web_runtime = bool(environment.get("WABP_WEB_RUNTIME_SOCKET"))
+    use_web_runtime = args.mode == "production" or bool(environment.get("WABP_WEB_RUNTIME_SOCKET"))
     if use_web_runtime:
         console_services.insert(0, "whatsapp-web-runtime")
     if args.action == "start":
@@ -2384,7 +2385,7 @@ def coordinated_backup_command(args: argparse.Namespace) -> None:
             repo_root,
             profiles=["account-runtime", "worker"],
             services=[],
-            subcommand=["stop", "--timeout", "90", "bot", "operator-console", "worker"],
+            subcommand=["stop", "--timeout", "90", "bot", "operator-console", "whatsapp-web-runtime", "worker"],
             security_overlay=security_overlay,
         )
         run_or_fail(core_stop, repo_root, release_env)
