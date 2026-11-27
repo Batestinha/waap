@@ -110,6 +110,7 @@ module.exports = {
     backgroundJobs: [],
     cancellation: { workflows: [] },
     dependencies: [],
+    integrations: [],
     configSchema: { parse(value) { return value || {}; } }
   },
   registerCommands() {}

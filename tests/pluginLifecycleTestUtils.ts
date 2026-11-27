@@ -404,6 +404,7 @@ export function createPluginPackage(
     backgroundJobs: [],
     cancellation: { workflows: [] },
     dependencies: [],
+    integrations: [],
     ...packageManifestInput
   };
   writeFileSync(path.join(root, 'wa-plugin.json'), JSON.stringify(manifest, null, 2));
@@ -482,6 +483,7 @@ const manifest = ${JSON.stringify({
     backgroundJobs: manifest.backgroundJobs,
     cancellation: manifest.cancellation,
     dependencies: manifest.dependencies,
+    integrations: manifest.integrations,
     databases: manifest.databases,
     ownedData: manifest.ownedData,
     dataVersion: manifest.dataVersion

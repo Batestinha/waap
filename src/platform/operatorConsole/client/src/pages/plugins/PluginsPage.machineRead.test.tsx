@@ -50,28 +50,28 @@ describe('machine reader plugin catalog', () => {
   const catalog = [
     { pluginId:'example.photos', name:'Photos', installed:true, installedVersion:'1.0.0', updateAvailable:true,
       latestCompatibleVersion:'2.0.0', dependencies:[
-        {pluginId:'example.manager',versionRange:'^1.0.0'}, {pluginId:'example.calendar',versionRange:'*',optional:true}
-      ] },
+        {pluginId:'example.manager',versionRange:'^1.0.0'}
+      ], integrations:[{pluginId:'example.calendar',versionRange:'*',description:'Publishes album dates to the calendar.'}] },
     { pluginId:'example.manager', name:'Integration Manager', installed:true, installedVersion:'0.9.0' },
     { pluginId:'example.calendar', name:'Calendar', installed:false }
   ];
-  it('shows required and optional dependencies by name and version on the read-only catalog cards', () => {
+  it('shows requirements and integrations by name on the read-only catalog cards', () => {
     usePageData.mockReturnValue({data:{plugins:catalog},loading:false,error:'',reload:vi.fn()});
     const html=renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/wabs']}><PluginsPage {...props} /></MemoryRouter>);
-    expect(html).toMatch(/Requires<\/strong>[^]*?Integration Manager[^]*?\^1\.0\.0/);
-    expect(html).toMatch(/Optional<\/strong>[^]*?Calendar[^]*?any version/);
+    expect(html).toMatch(/Requires<\/dt>[^]*?Integration Manager[^]*?\^1\.0\.0/);
+    expect(html).toMatch(/Supports<\/dt>[^]*?Calendar/);
   });
   it('shows installed and update requirements in the Package tab and preserves the scope in dependency links', () => {
     usePageData.mockReturnValue({data:{plugins:catalog},loading:false,error:'',reload:vi.fn()});
     useOptionalPageData.mockReturnValue({data:{plugin:catalog[0],dependencyStatus:[
-      {...catalog[0]!.dependencies![0],installed:false,installedVersion:'0.9.0'},
-      {...catalog[0]!.dependencies![1],installed:false}
-    ],updateDependencyStatus:[{pluginId:'example.absent',versionRange:'^2.0.0',installed:false}]},
+      {...catalog[0]!.dependencies![0],installed:false,installedVersion:'0.9.0'}
+    ],integrationStatus:[{...catalog[0]!.integrations![0],installed:false}],
+      updateDependencyStatus:[{pluginId:'example.absent',versionRange:'^2.0.0',installed:false}]},
     loading:false,error:'',reload:vi.fn()});
     const html=renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/wabs?plugin=example.photos&scopeId=scope-a']}>
       <PluginsPage {...props} page={{...props.page,rendererOptions:{}}} /></MemoryRouter>);
-    for (const label of ['Dependencies','Required','Optional','Integration Manager','Installed 0.9.0','outside required range',
-      'Not installed','Update to','2.0.0','example.absent','Missing','plugin=example.manager&amp;scopeId=scope-a']) expect(html).toContain(label);
+    for (const label of ['Plugin relationships','Requires','Supports','Integration Manager','Installed 0.9.0','outside supported range',
+      'Publishes album dates to the calendar.','Not installed','Update to','2.0.0','example.absent','Missing','plugin=example.manager&amp;scopeId=scope-a']) expect(html).toContain(label);
   });
 
   it('shows update controls and saved exemptions even with no available updates', () => {

@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { workflowActionDeclarationSchema } from '../../workflows/contracts';
 import {
   pluginDependencySchema,
+  pluginIntegrationSchema,
   pluginCancellationManifestSchema,
   pluginDatabaseManifestSchema,
   pluginOwnedDataDeclarationSchema,
@@ -22,7 +23,7 @@ import {
 import { pluginOperatorConsoleMetadataSchema } from './pluginOperatorConsoleMetadata';
 import { compareSemver, satisfiesSemverRange } from '../semver';
 import { PLUGIN_CORE_API_VERSION } from '../coreApiVersion';
-import { PLUGIN_BACKGROUND_JOB_AVAILABILITY, pluginIdentityProblem } from '../manifest';
+import { PLUGIN_BACKGROUND_JOB_AVAILABILITY, pluginIdentityProblem, pluginRelationshipProblem } from '../manifest';
 
 export const pluginSourceKindSchema = z.preprocess(value => value === 'signed_bundle' ? 'archive' : value,
   z.enum(['directory', 'archive', 'npm', 'git']));
@@ -60,12 +61,16 @@ export const registryPluginVersionSchema = z.object({
   workspaceCapabilities: z.array(workspaceCapabilitySchema).optional(),
   services: z.array(pluginServiceDeclarationSchema).default([]),
   workflowActions: z.array(workflowActionDeclarationSchema).optional(),
-  dependencies: z.array(pluginDependencySchema).default([]),
+  dependencies: z.array(pluginDependencySchema).optional(),
+  integrations: z.array(pluginIntegrationSchema).optional(),
   databases: z.array(pluginDatabaseManifestSchema).default([]),
   ownedData: z.array(pluginOwnedDataDeclarationSchema).default([]),
   help: pluginHelpMetadataSchema.optional(),
   operatorConsole: pluginOperatorConsoleMetadataSchema.optional()
 }).superRefine((version, ctx) => {
+  if (version.integrations !== undefined && version.dependencies === undefined) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['dependencies'], message: 'Declare dependencies explicitly, using [] when there are none.' });
+  }
   if (version.source.kind === 'archive' && !version.checksumSha256) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['checksumSha256'],
       message: 'Archive packages require a SHA-256 checksum' });
@@ -97,7 +102,7 @@ export const registryPluginVersionSchema = z.object({
       }
     }
   }
-});
+}).transform(version => ({ ...version, dependencies: version.dependencies ?? [] }));
 
 export const registryPluginSchema = z.object({
   pluginId: pluginIdSchema,
@@ -129,6 +134,8 @@ export const registryPluginSchema = z.object({
   const identityProblem = pluginIdentityProblem(plugin.pluginId, plugin);
   if (identityProblem) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [identityProblem.field], message: identityProblem.message });
   for (const [index, version] of plugin.versions.entries()) {
+    const relationshipProblem = pluginRelationshipProblem(plugin.pluginId, version);
+    if (relationshipProblem) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['versions', index], message: relationshipProblem });
     try { validatePluginConsoleOperations({ pluginId: plugin.pluginId, ...version }); } catch (error) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['versions', index, 'consoleOperations'], message: error instanceof Error ? error.message : String(error) });
     }

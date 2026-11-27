@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { describe, expect, it, afterEach } from 'vitest';
 import {
   assertPluginPackageDeclaresIdentity,
+  assertPluginPackageDeclaresRelationships,
   assertRuntimeManifestMatchesPackage,
   isPackageCompatibleWithCore,
   pluginPackageManifestSchema,
@@ -324,6 +325,25 @@ describe('plugin package manifest', () => {
         { actionId: 'vendor.callback.received', access: 'mutation', scope: 'scope' }
       ]
     }))).toThrow('Duplicate external action');
+  });
+
+  it('requires explicit relationships at admission and still parses legacy installed metadata', () => {
+    const legacy = pluginPackageManifestSchema.parse(packageManifest({ dependencies: undefined }));
+    expect(legacy.dependencies).toEqual([]);
+    expect(() => assertPluginPackageDeclaresRelationships(legacy)).toThrow('must declare dependencies and integrations');
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({ integrations: [], dependencies: undefined })))
+      .toThrow('Declare dependencies explicitly');
+    const declared = pluginPackageManifestSchema.parse(packageManifest({ integrations: [], dependencies: [] }));
+    expect(() => assertPluginPackageDeclaresRelationships(declared)).not.toThrow();
+  });
+
+  it('rejects optional prerequisites and duplicate or self-referential peer declarations', () => {
+    const peer = { pluginId: 'vendor.other', versionRange: '^1.0.0', description: 'Adds calendar links.' };
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({ integrations: [peer] }))).toThrow('only once');
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({ integrations: [{ ...peer, pluginId: 'vendor.plugin' }], dependencies: [] })))
+      .toThrow('declare itself');
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({ integrations: [], dependencies: [{ ...peer, optional: true }] })))
+      .toThrow('optional peer features');
   });
 
   it('parses strict optional hierarchical help metadata without changing schema version', () => {

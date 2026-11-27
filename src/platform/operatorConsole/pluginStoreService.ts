@@ -12,7 +12,7 @@ import {
 import { prisma } from '../db/prisma';
 import type { AppConfig } from '../config/runtimeConfig';
 import { PLUGIN_CORE_API_VERSION } from '../pluginRuntime/coreApiVersion';
-import type { PluginAuthor, PluginCancellationManifest, PluginDependency, PluginManifest } from '../pluginRuntime/manifest';
+import type { PluginAuthor, PluginCancellationManifest, PluginDependency, PluginIntegration, PluginManifest } from '../pluginRuntime/manifest';
 import { BUNDLED_PLUGIN_SOURCES, BUNDLED_PLUGINS } from '../pluginRuntime/registry';
 import { compareSemver, satisfiesSemverRange } from '../pluginRuntime/semver';
 import { PrismaAuditLogger } from '../audit/auditLog';
@@ -160,6 +160,7 @@ export interface StorePluginRow {
   backgroundJobs: string[];
   cancellation?: PluginCancellationManifest | undefined;
   dependencies: PluginDependency[];
+  integrations: PluginIntegration[];
   operatorConsole?: PluginOperatorConsoleMetadata | undefined;
   installBlockedReason?: string | undefined;
   supersededBy?: string | undefined;
@@ -303,7 +304,8 @@ export class PluginStoreService {
       coreApiRange: entry.version.coreApiRange,
       source: entry.version.source,
       checksumSha256: entry.version.checksumSha256,
-      dependencies: entry.version.dependencies
+      dependencies: entry.version.dependencies,
+      integrations: entry.version.integrations
     }));
     const update = row?.updateAvailable ? versions.find(v => v.version === row.latestCompatibleVersion) : undefined;
     const installation = store.installations.find((candidate) => candidate.pluginId === pluginId);
@@ -322,7 +324,11 @@ export class PluginStoreService {
       runtimeConfigDefaults: runtimeManifest ? safeConfigDefaults(runtimeManifest) : null,
       enabledScopes,
       dependencyStatus: dependencyStatus(packageManifest?.dependencies ?? row?.dependencies ?? [], store.installations, store.instances),
-      ...(update ? { updateDependencyStatus: dependencyStatus(update.dependencies, store.installations, store.instances) } : {}),
+      integrationStatus: dependencyStatus(packageManifest?.integrations ?? row?.integrations ?? [], store.installations, store.instances),
+      ...(update ? {
+        updateDependencyStatus: dependencyStatus(update.dependencies, store.installations, store.instances),
+        updateIntegrationStatus: dependencyStatus(update.integrations ?? [], store.installations, store.instances)
+      } : {}),
       databases: await manager.pluginDatabaseSummaries(pluginId),
       removalStatus: installation?.status === PluginInstallationStatus.REMOVING
         ? await this.removalStatus(installation)
@@ -991,6 +997,7 @@ function buildPluginRows(input: {
     const updateAvailable = Boolean(
       installed?.status === PluginInstallationStatus.INSTALLED &&
       latestCompatible &&
+      latestCompatible.version.integrations !== undefined &&
       compareSemver(latestCompatible.version.version, installed.version) > 0
     );
     const removal = installed?.status === PluginInstallationStatus.REMOVING
@@ -1041,6 +1048,7 @@ function buildPluginRows(input: {
       backgroundJobs: manifestSummary.backgroundJobs,
       cancellation: manifestSummary.cancellation,
       dependencies: manifestSummary.dependencies,
+      integrations: manifestSummary.integrations,
       operatorConsole: packageManifest?.operatorConsole ?? selectedRegistry?.version.operatorConsole,
       ...(installBlockedReason({
         installed,
@@ -1084,7 +1092,10 @@ function manifestSummaryFor(input: {
     backgroundJobs: packageManifest?.backgroundJobs ?? manifest?.backgroundJobs ?? registryManifestArray(registryVersion, 'backgroundJobs'),
     cancellation: packageManifest?.cancellation ?? manifest?.cancellation ?? registryVersion?.cancellation,
     dependencies: packageManifest?.dependencies ?? manifest?.dependencies ??
-      (input.installed ? dependenciesFromInstallation(input.installed) : registryVersion?.dependencies ?? [])
+      (input.installed ? dependenciesFromInstallation(input.installed) : registryVersion?.dependencies ?? []),
+    integrations: input.installed || manifest
+      ? packageManifest?.integrations ?? manifest?.integrations ?? []
+      : registryVersion?.integrations ?? []
   };
 }
 
@@ -1135,6 +1146,9 @@ function installBlockedReason(input: {
   if (!input.installed && !input.bundled && !input.latestCompatible) {
     return 'No compatible registry source is configured.';
   }
+  if (!input.installed && !input.bundled && input.latestCompatible?.version.integrations === undefined) {
+    return 'This release needs an updated package that declares its plugin relationships.';
+  }
   if (input.installed && input.packageManifest && !satisfiesSemverRange(PLUGIN_CORE_API_VERSION, input.packageManifest.coreApiRange)) {
     return `Installed package requires core API ${input.packageManifest.coreApiRange}; current core API is ${PLUGIN_CORE_API_VERSION}.`;
   }
@@ -1166,8 +1180,8 @@ function safeConfigDefaults(manifest: PluginManifest): Record<string, unknown> |
   }
 }
 
-function dependencyStatus(
-  dependencies: PluginDependency[],
+function dependencyStatus<T extends PluginDependency | PluginIntegration>(
+  dependencies: T[],
   installations: PluginInstallation[],
   instances: Array<Record<string, unknown>>
 ) {
@@ -1176,9 +1190,8 @@ function dependencyStatus(
     const versionRange = dependency.versionRange;
     const installed = installations.find((installation) => installation.pluginId === pluginId);
     return {
-      pluginId,
-      versionRange,
-      optional: dependency.optional === true,
+      ...dependency,
+      optional: 'optional' in dependency && dependency.optional === true,
       installed: Boolean(installed?.status === PluginInstallationStatus.INSTALLED && satisfiesSemverRange(installed.version, versionRange)),
       removing: installed?.status === PluginInstallationStatus.REMOVING,
       installedVersion: installed?.version,
