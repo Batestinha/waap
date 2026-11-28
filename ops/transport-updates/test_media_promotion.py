@@ -66,6 +66,31 @@ class MediaPromotion(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "fixture image pair"):
             self.check()
 
+    def test_upstream_failure_after_preparation_keeps_the_fixture_release_selected(self):
+        images = {role: host.REGISTRY + "c" * 64 for role in host.ROLES}
+        request = dict(self.request, images=images, baseImages=images, runtimeManifestSha256="e" * 64)
+        accounts = [{"id": name, "fixture": True, "viewport": "2.3000.1", "probes": "2.3000.1",
+                     "languages": ["en_GB", "pt_PT", "es_ES", "ar_AR"], "issues": []} for name in ("A", "B")]
+        baseline = {"at": 1, "build": "2.3000.1", "tested": ["2.3000.1"], "offlineAt": 1,
+                    "issues": [], "accounts": accounts}
+        folder = self.folder.parent / coordinated.release_id(request)
+        folder.mkdir()
+        journal = folder / "deployment.json"
+        prepared = {"status": "prepared", "request": request, "plan": {"hash": "d" * 64,
+                    "manifest": "manifest.json", "manifestDigest": "digest"}, "accounts": [], "composeSource": ".",
+                    "baseImages": images, "compatibilityBefore": baseline}
+        journal.write_text(json.dumps(prepared))
+        regression = dict(accounts[1], issues=["viewport"], languages=["en_GB", "pt_PT", "es_ES"],
+                          stage="ar_AR · self-chat composer at 390 × 740")
+        latest = dict(baseline, at=2, accounts=[accounts[0], regression])
+        with patch.object(host, "await_baseline", return_value=latest), patch.object(host.coordinated, "lifecycle_lock") as lock:
+            with self.assertRaises(host.CandidateCompatibilityError) as failed:
+                host.apply(request, preflight=False)
+        lock.assert_not_called()
+        self.assertEqual(failed.exception.evidence["fixtures"][1]["stage"], regression["stage"])
+        self.assertEqual(json.loads(journal.read_bytes()), prepared)
+        self.assertEqual(host.env_values(host.RUNTIME_ENV)[host.MEDIA_ROLLOUT], "fixtures")
+
     def test_another_compose_change_is_rejected(self):
         new, old = self.folder / "new.json", self.folder / "old.json"
         for path, value in ((new, "public"), (old, "fixtures")):
