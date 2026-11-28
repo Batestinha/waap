@@ -8,8 +8,9 @@ const requestSchema = z.object({ viewerId: z.string().min(1).max(128), kind: med
 const answerSchema = z.object({ offer: z.string().min(1).max(65536) });
 const origin = 'https://web.whatsapp.com';
 const ttl = 45000;
-type Peer = { id: string; viewerId: string; kind: MediaKind; context: ViewerMediaContext; relayOnly: boolean;
-  iceServers: Awaited<ReturnType<typeof issueTurnServers>>; timer?: NodeJS.Timeout; decoded?: boolean; negotiated: boolean; started: boolean };
+type Peer = { id: string; nativeId: string; viewerId: string; kind: MediaKind; context: ViewerMediaContext; relayOnly: boolean;
+  iceServers: Awaited<ReturnType<typeof issueTurnServers>>; timer?: NodeJS.Timeout; decoded?: boolean;
+  negotiated: boolean; state: 'offered' | 'answering' | 'connected' | 'restarting' };
 function denied(): never { throw Object.assign(new Error('This viewer media session is no longer available.'), { statusCode: 403 }); }
 
 export class WhatsAppWebPeers {
@@ -27,26 +28,51 @@ export class WhatsAppWebPeers {
     if (this.peers.size >= 12 || [...this.peers.values()].some(p => p.viewerId === viewerId && p.kind === kind)) {
       throw Object.assign(new Error('This viewer already has an active media request.'), { statusCode: 409 });
     }
-    const peer: Peer = { id: randomUUID(), viewerId, context, kind, relayOnly, iceServers: [], negotiated: false, started: false };
+    const id = randomUUID();
+    const peer: Peer = { id, nativeId: id, viewerId, context, kind, relayOnly, iceServers: [], negotiated: false, state: 'offered' };
     this.peers.set(peer.id, peer);
     this.arm(peer);
     try {
-      peer.iceServers = await issueTurnServers();
-      this.check(peer.id, viewerId);
-      if (relayOnly && !peer.iceServers.some(s => [s.urls].flat().some(u => /^turns?:/.test(u)))) throw new Error('Relay unavailable.');
-      return { id: peer.id, iceServers: peer.iceServers, leaseMs: ttl, renewIceAfterMs: 480000, relayOnly };
+      return await this.issueConfiguration(peer);
+    } catch (error) { await this.remove(peer); throw error; }
+  }
+
+  private async issueConfiguration(peer: Peer) {
+    const iceServers = await issueTurnServers();
+    this.check(peer.id, peer.viewerId);
+    if (peer.relayOnly && !iceServers.some(s => [s.urls].flat().some(u => /^turns?:/.test(u)))) throw new Error('Relay unavailable.');
+    peer.iceServers = iceServers;
+    return { id: peer.id, iceServers, leaseMs: ttl, renewIceAfterMs: 480000, relayOnly: peer.relayOnly };
+  }
+
+  async restart(id: string, viewerId: string) {
+    const peer = this.check(id, viewerId);
+    if (peer.state !== 'connected') denied();
+    peer.state = 'restarting';
+    this.arm(peer);
+    try {
+      const configuration = await this.issueConfiguration(peer);
+      if (peer.decoded) { peer.decoded = false; this.restoreJpeg(viewerId); }
+      // Chromium ends existing capture tracks permanently if their permission is
+      // withdrawn. Keep this controller's lease while replacing its native transport.
+      await runtimeRequest('DELETE', this.route(peer));
+      this.check(id, viewerId);
+      peer.nativeId = randomUUID();
+      peer.state = 'offered';
+      return configuration;
     } catch (error) { await this.remove(peer); throw error; }
   }
 
   async answer(id: string, viewerId: string, raw: unknown) {
     const { offer } = answerSchema.parse(raw);
     const peer = this.check(id, viewerId);
-    if (peer.started) denied();
-    peer.started = true;
+    if (peer.state !== 'offered') denied();
+    peer.state = 'answering';
+    const route = this.route(peer);
     try {
       const region = peer.kind === 'display' ? await this.region() : undefined;
       this.check(id, viewerId);
-      const result = z.object({ answer: z.string().max(65536) }).parse(await runtimeRequest('POST', this.route(peer), {
+      const result = z.object({ answer: z.string().max(65536) }).parse(await runtimeRequest('POST', route, {
         kind: peer.kind, relayOnly: peer.relayOnly, offer, iceServers: peer.iceServers, region
       }));
       this.check(id, viewerId);
@@ -54,11 +80,12 @@ export class WhatsAppWebPeers {
       await this.syncPermissions(peer.context.browser);
       this.check(id, viewerId);
       this.arm(peer);
+      peer.state = 'connected';
       return result;
     } catch (error) {
       await this.remove(peer);
       // A revoke can race the runtime POST on separate sockets.
-      await runtimeRequest('DELETE', this.route(peer)).catch(() => undefined);
+      await runtimeRequest('DELETE', route).catch(() => undefined);
       throw error;
     }
   }
@@ -66,8 +93,15 @@ export class WhatsAppWebPeers {
   async renew(id: string, viewerId: string, decoded = false) {
     const peer = this.check(id, viewerId);
     if (!peer.negotiated) denied();
-    try { await runtimeRequest('PATCH', this.route(peer)); this.check(id, viewerId); peer.decoded = decoded && peer.kind === 'display'; this.arm(peer); }
-    catch (error) { await this.remove(peer); throw error; }
+    if (peer.state === 'connected') {
+      const route = this.route(peer);
+      try { await runtimeRequest('PATCH', route); }
+      catch (error) {
+        if (peer.state === 'connected' && route === this.route(peer)) { await this.remove(peer); throw error; }
+      }
+      this.check(id, viewerId);
+      if (peer.state === 'connected' && route === this.route(peer)) { peer.decoded = decoded && peer.kind === 'display'; this.arm(peer); }
+    }
     return { leaseMs: ttl };
   }
   async close(id: string, viewerId: string) {
@@ -120,13 +154,13 @@ export class WhatsAppWebPeers {
     p.timer = setTimeout(() => { void this.remove(p); }, ttl);
     p.timer.unref();
   }
-  private route(p: Peer) { return '/browsers/' + p.context.instance + '/peers/' + p.id; }
+  private route(p: Peer) { return '/browsers/' + p.context.instance + '/peers/' + p.nativeId; }
   private async remove(p: Peer) {
     if (!this.peers.delete(p.id)) return;
     clearTimeout(p.timer);
     if (p.decoded) this.restoreJpeg(p.viewerId);
     await Promise.allSettled([this.syncPermissions(p.context.browser),
-      ...(p.started ? [runtimeRequest('DELETE', this.route(p))] : [])]);
+      ...(p.state !== 'offered' ? [runtimeRequest('DELETE', this.route(p))] : [])]);
   }
   private syncPermissions(browser: Browser) {
     const run = (this.permissions.get(browser) ?? Promise.resolve()).catch(() => undefined).then(async () => {

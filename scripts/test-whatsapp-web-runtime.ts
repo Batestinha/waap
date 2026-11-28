@@ -8,7 +8,7 @@ import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { runtimeBrowsers, runtimeRequest } from '../src/platform/operatorConsole/whatsappWebRuntime';
 import { build } from 'esbuild';
-import puppeteer, { type Browser, type Page } from 'puppeteer';
+import puppeteer, { type Browser, type JSHandle, type Page } from 'puppeteer';
 import { OperatorConsoleAuth, TOPOMARE_CSRF_COOKIE, TOPOMARE_SESSION_COOKIE } from '../src/platform/operatorConsole/auth';
 import { loadOperatorConsoleConfig, WABP_CONSOLE_CANONICAL_ORIGIN, OPERATOR_CONSOLE_SESSION_URL } from '../src/platform/operatorConsole/config';
 import { createDefaultOperatorConsoleModules } from '../src/platform/operatorConsole/defaultModules';
@@ -150,7 +150,7 @@ async function journey(native: boolean) {
       const only = process.argv.find(arg => arg.startsWith('--only='))?.slice(7);
       if (relay || !only || only === 'audio') await audioJourney(page, remote, relay);
       else if (only === 'camera' || only === 'display') await page.locator('[aria-label="Viewer media"]').click();
-      if (!relay && (!only || only === 'camera')) await cameraJourney(page, remote);
+      if (!only || only === 'camera') await cameraJourney(page, remote, relay);
       if (!relay && (!only || only === 'display')) await displayJourney(page, remote);
       if (!relay && (!only || only === 'integration')) await browserIntegrationsJourney(page, remote);
     }
@@ -196,10 +196,9 @@ function toneWav(hz: number) {
 }
 
 // Read the decoded signal at its destination. RTP and track counts alone cannot prove audio.
-async function frequency(page: Page, microphone: boolean) {
-  return page.evaluate(async mic => {
-    const stream = mic ? await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } })
-      : document.querySelector('audio')!.srcObject as MediaStream;
+async function frequency(page: Page, capture: JSHandle<MediaStream> | null = null) {
+  return page.evaluate(async captured => {
+    const stream = captured ?? document.querySelector('audio')!.srcObject as MediaStream;
     const ctx = new AudioContext();
     const source = ctx.createMediaStreamSource(stream);
     const fft = ctx.createAnalyser(); fft.fftSize = 4096;
@@ -213,8 +212,8 @@ async function frequency(page: Page, microphone: boolean) {
         if (bins[peak]! > -45) return peak * ctx.sampleRate / fft.fftSize;
       }
       return 0;
-    } finally { if (mic) stream.getTracks().forEach(track => track.stop()); await ctx.close(); }
-  }, microphone);
+    } finally { await ctx.close(); }
+  }, capture);
 }
 async function audioJourney(operator: Page, destination: Page, relay: boolean) {
   await destination.click('textarea');
@@ -235,26 +234,39 @@ async function audioJourney(operator: Page, destination: Page, relay: boolean) {
   await operator.waitForFunction(() => Boolean(document.querySelector('audio')?.srcObject) || Boolean(document.querySelector('.ant-popover .ant-alert')));
   assert.ok(await operator.$eval('audio', audio => Boolean(audio.srcObject)), 'Audio negotiation: ' +
     await operator.evaluate(() => document.querySelector('.ant-popover .ant-alert')?.textContent));
-  const playback = await frequency(operator, false);
+  const playback = await frequency(operator);
   assert.ok(Math.abs(playback - 523) < 25, 'Decoded playback tone at operator: ' + playback);
   if (relay) {
-    await verifyRelayRenewal(operator);
-    assert.ok(Math.abs(await frequency(operator, false) - 523) < 25, 'Decoded playback must resume after TURN renewal');
+    await verifyRelayRenewal(operator, 0);
+    assert.ok(Math.abs(await frequency(operator) - 523) < 25, 'Decoded playback must resume after TURN renewal');
     console.log('Passed forced TURN over TLS and resumed decoded playback after minting fresh credentials.');
   }
   await operator.locator('[aria-label="Stop Sound"]').click();
   await operator.waitForFunction(() => !document.querySelector('audio')?.srcObject);
   console.log('Passed playback monitor to operator, decoded tone ' + Math.round(playback) + ' Hz and mute.');
   await operator.waitForSelector('[aria-label="Start Microphone"]', { visible: true });
+  const initialPeer = relay ? await operator.evaluate(() => window.wabpFixturePeers.length) : 0;
   await operator.locator('[aria-label="Start Microphone"]').click();
   await destination.waitForFunction(async () => (await navigator.permissions.query({ name: 'microphone' as PermissionName })).state === 'granted');
-  const microphone = await frequency(destination, true);
+  const capture = await destination.evaluateHandle(() => navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+  }));
+  const microphone = await frequency(destination, capture);
   assert.ok(Math.abs(microphone - 997) < 25, 'Decoded microphone tone at remote Chromium: ' + microphone);
+  if (relay) {
+    await verifyRelayRenewal(operator, initialPeer);
+    assert.equal(await capture.evaluate(stream => stream.getAudioTracks()[0]?.readyState), 'live');
+    assert.ok(Math.abs(await frequency(destination, capture) - 997) < 25, 'Existing microphone must still decode after TURN renewal');
+    console.log('Passed continued capture on the original Chromium microphone track after forced TLS renewal.');
+  }
   await operator.locator('[aria-label="Stop Microphone"]').click();
   await destination.waitForFunction(async () => (await navigator.permissions.query({ name: 'microphone' as PermissionName })).state === 'denied');
+  await capture.evaluate(stream => stream.getTracks().forEach(track => track.stop()));
+  await capture.dispose();
   console.log('Passed operator microphone to remote Chromium, decoded tone ' + Math.round(microphone) + ' Hz and revoked permission.');
 }
-async function cameraJourney(operator: Page, remote: Page) {
+async function cameraJourney(operator: Page, remote: Page, relay: boolean) {
+  const initialPeer = relay ? await operator.evaluate(() => window.wabpFixturePeers.length) : 0;
   await operator.locator('[aria-label="Start Camera"]').click();
   await remote.waitForFunction(async () => (await navigator.permissions.query({ name: 'camera' as PermissionName })).state === 'granted');
   await remote.waitForFunction(async () => (await navigator.mediaDevices.enumerateDevices()).some(device =>
@@ -275,6 +287,17 @@ async function cameraJourney(operator: Page, remote: Page) {
     }, 60);
   });
   await remote.waitForSelector('#camera-preview[data-dark][data-light]');
+  if (relay) {
+    await verifyRelayRenewal(operator, initialPeer);
+    assert.equal(await remote.$eval('#camera-preview', node => {
+      const video = node as HTMLVideoElement;
+      delete video.dataset.dark;
+      delete video.dataset.light;
+      return (video.srcObject as MediaStream).getVideoTracks()[0]?.readyState;
+    }), 'live');
+    await remote.waitForSelector('#camera-preview[data-dark][data-light]');
+    console.log('Passed changing frames on the original Chromium camera track after forced TLS renewal.');
+  }
   await operator.locator('[aria-label="Stop Camera"]').click();
   await remote.waitForFunction(async () => (await navigator.permissions.query({ name: 'camera' as PermissionName })).state === 'denied');
   await remote.waitForFunction(() => {
