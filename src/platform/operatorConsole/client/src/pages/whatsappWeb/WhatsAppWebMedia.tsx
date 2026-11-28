@@ -25,7 +25,7 @@ export function WhatsAppWebMedia({ viewerId, controller, target, events }: {
   const request = <T,>(path: string, method: string, body: object = {}, signal?: AbortSignal) =>
     viewerApi<T>(viewerId, path, { method, bodyJson: { viewerId, ...body }, ...(signal ? { signal } : {}) });
 
-  function disconnect(channel: Channel) {
+  function disconnectTransport(channel: Channel) {
     window.clearInterval(channel.watch);
     window.clearTimeout(channel.renewal);
     window.clearTimeout(channel.deadline);
@@ -36,18 +36,17 @@ export function WhatsAppWebMedia({ viewerId, controller, target, events }: {
     }
     if (channel.kind === 'display') { showVideo(false); if (video.current) video.current.srcObject = null; }
     if (channel.kind === 'sound' && audio.current) audio.current.srcObject = null;
-    const id = channel.id;
-    delete channel.id;
     delete channel.pc;
+    delete channel.frameAt;
     channel.active = false;
-    return id ? request(route + '/' + id, 'DELETE').catch(() => undefined) : Promise.resolve();
   }
   function close(channel: Channel) {
     if (channels.get(channel.kind) !== channel) return;
     channels.delete(channel.kind);
     channel.lifetime.abort();
     channel.source?.getTracks().forEach(track => track.stop());
-    void disconnect(channel);
+    disconnectTransport(channel);
+    if (channel.id) void request(route + '/' + channel.id, 'DELETE').catch(() => undefined);
     changed();
   }
   function failure(channel: Channel, reason: string) {
@@ -82,7 +81,9 @@ export function WhatsAppWebMedia({ viewerId, controller, target, events }: {
   async function negotiate(channel: Channel) {
     const signal = channel.lifetime.signal;
     const kind = channel.kind;
-    const session = await request<Session>(route, 'POST', { kind }, signal);
+    const session = channel.id
+      ? await request<Session>(route + '/' + channel.id + '/restart', 'POST', {}, signal)
+      : await request<Session>(route, 'POST', { kind }, signal);
     if (signal.aborted) { await request(route + '/' + session.id, 'DELETE'); return; }
     channel.id = session.id;
     const pc = new RTCPeerConnection({ iceServers: session.iceServers, iceTransportPolicy: session.relayOnly ? 'relay' : 'all' });
@@ -137,8 +138,8 @@ export function WhatsAppWebMedia({ viewerId, controller, target, events }: {
       }
     }, 2500);
     channel.renewal = window.setTimeout(() => {
-      void disconnect(channel).then(() => { signal.throwIfAborted(); delete channel.frameAt; return negotiate(channel); })
-        .catch(() => failure(channel, labels[kind] + ' could not renew.'));
+      disconnectTransport(channel);
+      void negotiate(channel).catch(() => failure(channel, labels[kind] + ' could not renew.'));
     }, session.renewIceAfterMs);
   }
   async function toggle(kind: Kind) {

@@ -50,6 +50,54 @@ it('revokes a pending offer before a late native helper reply can grant access',
   await expect(answering).rejects.toMatchObject({ statusCode: 403 });
   expect(permissions.mock.calls).toEqual([['https://web.whatsapp.com', []]]);
 });
+it('rotates the native transport without dropping the existing capture grant', async () => {
+  const { service, permissions } = fixture();
+  const { id } = await service.create({ viewerId: 'viewer', kind: 'microphone' });
+  await expect(service.restart(id, 'viewer')).rejects.toMatchObject({ statusCode: 403 });
+  await service.answer(id, 'viewer', { offer: 'initial' });
+  await expect(service.restart(id, 'other')).rejects.toMatchObject({ statusCode: 403 });
+  let rejectOld!: (error: Error) => void;
+  vi.mocked(runtimeRequest).mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectOld = reject; }));
+  const oldHeartbeat = service.renew(id, 'viewer');
+  expect((await service.restart(id, 'viewer')).id).toBe(id);
+  await expect(service.restart(id, 'viewer')).rejects.toMatchObject({ statusCode: 403 });
+  await service.answer(id, 'viewer', { offer: 'replacement' });
+  rejectOld(new Error('Old native transport has closed'));
+  await oldHeartbeat;
+  expect(issueTurnServers).toHaveBeenCalledTimes(2);
+  const paths = vi.mocked(runtimeRequest).mock.calls.filter(([method]) => method === 'POST').map(([, route]) => route);
+  expect(new Set(paths).size).toBe(2);
+  expect(permissions.mock.calls).toEqual([
+    ['https://web.whatsapp.com', ['microphone']], ['https://web.whatsapp.com', ['microphone']]
+  ]);
+  await service.close(id, 'viewer');
+  expect(permissions).toHaveBeenLastCalledWith('https://web.whatsapp.com', []);
+});
+it('expires capture when a replacement offer never arrives', async () => {
+  vi.useFakeTimers();
+  const { service, permissions } = fixture();
+  const { id } = await service.create({ viewerId: 'viewer', kind: 'camera' });
+  await service.answer(id, 'viewer', { offer: 'initial' });
+  await service.restart(id, 'viewer');
+  await vi.advanceTimersByTimeAsync(30000);
+  await service.renew(id, 'viewer');
+  await vi.advanceTimersByTimeAsync(15001);
+  expect(permissions).toHaveBeenLastCalledWith('https://web.whatsapp.com', []);
+  await expect(service.answer(id, 'viewer', { offer: 'late' })).rejects.toMatchObject({ statusCode: 403 });
+});
+it('revokes capture on handoff while fresh credentials are being fetched', async () => {
+  const { service, permissions } = fixture();
+  const { id } = await service.create({ viewerId: 'viewer', kind: 'camera' });
+  await service.answer(id, 'viewer', { offer: 'initial' });
+  let finish!: (value: []) => void;
+  vi.mocked(issueTurnServers).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const restart = service.restart(id, 'viewer');
+  await service.revoke('viewer');
+  finish([]);
+  await expect(restart).rejects.toMatchObject({ statusCode: 403 });
+  expect(permissions).toHaveBeenLastCalledWith('https://web.whatsapp.com', []);
+  expect(vi.mocked(runtimeRequest).mock.calls.filter(([method]) => method === 'POST')).toHaveLength(1);
+});
 it('expires independent device grants and refuses forced relay without a relay credential', async () => {
   vi.useFakeTimers();
   const { service, permissions } = fixture();

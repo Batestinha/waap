@@ -344,6 +344,9 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   server.post(mediaRoute, (req, reply) => {
     requireViewer(req, req.body); reply.header('cache-control', 'no-store'); return whatsappWeb.media.create(req.body);
   });
+  server.post(mediaRoute + '/:id/restart', (req, reply) => {
+    reply.header('cache-control', 'no-store'); return whatsappWeb.media.restart(peerId(req), requireViewer(req, req.body));
+  });
   server.post(mediaRoute + '/:id/answer', (req, reply) => {
     reply.header('cache-control', 'no-store'); return whatsappWeb.media.answer(peerId(req), requireViewer(req, req.body), req.body);
   });

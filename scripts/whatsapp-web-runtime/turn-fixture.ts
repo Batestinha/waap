@@ -56,16 +56,16 @@ export async function observeMediaPeers(page: Page, forceRelay: boolean) {
       const response = await nativeFetch(input, { ...init, body: JSON.stringify({ ...request, relayOnly: true }) });
       if (!response.ok) return response;
       const answer = await response.json();
-      return Response.json({ ...answer, renewIceAfterMs: request.kind === 'sound' && window.wabpFixturePeers.length === 0 ? 22000 : answer.renewIceAfterMs });
+      return Response.json({ ...answer, renewIceAfterMs: 22000 });
     };
   }, forceRelay);
 }
 
-export async function verifyRelayRenewal(page: Page) {
-  await page.waitForFunction(async () => {
+export async function verifyRelayRenewal(page: Page, initialPeer: number) {
+  await page.waitForFunction(async first => {
     const peers = window.wabpFixturePeers;
-    if (peers.length < 2 || peers[0]?.connectionState !== 'closed') return false;
-    const current = peers.at(-1);
+    if (peers[first]?.connectionState !== 'closed') return false;
+    const current = peers[first + 1];
     if (!current || current.connectionState !== 'connected' || current.getConfiguration().iceTransportPolicy !== 'relay') return false;
     const servers = current.getConfiguration().iceServers;
     if (!servers?.length || servers.some(server => [server.urls].flat().some(url => !url.startsWith('turns:')))) return false;
@@ -78,5 +78,5 @@ export async function verifyRelayRenewal(page: Page) {
       if (local?.candidateType === 'relay' && local.relayProtocol === 'tls' && remote?.candidateType === 'relay') return true;
     }
     return false;
-  }, { timeout: 65000, polling: 250 });
+  }, { timeout: 65000, polling: 250 }, initialPeer);
 }
