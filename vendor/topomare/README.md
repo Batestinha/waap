@@ -23,11 +23,11 @@ provenance entry, dependency path, and contract tests.
 
 ## Shared archive browser
 
-Current: `topomare-archive-ui-0.1.18.ef93a5b77453.tgz`, built from Platform
-`cf106e9f85c6354a60e93d0e176b575519370927` (an open chat redraws a changed
-or removed reaction, an edit, and a poll vote).
+Current: `topomare-archive-ui-0.1.18.c5c2ff42e175.tgz`, built from Platform
+`9046de540e92fb0895de7ea157305533fb7d3b05` (the operator menu loads actions
+for every message type and the archive offers sticker delivery).
 
-SHA-256: `ef93a5b774533216936258b52d0f3ab6072a889b6a9618c02531a777c4fba321`.
+SHA-256: `c5c2ff42e1758f899d57faf6f647de3c4348b1707d36e811c5aeabc638b00d56`.
 The shared reader supplies message previews, cached conversation photos, and
 persisted pointer/keyboard resizing as well as community and retired nesting.
 

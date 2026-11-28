@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { archiveCopy } from '@topomare/archive-ui/copy';
 import { whatsAppFormattingCss, whatsAppTextHtml } from '@topomare/archive-ui/whatsapp-format';
 import type { ChatArchiveExportFormat, ChatArchiveExportOverflowStrategy, ChatArchiveExportCompleteness, ChatArchiveExportMessageRange, ChatArchiveExportCoverage, ChatArchiveExportDocument, ChatArchiveExportDocumentPart, ChatArchiveExportDocumentSet, ChatArchiveExportSummary, ChatArchiveExportTooLargeDetails } from '../../../packages/plugin-sdk/src/chat-archive';
@@ -29,6 +30,7 @@ import {
   retainedWebpStickerPack
 } from './archivedStickerSend';
 import {
+  ARCHIVE_AVATAR_DATA_URL,
   CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT,
   chatArchiveHtmlContentSecurityPolicy
 } from './chatArchiveHtmlEnhancement';
@@ -1537,7 +1539,6 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .avatar { width: 28px; height: 28px; flex: 0 0 28px; border-radius: 50%; object-fit: cover; background: #294737; }
     .avatar-image { background-position: center; background-repeat: no-repeat; background-size: cover; }
     .avatar-fallback { display: grid; place-items: center; color: #c5d9d0; font-size: 12px; font-weight: 700; }
-    ${renderAvatarAssetCss(avatarAssets)}
     .message-menu-button { display:none; position:absolute; top:2px; right:2px; width:24px; height:24px; padding:0; border:0; border-radius:5px; color:var(--muted); background:var(--incoming); font:20px system-ui; cursor:pointer; opacity:0; }
     .archive-hosted-controls .message-menu-button { display:block; }
     .message:hover .message-menu-button,.message-menu-button:focus-visible { opacity:1; }
@@ -1690,6 +1691,7 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
       html:not(.archive-enhanced) main #archive-view-media:target ~ #media-panel, html:not(.archive-enhanced) main #archive-view-media-newest:target ~ #media-panel, html:not(.archive-enhanced) main #archive-view-media-oldest:target ~ #media-panel { display: block !important; }
     }
   </style>
+  <style id="archive-avatar-assets">${renderAvatarAssetCss(avatarAssets)}</style>
 </head>
 <body>
   <main>
@@ -2528,17 +2530,14 @@ function collectAvatarAssets(messages: ChatArchiveTranscriptMessage[]): Map<stri
   const assets = new Map<string, string>();
   let embeddedCharacters = 0;
   for (const url of urls) {
-    if (!isSafeAvatarDataUrl(url) || embeddedCharacters + url.length > MAX_EMBEDDED_AVATAR_DATA_URL_CHARS) {
+    if (!ARCHIVE_AVATAR_DATA_URL.test(url) || embeddedCharacters + url.length > MAX_EMBEDDED_AVATAR_DATA_URL_CHARS) {
       continue;
     }
     embeddedCharacters += url.length;
-    assets.set(url, `archive-avatar-${assets.size}`);
+    const digest = createHash('sha256').update(url).digest('hex');
+    assets.set(url, `archive-avatar-${digest}`);
   }
   return assets;
-}
-
-function isSafeAvatarDataUrl(value: string): boolean {
-  return /^data:image\/(?:avif|bmp|gif|jpeg|png|webp);base64,[a-z0-9+/]*={0,2}$/i.test(value);
 }
 
 function renderAvatarAssetCss(assets: Map<string, string>): string {
