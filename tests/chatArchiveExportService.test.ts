@@ -19,6 +19,52 @@ import {
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../src/platform/transport/transportFileLoader';
 
 describe('ChatArchiveExportService', () => {
+  it('keeps the correct avatars when a live page has a different author order', async () => {
+    const service = new ChatArchiveExportService({} as never, {} as never);
+    const actors = ['Alex', 'Blair', 'Casey', 'Robin'];
+    const avatarDataUrls = new Map(actors.map((name) => [
+      name, `data:image/png;base64,${Buffer.from(name).toString('base64')}`
+    ]));
+    const identity = (name: string) => ({ identityId: name, displayName: name, wids: [], lids: [], aliases: [] });
+    const row = (id: string, author: string, second: number, reactions: ChatArchiveSearchResult['reactions'] = []) => message(id, {
+      searchDocumentId: id, waMsgId: id, timestamp: new Date(Date.UTC(2026, 10, 28, 0, 0, second)),
+      authorIdentity: identity(author), reactions
+    });
+    const render = async (messages: ChatArchiveSearchResult[]) => (await service.exportAuthorizedMessages({
+      chatId: 'group@g.us', chatTitle: 'Live avatars', format: 'html', presentation: 'embedded',
+      deferredMedia: true, messages, avatarDataUrls
+    })).buffer.toString('utf8');
+    const initial = await render([row('one', 'Alex', 1), row('two', 'Blair', 2)]);
+    const arrivals = await render([
+      row('three', 'Blair', 3, [{
+        sourceMessageId: 'reaction-three', reactorWid: 'robin@c.us', reactorIdentity: identity('Robin'),
+        emoji: '👍', removed: false, timestamp: new Date(Date.UTC(2026, 10, 28, 0, 0, 6))
+      }]),
+      row('four', 'Alex', 4), row('five', 'Casey', 5)
+    ]);
+    const expected = (name: string) => `url("${avatarDataUrls.get(name)}")`;
+    await withArchiveHtmlPage(initial, async (page) => {
+      const avatar = (id: string) => page.$eval(
+        `[data-archive-message-id="${id}"] .avatar-image`, node => getComputedStyle(node).backgroundImage
+      );
+      expect(await avatar('one')).toBe(expected('Alex'));
+      expect(await avatar('two')).toBe(expected('Blair'));
+      await page.evaluate((html) => {
+        const channel = { channel: 'topomare.archive', version: 1 };
+        window.postMessage({ ...channel, type: 'host-ready' }, '*');
+        window.postMessage({ ...channel, type: 'append-live', requestId: 1, html, previousHeadId: 'two' }, '*');
+      }, arrivals);
+      await page.waitForSelector('[data-archive-message-id="five"]');
+      expect(await avatar('three')).toBe(expected('Blair'));
+      expect(await avatar('four')).toBe(expected('Alex'));
+      expect(await avatar('five')).toBe(expected('Casey'));
+      expect(await page.$eval('[data-archive-message-kind="reaction-event"] .avatar-image',
+        node => getComputedStyle(node).backgroundImage)).toBe(expected('Robin'));
+      expect(await avatar('one')).toBe(expected('Alex'));
+      expect(await avatar('two')).toBe(expected('Blair'));
+    });
+  });
+
   it('attaches operator context only when the owner renderer explicitly supplies it',async()=>{
     const service=new ChatArchiveExportService({} as never,{} as never);const row=message('Owner context',{searchDocumentId:'doc-owner'});
     const base={chatId:'group@g.us',chatTitle:'Menu',format:'html' as const,presentation:'embedded' as const,deferredMedia:true,messages:[row]};

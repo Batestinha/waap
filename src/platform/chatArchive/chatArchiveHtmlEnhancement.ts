@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 
+export const ARCHIVE_AVATAR_DATA_URL = /^data:image\/(?:avif|bmp|gif|jpeg|png|webp);base64,[a-z0-9+/]*={0,2}$/i;
+
 /**
  * Progressive enhancement for self-contained rich HTML archives.
  *
@@ -535,6 +537,30 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     ? 'reaction-event:' + entry.dataset.archiveReactionKey
     : entry.dataset.archiveMessageKind + ':' + entry.dataset.archiveMessageId;
   const knownEntries = new Set(embedded ? entries.map(entryKey) : []);
+  const avatarSheet = embedded ? document.querySelector('style#archive-avatar-assets')?.sheet : undefined;
+  const avatarSelectors = new Set(Array.from(avatarSheet?.cssRules ?? [], rule => rule.selectorText));
+  const avatarRule = /^(\\.archive-avatar-[a-f0-9]{64}) [{] background-image: url[(]"${ARCHIVE_AVATAR_DATA_URL.source.slice(1, -1)}"[)]; [}]$/i;
+  const importAvatarRules = (parsed, mounted) => {
+    const sourceCss = parsed.querySelector('style#archive-avatar-assets')?.textContent;
+    if (!avatarSheet || !sourceCss) return;
+    const needed = new Set();
+    for (const entry of mounted) {
+      for (const avatar of entry.querySelectorAll('.avatar-image')) {
+        for (const className of avatar.classList) {
+          const selector = '.' + className;
+          if (className.startsWith('archive-avatar-') && !avatarSelectors.has(selector)) needed.add(selector);
+        }
+      }
+    }
+    if (!needed.size) return;
+    // Add only data-image rules referenced by rows that are actually mounted.
+    for (const line of sourceCss.split('\\n')) {
+      const rule = avatarRule.exec(line.trim());
+      if (!rule || !needed.delete(rule[1])) continue;
+      avatarSheet.insertRule(rule[0], avatarSheet.cssRules.length);
+      avatarSelectors.add(rule[1]);
+    }
+  };
   const appendLive = message => {
     const reply = (count, error) => window.parent.postMessage({ channel:'topomare.archive', version:1,
       type:'live-appended', requestId:message.requestId, count, unread:liveUnread, ...(error ? {error} : {}) }, '*');
@@ -644,6 +670,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
       liveUnread = true;
     }
     const refreshed = mounted.concat(added);
+    importAvatarRules(parsed, refreshed);
     enhanceEntries(refreshed);
     for (const entry of refreshed) watchImages(entry);
     // Keep the same visible message at the same pixel. A refreshed bubble
