@@ -1,4 +1,4 @@
-import { conversationCapabilities, type ConversationCapabilities as Capability } from "./conversationCapabilities";
+import { loadComposerCapabilities, type ConversationCapabilities as Capability } from "./conversationCapabilities";
 import { FavoriteStickerPicker } from "./FavoriteStickerPicker";
 import type { ReplySelection } from "./useMessageMenu";
 import { sessionDrafts } from '../../app/sessionDrafts';
@@ -58,6 +58,8 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
   const [busy,setBusy] = useState(false);
   const [failure,setFailure] = useState('');
   const [capability,setCapability] = useState<Capability|null>(null);
+  const [capabilityError,setCapabilityError] = useState('');
+  const retryCapabilities = useRef<() => void>(() => {});
   const [delivery,setDelivery] = useState<Delivery[]>([]);
   const [recording,setRecording] = useState(false);
   const recorder = useRef<MediaRecorder|null>(null);
@@ -76,7 +78,15 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     if(saved){setEventStarts(saved.eventStarts??'');setEventEnds(saved.eventEnds??'');setEventDescription(saved.eventDescription??'');setReplyContext(saved.replyContext ?? null);setKind(saved.kind);setReplyTo(saved.replyTo);setText(saved.text);setMentions(saved.mentions);setMentionAll(saved.mentionAll);setMultipleAnswers(saved.multipleAnswers);setPackAttachments(saved.packAttachments);setOptions(saved.options);setLatitude(saved.latitude);setLongitude(saved.longitude);setVoice(saved.voice);setViewOnce(saved.viewOnce);setGif(saved.gif);setAttachment(saved.attachment);}
     const controller = new AbortController();
     let timer:number|undefined;
-    void conversationCapabilities(props.runtimeBindingId,props.chatId).then(value => {if(controller.signal.aborted)return;setCapability(value);if(value.refreshIntervalMs > 0)timer=window.setInterval(() => {if(document.visibilityState === 'visible')void load();},value.refreshIntervalMs);}).catch(error => {if(!controller.signal.aborted)setFailure(errorMessage(error));});
+    setCapabilityError('');
+    retryCapabilities.current = loadComposerCapabilities(props.runtimeBindingId, props.chatId, controller.signal, value => {
+      setCapability(value);
+      setCapabilityError('');
+      window.clearInterval(timer);
+      if (value.refreshIntervalMs > 0) timer = window.setInterval(() => {
+        if (document.visibilityState === 'visible') void load();
+      }, value.refreshIntervalMs);
+    }, error => setCapabilityError(errorMessage(error)));
     void api<{items:unknown[]}>(withQueryParams('/api/v1/chat/archive/messages',{runtimeBindingId:props.runtimeBindingId,chatId:props.chatId,pageSize:100}),{signal:controller.signal}).then(data => setMessageOptions(asArray(data.items).map(asRecord).map(row => ({value:stringValue(row.waMsgId),label:`${whatsAppPlainText(stringValue(row.bodyPreview,stringValue(row.messageType,'Message')))} · ${stringValue(row.timestamp)}`})))).catch(() => {});
     const load = () => api<Delivery[]>(withQueryParams('/api/v1/whatsapp/delivery',{runtimeBindingId:props.runtimeBindingId,chatId:props.chatId}),{signal:controller.signal}).then(rows => {if(!controller.signal.aborted)setDelivery(rows);}).catch(() => {});
     void load();
@@ -136,6 +146,9 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       if(activeKey.current === startedKey){updateText('');setKind('text');setEventStarts('');setEventEnds('');setEventDescription('');setReplyTo(undefined);setReplyContext(null);setAttachment(null);setPackAttachments([]);setMentions([]);setMentionAll(false);setVoice(false);setViewOnce(false);setGif(false);setOptions([]);request.current=null;props.onQueued?.();message.success('Message queued. Delivery status appears below.');}
     } catch(error) {if(activeKey.current === startedKey)setFailure(errorMessage(error));} finally {setBusy(false);}
   };
+  const capabilityAlert = capabilityError && <Alert showIcon type="warning"
+    message={`Could not load sending options. ${capabilityError}`}
+    action={<Button size="small" onClick={() => retryCapabilities.current()}>Retry</Button>} />;
   const fileKind=['media','document','sticker','sticker-pack'].includes(kind);
   const chooseAttachment=(type:string)=>{
     const next=type==='camera'||type==='audio'?'media':type;setKind(next);setAttachment(null);setPackAttachments([]);setCamera(type==='camera');
@@ -148,6 +161,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     finally{setBusy(false);}
   };
   if(props.compact)return <Card className="message-composer compact-composer whatsapp-composer">
+    {capabilityAlert}
     {failure&&<Alert showIcon type="error" message={failure}/>}
     {capability&&!capability.canSend&&<Alert showIcon type="warning" message="This account cannot send to this conversation."/>}
     {replyTo&&<div className="composer-reply"><div><strong>{replyContext?.author??'Reply'}</strong><span>{replyContext?.text!==undefined?<WhatsAppText inline links={false} text={replyContext.text}/>:messageOptions.find(item=>item.value===replyTo)?.label??'Selected message'}</span></div><Button type="text" aria-label="Cancel reply" icon={<X size={16}/>} onClick={()=>{setReplyTo(undefined);setReplyContext(null);}}/></div>}
@@ -171,6 +185,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
   return <Card className={`message-composer${props.compact ? " compact-composer" : ""}`} title={props.compact ? undefined : `Message ${props.label ?? props.chatId}`}>
     <Space direction="vertical" className="full-width" size="middle">
       {!props.compact ? <Typography.Text type="secondary">Send as the selected WhatsApp account.</Typography.Text> : null}
+      {capabilityAlert}
       {failure ? <Alert showIcon type="error" message={failure} /> : null}
       {capability && !capability.canSend ? <Alert showIcon type="warning" message="This account cannot send to this conversation." /> : null}
       {formattable ? formatBar : null}
