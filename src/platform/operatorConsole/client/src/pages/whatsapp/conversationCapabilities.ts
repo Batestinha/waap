@@ -1,4 +1,4 @@
-import { api, withQueryParams } from '../../api/client';
+import { ApiError, api, withQueryParams } from '../../api/client';
 
 export interface ConversationCapabilities {
   mentionOptions: Array<{ value: string; label: string }>;
@@ -40,4 +40,38 @@ export function conversationCapabilities(runtimeBindingId: string, chatId: strin
     .then(value => { current.value = value; current.at = Date.now(); return value; })
     .finally(() => { delete current.pending; });
   return current.pending;
+}
+
+/** Recover the composer's read-only capability check independently of the operator's draft. */
+export function loadComposerCapabilities(runtimeBindingId: string, chatId: string, signal: AbortSignal,
+  loaded: (value: ConversationCapabilities) => void, failed: (error: unknown) => void): () => void {
+  const delays = [1000, 2000, 4000, 8000, 16000];
+  let retries = 0;
+  let pending = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const cancel = () => clearTimeout(timer);
+  signal.addEventListener('abort', cancel, { once: true });
+
+  async function load(refresh: boolean) {
+    if (pending || signal.aborted) return;
+    cancel();
+    pending = true;
+    try {
+      const value = await conversationCapabilities(runtimeBindingId, chatId, refresh);
+      if (!signal.aborted) loaded(value);
+    } catch (error) {
+      if (signal.aborted) return;
+      failed(error);
+      const transient = error instanceof TypeError || (error instanceof ApiError && [502, 503, 504].includes(error.status));
+      const delay = delays[retries];
+      if (transient && delay !== undefined) {
+        retries++;
+        timer = setTimeout(() => void load(true), delay);
+      }
+    } finally {
+      pending = false;
+    }
+  }
+  void load(false);
+  return () => { retries = 0; void load(true); };
 }
