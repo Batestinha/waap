@@ -14,7 +14,7 @@ import time
 import urllib.request
 
 import coordinated
-from monitor_health import await_baseline, await_monitor, qualify_monitor, CandidateCompatibilityError
+from monitor_health import await_baseline, await_monitor, verified_monitor, CandidateCompatibilityError
 
 ETC = Path("/etc/topomare/wabp")
 RUNTIME_ENV = ETC / "runtime.env"
@@ -313,6 +313,9 @@ def apply(request, preflight, prepare_only=False):
             check_media_qualification(request, old_coordinated)
         canary = repair or request.get("compatibilityCanary") or inventory
         before = await_baseline(base["console"]) if canary and not preflight else None
+        if public_media and before:
+            check(verified_monitor(before, before, require_languages=True)["fixtureAccounts"] == 2,
+                  "both qualified fixture accounts must still be selected")
         records = binding_records()
         manifest_tool("verify", "--manifest", MANIFEST, "--manifest-sha256", old_digest)
         verify_live(base, records, "oldReceipt", None, not legacy, runtime_manifest_sha(SOURCE))
@@ -366,7 +369,12 @@ def apply(request, preflight, prepare_only=False):
                 runtime("recycle", man, sha, coordinated_sha, r, source=source)
 
     if "compatibilityBefore" in state and state["status"] == "prepared":
-        state["compatibilityBefore"] = await_baseline(state["baseImages"]["console"])
+        latest = await_baseline(state["baseImages"]["console"])
+        if public_media:
+            # The image is unchanged. A new upstream Web build can still fail
+            # between fixture qualification, preparation and the public switch.
+            verified_monitor(state["compatibilityBefore"], latest, require_languages=True)
+        state["compatibilityBefore"] = latest
         state["compatibilityStarted"] = int(time.time() * 1000)
     check(active_projects() == {r["project"] for r in records if r["running"]}, "active accounts changed during qualification")
     for r in records:
@@ -404,10 +412,8 @@ def apply(request, preflight, prepare_only=False):
             # The monitor schedules a full suite on image changes. A configuration
             # promotion preserves that exact digest and its two-fixture report.
             current = await_baseline(new["console"])
-            qualify_monitor(state["compatibilityBefore"], current, require_languages=bool(inventory))
             state["compatibilityVerified"] = {
-                "checkedAt": current["at"], "webBuild": current["build"],
-                "fixtureAccounts": sum(1 for account in current["accounts"] if account["fixture"]),
+                **verified_monitor(state["compatibilityBefore"], current, require_languages=True),
                 "qualifiedFixtureRelease": request["qualifiedFixtureRelease"],
             }
         elif "compatibilityBefore" in state:

@@ -74,18 +74,22 @@ def qualify_monitor(before, after, require_languages=False):
             check(account["probes"] and "probeSession" not in issues, "probe repair could not be verified")
 
 
+def verified_monitor(before, report, require_languages=False):
+    try:
+        qualify_monitor(before, report, require_languages)
+    except RuntimeError as error:
+        raise CandidateCompatibilityError(str(error), report) from error
+    return {"checkedAt": report["at"], "webBuild": report["build"],
+            "fixtureAccounts": sum(bool(a["fixture"]) for a in report["accounts"])}
+
+
 def await_monitor(before, image, started, require_languages=False):
     deadline = time.monotonic() + 65 * 60
     while time.monotonic() < deadline:
         report = compatibility_snapshot()
         if (report.get("image") == image and not report.get("busy") and report.get("at", 0) >= started and
                 (report.get("offlineAt") or 0) >= started):
-            try:
-                qualify_monitor(before, report, require_languages)
-            except RuntimeError as error:
-                raise CandidateCompatibilityError(str(error), report) from error
-            return {"checkedAt": report["at"], "webBuild": report["build"],
-                    "fixtureAccounts": sum(bool(a["fixture"]) for a in report["accounts"])}
+            return verified_monitor(before, report, require_languages)
         time.sleep(20)
     raise RuntimeError("candidate compatibility monitor did not return a fresh report")
 
