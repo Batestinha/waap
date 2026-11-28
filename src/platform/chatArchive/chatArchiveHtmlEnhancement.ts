@@ -39,9 +39,24 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
   let hostedControls = false;
   const pendingMedia = new Set();
   const mediaUrls = new Map();
+  let playbackTarget;
+  const revealMedia = (element, url) => {
+    if (element.getAttribute('src') !== url) element.src = url;
+    element.hidden = false;
+    const button = element.parentElement.querySelector('[data-archive-load-media]');
+    if (button) button.hidden = true;
+    // The timeline and gallery share the download. Only the selected player starts.
+    if (element === playbackTarget) {
+      playbackTarget = undefined;
+      if (element.getClientRects().length) element.play().catch(() => {});
+    }
+  };
   const requestMedia = (element) => {
     const mediaId = element.dataset.archiveMediaId;
-    if (!hostedControls || !mediaId || pendingMedia.has(mediaId) || mediaUrls.has(mediaId)) return;
+    if (!hostedControls || !mediaId) return;
+    const cached = mediaUrls.get(mediaId);
+    if (cached) { revealMedia(element, cached); return; }
+    if (pendingMedia.has(mediaId)) return;
     pendingMedia.add(mediaId);
     window.parent.postMessage({ channel: 'topomare.archive', version: 1,
       type: 'request-media', mediaId }, '*');
@@ -125,7 +140,11 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     const button = event.target instanceof Element && event.target.closest('[data-archive-load-media]');
     if (!button) return;
     const element = button.parentElement.querySelector('[data-archive-media-id]');
-    if (element) { button.disabled = true; requestMedia(element); }
+    if (element) {
+      button.disabled = true;
+      if (element instanceof HTMLMediaElement) playbackTarget = element;
+      requestMedia(element);
+    }
   });
   window.addEventListener('unload', () => {
     observer?.disconnect();
@@ -750,11 +769,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
           'audio/aac', 'audio/flac', 'audio/mpeg', 'audio/mp4', 'audio/ogg', 'audio/wav', 'audio/webm', 'audio/x-m4a', 'audio/x-wav'].includes(message.mimeType)) {
         const url = URL.createObjectURL(new Blob([message.buffer], { type: message.mimeType }));
         mediaUrls.set(message.mediaId, url);
-        for (const element of elements) {
-          element.src = url; element.hidden = false;
-          const button = element.parentElement.querySelector('[data-archive-load-media]');
-          if (button) { button.hidden = true; element.play?.().catch(() => {}); }
-        }
+        for (const element of elements) revealMedia(element, url);
       } else {
         for (const element of elements) {
           const button = element.parentElement.querySelector('[data-archive-load-media]');
@@ -762,6 +777,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
           element.setAttribute('aria-label', root.dataset.archivePreviewUnavailable || '');
         }
       }
+      if (playbackTarget?.dataset.archiveMediaId === message.mediaId) playbackTarget = undefined;
       return;
     }
     if (!hostedControls || message.type !== 'set-section'
