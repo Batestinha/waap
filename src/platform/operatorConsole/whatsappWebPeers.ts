@@ -55,12 +55,20 @@ export class WhatsAppWebPeers {
       if (peer.decoded) { peer.decoded = false; this.restoreJpeg(viewerId); }
       // Chromium ends existing capture tracks permanently if their permission is
       // withdrawn. Keep this controller's lease while replacing its native transport.
-      await runtimeRequest('DELETE', this.route(peer));
-      this.check(id, viewerId);
+      const previous = this.route(peer);
       peer.nativeId = randomUUID();
+      if (peer.kind === 'camera') await runtimeRequest('PUT', previous, { replacementId: peer.nativeId });
+      else await runtimeRequest('DELETE', previous);
+      this.check(id, viewerId);
       peer.state = 'offered';
       return configuration;
-    } catch (error) { await this.remove(peer); throw error; }
+    } catch (error) {
+      await this.remove(peer);
+      // A handoff can close the replacement before the old camera transport
+      // finishes transferring the device. Release any late reservation as well.
+      if (peer.kind === 'camera') await runtimeRequest('DELETE', this.route(peer)).catch(() => undefined);
+      throw error;
+    }
   }
 
   async answer(id: string, viewerId: string, raw: unknown) {
@@ -160,7 +168,7 @@ export class WhatsAppWebPeers {
     clearTimeout(p.timer);
     if (p.decoded) this.restoreJpeg(p.viewerId);
     await Promise.allSettled([this.syncPermissions(p.context.browser),
-      ...(p.state !== 'offered' ? [runtimeRequest('DELETE', this.route(p))] : [])]);
+      ...(p.negotiated || p.state !== 'offered' ? [runtimeRequest('DELETE', this.route(p))] : [])]);
   }
   private syncPermissions(browser: Browser) {
     const run = (this.permissions.get(browser) ?? Promise.resolve()).catch(() => undefined).then(async () => {

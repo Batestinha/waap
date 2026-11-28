@@ -69,7 +69,7 @@ def input_sink(kind):
         return "queue ! rtpopusdepay ! opusdec ! audioconvert ! audioresample ! pulsesink device=injection sync=false"
     decoder = "queue max-size-buffers=3 leaky=downstream ! rtpvp8depay ! vp8dec ! videoconvert ! videoscale"
     if kind == "camera":
-        return decoder + " ! videorate ! video/x-raw,format=YUY2,width=640,height=480,framerate=30/1 ! v4l2sink device=/dev/video71 sync=false"
+        return decoder + " ! videorate ! video/x-raw,format=YUY2,width=640,height=480,framerate=30/1 ! fdsink fd=3 sync=false"
     return decoder + " ! ximagesink name=share sync=false"
 
 
