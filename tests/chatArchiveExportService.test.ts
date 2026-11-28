@@ -1086,6 +1086,54 @@ describe('ChatArchiveExportService', () => {
     expect(html).toContain('newest');
   });
 
+  it.each(['messages', 'media'] as const)('starts only the voice note player selected in %s', async view => {
+    const service = new ChatArchiveExportService({} as never, {} as never);
+    const media = retainedMedia('voice-note', 'voice.ogg', 'audio/ogg', 4);
+    const html = (await service.exportAuthorizedMessages({
+      chatId: 'chat', chatTitle: 'Voice notes', format: 'html', presentation: 'embedded',
+      deferredMedia: true, mediaBrowser: view === 'media', messages: [message('Voice note', { hasMedia: true, media: [media] })]
+    })).buffer.toString();
+    await withArchiveHtmlPage(html, async page => {
+      const actions = await page.evaluate(async panel => {
+        const channel = { channel: 'topomare.archive', version: 1 };
+        const players = [...document.querySelectorAll<HTMLAudioElement>('audio[data-archive-media-id="voice-note"]')];
+        const button = document.querySelector<HTMLButtonElement>(`#${panel}-panel [data-archive-load-media="voice-note"]`)!;
+        const starts: string[] = [];
+        for (const player of players) {
+          player.play = async () => {
+            starts.push(player.closest('#messages-panel') ? 'messages' : 'media');
+          };
+        }
+        await new Promise<void>(resolve => {
+          const loaded = new MutationObserver(() => {
+            if (players.every(player => player.src)) {
+              loaded.disconnect();
+              resolve();
+            }
+          });
+          for (const player of players) loaded.observe(player, { attributeFilter: ['src'] });
+          let clicked = false;
+          const onRequest = (event: MessageEvent) => {
+            if (event.data?.type === 'state' && event.data.view === panel && !clicked) {
+              clicked = true;
+              button.click();
+            }
+            if (event.data?.type !== 'request-media' || event.data.mediaId !== 'voice-note') return;
+            window.removeEventListener('message', onRequest);
+            window.postMessage({ ...channel, type: 'media-ready', mediaId: 'voice-note',
+              mimeType: 'audio/ogg', buffer: new ArrayBuffer(4) }, '*');
+          };
+          window.addEventListener('message', onRequest);
+          window.postMessage({ ...channel, type: 'host-ready' }, '*');
+          window.postMessage({ ...channel, type: 'set-section', view: panel }, '*');
+        });
+        return { ready: players.map(player => Boolean(player.src) && !player.hidden), starts };
+      }, view);
+      expect(actions.ready).toEqual([true, true]);
+      expect(actions.starts).toEqual([view]);
+    });
+  });
+
   it('renders deferred images and user-loaded clips without reading media bytes', async () => {
     const getMediaDownload = vi.fn(() => { throw new Error('browser pages must not embed files'); });
     const service = new ChatArchiveExportService({ getMediaDownload } as never, {} as never);
