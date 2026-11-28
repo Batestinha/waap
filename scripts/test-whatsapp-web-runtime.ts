@@ -26,7 +26,9 @@ const documentBody = `<!doctype html><style>html,body {margin:0} textarea {width
 <script>localStorage.visits=String(Number(localStorage.visits||0)+1)</script>`;
 const args = ['--no-sandbox', '--disable-dev-shm-usage', '--disable-background-networking'];
 async function journey(native: boolean) {
-  const root = await mkdtemp(path.join(tmpdir(), 'wabp-runtime-test-'));
+  // Production keeps browser profiles on a volume and runs the operator on a
+  // separate device. Keep those fixtures out of the native runtime's tmpfs.
+  const root = await mkdtemp(path.join(process.env.WABP_WEB_QA_WORKDIR || tmpdir(), 'wabp-runtime-test-'));
   const staticDir = path.join(root, 'dist/operator-console-client');
   const session = randomBytes(32).toString('base64url');
   const csrf = randomBytes(32).toString('base64url');
@@ -108,7 +110,7 @@ async function journey(native: boolean) {
     for (let frame = 0; frame < 30; frame++) pattern.push(Buffer.from('FRAME\n'),
       Buffer.alloc(64 * 48, frame < 15 ? 65 : 200), Buffer.alloc(64 * 48 / 2, 128));
     await writeFile(video, Buffer.concat(pattern));
-    client = await puppeteer.launch({ args: [...args, '--autoplay-policy=no-user-gesture-required',
+    client = await puppeteer.launch({ env: { ...process.env, TMPDIR: root }, args: [...args, '--autoplay-policy=no-user-gesture-required',
       '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--allow-loopback-in-peer-connection',
       '--use-file-for-fake-audio-capture=' + wave, '--use-file-for-fake-video-capture=' + video], headless: true, userDataDir: path.join(root, 'operator') });
     await client.setCookie(...[[TOPOMARE_SESSION_COOKIE, session], [TOPOMARE_CSRF_COOKIE, csrf]].map(([name, value]) => ({

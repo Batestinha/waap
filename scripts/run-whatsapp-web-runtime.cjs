@@ -9,5 +9,6 @@ const env = {
   NODE_OPTIONS: '--max-old-space-size=800'
 };
 if (process.env.WABP_WEB_QA_TURN_CONFIG) env.WABP_WEB_QA_TURN_CONFIG = process.env.WABP_WEB_QA_TURN_CONFIG;
+if (process.env.WABP_WEB_QA_WORKDIR) env.WABP_WEB_QA_WORKDIR = process.env.WABP_WEB_QA_WORKDIR;
 const result = spawnSync(process.execPath, ['--import', 'tsx', 'scripts/test-whatsapp-web-runtime.ts', ...process.argv.slice(2)], { stdio: 'inherit', env });
 process.exitCode = result.status ?? 1;

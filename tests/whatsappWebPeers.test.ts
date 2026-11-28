@@ -79,10 +79,15 @@ it('expires capture when a replacement offer never arrives', async () => {
   const { id } = await service.create({ viewerId: 'viewer', kind: 'camera' });
   await service.answer(id, 'viewer', { offer: 'initial' });
   await service.restart(id, 'viewer');
+  const rotation = vi.mocked(runtimeRequest).mock.calls.find(([method]) => method === 'PUT');
+  expect(rotation?.[1]).toMatch(new RegExp('/' + id + '$'));
+  const replacement = (rotation?.[2] as { replacementId: string }).replacementId;
+  expect(replacement).not.toBe(id);
   await vi.advanceTimersByTimeAsync(30000);
   await service.renew(id, 'viewer');
   await vi.advanceTimersByTimeAsync(15001);
   expect(permissions).toHaveBeenLastCalledWith('https://web.whatsapp.com', []);
+  expect(runtimeRequest).toHaveBeenLastCalledWith('DELETE', '/browsers/fixture/peers/' + replacement);
   await expect(service.answer(id, 'viewer', { offer: 'late' })).rejects.toMatchObject({ statusCode: 403 });
 });
 it('revokes capture on handoff while fresh credentials are being fetched', async () => {

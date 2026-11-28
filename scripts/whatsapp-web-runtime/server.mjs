@@ -22,6 +22,7 @@ const browsers = new Map();
 const profiles = new Set();
 const maxBody = 128 * 1024;
 const camera = '/dev/video71';
+const blackFrame = Buffer.alloc(640 * 480 * 2, Buffer.from([16, 128, 16, 128]));
 let interactive = false;
 
 function start(command, args, options) {
@@ -92,6 +93,7 @@ async function closeBrowser(instance) {
     for (const listener of instance.listeners) listener.end();
     instance.channel?.close();
     await Promise.allSettled([...instance.peers.keys()].map(id => closePeer(instance, id)));
+    if (instance.cameraOutput) await releaseCamera(instance, instance.cameraOutput.owner).catch(() => {});
     await stop(instance.chromium);
     await Promise.all([stop(instance.display), stop(instance.pulse), stop(instance.notifications), stop(instance.bus)]);
     if (instance.files) await rm(instance.files, { recursive: true, force: true });
@@ -160,20 +162,86 @@ async function launch(input) {
   } catch (error) { await closeBrowser(instance); throw error; }
 }
 
-async function closePeer(browser, id) {
+function connectCamera(browser, peer, frames) {
+  let output = browser.cameraOutput;
+  if (output && (output.owner !== peer.id || output.closing)) throw new Error('Camera in use');
+  if (!output) {
+    const child = start('gst-launch-1.0', ['-q', 'fdsrc', 'fd=0', 'blocksize=' + blackFrame.length, '!', 'rawvideoparse', 'format=yuy2',
+      'width=640', 'height=480', 'framerate=30/1', '!', 'videoconvert', '!',
+      'video/x-raw,format=YUY2,width=640,height=480,framerate=30/1', '!', 'v4l2sink', 'device=' + camera, 'sync=false'],
+    { env: browser.env, stdio: ['pipe', 'ignore', 'ignore'] });
+    output = browser.cameraOutput = { child, owner: peer.id };
+    child.stdin.on('error', () => {});
+    child.stdin.write(blackFrame);
+    void child.done.then(() => {
+      if (browser.cameraOutput === output && !output.closing) void closePeer(browser, output.owner).catch(() => {});
+    });
+  }
+  clearTimeout(output.expiry);
+  const sink = output.child.stdin;
+  function resume() {
+    if (!peer.lifetime.signal.aborted) { frames.on('readable', pump); pump(); }
+  }
+  function pump() {
+    let frame;
+    // A terminated decoder can leave a partial final frame. Each new decoder
+    // starts at a frame boundary and only complete YUY2 frames reach V4L2.
+    while ((frame = frames.read(blackFrame.length)) !== null) {
+      if (frame.length === blackFrame.length && !sink.write(frame)) {
+        frames.off('readable', pump);
+        sink.once('drain', resume);
+        break;
+      }
+    }
+  }
+  frames.on('error', () => {});
+  frames.on('readable', pump);
+  peer.lifetime.signal.addEventListener('abort', () => {
+    frames.off('readable', pump);
+    sink.off('drain', resume);
+    frames.destroy();
+  }, { once: true });
+}
+
+async function releaseCamera(browser, id, replacementId) {
+  const output = browser.cameraOutput;
+  if (!output || output.owner !== id) return;
+  if (output.closing) return output.closing;
+  clearTimeout(output.expiry);
+  const sink = output.child.stdin;
+  if (replacementId && !browser.closing) {
+    output.owner = replacementId;
+    output.expiry = setTimeout(() => { void releaseCamera(browser, replacementId).catch(() => {}); }, 45000);
+    sink.write(blackFrame);
+    return;
+  }
+  output.closing = (async () => {
+    let flushed;
+    try {
+      // EOF lets GStreamer flush the black frame before releasing the device.
+      sink.end(blackFrame);
+      flushed = await Promise.race([output.child.done, delay(2000, undefined, { ref: false })]);
+    } finally {
+      await stop(output.child);
+      try {
+        if (!flushed) await execute('gst-launch-1.0', ['-q', 'videotestsrc', 'num-buffers=2', 'pattern=black', '!',
+          'video/x-raw,format=YUY2,width=640,height=480,framerate=30/1', '!', 'v4l2sink', 'device=' + camera],
+        { env: browser.env, timeout: 3000 });
+      } finally { if (browser.cameraOutput === output) delete browser.cameraOutput; }
+    }
+  })();
+  return output.closing;
+}
+
+async function closePeer(browser, id, replacementId) {
   const peer = browser.peers.get(id);
-  if (!peer) return;
+  if (!peer) return releaseCamera(browser, id);
   if (peer.closing) return peer.closing;
   clearTimeout(peer.timeout);
   peer.closing = (async () => {
     peer.lifetime.abort();
     await stop(peer.child);
-    if (peer.kind === 'camera' && peer.child) {
-      // Write opaque black after the decoder stops. A loopback retains its last frame.
-      await execute('gst-launch-1.0', ['-q', 'videotestsrc', 'num-buffers=2', 'pattern=black', '!',
-        'video/x-raw,format=YUY2,width=640,height=480,framerate=30/1', '!', 'v4l2sink', 'device=' + camera],
-        { env: browser.env, timeout: 3000 });
-    }
+    if (peer.kind === 'camera') await releaseCamera(browser, id, replacementId);
   })().finally(() => browser.peers.delete(id));
   return peer.closing;
 }
@@ -195,8 +263,9 @@ async function answer(browser, id, input) {
     const signal = peer.lifetime.signal;
     const iceServers = await nativeTurnServers(input.iceServers, signal);
     signal.throwIfAborted();
-    const child = start('/usr/bin/python3', [new URL('peer.py', import.meta.url).pathname], { env: { ...browser.env, GST_DEBUG: '0', WABP_WEB_QA_TRACE: process.env.WABP_WEB_QA_TRACE || '' }, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = start('/usr/bin/python3', [new URL('peer.py', import.meta.url).pathname], { env: { ...browser.env, GST_DEBUG: '0', WABP_WEB_QA_TRACE: process.env.WABP_WEB_QA_TRACE || '' }, stdio: ['pipe', 'pipe', 'pipe', input.kind === 'camera' ? 'pipe' : 'ignore'] });
     peer.child = child;
+    if (input.kind === 'camera') connectCamera(browser, peer, child.stdio[3]);
     // Forward only our bounded diagnostics. Native stderr can contain session descriptions.
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', chunk => {
@@ -238,6 +307,11 @@ async function route(req) {
   if (!browser) throw new Error('Browser unavailable');
   const id = match[2];
   if (browser.closing && (req.method !== 'DELETE' || id)) throw new Error('Browser closing');
+  if (req.method === 'PUT' && id && browser.peers.get(id)?.kind === 'camera' &&
+      typeof input.replacementId === 'string' && /^[a-f0-9-]{36}$/.test(input.replacementId) && !browser.peers.has(input.replacementId)) {
+    await closePeer(browser, id, input.replacementId);
+    return {};
+  }
   if (req.method === 'DELETE') {
     if (id) await closePeer(browser, id); else await closeBrowser(browser);
     return {};
