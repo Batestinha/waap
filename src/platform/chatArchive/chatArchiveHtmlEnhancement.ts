@@ -40,6 +40,13 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
   const pendingMedia = new Set();
   const mediaUrls = new Map();
   let playbackTarget;
+  let playingAudio;
+  document.addEventListener('play', event => {
+    const player = event.target;
+    if (!(player instanceof HTMLAudioElement) || player === playingAudio) return;
+    playingAudio?.pause();
+    playingAudio = player;
+  }, true);
   const revealMedia = (element, url) => {
     if (element.getAttribute('src') !== url) element.src = url;
     element.hidden = false;
@@ -292,6 +299,10 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     messagesPanel.hidden = state.view !== 'messages';
     mediaPanel.hidden = state.view !== 'media';
     root.classList.toggle('archive-media-view', state.view === 'media');
+    if (playingAudio && !playingAudio.getClientRects().length) {
+      playingAudio.pause();
+      playingAudio = undefined;
+    }
     root.dataset.archiveStart = state.start;
     root.dataset.archiveView = state.view;
     root.dataset.archiveShowAll = state.showAll ? 'true' : 'false';

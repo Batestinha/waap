@@ -1127,10 +1127,25 @@ describe('ChatArchiveExportService', () => {
           window.postMessage({ ...channel, type: 'host-ready' }, '*');
           window.postMessage({ ...channel, type: 'set-section', view: panel }, '*');
         });
-        return { ready: players.map(player => Boolean(player.src) && !player.hidden), starts };
+        const playing = players.find(player => player.closest(`#${panel}-panel`))!;
+        let pauses = 0;
+        playing.pause = () => { pauses++; };
+        playing.dispatchEvent(new Event('play'));
+        const next = panel === 'messages' ? 'media' : 'messages';
+        await new Promise<void>(resolve => {
+          const onSection = (event: MessageEvent) => {
+            if (event.data?.type !== 'state' || event.data.view !== next) return;
+            window.removeEventListener('message', onSection);
+            resolve();
+          };
+          window.addEventListener('message', onSection);
+          window.postMessage({ ...channel, type: 'set-section', view: next }, '*');
+        });
+        return { ready: players.map(player => Boolean(player.src) && !player.hidden), starts, pauses };
       }, view);
       expect(actions.ready).toEqual([true, true]);
       expect(actions.starts).toEqual([view]);
+      expect(actions.pauses).toBe(1);
     });
   });
 
