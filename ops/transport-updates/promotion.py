@@ -9,6 +9,7 @@ import tempfile
 import time
 
 from qualification import HERE, HOST, command, remote
+from coordinated import PUBLIC_SCOPE_JS, release_id
 
 
 def read_monitor():
@@ -38,8 +39,11 @@ def wait_for_release_lane():
 def stage(source, request):
     wait_for_release_lane()
     rev = request["revision"]
-    release = "wabp-transport-" + rev[:12]
+    release = release_id(request)
     folder = "/var/lib/topomare/release-candidate/" + release
+    fixture = request.get("qualifiedFixtureRelease", "") if request.get("kind") == "web-media-public" else ""
+    if request.get("kind") == "web-media-public" and not re.fullmatch("[a-f0-9]{64}", fixture):
+        raise ValueError("public rollout requires a qualified signed fixture release")
     with tempfile.TemporaryDirectory(prefix="wabp-transport-authority-") as tmp:
         src = Path(tmp) / "whatsapp-bot-platform"
         subprocess.run(["git", "init", "-q", str(src)], check=True)
@@ -62,6 +66,7 @@ def stage(source, request):
 set -euo pipefail
 stage=$1
 root=$2
+fixture=$3
 authority=/usr/local/libexec/topomare-host-portability/cli.mjs
 profile=/etc/topomare/host-profile.json
 install -d -m 0700 "$root"
@@ -71,10 +76,27 @@ if [[ ! -f $root/release.json ]]; then
 fi
 node "$authority" sign-release --profile "$profile" --release "$root/release.json"
 if [[ $(readlink -f /etc/topomare/enabled-release-set.json) != "/etc/topomare/release-sets/$(sha256sum "$root/release.json" | cut -d' ' -f1)/release.json" ]]; then
-    timeout 900 node "$authority" stage-release --profile "$profile" --release "$root/release.json" --sources-root "$stage" --services wabp
+    scope=(--services wabp)
+    if [[ -n $fixture ]]; then
+        # The authority's per-service staging mode requires a changed source or
+        # image. Its full signature and inventory checks also cover an identical set.
+        node --input-type=module - "$root/release.json" "$fixture" <<'JS'
+import {readFileSync} from 'node:fs';
+import {verifySignedRelease, assertActivationScope} from '/usr/local/libexec/topomare-host-portability/release-manager.mjs';
+import {validateHostProfile} from '/usr/local/libexec/topomare-host-portability/lib/contract.mjs';
+const [file,fixture] = process.argv.slice(2);
+const profile=validateHostProfile(JSON.parse(readFileSync('/etc/topomare/host-profile.json')));
+const old=await verifySignedRelease('/etc/topomare/enabled-release-set.json',profile,{allowSymlink:true});
+const fresh=await verifySignedRelease(file,profile);
+__ASSERT_PUBLIC_SCOPE__
+assertPublicMediaScope(old,fresh,assertActivationScope(old.release,fresh.release,['wabp']),fixture);
+JS
+        scope=()
+    fi
+    timeout 900 node "$authority" stage-release --profile "$profile" --release "$root/release.json" --sources-root "$stage" "${scope[@]}"
 fi
-"""
-            subprocess.run(["ssh", "-o", "BatchMode=yes", HOST, shlex.join(["sudo", "-n", "bash", "-s", "--", stage, folder])],
+""".replace("__ASSERT_PUBLIC_SCOPE__", PUBLIC_SCOPE_JS)
+            subprocess.run(["ssh", "-o", "BatchMode=yes", HOST, shlex.join(["sudo", "-n", "bash", "-s", "--", stage, folder, fixture])],
                            input=script, text=True, check=True)
         finally:
             remote("sudo -n rm -rf -- " + shlex.quote(stage))
