@@ -14,9 +14,11 @@ import time
 import urllib.request
 
 import coordinated
-from monitor_health import await_baseline, await_monitor, CandidateCompatibilityError
+from monitor_health import await_baseline, await_monitor, qualify_monitor, CandidateCompatibilityError
 
 ETC = Path("/etc/topomare/wabp")
+RUNTIME_ENV = ETC / "runtime.env"
+MEDIA_ROLLOUT = "WABP_WEB_MEDIA_ROLLOUT"
 SOURCE = Path("/opt/topomare/wabp/current").resolve()
 BINDINGS = ETC / "runtime-bindings"
 MANIFEST = ETC / "release-manifest.json"
@@ -69,13 +71,65 @@ def replace_vars(path, before, after):
     atomic_file(path, "".join(lines).encode(), path.stat())
 
 
-def manifest_tool(action, *args, source=SOURCE):
+def manifest_environment(rollout=None):
     env = dict(item.split("=", 1) for item in subprocess.check_output(
         ["bash", "-c", "set -a; . /etc/topomare/wabp/runtime.env; env -0"], text=True).split("\0") if "=" in item)
     env = {k: v for k, v in env.items() if not k.startswith("COMPOSE_") or k == "COMPOSE_INFRA_MODE"}
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    if rollout is not None:
+        check(rollout == "public", "unsupported release configuration override")
+        env[MEDIA_ROLLOUT] = rollout
+    return env
+
+
+def manifest_tool(action, *args, source=SOURCE, rollout=None):
     subprocess.run(["python3", str(source / "ops/release/image_manifest.py"), action, "--mode", "production", "--repo-root", str(source),
-                    *map(str, args)], env=env, cwd=source, check=True, timeout=240, stdout=subprocess.DEVNULL)
+                    *map(str, args)], env=manifest_environment(rollout), cwd=source, check=True, timeout=240, stdout=subprocess.DEVNULL)
+
+
+def check_media_qualification(request, old_coordinated):
+    fixture = request.get("qualifiedFixtureRelease")
+    check(isinstance(fixture, str) and re.fullmatch("[0-9a-f]{64}", fixture) and
+          old_coordinated == "sha256:" + fixture, "active release differs from the qualified fixture")
+    check(request["baseImages"] == request["images"] and env_values(RUNTIME_ENV).get(MEDIA_ROLLOUT) == "fixtures",
+          "public media promotion requires the active fixture image pair")
+    root = RECEIPTS / ("wabp-transport-" + request["revision"][:12])
+    deployed = json.loads((root / "deployment.json").read_bytes())
+    check(deployed["status"] == "active" and deployed["plan"]["hash"] == fixture and
+          deployed["compatibilityVerified"]["fixtureAccounts"] == 2, "fixture release has not completed compatibility")
+    path = root / "media-qualification.json"
+    check(path.resolve() == path and path.is_file() and path.stat().st_uid == 0 and
+          not path.stat().st_mode & 0o022, "fixture media qualification receipt is missing or writable")
+    raw = path.read_bytes()
+    check(hashlib.sha256(raw).hexdigest() == request.get("qualificationSha256"), "media qualification receipt changed")
+    proof = json.loads(raw)
+    check(proof.get("status") == "passed" and proof.get("source") == request["revision"] and
+          proof.get("images") == request["images"] and proof.get("releaseSetSha256") == fixture,
+          "media qualification does not cover the selected release")
+
+
+def check_public_model(source, previous, candidate):
+    # Render with the installed revision's validator and its canonical environment.
+    # Only digests leave the subprocess because the Compose model includes private values.
+    code = """
+import json, sys
+from pathlib import Path
+source, candidate = map(Path, sys.argv[1:])
+sys.path.insert(0, str(source/'ops/release'))
+import image_manifest as tool
+p = json.loads(candidate.read_bytes())
+env = tool.release_environment(source, p['images'], 'production', p['sourceCommit'])
+model, digest = tool.render_and_validate_compose(p['images'], source, env, 'production')
+flags = model['services']['operator-console']['environment']
+if flags.get('WABP_WEB_MEDIA_ROLLOUT') != 'public': raise ValueError('public rollout missing from canonical model')
+flags['WABP_WEB_MEDIA_ROLLOUT'] = 'fixtures'
+print(json.dumps([digest, tool.sha256_digest(tool.canonical_json_bytes(model))]))
+"""
+    public, fixture = json.loads(output(["python3", "-c", code, str(source), str(candidate)],
+                                        env=manifest_environment("public"), cwd=source, timeout=240))
+    model_hash = lambda path: json.loads(path.read_bytes())["compose"]["modelSha256"]
+    check(public == model_hash(candidate) and fixture == model_hash(previous) and fixture != public,
+          "public promotion changed more than the media rollout setting")
 
 
 def active_projects():
@@ -213,7 +267,8 @@ def apply(request, preflight, prepare_only=False):
     old, new = request["baseImages"], request["images"]
     check(set(old) == set(new) == set(ROLES), "invalid image pair")
     check(all(re.fullmatch(re.escape(REGISTRY) + "[0-9a-f]{64}", x) for x in new.values()), "invalid candidate image reference")
-    release = "wabp-transport-" + rev[:12]
+    public_media = request.get("kind") == "web-media-public"
+    release = coordinated.release_id(request)
     folder = RECEIPTS / release
     read = lambda path: json.loads(path.read_bytes())
     journal = folder / "deployment.json"
@@ -224,7 +279,7 @@ def apply(request, preflight, prepare_only=False):
         journal = folder / "coordinated-deployment.json"
     state = read(journal) if journal.exists() else {}
     check(not state or state["request"] == request, "existing receipt belongs to a different candidate")
-    repair = request.get("kind") == "web-compatibility"
+    repair = request.get("kind") == "web-compatibility" or public_media
     runtime_update = request.get("kind") == "runtime-dependencies"
     if state.get("status") == "rolled-back" and (runtime_update or repair or request.get("compatibilityCanary")):
         raise ValueError("candidate already rolled back; a new qualified revision is required")
@@ -237,7 +292,10 @@ def apply(request, preflight, prepare_only=False):
     else:
         inventory = runtime_manifest_sha(Path("/opt/topomare/wabp/releases") / rev)
     if state.get("status") == "active":
-        coordinated.verify()
+        authority = coordinated.verify()
+        if public_media:
+            check(authority["releaseSetSha256"] == state["plan"]["hash"] and
+                  env_values(RUNTIME_ENV).get(MEDIA_ROLLOUT) == "public", "public media release is not selected")
         verify_live(new, state["accounts"], "newReceipt", desired, True, inventory)
         print("Verified active release " + str(journal), flush=True)
         return
@@ -251,6 +309,8 @@ def apply(request, preflight, prepare_only=False):
         old_coordinated = coordinated.ENABLED_SHA.read_text().strip()
         check(old_digest == current["WABP_RELEASE_IMAGE_MANIFEST_SHA256"] and
               old_coordinated == current["WABP_COORDINATED_RELEASE_DIGEST"], "active WABP pointers disagree")
+        if public_media:
+            check_media_qualification(request, old_coordinated)
         canary = repair or request.get("compatibilityCanary") or inventory
         before = await_baseline(base["console"]) if canary and not preflight else None
         records = binding_records()
@@ -263,11 +323,14 @@ def apply(request, preflight, prepare_only=False):
         check(src.resolve() == src and read(src/".topomare-source.json")["commit"] == rev, "expected staged WABP source")
         check(runtime_manifest_sha(src) == inventory, "release request differs from the staged runtime inventory")
         man = folder / "staged-wabp-manifest.json"
+        rollout = "public" if public_media else None
         if not man.exists():
             manifest_tool("record", "--output", man, "--application-ref", new["application"],
-                          "--operator-console-ref", new["console"], source=src)
+                          "--operator-console-ref", new["console"], source=src, rollout=rollout)
         digest = "sha256:" + hashlib.sha256(man.read_bytes()).hexdigest()
-        manifest_tool("verify", "--manifest", man, "--manifest-sha256", digest, source=src)
+        manifest_tool("verify", "--manifest", man, "--manifest-sha256", digest, source=src, rollout=rollout)
+        if public_media:
+            check_public_model(src, MANIFEST, man)
         plan = coordinated.prepare(folder, src, man, request)
         check("sha256:"+plan["previous"] == old_coordinated, "enabled release changed during preparation")
         pointers = coordinated.capture(folder, plan)
@@ -311,6 +374,8 @@ def apply(request, preflight, prepare_only=False):
             check(running_binding(r["project"]) == r["binding"], "active account binding changed")
     try:
         with coordinated.lifecycle_lock():
+            if public_media:
+                replace_vars(RUNTIME_ENV, {MEDIA_ROLLOUT:"fixtures"}, {MEDIA_ROLLOUT:"public"})
             for r in records:
                 if not r["oldReceipt"]:
                     continue
@@ -333,7 +398,19 @@ def apply(request, preflight, prepare_only=False):
             coordinated.verify()
             start(new_man, digest, new_coordinated, src)
         await_live(new, records, "newReceipt", desired, True, inventory)
-        if "compatibilityBefore" in state:
+        if public_media:
+            flag = output(["docker", "exec", "whatsapp-bot-platform-operator-console-1", "printenv", MEDIA_ROLLOUT])
+            check(flag == "public", "running console did not select public media")
+            # The monitor schedules a full suite on image changes. A configuration
+            # promotion preserves that exact digest and its two-fixture report.
+            current = await_baseline(new["console"])
+            qualify_monitor(state["compatibilityBefore"], current, require_languages=bool(inventory))
+            state["compatibilityVerified"] = {
+                "checkedAt": current["at"], "webBuild": current["build"],
+                "fixtureAccounts": sum(1 for account in current["accounts"] if account["fixture"]),
+                "qualifiedFixtureRelease": request["qualifiedFixtureRelease"],
+            }
+        elif "compatibilityBefore" in state:
             state["compatibilityVerified"] = await_monitor(state["compatibilityBefore"], new["console"], state["compatibilityStarted"],
                                                           require_languages=bool(inventory))
         record_status("active")
@@ -342,6 +419,8 @@ def apply(request, preflight, prepare_only=False):
         if isinstance(failure, CandidateCompatibilityError):
             state["compatibilityFailure"] = failure.evidence
         with coordinated.lifecycle_lock():
+            if public_media:
+                replace_vars(RUNTIME_ENV, {MEDIA_ROLLOUT:"public"}, {MEDIA_ROLLOUT:"fixtures"})
             for r in records:
                 if r["oldReceipt"]:
                     replace_vars(BINDINGS / r["file"], {MFA_KEY:r["newReceipt"]}, {MFA_KEY:r["oldReceipt"]})

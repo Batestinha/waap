@@ -60,27 +60,44 @@ def immutable(path, data, mode=0o440):
             not metadata.st_mode & 0o022 and path.read_bytes() == data, "immutable release file differs: " + str(path))
 
 
-def signed_inventory(folder, manifest_hash):
+def release_id(request):
+    require(isinstance(request.get("revision"), str) and re.fullmatch("[0-9a-f]{40}", request["revision"]),
+            "invalid release revision")
+    prefix = "wabp-web-public-" if request.get("kind") == "web-media-public" else "wabp-transport-"
+    return prefix + request["revision"][:12]
+
+
+PUBLIC_SCOPE_JS = """
+function assertPublicMediaScope(old, fresh, changed, fixture) {
+  const source=fresh.release.services.find(s=>s.name==='wabp').source.commit.slice(0,12);
+  if(changed.length || old.releaseSha256!==fixture || old.release.releaseSetId!=='wabp-transport-'+source ||
+     fresh.release.releaseSetId!=='wabp-web-public-'+source) throw Error('media promotion must preserve the qualified inventory');
+}
+"""
+
+
+def signed_inventory(folder, manifest_hash, qualified_fixture=None):
     # The installed authority validates the original signature, release profile, exact
     # single-service delta, and produces the canonical per-service environment bytes.
-    js = """
+    js = PUBLIC_SCOPE_JS + """
 import {readFileSync} from 'node:fs';
 import {verifySignedRelease, assertActivationScope, releaseEnvironmentContents} from '/usr/local/libexec/topomare-host-portability/release-manager.mjs';
 import {validateHostProfile} from '/usr/local/libexec/topomare-host-portability/lib/contract.mjs';
-const [candidate,manifestHash] = process.argv.slice(1);
+const [candidate,manifestHash,fixture] = process.argv.slice(1);
 const profile=validateHostProfile(JSON.parse(readFileSync('/etc/topomare/host-profile.json')));
 const old=await verifySignedRelease('/etc/topomare/enabled-release-set.json',profile,{allowSymlink:true});
 const fresh=await verifySignedRelease(candidate,profile);
 if(old.releaseSha256!==fresh.releaseSha256) {
   const changed=assertActivationScope(old.release,fresh.release,['wabp']);
-  if(changed.join(',')!=='wabp') throw Error('candidate must change only WABP');
+  if(fixture) assertPublicMediaScope(old,fresh,changed,fixture);
+  else if(changed.join(',')!=='wabp') throw Error('candidate must change only WABP');
 }
 console.log(JSON.stringify({previous:old.releaseSha256,hash:fresh.releaseSha256,profileId:profile.profileId,
 bundle:fresh.bundle,services:fresh.release.services.map(s=>({name:s.name,dir:profile.services[s.name].releaseName,
   env:releaseEnvironmentContents(s,fresh.releaseSha256,{wabpManifestSha256:s.name==='wabp'?manifestHash:undefined})}))}));
 """
     return json.loads(subprocess.check_output(["node", "--input-type=module", "-e", js,
-                                               str(folder/"release.json"), manifest_hash], text=True))
+                                               str(folder/"release.json"), manifest_hash, qualified_fixture or ""], text=True))
 
 
 def broker_binary(image, target):
@@ -166,7 +183,8 @@ def remove_runtime_companion(image):
 def prepare(folder, src, manifest_path, request):
     data = manifest_path.read_bytes()
     man_hash = digest(data)
-    signed = signed_inventory(folder, man_hash)
+    fixture = request["qualifiedFixtureRelease"] if request.get("kind") == "web-media-public" else None
+    signed = signed_inventory(folder, man_hash, fixture)
     security_overlay = prepare_security_overlay(folder, src)
     authority = json.loads((folder/"release.json").read_bytes())
     h = signed["hash"]
