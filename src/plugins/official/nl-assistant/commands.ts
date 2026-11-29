@@ -6,6 +6,7 @@ import { groupPluginCommand, parseBoolean, parseUserReference, requireOfficialCo
 import type { PluginAction } from '../../../platform/pluginRuntime/runtime/pluginActionTypes';
 import { requireStableIdentityAddress } from '../../../platform/identity/messageActor';
 import {
+  assistantErrorModelUsage,
   assistantQuotaConfigSchema,
   ASSISTANT_MODEL_PROVIDERS,
   ASSISTANT_SCOPE_REASONING_MODES,
@@ -35,6 +36,7 @@ import { assistantReplyAudience, personalizeReply } from './personality';
 import { renderAssistantAcknowledgement } from './service';
 import type { TemplateMessageMentions } from '../../../platform/templates/conditionalTemplate';
 import { logger } from '../../../platform/logging/logger';
+import { PrismaAuditLogger, type AuditLogger } from '../../../platform/audit/auditLog';
 import { assistantErrorDetails, measureAssistantStage } from '../../../platform/nlAssistant/diagnostics';
 
 const pluginId = 'official.nl-assistant';
@@ -43,6 +45,32 @@ export interface AssistantCommandOptions {
   model?: AssistantModel | undefined;
   quotaStore?: AssistantQuotaStore | undefined;
   now?: (() => Date) | undefined;
+  /** Receives one model-usage record per task worker pass. */
+  audit?: AuditLogger | undefined;
+}
+
+/**
+ * The interaction audit is written when a request becomes a task, before any worker pass calls a model, so each
+ * pass records the accounts, models and tokens it used. A pass that called nothing records nothing.
+ */
+export async function recordAssistantTaskPassUsage(input: {
+  audit: AuditLogger;
+  model: AssistantModel | undefined;
+  error?: unknown;
+  outcome: string;
+  workflowId: string;
+  pending: { actorIdentityId: string; scopeId: string; chatSurface: string; invocation: string; message: { id: string } };
+}): Promise<void> {
+  const usage = input.model?.usageSummary?.() ?? assistantErrorModelUsage(input.error);
+  if (!usage) return;
+  await input.audit.record({
+    action: 'assistant.task.model',
+    actorIdentityId: input.pending.actorIdentityId,
+    scopeId: input.pending.scopeId,
+    targetJson: { workflowId: input.workflowId, inputMessageId: input.pending.message.id },
+    metadataJson: { outcome: input.outcome, chatSurface: input.pending.chatSurface, invocation: input.pending.invocation, model: usage }
+  }).catch((error: unknown) => logger.warn({ errorName: error instanceof Error ? error.name : 'unknown', workflowId: input.workflowId },
+    'Assistant task usage audit failed'));
 }
 
 export function registerAssistantCommands(
@@ -88,7 +116,10 @@ export function registerAssistantCommands(
       return execution.result;
     };
     let result: Awaited<ReturnType<typeof runConfirmedAssistant>>;
-    let model: AssistantModel;
+    let model: AssistantModel | undefined;
+    const recordPassUsage = (outcome: string, error?: unknown) => recordAssistantTaskPassUsage({
+      audit: options.audit ?? new PrismaAuditLogger(), model, error, outcome, workflowId: run.id, pending
+    });
     try {
       model = options.model ?? await createAssistantModelFromSettings(toolContext.assistantConfig, context.config, { scopeId: run.state.principal.scopeId });
       result = await runConfirmedAssistant({ run, workerPass: true, question: run.state.request,
@@ -104,6 +135,7 @@ export function registerAssistantCommands(
         }
       });
     } catch (error) {
+      await recordPassUsage('failed', error);
       const engine = context.flowEngine;
       if (!engine) throw error;
       const store = engine.workflowRuns;
@@ -170,6 +202,7 @@ export function registerAssistantCommands(
         }
       }
     }
+    await recordPassUsage(result.kind);
   }, {
     revisionNotice: async (run) => {
       const locale = await context.i18n.resolveScopeLocale(run.state.principal.scopeId).catch(() => undefined);
