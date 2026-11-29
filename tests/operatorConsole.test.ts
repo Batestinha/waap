@@ -3520,7 +3520,6 @@ describe('operator console', () => {
     expect(page).toContain('runtimeBinding.START_ON_OPERATOR_CONSOLE_BOOT');
     expect(page).toContain('/api/v1/operator-console/controls/');
     expect(page).toContain('runtime-panel');
-    expect(page).toContain('When the bot runs');
     expect(page).toContain('function LifecycleNotice');
     expect(page).toContain("bot.lifecycle?.status === 'pending'");
     expect(page).toContain('<Switch');
@@ -3634,7 +3633,7 @@ describe('operator console', () => {
     expect(app).toContain('runtimeBindingId: props.runtimeBindingId');
     expect(app).toContain('SchemaForm');
     expect(app).toContain('inlineBuilderControlsFor');
-    expect(app).toContain('pluginSettingsSections(pluginControls.map');
+    expect(app).toContain('pluginSettingsSections(pluginControls.filter(row => !integrationControls.has(row.descriptor.id)).map(');
     expect(app).toContain('This plugin has no settings here.');
     expect(scopesPage).toContain('function PluginSettingsLink');
     expect(pluginsPage).not.toContain('OperatorControlBuilderHost');
@@ -4085,7 +4084,9 @@ describe('operator console', () => {
     expect(app).not.toContain('communityRows');
     expect(app).not.toContain('communityDisplayName ??');
     expect(app).not.toContain('communityName ??');
-    expect(app).not.toContain('communityId');
+    // The only use left is clearing a stale ?communityId= parameter when the account changes (app/accountSelection.ts).
+    expect(app.split('communityId').length - 1).toBe(1);
+    expect(readFileSync(path.resolve('src/platform/operatorConsole/client/src/app/accountSelection.ts'), 'utf8')).toContain("'groupId', 'communityId', 'cursor'");
     expect(app).not.toContain('Not in Groups & Communities');
     expect(app).not.toContain('function chatArchiveManagedGroupsBody');
     expect(app).not.toContain('data-chat-archive-managed-group');
@@ -4588,7 +4589,7 @@ describe('operator console', () => {
     expect(schema).toContain('model OperatorConsoleNotification');
     expect(app).toContain('function NotificationCenterPage');
     expect(app).toContain('notifications: (props) => <NotificationCenterPage');
-    expect(app).toContain('<NotificationBell pages={props.pages} />');
+    expect(app).toContain('<NotificationBell pages={props.pages} isMobile={isMobile} />');
     expect(app).toContain('function OperatorConsoleActions');
     expect(app).toContain('<Segmented');
     expect(app).toContain('attention-source-actions');
@@ -4707,7 +4708,7 @@ describe('operator console', () => {
     expect(app).toContain('props.onCommit(checked)');
     expect(app).toContain('function SchemaValueInput');
     expect(app).toContain('props.ui?.templateVariables?.length');
-    expect(app).toContain("props.ui?.templateDialect === 'conditional-presence-v1'");
+    expect(app).toContain("props.ui.templateDialect === 'conditional-presence-v1'");
     expect(app).toContain('props.ui.templateConditionVariables');
     expect(app).toContain('templateActivation={props.ui.templateActivation}');
     expect(app).toContain('emptyResult={props.ui.templateEmptyResult}');
@@ -5278,7 +5279,7 @@ describe('operator console', () => {
       operatorConsoleActionIds: ['language.install']
     });
     expect(byCommand.get('/chatarchive')).toMatchObject({
-      usage: '/chatarchive [--search [--<groupname>--] <query>]',
+      usage: '/chatarchive [--get [--<groupname>--] | --search [--<groupname>--] <query>]',
       invocation: 'either',
       conversation: 'group_ack_then_private'
     });

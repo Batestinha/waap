@@ -325,7 +325,8 @@ describe('official.community-events command flow startup', () => {
         groupId: 'group-1',
         groupWid: 'group@g.us',
         managementMode: 'MANAGE'
-      })
+      }),
+      enforceRateLimit: async (_context: unknown, _metadata: unknown, decision: unknown) => decision
     } as never, undefined, false, i18nForEvents());
     const startFlow = eventFlowStartMock({ flowSessionId: 'flow-session-1' });
     const flowEngine = {
@@ -416,7 +417,8 @@ describe('official.community-events command flow startup', () => {
         groupId: 'group-1',
         groupWid: 'group@g.us',
         managementMode: 'MANAGE'
-      })
+      }),
+      enforceRateLimit: async (_context: unknown, _metadata: unknown, decision: unknown) => decision
     } as never, undefined, false, i18nForEvents());
     const dataStore = new MemoryPluginDataStore();
     const startFlow = eventFlowStartMock({ flowSessionId: 'flow-session-1' });
@@ -642,7 +644,8 @@ describe('official.community-events command flow startup', () => {
         groupId: 'group-1',
         groupWid: 'group@g.us',
         managementMode: 'MANAGE'
-      })
+      }),
+      enforceRateLimit: async (_context: unknown, _metadata: unknown, decision: unknown) => decision
     } as never, undefined, false, i18nForEvents());
     const dataStore = new MemoryPluginDataStore();
     const startFlow = eventFlowStartMock({
@@ -734,7 +737,8 @@ describe('official.community-events command flow startup', () => {
             groupId: 'group-1',
             groupWid: 'group@g.us',
             managementMode: 'MANAGE'
-          })
+          }),
+          enforceRateLimit: async (_context: unknown, _metadata: unknown, decision: unknown) => decision
         } as never, undefined, false, i18nForEvents());
         const startFlow = eventFlowStartMock({ flowSessionId: 'flow-session-1' });
         const flowEngine = {
@@ -5252,7 +5256,8 @@ async function createCreationHarness(
       groupId: 'group-1',
       groupWid: context.message.context === 'group' ? context.message.chatId : 'group@g.us',
       managementMode: 'MANAGE'
-    }))
+    })),
+    enforceRateLimit: async (_context: unknown, _metadata: unknown, decision: unknown) => decision
   } as never, undefined, false, options.i18n ?? i18nForEvents());
   const startFlow = eventFlowStartMock({ flowSessionId: 'flow-session-1' });
   const flowEngine = {
@@ -5527,7 +5532,8 @@ async function createCancellationHarness(rootDir: string, overrides: {
       groupId: 'group-1',
       groupWid: 'group@g.us',
       managementMode: 'MANAGE'
-    })
+    }),
+    enforceRateLimit: async (_context: unknown, _metadata: unknown, decision: unknown) => decision
   } as never, undefined, false, i18nForEvents());
   const dataStore = new MemoryPluginDataStore();
   const startFlow = eventFlowStartMock({ flowSessionId: 'flow-session-1' });

@@ -714,7 +714,8 @@ function commandHarness(services: { call: <Output = unknown>(input: PluginServic
       groupId: 'group-1',
       groupWid: 'group@g.us',
       managementMode: 'ASSIST'
-    })
+    }),
+    enforceRateLimit: async (_context: unknown, _metadata: unknown, decision: unknown) => decision
   } as never, undefined, false, i18n);
   weatherPlugin.registerCommands?.({
     router,
