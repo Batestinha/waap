@@ -16,9 +16,14 @@ methods: [{ name: 'upcomingPosts', access: 'read', assistantRead: {
 
 The host checks enablement, the assistant integration and permissions as for any other read. The model never sees these reads directly. `assistant.activity.upcoming` calls each eligible one, with a time limit of 8 seconds, and merges the answers.
 
-**Input:** `{ hours?: number, limit?: number }`. `hours` is 1–336 and `limit` is 1–20. Accept both and treat them as upper bounds.
+**Input:** `{ hours?: number, limit?: number, chat?: 'group' | 'private' }`. `hours` is 1–336 and `limit` is 1–20; treat both as upper bounds. Accept unknown future fields rather than rejecting them.
 
-**Current chat:** the call context's `groupWid` is the chat being asked about. Without a group, answer for the requester's private chat (`actorIdentityId`). Report only posts that will appear in that chat.
+**Which chat:**
+
+- `chat: 'group'` (the default): posts that will appear in the call context's group (`groupWid`). Without a group, answer with no items.
+- `chat: 'private'`: posts the requester (`actorIdentityId`) will receive in their private chat with the bot, such as a personal digest.
+
+In a private chat the host asks both ways, and labels the group items. Report only posts for the asked chat.
 
 **Output:** `{ items: Array<{ at, kind, subject, detail? }> }`, at most 50 items:
 

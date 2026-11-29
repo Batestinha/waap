@@ -438,7 +438,18 @@ describe('assistant.activity.upcoming', () => {
     expect(lines.join('\n')).not.toMatch(/Too far|Broken|official\./);
     expect(lines).toContain('I could not check: Sticker Thief, Weather.');
     expect(lines.at(-1)).toContain('other automatic posts are possible');
-    expect(events.run).toHaveBeenCalledWith(expect.objectContaining({ message: { chatId: GROUP } }), { hours: 48, limit: 15 });
+    expect(events.run).toHaveBeenCalledWith(expect.objectContaining({ message: { chatId: GROUP } }), { hours: 48, limit: 15, chat: 'group' });
+  });
+
+  it('asks about the requester\u2019s private chat, and the group in it, when asked privately', async () => {
+    const digests = read('official.sticker-thief', () => ({ items: [{ at: soon(120), kind: 'digest', subject: 'Daily sticker digest' }] }));
+    const tool = withUpcomingPostsTool(new StaticAssistantToolRegistry([digests])).get(ASSISTANT_UPCOMING_POSTS_TOOL)!;
+    const plugins = [{ pluginId: 'official.sticker-thief', name: 'Sticker Thief', description: '' }];
+    const privately = await tool.run({ chatSurface: 'private', groupWid: GROUP, message: { chatId: 'member@lid' },
+      context: { plane: 'managed_group', plugins } } as never, {});
+    expect(digests.run).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ chat: 'private' }));
+    expect(digests.run).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ chat: 'group' }));
+    expect((privately.content as { lines: string[] }).lines.join('\n')).toContain('my Sticker Thief feature (in your private chat) · digest');
   });
 
   it('leaves the registry alone without providers and gates the prompt line on the tool', () => {

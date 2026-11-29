@@ -6,10 +6,11 @@ import type { AssistantTool, AssistantToolContext, AssistantToolRegistry } from 
 
 /**
  * Plugins report their scheduled member-visible posts through an ordinary assistant read
- * named `<pluginId>.upcoming-posts`. Its input is {hours?, limit?}; it answers for the
- * current chat (the group, or the requester's private chat) with structured items, and the
- * host renders them. Those reads are not offered to the model directly:
- * assistant.activity.upcoming asks every eligible one and merges the answers.
+ * named `<pluginId>.upcoming-posts`. Its input is {hours?, limit?, chat?}: chat 'group' asks
+ * about the call's group, 'private' about what the requester will receive in their private
+ * chat with the bot. It answers with structured items, and the host renders them. Those
+ * reads are not offered to the model directly: assistant.activity.upcoming asks every
+ * eligible one and merges the answers.
  */
 export const ASSISTANT_UPCOMING_POSTS_TOOL = 'assistant.activity.upcoming';
 export const UPCOMING_POSTS_READ_SUFFIX = '.upcoming-posts';
@@ -87,48 +88,56 @@ function upcomingPostsTool(
       const now = new Date();
       const until = now.getTime() + hours * 3_600_000;
       const admin = ctx.context.plane === 'platform_admin';
-      const results = await Promise.all(providers.map(async (provider) => ({
+      // In a private chat, report what the requester receives there and, when a group is the
+      // subject of the conversation, that group's posts as well.
+      const chats: Array<'group' | 'private'> = ctx.chatSurface === 'private'
+        ? (ctx.groupWid ? ['private', 'group'] : ['private'])
+        : ['group'];
+      const results = await Promise.all(providers.flatMap((provider) => chats.map(async (chat) => ({
         provider,
-        outcome: await askProvider(provider, ctx, { hours, limit })
-      })));
+        chat,
+        outcome: await askProvider(provider, ctx, { hours, limit, chat })
+      }))));
       throwIfAborted(ctx.signal);
-      const checked: string[] = [];
-      const failed: string[] = [];
-      const items: Array<UpcomingPostItem & { feature: string }> = [];
-      for (const { provider, outcome } of results) {
+      const checked = new Set<string>();
+      const failed = new Set<string>();
+      const items: Array<UpcomingPostItem & { feature: string; where: string }> = [];
+      for (const { provider, chat, outcome } of results) {
         const feature = featureLabel(provider, ctx, admin);
         if (!outcome.ok) {
-          failed.push(feature);
+          failed.add(feature);
           continue;
         }
-        checked.push(feature);
+        checked.add(feature);
+        const where = chats.length > 1 ? (chat === 'private' ? ' (in your private chat)' : ' (in the group)') : '';
         for (const item of outcome.items) {
           const time = Date.parse(item.at);
           if (time >= now.getTime() - 60_000 && time <= until) {
-            items.push({ ...item, feature });
+            items.push({ ...item, feature, where });
           }
         }
       }
+      for (const feature of checked) failed.delete(feature);
       items.sort((left, right) => Date.parse(left.at) - Date.parse(right.at));
       const shown = items.slice(0, limit);
       const lines: string[] = [];
       if (shown.length === 0) {
-        lines.push(checked.length
-          ? `Nothing is scheduled for this chat in the next ${hours} hours by: ${checked.join(', ')}.`
+        lines.push(checked.size
+          ? `Nothing is scheduled for this chat in the next ${hours} hours by: ${[...checked].join(', ')}.`
           : 'I could not check any scheduled posts for this chat.');
       } else {
         lines.push(`Posts scheduled for this chat in the next ${hours} hours, soonest first:`);
         lines.push(...shown.map((item) => truncateActivityText(
-          `${scheduleTime(item.at, now)} · my ${item.feature} feature · ${item.kind}: ${item.subject}${item.detail ? ` — ${item.detail}` : ''}`,
+          `${scheduleTime(item.at, now)} · my ${item.feature} feature${item.where} · ${item.kind}: ${item.subject}${item.detail ? ` — ${item.detail}` : ''}`,
           1000
         )));
         if (items.length > shown.length) {
           lines.push(`${items.length - shown.length} more scheduled posts are not shown.`);
         }
-        lines.push(`Features checked: ${checked.join(', ')}.`);
+        lines.push(`Features checked: ${[...checked].join(', ')}.`);
       }
-      if (failed.length) {
-        lines.push(`I could not check: ${failed.join(', ')}.`);
+      if (failed.size) {
+        lines.push(`I could not check: ${[...failed].join(', ')}.`);
       }
       lines.push('Features that do not report schedules were not checked, so other automatic posts are possible.');
       return { content: { lines } };
@@ -139,7 +148,7 @@ function upcomingPostsTool(
 async function askProvider(
   provider: AssistantTool,
   ctx: AssistantToolContext,
-  input: { hours: number; limit: number }
+  input: { hours: number; limit: number; chat: 'group' | 'private' }
 ): Promise<{ ok: true; items: UpcomingPostItem[] } | { ok: false }> {
   const controller = new AbortController();
   const abort = () => controller.abort();
