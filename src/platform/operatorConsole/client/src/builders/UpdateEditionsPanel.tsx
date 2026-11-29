@@ -106,7 +106,7 @@ function OnboardingMembers({ endpoint }: { endpoint: string }) {
               title: `${entry.name} · ${statusLabel[entry.status]}` }))}
             optionRender={option => {
               const entry = state.members.find(candidate => candidate.identityId === option.value);
-              return <Space>{option.label}{entry && <Tag color={entry.status === 'onboarded' ? 'green' : undefined}>{statusLabel[entry.status]}</Tag>}</Space>;
+              return <Space>{option.label}{entry && <Tag {...(entry.status === 'onboarded' ? { color: 'green' } : {})}>{statusLabel[entry.status]}</Tag>}</Space>;
             }} />
           <Popconfirm title={chosen ? `Send ${chosen.name} the welcome, rules and guide again, privately?` : ''} okText="Resend"
             disabled={!chosen} onConfirm={() => chosen && submit({ operation: 'resend', identityId: chosen.identityId },
