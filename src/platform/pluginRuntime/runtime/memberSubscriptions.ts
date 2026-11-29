@@ -9,17 +9,31 @@ type Dependencies = {
   plugins: Pick<PluginManager, 'getManifest' | 'listEnabledPluginIds' | 'resolveConfig' | 'isEnabled'>;
   services: Pick<PluginServiceRegistry, 'callForMember'>;
   targets: Pick<PrivateManagedTargetResolver, 'list'>;
-  members(scopeId: string): Promise<string[]>;
+  isMember(scopeId: string, actor: string): Promise<boolean>;
   memberScope(scopeId: string, pluginId: string): Promise<Scope>;
 };
 
 export class MemberSubscriptions {
-  constructor(private readonly deps: Dependencies) {}
+  constructor(private readonly deps: Dependencies, private readonly freshMember = deps.isMember) {}
 
-  async scopes(actor: string, groupWid?: string): Promise<Scope[]> {
+  /** The scope picker and offer reads within one command may use the same live membership check. */
+  forRequest(): MemberSubscriptions {
+    const membership = new Map<string, Promise<boolean>>();
+    return new MemberSubscriptions({ ...this.deps, isMember: (scope, actor) => {
+      const key = JSON.stringify([scope, actor]);
+      const pending = membership.get(key);
+      if (pending) return pending;
+      const read = this.deps.isMember(scope, actor);
+      membership.set(key, read);
+      return read;
+    } }, this.freshMember);
+  }
+
+  async scopes(actor: string, groupWid?: string, selectedId?: string): Promise<Scope[]> {
     const targets = await this.deps.targets.list({ actorIdentityId: actor, collapseCommunities: true, preferCommunityParent: true });
     const byScope = new Map<string, PrivateManagedTarget>();
     for (const target of targets) {
+      if (selectedId && target.scopeId !== selectedId) continue;
       if (groupWid && groupWid !== target.groupWid && !target.memberGroups?.some(group => group.groupWid === groupWid)) continue;
       if (!byScope.has(target.scopeId)) byScope.set(target.scopeId, target);
     }
@@ -27,7 +41,7 @@ export class MemberSubscriptions {
     let unreadable = 0;
     for (const target of byScope.values()) {
       try {
-        if ((await this.deps.members(target.scopeId)).includes(actor)) eligible.push(target);
+        if (await this.deps.isMember(target.scopeId, actor)) eligible.push(target);
       } catch {
         unreadable++;
       }
@@ -41,8 +55,8 @@ export class MemberSubscriptions {
     const plugins = this.deps.plugins;
     if (!await plugins.isEnabled(pluginId, source) || (await plugins.resolveConfig(pluginId, source, actor)).config.enabled === false) return null;
     const owner = offer.scope === 'community' ? (await this.deps.memberScope(source, pluginId)).id : source;
-    if (choice !== undefined && owner !== source && !(await this.deps.members(source)).includes(actor)) return null;
-    if (!(await this.deps.members(owner)).includes(actor)) return null;
+    const check = choice === undefined ? this.deps.isMember : this.freshMember;
+    if (owner !== source && !await check(owner, actor)) return null;
     if (choice !== undefined && (offer.kind !== 'internal' || !offer.choices.some(c => c.id === choice))) throw new Error('Invalid subscription choice.');
     const state = memberSubscriptionState.parse(await this.deps.services.callForMember({
       scopeId: owner, actorIdentityId: actor, serviceId: offer.serviceId,
@@ -54,11 +68,18 @@ export class MemberSubscriptions {
     return state;
   }
 
-  async list(actor: string, source: string): Promise<MemberOffer[]> {
-    if (!(await this.deps.members(source)).includes(actor)) return [];
-    const ids = await this.deps.plugins.listEnabledPluginIds(source);
+  declaration(key: string) {
+    const split = key.lastIndexOf('.');
+    const pluginId = key.slice(0, split);
+    return this.deps.plugins.getManifest(pluginId)?.memberSubscriptions?.find(o => o.id === key.slice(split + 1));
+  }
+
+  async list(actor: string, source: string, selectedKey?: string): Promise<MemberOffer[]> {
+    if (!await this.deps.isMember(source, actor)) return [];
+    const ids = selectedKey ? [selectedKey.slice(0, selectedKey.lastIndexOf('.'))] : await this.deps.plugins.listEnabledPluginIds(source);
     const reads = ids.flatMap(id => (this.deps.plugins.getManifest(id)?.memberSubscriptions ?? []).map(async declaration => {
       const key = id + '.' + declaration.id;
+      if (selectedKey && key !== selectedKey) return undefined;
       try {
         const state = await this.invoke(actor, source, id, declaration);
         return state ? { key, declaration, state } : undefined;
@@ -70,13 +91,14 @@ export class MemberSubscriptions {
   }
 
   async set(actor: string, source: string, key: string, choice: string) {
-    if (!(await this.deps.members(source)).includes(actor)) return null;
+    if (!await this.deps.isMember(source, actor)) return null;
     const split = key.lastIndexOf('.');
     const pluginId = key.slice(0, split);
-    const offer = this.deps.plugins.getManifest(pluginId)?.memberSubscriptions?.find(o => o.id === key.slice(split + 1));
-    if (!offer || offer.kind !== 'internal') return null;
+    const offer = this.declaration(key);
+    if (!offer || offer.kind !== 'internal' || !offer.choices.some(c => c.id === choice)) return null;
     const previous = await this.invoke(actor, source, pluginId, offer);
     if (!previous || previous.choice === choice) return previous;
+    if (!await this.freshMember(source, actor)) return null;
     return this.invoke(actor, source, pluginId, offer, choice);
   }
 }

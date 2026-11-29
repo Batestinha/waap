@@ -24,7 +24,7 @@ import { recordedScopeMember, recordedScopeMemberIds } from '../../platform/chat
 import { createChatArchiveWebTokenVerifier, CHAT_ARCHIVE_WEB_AUDIENCE } from '../../platform/chatArchive/chatArchiveWebHttp';
 import { backfillChatArchiveScopeHistory } from '../../platform/chatArchive/chatArchiveScopeHistory';
 import { TopomareBrowserRegistrationService } from '../../platform/integrations/topomareBrowserRegistration/service';
-import { createFreshScopeMembershipReader } from '../../platform/governance/authz/freshScopeMembership';
+import { createFreshScopeMembershipReader, createFreshScopeParticipantReader } from '../../platform/governance/authz/freshScopeMembership';
 import { storedRegistrationIdentityIds } from '../../platform/governance/authz/storedIntegrationScopeMembers';
 import { createPluginOperatorCapabilities } from '../../platform/pluginRuntime/runtime/pluginOperatorCapabilities';
 import { createPluginContactCapabilities } from '../../platform/pluginRuntime/runtime/pluginContactCapabilities';
@@ -710,14 +710,17 @@ async function main(): Promise<void> {
     transport,
     logger
   });
-  const freshScopeMembers = createFreshScopeMembershipReader({
-    groups: scopeId => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
-    snapshot: async groupWid => {
+  const membershipSource = {
+    groups: (scopeId: string) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
+    snapshot: async (groupWid: string) => {
       if (!transport.getGroupParticipantSnapshot) throw new Error('Authoritative WhatsApp membership is unavailable');
       return transport.getGroupParticipantSnapshot(groupWid, { requiredProviderId: 'whatsmeow', signal: AbortSignal.timeout(20_000) });
     },
-    identity: wid => identityAddresses.resolveStableIdentity(wid),
-    onGroupAbsent: groupWid => groupManager.markLeftFromAuthoritativeAbsence(groupWid).then(() => undefined),
+    onGroupAbsent: (groupWid: string) => groupManager.markLeftFromAuthoritativeAbsence(groupWid).then(() => undefined),
+  };
+  const freshParticipants = createFreshScopeParticipantReader(membershipSource);
+  const freshScopeMembers = createFreshScopeMembershipReader({
+    ...membershipSource, identity: wid => identityAddresses.resolveStableIdentity(wid),
   });
   const knownAccounts = new KnownAccountService(prisma, undefined, undefined, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const privateManagedTargetResolver = new PrivateManagedTargetResolver(
@@ -3094,7 +3097,8 @@ async function main(): Promise<void> {
   registerAuditCommands(router, auditService);
   registerOpsCommands(router, opsService, outbox);
   const memberSubscriptions = new MemberSubscriptions({ plugins: pluginManager, services: pluginServiceRegistry,
-    targets: privateManagedTargetResolver, members: freshScopeMembers,
+    targets: privateManagedTargetResolver,
+    isMember: async (scopeId, actor) => identityAddresses.isParticipantInRoster(actor, await freshParticipants(scopeId)),
     memberScope: (scopeId, id) => pluginScopeResolver.memberScopeFor(scopeId, s => pluginManager.isEnabled(id, s)) });
   registerSubscriptions(router, memberSubscriptions, input => helpNavigationPrompt.start(input));
   registerChatArchiveCommands(router, {

@@ -13,8 +13,9 @@ export function registerSubscriptions(router: CommandRouter, manager?: MemberSub
     const reply = (text: string) => ({ handled: true, response: { kind: 'text' as const, text, chatId: actor.deliveryChatId, disablePrivateDeliveryFallback: true } });
     if (!manager) return reply(ctx.t('core.subscriptions.unavailable'));
     try {
-      const scopes = await manager.scopes(actor.identityId, ctx.message.context === 'group' ? ctx.message.chatId : undefined);
+      const request = manager.forRequest();
       const selectedId = ctx.privateManagedTargetId ?? (ctx.message.context === 'group' ? ctx.scopeId : undefined);
+      const scopes = await request.scopes(actor.identityId, ctx.message.context === 'group' ? ctx.message.chatId : undefined, selectedId);
       const scope = selectedId ? scopes.find(s => s.id === selectedId) : scopes.length === 1 ? scopes[0] : undefined;
       if (!scope) {
         if (!selectedId && scopes.length > 1) return { handled: true, privateManagedTargetSelection: {
@@ -23,17 +24,22 @@ export function registerSubscriptions(router: CommandRouter, manager?: MemberSub
         return reply(ctx.t('core.subscriptions.empty'));
       }
       const words = ctx.command.rawArgs.trim().split(/\s+/).filter(Boolean);
-      const offers = await manager.list(actor.identityId, scope.id);
+      const key = words[0] === 'page' ? undefined : words[0];
+      if (key && words.length > 1) {
+        const declaration = request.declaration(key);
+        if (words.length !== 2 || declaration?.kind !== 'internal') return reply(ctx.t('core.subscriptions.unavailable'));
+        const state = await request.set(actor.identityId, scope.id, key, words[1]!);
+        return reply(state ? ctx.t('core.subscriptions.saved', {
+          name: ctx.t(declaration.labelKey), state: offerStatus(ctx, { key, declaration, state })
+        }) : ctx.t('core.subscriptions.unavailable'));
+      }
+      const offers = await request.list(actor.identityId, scope.id, key);
       const page = words[0] === 'page' && /^\d+$/.test(words[1] ?? '')
         ? Math.min(Number(words[1]), Math.max(0, Math.ceil(offers.length / 6) - 1)) : 0;
-      const selected = words[0] && words[0] !== 'page' ? offers.find(o => o.key === words[0]) : undefined;
-      if (words.length && words[0] !== 'page' && (!selected || selected.unavailable || words.length > 2)) return reply(ctx.t('core.subscriptions.unavailable'));
+      const selected = key ? offers[0] : undefined;
+      if (key && (!selected || selected.unavailable)) return reply(ctx.t('core.subscriptions.unavailable'));
       const label = (o: MemberOffer) => ctx.t(o.declaration.labelKey);
       const status = (o: MemberOffer) => offerStatus(ctx, o);
-      if (selected && words[1]) {
-        const state = await manager.set(actor.identityId, scope.id, selected.key, words[1]);
-        return reply(state ? ctx.t('core.subscriptions.saved', { name: label(selected), state: status({ ...selected, state }) }) : ctx.t('core.subscriptions.unavailable'));
-      }
       if (!offers.length) return reply(ctx.t('core.subscriptions.empty'));
       const selection = selected?.declaration;
       if (selected && selection?.kind === 'external') return reply([label(selected), status(selected), selected.state?.manageUrl].filter(Boolean).join('\n'));

@@ -313,6 +313,19 @@ export class IdentityAddressService {
     );
   }
 
+  /** Verify the requesting member without resolving every other participant in the usual case. */
+  async isParticipantInRoster(identityId: string, wids: string[]): Promise<boolean> {
+    if (!wids.length) return false;
+    const actor = await this.resolveStableIdentityById(identityId);
+    const aliases = new Set(actor.aliases);
+    const known = wids.find(wid => aliases.has(normalizeDeviceWid(wid)));
+    // Confirm the observed address through the same live identity resolver as a full roster read.
+    if (known && (await this.resolveStableIdentity(known)).identityId === identityId) return true;
+    // A newly linked device or phone address may have no persisted association yet.
+    const remaining = await Promise.all(wids.filter(wid => wid !== known).map(wid => this.resolveStableIdentity(wid)));
+    return remaining.some(member => member.identityId === identityId);
+  }
+
   /** Private archive addresses proven by persisted identity evidence only. */
   async privateArchiveChatIds(identityId: string): Promise<string[]> {
     const identity = await this.identities.findById(identityId.trim());
