@@ -77,13 +77,13 @@
     "community-plugin-id": 10
   },
   "src/platform/operatorConsole/defaultModules.ts": {
-    "community-plugin-id": 19
+    "community-plugin-id": 21
   },
   "src/platform/operatorConsole/machineRead.ts": {
     "community-plugin-id": 4
   },
   "src/platform/operatorConsole/operationsService.ts": {
-    "community-plugin-id": 20,
+    "community-plugin-id": 21,
     "community-inheritance-policy": 1
   },
   "src/platform/operatorConsole/pluginConsoleGroupDirectory.ts": {
