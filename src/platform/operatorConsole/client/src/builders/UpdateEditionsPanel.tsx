@@ -43,6 +43,8 @@ export function UpdateEditionsPanel(props: OperatorControlBuilderProps) {
 
 const statusLabel: Record<MemberStatus, string> = { onboarded: 'Welcomed', seeded: 'Here before onboarding', existing: 'Here before onboarding' };
 const plural = (count: number, one: string, many = one + 's') => `${count} ${count === 1 ? one : many}`;
+/** The late welcome's sending time: a small send is "under an hour", never "about 0 hours". */
+const sendingTime = (hours: number) => hours < 1 ? 'under an hour' : `about ${hours === 1 ? '1 hour' : `${hours} hours`}`;
 const day = (iso: string | null) => iso ? iso.slice(0, 16).replace('T', ' ') : '';
 
 function OnboardingMembers({ endpoint }: { endpoint: string }) {
@@ -90,7 +92,7 @@ function OnboardingMembers({ endpoint }: { endpoint: string }) {
             {catchUp.status === 'finished' ? 'Finished' : 'Stopped'} {day(catchUp.finishedAt)}: {catchUp.sent} sent, {catchUp.skipped} skipped.</Typography.Text>}
           {catchUp.candidates > 0 ? <>
             <Typography.Text>{plural(catchUp.candidates, 'person', 'people')} here never had the welcome. It goes to them privately, once each:
-              {' '}{state.pace.batch} every {state.pace.minutes} minutes between {state.pace.from} and {state.pace.until}, about {catchUp.hours} hours of sending.</Typography.Text>
+              {' '}{state.pace.batch} every {state.pace.minutes} minutes between {state.pace.from} and {state.pace.until}, {sendingTime(catchUp.hours)} of sending.</Typography.Text>
             <Space><Popconfirm title={`Send the late welcome to ${plural(catchUp.candidates, 'person', 'people')}?`} okText="Start"
               onConfirm={() => submit({ operation: 'startCatchUp', count: catchUp.candidates },
                 result => `Late welcome started for ${plural(Number(result.prepared ?? 0), 'person', 'people')}.`)}>
