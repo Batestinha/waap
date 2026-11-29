@@ -9,8 +9,24 @@ import { testMessageActor } from './identityAddressTestDouble';
 import { commandInventoryForAssistant } from '../src/platform/nlAssistant/context';
 import type { BotPlugin } from '../src/platform/pluginRuntime/types';
 import { assertHelpCoverage } from '../src/adminBot/router/helpCoverage';
+import { currentBotSendOrigin } from '../src/platform/delivery/sendOrigin';
 
 describe('CommandRouter', () => {
+  it('cites the member message, not the synthetic delegated id, as the cause of a delegated command', async () => {
+    const authorize = vi.fn(async () => ({ allowed: true, scopeId: 'scope-1', groupId: 'group-1' }));
+    const router = new CommandRouter({ authorize, enforceRateLimit: vi.fn(async (_c, _m, decision) => decision) } as never);
+    const origins: unknown[] = [];
+    router.register('club', 'list', { pluginId: 'example.club', plane: 'system', permission: 'club.read', mutation: 'none' },
+      async () => { origins.push(currentBotSendOrigin()); return { handled: true, text: 'Members' }; });
+    const body = '/club list';
+    const delegatedMessage = { ...message(body), id: 'message-1:assistant-command:club:list' };
+
+    await expect(router.route({ message: delegatedMessage, command: parseCommand(body)!, actor: testActor(),
+      transport: new MockTransportAdapter() }, { sourceMessageId: 'message-1' })).resolves.toMatchObject({ outcome: 'executed' });
+
+    expect(origins).toEqual([{ kind: 'plugin', pluginId: 'example.club', triggerMessageId: 'message-1' }]);
+  });
+
   it('discovers and delegates a regular plugin command under the requester’s current permissions', async () => {
     let allowed = true;
     let groupId = 'group-1';

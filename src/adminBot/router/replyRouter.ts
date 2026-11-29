@@ -220,6 +220,7 @@ export async function executeParsedCommand(input: {
         ...(result.managementMode ? { managementMode: result.managementMode } : {}),
         deliveryClass: OutboxDeliveryClass.INTERACTIVE,
         sourceMessage: input.message,
+        ...(input.delegated ? { sourceMessageId: input.delegated.sourceMessageId } : {}),
         actions: result.pluginActions,
         ...(input.signal ? { signal: input.signal } : {})
       });
@@ -235,7 +236,8 @@ export async function executeParsedCommand(input: {
       transport: input.transport,
       outbox: input.outbox,
       queue: input.queue,
-      ...(result.groupWid ? { privateDeliveryFallbackChatId: result.groupWid } : {})
+      ...(result.groupWid ? { privateDeliveryFallbackChatId: result.groupWid } : {}),
+      ...(input.delegated ? { sourceMessageId: input.delegated.sourceMessageId } : {})
     });
   }
 

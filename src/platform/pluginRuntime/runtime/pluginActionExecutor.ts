@@ -99,6 +99,11 @@ export interface ExecutePluginActionInput {
   deliveryClass?: OutboxDeliveryClass | undefined;
   action: PluginAction;
   sourceMessage?: NormalizedMessage | undefined;
+  /**
+   * The member message a delegated (assistant-run) command answers. Its sourceMessage carries
+   * a synthetic id WhatsApp never saw, so quotes and send origins use this one instead.
+   */
+  sourceMessageId?: string | undefined;
   signal?: AbortSignal | undefined;
 }
 
@@ -141,11 +146,15 @@ interface ExecuteKnownActionResult {
 }
 
 /** Keeps the surrounding cause (a message or a scheduled job) when it belongs to the same plugin. */
-function actionSendOrigin(input: { pluginId: string; sourceMessage?: { id: string } | undefined }): BotSendOrigin {
+function actionSendOrigin(input: {
+  pluginId: string;
+  sourceMessage?: { id: string } | undefined;
+  sourceMessageId?: string | undefined;
+}): BotSendOrigin {
   const surrounding = currentBotSendOrigin();
   const inherited = surrounding?.pluginId === input.pluginId ? surrounding : undefined;
   return botSendOriginForPlugin(input.pluginId, {
-    triggerMessageId: input.sourceMessage?.id ?? inherited?.triggerMessageId,
+    triggerMessageId: input.sourceMessageId ?? input.sourceMessage?.id ?? inherited?.triggerMessageId,
     scheduled: inherited?.scheduled
   });
 }
@@ -256,7 +265,9 @@ export class PluginActionExecutor {
 
     let quotedAction = action;
     if (quotedAction.chatId === source.chatId) {
-      const quotePolicy = requiredActionQuotePolicy(quotedAction.quotePolicy, quotedAction.quotedMessageId, source);
+      const quotePolicy = requiredActionQuotePolicy(
+        quotedAction.quotePolicy, quotedAction.quotedMessageId, source, input.sourceMessageId
+      );
       quotedAction = {
         ...quotedAction,
         quotePolicy,
@@ -267,7 +278,7 @@ export class PluginActionExecutor {
       quotedAction.privateDeliveryFallback &&
       quotedAction.privateDeliveryFallback.chatId === source.chatId
     ) {
-      const fallbackQuotePolicy = requiredFallbackQuotePolicy(quotedAction.privateDeliveryFallback, source);
+      const fallbackQuotePolicy = requiredFallbackQuotePolicy(quotedAction.privateDeliveryFallback, source, input.sourceMessageId);
       quotedAction = {
         ...quotedAction,
         privateDeliveryFallback: {
@@ -1346,20 +1357,22 @@ function errorMessage(error: unknown): string {
 function requiredActionQuotePolicy(
   policy: QuotePolicy | undefined,
   quotedMessageId: string | undefined,
-  source: NormalizedMessage
+  source: NormalizedMessage,
+  sourceMessageId?: string | undefined
 ): Extract<QuotePolicy, { mode: 'required' }> {
   const messageId = policy?.mode !== 'none' && policy?.messageId
     ? policy.messageId
-    : quotedMessageId ?? source.id;
+    : quotedMessageId ?? sourceMessageId ?? source.id;
   return requiredQuotePolicy(messageId, source.chatId, 'same-group-plugin-action') as Extract<QuotePolicy, { mode: 'required' }>;
 }
 
 function requiredFallbackQuotePolicy(
   fallback: PrivateDeliveryFallback,
-  source: NormalizedMessage
+  source: NormalizedMessage,
+  sourceMessageId?: string | undefined
 ): Extract<QuotePolicy, { mode: 'required' }> {
   const messageId = fallback.quotePolicy?.mode !== 'none' && fallback.quotePolicy?.messageId
     ? fallback.quotePolicy.messageId
-    : fallback.quotedMessageId ?? source.id;
+    : fallback.quotedMessageId ?? sourceMessageId ?? source.id;
   return requiredQuotePolicy(messageId, source.chatId, 'same-group-plugin-fallback') as Extract<QuotePolicy, { mode: 'required' }>;
 }

@@ -27,11 +27,17 @@ export async function dispatchCommandResponse(input: {
   dedupeKeyPrefix?: string | undefined;
   responsePath?: string | undefined;
   privateDeliveryFallbackChatId?: string | undefined;
+  /**
+   * The member message a delegated command answers. An assistant-run command carries a
+   * synthetic message id (unique per command, for dedupe) that WhatsApp never saw, so replies
+   * must quote, and send origins must cite, the real message instead.
+   */
+  sourceMessageId?: string | undefined;
 }): Promise<void> {
   const pluginId = input.metadata.pluginId;
   // A plugin command's reply is that plugin's message, also when the outbox sends it later.
   return withBotSendOrigin(
-    pluginId ? botSendOriginForPlugin(pluginId, { triggerMessageId: input.message.id }) : undefined,
+    pluginId ? botSendOriginForPlugin(pluginId, { triggerMessageId: input.sourceMessageId ?? input.message.id }) : undefined,
     () => dispatchResolvedCommandResponse(input)
   );
 }
@@ -55,7 +61,7 @@ async function dispatchResolvedCommandResponse(input: Parameters<typeof dispatch
 
   const chatId = response.chatId ?? resolveConversationChatId(input.message, input.metadata.conversation, input.actor);
   const text = await new UserLabelService().render(response.text, input.transport);
-  const quotePolicy = commandResponseQuotePolicy(input.message, chatId, response.quotedMessageId);
+  const quotePolicy = commandResponseQuotePolicy(input.message, chatId, response.quotedMessageId, input.sourceMessageId);
   const quotedMessageId = quotePolicy?.mode !== 'none' ? quotePolicy?.messageId : undefined;
   const privateDeliveryFallback = response.disablePrivateDeliveryFallback
     ? undefined
@@ -63,6 +69,7 @@ async function dispatchResolvedCommandResponse(input: Parameters<typeof dispatch
         targetChatId: chatId,
         fallbackChatId: input.privateDeliveryFallbackChatId,
         message: input.message,
+        quoteMessageId: input.sourceMessageId ?? input.message.id,
         actor: input.actor
       });
   if (input.outbox) {
@@ -118,6 +125,7 @@ function buildPrivateDeliveryFallback(input: {
   targetChatId: string;
   fallbackChatId?: string | undefined;
   message: NormalizedMessage;
+  quoteMessageId: string;
   actor?: MessageActor | undefined;
 }): PrivateDeliveryFallback | undefined {
   if (!isPrivateWid(input.targetChatId)) {
@@ -135,8 +143,8 @@ function buildPrivateDeliveryFallback(input: {
         chatId: fallbackChatId,
         mentionedWids,
         ...(input.message.context === 'group' ? {
-          quotePolicy: requiredQuotePolicy(input.message.id, input.message.chatId, 'group-private-delivery-fallback'),
-          quotedMessageId: input.message.id
+          quotePolicy: requiredQuotePolicy(input.quoteMessageId, input.message.chatId, 'group-private-delivery-fallback'),
+          quotedMessageId: input.quoteMessageId
         } : {})
       }
     : undefined;
@@ -145,10 +153,11 @@ function buildPrivateDeliveryFallback(input: {
 function commandResponseQuotePolicy(
   message: NormalizedMessage,
   chatId: string,
-  quotedMessageId?: string | undefined
+  quotedMessageId?: string | undefined,
+  sourceMessageId?: string | undefined
 ): QuotePolicy | undefined {
   if (message.context === 'group' && chatId === message.chatId) {
-    return requiredQuotePolicy(quotedMessageId ?? message.id, message.chatId, 'same-group-command-response');
+    return requiredQuotePolicy(quotedMessageId ?? sourceMessageId ?? message.id, message.chatId, 'same-group-command-response');
   }
   return quotedMessageId ? optionalQuotePolicy(quotedMessageId, undefined, 'explicit-command-response') : undefined;
 }

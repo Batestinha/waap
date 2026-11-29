@@ -280,6 +280,26 @@ export interface PluginReloadResult {
   runtimeActivation: PluginRuntimeActivationRequestResult;
 }
 
+/**
+ * Permission actions a plugin's manifest needs in the policy catalog: its declared permissions,
+ * plus the name of every assistant read that has no method permissions. PluginServiceRegistry
+ * authorizes such a read by its own name (members pass through the current-group allowance,
+ * and an explicit denial still wins), and the policy engine refuses any action it doesn't know.
+ */
+export function pluginPermissionActions(manifest: {
+  requiredPermissions?: readonly string[] | undefined;
+  services?: readonly {
+    methods: readonly {
+      assistantRead?: { name: string } | undefined;
+      requiredPermissions?: readonly string[] | undefined;
+    }[];
+  }[] | undefined;
+}): string[] {
+  const readActions = (manifest.services ?? []).flatMap((service) => service.methods)
+    .flatMap((method) => method.assistantRead && !method.requiredPermissions?.length ? [method.assistantRead.name] : []);
+  return [...new Set([...(manifest.requiredPermissions ?? []), ...readActions])];
+}
+
 export class PluginManager {
   private groupTimezoneResolver?: GroupTimezoneResolver;
 
@@ -374,7 +394,7 @@ export class PluginManager {
         }
       });
       await this.syncPermissionActions(
-        manifest.requiredPermissions,
+        pluginPermissionActions(manifest),
         (action) => `Allows ${action} for ${manifest.pluginId}.`
       );
       await this.syncSourceBackedInstallation(manifest);
@@ -1839,7 +1859,7 @@ export class PluginManager {
       }
     });
     await this.syncPermissionActions(
-      manifest.requiredPermissions,
+      pluginPermissionActions(manifest),
       (action) => `Allows ${action} for ${manifest.pluginId}.`
     );
     await this.syncPluginRoles(manifest.pluginId, manifest.roles, messages);
@@ -2589,7 +2609,7 @@ export class PluginManager {
         }
       });
       await this.syncPermissionActions(
-        packageManifest.data.requiredPermissions,
+        pluginPermissionActions(packageManifest.data),
         (action) => `Allows ${action} for ${packageManifest.data.pluginId}.`
       );
       await this.syncPluginRoles(packageManifest.data.pluginId, packageManifest.data.roles, {});

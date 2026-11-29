@@ -353,7 +353,10 @@ export class CommandRouter {
     let result: CommandResult;
     try {
       const sendOrigin = registration.metadata.pluginId
-        ? botSendOriginForPlugin(registration.metadata.pluginId, { triggerMessageId: context.message.id })
+        ? botSendOriginForPlugin(registration.metadata.pluginId, {
+            // A delegated command's message id is synthetic; the member's real message is the cause.
+            triggerMessageId: delegated?.sourceMessageId ?? context.message.id
+          })
         : undefined;
       const run = () => withBotSendOrigin(sendOrigin, () => withConfiguredTextLocale(effectiveScopeId, actorContext.locale, this.i18n.localeFallbackChain(scopedLocale.locale, scopedLocale.languagePackScopes), () => withScopeClockContext({ scopeId: effectiveScopeId, groupWid: decision.groupWid }, () => registration.handler({
         ...actorContext,

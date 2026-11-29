@@ -313,6 +313,45 @@ describe('PluginActionExecutor', () => {
     ]);
   });
 
+  it('quotes the member message for actions of an assistant-run command, not the synthetic command id', async () => {
+    const transport = new MockTransportAdapter();
+    const executor = executorFor({ transport, audit: auditMock() });
+    const sourceId = 'false_group@g.us_3EB0DFC36DED5152635961_user@lid';
+
+    await executor.executeMany({
+      ...baseInput([]),
+      managementMode: 'ASSIST',
+      sourceMessage: {
+        id: `${sourceId}:assistant-command:poll:create`,
+        chatId: 'group@g.us',
+        authorWid: 'user@c.us',
+        senderWid: 'user@c.us',
+        fromMe: false,
+        timestamp: new Date('2026-07-14T00:00:00.000Z'),
+        type: 'chat',
+        body: '/poll create',
+        hasMedia: false,
+        links: [],
+        mentions: [],
+        context: 'group'
+      },
+      sourceMessageId: sourceId,
+      actions: [{ type: 'message.sendText', chatId: 'group@g.us', text: 'Poll ready' }]
+    });
+
+    expect(transport.sentMessages).toMatchObject([{
+      kind: 'text',
+      chatId: 'group@g.us',
+      payload: {
+        text: 'Poll ready',
+        options: {
+          quotePolicy: { mode: 'required', messageId: sourceId, sourceChatId: 'group@g.us', reason: 'same-group-plugin-action' },
+          quotedMessageId: sourceId
+        }
+      }
+    }]);
+  });
+
   it('quotes command-sourced group text actions and their private fallback', async () => {
     const transport = new MockTransportAdapter();
     const audit = auditMock();
