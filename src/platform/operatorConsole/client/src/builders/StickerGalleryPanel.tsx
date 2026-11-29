@@ -56,7 +56,8 @@ export function stickerImageUrl(sticker: Pick<GallerySticker, 'mediaId'>, runtim
 
 function galleryUrl(scopeId: string, runtimeBindingId: string, filter: GalleryFilter, offset: number): string {
   const query = new URLSearchParams({ runtimeBindingId, filter, offset: String(offset), limit: String(PAGE_SIZE) });
-  return `${BASE}/${encodeURIComponent(scopeId)}/stickers?${query.toString()}`;
+  // The host's shared plugin operation route (core API 0.3.38).
+  return `${BASE}/${encodeURIComponent(scopeId)}/operations/stickerGallery?${query.toString()}`;
 }
 
 function formatWhen(value: string | null | undefined): string {

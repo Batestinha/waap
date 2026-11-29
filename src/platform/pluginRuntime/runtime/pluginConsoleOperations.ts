@@ -6,6 +6,8 @@ export async function executePluginConsoleOperation(input: {
   plugin: ConsolePlugin & { manifest: PluginManifest };
   operationId: string;
   authorization: PluginConsoleOperationDeclaration['authorization'];
+  /** Set by read-only transports (HTTP GET): a mutation is refused before the plugin runs. */
+  access?: 'read' | undefined;
   payload: unknown;
   createContext(declaration: PluginConsoleOperationDeclaration): Promise<{
     context: PluginConsoleContext;
@@ -20,6 +22,9 @@ export async function executePluginConsoleOperation(input: {
   }
   if (declaration.authorization !== input.authorization) {
     throw Object.assign(new Error('Console operation authorization does not match the route.'), { statusCode: 403 });
+  }
+  if (input.access === 'read' && declaration.access !== 'read') {
+    throw Object.assign(new Error('This console operation changes state: send it as a POST.'), { statusCode: 405 });
   }
   const invocation = await input.createContext(declaration);
   try {

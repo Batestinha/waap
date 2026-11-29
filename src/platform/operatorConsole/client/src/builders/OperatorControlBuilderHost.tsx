@@ -2166,7 +2166,8 @@ function OfficialEventsAdoptionPanel(props: {
 
     setSubmitting(true);
     try {
-      const payload = await api<JsonRecord>(builderEndpoint(props.control, 'adopt'), {
+      // The scope fills `:scopeId` when the plugin declares the shared operation route; older endpoints ignore it.
+      const payload = await api<JsonRecord>(builderEndpoint(props.control, 'adopt', { scopeId: props.scopeId }), {
         method: 'POST',
         bodyJson: {
           runtimeBindingId: props.runtimeBindingId,

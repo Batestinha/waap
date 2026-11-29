@@ -29,15 +29,19 @@ export function UpdateEditionsPanel(props: OperatorControlBuilderProps) {
   const scopeId = String(context.scopeId ?? '');
   const endpointFor = (url: string | undefined) => scopeId && url ? withQueryParams(url.replace(':scopeId', encodeURIComponent(scopeId)),
     { runtimeBindingId: String(context.runtimeBindingId ?? '') }) : '';
-  const endpoint = endpointFor(control.descriptor.ui.builderEndpoints?.state);
+  const endpoints = control.descriptor.ui.builderEndpoints;
+  const endpoint = endpointFor(endpoints?.state);
   // Declared by Onboarding & Updates 0.3.2 and later.
-  const membersEndpoint = endpointFor(control.descriptor.ui.builderEndpoints?.members);
+  const membersEndpoint = endpointFor(endpoints?.members);
+  // Since 0.3.5 reads and changes are separate operations on the shared plugin route; older versions use one URL for both.
+  const editEndpoint = endpointFor(endpoints?.edit) || endpoint;
+  const membersEditEndpoint = endpointFor(endpoints?.membersEdit) || membersEndpoint;
   return <Space direction="vertical" className="full-width">
     <Space><Switch aria-label={control.descriptor.label} checked={config.enabled === true}
       onChange={enabled => void onConfigSaved({ ...config, enabled }, undefined, { changedConfigPaths: ['enabled'] })} />
       {control.descriptor.label}</Space>
-    {membersEndpoint && config.enabled === true && <OnboardingMembers key={membersEndpoint} endpoint={membersEndpoint} />}
-    {endpoint && config.enabled === true && <EditionEditor key={endpoint} endpoint={endpoint} />}
+    {membersEndpoint && config.enabled === true && <OnboardingMembers key={membersEndpoint} endpoint={membersEndpoint} editEndpoint={membersEditEndpoint} />}
+    {endpoint && config.enabled === true && <EditionEditor key={endpoint} endpoint={endpoint} editEndpoint={editEndpoint} />}
   </Space>;
 }
 
@@ -47,7 +51,7 @@ const plural = (count: number, one: string, many = one + 's') => `${count} ${cou
 const sendingTime = (hours: number) => hours < 1 ? 'under an hour' : `about ${hours === 1 ? '1 hour' : `${hours} hours`}`;
 const day = (iso: string | null) => iso ? iso.slice(0, 16).replace('T', ' ') : '';
 
-function OnboardingMembers({ endpoint }: { endpoint: string }) {
+function OnboardingMembers({ endpoint, editEndpoint }: { endpoint: string; editEndpoint: string }) {
   const { message } = App.useApp();
   const [state, setState] = useState<MembersState>();
   const [error, setError] = useState('');
@@ -65,7 +69,7 @@ function OnboardingMembers({ endpoint }: { endpoint: string }) {
     if (busy) return;
     setBusy(true);
     try {
-      const response = await api<{ result: Record<string, unknown>; state: MembersState }>(endpoint, { method: 'POST', bodyJson });
+      const response = await api<{ result: Record<string, unknown>; state: MembersState }>(editEndpoint, { method: 'POST', bodyJson });
       setState(response.state); setError('');
       void message.success(done(response.result));
     } catch (err) { setError(errorMessage(err)); } finally { setBusy(false); }
@@ -122,7 +126,7 @@ function OnboardingMembers({ endpoint }: { endpoint: string }) {
   </Card>;
 }
 
-function EditionEditor({ endpoint }: { endpoint: string }) {
+function EditionEditor({ endpoint, editEndpoint }: { endpoint: string; editEndpoint: string }) {
   const { message } = App.useApp();
   const [state, setState] = useState<EditionPreview>();
   const [body, setBody] = useState('');
@@ -143,7 +147,7 @@ function EditionEditor({ endpoint }: { endpoint: string }) {
     if (!state || busy) return;
     setBusy(true);
     try {
-      const result = await api<EditionPreview>(endpoint, { method: 'POST',
+      const result = await api<EditionPreview>(editEndpoint, { method: 'POST',
         bodyJson: { operation, revision: state.revision, audience: state.audience, ...(operation !== 'dismiss' ? { body } : {}) } });
       accept(result);
       void message.success(operation === 'publish' ? 'Edition published.' : operation === 'save' ? 'Draft saved.' : 'Draft dismissed.');
