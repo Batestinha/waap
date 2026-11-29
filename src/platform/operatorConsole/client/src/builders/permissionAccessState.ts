@@ -21,6 +21,9 @@ export function permissionAccessRows(input: {
     const identityId = stringValue(account.identityId);
     const currentMember = account.currentManagedGroupMember === true;
     const explicit = selected.has(identityId);
+    // Saving a selection rewrites the identity's override to ALLOW (permissionManager), so a
+    // selected member's deny is being replaced: show the access the save will produce.
+    const deniedNow = denied.has(identityId) && !explicit;
     const roleEffects = asArray(account.rolePermissions).map(asRecord)
       .filter(row => row.action === input.action)
       .map(row => row.effect as 'ALLOW' | 'DENY');
@@ -34,14 +37,14 @@ export function permissionAccessRows(input: {
       actorIsOwner: account.actorIsOwner === true,
       actorIsSubowner: account.actorIsSubowner === true,
       actorHasBotAdminAccessPlane: account.actorHasBotAdminAccessPlane === true,
-      actorPermissionEffects: [...(explicit ? ['ALLOW' as const] : []), ...(denied.has(identityId) ? ['DENY' as const] : [])],
+      actorPermissionEffects: explicit ? ['ALLOW' as const] : deniedNow ? ['DENY' as const] : [],
       rolePermissionEffects: roleEffects,
       allowCurrentManagedGroupMember: input.allowScopeMembers,
       resourceVisibilityGrantsAccess: input.resourceVisibility
     });
     const source = !input.pluginEnabled ? 'Plugin disabled in this scope'
       : (input.requireMembership ?? true) && !currentMember ? 'Not a current scope member'
-      : denied.has(identityId) ? 'Explicitly denied'
+      : deniedNow ? 'Explicitly denied'
       : account.actorIsOwner ? 'Bound bot owner'
       : account.actorIsSubowner ? 'Active bot subowner'
       : account.actorHasBotAdminAccessPlane ? 'Bot administrator access record'
