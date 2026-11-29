@@ -43,6 +43,9 @@ function privateFixture() {
     enqueueWorkflowRun: vi.fn(async () => undefined),
     acknowledgePromptLock: vi.fn(async () => true),
     cancelPromptBySubject: vi.fn(async () => undefined),
+    sendWorkflowNotice: vi.fn(async (transport: { sendText: (chatId: string, text: string, options: unknown) => Promise<unknown> }, chatId: string, text: string, idempotencyKey: string) => {
+      await transport.sendText(chatId, text, { idempotencyKey });
+    }),
     registerWorkflowRunHandler: vi.fn(),
     registerPromptHandler: vi.fn((purpose: string, handler: (lock: FlowPromptLock, transport: unknown) => Promise<boolean>) => {
       handlers.set(purpose, handler);
