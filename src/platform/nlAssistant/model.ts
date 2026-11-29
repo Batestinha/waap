@@ -19,6 +19,7 @@ import { parseAssistantReplyChart } from './replyChart';
 import { replyStylePrompt } from './replyStyle';
 import { ASSISTANT_WEB_SEARCH_TOOL } from './webSearch';
 import { ASSISTANT_ACTIVITY_RECENT_TOOL } from './selfActivity';
+import type { AssistantModelUsageSummary } from './aiRouting';
 import { ASSISTANT_UPCOMING_POSTS_TOOL } from './upcomingPosts';
 
 export interface AssistantModelInput {
@@ -29,6 +30,13 @@ export interface AssistantModelInput {
   signal?: AbortSignal | undefined;
   onReasoningEffort?: ((effort: AssistantReasoningEffort | undefined) => void) | undefined;
   onResponseMetadata?: ((metadata: { requestId?: string | undefined; httpStatus: number }) => void) | undefined;
+  /** Tokens the provider reports for this call. */
+  onUsage?: ((usage: AssistantModelTokenUsage) => void) | undefined;
+}
+
+export interface AssistantModelTokenUsage {
+  inputTokens?: number | undefined;
+  outputTokens?: number | undefined;
 }
 
 export interface AssistantClassificationRequest {
@@ -48,6 +56,8 @@ export interface AssistantClassificationResponse {
 
 export interface AssistantModel {
   decide(input: AssistantModelInput): Promise<unknown>;
+  /** Provider calls this model made for the current request, when it routes across accounts. */
+  usageSummary?(): AssistantModelUsageSummary | undefined;
   classify?(input: AssistantClassificationRequest): Promise<AssistantClassificationResponse>;
   /** Replaces the single-turn timeout for a model that manages its own attempts. */
   readonly turnBudgetMs?: number | undefined;
@@ -308,6 +318,7 @@ export class OpenAiAssistantModel implements AssistantModel {
     }
 
     const body = await response.json() as unknown;
+    input.onUsage?.(providerTokenUsage(body, 'usage', ['input_tokens'], ['output_tokens']));
     return parseProviderAssistantTurn('OpenAI', extractOpenAiOutputText(body));
   }
 }
@@ -355,6 +366,7 @@ export class AnthropicAssistantModel implements AssistantModel {
       throw await assistantProviderRequestError('Anthropic', response);
     }
     const body = await response.json() as unknown;
+    input.onUsage?.(providerTokenUsage(body, 'usage', ['input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens'], ['output_tokens']));
     return parseProviderAssistantTurn('Anthropic', extractAnthropicText(body));
   }
 }
@@ -395,6 +407,7 @@ export class GoogleGeminiAssistantModel implements AssistantModel {
       throw await assistantProviderRequestError('Google Gemini', response);
     }
     const body = await response.json() as unknown;
+    input.onUsage?.(providerTokenUsage(body, 'usageMetadata', ['promptTokenCount'], ['candidatesTokenCount', 'thoughtsTokenCount']));
     return parseProviderAssistantTurn('Google Gemini', extractGeminiText(body));
   }
 }
@@ -446,6 +459,7 @@ export class OpenRouterAssistantModel implements AssistantModel {
       throw await assistantProviderRequestError('OpenRouter', response);
     }
     const body = await response.json() as unknown;
+    input.onUsage?.(providerTokenUsage(body, 'usage', ['prompt_tokens'], ['completion_tokens']));
     return parseProviderAssistantTurn('OpenRouter', extractChatCompletionText(body));
   }
 }
@@ -498,6 +512,7 @@ export class OllamaAssistantModel implements AssistantModel {
       throw await assistantProviderRequestError('Ollama', response);
     }
     const body = await response.json() as unknown;
+    input.onUsage?.(providerTokenUsage(body, undefined, ['prompt_eval_count'], ['eval_count']));
     return parseProviderAssistantTurn('Ollama', extractOllamaText(body));
   }
 }
@@ -1191,7 +1206,25 @@ function nullableString(maxLength: number) {
   };
 }
 
-function providerUserPrompt(input: AssistantModelInput): string {
+/** Reads a provider's token counts. Fields that are absent or malformed count as unreported, never as zero. */
+export function providerTokenUsage(body: unknown, container: string | undefined, inputFields: string[], outputFields: string[]): AssistantModelTokenUsage {
+  const source = container === undefined ? body : isRecord(body) ? body[container] : undefined;
+  if (!isRecord(source)) return {};
+  const total = (fields: string[]) => {
+    const values = fields.map((field) => classificationTokenCount(source[field])).filter((value): value is number => value !== undefined);
+    return values.length ? values.reduce((sum, value) => sum + value, 0) : undefined;
+  };
+  const inputTokens = total(inputFields);
+  const outputTokens = total(outputFields);
+  return { ...(inputTokens !== undefined ? { inputTokens } : {}), ...(outputTokens !== undefined ? { outputTokens } : {}) };
+}
+
+/** The characters a provider receives for one turn: developer instructions plus the JSON user message. */
+export function assistantPromptCharacters(input: AssistantModelInput): number {
+  return assistantDeveloperPrompt(input).length + providerUserPrompt(input).length;
+}
+
+export function providerUserPrompt(input: AssistantModelInput): string {
   return JSON.stringify({
     question: input.question,
     context: input.context,

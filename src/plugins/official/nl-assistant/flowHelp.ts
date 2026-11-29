@@ -58,7 +58,7 @@ export function createAssistantFlowChoiceHelp(deps: {
             options: options.map(option => ({ ...option, label: option.label.slice(0, 500), description: option.description?.slice(0, 1000) })),
             minSelections: input.minSelections, maxSelections: input.maxSelections, fallback: ''
           },
-          config: scope.config, model: await createAssistantModelFromSettings(scope.config, deps.appConfig), tools: [], maxSteps: 1,
+          config: scope.config, model: await createAssistantModelFromSettings(scope.config, deps.appConfig, { scopeId: scope.scopeId }), tools: [], maxSteps: 1,
           executeTool: async call => ({ id: call.id, name: call.name, status: 'denied', content: {} })
         });
         if (result.kind === 'final' && result.text.trim()) text = result.text;

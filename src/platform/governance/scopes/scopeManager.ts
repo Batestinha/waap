@@ -1,4 +1,5 @@
 import { ScopeClockService, ScopeClockResolutionError, scopeTimezoneSchema, type ScopeTimezoneResolution } from './scopeClock';
+import { resolveAssistantScopeLocality, type AssistantScopeLocality } from '../../nlAssistant/aiRouting';
 import { LocalePreferenceSubjectKind, Prisma, ScopeKind, type EnrollmentStatus, type ManagementMode, type PrismaClient } from '@prisma/client';
 import type { ChatArchivePolicy } from '../../chatArchive';
 import { CHAT_ARCHIVE_POLICY_SETTING_KEY } from '../../config/configModel';
@@ -6,6 +7,11 @@ import { prisma } from '../../db/prisma';
 import { resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
 
 const scopeInclude = Prisma.validator<Prisma.ScopeInclude>()({
+  assistantAiPolicy: {
+    select: {
+      locality: true
+    }
+  },
   parent: {
     select: {
       id: true,
@@ -42,6 +48,11 @@ const scopeInclude = Prisma.validator<Prisma.ScopeInclude>()({
 });
 
 const scopeDumpInclude = Prisma.validator<Prisma.ScopeInclude>()({
+  assistantAiPolicy: {
+    select: {
+      locality: true
+    }
+  },
   parent: {
     select: {
       id: true,
@@ -230,6 +241,9 @@ export interface ScopeChildSummary {
 }
 
 export interface ScopeSummary {
+  /** This scope's own AI rule; `effectiveAiLocality` also counts its ancestors. */
+  aiLocality?: AssistantScopeLocality | undefined;
+  effectiveAiLocality?: AssistantScopeLocality | undefined;
   timezoneError?: string | undefined;
   timezone?: string | null | undefined;
   configuredTimezone?: string | null | undefined;
@@ -517,6 +531,18 @@ export class ScopeManager {
     return this.clock().resolve(scopeId);
   }
 
+  /** Keeps AI for this scope and its children on local models, or returns it to the task's own rule. */
+  async setAiLocality(scopeId: string, locality: AssistantScopeLocality): Promise<{ aiLocality: AssistantScopeLocality; effectiveAiLocality: AssistantScopeLocality } | null> {
+    const scope = await this.db.scope.findFirst({ where: { id: scopeId, whatsAppAccountId: this.whatsAppAccountId }, select: { id: true } });
+    if (!scope) return null;
+    if (locality === 'local-only') {
+      await this.db.assistantScopeAiPolicy.upsert({ where: { scopeId }, create: { scopeId, locality }, update: { locality } });
+    } else {
+      await this.db.assistantScopeAiPolicy.deleteMany({ where: { scopeId } });
+    }
+    return { aiLocality: locality, effectiveAiLocality: await resolveAssistantScopeLocality(this.db, scopeId) };
+  }
+
   async getScope(scopeId: string): Promise<ScopeDetail | null> {
     const scope = await this.db.scope.findUnique({
       where: { id: scopeId },
@@ -527,6 +553,7 @@ export class ScopeManager {
     }
     return {
       ...toSummary(scope),
+      effectiveAiLocality: await resolveAssistantScopeLocality(this.db, scope.id),
       ...await this.timezoneMetadata(scope.id),
       children: [...scope.children].sort(compareScopeLike).map((child) => ({
         id: child.id,
@@ -1045,6 +1072,7 @@ function toSummary(scope: ScopeRecord): ScopeSummary {
     name: scope.name,
     timezone: scope.timezone ?? null,
     configuredTimezone: scope.timezone ?? null,
+    aiLocality: scope.assistantAiPolicy?.locality === 'local-only' ? 'local-only' : 'any',
     parentScopeId: scope.parentScopeId ?? undefined,
     parentName: scope.parent?.name,
     groupCount: scope._count.groups,

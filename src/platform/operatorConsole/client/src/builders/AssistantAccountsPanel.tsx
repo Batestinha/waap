@@ -4,7 +4,7 @@ import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, us
 import { restrictToVerticalAxis } from '@dnd-kit/modifiers';
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Alert, App, Button, Card, Drawer, Form, Input, Modal, Popconfirm, Select, Space, Switch, Tag, theme, Typography } from 'antd';
+import { Alert, App, Button, Card, Drawer, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Tag, theme, Typography } from 'antd';
 import { ArrowDown, ArrowUp, GripVertical, KeyRound, LogIn, Play, Plus, Settings, Trash2 } from 'lucide-react';
 import { api, errorMessage } from '../api/client';
 import { SchemaForm } from '../components/SchemaForm';
@@ -25,6 +25,48 @@ const HEALTH: Record<string, { label: string; color: string }> = {
 
 interface ModelOption { id: string; label: string; efforts?: string[] }
 
+export interface AssistantUsage { calls: number; failedCalls: number; inputTokens: number; outputTokens: number }
+
+export interface AssistantBudget {
+  periodKey: string;
+  resetsAt: string;
+  installation: { monthlyCallLimit: number | null; monthlyTokenLimit: number | null; usage: AssistantUsage };
+  features: Array<{ pluginId: string; usage: AssistantUsage }>;
+}
+
+/** Readable names for the features that call models; anything else shows its ID. */
+const FEATURE_LABELS: Record<string, string> = {
+  'official.nl-assistant': 'Assistant conversations',
+  'core.semantic-humour': 'Humour recognition'
+};
+
+function count(value: number): string {
+  return value.toLocaleString();
+}
+
+function usageText(usage: AssistantUsage | undefined): string {
+  const used = usage ?? { calls: 0, failedCalls: 0, inputTokens: 0, outputTokens: 0 };
+  const failed = used.failedCalls ? ` (${count(used.failedCalls)} failed)` : '';
+  return `${count(used.calls)} ${used.calls === 1 ? 'call' : 'calls'}${failed} · ${count(used.inputTokens + used.outputTokens)} tokens`;
+}
+
+function limitText(limits: { monthlyCallLimit?: number | null; monthlyTokenLimit?: number | null }): string {
+  const parts = [
+    limits.monthlyCallLimit != null ? `${count(limits.monthlyCallLimit)} calls` : '',
+    limits.monthlyTokenLimit != null ? `${count(limits.monthlyTokenLimit)} tokens` : ''
+  ].filter(Boolean);
+  return parts.length ? `limit ${parts.join(' or ')}` : 'no limit';
+}
+
+function limitReached(limits: { monthlyCallLimit?: number | null; monthlyTokenLimit?: number | null }, usage: AssistantUsage | undefined): boolean {
+  const calls = usage?.calls ?? 0;
+  const tokens = (usage?.inputTokens ?? 0) + (usage?.outputTokens ?? 0);
+  return (limits.monthlyCallLimit != null && calls >= limits.monthlyCallLimit) ||
+    (limits.monthlyTokenLimit != null && tokens >= limits.monthlyTokenLimit);
+}
+
+const LIMIT_INPUT = { min: 0, max: 2_000_000_000, precision: 0, style: { width: 180 } } as const;
+
 export interface AssistantAccount {
   id: string;
   label: string;
@@ -41,6 +83,12 @@ export interface AssistantAccount {
   health: string;
   lastErrorCode: string | null;
   cooldownUntil: string | null;
+  locality?: 'local' | 'cloud';
+  contextTokens?: number | null;
+  effectiveContextTokens?: number;
+  monthlyCallLimit?: number | null;
+  monthlyTokenLimit?: number | null;
+  usage?: AssistantUsage;
 }
 
 /** Lists the account's models when opened, so the list is always current. */
@@ -152,13 +200,22 @@ function AccountRow(props: {
         <Typography.Text strong>{account.label}</Typography.Text>
         <Tag>{PROVIDER_LABELS[account.provider] ?? account.provider}</Tag>
         <Tag color={account.accessType === 'subscription' ? 'purple' : 'blue'}>{account.accessType === 'subscription' ? 'Subscription' : 'API'}</Tag>
-        {account.conversationEnabled === false && <Tag>Excluded from replies</Tag>}
+        <Tag color={account.locality === 'local' ? 'cyan' : 'geekblue'}>{account.locality === 'local' ? 'Local' : 'Cloud'}</Tag>
+        {account.locality === 'local'
+          ? <Tag>Not used for conversations</Tag>
+          : account.conversationEnabled === false && <Tag>Excluded from replies</Tag>}
         <ModelSelect account={account} disabled={props.busy} onSelect={props.onModel} />
         <EffortSelect account={account} scopeEffort={props.scopeEffort} disabled={props.busy} onSelect={props.onEffort} />
         {account.identity?.email ? <Typography.Text type="secondary">{account.identity.email}</Typography.Text> : null}
         <Tag color={account.enabled ? health.color : 'default'}>{account.enabled ? health.label : 'Inactive'}</Tag>
         {account.enabled && account.lastErrorCode ? <Typography.Text type="secondary">{account.lastErrorCode}</Typography.Text> : null}
         {props.inUse ? <Tag color="green">In use</Tag> : null}
+      </Space>
+      <Space wrap style={{ marginTop: 4 }}>
+        <Typography.Text type="secondary">This month: {usageText(account.usage)}, {limitText(account)}</Typography.Text>
+        {limitReached(account, account.usage) ? <Tag color="orange">Monthly limit reached</Tag> : null}
+        {account.locality === 'local' && account.effectiveContextTokens
+          ? <Typography.Text type="secondary">Context {count(account.effectiveContextTokens)} tokens</Typography.Text> : null}
       </Space>
       <Space wrap style={{ marginTop: 6 }}>
         <Switch
@@ -271,6 +328,7 @@ export function AssistantAccountsPanel(props: {
   const scopeEffort = String(effortControl?.effectiveValue ?? 'medium');
   const otherCredentials = props.controls.filter((control) => control.descriptor.domain === 'model-providers');
   const [accounts, setAccounts] = useState<AssistantAccount[]>([]);
+  const [budget, setBudget] = useState<AssistantBudget | null>(null);
   const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<AssistantAccount | 'new' | null>(null);
@@ -282,7 +340,9 @@ export function AssistantAccountsPanel(props: {
 
   const load = useCallback(async () => {
     try {
-      setAccounts((await api<{ accounts: AssistantAccount[] }>(BASE)).accounts);
+      const result = await api<{ accounts: AssistantAccount[]; budget?: AssistantBudget }>(BASE);
+      setAccounts(result.accounts);
+      setBudget(result.budget ?? null);
       setLoadError('');
     } catch (error) {
       setLoadError(errorMessage(error));
@@ -322,11 +382,13 @@ export function AssistantAccountsPanel(props: {
     form.resetFields();
     form.setFieldsValue(target === 'new'
       ? { accessType: 'api', provider: 'openai', conversationEnabled: true }
-      : { label: target.label, model: target.model, endpoint: target.endpoint, conversationEnabled: target.conversationEnabled ?? true });
+      : { label: target.label, model: target.model, endpoint: target.endpoint, conversationEnabled: target.conversationEnabled ?? true,
+        monthlyCallLimit: target.monthlyCallLimit ?? null, monthlyTokenLimit: target.monthlyTokenLimit ?? null,
+        contextTokens: target.contextTokens ?? null });
     setEditing(target);
   };
   const submit = async () => {
-    const values = await form.validateFields() as Record<string, string | boolean | undefined>;
+    const values = await form.validateFields() as Record<string, string | number | boolean | null | undefined>;
     const body = Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined && value !== ''));
     await run(async () => {
       if (editing === 'new') {
@@ -337,6 +399,34 @@ export function AssistantAccountsPanel(props: {
       setEditing(null);
     });
   };
+  // Auto-saves on blur or Enter; the field keeps its draft and only the totals reload.
+  const saveBudget = (field: 'monthlyCallLimit' | 'monthlyTokenLimit', value: number | null) => {
+    if (!budget || budget.installation[field] === value) return;
+    void run(async () => {
+      await api(`${BASE}/budget`, { method: 'PUT', bodyJson: {
+        monthlyCallLimit: budget.installation.monthlyCallLimit,
+        monthlyTokenLimit: budget.installation.monthlyTokenLimit,
+        [field]: value
+      } });
+      message.success(value === null ? 'Monthly limit removed.' : 'Monthly limit saved.');
+    });
+  };
+  const budgetInput = (field: 'monthlyCallLimit' | 'monthlyTokenLimit', label: string) => (
+    <InputNumber
+      {...LIMIT_INPUT}
+      key={`${field}:${budget?.installation[field] ?? 'none'}`}
+      aria-label={`Monthly ${label} limit for all accounts`}
+      placeholder="No limit"
+      addonAfter={label}
+      {...(budget?.installation[field] != null ? { defaultValue: budget.installation[field] } : {})}
+      disabled={busy || !budget}
+      onBlur={(event) => {
+        const text = event.target.value.replace(/[^0-9]/g, '');
+        saveBudget(field, text ? Number(text) : null);
+      }}
+      onPressEnter={(event) => (event.target as HTMLInputElement).blur()}
+    />
+  );
   const saveMode = (value: string) => void run(async () => {
     if (!modeControl) return;
     const scoped = (key: string) => (typeof props.context[key] === 'string' ? { [key]: props.context[key] } : {});
@@ -348,9 +438,13 @@ export function AssistantAccountsPanel(props: {
   });
 
   const now = Date.now();
-  const inUseId = accounts.find((account) => account.enabled && account.conversationEnabled !== false && account.health !== 'needs_sign_in'
-    && !(account.cooldownUntil && Date.parse(account.cooldownUntil) > now))?.id;
-  const activeCount = accounts.filter((account) => account.enabled && account.conversationEnabled !== false).length;
+  // Conversations use cloud accounts only; local accounts serve smaller tasks.
+  const conversational = (account: AssistantAccount) => account.enabled && account.conversationEnabled !== false && account.locality !== 'local';
+  const inUseId = accounts.find((account) => conversational(account) && account.health !== 'needs_sign_in'
+    && !(account.cooldownUntil && Date.parse(account.cooldownUntil) > now)
+    && !limitReached(account, account.usage))?.id;
+  const activeCount = accounts.filter(conversational).length;
+  const installationReached = budget ? limitReached(budget.installation, budget.installation.usage) : false;
   const newAccount = editing === 'new';
   const editingSubscription = editing === 'new' ? accessType === 'subscription' : editing?.accessType === 'subscription';
 
@@ -371,11 +465,34 @@ export function AssistantAccountsPanel(props: {
           </Space>
         ) : null}
         <Typography.Text type="secondary">
-          The assistant tries active accounts from top to bottom and moves on when one fails. The list is shared by every scope.
-          Each active account&apos;s provider can receive group messages.
+          The assistant tries active accounts from top to bottom and moves on when one fails or reaches its monthly limit. The list is shared by every scope.
+          Each active cloud account&apos;s provider can receive group messages. Conversations use cloud accounts only; local accounts serve smaller tasks
+          such as humour recognition. A scope set to keep AI local never uses a cloud account.
         </Typography.Text>
+        {budget ? (
+          <Space direction="vertical" size={4} className="full-width">
+            <Typography.Text strong>Monthly limit for all accounts together</Typography.Text>
+            <Space wrap>
+              {budgetInput('monthlyCallLimit', 'calls')}
+              {budgetInput('monthlyTokenLimit', 'tokens')}
+            </Space>
+            <Typography.Text type="secondary">
+              This month: {usageText(budget.installation.usage)}. Counts restart on {new Date(budget.resetsAt).toLocaleDateString()}.
+            </Typography.Text>
+            {budget.features.length ? (
+              <Space wrap size={[16, 4]}>
+                {budget.features.map((feature) => (
+                  <Typography.Text key={feature.pluginId} type="secondary">
+                    {FEATURE_LABELS[feature.pluginId] ?? feature.pluginId}: {usageText(feature.usage)}
+                  </Typography.Text>
+                ))}
+              </Space>
+            ) : null}
+            {installationReached ? <Alert type="warning" showIcon message="The monthly limit for all accounts is reached. AI tasks wait until the counts restart or the limit is raised." /> : null}
+          </Space>
+        ) : null}
         {loadError ? <Alert type="error" showIcon message={loadError} /> : null}
-        {!loadError && activeCount === 0 ? <Alert type="warning" showIcon message="No active accounts. The assistant will give local answers only." /> : null}
+        {!loadError && activeCount === 0 ? <Alert type="warning" showIcon message="No active cloud accounts for conversations. The assistant will give local answers only." /> : null}
         <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={[restrictToVerticalAxis]} onDragEnd={onDragEnd}>
           <SortableContext items={accounts.map((account) => account.id)} strategy={verticalListSortingStrategy}>
             {accounts.map((account, index) => (
@@ -464,6 +581,16 @@ export function AssistantAccountsPanel(props: {
               <Form.Item name="endpoint" label="Endpoint" extra="Optional. Leave empty for the provider default."><Input /></Form.Item>
             </>
           ) : null}
+          <Form.Item name="monthlyCallLimit" label="Monthly call limit" extra="Optional. When reached, the assistant skips this account until next month.">
+            <InputNumber {...LIMIT_INPUT} placeholder="No limit" />
+          </Form.Item>
+          <Form.Item name="monthlyTokenLimit" label="Monthly token limit" extra="Optional. Input and output tokens together, as the provider reports them.">
+            <InputNumber {...LIMIT_INPUT} placeholder="No limit" />
+          </Form.Item>
+          <Form.Item name="contextTokens" label="Context size (tokens)"
+            extra="Optional. The largest prompt this model takes. Leave empty for 2,048 on a local model or 128,000 on a cloud one; requests that do not fit skip the account.">
+            <InputNumber min={256} max={10_000_000} precision={0} style={{ width: 180 }} placeholder="Default" />
+          </Form.Item>
         </Form>
       </Modal>
       {signingIn ? <SignInModal account={signingIn} onClose={() => { setSigningIn(null); void load(); }} /> : null}

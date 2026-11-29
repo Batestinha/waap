@@ -454,6 +454,33 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     }
   }),
   action({
+    id: 'scope.aiLocality',
+    title: 'Keep AI local',
+    description: 'Keep every AI task for this scope and its children on local models, or return each task to its own rule. A task that needs the cloud then fails instead of sending group content out.',
+    domain: 'scopes',
+    commands: [],
+    mutation: 'durable',
+    dangerous: false,
+    permission: 'group.scope.manage',
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        runtimeBindingId: { type: 'string', required: true },
+        scopeId: { type: 'string', required: true },
+        locality: {
+          type: 'enum',
+          required: true,
+          enum: [
+            { value: 'any', label: 'Each task decides' },
+            { value: 'local-only', label: 'Local models only' }
+          ]
+        }
+      }
+    }
+  }),
+  action({
     id: 'scope.rename',
     title: 'Rename scope',
     description: 'Update the display name for a selected non-GLOBAL scope.',

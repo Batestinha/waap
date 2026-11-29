@@ -132,6 +132,7 @@ import {
 import { PrismaAuditLogger } from '../audit/auditLog';
 import { AssistantPersonalityService } from './assistantPersonalityService';
 import { AssistantAccountsService } from './assistantAccountsService';
+import { ASSISTANT_SCOPE_LOCALITIES } from '../nlAssistant/aiRouting';
 import { logger } from '../logging/logger';
 import { PluginStoreService } from './pluginStoreService';
 import { OPERATOR_CONSOLE_ACTIONS, operatorConsoleActionsByCommand } from './actionDefinitions';
@@ -506,6 +507,11 @@ const actionSchemas = {
   scopeRename: z.object({
     scopeId: z.string().trim().min(1),
     name: z.string().trim().min(1),
+    runtimeBindingId: z.string().trim().min(1).optional()
+  }).strict(),
+  scopeAiLocality: z.object({
+    scopeId: z.string().trim().min(1),
+    locality: z.enum(ASSISTANT_SCOPE_LOCALITIES),
     runtimeBindingId: z.string().trim().min(1).optional()
   }).strict(),
   scopeDuplicate: z.object({
@@ -2110,6 +2116,13 @@ export class OperatorConsoleOperationsService {
         const input = actionSchemas.scopeTimezone.parse(body);
         const context = await this.runtimeContextFromBody(input);
         const result = await this.scopeManagerForRuntime(context).setTimezone(input.scopeId, input.timezone);
+        if (!result) throw httpError(404, `Unknown scope: ${input.scopeId}`);
+        return result;
+      }
+      case 'scope.aiLocality': {
+        const input = actionSchemas.scopeAiLocality.parse(body);
+        const context = await this.runtimeContextFromBody(input);
+        const result = await this.scopeManagerForRuntime(context).setAiLocality(input.scopeId, input.locality);
         if (!result) throw httpError(404, `Unknown scope: ${input.scopeId}`);
         return result;
       }
