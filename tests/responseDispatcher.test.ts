@@ -6,6 +6,7 @@ import { resolveCommandMetadata } from '../src/adminBot/router/commandMetadata';
 import type { OutboxService } from '../src/platform/outbox/outboxService';
 import type { BotJobQueue } from '../src/platform/jobs/queue';
 import { testMessageActor } from './identityAddressTestDouble';
+import { currentBotSendOrigin } from '../src/platform/delivery/sendOrigin';
 
 describe('dispatchCommandResponse', () => {
   it('enqueues text replies through the outbox when provided', async () => {
@@ -31,6 +32,23 @@ describe('dispatchCommandResponse', () => {
     });
     expect(add).not.toHaveBeenCalled();
     expect(transport.sentMessages).toHaveLength(0);
+  });
+
+  it('queues a plugin command reply as that plugin\u2019s message and a core reply without an origin', async () => {
+    const origins: unknown[] = [];
+    const enqueue = vi.fn<OutboxService['enqueue']>(async () => { origins.push(currentBotSendOrigin()); return 'outbox-1'; });
+    const dispatch = (pluginId?: string) => dispatchCommandResponse({
+      message: normalizedMessage(),
+      metadata: resolveCommandMetadata({ plane: 'system', interaction: 'private_same_chat', mutation: 'none', ...(pluginId ? { pluginId } : {}) }),
+      response: { kind: 'text', text: 'Reply' },
+      transport: new MockTransportAdapter(),
+      outbox: { enqueue } as unknown as OutboxService
+    });
+
+    await dispatch('official.weather');
+    await dispatch();
+
+    expect(origins).toEqual([{ kind: 'plugin', pluginId: 'official.weather' }, undefined]);
   });
 
   it('keeps direct transport sends when no outbox is supplied', async () => {
