@@ -180,7 +180,6 @@ export async function routeReplyOrCommand(input: {
 }
 
 export async function executeParsedCommand(input: {
-  commandOrigin?: import('../../../packages/plugin-sdk/src/commands').CommandRouteInput['commandOrigin'];
   message: NormalizedMessage;
   command: ParsedCommand;
   commandRouter: CommandRouter;
@@ -197,7 +196,6 @@ export async function executeParsedCommand(input: {
   delegated?: DelegatedCommand | undefined;
 }) {
   const result = await input.commandRouter.route({
-    commandOrigin: input.commandOrigin,
     message: input.message,
     command: input.command,
     transport: input.transport,
