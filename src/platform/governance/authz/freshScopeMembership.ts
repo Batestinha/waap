@@ -17,7 +17,9 @@ export function createFreshScopeMembershipReader(deps: ScopeParticipants & {
 }
 
 /** Share only in-flight reads of authoritative WhatsApp rosters. */
-export function createFreshScopeParticipantReader(deps: ScopeParticipants, resolve?: (wids: string[]) => Promise<string[]>) {
+export function createFreshScopeParticipantReader(
+  deps: ScopeParticipants, resolve?: (wids: string[]) => Promise<string[]>
+): (scopeId: string) => Promise<string[]> {
   const pending = new Map<string, Promise<string[]>>();
   return scopeId => {
     const existing = pending.get(scopeId);
