@@ -3,7 +3,7 @@ import { pluginMemberStandingsReader } from '../governance/standing/pluginMember
 import { AccessRestrictionService, pluginAccessRestrictionsReader } from '../governance/access/accessRestrictionService';
 import { hostChatReadConfinements } from '../governance/standing/legacyStandingConfinements';
 import { ChatArchiveAccessService } from '../chatArchive/chatArchiveAccessService';
-import { authorizeArrivalArchive } from '../chatArchive/archiveCourier';
+import { authorizeArrivalArchive, deliveryPlanner } from '../chatArchive/archiveCourier';
 import { pluginTextReceipt } from '../outbox/pluginTextReceipt';
 import { pluginDeploymentConfig } from '../pluginRuntime/runtime/pluginDeploymentConfig';
 import { AccountPluginIdentityAccess } from '../pluginRuntime/runtime/pluginIdentityAccess';
@@ -367,7 +367,8 @@ async function main(): Promise<void> {
         covers: async (scopeId, chatId) => (await pluginScopeResolver.resolveGroupScopes(chatId)).some(scope => scope.scopeId === scopeId),
         identityId: async wid => (await identityAddresses.resolveStableIdentity(wid)).identityId,
         memberScope: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => pluginManager.isEnabled('official.send-group-history', id)),
-        canRead: async (wid, chatId) => chatArchiveAccess.canReadChat(wid, chatId, await runtimeConfig.chatArchivePolicy(config)) }),
+        canRead: async (wid, chatId) => chatArchiveAccess.canReadChat(wid, chatId, await runtimeConfig.chatArchivePolicy(config)),
+        planner: deliveryPlanner(() => pluginEvents) }),
       transport,
       queue,
       audit: new PrismaAuditLogger(prisma),

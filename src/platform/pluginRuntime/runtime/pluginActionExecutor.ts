@@ -53,7 +53,8 @@ type MessageSendAction = Extract<
 >;
 
 export interface PluginActionExecutorDeps {
-  authorizeArrivalArchive?: ((scopeId: string, sourceChatId: string, recipientWid: string) => Promise<boolean>) | undefined;
+  /** Send-time check of an automatic history delivery planned by `pluginId`. */
+  authorizeArrivalArchive?: ((pluginId: string, scopeId: string, sourceChatId: string, recipientWid: string) => Promise<boolean>) | undefined;
   transport: TransportAdapter;
   queue: BotJobQueue;
   audit: AuditLogger;
@@ -685,7 +686,7 @@ export class PluginActionExecutor {
       }
       case 'message.sendTextAndDocument':
         try {
-          if (action.archiveSourceChatId && !await this.deps.authorizeArrivalArchive?.(input.scopeId, action.archiveSourceChatId, action.chatId)) {
+          if (action.archiveSourceChatId && !await this.deps.authorizeArrivalArchive?.(input.pluginId, input.scopeId, action.archiveSourceChatId, action.chatId)) {
             throw new Error('Automatic archive delivery is no longer authorized.');
           }
           const sent = await this.sendTextAndDocument(action);

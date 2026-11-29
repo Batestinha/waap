@@ -13,7 +13,7 @@ import { pluginCancellationSummary } from './pluginCancellationResults';
 import type { PluginCancellationResult } from '../../../packages/plugin-sdk/src/cancellations';
 import { MemberSubscriptions } from '../../platform/pluginRuntime/runtime/memberSubscriptions';
 import { registerSubscriptions } from '../../adminBot/commands/subscriptions';
-import { archiveCourier, authorizeArrivalArchive } from '../../platform/chatArchive/archiveCourier';
+import { archiveCourier, authorizeArrivalArchive, deliveryPlanner } from '../../platform/chatArchive/archiveCourier';
 import { chatArchiveNavigationUrl, createChatArchiveGroupUrlResolver } from '../../platform/chatArchive/chatArchiveGroupUrl';
 import { ChatArchiveNoticeService } from '../../platform/chatArchive/chatArchiveNotice';
 import { backfillLegacySensitiveMessages, SensitiveMessageSuppressionService } from '../../platform/chatArchive/sensitiveMessageSuppression';
@@ -599,7 +599,7 @@ async function main(): Promise<void> {
       covers: async (scopeId, chatId) => (await pluginScopeResolver.resolveGroupScopes(chatId)).some(scope => scope.scopeId === scopeId),
       identityId: async wid => (await identityAddresses.resolveStableIdentity(wid)).identityId,
       memberScope: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => pluginManager.isEnabled('official.send-group-history', id)),
-      canRead: canReadArchive }),
+      canRead: canReadArchive, planner: deliveryPlanner(() => pluginEventDispatcher) }),
     transport,
     queue,
     audit: new PrismaAuditLogger(prisma),

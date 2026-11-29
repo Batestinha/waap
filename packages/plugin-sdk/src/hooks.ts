@@ -3,6 +3,17 @@ import type { MessageActor } from './message-actor';
 import type { DismantleManagedGroupResult } from './group-lifecycle';
 import type { PluginAction } from './actions';
 
+/** Core API 0.3.39: a delivery the plugin planned, re-checked when it is about to be sent. */
+export interface PluginDeliveryAuthorizationInput {
+  kind: 'history-delivery';
+  scopeId: string;
+  /** The archived chat whose history is being delivered. */
+  sourceChatId: string;
+  recipientIdentityId: string;
+  recipientWid: string;
+  checkedAt: Date;
+}
+
 export interface PluginBaseEvent {
   pluginId: string;
   scopeId: string;
@@ -250,6 +261,12 @@ export interface PluginRuntimeHooks {
   onTopologyCoveragePolicyChange?(
     change: PluginTopologyCoveragePolicyChange
   ): Promise<PluginTopologyCoveragePolicyState> | PluginTopologyCoveragePolicyState;
+  /**
+   * Core API 0.3.39, subscription `delivery.authorize`: asked again at send time, after the host's own
+   * checks, whether a delivery this plugin planned earlier should still go out. Bounded by a host
+   * timeout; a failure, a timeout or anything but `true` cancels the delivery.
+   */
+  authorizeDelivery?(input: PluginDeliveryAuthorizationInput): Promise<boolean> | boolean;
   onPollVote?(event: PluginPollVotePluginEvent): Promise<PluginAction[] | void> | PluginAction[] | void;
   onPluginJob?(job: PluginJobEvent): Promise<PluginAction[] | void> | PluginAction[] | void;
   onGroupDismantled?(event: PluginGroupDismantledEvent): Promise<void> | void;
