@@ -13,7 +13,7 @@ import { commandExecutionRejection, commandExecuteInputSchema, commandInputForAs
 import { parseCommand } from '../../../adminBot/router/commandParser';
 import { resolveCommandRoute } from '../../../adminBot/router/commandRoute';
 import type { NormalizedMessage } from '../../../platform/transport/transportTypes';
-import { commandConversationId } from '../../../adminBot/router/commandConversation';
+import { commandConversationExecution, commandConversationId } from '../../../adminBot/router/commandConversation';
 import { effectiveInteractionPolicy } from '../../../adminBot/router/commandMetadata';
 import type { CommandConversationContext, CommandInteractionPolicy } from '../../../../packages/plugin-sdk/src/command-interaction';
 
@@ -193,6 +193,11 @@ export function assistantInteractionPolicy(prior?: CommandInteractionPolicy, com
 
 function samePolicy(left: CommandInteractionPolicy, right: CommandInteractionPolicy): boolean {
   return left.kind === right.kind && left.conversationAudience === right.conversationAudience && left.resultAudience === right.resultAudience;
+}
+
+function declaredCommandPolicy(context: AssistantToolContext, body: string): CommandInteractionPolicy | undefined {
+  const parsed = parseCommand(body);
+  return parsed ? resolveCommandRoute(context.commandInventory?.() ?? [], parsed)?.metadata.interactionPolicy : undefined;
 }
 
 function commandPolicyFor(context: AssistantToolContext, body: string): CommandInteractionPolicy | undefined {
@@ -926,9 +931,14 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
           if (receipt) return result(call, 'error', { error: 'The previous attempt has no conclusive receipt. Inspect its flow before retrying; this command will not be repeated automatically.' });
           continuation.receipts[step.id] = { status: 'running' };
           await persist();
-          const executed = await engine.withAssistantWorkflow(owner(step.id), () => input.executeApproved(call, {
+          const execute = () => engine.withAssistantWorkflow(owner(step.id), () => input.executeApproved(call, {
             ...commandContext(), workflowOperationId: `${run.id}:${step.id}`, approvedCommandBinding: continuation.preparedCommands?.[step.id]
           }));
+          // A command that declares its interaction continues the task's conversation, so it
+          // shares the requester's handoff and question budget instead of announcing again.
+          const taskConversation = step.tool === 'command.execute' && continuation.conversation
+            && declaredCommandPolicy(context, String(step.input.body)) ? continuation.conversation : undefined;
+          const executed = await (taskConversation ? commandConversationExecution.run(taskConversation, execute) : execute());
           const content = executed.content as { outcome?: unknown } | undefined;
           const snapshot = step.tool === 'command.execute' && (content?.outcome === 'executed' || content?.outcome === 'needs_input')
             ? await engine.inspectAssistantWorkflow(owner(step.id)) : undefined;
