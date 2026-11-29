@@ -6,6 +6,7 @@
  */
 import { EnrollmentStatus, Prisma, type PrismaClient } from '@prisma/client';
 import {
+  isCoverageFrozen,
   legacyTopologyCoverageDecision,
   type TopologyCoverageDecision,
   type TopologyCoverageOwner,
@@ -47,6 +48,10 @@ export interface TopologyCoverageMigrationPlan {
   /** Children whose stored links differ from what the legacy rule derives now. */
   driftedChildren: Array<{ childGroupId: string; chatId: string; stored: string[]; expected: string[] }>;
   expectedLinks: number;
+  /** Derived links of groups the bot has left. No writer touches them; they are kept as they are. */
+  frozenLinks: number;
+  /** Derived links whose group no longer reports the parent they came from (all kept). */
+  detachedSourceLinks: number;
 }
 
 async function loadRoots(db: PrismaClient, runtimeBindingId: string) {
@@ -97,13 +102,19 @@ export async function planTopologyCoverageMigration(
     derivedLinks: derived.length,
     overlappingExplicitLinks: derived.filter((link) => link.directlyAttached).length,
     driftedChildren: [],
-    expectedLinks: 0
+    expectedLinks: 0,
+    frozenLinks: 0,
+    detachedSourceLinks: 0
   };
+  const accounted = new Set<string>();
   for (const { policy, root } of roots) {
     const children = await db.groupRegistry.findMany({
       where: { runtimeBindingId, communityMetadata: { linkedParentChatId: root.chatId }, NOT: { chatId: root.chatId } },
       select: { id: true, chatId: true, enrollmentStatus: true }
     });
+    for (const child of children) {
+      accounted.add(child.id);
+    }
     const communityScopeIds = root.attachedScopes.filter((scope) => scope.kind === 'COMMUNITY_LIKE').map((scope) => scope.id);
     plan.policies.push({
       policyId: policy.id,
@@ -116,6 +127,10 @@ export async function planTopologyCoverageMigration(
       children: children.length
     });
     for (const child of children) {
+      if (isCoverageFrozen(child.enrollmentStatus)) {
+        plan.frozenLinks += derived.filter((link) => link.groupId === child.id).length;
+        continue;
+      }
       const decision: TopologyCoverageDecision | undefined = legacyTopologyCoverageDecision({ child, root, policy });
       const expected = [...(decision?.scopeIds ?? [])].sort();
       const stored = derived
@@ -128,6 +143,7 @@ export async function planTopologyCoverageMigration(
       }
     }
   }
+  plan.detachedSourceLinks = derived.filter((link) => !accounted.has(link.groupId)).length;
   return plan;
 }
 

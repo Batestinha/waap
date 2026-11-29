@@ -87,7 +87,7 @@ export function legacyTopologyCoverageDecision(input: {
   root: TopologyCoverageRoot;
   policy: { enabled: boolean } | null | undefined;
 }): TopologyCoverageDecision | undefined {
-  if (!input.policy) {
+  if (!input.policy || isCoverageFrozen(input.child.enrollmentStatus)) {
     return undefined;
   }
   const communityScopes = input.policy.enabled
@@ -101,6 +101,14 @@ export function legacyTopologyCoverageDecision(input: {
 
 export function isCoverageBlocked(status: EnrollmentStatus): boolean {
   return status === EnrollmentStatus.IGNORED || status === EnrollmentStatus.LEFT;
+}
+
+/**
+ * A group the bot has left keeps the coverage it had: its archive still
+ * belongs to the same collections. No writer adds or removes its links.
+ */
+export function isCoverageFrozen(status: EnrollmentStatus): boolean {
+  return status === EnrollmentStatus.LEFT;
 }
 
 /**

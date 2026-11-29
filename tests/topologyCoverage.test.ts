@@ -47,6 +47,11 @@ describe('topology coverage decisions', () => {
       policy: { enabled: true }
     })?.scopeIds).toEqual([]);
     expect(legacyTopologyCoverageDecision({
+      child: { enrollmentStatus: EnrollmentStatus.LEFT },
+      root,
+      policy: { enabled: true }
+    })).toBeUndefined();
+    expect(legacyTopologyCoverageDecision({
       child: discovered,
       root: { ...root, attachedScopes: [] },
       policy: { enabled: true }
@@ -79,7 +84,11 @@ describe('topology coverage decisions', () => {
   });
 });
 
-function childDb(input: { policy?: { enabled: boolean } | null; existingDerived?: Array<Record<string, unknown>> } = {}) {
+function childDb(input: {
+  policy?: { enabled: boolean } | null;
+  existingDerived?: Array<Record<string, unknown>>;
+  childStatus?: EnrollmentStatus;
+} = {}) {
   const writes: Array<{ op: string; args: unknown }> = [];
   const db = {
     groupRegistry: {
@@ -90,7 +99,7 @@ function childDb(input: { policy?: { enabled: boolean } | null; existingDerived?
             id: 'child-group',
             chatId: CHILD_CHAT,
             displayName: 'Child',
-            enrollmentStatus: EnrollmentStatus.DISCOVERED,
+            enrollmentStatus: input.childStatus ?? EnrollmentStatus.DISCOVERED,
             managementMode: ManagementMode.OBSERVE
           };
         }
@@ -220,6 +229,19 @@ describe('GroupManager coverage writers', () => {
       action: 'group.coverage.denied',
       metadataJson: { reason: 'timed out' }
     }));
+  });
+
+  it('leaves the links of a group the bot has left untouched under every writer', async () => {
+    for (const owner of ['legacy', 'shadow', 'plugin'] as const) {
+      const { db, writes } = childDb({ childStatus: EnrollmentStatus.LEFT });
+      const provider = providerReturning({ kind: 'decided', pluginId: PLUGIN, decision: { scopeIds: [], enroll: false, managementMode: 'keep' } });
+      const { manager } = managerFor(db, owner, provider);
+
+      await registerChild(manager);
+
+      expect(writes).toEqual([]);
+      expect(provider.decide).not.toHaveBeenCalled();
+    }
   });
 
   it('ignores the legacy policy row once a plugin owns coverage', async () => {
@@ -405,7 +427,9 @@ describe('topology coverage migration plan', () => {
       },
       scopeGroup: {
         findMany: vi.fn(async () => [
-          { groupId: 'child-a', scopeId: 'scope-community', directlyAttached: true, inheritedFromCommunityGroupId: 'root-group' }
+          { groupId: 'child-a', scopeId: 'scope-community', directlyAttached: true, inheritedFromCommunityGroupId: 'root-group' },
+          { groupId: 'child-left', scopeId: 'scope-community', directlyAttached: false, inheritedFromCommunityGroupId: 'root-group' },
+          { groupId: 'child-unlinked', scopeId: 'scope-community', directlyAttached: true, inheritedFromCommunityGroupId: 'root-group' }
         ])
       },
       groupRegistry: {
@@ -414,7 +438,8 @@ describe('topology coverage migration plan', () => {
             ? [
                 { id: 'child-a', chatId: 'a@g.us', enrollmentStatus: EnrollmentStatus.ENROLLED },
                 { id: 'child-b', chatId: 'b@g.us', enrollmentStatus: EnrollmentStatus.DISCOVERED },
-                { id: 'child-c', chatId: 'c@g.us', enrollmentStatus: EnrollmentStatus.IGNORED }
+                { id: 'child-c', chatId: 'c@g.us', enrollmentStatus: EnrollmentStatus.IGNORED },
+                { id: 'child-left', chatId: 'left@g.us', enrollmentStatus: EnrollmentStatus.LEFT }
               ]
             : [])
       }
@@ -423,10 +448,12 @@ describe('topology coverage migration plan', () => {
     const plan = await planTopologyCoverageMigration(db as never, 'test-bot', PLUGIN);
 
     expect(plan.owner).toBe('legacy');
-    expect(plan.derivedLinks).toBe(1);
-    expect(plan.overlappingExplicitLinks).toBe(1);
+    expect(plan.derivedLinks).toBe(3);
+    expect(plan.overlappingExplicitLinks).toBe(2);
+    expect(plan.frozenLinks).toBe(1);
+    expect(plan.detachedSourceLinks).toBe(1);
     expect(plan.policies).toEqual([
-      expect.objectContaining({ policyId: 'policy-mapped', unmapped: false, communityScopeIds: ['scope-community'], children: 3 }),
+      expect.objectContaining({ policyId: 'policy-mapped', unmapped: false, communityScopeIds: ['scope-community'], children: 4 }),
       expect.objectContaining({ policyId: 'policy-unmapped', unmapped: true, communityScopeIds: [], children: 0 })
     ]);
     expect(plan.expectedLinks).toBe(2);

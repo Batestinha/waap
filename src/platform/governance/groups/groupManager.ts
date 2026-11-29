@@ -10,6 +10,7 @@ import { PrismaAuditLogger } from '../../audit/auditLog';
 import { logger } from '../../logging/logger';
 import { ensureRuntimeBinding, ensureWhatsAppAccount, resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
 import {
+  isCoverageFrozen,
   legacyTopologyCoverageDecision,
   providerOutcomeAsDecision,
   sameTopologyCoverageDecision,
@@ -1890,7 +1891,7 @@ export class GroupManager {
         include: derivedRootInclude(this.whatsAppAccountId)
       })
     ]);
-    if (!group || !communityGroup) {
+    if (!group || !communityGroup || isCoverageFrozen(group.enrollmentStatus)) {
       return;
     }
     const root: TopologyCoverageRoot = {
