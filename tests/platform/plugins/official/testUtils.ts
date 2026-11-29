@@ -145,7 +145,8 @@ export function commandHarness(
       groupId: 'group-1',
       groupWid: 'group@g.us',
       managementMode: 'MANAGE'
-    })
+    }),
+    enforceRateLimit: vi.fn(async (_context: unknown, _metadata: unknown, decision: unknown) => decision)
   };
   const i18n = new I18nService();
   i18n.registerDefaultCatalog(i18n.getDefaultLocale(), plugin.manifest.messageNamespace, plugin.manifest.defaultMessages);

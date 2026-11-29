@@ -318,7 +318,8 @@ describe('language lifecycle commands', () => {
 
 function languageRouter(overrides: Partial<I18nService>): CommandRouter {
   const router = new CommandRouter({
-    authorize: async () => ({ allowed: true })
+    authorize: async () => ({ allowed: true }),
+    enforceRateLimit: async (_context: unknown, _metadata: unknown, decision: unknown) => decision
   } as never);
   registerLanguageCommands(router, {
     listInstalledPacks: vi.fn(async () => []),

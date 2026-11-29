@@ -1,3 +1,4 @@
+import sharp from 'sharp';
 import { describe, expect, it, vi } from 'vitest';
 import type { Page } from 'puppeteer';
 import { createHash } from 'node:crypto';
@@ -180,7 +181,9 @@ describe('ChatArchiveExportService', () => {
 
   it('keeps PDF text readable at phone width and constrains tall media without preformatted markup gaps', async () => {
     const attachment = retainedMedia('picture', 'photo.png', 'image/png', 1);
-    const service = new ChatArchiveExportService({ getMediaDownload: vi.fn(async () => ({ media: attachment, buffer: Buffer.from('image') })) } as never,
+    // PDF previews are decoded and re-encoded with bounded pixels, so the attachment must be a real image.
+    const tall = await sharp({ create: { width: 40, height: 400, channels: 3, background: { r: 22, g: 35, b: 30 } } }).png().toBuffer();
+    const service = new ChatArchiveExportService({ getMediaDownload: vi.fn(async () => ({ media: attachment, buffer: tall })) } as never,
       {} as never, async html => Buffer.from(html));
     const html = (await service.exportAuthorizedMessages({ chatId: 'group', chatTitle: 'Phone preview', format: 'pdf',
       messages: [message('Readable text\nSecond line', { hasMedia: true, media: [attachment] })] })).buffer.toString();

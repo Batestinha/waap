@@ -156,7 +156,7 @@ describe('host-owned editable bot messages', () => {
       { fieldPath: ['catalogs', 'pt-PT', 'example.plugin.reply'] },
       { fieldPath: ['catalogs', 'en', 'core.cancel.cancelled'] },
       { fieldPath: ['catalogs', 'en', '__proto__'] },
-      { value: 'Hi {secret}' }, { value: '{{mention all}}' }
+      { value: 'Hi {secret}' }, { value: '{{if name}}Hi{{/if}}' }
     ]) await expect(h.service.save({ ...h.edit, ...change })).rejects.toThrow();
     expect(h.rows).toEqual([]);
   });

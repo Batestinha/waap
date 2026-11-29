@@ -868,8 +868,9 @@ export class OperatorConsoleOperationsService {
     const addresses = new Map(matches.map(match => [match.wid, match.resolution]));
     return { rows: contacts.map(contact => {
       const address = addresses.get(contact.wid);
-      return { ...contact, botContact: true, chatId: address?.deliveryChatId ?? contact.wid,
-        aliases: address?.aliases ?? [contact.wid] };
+      // Pass the identity service's aliases through unchanged; a contact it has not resolved is listed by its own wid.
+      if (!address) return { ...contact, botContact: true, chatId: contact.wid, aliases: [contact.wid] };
+      return { ...contact, botContact: true, chatId: address.deliveryChatId ?? contact.wid, aliases: address.aliases };
     }) };
   }
 

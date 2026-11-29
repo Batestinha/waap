@@ -99,15 +99,10 @@ describe('PrivateManagedTargetFlow', () => {
           options: ['1) Testing community', '2) Topo & Maré'],
           config: { allowMultipleAnswers: false }
         }
-      },
-      {
-        chatId: 'owner@c.us',
-        kind: 'text',
-        payload: {
-          text: 'Vote for one option in the poll above. Your first valid choice is final. You can also reply with the option number.'
-        }
       }
     ]);
+    // A private single-answer poll needs no companion hint (pollCompanionText adds hints only for free text, split polls and group votes).
+    expect(transport.sentMessages).toHaveLength(2);
   });
 
   it('persists the command and resumes it from a selected target after restart', async () => {

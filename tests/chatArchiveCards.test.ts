@@ -1,3 +1,4 @@
+import sharp from 'sharp';
 import { describe, expect, it, vi } from 'vitest';
 import { ChatArchiveExportService, type ChatArchiveSearchResult } from '../src/platform/chatArchive';
 import { buildChatArchiveObjectView } from '../src/platform/chatArchive/chatArchiveObjectView';
@@ -164,7 +165,8 @@ describe('archive cards', () => {
     expect(opened).toContain('sticker-pack-grid');
     expect(opened).toContain('data-archive-media-id="first"');
     expect(opened).toContain('data-archive-media-id="second"');
-    expect(html).not.toContain('sticker-choice');
+    // The stylesheet and frame script always know the class; no selectable sticker button is rendered.
+    expect(html).not.toContain('class="sticker-choice"');
     expect(html).not.toContain('data-archive-host-action="send-sticker-pack"');
     expect(html).not.toContain('Envia-me este pacote de autocolantes');
     expect(html).not.toContain('Envia-me os autocolantes selecionados');
@@ -222,9 +224,11 @@ describe('archive cards', () => {
       payload: packPayload,
       media: [media('sticker-a', 'a.webp', 'image/webp'), media('sticker-b', 'b.webp', 'image/webp')]
     });
+    // PDF previews are decoded and re-encoded with bounded pixels, so the stickers must be real images.
+    const sticker = await sharp({ create: { width: 2, height: 2, channels: 3, background: { r: 88, g: 197, b: 157 } } }).webp().toBuffer();
     const archive = {
       getMediaDownload: vi.fn(async (id: string) => ({
-        buffer: Buffer.from(id),
+        buffer: sticker,
         media: { mimeType: 'image/webp', filename: `${id}.webp` }
       }))
     };

@@ -273,7 +273,8 @@ describe('ops commands', () => {
 
 function opsRouter(overrides: Partial<OpsService>, outboxOverrides: Partial<OutboxService> = {}): CommandRouter {
   const router = new CommandRouter({
-    authorize: async () => ({ allowed: true })
+    authorize: async () => ({ allowed: true }),
+    enforceRateLimit: async (_context: unknown, _metadata: unknown, decision: unknown) => decision
   } as never);
   registerOpsCommands(router, {
     listOutbox: vi.fn(async () => []),

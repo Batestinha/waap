@@ -534,9 +534,11 @@ function createOwnerManagerFixture() {
           return null;
         }
         return identityWithInclude(identity, args.include);
-      }
+      },
+      findMany: async (args: any) => identities.filter((row) => (args.where?.wid?.in ?? []).includes(row.wid))
     },
     waIdentityAlias: {
+      findMany: async (args: any) => identityAliases.filter((row) => (args.where?.wid?.in ?? []).includes(row.wid)),
       findUnique: async (args: any) => {
         const alias = identityAliases.find((row) => row.wid === args.where.wid);
         if (!alias) {
@@ -853,9 +855,11 @@ function createBotReadyFixture(input: {
         const inWids = args.where?.wid?.in;
         return identities.find((row) => Array.isArray(inWids) ? inWids.includes(row.wid) : row.wid === args.where?.wid) ?? null;
       },
-      findUnique: async (args: any) => identities.find((row) => row.wid === args.where.wid || row.id === args.where.id) ?? null
+      findUnique: async (args: any) => identities.find((row) => row.wid === args.where.wid || row.id === args.where.id) ?? null,
+      findMany: async (args: any) => identities.filter((row) => (args.where?.wid?.in ?? []).includes(row.wid))
     },
     waIdentityAlias: {
+      findMany: async (args: any) => identityAliases.filter((row) => (args.where?.wid?.in ?? []).includes(row.wid)),
       findUnique: async (args: any) => {
         const alias = identityAliases.find((row) => row.wid === args.where.wid);
         const identity = alias ? identities.find((row) => row.id === alias.identityId) : null;

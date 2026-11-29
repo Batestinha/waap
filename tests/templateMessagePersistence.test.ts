@@ -50,7 +50,8 @@ describe('plugin configuration migrations', () => {
       pluginDataRecord: { findFirst: vi.fn(async () => backup ? { id: 'backup' } : null), create: vi.fn(async (input: any) => { backup = input.data; }) },
       scope: { findMany: vi.fn(async () => [{ id: 'scope-a', parentScopeId: null }]) },
       pluginInstance: { findMany: vi.fn(async () => [{ id: 'instance-a', scopeId: 'scope-a', configJson: source }]), update: vi.fn() },
-      pluginIdentityConfig: { findMany: vi.fn(async () => []) }
+      pluginIdentityConfig: { findMany: vi.fn(async () => []) },
+      languagePackInstallation: { findMany: vi.fn(async () => []) }
     };
     const db = { $transaction: vi.fn(async (operation: any) => operation(tx)) };
     const migrate = pluginConfigurationMigrator(db as never, 'official.poll-assistant', 'account-a');

@@ -67,7 +67,8 @@ describe('permission override mutation commands', () => {
           scope: { kind: 'scope', name: 'scope', id: 'scope-1', source: 'position' }
         },
         remainingArgs: []
-      })
+      }),
+      enforceRateLimit: async (_context: unknown, _metadata: unknown, decision: unknown) => decision
     } as never);
     registerPermissionCommands(router, {
       grantRole,
@@ -621,7 +622,8 @@ describe('permission override mutation commands', () => {
 
 function permissionRouter(overrides: Partial<PermissionManager>): CommandRouter {
   const router = new CommandRouter({
-    authorize: async () => ({ allowed: true })
+    authorize: async () => ({ allowed: true }),
+    enforceRateLimit: async (_context: unknown, _metadata: unknown, decision: unknown) => decision
   } as never);
   registerPermissionCommands(router, {
     seedDefaults: vi.fn(),
