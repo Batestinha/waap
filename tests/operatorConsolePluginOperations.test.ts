@@ -83,17 +83,17 @@ describe('the shared plugin operation route', () => {
     await app.close();
   });
 
-  it('keeps the existing plugin routes, and a plugin whose first scope segment matches a static route still reaches it', async () => {
+  it('serves every plugin through the shared route; the per-plugin routes are gone, the calendar feed stays', async () => {
     const pluginOperation = vi.fn(async () => ({ generic: true }));
-    const full = server(pluginOperation, {
-      onboardingMembers: vi.fn(async () => ({ members: true })),
-      officialEventsForScope: vi.fn(async () => ({ events: true }))
-    });
-    const get = async (url: string) => (await full.inject({ method: 'GET', url: `${url}?runtimeBindingId=binding-1`, headers })).json();
-    expect(await get('/api/v1/plugins/official.onboarding/scope-1/members')).toEqual({ members: true });
-    expect(await get('/api/v1/plugins/official.community-events/events/scope-1')).toEqual({ events: true });
-    expect(await get('/api/v1/plugins/official.community-events/scope-1/operations/officialEventsForScope')).toEqual({ generic: true });
-    expect(pluginOperation).toHaveBeenCalledOnce();
+    const full = server(pluginOperation, { eventsCalendarSubscriptionDocument: vi.fn(async () => ({ filename: 'events.ics', mimeType: 'text/calendar', body: 'BEGIN:VCALENDAR' })) });
+    const get = async (url: string) => full.inject({ method: 'GET', url: `${url}${url.includes('?') ? '&' : '?'}runtimeBindingId=binding-1`, headers });
+    for (const old of ['/api/v1/plugins/official.onboarding/scope-1/members', '/api/v1/plugins/official.community-events/events/scope-1',
+      '/api/v1/plugins/official.send-group-history/scope-1/preparation', '/api/v1/plugins/official.sticker-thief/scope-1/stickers']) {
+      expect((await get(old)).statusCode, old).toBe(404);
+    }
+    expect(pluginOperation).not.toHaveBeenCalled();
+    expect((await get('/api/v1/plugins/official.community-events/scope-1/operations/officialEventsForScope')).json()).toEqual({ generic: true });
+    expect((await get('/api/v1/plugins/official.community-events/calendar/binding-1/scope-1/events.ics?token=t')).statusCode).not.toBe(404);
     await full.close();
   });
 });

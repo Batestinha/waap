@@ -3472,58 +3472,6 @@ export class OperatorConsoleOperationsService {
     });
   }
 
-  async eventsCalendarSubscriptionInfo(input: unknown = {}) {
-    return this.invokePluginConsoleOperation('official.community-events', 'eventsCalendarSubscriptionInfo', input);
-  }
-
-  async publishEventsCalendar(input: unknown = {}) {
-    return this.invokePluginConsoleOperation('official.community-events', 'publishEventsCalendar', input);
-  }
-
-  async rotateEventsCalendarSubscriptionToken(input: unknown = {}) {
-    return this.invokePluginConsoleOperation('official.community-events', 'rotateEventsCalendarSubscriptionToken', input);
-  }
-
-  async officialEventsProfileOptions(input: unknown = {}) {
-    return this.invokePluginConsoleOperation('official.community-events', 'officialEventsProfileOptions', input);
-  }
-
-  async renameOfficialEventProfileQuestion(input: unknown = {}) {
-    return this.invokePluginConsoleOperation('official.community-events', 'renameOfficialEventProfileQuestion', input);
-  }
-
-  async officialEventsForScope(input: unknown = {}) {
-    return this.invokePluginConsoleOperation('official.community-events', 'officialEventsForScope', input);
-  }
-
-  async terminateOfficialEvent(input: unknown = {}) {
-    return this.invokePluginConsoleOperation('official.community-events', 'terminateOfficialEvent', input);
-  }
-
-  async retryOfficialEventCancellationCleanup(input: unknown = {}) {
-    return this.invokePluginConsoleOperation('official.community-events', 'retryOfficialEventCancellationCleanup', input);
-  }
-
-  async replayOfficialEventCalendarHint(input: unknown = {}) {
-    return this.invokePluginConsoleOperation('official.community-events', 'replayOfficialEventCalendarHint', input);
-  }
-
-  async setOfficialEventCalendarDisposition(input: unknown = {}) {
-    return this.invokePluginConsoleOperation('official.community-events', 'setOfficialEventCalendarDisposition', input);
-  }
-
-  async assignOfficialEventCalendarOwnership(input: unknown = {}) {
-    return this.invokePluginConsoleOperation('official.community-events', 'assignOfficialEventCalendarOwnership', input);
-  }
-
-  async officialEventsAdoptionOptions(input: unknown = {}) {
-    return this.invokePluginConsoleOperation('official.community-events', 'officialEventsAdoptionOptions', input);
-  }
-
-  async adoptOfficialEvent(input: unknown = {}) {
-    return this.invokePluginConsoleOperation('official.community-events', 'adoptOfficialEvent', input);
-  }
-
   async eventsCalendarSubscriptionDocument(params: unknown = {}, query: unknown = {}) {
     return z.object({ filename: z.string(), mimeType: z.string(), body: z.string() }).parse(
       await this.invokePluginConsoleOperation('official.community-events', 'eventsCalendarSubscriptionDocument', { params, query }, params, 'resource-token'));
@@ -3544,27 +3492,8 @@ export class OperatorConsoleOperationsService {
   }
 
   /** One collected sticker as the plugin stored it, checked for inline display. */
-  async updateEdition(input: { scopeId: string; operation: 'inspect' | 'save' | 'dismiss' | 'publish'; revision?: number | undefined; body?: string | undefined; audience?: number | undefined }, runtime: unknown) {
-    return this.invokePluginConsoleOperation('official.onboarding', input.operation === 'inspect' ? 'editionState' : 'editEdition', input, runtime);
-  }
 
   /** Onboarding's Members card: status, the one-time late welcome, and resending the welcome to one member. */
-  async onboardingMembers(input: { scopeId: string; operation: 'inspect' } | { scopeId: string; operation: 'startCatchUp'; count: number }
-    | { scopeId: string; operation: 'stopCatchUp' } | { scopeId: string; operation: 'resend'; identityId: string }, runtime: unknown) {
-    return this.invokePluginConsoleOperation('official.onboarding', input.operation === 'inspect' ? 'membersState' : 'editMembers', input, runtime);
-  }
-
-  async sendCourierArchive(input: { scopeId: string; chatId: string; recipientWids: string[]; requestId: string }, runtime: unknown) {
-    return this.invokePluginConsoleOperation('official.send-group-history', 'sendArchive', input, runtime);
-  }
-
-  async sendGroupHistoryPreparationState(input: unknown = {}) {
-    return this.invokePluginConsoleOperation('official.send-group-history', 'sendGroupHistoryPreparationState', input);
-  }
-
-  async sendGroupHistoryExportPreflight(input: unknown = {}) {
-    return this.invokePluginConsoleOperation('official.send-group-history', 'sendGroupHistoryExportPreflight', input);
-  }
 
   async ensureSendGroupHistoryPolicy(input: unknown = {}) {
     return this.invokePluginConsoleOperation('official.send-group-history', 'ensureSendGroupHistoryPolicy', input);

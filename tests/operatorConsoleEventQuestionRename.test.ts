@@ -26,6 +26,13 @@ import { EventsConsoleOperations } from '../.cache/official-plugin-tests/communi
 import { installEventsConsoleFixture } from './eventsConsoleFixture';
 import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
+/** The shared plugin operation route's service call, as the removed per-plugin service methods made it. */
+function pluginCall(service: { pluginOperation(input: { pluginId: string; operation: string; payload: unknown }, runtime: { runtimeBindingId: string }): Promise<unknown> },
+  pluginId: string, operation: string, payload: Record<string, unknown>) {
+  return service.pluginOperation({ pluginId, operation, payload }, { runtimeBindingId: payload.runtimeBindingId as string });
+}
+
+
 const roots: string[] = [];
 const registries: PluginDatabaseRegistry[] = [];
 
@@ -40,7 +47,7 @@ describe('operator-console event question key rename', () => {
     const fixture = await renameFixture();
     const expectedProfile = fixture.config.eventProfiles[0]!;
 
-    const placeRename = await fixture.operations.renameOfficialEventProfileQuestion({
+    const placeRename = await pluginCall(fixture.operations, 'official.community-events', 'renameOfficialEventProfileQuestion', {
       runtimeBindingId: 'runtime-1',
       scopeId: 'scope-1',
       profileId: 'climbing',
@@ -67,7 +74,7 @@ describe('operator-console event question key rename', () => {
     expect(getEvent(fixture.db, 'other-scope-event')?.answers).toHaveProperty('place', 'Ericeira');
     expect(getEvent(fixture.db, 'other-profile-event')?.answers).toHaveProperty('place', 'Cascais');
 
-    const dateRename = await fixture.operations.renameOfficialEventProfileQuestion({
+    const dateRename = await pluginCall(fixture.operations, 'official.community-events', 'renameOfficialEventProfileQuestion', {
       runtimeBindingId: 'runtime-1',
       scopeId: 'scope-1',
       profileId: 'climbing',
@@ -102,7 +109,7 @@ describe('operator-console event question key rename', () => {
     const fixture = await renameFixture();
     fixture.failNextCas();
 
-    await expect(fixture.operations.renameOfficialEventProfileQuestion({
+    await expect(pluginCall(fixture.operations, 'official.community-events', 'renameOfficialEventProfileQuestion', {
       runtimeBindingId: 'runtime-1',
       scopeId: 'scope-1',
       profileId: 'climbing',
@@ -121,7 +128,7 @@ describe('operator-console event question key rename', () => {
   it('rewrites condition subjects as well as ordinary template variables', async () => {
     const fixture = await renameFixture();
 
-    const result = await fixture.operations.renameOfficialEventProfileQuestion({
+    const result = await pluginCall(fixture.operations, 'official.community-events', 'renameOfficialEventProfileQuestion', {
       runtimeBindingId: 'runtime-1',
       scopeId: 'scope-1',
       profileId: 'climbing',
@@ -143,7 +150,7 @@ describe('operator-console event question key rename', () => {
     async (newKey) => {
       const fixture = await renameFixture();
 
-      await expect(fixture.operations.renameOfficialEventProfileQuestion({
+      await expect(pluginCall(fixture.operations, 'official.community-events', 'renameOfficialEventProfileQuestion', {
         runtimeBindingId: 'runtime-1',
         scopeId: 'scope-1',
         profileId: 'climbing',
@@ -196,7 +203,7 @@ describe('operator-console event question key rename', () => {
       'matching-event'
     );
 
-    await expect(fixture.operations.renameOfficialEventProfileQuestion({
+    await expect(pluginCall(fixture.operations, 'official.community-events', 'renameOfficialEventProfileQuestion', {
       runtimeBindingId: 'runtime-1',
       scopeId: 'scope-1',
       profileId: 'climbing',
@@ -337,7 +344,7 @@ describe('operator-console event question key rename', () => {
     const fixture = await renameFixture();
     fixture.commitThenThrowNextCas();
 
-    const result = await fixture.operations.renameOfficialEventProfileQuestion({
+    const result = await pluginCall(fixture.operations, 'official.community-events', 'renameOfficialEventProfileQuestion', {
       runtimeBindingId: 'runtime-1',
       scopeId: 'scope-1',
       profileId: 'climbing',

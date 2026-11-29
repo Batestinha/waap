@@ -70,6 +70,13 @@ import { parseSendGroupHistoryConfig } from '../.cache/official-plugin-tests/sen
 import { installEventsConsoleFixture } from './eventsConsoleFixture';
 import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
+/** The shared plugin operation route's service call, as the removed per-plugin service methods made it. */
+function pluginCall(service: { pluginOperation(input: { pluginId: string; operation: string; payload: unknown }, runtime: { runtimeBindingId: string }): Promise<unknown> },
+  pluginId: string, operation: string, payload: Record<string, unknown>) {
+  return service.pluginOperation({ pluginId, operation, payload }, { runtimeBindingId: payload.runtimeBindingId as string });
+}
+
+
 const tempDirs: string[] = [];
 const TEST_CONSOLE_OWNER_USER_ID = '018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a';
 const TEST_CONSOLE_CANONICAL_ORIGIN = 'https://wabp.topomare.de';
@@ -2588,7 +2595,7 @@ describe('operator console', () => {
       }
     );
 
-    await expect(operations.eventsCalendarSubscriptionInfo({ scopeId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' })).resolves.toMatchObject({
+    await expect(pluginCall(operations, 'official.community-events', 'eventsCalendarSubscriptionInfo', { scopeId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' })).resolves.toMatchObject({
       calendarId: 'events',
       tokenConfigured: true,
       url: 'https://console.example.test/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token',
@@ -2617,9 +2624,9 @@ describe('operator console', () => {
     expect(fetchMock).not.toHaveBeenCalled();
     await expect(operations.eventsCalendarSubscriptionDocument({ scopeId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' }, { token: 'wrong' }))
       .rejects.toMatchObject({ statusCode: 403 });
-    await expect(operations.rotateEventsCalendarSubscriptionToken({ scopeId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' }))
+    await expect(pluginCall(operations, 'official.community-events', 'rotateEventsCalendarSubscriptionToken', { scopeId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' }))
       .resolves.toMatchObject({ tokenConfigured: true, url: expect.stringContaining('token=') });
-    await expect(operations.publishEventsCalendar({ scopeId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' }))
+    await expect(pluginCall(operations, 'official.community-events', 'publishEventsCalendar', { scopeId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' }))
       .resolves.toMatchObject({
         publication: {
           enabled: true,
@@ -2705,7 +2712,7 @@ describe('operator console', () => {
       'evt-calendar-assignment'
     ]);
 
-    await expect(operations.assignOfficialEventCalendarOwnership({
+    await expect(pluginCall(operations, 'official.community-events', 'assignOfficialEventCalendarOwnership', {
       scopeId: 'scope-1',
       eventId: 'evt-calendar-assignment',
       runtimeBindingId: 'runtime-1',
@@ -2724,7 +2731,7 @@ describe('operator console', () => {
       calendarOwnershipStatus: 'assigned'
     });
 
-    await expect(operations.assignOfficialEventCalendarOwnership({
+    await expect(pluginCall(operations, 'official.community-events', 'assignOfficialEventCalendarOwnership', {
       scopeId: 'scope-1',
       eventId: 'evt-calendar-assignment',
       runtimeBindingId: 'runtime-1',
@@ -2735,7 +2742,7 @@ describe('operator console', () => {
       unresolvedCount: 0
     });
 
-    await expect(operations.assignOfficialEventCalendarOwnership({
+    await expect(pluginCall(operations, 'official.community-events', 'assignOfficialEventCalendarOwnership', {
       scopeId: 'scope-1',
       eventId: 'evt-calendar-assignment',
       runtimeBindingId: 'runtime-1',
@@ -2753,7 +2760,7 @@ describe('operator console', () => {
       'evt-calendar-pending'
     ]);
 
-    await expect(operations.publishEventsCalendar({
+    await expect(pluginCall(operations, 'official.community-events', 'publishEventsCalendar', {
       scopeId: 'scope-1',
       calendarId: 'events',
       runtimeBindingId: 'runtime-1'
@@ -2761,7 +2768,7 @@ describe('operator console', () => {
       'Calendar publication for scope scope-1 is blocked until authoritative ownership is assigned'
     );
 
-    await expect(operations.assignOfficialEventCalendarOwnership({
+    await expect(pluginCall(operations, 'official.community-events', 'assignOfficialEventCalendarOwnership', {
       scopeId: 'scope-1',
       eventId: 'evt-calendar-none',
       runtimeBindingId: 'runtime-1',
@@ -2778,13 +2785,13 @@ describe('operator console', () => {
       calendarOwnershipStatus: 'none'
     });
 
-    await expect(operations.publishEventsCalendar({
+    await expect(pluginCall(operations, 'official.community-events', 'publishEventsCalendar', {
       scopeId: 'scope-1',
       calendarId: 'events',
       runtimeBindingId: 'runtime-1'
     })).rejects.toThrow('evt-calendar-pending');
 
-    await expect(operations.assignOfficialEventCalendarOwnership({
+    await expect(pluginCall(operations, 'official.community-events', 'assignOfficialEventCalendarOwnership', {
       scopeId: 'scope-1',
       eventId: 'evt-calendar-pending',
       runtimeBindingId: 'runtime-1',
@@ -2795,7 +2802,7 @@ describe('operator console', () => {
       unresolvedCount: 0,
       publications: [expect.objectContaining({ calendarId: 'events' })]
     });
-    await expect(operations.eventsCalendarSubscriptionInfo({
+    await expect(pluginCall(operations, 'official.community-events', 'eventsCalendarSubscriptionInfo', {
       scopeId: 'scope-1',
       calendarId: 'events',
       runtimeBindingId: 'runtime-1'
@@ -2912,7 +2919,7 @@ describe('operator console', () => {
       { identityAddresses: operatorConsoleIdentityAddresses() }
     );
 
-    await expect(operations.officialEventsAdoptionOptions({
+    await expect(pluginCall(operations, 'official.community-events', 'officialEventsAdoptionOptions', {
       scopeId: 'scope-1',
       profileId: 'climbing',
       runtimeBindingId: 'runtime-1'
@@ -3034,7 +3041,7 @@ describe('operator console', () => {
       PLUGIN_DATABASE_DIR: repoRoot
     }), repoRoot, { identityAddresses: operatorConsoleIdentityAddresses() });
 
-    await expect(operations.officialEventsForScope({
+    await expect(pluginCall(operations, 'official.community-events', 'officialEventsForScope', {
       scopeId: 'scope-1',
       runtimeBindingId: 'runtime-1'
     })).resolves.toMatchObject({
@@ -3106,7 +3113,7 @@ describe('operator console', () => {
     );
 
     simulateCalendarRuntime(operations, repoRoot, eventsConfig);
-    await expect(operations.setOfficialEventCalendarDisposition({
+    await expect(pluginCall(operations, 'official.community-events', 'setOfficialEventCalendarDisposition', {
       scopeId: 'scope-1',
       eventId: 'evt-console-calendar',
       runtimeBindingId: 'runtime-1',
@@ -3121,7 +3128,7 @@ describe('operator console', () => {
     expect(hiddenFeed).toContain('BEGIN:VCALENDAR');
     expect(hiddenFeed).not.toContain('SUMMARY:Late calendar pull');
 
-    await expect(operations.setOfficialEventCalendarDisposition({
+    await expect(pluginCall(operations, 'official.community-events', 'setOfficialEventCalendarDisposition', {
       scopeId: 'scope-1',
       eventId: 'evt-console-calendar',
       runtimeBindingId: 'runtime-1',
@@ -3136,14 +3143,14 @@ describe('operator console', () => {
     expect(cancelledFeed).toContain('SUMMARY:Bouldering in Sintra');
   });
 
-  it('passes selected runtime context to official events calendar management routes', async () => {
+  it('passes selected runtime context to official events operations on the shared plugin route, with the payloads the old routes built', async () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
       repoRoot,
       env: consoleEnv()
     });
     const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
-    const operations = {
+    const handlers = {
       eventsCalendarSubscriptionInfo: vi.fn(async () => ({
         scopeId: 'scope-1',
         calendarId: 'events',
@@ -3233,7 +3240,14 @@ describe('operator console', () => {
         calendarId: 'events',
         calendarDisposition: 'hidden',
         changed: true
-      })),
+      }))
+    };
+    const operations = {
+      pluginOperation: vi.fn(async (input: { pluginId: string; operation: keyof typeof handlers; payload: Record<string, unknown> }, runtime: unknown) => {
+        expect(input.pluginId).toBe('official.community-events');
+        expect(runtime).toEqual({ runtimeBindingId: 'runtime-1' });
+        return (handlers[input.operation] as (payload: unknown) => Promise<unknown>)(input.payload);
+      }),
       auditOperatorConsoleSystemAction: vi.fn(async () => undefined)
     };
     const server = createOperatorConsoleServer({
@@ -3247,48 +3261,48 @@ describe('operator console', () => {
 
     const stateResponse = await server.inject({
       method: 'GET',
-      url: '/api/v1/plugins/official.community-events/calendar/scope-1/events?runtimeBindingId=runtime-1',
+      url: '/api/v1/plugins/official.community-events/scope-1/operations/eventsCalendarSubscriptionInfo?calendarId=events&runtimeBindingId=runtime-1',
       headers
     });
     const rotateResponse = await server.inject({
       method: 'POST',
-      url: '/api/v1/plugins/official.community-events/calendar/scope-1/events/token?runtimeBindingId=runtime-1',
+      url: '/api/v1/plugins/official.community-events/scope-1/operations/rotateEventsCalendarSubscriptionToken?calendarId=events&runtimeBindingId=runtime-1',
       headers
     });
     const publishResponse = await server.inject({
       method: 'POST',
-      url: '/api/v1/plugins/official.community-events/calendar/scope-1/events/publish?runtimeBindingId=runtime-1',
+      url: '/api/v1/plugins/official.community-events/scope-1/operations/publishEventsCalendar?calendarId=events&runtimeBindingId=runtime-1',
       headers
     });
     const profileOptionsResponse = await server.inject({
       method: 'GET',
-      url: '/api/v1/plugins/official.community-events/profiles/scope-1/options?runtimeBindingId=runtime-1',
+      url: '/api/v1/plugins/official.community-events/scope-1/operations/officialEventsProfileOptions?runtimeBindingId=runtime-1',
       headers
     });
     const adoptionOptionsResponse = await server.inject({
       method: 'GET',
-      url: '/api/v1/plugins/official.community-events/adoptions/scope-1/options?runtimeBindingId=runtime-1&profileId=climbing',
+      url: '/api/v1/plugins/official.community-events/scope-1/operations/officialEventsAdoptionOptions?runtimeBindingId=runtime-1&profileId=climbing',
       headers
     });
     const terminateResponse = await server.inject({
       method: 'POST',
-      url: '/api/v1/plugins/official.community-events/events/scope-1/evt-1/terminate?runtimeBindingId=runtime-1',
+      url: '/api/v1/plugins/official.community-events/scope-1/operations/terminateOfficialEvent?eventId=evt-1&runtimeBindingId=runtime-1',
       payload: { confirm: true, reason: 'operator requested termination' },
       headers
     });
     const cancellationCleanupRetryResponse = await server.inject({
       method: 'POST',
-      url: '/api/v1/plugins/official.community-events/events/scope-1/evt-1/cancellation-cleanup/retry?runtimeBindingId=runtime-1',
+      url: '/api/v1/plugins/official.community-events/scope-1/operations/retryOfficialEventCancellationCleanup?eventId=evt-1&runtimeBindingId=runtime-1',
       headers
     });
     const calendarHintReplayResponse = await server.inject({
       method: 'POST',
-      url: '/api/v1/plugins/official.community-events/events/scope-1/evt-1/calendar-hint/replay?runtimeBindingId=runtime-1',
+      url: '/api/v1/plugins/official.community-events/scope-1/operations/replayOfficialEventCalendarHint?eventId=evt-1&runtimeBindingId=runtime-1',
       headers
     });
     const hideCalendarResponse = await server.inject({
       method: 'POST',
-      url: '/api/v1/plugins/official.community-events/events/scope-1/evt-1/calendar?runtimeBindingId=runtime-1',
+      url: '/api/v1/plugins/official.community-events/scope-1/operations/setOfficialEventCalendarDisposition?eventId=evt-1&runtimeBindingId=runtime-1',
       payload: { calendarDisposition: 'hidden', reason: 'operator removed cancelled event from calendar' },
       headers
     });
@@ -3339,48 +3353,48 @@ describe('operator console', () => {
       changed: true
     });
     expect(stateResponse.json()).not.toHaveProperty('publicUrl');
-    expect(operations.eventsCalendarSubscriptionInfo).toHaveBeenCalledWith({
+    expect(handlers.eventsCalendarSubscriptionInfo).toHaveBeenCalledWith({
       scopeId: 'scope-1',
       calendarId: 'events',
       runtimeBindingId: 'runtime-1'
     });
-    expect(operations.rotateEventsCalendarSubscriptionToken).toHaveBeenCalledWith({
+    expect(handlers.rotateEventsCalendarSubscriptionToken).toHaveBeenCalledWith({
       scopeId: 'scope-1',
       calendarId: 'events',
       runtimeBindingId: 'runtime-1'
     });
-    expect(operations.publishEventsCalendar).toHaveBeenCalledWith({
+    expect(handlers.publishEventsCalendar).toHaveBeenCalledWith({
       scopeId: 'scope-1',
       calendarId: 'events',
       runtimeBindingId: 'runtime-1'
     });
-    expect(operations.officialEventsProfileOptions).toHaveBeenCalledWith({
+    expect(handlers.officialEventsProfileOptions).toHaveBeenCalledWith({
       scopeId: 'scope-1',
       runtimeBindingId: 'runtime-1'
     });
-    expect(operations.officialEventsAdoptionOptions).toHaveBeenCalledWith({
+    expect(handlers.officialEventsAdoptionOptions).toHaveBeenCalledWith({
       scopeId: 'scope-1',
       profileId: 'climbing',
       runtimeBindingId: 'runtime-1'
     });
-    expect(operations.terminateOfficialEvent).toHaveBeenCalledWith({
+    expect(handlers.terminateOfficialEvent).toHaveBeenCalledWith({
       scopeId: 'scope-1',
       eventId: 'evt-1',
       runtimeBindingId: 'runtime-1',
       confirm: true,
       reason: 'operator requested termination'
     });
-    expect(operations.retryOfficialEventCancellationCleanup).toHaveBeenCalledWith({
+    expect(handlers.retryOfficialEventCancellationCleanup).toHaveBeenCalledWith({
       scopeId: 'scope-1',
       eventId: 'evt-1',
       runtimeBindingId: 'runtime-1'
     });
-    expect(operations.replayOfficialEventCalendarHint).toHaveBeenCalledWith({
+    expect(handlers.replayOfficialEventCalendarHint).toHaveBeenCalledWith({
       scopeId: 'scope-1',
       eventId: 'evt-1',
       runtimeBindingId: 'runtime-1'
     });
-    expect(operations.setOfficialEventCalendarDisposition).toHaveBeenCalledWith({
+    expect(handlers.setOfficialEventCalendarDisposition).toHaveBeenCalledWith({
       scopeId: 'scope-1',
       eventId: 'evt-1',
       runtimeBindingId: 'runtime-1',
@@ -3778,14 +3792,15 @@ describe('operator console', () => {
     expect(builderHost).not.toContain('Event group ID');
     expect(builderHost).not.toContain('Poll and group');
     expect(eventsConsoleProvider).toContain("mode: z.enum(['poll', 'group'])");
-    expect(operationsService).toContain('officialEventsAdoptionOptions');
+    // Events operations reach the plugin through the shared operation route, with no events code in the host.
+    expect(operationsService).not.toContain('officialEventsAdoptionOptions');
     expect(eventsConsoleProvider).toContain('const reconciliationAuditTarget = parsed.eventId ? { eventId: parsed.eventId } : {}');
     expect(eventsConsoleProvider).toContain("event.origin !== 'adopted_group'");
-    expect(operationsService).toContain('officialEventsProfileOptions');
-    expect(operationsService).toContain('terminateOfficialEvent');
-    expect(operationsService).toContain('retryOfficialEventCancellationCleanup');
-    expect(operationsService).toContain('replayOfficialEventCalendarHint');
-    expect(operationsService).toContain('setOfficialEventCalendarDisposition');
+    expect(operationsService).not.toContain('officialEventsProfileOptions');
+    expect(operationsService).not.toContain('terminateOfficialEvent');
+    expect(operationsService).not.toContain('retryOfficialEventCancellationCleanup');
+    expect(operationsService).not.toContain('replayOfficialEventCalendarHint');
+    expect(operationsService).not.toContain('setOfficialEventCalendarDisposition');
     expect(pluginGroupDirectory).toContain("messageType: 'poll_creation'");
     expect(operationsService).not.toContain("plugins/official/community-events/");
     expect(operationsService).toContain("executePluginConsoleOperation");
@@ -3794,8 +3809,8 @@ describe('operator console', () => {
     expect(botRuntimeMain).toContain('input.pluginExternalActions.execute(actionId, body)');
     expect(botRuntimeMain).toContain('sendText: (chatId, text, options) => transport.sendText(chatId, text, options)');
     expect(botRuntimeMain).not.toContain("mode: z.enum(['poll', 'group', 'pair'])");
-    expect(modules).toContain('/events/:scopeId/:eventId/calendar-hint/replay');
-    expect(modules).toContain('/events/:scopeId/:eventId/cancellation-cleanup/retry');
+    expect(modules).not.toContain('/events/:scopeId/:eventId/calendar-hint/replay');
+    expect(modules).toContain("'/api/v1/plugins/:pluginId/:scopeId/operations/:operation'");
     expect(builderHost).not.toContain('/api/v1/plugins/official.community-events/calendar/');
     expect(builderHost).not.toContain('/api/v1/plugins/official.nl-assistant/model-provider/test');
     expect(schemaForm).toContain("descriptor.ui.widget === 'builder'");
@@ -4063,8 +4078,7 @@ describe('operator console', () => {
     expect(controls).toContain("control('introText'");
     expect(controls).toContain("control('formats'");
     expect(controls).toContain("control('ensureArchivePolicy'");
-    expect(modules).toContain('/api/v1/plugins/official.send-group-history/:scopeId/preparation');
-    expect(modules).toContain('/api/v1/plugins/official.send-group-history/:scopeId/preflight');
+    expect(modules).not.toContain('/api/v1/plugins/official.send-group-history/');
     expect(controls).toContain("preflight: '/api/v1/plugins/official.send-group-history/:scopeId/preflight'");
     expect(app).toContain('Check sizes');
     expect(app).toContain('Search groups by name or chat ID');
@@ -4153,7 +4167,7 @@ describe('operator console', () => {
       };
     });
 
-    const result = await operations.sendGroupHistoryExportPreflight({
+    const result = await pluginCall(operations, 'official.send-group-history', 'sendGroupHistoryExportPreflight', {
       runtimeBindingId: 'runtime-1',
       scopeId: 'scope-1',
       chatId: 'group@g.us',
@@ -4216,7 +4230,7 @@ describe('operator console', () => {
     const operations = historyConsoleHarness([]);
     const exportChatSet = vi.spyOn(ChatArchiveExportService.prototype, 'exportChatSet');
 
-    await expect(operations.sendGroupHistoryExportPreflight({
+    await expect(pluginCall(operations, 'official.send-group-history', 'sendGroupHistoryExportPreflight', {
       runtimeBindingId: 'runtime-1',
       scopeId: 'scope-1',
       chatId: 'outside@g.us',
@@ -5966,7 +5980,7 @@ describe('operator console', () => {
       })
     });
 
-    await expect(runtimeOperations.terminateOfficialEvent({
+    await expect(pluginCall(runtimeOperations, 'official.community-events', 'terminateOfficialEvent', {
       scopeId: 'scope-1',
       eventId: 'evt-1',
       runtimeBindingId: 'binding-a',
@@ -6051,7 +6065,7 @@ describe('operator console', () => {
       })
     });
 
-    await expect(runtimeOperations.replayOfficialEventCalendarHint({
+    await expect(pluginCall(runtimeOperations, 'official.community-events', 'replayOfficialEventCalendarHint', {
       scopeId: 'scope-1',
       eventId: 'evt-1',
       runtimeBindingId: 'binding-a'
@@ -6139,7 +6153,7 @@ describe('operator console', () => {
       })
     });
 
-    await expect(runtimeOperations.adoptOfficialEvent({
+    await expect(pluginCall(runtimeOperations, 'official.community-events', 'adoptOfficialEvent', {
       eventId: 'evt-incomplete-adoption',
       scopeId: 'scope-1',
       mode: 'group',
