@@ -72,11 +72,29 @@ import {
 } from './pluginParticipantIdentity';
 import { projectPluginPollVote } from './pluginPollVoteIdentity';
 import { pluginMemberStandingsReader } from '../../governance/standing/pluginMemberStandings';
+import type {
+  PluginTopologyCoverageEnvelope,
+  PluginTopologyCoveragePolicyChange,
+  PluginTopologyCoveragePolicyRoot,
+  PluginTopologyCoveragePolicyState
+} from '../../../../packages/plugin-sdk/src/hooks';
 
 type HookName = Exclude<
   keyof PluginRuntimeHooks,
-  'resolvePrivateMessageRoute' | 'resolvePrivatePollVoteRoute' | 'onRuntimeReady' | 'onShutdown'
+  | 'resolvePrivateMessageRoute'
+  | 'resolvePrivatePollVoteRoute'
+  | 'onRuntimeReady'
+  | 'onShutdown'
+  | 'resolveTopologyCoverage'
+  | 'readTopologyCoveragePolicy'
+  | 'onTopologyCoveragePolicyChange'
 >;
+
+/** Outcome of one bounded call into a plugin's topology coverage hooks. */
+export type PluginTopologyHookResult<T> =
+  | { kind: 'unavailable'; reason: string }
+  | { kind: 'answered'; value: T }
+  | { kind: 'failed'; reason: string };
 
 interface DispatchScope {
   scopeId: string;
@@ -328,6 +346,82 @@ export class PluginEventDispatcher {
             reason: error instanceof Error ? error.message : String(error)
           }
         });
+      }
+    }
+  }
+
+  /** Pre-routing coverage decision from one authorized plugin. */
+  async resolveTopologyCoverage(
+    pluginId: string,
+    envelope: Omit<PluginTopologyCoverageEnvelope, 'pluginId'>,
+    timeoutMs: number
+  ): Promise<PluginTopologyHookResult<unknown>> {
+    return this.callTopologyHook(pluginId, 'resolveTopologyCoverage', timeoutMs, (hook) =>
+      hook({ ...envelope, pluginId })
+    );
+  }
+
+  async readTopologyCoveragePolicy(
+    pluginId: string,
+    root: PluginTopologyCoveragePolicyRoot,
+    timeoutMs: number
+  ): Promise<PluginTopologyHookResult<PluginTopologyCoveragePolicyState | undefined>> {
+    const result = await this.callTopologyHook(pluginId, 'readTopologyCoveragePolicy', timeoutMs, (hook) => hook(root));
+    return result.kind === 'answered' ? { kind: 'answered', value: topologyPolicyState(result.value) } : result;
+  }
+
+  async changeTopologyCoveragePolicy(
+    pluginId: string,
+    change: Omit<PluginTopologyCoveragePolicyChange, 'pluginId'>,
+    timeoutMs: number
+  ): Promise<PluginTopologyHookResult<PluginTopologyCoveragePolicyState>> {
+    const result = await this.callTopologyHook(pluginId, 'onTopologyCoveragePolicyChange', timeoutMs, (hook) =>
+      hook({ ...change, pluginId })
+    );
+    if (result.kind !== 'answered') {
+      return result;
+    }
+    const state = topologyPolicyState(result.value);
+    return state ? { kind: 'answered', value: state } : { kind: 'failed', reason: 'policy change returned no state' };
+  }
+
+  private async callTopologyHook<Name extends 'resolveTopologyCoverage' | 'readTopologyCoveragePolicy' | 'onTopologyCoveragePolicyChange'>(
+    pluginId: string,
+    hookName: Name,
+    timeoutMs: number,
+    invoke: (hook: NonNullable<PluginRuntimeHooks[Name]>) => unknown
+  ): Promise<PluginTopologyHookResult<unknown>> {
+    await this.initialize();
+    const plugin = this.deps.plugins.find((candidate) => candidate.manifest.pluginId === pluginId);
+    if (!plugin || !(plugin.manifest.eventSubscriptions ?? []).includes('group.topology')) {
+      return { kind: 'unavailable', reason: `${pluginId} does not provide topology coverage` };
+    }
+    const hook = this.hooks.get(pluginId)?.[hookName];
+    if (typeof hook !== 'function') {
+      return { kind: 'unavailable', reason: `${pluginId} has no ${hookName} hook` };
+    }
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const value = await Promise.race([
+        Promise.resolve().then(() => invoke(hook.bind(this.hooks.get(pluginId)) as NonNullable<PluginRuntimeHooks[Name]>)),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`${hookName} timed out after ${timeoutMs} ms`)), timeoutMs);
+          timer.unref?.();
+        })
+      ]);
+      return { kind: 'answered', value };
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      this.deps.logger.error({ error: loggableError(error), pluginId, hook: hookName }, 'Plugin hook failed');
+      await this.deps.audit.record({
+        action: 'plugin.hook.failed',
+        targetJson: { pluginId, hook: hookName, subscription: 'group.topology' },
+        metadataJson: { reason }
+      }).catch(() => undefined);
+      return { kind: 'failed', reason };
+    } finally {
+      if (timer) {
+        clearTimeout(timer);
       }
     }
   }
@@ -1223,5 +1317,16 @@ function toDispatchScope(scope: ResolvedPluginScope): DispatchScope {
     groupWid: scope.groupWid,
     ...(scope.groupDisplayName ? { groupDisplayName: scope.groupDisplayName } : {}),
     managementMode: scope.managementMode
+  };
+}
+
+function topologyPolicyState(value: unknown): PluginTopologyCoveragePolicyState | undefined {
+  if (!value || typeof value !== 'object' || typeof (value as { enabled?: unknown }).enabled !== 'boolean') {
+    return undefined;
+  }
+  const record = value as { enabled: boolean; updatedAt?: unknown };
+  return {
+    enabled: record.enabled,
+    ...(typeof record.updatedAt === 'string' ? { updatedAt: record.updatedAt } : {})
   };
 }

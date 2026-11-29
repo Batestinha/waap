@@ -34,6 +34,7 @@ export const PLUGIN_EVENT_SUBSCRIPTIONS = [
   'private.message',
   'participant.change',
   'group.scope.covered',
+  'group.topology',
   'poll.vote',
   'plugin.job',
   'group.dismantled'

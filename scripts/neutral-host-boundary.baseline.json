@@ -1,0 +1,125 @@
+{
+  "src/adminBot/commands/scopeCommands.ts": {
+    "community-inheritance-policy": 1
+  },
+  "src/adminBot/router/commandGuard.ts": {
+    "community-plugin-id": 1,
+    "member-standing": 1
+  },
+  "src/platform/chatArchive/archiveCourier.ts": {
+    "community-plugin-id": 1
+  },
+  "src/platform/governance/authz/storedIntegrationScopeMembers.ts": {
+    "community-plugin-id": 1
+  },
+  "src/platform/governance/groups/communityAnnouncementDefaults.ts": {
+    "community-inheritance-policy": 1
+  },
+  "src/platform/governance/groups/groupManager.ts": {
+    "community-scope-kind": 2,
+    "community-inheritance-policy": 21
+  },
+  "src/platform/governance/groups/topologyCoverage.ts": {
+    "community-scope-kind": 1
+  },
+  "src/platform/governance/permissions/permissionManager.ts": {
+    "community-plugin-id": 1
+  },
+  "src/platform/governance/scopes/scopeManager.ts": {
+    "community-inheritance-policy": 11
+  },
+  "src/platform/governance/standing/memberStandingService.ts": {
+    "member-standing": 6
+  },
+  "src/platform/integrations/topomareMfaWhatsapp/messageSettings.ts": {
+    "community-plugin-id": 1
+  },
+  "src/platform/integrations/topomareMfaWhatsapp/service.ts": {
+    "community-plugin-id": 1
+  },
+  "src/platform/jobs/processors.ts": {
+    "community-plugin-id": 1
+  },
+  "src/platform/jobs/queue.ts": {
+    "community-plugin-id": 2
+  },
+  "src/platform/nlAssistant/coreTools.ts": {
+    "community-plugin-id": 5
+  },
+  "src/platform/nlAssistant/discoveryRevision.ts": {
+    "community-inheritance-policy": 1,
+    "member-standing": 1
+  },
+  "src/platform/nlAssistant/model.ts": {
+    "community-plugin-id": 3
+  },
+  "src/platform/operatorConsole/actionDefinitions.ts": {
+    "community-plugin-id": 1,
+    "community-inheritance-policy": 1
+  },
+  "src/platform/operatorConsole/client/src/builders/OperatorControlBuilderHost.tsx": {
+    "community-plugin-id": 11
+  },
+  "src/platform/operatorConsole/client/src/pages/groups/GroupsPage.tsx": {
+    "community-scope-kind": 1,
+    "community-inheritance-policy": 2
+  },
+  "src/platform/operatorConsole/client/src/pages/groups/ScopesPage.tsx": {
+    "community-scope-kind": 2
+  },
+  "src/platform/operatorConsole/client/src/pages/plugins/PluginConfigEditor.tsx": {
+    "community-plugin-id": 1
+  },
+  "src/platform/operatorConsole/client/src/pages/plugins/PluginsPage.tsx": {
+    "community-plugin-id": 1
+  },
+  "src/platform/operatorConsole/controlCatalog/installedPluginPanels.ts": {
+    "community-plugin-id": 10
+  },
+  "src/platform/operatorConsole/defaultModules.ts": {
+    "community-plugin-id": 19
+  },
+  "src/platform/operatorConsole/machineRead.ts": {
+    "community-plugin-id": 4
+  },
+  "src/platform/operatorConsole/operationsService.ts": {
+    "community-plugin-id": 20,
+    "community-inheritance-policy": 1
+  },
+  "src/platform/operatorConsole/pluginConsoleGroupDirectory.ts": {
+    "community-inheritance-policy": 2
+  },
+  "src/platform/operatorConsole/pluginStoreService.ts": {
+    "community-plugin-id": 1
+  },
+  "src/platform/pluginRuntime/manager/pluginManager.ts": {
+    "community-plugin-id": 7
+  },
+  "src/platform/pluginRuntime/manager/workspacePluginCutover.ts": {
+    "community-plugin-id": 2
+  },
+  "src/platform/pluginRuntime/runtime/pluginCommunityOperations.ts": {
+    "community-inheritance-policy": 2
+  },
+  "src/platform/pluginRuntime/runtime/pluginDeploymentConfig.ts": {
+    "community-plugin-id": 2
+  },
+  "src/platform/pluginRuntime/runtime/pluginEventDispatcher.ts": {
+    "community-plugin-id": 2
+  },
+  "src/platform/pluginRuntime/runtime/pluginScopeResolver.ts": {
+    "community-scope-kind": 1
+  },
+  "src/platform/workflows/actionCatalog.ts": {
+    "community-plugin-id": 1
+  },
+  "src/plugins/official/index.ts": {
+    "community-plugin-id": 1
+  },
+  "src/plugins/official/nl-assistant/manifest.ts": {
+    "community-plugin-id": 3
+  },
+  "src/runtime/accountRuntime/main.ts": {
+    "community-plugin-id": 7
+  }
+}

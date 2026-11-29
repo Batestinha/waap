@@ -810,6 +810,7 @@ model GroupRegistry {
   binding               RuntimeBinding              @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
   scopes                ScopeGroup[]                @relation("ScopeGroupTarget")
   inheritedScopeLinks   ScopeGroup[]                @relation("ScopeGroupInheritanceSource")
+  topologyCoverageGrants TopologyCoverageGrant[]
   communityMetadata     GroupCommunityMetadata?
   communityPolicy       CommunityInheritancePolicy?
   capabilitySnapshots   GroupCapabilitySnapshot[]
@@ -905,7 +906,13 @@ model ScopeGroup {
   scopeId                       String
   groupId                       String
   directlyAttached              Boolean        @default(true)
+  /// The observed WhatsApp parent the link was derived from. Kept under its
+  /// historical name; it is set for every derived link, legacy or plugin.
   inheritedFromCommunityGroupId String?
+  /// The plugin that requested this derived link. Null for explicit links and
+  /// for links written by the legacy host inheritance writer.
+  derivedByPluginId             String?
+  derivedAt                     DateTime?
   scope                         Scope          @relation(fields: [scopeId], references: [id], onDelete: Cascade)
   group                         GroupRegistry  @relation("ScopeGroupTarget", fields: [groupId], references: [id], onDelete: Cascade)
   inheritedFromCommunityGroup   GroupRegistry? @relation("ScopeGroupInheritanceSource", fields: [inheritedFromCommunityGroupId], references: [id], onDelete: Cascade)
@@ -913,6 +920,71 @@ model ScopeGroup {
   @@unique([scopeId, groupId])
   @@index([groupId])
   @@index([inheritedFromCommunityGroupId])
+  @@index([derivedByPluginId])
+}
+
+/// Operator authorization for one plugin to request derived scope links for
+/// groups WhatsApp links below one root group. Only the root's own explicit
+/// scopes can be derived. A disabled grant withdraws the plugin's links.
+model TopologyCoverageGrant {
+  id               String        @id @default(cuid())
+  runtimeBindingId String
+  rootGroupId      String
+  pluginId         String
+  enabled          Boolean       @default(true)
+  source           String
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+  rootGroup        GroupRegistry @relation(fields: [rootGroupId], references: [id], onDelete: Cascade)
+
+  @@unique([rootGroupId, pluginId])
+  @@index([runtimeBindingId, enabled])
+  @@index([pluginId])
+}
+
+/// Which writer owns derived scope coverage for one runtime binding.
+/// legacy: the host policy writer. shadow: the host writes, the plugin decides
+/// with side effects disabled and mismatches are recorded. plugin: the plugin
+/// decides and the host enforces and applies.
+model TopologyCoverageOwnership {
+  runtimeBindingId String   @id
+  owner            String
+  pluginId         String?
+  revision         Int?
+  receiptJson      Json?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+/// Root changes made outside the account runtime (operator console, worker)
+/// while a plugin owns coverage. The runtime applies them in order.
+model TopologyCoverageRequest {
+  id               String    @id @default(cuid())
+  runtimeBindingId String
+  rootChatId       String
+  reason           String
+  createdAt        DateTime  @default(now())
+  processedAt      DateTime?
+  error            String?
+
+  @@index([runtimeBindingId, processedAt, createdAt])
+}
+
+/// Shadow comparisons between the legacy writer and the plugin decision.
+model TopologyCoverageShadowDecision {
+  id               String   @id @default(cuid())
+  runtimeBindingId String
+  childGroupId     String
+  rootGroupId      String
+  pluginId         String
+  trigger          String
+  matched          Boolean
+  legacyJson       Json
+  pluginJson       Json
+  observedAt       DateTime @default(now())
+
+  @@index([runtimeBindingId, matched, observedAt])
+  @@index([childGroupId, observedAt])
 }
 
 model GroupCapabilitySnapshot {
