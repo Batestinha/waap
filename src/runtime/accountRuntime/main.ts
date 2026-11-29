@@ -167,7 +167,8 @@ import { TopologyCoverageOwnershipReader } from '../../platform/governance/group
 import { MemberStandingService } from '../../platform/governance/standing/memberStandingService';
 import { pluginMemberStandingsReader } from '../../platform/governance/standing/pluginMemberStandings';
 import { AccessRestrictionService, pluginAccessRestrictionsReader } from '../../platform/governance/access/accessRestrictionService';
-import { hostChatReadConfinements } from '../../platform/governance/standing/legacyStandingConfinements';
+import { hostChatReadConfinements, hostPrivateCommandReach, legacyAcceptsGrantedReach } from '../../platform/governance/standing/legacyStandingConfinements';
+import { privateCommandAllowed } from '../../platform/governance/access/privateCommandReach';
 import {
   PluginRuntimeActivationSession,
   createPluginRuntimeActivationRequester
@@ -322,6 +323,7 @@ async function main(): Promise<void> {
   const memberStandings = new MemberStandingService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const accessRestrictions = new AccessRestrictionService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const chatReadConfinements = hostChatReadConfinements(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, new PrismaAuditLogger(prisma));
+  const privateCommandReach = hostPrivateCommandReach(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, new PrismaAuditLogger(prisma));
   const inboundIngress = new RuntimeIngressDrain(false);
   const transportAccount = await prisma.whatsAppAccount.findUniqueOrThrow({
     where: { id: config.WHATSAPP_ACCOUNT_ID },
@@ -480,7 +482,7 @@ async function main(): Promise<void> {
   await i18n.reloadInstalledLanguagePacks();
   await i18n.initializeMessageCatalogs(loadedPluginManifests);
   const router = new CommandRouter(
-    new CommandGuard(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, identityAddresses, pluginManager),
+    new CommandGuard(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, identityAddresses, pluginManager, privateCommandReach),
     new PrismaAuditLogger(),
     true,
     i18n,
@@ -3481,19 +3483,27 @@ async function main(): Promise<void> {
                 actorAddress.identityId
               ))
             ) {
-              const suspendedCommand = /^\/(?:register|chatarchive)(?:\s|$)/u.test(normalizedBody)
-                && (await memberStandings.activeStandingsForIdentities([actorAddress.identityId])).some(row => row.standing === 'suspended');
+              // A plugin may have kept someone's reach after they left every group (moderation, for example).
+              const grantedPrivateCommand = await privateCommandAllowed({
+                body: normalizedBody,
+                identityId: actorAddress.identityId,
+                commands: router.listCommands(),
+                reach: privateCommandReach,
+                acceptsGrantedReach: legacyAcceptsGrantedReach,
+                archiveReach: async () => (await chatReadConfinements.confinementsFor([actorAddress.identityId]))
+                  .some(row => row.allowedGroupIds.length > 0)
+              });
               const classification = await knownAccounts.classifyIdentity({
                 identityId: actorAddress.identityId,
                 transport
               });
-              if (!classification.known && !suspendedCommand) {
+              if (!classification.known && !grantedPrivateCommand) {
                 return;
               }
               const isHelpRequest = normalizedBody === '/help' || normalizedBody.startsWith('/help ');
               const isSubscriptionsRequest = normalizedBody === '/subscriptions' || normalizedBody.startsWith('/subscriptions ');
               const isOwnerOnboardingRequest = normalizedBody === '/om new-owner' || normalizedBody.startsWith('/om new-owner ');
-              if (classification.type === 'bot_contact' && !isHelpRequest && !isSubscriptionsRequest && !isOwnerOnboardingRequest && !suspendedCommand) {
+              if (classification.type === 'bot_contact' && !isHelpRequest && !isSubscriptionsRequest && !isOwnerOnboardingRequest && !grantedPrivateCommand) {
                 return;
               }
             }

@@ -19,7 +19,8 @@ export interface PrivateManagedTarget {
   /** Every available physical group behind this target; one entry unless communities collapse. */
   memberGroups?: PrivateManagedTargetGroup[] | undefined;
   /** Only the private Integration Manager registration command uses this target. */
-  suspendedRegistration?: true;
+  /** Reached through a plugin's recorded private command reach, not through membership. */
+  grantedReach?: true;
 }
 
 export interface PrivateManagedTargetGroup {

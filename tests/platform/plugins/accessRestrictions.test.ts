@@ -12,7 +12,8 @@ import {
   CONFINEMENT_SHADOW_MISMATCH_ACTION,
   createChatReadConfinements
 } from '../../../src/platform/governance/access/chatReadConfinements';
-import { legacyStandingConfinements } from '../../../src/platform/governance/standing/legacyStandingConfinements';
+import { legacyAcceptsGrantedReach, legacyRegistrationReach, legacyStandingConfinements } from '../../../src/platform/governance/standing/legacyStandingConfinements';
+import { createPrivateCommandReach, privateCommandAllowed, REACH_SHADOW_MISMATCH_ACTION } from '../../../src/platform/governance/access/privateCommandReach';
 import { IdentityAddressTestDouble } from '../../identityAddressTestDouble';
 import { MockTransportAdapter } from '../../support/transportTypes';
 
@@ -208,5 +209,65 @@ describe('PluginActionExecutor access restrictions', () => {
     expect(accessRestrictions.restrict).not.toHaveBeenCalled();
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.rejected',
       metadataJson: { reason: 'Dangerous action access.restrict is not declared in plugin manifest' } }));
+  });
+});
+
+describe('private command reach', () => {
+  const recorded = [{ ...confinement({ allowedGroupIds: ['group-a'] }), pluginId: 'test.registration' }];
+  const legacy = vi.fn(async (_identityId: string, pluginId: string) => pluginId === 'test.registration' ? [{ scopeId: 'root', allowedGroupIds: [] }] : []);
+
+  it('uses host rules while the host owns it and the owning plugin records afterwards, for that plugin only', async () => {
+    const restrictions = { confinementsForIdentities: vi.fn(async () => recorded) };
+    const hostOwned = createPrivateCommandReach({ db: {} as never, whatsAppAccountId: 'a', runtimeBindingId: 'b', legacy,
+      ownership: { read: async () => ({ owner: 'legacy' as const }) }, restrictions });
+    expect(await hostOwned.reachFor('identity', 'test.registration')).toEqual([{ scopeId: 'root', allowedGroupIds: [] }]);
+    expect(restrictions.confinementsForIdentities).not.toHaveBeenCalled();
+    const pluginOwned = createPrivateCommandReach({ db: {} as never, whatsAppAccountId: 'a', runtimeBindingId: 'b', legacy,
+      ownership: { read: async () => ({ owner: 'plugin' as const, pluginId: 'test.registration' }) }, restrictions });
+    expect(await pluginOwned.reachFor('identity', 'test.registration')).toEqual([{ scopeId: 'root', allowedGroupIds: ['group-a'] }]);
+    expect(restrictions.confinementsForIdentities).toHaveBeenCalledWith('private-commands', ['identity'], 'test.registration');
+    expect(await pluginOwned.reachFor('identity', 'other.plugin')).toEqual([]);
+  });
+
+  it('in shadow mode compares scopes, not groups, and audits only a different answer', async () => {
+    const audit = { record: vi.fn(async () => undefined) };
+    const agreeing = createPrivateCommandReach({ db: {} as never, whatsAppAccountId: 'a', runtimeBindingId: 'b', legacy, audit,
+      ownership: { read: async () => ({ owner: 'shadow' as const, pluginId: 'test.registration' }) },
+      restrictions: { confinementsForIdentities: vi.fn(async () => recorded) } });
+    expect(await agreeing.reachFor('identity', 'test.registration')).toEqual([{ scopeId: 'root', allowedGroupIds: [] }]);
+    expect(audit.record).not.toHaveBeenCalled();
+    const differing = createPrivateCommandReach({ db: {} as never, whatsAppAccountId: 'a', runtimeBindingId: 'b', legacy, audit,
+      ownership: { read: async () => ({ owner: 'shadow' as const, pluginId: 'test.registration' }) },
+      restrictions: { confinementsForIdentities: vi.fn(async () => []) } });
+    await differing.reachFor('identity', 'test.registration');
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: REACH_SHADOW_MISMATCH_ACTION }));
+  });
+
+  it('lets a private command through only when its plugin granted reach and the command accepts it', async () => {
+    const commands = [
+      { namespace: 'register', metadata: { pluginId: 'test.registration', privateManagedTarget: { acceptsGrantedReach: true } } },
+      { namespace: 'workspace', metadata: { pluginId: 'test.registration', privateManagedTarget: {} } }
+    ];
+    const reach = { reachFor: vi.fn(async (_identityId: string, pluginId: string) => pluginId === 'test.registration' ? [{ scopeId: 'root', allowedGroupIds: [] }] : []) };
+    const allowed = (body: string, archiveReach = async () => false) => privateCommandAllowed({ body, identityId: 'identity', commands, reach, archiveReach });
+    expect(await allowed('/register')).toBe(true);
+    expect(await allowed('/Register now')).toBe(true);
+    expect(await allowed('/workspace status')).toBe(false);
+    expect(await allowed('hello')).toBe(false);
+    expect(await allowed('/chatarchive')).toBe(false);
+    expect(await allowed('/chatarchive', async () => true)).toBe(true);
+    reach.reachFor.mockResolvedValue([]);
+    expect(await allowed('/register')).toBe(false);
+  });
+
+  it('turns suspended standings into registration reach for the legacy registration plugin only', async () => {
+    const read = legacyRegistrationReach({ activeStandingsForIdentities: async () => [
+      { scopeId: 'root', identityId: 'identity', standing: 'suspended', pluginId: 'p', caseRef: 'c1', startedAt: new Date(), retainedGroupIds: ['g'] },
+      { scopeId: 'other', identityId: 'identity', standing: 'expelled', pluginId: 'p', caseRef: 'c2', startedAt: new Date(), retainedGroupIds: [] }
+    ] });
+    expect(await read('identity', 'official.integration-manager')).toEqual([{ scopeId: 'root', allowedGroupIds: [] }]);
+    expect(await read('identity', 'test.registration')).toEqual([]);
+    expect(legacyAcceptsGrantedReach('official.integration-manager', 'register')).toBe(true);
+    expect(legacyAcceptsGrantedReach('official.integration-manager', 'workspace')).toBe(false);
   });
 });
