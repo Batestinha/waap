@@ -518,9 +518,26 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     await db.assistantHumourCandidate.updateMany({ where: { profileId: expected.id }, data: { nextCheckAt: new Date(0) } });
     await worker().advance(...call);
     expect(await semanticRows()).toHaveLength(0);
+
+    // A scope that keeps AI local never escalates, even in hybrid mode with escalations left.
+    await configure({ mode: 'hybrid', cloudAccountId: cloud!.id, dailyRequests: 10, dailyEscalations: 5 }, true);
+    await db.assistantScopeAiPolicy.create({ data: { scopeId: a.scopeId, locality: 'local-only' } });
+    await addExchange('A agenda da reunião fugiu pela janela.');
+    call = await checkArchive();
+    let before = providerCalls.length;
+    await worker().advance(...call);
+    expect(providerCalls.slice(before)).toEqual(['ollama']);
+    await db.assistantScopeAiPolicy.delete({ where: { scopeId: a.scopeId } });
+    await db.assistantHumourCandidate.updateMany({ where: { profileId: expected.id }, data: { nextCheckAt: new Date(0) } });
+    before = providerCalls.length;
+    await worker().advance(...call);
+    expect(providerCalls.slice(before)).toEqual(['ollama', 'openai']);
+    const usage = await db.assistantModelUsage.findMany({ where: { subjectKind: 'plugin', subjectId: 'core.semantic-humour' } });
+    expect(usage.reduce((sum, row) => sum + row.calls, 0)).toBeGreaterThanOrEqual(providerCalls.length);
+    expect(usage.reduce((sum, row) => sum + row.inputTokens, 0)).toBeGreaterThan(0);
     await configure({ mode: 'deterministic' });
     expect(await candidate()).toHaveLength(0);
-  });
+  }, 30_000);
 
   it('learns conversational style automatically across members and archived retired groups', async () => {
     const owner = await identity();

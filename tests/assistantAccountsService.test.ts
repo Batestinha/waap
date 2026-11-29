@@ -13,8 +13,41 @@ describe.skipIf(!url)('AssistantAccountsService', () => {
   const add = (label: string, extra: Record<string, unknown> = {}) =>
     service.create({ label, provider: 'openai', accessType: 'api', apiKey: `sk-${label}`, ...extra });
 
-  beforeEach(async () => { await db.assistantModelAccount.deleteMany(); });
+  beforeEach(async () => {
+    await db.assistantModelAccount.deleteMany();
+    await db.assistantModelUsage.deleteMany();
+    await db.botSetting.deleteMany({ where: { key: 'assistant.budget.installation' } });
+  });
   afterAll(async () => { await db.$disconnect(); });
+
+  it('saves limits and context per account and an installation budget, and lists this month\'s usage', async () => {
+    const created = await add('limited', { monthlyCallLimit: 100, contextTokens: 4096 });
+    expect(created).toMatchObject({ monthlyCallLimit: 100, monthlyTokenLimit: null, contextTokens: 4096, effectiveContextTokens: 4096, locality: 'cloud' });
+    expect(await service.update(created.id, { monthlyCallLimit: null, monthlyTokenLimit: 5000 })).toMatchObject({ monthlyCallLimit: null, monthlyTokenLimit: 5000 });
+    await expect(service.update(created.id, { monthlyCallLimit: -1 })).rejects.toThrow();
+    await expect(service.update(created.id, { contextTokens: 10 })).rejects.toThrow();
+    const local = await service.create({ provider: 'ollama', accessType: 'api', apiKey: 'local', endpoint: 'http://wabp-ollama:11434/api/chat' });
+    expect(local).toMatchObject({ locality: 'local', contextTokens: null, effectiveContextTokens: 2048 });
+
+    const saved = await service.setBudget({ monthlyCallLimit: 1000, monthlyTokenLimit: null });
+    expect(saved.budget.installation).toMatchObject({ monthlyCallLimit: 1000, monthlyTokenLimit: null, usage: { calls: 0 } });
+    await expect(service.setBudget({ monthlyCallLimit: 'many' })).rejects.toThrow();
+    expect(await db.auditLog.findFirst({ where: { action: 'operator_console.assistant_budget.updated' }, orderBy: { createdAt: 'desc' } }))
+      .toMatchObject({ metadataJson: { monthlyCallLimit: 1000, monthlyTokenLimit: null } });
+
+    const periodKey = new Date().toISOString().slice(0, 7);
+    await db.assistantModelUsage.createMany({ data: [
+      { subjectKind: 'account', subjectId: created.id, periodKey, calls: 3, inputTokens: 100, outputTokens: 20 },
+      { subjectKind: 'installation', subjectId: '__installation__', periodKey, calls: 3, failedCalls: 1 },
+      { subjectKind: 'plugin', subjectId: 'official.nl-assistant', periodKey, calls: 3 }
+    ] });
+    const { accounts, budget } = await service.list();
+    expect(accounts.find((account) => account.id === created.id)?.usage).toEqual({ calls: 3, failedCalls: 0, inputTokens: 100, outputTokens: 20 });
+    expect(accounts.find((account) => account.id === local.id)?.usage).toEqual({ calls: 0, failedCalls: 0, inputTokens: 0, outputTokens: 0 });
+    expect(budget.periodKey).toBe(periodKey);
+    expect(budget.installation.usage).toEqual({ calls: 3, failedCalls: 1, inputTokens: 0, outputTokens: 0 });
+    expect(budget.features).toEqual([{ pluginId: 'official.nl-assistant', usage: { calls: 3, failedCalls: 0, inputTokens: 0, outputTokens: 0 } }]);
+  });
 
   it('holds more accounts than any fixed list, in the order they were added', async () => {
     for (let index = 0; index < 25; index += 1) await add(`a${index}`);
