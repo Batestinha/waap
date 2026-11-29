@@ -7,6 +7,17 @@ import { createTransportRouter } from '../src/platform/transport/router';
 import { MockTransportAdapter } from './support/transportTypes';
 
 describe('IdentityAddressService delivery authority', () => {
+  it('verifies the member appearing in a fresh roster without resolving the rest of the community', async () => {
+    const service = new IdentityAddressService(recipientDb({
+      identities: [identity({ id: 'member', wid: '351910000001@c.us' })],
+      aliases: [{ identityId: 'member', wid: '10001@lid', kind: 'lid', source: 'primary' }]
+    }));
+    const resolve = vi.spyOn(service, 'resolveStableIdentity');
+    expect(await service.isParticipantInRoster('member', ['10002@lid', '10001@lid', '10003@lid'])).toBe(true);
+    expect(resolve.mock.calls.map(([wid]) => wid)).toEqual(['10001@lid']);
+    expect(await service.isParticipantInRoster('member', [])).toBe(false);
+  });
+
   it('keeps a persisted phone JID canonical and pins the known LID for whatsmeow delivery', async () => {
     const db = recipientDb({
       identities: [identity({ id: 'ivo-id', wid: '351962326736@c.us' })],

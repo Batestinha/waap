@@ -1,13 +1,23 @@
 import type { GroupParticipantSnapshot } from '../../../../packages/plugin-sdk/src/transport';
 import { isTransportGroupNotFoundError } from '../../../../packages/plugin-sdk/src/transport-errors';
 
-/** Membership evidence must originate at WhatsApp, not a newly dated database cache. */
-export function createFreshScopeMembershipReader(deps: {
+interface ScopeParticipants {
   groups(scopeId: string): Promise<Array<{ groupWid: string }>>;
   snapshot(groupWid: string): Promise<GroupParticipantSnapshot>;
-  identity(wid: string): Promise<{ identityId: string }>;
   onGroupAbsent?(groupWid: string): Promise<void>;
-}): (scopeId: string) => Promise<string[]> {
+}
+
+export function createFreshScopeMembershipReader(deps: ScopeParticipants & {
+  identity(wid: string): Promise<{ identityId: string }>;
+}) {
+  return createFreshScopeParticipantReader(deps, async wids => {
+    const identities = await Promise.all(wids.map(deps.identity));
+    return [...new Set(identities.map(identity => identity.identityId))].sort();
+  });
+}
+
+/** Share only in-flight reads of authoritative WhatsApp rosters. */
+export function createFreshScopeParticipantReader(deps: ScopeParticipants, resolve?: (wids: string[]) => Promise<string[]>) {
   const pending = new Map<string, Promise<string[]>>();
   return scopeId => {
     const existing = pending.get(scopeId);
@@ -32,8 +42,7 @@ export function createFreshScopeMembershipReader(deps: {
         }
         for (const participant of snapshot.participants) wids.add(participant.wid);
       }
-      const identities = await Promise.all([...wids].map(deps.identity));
-      return [...new Set(identities.map(identity => identity.identityId))].sort();
+      return resolve ? resolve([...wids]) : [...wids];
     })().finally(() => { pending.delete(scopeId); });
     pending.set(scopeId, run);
     return run;

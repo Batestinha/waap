@@ -70,14 +70,27 @@ async function conform(input: Buffer): Promise<ConformedSticker> {
     return { buffer: smallest!, animated, converted: true, withinLimit: false };
   }
 
-  // Decode every frame once at pack size; thin and re-encode from these.
+  // Let libvips decode and resize the entire animation in sequence. Opening
+  // each page separately repeatedly decodes earlier WebP frames.
   const delays = metadata.delay?.length === pages ? metadata.delay : Array<number>(pages).fill(100);
+  for (const quality of ANIMATED_QUALITIES) {
+    const output = await sharp(input, { animated: true }).resize(PACK_STICKER_DIMENSION, PACK_STICKER_DIMENSION, fit)
+      .webp({ quality, alphaQuality: Math.max(quality, 50), effort: 4, loop: metadata.loop ?? 0, delay: delays }).toBuffer();
+    if (consider(output)) return { buffer: output, animated, converted: true, withinLimit: true };
+  }
+
+  // Only stickers still too large need individual frames for thinning.
+  if (Math.ceil(pages / 2) < MIN_ANIMATED_FRAMES) {
+    return { buffer: smallest!, animated, converted: true, withinLimit: false };
+  }
   const frames: Buffer[] = [];
-  for (let page = 0; page < pages; page += 1) {
+  const frameDelays: number[] = [];
+  for (let page = 0; page < pages; page += 2) {
     frames.push(await sharp(input, { page, pages: 1 }).resize(PACK_STICKER_DIMENSION, PACK_STICKER_DIMENSION, fit).png().toBuffer());
+    frameDelays.push((delays[page] ?? 100) + (delays[page + 1] ?? 0));
   }
   let keptFrames = frames;
-  let keptDelays = delays;
+  let keptDelays = frameDelays;
   for (;;) {
     for (const quality of ANIMATED_QUALITIES) {
       const output = await sharp(keptFrames, { join: { animated: true } })

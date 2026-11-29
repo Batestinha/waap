@@ -27,7 +27,8 @@ function fixture() {
   });
   const manager = new MemberSubscriptions({ plugins: { isEnabled: enabled, resolveConfig: async () => ({ config: {}, sources: [] }),
     listEnabledPluginIds: async () => [pluginId], getManifest: id => id === pluginId ? manifest : undefined },
-    services: { callForMember: call }, targets: { list: async () => [] }, members,
+    services: { callForMember: call }, targets: { list: async () => [] },
+    isMember: async (scope, actor) => (await members(scope)).includes(actor),
     memberScope: async () => ({ id: 'community', name: 'Garden' }) });
   return { manager, members, enabled, call, manifest };
 }
@@ -35,6 +36,7 @@ function fixture() {
 describe('member subscriptions', () => {
   it('routes group requests to private navigation and rechecks the selected scope for typed changes', async () => {
     const { manager } = fixture();
+    vi.spyOn(manager, 'forRequest').mockReturnValue(manager);
     vi.spyOn(manager, 'scopes').mockResolvedValue([{ id: 'beds', name: 'Garden beds' }]);
     const actor = await testMessageActor('alice@c.us');
     const id = actor.identityAddress!.identityId;
@@ -46,11 +48,26 @@ describe('member subscriptions', () => {
     const route = (body: string) => router.route({ actor, command: parseCommand(body)!, transport: new MockTransportAdapter(),
       message: { id: 'm', chatId: 'group@g.us', context: 'group', body, fromMe: false } as NormalizedMessage });
     await route('/subscriptions');
-    expect(list).toHaveBeenCalledWith(id, 'beds');
+    expect(list).toHaveBeenCalledWith(id, 'beds', undefined);
     expect(present).toHaveBeenCalledWith(expect.objectContaining({ namespace: 'subscriptions', actor, privateManagedTargetId: 'beds' }));
     const result = await route('/subscriptions example.garden.news weekly');
     expect(set).toHaveBeenCalledWith(id, 'beds', pluginId + '.news', 'weekly');
+    expect(list).toHaveBeenCalledTimes(1);
     expect(result.response).toMatchObject({ kind: 'text', chatId: actor.identityAddress!.deliveryChatId, disablePrivateDeliveryFallback: true });
+  });
+
+  it('reads only a selected offer and shares membership within a single interaction', async () => {
+    const { manager, members, call } = fixture();
+    const request = manager.forRequest();
+    const key = pluginId + '.news';
+    expect(await request.list('alice', 'beds', key)).toHaveLength(1);
+    expect(await request.list('alice', 'beds', key)).toHaveLength(1);
+    expect(members.mock.calls).toEqual([['beds']]);
+    expect(call.mock.calls.every(([input]) => input.serviceId === internal.serviceId)).toBe(true);
+    members.mockResolvedValue([]);
+    expect(await request.set('alice', 'beds', key, 'weekly')).toBeNull();
+    expect(call.mock.calls.some(([input]) => input.method === 'set')).toBe(false);
+    expect(await manager.forRequest().list('alice', 'beds', key)).toEqual([]);
   });
 
   it('discovers third-party declarations, binds each to the member and its declared scope, and preserves external uncertainty', async () => {

@@ -72,4 +72,15 @@ describe('sticker pack conformance', () => {
     expect(conformStickerForPack(input)).toBe(first);
     await first;
   });
+
+  it('fits a landscape animation to a square and preserves its timing and loop count', async () => {
+    const frames = await Promise.all(['red', 'green', 'blue'].map(background =>
+      sharp({ create: { width: 160, height: 96, channels: 4, background } }).png().toBuffer()));
+    const input = await sharp(frames, { join: { animated: true } }).webp({ delay: [60, 100, 140], loop: 3 }).toBuffer();
+    const { buffer, withinLimit } = await conformStickerForPack(input);
+    expect(withinLimit).toBe(true);
+    expect(await sharp(buffer, { animated: true }).metadata()).toMatchObject({
+      width: 512, pageHeight: 512, pages: 3, delay: [60, 100, 140], loop: 3
+    });
+  });
 });
