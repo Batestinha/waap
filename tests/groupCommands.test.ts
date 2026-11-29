@@ -191,7 +191,8 @@ function createHarness(): {
   const setMode = vi.fn(async () => undefined);
   const health = vi.fn(async () => 'healthy');
   const router = new CommandRouter({
-    authorize: async () => ({ allowed: true })
+    authorize: async () => ({ allowed: true }),
+    enforceRateLimit: async (_context: unknown, _metadata: unknown, decision: unknown) => decision
   } as never);
 
   registerGroupCommands(router, {

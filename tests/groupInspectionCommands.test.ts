@@ -40,7 +40,8 @@ describe('group inspection commands', () => {
   it('does not execute inspection handlers when central authorization denies access', async () => {
     const listGroups = vi.fn(async (): Promise<GroupListResult> => ({ ok: true, groups: [] }));
     const router = new CommandRouter({
-      authorize: async () => ({ allowed: false, reason: 'denied' })
+      authorize: async () => ({ allowed: false, reason: 'denied' }),
+      enforceRateLimit: async (_context: unknown, _metadata: unknown, decision: unknown) => decision
     } as never);
     registerGroupCommands(router, { listGroups } as unknown as GroupManager);
 
@@ -806,7 +807,8 @@ describe('group inspection commands', () => {
         runtimeBindingId: 'test-bot',
         enrollmentStatus: { in: [EnrollmentStatus.DISCOVERED, EnrollmentStatus.ENROLLED] }
       },
-      select: { id: true, chatId: true }
+      select: { id: true, chatId: true, enrollmentStatus: true },
+      orderBy: { id: 'asc' }
     });
     expect(db.groupDiscoverySuppression.findMany).toHaveBeenCalledWith({
       where: {
@@ -1793,7 +1795,8 @@ describe('group inspection commands', () => {
 
 function groupRouter(overrides: Partial<GroupManager>): CommandRouter {
   const router = new CommandRouter({
-    authorize: async () => ({ allowed: true })
+    authorize: async () => ({ allowed: true }),
+    enforceRateLimit: async (_context: unknown, _metadata: unknown, decision: unknown) => decision
   } as never);
   registerGroupCommands(router, {
     discover: vi.fn(async () => []),
