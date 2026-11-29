@@ -20,6 +20,7 @@ export type { PluginContactCapabilities, PluginContactSaveInput, PluginContactSa
 
 export type { ContactOperation, ChatOperation } from './operator-whatsapp';
 export * from './member-standing';
+export * from './access-restrictions';
 export * from './newcomer-guide';
 export * from './permission-holders';
 export * from './host-polls';

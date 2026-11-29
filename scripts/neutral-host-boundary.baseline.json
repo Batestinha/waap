@@ -28,8 +28,14 @@
   "src/platform/governance/scopes/scopeManager.ts": {
     "community-inheritance-policy": 11
   },
+  "src/platform/governance/standing/legacyStandingConfinements.ts": {
+    "member-standing": 4
+  },
   "src/platform/governance/standing/memberStandingService.ts": {
-    "member-standing": 6
+    "member-standing": 18
+  },
+  "src/platform/governance/standing/pluginMemberStandings.ts": {
+    "member-standing": 3
   },
   "src/platform/integrations/topomareMfaWhatsapp/messageSettings.ts": {
     "community-plugin-id": 1
@@ -38,7 +44,8 @@
     "community-plugin-id": 1
   },
   "src/platform/jobs/processors.ts": {
-    "community-plugin-id": 1
+    "community-plugin-id": 1,
+    "member-standing": 8
   },
   "src/platform/jobs/queue.ts": {
     "community-plugin-id": 2
@@ -98,6 +105,9 @@
   "src/platform/pluginRuntime/manager/workspacePluginCutover.ts": {
     "community-plugin-id": 2
   },
+  "src/platform/pluginRuntime/runtime/pluginActionExecutor.ts": {
+    "member-standing": 7
+  },
   "src/platform/pluginRuntime/runtime/pluginCommunityOperations.ts": {
     "community-inheritance-policy": 2
   },
@@ -105,10 +115,17 @@
     "community-plugin-id": 2
   },
   "src/platform/pluginRuntime/runtime/pluginEventDispatcher.ts": {
-    "community-plugin-id": 2
+    "community-plugin-id": 2,
+    "member-standing": 6
+  },
+  "src/platform/pluginRuntime/runtime/pluginRuntimeContext.ts": {
+    "member-standing": 1
   },
   "src/platform/pluginRuntime/runtime/pluginScopeResolver.ts": {
     "community-scope-kind": 1
+  },
+  "src/platform/pluginRuntime/types.ts": {
+    "member-standing": 4
   },
   "src/platform/workflows/actionCatalog.ts": {
     "community-plugin-id": 1
@@ -120,6 +137,7 @@
     "community-plugin-id": 3
   },
   "src/runtime/accountRuntime/main.ts": {
-    "community-plugin-id": 7
+    "community-plugin-id": 7,
+    "member-standing": 11
   }
 }
