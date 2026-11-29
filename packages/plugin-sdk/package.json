@@ -140,6 +140,10 @@
       "types": "./dist/command-metadata.d.ts",
       "default": "./dist/command-metadata.js"
     },
+    "./command-interaction": {
+      "types": "./dist/command-interaction.d.ts",
+      "default": "./dist/command-interaction.js"
+    },
     "./command-parser": {
       "types": "./dist/command-parser.d.ts",
       "default": "./dist/command-parser.js"
@@ -437,6 +441,9 @@
       ],
       "command-metadata": [
         "dist/command-metadata.d.ts"
+      ],
+      "command-interaction": [
+        "dist/command-interaction.d.ts"
       ],
       "command-parser": [
         "dist/command-parser.d.ts"
