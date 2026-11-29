@@ -14,7 +14,7 @@ methods: [{ name: 'upcomingPosts', access: 'read', assistantRead: {
 } }]
 ```
 
-The host checks enablement, the assistant integration and permissions as for any other read. The model never sees these reads directly. `assistant.activity.upcoming` calls each eligible one, with a time limit of 8 seconds, and merges the answers.
+The host checks enablement, the assistant integration and permissions as for any other read. A read without method `requiredPermissions` is authorized by its own name. The host adds that name to the permission catalog when it syncs plugin definitions. Members of the current managed group pass with `allowScopeMembers`, and an operator can still deny the read to one person. The model never sees these reads directly. `assistant.activity.upcoming` calls each eligible one, with a time limit of 8 seconds, and merges the answers.
 
 **Input:** `{ hours?: number, limit?: number, chat?: 'group' | 'private' }`. `hours` is 1–336 and `limit` is 1–20; treat both as upper bounds. Accept unknown future fields rather than rejecting them.
 

@@ -204,6 +204,41 @@ describe('dispatchCommandResponse', () => {
     });
   });
 
+  it('quotes the member message an assistant-run command answers, not its synthetic id', async () => {
+    const origins: unknown[] = [];
+    const enqueue = vi.fn<OutboxService['enqueue']>(async () => { origins.push(currentBotSendOrigin()); return 'outbox-1'; });
+    const sourceId = 'false_group@g.us_3EB0DFC36DED5152635961_member@lid';
+    const delegatedMessage = normalizedMessage({
+      id: `${sourceId}:assistant-command:event:list`,
+      chatId: 'group@g.us',
+      senderWid: 'member@lid',
+      authorWid: 'member@lid',
+      context: 'group'
+    });
+
+    await dispatchCommandResponse({
+      message: delegatedMessage,
+      sourceMessageId: sourceId,
+      metadata: resolveCommandMetadata({
+        plane: 'group_operation', interaction: 'group_same_chat', mutation: 'none', pluginId: 'official.community-events'
+      }),
+      response: { kind: 'text', text: 'Events (1)' },
+      transport: new MockTransportAdapter(),
+      outbox: { enqueue } as unknown as OutboxService
+    });
+
+    expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({
+      // Still one dedupe key per delegated command.
+      dedupeKey: `command-response:${sourceId}:assistant-command:event:list:group@g.us:0:text`,
+      chatId: 'group@g.us',
+      payload: expect.objectContaining({
+        quotePolicy: { mode: 'required', messageId: sourceId, sourceChatId: 'group@g.us', reason: 'same-group-command-response' },
+        quotedMessageId: sourceId
+      })
+    }));
+    expect(origins).toEqual([{ kind: 'plugin', pluginId: 'official.community-events', triggerMessageId: sourceId }]);
+  });
+
   it('does not default a quote for private or cross-chat group responses', async () => {
     const transport = new MockTransportAdapter();
 
