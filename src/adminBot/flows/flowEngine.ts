@@ -1109,6 +1109,14 @@ export class FlowEngine {
     return this.prompts.listLockedPromptLocks(input);
   }
 
+  /**
+   * Sends a prompt handler's short notice through the transport the handler received. Bundled plugins pass that
+   * transport here instead of calling it, so sends stay with the host (tests/platform/plugins/official/registry.test.ts).
+   */
+  async sendWorkflowNotice(transport: TransportAdapter, chatId: string, text: string, idempotencyKey: string): Promise<void> {
+    await transport.sendText(chatId, text, { idempotencyKey });
+  }
+
   async acknowledgePromptLock(flowPromptId: string): Promise<boolean> {
     const acknowledged = await this.prompts.acknowledgePromptLock(flowPromptId);
     if (acknowledged) {

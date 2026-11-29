@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { AssistantTargetGroup, FlowEngine, FlowPromptLock } from '../../../adminBot/flows/flowEngine';
+import type { AssistantTargetGroup, FlowEngine, FlowPromptLock, FlowPromptLockHandler } from '../../../adminBot/flows/flowEngine';
 import type { AssistantFlowInput, AssistantFlowOwner } from '../../../adminBot/flows/assistantFlow';
 import { requireStableIdentityAddress } from '../../../platform/identity/messageActor';
 import { runAssistant, type AssistantRunInput, type AssistantRunResult, type AssistantTurnHistoryEntry } from '../../../platform/nlAssistant/assistant';
@@ -12,7 +12,7 @@ import { assistantMessages } from './messages';
 import { commandExecutionRejection, commandExecuteInputSchema, commandInputForAssistant } from '../../../platform/nlAssistant/coreTools';
 import { parseCommand } from '../../../adminBot/router/commandParser';
 import { resolveCommandRoute } from '../../../adminBot/router/commandRoute';
-import type { NormalizedMessage, TransportAdapter } from '../../../platform/transport/transportTypes';
+import type { NormalizedMessage } from '../../../platform/transport/transportTypes';
 import { commandConversationId } from '../../../adminBot/router/commandConversation';
 import { effectiveInteractionPolicy } from '../../../adminBot/router/commandMetadata';
 import type { CommandConversationContext, CommandInteractionPolicy } from '../../../../packages/plugin-sdk/src/command-interaction';
@@ -1101,7 +1101,7 @@ export function assistantTaskQuotedMessageId(run: WorkflowRunRecord, messageId: 
  * the old proposal is withdrawn and the task is planned again with the text.
  */
 async function reviseAssistantTask(engine: FlowEngine, lock: FlowPromptLock, digest: string, text: string,
-  transport: TransportAdapter | undefined, revisionNotice: AssistantRevisionNotice | undefined): Promise<boolean> {
+  transport: Parameters<FlowPromptLockHandler>[1] | undefined, revisionNotice: AssistantRevisionNotice | undefined): Promise<boolean> {
   const store = engine.workflowRuns;
   const correction = text.trim();
   const isCurrent = (run: WorkflowRunRecord | undefined): run is WorkflowRunRecord => Boolean(run
@@ -1150,9 +1150,7 @@ async function reviseAssistantTask(engine: FlowEngine, lock: FlowPromptLock, dig
     const conversation = taskContinuation(claimed).conversation;
     const chatId = conversation && await engine.commandConversations.movedToPrivate(conversation)
       ? conversation.requesterChatId : claimed.state.principal.chatId;
-    await transport.sendText(chatId, notice, {
-      idempotencyKey: `${claimed.id}:revision:${lock.flowPromptId}`
-    }).catch(() => undefined);
+    await engine.sendWorkflowNotice(transport, chatId, notice, `${claimed.id}:revision:${lock.flowPromptId}`).catch(() => undefined);
   }
   return true;
 }
