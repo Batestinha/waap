@@ -1,3 +1,4 @@
+import { commandConversationDatabase } from './support/commandConversationDatabase';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChatContext, FlowPromptStatus, FlowSessionStatus } from '@prisma/client';
 import { isDeepStrictEqual } from 'node:util';
@@ -104,6 +105,43 @@ describe('flow step resolution', () => {
       const flow = { ...definition, steps: { ...definition.steps, menu: step } };
       expect(previewAssistantFlow(flow).current?.field).toBe('menu');
     }
+  });
+
+  it('moves a brief workflow to PM on its third question and publishes its result to the invocation group', async () => {
+    const fixture = createChoiceFlowEngineFixture();
+    const flow: FlowDefinition = { flowType: 'test.brief', t, context: 'either', timeoutMinutes: 10,
+      interactionPolicy: { kind: 'brief', conversationAudience: 'requester', resultAudience: 'invoking_chat' },
+      initialStepId: 'one', completionReply: 'Shared result', steps: {
+        one: { id: 'one', kind: 'text', prompt: 'First?', nextStepId: 'two' },
+        two: { id: 'two', kind: 'text', prompt: 'Second?', nextStepId: 'three' },
+        three: { id: 'three', kind: 'text', prompt: 'Third?' }
+      } };
+    const group = { chatId: 'group@g.us', context: 'group' as const };
+    await fixture.engine.startFlow({ definition: flow, message: message('/brief', group) });
+    await fixture.engine.handleFlowInput(message('first answer', group), 'first answer');
+    expect(fixture.session.chatId).toBe('group@g.us');
+    await fixture.engine.handleFlowInput(message('second answer', group), 'second answer');
+    expect(fixture.session.chatId).toBe('owner@c.us');
+    const sent = fixture.transport.sentMessages;
+    const notice = sent.findIndex(item => (item.payload as { text?: string }).text === 'core.conversation.continuePrivate');
+    const privateQuestion = sent.findIndex(item => item.chatId === 'owner@c.us');
+    expect(notice).toBeGreaterThanOrEqual(0);
+    expect(privateQuestion).toBeGreaterThan(notice);
+    await fixture.engine.handleFlowInput(message('third answer'), 'third answer');
+    expect(fixture.session.status).toBe(FlowSessionStatus.COMPLETED);
+    expect(fixture.transport.sentMessages.at(-1)).toMatchObject({ chatId: 'group@g.us', payload: { text: 'Shared result' } });
+    expect(fixture.session.stateJson.data).toMatchObject({ one: 'first answer', two: 'second answer', three: 'third answer' });
+  });
+
+  it('announces a guided workflow before its first private preface or question', async () => {
+    const fixture = createChoiceFlowEngineFixture();
+    const flow: FlowDefinition = { ...definition,
+      interactionPolicy: { kind: 'guided', conversationAudience: 'requester', resultAudience: 'requester' } };
+    await fixture.engine.startFlow({ definition: flow, message: message('/guided', { chatId: 'group@g.us', context: 'group' }),
+      initialPromptPreface: 'Personal setup' });
+    expect(fixture.transport.sentMessages[0]).toMatchObject({ chatId: 'group@g.us', payload: { text: 'core.conversation.continuePrivate' } });
+    expect(fixture.transport.sentMessages.slice(1).every(item => item.chatId === 'owner@c.us')).toBe(true);
+    expect(fixture.session.originChatId).toBe('group@g.us');
   });
 
   it.each(['/skip', '.', '-', '🙂'])('skips an eligible delivered choice using %s', async (input) => {
@@ -2066,7 +2104,9 @@ function createChoiceFlowEngineFixture() {
   const flowPromptMessages: any[] = [];
   const menuOptions: any[] = [];
   let session: any;
+  const conversationDb = commandConversationDatabase();
   const db: any = {
+    commandConversation: conversationDb.commandConversation,
     flowSession: {
       create: async ({ data }: { data: any }) => {
         session = {
@@ -2077,6 +2117,7 @@ function createChoiceFlowEngineFixture() {
         return session;
       },
       findMany: async () => session ? [session] : [],
+      findFirst: async ({ where }: { where: any }) => session && Object.entries(where).every(([key, value]) => session[key] === value) ? session : null,
       findUnique: async ({ where }: { where: { id: string } }) => (
         session?.id === where.id ? session : null
       ),
@@ -2235,7 +2276,8 @@ function createChoiceFlowEngineFixture() {
       try {
         return await operation({
           ...db,
-          $queryRaw: async () => session
+          $queryRaw: async (query: { sql?: string }) => query.sql?.includes('CommandConversation')
+            ? conversationDb.$queryRaw(query as never) : session
             ? [{ id: session.id, status: session.status, runtimeBindingId: session.runtimeBindingId }]
             : []
         });

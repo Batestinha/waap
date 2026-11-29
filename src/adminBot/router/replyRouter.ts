@@ -3,6 +3,7 @@ import { parseIncomingMessage } from './commandParser';
 import type { CommandRouter, DelegatedCommand } from './commandRouter';
 import type { ParsedCommand } from './commandParser';
 import { dispatchCommandResponse } from './responseDispatcher';
+import { commandConversationExecution } from './commandConversation';
 import type { NormalizedMessage, TransportAdapter } from '../../platform/transport/transportTypes';
 import type { FlowPromptLock } from '../flows/flowEngine';
 import type { OutboxService } from '../../platform/outbox/outboxService';
@@ -208,10 +209,10 @@ export async function executeParsedCommand(input: {
     const pluginId = result.metadata.pluginId;
     const manifest = input.pluginManifests?.find((candidate) => candidate.pluginId === pluginId);
     if (pluginId && manifest && result.scopeId && input.pluginActionExecutor) {
-      await input.pluginActionExecutor.executeMany({
+      const executeActions = () => input.pluginActionExecutor!.executeMany({
         pluginId,
         manifest,
-        scopeId: result.scopeId,
+        scopeId: result.scopeId!,
         ...(input.actor
           ? { actorIdentityId: requireStableIdentityAddress(input.actor).identityId }
           : {}),
@@ -221,9 +222,10 @@ export async function executeParsedCommand(input: {
         deliveryClass: OutboxDeliveryClass.INTERACTIVE,
         sourceMessage: input.message,
         ...(input.delegated ? { sourceMessageId: input.delegated.sourceMessageId } : {}),
-        actions: result.pluginActions,
+        actions: result.pluginActions!,
         ...(input.signal ? { signal: input.signal } : {})
       });
+      await (result.commandConversation ? commandConversationExecution.run(result.commandConversation, executeActions) : executeActions());
     }
   }
 
@@ -232,6 +234,7 @@ export async function executeParsedCommand(input: {
       message: input.message,
       actor: input.actor,
       metadata: result.metadata,
+      ...(result.commandConversation ? { commandConversation: result.commandConversation } : {}),
       response: result.response,
       transport: input.transport,
       outbox: input.outbox,

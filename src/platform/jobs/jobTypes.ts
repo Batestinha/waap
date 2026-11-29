@@ -20,6 +20,7 @@ export interface BotJobPayloads {
   'group.capabilityCheck': { chatId: string };
   'contacts.refresh': Record<string, never>;
   'plugin.job': {
+    commandConversation?: import('../../../packages/plugin-sdk/src/command-interaction').CommandConversationContext | undefined;
     pluginId: string;
     jobName: string;
     scopeId?: string | undefined;

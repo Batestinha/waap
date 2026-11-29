@@ -68,6 +68,8 @@ import {
   initialFlowScopeSelection
 } from './scopeDisambiguation';
 import { resolveRuntimeBindingId } from '../../platform/tenancy/accountTenant';
+import { CommandConversationService, commandConversationExecution, commandConversationId, conversationAudienceChat } from '../router/commandConversation';
+import type { CommandConversationContext } from '../../../packages/plugin-sdk/src/command-interaction';
 import { promptSubjectBelongsToRuntime, runtimeBoundPromptSubjectType } from './runtimeBoundPrompt';
 
 export type { FlowPromptLock, FlowPromptObservationResult, FlowPromptPromptInput, FlowPromptPromptResult } from './flowPromptManager';
@@ -778,6 +780,13 @@ export class FlowEngine {
   }
 
   get workflowRuns(): PrismaWorkflowRunStore { return new PrismaWorkflowRunStore(this.db, this.runtimeBindingId); }
+  get commandConversations(): CommandConversationService { return new CommandConversationService(this.db); }
+
+  async sendConversationResult(conversation: CommandConversationContext, text: string, key: string, t: TranslateFn = this.fallbackT): Promise<void> {
+    const chatId = conversationAudienceChat(conversation, conversation.policy.resultAudience);
+    await this.commandConversations.beforePrivateDelivery(conversation, chatId, this.transport, t);
+    await this.transport.sendText(chatId, text, { idempotencyKey: key, requiredRemoteChatId: chatId });
+  }
   get workflowRuntimeBindingId(): string { return this.runtimeBindingId; }
   workflowActions?: WorkflowActionCatalog | undefined;
   workflowExecutor?: WorkflowExecutor | undefined;
@@ -1279,6 +1288,11 @@ export class FlowEngine {
     transport: TransportAdapter,
     recovering: boolean
   ): Promise<boolean> {
+    if (lock.commandConversationId && commandConversationExecution.getStore()?.id !== lock.commandConversationId) {
+      const conversation = await new CommandConversationService(this.db).load(lock.commandConversationId, this.runtimeBindingId);
+      if (!conversation || conversation.actorIdentityId !== lock.voterIdentityId) return false;
+      return commandConversationExecution.run(conversation, () => this.dispatchPromptLockInternal(lock, transport, recovering));
+    }
     const owner = lock.assistantWorkflow;
     if (owner) {
       const persistedPrompt = await this.db.flowPrompt.findUnique({ where: { id: lock.flowPromptId }, select: { deliveryPlanJson: true } });
@@ -1416,6 +1430,14 @@ export class FlowEngine {
   async startFlow(input: FlowStartInput): Promise<FlowStartResult> {
     assertContext(input.definition, input.message.context);
     const actorAddress = await this.identityAddresses.resolveStableIdentity(input.message.senderWid);
+    const conversation = commandConversationExecution.getStore();
+    const policy = conversation?.policy ?? input.definition.interactionPolicy;
+    if (policy?.kind === 'guided' && policy.conversationAudience === 'requester') {
+      return this.startFlowForIdentity({ ...input, actorIdentityId: actorAddress.identityId,
+        externalIdempotencyKey: `command-flow:${conversation?.id ?? input.message.id}:${input.definition.flowType}`,
+        origin: { chatId: input.message.chatId, context: input.message.context }
+      });
+    }
     const requestedConversationChatId = input.conversationChatId ?? input.message.chatId;
     const conversationChatId = (input.conversationContext ?? input.message.context) === 'private'
       ? (await this.identityAddresses.resolve(requestedConversationChatId)).deliveryChatId
@@ -1740,12 +1762,42 @@ export class FlowEngine {
       await this.assertAssistantWorkflow(owner);
       if (input.identityId !== owner.actorIdentityId || (input.scopeId && input.scopeId !== owner.scopeId)) throw new Error('Assistant flow would change requester or scope');
     }
+    const conversations = new CommandConversationService(this.db);
+    let conversation = commandConversationExecution.getStore();
+    if (!conversation && input.definition.interactionPolicy) {
+      const address = await this.identityAddresses.resolveStableIdentityById(input.identityId);
+      conversation = {
+        id: commandConversationId(this.runtimeBindingId, input.externalIdempotencyKey ?? `flow:${randomUUID()}`),
+        runtimeBindingId: this.runtimeBindingId,
+        actorIdentityId: input.identityId,
+        originChatId: input.origin.chatId,
+        originContext: input.origin.context,
+        targetGroupWid: input.origin.context === 'group' ? input.origin.chatId : undefined,
+        requesterChatId: address.deliveryChatId,
+        requesterMentionWid: address.mentionWid,
+        policy: input.definition.interactionPolicy
+      };
+    }
+    if (conversation) {
+      if (conversation.actorIdentityId !== input.identityId) throw new Error('A command flow cannot change its requester.');
+      await conversations.ensure(conversation);
+      // Initial placement does not consume a clarification; delivery owns that budget.
+      const privateStart = conversation.policy.conversationAudience === 'requester' && conversation.policy.kind !== 'brief';
+      input = { ...input,
+        origin: { chatId: conversation.originChatId, context: conversation.originContext },
+        conversationChatId: privateStart ? conversation.requesterChatId : conversationAudienceChat(conversation,
+          conversation.policy.conversationAudience === 'requester' ? 'invoking_chat' : conversation.policy.conversationAudience),
+        privateDeliveryFallback: undefined
+      };
+      input.conversationContext = input.conversationChatId.endsWith('@g.us') ? 'group' : 'private';
+    }
     this.register(input.definition);
     const requestedStartStepId = input.startStepId ?? input.definition.initialStepId;
     const baseState: FlowState = {
       currentStepId: requestedStartStepId,
       history: input.initialHistory ?? [],
-      data: initializeFlowNavigationData(input.definition, { ...flowInitialData(input.initialData, input.privateDeliveryFallback), ...(owner ? { [ASSISTANT_FLOW_OWNER]: owner } : {}) }),
+      data: initializeFlowNavigationData(input.definition, { ...flowInitialData(input.initialData, input.privateDeliveryFallback),
+        ...(conversation ? { __commandConversationId: conversation.id } : {}), ...(owner ? { [ASSISTANT_FLOW_OWNER]: owner } : {}) }),
       navigationStack: []
     };
     const initialScope = initialFlowScopeSelection({
@@ -1790,6 +1842,7 @@ export class FlowEngine {
     const data: Prisma.FlowSessionUncheckedCreateInput = {
       runtimeBindingId: this.runtimeBindingId,
       flowType: input.definition.flowType,
+      ...(conversation ? { commandConversationId: conversation.id } : {}),
       chatId: input.conversationChatId,
       originChatId: input.origin.chatId,
       originContext: input.origin.context === 'private' ? 'PRIVATE' : 'GROUP',
@@ -2056,6 +2109,11 @@ export class FlowEngine {
     input: string,
     context?: FlowLookupContext | undefined
   ): Promise<void> {
+    if (session.commandConversationId && commandConversationExecution.getStore()?.id !== session.commandConversationId) {
+      const conversation = await new CommandConversationService(this.db).load(session.commandConversationId, this.runtimeBindingId);
+      if (!conversation) throw new Error('Flow command conversation is unavailable.');
+      return commandConversationExecution.run(conversation, () => this.handleFlowInputForSession(session, message, input, context));
+    }
     const registeredDefinition = this.definitions.get(session.flowType);
     if (session.expiresAt < new Date()) {
       await this.expireSession(session, message.chatId, await this.tForSession(session, {
@@ -2633,7 +2691,13 @@ export class FlowEngine {
       return;
     }
     if (resolution.reply && !assistantFlowOwner(expectedState.data)) {
-      const sent = await this.transport.sendText(session.chatId, resolution.reply, flowSendTextOptions(resolution.state));
+      const conversationId = expectedState.data.__commandConversationId;
+      const conversations = new CommandConversationService(this.db);
+      const conversation = typeof conversationId === 'string' ? await conversations.load(conversationId, this.runtimeBindingId) : undefined;
+      const chatId = conversation && resolution.status === 'complete'
+        ? conversationAudienceChat(conversation, conversation.policy.resultAudience) : session.chatId;
+      if (conversation) await conversations.beforePrivateDelivery(conversation, chatId, this.transport, definition.t);
+      const sent = await this.transport.sendText(chatId, resolution.reply, flowSendTextOptions(resolution.state));
       await this.applyPrivateDeliveryFallbackResult(session.id, sent);
     }
   }
@@ -3344,6 +3408,27 @@ export class FlowEngine {
         return { status: 'skipped' };
       }
 
+      const conversationId = typeof dispatchingState.data.__commandConversationId === 'string' ? dispatchingState.data.__commandConversationId : undefined;
+      if (conversationId && !assistantFlowOwner(dispatchingState.data)) {
+        const conversations = new CommandConversationService(this.db);
+        const conversation = await conversations.load(conversationId, this.runtimeBindingId);
+        if (!conversation) throw new Error('Flow command conversation is unavailable.');
+        const key = currentStepPromptDelivery(dispatchingState)?.deliveryKey;
+        if (!key) throw new Error('Classified prompts require a durable delivery key.');
+        const chatId = await conversations.question(conversation, key);
+        if (session.chatId !== chatId && !chatId.endsWith('@g.us')) {
+          const active = await this.findActivePrivateFlow(session.identityId, { unexpiredOnly: true });
+          if (active && active.id !== session.id) throw new ActivePrivateFlowConflictError(active.id);
+        }
+        await conversations.beforePrivateDelivery(conversation, chatId, transport, definition.t);
+        if (session.chatId !== chatId) {
+          await this.db.flowSession.update({ where: { id: session.id }, data: {
+            chatId, conversationChatId: chatId, conversationContext: chatId.endsWith('@g.us') ? 'GROUP' : 'PRIVATE'
+          } });
+          session = { ...session, chatId };
+        }
+      }
+
       const outboundState = await this.ensureDirectStepPrefaceDelivered(
         session,
         step,
@@ -3482,6 +3567,7 @@ export class FlowEngine {
     state: FlowState,
     transport: TransportAdapter = this.transport
   ): Promise<StepSendResult> {
+    const conversationId = typeof state.data.__commandConversationId === 'string' ? state.data.__commandConversationId : undefined;
     step = flowStepForState(step, state);
     const frozenMessage = currentStepPromptDelivery(state)?.resolvedMessage;
     const message = frozenMessage ?? await step.promptMessageForState?.(state);
@@ -3508,6 +3594,7 @@ export class FlowEngine {
       const promptResult = await this.promptChoice({
         purpose: flowStepPromptPurpose(definition.flowType, step.id),
         flowSessionId: session.id,
+        ...(conversationId ? { commandConversationId: conversationId } : {}),
         stepId: step.id,
         subjectType: runtimeBoundPromptSubjectType({
           runtimeBindingId: this.runtimeBindingId,
@@ -4184,6 +4271,7 @@ function flowInitialData(
 }
 
 function flowPrivateDeliveryFallback(state: FlowState): PrivateDeliveryFallback | undefined {
+  if (state.data.__commandConversationId) return undefined;
   const raw = state.data[FLOW_PRIVATE_DELIVERY_FALLBACK_KEY];
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return undefined;

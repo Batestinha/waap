@@ -13,8 +13,13 @@ import { commandExecutionRejection, commandExecuteInputSchema, commandInputForAs
 import { parseCommand } from '../../../adminBot/router/commandParser';
 import { resolveCommandRoute } from '../../../adminBot/router/commandRoute';
 import type { NormalizedMessage, TransportAdapter } from '../../../platform/transport/transportTypes';
+import { commandConversationId } from '../../../adminBot/router/commandConversation';
+import { effectiveInteractionPolicy } from '../../../adminBot/router/commandMetadata';
+import type { CommandConversationContext, CommandInteractionPolicy } from '../../../../packages/plugin-sdk/src/command-interaction';
 
 export const ASSISTANT_TASK_APPROVAL_PURPOSE = 'official.nl-assistant.task.confirm.v1';
+/** A group task's question that moved to the requester's private chat. */
+export const ASSISTANT_TASK_INPUT_PURPOSE = 'official.nl-assistant.task.input.v1';
 const fieldSchema = z.object({
   field: z.string().min(1).max(300), sourceField: z.string().min(1).max(300).optional(),
   label: z.string().min(1).max(300), values: z.array(z.string().max(12000)).min(1).max(100),
@@ -45,6 +50,8 @@ interface TaskReceipt {
 }
 interface Continuation {
   pending: PendingAssistantToolExecution;
+  /** A group task's conversation with its requester: where its questions and approvals go. */
+  conversation?: CommandConversationContext | undefined;
   userInputs?: Array<{ messageId: string; text: string }> | undefined;
   specification?: Specification | undefined;
   history: AssistantTurnHistoryEntry[];
@@ -169,6 +176,80 @@ function updateTaskDiagnostics(run: WorkflowRunRecord, continuation: Continuatio
   };
 }
 
+/**
+ * The interaction a group task has with its requester. A task about a command takes that
+ * command's policy, declared or implied by its interaction profile. A personal guided
+ * workflow keeps the whole exchange private, and any other task is brief: two questions
+ * in the group, then private.
+ */
+export function assistantInteractionPolicy(prior?: CommandInteractionPolicy, command?: CommandInteractionPolicy): CommandInteractionPolicy {
+  const selected = command ?? prior ?? { kind: 'brief', conversationAudience: 'requester', resultAudience: 'invoking_chat' };
+  const guided = [prior, command].find((policy) => policy?.kind === 'guided' && policy.conversationAudience === 'requester')
+    ?? [prior, command].find((policy) => policy?.kind === 'guided');
+  return { kind: guided ? 'guided' : 'brief',
+    conversationAudience: guided?.conversationAudience ?? 'requester',
+    resultAudience: guided?.conversationAudience === 'requester' ? 'requester' : selected.resultAudience };
+}
+
+function samePolicy(left: CommandInteractionPolicy, right: CommandInteractionPolicy): boolean {
+  return left.kind === right.kind && left.conversationAudience === right.conversationAudience && left.resultAudience === right.resultAudience;
+}
+
+function commandPolicyFor(context: AssistantToolContext, body: string): CommandInteractionPolicy | undefined {
+  const parsed = parseCommand(body);
+  const route = parsed ? resolveCommandRoute(context.commandInventory?.() ?? [], parsed) : undefined;
+  return route ? effectiveInteractionPolicy(route.metadata) : undefined;
+}
+
+/** Creates or reclassifies a group task's conversation; the caller saves the continuation. */
+async function groupTaskConversation(engine: FlowEngine, context: AssistantToolContext, run: WorkflowRunRecord,
+  continuation: Continuation, commandPolicy?: CommandInteractionPolicy): Promise<CommandConversationContext | undefined> {
+  const principal = run.state.principal;
+  // Without conversation support (an engine that predates it) the task keeps its chat.
+  const conversations = (engine as Partial<Pick<FlowEngine, 'commandConversations'>>).commandConversations;
+  if (!principal.chatId.endsWith('@g.us') || !conversations) return undefined;
+  const prior = continuation.conversation;
+  const policy = assistantInteractionPolicy(prior?.policy, commandPolicy);
+  if (prior && samePolicy(prior.policy, policy)) return prior;
+  const address = requireStableIdentityAddress(context.actor);
+  const conversation: CommandConversationContext = { ...(prior ?? {
+    id: commandConversationId(engine.workflowRuntimeBindingId, `assistant:${run.id}`),
+    runtimeBindingId: engine.workflowRuntimeBindingId, actorIdentityId: principal.actorIdentityId,
+    originChatId: principal.chatId, originContext: 'group' as const, originMessageId: run.state.sourceKey,
+    ...(principal.groupWid ? { targetGroupWid: principal.groupWid } : {}),
+    requesterChatId: address.deliveryChatId, requesterMentionWid: address.mentionWid
+  }), policy };
+  await conversations.classify(conversation);
+  continuation.conversation = conversation;
+  return conversation;
+}
+
+/**
+ * Sends a group task's question privately when its conversation has moved there: after the
+ * group notice, as a free-text prompt whose answer resumes the task. Returns false when the
+ * question stays in the group, where the caller replies as before.
+ */
+async function deliverPrivateTaskQuestion(engine: FlowEngine, context: AssistantToolContext, run: WorkflowRunRecord,
+  continuation: Continuation, conversation: CommandConversationContext, text: string, persist: () => Promise<void>): Promise<boolean> {
+  const deliveryKey = `${run.id}:question:${continuation.history.length}`;
+  const chatId = await engine.commandConversations.question(conversation, deliveryKey);
+  if (chatId.endsWith('@g.us')) return false;
+  // Saved first, so an answer arriving at once finds the task waiting for it.
+  await persist();
+  const prompt = await engine.promptChoice({
+    commandConversationId: conversation.id, purpose: ASSISTANT_TASK_INPUT_PURPOSE,
+    subjectType: 'AssistantTask', subjectId: run.id, question: text, options: [], freeTextOption: { id: 'answer' },
+    recipientWids: [conversation.requesterChatId], eligibleVoterIdentityIds: [conversation.actorIdentityId],
+    announceLock: false, expirationNoticeText: false, expiresAt: new Date(Date.now() + PRIVATE_FOLLOW_UP_MS),
+    questionSendOptions: { idempotencyKey: deliveryKey },
+    ...(context.translate ? { t: context.translate } : {})
+  });
+  continuation.replyMessageIds = [...new Set([...(continuation.replyMessageIds ?? []), ...(prompt.messageIds ?? [])])].slice(-100);
+  continuation.clarificationAskedAt = new Date().toISOString();
+  await persist();
+  return true;
+}
+
 export function taskContinuation(run: WorkflowRunRecord): Continuation {
   return run.state.continuation as unknown as Continuation;
 }
@@ -266,7 +347,10 @@ async function deliverTaskProposal(engine: FlowEngine, context: AssistantToolCon
   const continuation = taskContinuation(run);
   if (!continuation.specification || !run.state.proposalDigest || !run.state.approvalExpiresAt) throw new Error('Saved task proposal is incomplete');
   const recoveredMessageIds = await engine.recoverAssistantProposalPrompt?.(ASSISTANT_TASK_APPROVAL_PURPOSE, run.id, run.state.proposalDigest);
+  // A group task's approval counts as one of its questions: it may move to the requester's private chat.
+  const conversation = recoveredMessageIds ? undefined : await groupTaskConversation(engine, context, run, continuation);
   const prompt = recoveredMessageIds ? { messageIds: recoveredMessageIds } : await engine.promptChoice({
+    ...(conversation ? { commandConversationId: conversation.id } : {}),
     purpose: ASSISTANT_TASK_APPROVAL_PURPOSE, subjectType: 'AssistantTask', subjectId: run.id,
     question: renderTaskProposal(context, continuation),
     options: [
@@ -683,6 +767,7 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
           if (call.name === 'assistant.commands.prepare') {
             const { body, targetId, answers } = commandExecuteInputSchema.extend({ answers: z.record(z.string()).optional() }).parse(call.input);
             if (!context.assistantConfig.allowCommandExecution) throw new Error('Command execution is disabled');
+            if (!privateRun) await groupTaskConversation(engine, context, run, continuation, commandPolicyFor(context, body));
             if (context.preflightCommand) {
               const verdict = await context.preflightCommand(commandInputForAssistant(commandContext(), body, targetId));
               if (verdict.status !== 'allowed') return result(call, verdict.status === 'denied' ? 'denied' : 'ok', verdict);
@@ -746,6 +831,7 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
               tool.inputSchema.parse(step.input);
               if (step.tool === 'command.execute') {
                 const { body, targetId } = commandExecuteInputSchema.parse(step.input);
+                if (!privateRun) await groupTaskConversation(engine, context, run, continuation, commandPolicyFor(context, body));
                 if (context.preflightCommand) {
                   if (continuation.receipts[step.id] && continuation.preparedCommands?.[step.id]) {
                     preparedCommands[step.id] = continuation.preparedCommands[step.id]!;
@@ -896,6 +982,12 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
         return { ...response, kind: 'tool_response_dispatched', text: '' };
       }
     }
+    if (response.kind === 'clarify' && !privateRun && response.text.trim() && run.status === 'awaiting_input') {
+      const conversation = await groupTaskConversation(engine, context, run, continuation);
+      if (conversation && await deliverPrivateTaskQuestion(engine, context, run, continuation, conversation, response.text, persist)) {
+        return { ...response, kind: 'tool_response_dispatched', text: '' };
+      }
+    }
     await persist();
     return response;
   } finally {
@@ -938,6 +1030,70 @@ export function registerAssistantTaskApproval(engine: FlowEngine | undefined, re
     await engine.acknowledgePromptLock(lock.flowPromptId);
     return true;
   }, { recoverLocked: true });
+  engine.registerPromptHandler(ASSISTANT_TASK_INPUT_PURPOSE, (lock) => acceptPrivateTaskAnswer(engine, lock), { recoverLocked: true });
+}
+
+/**
+ * An answer to a group task's private question: saved as the requester's input, and the task
+ * resumes in a worker pass with its original group context, so its authority does not change.
+ */
+export async function acceptPrivateTaskAnswer(engine: FlowEngine, lock: FlowPromptLock): Promise<boolean> {
+  const selected = lock.selectedOptions[0];
+  const answer = selected?.isFreeText ? selected.label.trim() : '';
+  if (!lock.subjectId || lock.selectedOptions.length !== 1 || !answer) return false;
+  const store = engine.workflowRuns;
+  const inputId = `assistant-input:${lock.flowPromptId}`;
+  const owned = (run: WorkflowRunRecord | undefined): run is WorkflowRunRecord => Boolean(run
+    && run.state.kind === 'assistant' && run.state.principal.actorIdentityId === lock.voterIdentityId);
+  const accepted = (run: WorkflowRunRecord) => taskContinuation(run).userInputs?.some((entry) => entry.messageId === inputId) ?? false;
+  const current = await store.get(lock.subjectId);
+  if (!owned(current) || (current.status !== 'awaiting_input' && !accepted(current))) {
+    // The question was answered another way, cancelled or superseded.
+    await engine.acknowledgePromptLock(lock.flowPromptId);
+    return true;
+  }
+  let claimed = await store.claim(lock.subjectId);
+  for (const deadline = Date.now() + 15_000; !claimed && Date.now() < deadline;) {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    claimed = await store.claim(lock.subjectId);
+  }
+  // Locked-prompt recovery retries an answer that could not be recorded yet.
+  if (!claimed) return false;
+  let queued = false;
+  try {
+    if (accepted(claimed)) queued = true;
+    else if (owned(claimed) && claimed.status === 'awaiting_input') {
+      const continuation = taskContinuation(claimed);
+      const answeringApprovedMenu = Boolean(claimed.state.approvedDigest) && awaitingAssistantClarification(claimed);
+      continuation.userInputs = [...(continuation.userInputs ?? []), { messageId: inputId, text: answer }].slice(-128);
+      continuation.failureCount = 0;
+      if (answeringApprovedMenu) {
+        // An approved command stays bound to its original message; the answer only adds to it.
+        continuation.menuReplyMessageId = inputId;
+        claimed.status = 'ready';
+      } else {
+        continuation.pending = { ...continuation.pending, message: { ...continuation.pending.message, id: inputId } };
+        delete claimed.state.proposalDigest;
+        delete claimed.state.approvalExpiresAt;
+        continuation.preparationStartedAt = new Date().toISOString();
+        claimed.status = 'preparing';
+      }
+      updateTaskDiagnostics(claimed, continuation, claimed.status);
+      claimed.state.continuation = clean(continuation);
+      if (!await store.save(claimed)) throw new Error('Task changed while recording an answer');
+      queued = true;
+    }
+  } finally {
+    await store.release(claimed);
+  }
+  await engine.acknowledgePromptLock(lock.flowPromptId);
+  if (queued) await engine.enqueueWorkflowRun?.(claimed.id, 0);
+  return true;
+}
+
+/** The message a reply about this task quotes; an answer given privately is not a group message. */
+export function assistantTaskQuotedMessageId(run: WorkflowRunRecord, messageId: string): string {
+  return messageId.startsWith('assistant-input:') ? run.state.sourceKey : messageId;
 }
 
 /**
@@ -991,7 +1147,10 @@ async function reviseAssistantTask(engine: FlowEngine, lock: FlowPromptLock, dig
   await engine.enqueueWorkflowRun?.(claimed.id, 0);
   const notice = transport && revisionNotice ? await revisionNotice(claimed).catch(() => undefined) : undefined;
   if (notice && transport) {
-    await transport.sendText(claimed.state.principal.chatId, notice, {
+    const conversation = taskContinuation(claimed).conversation;
+    const chatId = conversation && await engine.commandConversations.movedToPrivate(conversation)
+      ? conversation.requesterChatId : claimed.state.principal.chatId;
+    await transport.sendText(chatId, notice, {
       idempotencyKey: `${claimed.id}:revision:${lock.flowPromptId}`
     }).catch(() => undefined);
   }

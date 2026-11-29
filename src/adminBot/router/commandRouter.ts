@@ -25,6 +25,9 @@ import { delegatedCommandExecution, isDelegatedCommandRunning } from './commandD
 import type { CommandInput } from './commandMetadata';
 import { requireStableIdentityAddress } from '../../platform/identity/messageActor';
 import { botSendOriginForPlugin, withBotSendOrigin } from '../../platform/delivery/sendOrigin';
+import { resolveRuntimeBindingId } from '../../platform/tenancy/accountTenant';
+import type { CommandConversationContext } from './commandMetadata';
+import { commandConversationExecution, commandConversationId } from './commandConversation';
 
 function attachMessageSlot(
   response: CommandResponse | undefined,
@@ -351,6 +354,23 @@ export class CommandRouter {
 
     throwIfAborted(context.signal);
     let result: CommandResult;
+    const address = registration.metadata.interactionPolicy ? requireStableIdentityAddress(actor) : undefined;
+    // A delegated command's message id is synthetic; the member's real message is the origin.
+    const origin = { chatId: context.message.chatId, context: context.message.context, messageId: delegated?.sourceMessageId ?? context.message.id };
+    const inheritedConversation = commandConversationExecution.getStore();
+    if (inheritedConversation && address && inheritedConversation.actorIdentityId !== address.identityId) throw new Error('Command requester differs from its conversation.');
+    const commandConversation: CommandConversationContext | undefined = inheritedConversation ?? (registration.metadata.interactionPolicy && address ? {
+      id: commandConversationId(resolveRuntimeBindingId(), `${context.message.id}:${registration.namespace}:${registration.subcommand}`),
+      runtimeBindingId: resolveRuntimeBindingId(),
+      actorIdentityId: address.identityId,
+      originChatId: origin.chatId,
+      originContext: origin.context,
+      originMessageId: origin.messageId,
+      targetGroupWid: decision.groupWid,
+      requesterChatId: address.deliveryChatId,
+      requesterMentionWid: address.mentionWid,
+      policy: registration.metadata.interactionPolicy
+    } : undefined);
     try {
       const sendOrigin = registration.metadata.pluginId
         ? botSendOriginForPlugin(registration.metadata.pluginId, {
@@ -360,6 +380,7 @@ export class CommandRouter {
         : undefined;
       const run = () => withBotSendOrigin(sendOrigin, () => withConfiguredTextLocale(effectiveScopeId, actorContext.locale, this.i18n.localeFallbackChain(scopedLocale.locale, scopedLocale.languagePackScopes), () => withScopeClockContext({ scopeId: effectiveScopeId, groupWid: decision.groupWid }, () => registration.handler({
         ...actorContext,
+        ...(commandConversation ? { commandConversation } : {}),
         ...(effectiveScopeId ? { scopeId: effectiveScopeId } : {}),
         ...(decision.groupId ? { groupId: decision.groupId } : {}),
         ...(decision.groupWid ? { groupWid: decision.groupWid } : {}),
@@ -367,7 +388,9 @@ export class CommandRouter {
         targets: decision.targets ?? {},
         remainingArgs: decision.remainingArgs ?? context.command.args
       }))));
-      result = await (delegated ? delegatedCommandExecution.run(true, run) : run());
+      // Everything the handler sends, prompts or enqueues belongs to its classified conversation.
+      const classified = () => commandConversation ? commandConversationExecution.run(commandConversation, run) : run();
+      result = await (delegated ? delegatedCommandExecution.run(true, classified) : classified());
     } catch (error) {
       if (isAssistantCancellation(error)) {
         throw error;
@@ -403,6 +426,7 @@ export class CommandRouter {
       outcome === 'failed' || outcome === 'denied' ? outcome : outcome === 'needs_input' ? 'deferred' : 'allowed');
     return {
       ...result,
+      ...(commandConversation ? { commandConversation } : {}),
       metadata: registration.metadata,
       outcome,
       ...(effectiveScopeId ? { scopeId: effectiveScopeId } : {}),

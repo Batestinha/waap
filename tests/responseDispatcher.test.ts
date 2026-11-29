@@ -7,8 +7,54 @@ import type { OutboxService } from '../src/platform/outbox/outboxService';
 import type { BotJobQueue } from '../src/platform/jobs/queue';
 import { testMessageActor } from './identityAddressTestDouble';
 import { currentBotSendOrigin } from '../src/platform/delivery/sendOrigin';
+import { CommandConversationService } from '../src/adminBot/router/commandConversation';
+import type { CommandConversationContext } from '../packages/plugin-sdk/src/command-interaction';
+import type { TranslateFn } from '../src/platform/i18n';
+import { commandConversationDatabase } from './support/commandConversationDatabase';
 
 describe('dispatchCommandResponse', () => {
+  it('announces a declared private handoff in the group once, then replies privately without a group fallback', async () => {
+    const transport = new MockTransportAdapter();
+    const conversations = new CommandConversationService(commandConversationDatabase());
+    const conversation: CommandConversationContext = {
+      id: 'conversation-1', runtimeBindingId: 'runtime', actorIdentityId: 'identity-user',
+      originChatId: 'group@g.us', originContext: 'group', originMessageId: 'message-1',
+      requesterChatId: 'user@c.us', requesterMentionWid: 'user@c.us',
+      policy: { kind: 'guided', conversationAudience: 'requester', resultAudience: 'requester' }
+    };
+    const dispatch = (text: string, audience?: 'invoking_chat') => dispatchCommandResponse({
+      message: normalizedMessage({ chatId: 'group@g.us', context: 'group' }),
+      metadata: resolveCommandMetadata({ plane: 'group_operation', interaction: 'group_same_chat', mutation: 'none', pluginId: 'test.plugin' }),
+      response: { kind: 'text', text, ...(audience ? { audience } : {}) },
+      transport, commandConversation: conversation, conversations, t: ((key: string) => key) as TranslateFn
+    });
+
+    await dispatch('Private details');
+    await dispatch('More private details');
+    await dispatch('Shared summary', 'invoking_chat');
+
+    expect(transport.sentMessages.map(item => [item.chatId, (item.payload as { text?: string }).text])).toEqual([
+      ['group@g.us', 'core.conversation.continuePrivate'],
+      ['user@c.us', 'Private details'],
+      ['user@c.us', 'More private details'],
+      ['group@g.us', 'Shared summary']
+    ]);
+    expect(transport.sentMessages.every(item => !(item.payload as { privateDeliveryFallback?: unknown }).privateDeliveryFallback)).toBe(true);
+  });
+
+  it('leaves an undeclared group command on its profile, with its private fallback', async () => {
+    const transport = new MockTransportAdapter();
+    await dispatchCommandResponse({
+      message: normalizedMessage({ chatId: 'group@g.us', context: 'group' }),
+      actor: testMessageActor('user@c.us'),
+      metadata: resolveCommandMetadata({ plane: 'group_operation', interaction: 'group_private_continuation', mutation: 'none', pluginId: 'test.plugin' }),
+      response: { kind: 'text', text: 'Private details' },
+      transport
+    });
+    expect(transport.sentMessages).toHaveLength(1);
+    expect(transport.sentMessages[0]?.chatId).not.toBe('group@g.us');
+  });
+
   it('enqueues text replies through the outbox when provided', async () => {
     const transport = new MockTransportAdapter();
     const enqueue = vi.fn<OutboxService['enqueue']>(async () => 'outbox-1');

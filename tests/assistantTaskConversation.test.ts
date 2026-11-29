@@ -1,0 +1,150 @@
+import { describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+import { MemoryWorkflowRunStore } from '../src/platform/workflows/memoryStore';
+import { parseAssistantConfig } from '../src/platform/nlAssistant/config';
+import { StaticAssistantToolRegistry, type AssistantToolContext } from '../src/platform/nlAssistant/tools';
+import type { AssistantModelTurn } from '../src/platform/nlAssistant/assistant';
+import {
+  ASSISTANT_TASK_INPUT_PURPOSE, acceptPrivateTaskAnswer, assistantInteractionPolicy, assistantTaskQuotedMessageId,
+  runConfirmedAssistant, taskContinuation
+} from '../src/plugins/official/nl-assistant/taskWorkflow';
+import { CommandConversationService } from '../src/adminBot/router/commandConversation';
+import type { CommandInteractionPolicy } from '../packages/plugin-sdk/src/command-interaction';
+import type { FlowPromptLock } from '../packages/plugin-sdk/src/flow-prompts';
+import { commandConversationDatabase } from './support/commandConversationDatabase';
+import { testMessageActor } from './identityAddressTestDouble';
+
+const specification = { summary: 'Collect crashpad counts for Saturday.', steps: [
+  { id: 'poll', tool: 'test.create', input: { target: 'Saturday' }, inputs: [{ field: 'question', label: 'Poll question', values: ['How many crashpads?'] }] }
+] };
+
+function fixture(chatId = 'group@g.us') {
+  const store = new MemoryWorkflowRunStore();
+  const promptChoice = vi.fn(async (_input: Record<string, unknown>) => {
+    const index = promptChoice.mock.calls.length;
+    return { flowPromptId: `prompt-${index}`, messageIds: [`prompt-message-${index}`] };
+  });
+  const enqueueWorkflowRun = vi.fn(async () => undefined);
+  const acknowledgePromptLock = vi.fn(async () => undefined);
+  const commandConversations = new CommandConversationService(commandConversationDatabase());
+  const engine = { workflowRuns: store, workflowRuntimeBindingId: 'runtime', promptChoice, enqueueWorkflowRun,
+    acknowledgePromptLock, commandConversations,
+    withAssistantWorkflow: async (_owner: unknown, execute: () => Promise<unknown>) => execute(),
+    inspectAssistantWorkflow: vi.fn(async () => ({ inputs: [], sessions: [], pendingHandlers: 0 })) };
+  const context = {
+    assistantConfig: parseAssistantConfig({ enabled: true, requireConfirmation: false }),
+    actor: testMessageActor('requester@c.us', undefined, { identityId: 'requester' }),
+    scopeId: 'scope', plane: 'managed_group', invocation: 'mention',
+    chatSurface: chatId.endsWith('@g.us') ? 'group' : 'private', threadRole: 'new',
+    message: { id: 'request', chatId, timestamp: new Date(), body: 'Organise Saturday' },
+    context: { caller: { permission: { allowed: true } } }, flowEngine: engine
+  } as unknown as AssistantToolContext;
+  const registry = new StaticAssistantToolRegistry([{
+    descriptor: { name: 'test.create', description: 'Create a request', inputSchema: {}, outputSchema: {}, mutation: 'durable', dangerous: false, approval: 'never' },
+    inputSchema: z.object({ target: z.string() }), outputSchema: z.unknown(), run: () => ({ content: {} })
+  }]);
+  const run = (turns: AssistantModelTurn[], existing?: Awaited<ReturnType<typeof store.get>>, workerPass = false) => runConfirmedAssistant({
+    question: context.message.body, context: context.context, config: context.assistantConfig, workerPass,
+    toolContext: context, registry, run: existing, tools: registry.list().map((tool) => tool.descriptor),
+    model: { decide: vi.fn(async () => turns.shift() ?? { kind: 'final', text: 'Done.' }) },
+    executeTool: vi.fn(), executeApproved: vi.fn()
+  });
+  const answer = async (id: string, body: string) => {
+    context.message = { ...context.message, id, body };
+    return (await store.list())[0]!;
+  };
+  return { store, engine, context, run, answer, promptChoice, enqueueWorkflowRun, acknowledgePromptLock };
+}
+
+function lock(flowPromptId: string, subjectId: string, label: string, voterIdentityId = 'requester'): FlowPromptLock {
+  return { flowPromptId, subjectId, voterIdentityId, voterWid: 'requester@c.us', purpose: ASSISTANT_TASK_INPUT_PURPOSE,
+    selectedOptions: [{ id: 'answer', label, isFreeText: true }] } as unknown as FlowPromptLock;
+}
+
+describe('assistant group task conversations', () => {
+  it('keeps two questions in the group, asks the third privately, and resumes the task with its answer', async () => {
+    const f = fixture();
+    expect(await f.run([{ kind: 'clarify', question: 'Which Saturday?' }])).toMatchObject({ kind: 'clarify', text: 'Which Saturday?' });
+    let task = await f.answer('answer-1', 'The 6th');
+    expect(await f.run([{ kind: 'clarify', question: 'Which crag?' }], task)).toMatchObject({ kind: 'clarify', text: 'Which crag?' });
+    task = await f.answer('answer-2', 'Sintra');
+    expect(await f.run([{ kind: 'clarify', question: 'What time?' }], task)).toMatchObject({ kind: 'tool_response_dispatched', text: '' });
+
+    expect(f.promptChoice).toHaveBeenCalledTimes(1);
+    const saved = (await f.store.get(task.id))!;
+    const conversation = taskContinuation(saved).conversation!;
+    expect(conversation).toMatchObject({ originChatId: 'group@g.us', originContext: 'group', originMessageId: 'request',
+      policy: { kind: 'brief', conversationAudience: 'requester', resultAudience: 'invoking_chat' } });
+    expect(conversation.requesterChatId).not.toBe('group@g.us');
+    expect(f.promptChoice.mock.calls[0]![0]).toMatchObject({ commandConversationId: conversation.id,
+      purpose: ASSISTANT_TASK_INPUT_PURPOSE, subjectId: task.id, question: 'What time?',
+      recipientWids: [conversation.requesterChatId], eligibleVoterIdentityIds: ['requester'], freeTextOption: { id: 'answer' } });
+    expect(saved.status).toBe('awaiting_input');
+    expect(taskContinuation(saved).replyMessageIds).toContain('prompt-message-1');
+
+    expect(await acceptPrivateTaskAnswer(f.engine as never, lock('prompt-1', task.id, '10:00'))).toBe(true);
+    const resumed = (await f.store.get(task.id))!;
+    expect(resumed.status).toBe('preparing');
+    expect(taskContinuation(resumed).userInputs?.at(-1)).toEqual({ messageId: 'assistant-input:prompt-1', text: '10:00' });
+    expect(taskContinuation(resumed).pending.message.id).toBe('assistant-input:prompt-1');
+    expect(assistantTaskQuotedMessageId(resumed, taskContinuation(resumed).pending.message.id)).toBe('request');
+    expect(f.enqueueWorkflowRun).toHaveBeenLastCalledWith(task.id, 0);
+    expect(f.acknowledgePromptLock).toHaveBeenCalledWith('prompt-1');
+
+    // Redelivery of the same answer neither appends it again nor loses the queued pass.
+    await acceptPrivateTaskAnswer(f.engine as never, lock('prompt-1', task.id, '10:00'));
+    expect(taskContinuation((await f.store.get(task.id))!).userInputs).toHaveLength(3);
+    expect(f.enqueueWorkflowRun).toHaveBeenCalledTimes(2);
+
+    // The queued worker pass resumes from the saved group context; its next question stays private.
+    const queued = (await f.store.get(task.id))!;
+    f.context.message = { ...taskContinuation(queued).pending.message, timestamp: new Date() };
+    expect(await f.run([{ kind: 'clarify', question: 'How many people?' }], queued, true))
+      .toMatchObject({ kind: 'tool_response_dispatched' });
+    expect(f.promptChoice).toHaveBeenCalledTimes(2);
+    expect(f.promptChoice.mock.calls[1]![0]).toMatchObject({ purpose: ASSISTANT_TASK_INPUT_PURPOSE, question: 'How many people?' });
+    expect((await f.store.get(task.id))!.state.principal.chatId).toBe('group@g.us');
+  });
+
+  it('acknowledges an answer to a question that is no longer open without resuming the task', async () => {
+    const f = fixture();
+    await f.run([{ kind: 'clarify', question: 'Which Saturday?' }]);
+    const task = (await f.store.list())[0]!;
+    expect(await acceptPrivateTaskAnswer(f.engine as never, lock('stale', task.id, 'Too late', 'someone-else'))).toBe(true);
+    expect(f.acknowledgePromptLock).toHaveBeenCalledWith('stale');
+    expect(f.enqueueWorkflowRun).not.toHaveBeenCalled();
+    expect(taskContinuation((await f.store.get(task.id))!).userInputs ?? []).toHaveLength(0);
+  });
+
+  it('keeps a private task in its chat without a conversation', async () => {
+    const f = fixture('requester@c.us');
+    expect(await f.run([{ kind: 'clarify', question: 'Which Saturday?' }])).toMatchObject({ kind: 'clarify', text: 'Which Saturday?' });
+    for (let index = 1; index <= 3; index++) {
+      const task = await f.answer(`answer-${index}`, `Answer ${index}`);
+      expect((await f.run([{ kind: 'clarify', question: `Question ${index}?` }], task)).kind).toBe('clarify');
+    }
+    expect(f.promptChoice).not.toHaveBeenCalled();
+    expect(taskContinuation((await f.store.list())[0]!).conversation).toBeUndefined();
+  });
+
+  it('sends a group task’s approval through its conversation', async () => {
+    const f = fixture();
+    const result = await f.run([{ kind: 'tool_calls', calls: [{ id: 'propose', name: 'assistant.task.propose', input: specification }] }]);
+    expect(result.kind).toBe('pending_approval');
+    const task = (await f.store.list())[0]!;
+    const conversation = taskContinuation(task).conversation!;
+    expect(f.promptChoice.mock.calls[0]![0]).toMatchObject({ commandConversationId: conversation.id, subjectId: task.id });
+  });
+
+  it('combines the task policy with the commands it prepares', () => {
+    const brief: CommandInteractionPolicy = { kind: 'brief', conversationAudience: 'requester', resultAudience: 'invoking_chat' };
+    const guided: CommandInteractionPolicy = { kind: 'guided', conversationAudience: 'requester', resultAudience: 'requester' };
+    const shared: CommandInteractionPolicy = { kind: 'guided', conversationAudience: 'invoking_chat', resultAudience: 'invoking_chat' };
+    expect(assistantInteractionPolicy()).toEqual(brief);
+    expect(assistantInteractionPolicy(undefined, guided)).toEqual(guided);
+    expect(assistantInteractionPolicy(guided, brief).kind).toBe('guided');
+    expect(assistantInteractionPolicy(undefined, { ...brief, kind: 'immediate' }).kind).toBe('brief');
+    // An unmigrated same-chat command keeps the exchange where it was invoked.
+    expect(assistantInteractionPolicy(undefined, shared)).toEqual(shared);
+  });
+});

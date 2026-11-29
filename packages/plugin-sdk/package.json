@@ -1,6 +1,6 @@
 {
   "name": "@wabs/plugin-sdk",
-  "version": "0.3.47",
+  "version": "0.3.48",
   "description": "Portable contracts and helpers for WABP plugins.",
   "license": "MIT",
   "type": "commonjs",
@@ -139,6 +139,10 @@
     "./command-metadata": {
       "types": "./dist/command-metadata.d.ts",
       "default": "./dist/command-metadata.js"
+    },
+    "./command-interaction": {
+      "types": "./dist/command-interaction.d.ts",
+      "default": "./dist/command-interaction.js"
     },
     "./command-parser": {
       "types": "./dist/command-parser.d.ts",
@@ -437,6 +441,9 @@
       ],
       "command-metadata": [
         "dist/command-metadata.d.ts"
+      ],
+      "command-interaction": [
+        "dist/command-interaction.d.ts"
       ],
       "command-parser": [
         "dist/command-parser.d.ts"

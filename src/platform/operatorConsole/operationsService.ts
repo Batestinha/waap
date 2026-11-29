@@ -43,6 +43,7 @@ import { MessageAttachmentStore, messageSlotAttachmentSchema } from '../delivery
 import { pluginPackageManifestSchema } from '../pluginRuntime/manager/pluginPackageManifest';
 import { prisma } from '../db/prisma';
 import { assertCommandOperationCoverage, commandOperationId } from '../../adminBot/router/commandOperations';
+import { effectiveInteractionPolicy } from '../../adminBot/router/commandMetadata';
 import { CommandRouter } from '../../adminBot/router/commandRouter';
 import { CommandGuard } from '../../adminBot/router/commandGuard';
 import { registerHelpCommand } from '../../adminBot/router/help';
@@ -3674,6 +3675,8 @@ export class OperatorConsoleOperationsService {
         plane: command.metadata.plane,
         invocation: command.metadata.invocation,
         conversation: command.metadata.conversation,
+        interactionPolicy: effectiveInteractionPolicy(command.metadata),
+        interactionPolicyDeclared: Boolean(command.metadata.interactionPolicy),
         mutation: command.metadata.mutation,
         dangerous: command.metadata.dangerous ?? false,
         permission: command.metadata.permission,

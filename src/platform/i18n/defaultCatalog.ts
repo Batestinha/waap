@@ -19,6 +19,7 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'router.unknownCommand': 'Unknown command. Try /help.',
   'router.notAuthorized': 'Not authorized.',
   'router.commandFailed': 'Command failed. Check the bot logs for details.',
+  'conversation.continuePrivate': 'I’ll continue with you in a private message.',
   'mfa.topomareRegistrationOtp': 'Topo & Maré registration code: {code}\n\nIt expires in 5 minutes. If you did not request it, ignore this message.',
   'mfa.topomareLoginOtp': 'Topomare sign-in code: {code}\n\nIt expires in 5 minutes. If you did not request this code, ignore this message.',
   'mfa.topomarePasswordRecoveryOtp': 'Topomare password recovery code: {code}\n\nIt expires in 5 minutes. If you did not request this code, ignore this message.',

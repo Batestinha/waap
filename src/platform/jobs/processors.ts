@@ -49,6 +49,7 @@ import { createRedisPluginEphemeralStoreFactory } from '../pluginRuntime/runtime
 import { LocalPluginMediaStore } from '../pluginRuntime/runtime/pluginMediaStore';
 import { PluginScopeResolver } from '../pluginRuntime/runtime/pluginScopeResolver';
 import { FlowEngine } from '../../adminBot/flows/flowEngine';
+import { commandConversationTransport } from '../../adminBot/router/commandConversationTransport';
 import { GroupManager } from '../governance/groups/groupManager';
 import { ContactCacheService } from '../governance/authz/contactCache';
 import { PolicyEngine } from '../governance/authz/policyEngine';
@@ -92,7 +93,8 @@ async function main(): Promise<void> {
     groupControlPolicy: () => runtimeConfig.cachedGroupControlGovernorPolicy()
   });
   identityAddresses.bindSource(runtimeTransport);
-  const transport: TransportAdapter = bindMessageSlotDelivery(createChatArchiveTransport(
+  // Classified command conversations announce a private handoff before any private send.
+  const transport: TransportAdapter = commandConversationTransport(bindMessageSlotDelivery(createChatArchiveTransport(
     runtimeTransport,
     {
       archive: chatArchive,
@@ -102,7 +104,7 @@ async function main(): Promise<void> {
     db: prisma,
     runtimeBindingId: config.RUNTIME_BINDING_ID,
     whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID
-  });
+  }));
 
   const i18n = new I18nService({ db: prisma, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID });
   const ownerManager = new OwnerManager(
