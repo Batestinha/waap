@@ -92,6 +92,24 @@ Other rules:
 - A failed private delivery never exposes the form in the group.
 - Plugins must not add a group fallback to a classified interaction.
 
+## Assistant tasks
+
+An assistant task requested in a group has its own conversation with the requester.
+
+- **Default:** a task is brief. It asks at most two questions in the group, counting a
+  proposal awaiting approval as a question. Before the next question it announces the move
+  in the group and continues in the requester's private chat.
+- **Tasks about a command:** a task that prepares or proposes a command takes that
+  command's policy, declared or implied.
+  - A personal guided workflow keeps the whole exchange private from its first question.
+  - An unmigrated same-chat command keeps the exchange in the group, as before.
+
+A private answer resumes the task with its original group context, so the group's
+authority does not change. Results stay in the chat where the task was requested.
+Commands the assistant runs keep their own interaction handling.
+
+A task requested in a private chat is unchanged.
+
 ## Proposed classifications for migration
 
 These classifications come from the original design (11-16). Check each one against the

@@ -70,6 +70,12 @@ export class CommandConversationService {
         active.policy.conversationAudience === 'requester' ? 'invoking_chat' : active.policy.conversationAudience);
   }
 
+  /** Whether a group conversation has already announced its move to the requester's private chat. */
+  async movedToPrivate(context: CommandConversationContext): Promise<boolean> {
+    const row = await this.db.commandConversation.findUnique({ where: { id: context.id }, select: { noticeDeliveredAt: true } });
+    return Boolean(row?.noticeDeliveredAt);
+  }
+
   async question(context: CommandConversationContext, deliveryKey: string): Promise<string> {
     if (context.policy.kind === 'immediate') throw new Error('Immediate commands cannot request clarification; declare brief or guided interaction.');
     await this.ensure(context);

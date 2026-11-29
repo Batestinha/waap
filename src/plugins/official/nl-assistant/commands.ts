@@ -27,7 +27,7 @@ import {
   type PendingAssistantToolExecution
 } from './execution';
 import { summarizeOfficialPluginConfig } from './contextSummaries';
-import { ASSISTANT_TASK_APPROVAL_PURPOSE, assistantTaskCheckDelayMs, recordAssistantTaskReply, registerAssistantTaskApproval, runConfirmedAssistant, taskContinuation } from './taskWorkflow';
+import { ASSISTANT_TASK_APPROVAL_PURPOSE, assistantTaskCheckDelayMs, assistantTaskQuotedMessageId, recordAssistantTaskReply, registerAssistantTaskApproval, runConfirmedAssistant, taskContinuation } from './taskWorkflow';
 import { executeAssistantToolCall } from './execution';
 import { assistantMessages } from './messages';
 import { established, isMove, localTerm, type LearningMode } from '../../../platform/nlAssistant/personality';
@@ -129,7 +129,7 @@ export function registerAssistantCommands(
         executeTool: (call) => execute(call), executeApproved: (call, activeContext) => execute(call, activeContext, true),
         deliverOutcome: async (text, idempotencyKey) => {
           const sent = await measureAssistantStage('delivery', { workflowId: run.id }, () =>
-            sender.sendText(pending.chatId, text, { idempotencyKey, quotedMessageId: pending.message.id }));
+            sender.sendText(pending.chatId, text, { idempotencyKey, quotedMessageId: assistantTaskQuotedMessageId(run, pending.message.id) }));
           if (sent.messageId) await rememberAssistantTaskResponse(context, pending, text, sent.messageId);
           return sent.messageId;
         }
@@ -420,10 +420,12 @@ export function scheduleAssistantPreparationProgress(
       if (current?.status !== 'preparing') return;
       const rendered = typeof text === 'string' ? { text, mentions } : await text();
       if (!rendered.text) return;
-      await sender.sendText(continuation.pending.chatId, rendered.text, {
+      // Once a group task's conversation has moved to private, its progress follows it there.
+      const conversation = taskContinuation(current).conversation;
+      const privately = conversation ? await engine.commandConversations.movedToPrivate(conversation) : false;
+      await sender.sendText(privately ? conversation!.requesterChatId : continuation.pending.chatId, rendered.text, {
         idempotencyKey: `${run.id}:acknowledgement${continuation.pending.message.id === run.state.sourceKey ? '' : `:${continuation.pending.message.id}`}`,
-        quotedMessageId: continuation.pending.message.id,
-        ...rendered.mentions
+        ...(privately ? {} : { quotedMessageId: assistantTaskQuotedMessageId(run, continuation.pending.message.id), ...rendered.mentions })
       });
     })().catch((error) => logger.warn({ error, workflowId: run.id, messageId: run.state.sourceKey }, 'Unable to send assistant preparation update'));
   }, Math.max(0, noticeDelayMs - elapsed));
