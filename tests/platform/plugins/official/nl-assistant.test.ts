@@ -192,6 +192,20 @@ describe('official.nl-assistant', () => {
     expect(harness.config.enabled).toBe(false);
   });
 
+  it('records which accounts and models answered, with tokens, in the interaction audit', async () => {
+    const usage = { calls: 2, failedCalls: 1, inputTokens: 900, outputTokens: 60, unreportedCalls: 0,
+      accounts: [{ accountId: 'acct-a', provider: 'openai', model: 'gpt-test', locality: 'cloud' as const, calls: 2, failedCalls: 1, inputTokens: 900, outputTokens: 60 }] };
+    const model = { ...fakeModel({ kind: 'final', text: 'assistant answer' }), usageSummary: () => usage };
+    const hooks = createAssistantHooks(assistantRuntime({ enabled: true }), { model });
+    const actions = await hooks.onMessage?.(messageEvent({ body: '@bot what can you do?', mentionedWids: ['bot@mock'] }));
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'audit.record',
+      action: 'assistant.interaction',
+      metadataJson: expect.objectContaining({ model: usage })
+    }));
+    expect(JSON.stringify(actions)).not.toContain('apiKey');
+  });
+
   it('handles mentions only when config is enabled and the bot is mentioned', async () => {
     const model = fakeModel({ kind: 'final', text: 'assistant answer' });
     const disabled = createAssistantHooks(assistantRuntime({ enabled: false }), { model });

@@ -1181,6 +1181,9 @@ function pluginsModule(): OperatorConsoleModule {
       server.put('/api/v1/plugins/official.nl-assistant/accounts/order', async (request) =>
         deps.operations.assistantAccounts.reorder(request.body)
       );
+      server.put('/api/v1/plugins/official.nl-assistant/accounts/budget', async (request) =>
+        deps.operations.assistantAccounts.setBudget(request.body)
+      );
       server.patch('/api/v1/plugins/official.nl-assistant/accounts/:accountId', async (request) =>
         deps.operations.assistantAccounts.update(assistantAccountIdSchema.parse(request.params).accountId, request.body)
       );

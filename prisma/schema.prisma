@@ -509,10 +509,44 @@ model AssistantModelAccount {
   consecutiveFailures Int       @default(0)
   cooldownUntil       DateTime?
   lastCheckedAt       DateTime?
+  /// Optional monthly limits; null means no limit.
+  monthlyCallLimit    Int?
+  monthlyTokenLimit   Int?
+  /// The prompt size the account can take; null uses the default for its kind.
+  contextTokens       Int?
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
 
   @@index([position])
+}
+
+/// Monthly model-call counters per installation, account and requesting feature.
+model AssistantModelUsage {
+  id           String   @id @default(cuid())
+  /// installation | account | plugin
+  subjectKind  String
+  subjectId    String
+  /// UTC month, YYYY-MM.
+  periodKey    String
+  calls        Int      @default(0)
+  failedCalls  Int      @default(0)
+  inputTokens  Int      @default(0)
+  outputTokens Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @default(now()) @updatedAt
+
+  @@unique([subjectKind, subjectId, periodKey])
+  @@index([periodKey])
+}
+
+/// A scope that keeps AI on local models; child scopes inherit it.
+model AssistantScopeAiPolicy {
+  scopeId   String   @id
+  /// any | local-only
+  locality  String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+  scope     Scope    @relation(fields: [scopeId], references: [id], onDelete: Cascade)
 }
 
 model WaIdentity {
@@ -728,6 +762,7 @@ model OtpToken {
 
 model Scope {
   assistantPersonalities     AssistantScopePersonality[]
+  assistantAiPolicy          AssistantScopeAiPolicy?
   timezone               String?
   id                      String                   @id @default(cuid())
   whatsAppAccountId       String

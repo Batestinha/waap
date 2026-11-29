@@ -90,7 +90,7 @@ export function registerAssistantCommands(
     let result: Awaited<ReturnType<typeof runConfirmedAssistant>>;
     let model: AssistantModel;
     try {
-      model = options.model ?? await createAssistantModelFromSettings(toolContext.assistantConfig, context.config);
+      model = options.model ?? await createAssistantModelFromSettings(toolContext.assistantConfig, context.config, { scopeId: run.state.principal.scopeId });
       result = await runConfirmedAssistant({ run, workerPass: true, question: run.state.request,
         context: toolContext.context, config: toolContext.assistantConfig, toolContext, registry,
         tools: registry.list().map((tool) => tool.descriptor),

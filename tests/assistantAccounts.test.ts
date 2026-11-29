@@ -109,7 +109,8 @@ describe('FailoverAssistantModel', () => {
     await model.decide(input);
     const [fields, message] = info.mock.calls.find((call) => call[1] === 'Assistant account answered')!;
     expect(message).toBe('Assistant account answered');
-    expect(fields).toEqual({ accountId: 'b', provider: 'openai', accessType: 'api', model: 'm-b', reasoningEffort: 'max', failedAttempts: 1 });
+    expect(fields).toEqual({ accountId: 'b', provider: 'openai', accessType: 'api', model: 'm-b', reasoningEffort: 'max', failedAttempts: 1,
+      inputTokens: null, outputTokens: null });
     info.mockRestore();
   });
 

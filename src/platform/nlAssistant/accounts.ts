@@ -7,8 +7,26 @@ import { SecretStore } from '../security/secretStore';
 import type { AssistantConfig } from './config';
 import { reasoningEffortForTurn, type AssistantReasoningEffort, type AssistantReasoningMode } from './reasoningEffort';
 import {
+  ASSISTANT_CONVERSATION_TASK,
+  ASSISTANT_TURN_OUTPUT_TOKENS,
+  DEFAULT_CLOUD_CONTEXT_TOKENS,
+  assistantAccountContextTokens,
+  assistantAccountLocality,
+  estimatePromptTokens,
+  planAssistantRoute,
+  resolveAssistantScopeLocality,
+  summarizeAssistantModelCalls,
+  type AssistantModelCallRecord,
+  type AssistantModelUsageSummary,
+  type AssistantRouteSkip,
+  type AssistantScopeLocality,
+  type AssistantTask
+} from './aiRouting';
+import { PrismaAssistantBudgetStore, usageTotals, type AssistantBudgetStore } from './aiBudget';
+import {
   ASSISTANT_REASONING_EFFORTS,
   AssistantProviderRequestError,
+  assistantPromptCharacters,
   DEFAULT_ASSISTANT_ENDPOINT_BY_PROVIDER,
   assistantProviderRequestError,
   DeterministicAssistantModel,
@@ -46,6 +64,10 @@ export interface AssistantAccountRecord {
   health: string;
   consecutiveFailures: number;
   cooldownUntil: Date | null;
+  conversationEnabled?: boolean | undefined;
+  contextTokens?: number | null | undefined;
+  monthlyCallLimit?: number | null | undefined;
+  monthlyTokenLimit?: number | null | undefined;
 }
 
 export type AssistantFailureKind = 'rate_limited' | 'unavailable' | 'auth' | 'rejected';
@@ -90,10 +112,19 @@ export class AssistantAttemptTimeoutError extends Error {
 }
 
 export class AssistantAccountsExhaustedError extends Error {
-  constructor(readonly failures: Array<{ accountId: string; code: string }>) {
+  constructor(
+    readonly failures: Array<{ accountId: string; code: string }>,
+    /** Calls made and accounts passed over during this request, for its audit record. */
+    readonly usage?: AssistantModelUsageSummary | undefined
+  ) {
     super(`No assistant account could answer (${failures.map((failure) => failure.code).join(', ') || 'none usable'})`);
     this.name = 'AssistantAccountsExhaustedError';
   }
+}
+
+/** The usage an error carries, when the failure happened inside account failover. */
+export function assistantErrorModelUsage(error: unknown): AssistantModelUsageSummary | undefined {
+  return error instanceof AssistantAccountsExhaustedError ? error.usage : undefined;
 }
 
 export function assistantFailureUpdate(account: Pick<AssistantAccountRecord, 'consecutiveFailures'>, failure: AssistantFailure, now: Date): {
@@ -368,36 +399,98 @@ export function assistantAccountModelFactory(appConfig: AppConfig, options: {
 }
 
 /** Tries accounts in preference order for one model turn. Re-reads the list
- * each turn so operator changes apply immediately, including mid-task. */
+ * each turn so operator changes apply immediately, including mid-task.
+ * The router narrows the list to the task's locality (a scope that keeps AI
+ * local overrides it), the prompt's size and each monthly limit. */
 export class FailoverAssistantModel implements AssistantModel {
   readonly turnBudgetMs = ASSISTANT_FAILOVER_BUDGET_MS;
+  private readonly calls: AssistantModelCallRecord[] = [];
+  private readonly skipped: AssistantRouteSkip[] = [];
 
   constructor(private readonly options: {
     store: AssistantAccountRouteStore;
     createModel: AssistantAccountModelFactory;
     attemptTimeoutMs: number;
     now?: (() => Date) | undefined;
+    task?: AssistantTask | undefined;
+    /** Read once per turn; a read error stops the turn rather than risk the cloud. */
+    scopeLocality?: (() => Promise<AssistantScopeLocality>) | undefined;
+    budget?: AssistantBudgetStore | undefined;
   }) {}
+
+  /** Every provider call this model made, across all turns of one request. */
+  usageSummary(): AssistantModelUsageSummary | undefined {
+    return summarizeAssistantModelCalls(this.calls, this.skipped);
+  }
 
   async decide(input: AssistantModelInput): Promise<unknown> {
     const now = this.options.now ?? (() => new Date());
     const deadline = now().getTime() + this.turnBudgetMs;
-    const attempts = orderAssistantAttempts(await this.options.store.listActive(), now());
+    const task = this.options.task ?? ASSISTANT_CONVERSATION_TASK;
+    const [accounts, scope, snapshot] = await Promise.all([
+      this.options.store.listActive(),
+      this.options.scopeLocality?.() ?? Promise.resolve<AssistantScopeLocality>('any'),
+      this.options.budget?.snapshot(now())
+    ]);
+    // Only a small context needs the prompt measured; cloud contexts take any assistant turn.
+    const promptTokens = accounts.some((account) => assistantAccountContextTokens(account) < DEFAULT_CLOUD_CONTEXT_TOKENS)
+      ? estimatePromptTokens(assistantPromptCharacters(input)) : 0;
     const failures: Array<{ accountId: string; code: string }> = [];
-    for (const account of attempts) {
+    const installation = snapshot?.installation;
+    if (installation && monthlyInstallationLimitReached(installation)) {
+      failures.push({ accountId: 'installation', code: 'installation_budget' });
+      throw new AssistantAccountsExhaustedError(failures, this.usageSummary());
+    }
+    const plan = planAssistantRoute({
+      accounts, now: now(), task: task.locality, scope, promptTokens, outputTokens: ASSISTANT_TURN_OUTPUT_TOKENS,
+      usage: (accountId) => usageTotals(snapshot?.accounts.get(accountId))
+    });
+    this.skipped.push(...plan.skipped);
+    for (const account of plan.attempts) {
       const remaining = deadline - now().getTime();
       if (remaining <= 0) break;
+      if (this.options.budget) {
+        const reservation = await this.options.budget.reserveCall({
+          account: { id: account.id, monthlyCallLimit: account.monthlyCallLimit ?? null, monthlyTokenLimit: account.monthlyTokenLimit ?? null },
+          pluginId: task.pluginId, now: now()
+        });
+        if (reservation.kind === 'blocked') {
+          failures.push({ accountId: account.id, code: `${reservation.subject}_budget` });
+          if (reservation.subject === 'installation') break;
+          continue;
+        }
+      }
+      const startedAt = now().getTime();
+      let usage: { inputTokens?: number | undefined; outputTokens?: number | undefined } = {};
+      const record = (ok: boolean, code?: string) => {
+        const call: AssistantModelCallRecord = { accountId: account.id, provider: account.provider, model: account.model,
+          locality: assistantAccountLocality(account), ok, ...(code ? { code } : {}), ...usage, durationMs: Math.max(0, now().getTime() - startedAt) };
+        this.calls.push(call);
+        return this.options.budget?.recordCall({ accountId: account.id, pluginId: task.pluginId, now: now(), failed: !ok,
+          inputTokens: usage.inputTokens ?? 0, outputTokens: usage.outputTokens ?? 0 }).catch((error: unknown) => {
+          logger.warn({ accountId: account.id, error }, 'Assistant usage update failed');
+        });
+      };
       try {
-        const result = await this.attempt(account, input, Math.min(this.options.attemptTimeoutMs, remaining));
+        const result = await this.attempt(account, { ...input, onUsage: (reported) => {
+          usage = reported;
+          input.onUsage?.(reported);
+        } }, Math.min(this.options.attemptTimeoutMs, remaining));
+        await record(true);
         logger.info({ accountId: account.id, provider: account.provider, accessType: account.accessType, model: account.model,
-          reasoningEffort: account.reasoningEffort ?? null, failedAttempts: failures.length }, 'Assistant account answered');
+          reasoningEffort: account.reasoningEffort ?? null, failedAttempts: failures.length,
+          inputTokens: usage.inputTokens ?? null, outputTokens: usage.outputTokens ?? null }, 'Assistant account answered');
         await this.options.store.recordSuccess(account, now()).catch((error: unknown) => {
           logger.warn({ accountId: account.id, error }, 'Assistant account state update failed');
         });
         return result;
       } catch (error) {
-        if (input.signal?.aborted) throw error;
+        if (input.signal?.aborted) {
+          await record(false, 'cancelled');
+          throw error;
+        }
         const failure = classifyAssistantFailure(error);
+        await record(false, failure.code);
         failures.push({ accountId: account.id, code: failure.code });
         logger.warn({ accountId: account.id, provider: account.provider, accessType: account.accessType, code: failure.code, kind: failure.kind },
           'Assistant account attempt failed');
@@ -406,7 +499,10 @@ export class FailoverAssistantModel implements AssistantModel {
         });
       }
     }
-    throw new AssistantAccountsExhaustedError(failures);
+    if (!plan.attempts.length) {
+      for (const skip of plan.skipped) failures.push({ accountId: skip.accountId, code: skip.code === 'locality' ? `locality_${plan.locality.replace('-', '_')}` : skip.code });
+    }
+    throw new AssistantAccountsExhaustedError(failures, this.usageSummary());
   }
 
   private async attempt(account: AssistantAccountRecord, input: AssistantModelInput, timeoutMs: number): Promise<unknown> {
@@ -434,12 +530,25 @@ export class FailoverAssistantModel implements AssistantModel {
   }
 }
 
+function monthlyInstallationLimitReached(installation: { limits: { monthlyCallLimit: number | null; monthlyTokenLimit: number | null };
+  usage: { calls: number; inputTokens: number; outputTokens: number } }): boolean {
+  const { monthlyCallLimit, monthlyTokenLimit } = installation.limits;
+  return (monthlyCallLimit !== null && installation.usage.calls >= monthlyCallLimit) ||
+    (monthlyTokenLimit !== null && installation.usage.inputTokens + installation.usage.outputTokens >= monthlyTokenLimit);
+}
+
 export async function resolveAssistantModelProviderFromSettings(
   config: AssistantConfig,
-  store: AssistantAccountRouteStore = new PrismaAssistantAccountRouteStore()
+  store: AssistantAccountRouteStore = new PrismaAssistantAccountRouteStore(),
+  task: AssistantTask = ASSISTANT_CONVERSATION_TASK
 ): Promise<AssistantConfig['model']['provider']> {
   if (config.model.provider === 'deterministic') return 'deterministic';
-  return orderAssistantAttempts(await store.listActive(), new Date()).length > 0 ? 'accounts' : 'deterministic';
+  // Only accounts the task may use count; a local-only setup keeps conversations on the deterministic path.
+  const usable = orderAssistantAttempts(await store.listActive(), new Date()).filter((account) => {
+    const locality = assistantAccountLocality(account);
+    return task.locality === 'local-first' || (task.locality === 'local-only' ? locality === 'local' : locality === 'cloud');
+  });
+  return usable.length > 0 ? 'accounts' : 'deterministic';
 }
 
 export async function createAssistantModelFromSettings(
@@ -448,14 +557,24 @@ export async function createAssistantModelFromSettings(
   options: {
     store?: AssistantAccountRouteStore | undefined;
     subscription?: AssistantAccountModelFactory | undefined;
+    task?: AssistantTask | undefined;
+    /** The scope whose AI rule applies; omitted only where no scope exists. */
+    scopeId?: string | null | undefined;
+    budget?: AssistantBudgetStore | undefined;
+    db?: PrismaClient | undefined;
   } = {}
 ): Promise<AssistantModel> {
   const store = options.store ?? new PrismaAssistantAccountRouteStore();
-  if (await resolveAssistantModelProviderFromSettings(config, store) === 'deterministic') {
+  const task = options.task ?? ASSISTANT_CONVERSATION_TASK;
+  if (await resolveAssistantModelProviderFromSettings(config, store, task) === 'deterministic') {
     return new DeterministicAssistantModel();
   }
+  const db = options.db ?? prisma;
   return new FailoverAssistantModel({
     store,
+    task,
+    scopeLocality: () => resolveAssistantScopeLocality(db, options.scopeId),
+    budget: options.budget ?? new PrismaAssistantBudgetStore(db),
     attemptTimeoutMs: config.model.turnTimeoutSeconds * 1000,
     createModel: assistantAccountModelFactory(appConfig, {
       reasoningEffort: config.model.reasoningEffort,

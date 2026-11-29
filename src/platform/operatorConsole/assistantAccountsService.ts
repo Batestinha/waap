@@ -22,11 +22,27 @@ import {
   type AssistantAccountRecord
 } from '../nlAssistant';
 import { SecretStore } from '../security/secretStore';
+import { assistantAccountContextTokens, assistantAccountLocality } from '../nlAssistant/aiRouting';
+import {
+  ASSISTANT_INSTALLATION_BUDGET_SETTING,
+  ASSISTANT_INSTALLATION_SUBJECT,
+  ASSISTANT_USAGE_MAX,
+  EMPTY_USAGE,
+  assistantMonthlyLimitsSchema,
+  nextUsagePeriodStart,
+  parseInstallationLimits,
+  usagePeriodKey,
+  type AssistantUsageCounters
+} from '../nlAssistant/aiBudget';
 
 const ORDER_LOCK = 'official.nl-assistant.accounts.order';
 const TEST_TIMEOUT_MS = 60_000;
 
 const modelIdSchema = z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/, 'That is not a model name. Pick one from the list, or leave it empty.');
+
+const monthlyLimitSchema = z.number().int().min(0).max(ASSISTANT_USAGE_MAX).nullable().optional();
+// null returns an account to the default context for its kind.
+const contextTokensSchema = z.number().int().min(256).max(10_000_000).nullable().optional();
 
 const createSchema = z.object({
   // Optional: a name is generated when none is given.
@@ -37,7 +53,10 @@ const createSchema = z.object({
   endpoint: z.string().url().or(z.literal('')).optional(),
   apiKey: z.string().min(1).max(8192).optional(),
   conversationEnabled: z.boolean().optional(),
-  enabled: z.boolean().optional()
+  enabled: z.boolean().optional(),
+  monthlyCallLimit: monthlyLimitSchema,
+  monthlyTokenLimit: monthlyLimitSchema,
+  contextTokens: contextTokensSchema
 }).strict().superRefine((value, ctx) => {
   if (value.accessType === 'subscription') {
     if (!(ASSISTANT_SUBSCRIPTION_PROVIDERS as readonly string[]).includes(value.provider)) {
@@ -59,7 +78,10 @@ const updateSchema = z.object({
   // null returns the account to its scope's setting.
   reasoningEffort: z.enum(ASSISTANT_REASONING_EFFORTS).nullable().optional(),
   conversationEnabled: z.boolean().optional(),
-  enabled: z.boolean().optional()
+  enabled: z.boolean().optional(),
+  monthlyCallLimit: monthlyLimitSchema,
+  monthlyTokenLimit: monthlyLimitSchema,
+  contextTokens: contextTokensSchema
 }).strict();
 
 const orderSchema = z.object({ accountIds: z.array(z.string().min(1)).min(1) }).strict();
@@ -84,7 +106,7 @@ function httpError(statusCode: number, message: string): Error {
 type AccountRow = Awaited<ReturnType<PrismaClient['assistantModelAccount']['findFirstOrThrow']>>;
 
 /** The only shape that leaves the server; credentials never do. */
-export function publicAssistantAccount(account: AccountRow) {
+export function publicAssistantAccount(account: AccountRow, usage: AssistantUsageCounters = EMPTY_USAGE) {
   return {
     id: account.id,
     label: account.label,
@@ -102,8 +124,18 @@ export function publicAssistantAccount(account: AccountRow) {
     health: account.health,
     lastErrorCode: account.lastErrorCode,
     cooldownUntil: account.cooldownUntil?.toISOString() ?? null,
-    lastCheckedAt: account.lastCheckedAt?.toISOString() ?? null
+    lastCheckedAt: account.lastCheckedAt?.toISOString() ?? null,
+    locality: assistantAccountLocality(account),
+    contextTokens: account.contextTokens,
+    effectiveContextTokens: assistantAccountContextTokens(account),
+    monthlyCallLimit: account.monthlyCallLimit,
+    monthlyTokenLimit: account.monthlyTokenLimit,
+    usage
   };
+}
+
+function usageCounters(row: { calls: number; failedCalls: number; inputTokens: number; outputTokens: number } | undefined): AssistantUsageCounters {
+  return row ? { calls: row.calls, failedCalls: row.failedCalls, inputTokens: row.inputTokens, outputTokens: row.outputTokens } : EMPTY_USAGE;
 }
 
 export class AssistantAccountsService {
@@ -118,8 +150,37 @@ export class AssistantAccountsService {
   }
 
   async list() {
-    const accounts = await this.db.assistantModelAccount.findMany({ orderBy: { position: 'asc' } });
-    return { accounts: accounts.map(publicAssistantAccount) };
+    const now = new Date();
+    const periodKey = usagePeriodKey(now);
+    const [accounts, rows, setting] = await Promise.all([
+      this.db.assistantModelAccount.findMany({ orderBy: { position: 'asc' } }),
+      this.db.assistantModelUsage.findMany({ where: { periodKey }, orderBy: [{ subjectKind: 'asc' }, { subjectId: 'asc' }] }),
+      this.db.botSetting.findUnique({ where: { key: ASSISTANT_INSTALLATION_BUDGET_SETTING }, select: { valueJson: true } })
+    ]);
+    const usage = (kind: string, id: string) => usageCounters(rows.find((row) => row.subjectKind === kind && row.subjectId === id));
+    return {
+      accounts: accounts.map((account) => publicAssistantAccount(account, usage('account', account.id))),
+      budget: {
+        periodKey,
+        resetsAt: nextUsagePeriodStart(now).toISOString(),
+        installation: { ...parseInstallationLimits(setting?.valueJson), usage: usage('installation', ASSISTANT_INSTALLATION_SUBJECT) },
+        features: rows.filter((row) => row.subjectKind === 'plugin').map((row) => ({ pluginId: row.subjectId, usage: usageCounters(row) }))
+      }
+    };
+  }
+
+  /** Monthly limits for all accounts together; null fields mean no limit. */
+  async setBudget(body: unknown) {
+    const limits = assistantMonthlyLimitsSchema.parse(body);
+    await this.db.botSetting.upsert({
+      where: { key: ASSISTANT_INSTALLATION_BUDGET_SETTING },
+      create: { key: ASSISTANT_INSTALLATION_BUDGET_SETTING, valueJson: limits,
+        description: 'Monthly model-call and token limits for all assistant accounts together.' },
+      update: { valueJson: limits }
+    });
+    await this.audit.record({ action: 'operator_console.assistant_budget.updated', targetJson: { setting: ASSISTANT_INSTALLATION_BUDGET_SETTING },
+      metadataJson: limits });
+    return this.list();
   }
 
   async create(body: unknown) {
@@ -146,6 +207,9 @@ export class AssistantAccountsService {
           enabled: input.enabled ?? true,
           conversationEnabled: input.conversationEnabled ?? true,
           position: (last._max.position ?? -1) + 1,
+          monthlyCallLimit: input.monthlyCallLimit ?? null,
+          monthlyTokenLimit: input.monthlyTokenLimit ?? null,
+          contextTokens: input.contextTokens ?? null,
           encryptedCredential
         }
       });
@@ -171,6 +235,9 @@ export class AssistantAccountsService {
         ...(input.reasoningEffort !== undefined ? { reasoningEffort: input.reasoningEffort } : {}),
         ...(input.conversationEnabled !== undefined ? { conversationEnabled: input.conversationEnabled } : {}),
         ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+        ...(input.monthlyCallLimit !== undefined ? { monthlyCallLimit: input.monthlyCallLimit } : {}),
+        ...(input.monthlyTokenLimit !== undefined ? { monthlyTokenLimit: input.monthlyTokenLimit } : {}),
+        ...(input.contextTokens !== undefined ? { contextTokens: input.contextTokens } : {}),
         // A new key or model deserves a fresh start instead of an old penalty.
         ...(input.apiKey !== undefined || input.model !== undefined || input.endpoint !== undefined || input.reasoningEffort !== undefined ? {
           health: 'untested', lastErrorCode: null, consecutiveFailures: 0, cooldownUntil: null

@@ -36,7 +36,7 @@ export function createAssistantHooks(
       const config = parseAssistantConfig(await context.configFor(event.scopeId));
       if (!address || !config.enabled) return;
       await store.reflect(address, event.payload, async input =>
-        interpretFeedback(input, options.model ?? await createAssistantModelFromSettings(config, context.config), config));
+        interpretFeedback(input, options.model ?? await createAssistantModelFromSettings(config, context.config, { scopeId: event.scopeId }), config));
     },
     async onMessage(event) {
       const config = parseAssistantConfig(await context.configFor(event.scopeId, event.actorIdentityId));

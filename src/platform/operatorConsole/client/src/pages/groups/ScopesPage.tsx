@@ -22,7 +22,7 @@ import type { ControlValueResponse, OperatorConsoleActionDescriptor } from '../.
 
 const SCOPE_KINDS = ['SINGLE_GROUP', 'GROUP_BUNDLE', 'COMMUNITY_LIKE', 'STANDALONE_GROUP', 'GLOBAL'];
 type ScopeActionDrawer = 'create' | 'duplicate' | 'rename' | 'delete';
-type ScopeConfigDrawer = 'plugins' | 'roles' | 'language' | 'archive';
+type ScopeConfigDrawer = 'plugins' | 'roles' | 'language' | 'ai' | 'archive';
 
 export function ScopesPage(props: RoutedPageProps): ReactElement {
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
@@ -640,6 +640,7 @@ export function ScopeDetail(props: {
       { key:'plugins', label:'Plugins', children:<AsyncBoundary state={pluginStore}>{data => <ScopePluginPanel inline={props.inlinePlugins} scope={props.scope} pluginStore={asRecord(data)} actions={props.actions} runAction={props.runAction} refreshKey={props.refreshKey} runtimeBindingId={props.runtimeBindingId} onAuthLost={props.onAuthLost} onChanged={props.onChanged} />}</AsyncBoundary> },
       { key:'roles', label:'People and roles', children:<AsyncBoundary state={permissions}>{data => <ScopeRolesPanel scope={props.scope} roles={roleNames(asRecord(data))} runAction={props.runAction} />}</AsyncBoundary> },
       { key:'language', label:'Language', children:<AsyncBoundary state={language}>{data => <ScopeLanguagePanel scope={props.scope} languageData={asRecord(data)} runAction={props.runAction} />}</AsyncBoundary> },
+      { key:'ai', label:'AI', children:<ScopeAiLocalitySetting key={scopeId} scope={props.scope} runAction={props.runAction} /> },
       { key:'archive', label:'Archive', children:<AsyncBoundary state={archivePolicy}>{data => <ScopeArchivePanel scope={props.scope} policy={asRecord(asRecord(data).policy ?? data)} runtimeBindingId={props.runtimeBindingId} onChanged={props.onChanged} />}</AsyncBoundary> }
     ]} />
   </Space>;
@@ -976,6 +977,44 @@ function ScopeTimezoneSetting(props: { scope: JsonRecord; runAction: ReturnType<
       Effective timezone: {stringValue(resolution.effectiveTimezone) || 'UTC'}
       {source.kind === 'ancestor' ? ' (inherited)' : source.kind === 'default' ? ' (platform default)' : ''}.
       Clear the selection to inherit. Existing deadlines stay fixed.
+    </Typography.Text>
+  </Space>;
+}
+
+/** Keeps every AI task for the scope and its children on local models; saves on change. */
+function ScopeAiLocalitySetting(props: { scope: JsonRecord; runAction: ReturnType<typeof useOperatorActionRunner>['runAction'] }): ReactElement {
+  const [own, setOwn] = useState(stringValue(props.scope.aiLocality) === 'local-only');
+  const [effective, setEffective] = useState(stringValue(props.scope.effectiveAiLocality ?? props.scope.aiLocality) === 'local-only');
+  const [saving, setSaving] = useState(false);
+  const inherited = effective && !own;
+  return <Space direction="vertical">
+    <Space wrap>
+      <Switch
+        checked={own || inherited}
+        disabled={saving || inherited}
+        loading={saving}
+        aria-label="Keep AI on local models"
+        onChange={(checked) => {
+          const previous = own;
+          setOwn(checked);
+          setSaving(true);
+          void props.runAction<JsonRecord>({
+            actionId: 'scope.aiLocality',
+            body: { scopeId: stringValue(props.scope.id), locality: checked ? 'local-only' : 'any' },
+            refreshOnSuccess: false,
+            successMessage: checked ? 'AI now stays on local models here.' : 'Each AI task follows its own rule again.'
+          }).then((result) => {
+            if (result) setEffective(stringValue(result.effectiveAiLocality) === 'local-only');
+            else setOwn(previous);
+          }).finally(() => setSaving(false));
+        }}
+      />
+      <Typography.Text>Keep AI on local models</Typography.Text>
+      {inherited ? <Tag>Set by a parent scope</Tag> : null}
+    </Space>
+    <Typography.Text type="secondary">
+      When on, no group content from this scope or its children goes to a cloud AI provider. Assistant conversations need a cloud
+      account, so they stop here with the assistant&apos;s failure reply, and humour recognition does not escalate.
     </Typography.Text>
   </Space>;
 }

@@ -1,0 +1,208 @@
+import type { Prisma, PrismaClient } from '@prisma/client';
+
+/** Ollama's default endpoint. Kept here so scopes and the console can use the router without the model layer; a test pins it to the model's. */
+export const DEFAULT_OLLAMA_CHAT_ENDPOINT = 'http://localhost:11434/api/chat';
+
+/** Where an account runs: on this host or its private network, or with a cloud provider. */
+export type AssistantAccountLocality = 'local' | 'cloud';
+/** Where a task may run. `local-first` escalates to the cloud only after local accounts. */
+export type AssistantTaskLocality = 'local-only' | 'cloud-required' | 'local-first';
+export const ASSISTANT_SCOPE_LOCALITIES = ['any', 'local-only'] as const;
+/** A scope's rule. `local-only` overrides every task's own locality, in the scope and its children. */
+export type AssistantScopeLocality = typeof ASSISTANT_SCOPE_LOCALITIES[number];
+
+export interface AssistantTask {
+  /** The feature charged for the call: a plugin ID or a core feature ID. */
+  pluginId: string;
+  locality: AssistantTaskLocality;
+}
+
+/** Conversation prompts are too large for the local models this host can run. */
+export const ASSISTANT_CONVERSATION_TASK: AssistantTask = { pluginId: 'official.nl-assistant', locality: 'cloud-required' };
+
+export const DEFAULT_LOCAL_CONTEXT_TOKENS = 2048;
+export const DEFAULT_CLOUD_CONTEXT_TOKENS = 128_000;
+/** Room kept for a conversation turn's reply. */
+export const ASSISTANT_TURN_OUTPUT_TOKENS = 1024;
+
+const LOCAL_MODEL_HOSTS = new Set(['localhost', '[::1]', 'ollama', 'wabp-ollama', 'host.docker.internal']);
+
+/** Named local hosts and private IPv4 ranges. A public name never counts, even when it resolves privately. */
+export function isPrivateModelHost(host: string): boolean {
+  if (LOCAL_MODEL_HOSTS.has(host)) return true;
+  if (!/^(?:\d{1,3}\.){3}\d{1,3}$/u.test(host)) return false;
+  const [first, second] = host.split('.').map(Number);
+  if (first === undefined || second === undefined) return false;
+  return first === 10 || first === 127 || (first === 192 && second === 168) ||
+    (first === 172 && second >= 16 && second <= 31) || (first === 100 && second >= 64 && second <= 127);
+}
+
+export interface AssistantLocalityInput {
+  provider: string;
+  accessType: string;
+  endpoint: string | null;
+  model: string;
+}
+
+/** Only a self-hosted Ollama API on this host or a private network keeps data local. */
+export function assistantAccountLocality(account: AssistantLocalityInput): AssistantAccountLocality {
+  if (account.provider !== 'ollama' || account.accessType !== 'api') return 'cloud';
+  let endpoint: URL;
+  try { endpoint = new URL(account.endpoint || DEFAULT_OLLAMA_CHAT_ENDPOINT); } catch { return 'cloud'; }
+  if (!['http:', 'https:'].includes(endpoint.protocol) || endpoint.username || endpoint.password) return 'cloud';
+  // Ollama's cloud models run remotely even through a local server.
+  if (/(?:^|[:/-])cloud(?:$|[:/-])/iu.test(account.model) || account.model.includes('/')) return 'cloud';
+  return isPrivateModelHost(endpoint.hostname) ? 'local' : 'cloud';
+}
+
+export function assistantAccountContextTokens(account: AssistantLocalityInput & { contextTokens?: number | null | undefined }): number {
+  return account.contextTokens ?? (assistantAccountLocality(account) === 'local' ? DEFAULT_LOCAL_CONTEXT_TOKENS : DEFAULT_CLOUD_CONTEXT_TOKENS);
+}
+
+/** Deliberately high, at three characters a token, so a tight local context is never overrun. */
+export function estimatePromptTokens(characters: number): number {
+  return Math.ceil(Math.max(0, characters) / 3);
+}
+
+export interface AssistantUsageTotals {
+  calls: number;
+  tokens: number;
+}
+
+export interface AssistantRoutingAccount extends AssistantLocalityInput {
+  id: string;
+  enabled: boolean;
+  health: string;
+  position: number;
+  cooldownUntil: Date | null;
+  contextTokens?: number | null | undefined;
+  monthlyCallLimit?: number | null | undefined;
+  monthlyTokenLimit?: number | null | undefined;
+}
+
+export type AssistantRouteSkipCode = 'locality' | 'context' | 'budget';
+export interface AssistantRouteSkip { accountId: string; code: AssistantRouteSkipCode }
+
+export function monthlyLimitReached(limits: { monthlyCallLimit?: number | null | undefined; monthlyTokenLimit?: number | null | undefined },
+  usage: AssistantUsageTotals | undefined): boolean {
+  const calls = usage?.calls ?? 0;
+  const tokens = usage?.tokens ?? 0;
+  return (limits.monthlyCallLimit != null && calls >= limits.monthlyCallLimit) ||
+    (limits.monthlyTokenLimit != null && tokens >= limits.monthlyTokenLimit);
+}
+
+/**
+ * Chooses and orders the accounts one model call may use. The scope's rule wins over the task's;
+ * within each locality, accounts keep their preference order and cooling-down accounts go last.
+ */
+export function planAssistantRoute<T extends AssistantRoutingAccount>(input: {
+  accounts: T[];
+  now: Date;
+  task: AssistantTaskLocality;
+  scope: AssistantScopeLocality;
+  promptTokens: number;
+  outputTokens: number;
+  usage?: ((accountId: string) => AssistantUsageTotals | undefined) | undefined;
+}): { attempts: T[]; skipped: AssistantRouteSkip[]; locality: AssistantTaskLocality } {
+  const locality: AssistantTaskLocality = input.scope === 'local-only' ? 'local-only' : input.task;
+  const skipped: AssistantRouteSkip[] = [];
+  const usable = input.accounts
+    .filter((account) => account.enabled && account.health !== 'needs_sign_in')
+    .sort((left, right) => left.position - right.position)
+    .filter((account) => {
+      const kind = assistantAccountLocality(account);
+      if ((locality === 'local-only' && kind !== 'local') || (locality === 'cloud-required' && kind !== 'cloud')) {
+        skipped.push({ accountId: account.id, code: 'locality' });
+        return false;
+      }
+      if (input.promptTokens + input.outputTokens > assistantAccountContextTokens(account)) {
+        skipped.push({ accountId: account.id, code: 'context' });
+        return false;
+      }
+      if (monthlyLimitReached(account, input.usage?.(account.id))) {
+        skipped.push({ accountId: account.id, code: 'budget' });
+        return false;
+      }
+      return true;
+    });
+  const cooling = (account: T) => Boolean(account.cooldownUntil && account.cooldownUntil > input.now);
+  const ordered = (accounts: T[]) => [...accounts.filter((account) => !cooling(account)), ...accounts.filter(cooling)];
+  const attempts = locality === 'local-first'
+    ? [...ordered(usable.filter((account) => assistantAccountLocality(account) === 'local')),
+      ...ordered(usable.filter((account) => assistantAccountLocality(account) === 'cloud'))]
+    : ordered(usable);
+  return { attempts, skipped, locality };
+}
+
+const MAX_SCOPE_DEPTH = 16;
+
+/** A scope keeps AI local when it or any ancestor says so. Read errors propagate, so nothing reaches the cloud unchecked. */
+export async function resolveAssistantScopeLocality(db: PrismaClient | Prisma.TransactionClient,
+  scopeId: string | null | undefined): Promise<AssistantScopeLocality> {
+  const seen = new Set<string>();
+  let current = scopeId ?? null;
+  while (current && !seen.has(current) && seen.size < MAX_SCOPE_DEPTH) {
+    seen.add(current);
+    const scope = await db.scope.findUnique({
+      where: { id: current },
+      select: { parentScopeId: true, assistantAiPolicy: { select: { locality: true } } }
+    });
+    if (!scope) break;
+    if (scope.assistantAiPolicy?.locality === 'local-only') return 'local-only';
+    current = scope.parentScopeId;
+  }
+  return 'any';
+}
+
+/** One provider call, for the interaction audit and the monthly counters. */
+export interface AssistantModelCallRecord {
+  accountId: string;
+  provider: string;
+  model: string;
+  locality: AssistantAccountLocality;
+  ok: boolean;
+  code?: string | undefined;
+  inputTokens?: number | undefined;
+  outputTokens?: number | undefined;
+  durationMs: number;
+}
+
+export interface AssistantModelUsageSummary {
+  calls: number;
+  failedCalls: number;
+  inputTokens: number;
+  outputTokens: number;
+  /** Tokens are unknown when a provider does not report them. */
+  unreportedCalls: number;
+  accounts: Array<{ accountId: string; provider: string; model: string; locality: AssistantAccountLocality;
+    calls: number; failedCalls: number; inputTokens: number; outputTokens: number }>;
+  skipped?: AssistantRouteSkip[] | undefined;
+}
+
+export function summarizeAssistantModelCalls(calls: AssistantModelCallRecord[], skipped: AssistantRouteSkip[] = []): AssistantModelUsageSummary | undefined {
+  if (!calls.length && !skipped.length) return undefined;
+  const accounts = new Map<string, AssistantModelUsageSummary['accounts'][number]>();
+  let unreportedCalls = 0;
+  for (const call of calls) {
+    const key = `${call.accountId}\u0000${call.model}`;
+    const entry = accounts.get(key) ?? { accountId: call.accountId, provider: call.provider, model: call.model, locality: call.locality,
+      calls: 0, failedCalls: 0, inputTokens: 0, outputTokens: 0 };
+    entry.calls += 1;
+    if (!call.ok) entry.failedCalls += 1;
+    entry.inputTokens += call.inputTokens ?? 0;
+    entry.outputTokens += call.outputTokens ?? 0;
+    if (call.ok && call.inputTokens === undefined && call.outputTokens === undefined) unreportedCalls += 1;
+    accounts.set(key, entry);
+  }
+  const list = [...accounts.values()];
+  const unique = new Map(skipped.map((skip) => [`${skip.accountId}\u0000${skip.code}`, skip]));
+  return {
+    calls: calls.length,
+    failedCalls: calls.filter((call) => !call.ok).length,
+    inputTokens: list.reduce((sum, entry) => sum + entry.inputTokens, 0),
+    outputTokens: list.reduce((sum, entry) => sum + entry.outputTokens, 0),
+    unreportedCalls,
+    accounts: list,
+    ...(unique.size ? { skipped: [...unique.values()] } : {})
+  };
+}

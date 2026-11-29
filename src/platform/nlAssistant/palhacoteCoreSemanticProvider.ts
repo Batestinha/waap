@@ -2,6 +2,7 @@ import type { AssistantModelAccount, Prisma } from '@prisma/client';
 import type { AppConfig } from '../config/runtimeConfig';
 import { assistantAccountModelFactory } from './accounts';
 import { DEFAULT_ASSISTANT_ENDPOINT_BY_PROVIDER } from './model';
+import { isPrivateModelHost } from './aiRouting';
 
 type Provider = 'ollama' | 'openai';
 type ModelAccount = Pick<AssistantModelAccount, 'id' | 'enabled' | 'provider' | 'accessType' | 'model' | 'endpoint'>;
@@ -14,12 +15,8 @@ export function eligibleHumourAccount(account: ModelAccount, provider: Provider)
   if (provider === 'openai') return endpoint.href === DEFAULT_ASSISTANT_ENDPOINT_BY_PROVIDER.openai;
   if (!['http:', 'https:'].includes(endpoint.protocol) || endpoint.pathname !== '/api/chat' ||
       /(?:^|[:/-])cloud(?:$|[:/-])/iu.test(account.model) || account.model.includes('/')) return false;
-  const host = endpoint.hostname;
-  if (['localhost', '[::1]', 'ollama', 'host.docker.internal'].includes(host)) return true;
-  const [first, second] = host.split('.').map(Number);
-  if (!/^(?:\d{1,3}\.){3}\d{1,3}$/u.test(host) || second === undefined) return false;
-  return first === 10 || first === 127 || (first === 192 && second === 168) ||
-    (first === 172 && second >= 16 && second <= 31) || (first === 100 && second >= 64 && second <= 127);
+  // The same hosts the router counts as local, including the bundled wabp-ollama service.
+  return isPrivateModelHost(endpoint.hostname);
 }
 
 export async function humourAccountOptions(tx: Prisma.TransactionClient) {

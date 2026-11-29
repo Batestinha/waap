@@ -14,6 +14,7 @@ import {
   createCoreAssistantTools,
   coreAssistantWebSearchOptions,
   createAssistantModel,
+  assistantErrorModelUsage,
   createAssistantModelFromSettings,
   resolveAssistantModelProviderFromSettings,
   runAssistant,
@@ -383,7 +384,7 @@ export async function askAssistantHelp(
       ...(translate ? { translate } : {}),
       ephemeralStore: input.runtime.ephemeralStore
     };
-    const model = input.model ?? await createAssistantModelFromSettings(assistantConfig, input.runtime.config);
+    const model = input.model ?? await createAssistantModelFromSettings(assistantConfig, input.runtime.config, { scopeId: input.scopeId });
     const run = await runAssistant({
       question: input.query,
       context: modelContext,
@@ -428,7 +429,8 @@ export async function askAssistantHelp(
         decisionKind: selection ? 'help-selection' : 'help-unresolved',
         question: input.query,
         config: assistantConfig,
-        proposedCommandCount: 0
+        proposedCommandCount: 0,
+        modelUsage: model.usageSummary?.()
       })),
       ...toolPluginActions
     ];
@@ -461,7 +463,8 @@ export async function askAssistantHelp(
         threadRole: assistantThreadRole(input.invocation),
         question: input.query,
         config: assistantConfig,
-        error
+        error,
+        modelUsage: assistantErrorModelUsage(error)
       }))
     ]);
   } finally {
@@ -673,7 +676,7 @@ async function askAssistantWithSignal(
     summarizePluginConfig: summarizeOfficialPluginConfig
   });
   throwIfAborted(signal);
-  const model = input.model ?? await createAssistantModelFromSettings(assistantConfig, input.runtime.config);
+  const model = input.model ?? await createAssistantModelFromSettings(assistantConfig, input.runtime.config, { scopeId: input.scopeId });
   throwIfAborted(signal);
   const existingTasks = await input.runtime.flowEngine?.workflowRuns?.list({
     actorIdentityId: requireAssistantActorIdentityId(input.actor), chatId: input.message.chatId
@@ -831,7 +834,8 @@ async function askAssistantWithSignal(
         question: input.question,
         config: assistantConfig,
         proposedCommandCount: result.history.reduce((count, entry) =>
-          count + (entry.turn.kind === 'tool_calls' ? entry.turn.calls.length : 0), 0)
+          count + (entry.turn.kind === 'tool_calls' ? entry.turn.calls.length : 0), 0),
+        modelUsage: model.usageSummary?.()
       })),
       ...toolPluginActions
     ]
@@ -1256,7 +1260,8 @@ async function assistantFailureResult(
         threadRole: assistantThreadRole(input.invocation),
         question: input.question,
         config: input.config,
-        error
+        error,
+        modelUsage: assistantErrorModelUsage(error)
       })),
       ...(rendered.invalidReason ? [{
         type: 'audit.record' as const,
