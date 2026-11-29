@@ -95,7 +95,7 @@ export interface PrivateManagedTargetSpec {
   collapseCommunities?: boolean | undefined;
   qualifyWithCommunity?: boolean | undefined;
   /**
-   * Core API 0.3.38: also offer scopes this plugin granted the actor through a
+   * Core API 0.3.39: also offer scopes this plugin granted the actor through a
    * `private-commands` access restriction, without current group membership.
    */
   acceptsGrantedReach?: boolean | undefined;

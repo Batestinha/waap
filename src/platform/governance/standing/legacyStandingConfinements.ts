@@ -61,7 +61,7 @@ export function legacyRegistrationReach(
   };
 }
 
-/** Plugins released before Core API 0.3.38 cannot mark their registration command; the host knew it. */
+/** Plugins released before Core API 0.3.39 cannot mark their registration command; the host knew it. */
 export function legacyAcceptsGrantedReach(pluginId: string, namespace: string): boolean {
   return pluginId === LEGACY_REGISTRATION_PLUGIN_ID && namespace === 'register';
 }

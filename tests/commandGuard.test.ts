@@ -286,7 +286,7 @@ describe('CommandGuard private plugin managed target authorization', () => {
       .resolves.toMatchObject({ allowed: true, scopeId: 'held-scope', groupWid: 'a@g.us' });
   });
 
-  it('keeps registration open to suspended members of plugins released before Core API 0.3.38 (legacy rule)', async () => {
+  it('keeps registration open to suspended members of plugins released before Core API 0.3.39 (legacy rule)', async () => {
     const { guard, metadata } = reachHarness([{ scopeId: 'held-scope', allowedGroupIds: [] }]);
     const registration = context();
     registration.command.namespace = 'register';

@@ -7,7 +7,7 @@
  * it on every path of that capability and never needs the plugin's reason.
  *
  * - `chat-archive.read`: archived chats the identity may read.
- * - `private-commands` (Core API 0.3.38): the recording plugin's private commands
+ * - `private-commands` (Core API 0.3.39): the recording plugin's private commands
  *   whose `privateManagedTarget.acceptsGrantedReach` is set. The scope becomes a
  *   private target through the allowed groups, membership or not, and the bot
  *   accepts those commands from the identity in a private chat.
