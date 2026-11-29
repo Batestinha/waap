@@ -40,13 +40,14 @@ export function installedPluginPanelDescriptors(manifest: PluginPackageManifest)
     ui: {
       widget: 'builder',
       builderId: 'official.community-events.events.v1',
+      // The shared plugin operation route; event ids travel as query placeholders.
       builderEndpoints: {
-        state: '/api/v1/plugins/official.community-events/events/:scopeId',
-        terminate: '/api/v1/plugins/official.community-events/events/:scopeId/:eventId/terminate',
-        retryCancellationCleanup: '/api/v1/plugins/official.community-events/events/:scopeId/:eventId/cancellation-cleanup/retry',
-        calendarHintReplay: '/api/v1/plugins/official.community-events/events/:scopeId/:eventId/calendar-hint/replay',
-        calendarDisposition: '/api/v1/plugins/official.community-events/events/:scopeId/:eventId/calendar',
-        calendarOwnership: '/api/v1/plugins/official.community-events/events/:scopeId/:eventId/calendar-ownership'
+        state: '/api/v1/plugins/official.community-events/:scopeId/operations/officialEventsForScope',
+        terminate: '/api/v1/plugins/official.community-events/:scopeId/operations/terminateOfficialEvent?eventId=:eventId',
+        retryCancellationCleanup: '/api/v1/plugins/official.community-events/:scopeId/operations/retryOfficialEventCancellationCleanup?eventId=:eventId',
+        calendarHintReplay: '/api/v1/plugins/official.community-events/:scopeId/operations/replayOfficialEventCalendarHint?eventId=:eventId',
+        calendarDisposition: '/api/v1/plugins/official.community-events/:scopeId/operations/setOfficialEventCalendarDisposition?eventId=:eventId',
+        calendarOwnership: '/api/v1/plugins/official.community-events/:scopeId/operations/assignOfficialEventCalendarOwnership?eventId=:eventId'
       },
       helpText: 'Published events recorded for this scope.'
     },

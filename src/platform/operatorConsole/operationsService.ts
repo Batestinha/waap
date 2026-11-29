@@ -3420,21 +3420,29 @@ export class OperatorConsoleOperationsService {
 
   private async invokePluginConsoleOperation(
     pluginId: string, name: string, payload: unknown, selection: unknown = payload,
-    authorization: PluginConsoleOperationDeclaration['authorization'] = 'operator'
+    authorization: PluginConsoleOperationDeclaration['authorization'] = 'operator', access?: 'read'
   ): Promise<unknown> {
     const runtime = await this.resolveRuntimeContext(selectedRuntimeSchema.parse(selection ?? {}));
     const loaded = await this.pluginStore.consolePlugin(pluginId, runtime);
     if (!loaded) throw httpError(404, 'The requested plugin is not installed for this console.');
-    return this.invokeLoadedPluginConsoleOperation(loaded, runtime, `${pluginId}.${name}`, payload, authorization);
+    return this.invokeLoadedPluginConsoleOperation(loaded, runtime, `${pluginId}.${name}`, payload, authorization, access);
+  }
+
+  /**
+   * The shared console route for plugin operations: any installed plugin's declared operator operation, by name,
+   * with no plugin-specific host code. The plugin validates the payload; GET reaches read operations only.
+   */
+  async pluginOperation(input: { pluginId: string; operation: string; access?: 'read'; payload: unknown }, runtime: { runtimeBindingId: string }) {
+    return this.invokePluginConsoleOperation(input.pluginId, input.operation, input.payload, runtime, 'operator', input.access);
   }
 
   private async invokeLoadedPluginConsoleOperation(
     loaded: NonNullable<Awaited<ReturnType<PluginStoreService['consolePlugin']>>>, runtime: SelectedRuntimeContext,
-    operationId: string, payload: unknown, authorization: PluginConsoleOperationDeclaration['authorization']
+    operationId: string, payload: unknown, authorization: PluginConsoleOperationDeclaration['authorization'], access?: 'read'
   ): Promise<unknown> {
     const config = this.configForRuntime(runtime);
     return executePluginConsoleOperation({ plugin: loaded.source.plugin,
-      operationId, authorization, payload,
+      operationId, authorization, access, payload,
       createContext: async declaration => createPluginConsoleContext({
         db: this.db, manifest: loaded.source.plugin.manifest, declaration, runtime,
         databaseRoot: config.PLUGIN_DATABASE_DIR, publicOrigin: this.operatorConsolePublicOrigin(), manager: loaded.manager,
@@ -3529,11 +3537,6 @@ export class OperatorConsoleOperationsService {
     };
   }
 
-  async stickerThiefGallery(input: unknown = {}) {
-    return this.invokePluginConsoleOperation('official.sticker-thief', 'stickerGallery', input);
-  }
-
-  /** A plugin's own staged image by id, served without running plugin code (thumbnails). */
   async pluginStagedImage(input: unknown = {}) {
     const parsed = pluginStagedImageParamsSchema.parse(input ?? {});
     const context = await this.resolveRuntimeContext(parsed);
@@ -3541,10 +3544,6 @@ export class OperatorConsoleOperationsService {
   }
 
   /** One collected sticker as the plugin stored it, checked for inline display. */
-  async stickerThiefStickerImage(input: unknown = {}) {
-    return parsePluginInlineImage(await this.invokePluginConsoleOperation('official.sticker-thief', 'stickerImage', input));
-  }
-
   async updateEdition(input: { scopeId: string; operation: 'inspect' | 'save' | 'dismiss' | 'publish'; revision?: number | undefined; body?: string | undefined; audience?: number | undefined }, runtime: unknown) {
     return this.invokePluginConsoleOperation('official.onboarding', input.operation === 'inspect' ? 'editionState' : 'editEdition', input, runtime);
   }

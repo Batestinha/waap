@@ -167,16 +167,6 @@ const sendGroupHistoryScopeParamsSchema = z.object({
   scopeId: z.string().trim().min(1)
 });
 const sendGroupHistoryScopeContextSchema = sendGroupHistoryScopeParamsSchema.merge(runtimeBindingQuerySchema);
-const stickerThiefGalleryContextSchema = runtimeBindingQuerySchema.extend({
-  scopeId: z.string().trim().min(1),
-  filter: z.enum(['all', 'favorited', 'pending']).optional(),
-  offset: z.coerce.number().int().min(0).max(1_000_000).optional(),
-  limit: z.coerce.number().int().min(1).max(200).optional()
-});
-const stickerThiefStickerContextSchema = runtimeBindingQuerySchema.extend({
-  scopeId: z.string().trim().min(1),
-  stickerId: z.coerce.number().int().positive()
-});
 const sendGroupHistoryPreflightBodySchema = runtimeBindingQuerySchema.extend({
   chatId: z.string().trim().regex(/^[^\s@]+@g\.us$/i),
   formats: z.array(z.enum(['pdf', 'html', 'txt', 'json'])).min(1),
@@ -1166,18 +1156,32 @@ function pluginsModule(): OperatorConsoleModule {
           ...sendGroupHistoryPreflightBodySchema.parse(request.body ?? {})
         })
       );
-      server.get('/api/v1/plugins/official.sticker-thief/:scopeId/stickers', async (request) =>
-        deps.operations.stickerThiefGallery(stickerThiefGalleryContextSchema.parse({
-          ...(request.params as Record<string, unknown>),
-          ...(request.query as Record<string, unknown>)
-        }))
-      );
-      server.get('/api/v1/plugins/official.sticker-thief/:scopeId/stickers/:stickerId/image', async (request, reply) =>
-        sendInlineImage(request, reply, await deps.operations.stickerThiefStickerImage(stickerThiefStickerContextSchema.parse({
-          ...(request.params as Record<string, unknown>),
-          ...(request.query as Record<string, unknown>)
-        })))
-      );
+      // The shared route for plugin console operations: any declared operator operation by name, no plugin code here.
+      // The payload is the query fields, plus the JSON body on POST, plus the scope from the path; it keeps
+      // runtimeBindingId (query or body), which selects the runtime and which plugins check against their host.
+      // GET reaches read operations only. A plugin declares ids such as `?eventId=:eventId` in its endpoints.
+      const pluginOperationParams = z.object({ pluginId: z.string().regex(/^[a-z0-9][a-z0-9.-]{0,120}$/u),
+        scopeId: z.string().trim().min(1).max(160), operation: z.string().regex(/^[A-Za-z][A-Za-z0-9-]{0,79}$/u) });
+      const pluginOperationRequest = (request: FastifyRequest, withBody: boolean) => {
+        const { pluginId, scopeId, operation } = pluginOperationParams.parse(request.params);
+        const query = z.record(z.string().max(2000)).parse(request.query ?? {});
+        const body = withBody ? z.record(z.unknown()).parse(request.body ?? {}) : {};
+        for (const [key, value] of Object.entries(query)) {
+          if (key in body && body[key] !== value) throw Object.assign(new Error(`${key} differs between the query and the body.`), { statusCode: 400 });
+        }
+        const fields: Record<string, unknown> = { ...query, ...body };
+        if ('scopeId' in fields && fields.scopeId !== scopeId) throw Object.assign(new Error('The scope is given by the path.'), { statusCode: 400 });
+        const { runtimeBindingId } = runtimeBindingQuerySchema.parse(fields);
+        return { pluginId, operation, payload: { ...fields, scopeId, runtimeBindingId }, runtime: { runtimeBindingId } };
+      };
+      server.get('/api/v1/plugins/:pluginId/:scopeId/operations/:operation', async request => {
+        const { runtime, ...input } = pluginOperationRequest(request, false);
+        return deps.operations.pluginOperation({ ...input, access: 'read' }, runtime);
+      });
+      server.post('/api/v1/plugins/:pluginId/:scopeId/operations/:operation', async request => {
+        const { runtime, ...input } = pluginOperationRequest(request, true);
+        return deps.operations.pluginOperation(input, runtime);
+      });
       // Thumbnails: the plugin's stored file by media id, with no plugin code on the request path.
       server.get('/api/v1/plugins/:pluginId/staged-media/:mediaId', async (request, reply) =>
         sendInlineImage(request, reply, await deps.operations.pluginStagedImage({

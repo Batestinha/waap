@@ -57,6 +57,20 @@ it('rejects route authorization substitution and undeclared or duplicate handler
     access: 'mutation', authorization: 'resource-token' })).toThrow('read-only');
 });
 
+it('refuses a mutation sent over a read-only transport before the plugin runs', async () => {
+  const f = fixture();
+  const mutation = { ...f.declaration, operationId: 'fixture.garden.water', access: 'mutation' as const };
+  const plugin = { manifest: { ...f.plugin.manifest, consoleOperations: [f.declaration, mutation] },
+    registerConsoleOperations: () => [{ operationId: f.declaration.operationId, handler: f.handler }, { operationId: mutation.operationId, handler: f.handler }] };
+  await expect(executePluginConsoleOperation({ ...f, plugin, operationId: mutation.operationId, authorization: 'operator',
+    access: 'read', payload: {} })).rejects.toMatchObject({ statusCode: 405 });
+  expect(f.createContext).not.toHaveBeenCalled();
+  await expect(executePluginConsoleOperation({ ...f, plugin, operationId: f.declaration.operationId, authorization: 'operator',
+    access: 'read', payload: {} })).resolves.toEqual({ ok: true });
+  await expect(executePluginConsoleOperation({ ...f, plugin, operationId: mutation.operationId, authorization: 'operator',
+    payload: {} })).resolves.toEqual({ ok: true });
+});
+
 it('opens read-only SQLite connections, including when a statement tries to write through a read method', () => {
   const rootDir = mkdtempSync(path.join(tmpdir(), 'wabs-console-database-'));
   directories.push(rootDir);

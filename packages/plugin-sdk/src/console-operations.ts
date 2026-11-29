@@ -6,6 +6,13 @@ import type { ChatArchiveExportDocumentSet, PluginChatArchiveExportInput } from 
 import { PLUGIN_EXTERNAL_ACTION_ID_PATTERN } from './external-actions';
 import type { PluginStoredMedia } from './media-store';
 
+/**
+ * Core API 0.3.38: every declared `operator` operation is also reachable on the shared console route
+ * `GET|POST /api/v1/plugins/<pluginId>/<scopeId>/operations/<name>` (name = operationId without the plugin id).
+ * The payload is the query fields, plus the JSON body on POST, with `scopeId` from the path and the required
+ * `runtimeBindingId` (query or body) kept. GET reaches `read` operations only. Builder endpoints may point there,
+ * with ids as query placeholders, for example `.../operations/terminateEvent?eventId=:eventId`.
+ */
 export const pluginConsoleOperationDeclarationSchema = z.object({
   operationId: z.string().regex(PLUGIN_EXTERNAL_ACTION_ID_PATTERN),
   access: z.enum(['read', 'mutation']),

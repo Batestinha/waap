@@ -335,7 +335,7 @@ describe('operator console container runtime catalog', () => {
     expect(descriptor).toMatchObject({
       label: 'Events', configurable: false, storage: { kind: 'internal' },
       ui: { builderId: 'official.community-events.events.v1', builderEndpoints: {
-        state: '/api/v1/plugins/official.community-events/events/:scopeId'
+        state: '/api/v1/plugins/official.community-events/:scopeId/operations/officialEventsForScope'
       } }
     });
     await expect(service.patchControl(descriptor.id, { ...SELECTED_RUNTIME, scopeId: 'scope-1', value: {} }))
