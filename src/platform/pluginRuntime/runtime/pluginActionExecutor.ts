@@ -5,6 +5,7 @@ import type { AuditLogger } from '../../audit/auditLog';
 import type { BotJobQueue } from '../../jobs/queue';
 import { enqueuePluginJob } from '../../jobs/queue';
 import { serializeScheduledEvent, type OutboxService } from '../../outbox/outboxService';
+import { botSendOriginForPlugin, withBotSendOrigin } from '../../delivery/sendOrigin';
 import {
   requiredQuotePolicy,
   type GroupCapabilities,
@@ -143,18 +144,23 @@ export class PluginActionExecutor {
   constructor(private readonly deps: PluginActionExecutorDeps) {}
 
   async execute(input: ExecutePluginActionInput): Promise<void> {
-    const fallbackBatch: PendingTextAndDocumentGroupFallback[] = [];
-    await this.executeOne(input, fallbackBatch);
-    await this.flushTextAndDocumentGroupFallbacks(fallbackBatch, input.signal);
+    await withBotSendOrigin(botSendOriginForPlugin(input.pluginId), async () => {
+      const fallbackBatch: PendingTextAndDocumentGroupFallback[] = [];
+      await this.executeOne(input, fallbackBatch);
+      await this.flushTextAndDocumentGroupFallbacks(fallbackBatch, input.signal);
+    });
   }
 
   async executeMany(input: Omit<ExecutePluginActionInput, 'action'> & { actions: PluginAction[] }): Promise<void> {
-    const fallbackBatch: PendingTextAndDocumentGroupFallback[] = [];
-    for (const action of input.actions) {
-      throwIfAborted(input.signal);
-      await this.executeOne({ ...input, action }, fallbackBatch);
-    }
-    await this.flushTextAndDocumentGroupFallbacks(fallbackBatch, input.signal);
+    // Every message these actions send belongs to the plugin, whoever asked for the actions.
+    await withBotSendOrigin(botSendOriginForPlugin(input.pluginId), async () => {
+      const fallbackBatch: PendingTextAndDocumentGroupFallback[] = [];
+      for (const action of input.actions) {
+        throwIfAborted(input.signal);
+        await this.executeOne({ ...input, action }, fallbackBatch);
+      }
+      await this.flushTextAndDocumentGroupFallbacks(fallbackBatch, input.signal);
+    });
   }
 
   private async executeOne(

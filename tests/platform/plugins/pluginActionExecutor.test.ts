@@ -7,6 +7,7 @@ import { armDismantleJoinRefusal } from '../../../src/platform/governance/groups
 import { PluginActionExecutor } from '../../../src/platform/pluginRuntime/runtime/pluginActionExecutor';
 import type { PluginManifest } from '../../../src/platform/pluginRuntime/manifest';
 import { MockTransportAdapter, type GroupCapabilities } from '../../support/transportTypes';
+import { botSendOriginForPlugin, currentBotSendOrigin, withBotSendOrigin } from '../../../src/platform/delivery/sendOrigin';
 
 describe('PluginActionExecutor', () => {
   it('refuses a group administration assistant approval while dismantle is locking joins', async () => {
@@ -83,6 +84,32 @@ describe('PluginActionExecutor', () => {
     });
 
     expect(groups.setGroupSubject).toHaveBeenCalledWith('group@g.us', 'Updated group', transport);
+  });
+
+  it('attributes the messages its actions send to that plugin, whoever asked, also through the outbox', async () => {
+    const transport = new MockTransportAdapter();
+    const seen: unknown[] = [];
+    const sendText = transport.sendText.bind(transport);
+    transport.sendText = (async (...args: Parameters<MockTransportAdapter['sendText']>) => {
+      seen.push(currentBotSendOrigin());
+      return sendText(...args);
+    }) as MockTransportAdapter['sendText'];
+    const outbox = { enqueue: vi.fn(async () => { seen.push(currentBotSendOrigin()); return 'outbox-1'; }) };
+    const executor = executorFor({ transport, audit: auditMock(), outbox });
+
+    await withBotSendOrigin(botSendOriginForPlugin('official.nl-assistant'), () => executor.executeMany({
+      ...baseInput([]),
+      actions: [
+        { type: 'message.sendText', chatId: 'group@g.us', text: 'hello' },
+        { type: 'message.sendText', chatId: 'group@g.us', text: '', messageSlot: { key: 'test.plugin.slot' } }
+      ]
+    }));
+
+    expect(seen).toEqual([
+      { kind: 'plugin', pluginId: 'test.plugin' },
+      { kind: 'plugin', pluginId: 'test.plugin' }
+    ]);
+    expect(currentBotSendOrigin()).toBeUndefined();
   });
 
   it('attributes plugin action audits to the authoritative actor identity', async () => {

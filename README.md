@@ -397,6 +397,15 @@ The AI Assistant requires requester confirmation of changes, then continues its 
 
 RBAC roles include `subowner`, `scope_admin`, `trusted_member`, `member`, and `guest`. `/pm why` explains why an action is allowed or denied, including plugin state, permissions, bot capability, and role hierarchy.
 
+### Assistant identity and its own activity
+
+The AI Assistant speaks as the bot account itself. Every message the account sends is its own, including automatic posts, reminders, polls and replies from enabled plugins, so it answers about them in the first person instead of disowning them. Not remembering something in the conversation is never treated as proof that it did not happen. A single identity grants no extra access: the assistant reads only the current chat, through the chat archive's usual visibility and retention rules.
+
+- **Quoted messages.** When a requester replies to a message that is not part of an assistant thread, the assistant receives that message. The bot's own messages are always included. Another member's message is included only in a private chat or where the scope already enables ambient context.
+- **Own recent posts.** Where ambient context is enabled, it also carries the bot's latest six text posts in the chat, at most 400 characters each, in a separate window that never displaces member messages.
+- **`assistant.activity.recent`.** This read-only tool lists what the bot sent in the current chat during the last 1–168 hours (72 by default), plus messages queued for that chat that are still waiting, retrying or failed. Managed groups see feature names. Platform administrators also see plugin IDs and delivery errors.
+- **Send origins.** Each send records which plugin, assistant reply or operator message produced it, using the surrounding plugin hook, job, action, command or outbox row. Records go to Redis for 30 days, keyed by the account and the WhatsApp stanza ID, and hold no message text. Authentication codes are never recorded. An unrecorded message is still the bot's own; it just has no feature label.
+
 ### Assistant reasoning effort
 
 In **Plugins → AI Assistant → Settings → Model**, choose **Auto (by prompt)** under **Reasoning effort**, or run `/assistant config model.reasoningEffort=auto` in the scope. Auto requests low effort for greetings and quick lookups, medium for ordinary questions, and high for reasoning tasks such as comparing options against constraints. Quoted follow-ups and multiple tool results can raise the effort on a later turn. Accounts set to **Use scope setting** follow this choice. A fixed account override takes precedence.

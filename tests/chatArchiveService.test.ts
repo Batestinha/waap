@@ -3300,6 +3300,37 @@ describe('ChatArchiveService', () => {
     } as never)).rejects.toThrow(/exactly one message identifier/i);
   });
 
+  it('finds a quoted message by its stanza ID whichever way the key was serialized', async () => {
+    const row = (id: string, waMsgId: string) => ({
+      ...pageArchiveRow({ id, waMsgId, bodyText: `body of ${id}` }),
+      message: { ...pageArchiveRow({ waMsgId }).message, reply: null, payloadJson: null },
+      mentions: []
+    });
+    const findMany = vi.fn(async () => [
+      row('longer', 'true_group@g.us_3EB0STANZA99_bot@lid'),
+      row('exact', 'true_group@g.us_3EB0STANZA_bot:7@lid')
+    ]);
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      waMessageSearchDocument: { findMany },
+      waMessageReaction: { findMany: vi.fn(async () => []) }
+    } as never, 'test-bot', {
+      runtimeBindingId: 'test-bot',
+      identityAddresses: new IdentityAddressTestDouble()
+    });
+
+    await expect(service.findMessageByStanzaId({ chatId: 'group@g.us', messageId: 'true_group@g.us_3EB0STANZA' }))
+      .resolves.toMatchObject({ searchDocumentId: 'exact', bodyText: 'body of exact' });
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { AND: expect.arrayContaining([
+        expect.objectContaining({ runtimeBindingId: 'test-bot', AND: expect.arrayContaining([{ chatId: { in: ['group@g.us'] } }]) }),
+        { message: { is: { waMsgId: { contains: '3EB0STANZA' } } } }
+      ]) }
+    }));
+    await expect(service.findMessageByStanzaId({ chatId: 'group@g.us', messageId: 'true_group@g.us_3EB0MISSING' })).resolves.toBeNull();
+    await expect(service.findMessageByStanzaId({ chatId: 'group@g.us', messageId: '%' })).resolves.toBeNull();
+    expect(findMany).toHaveBeenCalledTimes(2);
+  });
+
   it('summarizes visible archive types without treating literal bracket text as a placeholder', async () => {
     const groupBy = vi.fn()
       .mockResolvedValueOnce([

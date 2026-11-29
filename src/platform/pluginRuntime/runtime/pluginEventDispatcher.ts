@@ -6,6 +6,7 @@ import type { TransportFile } from '../../transport/transportTypes';
 import type { PluginAccountStickers } from '../../../../packages/plugin-sdk/src/integration-plugin';
 import type { ScopeClockContext } from '../../governance/scopes/scopeClock';
 import { withScopeClockContext } from '../../governance/scopes/scopeClockContext';
+import { botSendOriginForPlugin, withBotSendOrigin } from '../../delivery/sendOrigin';
 import type { Logger } from 'pino';
 import type { AuditLogger } from '../../audit/auditLog';
 import type { ChatArchiveExportDocument, ChatArchiveExportDocumentSet, ChatArchivePolicy } from '../../chatArchive';
@@ -131,6 +132,7 @@ export interface PluginEventDispatcherDeps {
   resolveAssistantAmbientConversation?: NonNullable<
     PluginRuntimeContext['resolveAssistantAmbientConversation']
   > | undefined;
+  assistantSelfActivity?: PluginRuntimeContext['assistantSelfActivity'];
   rememberAssistantQuoteThreadMessage?: ((input: {
     scopeId: string;
     message: NormalizedMessage;
@@ -861,14 +863,15 @@ export class PluginEventDispatcher {
             throw configResolution.error;
           }
           const clockContext = { scopeId: scope.scopeId, groupWid: scope.groupWid };
-          const invokeHook = async () => withScopeClockContext(clockContext, () => hook(input.buildEvent(plugin, scope) as never));
+          const sendOrigin = botSendOriginForPlugin(pluginId);
+          const invokeHook = async () => withBotSendOrigin(sendOrigin, () => withScopeClockContext(clockContext, () => hook(input.buildEvent(plugin, scope) as never)));
           const hookResult = installedJobDispatch
             && input.targetJobName
             && this.deps.services?.runWithInstalledJob
             ? await this.deps.services.runWithInstalledJob(pluginId, input.targetJobName, invokeHook)
             : await invokeHook();
           const actions = normalizeActions(hookResult);
-          await withScopeClockContext(clockContext, () => this.deps.actionExecutor.executeMany({
+          await withBotSendOrigin(sendOrigin, () => withScopeClockContext(clockContext, () => this.deps.actionExecutor.executeMany({
             pluginId,
             manifest: plugin.manifest,
             scopeId: scope.scopeId,
@@ -878,7 +881,7 @@ export class PluginEventDispatcher {
             ...(scope.managementMode ? { managementMode: scope.managementMode } : {}),
             ...(input.sourceMessage ? { sourceMessage: input.sourceMessage } : {}),
             actions
-          }));
+          })));
         } catch (error) {
           this.deps.logger.error({ error: loggableError(error), pluginId, hook: input.hookName }, 'Plugin hook failed');
           await this.deps.audit.record({
@@ -1082,6 +1085,7 @@ export class PluginEventDispatcher {
       ...(pluginId === 'official.nl-assistant' && this.deps.assistantPersonality ? { assistantPersonality: this.deps.assistantPersonality } : {}),
       ...(this.deps.resolveAssistantQuoteThread ? { resolveAssistantQuoteThread: this.deps.resolveAssistantQuoteThread } : {}),
       ...(this.deps.resolveAssistantAmbientConversation ? { resolveAssistantAmbientConversation: this.deps.resolveAssistantAmbientConversation } : {}),
+      ...(pluginId === 'official.nl-assistant' && this.deps.assistantSelfActivity ? { assistantSelfActivity: this.deps.assistantSelfActivity } : {}),
       ...(this.deps.rememberAssistantQuoteThreadMessage ? { rememberAssistantQuoteThreadMessage: this.deps.rememberAssistantQuoteThreadMessage } : {}),
       ...(this.deps.sendAssistantStatusText ? { sendAssistantStatusText: this.deps.sendAssistantStatusText } : {}),
       ...(this.deps.sendText ? { sendText: this.deps.sendText } : {}),

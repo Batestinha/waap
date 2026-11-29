@@ -1035,7 +1035,8 @@ function pendingContext(context: AssistantToolContext): PendingAssistantToolExec
     ...(context.managementMode ? { managementMode: context.managementMode } : {}), createdAt: new Date().toISOString(),
     conversationContext: {
       ...(context.context.conversation ? { conversation: context.context.conversation } : {}),
-      ...(context.context.ambientConversation ? { ambientConversation: context.context.ambientConversation } : {})
+      ...(context.context.ambientConversation ? { ambientConversation: context.context.ambientConversation } : {}),
+      ...(context.context.quotedMessage ? { quotedMessage: context.context.quotedMessage } : {})
     } };
 }
 function taskText(context: AssistantToolContext, key: string, values: Record<string, string> = {}): string {

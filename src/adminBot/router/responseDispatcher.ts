@@ -14,6 +14,7 @@ import type { OutboxService } from '../../platform/outbox/outboxService';
 import type { BotJobQueue } from '../../platform/jobs/queue';
 import { UserLabelService } from '../../platform/identity/userLabel';
 import { requireIdentityAddress, type MessageActor } from '../../platform/identity/messageActor';
+import { botSendOriginForPlugin, withBotSendOrigin } from '../../platform/delivery/sendOrigin';
 
 export async function dispatchCommandResponse(input: {
   message: NormalizedMessage;
@@ -27,6 +28,12 @@ export async function dispatchCommandResponse(input: {
   responsePath?: string | undefined;
   privateDeliveryFallbackChatId?: string | undefined;
 }): Promise<void> {
+  const pluginId = input.metadata.pluginId;
+  // A plugin command's reply is that plugin's message, also when the outbox sends it later.
+  return withBotSendOrigin(pluginId ? botSendOriginForPlugin(pluginId) : undefined, () => dispatchResolvedCommandResponse(input));
+}
+
+async function dispatchResolvedCommandResponse(input: Parameters<typeof dispatchCommandResponse>[0]): Promise<void> {
   const response = input.response;
   if (!response || response.kind === 'none' || input.metadata.conversation === 'silent') {
     return;

@@ -16,6 +16,13 @@ import { PrismaAuditLogger } from '../audit/auditLog';
 import { prisma } from '../db/prisma';
 import type { MessageSlotRef, NativeUrlPreview, PrivateDeliveryFallback, QuotePolicy, ScheduledEventInput, TransportAdapter } from '../transport/transportTypes';
 import { resolveRuntimeBindingId } from '../tenancy/accountTenant';
+import {
+  botSendOriginForPlugin,
+  currentBotSendOrigin,
+  parseBotSendOrigin,
+  withBotSendOrigin,
+  type BotSendOrigin
+} from '../delivery/sendOrigin';
 
 class IneligiblePrivateDelivery extends Error {}
 
@@ -36,9 +43,11 @@ export type OutboxPayload =
       quotePolicy?: QuotePolicy | undefined;
       quotedMessageId?: string | undefined;
       privateDeliveryFallback?: PrivateDeliveryFallback | undefined;
+      /** Which part of the account queued this message, restored when it is sent. */
+      origin?: BotSendOrigin | undefined;
     }
-  | { kind: 'poll'; question: string; options: string[]; allowMultipleAnswers?: boolean | undefined }
-  | { kind: 'scheduled-event'; event: SerializedScheduledEvent };
+  | { kind: 'poll'; question: string; options: string[]; allowMultipleAnswers?: boolean | undefined; origin?: BotSendOrigin | undefined }
+  | { kind: 'scheduled-event'; event: SerializedScheduledEvent; origin?: BotSendOrigin | undefined };
 
 export interface SerializedScheduledEvent {
   title: string;
@@ -142,13 +151,14 @@ export class OutboxService {
     deliveryClass?: OutboxDeliveryClass | undefined;
   }): Promise<string> {
     const deliveryClass = input.deliveryClass ?? OutboxDeliveryClass.BACKGROUND;
+    const payload = withQueuedSendOrigin(input.payload);
     const row = await this.db.outboxMessage.upsert({
       where: { dedupeKey: input.dedupeKey },
       create: {
         runtimeBindingId: this.runtimeBindingId,
         dedupeKey: input.dedupeKey,
         chatId: input.chatId,
-        payloadJson: input.payload as unknown as Prisma.InputJsonValue,
+        payloadJson: payload as unknown as Prisma.InputJsonValue,
         ...(input.payload.kind === 'operator-message' ? {operatorPrincipalId:input.payload.operatorPrincipalId} : {}),
         deliveryClass,
         status: OutboxStatus.PENDING
@@ -477,6 +487,10 @@ export class OutboxService {
 
   private async deliver(row: OutboxMessage, transport: TransportAdapter): Promise<OutboundSendResult | void> {
     const payload = readOutboxPayload(row);
+    return withBotSendOrigin(outboxSendOrigin(payload), () => this.deliverPayload(row, payload, transport));
+  }
+
+  private async deliverPayload(row: OutboxMessage, payload: OutboxPayload, transport: TransportAdapter): Promise<OutboundSendResult | void> {
     if (payload.kind === 'text' && payload.deliveryGuard) {
       if (!this.allowPluginDelivery) throw new Error('Private delivery check unavailable.');
       if (row.chatId.endsWith('@g.us') || payload.privateDeliveryFallback || !await this.allowPluginDelivery(payload.deliveryGuard, row.chatId)) {
@@ -515,7 +529,7 @@ export class OutboxService {
       return transport.sendMedia(row.chatId,file,{...options,caption:content.caption,sticker:content.kind === 'sticker',voice:content.voice,gif:content.gif,viewOnce:content.viewOnce});
     }
     if (payload.kind === 'text') {
-      await transport.sendText(row.chatId, payload.text, {
+      return transport.sendText(row.chatId, payload.text, {
         ...(payload.messageSlot ? { messageSlot: payload.messageSlot } : {}),
         ...(payload.urlPreview ? { urlPreview: payload.urlPreview } : {}),
         ...(payload.idempotencyKey ? { idempotencyKey: payload.idempotencyKey } : {}),
@@ -527,15 +541,13 @@ export class OutboxService {
             ...(payload.groupMentions?.length ? { groupMentions: payload.groupMentions } : {}),
         ...(payload.privateDeliveryFallback ? { privateDeliveryFallback: payload.privateDeliveryFallback } : {})
       });
-      return;
     }
     if (payload.kind === 'poll') {
-      await transport.sendPoll(row.chatId, payload.question, payload.options, {
+      return transport.sendPoll(row.chatId, payload.question, payload.options, {
         ...(payload.allowMultipleAnswers !== undefined ? { allowMultipleAnswers: payload.allowMultipleAnswers } : {})
       });
-      return;
     }
-    await transport.sendScheduledEvent(row.chatId, deserializeScheduledEvent(payload.event));
+    return (await transport.sendScheduledEvent(row.chatId, deserializeScheduledEvent(payload.event))) ?? undefined;
   }
 
   private recordSuccessfulClass(deliveryClass: OutboxDeliveryClass): void {
@@ -547,6 +559,23 @@ export class OutboxService {
 
 function readOutboxPayload(row: Pick<OutboxMessage, 'payloadJson'>): OutboxPayload {
   return row.payloadJson as OutboxPayload;
+}
+
+/** Keeps the queuing context's origin with the row; the delivery worker runs outside that context. */
+function withQueuedSendOrigin(payload: OutboxPayload): OutboxPayload {
+  if (payload.kind === 'operator-message' || payload.origin) {
+    return payload;
+  }
+  const origin = currentBotSendOrigin();
+  return origin ? { ...payload, origin } : payload;
+}
+
+export function outboxSendOrigin(payload: OutboxPayload): BotSendOrigin | undefined {
+  if (payload.kind === 'operator-message') {
+    return { kind: 'operator' };
+  }
+  return parseBotSendOrigin(payload.origin)
+    ?? (payload.kind === 'text' && payload.deliveryGuard ? botSendOriginForPlugin(payload.deliveryGuard.pluginId) : undefined);
 }
 
 export function serializeScheduledEvent(event: ScheduledEventInput): SerializedScheduledEvent {
