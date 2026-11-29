@@ -211,7 +211,7 @@ function AccountRow(props: {
         {account.enabled && account.lastErrorCode ? <Typography.Text type="secondary">{account.lastErrorCode}</Typography.Text> : null}
         {props.inUse ? <Tag color="green">In use</Tag> : null}
       </Space>
-      <Space wrap style={{ marginTop: 4 }}>
+      <Space wrap className="full-width" style={{ marginTop: 4 }}>
         <Typography.Text type="secondary">This month: {usageText(account.usage)}, {limitText(account)}</Typography.Text>
         {limitReached(account, account.usage) ? <Tag color="orange">Monthly limit reached</Tag> : null}
         {account.locality === 'local' && account.effectiveContextTokens

@@ -257,3 +257,32 @@ describe('usage summaries', () => {
     });
   });
 });
+
+describe('task pass usage audit', () => {
+  const pending = { actorIdentityId: 'requester', scopeId: 'scope-1', chatSurface: 'private', invocation: 'direct', message: { id: 'msg-1' } };
+  it('records the accounts, models and tokens one worker pass used, and nothing when it called no model', async () => {
+    const { recordAssistantTaskPassUsage } = await import('../src/plugins/official/nl-assistant/commands');
+    const records: unknown[] = [];
+    const audit = { record: async (entry: unknown) => { records.push(entry); } };
+    const usage = summarizeAssistantModelCalls([{ accountId: 'a', provider: 'openai', model: 'm', locality: 'cloud', ok: true,
+      inputTokens: 21460, outputTokens: 38, durationMs: 900 }])!;
+    await recordAssistantTaskPassUsage({ audit, model: { decide: async () => final, usageSummary: () => usage }, outcome: 'final', workflowId: 'wf-1', pending });
+    await recordAssistantTaskPassUsage({ audit, model: { decide: async () => final, usageSummary: () => undefined }, outcome: 'final', workflowId: 'wf-1', pending });
+    const exhausted = new AssistantAccountsExhaustedError([{ accountId: 'c', code: 'locality_local_only' }],
+      summarizeAssistantModelCalls([], [{ accountId: 'c', code: 'locality' }]));
+    await recordAssistantTaskPassUsage({ audit, model: undefined, error: exhausted, outcome: 'failed', workflowId: 'wf-2', pending });
+    expect(records).toEqual([
+      { action: 'assistant.task.model', actorIdentityId: 'requester', scopeId: 'scope-1', targetJson: { workflowId: 'wf-1', inputMessageId: 'msg-1' },
+        metadataJson: { outcome: 'final', chatSurface: 'private', invocation: 'direct', model: usage } },
+      { action: 'assistant.task.model', actorIdentityId: 'requester', scopeId: 'scope-1', targetJson: { workflowId: 'wf-2', inputMessageId: 'msg-1' },
+        metadataJson: { outcome: 'failed', chatSurface: 'private', invocation: 'direct', model: expect.objectContaining({ calls: 0, skipped: [{ accountId: 'c', code: 'locality' }] }) } }
+    ]);
+  });
+
+  it('never fails the pass when the audit write fails', async () => {
+    const { recordAssistantTaskPassUsage } = await import('../src/plugins/official/nl-assistant/commands');
+    const usage = summarizeAssistantModelCalls([{ accountId: 'a', provider: 'openai', model: 'm', locality: 'cloud', ok: true, durationMs: 1 }])!;
+    await expect(recordAssistantTaskPassUsage({ audit: { record: async () => { throw new Error('db down'); } },
+      model: { decide: async () => final, usageSummary: () => usage }, outcome: 'final', workflowId: 'wf-3', pending })).resolves.toBeUndefined();
+  });
+});
