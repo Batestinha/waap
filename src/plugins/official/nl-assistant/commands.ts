@@ -182,7 +182,10 @@ export function registerAssistantCommands(
     ephemeralStore: runtime.ephemeralStore,
     toolRegistry: (toolContext) => discoverAssistantTools({
       principal: toolContext, plugins: context.assistantTools ?? [],
-      core: createCoreAssistantTools(coreAssistantWebSearchOptions(toolContext.assistantConfig)),
+      core: createCoreAssistantTools({
+        ...coreAssistantWebSearchOptions(toolContext.assistantConfig),
+        ...(context.assistantSelfActivity ? { selfActivity: context.assistantSelfActivity } : {})
+      }),
       allowCommandExecution: toolContext.assistantConfig.allowCommandExecution,
       translate: toolContext.translate
     }),
@@ -491,7 +494,10 @@ async function discoverForPending(
     principal: { actor, scopeId: pending.scopeId, groupId: pending.groupId, groupWid,
       catalog: context.catalog, explainPermission: context.explainPermission },
     plugins: config.enabled && permission.allowed ? context.assistantTools ?? [] : [],
-    core: config.enabled && permission.allowed ? createCoreAssistantTools(coreAssistantWebSearchOptions(config)) : [],
+    core: config.enabled && permission.allowed ? createCoreAssistantTools({
+      ...coreAssistantWebSearchOptions(config),
+      ...(context.assistantSelfActivity ? { selfActivity: context.assistantSelfActivity } : {})
+    }) : [],
     allowCommandExecution: config.allowCommandExecution, translate
   });
   const audience = config.enabled && permission.allowed && assistantReplyAudience({ ...pending, context: pending.message.context });
@@ -515,6 +521,7 @@ async function discoverForPending(
     ...(pending.conversationContext?.conversation ? { conversation: pending.conversationContext.conversation } : {}),
     ...(config.ambientContext.enabled && pending.conversationContext?.ambientConversation
       ? { ambientConversation: pending.conversationContext.ambientConversation } : {}),
+    ...(pending.conversationContext?.quotedMessage ? { quotedMessage: pending.conversationContext.quotedMessage } : {}),
     ...(responseLocale ? { responseLocale } : {}),
     tools: registry.list().map((tool) => tool.descriptor),
     ...(pending.plane === 'platform_admin' && context.assistantPlatformContext

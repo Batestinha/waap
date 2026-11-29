@@ -331,6 +331,7 @@ describe('OutboxService durable retry eligibility', () => {
       where: { id: row.id },
       data: {
         status: OutboxStatus.SENT,
+        providerMessageId: 'message-1',
         sentAt: SENT_AT,
         nextAttemptAt: null,
         lastError: null

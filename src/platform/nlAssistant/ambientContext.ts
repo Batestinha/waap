@@ -5,10 +5,15 @@ import {
 } from './config';
 import type {
   AssistantAmbientConversationContext,
-  AssistantConversationMessage
+  AssistantConversationMessage,
+  AssistantMessageOrigin
 } from './context';
 
 const DEFAULT_MAX_RECORDS_PER_CHAT = ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGES;
+/** The bot's own recent posts get a separate small window so they never crowd out members. */
+export const ASSISTANT_AMBIENT_OWN_MESSAGES_MAX = 6;
+/** Own posts are reminders of what was sent; assistant.activity.recent reads more on demand. */
+export const ASSISTANT_AMBIENT_OWN_MESSAGE_MAX_CHARACTERS = 400;
 
 export interface AssistantAmbientMessageRecord {
   chatId: string;
@@ -21,6 +26,7 @@ export interface AssistantAmbientMessageRecord {
   timestamp: string;
   type: string;
   text: string;
+  origin?: AssistantMessageOrigin | undefined;
 }
 
 export interface ResolveAssistantAmbientConversationInput {
@@ -30,6 +36,8 @@ export interface ResolveAssistantAmbientConversationInput {
   maxMessageCharacters: number;
   now?: Date | undefined;
   supplementalRecords?: AssistantAmbientMessageRecord[] | undefined;
+  /** This bot account's own recent posts in the chat. */
+  ownRecords?: AssistantAmbientMessageRecord[] | undefined;
 }
 
 export class MemoryAssistantAmbientContextStore {
@@ -61,12 +69,15 @@ export class MemoryAssistantAmbientContextStore {
       ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGE_CHARACTERS
     );
     const now = input.now ?? input.message.timestamp;
-    const records = this.latestRecords({
+    const memberRecords = this.latestRecords({
       chatId: input.message.chatId,
       excludedMessageId: input.message.id,
       maxMessages,
       supplementalRecords: input.supplementalRecords ?? []
-    });
+    }).filter((record) => !record.fromMe);
+    const maxOwnMessages = Math.min(ASSISTANT_AMBIENT_OWN_MESSAGES_MAX, maxMessages);
+    const ownRecords = latestOwnRecords(input.ownRecords ?? [], input.message.chatId, input.message.id, maxOwnMessages);
+    const records = [...memberRecords, ...ownRecords].sort(compareAmbientRecords);
     if (records.length === 0) {
       return undefined;
     }
@@ -76,6 +87,7 @@ export class MemoryAssistantAmbientContextStore {
       window: {
         maxMessages,
         returnedMessages: records.length,
+        ...(input.ownRecords ? { maxOwnMessages, returnedOwnMessages: ownRecords.length } : {}),
         referenceTimestamp: now.toISOString()
       },
       messages: records.map((record) => ambientConversationMessage(record, maxMessageCharacters, now))
@@ -128,13 +140,31 @@ function ambientRecordFromMessage(
   };
 }
 
+function latestOwnRecords(
+  records: readonly AssistantAmbientMessageRecord[],
+  chatId: string,
+  excludedMessageId: string,
+  maxMessages: number
+): AssistantAmbientMessageRecord[] {
+  if (maxMessages <= 0) {
+    return [];
+  }
+  const byMessageId = new Map<string, AssistantAmbientMessageRecord>();
+  for (const record of records) {
+    if (record.fromMe && record.chatId === chatId && record.waMsgId !== excludedMessageId && record.text.trim()) {
+      byMessageId.set(record.waMsgId, record);
+    }
+  }
+  return [...byMessageId.values()].sort(compareAmbientRecords).slice(-maxMessages);
+}
+
 function ambientConversationMessage(
   record: AssistantAmbientMessageRecord,
   maxMessageCharacters: number,
   referenceTime: Date
 ): AssistantConversationMessage {
   return {
-    role: 'other',
+    role: record.fromMe ? 'assistant' : 'other',
     waMsgId: record.waMsgId,
     chatId: record.chatId,
     authorWid: record.authorWid,
@@ -144,8 +174,11 @@ function ambientConversationMessage(
     timestamp: record.timestamp,
     ageMinutes: messageAgeMinutes(record.timestamp, referenceTime),
     type: record.type,
-    text: truncateAmbientText(record.text, maxMessageCharacters),
-    source: 'ambient_context_store'
+    text: truncateAmbientText(record.text, record.fromMe
+      ? Math.min(maxMessageCharacters, ASSISTANT_AMBIENT_OWN_MESSAGE_MAX_CHARACTERS)
+      : maxMessageCharacters),
+    source: 'ambient_context_store',
+    ...(record.origin ? { origin: record.origin } : {})
   };
 }
 

@@ -13,5 +13,6 @@ export * from './limits';
 export * from './model';
 export { ASSISTANT_SCOPE_REASONING_MODES } from './reasoningEffort';
 export * from './quoteThread';
+export * from './selfActivity';
 export * from './quota';
 export * from './tools';

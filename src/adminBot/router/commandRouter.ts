@@ -24,6 +24,7 @@ import { workflowDigest } from '../../platform/workflows/contracts';
 import { delegatedCommandExecution, isDelegatedCommandRunning } from './commandDelegation';
 import type { CommandInput } from './commandMetadata';
 import { requireStableIdentityAddress } from '../../platform/identity/messageActor';
+import { botSendOriginForPlugin, withBotSendOrigin } from '../../platform/delivery/sendOrigin';
 
 function attachMessageSlot(
   response: CommandResponse | undefined,
@@ -351,7 +352,8 @@ export class CommandRouter {
     throwIfAborted(context.signal);
     let result: CommandResult;
     try {
-      const run = () => withConfiguredTextLocale(effectiveScopeId, actorContext.locale, this.i18n.localeFallbackChain(scopedLocale.locale, scopedLocale.languagePackScopes), () => withScopeClockContext({ scopeId: effectiveScopeId, groupWid: decision.groupWid }, () => registration.handler({
+      const sendOrigin = registration.metadata.pluginId ? botSendOriginForPlugin(registration.metadata.pluginId) : undefined;
+      const run = () => withBotSendOrigin(sendOrigin, () => withConfiguredTextLocale(effectiveScopeId, actorContext.locale, this.i18n.localeFallbackChain(scopedLocale.locale, scopedLocale.languagePackScopes), () => withScopeClockContext({ scopeId: effectiveScopeId, groupWid: decision.groupWid }, () => registration.handler({
         ...actorContext,
         ...(effectiveScopeId ? { scopeId: effectiveScopeId } : {}),
         ...(decision.groupId ? { groupId: decision.groupId } : {}),
@@ -359,7 +361,7 @@ export class CommandRouter {
         ...(decision.managementMode ? { managementMode: decision.managementMode } : {}),
         targets: decision.targets ?? {},
         remainingArgs: decision.remainingArgs ?? context.command.args
-      })));
+      }))));
       result = await (delegated ? delegatedCommandExecution.run(true, run) : run());
     } catch (error) {
       if (isAssistantCancellation(error)) {

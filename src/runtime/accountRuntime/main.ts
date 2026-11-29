@@ -36,6 +36,7 @@ import { basename, extname } from 'node:path';
 import { z } from 'zod';
 import {
   OutboxDeliveryClass,
+  OutboxStatus,
   PluginRuntimeActivationState,
   PluginRuntimeConsumerKind,
   Prisma,
@@ -171,6 +172,20 @@ import { RuntimeIngressDrain } from '../../platform/pluginRuntime/runtime/runtim
 import { runPluginRuntimeStartupAfterIdentityVerification } from '../../platform/pluginRuntime/runtime/verifiedRuntimeStartup';
 import { accountRuntimePluginConsumerKey } from '../../platform/pluginRuntime/runtime/pluginRuntimeRevisionService';
 import { createRedisPluginEphemeralStoreFactory, type PluginEphemeralStore } from '../../platform/pluginRuntime/runtime/pluginEphemeralStore';
+import {
+  botSendOriginForPlugin,
+  createRedisBotSendOriginStore,
+  createSendOriginRecordingTransport,
+  parseBotSendOrigin,
+  withBotSendOrigin
+} from '../../platform/delivery/sendOrigin';
+import {
+  ASSISTANT_ACTIVITY_TEXT_MAX_CHARACTERS,
+  createAssistantSelfActivityReader,
+  truncateActivityText,
+  type AssistantUndeliveredMessage
+} from '../../platform/nlAssistant/selfActivity';
+import { ASSISTANT_AMBIENT_OWN_MESSAGES_MAX } from '../../platform/nlAssistant/ambientContext';
 import { LocalPluginMediaStore } from '../../platform/pluginRuntime/runtime/pluginMediaStore';
 import { PrismaPluginDataStore } from '../../platform/pluginRuntime/manager/pluginDataStore';
 import type { PluginGroupDismantleSource } from '../../platform/pluginRuntime/types';
@@ -368,7 +383,13 @@ async function main(): Promise<void> {
       'MFA WhatsApp send path is closed'
     );
   }
-  const transport: TransportAdapter = bindMessageSlotDelivery(createChatArchiveTransport(runtimeTransport, {
+  // Remembers which feature sent each message, so the assistant can speak for all of them.
+  const botSendOrigins = createRedisBotSendOriginStore(config.REDIS_URL, config.RUNTIME_BINDING_ID);
+  const originRecordingTransport = createSendOriginRecordingTransport(runtimeTransport, {
+    store: botSendOrigins,
+    onError: (error) => logger.debug({ errorName: error instanceof Error ? error.name : 'Error' }, 'Bot send origin was not recorded')
+  });
+  const transport: TransportAdapter = bindMessageSlotDelivery(createChatArchiveTransport(originRecordingTransport, {
     archive: chatArchive,
     policy: () => runtimeConfig.cachedChatArchivePolicy(config)
   }), {
@@ -642,6 +663,15 @@ async function main(): Promise<void> {
     ...input,
     store: assistantThreadStore
   });
+  const assistantSelfActivity = createAssistantSelfActivityReader({
+    archive: chatArchive,
+    origins: botSendOrigins,
+    undelivered: (query) => listUndeliveredAssistantMessages(prisma, config.RUNTIME_BINDING_ID, query),
+    onError: (error, operation) => logger.warn({
+      errorName: error instanceof Error ? error.name : 'Error',
+      operation
+    }, 'Assistant self-activity read failed')
+  });
   const resolveAssistantAmbientConversationForRuntime = async (
     input: Parameters<MemoryAssistantAmbientContextStore['resolve']>[0]
   ) => {
@@ -683,9 +713,29 @@ async function main(): Promise<void> {
         text: message.bodyText
       }];
     });
+    const ownMessages = await assistantSelfActivity.ownMessages({
+      chatId: input.message.chatId,
+      limit: Math.min(ASSISTANT_AMBIENT_OWN_MESSAGES_MAX, input.maxMessages),
+      textOnly: true,
+      until: new Date(input.message.timestamp.getTime() + 1)
+    }).catch((error) => {
+      logger.warn({ error, chatId: input.message.chatId }, 'Unable to load the bot’s own recent messages');
+      return [];
+    });
     return assistantAmbientStore.resolve({
       ...input,
-      supplementalRecords
+      supplementalRecords,
+      ownRecords: ownMessages.map((message) => ({
+        chatId: message.chatId,
+        waMsgId: message.waMsgId,
+        authorWid: '',
+        senderWid: '',
+        fromMe: true,
+        timestamp: message.timestamp.toISOString(),
+        type: message.type,
+        text: message.text,
+        ...(message.origin ? { origin: { kind: message.origin.kind, ...(message.origin.pluginId ? { pluginId: message.origin.pluginId } : {}) } } : {})
+      }))
     });
   };
   const rememberAssistantQuoteThreadMessageForRuntime = async (input: {
@@ -1338,6 +1388,7 @@ async function main(): Promise<void> {
     assistantRunRegistry,
     resolveAssistantQuoteThread: resolveAssistantQuoteThreadForRuntime,
     resolveAssistantAmbientConversation: resolveAssistantAmbientConversationForRuntime,
+    assistantSelfActivity,
     assistantPersonality,
     rememberAssistantQuoteThreadMessage: rememberAssistantQuoteThreadMessageForRuntime,
     sendAssistantStatusText: async (status) => {
@@ -2225,7 +2276,7 @@ async function main(): Promise<void> {
   });
 
   let privateAssistantScopeFlow: PrivateAssistantScopeFlow | undefined;
-  const handlePrivateAssistantFallback = async (input: {
+  const handlePrivateAssistantFallbackWithinOrigin = async (input: {
     message: NormalizedMessage;
     actor: MessageActor;
     text: string;
@@ -2342,6 +2393,7 @@ async function main(): Promise<void> {
         assistantPlatformContext,
         runRegistry: assistantRunRegistry,
         resolveQuoteThread: resolveAssistantQuoteThreadForRuntime,
+        selfActivity: assistantSelfActivity,
         rememberQuoteThreadMessage: rememberAssistantQuoteThreadMessageForRuntime,
         sendStatusText: async (status) => {
           await transport.sendText(status.chatId, status.text, {
@@ -2402,6 +2454,10 @@ async function main(): Promise<void> {
     }
     return true;
   };
+  // Private replies come from the assistant even though they skip the plugin hook.
+  const handlePrivateAssistantFallback = (
+    ...args: Parameters<typeof handlePrivateAssistantFallbackWithinOrigin>
+  ) => withBotSendOrigin(botSendOriginForPlugin(assistantManifest.pluginId), () => handlePrivateAssistantFallbackWithinOrigin(...args));
 
   const resolvePrivateAssistantQuoteTarget = async (
     message: NormalizedMessage,
@@ -2773,7 +2829,7 @@ async function main(): Promise<void> {
       assistantTools,
       assistantRunRegistry,
       resolveAssistantQuoteThread: resolveAssistantQuoteThreadForRuntime,
-      ...(pluginId === assistantManifest.pluginId ? { assistantPersonality } : {}),
+      ...(pluginId === assistantManifest.pluginId ? { assistantPersonality, assistantSelfActivity } : {}),
       rememberAssistantQuoteThreadMessage: rememberAssistantQuoteThreadMessageForRuntime,
       sendAssistantStatusText: async (status) => {
         await transport.sendText(status.chatId, status.text, {
@@ -3641,6 +3697,7 @@ async function main(): Promise<void> {
         await assistantContinuationQueue.close();
         await outboxQueue.close();
         await pluginEphemeralStores.close();
+        await botSendOrigins.close();
         for (const registry of pluginDatabaseRegistries) {
           registry.closeAll();
         }
@@ -4778,4 +4835,61 @@ function httpError(statusCode: number, message: string): Error & { statusCode: n
   const error = new Error(message) as Error & { statusCode: number };
   error.statusCode = statusCode;
   return error;
+}
+
+const UNDELIVERED_OUTBOX_STATUSES = [OutboxStatus.PENDING, OutboxStatus.RETRYING, OutboxStatus.FAILED];
+
+/** Queued messages for one chat that have not been delivered, newest first. */
+async function listUndeliveredAssistantMessages(
+  db: Pick<typeof prisma, 'outboxMessage'>,
+  runtimeBindingId: string,
+  query: { chatId: string; since: Date; limit: number }
+): Promise<AssistantUndeliveredMessage[]> {
+  const rows = await db.outboxMessage.findMany({
+    where: {
+      runtimeBindingId,
+      chatId: query.chatId,
+      status: { in: UNDELIVERED_OUTBOX_STATUSES },
+      createdAt: { gte: query.since }
+    },
+    orderBy: { createdAt: 'desc' },
+    take: Math.max(1, Math.min(20, Math.floor(query.limit))),
+    select: { chatId: true, createdAt: true, status: true, attempts: true, payloadJson: true, lastError: true }
+  });
+  return rows.map((row) => {
+    const payload = (row.payloadJson ?? {}) as Record<string, unknown>;
+    const described = describeQueuedPayload(payload);
+    const origin = payload.kind === 'operator-message'
+      ? { kind: 'operator' as const }
+      : parseBotSendOrigin(payload.origin);
+    return {
+      chatId: row.chatId,
+      queuedAt: row.createdAt,
+      status: row.status === OutboxStatus.FAILED ? 'failed' : row.status === OutboxStatus.RETRYING ? 'retrying' : 'waiting',
+      attempts: row.attempts,
+      kind: described.kind,
+      text: truncateActivityText(described.text, ASSISTANT_ACTIVITY_TEXT_MAX_CHARACTERS),
+      ...(origin ? { origin } : {}),
+      ...(row.lastError ? { lastError: truncateActivityText(row.lastError, 200) } : {})
+    };
+  });
+}
+
+function describeQueuedPayload(payload: Record<string, unknown>): Pick<AssistantUndeliveredMessage, 'kind' | 'text'> {
+  const content = payload.kind === 'operator-message' && payload.content && typeof payload.content === 'object'
+    ? payload.content as Record<string, unknown>
+    : payload;
+  const text = (value: unknown) => typeof value === 'string' ? value : '';
+  switch (content.kind) {
+    case 'text':
+      return { kind: 'text', text: text(content.text) };
+    case 'poll':
+      return { kind: 'poll', text: text(content.question) };
+    case 'scheduled-event':
+      return { kind: 'event', text: text((content.event as Record<string, unknown> | undefined)?.title) };
+    case 'event':
+      return { kind: 'event', text: text(content.title) };
+    default:
+      return { kind: 'media', text: text(content.caption) };
+  }
 }

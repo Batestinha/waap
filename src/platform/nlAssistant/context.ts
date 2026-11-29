@@ -70,6 +70,8 @@ export interface AssistantContext {
   message?: AssistantMessageSummary | undefined;
   conversation?: AssistantConversationContext | undefined;
   ambientConversation?: AssistantAmbientConversationContext | undefined;
+  /** The message the requester replied to, when it is not part of an assistant thread. */
+  quotedMessage?: AssistantQuotedMessageContext | undefined;
   responseLocale?: AssistantResponseLocale | undefined;
   botCapabilities?: PluginGroupCapabilities | undefined;
   platform?: AssistantPlatformContext | undefined;
@@ -95,9 +97,36 @@ export interface AssistantAmbientConversationContext {
   window: {
     maxMessages: number;
     returnedMessages: number;
+    /** How many of the returned messages are this bot account's own posts. */
+    maxOwnMessages?: number | undefined;
+    returnedOwnMessages?: number | undefined;
     referenceTimestamp: string;
   };
   messages: AssistantConversationMessage[];
+}
+
+/**
+ * Which part of this bot account sent a message. `feature` is the declared
+ * feature name; `pluginId` is shown to platform administrators only.
+ */
+export interface AssistantMessageOrigin {
+  kind: 'plugin' | 'assistant' | 'operator';
+  feature?: string | undefined;
+  pluginId?: string | undefined;
+}
+
+export interface AssistantQuotedMessageContext {
+  waMsgId: string;
+  /** True when this bot account sent the quoted message. */
+  fromMe: boolean;
+  authorDisplayName?: string | undefined;
+  timestamp?: string | undefined;
+  ageMinutes?: number | undefined;
+  type: string;
+  text: string;
+  hasMedia: boolean;
+  origin?: AssistantMessageOrigin | undefined;
+  source: 'chat_archive' | 'quoted_snapshot';
 }
 
 export interface AssistantConversationMessage {
@@ -114,6 +143,7 @@ export interface AssistantConversationMessage {
   type: string;
   text: string;
   source: 'current_message' | 'transport' | 'assistant_thread_store' | 'ambient_context_store';
+  origin?: AssistantMessageOrigin | undefined;
 }
 
 export interface AssistantResponseLocale {
@@ -136,6 +166,8 @@ export interface AssistantPlatformContext {
 
 export interface AssistantPluginSummary {
   pluginId: string;
+  /** The feature name the plugin declares for people. */
+  name?: string | undefined;
   description: string;
   assistant?: PluginAssistantMetadata | undefined;
   enabled: boolean;
@@ -212,6 +244,7 @@ export async function buildAssistantContext(input: {
   message?: NormalizedMessage | undefined;
   conversation?: AssistantConversationContext | undefined;
   ambientConversation?: AssistantAmbientConversationContext | undefined;
+  quotedMessage?: AssistantQuotedMessageContext | undefined;
   botIdentityId?: string | undefined;
   mentionsBot?: boolean | undefined;
   isQuoteReplyToBot?: boolean | undefined;
@@ -255,7 +288,13 @@ export async function buildAssistantContext(input: {
       )
     } : {}),
     ...(input.conversation ? { conversation: input.conversation } : {}),
-    ...(input.ambientConversation ? { ambientConversation: input.ambientConversation } : {}),
+    ...(input.ambientConversation ? {
+      ambientConversation: {
+        ...input.ambientConversation,
+        messages: input.ambientConversation.messages.map((message) => withLabelledOrigin(message, plane, manifests))
+      }
+    } : {}),
+    ...(input.quotedMessage ? { quotedMessage: withLabelledOrigin(input.quotedMessage, plane, manifests) } : {}),
     ...(input.responseLocale ? { responseLocale: summarizeResponseLocale(input.responseLocale) } : {}),
     ...(input.botCapabilities ? { botCapabilities: input.botCapabilities } : {}),
     ...(input.platform ? { platform: input.platform } : {}),
@@ -281,6 +320,43 @@ function assistantInvocationPolicy(config: AssistantConfig): AssistantInvocation
       unmentionedQuoteReply: 'ignored'
     }
   };
+}
+
+/**
+ * Names the feature that sent a message. Managed groups see only the declared
+ * feature name, and an operator's message there is simply the bot's own;
+ * platform administrators also see the plugin ID.
+ */
+export function labelMessageOrigin(
+  origin: AssistantMessageOrigin,
+  plane: AssistantPlane,
+  manifests: readonly Pick<PluginManifest, 'pluginId' | 'name'>[]
+): AssistantMessageOrigin | undefined {
+  if (origin.kind === 'operator' && plane === 'managed_group') {
+    return undefined;
+  }
+  // A continuation rebuilds an already labelled context, so keep a name found earlier.
+  const feature = (origin.kind === 'plugin' && origin.pluginId
+    ? manifests.find((manifest) => manifest.pluginId === origin.pluginId)?.name?.trim()
+    : undefined) || origin.feature;
+  return {
+    kind: origin.kind,
+    ...(feature ? { feature } : {}),
+    ...(plane === 'platform_admin' && origin.pluginId ? { pluginId: origin.pluginId } : {})
+  };
+}
+
+function withLabelledOrigin<T extends { origin?: AssistantMessageOrigin | undefined }>(
+  message: T,
+  plane: AssistantPlane,
+  manifests: readonly Pick<PluginManifest, 'pluginId' | 'name'>[]
+): T {
+  if (!message.origin) {
+    return message;
+  }
+  const { origin, ...rest } = message;
+  const labelled = labelMessageOrigin(origin, plane, manifests);
+  return (labelled ? { ...rest, origin: labelled } : rest) as T;
 }
 
 function summarizeResponseLocale(
@@ -511,6 +587,7 @@ async function summarizePlugin(
     : summarizeUnknownPluginConfig(config);
   return {
     pluginId: manifest.pluginId,
+    ...(manifest.name?.trim() ? { name: manifest.name.trim() } : {}),
     description: translatedPluginMessage(
       manifest,
       manifest.descriptionKey,

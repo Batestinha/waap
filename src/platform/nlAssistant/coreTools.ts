@@ -12,6 +12,19 @@ import {
 import { throwIfAborted } from './cancellation';
 import type { AssistantConfig } from './config';
 import { createAssistantWebSearchTool, type AssistantWebSearchFn } from './webSearch';
+import {
+  ASSISTANT_ACTIVITY_RECENT_TOOL,
+  ASSISTANT_ACTIVITY_TEXT_MAX_CHARACTERS,
+  truncateActivityText,
+  type AssistantOwnMessage,
+  type AssistantSelfActivityReader,
+  type AssistantUndeliveredMessage
+} from './selfActivity';
+import type { BotSendOrigin } from '../delivery/sendOrigin';
+
+const ACTIVITY_DEFAULT_HOURS = 72;
+const ACTIVITY_DEFAULT_LIMIT = 12;
+const ACTIVITY_UNDELIVERED_LIMIT = 10;
 import type { PluginCommandExecutionInput } from '../pluginRuntime/runtime/pluginCommandExecution';
 
 const queryInputSchema = z.object({
@@ -47,6 +60,8 @@ export interface AssistantWebSearchToolOptions {
 export interface CreateCoreAssistantToolsOptions {
   helpTools?: AssistantTool[] | undefined;
   webSearch?: AssistantWebSearchToolOptions | undefined;
+  /** Enables assistant.activity.recent: what this bot account sent in the current chat. */
+  selfActivity?: AssistantSelfActivityReader | undefined;
 }
 
 export function coreAssistantWebSearchOptions(config: Pick<AssistantConfig, 'web'>): Pick<CreateCoreAssistantToolsOptions, 'webSearch'> {
@@ -64,7 +79,8 @@ export function createCoreAssistantTools(options: CreateCoreAssistantToolsOption
     messageInspectTool(),
     commandExecuteTool(),
     ...helpTools,
-    ...(options.webSearch ? [createAssistantWebSearchTool(options.webSearch)] : [])
+    ...(options.webSearch ? [createAssistantWebSearchTool(options.webSearch)] : []),
+    ...(options.selfActivity ? [activityRecentTool(options.selfActivity)] : [])
   ];
 }
 
@@ -468,6 +484,110 @@ export function commandInputForAssistant(ctx: AssistantToolContext, body: string
     operationId: ctx.workflowOperationId,
     approvedBinding: ctx.approvedCommandBinding
   };
+}
+
+const activityInputSchema = z.object({
+  hours: z.number().int().min(1).max(168).optional(),
+  limit: z.number().int().min(1).max(20).optional()
+}).strict();
+
+function activityRecentTool(
+  reader: AssistantSelfActivityReader
+): AssistantTool<z.infer<typeof activityInputSchema>, z.infer<typeof linesOutputSchema>> {
+  return {
+    descriptor: {
+      name: ASSISTANT_ACTIVITY_RECENT_TOOL,
+      description: 'List what this bot account sent in the current chat recently, including automatic posts from its features, and messages for this chat that are still waiting or failed to send. Read-only. Covers only the current chat.',
+      inputSchema: jsonSchemaForZodObject({
+        hours: { type: 'integer', minimum: 1, maximum: 168 },
+        limit: { type: 'integer', minimum: 1, maximum: 20 }
+      }),
+      outputSchema: linesJsonSchema(),
+      mutation: 'none',
+      dangerous: false,
+      approval: 'never'
+    },
+    inputSchema: activityInputSchema,
+    outputSchema: linesOutputSchema,
+    async run(ctx, input) {
+      throwIfAborted(ctx.signal);
+      const hours = input.hours ?? ACTIVITY_DEFAULT_HOURS;
+      const now = new Date();
+      const since = new Date(now.getTime() - hours * 3_600_000);
+      const chatId = ctx.message.chatId;
+      const [sent, undelivered] = await Promise.all([
+        reader.ownMessages({ chatId, limit: input.limit ?? ACTIVITY_DEFAULT_LIMIT, since }),
+        reader.undeliveredMessages({ chatId, since, limit: ACTIVITY_UNDELIVERED_LIMIT })
+      ]);
+      throwIfAborted(ctx.signal);
+      const admin = ctx.context.plane === 'platform_admin';
+      const label = (origin: BotSendOrigin | undefined) => activityOriginLabel(origin, ctx.context.plugins, admin);
+      const lines: string[] = [];
+      if (sent.length === 0 && undelivered.length === 0) {
+        lines.push(`I found no messages of mine in this chat in the last ${hours} hours.`);
+      }
+      if (sent.length > 0) {
+        lines.push(`Messages I sent in this chat in the last ${hours} hours, oldest first:`);
+        lines.push(...sent.map((message) => `${activityTime(message.timestamp, now)} · ${label(message.origin)} · ${describeOwnMessage(message)}`));
+      }
+      if (undelivered.length > 0) {
+        lines.push('Messages for this chat that were not delivered, newest first:');
+        lines.push(...undelivered.map((message) => [
+          activityTime(message.queuedAt, now),
+          label(message.origin),
+          undeliveredStatus(message),
+          `${message.kind}: ${message.text || '(no text)'}`,
+          ...(admin && message.lastError ? [`error: ${message.lastError}`] : [])
+        ].join(' · ')));
+      }
+      lines.push('This covers only messages kept in this chat\u2019s history.');
+      return { content: { lines: lines.map((line) => truncateActivityText(line, 1000)) } };
+    }
+  };
+}
+
+function activityOriginLabel(
+  origin: BotSendOrigin | undefined,
+  plugins: AssistantToolContext['context']['plugins'],
+  admin: boolean
+): string {
+  if (!origin) {
+    return 'me';
+  }
+  if (origin.kind === 'assistant') {
+    return 'me (assistant reply)';
+  }
+  if (origin.kind === 'operator') {
+    return admin ? 'an operator, through me' : 'me';
+  }
+  const name = plugins.find((plugin) => plugin.pluginId === origin.pluginId)?.name;
+  const feature = name ? `my ${name} feature` : 'one of my features';
+  return admin && origin.pluginId ? `${feature} (${origin.pluginId})` : feature;
+}
+
+function describeOwnMessage(message: AssistantOwnMessage): string {
+  const kind = message.type === 'chat' ? '' : `[${message.type.replace(/_/g, ' ')}] `;
+  const text = truncateActivityText(message.text, ASSISTANT_ACTIVITY_TEXT_MAX_CHARACTERS);
+  return text ? `${kind}${text}` : `${kind || '[message] '}(no text)`;
+}
+
+function undeliveredStatus(message: AssistantUndeliveredMessage): string {
+  switch (message.status) {
+    case 'failed':
+      return 'sending failed';
+    case 'retrying':
+      return `still trying to send (${message.attempts} attempts)`;
+    case 'waiting':
+      return 'waiting to be sent';
+  }
+}
+
+function activityTime(timestamp: Date, now: Date): string {
+  const minutes = Math.max(0, Math.round((now.getTime() - timestamp.getTime()) / 60_000));
+  const ago = minutes < 60 ? `${minutes} min ago`
+    : minutes < 48 * 60 ? `${Math.round(minutes / 60)} h ago`
+      : `${Math.round(minutes / 1440)} days ago`;
+  return `${timestamp.toISOString().slice(0, 16).replace('T', ' ')} UTC (${ago})`;
 }
 
 function queryJsonSchema(): Record<string, unknown> {

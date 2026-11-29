@@ -42,6 +42,8 @@ import {
   type AssistantInvocationKind,
   type AssistantQuotaStore,
   type ResolveAssistantAmbientConversationInput,
+  type AssistantQuotedMessageContext,
+  type AssistantSelfActivityReader,
   type AssistantTool,
   type AssistantToolContext,
   type AssistantThreadRole,
@@ -122,6 +124,8 @@ export interface AssistantConversationRuntime {
   resolveAmbientConversation?: ((
     input: ResolveAssistantAmbientConversationInput
   ) => Promise<AssistantAmbientConversationContext | undefined>) | undefined;
+  /** What this bot account itself sent; available to the assistant only. */
+  selfActivity?: AssistantSelfActivityReader | undefined;
   rememberQuoteThreadMessage?: ((input: {
     scopeId: string;
     message: NormalizedMessage;
@@ -597,6 +601,8 @@ async function askAssistantWithSignal(
       })
     : undefined;
   throwIfAborted(signal);
+  const quotedMessage = quoteThread ? undefined : await resolveQuotedMessage(input, assistantConfig);
+  throwIfAborted(signal);
   const ambientConversation = await resolveAmbientConversation(input, assistantConfig);
   throwIfAborted(signal);
   const commandInventory = await discoverAssistantCommands({
@@ -622,7 +628,11 @@ async function askAssistantWithSignal(
       catalog: input.runtime.catalog, explainPermission: input.runtime.explainPermission
     },
     plugins: input.runtime.assistantTools ?? [],
-    core: createCoreAssistantTools({ helpTools, ...coreAssistantWebSearchOptions(assistantConfig) }),
+    core: createCoreAssistantTools({
+      helpTools,
+      ...coreAssistantWebSearchOptions(assistantConfig),
+      ...(input.runtime.selfActivity ? { selfActivity: input.runtime.selfActivity } : {})
+    }),
     allowCommandExecution: assistantConfig.allowCommandExecution,
     translate
   });
@@ -650,6 +660,7 @@ async function askAssistantWithSignal(
     message: input.message,
     ...(quoteThread ? { conversation: quoteThread } : {}),
     ...(ambientConversation ? { ambientConversation } : {}),
+    ...(quotedMessage ? { quotedMessage } : {}),
     ...(input.botIdentityId ? { botIdentityId: input.botIdentityId } : {}),
     mentionsBot: Boolean(input.mentionsBot),
     ...(input.isQuoteReplyToBot !== undefined ? { isQuoteReplyToBot: input.isQuoteReplyToBot } : {}),
@@ -1005,6 +1016,40 @@ function assistantResultShouldReply(result: AssistantRunResult): boolean {
     && result.kind !== 'continuing'
     && result.kind !== 'pending_approval'
     && result.kind !== 'tool_response_dispatched';
+}
+
+/**
+ * The message the requester replied to. The bot's own messages are always
+ * included; another member's message only where the scope already shares
+ * recent group messages with the assistant, or in the requester's private chat.
+ */
+async function resolveQuotedMessage(
+  input: AssistantConversationInput,
+  config: AssistantConfig
+): Promise<AssistantQuotedMessageContext | undefined> {
+  if (!input.message.replyTo || !input.runtime.selfActivity) {
+    return undefined;
+  }
+  try {
+    const quoted = await input.runtime.selfActivity.quotedMessage({
+      message: input.message,
+      quotesBot: Boolean(input.isQuoteReplyToBot),
+      now: input.now ?? input.message.timestamp
+    });
+    if (!quoted) {
+      return undefined;
+    }
+    const memberMessageAllowed = input.chatSurface === 'private' || config.ambientContext.enabled;
+    return quoted.fromMe || memberMessageAllowed ? quoted : undefined;
+  } catch (error) {
+    logger.warn({
+      error,
+      pluginId,
+      scopeId: input.scopeId,
+      messageId: input.message.id
+    }, 'Assistant quoted message resolution failed');
+    return undefined;
+  }
 }
 
 async function resolveAmbientConversation(

@@ -25,6 +25,7 @@ import {
   type TransportAdapter
 } from '../transport/transportTypes';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../tenancy/accountTenant';
+import { parseSerializedWhatsAppMessageId } from '../transport/messageIds';
 import { comparePollVoteRevisions } from '../transport/pollVoteOrdering';
 import { LocalChatArchiveMediaStore, type ChatArchiveMediaStore } from './chatArchiveMediaStore';
 import {
@@ -1811,6 +1812,46 @@ export class ChatArchiveService {
       return null;
     }
     const [result] = await this.withAuthorIdentities([toSearchResult(row)], input.stateAsOf ?? input.now ?? new Date());
+    return result ?? null;
+  }
+
+  /**
+   * The visible message in one chat with this WhatsApp stanza ID. Quotes and
+   * archive rows may serialize the same message key differently (with or
+   * without the group participant), so this matches the stanza ID itself.
+   */
+  async findMessageByStanzaId(input: {
+    chatId: string;
+    messageId: string;
+    includeCommunityRootGroups?: boolean | undefined;
+    now?: Date | undefined;
+  }): Promise<ChatArchiveSearchResult | null> {
+    const chatId = input.chatId.trim();
+    const stanzaId = (parseSerializedWhatsAppMessageId(input.messageId)?.stanzaId ?? input.messageId).trim();
+    if (!chatId || !/^[A-Za-z0-9]{6,128}$/.test(stanzaId)) {
+      return null;
+    }
+    const where = await this.messageListWhere({
+      chatId,
+      includeCommunityRootGroups: input.includeCommunityRootGroups,
+      now: input.now
+    }, { excludeHidden: true });
+    if (!where) {
+      return null;
+    }
+    const rows = await this.db.waMessageSearchDocument.findMany({
+      where: { AND: [where, { message: { is: { waMsgId: { contains: stanzaId } } } }] },
+      include: archiveRowInclude(),
+      take: 5
+    });
+    const row = rows.find((candidate) => {
+      const waMsgId = candidate.message.waMsgId;
+      return waMsgId === stanzaId || parseSerializedWhatsAppMessageId(waMsgId)?.stanzaId === stanzaId;
+    });
+    if (!row) {
+      return null;
+    }
+    const [result] = await this.withAuthorIdentities([toSearchResult(row)], input.now ?? new Date());
     return result ?? null;
   }
 

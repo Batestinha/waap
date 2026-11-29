@@ -65,6 +65,7 @@ import type {
   AssistantPlatformContext,
   ResolveAssistantAmbientConversationInput,
   AssistantRunRegistry,
+  AssistantSelfActivityReader,
   AssistantTool
 } from '../../nlAssistant';
 
@@ -255,6 +256,7 @@ export interface PluginRuntimeContext {
   resolveAssistantAmbientConversation?(
     input: ResolveAssistantAmbientConversationInput
   ): Promise<AssistantAmbientConversationContext | undefined>;
+  assistantSelfActivity?: AssistantSelfActivityReader | undefined;
   rememberAssistantQuoteThreadMessage?(input: {
     scopeId: string;
     message: NormalizedMessage;

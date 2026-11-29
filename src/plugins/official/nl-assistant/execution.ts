@@ -83,7 +83,7 @@ export interface PendingAssistantToolExecution {
   createdAt: string;
   /** Bounded conversational evidence only; permissions and capabilities are rechecked on recovery. */
   conversationContext?: Pick<import('../../../platform/nlAssistant/context').AssistantContext,
-    'conversation' | 'ambientConversation'> | undefined;
+    'conversation' | 'ambientConversation' | 'quotedMessage'> | undefined;
 }
 
 export async function executeAssistantToolCall(input: AssistantToolExecutionInput): Promise<{
