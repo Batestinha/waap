@@ -72,6 +72,7 @@ import {
 } from './pluginParticipantIdentity';
 import { projectPluginPollVote } from './pluginPollVoteIdentity';
 import { pluginMemberStandingsReader } from '../../governance/standing/pluginMemberStandings';
+import { pluginAccessRestrictionsReader } from '../../governance/access/accessRestrictionService';
 import type {
   PluginTopologyCoverageEnvelope,
   PluginTopologyCoveragePolicyChange,
@@ -214,6 +215,7 @@ export interface PluginEventDispatcherDeps {
   isCommunityChildGroup?: NonNullable<PluginRuntimeContext['isCommunityChildGroup']> | undefined;
   coveredGroupsForScope?: NonNullable<PluginRuntimeContext['coveredGroupsForScope']> | undefined;
   memberStandings?: Pick<import('../../governance/standing/memberStandingService').MemberStandingService, 'activeStandingsForScope'> | undefined;
+  accessRestrictions?: Pick<import('../../governance/access/accessRestrictionService').AccessRestrictionService, 'ownForScope'> | undefined;
   /** Builds the newcomer guide for one plugin; the plugin id limits it to the plugin's enabled scopes. */
   privateTextReceipt?: (pluginId: string) => NonNullable<PluginRuntimeContext['privateTextReceipt']>;
   newcomerGuideFor?: ((pluginId: string) => import('../../../../packages/plugin-sdk/src/newcomer-guide').PluginNewcomerGuideFor) | undefined;
@@ -1257,6 +1259,13 @@ export class PluginEventDispatcher {
           enabledFor: scopeId => this.deps.pluginManager.isEnabled(pluginId, scopeId),
           standings: this.deps.memberStandings,
           listEnabledScopes: () => this.deps.pluginManager.listEnabledScopes(pluginId)
+        }) }
+        : {}),
+      ...(this.deps.accessRestrictions
+        ? { accessRestrictionsForScope: pluginAccessRestrictionsReader({
+          pluginId,
+          restrictions: this.deps.accessRestrictions,
+          enabledFor: scopeId => this.deps.pluginManager.isEnabled(pluginId, scopeId)
         }) }
         : {}),
       ...(this.deps.privateTextReceipt ? { privateTextReceipt: this.deps.privateTextReceipt(pluginId) } : {}),

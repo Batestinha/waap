@@ -12,7 +12,8 @@ import { logger } from '../logging/logger';
 import { canReadCommunityArchiveGroup } from './chatArchiveGroupAccess';
 import { browserArchivePage } from './chatArchiveBrowserPage';
 import { SensitiveMessageSuppressionService } from './sensitiveMessageSuppression';
-import type { MemberStandingService } from '../governance/standing/memberStandingService';
+import { confinedScopeGroups } from '../governance/access/accessRestrictionService';
+import type { ChatReadConfinementSource } from '../governance/access/chatReadConfinements';
 
 const MAX_BINARY_BYTES = 50 * 1024 * 1024;
 const MAX_STORED_MEDIA_BYTES = 25 * 1024 * 1024;
@@ -55,8 +56,8 @@ export class ChatArchiveWebService {
     whatsAppAccountId: string; runtimeBindingId: string; issuer: string; allowedScopeIds: readonly string[];
     now?: (() => Date) | undefined;
     currentMemberIdentityIdsForScope?: ((scopeId: string) => Promise<readonly string[]>) | undefined;
-    /** Moderation standings: suspended viewers keep reading, expelled viewers read nothing of the scope. */
-    memberStandings?: Pick<MemberStandingService, 'activeStandingsForIdentities' | 'scopeTreeIds'> | undefined;
+    /** Recorded confinements: a confined viewer reaches only the allowed groups of the confined scopes. */
+    confinements?: ChatReadConfinementSource | undefined;
     installationId?: string | undefined;
     allowLegacyV1?: boolean | undefined;
   }) {
@@ -276,23 +277,15 @@ export class ChatArchiveWebService {
     const enabled = async (scopeId: string) => !this.options.externalAccess || await this.options.externalAccess(scopeId);
     const grants = { ...granted, scopes: (await Promise.all(granted.scopes.map(async scope => await enabled(scope.id) ? scope : undefined)))
       .filter(scope => scope !== undefined) };
-    if (!this.options.memberStandings || !grants.identityIds.length) return grants;
-    const standings = await this.options.memberStandings.activeStandingsForIdentities(grants.identityIds);
-    if (!standings.length) return grants;
-    const expelled = new Set<string>();
-    const retained = new Map<string, Set<string>>();
-    for (const standing of standings) {
-      const tree = await this.options.memberStandings.scopeTreeIds(standing.scopeId);
-      if (standing.standing === 'expelled') tree.forEach(scopeId => expelled.add(scopeId));
-      else for (const scopeId of tree) {
-        const groups = retained.get(scopeId) ?? new Set<string>();
-        standing.retainedGroupIds.forEach(groupId => groups.add(groupId));
-        retained.set(scopeId, groups);
-      }
-    }
+    if (!this.options.confinements || !grants.identityIds.length) return grants;
+    const confinements = await this.options.confinements.confinementsFor(grants.identityIds);
+    if (!confinements.length) return grants;
+    const confined = confinedScopeGroups(confinements);
+    const expelled = new Set([...confined].filter(([, groups]) => groups.size === 0).map(([scopeId]) => scopeId));
+    const retained = new Map([...confined].filter(([, groups]) => groups.size > 0));
     let scopes = grants.scopes.filter(scope => !expelled.has(scope.id));
     if (!authorization) {
-      // Platform-authorized reads already list suspended viewers; local legacy reads add them here.
+      // Platform-authorized reads already list confined viewers; local legacy reads add them here.
       const known = new Set(scopes.map(scope => scope.id));
       const missing = [...retained.keys()].filter(scopeId => !known.has(scopeId) && !expelled.has(scopeId)
         && this.allowedScopeIds.includes(scopeId));

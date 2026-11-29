@@ -115,6 +115,7 @@ export interface PluginCommandContext {
   coveredGroupsForScope?: PluginRuntimeContext['coveredGroupsForScope'] | undefined;
   listEnabledScopes?: PluginRuntimeContext['listEnabledScopes'] | undefined;
   memberStandingsForScope?: PluginRuntimeContext['memberStandingsForScope'] | undefined;
+  accessRestrictionsForScope?: PluginRuntimeContext['accessRestrictionsForScope'] | undefined;
   permissionHoldersForScope?: PluginRuntimeContext['permissionHoldersForScope'] | undefined;
   memberScopeFor?: PluginRuntimeContext['memberScopeFor'] | undefined;
   privateTextReceipt?: ((scopeId: string, key: string) => Promise<'MISSING' | 'PENDING' | 'RETRYING' | 'SENT' | 'FAILED'>) | undefined;
@@ -248,6 +249,7 @@ export interface PluginServiceRegistrationContext {
   isCommunityChildGroup?(groupWid: string): Promise<boolean>;
   coveredGroupsForScope?: PluginRuntimeContext['coveredGroupsForScope'] | undefined;
   memberStandingsForScope?: PluginRuntimeContext['memberStandingsForScope'] | undefined;
+  accessRestrictionsForScope?: PluginRuntimeContext['accessRestrictionsForScope'] | undefined;
   permissionHoldersForScope?: PluginRuntimeContext['permissionHoldersForScope'] | undefined;
   memberScopeFor?: PluginRuntimeContext['memberScopeFor'] | undefined;
   privateTextReceipt?: ((scopeId: string, key: string) => Promise<'MISSING' | 'PENDING' | 'RETRYING' | 'SENT' | 'FAILED'>) | undefined;

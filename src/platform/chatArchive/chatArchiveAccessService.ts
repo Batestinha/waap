@@ -9,7 +9,9 @@ import { IdentityAccessService } from '../governance/authz/accessPlanes';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../tenancy/accountTenant';
 import type { ChatArchiveScopePolicy } from './chatArchiveService';
 import { canReadCommunityArchiveGroup } from './chatArchiveGroupAccess';
-import { MemberStandingService } from '../governance/standing/memberStandingService';
+import { applyConfinements } from '../governance/access/accessRestrictionService';
+import type { ChatReadConfinementSource } from '../governance/access/chatReadConfinements';
+import { hostChatReadConfinements } from '../governance/standing/legacyStandingConfinements';
 
 export type ChatArchiveReadableChatSet =
   | { kind: 'all'; reason: 'bot-admin' }
@@ -34,18 +36,18 @@ const MANAGED_GROUP_SOURCE_KINDS = [
 export class ChatArchiveAccessService {
   private readonly identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'>;
   private readonly access: IdentityAccessService;
-  private readonly standings: Pick<MemberStandingService, 'activeStandingsForIdentities' | 'scopeTreeIds'>;
+  private readonly confinements: ChatReadConfinementSource;
 
   constructor(
     private readonly db: PrismaClient = prisma,
     private readonly whatsAppAccountId: string = resolveWhatsAppAccountId(),
     private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId),
     identityAddresses?: Pick<IdentityAddressService, 'resolveStableIdentity'>,
-    standings?: Pick<MemberStandingService, 'activeStandingsForIdentities' | 'scopeTreeIds'>
+    confinements?: ChatReadConfinementSource
   ) {
     this.identityAddresses = identityAddresses ?? new IdentityAddressService(db);
     this.access = new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
-    this.standings = standings ?? new MemberStandingService(db, whatsAppAccountId, this.runtimeBindingId);
+    this.confinements = confinements ?? hostChatReadConfinements(db, whatsAppAccountId, this.runtimeBindingId);
   }
 
   async readableChatsForActor(
@@ -139,47 +141,34 @@ export class ChatArchiveAccessService {
       }
     }
 
-    await this.applyStandings(identity.identityId, readable);
+    await this.applyConfinements(identity.identityId, readable);
     return { kind: 'some', chatIds: [...readable].sort() };
   }
 
   /**
-   * Suspended identities keep the chats they belonged to when the suspension started; expelled
-   * identities lose every chat of the scope, including groups the bot has already left.
+   * Confinements recorded for the identity (by the decision owner) replace its reach inside their
+   * scope trees, including groups the bot has already left.
    */
-  private async applyStandings(identityId: string, readable: Set<string>): Promise<void> {
-    const standings = await this.standings.activeStandingsForIdentities([identityId]);
-    if (standings.length === 0) return;
-    const retainedGroupIds = [...new Set(standings
-      .filter((standing) => standing.standing === 'suspended')
-      .flatMap((standing) => standing.retainedGroupIds))];
-    if (retainedGroupIds.length > 0) {
-      const retained = await this.db.groupRegistry.findMany({
-        where: { runtimeBindingId: this.runtimeBindingId, id: { in: retainedGroupIds } },
-        select: { chatId: true }
-      });
-      retained.forEach((group) => readable.add(group.chatId));
-    }
-    const expelled = new Set<string>();
-    const retained = new Map<string, Set<string>>();
-    for (const standing of standings) {
-      for (const scope of await this.standings.scopeTreeIds(standing.scopeId)) {
-        if (standing.standing === 'expelled') expelled.add(scope);
-        else {
-          const groups = retained.get(scope) ?? new Set<string>();
-          for (const id of standing.retainedGroupIds) groups.add(id);
-          retained.set(scope, groups);
-        }
-      }
-    }
-    const scopes = [...new Set([...expelled, ...retained.keys()])];
-    const covered = await this.db.scopeGroup.findMany({
-      where: { scopeId: { in: scopes }, group: { runtimeBindingId: this.runtimeBindingId } },
-      select: { scopeId: true, groupId: true, group: { select: { chatId: true } } }
-    });
-    for (const link of covered) {
-      if (expelled.has(link.scopeId) || !retained.get(link.scopeId)?.has(link.groupId)) readable.delete(link.group.chatId);
-    }
+  private async applyConfinements(identityId: string, readable: Set<string>): Promise<void> {
+    const confinements = await this.confinements.confinementsFor([identityId]);
+    if (confinements.length === 0) return;
+    const scopeIds = [...new Set(confinements.flatMap((confinement) => confinement.scopeIds))];
+    const allowedGroupIds = [...new Set(confinements.flatMap((confinement) => confinement.allowedGroupIds))];
+    const [links, allowed] = await Promise.all([
+      this.db.scopeGroup.findMany({
+        where: { scopeId: { in: scopeIds }, group: { runtimeBindingId: this.runtimeBindingId } },
+        select: { scopeId: true, group: { select: { chatId: true } } }
+      }),
+      allowedGroupIds.length
+        ? this.db.groupRegistry.findMany({
+          where: { runtimeBindingId: this.runtimeBindingId, id: { in: allowedGroupIds } },
+          select: { id: true, chatId: true }
+        })
+        : Promise.resolve([])
+    ]);
+    const linked = new Map<string, string[]>();
+    for (const link of links) linked.set(link.scopeId, [...(linked.get(link.scopeId) ?? []), link.group.chatId]);
+    applyConfinements(readable, confinements, linked, new Map(allowed.map((group) => [group.id, group.chatId])));
   }
 
   async canReadChat(actorWid: string, chatId: string, policy: ChatArchiveAccessPolicy = {}): Promise<boolean> {

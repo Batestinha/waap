@@ -165,6 +165,8 @@ import { createPluginTopologyCoverageProvider } from '../../platform/pluginRunti
 import { TopologyCoverageOwnershipReader } from '../../platform/governance/groups/topologyCoverage';
 import { MemberStandingService } from '../../platform/governance/standing/memberStandingService';
 import { pluginMemberStandingsReader } from '../../platform/governance/standing/pluginMemberStandings';
+import { AccessRestrictionService, pluginAccessRestrictionsReader } from '../../platform/governance/access/accessRestrictionService';
+import { hostChatReadConfinements } from '../../platform/governance/standing/legacyStandingConfinements';
 import {
   PluginRuntimeActivationSession,
   createPluginRuntimeActivationRequester
@@ -317,6 +319,8 @@ async function main(): Promise<void> {
   const runtimeConfig = new RuntimeConfigService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const identityAddresses = new IdentityAddressService(prisma, config.WA_PRIMARY_TRANSPORT_PROVIDER, logger);
   const memberStandings = new MemberStandingService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
+  const accessRestrictions = new AccessRestrictionService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
+  const chatReadConfinements = hostChatReadConfinements(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, new PrismaAuditLogger(prisma));
   const inboundIngress = new RuntimeIngressDrain(false);
   const transportAccount = await prisma.whatsAppAccount.findUniqueOrThrow({
     where: { id: config.WHATSAPP_ACCOUNT_ID },
@@ -425,7 +429,7 @@ async function main(): Promise<void> {
     }
   );
   const i18n = new I18nService({ db: prisma, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID });
-  const chatArchiveAccess = new ChatArchiveAccessService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
+  const chatArchiveAccess = new ChatArchiveAccessService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, undefined, chatReadConfinements);
   const archiveGroupUrl = chatArchiveWebConfig ? createChatArchiveGroupUrlResolver({ db: prisma,
       whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, runtimeBindingId: config.RUNTIME_BINDING_ID,
       publicUrl: chatArchiveWebConfig.publicUrl, allowedScopeIds: chatArchiveWebConfig.allowedScopeIds,
@@ -596,6 +600,7 @@ async function main(): Promise<void> {
     queue,
     audit: new PrismaAuditLogger(prisma),
     memberStandings,
+    accessRestrictions,
     outbox,
     groups: groupManager,
     identityAddresses,
@@ -1086,7 +1091,7 @@ async function main(): Promise<void> {
       issuer: chatArchiveWebConfig.issuer, allowedScopeIds: chatArchiveWebConfig.allowedScopeIds,
       scopePluginId: archiveOwnerId, externalAccess: async scopeId => (await archiveAccess(scopeId, 'externalAccess')).allowed,
       installationId: config.WORKSPACE_CONNECTOR_INSTALLATION_ID,
-      memberStandings,
+      confinements: chatReadConfinements,
       allowLegacyV1: process.env.TOPOMARE_CHATARCHIVE_ALLOW_LEGACY_READS === 'true'
     }),
     allowLegacyV1: process.env.TOPOMARE_CHATARCHIVE_ALLOW_LEGACY_READS === 'true',
@@ -1482,6 +1487,7 @@ async function main(): Promise<void> {
     recordedScopeMember: (scopeId, identityId) =>
       recordedScopeMember(prisma, config.RUNTIME_BINDING_ID, scopeId, identityId),
     memberStandings,
+    accessRestrictions,
     newcomerGuideFor,
     privateTextReceipt: pluginId => pluginTextReceipt(prisma, config.RUNTIME_BINDING_ID, pluginId),
     permissionHoldersFor,
@@ -2852,6 +2858,10 @@ async function main(): Promise<void> {
         standings: memberStandings,
         listEnabledScopes: () => pluginManager.listEnabledScopes(pluginId)
       }),
+      accessRestrictionsForScope: pluginAccessRestrictionsReader({
+        pluginId, restrictions: accessRestrictions,
+        enabledFor: scopeId => pluginManager.isEnabled(pluginId, scopeId)
+      }),
       newcomerGuideFor: newcomerGuideFor(pluginId),
       privateTextReceipt: pluginTextReceipt(prisma, config.RUNTIME_BINDING_ID, pluginId),
       permissionHoldersForScope: permissionHoldersFor(pluginId, plugin.manifest.requiredPermissions ?? []),
@@ -2968,6 +2978,10 @@ async function main(): Promise<void> {
         enabledFor: scopeId => pluginManager.isEnabled(pluginId, scopeId),
         standings: memberStandings,
         listEnabledScopes: () => pluginManager.listEnabledScopes(pluginId)
+      }),
+      accessRestrictionsForScope: pluginAccessRestrictionsReader({
+        pluginId, restrictions: accessRestrictions,
+        enabledFor: scopeId => pluginManager.isEnabled(pluginId, scopeId)
       }),
       newcomerGuideFor: newcomerGuideFor(pluginId),
       privateTextReceipt: pluginTextReceipt(prisma, config.RUNTIME_BINDING_ID, pluginId),

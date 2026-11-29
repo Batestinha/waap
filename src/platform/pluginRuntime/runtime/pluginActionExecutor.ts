@@ -56,6 +56,8 @@ export interface PluginActionExecutorDeps {
   audit: AuditLogger;
   /** Core API 0.3.24: records moderation standings requested by `member.*` actions. */
   memberStandings?: Pick<MemberStandingService, 'setStanding' | 'clearStanding'> | undefined;
+  /** Core API 0.3.36: records access restrictions requested by `access.*` actions. */
+  accessRestrictions?: Pick<import('../../governance/access/accessRestrictionService').AccessRestrictionService, 'restrict' | 'release'> | undefined;
   outbox?: OutboxService | undefined;
   groups: Pick<GroupManager, 'attach' | 'registerLinkedCommunityChild' | 'setGroupSubject'>;
   identityAddresses: Pick<
@@ -291,6 +293,13 @@ export class PluginActionExecutor {
     return quotedAction === action ? input : { ...input, action: quotedAction };
   }
 
+  private requireAccessRestrictions(): NonNullable<PluginActionExecutorDeps['accessRestrictions']> {
+    if (!this.deps.accessRestrictions) {
+      throw new Error('Access restrictions are unavailable in this runtime.');
+    }
+    return this.deps.accessRestrictions;
+  }
+
   private requireMemberStandings(): NonNullable<PluginActionExecutorDeps['memberStandings']> {
     if (!this.deps.memberStandings) {
       throw new Error('Member standings are unavailable in this runtime.');
@@ -379,6 +388,11 @@ export class PluginActionExecutor {
 
     if (input.action.type === 'member.setStanding' || input.action.type === 'member.clearStanding') {
       // Standings change no WhatsApp state; the scope is always the executing plugin's own.
+      return { ok: true };
+    }
+
+    if (input.action.type === 'access.restrict' || input.action.type === 'access.release') {
+      // Restrictions change no WhatsApp state; the host confines them to the plugin's own scope tree.
       return { ok: true };
     }
 
@@ -956,6 +970,29 @@ export class PluginActionExecutor {
           scopeId: input.scopeId,
           identityId: action.identityId,
           caseRef: action.caseRef
+        });
+        return {};
+      case 'access.restrict': {
+        const restrictions = this.requireAccessRestrictions();
+        await restrictions.restrict({
+          pluginId: input.pluginId,
+          scopeId: input.scopeId,
+          capability: action.capability,
+          identityId: action.identityId,
+          ref: action.ref,
+          allowedChatIds: action.allowedChatIds,
+          reason: action.reason,
+          ...(action.endsAt ? { endsAt: new Date(action.endsAt) } : {})
+        });
+        return {};
+      }
+      case 'access.release':
+        await this.requireAccessRestrictions().release({
+          pluginId: input.pluginId,
+          scopeId: input.scopeId,
+          capability: action.capability,
+          identityId: action.identityId,
+          ref: action.ref
         });
         return {};
       case 'plugin.enqueueJob':

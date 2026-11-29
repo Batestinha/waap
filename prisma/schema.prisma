@@ -1,12 +1,12 @@
 generator client {
-  provider = "prisma-client-js"
+  provider   = "prisma-client-js"
   // The library engine uses RTLD_DEEPBIND and bypasses the container allocator.
   // A child process inherits jemalloc and returns freed query memory to the OS.
   engineType = "binary"
 }
 
 model WorkflowRun {
-  id               String   @id
+  id               String                  @id
   runtimeBindingId String
   scopeId          String
   actorIdentityId  String
@@ -14,13 +14,13 @@ model WorkflowRun {
   source           String
   sourceKey        String
   status           String
-  revision         Int      @default(0)
+  revision         Int                     @default(0)
   stateJson        Json
   leaseToken       String?
   leaseExpiresAt   DateTime?
   nextAttemptAt    DateTime?
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  createdAt        DateTime                @default(now())
+  updatedAt        DateTime                @updatedAt
   proposals        WorkflowProposal[]
   approvals        WorkflowApproval[]
   nodes            WorkflowNodeExecution[]
@@ -31,39 +31,39 @@ model WorkflowRun {
 }
 
 model WorkflowProposal {
-  id          String   @id
-  runId       String
-  revision    Int
-  digest      String
+  id           String      @id
+  runId        String
+  revision     Int
+  digest       String
   proposalJson Json
-  expiresAt   DateTime
-  createdAt   DateTime @default(now())
-  run         WorkflowRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  expiresAt    DateTime
+  createdAt    DateTime    @default(now())
+  run          WorkflowRun @relation(fields: [runId], references: [id], onDelete: Cascade)
 
   @@unique([runId, revision])
 }
 
 model WorkflowApproval {
-  id              String   @id
+  id              String      @id
   runId           String
   proposalDigest  String
   actorIdentityId String
   decision        String
   sourceMessageId String?
-  createdAt       DateTime @default(now())
+  createdAt       DateTime    @default(now())
   run             WorkflowRun @relation(fields: [runId], references: [id], onDelete: Cascade)
 
   @@unique([runId, proposalDigest])
 }
 
 model WorkflowNodeExecution {
-  id          String   @id
-  runId       String
-  nodeId      String
-  status      String
-  stateJson   Json
-  updatedAt   DateTime @updatedAt
-  run         WorkflowRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  id        String      @id
+  runId     String
+  nodeId    String
+  status    String
+  stateJson Json
+  updatedAt DateTime    @updatedAt
+  run       WorkflowRun @relation(fields: [runId], references: [id], onDelete: Cascade)
 
   @@unique([runId, nodeId])
 }
@@ -307,9 +307,9 @@ model WhatsAppAccount {
   languagePackInstallations LanguagePackInstallation[]
   localePreferences         LocalePreference[]
   processingReceipts        WhatsAppAccountProcessingReceipt[]
-  piwigoCallbackReceipts     PiwigoGalleryCallbackReceipt[]
-  topomareMfaReceipts        TopomareMfaWhatsappReceipt[]
-  topomareMfaRateWindows     TopomareMfaWhatsappRateWindow[]
+  piwigoCallbackReceipts    PiwigoGalleryCallbackReceipt[]
+  topomareMfaReceipts       TopomareMfaWhatsappReceipt[]
+  topomareMfaRateWindows    TopomareMfaWhatsappRateWindow[]
   runtimeLeases             RuntimeLease[]
   pluginRemovalAcks         PluginRemovalAccountAck[]
   identity                  WaIdentity?                        @relation(fields: [identityId], references: [id], onDelete: Restrict)
@@ -434,6 +434,7 @@ model RuntimeBinding {
   groups                     GroupRegistry[]
   accessRecords              IdentityAccessRecord[]
   memberStandings            MemberStanding[]
+  accessRestrictions         AccessRestriction[]
   pluginQuotaUsages          PluginQuotaUsage[]
   groupDiscoverySuppressions GroupDiscoverySuppression[]
   waMessages                 WaMessage[]
@@ -552,31 +553,32 @@ model AssistantScopeAiPolicy {
 model WaIdentity {
   assistantPersonalityRooms   AssistantPersonalityRoom[]
   assistantPersonalities      AssistantScopePersonality[]
-  id                          String                 @id @default(cuid())
-  wid                         String                 @unique
+  id                          String                      @id @default(cuid())
+  wid                         String                      @unique
   displayName                 String?
-  firstSeenAt                 DateTime               @default(now())
-  lastSeenAt                  DateTime               @default(now())
+  firstSeenAt                 DateTime                    @default(now())
+  lastSeenAt                  DateTime                    @default(now())
   aliases                     WaIdentityAlias[]
   federatedSubjectLinks       FederatedSubjectLink[]
   subowners                   Subowner[]
-  subownersGranted            Subowner[]             @relation("SubownerGrantedBy")
-  otpTokensCreated            OtpToken[]             @relation("OtpCreatedBy")
-  otpTokensClaimed            OtpToken[]             @relation("OtpClaimedBy")
+  subownersGranted            Subowner[]                  @relation("SubownerGrantedBy")
+  otpTokensCreated            OtpToken[]                  @relation("OtpCreatedBy")
+  otpTokensClaimed            OtpToken[]                  @relation("OtpClaimedBy")
   ownerOtpSessions            OwnerOtpSession[]
-  ownerOnboardingBlocks       OwnerOnboardingBlock[] @relation("OwnerOnboardingBlocked")
-  ownerOnboardingBlocksIssued OwnerOnboardingBlock[] @relation("OwnerOnboardingBlockedBy")
-  scopesCreated               Scope[]                @relation("ScopeCreatedBy")
-  roleAssignments             RoleAssignment[]       @relation("RoleAssignedTo")
-  roleAssignmentsGranted      RoleAssignment[]       @relation("RoleGrantedBy")
+  ownerOnboardingBlocks       OwnerOnboardingBlock[]      @relation("OwnerOnboardingBlocked")
+  ownerOnboardingBlocksIssued OwnerOnboardingBlock[]      @relation("OwnerOnboardingBlockedBy")
+  scopesCreated               Scope[]                     @relation("ScopeCreatedBy")
+  roleAssignments             RoleAssignment[]            @relation("RoleAssignedTo")
+  roleAssignmentsGranted      RoleAssignment[]            @relation("RoleGrantedBy")
   permissionOverrides         PermissionOverride[]
   pluginIdentityConfigs       PluginIdentityConfig[]
   pluginQuotaUsages           PluginQuotaUsage[]
-  auditLogs                   AuditLog[]             @relation("AuditActor")
+  auditLogs                   AuditLog[]                  @relation("AuditActor")
   accessRecords               IdentityAccessRecord[]
   memberStandings             MemberStanding[]
+  accessRestrictions          AccessRestriction[]
   actionRateLimits            ActionRateLimit[]
-  flowPromptsLocked           FlowPrompt[]           @relation("FlowPromptLockedBy")
+  flowPromptsLocked           FlowPrompt[]                @relation("FlowPromptLockedBy")
   flowPromptVotes             FlowPromptVote[]
   flowSessions                FlowSession[]
   whatsAppAccount             WhatsAppAccount?
@@ -599,13 +601,13 @@ model WaIdentityAlias {
 }
 
 model FederatedSubjectLink {
-  issuer          String
-  subject         String
-  topomareUserId  String     @db.Uuid
-  identityId      String
-  verifiedAt      DateTime
-  revokedAt       DateTime?
-  identity        WaIdentity @relation(fields: [identityId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  issuer         String
+  subject        String
+  topomareUserId String     @db.Uuid
+  identityId     String
+  verifiedAt     DateTime
+  revokedAt      DateTime?
+  identity       WaIdentity @relation(fields: [identityId], references: [id], onDelete: Restrict, onUpdate: Cascade)
 
   @@id([issuer, subject, identityId])
   @@unique([issuer, identityId])
@@ -659,19 +661,20 @@ model OperatorConsoleAttachment {
   sha256           String
   createdAt        DateTime @default(now())
   expiresAt        DateTime
+
   @@index([expiresAt])
 }
 
 model WhatsAppAccountContact {
-  id               String   @id @default(cuid())
+  id                String   @id @default(cuid())
   whatsAppAccountId String
-  wid              String
-  displayName      String?
-  active           Boolean  @default(true)
-  missedRefreshes  Int      @default(0)
-  firstSeenAt      DateTime @default(now())
-  lastSeenAt       DateTime @default(now())
-  lastRefreshAt    DateTime @default(now())
+  wid               String
+  displayName       String?
+  active            Boolean  @default(true)
+  missedRefreshes   Int      @default(0)
+  firstSeenAt       DateTime @default(now())
+  lastSeenAt        DateTime @default(now())
+  lastRefreshAt     DateTime @default(now())
 
   @@unique([whatsAppAccountId, wid])
   @@index([whatsAppAccountId, active, lastRefreshAt])
@@ -761,20 +764,20 @@ model OtpToken {
 }
 
 model Scope {
-  assistantPersonalities     AssistantScopePersonality[]
-  assistantAiPolicy          AssistantScopeAiPolicy?
-  timezone               String?
-  id                      String                   @id @default(cuid())
+  assistantPersonalities  AssistantScopePersonality[]
+  assistantAiPolicy       AssistantScopeAiPolicy?
+  timezone                String?
+  id                      String                      @id @default(cuid())
   whatsAppAccountId       String
   parentScopeId           String?
   kind                    ScopeKind
   name                    String
   createdByIdentityId     String?
-  createdAt               DateTime                 @default(now())
-  account                 WhatsAppAccount          @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
-  parent                  Scope?                   @relation("ScopeTree", fields: [parentScopeId], references: [id], onDelete: SetNull)
-  children                Scope[]                  @relation("ScopeTree")
-  createdBy               WaIdentity?              @relation("ScopeCreatedBy", fields: [createdByIdentityId], references: [id], onDelete: SetNull)
+  createdAt               DateTime                    @default(now())
+  account                 WhatsAppAccount             @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
+  parent                  Scope?                      @relation("ScopeTree", fields: [parentScopeId], references: [id], onDelete: SetNull)
+  children                Scope[]                     @relation("ScopeTree")
+  createdBy               WaIdentity?                 @relation("ScopeCreatedBy", fields: [createdByIdentityId], references: [id], onDelete: SetNull)
   groups                  ScopeGroup[]
   pluginInstances         PluginInstance[]
   pluginIdentityConfigs   PluginIdentityConfig[]
@@ -787,6 +790,7 @@ model Scope {
   auditLogs               AuditLog[]
   accessRecords           IdentityAccessRecord[]
   memberStandings         MemberStanding[]
+  accessRestrictions      AccessRestriction[]
 
   @@index([whatsAppAccountId])
   @@index([whatsAppAccountId, parentScopeId])
@@ -796,27 +800,27 @@ model Scope {
 }
 
 model GroupRegistry {
-  id                    String                      @id @default(cuid())
-  runtimeBindingId      String
-  chatId                String
-  displayName           String
-  enrollmentStatus      EnrollmentStatus            @default(DISCOVERED)
-  managementMode        ManagementMode              @default(OBSERVE)
-  participantsSyncedAt  DateTime?
-  participantSyncStatus String?
-  participantSyncError  String?
-  createdAt             DateTime                    @default(now())
-  updatedAt             DateTime                    @updatedAt
-  binding               RuntimeBinding              @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
-  scopes                ScopeGroup[]                @relation("ScopeGroupTarget")
-  inheritedScopeLinks   ScopeGroup[]                @relation("ScopeGroupInheritanceSource")
+  id                     String                      @id @default(cuid())
+  runtimeBindingId       String
+  chatId                 String
+  displayName            String
+  enrollmentStatus       EnrollmentStatus            @default(DISCOVERED)
+  managementMode         ManagementMode              @default(OBSERVE)
+  participantsSyncedAt   DateTime?
+  participantSyncStatus  String?
+  participantSyncError   String?
+  createdAt              DateTime                    @default(now())
+  updatedAt              DateTime                    @updatedAt
+  binding                RuntimeBinding              @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
+  scopes                 ScopeGroup[]                @relation("ScopeGroupTarget")
+  inheritedScopeLinks    ScopeGroup[]                @relation("ScopeGroupInheritanceSource")
   topologyCoverageGrants TopologyCoverageGrant[]
-  communityMetadata     GroupCommunityMetadata?
-  communityPolicy       CommunityInheritancePolicy?
-  capabilitySnapshots   GroupCapabilitySnapshot[]
-  chatArchive           WaChat?
-  auditLogs             AuditLog[]
-  accessRecords         IdentityAccessRecord[]
+  communityMetadata      GroupCommunityMetadata?
+  communityPolicy        CommunityInheritancePolicy?
+  capabilitySnapshots    GroupCapabilitySnapshot[]
+  chatArchive            WaChat?
+  auditLogs              AuditLog[]
+  accessRecords          IdentityAccessRecord[]
 
   @@unique([runtimeBindingId, chatId])
   @@index([runtimeBindingId])
@@ -843,18 +847,18 @@ model GroupDiscoverySuppression {
 }
 
 model GroupCommunityMetadata {
-  id                  String        @id @default(cuid())
-  groupId             String        @unique
-  linkedParentChatId  String?
-  isCommunity         Boolean?
-  isCommunityAnnounce Boolean?
-  isHidden            Boolean?
+  id                   String        @id @default(cuid())
+  groupId              String        @unique
+  linkedParentChatId   String?
+  isCommunity          Boolean?
+  isCommunityAnnounce  Boolean?
+  isHidden             Boolean?
   visibilityObservedAt DateTime?
-  metadataSource      String
-  metadataKeysJson    Json
-  rawJson             Json?
-  observedAt          DateTime      @default(now())
-  group               GroupRegistry @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  metadataSource       String
+  metadataKeysJson     Json
+  rawJson              Json?
+  observedAt           DateTime      @default(now())
+  group                GroupRegistry @relation(fields: [groupId], references: [id], onDelete: Cascade)
 
   @@index([linkedParentChatId])
   @@index([isCommunity])
@@ -902,10 +906,10 @@ model IdentityAccessRecord {
 
 model ScopeGroup {
   assistantPersonalityRooms     AssistantPersonalityRoom[]
-  id                            String         @id @default(cuid())
+  id                            String                     @id @default(cuid())
   scopeId                       String
   groupId                       String
-  directlyAttached              Boolean        @default(true)
+  directlyAttached              Boolean                    @default(true)
   /// The observed WhatsApp parent the link was derived from. Kept under its
   /// historical name; it is set for every derived link, legacy or plugin.
   inheritedFromCommunityGroupId String?
@@ -913,9 +917,9 @@ model ScopeGroup {
   /// for links written by the legacy host inheritance writer.
   derivedByPluginId             String?
   derivedAt                     DateTime?
-  scope                         Scope          @relation(fields: [scopeId], references: [id], onDelete: Cascade)
-  group                         GroupRegistry  @relation("ScopeGroupTarget", fields: [groupId], references: [id], onDelete: Cascade)
-  inheritedFromCommunityGroup   GroupRegistry? @relation("ScopeGroupInheritanceSource", fields: [inheritedFromCommunityGroupId], references: [id], onDelete: Cascade)
+  scope                         Scope                      @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  group                         GroupRegistry              @relation("ScopeGroupTarget", fields: [groupId], references: [id], onDelete: Cascade)
+  inheritedFromCommunityGroup   GroupRegistry?             @relation("ScopeGroupInheritanceSource", fields: [inheritedFromCommunityGroupId], references: [id], onDelete: Cascade)
 
   @@unique([scopeId, groupId])
   @@index([groupId])
@@ -954,6 +958,50 @@ model TopologyCoverageOwnership {
   receiptJson      Json?
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
+}
+
+/// Which writer decides one host-enforced access decision for a binding:
+/// `legacy` (host rules), `shadow` (host rules apply, the plugin's records are compared)
+/// or `plugin`. Read once per process, so a switch takes effect on restart.
+model HostDecisionOwnership {
+  runtimeBindingId String
+  decision         String
+  owner            String
+  pluginId         String?
+  revision         Int?
+  receiptJson      Json?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@id([runtimeBindingId, decision])
+}
+
+/// A plugin-recorded confinement of one identity's access to one host capability:
+/// within the chats covered by `scopeId` and its descendant scopes, the identity
+/// reaches exactly `allowedGroupIds` (GroupRegistry ids), membership or not.
+/// The host enforces it without knowing the plugin's reason.
+model AccessRestriction {
+  id               String         @id @default(cuid())
+  runtimeBindingId String
+  pluginId         String
+  ref              String
+  capability       String
+  scopeId          String
+  identityId       String
+  allowedGroupIds  Json           @default("[]")
+  reason           String
+  startedAt        DateTime       @default(now())
+  endsAt           DateTime?
+  endedAt          DateTime?
+  active           Boolean        @default(true)
+  updatedAt        DateTime       @updatedAt
+  binding          RuntimeBinding @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
+  scope            Scope          @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  identity         WaIdentity     @relation(fields: [identityId], references: [id], onDelete: Cascade)
+
+  @@unique([runtimeBindingId, pluginId, capability, ref])
+  @@index([runtimeBindingId, identityId, capability, active], map: "AccessRestriction_identity_capability_active_idx")
+  @@index([runtimeBindingId, pluginId, capability, scopeId, active], map: "AccessRestriction_plugin_capability_scope_active_idx")
 }
 
 /// Root changes made outside the account runtime (operator console, worker)
@@ -1091,15 +1139,15 @@ enum AssistantScopeLearningMode {
 }
 
 model AssistantScopePersonality {
-  id            String                     @id @default(cuid())
-  botIdentityId String
-  scopeId       String
-  mode          AssistantScopeLearningMode
-  generation    Int                        @default(1)
-  summary       Json                       @default("[]")
-  bot           WaIdentity                 @relation(fields: [botIdentityId], references: [id], onDelete: Cascade)
-  scope         Scope                      @relation(fields: [scopeId], references: [id], onDelete: Cascade)
-  evidence      AssistantScopeEvidence[]
+  id               String                     @id @default(cuid())
+  botIdentityId    String
+  scopeId          String
+  mode             AssistantScopeLearningMode
+  generation       Int                        @default(1)
+  summary          Json                       @default("[]")
+  bot              WaIdentity                 @relation(fields: [botIdentityId], references: [id], onDelete: Cascade)
+  scope            Scope                      @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  evidence         AssistantScopeEvidence[]
   humourCandidates AssistantHumourCandidate[]
 
   @@unique([botIdentityId, scopeId])
@@ -1107,19 +1155,19 @@ model AssistantScopePersonality {
 }
 
 model AssistantScopeEvidence {
-  profileId  String
-  sourceKey  String
-  memberKey  String
-  practice   String
-  weight     Int
-  occurredAt DateTime
-  seedBatchId String?
-  seededAt    DateTime?
-  sourceChatId String?
-  sourceMessageId String?
+  profileId           String
+  sourceKey           String
+  memberKey           String
+  practice            String
+  weight              Int
+  occurredAt          DateTime
+  seedBatchId         String?
+  seededAt            DateTime?
+  sourceChatId        String?
+  sourceMessageId     String?
   semanticCandidateId String?
-  semanticCandidate AssistantHumourCandidate? @relation(fields: [profileId, semanticCandidateId], references: [profileId, id], onDelete: Cascade)
-  profile    AssistantScopePersonality @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  semanticCandidate   AssistantHumourCandidate? @relation(fields: [profileId, semanticCandidateId], references: [profileId, id], onDelete: Cascade)
+  profile             AssistantScopePersonality @relation(fields: [profileId], references: [id], onDelete: Cascade)
 
   @@id([profileId, sourceKey])
   @@index([profileId, practice, occurredAt])
@@ -1128,23 +1176,23 @@ model AssistantScopeEvidence {
 
 // Queue and classification cache. Text stays in the archive.
 model AssistantHumourCandidate {
-  id             String   @default(cuid())
-  profileId      String
-  chatId         String
-  targetId       String
-  discoveredAt   DateTime @default(now())
-  nextCheckAt    DateTime
-  leaseUntil     DateTime?
-  inputKey       String?
-  result         Json?
-  sourceIds      String[] @default([])
-  attempts       Int      @default(0)
-  status         String   @default("pending")
-  inputTokens    Int      @default(0)
-  outputTokens   Int      @default(0)
-  cacheHits      Int      @default(0)
-  profile        AssistantScopePersonality @relation(fields: [profileId], references: [id], onDelete: Cascade)
-  evidence       AssistantScopeEvidence[]
+  id           String                    @default(cuid())
+  profileId    String
+  chatId       String
+  targetId     String
+  discoveredAt DateTime                  @default(now())
+  nextCheckAt  DateTime
+  leaseUntil   DateTime?
+  inputKey     String?
+  result       Json?
+  sourceIds    String[]                  @default([])
+  attempts     Int                       @default(0)
+  status       String                    @default("pending")
+  inputTokens  Int                       @default(0)
+  outputTokens Int                       @default(0)
+  cacheHits    Int                       @default(0)
+  profile      AssistantScopePersonality @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  evidence     AssistantScopeEvidence[]
 
   @@id([profileId, id])
   @@unique([profileId, chatId, targetId])
@@ -1162,17 +1210,17 @@ enum AssistantLearningMode {
 }
 
 model AssistantPersonalityRoom {
-  id            String                   @id @default(cuid())
+  id            String                      @id @default(cuid())
   botIdentityId String
   scopeId       String
   groupWid      String
   scopeGroupId  String
   mode          AssistantLearningMode
-  generation    Int                      @default(1)
-  summary       Json                     @default("[]")
-  portableMoves String[]                 @default([])
-  bot           WaIdentity               @relation(fields: [botIdentityId], references: [id], onDelete: Cascade)
-  link          ScopeGroup               @relation(fields: [scopeGroupId], references: [id], onDelete: Cascade)
+  generation    Int                         @default(1)
+  summary       Json                        @default("[]")
+  portableMoves String[]                    @default([])
+  bot           WaIdentity                  @relation(fields: [botIdentityId], references: [id], onDelete: Cascade)
+  link          ScopeGroup                  @relation(fields: [scopeGroupId], references: [id], onDelete: Cascade)
   evidence      AssistantPracticeEvidence[]
 
   @@unique([botIdentityId, scopeId, groupWid])
@@ -1182,13 +1230,13 @@ model AssistantPersonalityRoom {
 
 // Source and member keys are salted per room. Chat text and provider IDs expire in Redis.
 model AssistantPracticeEvidence {
-  roomId      String
-  sourceKey   String
-  memberKey   String
-  practice    String
-  weight      Int
-  occurredAt  DateTime
-  room        AssistantPersonalityRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  roomId     String
+  sourceKey  String
+  memberKey  String
+  practice   String
+  weight     Int
+  occurredAt DateTime
+  room       AssistantPersonalityRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
 
   @@id([roomId, sourceKey])
   @@index([roomId, practice, occurredAt])
@@ -1404,24 +1452,24 @@ model PluginDataMigration {
 }
 
 model LanguagePackInstallation {
-  id                String                      @id @default(cuid())
-  whatsAppAccountId String
-  scopeKind         LocalePreferenceSubjectKind @default(GLOBAL)
-  scopeId           String                      @default("global")
-  packId            String
-  version           String
-  locale            String
-  displayName       String
-  source            String?
-  enabled           Boolean                     @default(true)
-  manifestJson      Json
-  catalogsJson      Json
-  sourceCatalogsJson Json?
+  id                   String                      @id @default(cuid())
+  whatsAppAccountId    String
+  scopeKind            LocalePreferenceSubjectKind @default(GLOBAL)
+  scopeId              String                      @default("global")
+  packId               String
+  version              String
+  locale               String
+  displayName          String
+  source               String?
+  enabled              Boolean                     @default(true)
+  manifestJson         Json
+  catalogsJson         Json
+  sourceCatalogsJson   Json?
   sourceProvenanceJson Json?
   refreshConflictsJson Json?
-  installedAt       DateTime                    @default(now())
-  updatedAt         DateTime                    @updatedAt
-  account           WhatsAppAccount             @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
+  installedAt          DateTime                    @default(now())
+  updatedAt            DateTime                    @updatedAt
+  account              WhatsAppAccount             @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
 
   @@unique([whatsAppAccountId, scopeKind, scopeId, packId, version, locale])
   @@index([whatsAppAccountId, scopeKind, scopeId, locale, enabled])
@@ -1619,20 +1667,20 @@ model WaMessageReaction {
 }
 
 model WaObjectStateEvent {
-  id                String         @id @default(cuid())
-  runtimeBindingId  String
-  sourceWaMsgId     String
-  targetWaMessageId String
-  targetWaMsgId     String
-  eventKind         String
-  actorWid          String?
-  payloadJson       Json
-  occurredAt        DateTime
-  receivedAt        DateTime?
-  receiptOrderingReviewRequired Boolean @default(false)
-  removed           Boolean        @default(false)
-  binding           RuntimeBinding @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
-  targetMessage     WaMessage      @relation(fields: [targetWaMessageId], references: [id], onDelete: Cascade)
+  id                            String         @id @default(cuid())
+  runtimeBindingId              String
+  sourceWaMsgId                 String
+  targetWaMessageId             String
+  targetWaMsgId                 String
+  eventKind                     String
+  actorWid                      String?
+  payloadJson                   Json
+  occurredAt                    DateTime
+  receivedAt                    DateTime?
+  receiptOrderingReviewRequired Boolean        @default(false)
+  removed                       Boolean        @default(false)
+  binding                       RuntimeBinding @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
+  targetMessage                 WaMessage      @relation(fields: [targetWaMessageId], references: [id], onDelete: Cascade)
 
   @@unique([runtimeBindingId, sourceWaMsgId])
   @@index([runtimeBindingId, targetWaMsgId, eventKind, occurredAt])
@@ -1675,24 +1723,24 @@ model PiwigoGalleryCallbackReceipt {
 }
 
 model TopomareMfaWhatsappReceipt {
-  id                    String          @id @default(cuid())
-  whatsAppAccountId     String
-  purpose               String
+  id                      String          @id @default(cuid())
+  whatsAppAccountId       String
+  purpose                 String
   fingerprintKeyNamespace String
-  fingerprintKeyId      String
-  challengeHmac         String
-  recipientHmac         String
-  payloadHmac           String
-  state                 String
-  claimToken            String?
-  claimExpiresAt        DateTime?
-  providerReceiptHmac   String?
-  providerAcceptedAt    DateTime?
-  failureCode           String?
-  sentAt                DateTime?
-  createdAt             DateTime        @default(now())
-  updatedAt             DateTime        @updatedAt
-  account               WhatsAppAccount @relation(fields: [whatsAppAccountId], references: [id], onDelete: Restrict)
+  fingerprintKeyId        String
+  challengeHmac           String
+  recipientHmac           String
+  payloadHmac             String
+  state                   String
+  claimToken              String?
+  claimExpiresAt          DateTime?
+  providerReceiptHmac     String?
+  providerAcceptedAt      DateTime?
+  failureCode             String?
+  sentAt                  DateTime?
+  createdAt               DateTime        @default(now())
+  updatedAt               DateTime        @updatedAt
+  account                 WhatsAppAccount @relation(fields: [whatsAppAccountId], references: [id], onDelete: Restrict)
 
   @@unique([whatsAppAccountId, purpose, challengeHmac], map: "TopomareMfaReceipt_account_purpose_challenge_key")
   @@index([whatsAppAccountId, fingerprintKeyId])
@@ -1701,18 +1749,18 @@ model TopomareMfaWhatsappReceipt {
 }
 
 model TopomareMfaWhatsappRateWindow {
-  id                    String          @id @default(cuid())
-  whatsAppAccountId     String
-  dimension             String
+  id                      String          @id @default(cuid())
+  whatsAppAccountId       String
+  dimension               String
   fingerprintKeyNamespace String
-  fingerprintKeyId      String
-  dimensionHmac         String
-  windowStartedAt       DateTime
-  windowExpiresAt       DateTime
-  count                 Int             @default(1)
-  createdAt             DateTime        @default(now())
-  updatedAt             DateTime        @updatedAt
-  account               WhatsAppAccount @relation(fields: [whatsAppAccountId], references: [id], onDelete: Restrict)
+  fingerprintKeyId        String
+  dimensionHmac           String
+  windowStartedAt         DateTime
+  windowExpiresAt         DateTime
+  count                   Int             @default(1)
+  createdAt               DateTime        @default(now())
+  updatedAt               DateTime        @updatedAt
+  account                 WhatsAppAccount @relation(fields: [whatsAppAccountId], references: [id], onDelete: Restrict)
 
   @@unique([whatsAppAccountId, dimension, dimensionHmac, windowStartedAt], map: "TopomareMfaRate_account_dimension_window_key")
   @@index([whatsAppAccountId, fingerprintKeyId])
@@ -1946,19 +1994,19 @@ model ActionRateLimit {
 
 model OutboxMessage {
   operatorPrincipalId String?
-  providerMessageId String?
-  id               String              @id @default(cuid())
-  runtimeBindingId String
-  dedupeKey        String              @unique
-  chatId           String
-  payloadJson      Json
-  deliveryClass    OutboxDeliveryClass @default(BACKGROUND)
-  status           OutboxStatus        @default(PENDING)
-  attempts         Int                 @default(0)
-  nextAttemptAt    DateTime?
-  lastError        String?
-  createdAt        DateTime            @default(now())
-  sentAt           DateTime?
+  providerMessageId   String?
+  id                  String              @id @default(cuid())
+  runtimeBindingId    String
+  dedupeKey           String              @unique
+  chatId              String
+  payloadJson         Json
+  deliveryClass       OutboxDeliveryClass @default(BACKGROUND)
+  status              OutboxStatus        @default(PENDING)
+  attempts            Int                 @default(0)
+  nextAttemptAt       DateTime?
+  lastError           String?
+  createdAt           DateTime            @default(now())
+  sentAt              DateTime?
 
   @@index([runtimeBindingId, deliveryClass, status, nextAttemptAt, createdAt], map: "OutboxMessage_runtimeBindingId_deliveryClass_status_nextAttempt")
   @@index([runtimeBindingId, status, createdAt])
@@ -2001,31 +2049,31 @@ model AuditLog {
 model OperatorConsoleNotification {
   category        String    @default("routine-activity")
   occurrenceCount Int       @default(1)
-  lastOccurredAt  DateTime   @default(now())
+  lastOccurredAt  DateTime  @default(now())
   archivedAt      DateTime?
-  id           String    @id @default(cuid())
-  sourceKind   String
-  sourceId     String
-  contentHash  String
-  severity     String
-  domain       String
-  title        String
-  detail       String
-  primaryLabel String?
-  referenceId  String?
-  actionsJson  Json?
-  metadataJson Json?
-  occurredAt   DateTime  @default(now())
-  firstSeenAt  DateTime  @default(now())
-  lastSeenAt   DateTime  @default(now())
-  readAt       DateTime?
-  dismissedAt  DateTime?
-  resolvedAt   DateTime?
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  id              String    @id @default(cuid())
+  sourceKind      String
+  sourceId        String
+  contentHash     String
+  severity        String
+  domain          String
+  title           String
+  detail          String
+  primaryLabel    String?
+  referenceId     String?
+  actionsJson     Json?
+  metadataJson    Json?
+  occurredAt      DateTime  @default(now())
+  firstSeenAt     DateTime  @default(now())
+  lastSeenAt      DateTime  @default(now())
+  readAt          DateTime?
+  dismissedAt     DateTime?
+  resolvedAt      DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
-  @@index([category, occurredAt, id])
   @@unique([sourceKind, sourceId])
+  @@index([category, occurredAt, id])
   @@index([dismissedAt, resolvedAt, readAt, lastSeenAt], map: "OperatorConsoleNotification_dismissedAt_resolvedAt_readAt_lastS")
   @@index([severity, lastSeenAt])
   @@index([domain, lastSeenAt])
@@ -2033,20 +2081,20 @@ model OperatorConsoleNotification {
 
 // Deliberately independent of Scope/GroupRegistry: their deletion must not erase archive provenance.
 model WaChatArchiveScopeLink {
-  id                String   @id @default(cuid())
-  whatsAppAccountId  String
-  runtimeBindingId  String
-  chatId            String
-  scopeId           String
-  displayName       String?
-  linkedParentChatId String?
-  isHidden           Boolean?
+  id                   String    @id @default(cuid())
+  whatsAppAccountId    String
+  runtimeBindingId     String
+  chatId               String
+  scopeId              String
+  displayName          String?
+  linkedParentChatId   String?
+  isHidden             Boolean?
   visibilityObservedAt DateTime?
-  validFrom         DateTime?
-  validUntil        DateTime?
-  provenance        String
-  evidenceKey       String   @unique
-  createdAt         DateTime @default(now())
+  validFrom            DateTime?
+  validUntil           DateTime?
+  provenance           String
+  evidenceKey          String    @unique
+  createdAt            DateTime  @default(now())
 
   @@index([runtimeBindingId, scopeId, chatId])
   @@index([runtimeBindingId, chatId, validUntil])

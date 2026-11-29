@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { chatArchiveWebRequestSchema } from '../src/platform/chatArchive/chatArchiveWebContracts';
 import { ChatArchiveWebService } from '../src/platform/chatArchive/chatArchiveWebService';
+import { legacyStandingConfinements } from '../src/platform/governance/standing/legacyStandingConfinements';
 const actor = { issuer: 'https://id.example/realms/topomare', subject: 'subject', topomareUserId: '2d6f9204-3713-4f98-8b7d-4d94762bde88' };
 const request = (extra: object) => ({ schemaVersion: 1, actor, ...extra });
 function harness(
@@ -10,7 +11,7 @@ function harness(
     windows?: Array<Record<string, unknown>>;
     groups?: Array<Record<string, unknown>>;
     now?: Date;
-    memberStandings?: ConstructorParameters<typeof ChatArchiveWebService>[0]['memberStandings'];
+    memberStandings?: Parameters<typeof legacyStandingConfinements>[0];
   } = {}
 ) {
   const db = {
@@ -33,7 +34,7 @@ function harness(
     avatarDataUrlsForMessages: vi.fn(async () => new Map<string, string>())
   };
   const exporter = { exportAuthorizedMessages: vi.fn() };
-  const service = new ChatArchiveWebService({ allowLegacyV1: true, installationId: 'installation', db: db as never, archive: batchArchive as never, exporter: exporter as never, whatsAppAccountId: 'account', runtimeBindingId: 'runtime', issuer: actor.issuer, allowedScopeIds: ['scope'], currentMemberIdentityIdsForScope, memberStandings: access.memberStandings, ...(access.now ? { now: () => access.now! } : {}) });
+  const service = new ChatArchiveWebService({ allowLegacyV1: true, installationId: 'installation', db: db as never, archive: batchArchive as never, exporter: exporter as never, whatsAppAccountId: 'account', runtimeBindingId: 'runtime', issuer: actor.issuer, allowedScopeIds: ['scope'], currentMemberIdentityIdsForScope, ...(access.memberStandings ? { confinements: { confinementsFor: legacyStandingConfinements(access.memberStandings) } } : {}), ...(access.now ? { now: () => access.now! } : {}) });
   return { db, archive: batchArchive, exporter, service };
 }
 describe('archive web service authorization', () => {

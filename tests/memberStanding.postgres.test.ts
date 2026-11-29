@@ -5,6 +5,7 @@ import { ChatArchiveWebService } from '../src/platform/chatArchive/chatArchiveWe
 import { ChatArchiveService } from '../src/platform/chatArchive/chatArchiveService';
 import { ChatArchiveExportService } from '../src/platform/chatArchive/chatArchiveExportService';
 import { ChatArchiveAccessService } from '../src/platform/chatArchive/chatArchiveAccessService';
+import { legacyStandingConfinements } from '../src/platform/governance/standing/legacyStandingConfinements';
 import { MemberStandingService } from '../src/platform/governance/standing/memberStandingService';
 
 const url = process.env.WABP_ARCHIVE_POSTGRES_TEST_DATABASE_URL;
@@ -48,7 +49,7 @@ database('member standings with PostgreSQL', () => {
     const archive = new ChatArchiveService(db, id, { runtimeBindingId: id, mediaStore: { read: async () => null, write: async () => 'unused', delete: async () => {} } });
     const exporter = new ChatArchiveExportService(archive, new ChatArchiveAccessService(db, id, id));
     const service = new ChatArchiveWebService({ allowLegacyV1: true, installationId: 'installation', db, archive, exporter,
-      whatsAppAccountId: id, runtimeBindingId: id, issuer, allowedScopeIds: [scope.id], now: () => now, memberStandings: standings,
+      whatsAppAccountId: id, runtimeBindingId: id, issuer, allowedScopeIds: [scope.id], now: () => now, confinements: { confinementsFor: legacyStandingConfinements(standings) },
       ...(options.legacyMembers ? { currentMemberIdentityIdsForScope: async () => options.legacyMembers! } : {}) });
     const request = (extra: object) => ({ schemaVersion: 1, actor, selection: { scopeId: scope.id }, chatId: chat.id, ...extra });
     async function message(text: string, timestamp = past) {

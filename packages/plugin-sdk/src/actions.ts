@@ -379,6 +379,28 @@ export type PluginAction =
       reason: string;
     }
   | {
+      /**
+       * Core API 0.3.36: confine an identity's access to a host capability inside the executing
+       * plugin's scope tree to exactly `allowedChatIds`. Replaying the same `ref` updates it.
+       */
+      type: 'access.restrict';
+      capability: import('./access-restrictions').HostAccessCapability;
+      identityId: string;
+      ref: string;
+      allowedChatIds: string[];
+      endsAt?: Date | undefined;
+      reason: string;
+      abortBatchOnFailure?: boolean | undefined;
+    }
+  | {
+      /** Core API 0.3.36: end one restriction recorded by the executing plugin. */
+      type: 'access.release';
+      capability: import('./access-restrictions').HostAccessCapability;
+      identityId: string;
+      ref: string;
+      reason: string;
+    }
+  | {
       type: 'audit.record';
       action: string;
       targetJson?: unknown | undefined;
@@ -424,7 +446,9 @@ export const DANGEROUS_PLUGIN_ACTION_TYPES = [
   'chat.delete',
   'contact.saveToAddressBook',
   'member.setStanding',
-  'member.clearStanding'
+  'member.clearStanding',
+  'access.restrict',
+  'access.release'
 ] as const satisfies readonly PluginAction['type'][];
 
 const KNOWN_PLUGIN_ACTION_TYPES = new Set<string>([
@@ -475,6 +499,8 @@ const KNOWN_PLUGIN_ACTION_TYPES = new Set<string>([
   'contact.saveToAddressBook',
   'member.setStanding',
   'member.clearStanding',
+  'access.restrict',
+  'access.release',
   'plugin.enqueueJob',
   'audit.record'
 ]);

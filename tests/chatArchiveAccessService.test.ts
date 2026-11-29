@@ -1,5 +1,6 @@
 import { EnrollmentStatus } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
+import { legacyStandingConfinements } from '../src/platform/governance/standing/legacyStandingConfinements';
 import { ChatArchiveAccessService } from '../src/platform/chatArchive';
 import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
@@ -183,12 +184,12 @@ function accessService(
   return new ChatArchiveAccessService(db as never, 'bot-a', 'bot-a', new IdentityAddressTestDouble([
     { wid: 'admin@c.us', identityId: 'identity-admin' },
     { wid: 'member@c.us', identityId: 'identity-member' }
-  ]), {
+  ]), { confinementsFor: legacyStandingConfinements({
     activeStandingsForIdentities: async () => standings.map((standing) => ({
       ...standing, identityId: 'identity-member', pluginId: 'test.moderation', caseRef: 'case', startedAt: new Date()
     })),
     scopeTreeIds: async (scopeId: string) => [scopeId]
-  });
+  }) });
 }
 
 function accessDbHarness(input: {
@@ -247,7 +248,7 @@ function accessDbHarness(input: {
       }) => {
         const ids = (args.where as { id?: { in?: string[] } } | undefined)?.id?.in;
         if (ids) {
-          return (input.registry ?? []).filter((group) => ids.includes(group.id)).map((group) => ({ chatId: group.chatId }));
+          return (input.registry ?? []).filter((group) => ids.includes(group.id)).map((group) => ({ id: group.id, chatId: group.chatId }));
         }
         if (args.select?.scopes) {
           const readableChatIds = args.where?.chatId?.in;
