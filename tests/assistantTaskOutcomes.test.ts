@@ -4,7 +4,7 @@ import { parseAssistantConfig } from '../src/platform/nlAssistant/config';
 import { ASSISTANT_RESPONSE_DISPATCHED_FIELD, StaticAssistantToolRegistry, type AssistantToolContext } from '../src/platform/nlAssistant/tools';
 import type { AssistantModelTurn, AssistantRunInput } from '../src/platform/nlAssistant/assistant';
 import {
-  assistantTaskCheckDelayMs, isOpenAssistantTask, pendingCheckDelayMs, privateFollowUpTask, runConfirmedAssistant, taskContinuation
+  assistantTaskCheckDelayMs, isOpenAssistantTask, pendingCheckDelayMs, runConfirmedAssistant, taskContinuation
 } from '../src/plugins/official/nl-assistant/taskWorkflow';
 import type { FlowEngine } from '../src/adminBot/flows/flowEngine';
 import type { WorkflowActionResult, WorkflowNode } from '../src/platform/workflows/contracts';
@@ -142,20 +142,59 @@ describe('assistant task outcomes', () => {
     expect(executeTool).toHaveBeenCalledOnce();
   });
 
-  it('resumes an approved archive command from a plain private reply and confirms the additional choices', async () => {
+  const archiveFixture = () => {
     const f = fixture({ chatId: 'requester@lid' });
     const request = { ...f.context.message, body: 'Envia-me o histórico do grupo.' };
     f.context.message = request;
-    const body = '/chatarchive --get --Principal--';
     f.registry.add(createCoreAssistantTools().find(tool => tool.descriptor.name === 'command.execute')!);
     f.context.preflightCommand = vi.fn(async () => ({
       status: 'allowed' as const, binding: 'archive-command-binding', requiresConfirmation: true
     }));
+    return { f, request, body: '/chatarchive --get --Principal--' };
+  };
+
+  it('hands an approved private archive command to its native menu instead of answering it', async () => {
+    const { f, request, body } = archiveFixture();
     const step = { id: 'archive', tool: 'command.execute', input: { body }, inputs: [] };
     await f.pass(undefined, [call('assistant.task.propose', { summary: 'Obter o histórico.', steps: [step] })]);
     const original = (await f.store.list())[0]!;
-    const digest = original.state.proposalDigest!;
-    expect(await f.store.approve(original.id, 'requester', digest, 'confirm')).toBe(true);
+    expect(await f.store.approve(original.id, 'requester', original.state.proposalDigest!, 'confirm')).toBe(true);
+    const executeApproved = vi.fn<Parameters<typeof runConfirmedAssistant>[0]['executeApproved']>(async (command, context) => {
+      expect(command).toMatchObject({ name: 'command.execute', input: { body } });
+      expect(context.message.id).toBe(request.id);
+      expect(context.approvedCommandBinding).toBe('archive-command-binding');
+      return { id: command.id, name: command.name, status: 'ok', content: { outcome: 'executed', handled: true } };
+    });
+    expect(await f.pass(await f.current(original), [], { executeApproved })).toMatchObject({ kind: 'tool_response_dispatched' });
+    expect(executeApproved).toHaveBeenCalledOnce();
+    expect(f.engine.answerAssistantWorkflow).not.toHaveBeenCalled();
+    const saved = await f.current(original);
+    expect(saved.status).toBe('completed');
+    expect(taskContinuation(saved).receipts.archive).toMatchObject({ status: 'completed', requesterHandoff: true });
+  });
+
+  it('stops a private command handoff that the command router refused', async () => {
+    const { f, body } = archiveFixture();
+    const step = { id: 'archive', tool: 'command.execute', input: { body }, inputs: [] };
+    await f.pass(undefined, [call('assistant.task.propose', { summary: 'Obter o histórico.', steps: [step] })]);
+    const original = (await f.store.list())[0]!;
+    expect(await f.store.approve(original.id, 'requester', original.state.proposalDigest!, 'confirm')).toBe(true);
+    const executeApproved = vi.fn<Parameters<typeof runConfirmedAssistant>[0]['executeApproved']>(async (command) => (
+      { id: command.id, name: command.name, status: 'ok', content: { outcome: 'denied', handled: true } }));
+    expect(await f.pass(await f.current(original), [], { executeApproved })).toMatchObject({ kind: 'stopped' });
+    expect(executeApproved).toHaveBeenCalledOnce();
+    expect((await f.current(original)).status).toBe('blocked');
+  });
+
+  it('answers the archive menu with the values the requester approved', async () => {
+    const { f, request, body } = archiveFixture();
+    const step = { id: 'archive', tool: 'command.execute', input: { body }, inputs: [
+      { field: 'format', label: 'Formato', values: ['Página HTML', 'Abrir no site'] },
+      { field: 'delivery-confirm', label: 'Envio', values: ['Sim, enviar'] }
+    ] };
+    await f.pass(undefined, [call('assistant.task.propose', { summary: 'Enviar HTML e ligação.', steps: [step] })]);
+    const original = (await f.store.list())[0]!;
+    expect(await f.store.approve(original.id, 'requester', original.state.proposalDigest!, 'confirm')).toBe(true);
 
     const format = {
       id: 'archive-format', type: 'prompt' as const, kind: 'choice' as const, purpose: 'flow.core.chatarchive.v2.format',
@@ -167,58 +206,16 @@ describe('assistant task outcomes', () => {
       options: [{ id: 'confirm', label: 'Sim, enviar' }], maxSelections: 1, revision: 'delivery-open'
     };
     f.engine.inspectAssistantWorkflow.mockResolvedValue({ inputs: [format], sessions: [], pendingHandlers: 0 });
-    const executeApproved = vi.fn<Parameters<typeof runConfirmedAssistant>[0]['executeApproved']>(async (command, context) => {
-      expect(context.message.id).toBe(request.id);
-      expect(context.approvedCommandBinding).toBe('archive-command-binding');
-      return { id: command.id, name: command.name, status: 'ok', content: { outcome: 'executed' } };
-    });
-    expect(await f.pass(await f.current(original), [
-      call('command.execute', { body }), { kind: 'clarify', question: 'Em que formato queres o histórico?' }
-    ], { executeApproved })).toMatchObject({ kind: 'clarify' });
-    const waiting = await f.current(original);
-    expect(waiting).toMatchObject({ status: 'awaiting_input', state: { approvedDigest: digest } });
-    const staleModel = { decide: vi.fn() };
-    await f.pass(waiting, [], { workerPass: true, model: staleModel });
-    expect(staleModel.decide).not.toHaveBeenCalled();
-
-    f.context.message = { ...request, id: 'plain-reply', body: 'ligação e html' };
-    const matched = privateFollowUpTask(await f.store.list({ actorIdentityId: 'requester', chatId: request.chatId }));
-    expect(matched?.id).toBe(original.id);
-    expect(await f.pass(matched, [], { deferPreparation: true })).toMatchObject({ kind: 'continuing' });
-    const queued = await f.current(original);
-    expect(queued).toMatchObject({ status: 'ready', state: { approvedDigest: digest } });
-    expect(taskContinuation(queued).userInputs).toEqual([{ messageId: 'plain-reply', text: 'ligação e html' }]);
-    expect(f.enqueueWorkflowRun).toHaveBeenLastCalledWith(original.id, 0);
-
-    f.context.message = request;
-    const amended = { ...step, inputs: [
-      { field: 'format', label: 'Formato', values: ['Página HTML', 'Abrir no site'] },
-      { field: 'delivery-confirm', label: 'Envio', values: ['Sim, enviar'] }
-    ] };
-    const unsafeAmendment = { ...amended, input: { body: '/chatarchive --get --Outro--' } };
-    expect(await f.pass(queued, [
-      call('assistant.task.propose', { summary: 'Enviar outro grupo.', steps: [unsafeAmendment] })
-    ], { workerPass: true })).toMatchObject({
-      kind: 'continuing', history: expect.arrayContaining([expect.objectContaining({
-        results: [expect.objectContaining({ status: 'error', content: { error: expect.stringContaining('Keep already-started commands unchanged') } })]
-      })])
-    });
-    const revise = vi.fn<NonNullable<AssistantRunInput['model']>['decide']>(async () =>
-      call('assistant.task.propose', { summary: 'Enviar HTML e ligação.', steps: [amended] }));
-    expect(await f.pass(await f.current(original), [], { workerPass: true, model: { decide: revise } })).toMatchObject({ kind: 'pending_approval' });
-    expect(revise).toHaveBeenCalledWith(expect.objectContaining({ question: expect.stringContaining('ligação e html') }));
-    const revised = await f.current(original);
-    expect(revised.status).toBe('awaiting_approval');
-    expect(revised.state.approvedDigest).toBeUndefined();
-    expect(revised.state.proposalDigest).not.toBe(digest);
-    expect(f.engine.answerAssistantWorkflow).not.toHaveBeenCalled();
-    expect(await f.store.approve(original.id, 'requester', digest, 'confirm')).toBe(false);
-    expect(await f.store.approve(original.id, 'requester', revised.state.proposalDigest!, 'confirm')).toBe(true);
     f.engine.answerAssistantWorkflow.mockImplementation(async (answer: { id: string }) => {
       f.engine.inspectAssistantWorkflow.mockResolvedValue({
         inputs: answer.id === format.id ? [delivery] : [], sessions: [], pendingHandlers: 0
       });
       return { accepted: true };
+    });
+    const executeApproved = vi.fn<Parameters<typeof runConfirmedAssistant>[0]['executeApproved']>(async (command, context) => {
+      expect(context.message.id).toBe(request.id);
+      expect(context.approvedCommandBinding).toBe('archive-command-binding');
+      return { id: command.id, name: command.name, status: 'ok', content: { outcome: 'executed' } };
     });
     expect(await f.pass(await f.current(original), [
       call('command.execute', { body }),

@@ -156,7 +156,8 @@ describe('plugin config reset commands', () => {
           scope: { kind: 'scope', name: 'scope', id: 'scope-explicit', source: 'flag' }
         },
         remainingArgs: ['apiKey']
-      })
+      }),
+      enforceRateLimit: async (_context: unknown, _metadata: unknown, decision: unknown) => decision
     } as never);
     const ensureGlobalScope = vi.fn(async () => 'scope-global');
     registerPluginCommands(router, {
@@ -387,7 +388,8 @@ describe('plugin config reset commands', () => {
 
 function pluginRouter(overrides: Partial<PluginManager>): CommandRouter {
   const router = new CommandRouter({
-    authorize: async () => ({ allowed: true })
+    authorize: async () => ({ allowed: true }),
+    enforceRateLimit: async (_context: unknown, _metadata: unknown, decision: unknown) => decision
   } as never);
   registerPluginCommands(router, {
     listManifests: vi.fn(() => [TEST_MANIFEST]),

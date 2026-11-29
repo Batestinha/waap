@@ -189,7 +189,7 @@ describe('chat archive commands', () => {
     const send = vi.spyOn(transport, 'sendDocument');
     await harness.flow.completionHandler()(completionLock(), transport);
     expect(send).toHaveBeenCalledOnce();
-    expect(transport.sentMessages.at(-1)).toMatchObject({ payload: { text: 'Sent 1 PDF archive file(s).' } });
+    expect(transport.sentMessages.at(-1)).toMatchObject({ payload: { text: 'I sent the archive in the requested formats (PDF).' } });
   });
 
   it('queues a private notice for valid empty invocations and keeps the legacy empty result', async () => {
@@ -441,7 +441,7 @@ describe('chat archive commands', () => {
     expect(h.exporter.exportChat).not.toHaveBeenCalled();
   });
 
-  it('prepares a unique group and sends a PDF and link only after a private yes', async () => {
+  it('lets the private format choice confirm delivery of a PDF and link for a unique group', async () => {
     const h = createHarness();
     const options = {
       memberScopes: vi.fn(async () => []), preference: vi.fn(async () => true),
@@ -452,6 +452,29 @@ describe('chat archive commands', () => {
     const transport = new MockTransportAdapter();
     await route(registeredRouter({ ...h.services, options }), transport, '/chatarchive --get');
     const start = flowStart(h.flow.startFlowForIdentity.mock.calls[0]?.[0]);
+    expect(start.startStepId).toBe('format');
+    const state = flowState('format', start.initialData);
+    expect(start.definition.steps.format!.promptForState!(state)).toMatch(/send you privately for the history of “Launch Group”/);
+    const chosen = await resolveFlowStepInputForEngine(start.definition, state, '1, 3');
+    expect(chosen.status).toBe('complete');
+    expect(transport.sentMessages).toHaveLength(0);
+    h.flow.getSessionSnapshot.mockResolvedValue({ ...completedSnapshot('pdf'), state: chosen.state });
+    await h.flow.completionHandler()({ ...completionLock(), purpose: `flow.${CHAT_ARCHIVE_FLOW_TYPE}.format` }, transport);
+    expect(transport.sentMessages.map(message => message.kind)).toEqual(['document', 'text', 'text']);
+    expect(options.webLink).toHaveBeenCalledWith('scope-main', 'launch@g.us', ACTOR_WID, expect.any(String), 'menu');
+  });
+
+  it('prepares a unique group from the group and sends a PDF and link only after a private yes', async () => {
+    const h = createHarness();
+    const options = {
+      memberScopes: vi.fn(async () => []), preference: vi.fn(async () => true),
+      canSend: vi.fn(async () => false), canGet: vi.fn(async () => true), send: vi.fn(async () => false),
+      webChats: vi.fn(async () => ({ 'scope-main': ['launch@g.us'] })),
+      webLink: vi.fn(async () => 'https://archive.example/chat')
+    };
+    const transport = new MockTransportAdapter();
+    await route(registeredRouter({ ...h.services, options }), transport, '/chatarchive --get', { context: 'group', chatId: 'launch@g.us' });
+    const start = flowStart(h.flow.startPrivateContinuation.mock.calls[0]?.[0]);
     expect(start.startStepId).toBe('format');
     const state = flowState('format', start.initialData);
     const prepared = await resolveFlowStepInputForEngine(start.definition, state, '1, 3');

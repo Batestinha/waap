@@ -23,7 +23,7 @@ describe('plugin lifecycle commands', () => {
 
   it('validates and formats install, update, remove, verify, trust, registry, and reload commands', async () => {
     const plugins = lifecyclePlugins();
-    const router = new CommandRouter({ authorize: async () => ({ allowed: true }) } as never);
+    const router = new CommandRouter({ authorize: async () => ({ allowed: true }), enforceRateLimit: async (_context: unknown, _metadata: unknown, decision: unknown) => decision } as never);
     registerPluginCommands(router, plugins as never, {} as never);
 
     await expect(route(router, '/plugin registry')).resolves.toMatchObject({

@@ -46,7 +46,8 @@ describe('owner manager commands', () => {
 
   it('routes deterministic owner decisions through the generic flow prompt lock sink', async () => {
     const router = new CommandRouter({
-      authorize: async () => ({ allowed: true })
+      authorize: async () => ({ allowed: true }),
+      enforceRateLimit: async (_context: unknown, _metadata: unknown, decision: unknown) => decision
     } as never);
     const transport = new MockTransportAdapter();
     const lock = {

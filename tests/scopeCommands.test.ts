@@ -284,7 +284,8 @@ function scopeRouter(records: unknown[]): CommandRouter {
     }
   } as never);
   const router = new CommandRouter({
-    authorize: async () => ({ allowed: true })
+    authorize: async () => ({ allowed: true }),
+    enforceRateLimit: async (_context: unknown, _metadata: unknown, decision: unknown) => decision
   } as never);
   registerScopeCommands(router, manager);
   return router;
@@ -292,7 +293,8 @@ function scopeRouter(records: unknown[]): CommandRouter {
 
 function scopeDeleteRouter(deleteScope: ReturnType<typeof vi.fn>): CommandRouter {
   const router = new CommandRouter({
-    authorize: async () => ({ allowed: true })
+    authorize: async () => ({ allowed: true }),
+    enforceRateLimit: async (_context: unknown, _metadata: unknown, decision: unknown) => decision
   } as never);
   registerScopeCommands(router, { deleteScope } as unknown as ScopeManager);
   return router;

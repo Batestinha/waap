@@ -79,7 +79,7 @@ describe('OperatorConsoleProviderMethodService', () => {
     await expect(service.policy('account-a')).resolves.toEqual({
       whatsAppAccountId: 'account-a',
       policies: [],
-      ownership: [{methodName:'getGroupMembershipRequests',ownerProviderId:'whatsmeow'},{methodName:'joinGroupByInvite',ownerProviderId:'whatsmeow'},{
+      ownership: [{methodName:'voteInPoll',ownerProviderId:'whatsmeow'},{methodName:'getGroupMembershipRequests',ownerProviderId:'whatsmeow'},{methodName:'joinGroupByInvite',ownerProviderId:'whatsmeow'},{
         methodName: 'markMessageRead',
         ownerProviderId: 'whatsmeow'
       }, {
@@ -151,6 +151,9 @@ describe('OperatorConsoleProviderMethodService', () => {
       }, {
         methodName: 'unlinkCommunityGroup',
         ownerProviderId: 'baileys'
+      }, {
+        methodName: 'deleteChat',
+        ownerProviderId: 'whatsmeow'
       }]
     });
   });

@@ -47,7 +47,8 @@ describe('plugin commands', () => {
 
     expect(result.response).toEqual({
       kind: 'text',
-      text: 'Plugin test.plugin@1.0.0 passed manifest and default config checks.'
+      text: 'Plugin test.plugin@1.0.0 passed manifest and default config checks.',
+      messageSlot: { key: 'core.plugin.testPassed', scopeId: null }
     });
     expect(plugins.explain).not.toHaveBeenCalled();
   });

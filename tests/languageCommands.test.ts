@@ -25,7 +25,8 @@ describe('language commands', () => {
 
     expect(result.response).toEqual({
       kind: 'text',
-      text: 'Usage: /language validate /path/to/language-pack'
+      text: 'Usage: /language validate /path/to/language-pack',
+      messageSlot: { key: 'core.language.usageValidate', scopeId: null }
     });
     expect(i18n.validateDirectory).not.toHaveBeenCalled();
   });

@@ -3,8 +3,9 @@ import path from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
+// A key inside a string literal (for example `startsWith('prompt:')`) is not an object property.
 const BOT_VISIBLE_LITERAL_PATTERN =
-  /\b(?:text|question|label|prompt|completionReply):\s*(['"`])|sendText\([^,]+,\s*(['"`])/;
+  /(?<![\w'"`])(?:text|question|label|prompt|completionReply):\s*(['"`])|sendText\([^,]+,\s*(['"`])/;
 
 const EXCLUDED_SUFFIXES = [
   '/config.ts',
