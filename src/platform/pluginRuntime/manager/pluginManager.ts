@@ -1,4 +1,5 @@
 import { migrateMemberRules } from "./memberRulesMigration";
+import { assertRulesCommandOwner, needsWorkspaceCutover } from './retiredPluginAliases';
 import { workspaceDependency, managerId } from './workspacePluginCutover';
 import { assertCommunityAdminPredecessorNotInstallable } from './retiredCommunityAdminPlugins';
 import { configuredTextLocale } from '../../i18n/configuredTextContext';
@@ -1462,10 +1463,10 @@ export class PluginManager {
       throw new Error(`Plugin ${prepared.packageManifest.pluginId} is currently being removed and cannot be installed or updated.`);
     }
     const previous = await this.activeInstallation(prepared.packageManifest.pluginId);
-    if ((prepared.packageManifest.pluginId === 'official.integration-manager' && await this.activeInstallation('official.workspace-connector')) ||
-      (prepared.packageManifest.pluginId === 'official.workspace-connector' && await this.activeInstallation('official.integration-manager')) ||
-      (prepared.packageManifest.pluginId === 'official.piwigo-gallery' && previous?.version.startsWith('0.') &&
-        !prepared.packageManifest.version.startsWith('0.'))) throw new Error('Use the coordinated Workspace plugin cutover for this upgrade.');
+    if (await needsWorkspaceCutover({ pluginId: prepared.packageManifest.pluginId, version: prepared.packageManifest.version,
+      previousVersion: previous?.version, installed: async (pluginId) => Boolean(await this.activeInstallation(pluginId)) })) {
+      throw new Error('Use the coordinated Workspace plugin cutover for this upgrade.');
+    }
     if (previous && previous.version === prepared.packageManifest.version && previous.checksumSha256 &&
         previous.checksumSha256 !== prepared.checksumSha256 && previous.sourceKind !== 'DIRECTORY' && previous.sourceKind !== 'BUNDLED') {
       throw new Error(`Plugin ${prepared.packageManifest.pluginId}@${prepared.packageManifest.version} already names different immutable bytes; publish a new version`);
@@ -1477,17 +1478,7 @@ export class PluginManager {
     const installation = await this.withPluginDataMigrationLock(
       prepared.packageManifest.pluginId,
       async (ledger) => {
-        const { pluginId, commands } = prepared.packageManifest;
-        if ((pluginId === 'official.community-admin' || pluginId === 'official.onboarding') && commands.includes('/rules')) {
-          await ledger.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('official.rules-command-owner', 0))`;
-          const peer = await ledger.pluginInstallation.findFirst({
-            where: { status: PluginInstallationStatus.INSTALLED, pluginId: pluginId === 'official.community-admin' ? 'official.onboarding' : 'official.community-admin' },
-            select: { packageManifestJson: true }
-          });
-          if (peer && pluginPackageManifestSchema.parse(peer.packageManifestJson).commands.includes('/rules')) {
-            throw new Error('Upgrade Onboarding to 0.3.0 or later before installing the Admin rules command.');
-          }
-        }
+        await assertRulesCommandOwner(ledger, prepared.packageManifest.pluginId, prepared.packageManifest.commands);
         const removing = await ledger.pluginInstallation.findFirst({
           where: {
             pluginId: prepared.packageManifest.pluginId,

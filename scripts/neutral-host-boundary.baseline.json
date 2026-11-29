@@ -44,17 +44,8 @@
     "community-plugin-id": 1,
     "member-standing": 8
   },
-  "src/platform/jobs/queue.ts": {
-    "community-plugin-id": 2
-  },
-  "src/platform/nlAssistant/coreTools.ts": {
-    "community-plugin-id": 5
-  },
   "src/platform/nlAssistant/discoveryRevision.ts": {
     "community-inheritance-policy": 1
-  },
-  "src/platform/nlAssistant/model.ts": {
-    "community-plugin-id": 3
   },
   "src/platform/operatorConsole/actionDefinitions.ts": {
     "community-plugin-id": 1,
@@ -95,12 +86,6 @@
   "src/platform/operatorConsole/pluginStoreService.ts": {
     "community-plugin-id": 1
   },
-  "src/platform/pluginRuntime/manager/pluginManager.ts": {
-    "community-plugin-id": 7
-  },
-  "src/platform/pluginRuntime/manager/workspacePluginCutover.ts": {
-    "community-plugin-id": 2
-  },
   "src/platform/pluginRuntime/runtime/pluginActionExecutor.ts": {
     "member-standing": 7
   },
@@ -111,7 +96,6 @@
     "community-plugin-id": 2
   },
   "src/platform/pluginRuntime/runtime/pluginEventDispatcher.ts": {
-    "community-plugin-id": 2,
     "member-standing": 6
   },
   "src/platform/pluginRuntime/runtime/pluginRuntimeContext.ts": {

@@ -104,7 +104,7 @@ function pluginsDescribeTool(): AssistantTool<z.infer<typeof queryInputSchema>, 
         const lines = ctx.context.plugins.map((plugin) => {
           const active = plugin.enabled && plugin.config.flags.enabled !== false;
           const status = active ? 'available here' : 'not enabled here';
-          return `${featureName(plugin.pluginId, plugin.description)}: ${status}. ${memberFeatureSummary(plugin.description)}`;
+          return `${featureName(plugin)}: ${status}. ${memberFeatureSummary(plugin.description)}`;
         });
         return {
           content: {
@@ -385,27 +385,10 @@ function commandExecuteTool(): AssistantTool<z.infer<typeof commandExecuteInputS
   };
 }
 
-function featureName(pluginId: string, description: string): string {
-  switch (pluginId) {
-    case 'official.nl-assistant':
-      return 'AI Assistant';
-    case 'official.onboarding':
-      return 'Onboarding & Updates';
-    case 'official.community-permanent-member-tag':
-      return 'Sticky Member Tags';
-    case 'official.community-admin':
-      return 'Group Administration Assistant';
-    case 'official.address-book-sync':
-      return 'Address book sync';
-    case 'official.piwigo-gallery':
-      return 'Gallery uploads';
-    case 'official.community-events':
-      return 'Community events';
-    case 'official.send-group-history':
-      return 'Archive Courier';
-    default:
-      return memberFeatureSummary(description).replace(/\.$/, '') || 'Feature';
-  }
+/** The name the plugin declares for people; the assistant has no list of its own. */
+function featureName(plugin: { pluginId: string; name?: string | undefined; description: string }): string {
+  if (plugin.pluginId === 'official.nl-assistant') return 'AI Assistant';
+  return plugin.name?.trim() || memberFeatureSummary(plugin.description).replace(/\.$/, '') || 'Feature';
 }
 
 function memberFeatureSummary(description: string): string {
