@@ -113,6 +113,80 @@ export interface PluginGroupScopeCoveredEvent extends PluginBaseEvent {
   newManagementMode?: string | undefined;
 }
 
+/**
+ * Why the host is asking for a coverage decision.
+ * - `event`: the first incoming message, vote or participant change of a group
+ *   the host has not yet routed.
+ * - `child-registered`: the host just learned of (or created) a linked group.
+ * - `discovery`: a topology refresh observed the link.
+ * - `root-changed`: the root's own links, mode or grant changed.
+ * - `reconcile`: an operator- or migration-requested recomputation.
+ */
+export type PluginTopologyCoverageTrigger = 'event' | 'child-registered' | 'discovery' | 'root-changed' | 'reconcile';
+
+/**
+ * A bounded topology notification. The host sends it only to a plugin that an
+ * operator authorized for this root, and only for a group whose observed
+ * WhatsApp parent is that root. It carries no message content.
+ */
+export interface PluginTopologyCoverageEnvelope {
+  pluginId: string;
+  trigger: PluginTopologyCoverageTrigger;
+  /** When true the host will not apply the decision (shadow comparison). */
+  dryRun: boolean;
+  child: {
+    groupId: string;
+    chatId: string;
+    displayName?: string | undefined;
+    enrollmentStatus: string;
+    managementMode: 'OBSERVE' | 'ASSIST' | 'MANAGE';
+    isCommunityAnnounce?: boolean | undefined;
+  };
+  root: {
+    groupId: string;
+    chatId: string;
+    displayName?: string | undefined;
+    managementMode: 'OBSERVE' | 'ASSIST' | 'MANAGE';
+    /** Scopes the operator attached explicitly to the root. Only these can be derived. */
+    attachedScopes: Array<{ scopeId: string; name: string; collectionKind: string }>;
+  };
+  receivedAt: Date;
+}
+
+/**
+ * A plugin's request for derived links. The host verifies every scope against
+ * the root's explicit scopes, refuses ignored or departed groups, and records
+ * the plugin as the source. Returning nothing, or no scopes, withdraws this
+ * plugin's derived links for the child.
+ */
+export interface PluginTopologyCoverageDecision {
+  attachScopeIds: string[];
+  /** Enroll the child if it is only discovered. Defaults to false. */
+  enroll?: boolean | undefined;
+  /** `inherit-root` copies the root's management mode. Defaults to `keep`. */
+  managementMode?: 'inherit-root' | 'keep' | undefined;
+}
+
+export interface PluginTopologyCoveragePolicyRoot {
+  groupId: string;
+  chatId: string;
+  displayName?: string | undefined;
+}
+
+export interface PluginTopologyCoveragePolicyState {
+  enabled: boolean;
+  updatedAt?: string | undefined;
+}
+
+/** An operator changed the plugin-owned coverage policy of one authorized root. */
+export interface PluginTopologyCoveragePolicyChange {
+  pluginId: string;
+  root: PluginTopologyCoveragePolicyRoot;
+  enabled: boolean;
+  actorIdentityId?: string | undefined;
+  changedAt: Date;
+}
+
 export interface PluginPollVotePluginEvent extends PluginBaseEvent {
   vote: PluginPollVote;
 }
@@ -164,6 +238,18 @@ export interface PluginRuntimeHooks {
   onGroupScopeCovered?(
     event: PluginGroupScopeCoveredEvent
   ): Promise<PluginAction[] | void> | PluginAction[] | void;
+  /** Pre-routing coverage decision for subscription `group.topology`. Bounded by a host timeout. */
+  resolveTopologyCoverage?(
+    envelope: PluginTopologyCoverageEnvelope
+  ): Promise<PluginTopologyCoverageDecision | void> | PluginTopologyCoverageDecision | void;
+  /** Reads the plugin-owned coverage policy for an authorized root. */
+  readTopologyCoveragePolicy?(
+    root: PluginTopologyCoveragePolicyRoot
+  ): Promise<PluginTopologyCoveragePolicyState | void> | PluginTopologyCoveragePolicyState | void;
+  /** Stores an operator's policy change for an authorized root and returns the stored state. */
+  onTopologyCoveragePolicyChange?(
+    change: PluginTopologyCoveragePolicyChange
+  ): Promise<PluginTopologyCoveragePolicyState> | PluginTopologyCoveragePolicyState;
   onPollVote?(event: PluginPollVotePluginEvent): Promise<PluginAction[] | void> | PluginAction[] | void;
   onPluginJob?(job: PluginJobEvent): Promise<PluginAction[] | void> | PluginAction[] | void;
   onGroupDismantled?(event: PluginGroupDismantledEvent): Promise<void> | void;

@@ -161,6 +161,8 @@ import { AssistantArchiveLearner } from '../../platform/nlAssistant/personalityA
 import { AssistantSemanticHumourWorker } from '../../platform/nlAssistant/palhacoteCoreSemanticWorker';
 import type { PluginRuntimeContext } from '../../platform/pluginRuntime/runtime/pluginRuntimeContext';
 import { PluginScopeResolver } from '../../platform/pluginRuntime/runtime/pluginScopeResolver';
+import { createPluginTopologyCoverageProvider } from '../../platform/pluginRuntime/runtime/pluginTopologyCoverage';
+import { TopologyCoverageOwnershipReader } from '../../platform/governance/groups/topologyCoverage';
 import { MemberStandingService } from '../../platform/governance/standing/memberStandingService';
 import { pluginMemberStandingsReader } from '../../platform/governance/standing/pluginMemberStandings';
 import {
@@ -499,8 +501,16 @@ async function main(): Promise<void> {
       newManagementMode: event.newManagementMode
     });
   };
+  const topologyCoverageOwnership = new TopologyCoverageOwnershipReader(prisma, config.RUNTIME_BINDING_ID);
   const groupManager = new GroupManager(prisma, new PrismaAuditLogger(prisma), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, {
-    onGroupScopeCovered: dispatchGroupScopeCovered
+    onGroupScopeCovered: dispatchGroupScopeCovered,
+    topologyCoverageOwner: async () => (await topologyCoverageOwnership.read()).owner,
+    topologyCoverage: createPluginTopologyCoverageProvider({
+      db: prisma,
+      runtimeBindingId: config.RUNTIME_BINDING_ID,
+      dispatcher: () => pluginEventDispatcher,
+      ownerPluginId: async () => (await topologyCoverageOwnership.read()).pluginId
+    })
   });
   const pluginCommunityOperations = createPluginCommunityOperations({
     db: prisma,
@@ -1774,6 +1784,7 @@ async function main(): Promise<void> {
         return { eligibleMessages: 0, enqueued: false };
       });
       startGroupStateRefreshTimer();
+      startTopologyCoverageRequestDrain();
       logger.info({
         botWid: normalizedBotWid,
         source,
@@ -2117,7 +2128,32 @@ async function main(): Promise<void> {
     groupStateRefreshTimer.unref();
   };
 
+  // Root changes made by the console or worker while a plugin owns coverage.
+  // Backs off from 30 s to 5 min while the queue stays empty.
+  let topologyCoverageDrainTimer: ReturnType<typeof setTimeout> | undefined;
+  const startTopologyCoverageRequestDrain = (delayMs = 1_000): void => {
+    if (runtimeDraining || topologyCoverageDrainTimer) {
+      return;
+    }
+    topologyCoverageDrainTimer = setTimeout(() => {
+      topologyCoverageDrainTimer = undefined;
+      void (async () => {
+        if ((await topologyCoverageOwnership.read()).owner !== 'plugin') {
+          return;
+        }
+        const handled = await groupManager.processTopologyCoverageRequests(transport).catch((error) => {
+          logger.warn({ error: describeRuntimeError(error) }, 'Topology coverage request drain failed');
+          return 0;
+        });
+        startTopologyCoverageRequestDrain(handled > 0 ? 30_000 : Math.min(Math.max(delayMs * 2, 30_000), 300_000));
+      })().catch(() => undefined);
+    }, delayMs);
+    topologyCoverageDrainTimer.unref();
+  };
+
   const stopGroupStateRefreshTimer = (): void => {
+    clearTimeout(topologyCoverageDrainTimer);
+    topologyCoverageDrainTimer = undefined;
     clearInterval(groupStateRefreshTimer);
     groupStateRefreshTimer = undefined;
     groupStateRefreshController?.abort();
