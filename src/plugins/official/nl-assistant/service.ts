@@ -1030,16 +1030,17 @@ async function resolveQuotedMessage(
   if (!input.message.replyTo || !input.runtime.selfActivity) {
     return undefined;
   }
+  const memberMessageAllowed = input.chatSurface === 'private' || config.ambientContext.enabled;
   try {
     const quoted = await input.runtime.selfActivity.quotedMessage({
       message: input.message,
       quotesBot: Boolean(input.isQuoteReplyToBot),
-      now: input.now ?? input.message.timestamp
+      now: input.now ?? input.message.timestamp,
+      includeMemberText: memberMessageAllowed
     });
     if (!quoted) {
       return undefined;
     }
-    const memberMessageAllowed = input.chatSurface === 'private' || config.ambientContext.enabled;
     return quoted.fromMe || memberMessageAllowed ? quoted : undefined;
   } catch (error) {
     logger.warn({

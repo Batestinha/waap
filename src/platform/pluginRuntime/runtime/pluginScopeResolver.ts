@@ -1,6 +1,7 @@
 import { EnrollmentStatus, type ManagementMode, type PrismaClient, type Scope } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
+import { UnknownScopeError } from '../../governance/scopes/scopeErrors';
 
 export interface ResolvedPluginScope {
   scopeId: string;
@@ -169,7 +170,7 @@ export class PluginScopeResolver {
       visited.add(currentScopeId);
       const scope = await this.findScopeById(currentScopeId);
       if (!scope) {
-        throw new Error(`Unknown scope: ${currentScopeId}`);
+        throw new UnknownScopeError(currentScopeId);
       }
       lineage.unshift(scope.id);
       currentScopeId = scope.parentScopeId;

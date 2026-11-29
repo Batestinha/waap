@@ -12,6 +12,10 @@ export type BotSendOriginKind = 'plugin' | 'assistant' | 'operator';
 export interface BotSendOrigin {
   kind: BotSendOriginKind;
   pluginId?: string | undefined;
+  /** The incoming message this send answered, such as a member's command. */
+  triggerMessageId?: string | undefined;
+  /** Sent by a plugin's scheduled job rather than in answer to a message. */
+  scheduled?: true | undefined;
 }
 
 export const ASSISTANT_SEND_ORIGIN_PLUGIN_ID = 'official.nl-assistant';
@@ -21,11 +25,19 @@ export const BOT_SEND_ORIGIN_TTL_SECONDS = 30 * 24 * 60 * 60;
 const sendOriginContext = new AsyncLocalStorage<BotSendOrigin>();
 const ORIGIN_KINDS = new Set<BotSendOriginKind>(['plugin', 'assistant', 'operator']);
 const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,159}$/i;
+const MESSAGE_ID_PATTERN = /^[A-Za-z0-9_@.:+-]{1,200}$/;
 
-export function botSendOriginForPlugin(pluginId: string): BotSendOrigin {
-  return pluginId === ASSISTANT_SEND_ORIGIN_PLUGIN_ID
-    ? { kind: 'assistant', pluginId }
-    : { kind: 'plugin', pluginId };
+export function botSendOriginForPlugin(
+  pluginId: string,
+  cause: { triggerMessageId?: string | undefined; scheduled?: boolean | undefined } = {}
+): BotSendOrigin {
+  const triggerMessageId = cause.triggerMessageId?.trim();
+  return {
+    kind: pluginId === ASSISTANT_SEND_ORIGIN_PLUGIN_ID ? 'assistant' : 'plugin',
+    pluginId,
+    ...(triggerMessageId && MESSAGE_ID_PATTERN.test(triggerMessageId) ? { triggerMessageId } : {}),
+    ...(!triggerMessageId && cause.scheduled ? { scheduled: true as const } : {})
+  };
 }
 
 /** Sends started inside `operation` are attributed to `origin`. The innermost origin wins. */
@@ -51,7 +63,15 @@ export function parseBotSendOrigin(value: unknown): BotSendOrigin | undefined {
   if (record.kind !== 'operator' && !pluginId) {
     return undefined;
   }
-  return { kind: record.kind as BotSendOriginKind, ...(pluginId ? { pluginId } : {}) };
+  const triggerMessageId = typeof record.triggerMessageId === 'string' && MESSAGE_ID_PATTERN.test(record.triggerMessageId)
+    ? record.triggerMessageId
+    : undefined;
+  return {
+    kind: record.kind as BotSendOriginKind,
+    ...(pluginId ? { pluginId } : {}),
+    ...(triggerMessageId ? { triggerMessageId } : {}),
+    ...(!triggerMessageId && record.scheduled === true ? { scheduled: true as const } : {})
+  };
 }
 
 /**

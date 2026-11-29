@@ -6,7 +6,8 @@ import {
 import type {
   AssistantAmbientConversationContext,
   AssistantConversationMessage,
-  AssistantMessageOrigin
+  AssistantMessageOrigin,
+  AssistantSendCause
 } from './context';
 
 const DEFAULT_MAX_RECORDS_PER_CHAT = ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGES;
@@ -27,6 +28,7 @@ export interface AssistantAmbientMessageRecord {
   type: string;
   text: string;
   origin?: AssistantMessageOrigin | undefined;
+  cause?: AssistantSendCause | undefined;
 }
 
 export interface ResolveAssistantAmbientConversationInput {
@@ -178,7 +180,8 @@ function ambientConversationMessage(
       ? Math.min(maxMessageCharacters, ASSISTANT_AMBIENT_OWN_MESSAGE_MAX_CHARACTERS)
       : maxMessageCharacters),
     source: 'ambient_context_store',
-    ...(record.origin ? { origin: record.origin } : {})
+    ...(record.origin ? { origin: record.origin } : {}),
+    ...(record.cause ? { cause: record.cause } : {})
   };
 }
 

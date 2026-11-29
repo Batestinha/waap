@@ -1,0 +1,34 @@
+# Reporting upcoming posts
+
+The AI Assistant can tell members what the bot will post in their chat, for example reminders, poll closes or digests. It asks every enabled plugin that reports a schedule. A plugin reports through an ordinary assistant read; no new SDK version is required.
+
+## The read
+
+Declare a service method with `access: 'read'` and an `assistantRead` named exactly `<pluginId>.upcoming-posts`:
+
+```ts
+methods: [{ name: 'upcomingPosts', access: 'read', assistantRead: {
+  name: 'official.example.upcoming-posts',
+  descriptionKey: 'official.example.assistant.read.upcomingPosts',
+  allowScopeMembers: true
+} }]
+```
+
+The host checks enablement, the assistant integration and permissions as for any other read. The model never sees these reads directly. `assistant.activity.upcoming` calls each eligible one, with a time limit of 8 seconds, and merges the answers.
+
+**Input:** `{ hours?: number, limit?: number }`. `hours` is 1–336 and `limit` is 1–20. Accept both and treat them as upper bounds.
+
+**Current chat:** the call context's `groupWid` is the chat being asked about. Without a group, answer for the requester's private chat (`actorIdentityId`). Report only posts that will appear in that chat.
+
+**Output:** `{ items: Array<{ at, kind, subject, detail? }> }`, at most 50 items:
+
+- `at`: ISO 8601 time the post is due, with an offset.
+- `kind`: short label, such as `reminder`, `poll close`, `results` or `digest`.
+- `subject`: what it is about, such as the event title or poll question (at most 200 characters).
+- `detail`: optional extra, such as `starts 09:00` (at most 300 characters).
+
+Return structured values, not sentences. The host renders them in plain language and adds the feature name. Invalid items are skipped, and an invalid answer counts as "could not check".
+
+## Privacy
+
+Report only what members of the asked chat will see there. Never include private ballots, other members' private messages or anything addressed to a different chat.

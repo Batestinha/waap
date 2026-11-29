@@ -14,6 +14,7 @@ import type { GroupCapabilities, NormalizedMessage } from '../transport/transpor
 import type { AssistantChatSurface, AssistantInvocationKind, AssistantThreadRole } from './audit';
 import type { AssistantConfig } from './config';
 import type { AssistantContext, AssistantPlane } from './context';
+import { withUpcomingPostsTool } from './upcomingPosts';
 
 export interface AssistantToolContext {
   appConfig: AppConfig;
@@ -98,10 +99,11 @@ export async function discoverAssistantTools(input: {
       ? { ...tool, descriptor: { ...tool.descriptor, description: translated } }
       : tool;
   });
-  return new StaticAssistantToolRegistry([
+  // Plugins' upcoming-posts reads are answered through one aggregate tool, not offered one by one.
+  return withUpcomingPostsTool(new StaticAssistantToolRegistry([
     ...input.core.filter(tool => input.allowCommandExecution || tool.descriptor.name !== 'command.execute'),
     ...eligible
-  ]);
+  ]));
 }
 
 export interface AssistantTool<I = unknown, O = unknown> extends PortableAssistantTool<I, O, AssistantToolContext> {

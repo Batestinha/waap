@@ -43,6 +43,7 @@ import {
   type HostPollPublishInput,
   type HostPollReconcileInput
 } from '../../../packages/plugin-sdk/src/host-polls';
+import { UnknownScopeError } from '../governance/scopes/scopeErrors';
 
 const CORE_POLL_OWNER = 'core.polls';
 const LEGACY_DOAS_OWNER = 'official.doas';
@@ -405,6 +406,8 @@ export async function releaseHostPrivatePoll(
     sourcePluginId: string;
     scopeId: string;
     groupId?: string | undefined;
+    /** The poll's group left the scope or the scope was deleted; the daemon's history-hold owner still binds the release. */
+    outsideScope?: 'group-left-scope' | 'scope-deleted' | undefined;
     deliveryChatId: string;
   }
 ): Promise<boolean> {
@@ -444,6 +447,7 @@ export async function releaseHostPrivatePoll(
       actorWid: input.actorWid,
       released,
       alreadyAbsent: before.status === 'absent',
+      ...(input.outsideScope ? { outsideScope: input.outsideScope } : {}),
       idempotencyKeySha256: createHash('sha256').update(input.idempotencyKey).digest('hex')
     }
   });
@@ -592,12 +596,13 @@ function requirePollPublishNotAborted(signal: AbortSignal | undefined, deps: { l
 async function requireAuthorizedServiceGroup(
   requestedGroupWid: string,
   call: PluginServiceCallContext,
-  context: Pick<PluginServiceRegistrationContext, 'coveredGroupsForScope'>
+  context: Pick<PluginServiceRegistrationContext, 'coveredGroupsForScope'>,
+  options: { allowOutsideScope?: boolean | undefined } = {}
 ): Promise<{
   groupId: string;
   groupWid: string;
   managementMode: 'OBSERVE' | 'ASSIST' | 'MANAGE';
-}> {
+} | { outsideScope: 'group-left-scope' | 'scope-deleted' }> {
   const authoritativeGroupWid = call.groupWid?.trim().toLowerCase();
   if (
     !authoritativeGroupWid
@@ -622,6 +627,9 @@ async function requireAuthorizedServiceGroup(
   try {
     coveredGroups = await context.coveredGroupsForScope(call.scopeId);
   } catch (error) {
+    if (options.allowOutsideScope && error instanceof UnknownScopeError) {
+      return { outsideScope: 'scope-deleted' };
+    }
     throw new TransportDeliveryError(
       'Host poll scope-to-group authorization failed before provider delivery began.',
       'not_sent',
@@ -632,6 +640,9 @@ async function requireAuthorizedServiceGroup(
   const matches = coveredGroups.filter(
     (group) => group.groupWid.trim().toLowerCase() === authoritativeGroupWid
   );
+  if (matches.length === 0 && options.allowOutsideScope) {
+    return { outsideScope: 'group-left-scope' };
+  }
   if (matches.length !== 1) {
     throw new TransportDeliveryError(
       'Host poll target is not an authoritative group covered by the service-call scope.',
@@ -665,12 +676,18 @@ export function createHostPollCapabilities(context: HostPollCapabilityContext): 
   const configFor = async () => ({ enabled: true });
   const warn = (error: unknown, action: string) => context.logger.warn({ error, action }, 'Host poll audit failed after durable receipt handling');
 
-  async function authorize<Input>(request: HostPollEnvelope<Input>, inputGroupWid: string, requireEnabled = true): Promise<{
+  async function authorize<Input>(
+    request: HostPollEnvelope<Input>,
+    inputGroupWid: string,
+    requireEnabled = true,
+    options: { releaseOutsideScope?: boolean | undefined } = {}
+  ): Promise<{
     actorIdentityId: string;
     actorWid: string;
     scopeId: string;
-    groupId: string;
+    groupId?: string | undefined;
     groupWid: string;
+    outsideScope?: 'group-left-scope' | 'scope-deleted' | undefined;
     call: PluginServiceCallContext;
   }> {
     if (!request.actorIdentityId || !request.scopeId || (requireEnabled && !await context.enabledFor(request.scopeId))) {
@@ -690,7 +707,16 @@ export function createHostPollCapabilities(context: HostPollCapabilityContext): 
       ...(request.groupId ? { groupId: request.groupId } : {}),
       groupWid: request.groupWid
     };
-    const target = await requireAuthorizedServiceGroup(inputGroupWid, call, context);
+    const target = await requireAuthorizedServiceGroup(inputGroupWid, call, context, {
+      allowOutsideScope: options.releaseOutsideScope
+    });
+    if ('outsideScope' in target) {
+      // Only a release gets here: the group has left the scope, or the scope was deleted, since
+      // the poll ran. The daemon still binds each retained receipt to the plugin that holds it,
+      // so the caller can only release its own vote history.
+      return { actorIdentityId: actor.identityId, actorWid: actor.canonicalWid, scopeId: request.scopeId,
+        groupWid: inputGroupWid.trim().toLowerCase(), outsideScope: target.outsideScope, call };
+    }
     if ((requireEnabled && target.managementMode === 'OBSERVE') || (request.groupId && request.groupId !== target.groupId)) {
       throw privatePollRejected('Poll target is not a managed group in this scope.');
     }
@@ -739,7 +765,9 @@ export function createHostPollCapabilities(context: HostPollCapabilityContext): 
       },
       release: async (request) => {
         const input = hostPrivatePollReleaseInputSchema.parse(request.input);
-        const scope = await authorize(request, input.groupWid, false);
+        // Releasing retained vote history only deletes the caller's own data, so it must also
+        // work after the poll's group has left the scope; otherwise that history is never purged.
+        const scope = await authorize(request, input.groupWid, false, { releaseOutsideScope: true });
         requirePrivatePollServiceCaller(scope.call);
         const deliveryChatId = await resolvePrivatePollRecipient(input.recipientIdentityId,
           input.recipientDeliveryChatId, scope.groupWid, context, false);

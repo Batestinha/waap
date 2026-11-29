@@ -112,6 +112,30 @@ describe('PluginActionExecutor', () => {
     expect(currentBotSendOrigin()).toBeUndefined();
   });
 
+  it('keeps a scheduled cause of the same plugin and takes the source message as the trigger', async () => {
+    const transport = new MockTransportAdapter();
+    const seen: unknown[] = [];
+    const sendText = transport.sendText.bind(transport);
+    transport.sendText = (async (...args: Parameters<MockTransportAdapter['sendText']>) => {
+      seen.push(currentBotSendOrigin());
+      return sendText(...args);
+    }) as MockTransportAdapter['sendText'];
+    const executor = executorFor({ transport, audit: auditMock() });
+    const action = { type: 'message.sendText' as const, chatId: 'group@g.us', text: 'hello' };
+
+    await withBotSendOrigin(botSendOriginForPlugin('test.plugin', { scheduled: true }), () =>
+      executor.executeMany({ ...baseInput([]), actions: [action] }));
+    await withBotSendOrigin(botSendOriginForPlugin('other.plugin', { scheduled: true }), () =>
+      executor.executeMany({ ...baseInput([]), actions: [action] }));
+    await executor.executeMany({ ...baseInput([]), sourceMessage: { id: 'false_group@g.us_3EB0CMD_member@lid' } as never, actions: [action] });
+
+    expect(seen).toEqual([
+      { kind: 'plugin', pluginId: 'test.plugin', scheduled: true },
+      { kind: 'plugin', pluginId: 'test.plugin' },
+      { kind: 'plugin', pluginId: 'test.plugin', triggerMessageId: 'false_group@g.us_3EB0CMD_member@lid' }
+    ]);
+  });
+
   it('attributes plugin action audits to the authoritative actor identity', async () => {
     const transport = new MockTransportAdapter();
     const audit = auditMock();

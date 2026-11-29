@@ -717,7 +717,9 @@ async function main(): Promise<void> {
       chatId: input.message.chatId,
       limit: Math.min(ASSISTANT_AMBIENT_OWN_MESSAGES_MAX, input.maxMessages),
       textOnly: true,
-      until: new Date(input.message.timestamp.getTime() + 1)
+      until: new Date(input.message.timestamp.getTime() + 1),
+      // Ambient context is only resolved where the scope already shares member messages.
+      causes: { includeMemberText: true }
     }).catch((error) => {
       logger.warn({ error, chatId: input.message.chatId }, 'Unable to load the bot’s own recent messages');
       return [];
@@ -734,7 +736,8 @@ async function main(): Promise<void> {
         timestamp: message.timestamp.toISOString(),
         type: message.type,
         text: message.text,
-        ...(message.origin ? { origin: { kind: message.origin.kind, ...(message.origin.pluginId ? { pluginId: message.origin.pluginId } : {}) } } : {})
+        ...(message.origin ? { origin: { kind: message.origin.kind, ...(message.origin.pluginId ? { pluginId: message.origin.pluginId } : {}) } } : {}),
+        ...(message.cause ? { cause: message.cause } : {})
       }))
     });
   };
@@ -2457,7 +2460,10 @@ async function main(): Promise<void> {
   // Private replies come from the assistant even though they skip the plugin hook.
   const handlePrivateAssistantFallback = (
     ...args: Parameters<typeof handlePrivateAssistantFallbackWithinOrigin>
-  ) => withBotSendOrigin(botSendOriginForPlugin(assistantManifest.pluginId), () => handlePrivateAssistantFallbackWithinOrigin(...args));
+  ) => withBotSendOrigin(
+    botSendOriginForPlugin(assistantManifest.pluginId, { triggerMessageId: args[0].message.id }),
+    () => handlePrivateAssistantFallbackWithinOrigin(...args)
+  );
 
   const resolvePrivateAssistantQuoteTarget = async (
     message: NormalizedMessage,
