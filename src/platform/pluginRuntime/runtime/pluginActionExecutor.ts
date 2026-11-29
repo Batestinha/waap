@@ -5,7 +5,7 @@ import type { AuditLogger } from '../../audit/auditLog';
 import type { BotJobQueue } from '../../jobs/queue';
 import { enqueuePluginJob } from '../../jobs/queue';
 import { serializeScheduledEvent, type OutboxService } from '../../outbox/outboxService';
-import { botSendOriginForPlugin, withBotSendOrigin } from '../../delivery/sendOrigin';
+import { botSendOriginForPlugin, currentBotSendOrigin, withBotSendOrigin, type BotSendOrigin } from '../../delivery/sendOrigin';
 import {
   requiredQuotePolicy,
   type GroupCapabilities,
@@ -140,11 +140,21 @@ interface ExecuteKnownActionResult {
   deferredGroupFallback?: boolean | undefined;
 }
 
+/** Keeps the surrounding cause (a message or a scheduled job) when it belongs to the same plugin. */
+function actionSendOrigin(input: { pluginId: string; sourceMessage?: { id: string } | undefined }): BotSendOrigin {
+  const surrounding = currentBotSendOrigin();
+  const inherited = surrounding?.pluginId === input.pluginId ? surrounding : undefined;
+  return botSendOriginForPlugin(input.pluginId, {
+    triggerMessageId: input.sourceMessage?.id ?? inherited?.triggerMessageId,
+    scheduled: inherited?.scheduled
+  });
+}
+
 export class PluginActionExecutor {
   constructor(private readonly deps: PluginActionExecutorDeps) {}
 
   async execute(input: ExecutePluginActionInput): Promise<void> {
-    await withBotSendOrigin(botSendOriginForPlugin(input.pluginId), async () => {
+    await withBotSendOrigin(actionSendOrigin(input), async () => {
       const fallbackBatch: PendingTextAndDocumentGroupFallback[] = [];
       await this.executeOne(input, fallbackBatch);
       await this.flushTextAndDocumentGroupFallbacks(fallbackBatch, input.signal);
@@ -153,7 +163,7 @@ export class PluginActionExecutor {
 
   async executeMany(input: Omit<ExecutePluginActionInput, 'action'> & { actions: PluginAction[] }): Promise<void> {
     // Every message these actions send belongs to the plugin, whoever asked for the actions.
-    await withBotSendOrigin(botSendOriginForPlugin(input.pluginId), async () => {
+    await withBotSendOrigin(actionSendOrigin(input), async () => {
       const fallbackBatch: PendingTextAndDocumentGroupFallback[] = [];
       for (const action of input.actions) {
         throwIfAborted(input.signal);

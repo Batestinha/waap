@@ -863,7 +863,10 @@ export class PluginEventDispatcher {
             throw configResolution.error;
           }
           const clockContext = { scopeId: scope.scopeId, groupWid: scope.groupWid };
-          const sendOrigin = botSendOriginForPlugin(pluginId);
+          const sendOrigin = botSendOriginForPlugin(pluginId, {
+            triggerMessageId: input.sourceMessage?.id,
+            scheduled: input.subscription === 'plugin.job'
+          });
           const invokeHook = async () => withBotSendOrigin(sendOrigin, () => withScopeClockContext(clockContext, () => hook(input.buildEvent(plugin, scope) as never)));
           const hookResult = installedJobDispatch
             && input.targetJobName

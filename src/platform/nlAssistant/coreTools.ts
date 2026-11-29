@@ -21,6 +21,7 @@ import {
   type AssistantUndeliveredMessage
 } from './selfActivity';
 import type { BotSendOrigin } from '../delivery/sendOrigin';
+import type { AssistantSendCause } from './context';
 
 const ACTIVITY_DEFAULT_HOURS = 72;
 const ACTIVITY_DEFAULT_LIMIT = 12;
@@ -515,8 +516,9 @@ function activityRecentTool(
       const now = new Date();
       const since = new Date(now.getTime() - hours * 3_600_000);
       const chatId = ctx.message.chatId;
+      const includeMemberText = ctx.chatSurface === 'private' || Boolean(ctx.assistantConfig?.ambientContext?.enabled);
       const [sent, undelivered] = await Promise.all([
-        reader.ownMessages({ chatId, limit: input.limit ?? ACTIVITY_DEFAULT_LIMIT, since }),
+        reader.ownMessages({ chatId, limit: input.limit ?? ACTIVITY_DEFAULT_LIMIT, since, causes: { includeMemberText } }),
         reader.undeliveredMessages({ chatId, since, limit: ACTIVITY_UNDELIVERED_LIMIT })
       ]);
       throwIfAborted(ctx.signal);
@@ -528,7 +530,12 @@ function activityRecentTool(
       }
       if (sent.length > 0) {
         lines.push(`Messages I sent in this chat in the last ${hours} hours, oldest first:`);
-        lines.push(...sent.map((message) => `${activityTime(message.timestamp, now)} · ${label(message.origin)} · ${describeOwnMessage(message)}`));
+        lines.push(...sent.map((message) => [
+          activityTime(message.timestamp, now),
+          label(message.origin),
+          describeOwnMessage(message),
+          ...(message.cause ? [describeSendCause(message.cause)] : [])
+        ].join(' · ')));
       }
       if (undelivered.length > 0) {
         lines.push('Messages for this chat that were not delivered, newest first:');
@@ -569,6 +576,18 @@ function describeOwnMessage(message: AssistantOwnMessage): string {
   const kind = message.type === 'chat' ? '' : `[${message.type.replace(/_/g, ' ')}] `;
   const text = truncateActivityText(message.text, ASSISTANT_ACTIVITY_TEXT_MAX_CHARACTERS);
   return text ? `${kind}${text}` : `${kind || '[message] '}(no text)`;
+}
+
+function describeSendCause(cause: AssistantSendCause): string {
+  if (cause.kind === 'scheduled') {
+    return 'sent automatically on a schedule';
+  }
+  if (!cause.inThisChat) {
+    return 'in answer to a message that is not in this chat\u2019s history';
+  }
+  const who = cause.fromMe ? 'my own message' : cause.authorDisplayName ? `${cause.authorDisplayName}\u2019s message` : 'a member\u2019s message';
+  const what = cause.text ? `: \u201c${cause.text}\u201d` : cause.command ? '' : ` (${cause.type})`;
+  return `in answer to ${cause.command ? 'a command, ' : ''}${who}${what}`;
 }
 
 function undeliveredStatus(message: AssistantUndeliveredMessage): string {

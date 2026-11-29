@@ -115,6 +115,25 @@ export interface AssistantMessageOrigin {
   pluginId?: string | undefined;
 }
 
+/**
+ * Why the bot sent a message: a scheduled job, or the message it answered. The answered
+ * message is read from the same chat only; one elsewhere is reported without its content.
+ */
+export type AssistantSendCause =
+  | { kind: 'scheduled' }
+  | {
+      kind: 'message';
+      inThisChat: true;
+      fromMe: boolean;
+      command: boolean;
+      authorDisplayName?: string | undefined;
+      timestamp?: string | undefined;
+      type: string;
+      /** Omitted for another member's ordinary message where member text is not shared. */
+      text?: string | undefined;
+    }
+  | { kind: 'message'; inThisChat: false };
+
 export interface AssistantQuotedMessageContext {
   waMsgId: string;
   /** True when this bot account sent the quoted message. */
@@ -126,6 +145,7 @@ export interface AssistantQuotedMessageContext {
   text: string;
   hasMedia: boolean;
   origin?: AssistantMessageOrigin | undefined;
+  cause?: AssistantSendCause | undefined;
   source: 'chat_archive' | 'quoted_snapshot';
 }
 
@@ -144,6 +164,7 @@ export interface AssistantConversationMessage {
   text: string;
   source: 'current_message' | 'transport' | 'assistant_thread_store' | 'ambient_context_store';
   origin?: AssistantMessageOrigin | undefined;
+  cause?: AssistantSendCause | undefined;
 }
 
 export interface AssistantResponseLocale {

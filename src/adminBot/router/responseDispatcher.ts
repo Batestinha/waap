@@ -30,7 +30,10 @@ export async function dispatchCommandResponse(input: {
 }): Promise<void> {
   const pluginId = input.metadata.pluginId;
   // A plugin command's reply is that plugin's message, also when the outbox sends it later.
-  return withBotSendOrigin(pluginId ? botSendOriginForPlugin(pluginId) : undefined, () => dispatchResolvedCommandResponse(input));
+  return withBotSendOrigin(
+    pluginId ? botSendOriginForPlugin(pluginId, { triggerMessageId: input.message.id }) : undefined,
+    () => dispatchResolvedCommandResponse(input)
+  );
 }
 
 async function dispatchResolvedCommandResponse(input: Parameters<typeof dispatchCommandResponse>[0]): Promise<void> {

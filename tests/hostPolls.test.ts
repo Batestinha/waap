@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createHostPollCapabilities } from '../src/platform/polls/hostPolls';
+import { UnknownScopeError } from '../src/platform/governance/scopes/scopeErrors';
 import { publishDoasPoll } from './fixtures/retired-doas/service';
 
 function fixture() {
@@ -23,6 +24,7 @@ function fixture() {
   };
   const capabilities = createHostPollCapabilities(context as never);
   return { capabilities, transport, audit: context.audit, sendPoll, getPollSendReceipt, releasePollSendReceipt,
+    coveredGroupsForScope: context.coveredGroupsForScope,
     setEnabled: (next: boolean) => { enabled = next; } };
 }
 
@@ -69,5 +71,48 @@ describe('host poll capability', () => {
     await expect(h.capabilities.privatePolls.release({ scopeId: 'scope-1', actorIdentityId: 'actor', groupWid: 'group@g.us', input: cleanup })).resolves.toEqual({ released: true });
     expect(h.getPollSendReceipt).toHaveBeenCalled();
     expect(h.releasePollSendReceipt).toHaveBeenCalledWith('recipient@c.us', 'poll-1', 'fixture.poll', expect.anything());
+  });
+
+  it('releases its own retained ballots after the poll group left the scope, but nothing else there', async () => {
+    const h = fixture();
+    h.coveredGroupsForScope.mockResolvedValue([]);
+    const cleanup = { groupWid: 'old-event@g.us', recipientIdentityId: 'recipient', recipientDeliveryChatId: 'recipient@c.us',
+      idempotencyKey: 'poll-1' };
+    const request = { scopeId: 'scope-1', actorIdentityId: 'actor', groupWid: 'old-event@g.us', input: cleanup };
+
+    await expect(h.capabilities.privatePolls.release(request)).resolves.toEqual({ released: true });
+    expect(h.releasePollSendReceipt).toHaveBeenCalledWith('recipient@c.us', 'poll-1', 'fixture.poll', expect.anything());
+    expect(h.audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'host.private_poll.receipt_released',
+      metadataJson: expect.objectContaining({ outsideScope: 'group-left-scope' })
+    }));
+
+    await expect(h.capabilities.privatePolls.reconcile(request)).rejects.toThrow('not an authoritative group');
+    await expect(h.capabilities.privatePolls.publish({ ...request, input: { ...cleanup, question: 'Ready?', options: ['Yes', 'No'] } }))
+      .rejects.toThrow('not an authoritative group');
+    await expect(h.capabilities.privatePolls.release({ ...request, groupWid: 'group@g.us' })).rejects.toThrow('must match');
+    h.coveredGroupsForScope.mockResolvedValue([
+      { groupId: 'a', groupWid: 'old-event@g.us', managementMode: 'MANAGE' },
+      { groupId: 'b', groupWid: 'old-event@g.us', managementMode: 'MANAGE' }
+    ]);
+    await expect(h.capabilities.privatePolls.release(request)).rejects.toThrow('not an authoritative group');
+    expect(h.sendPoll).not.toHaveBeenCalled();
+    expect(h.releasePollSendReceipt).toHaveBeenCalledOnce();
+  });
+
+  it('releases after the scope itself was deleted, but not when the scope lookup merely fails', async () => {
+    const h = fixture();
+    const request = { scopeId: 'deleted-scope', actorIdentityId: 'actor', groupWid: 'group@g.us', input: {
+      groupWid: 'group@g.us', recipientIdentityId: 'recipient', recipientDeliveryChatId: 'recipient@c.us', idempotencyKey: 'poll-1' } };
+    h.coveredGroupsForScope.mockRejectedValueOnce(new UnknownScopeError('deleted-scope'));
+    await expect(h.capabilities.privatePolls.release(request)).resolves.toEqual({ released: true });
+    expect(h.audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      metadataJson: expect.objectContaining({ outsideScope: 'scope-deleted' })
+    }));
+    h.coveredGroupsForScope.mockRejectedValueOnce(new Error('database unavailable'));
+    await expect(h.capabilities.privatePolls.release(request)).rejects.toThrow('authorization failed');
+    h.coveredGroupsForScope.mockRejectedValueOnce(new UnknownScopeError('deleted-scope'));
+    await expect(h.capabilities.privatePolls.reconcile(request)).rejects.toThrow('authorization failed');
+    expect(h.releasePollSendReceipt).toHaveBeenCalledOnce();
   });
 });

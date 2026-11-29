@@ -22,7 +22,9 @@ import {
   createAssistantSelfActivityReader,
   type AssistantSelfActivityReader
 } from '../src/platform/nlAssistant/selfActivity';
-import type { AssistantToolContext, AssistantToolDescriptor } from '../src/platform/nlAssistant/tools';
+import { StaticAssistantToolRegistry, type AssistantTool, type AssistantToolContext, type AssistantToolDescriptor } from '../src/platform/nlAssistant/tools';
+import { ASSISTANT_UPCOMING_POSTS_TOOL, withUpcomingPostsTool } from '../src/platform/nlAssistant/upcomingPosts';
+import { z } from 'zod';
 import type { ChatArchiveSearchResult } from '../src/platform/chatArchive/chatArchiveService';
 import type { NormalizedMessage, TransportAdapter } from '../src/platform/transport/transportTypes';
 
@@ -336,3 +338,125 @@ function outboxRow(input: Partial<OutboxMessage> = {}): OutboxMessage {
     createdAt: new Date('2026-09-01T09:59:00.000Z'), sentAt: null, ...input
   };
 }
+
+describe('send causes', () => {
+  it('records the answered message or a scheduled job, and actions keep the cause of their own plugin', async () => {
+    expect(botSendOriginForPlugin('official.weather', { triggerMessageId: 'false_g_3EB0CMD_member@lid' }))
+      .toEqual({ kind: 'plugin', pluginId: 'official.weather', triggerMessageId: 'false_g_3EB0CMD_member@lid' });
+    expect(botSendOriginForPlugin('official.community-events', { scheduled: true }))
+      .toEqual({ kind: 'plugin', pluginId: 'official.community-events', scheduled: true });
+    expect(botSendOriginForPlugin('official.weather', { triggerMessageId: 'bad id' })).toEqual({ kind: 'plugin', pluginId: 'official.weather' });
+    expect(parseBotSendOrigin({ kind: 'plugin', pluginId: 'official.weather', triggerMessageId: 'x_1', scheduled: true }))
+      .toEqual({ kind: 'plugin', pluginId: 'official.weather', triggerMessageId: 'x_1' });
+    expect(parseBotSendOrigin({ kind: 'plugin', pluginId: 'official.weather', scheduled: true }))
+      .toEqual({ kind: 'plugin', pluginId: 'official.weather', scheduled: true });
+  });
+
+  it('explains a quoted post by the command that caused it, only from this chat, and hides ordinary member text when not shared', async () => {
+    const origins = new MemoryBotSendOriginStore();
+    await origins.record({ messageId: 'true_g_3EB0POST', origin: botSendOriginForPlugin('official.weather', { triggerMessageId: 'false_g_3EB0CMD_m@lid' }) });
+    await origins.record({ messageId: 'true_g_3EB0HELLO', origin: botSendOriginForPlugin('official.onboarding', { triggerMessageId: 'false_g_3EB0HI_m@lid' }) });
+    await origins.record({ messageId: 'true_g_3EB0AWAY', origin: botSendOriginForPlugin('official.community-events', { triggerMessageId: 'false_private_3EB0DM' }) });
+    await origins.record({ messageId: 'true_g_3EB0AUTO', origin: botSendOriginForPlugin('official.community-events', { scheduled: true }) });
+    const rows: Record<string, ChatArchiveSearchResult> = {
+      '3EB0POST': archived({ waMsgId: 'true_g_3EB0POST', fromMe: true, bodyText: 'Previsão' }),
+      '3EB0CMD': archived({ waMsgId: 'false_g_3EB0CMD_m@lid', bodyText: '/weather Setúbal 1', authorIdentity: { displayName: 'Rita' } as never }),
+      '3EB0HELLO': archived({ waMsgId: 'true_g_3EB0HELLO', fromMe: true, bodyText: 'Bem-vinda!' }),
+      '3EB0HI': archived({ waMsgId: 'false_g_3EB0HI_m@lid', bodyText: 'olá a todos, sou nova', authorIdentity: { displayName: 'Ana' } as never }),
+      '3EB0AWAY': archived({ waMsgId: 'true_g_3EB0AWAY', fromMe: true, bodyText: 'Evento criado' }),
+      '3EB0AUTO': archived({ waMsgId: 'true_g_3EB0AUTO', fromMe: true, bodyText: 'Lembrete' })
+    };
+    const findMessageByStanzaId = vi.fn(async ({ messageId }: { messageId: string }) => rows[messageId.split('_')[2] ?? ''] ?? null);
+    const reader = createAssistantSelfActivityReader({ archive: { listMessages: vi.fn(), findMessageByStanzaId }, origins });
+    const ask = (stanza: string, includeMemberText: boolean) => reader.quotedMessage({
+      message: groupMessage('ask', 'porquê?', { messageId: `true_g_${stanza}` }), quotesBot: true, includeMemberText
+    });
+
+    expect((await ask('3EB0POST', false))?.cause).toEqual({ kind: 'message', inThisChat: true, fromMe: false, command: true,
+      authorDisplayName: 'Rita', timestamp: '2026-11-29T11:00:00.000Z', type: 'chat', text: '/weather Setúbal 1' });
+    expect((await ask('3EB0HELLO', false))?.cause).toMatchObject({ kind: 'message', command: false, authorDisplayName: 'Ana' });
+    expect((await ask('3EB0HELLO', false))?.cause).not.toHaveProperty('text');
+    expect((await ask('3EB0HELLO', true))?.cause).toMatchObject({ text: 'olá a todos, sou nova' });
+    expect((await ask('3EB0AWAY', true))?.cause).toEqual({ kind: 'message', inThisChat: false });
+    expect((await ask('3EB0AUTO', true))?.cause).toEqual({ kind: 'scheduled' });
+    expect(findMessageByStanzaId).toHaveBeenCalledWith(expect.objectContaining({ chatId: GROUP, messageId: 'false_private_3EB0DM' }));
+  });
+
+  it('shows the cause next to each post in assistant.activity.recent', async () => {
+    const reader: AssistantSelfActivityReader = {
+      quotedMessage: vi.fn(),
+      ownMessages: vi.fn(async () => [
+        { waMsgId: 'a', chatId: GROUP, timestamp: new Date(Date.now() - 60_000), type: 'chat', text: 'Previsão', hasMedia: false,
+          origin: { kind: 'plugin' as const, pluginId: 'official.weather' },
+          cause: { kind: 'message' as const, inThisChat: true as const, fromMe: false, command: true, authorDisplayName: 'Rita', type: 'chat', text: '/weather Setúbal 1' } },
+        { waMsgId: 'b', chatId: GROUP, timestamp: new Date(), type: 'chat', text: 'Lembrete', hasMedia: false,
+          cause: { kind: 'scheduled' as const } }
+      ]),
+      undeliveredMessages: vi.fn(async () => [])
+    };
+    const tool = createCoreAssistantTools({ selfActivity: reader }).find((candidate) => candidate.descriptor.name === ASSISTANT_ACTIVITY_RECENT_TOOL)!;
+    const lines = ((await tool.run({ ...toolContext('managed_group'), chatSurface: 'group', assistantConfig: parseAssistantConfig({}) } as never, {})).content as { lines: string[] }).lines.join('\n');
+    expect(reader.ownMessages).toHaveBeenCalledWith(expect.objectContaining({ causes: { includeMemberText: false } }));
+    expect(lines).toContain('Previsão · in answer to a command, Rita’s message: “/weather Setúbal 1”');
+    expect(lines).toContain('Lembrete · sent automatically on a schedule');
+  });
+});
+
+describe('assistant.activity.upcoming', () => {
+  const read = (pluginId: string, run: () => unknown): AssistantTool => ({
+    descriptor: { name: `${pluginId}.upcoming-posts`, description: 'x', pluginId, inputSchema: {}, outputSchema: {},
+      mutation: 'none', dangerous: false, approval: 'never' },
+    inputSchema: z.object({}).passthrough(), outputSchema: z.unknown(),
+    run: vi.fn(async () => ({ content: await run() }))
+  });
+  const soon = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+
+  it('replaces the plugin reads with one tool that merges their scheduled posts for this chat', async () => {
+    const events = read('official.community-events', () => ({ items: [
+      { at: soon(90), kind: 'reminder', subject: 'Escalada no Cabo', detail: 'starts 09:00' },
+      { at: soon(60 * 24 * 30), kind: 'reminder', subject: 'Too far' },
+      { at: 'not a date', kind: 'reminder', subject: 'Broken' }
+    ] }));
+    const polls = read('official.poll-assistant', () => ({ items: [{ at: soon(30), kind: 'poll close', subject: 'Jantar de Natal' }] }));
+    const broken = read('official.sticker-thief', () => { throw new Error('down'); });
+    const registry = withUpcomingPostsTool(new StaticAssistantToolRegistry([events, polls, broken, read('official.weather', () => ({}))]));
+
+    expect(registry.list().map((tool) => tool.descriptor.name)).toEqual([ASSISTANT_UPCOMING_POSTS_TOOL]);
+    const result = await registry.get(ASSISTANT_UPCOMING_POSTS_TOOL)!.run({
+      message: { chatId: GROUP },
+      context: { plane: 'managed_group', plugins: [
+        { pluginId: 'official.community-events', name: 'Community Events', description: '' },
+        { pluginId: 'official.poll-assistant', name: 'Poll Assistant', description: '' },
+        { pluginId: 'official.sticker-thief', name: 'Sticker Thief', description: '' },
+        { pluginId: 'official.weather', name: 'Weather', description: '' }
+      ] }
+    } as never, { hours: 48 });
+    const lines = (result.content as { lines: string[] }).lines;
+    expect(lines[0]).toBe('Posts scheduled for this chat in the next 48 hours, soonest first:');
+    expect(lines[1]).toMatch(/· my Poll Assistant feature · poll close: Jantar de Natal$/);
+    expect(lines[2]).toMatch(/· my Community Events feature · reminder: Escalada no Cabo — starts 09:00$/);
+    expect(lines.join('\n')).not.toMatch(/Too far|Broken|official\./);
+    expect(lines).toContain('I could not check: Sticker Thief, Weather.');
+    expect(lines.at(-1)).toContain('other automatic posts are possible');
+    expect(events.run).toHaveBeenCalledWith(expect.objectContaining({ message: { chatId: GROUP } }), { hours: 48, limit: 15, chat: 'group' });
+  });
+
+  it('asks about the requester\u2019s private chat, and the group in it, when asked privately', async () => {
+    const digests = read('official.sticker-thief', () => ({ items: [{ at: soon(120), kind: 'digest', subject: 'Daily sticker digest' }] }));
+    const tool = withUpcomingPostsTool(new StaticAssistantToolRegistry([digests])).get(ASSISTANT_UPCOMING_POSTS_TOOL)!;
+    const plugins = [{ pluginId: 'official.sticker-thief', name: 'Sticker Thief', description: '' }];
+    const privately = await tool.run({ chatSurface: 'private', groupWid: GROUP, message: { chatId: 'member@lid' },
+      context: { plane: 'managed_group', plugins } } as never, {});
+    expect(digests.run).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ chat: 'private' }));
+    expect(digests.run).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ chat: 'group' }));
+    expect((privately.content as { lines: string[] }).lines.join('\n')).toContain('my Sticker Thief feature (in your private chat) · digest');
+  });
+
+  it('leaves the registry alone without providers and gates the prompt line on the tool', () => {
+    const registry = new StaticAssistantToolRegistry([]);
+    expect(withUpcomingPostsTool(registry)).toBe(registry);
+    expect(assistantDeveloperPrompt({ question: 'q', context: {} as never, tools: [], history: [] })).not.toContain(ASSISTANT_UPCOMING_POSTS_TOOL);
+    expect(assistantDeveloperPrompt({ question: 'q', context: {} as never, tools: [descriptor(ASSISTANT_UPCOMING_POSTS_TOOL)], history: [] }))
+      .toContain('never say nothing else is scheduled');
+  });
+});

@@ -34,7 +34,7 @@ describe('dispatchCommandResponse', () => {
     expect(transport.sentMessages).toHaveLength(0);
   });
 
-  it('queues a plugin command reply as that plugin\u2019s message and a core reply without an origin', async () => {
+  it('queues a plugin command reply as that plugin\u2019s answer to the command and a core reply without an origin', async () => {
     const origins: unknown[] = [];
     const enqueue = vi.fn<OutboxService['enqueue']>(async () => { origins.push(currentBotSendOrigin()); return 'outbox-1'; });
     const dispatch = (pluginId?: string) => dispatchCommandResponse({
@@ -48,7 +48,7 @@ describe('dispatchCommandResponse', () => {
     await dispatch('official.weather');
     await dispatch();
 
-    expect(origins).toEqual([{ kind: 'plugin', pluginId: 'official.weather' }, undefined]);
+    expect(origins).toEqual([{ kind: 'plugin', pluginId: 'official.weather', triggerMessageId: normalizedMessage().id }, undefined]);
   });
 
   it('keeps direct transport sends when no outbox is supplied', async () => {
