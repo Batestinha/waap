@@ -38,14 +38,17 @@ describe('operator WhatsApp boundaries',() => {
   it('lists contacts with one account-scoped read and no per-contact governance lookups',async()=>{
     const contacts=Array.from({length:100},(_,index)=>({wid:`${index}@s.whatsapp.net`,displayName:`Contact ${index}`}));
     const findMany=vi.fn(async()=>contacts);
+    // Delivery addresses come from one batched identity read, never one lookup per contact.
+    const identityFindMany=vi.fn(async()=>[]);
     const manager=vi.fn(()=>{throw Error('Directory listing must not resolve governance.');});
     const service=Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
-    Object.assign(service,{db:{whatsAppAccountContact:{findMany}},runtimeContextFromBody:vi.fn(async()=>({whatsAppAccountId:'account-a'})),accountManagerForRuntime:manager});
+    Object.assign(service,{db:{whatsAppAccountContact:{findMany},waIdentity:{findMany:identityFindMany}},runtimeContextFromBody:vi.fn(async()=>({whatsAppAccountId:'account-a'})),accountManagerForRuntime:manager});
     const result=await service.operatorContacts({runtimeBindingId:'runtime-a'});
     expect(result.rows).toHaveLength(100);
-    expect(result.rows[0]).toMatchObject({displayName:'Contact 0',botContact:true});
+    expect(result.rows[0]).toMatchObject({displayName:'Contact 0',botContact:true,chatId:'0@s.whatsapp.net'});
     expect(findMany).toHaveBeenCalledTimes(1);
     expect(findMany).toHaveBeenCalledWith(expect.objectContaining({where:{whatsAppAccountId:'account-a',active:true}}));
+    expect(identityFindMany).toHaveBeenCalledTimes(1);
     expect(manager).not.toHaveBeenCalled();
   });
   it('resolves access only for the selected contact in the selected account',async()=>{
