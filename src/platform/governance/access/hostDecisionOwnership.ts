@@ -4,7 +4,7 @@ export const HOST_DECISION_OWNERS = ['legacy', 'shadow', 'plugin'] as const;
 export type HostDecisionOwner = (typeof HOST_DECISION_OWNERS)[number];
 
 /** Access decisions whose writer can move from host rules to a plugin, one at a time. */
-export const HOST_DECISIONS = ['chat-archive.read'] as const;
+export const HOST_DECISIONS = ['chat-archive.read', 'private-commands'] as const;
 export type HostDecision = (typeof HOST_DECISIONS)[number];
 
 export interface HostDecisionOwnershipState {

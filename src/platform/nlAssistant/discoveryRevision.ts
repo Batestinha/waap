@@ -36,8 +36,8 @@ export async function commandDiscoveryRevision(
         FROM "CommunityInheritancePolicy" x JOIN groups g ON g.id = x."communityGroupId"
       UNION ALL SELECT 'membership', jsonb_build_array(x.plane, x."sourceKind", x."scopeId", x."groupId")
         FROM "IdentityAccessRecord" x WHERE x."runtimeBindingId" = ${bindingId} AND x."identityId" = ${actorId} AND x.active
-      UNION ALL SELECT 'standing', jsonb_build_array(x."scopeId", x.standing, x."retainedGroupIds", x."endsAt")
-        FROM "MemberStanding" x WHERE x."runtimeBindingId" = ${bindingId} AND x."identityId" = ${actorId} AND x.active
+      UNION ALL SELECT 'restriction', jsonb_build_array(x."pluginId", x.capability, x."scopeId", x."allowedGroupIds", x."endsAt")
+        FROM "AccessRestriction" x WHERE x."runtimeBindingId" = ${bindingId} AND x."identityId" = ${actorId} AND x.active
         AND (x."endsAt" IS NULL OR x."endsAt" > statement_timestamp())
       UNION ALL SELECT 'role', to_jsonb(r) FROM roles r
       UNION ALL SELECT 'role-grant', jsonb_build_array(x."roleId", x."permissionId", x.effect)

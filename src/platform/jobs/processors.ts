@@ -3,7 +3,7 @@ import { pluginMemberStandingsReader } from '../governance/standing/pluginMember
 import { AccessRestrictionService, pluginAccessRestrictionsReader } from '../governance/access/accessRestrictionService';
 import { hostChatReadConfinements } from '../governance/standing/legacyStandingConfinements';
 import { ChatArchiveAccessService } from '../chatArchive/chatArchiveAccessService';
-import { authorizeArrivalArchive } from '../chatArchive/archiveCourier';
+import { authorizeArrivalArchive, deliveryPlanner } from '../chatArchive/archiveCourier';
 import { pluginTextReceipt } from '../outbox/pluginTextReceipt';
 import { pluginDeploymentConfig } from '../pluginRuntime/runtime/pluginDeploymentConfig';
 import { AccountPluginIdentityAccess } from '../pluginRuntime/runtime/pluginIdentityAccess';
@@ -350,6 +350,7 @@ async function main(): Promise<void> {
   let verifiedBotIdentityId: string | undefined;
   const assistantPersonality = new AssistantPersonalityStore(prisma, pluginEphemeralStores.create('official.nl-assistant'),
     config.RUNTIME_BINDING_ID, config.WHATSAPP_ACCOUNT_ID, () => verifiedBotIdentityId);
+  let deliveryEvents: PluginEventDispatcher | undefined;
   const pluginEvents = new PluginEventDispatcher({
     assistantPersonality,
     messageAttachmentStore: new MessageAttachmentStore(prisma, config.WHATSAPP_ACCOUNT_ID),
@@ -367,7 +368,8 @@ async function main(): Promise<void> {
         covers: async (scopeId, chatId) => (await pluginScopeResolver.resolveGroupScopes(chatId)).some(scope => scope.scopeId === scopeId),
         identityId: async wid => (await identityAddresses.resolveStableIdentity(wid)).identityId,
         memberScope: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => pluginManager.isEnabled('official.send-group-history', id)),
-        canRead: async (wid, chatId) => chatArchiveAccess.canReadChat(wid, chatId, await runtimeConfig.chatArchivePolicy(config)) }),
+        canRead: async (wid, chatId) => chatArchiveAccess.canReadChat(wid, chatId, await runtimeConfig.chatArchivePolicy(config)),
+        planner: deliveryPlanner(() => deliveryEvents) }),
       transport,
       queue,
       audit: new PrismaAuditLogger(prisma),
@@ -440,6 +442,7 @@ async function main(): Promise<void> {
     dismantleManagedGroup: pluginCommunityOperations.dismantleManagedGroup,
     explainPermission: explainPluginPermission
   });
+  deliveryEvents = pluginEvents;
   flowEngine.registerPromptHandler(OWNER_ONBOARDING_DECISION_PURPOSE, (lock, activeTransport) =>
     ownerManager.handleFlowPromptLock(lock, activeTransport)
   );

@@ -77,7 +77,8 @@ import type {
   PluginTopologyCoverageEnvelope,
   PluginTopologyCoveragePolicyChange,
   PluginTopologyCoveragePolicyRoot,
-  PluginTopologyCoveragePolicyState
+  PluginTopologyCoveragePolicyState,
+  PluginDeliveryAuthorizationInput
 } from '../../../../packages/plugin-sdk/src/hooks';
 
 type HookName = Exclude<
@@ -89,9 +90,10 @@ type HookName = Exclude<
   | 'resolveTopologyCoverage'
   | 'readTopologyCoveragePolicy'
   | 'onTopologyCoveragePolicyChange'
+  | 'authorizeDelivery'
 >;
 
-/** Outcome of one bounded call into a plugin's topology coverage hooks. */
+/** Outcome of one bounded call into a plugin decision hook (topology coverage, delivery authorization). */
 export type PluginTopologyHookResult<T> =
   | { kind: 'unavailable'; reason: string }
   | { kind: 'answered'; value: T }
@@ -358,7 +360,7 @@ export class PluginEventDispatcher {
     envelope: Omit<PluginTopologyCoverageEnvelope, 'pluginId'>,
     timeoutMs: number
   ): Promise<PluginTopologyHookResult<unknown>> {
-    return this.callTopologyHook(pluginId, 'resolveTopologyCoverage', timeoutMs, (hook) =>
+    return this.callBoundedHook(pluginId, 'group.topology', 'resolveTopologyCoverage', timeoutMs, (hook) =>
       hook({ ...envelope, pluginId })
     );
   }
@@ -368,7 +370,7 @@ export class PluginEventDispatcher {
     root: PluginTopologyCoveragePolicyRoot,
     timeoutMs: number
   ): Promise<PluginTopologyHookResult<PluginTopologyCoveragePolicyState | undefined>> {
-    const result = await this.callTopologyHook(pluginId, 'readTopologyCoveragePolicy', timeoutMs, (hook) => hook(root));
+    const result = await this.callBoundedHook(pluginId, 'group.topology', 'readTopologyCoveragePolicy', timeoutMs, (hook) => hook(root));
     return result.kind === 'answered' ? { kind: 'answered', value: topologyPolicyState(result.value) } : result;
   }
 
@@ -377,7 +379,7 @@ export class PluginEventDispatcher {
     change: Omit<PluginTopologyCoveragePolicyChange, 'pluginId'>,
     timeoutMs: number
   ): Promise<PluginTopologyHookResult<PluginTopologyCoveragePolicyState>> {
-    const result = await this.callTopologyHook(pluginId, 'onTopologyCoveragePolicyChange', timeoutMs, (hook) =>
+    const result = await this.callBoundedHook(pluginId, 'group.topology', 'onTopologyCoveragePolicyChange', timeoutMs, (hook) =>
       hook({ ...change, pluginId })
     );
     if (result.kind !== 'answered') {
@@ -387,16 +389,30 @@ export class PluginEventDispatcher {
     return state ? { kind: 'answered', value: state } : { kind: 'failed', reason: 'policy change returned no state' };
   }
 
-  private async callTopologyHook<Name extends 'resolveTopologyCoverage' | 'readTopologyCoveragePolicy' | 'onTopologyCoveragePolicyChange'>(
+  /**
+   * Core API 0.3.39: asks the plugin that planned a delivery whether it still stands. `unavailable`
+   * means the plugin does not take this decision (it does not subscribe to `delivery.authorize`).
+   */
+  async authorizeDelivery(
     pluginId: string,
+    input: PluginDeliveryAuthorizationInput,
+    timeoutMs: number
+  ): Promise<PluginTopologyHookResult<boolean>> {
+    const result = await this.callBoundedHook(pluginId, 'delivery.authorize', 'authorizeDelivery', timeoutMs, (hook) => hook(input));
+    return result.kind === 'answered' ? { kind: 'answered', value: result.value === true } : result;
+  }
+
+  private async callBoundedHook<Name extends 'resolveTopologyCoverage' | 'readTopologyCoveragePolicy' | 'onTopologyCoveragePolicyChange' | 'authorizeDelivery'>(
+    pluginId: string,
+    subscription: 'group.topology' | 'delivery.authorize',
     hookName: Name,
     timeoutMs: number,
     invoke: (hook: NonNullable<PluginRuntimeHooks[Name]>) => unknown
   ): Promise<PluginTopologyHookResult<unknown>> {
     await this.initialize();
     const plugin = this.deps.plugins.find((candidate) => candidate.manifest.pluginId === pluginId);
-    if (!plugin || !(plugin.manifest.eventSubscriptions ?? []).includes('group.topology')) {
-      return { kind: 'unavailable', reason: `${pluginId} does not provide topology coverage` };
+    if (!plugin || !(plugin.manifest.eventSubscriptions ?? []).includes(subscription)) {
+      return { kind: 'unavailable', reason: `${pluginId} does not subscribe to ${subscription}` };
     }
     const hook = this.hooks.get(pluginId)?.[hookName];
     if (typeof hook !== 'function') {
@@ -417,7 +433,7 @@ export class PluginEventDispatcher {
       this.deps.logger.error({ error: loggableError(error), pluginId, hook: hookName }, 'Plugin hook failed');
       await this.deps.audit.record({
         action: 'plugin.hook.failed',
-        targetJson: { pluginId, hook: hookName, subscription: 'group.topology' },
+        targetJson: { pluginId, hook: hookName, subscription },
         metadataJson: { reason }
       }).catch(() => undefined);
       return { kind: 'failed', reason };

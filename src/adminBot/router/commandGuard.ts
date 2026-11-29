@@ -16,6 +16,8 @@ import { resolveCommandTargets, type ResolvedCommandTarget, type ResolvedCommand
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../platform/tenancy/accountTenant';
 import type { MessageParams } from '../../platform/i18n';
 import { capabilityIsAvailable, nestedConfigBoolean } from './helpAvailability';
+import type { PrivateCommandReachSource } from '../../platform/governance/access/privateCommandReach';
+import { hostPrivateCommandReach, legacyAcceptsGrantedReach } from '../../platform/governance/standing/legacyStandingConfinements';
 import {
   matchPrivateManagedTargets,
   privateManagedTargetSelection,
@@ -69,15 +71,18 @@ export class CommandGuard {
   private readonly pluginManager: Pick<PluginManager, 'resolveConfig'>;
   private readonly privateManagedTargets: PrivateManagedTargetResolver;
   private readonly identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'>;
+  private readonly reach: PrivateCommandReachSource;
 
   constructor(
     private readonly db: PrismaClient = prisma,
     private readonly whatsAppAccountId: string = resolveWhatsAppAccountId(),
     private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId),
     identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'> = new IdentityAddressService(db),
-    pluginManager?: Pick<PluginManager, 'resolveConfig'>
+    pluginManager?: Pick<PluginManager, 'resolveConfig'>,
+    reach?: PrivateCommandReachSource
   ) {
     this.identityAddresses = identityAddresses;
+    this.reach = reach ?? hostPrivateCommandReach(db, whatsAppAccountId, this.runtimeBindingId);
     this.policy = new PolicyEngine(db, whatsAppAccountId, this.runtimeBindingId);
     this.access = new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
     this.rateLimiter = new ActionRateLimiter(db, 60_000, this.runtimeBindingId);
@@ -158,7 +163,7 @@ export class CommandGuard {
     let groupId = targetScope && targetScope.source !== 'current_scope' ? undefined : resolved.groupId;
     let groupWid = resolved.groupWid;
     let managementMode = resolved.managementMode;
-    let suspendedRegistration = false;
+    let grantedReach = false;
     const handlerAuthorizesPrivateScope = context.message.context === 'private'
       && metadata.privateScopeAuthorization === 'handler';
 
@@ -190,7 +195,7 @@ export class CommandGuard {
         };
       }
 
-      suspendedRegistration = privateTarget.target.suspendedRegistration === true;
+      grantedReach = privateTarget.target.grantedReach === true;
       scopeId = privateTarget.target.scopeId;
       groupId = privateTarget.target.groupId;
       groupWid = privateTarget.target.groupWid;
@@ -232,7 +237,7 @@ export class CommandGuard {
 
     const requiresCurrentManagedGroupMembership =
       metadata.requiresCurrentManagedGroupMembership ?? Boolean(metadata.pluginId && requiresManagedGroup);
-    if (requiresCurrentManagedGroupMembership && !handlerAuthorizesPrivateScope && !suspendedRegistration) {
+    if (requiresCurrentManagedGroupMembership && !handlerAuthorizesPrivateScope && !grantedReach) {
       const currentMember = await this.access.hasCurrentManagedGroupMembershipForIdentity({
         identityId: actor.identityId,
         ...(scopeId ? { scopeId } : {}),
@@ -540,22 +545,30 @@ export class CommandGuard {
     };
   }
 
-  private async suspendedRegistrationTargets(identityId: string, pluginId: string): Promise<PrivateManagedTarget[]> {
-    const standings = await this.db.memberStanding.findMany({
-      where: { runtimeBindingId: this.runtimeBindingId, identityId, active: true, standing: 'SUSPENDED' },
-      select: { scope: { select: { id: true, name: true, groups: {
-        where: { group: { runtimeBindingId: this.runtimeBindingId, enrollmentStatus: 'ENROLLED' } },
-        orderBy: { groupId: 'asc' }, take: 1,
-        select: { group: { select: { id: true, chatId: true, managementMode: true } } }
-      } } } }
-    });
+  /**
+   * Scopes the plugin granted the actor through recorded private command reach (or, while the host
+   * still owns that decision, through its legacy rule). The target acts through the first allowed
+   * group that is still enrolled, otherwise any enrolled group of the scope.
+   */
+  private async grantedReachTargets(identityId: string, pluginId: string): Promise<PrivateManagedTarget[]> {
+    const reach = await this.reach.reachFor(identityId, pluginId);
     const targets: PrivateManagedTarget[] = [];
-    for (const { scope } of standings) {
-      const group = scope.groups[0]?.group;
-      if (!group || !await this.isPluginEnabled(pluginId, scope.id)) continue;
+    for (const row of reach) {
+      const scope = await this.db.scope.findFirst({
+        where: { id: row.scopeId, whatsAppAccountId: this.whatsAppAccountId },
+        select: { id: true, name: true, groups: {
+          where: { group: { runtimeBindingId: this.runtimeBindingId, enrollmentStatus: 'ENROLLED' } },
+          orderBy: { groupId: 'asc' },
+          select: { group: { select: { id: true, chatId: true, managementMode: true } } }
+        } }
+      });
+      if (!scope || !await this.isPluginEnabled(pluginId, scope.id)) continue;
+      const groups = scope.groups.map((link) => link.group);
+      const group = row.allowedGroupIds.map((id) => groups.find((candidate) => candidate.id === id)).find(Boolean) ?? groups[0];
+      if (!group) continue;
       targets.push({ id: scope.id, scopeId: scope.id, displayName: scope.name, matchNames: [scope.name],
         internalMatchIds: [scope.id], groupId: group.id, groupWid: group.chatId,
-        managementMode: group.managementMode, suspendedRegistration: true });
+        managementMode: group.managementMode, grantedReach: true });
     }
     return targets;
   }
@@ -577,8 +590,8 @@ export class CommandGuard {
           qualifyWithCommunity: Boolean(spec.qualifyWithCommunity),
           enabledFor: (candidatePluginId, scopeId) => this.isPluginEnabled(candidatePluginId, scopeId)
         });
-        if (pluginId === 'official.integration-manager' && context.command.namespace === 'register') {
-          const held = await this.suspendedRegistrationTargets(actor.identityId, pluginId);
+        if (spec.acceptsGrantedReach === true || legacyAcceptsGrantedReach(pluginId, context.command.namespace)) {
+          const held = await this.grantedReachTargets(actor.identityId, pluginId);
           const heldScopes = new Set(held.map(target => target.scopeId));
           logicalTargets = [...logicalTargets.filter(target => !heldScopes.has(target.scopeId)), ...held];
         }

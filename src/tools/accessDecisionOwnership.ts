@@ -1,5 +1,6 @@
 /**
- * Operator CLI for moving the chat archive read decision from host standing rules to a plugin.
+ * Operator CLI for moving a host access decision from host standing rules to a plugin.
+ * --decision chat-archive.read (default) | private-commands.
  *
  *   node dist/src/tools/accessDecisionOwnership.js plan     --binding <id> --plugin <id>
  *   node dist/src/tools/accessDecisionOwnership.js shadow   --binding <id> --plugin <id> [--revision N]
@@ -15,6 +16,7 @@ import {
   accessShadowSummary,
   enterAccessShadow,
   planAccessOwnership,
+  requireDecision,
   rollbackAccessOwnership,
   switchAccessToPlugin
 } from '../platform/governance/access/accessOwnershipMigration';
@@ -27,6 +29,7 @@ async function main(): Promise<void> {
       plugin: { type: 'string' },
       revision: { type: 'string' },
       since: { type: 'string' },
+      decision: { type: 'string' },
       'allow-mismatches': { type: 'boolean', default: false }
     }
   });
@@ -44,19 +47,20 @@ async function main(): Promise<void> {
     if (!pluginId) throw new Error('--plugin is required for this step.');
     return pluginId;
   };
+  const decision = requireDecision(values.decision?.trim());
   const db = new PrismaClient();
   try {
     let result: unknown;
     switch (command) {
-      case 'plan': result = await planAccessOwnership(db, binding, requirePlugin()); break;
-      case 'shadow': result = await enterAccessShadow(db, { runtimeBindingId: binding, pluginId: requirePlugin(), revision }); break;
-      case 'summary': result = await accessShadowSummary(db, binding, since); break;
+      case 'plan': result = await planAccessOwnership(db, binding, requirePlugin(), decision); break;
+      case 'shadow': result = await enterAccessShadow(db, { runtimeBindingId: binding, pluginId: requirePlugin(), revision, decision }); break;
+      case 'summary': result = await accessShadowSummary(db, binding, since, decision); break;
       case 'switch':
         if (revision === undefined) throw new Error('--revision is required: record the runtime revision the switch belongs to.');
         result = await switchAccessToPlugin(db, { runtimeBindingId: binding, pluginId: requirePlugin(), revision,
-          ...(since ? { shadowSince: since } : {}), allowMismatches: values['allow-mismatches'] === true });
+          ...(since ? { shadowSince: since } : {}), allowMismatches: values['allow-mismatches'] === true, decision });
         break;
-      case 'rollback': result = await rollbackAccessOwnership(db, { runtimeBindingId: binding }); break;
+      case 'rollback': result = await rollbackAccessOwnership(db, { runtimeBindingId: binding, decision }); break;
       default: throw new Error(`Unknown step: ${command}`);
     }
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);

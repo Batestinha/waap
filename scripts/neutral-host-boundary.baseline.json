@@ -2,10 +2,6 @@
   "src/adminBot/commands/scopeCommands.ts": {
     "community-inheritance-policy": 1
   },
-  "src/adminBot/router/commandGuard.ts": {
-    "community-plugin-id": 1,
-    "member-standing": 1
-  },
   "src/platform/chatArchive/archiveCourier.ts": {
     "community-plugin-id": 1
   },
@@ -29,7 +25,8 @@
     "community-inheritance-policy": 11
   },
   "src/platform/governance/standing/legacyStandingConfinements.ts": {
-    "member-standing": 4
+    "community-plugin-id": 1,
+    "member-standing": 6
   },
   "src/platform/governance/standing/memberStandingService.ts": {
     "member-standing": 18
@@ -54,8 +51,7 @@
     "community-plugin-id": 5
   },
   "src/platform/nlAssistant/discoveryRevision.ts": {
-    "community-inheritance-policy": 1,
-    "member-standing": 1
+    "community-inheritance-policy": 1
   },
   "src/platform/nlAssistant/model.ts": {
     "community-plugin-id": 3
@@ -138,6 +134,6 @@
   },
   "src/runtime/accountRuntime/main.ts": {
     "community-plugin-id": 7,
-    "member-standing": 11
+    "member-standing": 10
   }
 }

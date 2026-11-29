@@ -78,19 +78,52 @@ export function archiveCourier(input: {
   };
 }
 
+export type DeliveryPlannerDecision = 'allowed' | 'denied' | 'unavailable';
+
+/**
+ * Send-time check for an automatic history delivery. The host checks what it owns: the planning
+ * plugin is enabled, the scope covers the chat and the recipient may read it. Then the planning
+ * plugin decides (Core API 0.3.39, `delivery.authorize`). A plugin that does not take that
+ * decision keeps the host's historical Archive Courier rule.
+ */
 export function authorizeArrivalArchive(input: {
   plugins: Pick<PluginManager, 'isEnabled' | 'resolveConfig'>;
   covers(scopeId: string, chatId: string): Promise<boolean>;
   identityId(wid: string): Promise<string>;
   memberScope(scopeId: string): Promise<{ id: string; name: string }>;
   canRead(wid: string, chatId: string): Promise<boolean>;
+  planner?: ((pluginId: string, delivery: { scopeId: string; sourceChatId: string; recipientIdentityId: string; recipientWid: string }) => Promise<DeliveryPlannerDecision>) | undefined;
 }) {
-  return async (scopeId: string, chatId: string, wid: string) => {
-    if (!await input.plugins.isEnabled(courierId, scopeId) || !await input.covers(scopeId, chatId) || !await input.canRead(wid, chatId)) return false;
+  return async (pluginId: string, scopeId: string, chatId: string, wid: string) => {
+    if (!await input.covers(scopeId, chatId) || !await input.canRead(wid, chatId)) return false;
     const identityId = await input.identityId(wid);
-    const owner = await input.memberScope(scopeId);
-    const settings = (await input.plugins.resolveConfig(courierId, scopeId)).config;
-    const preference = (await input.plugins.resolveConfig(courierId, owner.id, identityId)).config;
-    return settings.enabled === true && preference.automaticHistory !== false;
+    if (await input.plugins.isEnabled(pluginId, scopeId)) {
+      const decision = await input.planner?.(pluginId, { scopeId, sourceChatId: chatId, recipientIdentityId: identityId, recipientWid: wid }) ?? 'unavailable';
+      if (decision !== 'unavailable') return decision === 'allowed';
+    }
+    return legacyCourierRule(input, scopeId, identityId);
+  };
+}
+
+/** Historical rule for planners released before Core API 0.3.39. Retired with them. */
+async function legacyCourierRule(input: Pick<Parameters<typeof authorizeArrivalArchive>[0], 'plugins' | 'memberScope'>, scopeId: string, identityId: string): Promise<boolean> {
+  if (!await input.plugins.isEnabled(courierId, scopeId)) return false;
+  const owner = await input.memberScope(scopeId);
+  const settings = (await input.plugins.resolveConfig(courierId, scopeId)).config;
+  const preference = (await input.plugins.resolveConfig(courierId, owner.id, identityId)).config;
+  return settings.enabled === true && preference.automaticHistory !== false;
+}
+
+/** The planning plugin's send-time answer, bounded: a failure or timeout denies the delivery. */
+export function deliveryPlanner(
+  dispatcher: () => Pick<import('../pluginRuntime/runtime/pluginEventDispatcher').PluginEventDispatcher, 'authorizeDelivery'> | undefined,
+  timeoutMs = 5_000
+): NonNullable<Parameters<typeof authorizeArrivalArchive>[0]['planner']> {
+  return async (pluginId, delivery) => {
+    const events = dispatcher();
+    if (!events) return 'unavailable';
+    const result = await events.authorizeDelivery(pluginId, { kind: 'history-delivery', ...delivery, checkedAt: new Date() }, timeoutMs);
+    if (result.kind === 'unavailable') return 'unavailable';
+    return result.kind === 'answered' && result.value ? 'allowed' : 'denied';
   };
 }

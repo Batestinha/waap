@@ -5,8 +5,14 @@
  * and its descendant scopes, this identity reaches exactly the allowed groups of
  * one host capability, whether or not it is a member of them. The host enforces
  * it on every path of that capability and never needs the plugin's reason.
+ *
+ * - `chat-archive.read`: archived chats the identity may read.
+ * - `private-commands` (Core API 0.3.39): the recording plugin's private commands
+ *   whose `privateManagedTarget.acceptsGrantedReach` is set. The scope becomes a
+ *   private target through the allowed groups, membership or not, and the bot
+ *   accepts those commands from the identity in a private chat.
  */
-export const HOST_ACCESS_CAPABILITIES = ['chat-archive.read'] as const;
+export const HOST_ACCESS_CAPABILITIES = ['chat-archive.read', 'private-commands'] as const;
 export type HostAccessCapability = (typeof HOST_ACCESS_CAPABILITIES)[number];
 
 export function isHostAccessCapability(value: unknown): value is HostAccessCapability {
