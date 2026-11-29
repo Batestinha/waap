@@ -956,29 +956,16 @@ function scopeLine(context: AssistantContext): string {
     : `Managed scope=${context.scope.scopeId}.`;
 }
 
+/** The name the plugin declares for people; the assistant has no list of its own. */
 function memberFeatureName(pluginSummary: AssistantPluginSummary): string {
-  switch (pluginSummary.pluginId) {
-    case 'official.nl-assistant':
-      return 'assistant';
-    case 'official.community-admin':
-      return 'community administration';
-    case 'official.address-book-sync':
-      return 'address book sync';
-    case 'official.piwigo-gallery':
-      return 'gallery uploads';
-    case 'official.community-events':
-      return 'community events';
-    case 'official.send-group-history':
-      return 'group history delivery';
-    default:
-      return pluginSummary.description
-        .replace(/\bplugin\b/gi, 'feature')
-        .replace(/\bscope(?:d)?\b/gi, 'group')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .replace(/\.$/, '')
-        .toLowerCase() || 'feature';
-  }
+  if (pluginSummary.pluginId === 'official.nl-assistant') return 'assistant';
+  return pluginSummary.name?.trim() || pluginSummary.description
+    .replace(/\bplugin\b/gi, 'feature')
+    .replace(/\bscope(?:d)?\b/gi, 'group')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\.$/, '')
+    .toLowerCase() || 'feature';
 }
 
 function memberManagementModeLine(context: AssistantContext): string {

@@ -1,4 +1,4 @@
-import { connectorId, managerId } from '../manager/workspacePluginCutover';
+import { dispatchedJobPluginId } from '../manager/retiredPluginAliases';
 import { pluginDeploymentConfig } from './pluginDeploymentConfig';
 import { loggableError } from '../../logging/errorDetails';
 import type { PluginArchivedSticker, PluginArchivedStickers } from '../../../../packages/plugin-sdk/src/chat-archive';
@@ -851,15 +851,9 @@ export class PluginEventDispatcher {
 
   async dispatchPluginJob(input: DispatchPluginJobInput): Promise<void> {
     // BullMQ keeps the original job ID, payload, dedupe key and retry count across the rename.
-    if (input.pluginId === connectorId && this.deps.plugins.some(plugin => plugin.manifest.pluginId === managerId)) {
-      input = { ...input, pluginId: managerId };
-    } else if (input.pluginId === managerId && this.deps.plugins.some(plugin => plugin.manifest.pluginId === connectorId)) {
-      input = { ...input, pluginId: connectorId };
-    }
-    if (input.pluginId === 'official.moderation' && ['suspension.end', 'lock.expire'].includes(input.jobName) &&
-        this.deps.plugins.some(plugin => plugin.manifest.pluginId === 'official.community-admin')) {
-      input = { ...input, pluginId: 'official.community-admin' };
-    }
+    const pluginId = dispatchedJobPluginId(input.pluginId, input.jobName,
+      (candidate) => this.deps.plugins.some(plugin => plugin.manifest.pluginId === candidate));
+    if (pluginId !== input.pluginId) input = { ...input, pluginId };
     const scopes = await this.resolveJobScopes(input);
     await this.dispatchToPlugins({
       subscription: 'plugin.job',

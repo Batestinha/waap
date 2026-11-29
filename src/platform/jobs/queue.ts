@@ -1,4 +1,5 @@
 import { Queue, type ConnectionOptions, type JobsOptions } from 'bullmq';
+import { queuedJobPluginId } from '../pluginRuntime/manager/retiredPluginAliases';
 import type { AppConfig } from '../config/runtimeConfig';
 import type { BotJob, JobType } from './jobTypes';
 import { commandConversationExecution } from '../../adminBot/router/commandConversation';
@@ -99,9 +100,7 @@ export async function enqueuePluginJob(
     // A job a classified command enqueues keeps its conversation through delays and child jobs.
     ...(commandConversationExecution.getStore() ? { commandConversation: commandConversationExecution.getStore() } : {}),
     // Keep queued work readable by the pre-cutover worker throughout the rollback window.
-    pluginId: input.pluginId === 'official.integration-manager' ? 'official.workspace-connector'
-      : input.pluginId === 'official.community-admin' && ['suspension.end', 'lock.expire'].includes(input.jobName)
-        ? 'official.moderation' : input.pluginId,
+    pluginId: queuedJobPluginId(input.pluginId, input.jobName),
     jobName: input.jobName,
     ...(input.scopeId ? { scopeId: input.scopeId } : {}),
     ...(input.groupId ? { groupId: input.groupId } : {}),

@@ -28,6 +28,8 @@ const migrationAdapters = [
   'src/platform/pluginRuntime/manager/retiredCommunityAdminPlugins.ts',
   'src/platform/pluginRuntime/manager/memberRulesMigration.ts',
   'src/platform/pluginRuntime/manager/workspaceSplitRelease.ts',
+  'src/platform/pluginRuntime/manager/workspacePluginCutover.ts',
+  'src/platform/pluginRuntime/manager/retiredPluginAliases.ts',
   'src/tools/'
 ];
 
