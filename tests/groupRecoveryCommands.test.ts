@@ -43,7 +43,8 @@ describe('group recovery commands', () => {
   it('does not execute recovery handlers when central authorization denies access', async () => {
     const restoreGroup = vi.fn();
     const router = new CommandRouter({
-      authorize: async () => ({ allowed: false, reason: 'denied' })
+      authorize: async () => ({ allowed: false, reason: 'denied' }),
+      enforceRateLimit: async (_context: unknown, _metadata: unknown, decision: unknown) => decision
     } as never);
     registerGroupCommands(router, { restoreGroup } as unknown as GroupManager);
 
@@ -284,7 +285,8 @@ describe('group recovery commands', () => {
 
 function groupRouter(overrides: Partial<GroupManager>): CommandRouter {
   const router = new CommandRouter({
-    authorize: async () => ({ allowed: true })
+    authorize: async () => ({ allowed: true }),
+    enforceRateLimit: async (_context: unknown, _metadata: unknown, decision: unknown) => decision
   } as never);
   registerGroupCommands(router, {
     discover: vi.fn(async () => []),
