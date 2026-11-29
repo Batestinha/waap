@@ -1134,6 +1134,19 @@ function pluginsModule(): OperatorConsoleModule {
           audience: z.number().int().nonnegative().optional(), body: z.string().max(3000).optional() }).strict().parse(request.body);
         return deps.operations.updateEdition({ ...body, scopeId }, runtimeBindingQuerySchema.parse(request.query));
       });
+      server.get('/api/v1/plugins/official.onboarding/:scopeId/members', async request => {
+        const { scopeId } = sendGroupHistoryScopeParamsSchema.parse(request.params);
+        return deps.operations.onboardingMembers({ scopeId, operation: 'inspect' }, runtimeBindingQuerySchema.parse(request.query));
+      });
+      server.post('/api/v1/plugins/official.onboarding/:scopeId/members', async request => {
+        const { scopeId } = sendGroupHistoryScopeParamsSchema.parse(request.params);
+        const body = z.discriminatedUnion('operation', [
+          z.object({ operation: z.literal('startCatchUp'), count: z.number().int().positive() }).strict(),
+          z.object({ operation: z.literal('stopCatchUp') }).strict(),
+          z.object({ operation: z.literal('resend'), identityId: z.string().min(1).max(200) }).strict()
+        ]).parse(request.body);
+        return deps.operations.onboardingMembers({ ...body, scopeId }, runtimeBindingQuerySchema.parse(request.query));
+      });
       server.get('/api/v1/plugins/official.send-group-history/:scopeId/preparation', async (request) =>
         deps.operations.sendGroupHistoryPreparationState(sendGroupHistoryScopeContextSchema.parse({
           ...(request.params as Record<string, unknown>),

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Alert, App, Button, Card, Popconfirm, Space, Switch, Typography } from 'antd';
+import { Alert, App, Button, Card, Popconfirm, Select, Space, Switch, Tag, Typography } from 'antd';
 import { api, errorMessage, withQueryParams } from '../api/client';
 import { BuilderTokenTemplateInput } from '../components/GuidedBuilder';
 import type { OperatorControlBuilderProps } from './operatorControlBuilderRegistry';
@@ -13,18 +13,111 @@ interface EditionPreview {
   latest: { edition: number; published_at: string; body: string } | null;
 }
 
+type MemberStatus = 'seeded' | 'existing' | 'onboarded';
+interface MembersState {
+  enabled: boolean;
+  counts: Record<MemberStatus, number>;
+  pace: { batch: number; minutes: number; from: string; until: string };
+  catchUp: { status: 'idle' | 'running' | 'stopped' | 'finished'; startedAt: string | null; finishedAt: string | null;
+    sent: number; skipped: number; left: number; candidates: number; hours: number };
+  members: Array<{ identityId: string; name: string; status: MemberStatus; onboardedAt: string | null; late: boolean }>;
+  membersTruncated: boolean;
+}
+
 export function UpdateEditionsPanel(props: OperatorControlBuilderProps) {
   const { control, config, context, onConfigSaved } = props;
   const scopeId = String(context.scopeId ?? '');
-  const url = control.descriptor.ui.builderEndpoints?.state;
-  const endpoint = scopeId && url ? withQueryParams(url.replace(':scopeId', encodeURIComponent(scopeId)),
+  const endpointFor = (url: string | undefined) => scopeId && url ? withQueryParams(url.replace(':scopeId', encodeURIComponent(scopeId)),
     { runtimeBindingId: String(context.runtimeBindingId ?? '') }) : '';
+  const endpoint = endpointFor(control.descriptor.ui.builderEndpoints?.state);
+  // Declared by Onboarding & Updates 0.3.2 and later.
+  const membersEndpoint = endpointFor(control.descriptor.ui.builderEndpoints?.members);
   return <Space direction="vertical" className="full-width">
     <Space><Switch aria-label={control.descriptor.label} checked={config.enabled === true}
       onChange={enabled => void onConfigSaved({ ...config, enabled }, undefined, { changedConfigPaths: ['enabled'] })} />
       {control.descriptor.label}</Space>
+    {membersEndpoint && config.enabled === true && <OnboardingMembers key={membersEndpoint} endpoint={membersEndpoint} />}
     {endpoint && config.enabled === true && <EditionEditor key={endpoint} endpoint={endpoint} />}
   </Space>;
+}
+
+const statusLabel: Record<MemberStatus, string> = { onboarded: 'Welcomed', seeded: 'Here before onboarding', existing: 'Here before onboarding' };
+const plural = (count: number, one: string, many = one + 's') => `${count} ${count === 1 ? one : many}`;
+const day = (iso: string | null) => iso ? iso.slice(0, 16).replace('T', ' ') : '';
+
+function OnboardingMembers({ endpoint }: { endpoint: string }) {
+  const { message } = App.useApp();
+  const [state, setState] = useState<MembersState>();
+  const [error, setError] = useState('');
+  const [refresh, setRefresh] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [member, setMember] = useState<string>();
+  useEffect(() => {
+    const controller = new AbortController();
+    void api<MembersState>(endpoint, { signal: controller.signal }).then(data => {
+      if (!controller.signal.aborted) { setState(data); setError(''); }
+    }).catch(err => { if (!controller.signal.aborted) setError(errorMessage(err)); });
+    return () => controller.abort();
+  }, [endpoint, refresh]);
+  const submit = async (bodyJson: Record<string, unknown>, done: (result: Record<string, unknown>) => string) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const response = await api<{ result: Record<string, unknown>; state: MembersState }>(endpoint, { method: 'POST', bodyJson });
+      setState(response.state); setError('');
+      void message.success(done(response.result));
+    } catch (err) { setError(errorMessage(err)); } finally { setBusy(false); }
+  };
+  const catchUp = state?.catchUp;
+  const waiting = state ? state.counts.seeded + state.counts.existing : 0;
+  const chosen = state?.members.find(entry => entry.identityId === member);
+  return <Card title="Members" loading={!state && !error}
+    extra={<Button size="small" onClick={() => setRefresh(n => n + 1)} disabled={busy}>Refresh</Button>}>
+    <Space direction="vertical" className="full-width">
+      {error && <Alert type="error" showIcon message={error} closable onClose={() => setError('')} />}
+      {state && catchUp && <>
+        <Typography.Text>{plural(state.counts.onboarded, 'person', 'people')} welcomed · {plural(waiting, 'person', 'people')} here before onboarding started</Typography.Text>
+        <Typography.Text strong>Late welcome</Typography.Text>
+        {catchUp.status === 'running' ? <>
+          <Typography.Text>Sending since {day(catchUp.startedAt)}: {catchUp.sent} sent, {catchUp.skipped} skipped, {catchUp.left} left.
+            {' '}{state.pace.batch} every {state.pace.minutes} minutes between {state.pace.from} and {state.pace.until}.</Typography.Text>
+          <Space><Popconfirm title="Stop the late welcome? People not reached yet can get it if you start it again." okText="Stop"
+            onConfirm={() => submit({ operation: 'stopCatchUp' }, () => 'Late welcome stopped.')}>
+            <Button danger disabled={busy}>Stop</Button>
+          </Popconfirm></Space>
+        </> : <>
+          {catchUp.status !== 'idle' && <Typography.Text type="secondary">
+            {catchUp.status === 'finished' ? 'Finished' : 'Stopped'} {day(catchUp.finishedAt)}: {catchUp.sent} sent, {catchUp.skipped} skipped.</Typography.Text>}
+          {catchUp.candidates > 0 ? <>
+            <Typography.Text>{plural(catchUp.candidates, 'person', 'people')} here never had the welcome. It goes to them privately, once each:
+              {' '}{state.pace.batch} every {state.pace.minutes} minutes between {state.pace.from} and {state.pace.until}, about {catchUp.hours} hours of sending.</Typography.Text>
+            <Space><Popconfirm title={`Send the late welcome to ${plural(catchUp.candidates, 'person', 'people')}?`} okText="Start"
+              onConfirm={() => submit({ operation: 'startCatchUp', count: catchUp.candidates },
+                result => `Late welcome started for ${plural(Number(result.prepared ?? 0), 'person', 'people')}.`)}>
+              <Button type="primary" disabled={busy}>Start late welcome</Button>
+            </Popconfirm></Space>
+          </> : <Typography.Text type="secondary">Everyone here has had the welcome.</Typography.Text>}
+        </>}
+        <Typography.Text strong>Resend the welcome</Typography.Text>
+        <Space wrap>
+          <Select showSearch allowClear placeholder="Choose a member" style={{ minWidth: 260, maxWidth: '100%' }} value={member} onChange={setMember}
+            optionFilterProp="label" disabled={busy}
+            options={state.members.map(entry => ({ value: entry.identityId, label: entry.name,
+              title: `${entry.name} · ${statusLabel[entry.status]}` }))}
+            optionRender={option => {
+              const entry = state.members.find(candidate => candidate.identityId === option.value);
+              return <Space>{option.label}{entry && <Tag {...(entry.status === 'onboarded' ? { color: 'green' } : {})}>{statusLabel[entry.status]}</Tag>}</Space>;
+            }} />
+          <Popconfirm title={chosen ? `Send ${chosen.name} the welcome, rules and guide again, privately?` : ''} okText="Resend"
+            disabled={!chosen} onConfirm={() => chosen && submit({ operation: 'resend', identityId: chosen.identityId },
+              result => `Welcome resent to ${String(result.resent ?? chosen.name)}.`)}>
+            <Button disabled={busy || !chosen}>Resend</Button>
+          </Popconfirm>
+        </Space>
+        {state.membersTruncated && <Typography.Text type="secondary">Only the {state.members.length} most recent arrivals are listed.</Typography.Text>}
+      </>}
+    </Space>
+  </Card>;
 }
 
 function EditionEditor({ endpoint }: { endpoint: string }) {

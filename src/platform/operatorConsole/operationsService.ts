@@ -3547,6 +3547,12 @@ export class OperatorConsoleOperationsService {
     return this.invokePluginConsoleOperation('official.onboarding', input.operation === 'inspect' ? 'editionState' : 'editEdition', input, runtime);
   }
 
+  /** Onboarding's Members card: status, the one-time late welcome, and resending the welcome to one member. */
+  async onboardingMembers(input: { scopeId: string; operation: 'inspect' } | { scopeId: string; operation: 'startCatchUp'; count: number }
+    | { scopeId: string; operation: 'stopCatchUp' } | { scopeId: string; operation: 'resend'; identityId: string }, runtime: unknown) {
+    return this.invokePluginConsoleOperation('official.onboarding', input.operation === 'inspect' ? 'membersState' : 'editMembers', input, runtime);
+  }
+
   async sendCourierArchive(input: { scopeId: string; chatId: string; recipientWids: string[]; requestId: string }, runtime: unknown) {
     return this.invokePluginConsoleOperation('official.send-group-history', 'sendArchive', input, runtime);
   }
