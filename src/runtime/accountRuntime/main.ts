@@ -72,6 +72,7 @@ import {
   getOutboxQueueName
 } from '../../platform/outbox/outboxDeliveryQueue';
 import { createRuntimeTransport } from '../../platform/transport/factory';
+import { commandConversationTransport } from '../../adminBot/router/commandConversationTransport';
 import {
   mentionsFromWids,
   type NormalizedMessage,
@@ -395,14 +396,15 @@ async function main(): Promise<void> {
     store: botSendOrigins,
     onError: (error) => logger.debug({ errorName: error instanceof Error ? error.name : 'Error' }, 'Bot send origin was not recorded')
   });
-  const transport: TransportAdapter = bindMessageSlotDelivery(createChatArchiveTransport(originRecordingTransport, {
+  // Classified command conversations announce a private handoff before any private send.
+  const transport: TransportAdapter = commandConversationTransport(bindMessageSlotDelivery(createChatArchiveTransport(originRecordingTransport, {
     archive: chatArchive,
     policy: () => runtimeConfig.cachedChatArchivePolicy(config)
   }), {
     db: prisma,
     runtimeBindingId: config.RUNTIME_BINDING_ID,
     whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID
-  });
+  }));
 
   const pluginMediaStore = new LocalPluginMediaStore({
     rootDir: config.MEDIA_STORAGE_DIR,
@@ -1297,6 +1299,7 @@ async function main(): Promise<void> {
     const responseText = commandResponseText(result.response);
     return {
       commandBody: input.body,
+      commandConversation: result.commandConversation,
       handled: result.handled,
       outcome: result.outcome,
       selection: handingOff ? undefined : selection,

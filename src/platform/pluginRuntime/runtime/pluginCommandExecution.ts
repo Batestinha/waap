@@ -21,6 +21,7 @@ export interface PluginCommandExecutionInput {
 }
 
 export interface PluginCommandExecutionResult {
+  commandConversation?: import('../../../../packages/plugin-sdk/src/command-interaction').CommandConversationContext | undefined;
   commandBody: string;
   handled: boolean;
   metadata: ResolvedCommandMetadata;

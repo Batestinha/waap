@@ -15,6 +15,10 @@ import type { BotJobQueue } from '../../platform/jobs/queue';
 import { UserLabelService } from '../../platform/identity/userLabel';
 import { requireIdentityAddress, type MessageActor } from '../../platform/identity/messageActor';
 import { botSendOriginForPlugin, withBotSendOrigin } from '../../platform/delivery/sendOrigin';
+import { I18nService, type TranslateFn } from '../../platform/i18n';
+import { prisma } from '../../platform/db/prisma';
+import type { CommandConversationContext } from './commandMetadata';
+import { CommandConversationService, conversationAudienceChat } from './commandConversation';
 
 export async function dispatchCommandResponse(input: {
   message: NormalizedMessage;
@@ -33,6 +37,10 @@ export async function dispatchCommandResponse(input: {
    * must quote, and send origins must cite, the real message instead.
    */
   sourceMessageId?: string | undefined;
+  /** A classified command's conversation: replies go to its audiences, after the private-handoff notice. */
+  commandConversation?: CommandConversationContext | undefined;
+  conversations?: CommandConversationService | undefined;
+  t?: TranslateFn | undefined;
 }): Promise<void> {
   const pluginId = input.metadata.pluginId;
   // A plugin command's reply is that plugin's message, also when the outbox sends it later.
@@ -59,11 +67,23 @@ async function dispatchResolvedCommandResponse(input: Parameters<typeof dispatch
     return;
   }
 
-  const chatId = response.chatId ?? resolveConversationChatId(input.message, input.metadata.conversation, input.actor);
+  const conversation = input.commandConversation;
+  const chatId = response.chatId ?? (conversation
+    ? conversationAudienceChat(conversation, response.audience ?? conversation.policy.resultAudience)
+    : resolveConversationChatId(input.message, input.metadata.conversation, input.actor));
+  if (conversation && conversation.originContext === 'group' && isPrivateWid(chatId)) {
+    const i18n = new I18nService({ db: prisma });
+    const locale = input.t ? undefined : await i18n.resolveLocale({ message: input.message, ...(input.actor ? { actor: input.actor } : {}) });
+    const t = input.t ?? i18n.translator(locale!.locale, locale!.languagePackScopes);
+    await (input.conversations ?? new CommandConversationService()).beforePrivateDelivery(conversation, chatId, input.transport, t);
+  }
   const text = await new UserLabelService().render(response.text, input.transport);
-  const quotePolicy = commandResponseQuotePolicy(input.message, chatId, response.quotedMessageId, input.sourceMessageId);
+  // A classified reply quotes the invocation in its original chat, also after a delegated or child step.
+  const quoteMessage = conversation?.originMessageId ? { ...input.message,
+    id: conversation.originMessageId, chatId: conversation.originChatId, context: conversation.originContext } : input.message;
+  const quotePolicy = commandResponseQuotePolicy(quoteMessage, chatId, response.quotedMessageId, input.sourceMessageId);
   const quotedMessageId = quotePolicy?.mode !== 'none' ? quotePolicy?.messageId : undefined;
-  const privateDeliveryFallback = response.disablePrivateDeliveryFallback
+  const privateDeliveryFallback = conversation || response.disablePrivateDeliveryFallback
     ? undefined
     : buildPrivateDeliveryFallback({
         targetChatId: chatId,

@@ -7,6 +7,7 @@ import type { MessageSlotRef } from './message-slot';
 import type { UserFacingText } from './user-text';
 import type { ResolvedCommandTargets } from './command-targets';
 import type { CommandMetadata, ResolvedCommandMetadata } from './command-metadata';
+import type { CommandAudience, CommandConversationContext } from './command-interaction';
 
 export function parseBoolean(input: string | undefined): boolean | undefined {
   if (!input) return undefined;
@@ -25,6 +26,8 @@ export type CommandResponse =
       quotedMessageId?: string | undefined;
       disablePrivateDeliveryFallback?: boolean | undefined;
       messageSlot?: MessageSlotRef | undefined;
+      /** Defaults to the command's result audience; notices stay in the invoking chat. */
+      audience?: CommandAudience | undefined;
     }
   | { kind: 'multi'; responses: CommandResponse[] };
 
@@ -50,6 +53,7 @@ export interface CommandRouteInput {
 }
 
 export interface CommandContext extends CommandRouteInput {
+  commandConversation?: CommandConversationContext | undefined;
   locale: string;
   t: TranslateFn;
   groupId?: string | undefined;
@@ -73,6 +77,7 @@ export interface CommandResult {
 export type CommandHandler = (context: CommandContext) => Promise<CommandResult>;
 
 export interface RoutedCommandResult extends CommandResult {
+  commandConversation?: CommandConversationContext | undefined;
   metadata: ResolvedCommandMetadata;
   scopeId?: string | undefined;
   groupId?: string | undefined;

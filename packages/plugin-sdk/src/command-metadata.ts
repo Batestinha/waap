@@ -1,4 +1,6 @@
 import type { AccessPlane, CurrentManagedGroupMembershipMode, KnownAccountType } from './access-types';
+import { commandInteractionPolicySchema, type CommandInteractionPolicy } from './command-interaction';
+export * from './command-interaction';
 
 export type CommandPlane = 'bot_admin' | 'group_operation' | 'system';
 export type InvocationMode = 'private_only' | 'group_only' | 'either';
@@ -123,6 +125,12 @@ export const INTERACTION_PROFILES: Record<InteractionProfileId, InteractionProfi
 
 export interface CommandMetadata {
   plane: CommandPlane;
+  /**
+   * Optional. A declared policy is host-enforced: the private-handoff notice, the group
+   * question budget and a durable conversation across flows, prompts and jobs. Without one,
+   * the command keeps its interaction profile's behaviour (see effectiveInteractionPolicy).
+   */
+  interactionPolicy?: CommandInteractionPolicy | undefined;
   interaction?: InteractionProfileId | undefined;
   invocation?: InvocationMode | undefined;
   conversation?: ConversationMode | undefined;
@@ -156,6 +164,35 @@ export interface CommandMetadata {
   assistant?: CommandAssistantMetadata | undefined;
 }
 
+/** Registration metadata for a migrated plugin command: every operation is classified. */
+export interface PluginCommandMetadata extends CommandMetadata {
+  pluginId: string;
+  invocation: InvocationMode;
+  interactionPolicy: CommandInteractionPolicy;
+}
+
+/**
+ * The declared policy, or the one the command's existing conversation mode implies. Only a
+ * declared policy is enforced; the implied one describes unmigrated commands, which keep
+ * managing their own replies, private continuation and fallbacks.
+ */
+export function effectiveInteractionPolicy(
+  metadata: Pick<ResolvedCommandMetadata, 'interactionPolicy' | 'conversation'>
+): CommandInteractionPolicy {
+  if (metadata.interactionPolicy) return metadata.interactionPolicy;
+  switch (metadata.conversation) {
+    case 'private_chat':
+    case 'group_to_private':
+      return { kind: 'guided', conversationAudience: 'requester', resultAudience: 'requester' };
+    case 'group_ack_then_private':
+      return { kind: 'guided', conversationAudience: 'requester', resultAudience: 'invoking_chat' };
+    case 'silent':
+      return { kind: 'immediate', conversationAudience: 'invoking_chat', resultAudience: 'invoking_chat' };
+    case 'same_chat':
+      return { kind: 'guided', conversationAudience: 'invoking_chat', resultAudience: 'invoking_chat' };
+  }
+}
+
 export interface ResolvedCommandMetadata extends Omit<CommandMetadata, 'interaction'> {
   invocation: InvocationMode;
   conversation: ConversationMode;
@@ -178,6 +215,7 @@ const CORE_HELP_HIERARCHY: Readonly<Record<string, { featureId: string; topicId:
 };
 
 export function resolveCommandMetadata(metadata: CommandMetadata): ResolvedCommandMetadata {
+  if (metadata.interactionPolicy) commandInteractionPolicySchema.parse(metadata.interactionPolicy);
   if (metadata.privateScopeAuthorization === 'handler' && !metadata.pluginId?.trim()) {
     throw new Error('Handler-owned private scope authorization requires a pluginId.');
   }

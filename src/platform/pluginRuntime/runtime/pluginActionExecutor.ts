@@ -1,5 +1,8 @@
 import { combineResolvedTemplate, type TemplateMessageMentions } from '../../../../packages/plugin-sdk/src/templates';
 import { randomUUID } from 'node:crypto';
+import { CommandConversationService, commandConversationExecution } from '../../../adminBot/router/commandConversation';
+import { I18nService } from '../../i18n';
+import { prisma } from '../../db/prisma';
 import { OutboxDeliveryClass, type ManagementMode } from '@prisma/client';
 import type { AuditLogger } from '../../audit/auditLog';
 import type { BotJobQueue } from '../../jobs/queue';
@@ -234,6 +237,18 @@ export class PluginActionExecutor {
 
       throwIfAborted(input.signal);
       const resolvedInput = await this.withAuthoritativeIdentityAddress(quotedInput);
+      const conversation = commandConversationExecution.getStore();
+      if (conversation && resolvedInput.action.type.startsWith('message.send')
+        && 'chatId' in resolvedInput.action && !resolvedInput.action.chatId.endsWith('@g.us')) {
+        if (conversation.originContext === 'group') {
+          await new CommandConversationService().beforePrivateDelivery(conversation, resolvedInput.action.chatId,
+            this.deps.transport, await new I18nService({ db: prisma }).translatorForIdentity(conversation.actorIdentityId, input.scopeId));
+        }
+        if ('privateDeliveryFallback' in resolvedInput.action) {
+          const { privateDeliveryFallback: _removed, ...action } = resolvedInput.action;
+          resolvedInput.action = action;
+        }
+      }
       throwIfAborted(input.signal);
       const result = await this.executeKnownAction(resolvedInput, fallbackBatch);
       if (result.deferredGroupFallback) {
