@@ -263,6 +263,24 @@ export class PluginRuntimeActivationSession {
     }
   }
 
+  /** Lets the lifecycle broker label the coming exit as planned. Never blocks the recycle. */
+  private async announceRecycle(desired: PluginRuntimeRevision): Promise<void> {
+    if (desired.revision <= this.target.revision) return;
+    try {
+      await this.service.markRecycleRequested({
+        consumerKey: this.consumerKey,
+        processInstanceId: this.processInstanceId,
+        fromRevision: this.target.revision,
+        toRevision: desired.revision
+      });
+    } catch (error) {
+      this.logger.warn({
+        error,
+        consumerKey: this.consumerKey
+      }, 'Could not record the planned plugin runtime recycle; the lifecycle broker will report the exit as unexpected');
+    }
+  }
+
   private async poll(
     onActivationRequired: (desired: PluginRuntimeRevision) => void | Promise<void>,
     heartbeatIntervalMs: number
@@ -292,6 +310,7 @@ export class PluginRuntimeActivationSession {
           desiredRevision: desired.revision,
           reason: desired.reason
         }, 'Plugin runtime revision changed; requesting graceful process recycle');
+        await this.announceRecycle(desired);
         try {
           await onActivationRequired(desired);
         } catch (error) {

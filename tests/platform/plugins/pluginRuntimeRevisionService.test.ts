@@ -332,6 +332,22 @@ describe('PluginRuntimeRevisionService', () => {
     expect(drainAck?.stoppedAt).toBeNull();
   });
 
+  it('records a planned recycle only on the announcing process acknowledgement', async () => {
+    const updateMany = vi.fn(async () => ({ count: 1 }));
+    const service = new PluginRuntimeRevisionService({ pluginRuntimeDrainAck: { updateMany } } as never,
+      () => new Date('2026-11-30T04:41:46.000Z'));
+
+    await service.markRecycleRequested({ consumerKey: 'account-runtime:binding-1', processInstanceId: 'process-1', fromRevision: 259, toRevision: 260 });
+
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { consumerKey: 'account-runtime:binding-1', processInstanceId: 'process-1' },
+      data: { recycleFromRevision: 259, recycleRevision: 260, recycleRequestedAt: new Date('2026-11-30T04:41:46.000Z') }
+    });
+    await expect(service.markRecycleRequested({ consumerKey: 'account-runtime:binding-1', processInstanceId: 'process-1', fromRevision: 260, toRevision: 260 }))
+      .rejects.toThrow('newer revision');
+    expect(updateMany).toHaveBeenCalledOnce();
+  });
+
   it('does not expose lagging consumers to a supervisor until activateAfter', async () => {
     const desired = revision({ activateAfter: new Date('2026-08-06T10:00:10.000Z') });
     const findMany = vi.fn(async () => [activation()]);

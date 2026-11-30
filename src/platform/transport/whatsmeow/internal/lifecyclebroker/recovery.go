@@ -29,6 +29,56 @@ type RecoveryObservation struct {
 	MemoryLimit   uint64
 	MemoryAnon    uint64
 	OOMKills      uint64
+	// Container start and exit times from Docker; zero when unknown.
+	StartedAt  time.Time
+	FinishedAt time.Time
+}
+
+const plannedRecycleWindow = 2 * time.Minute
+
+// isPlannedRecycle only changes a label, so every doubt answers false. The exited
+// container must be the one that announced the recycle: the announcing process started
+// inside it, announced before it exited, and recorded a graceful stop. A stop by itself
+// (a graceful docker stop also records one) is never enough.
+func isPlannedRecycle(observation RecoveryObservation, recycle PlannedRecycle, now time.Time) bool {
+	requested, stopped := recycle.RecycleRequestedAt, recycle.StoppedAt
+	started, finished := observation.StartedAt, observation.FinishedAt
+	if requested.IsZero() || stopped.IsZero() || started.IsZero() || finished.IsZero() || recycle.ProcessStartedAt.IsZero() {
+		return false
+	}
+	if recycle.RecycleFromRevision < 1 || recycle.RecycleRevision <= recycle.RecycleFromRevision {
+		return false
+	}
+	if age := now.Sub(requested); age < 0 || age > plannedRecycleWindow {
+		return false
+	}
+	if recycle.ProcessStartedAt.Before(started) || !recycle.ProcessStartedAt.Before(requested) {
+		return false
+	}
+	if !started.Before(requested) || finished.Before(requested) {
+		return false
+	}
+	return !stopped.Before(requested) && !stopped.After(finished.Add(5*time.Second))
+}
+
+func (c *RecoveryController) exitReason(ctx context.Context, bindingID string, observation RecoveryObservation, now time.Time) string {
+	source, ok := c.Bindings.(PlannedRecycleSource)
+	if !ok {
+		return "unexpected_exit"
+	}
+	lookup, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	recycle, found, err := source.PlannedRecycle(lookup, bindingID)
+	if err != nil {
+		c.logf("recovery binding=%s planned_recycle_lookup_error=%q", bindingID, err)
+		return "unexpected_exit"
+	}
+	if !found || !isPlannedRecycle(observation, recycle, now) {
+		return "unexpected_exit"
+	}
+	c.logf("recovery binding=%s planned_recycle from_revision=%d to_revision=%d requested_at=%s", bindingID,
+		recycle.RecycleFromRevision, recycle.RecycleRevision, recycle.RecycleRequestedAt.Format(time.RFC3339Nano))
+	return "plugin_revision"
 }
 
 type RecoveryObserver interface {
@@ -265,6 +315,10 @@ func (c *RecoveryController) tickBinding(ctx context.Context, binding RecoveryBi
 		}
 		return c.save(state)
 	}
+	if reason == "unexpected_exit" {
+		// Label only: attempts, backoff and incidents above are already decided.
+		reason = c.exitReason(ctx, binding.ID, observation, now)
+	}
 	state.LastReason, state.LastOutcome, state.LastAttemptAt = reason, "restarting", now
 	state.Attempts = append(state.Attempts, now)
 	if proactive != "" && reason == proactive {
@@ -334,9 +388,11 @@ func (o DockerRecoveryObserver) Observe(ctx context.Context, binding RecoveryBin
 	}
 	result.ContainerID = ids[0]
 	var state struct {
-		Running   bool
-		OOMKilled bool
-		Pid       int
+		Running    bool
+		OOMKilled  bool
+		Pid        int
+		StartedAt  string
+		FinishedAt string
 	}
 	output, err = dockerOutput(ctx, "inspect", "--format", "{{json .State}}", ids[0])
 	if err != nil {
@@ -346,6 +402,7 @@ func (o DockerRecoveryObserver) Observe(ctx context.Context, binding RecoveryBin
 		return result, err
 	}
 	result.Running, result.OOMKilled = state.Running, state.OOMKilled
+	result.StartedAt, result.FinishedAt = dockerTime(state.StartedAt), dockerTime(state.FinishedAt)
 	if !state.Running {
 		return result, nil
 	}
@@ -383,6 +440,16 @@ func (o DockerRecoveryObserver) Observe(ctx context.Context, binding RecoveryBin
 		readCgroupMemory(state.Pid, &result)
 	}
 	return result, nil
+}
+
+// dockerTime reads Docker's RFC 3339 state times; its zero ("0001-01-01T00:00:00Z") and
+// anything unparsable read as unknown.
+func dockerTime(raw string) time.Time {
+	parsed, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil || parsed.Year() < 2000 {
+		return time.Time{}
+	}
+	return parsed.UTC()
 }
 
 func publishedLoopbackPort(raw string, appPort int) (int, error) {

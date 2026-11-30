@@ -92,6 +92,13 @@ export interface MarkPluginRuntimeDrainingInput {
   whatsAppAccountId?: string | undefined;
 }
 
+export interface MarkPluginRuntimeRecycleRequestedInput {
+  consumerKey: string;
+  processInstanceId: string;
+  fromRevision: number;
+  toRevision: number;
+}
+
 export interface PluginRuntimeActivationFilter {
   consumerKind?: PluginRuntimeConsumerKind | undefined;
   runtimeBindingId?: string | undefined;
@@ -390,6 +397,24 @@ export class PluginRuntimeRevisionService {
           stoppedAt: null
         }
       });
+    });
+  }
+
+  /**
+   * Records, on this process's own acknowledgement, that it is about to exit for a
+   * newer revision. It only labels the exit for the lifecycle broker; restarts and
+   * drains behave the same whether or not it was written.
+   */
+  async markRecycleRequested(input: MarkPluginRuntimeRecycleRequestedInput): Promise<void> {
+    assertRevision(input.fromRevision);
+    assertRevision(input.toRevision);
+    if (input.toRevision <= input.fromRevision) throw new Error('A planned recycle must move to a newer revision.');
+    await this.db.pluginRuntimeDrainAck.updateMany({
+      where: {
+        consumerKey: requiredText(input.consumerKey, 'consumerKey'),
+        processInstanceId: requiredText(input.processInstanceId, 'processInstanceId')
+      },
+      data: { recycleFromRevision: input.fromRevision, recycleRevision: input.toRevision, recycleRequestedAt: this.now() }
     });
   }
 
