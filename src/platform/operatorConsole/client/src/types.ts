@@ -306,6 +306,8 @@ export interface WhatsAppSessionSummary {
   whatsAppSessionWid: string | null;
   whatsAppSessionState: string | null;
   whatsAppSessionLastReadyAt: string | null;
+  /** WhatsApp logged the linked device out (401/403/406); only linking the phone again reconnects it. */
+  whatsAppSessionLoggedOut?: boolean | undefined;
 }
 
 export interface WhatsAppProviderLinkSummary {
@@ -364,6 +366,8 @@ export interface AccountRuntimeState {
   whatsAppSessionWid: string | null;
   whatsAppSessionState: string | null;
   whatsAppSessionLastReadyAt: string | null;
+  /** WhatsApp logged the linked device out (401/403/406); only linking the phone again reconnects it. */
+  whatsAppSessionLoggedOut?: boolean | undefined;
   whatsAppAccountId: string;
   runtimeBindingDisplayName?: string | null;
   appPort: number;
@@ -442,7 +446,7 @@ export interface WhatsAppSessionLinkState {
 export interface WhatsAppSessionProviderLinkState {
   providerId: LinkableTransportProviderId;
   role: 'primary' | 'feature';
-  status: 'linked' | 'saved_credentials' | 'on_demand' | 'unlinked' | 'linking' | 'unlinking' | 'mismatched' | 'error';
+  status: 'linked' | 'saved_credentials' | 'on_demand' | 'unlinked' | 'linking' | 'unlinking' | 'mismatched' | 'error' | 'logged_out';
   linked: boolean;
   active: boolean;
   canLink: boolean;

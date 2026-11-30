@@ -561,7 +561,7 @@ function PrimaryWhatsAppLinkPanel(props: {
   }) : null;
   const hasPriorPrimaryLink = accountHasPriorLinkedIdentity(props.account) || linked || Boolean(providerWid);
   const canStartPrimaryLink = props.provider.canLink || hasPriorPrimaryLink;
-  const statusTone: Tone = linked ? 'ok' : providerActive ? 'info' : props.provider.status === 'mismatched' || props.provider.status === 'error' ? 'critical' : 'warning';
+  const statusTone: Tone = linked ? 'ok' : providerActive ? 'info' : props.provider.status === 'mismatched' || props.provider.status === 'error' || props.provider.status === 'logged_out' ? 'critical' : 'warning';
   return (
     <Section
       title="Phone link"
@@ -593,6 +593,14 @@ function PrimaryWhatsAppLinkPanel(props: {
           showIcon
           message="Linking stopped before it finished."
           description={props.session.session.lastError ?? 'Start linking again to get a fresh QR code.'}
+        />
+      ) : null}
+      {props.provider.status === 'logged_out' && !providerActive ? (
+        <Alert
+          type="error"
+          showIcon
+          message="WhatsApp logged this linked device out."
+          description={props.provider.message ?? 'Restarting the bot will not reconnect it: link the phone again.'}
         />
       ) : null}
       {props.provider.status === 'saved_credentials' && !linked ? (
@@ -1192,6 +1200,9 @@ function providerStatusLabel(status: WhatsAppSessionProviderLinkState['status'])
   }
   if (status === 'on_demand') {
     return 'on demand';
+  }
+  if (status === 'logged_out') {
+    return 'logged out';
   }
   return status;
 }

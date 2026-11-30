@@ -1,4 +1,5 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs';
+import { whatsAppSessionLoggedOutReason } from './whatsappLoggedOut';
 import { spawn, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -2334,6 +2335,7 @@ export class OperatorConsoleAccountRuntimeService {
         role: true,
         state: true,
         readyAt: true,
+        lastError: true,
         account: {
           select: {
             id: true,
@@ -2358,7 +2360,8 @@ export class OperatorConsoleAccountRuntimeService {
         whatsAppSessionDisplayName: row.displayName ?? runtime?.whatsAppSessionDisplayName ?? null,
         whatsAppSessionWid: row.wid ?? runtime?.whatsAppSessionWid ?? null,
         whatsAppSessionState: row.state ?? runtime?.whatsAppSessionState ?? null,
-        whatsAppSessionLastReadyAt: latestTimestamp(dateString(row.readyAt), runtime?.whatsAppSessionLastReadyAt ?? null)
+        whatsAppSessionLastReadyAt: latestTimestamp(dateString(row.readyAt), runtime?.whatsAppSessionLastReadyAt ?? null),
+        whatsAppSessionLoggedOut: Boolean(whatsAppSessionLoggedOutReason(row))
       });
     }
     return [...sessionMap.values()].sort((left, right) =>
@@ -2379,6 +2382,7 @@ export class OperatorConsoleAccountRuntimeService {
     whatsAppSessionWid: string | null;
     whatsAppSessionState: string | null;
     whatsAppSessionLastReadyAt: string | null;
+    whatsAppSessionLoggedOut: boolean;
     runtimeBindingDisplayName: string | null;
   }> {
     const [session, runtimeBinding] = await Promise.all([
@@ -2390,6 +2394,7 @@ export class OperatorConsoleAccountRuntimeService {
           role: true,
           state: true,
           readyAt: true,
+          lastError: true,
           account: {
             select: {
               id: true,
@@ -2424,6 +2429,7 @@ export class OperatorConsoleAccountRuntimeService {
       whatsAppSessionWid: session?.wid ?? null,
       whatsAppSessionState: session?.state ?? null,
       whatsAppSessionLastReadyAt: dateString(session?.readyAt),
+      whatsAppSessionLoggedOut: Boolean(session && whatsAppSessionLoggedOutReason(session)),
       runtimeBindingDisplayName: runtimeBinding?.displayName ?? null
     };
   }

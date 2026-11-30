@@ -15,6 +15,8 @@ export interface WhatsAppAccountGroup {
   whatsAppSessionDisplayName: string | null;
   wid: string | null;
   state: string | null;
+  /** WhatsApp logged the selected session's linked device out; only linking the phone again reconnects it. */
+  loggedOut?: boolean | undefined;
   lastReadyAt: string | null;
   sessionCount: number;
   runtimeCount: number;
@@ -69,6 +71,7 @@ export function whatsAppAccountGroups(
         whatsAppSessionDisplayName: selectedSession?.whatsAppSessionDisplayName ?? account.displayName,
         wid: selectedSession?.whatsAppSessionWid ?? account.wid,
         state: selectedSession?.whatsAppSessionState ?? null,
+        loggedOut: Boolean(selectedSession?.whatsAppSessionLoggedOut),
         lastReadyAt: latestTimestamp(
           latestTimestamp(account.lastReadyAt, latestSessionReadyAt(accountSessions)),
           latestRuntimeReadyAt(accountRuntimes)
@@ -151,7 +154,8 @@ export function sessionSummaryForRuntime(runtime: AccountRuntimeState): WhatsApp
     whatsAppSessionDisplayName: runtime.whatsAppSessionDisplayName,
     whatsAppSessionWid: runtime.whatsAppSessionWid,
     whatsAppSessionState: runtime.whatsAppSessionState,
-    whatsAppSessionLastReadyAt: runtime.whatsAppSessionLastReadyAt
+    whatsAppSessionLastReadyAt: runtime.whatsAppSessionLastReadyAt,
+    whatsAppSessionLoggedOut: runtime.whatsAppSessionLoggedOut
   };
 }
 
@@ -254,6 +258,14 @@ export function accountReadiness(account: WhatsAppAccountGroup, lastError?: stri
     };
   }
   const sessionState = account.state ? account.state.toLowerCase().replaceAll('_', ' ') : 'unknown';
+  if (account.loggedOut) {
+    return {
+      ready: false,
+      shortLabel: 'Logged out',
+      message: 'WhatsApp logged this account\'s linked device out.',
+      description: `Selected session ${account.whatsAppSessionId} can't reconnect: restarting the bot won't help. Link the phone again.${lastError ? ` Last error: ${lastError}` : ''}`
+    };
+  }
   if (operationalState === 'runtime_missing') {
     return {
       ready: false,
@@ -277,6 +289,15 @@ export function accountReadiness(account: WhatsAppAccountGroup, lastError?: stri
     message: 'WhatsApp is not ready for this account.',
     description: `Selected session ${account.whatsAppSessionId} is ${sessionState}. ${runtimeSummary(account)}.${errorText}`
   };
+}
+
+/** The account rail's one-word connection state. A logged-out device is not "Linked", even with a saved WhatsApp ID. */
+export function accountConnectionLabel(input: { activeLink: boolean; needsLink: boolean; loggedOut: boolean; connected: boolean }):
+  'Linking' | 'Not linked' | 'Logged out' | 'Connected' | 'Linked' {
+  if (input.activeLink) return 'Linking';
+  if (input.needsLink) return 'Not linked';
+  if (input.loggedOut) return 'Logged out';
+  return input.connected ? 'Connected' : 'Linked';
 }
 
 export function linkedPrimaryProviderDescription(account: WhatsAppAccountGroup, providerSetupActive: boolean): string {
