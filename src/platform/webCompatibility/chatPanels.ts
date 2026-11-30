@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { ElementHandle, Page } from 'puppeteer';
@@ -127,6 +127,15 @@ async function stickers(page: Page): Promise<void> {
   await waitForDismissal(page, panel);
 }
 
+/** A screenshot of a failed attachment preview, kept in the console's HOME volume (latest 10). */
+async function saveAttachmentEvidence(page: Page): Promise<void> {
+  const dir = path.join(process.env.HOME || tmpdir(), 'compat-evidence');
+  await mkdir(dir, { recursive: true });
+  await page.screenshot({ path: path.join(dir, 'attachment-' + new Date().toISOString().replace(/[:.]/g, '-') + '.png') });
+  const shots = (await readdir(dir)).filter(name => name.startsWith('attachment-') && name.endsWith('.png')).sort();
+  for (const old of shots.slice(0, -10)) await rm(path.join(dir, old), { force: true });
+}
+
 /** The preview decodes a 32×24 PNG; under host load the remote viewer can need longer than the page's 15 s default. */
 const ATTACHMENT_DECODE_TIMEOUT_MS = 30_000;
 
@@ -156,13 +165,17 @@ async function attachmentPreview(page: Page, locale: FixtureLocale, stage: (name
       // The report keeps only the stage, so name what the editor held when the preview did not decode.
       stage('attachment image decoding · ' + await page.evaluate((editorSelector, canvasSelector) => {
         const img = document.querySelector(canvasSelector + ' img') as HTMLImageElement | null;
+        const notices = Array.from(document.querySelectorAll('[role="dialog"], [role="alert"], [data-animate-modal-popup]'))
+          .map(node => (node.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 120)).filter(Boolean);
         return [
           'editor ' + (document.querySelector(editorSelector) ? 'open' : 'missing'),
           'canvas ' + (document.querySelector(canvasSelector) ? 'present' : 'missing'),
           'img ' + (img ? (img.complete ? 'complete' : 'loading') + ' ' + img.naturalWidth + 'x' + img.naturalHeight : 'none'),
-          'canvas elements ' + document.querySelectorAll(canvasSelector + ' canvas').length
+          'canvas elements ' + document.querySelectorAll(canvasSelector + ' canvas').length,
+          ...(notices.length ? ['notices: ' + notices.join(' | ')] : [])
         ].join(', ');
       }, editor, canvas).catch(() => 'editor state unreadable'));
+      await saveAttachmentEvidence(page).catch(() => undefined);
       throw error;
     }
     await atCompactSizes(page, async () => {
