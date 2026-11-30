@@ -1,4 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { markPrivateMessageRequester } from '../../transport/privateMessageSafety';
 import { z } from 'zod';
 import { workspaceOtpMessageSettingsSchema } from './messageSettings';
 import type { AuditLogger } from '../../audit/auditLog';
@@ -476,6 +477,8 @@ export class TopomareMfaWhatsappService {
       throw error;
     }
     let result: OutboundSendResult;
+    // The person asked for this code on the website: it isn't an unsolicited first contact.
+    await markPrivateMessageRequester(address.deliveryChatId);
     try {
       result = await runBeforeDeadline(
         () => this.transport.sendText(address.deliveryChatId, text, {
