@@ -8,13 +8,14 @@ const TB1 = 'bot-wa-tb1';
 function fakeDb(input: {
   scopesByAccount?: Record<string, Array<{ id: string; name: string }>>;
   groups?: Array<{ runtimeBindingId: string; chatId: string; displayName: string; enrollmentStatus?: string; managementMode?: string;
-    snapshot?: { botIsMember: boolean; botIsAdmin: boolean; botIsSuperAdmin?: boolean; checkedAt: Date } }>;
+    participantsSyncedAt?: Date | null; snapshot?: { botIsMember: boolean; botIsAdmin: boolean; botIsSuperAdmin?: boolean; checkedAt: Date } }>;
+  roster?: Array<{ groupId: string; sourceKind: string }>;
   drift?: Record<string, string[]>;
 } = {}) {
   const settings = new Map<string, unknown>();
   for (const [binding, keys] of Object.entries(input.drift ?? {})) settings.set(`runtime.bindingConfigDrift.${binding}`, { keys, detectedAt: 'x' });
   const bindings = [MAG, GIZ, TB1].map((id) => ({ id, whatsAppAccountId: `acct-${id}`, displayName: id, desiredRunning: id !== TB1,
-    lastReadyAt: new Date('2026-11-30T19:00:00Z'), account: { displayName: id.toUpperCase(), phoneNumber: null } }));
+    lastReadyAt: new Date('2026-11-30T19:00:00Z'), account: { displayName: id.toUpperCase(), phoneNumber: null, identityId: `identity-${id}` } }));
   const botSetting = {
     findUnique: vi.fn(async ({ where }: { where: { key: string } }) => (settings.has(where.key) ? { key: where.key, valueJson: settings.get(where.key) } : null)),
     upsert: vi.fn(async ({ where, create, update }: { where: { key: string }; create: { valueJson: unknown }; update: { valueJson: unknown } }) => {
@@ -35,8 +36,10 @@ function fakeDb(input: {
         (input.groups ?? []).filter((group) => group.runtimeBindingId === where.runtimeBindingId
           && (!where.enrollmentStatus || (group.enrollmentStatus ?? 'ENROLLED') === where.enrollmentStatus)
           && (!where.enrollmentStatus || ['MANAGE', 'ASSIST'].includes(group.managementMode ?? 'MANAGE')))
-          .map((group) => ({ chatId: group.chatId, displayName: group.displayName, capabilitySnapshots: group.snapshot ? [group.snapshot] : [] })))
+          .map((group) => ({ id: `${group.runtimeBindingId}:${group.chatId}`, chatId: group.chatId, displayName: group.displayName,
+            participantsSyncedAt: group.participantsSyncedAt ?? null, capabilitySnapshots: group.snapshot ? [group.snapshot] : [] })))
     },
+    identityAccessRecord: { findMany: vi.fn(async () => (input.roster ?? []).map((record) => ({ ...record, lastSeenAt: new Date('2026-11-30T19:05:00Z') }))) },
     $transaction: vi.fn()
   };
   db.$transaction.mockImplementation(async (fn: (tx: unknown) => unknown) => fn(db));
@@ -86,20 +89,32 @@ describe('CrewRegistry', () => {
     expect(crew.workers).toMatchObject([{ bindingId: GIZ, duties: ['standby'] }]);
   });
 
-  it('reports a worker ready only when it is a member and admin of every managed group and has no drift', async () => {
+  it('reads readiness from the employer\'s roster first, the worker\'s snapshot second, and says when it does not know', async () => {
     const at = new Date('2026-11-30T19:10:00Z');
+    const synced = new Date('2026-11-30T19:05:00Z');
     const { db } = fakeDb({
       groups: [
-        { runtimeBindingId: MAG, chatId: 'a@g.us', displayName: 'Principal' },
-        { runtimeBindingId: MAG, chatId: 'b@g.us', displayName: 'Eventos' },
+        { runtimeBindingId: MAG, chatId: 'a@g.us', displayName: 'Principal', participantsSyncedAt: synced },
+        { runtimeBindingId: MAG, chatId: 'b@g.us', displayName: 'Eventos', participantsSyncedAt: synced },
         { runtimeBindingId: MAG, chatId: 'c@g.us', displayName: 'Observed', managementMode: 'OBSERVE' },
-        { runtimeBindingId: GIZ, chatId: 'a@g.us', displayName: 'Principal', snapshot: { botIsMember: true, botIsAdmin: true, checkedAt: at } },
-        { runtimeBindingId: GIZ, chatId: 'b@g.us', displayName: 'Eventos', snapshot: { botIsMember: true, botIsAdmin: false, checkedAt: at } }
+        { runtimeBindingId: MAG, chatId: 'd@g.us', displayName: 'Never synced' },
+        { runtimeBindingId: MAG, chatId: 'e@g.us', displayName: 'Synced, worker absent', participantsSyncedAt: synced },
+        { runtimeBindingId: MAG, chatId: 'f@g.us', displayName: 'Worker snapshot only' },
+        { runtimeBindingId: GIZ, chatId: 'f@g.us', displayName: 'Worker snapshot only', snapshot: { botIsMember: true, botIsAdmin: true, checkedAt: at } }
+      ],
+      roster: [
+        { groupId: `${MAG}:a@g.us`, sourceKind: 'MANAGED_GROUP_ADMIN' },
+        { groupId: `${MAG}:b@g.us`, sourceKind: 'MANAGED_GROUP_MEMBER' }
       ],
       drift: { [GIZ]: ['TOPOMARE_MFA_WHATSAPP_ENABLED'] }
     });
     const readiness = await new CrewRegistry(db as never, { record: vi.fn(async () => undefined) }).readiness(MAG, GIZ);
-    expect(readiness.groups).toMatchObject({ total: 2, member: 2, admin: 1, gaps: [{ chatId: 'b@g.us', member: true, admin: false }] });
+    expect(readiness.groups).toMatchObject({ total: 5, member: 3, admin: 2, unknown: 1 });
+    expect(readiness.groups.gaps.map((gap) => [gap.chatId, gap.state, gap.member, gap.admin])).toEqual([
+      ['b@g.us', 'known', true, false],
+      ['d@g.us', 'unknown', false, false],
+      ['e@g.us', 'known', false, false]
+    ]);
     expect(readiness.configDrift).toEqual(['TOPOMARE_MFA_WHATSAPP_ENABLED']);
     expect(readiness.ready).toBe(false);
     expect(readiness.running).toBe(true);

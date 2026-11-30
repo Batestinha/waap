@@ -13,7 +13,8 @@ type Binding = { id: string; displayName: string | null; desiredRunning?: boolea
   account?: { displayName: string | null; phoneNumber: string | null } | null };
 type Readiness = {
   running: boolean; lastReadyAt: string | null; ready: boolean; configDrift: string[];
-  groups: { total: number; member: number; admin: number; gaps: Array<{ chatId: string; displayName: string; member: boolean; admin: boolean; checkedAt: string | null }> };
+  groups: { total: number; member: number; admin: number; unknown: number;
+    gaps: Array<{ chatId: string; displayName: string; state: 'known' | 'unknown'; member: boolean; admin: boolean; checkedAt: string | null }> };
 };
 type Worker = { bindingId: string; duties: string[]; addedAt: string; binding: Binding | null; readiness: Readiness };
 type Crew = { id: string; employerBindingId: string; employer: Binding | null; workers: Worker[]; createdAt: string };
@@ -71,7 +72,7 @@ export function CrewsPage(props: RoutedPageProps): ReactElement {
             worker with Move a community, then make the worker the employer here.
           </Typography.Paragraph>
           <Space wrap>
-            <Select style={{ minWidth: 300 }} placeholder="Employer bot" options={available} {...(employer ? { value: employer } : {})} onChange={setEmployer} />
+            <Select style={{ width: '100%', maxWidth: 320 }} placeholder="Employer bot" options={available} {...(employer ? { value: employer } : {})} onChange={setEmployer} />
             <Button type="primary" icon={<Plus size={16} />} disabled={!employer} loading={busy === 'crew.create'}
               onClick={() => void step('crew.create', { employerBindingId: employer }).then(() => setEmployer(undefined))}>Create crew</Button>
           </Space>
@@ -93,39 +94,47 @@ export function CrewsPage(props: RoutedPageProps): ReactElement {
             renderItem={worker => {
               const readiness = worker.readiness;
               return (
-                <List.Item actions={[
-                  <Button key="swap" icon={<ArrowRightLeft size={16} />} disabled={!why} loading={busy === 'crew.employer.swap'}
-                    onClick={() => void step('crew.employer.swap', { crewId: crew.id, workerBindingId: worker.bindingId, reason: why },
-                      { title: `Make ${label(worker.binding, worker.bindingId)} the employer?`,
-                        content: 'Only after its communities moved to it (Move a community). The current employer becomes a standby worker.' })}>Make employer</Button>,
-                  <Button key="remove" danger icon={<Trash2 size={16} />} disabled={!why} loading={busy === 'crew.worker.remove'}
-                    onClick={() => void step('crew.worker.remove', { crewId: crew.id, workerBindingId: worker.bindingId, reason: why },
-                      { title: `Remove ${label(worker.binding, worker.bindingId)} from the crew?`, content: 'Its own communities and settings are unchanged.' })}>Remove</Button>
-                ]}>
-                  <List.Item.Meta
-                    title={<Space wrap>{label(worker.binding, worker.bindingId)}
+                <List.Item>
+                  <Space direction="vertical" className="full-width">
+                    <Space wrap>
+                      <Typography.Text strong>{label(worker.binding, worker.bindingId)}</Typography.Text>
                       {readiness.ready ? <Tag color="green">Ready to take over</Tag> : <Tag color="orange">Not ready</Tag>}
-                      {readiness.running ? <Tag>Running</Tag> : <Tag>Stopped</Tag>}</Space>}
-                    description={
-                      <Space direction="vertical" className="full-width">
-                        <Checkbox.Group value={worker.duties}
-                          options={(overview?.duties ?? []).map(duty => ({ value: duty, label: DUTY_LABELS[duty] ?? duty }))}
-                          onChange={duties => void step('crew.worker.duties', { crewId: crew.id, workerBindingId: worker.bindingId, duties: duties as string[] })} />
-                        <Typography.Text>
-                          Groups the employer manages: {readiness.groups.total} · member of {readiness.groups.member} · admin of {readiness.groups.admin}
-                          {readiness.lastReadyAt ? ` · last ready ${new Date(readiness.lastReadyAt).toLocaleString()}` : ''}
-                        </Typography.Text>
-                        {readiness.configDrift.length
-                          ? <Alert type="warning" showIcon message={`Stored settings disagree with its environment: ${readiness.configDrift.join(', ')}`} /> : null}
-                        {readiness.groups.gaps.length ? (
-                          <List size="small" header="Missing membership or admin" dataSource={readiness.groups.gaps} renderItem={gap => (
-                            <List.Item>
-                              <Space wrap>{gap.displayName}
-                                {gap.member ? null : <Tag color="red">Not a member</Tag>}
-                                {gap.admin ? null : <Tag color="orange">Not admin</Tag>}
-                                <Typography.Text type="secondary">{gap.checkedAt ? `checked ${new Date(gap.checkedAt).toLocaleString()}` : 'never checked'}</Typography.Text>
-                              </Space>
-                            </List.Item>
+                      {readiness.running ? <Tag>Running</Tag> : <Tag>Stopped</Tag>}
+                    </Space>
+                    <Checkbox.Group value={worker.duties}
+                      options={(overview?.duties ?? []).map(duty => ({ value: duty, label: DUTY_LABELS[duty] ?? duty }))}
+                      onChange={duties => void step('crew.worker.duties', { crewId: crew.id, workerBindingId: worker.bindingId, duties: duties as string[] })} />
+                    <Typography.Text>
+                      Groups the employer manages: {readiness.groups.total} · member of {readiness.groups.member} · admin of {readiness.groups.admin}
+                      {readiness.groups.unknown ? ` · not checked yet ${readiness.groups.unknown}` : ''}
+                      {readiness.lastReadyAt ? ` · last ready ${new Date(readiness.lastReadyAt).toLocaleString()}` : ''}
+                    </Typography.Text>
+                    {readiness.configDrift.length
+                      ? <Alert type="warning" showIcon message={`Stored settings disagree with its environment: ${readiness.configDrift.join(', ')}`} />
+                      : <Typography.Text type="secondary">Stored settings match its environment.</Typography.Text>}
+                    {readiness.groups.gaps.length ? (
+                      <List size="small" header="Missing membership or admin" dataSource={readiness.groups.gaps} renderItem={gap => (
+                        <List.Item>
+                          <Space wrap>{gap.displayName}
+                            {gap.state === 'unknown' ? <Tag>Not checked yet</Tag> : null}
+                            {gap.state === 'known' && !gap.member ? <Tag color="red">Not a member</Tag> : null}
+                            {gap.state === 'known' && gap.member && !gap.admin ? <Tag color="orange">Not admin</Tag> : null}
+                            {gap.checkedAt ? <Typography.Text type="secondary">checked {new Date(gap.checkedAt).toLocaleString()}</Typography.Text> : null}
+                          </Space>
+                        </List.Item>
+                      )} />
+                    ) : null}
+                    <Space wrap>
+                      <Button icon={<ArrowRightLeft size={16} />} disabled={!why} loading={busy === 'crew.employer.swap'}
+                        onClick={() => void step('crew.employer.swap', { crewId: crew.id, workerBindingId: worker.bindingId, reason: why },
+                          { title: `Make ${label(worker.binding, worker.bindingId)} the employer?`,
+                            content: 'Only after its communities moved to it (Move a community). The current employer becomes a standby worker.' })}>Make employer</Button>
+                      <Button danger icon={<Trash2 size={16} />} disabled={!why} loading={busy === 'crew.worker.remove'}
+                        onClick={() => void step('crew.worker.remove', { crewId: crew.id, workerBindingId: worker.bindingId, reason: why },
+                          { title: `Remove ${label(worker.binding, worker.bindingId)} from the crew?`, content: 'Its own communities and settings are unchanged.' })}>Remove</Button>
+                    </Space>
+                  </Space>
+                </List.Item>
                           )} />
                         ) : null}
                       </Space>
@@ -134,7 +143,7 @@ export function CrewsPage(props: RoutedPageProps): ReactElement {
               );
             }} />
           <Space wrap style={{ marginTop: 12 }}>
-            <Select style={{ minWidth: 300 }} placeholder="Add a worker bot" options={available} {...(adding[crew.id] ? { value: adding[crew.id] } : {})}
+            <Select style={{ width: '100%', maxWidth: 320 }} placeholder="Add a worker bot" options={available} {...(adding[crew.id] ? { value: adding[crew.id] } : {})}
               onChange={value => setAdding(current => ({ ...current, [crew.id]: value }))} />
             <Button icon={<Plus size={16} />} disabled={!adding[crew.id]} loading={busy === 'crew.worker.add'}
               onClick={() => void step('crew.worker.add', { crewId: crew.id, workerBindingId: adding[crew.id], duties: ['standby'] })

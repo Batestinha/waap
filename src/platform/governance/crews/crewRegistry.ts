@@ -36,7 +36,7 @@ export interface CrewDocument {
   crews: Crew[];
 }
 
-type Db = Pick<PrismaClient, 'botSetting' | 'runtimeBinding' | 'groupRegistry' | 'scope' | '$transaction'>;
+type Db = Pick<PrismaClient, 'botSetting' | 'runtimeBinding' | 'groupRegistry' | 'identityAccessRecord' | 'scope' | '$transaction'>;
 type Audit = { record(input: { action: string; targetJson?: unknown; metadataJson?: unknown }): Promise<unknown> };
 
 export class CrewError extends Error {
@@ -182,10 +182,11 @@ export class CrewRegistry {
    */
   async readiness(employerBindingId: string, workerBindingId: string) {
     const [worker, employerGroups, workerGroups, drift] = await Promise.all([
-      this.db.runtimeBinding.findUnique({ where: { id: workerBindingId }, select: { desiredRunning: true, lastReadyAt: true } }),
+      this.db.runtimeBinding.findUnique({ where: { id: workerBindingId },
+        select: { desiredRunning: true, lastReadyAt: true, account: { select: { identityId: true } } } }),
       this.db.groupRegistry.findMany({
         where: { runtimeBindingId: employerBindingId, enrollmentStatus: 'ENROLLED', managementMode: { in: ['MANAGE', 'ASSIST'] } },
-        select: { chatId: true, displayName: true }
+        select: { id: true, chatId: true, displayName: true, participantsSyncedAt: true }
       }),
       this.db.groupRegistry.findMany({
         where: { runtimeBindingId: workerBindingId },
@@ -194,29 +195,43 @@ export class CrewRegistry {
       }),
       this.db.botSetting.findUnique({ where: { key: `runtime.bindingConfigDrift.${workerBindingId}` } })
     ]);
+    // The employer's own participant sync says who is in each of its groups and who is admin: the
+    // worker's identity there is the first source; the worker's own capability snapshot is the second.
+    const identityId = worker?.account?.identityId;
+    const roster = identityId && employerGroups.length ? await this.db.identityAccessRecord.findMany({
+      where: { runtimeBindingId: employerBindingId, identityId, active: true, groupId: { in: employerGroups.map((group) => group.id) },
+        sourceKind: { in: ['MANAGED_GROUP_ADMIN', 'MANAGED_GROUP_MEMBER'] } },
+      select: { groupId: true, sourceKind: true, lastSeenAt: true }
+    }) : [];
+    const rosterByGroup = new Map<string, { admin: boolean; at: Date | null }>();
+    for (const record of roster) {
+      const previous = rosterByGroup.get(record.groupId!);
+      rosterByGroup.set(record.groupId!, { admin: Boolean(previous?.admin) || record.sourceKind === 'MANAGED_GROUP_ADMIN', at: record.lastSeenAt ?? previous?.at ?? null });
+    }
     const snapshots = new Map(workerGroups.map((group) => [group.chatId, group.capabilitySnapshots[0]]));
     const groups = employerGroups.map((group) => {
+      const seen = rosterByGroup.get(group.id);
       const snapshot = snapshots.get(group.chatId);
-      return {
-        chatId: group.chatId,
-        displayName: group.displayName,
-        member: snapshot?.botIsMember ?? false,
-        admin: Boolean(snapshot?.botIsAdmin || snapshot?.botIsSuperAdmin),
-        checkedAt: snapshot?.checkedAt?.toISOString() ?? null
-      };
+      const state: 'known' | 'unknown' = seen || group.participantsSyncedAt || snapshot ? 'known' : 'unknown';
+      const member = Boolean(seen) || Boolean(snapshot?.botIsMember);
+      const admin = Boolean(seen?.admin) || Boolean(snapshot?.botIsAdmin || snapshot?.botIsSuperAdmin);
+      const checkedAt = group.participantsSyncedAt ?? snapshot?.checkedAt ?? null;
+      return { chatId: group.chatId, displayName: group.displayName, state, member, admin, checkedAt: checkedAt?.toISOString() ?? null };
     });
     const driftKeys = driftKeysOf(drift?.valueJson);
+    const known = groups.filter((group) => group.state === 'known');
     return {
       running: worker?.desiredRunning ?? false,
       lastReadyAt: worker?.lastReadyAt?.toISOString() ?? null,
       groups: {
         total: groups.length,
-        member: groups.filter((group) => group.member).length,
-        admin: groups.filter((group) => group.admin).length,
-        gaps: groups.filter((group) => !group.member || !group.admin)
+        member: known.filter((group) => group.member).length,
+        admin: known.filter((group) => group.admin).length,
+        unknown: groups.length - known.length,
+        gaps: groups.filter((group) => group.state === 'unknown' || !group.member || !group.admin)
       },
       configDrift: driftKeys,
-      ready: groups.every((group) => group.member && group.admin) && driftKeys.length === 0
+      ready: groups.every((group) => group.state === 'known' && group.member && group.admin) && driftKeys.length === 0
     };
   }
 
