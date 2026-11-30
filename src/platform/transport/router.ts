@@ -50,6 +50,7 @@ import {
   OUTBOUND_DOCUMENT_MAX_BYTES
 } from './transportFileLoader';
 import type { GroupControlGovernorRuntime } from './groupControlGovernor';
+import { privateSendTargetChatId, type PrivateMessageSafety } from './privateMessageSafety';
 
 export const TRANSPORT_PROVIDER_STATUS_TIMEOUT_MS = 2_000;
 
@@ -116,6 +117,8 @@ export interface TransportProviderBinding {
 
 export interface TransportRouterOptions {
   groupControlGovernor: GroupControlGovernorRuntime;
+  /** Account-wide limits on private messages, applied to every sender before any provider is called. */
+  privateMessageSafety?: PrivateMessageSafety | undefined;
   closeNativeGroupMutationPacer?: (() => void) | undefined;
   mode?: TransportRuntimeMode | undefined;
   primaryProviderId?: TransportProviderId | undefined;
@@ -260,6 +263,7 @@ class TransportRouterCore {
   private readonly methodProviderPreferences: Map<TransportMethodName, Map<TransportProviderId, number>>;
   private readonly identityAddresses: TransportRouterOptions['identityAddresses'];
   private readonly groupControlGovernor: GroupControlGovernorRuntime;
+  private readonly privateMessageSafety: PrivateMessageSafety | undefined;
   private readonly closeNativeGroupMutationPacer: (() => void) | undefined;
   private startedProviders: TransportProviderBinding[] = [];
   private readonly startingProviders = new Map<TransportProviderBinding, Promise<void>>();
@@ -285,6 +289,7 @@ class TransportRouterCore {
     this.methodProviderPreferences = normalizeMethodProviderPreferences(options.methodPolicy);
     this.identityAddresses = options.identityAddresses;
     this.groupControlGovernor = options.groupControlGovernor;
+    this.privateMessageSafety = options.privateMessageSafety;
     this.closeNativeGroupMutationPacer = options.closeNativeGroupMutationPacer;
   }
 
@@ -338,7 +343,8 @@ class TransportRouterCore {
     // in-flight transport operation.
     const results = await Promise.allSettled([
       this.groupControlGovernor.close(),
-      this.stopProvidersForShutdown()
+      this.stopProvidersForShutdown(),
+      ...(this.privateMessageSafety ? [this.privateMessageSafety.close()] : [])
     ]);
     this.startedProviders = [];
     this.providerStartErrors.clear();
@@ -495,11 +501,19 @@ class TransportRouterCore {
     if (methodName === 'stop') {
       return this.stop();
     }
-    return this.groupControlGovernor.run(
-      methodName,
-      () => this.invokeRouted(methodName, args),
-      groupControlGovernorRunOptions(methodName, args)
-    );
+    // Every private message passes the account's private message safety first, whoever sends it.
+    const privateChatId = this.privateMessageSafety ? privateSendTargetChatId(methodName, args) : undefined;
+    if (privateChatId) await this.privateMessageSafety!.admit(privateChatId);
+    try {
+      return await this.groupControlGovernor.run(
+        methodName,
+        () => this.invokeRouted(methodName, args),
+        groupControlGovernorRunOptions(methodName, args)
+      );
+    } catch (error) {
+      if (privateChatId) await this.privateMessageSafety!.noteSendFailure(error);
+      throw error;
+    }
   }
 
   private async invokeRouted(methodName: TransportMethodName, args: readonly unknown[]): Promise<unknown> {

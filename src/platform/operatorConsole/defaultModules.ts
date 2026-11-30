@@ -488,7 +488,7 @@ function whatsAppAccountsProvidersModule(): OperatorConsoleModule {
           id: 'group-control-traffic',
           title: 'Traffic policy',
           navLabel: 'Traffic policy',
-          description: 'Configure read receipts, account-wide pacing, and adaptive cooldowns for WhatsApp traffic.',
+          description: 'Configure read receipts, account-wide pacing, adaptive cooldowns and private message limits for WhatsApp traffic.',
           path: '/platform/whatsapp-accounts-providers/group-control-traffic',
           apiPath: '/api/v1/operator-console/controls',
           renderer: 'controls',

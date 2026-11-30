@@ -1,7 +1,7 @@
 import { workspaceCapabilityOptionsKey, workspaceCapabilityOptionsSchema } from '../../../../packages/plugin-sdk/src/controls';
 import { pluginConfigurationPermissionActions } from '../../../../packages/plugin-sdk/src/configuration';
 import { ScopeClockService, bindScopeClockDefaults, preserveStoredScopeClockDefaults } from '../../governance/scopes/scopeClock';
-import { trafficPresetPolicy } from '../trafficPolicy';
+import { trafficPresetPolicy, trafficPresetPrivatePolicy } from '../trafficPolicy';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { ConfigRestartRequirement, PluginInstallationStatus, Prisma, type PrismaClient } from '@prisma/client';
@@ -11,7 +11,7 @@ import type { OperatorConsoleCommandSummary, OperatorConsoleConfig } from '../ty
 import { composeEnvFileArgs, dockerComposeCommand } from '../processUtils';
 import { prisma } from '../../db/prisma';
 import { type AppConfig, loadConfig } from '../../config/runtimeConfig';
-import { GROUP_CONTROL_GOVERNOR_SETTING_KEY, validateRuntimeSettingValue } from '../../config/configModel';
+import { GROUP_CONTROL_GOVERNOR_SETTING_KEY, PRIVATE_MESSAGE_SAFETY_SETTING_KEY, validateRuntimeSettingValue } from '../../config/configModel';
 import { BotSettingsService } from '../../settings';
 import { I18nService } from '../../i18n/i18nService';
 import { CORE_EN_MESSAGES, CORE_PT_PT_SECURITY_MESSAGES } from '../../i18n/defaultCatalog';
@@ -274,9 +274,12 @@ export class ControlCatalogService {
   async applyTrafficPreset(body: unknown): Promise<{ controls: ControlValueResponse[] }> {
     const input = z.object({ runtimeBindingId: z.string().min(1), presetId: z.string().min(1) }).strict().parse(body);
     const policy = trafficPresetPolicy(input.presetId);
+    const privatePolicy = trafficPresetPrivatePolicy(input.presetId);
     const runtime = await this.runtimeControlContext(input);
     await this.writeRuntimeSetting(runtime, GROUP_CONTROL_GOVERNOR_SETTING_KEY, () => ({ ...policy }));
-    const descriptors = this.staticControls.filter((control) => control.storage.kind === 'runtime-setting' && control.storage.key === GROUP_CONTROL_GOVERNOR_SETTING_KEY);
+    await this.writeRuntimeSetting(runtime, PRIVATE_MESSAGE_SAFETY_SETTING_KEY, () => ({ ...privatePolicy }));
+    const descriptors = this.staticControls.filter((control) => control.storage.kind === 'runtime-setting'
+      && (control.storage.key === GROUP_CONTROL_GOVERNOR_SETTING_KEY || control.storage.key === PRIVATE_MESSAGE_SAFETY_SETTING_KEY));
     return { controls: await Promise.all(descriptors.map((descriptor) => this.readDescriptor(descriptor, input))) };
   }
 

@@ -16,6 +16,7 @@ import {
 } from '../src/platform/outbox/outboxService';
 import type { TransportAdapter } from '../src/platform/transport/transportTypes';
 import { bindMessageSlotDelivery } from '../src/platform/delivery/deliverMessageSlot';
+import { PrivateMessageHeldError } from '../src/platform/transport/privateMessageSafety';
 
 const SELECTED_AT = new Date('2026-09-01T10:00:00.000Z');
 const SENT_AT = new Date('2026-09-01T10:00:00.125Z');
@@ -536,6 +537,32 @@ describe('OutboxService enqueue and payload behavior', () => {
       startsAt: new Date('2026-09-02T18:00:00.000Z'),
       timezone: 'Europe/Lisbon'
     });
+  });
+});
+
+
+describe('OutboxService private message safety holds', () => {
+  it('gives back the attempt, waits until the hold ends and keeps the chat order', async () => {
+    const retryAt = new Date('2026-09-01T10:20:00.000Z');
+    const row = outboxRow({ chatId: 'person@lid', attempts: 1, status: OutboxStatus.RETRYING });
+    const db = sendDb(row);
+    const audit = { record: vi.fn(async () => undefined) };
+    const transport = transportMock();
+    vi.mocked(transport.sendText).mockRejectedValueOnce(
+      new PrivateMessageHeldError({ retryAt, reason: 'first-contact-spacing', audience: 'first-contact' }));
+
+    await expect(outboxService(db, { audit }).sendNext(transport)).resolves.toMatchObject({
+      kind: 'retry-scheduled', outboxId: row.id, attempts: 1, nextAttemptAt: retryAt
+    });
+    expect(db.outboxMessage.update).toHaveBeenCalledWith({ where: { id: row.id }, data: expect.objectContaining({
+      status: OutboxStatus.RETRYING, attempts: 1, nextAttemptAt: retryAt,
+      lastError: expect.stringContaining('Private message held')
+    }) });
+    expect(db.outboxMessage.updateMany).toHaveBeenLastCalledWith({
+      where: expect.objectContaining({ chatId: 'person@lid', id: { not: row.id }, createdAt: { gte: row.createdAt } }),
+      data: { status: OutboxStatus.RETRYING, nextAttemptAt: retryAt }
+    });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'outbox.private_message_held' }));
   });
 });
 
