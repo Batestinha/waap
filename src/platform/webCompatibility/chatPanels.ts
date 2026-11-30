@@ -127,6 +127,9 @@ async function stickers(page: Page): Promise<void> {
   await waitForDismissal(page, panel);
 }
 
+/** The preview decodes a 32×24 PNG; under host load the remote viewer can need longer than the page's 15 s default. */
+const ATTACHMENT_DECODE_TIMEOUT_MS = 30_000;
+
 async function attachmentPreview(page: Page, locale: FixtureLocale, stage: (name: string) => void): Promise<void> {
   // A remote Chromium file chooser resolves paths in its own container.
   const files = runtimeBrowsers.get(page.browser())?.files ?? tmpdir();
@@ -144,10 +147,24 @@ async function attachmentPreview(page: Page, locale: FixtureLocale, stage: (name
     const editor = '[data-testid="drawer-middle"]:has([data-testid="media-editor-canvas"])';
     const canvas = editor + ' [data-testid="media-editor-canvas"]';
     stage('attachment image decoding');
-    await page.waitForFunction(selector => {
-      const img = document.querySelector(selector + ' img') as HTMLImageElement | null;
-      return img?.complete && img.naturalWidth > 0;
-    }, {}, canvas);
+    try {
+      await page.waitForFunction(selector => {
+        const img = document.querySelector(selector + ' img') as HTMLImageElement | null;
+        return img?.complete && img.naturalWidth > 0;
+      }, { timeout: ATTACHMENT_DECODE_TIMEOUT_MS }, canvas);
+    } catch (error) {
+      // The report keeps only the stage, so name what the editor held when the preview did not decode.
+      stage('attachment image decoding · ' + await page.evaluate((editorSelector, canvasSelector) => {
+        const img = document.querySelector(canvasSelector + ' img') as HTMLImageElement | null;
+        return [
+          'editor ' + (document.querySelector(editorSelector) ? 'open' : 'missing'),
+          'canvas ' + (document.querySelector(canvasSelector) ? 'present' : 'missing'),
+          'img ' + (img ? (img.complete ? 'complete' : 'loading') + ' ' + img.naturalWidth + 'x' + img.naturalHeight : 'none'),
+          'canvas elements ' + document.querySelectorAll(canvasSelector + ' canvas').length
+        ].join(', ');
+      }, editor, canvas).catch(() => 'editor state unreadable'));
+      throw error;
+    }
     await atCompactSizes(page, async () => {
       stage('attachment preview controls');
       await fits(page, editor);
