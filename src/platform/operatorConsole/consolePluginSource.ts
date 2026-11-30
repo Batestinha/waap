@@ -43,26 +43,30 @@ export async function loadConsolePluginSource(
   const loader = new PluginRuntimeLoader({ db, policy });
   for (const installation of installations) {
     try {
-      const key = artifactKey(installation, policy);
-      // Mutable (development) directories keep the runtime's content, identity and policy checks on every read.
-      if (!key) {
-        const record = await loader.loadInstallation(installation);
-        if (record) return record;
-        continue;
-      }
-      let pending = verifiedArtifacts.get(key);
-      if (!pending) {
-        pending = loader.loadInstallation(installation);
-        verifiedArtifacts.set(key, pending);
-        pending.then(record => { if (!record) verifiedArtifacts.delete(key); }, () => verifiedArtifacts.delete(key));
-      }
-      const record = await pending;
+      const record = await loadVerifiedInstallation(installation, loader, policy);
       if (record) return record;
     } catch {
       // Match runtime selection: rejected installations cannot supply console code or config schemas.
     }
   }
   return undefined;
+}
+
+/**
+ * One installation through the verified-load cache; also the console's loadPlugins hook (command inventory).
+ * Mutable (development) directories keep the runtime's content, identity and policy checks on every read.
+ */
+export function loadVerifiedInstallation(installation: PluginInstallation, loader: PluginRuntimeLoader,
+  policy: unknown): Promise<LoadedPluginRecord | undefined> {
+  const key = artifactKey(installation, policy);
+  if (!key) return loader.loadInstallation(installation);
+  let pending = verifiedArtifacts.get(key);
+  if (!pending) {
+    pending = loader.loadInstallation(installation);
+    verifiedArtifacts.set(key, pending);
+    pending.then(record => { if (!record) verifiedArtifacts.delete(key); }, () => verifiedArtifacts.delete(key));
+  }
+  return pending;
 }
 
 /** Verify and load every installed plugin once, in the background, so the first settings page after a restart is fast. */

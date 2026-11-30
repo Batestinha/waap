@@ -44,8 +44,13 @@ async function main(): Promise<void> {
   // Verify and load every installed plugin once in the background, so the first settings page after a release
   // reads them warm instead of hashing each plugin's artifact on the operator's request.
   setTimeout(() => {
-    void warmConsolePluginSources(prisma, loadConfig()).then((count) => accountRuntimes.appendLauncherLog(
-      `[operator-console] Verified ${count} installed plugin package${count === 1 ? '' : 's'} for the console.`)).catch(() => undefined);
+    void warmConsolePluginSources(prisma, loadConfig()).then(async (count) => {
+      accountRuntimes.appendLauncherLog(`[operator-console] Verified ${count} installed plugin package${count === 1 ? '' : 's'} for the console.`);
+      // Settings pages with command-family pickers read the command inventory; build it once per bot up front.
+      for (const binding of await prisma.runtimeBinding.findMany({ select: { id: true } })) {
+        await operations.commandInventory({ runtimeBindingId: binding.id }).catch(() => undefined);
+      }
+    }).catch(() => undefined);
   }, 5_000).unref();
   accountRuntimes.appendLauncherLog(`Operator console: ${config.publicOrigin}`);
   if (restoredRuntimeEnvFiles) {

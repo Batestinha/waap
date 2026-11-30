@@ -27,6 +27,11 @@ export interface PluginRuntimeLoaderOptions {
   db?: PrismaClient | undefined;
   bundledPlugins?: PluginRuntimeSource[] | undefined;
   policy: PluginLoadPolicy;
+  /**
+   * Console readers only: how one installation is loaded inside loadPlugins (for example reusing a verified load
+   * of an immutable artifact). Account runtimes leave it unset and verify every installation as they load it.
+   */
+  loadInstallationWith?: ((installation: PluginInstallation, loader: PluginRuntimeLoader) => Promise<LoadedPluginRecord | undefined>) | undefined;
 }
 
 export interface PluginRuntimeSource {
@@ -90,7 +95,9 @@ export class PluginRuntimeLoader {
         continue;
       }
       try {
-        const record = await this.loadInstallation(installation);
+        const record = this.options.loadInstallationWith
+          ? await this.options.loadInstallationWith(installation, this)
+          : await this.loadInstallation(installation);
         if (!record) {
           skipped.push({ pluginId: installation.pluginId, reason: 'not loadable by trust or compatibility policy' });
           continue;
