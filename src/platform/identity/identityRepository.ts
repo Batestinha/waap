@@ -1,3 +1,4 @@
+import { isMaskedPhoneLabel } from './maskedPhoneLabel';
 import { Prisma, type PrismaClient, type WaIdentity } from '@prisma/client';
 import { prisma } from '../db/prisma';
 
@@ -74,7 +75,10 @@ export class IdentityRepository {
     });
   }
 
-  async ensureIdentity(wid: string, displayName?: string, aliases: IdentityAddressInput[] = []): Promise<WaIdentity> {
+  async ensureIdentity(wid: string, observedDisplayName?: string, aliases: IdentityAddressInput[] = []): Promise<WaIdentity> {
+    // A masked phone label is WhatsApp hiding the number from this bot, not a name: never store it,
+    // and never let it replace a real name.
+    const displayName = observedDisplayName && !isMaskedPhoneLabel(observedDisplayName) ? observedDisplayName : undefined;
     const allAliases = uniqueAddresses([{ wid, source: 'primary' }, ...aliases]);
     if (!wid || allAliases.length === 0) {
       throw new Error('An authoritative identity requires a non-empty address.');

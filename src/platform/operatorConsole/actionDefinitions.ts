@@ -14,6 +14,159 @@ function action(input: ActionInput): OperatorConsoleActionDescriptor {
 
 export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   action({
+    id: 'scope.transfer.overview',
+    title: 'Plan moving a community',
+    description: "Read a community's current bot, the bots it can move to, the plan for a chosen bot, queued jobs and past moves with their steps.",
+    domain: 'scopes',
+    commands: [],
+    mutation: 'none',
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        scopeId: { type: 'string', min: 1, required: true },
+        toBindingId: { type: 'string' }
+      }
+    }
+  }),
+  action({
+    id: 'scope.transfer.apply',
+    title: 'Move community to another bot',
+    description: 'Move the community to another bot account, keeping its ID, settings and links. Refused unless the reviewed plan is unchanged and has no blockers.',
+    domain: 'scopes',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        scopeId: { type: 'string', min: 1, required: true },
+        toBindingId: { type: 'string', min: 1, required: true },
+        fingerprint: { type: 'string', min: 1, required: true },
+        reason: { type: 'string', min: 1, required: true },
+        confirm: { type: 'boolean', required: true }
+      }
+    },
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'scope.transfer.jobs.move',
+    title: 'Move queued jobs',
+    description: "Move the community's queued plugin jobs from the old bot to the new one, keeping their timing; chosen job types are dropped instead.",
+    domain: 'scopes',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        transferId: { type: 'string', min: 1, required: true },
+        drop: { type: 'array', items: { type: 'string' } },
+        confirm: { type: 'boolean', required: true }
+      }
+    },
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'scope.transfer.data.plan',
+    title: 'Check plugin data adoption',
+    description: "Read whether the new bot can adopt the old bot's plugin data: versions, operator migrations and what each holds.",
+    domain: 'scopes',
+    commands: [],
+    mutation: 'none',
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        transferId: { type: 'string', min: 1, required: true }
+      }
+    }
+  }),
+  action({
+    id: 'scope.transfer.data.adopt',
+    title: 'Adopt plugin data',
+    description: "The new bot adopts the old bot's plugin databases whole (replacing a retired bot); its own files are kept as a backup. Both bots must be stopped.",
+    domain: 'scopes',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        transferId: { type: 'string', min: 1, required: true },
+        confirm: { type: 'boolean', required: true }
+      }
+    },
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'scope.transfer.copy.activity',
+    title: 'Inspect an interim copy',
+    description: 'Read what a temporary copy of the community was used for since a time.',
+    domain: 'scopes',
+    commands: [],
+    mutation: 'none',
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        copyScopeId: { type: 'string', min: 1, required: true },
+        since: { type: 'string', min: 1, required: true }
+      }
+    }
+  }),
+  action({
+    id: 'scope.transfer.copy.remove',
+    title: 'Fold an interim copy',
+    description: 'Remove a temporary copy of the community after the real one moved to the same bot.',
+    domain: 'scopes',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        transferId: { type: 'string', min: 1, required: true },
+        copyScopeId: { type: 'string', min: 1, required: true },
+        reason: { type: 'string', min: 1, required: true },
+        confirm: { type: 'boolean', required: true }
+      }
+    },
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'scope.transfer.rollback',
+    title: 'Undo a community move',
+    description: 'Move the community back to its previous bot from the move receipt.',
+    domain: 'scopes',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        transferId: { type: 'string', min: 1, required: true },
+        reason: { type: 'string', min: 1, required: true },
+        confirm: { type: 'boolean', required: true }
+      }
+    },
+    confirmation: { required: true }
+  }),
+
+  action({
     id: 'group.list',
     title: 'List groups',
     description: 'Read managed group inventory.',

@@ -890,6 +890,7 @@ export type OperatorConsolePageRenderer =
   | 'containerRuntime'
   | 'groups'
   | 'scopes'
+  | 'scopeTransfer'
   | 'pluginCatalog'
   | 'contacts'
   | 'conversations'

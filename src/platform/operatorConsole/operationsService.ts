@@ -139,6 +139,7 @@ import { ASSISTANT_SCOPE_LOCALITIES } from '../nlAssistant/aiRouting';
 import { logger } from '../logging/logger';
 import { PluginStoreService } from './pluginStoreService';
 import { OPERATOR_CONSOLE_ACTIONS, operatorConsoleActionsByCommand } from './actionDefinitions';
+import { ScopeTransferConsole } from './scopeTransferConsole';
 import { validatePluginManifest } from '../pluginRuntime/manifest';
 import type { TransportAdapter } from '../transport/transportTypes';
 import { OperatorConsoleProviderMethodService } from './providerMethodService';
@@ -340,6 +341,13 @@ const actionSchemas = {
   groupScopeLink: z.object({ scopeId: z.string().min(1), chatId: groupChatIdSchema }),
   groupMode: z.object({ chatId: groupChatIdSchema, mode: z.nativeEnum(ManagementMode) }),
   groupChat: z.object({ chatId: groupChatIdSchema }),
+  scopeTransferOverview: z.object({ scopeId: z.string().trim().min(1), toBindingId: z.string().trim().min(1).optional() }),
+  scopeTransferApply: z.object({ scopeId: z.string().trim().min(1), toBindingId: z.string().trim().min(1), fingerprint: z.string().trim().min(1), reason: z.string().trim().min(1) }),
+  scopeTransferJobs: z.object({ transferId: z.string().trim().min(1), drop: z.array(z.string().trim().min(1)).max(50).default([]) }),
+  scopeTransferId: z.object({ transferId: z.string().trim().min(1) }),
+  scopeTransferCopyActivity: z.object({ copyScopeId: z.string().trim().min(1), since: z.string().datetime() }),
+  scopeTransferCopyRemove: z.object({ transferId: z.string().trim().min(1), copyScopeId: z.string().trim().min(1), reason: z.string().trim().min(1) }),
+  scopeTransferRollback: z.object({ transferId: z.string().trim().min(1), reason: z.string().trim().min(1) }),
   subownerTargets: z.object({
     targetWids: z.array(z.string().trim().min(1)).min(1)
   }).transform((input) => ({
@@ -1917,8 +1925,36 @@ export class OperatorConsoleOperationsService {
     };
   }
 
+  private scopeTransferConsoleInstance: ScopeTransferConsole | undefined;
+
+  /** The "Move community to another bot" steps (#186); the console has the database, Redis and plugin-data volume. */
+  private get scopeTransfer(): ScopeTransferConsole {
+    this.scopeTransferConsoleInstance ??= new ScopeTransferConsole(this.db, {
+      redisUrl: this.config.REDIS_URL,
+      pluginDatabaseDir: this.config.PLUGIN_DATABASE_DIR,
+      actor: () => `operator-console:${this.operatorConsoleActorWid}`
+    });
+    return this.scopeTransferConsoleInstance;
+  }
+
   private async executeImplementedOperatorConsoleAction(actionId: string, body: unknown): Promise<unknown> {
     switch (actionId) {
+      case 'scope.transfer.overview':
+        return this.scopeTransfer.overview(actionSchemas.scopeTransferOverview.parse(body));
+      case 'scope.transfer.apply':
+        return this.scopeTransfer.apply(actionSchemas.scopeTransferApply.parse(body));
+      case 'scope.transfer.jobs.move':
+        return this.scopeTransfer.moveJobs(actionSchemas.scopeTransferJobs.parse(body));
+      case 'scope.transfer.data.plan':
+        return this.scopeTransfer.dataPlan(actionSchemas.scopeTransferId.parse(body));
+      case 'scope.transfer.data.adopt':
+        return this.scopeTransfer.adoptData(actionSchemas.scopeTransferId.parse(body));
+      case 'scope.transfer.copy.activity':
+        return this.scopeTransfer.copyActivity(actionSchemas.scopeTransferCopyActivity.parse(body));
+      case 'scope.transfer.copy.remove':
+        return this.scopeTransfer.removeCopy(actionSchemas.scopeTransferCopyRemove.parse(body));
+      case 'scope.transfer.rollback':
+        return this.scopeTransfer.rollback(actionSchemas.scopeTransferRollback.parse(body));
       case 'group.list': {
         return this.groupsList(body);
       }

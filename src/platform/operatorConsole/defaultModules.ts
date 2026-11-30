@@ -890,6 +890,20 @@ function scopesModule(): OperatorConsoleModule {
         refreshIntervalMs: 15000,
         runtimeContext: 'single-required',
         mutation: 'none'
+      }, {
+        id: 'scope-transfer',
+        title: 'Move a community',
+        navLabel: 'Move a community',
+        description: 'Move a community to another bot account, keeping its ID, settings, links and history.',
+        path: '/bot/scopes/transfer',
+        apiPath: '/api/v1/scopes/list',
+        renderer: 'scopeTransfer',
+        order: 42,
+        navGroup: NAV_GROUPS.platform,
+        navParentId: WHATSAPP_ACCOUNTS_PROVIDERS_PAGE_ID,
+        navSection: NAV_SECTIONS.accountBot,
+        runtimeContext: 'single-required',
+        mutation: 'durable'
       }]
     },
     registerRoutes(server, deps) {

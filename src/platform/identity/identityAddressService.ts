@@ -1,3 +1,4 @@
+import { isMaskedPhoneLabel } from './maskedPhoneLabel';
 import type { Logger } from 'pino';
 import type { PrismaClient, WaIdentity } from '@prisma/client';
 import { prisma } from '../db/prisma';
@@ -647,7 +648,8 @@ function resolvedStableAddress(
 
 function cleanIdentityDisplayName(value: string | null | undefined): string | undefined {
   const trimmed = value?.trim();
-  return trimmed || undefined;
+  // A stored masked phone label (from before masks were refused) is no name either.
+  return trimmed && !isMaskedPhoneLabel(trimmed) ? trimmed : undefined;
 }
 
 function aliasInput(wid: string, source?: string): IdentityAddressInput {
