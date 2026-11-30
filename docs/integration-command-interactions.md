@@ -1,7 +1,8 @@
 # Interaction policies for integration commands (proposal)
 
 Status: agreed with Integration Manager's owner, 2026-11-30. Follows #149 (command
-audiences). Integration Manager 1.6.0 ships it once the remote catalog declares aliases.
+audiences). Integration Manager 1.6.0 ships first; the remote catalog declares aliases only
+after it is installed (see Rollout).
 
 ## Problem
 
@@ -47,9 +48,10 @@ registration, and one capability can be exposed under several aliases.
 The contract states what a declared alias means:
 1. **The host owns the private handoff.** A group invocation gets WABP's notice before the
    first private delivery. `actor_private` routes in that invocation must use
-   `fallback: "none"`. The catalog validator rejects other values on a declared alias.
-2. **Question placement follows the kind.** `immediate` invocations must not ask anything;
-   the validator rejects an interactive capability that returns a question for one.
+   `fallback: "none"`. The connector rejects a declared alias's response that routes
+   `actor_private` with another fallback (`workspaceConnectorInteractionIssues`).
+2. **Question placement follows the kind.** `immediate` invocations must not ask anything:
+   the connector rejects a `choice`, a `request_media` or a session in their responses.
    `brief` keeps two questions in the invoking chat. `guided` with `requester` asks
    privately from the first question.
 3. **`origin` and `scope_chat` routes are unchanged.** Publications to groups stay where
@@ -79,10 +81,19 @@ The contract states what a declared alias means:
 
 ## Rollout
 
-1. Contract: add the optional field. It is additive, so the protocol stays v2.
-2. Remote, in the Workspace platform repository (the owner of the workspace-connector v2
-   contract there): declare `interaction` on aliases whose workflows already avoid group
-   fallbacks. Start with registration and gallery upload, both guided with the requester.
-3. Integration Manager 1.6.0: map the field. Requires core API ^0.3.39.
+The field is additive on the wire, so the protocol stays v2. But aliases parse strictly, and the
+Workspace authorizes each invocation against its current catalog revision and digest. A
+connector that predates the field rejects a catalog that declares it and keeps the old digest,
+so the Workspace refuses every alias invocation it makes. Connectors therefore go first:
+
+1. Contract: `@wabp/workspace-connector-contracts` 0.8.0 adds the optional field and
+   `workspaceConnectorInteractionIssues`.
+2. Integration Manager 1.6.0: accept and map the field. Requires core API ^0.3.39. Install it
+   on every account that runs Integration Manager.
+3. Remote, in the Workspace platform repository (the owner of the workspace-connector v2
+   contract there): accept the field in its contract copy, then declare `interaction` on
+   aliases whose workflows already avoid group fallbacks, with a catalog revision bump. Start
+   with registration and gallery upload, both guided with the requester. Deploy it only after
+   step 2.
 4. Live check: a group alias invocation gets the host's notice, then asks privately, with
    no fallback.

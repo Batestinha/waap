@@ -268,12 +268,26 @@ const localizedCatalogText = z.record(
   message: 'at least one localized value is required'
 });
 
+const commandAudienceV2 = z.enum(['requester', 'invoking_chat', 'target_group']);
+
+/**
+ * How an alias's invocation talks to people, declared by the capability that owns the workflow.
+ * A declared alias hands the private handoff to the host: see workspaceConnectorInteractionIssues.
+ */
+export const WorkspaceConnectorCommandInteractionV2Schema = z.object({
+  kind: z.enum(['immediate', 'brief', 'guided']),
+  conversationAudience: commandAudienceV2,
+  resultAudience: commandAudienceV2
+}).strict();
+export type WorkspaceConnectorCommandInteractionV2 = z.infer<typeof WorkspaceConnectorCommandInteractionV2Schema>;
+
 export const WorkspaceConnectorCommandAliasV2Schema = z.object({
   namespace: z.string().trim().min(1).max(48).regex(/^[a-z][a-z0-9-]*$/),
   capabilityId: id,
   contexts: z.array(z.enum(['private', 'group'])).min(1).max(2),
   descriptionByLocale: localizedCatalogText,
-  usageByLocale: localizedCatalogText
+  usageByLocale: localizedCatalogText,
+  interaction: WorkspaceConnectorCommandInteractionV2Schema.optional()
 }).strict();
 export type WorkspaceConnectorCommandAliasV2 = z.infer<typeof WorkspaceConnectorCommandAliasV2Schema>;
 
@@ -553,6 +567,40 @@ export const WorkspaceConnectorInvocationResultV2Schema = z.object({
     });
   }
 });
+
+export interface WorkspaceConnectorInteractionIssue {
+  path: Array<string | number>;
+  message: string;
+}
+
+/**
+ * What one response of a declared alias's invocation may contain: an invocation result, a session
+ * continuation result or a media upload receipt. The host owns the private handoff, so every
+ * actor_private route carries fallback "none". An immediate alias asks nothing and opens no session.
+ * Undeclared aliases keep their existing behaviour, so they never have issues.
+ */
+export function workspaceConnectorInteractionIssues(
+  interaction: WorkspaceConnectorCommandInteractionV2 | undefined,
+  response: { actions: readonly WorkspaceConnectorActionV2[]; session?: unknown }
+): WorkspaceConnectorInteractionIssue[] {
+  if (!interaction) return [];
+  const issues: WorkspaceConnectorInteractionIssue[] = [];
+  for (const [index, action] of response.actions.entries()) {
+    if (action.kind !== 'noop' && action.route.kind === 'actor_private' && action.route.fallback !== 'none') {
+      issues.push({
+        path: ['actions', index, 'route', 'fallback'],
+        message: 'a declared alias routes actor_private with fallback "none"'
+      });
+    }
+    if (interaction.kind === 'immediate' && (action.kind === 'choice' || action.kind === 'request_media')) {
+      issues.push({ path: ['actions', index, 'kind'], message: 'an immediate alias must not ask anything' });
+    }
+  }
+  if (interaction.kind === 'immediate' && response.session !== undefined) {
+    issues.push({ path: ['session'], message: 'an immediate alias must not open a session' });
+  }
+  return issues;
+}
 
 export const WorkspaceConnectorAmbientEventV2Schema = z.object({
   protocolVersion: z.literal(WORKSPACE_CONNECTOR_PROTOCOL_VERSION_V2),

@@ -9,7 +9,8 @@ import {
   WorkspaceConnectorInvocationV2Schema,
   WorkspaceConnectorScopeDirectoryReceiptV2Schema,
   WorkspaceConnectorScopeDirectoryReplaceV2Schema,
-  workspaceConnectorCatalogDigestPreimage
+  workspaceConnectorCatalogDigestPreimage,
+  workspaceConnectorInteractionIssues
 } from '../packages/workspace-connector-contracts/src';
 
 const fixture = async (name: string): Promise<unknown> => JSON.parse(await readFile(
@@ -89,6 +90,62 @@ describe('workspace connector v2 contract', () => {
       ...delivery,
       sequence: { sequenceId: 'album-7', index: 2, total: 2 }
     })).toThrow(/less than total/u);
+  });
+
+  it('parses declared alias interactions and keeps them strict', async () => {
+    const catalog = WorkspaceConnectorCatalogV2Schema.parse(await fixture('catalog-interaction.json'));
+    expect(createHash('sha256').update(workspaceConnectorCatalogDigestPreimage(catalog)).digest('hex'))
+      .toBe(catalog.digestSha256);
+    expect(catalog.aliases.map((alias) => [alias.namespace, alias.interaction])).toEqual([
+      ['gallery', { kind: 'guided', conversationAudience: 'requester', resultAudience: 'requester' }],
+      ['register', { kind: 'guided', conversationAudience: 'requester', resultAudience: 'requester' }]
+    ]);
+    expect(WorkspaceConnectorCatalogV2Schema.parse(await fixture('catalog.json')).aliases[0]!.interaction)
+      .toBeUndefined();
+
+    const alias = catalog.aliases[0]!;
+    expect(() => WorkspaceConnectorCatalogV2Schema.parse({
+      ...catalog,
+      aliases: [{ ...alias, interaction: { ...alias.interaction, fallback: 'origin' } }]
+    })).toThrow(/unrecognized/iu);
+    expect(() => WorkspaceConnectorCatalogV2Schema.parse({
+      ...catalog,
+      aliases: [{ ...alias, interaction: { ...alias.interaction, kind: 'later' } }]
+    })).toThrow(/kind/u);
+  });
+
+  it('holds a declared alias to fallback none, and an immediate one to asking nothing', () => {
+    const guided = { kind: 'guided', conversationAudience: 'requester', resultAudience: 'requester' } as const;
+    const immediate = { kind: 'immediate', conversationAudience: 'invoking_chat', resultAudience: 'invoking_chat' } as const;
+    const response = (actions: unknown[], session?: unknown) => WorkspaceConnectorInvocationResultV2Schema.parse({
+      protocolVersion: 2, invocationId: 'invocation-1', actions, ...(session ? { session } : {})
+    });
+    const reply = (route: unknown) => ({ kind: 'reply', route, text: 'Done' });
+    const question = {
+      kind: 'choice', route: { kind: 'actor_private', fallback: 'none' }, prompt: 'Which album?',
+      choices: [{ id: 'a', label: 'A' }]
+    };
+    const media = {
+      kind: 'request_media', route: { kind: 'current' }, prompt: 'Send files', acceptedMessageKinds: ['image'],
+      acceptedMimeTypes: ['image/jpeg'], maximumFileBytes: 1024, maximumFiles: 10, collectionMode: 'single_batch'
+    };
+    const session = { sessionId: 'session-1', expiresAt: '2026-11-30T12:00:00.000Z' };
+
+    expect(workspaceConnectorInteractionIssues(undefined, response([reply({ kind: 'actor_private', fallback: 'origin' })])))
+      .toEqual([]);
+    expect(workspaceConnectorInteractionIssues(guided, response([
+      reply({ kind: 'actor_private', fallback: 'current' }), question, reply({ kind: 'actor_private', fallback: 'origin' })
+    ]))).toEqual([
+      { path: ['actions', 0, 'route', 'fallback'], message: 'a declared alias routes actor_private with fallback "none"' },
+      { path: ['actions', 2, 'route', 'fallback'], message: 'a declared alias routes actor_private with fallback "none"' }
+    ]);
+    expect(workspaceConnectorInteractionIssues(guided, response([
+      question, media, reply({ kind: 'origin' }), reply({ kind: 'scope_chat', scopeId: 'scope-a', chatId: 'group-a' }), { kind: 'noop' }
+    ], session))).toEqual([]);
+    expect(workspaceConnectorInteractionIssues(immediate, response([question, media], session)).map((issue) => issue.path))
+      .toEqual([['actions', 0, 'kind'], ['actions', 1, 'kind'], ['session']]);
+    expect(workspaceConnectorInteractionIssues(immediate, response([reply({ kind: 'current' }), { kind: 'noop' }])))
+      .toEqual([]);
   });
 
   it('binds a scope-directory receipt to one exact replacement generation', () => {

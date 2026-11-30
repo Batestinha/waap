@@ -33,3 +33,11 @@ Version 0.7 adds optional `capabilityContext` to v2 invocations and
 continuations. The connector obtains it from the enabled capability owner,
 and the receiving application validates the payload for its declared kind.
 Deploy a compatible Workspace API before sending this field.
+
+Version 0.8 adds an optional `interaction` to v2 command aliases: the capability that owns a
+workflow declares the alias's `kind` (`immediate`, `brief` or `guided`), `conversationAudience`
+and `resultAudience`. Protocol v2 is unchanged. A declared alias hands the private handoff to the
+connector's host: its `actor_private` routes use `fallback: "none"`, and an `immediate` alias asks
+nothing and opens no session (`workspaceConnectorInteractionIssues`). Undeclared aliases keep their
+behaviour. Aliases parse strictly, so a connector older than 0.8 rejects a catalog that declares an
+interaction: deploy every connector at 0.8 or later before a Workspace declares one.
