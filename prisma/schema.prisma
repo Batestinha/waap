@@ -2164,3 +2164,24 @@ model MemberStanding {
   @@index([runtimeBindingId, scopeId, active])
   @@index([runtimeBindingId, identityId, active])
 }
+
+/// A scope moved to another bot account (scopeAccountTransfer.ts). The plan the operator reviewed and
+/// the receipt of every row the transfer changed, so it can be reversed.
+model ScopeAccountTransfer {
+  id            String    @id @default(cuid())
+  scopeId       String
+  fromAccountId String
+  toAccountId   String
+  fromBindingId String
+  toBindingId   String
+  status        String
+  actor         String
+  reason        String
+  planJson      Json
+  receiptJson   Json?
+  createdAt     DateTime  @default(now())
+  appliedAt     DateTime?
+  rolledBackAt  DateTime?
+
+  @@index([scopeId, createdAt])
+}
