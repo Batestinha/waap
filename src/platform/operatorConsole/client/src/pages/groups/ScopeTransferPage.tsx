@@ -73,7 +73,7 @@ export function ScopeTransferPage(props: RoutedPageProps): ReactElement {
     modal.confirm({ title: confirm.title, content: confirm.content, okButtonProps: { danger: true }, onOk: go });
   };
 
-  const scopeOptions = useMemo(() => (scopes.status === 'ready' ? scopes.data : []).map(scope => ({ value: scope.id, label: scope.name })), [scopes]);
+  const scopeOptions = useMemo(() => (scopes.data ?? []).map(scope => ({ value: scope.id, label: scope.name })), [scopes]);
   const plan = overview?.plan ?? null;
   const latest = overview?.transfers.find(transfer => transfer.status === 'applied');
   const bindingById = (id: string) => [...(overview?.ownerBindings ?? []), ...(overview?.candidates ?? [])].find(binding => binding.id === id);
@@ -86,9 +86,9 @@ export function ScopeTransferPage(props: RoutedPageProps): ReactElement {
             The community keeps its ID, settings, links and archive history; its groups, plugin settings, queued jobs and (for a retired bot) plugin data move to the new bot.
           </Typography.Paragraph>
           <Space wrap>
-            <Select style={{ minWidth: 260 }} placeholder="Community" options={scopeOptions} value={scopeId}
+            <Select style={{ minWidth: 260 }} placeholder="Community" options={scopeOptions} {...(scopeId ? { value: scopeId } : {})}
               onChange={value => { setScopeId(value); setToBindingId(undefined); }} showSearch optionFilterProp="label" />
-            <Select style={{ minWidth: 300 }} placeholder="Move to bot" value={toBindingId} disabled={!overview}
+            <Select style={{ minWidth: 300 }} placeholder="Move to bot" {...(toBindingId ? { value: toBindingId } : {})} disabled={!overview}
               options={(overview?.candidates ?? []).map(binding => ({ value: binding.id, label: label(binding) }))} onChange={setToBindingId} />
             <Button icon={<RefreshCw size={16} />} onClick={() => void load()} disabled={!scopeId}>Refresh</Button>
           </Space>
@@ -155,7 +155,7 @@ export function ScopeTransferPage(props: RoutedPageProps): ReactElement {
               ? `Folded ${latest.steps.copy.copyScopeId}`
               : (
                 <Space wrap>
-                  <Select style={{ minWidth: 240 }} placeholder="Copy of the community" value={copyScopeId || undefined} onChange={setCopyScopeId}
+                  <Select style={{ minWidth: 240 }} placeholder="Copy of the community" {...(copyScopeId ? { value: copyScopeId } : {})} onChange={setCopyScopeId}
                     options={scopeOptions.filter(option => option.value !== overview?.scope.id)} showSearch optionFilterProp="label" />
                   <Button danger disabled={!copyScopeId} loading={busy === 'scope.transfer.copy.remove'}
                     onClick={() => void step('scope.transfer.copy.remove', { transferId: latest.id, copyScopeId, reason: 'interim copy folded into the moved community' },
