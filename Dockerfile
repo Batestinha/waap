@@ -1,5 +1,5 @@
-# golang:1.26.11-bookworm
-FROM docker.io/library/golang@sha256:ea47ee45f1284d60f9cc09cb2c3bb4f508c256b640bd8bb30342ff13d1adcb52 AS whatsmeow-daemon
+# golang:1.26.7-bookworm, reviewed 2026-08-20.
+FROM docker.io/library/golang@sha256:6ef6e30f0ea5c384f6d111cf856e024e3086bbdcb1779da3f3b3fbba0aea53d2 AS whatsmeow-daemon
 
 WORKDIR /src
 ENV GOMAXPROCS=2 GOFLAGS=-p=2 GOTOOLCHAIN=local
@@ -28,11 +28,11 @@ RUN mkdir -p /out/compatibility \
   && CGO_ENABLED=0 go test -c -trimpath -ldflags='-s -w' -o /out/compatibility/daemon.test ./internal/daemon \
   && (cd internal/third_party/whatsmeow && CGO_ENABLED=0 go test -c -trimpath -ldflags='-s -w' -o /out/compatibility/vendor.test .)
 
-# docker:29.10.1-cli
-FROM docker.io/library/docker@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25 AS docker-cli
+# docker:29.7.2-cli (Docker CLI 29.7.2, Compose 5.4.0), reviewed 2026-08-20.
+FROM docker.io/library/docker@sha256:000bb62ff495f986c9f5578eb67cc2cb98b91138eda81d7762d5371eb8a497fe AS docker-cli
 
-# node:22.23.5-bookworm-slim
-FROM docker.io/library/node@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS app
+# node:22-bookworm-slim, reviewed 2026-08-20.
+FROM docker.io/library/node@sha256:d649c27dae7ba0137b3cef5dd75baa422c08dc3d9e3fc0c23dfb172dc3cc6436 AS app
 
 ENV PUPPETEER_SKIP_DOWNLOAD=true \
     WA_BOT_CONTAINER_RUNTIME=docker \
@@ -44,11 +44,11 @@ WORKDIR /app
 # PostgreSQL 16 client packages come from the append-only PGDG archive. Each
 # remote input is content-addressed; both supported production architectures
 # are staged so TARGETARCH cannot select unreviewed bytes.
-ADD --checksum=sha256:607ffb8bf72ad7c762477de6c8f42d228dc9cac06da619e03f8596c4e5a695f5 https://apt-archive.postgresql.org/pub/repos/apt/pool/main/p/postgresql-common/postgresql-client-common_297.pgdg12+1_all.deb /tmp/wabp-packages/postgresql-client-common.deb
-ADD --checksum=sha256:a2262d5fc6c9e0db1c14a4c1c9df4fd6941fc42a3b82c27ac0125ea80f25d1d6 https://apt-archive.postgresql.org/pub/repos/apt/pool/16/p/postgresql-16/libpq5_16.16-1.pgdg12+1_amd64.deb /tmp/wabp-packages/libpq5_amd64.deb
-ADD --checksum=sha256:392dffceb180c034786f00426b1f71fdc810c85f4a0aba95f3260364bdf9e2b9 https://apt-archive.postgresql.org/pub/repos/apt/pool/main/p/postgresql-16/postgresql-client-16_16.16-1.pgdg12+1_amd64.deb /tmp/wabp-packages/postgresql-client-16_amd64.deb
-ADD --checksum=sha256:6e44ebfd6c3c7ab6b32833045afbb580f8f5d7e7798a92d02742237774f007a2 https://apt-archive.postgresql.org/pub/repos/apt/pool/16/p/postgresql-16/libpq5_16.16-1.pgdg12+1_arm64.deb /tmp/wabp-packages/libpq5_arm64.deb
-ADD --checksum=sha256:1eddb833bea6dfc3b24de5ea3b6f777ae638691c06a44dfabe67ded638fff86b https://apt-archive.postgresql.org/pub/repos/apt/pool/main/p/postgresql-16/postgresql-client-16_16.16-1.pgdg12+1_arm64.deb /tmp/wabp-packages/postgresql-client-16_arm64.deb
+ADD --checksum=sha256:a4e2461975abffae23688fc95c4fdc97fea4c4c9cc096c2c4a7a4e334dfc3353 https://apt-archive.postgresql.org/pub/repos/apt/pool/main/p/postgresql-common/postgresql-client-common_293.pgdg12+1_all.deb /tmp/wabp-packages/postgresql-client-common.deb
+ADD --checksum=sha256:7e944c84fc7b82a170e5192eea61b09effa9bfab5b4299c5ba6979dd8d7bfffe https://apt-archive.postgresql.org/pub/repos/apt/pool/16/p/postgresql-16/libpq5_16.15-1.pgdg12+2_amd64.deb /tmp/wabp-packages/libpq5_amd64.deb
+ADD --checksum=sha256:e4c00577ff40b59ccdf115a585a9a4e766539669473d272885325b674731dc53 https://apt-archive.postgresql.org/pub/repos/apt/pool/main/p/postgresql-16/postgresql-client-16_16.15-1.pgdg12+2_amd64.deb /tmp/wabp-packages/postgresql-client-16_amd64.deb
+ADD --checksum=sha256:528992096d4148ad6be3944877be7f3eea7fcad192d59ff892bd00f7620ac395 https://apt-archive.postgresql.org/pub/repos/apt/pool/16/p/postgresql-16/libpq5_16.15-1.pgdg12+2_arm64.deb /tmp/wabp-packages/libpq5_arm64.deb
+ADD --checksum=sha256:42a82b0a547c94e8b172a482961efa1d64069a9d97efbc80a6dc0bd70337e656 https://apt-archive.postgresql.org/pub/repos/apt/pool/main/p/postgresql-16/postgresql-client-16_16.15-1.pgdg12+2_arm64.deb /tmp/wabp-packages/postgresql-client-16_arm64.deb
 
 # Debian dependencies are resolved only from this immutable snapshot. Exact
 # top-level versions plus signed snapshot metadata lock every selected .deb and
@@ -57,27 +57,26 @@ RUN set -eux; \
   architecture="$(dpkg --print-architecture)"; \
   case "$architecture" in amd64|arm64) ;; *) echo "Unsupported production architecture: $architecture" >&2; exit 1 ;; esac; \
   printf '%s\n' \
-    'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20261129T000000Z bookworm main' \
-    'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20261129T000000Z bookworm-updates main' \
-    'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian-security/20261129T000000Z bookworm-security main' \
+    'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20260820T000000Z bookworm main' \
+    'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20260820T000000Z bookworm-updates main' \
+    'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian-security/20260820T000000Z bookworm-security main' \
     > /etc/apt/sources.list; \
   rm -f /etc/apt/sources.list.d/*; \
   apt-get update; \
-  apt-get -y --no-install-recommends --with-new-pkgs --no-remove upgrade; \
   apt-get install -y --no-install-recommends \
-    ca-certificates=20250419~deb12u2 \
-    chromium=156.0.8078.114-1~deb12u1 \
+    ca-certificates=20250419~deb12u1 \
+    chromium=151.0.7922.137-1~deb12u1 \
     dbus-daemon=1.14.10-1~deb12u1 \
     dumb-init=1.2.5-2 \
-    ffmpeg=7:5.1.9-0+deb12u1 \
-    gir1.2-gst-plugins-bad-1.0=1.22.0-4+deb12u8 \
-    gir1.2-gst-plugins-base-1.0=1.22.0-3+deb12u7 \
+    ffmpeg \
+    gir1.2-gst-plugins-bad-1.0=1.22.0-4+deb12u7 \
+    gir1.2-gst-plugins-base-1.0=1.22.0-3+deb12u6 \
     gstreamer1.0-nice=0.1.21-1 \
-    gstreamer1.0-plugins-bad=1.22.0-4+deb12u8 \
-    gstreamer1.0-plugins-good=1.22.0-5+deb12u4 \
-    gstreamer1.0-pulseaudio=1.22.0-5+deb12u4 \
+    gstreamer1.0-plugins-bad=1.22.0-4+deb12u7 \
+    gstreamer1.0-plugins-good=1.22.0-5+deb12u3 \
+    gstreamer1.0-pulseaudio=1.22.0-5+deb12u3 \
     gstreamer1.0-tools=1.22.0-2+deb12u1 \
-    gstreamer1.0-x=1.22.0-3+deb12u7 \
+    gstreamer1.0-x=1.22.0-3+deb12u6 \
     pulseaudio=16.1+dfsg1-2+b1 \
     pulseaudio-utils=16.1+dfsg1-2+b1 \
     python3-gi=3.42.2-3+b1 \
@@ -86,7 +85,7 @@ RUN set -eux; \
     fonts-liberation=1:1.07.4-11 \
     fonts-noto-color-emoji=2.042-0+deb12u1 \
     libjemalloc2=5.3.0-1 \
-    redis-tools=5:7.0.15-1~deb12u10 \
+    redis-tools=5:7.0.15-1~deb12u9 \
     /tmp/wabp-packages/postgresql-client-common.deb \
     "/tmp/wabp-packages/libpq5_${architecture}.deb" \
     "/tmp/wabp-packages/postgresql-client-16_${architecture}.deb"; \
