@@ -1437,10 +1437,15 @@ export class FlowEngine {
 
   async startFlow(input: FlowStartInput): Promise<FlowStartResult> {
     assertContext(input.definition, input.message.context);
+    // A declared interaction policy never moves a flow its plugin restricts to groups: the flow,
+    // and every prompt it opens, stays outside the command conversation, as before.
+    if (input.definition.context === 'group' && commandConversationExecution.getStore()) {
+      return commandConversationExecution.exit(() => this.startFlow(input));
+    }
     const actorAddress = await this.identityAddresses.resolveStableIdentity(input.message.senderWid);
     const conversation = commandConversationExecution.getStore();
     const policy = conversation?.policy ?? input.definition.interactionPolicy;
-    if (policy?.kind === 'guided' && policy.conversationAudience === 'requester') {
+    if (input.definition.context !== 'group' && policy?.kind === 'guided' && policy.conversationAudience === 'requester') {
       return this.startFlowForIdentity({ ...input, actorIdentityId: actorAddress.identityId,
         externalIdempotencyKey: `command-flow:${conversation?.id ?? input.message.id}:${input.definition.flowType}`,
         origin: { chatId: input.message.chatId, context: input.message.context }
@@ -1772,7 +1777,7 @@ export class FlowEngine {
     }
     const conversations = new CommandConversationService(this.db);
     let conversation = commandConversationExecution.getStore();
-    if (!conversation && input.definition.interactionPolicy) {
+    if (!conversation && input.definition.interactionPolicy && input.definition.context !== 'group') {
       const address = await this.identityAddresses.resolveStableIdentityById(input.identityId);
       conversation = {
         id: commandConversationId(this.runtimeBindingId, input.externalIdempotencyKey ?? `flow:${randomUUID()}`),
