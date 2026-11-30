@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { removeScopeCopy, scopeCopyActivity } from '../src/platform/governance/scopes/accountReplacement';
 import {
   applyScopeAccountTransfer,
   planScopeAccountTransfer,
@@ -134,5 +135,25 @@ database('scope account transfer with PostgreSQL', () => {
     await db.scopeGroup.updateMany({ where: { scopeId: scope.id, groupId: child.id }, data: { derivedByPluginId: null } });
     const plan = await planScopeAccountTransfer(db, { scopeId: scope.id, toBindingId: target.bindingId });
     expect(plan.blockers.join(' ')).toContain('convert the source');
+  });
+
+  it('removes a copy of a scope once its groups belong to the real scope', async () => {
+    const source = await account('copy-source');
+    const target = await account('copy-target');
+    const { scope, root } = await community(source);
+    const copy = await db.scope.create({ data: { whatsAppAccountId: target.accountId, kind: 'COMMUNITY_LIKE', name: 'Community',
+      pluginInstances: { create: { pluginId: 'test.events', enabled: true } } } });
+    const targetRoot = await db.groupRegistry.create({ data: { runtimeBindingId: target.bindingId, chatId: root.chatId, displayName: 'Root',
+      enrollmentStatus: 'ENROLLED', managementMode: 'MANAGE', scopes: { create: { scopeId: copy.id, directlyAttached: true } } } });
+    await db.localePreference.create({ data: { whatsAppAccountId: target.accountId, subjectKind: 'SCOPE', subjectId: copy.id, locale: 'pt-PT' } });
+    await expect(removeScopeCopy(db, { copyScopeId: copy.id, intoScopeId: scope.id, actor: 'agent:test', reason: 'test' })).rejects.toThrow('account first');
+    await db.topologyCoverageGrant.create({ data: { runtimeBindingId: target.bindingId, rootGroupId: targetRoot.id, pluginId: COVERAGE_PLUGIN, enabled: true, source: 'operator' } });
+    const plan = await planScopeAccountTransfer(db, { scopeId: scope.id, toBindingId: target.bindingId });
+    await applyScopeAccountTransfer(db, { scopeId: scope.id, toBindingId: target.bindingId, fingerprint: plan.fingerprint, actor: 'agent:test', reason: 'test' });
+    expect(await scopeCopyActivity(db, copy.id, new Date(0))).toMatchObject({ flows: 0, workflows: 0, pluginRecords: 0 });
+    await removeScopeCopy(db, { copyScopeId: copy.id, intoScopeId: scope.id, actor: 'agent:test', reason: 'test' });
+    expect(await db.scope.findUnique({ where: { id: copy.id } })).toBeNull();
+    expect(await db.localePreference.count({ where: { subjectId: copy.id } })).toBe(0);
+    expect(await db.scopeGroup.findMany({ where: { groupId: targetRoot.id } })).toEqual([expect.objectContaining({ scopeId: scope.id })]);
   });
 });

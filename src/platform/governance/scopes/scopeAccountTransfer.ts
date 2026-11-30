@@ -62,6 +62,8 @@ export interface ScopeTransferReceipt {
   transferId: string;
   appliedAt: string;
   createdTargetGroupIds: string[];
+  /** Source group id → target group id, for steps that follow (plugin jobs). */
+  groupMap: Record<string, string>;
   updatedTargetGroups: Array<{ id: string; enrollmentStatus: string; managementMode: string }>;
   observedSourceGroups: Array<{ id: string; managementMode: string }>;
   scopeGroupMoves: Array<{ id: string; groupId: string; inheritedFromCommunityGroupId: string | null }>;
@@ -238,7 +240,7 @@ export async function applyScopeAccountTransfer(db: Db, input: {
       }
     });
     const receipt: ScopeTransferReceipt = {
-      transferId: record.id, appliedAt: now.toISOString(), createdTargetGroupIds: [], updatedTargetGroups: [], observedSourceGroups: [],
+      transferId: record.id, appliedAt: now.toISOString(), createdTargetGroupIds: [], groupMap: {}, updatedTargetGroups: [], observedSourceGroups: [],
       scopeGroupMoves: [], createdGrantIds: [], disabledSourceGrantIds: [], rekeyedIds: {},
       remappedGroupIdFields: [], droppedAccessRecords: 0
     };
@@ -269,6 +271,7 @@ export async function applyScopeAccountTransfer(db: Db, input: {
         }
       }
       groupMap.set(source.id, targetId);
+      receipt.groupMap[source.id] = targetId;
       if (!group.sharedOnSource && source.managementMode !== ManagementMode.OBSERVE) {
         receipt.observedSourceGroups.push({ id: source.id, managementMode: source.managementMode });
         await tx.groupRegistry.update({ where: { id: source.id }, data: { managementMode: ManagementMode.OBSERVE } });
