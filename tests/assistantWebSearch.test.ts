@@ -198,6 +198,11 @@ describe('assistant web search', () => {
     ]);
   });
 
+  it('tells the model to name a change it asks the requester to accept', () => {
+    const prompt = assistantDeveloperPrompt({ question: 'create a poll', context: {} as never, tools: [], history: [] });
+    expect(prompt).toContain('When a question asks the requester to accept a change, name the change in that question');
+  });
+
   it('tells the model to cite search results only when the tool is available', () => {
     const without = assistantDeveloperPrompt({
       question: 'find an stl',

@@ -1133,19 +1133,25 @@ export async function assistantTaskResultChat(engine: FlowEngine | undefined, ru
 
 /**
  * Whether an approved field names this prompt. A proposal written before its flow started may name a step
- * by its trailing words ("question" for "decide-question", "ballotDelivery" for "ballot-delivery"); that
- * counts only when no other approved field of the step fits the prompt as well.
+ * by its trailing words ("question" for "decide-question", "ballotDelivery" for "ballot-delivery") or, when
+ * no approved field does that, by its leading words ("outcome" for "outcome-enabled"). Either counts only
+ * when no other approved field fits the prompt the same way; the answer must still be the approved value.
  */
 export function approvedFieldFits(promptField: string, approved: string, approvedFields: readonly string[]): boolean {
   if (promptField === approved) return true;
   const words = (field: string) => field.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
   const target = words(promptField);
-  const fits = (field: string) => {
+  const fitsAt = (field: string, fromEnd: boolean) => {
     const candidate = words(field);
+    const offset = fromEnd ? target.length - candidate.length : 0;
     return candidate.length > 0 && candidate.length <= target.length
-      && candidate.every((word, index) => word === target[target.length - candidate.length + index]);
+      && candidate.every((word, index) => word === target[offset + index]);
   };
-  return fits(approved) && new Set(approvedFields.filter(fits)).size === 1;
+  for (const fromEnd of [true, false]) {
+    const fitting = new Set(approvedFields.filter((field) => fitsAt(field, fromEnd)));
+    if (fitting.size) return fitting.size === 1 && fitting.has(approved);
+  }
+  return false;
 }
 
 /** The message a reply about this task quotes; an answer given privately is not a group message. */
