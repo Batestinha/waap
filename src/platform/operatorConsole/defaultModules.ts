@@ -61,10 +61,6 @@ const runtimeBindingQuerySchema = z.object({
   runtimeBindingId: z.string().trim().min(1)
 });
 
-function firstQueryValue(value: unknown): unknown {
-  return Array.isArray(value) ? value[0] : value;
-}
-
 const optionalRuntimeBindingQuerySchema = z.object({
   runtimeBindingId: z.string().trim().min(1).optional()
 });
@@ -146,32 +142,6 @@ const pluginScopeBodySchema = z.object({
 const pluginScopeConfigBodySchema = pluginScopeBodySchema.extend({
   config: z.unknown().default({})
 });
-
-const eventCalendarScopeParamsSchema = z.object({
-  scopeId: z.string().trim().min(1),
-  calendarId: z.string().trim().min(1)
-});
-const eventCalendarScopeContextSchema = eventCalendarScopeParamsSchema.merge(runtimeBindingQuerySchema);
-const eventProfileOptionsScopeParamsSchema = z.object({
-  scopeId: z.string().trim().min(1)
-});
-const eventProfileOptionsScopeContextSchema = eventProfileOptionsScopeParamsSchema.merge(runtimeBindingQuerySchema);
-const eventTerminateScopeParamsSchema = eventProfileOptionsScopeParamsSchema.extend({
-  eventId: z.string().trim().min(1)
-});
-const eventTerminateScopeContextSchema = eventTerminateScopeParamsSchema.merge(runtimeBindingQuerySchema);
-const eventAdoptionScopeContextSchema = eventProfileOptionsScopeParamsSchema.merge(runtimeBindingQuerySchema).extend({
-  profileId: z.preprocess(firstQueryValue, z.string().trim().min(1))
-});
-const sendGroupHistoryScopeParamsSchema = z.object({
-  scopeId: z.string().trim().min(1)
-});
-const sendGroupHistoryScopeContextSchema = sendGroupHistoryScopeParamsSchema.merge(runtimeBindingQuerySchema);
-const sendGroupHistoryPreflightBodySchema = runtimeBindingQuerySchema.extend({
-  chatId: z.string().trim().regex(/^[^\s@]+@g\.us$/i),
-  formats: z.array(z.enum(['pdf', 'html', 'txt', 'json'])).min(1),
-  historyDays: z.number().int().positive().max(3650).nullable()
-}).strict();
 
 const assistantAccountIdSchema = z.object({ accountId: z.string().min(1) });
 
@@ -398,84 +368,6 @@ function platformSettingsModule(): OperatorConsoleModule {
       });
       server.get('/api/v1/chat/archive-policy', async (request) => deps.operations.chatArchivePolicy(request.query ?? {}));
       server.post('/api/v1/chat/archive-policy', async (request) => deps.operations.setChatArchivePolicy(request.body ?? {}));
-      server.get('/api/v1/plugins/official.community-events/profiles/:scopeId/options', async (request) =>
-        deps.operations.officialEventsProfileOptions(eventProfileOptionsScopeContextSchema.parse({
-          ...(request.params as Record<string, unknown>),
-          ...(request.query as Record<string, unknown>)
-        })));
-      server.post('/api/v1/plugins/official.community-events/profiles/:scopeId/questions/rename', async (request) =>
-        deps.operations.renameOfficialEventProfileQuestion({
-          ...eventProfileOptionsScopeContextSchema.parse({
-            ...(request.params as Record<string, unknown>),
-            ...(request.query as Record<string, unknown>)
-          }),
-          ...(request.body && typeof request.body === 'object' && !Array.isArray(request.body)
-            ? request.body as Record<string, unknown>
-            : {})
-        }));
-      server.get('/api/v1/plugins/official.community-events/events/:scopeId', async (request) =>
-        deps.operations.officialEventsForScope(eventProfileOptionsScopeContextSchema.parse({
-          ...(request.params as Record<string, unknown>),
-          ...(request.query as Record<string, unknown>)
-        })));
-      server.post('/api/v1/plugins/official.community-events/events/:scopeId/:eventId/terminate', async (request) =>
-        deps.operations.terminateOfficialEvent({
-          ...eventTerminateScopeContextSchema.parse({
-            ...(request.params as Record<string, unknown>),
-            ...(request.query as Record<string, unknown>)
-          }),
-          ...(request.body && typeof request.body === 'object' && !Array.isArray(request.body) ? request.body as Record<string, unknown> : {})
-        }));
-      server.post('/api/v1/plugins/official.community-events/events/:scopeId/:eventId/cancellation-cleanup/retry', async (request) =>
-        deps.operations.retryOfficialEventCancellationCleanup(eventTerminateScopeContextSchema.parse({
-          ...(request.params as Record<string, unknown>),
-          ...(request.query as Record<string, unknown>)
-        })));
-      server.post('/api/v1/plugins/official.community-events/events/:scopeId/:eventId/calendar-hint/replay', async (request) =>
-        deps.operations.replayOfficialEventCalendarHint(eventTerminateScopeContextSchema.parse({
-          ...(request.params as Record<string, unknown>),
-          ...(request.query as Record<string, unknown>)
-        })));
-      server.post('/api/v1/plugins/official.community-events/events/:scopeId/:eventId/calendar', async (request) =>
-        deps.operations.setOfficialEventCalendarDisposition({
-          ...eventTerminateScopeContextSchema.parse({
-            ...(request.params as Record<string, unknown>),
-            ...(request.query as Record<string, unknown>)
-          }),
-          ...(request.body && typeof request.body === 'object' && !Array.isArray(request.body) ? request.body as Record<string, unknown> : {})
-        }));
-      server.post('/api/v1/plugins/official.community-events/events/:scopeId/:eventId/calendar-ownership', async (request) =>
-        deps.operations.assignOfficialEventCalendarOwnership({
-          ...eventTerminateScopeContextSchema.parse({
-            ...(request.params as Record<string, unknown>),
-            ...(request.query as Record<string, unknown>)
-          }),
-          ...(request.body && typeof request.body === 'object' && !Array.isArray(request.body) ? request.body as Record<string, unknown> : {})
-        }));
-      server.get('/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId', async (request) => {
-        const context = eventCalendarScopeContextSchema.parse({
-          ...(request.params as Record<string, unknown>),
-          ...(request.query as Record<string, unknown>)
-        });
-        return deps.operations.eventsCalendarSubscriptionInfo(context);
-      });
-      server.post('/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/publish', async (request) =>
-        deps.operations.publishEventsCalendar(eventCalendarScopeContextSchema.parse({
-          ...(request.params as Record<string, unknown>),
-          ...(request.query as Record<string, unknown>)
-        })));
-      server.post('/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/token', async (request) =>
-        deps.operations.rotateEventsCalendarSubscriptionToken(eventCalendarScopeContextSchema.parse({
-          ...(request.params as Record<string, unknown>),
-          ...(request.query as Record<string, unknown>)
-        })));
-      server.get('/api/v1/plugins/official.community-events/adoptions/:scopeId/options', async (request) =>
-        deps.operations.officialEventsAdoptionOptions(eventAdoptionScopeContextSchema.parse({
-          ...(request.params as Record<string, unknown>),
-          ...(request.query as Record<string, unknown>)
-        })));
-      server.post('/api/v1/plugins/official.community-events/adoptions', async (request) =>
-        deps.operations.adoptOfficialEvent(request.body ?? {}));
       server.get('/api/v1/plugins/official.community-events/calendar/:runtimeBindingId/:scopeId/:calendarId.ics', async (request, reply) => {
         const document = await deps.operations.eventsCalendarSubscriptionDocument(request.params, request.query);
         reply.header('Content-Disposition', `inline; filename="${document.filename}"`);
@@ -1113,48 +1005,6 @@ function pluginsModule(): OperatorConsoleModule {
       );
       server.post('/api/v1/plugins/scopes/config', async (request) =>
         deps.operations.configurePluginScope(pluginScopeConfigBodySchema.parse(request.body))
-      );
-      server.get('/api/v1/plugins/official.onboarding/:scopeId/editions', async request => {
-        const { scopeId } = sendGroupHistoryScopeParamsSchema.parse(request.params);
-        return deps.operations.updateEdition({ scopeId, operation: 'inspect' }, runtimeBindingQuerySchema.parse(request.query));
-      });
-      server.post('/api/v1/plugins/official.onboarding/:scopeId/editions', async request => {
-        const { scopeId } = sendGroupHistoryScopeParamsSchema.parse(request.params);
-        const body = z.object({ operation: z.enum(['save', 'dismiss', 'publish']), revision: z.number().int().nonnegative(),
-          audience: z.number().int().nonnegative().optional(), body: z.string().max(3000).optional() }).strict().parse(request.body);
-        return deps.operations.updateEdition({ ...body, scopeId }, runtimeBindingQuerySchema.parse(request.query));
-      });
-      server.get('/api/v1/plugins/official.onboarding/:scopeId/members', async request => {
-        const { scopeId } = sendGroupHistoryScopeParamsSchema.parse(request.params);
-        return deps.operations.onboardingMembers({ scopeId, operation: 'inspect' }, runtimeBindingQuerySchema.parse(request.query));
-      });
-      server.post('/api/v1/plugins/official.onboarding/:scopeId/members', async request => {
-        const { scopeId } = sendGroupHistoryScopeParamsSchema.parse(request.params);
-        const body = z.discriminatedUnion('operation', [
-          z.object({ operation: z.literal('startCatchUp'), count: z.number().int().positive() }).strict(),
-          z.object({ operation: z.literal('stopCatchUp') }).strict(),
-          z.object({ operation: z.literal('resend'), identityId: z.string().min(1).max(200) }).strict()
-        ]).parse(request.body);
-        return deps.operations.onboardingMembers({ ...body, scopeId }, runtimeBindingQuerySchema.parse(request.query));
-      });
-      server.get('/api/v1/plugins/official.send-group-history/:scopeId/preparation', async (request) =>
-        deps.operations.sendGroupHistoryPreparationState(sendGroupHistoryScopeContextSchema.parse({
-          ...(request.params as Record<string, unknown>),
-          ...(request.query as Record<string, unknown>)
-        }))
-      );
-      server.post('/api/v1/plugins/official.send-group-history/:scopeId/send', async request => {
-        const { scopeId } = sendGroupHistoryScopeParamsSchema.parse(request.params);
-        const body = z.object({ chatId: z.string().trim().regex(/^[^\s@]+@g\.us$/u),
-          recipientWid: z.string().trim().regex(/^\d{6,20}@(c\.us|lid)$/u), requestId: z.string().uuid(), confirm: z.literal(true) }).strict().parse(request.body);
-        return deps.operations.sendCourierArchive({ scopeId, chatId: body.chatId, recipientWids: [body.recipientWid], requestId: body.requestId },
-          runtimeBindingQuerySchema.parse(request.query));
-      });
-      server.post('/api/v1/plugins/official.send-group-history/:scopeId/preflight', async (request) =>
-        deps.operations.sendGroupHistoryExportPreflight({
-          ...(request.params as Record<string, unknown>),
-          ...sendGroupHistoryPreflightBodySchema.parse(request.body ?? {})
-        })
       );
       // The shared route for plugin console operations: any declared operator operation by name, no plugin code here.
       // The payload is the query fields, plus the JSON body on POST, plus the scope from the path; it keeps
