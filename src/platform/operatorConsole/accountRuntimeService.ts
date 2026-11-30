@@ -1081,6 +1081,7 @@ export class OperatorConsoleAccountRuntimeService {
         throw lifecycleConflict(duplicate.message);
       }
 
+      if (this.lifecycleBroker) await this.assertNoBindingConfigDrift(envFile, metadata);
       if (temporary) {
         await recordTemporaryStart(this.db, temporary);
         this.appendRuntimeLog(envFile, 'Temporarily starting the designated bot for WhatsApp Web compatibility checks.');
@@ -1219,6 +1220,7 @@ export class OperatorConsoleAccountRuntimeService {
     const metadata = this.metadataFor(envFile, this.envForFile(envFile), envMap);
     this.prepareLocalAuthPermissions(envFile, metadata, envMap);
     if (this.lifecycleBroker) {
+      await this.assertNoBindingConfigDrift(envFile, metadata);
       await this.setDesiredRunning(metadata.runtimeBindingId, true);
       await this.runBrokerLifecycle(envFile, metadata, 'restart');
       return;
@@ -1766,6 +1768,22 @@ export class OperatorConsoleAccountRuntimeService {
     return child;
   }
 
+  /**
+   * The launcher picks the role overlays from the env file, the runtime follows the row: refuse a
+   * console-initiated launch while they disagree, so a role is never silently dropped. Checked before
+   * any always-on intent changes, so a refused start leaves the binding as it was.
+   */
+  private async assertNoBindingConfigDrift(envFile: string, metadata: AccountRuntimeMetadata): Promise<void> {
+    const row = await this.db.runtimeBindingConfig.findUnique({
+      where: { runtimeBindingId: metadata.runtimeBindingId }, select: { configJson: true }
+    });
+    const drifted = bindingConfigDrift(this.readEnvMap(envFile), row?.configJson);
+    if (!drifted.length) return;
+    const message = bindingConfigDriftMessage(metadata.runtimeBindingId, drifted);
+    this.appendRuntimeLog(envFile, message);
+    throw lifecycleConflict(message);
+  }
+
   private async runBrokerLifecycle(
     envFile: string,
     metadata: AccountRuntimeMetadata,
@@ -1775,19 +1793,7 @@ export class OperatorConsoleAccountRuntimeService {
     if (!this.lifecycleBroker) {
       throw new Error('Lifecycle broker is unavailable.');
     }
-    if (action === 'start' || action === 'restart') {
-      // The launcher picks the role overlays from the env file, the runtime follows the row: refuse a
-      // console-initiated launch while they disagree, so a role is never silently dropped.
-      const row = await this.db.runtimeBindingConfig.findUnique({
-        where: { runtimeBindingId: metadata.runtimeBindingId }, select: { configJson: true }
-      });
-      const drifted = bindingConfigDrift(this.readEnvMap(envFile), row?.configJson);
-      if (drifted.length) {
-        const message = bindingConfigDriftMessage(metadata.runtimeBindingId, drifted);
-        this.appendRuntimeLog(envFile, message);
-        throw lifecycleConflict(message);
-      }
-    }
+    if (action === 'start' || action === 'restart') await this.assertNoBindingConfigDrift(envFile, metadata);
     const runtime = this.ensureRuntime(envFile);
     const generation = runtime.generation + 1;
     runtime.generation = generation;
