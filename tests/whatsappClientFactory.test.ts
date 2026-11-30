@@ -16,6 +16,9 @@ describe('WhatsApp client factory', () => {
       PUPPETEER_ARGS: ['--no-sandbox', '--disable-dev-shm-usage']
     })).toEqual({
       headless: true,
+      handleSIGINT: false,
+      handleSIGTERM: false,
+      handleSIGHUP: false,
       executablePath: '/usr/bin/chromium',
       args: ['--no-sandbox', '--disable-dev-shm-usage']
     });
