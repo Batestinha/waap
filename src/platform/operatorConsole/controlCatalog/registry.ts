@@ -276,8 +276,11 @@ export class ControlCatalogService {
     const policy = trafficPresetPolicy(input.presetId);
     const privatePolicy = trafficPresetPrivatePolicy(input.presetId);
     const runtime = await this.runtimeControlContext(input);
-    await this.writeRuntimeSetting(runtime, GROUP_CONTROL_GOVERNOR_SETTING_KEY, () => ({ ...policy }));
-    await this.writeRuntimeSetting(runtime, PRIVATE_MESSAGE_SAFETY_SETTING_KEY, () => ({ ...privatePolicy }));
+    // One transaction: a preset applies its group pacing and its private message limits together or not at all.
+    await this.writeRuntimeSettings(runtime, [
+      { key: GROUP_CONTROL_GOVERNOR_SETTING_KEY, update: () => ({ ...policy }) },
+      { key: PRIVATE_MESSAGE_SAFETY_SETTING_KEY, update: () => ({ ...privatePolicy }) }
+    ]);
     const descriptors = this.staticControls.filter((control) => control.storage.kind === 'runtime-setting'
       && (control.storage.key === GROUP_CONTROL_GOVERNOR_SETTING_KEY || control.storage.key === PRIVATE_MESSAGE_SAFETY_SETTING_KEY));
     return { controls: await Promise.all(descriptors.map((descriptor) => this.readDescriptor(descriptor, input))) };
@@ -796,33 +799,43 @@ export class ControlCatalogService {
   }
 
   private async writeRuntimeSetting(runtime: RuntimeControlContext, key: string, update: (current: Record<string, unknown>) => Record<string, unknown>): Promise<void> {
-    const lockKey = `operator-console:runtime-setting:${runtime.whatsAppAccountId}:${key}`;
+    await this.writeRuntimeSettings(runtime, [{ key, update }]);
+  }
+
+  /** Writes several runtime settings in one transaction, locking them in key order. */
+  private async writeRuntimeSettings(
+    runtime: RuntimeControlContext,
+    entries: ReadonlyArray<{ key: string; update: (current: Record<string, unknown>) => Record<string, unknown> }>
+  ): Promise<void> {
     await this.db.$transaction(async (tx) => {
-      await tx.$executeRaw(
-        Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 6912473::bigint))`
-      );
-      const existing = await this.findRuntimeSetting(key, runtime.whatsAppAccountId, tx);
-      const nextRecord = update({ ...(isRecord(existing?.valueJson) ? existing.valueJson : {}) });
-      validateRuntimeSettingValue(key, nextRecord);
-      await tx.runtimeSetting.upsert({
-        where: {
-          whatsAppAccountId_key: {
+      for (const { key, update } of [...entries].sort((left, right) => left.key.localeCompare(right.key))) {
+        const lockKey = `operator-console:runtime-setting:${runtime.whatsAppAccountId}:${key}`;
+        await tx.$executeRaw(
+          Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 6912473::bigint))`
+        );
+        const existing = await this.findRuntimeSetting(key, runtime.whatsAppAccountId, tx);
+        const nextRecord = update({ ...(isRecord(existing?.valueJson) ? existing.valueJson : {}) });
+        validateRuntimeSettingValue(key, nextRecord);
+        await tx.runtimeSetting.upsert({
+          where: {
+            whatsAppAccountId_key: {
+              whatsAppAccountId: runtime.whatsAppAccountId,
+              key
+            }
+          },
+          create: {
             whatsAppAccountId: runtime.whatsAppAccountId,
-            key
+            key,
+            valueJson: nextRecord as Prisma.InputJsonObject,
+            restartRequirement: ConfigRestartRequirement.NO_RESTART,
+            description: runtimeSettingDescription(key)
+          },
+          update: {
+            valueJson: nextRecord as Prisma.InputJsonObject,
+            restartRequirement: ConfigRestartRequirement.NO_RESTART
           }
-        },
-        create: {
-          whatsAppAccountId: runtime.whatsAppAccountId,
-          key,
-          valueJson: nextRecord as Prisma.InputJsonObject,
-          restartRequirement: ConfigRestartRequirement.NO_RESTART,
-          description: runtimeSettingDescription(key)
-        },
-        update: {
-          valueJson: nextRecord as Prisma.InputJsonObject,
-          restartRequirement: ConfigRestartRequirement.NO_RESTART
-        }
-      });
+        });
+      }
     });
   }
 
