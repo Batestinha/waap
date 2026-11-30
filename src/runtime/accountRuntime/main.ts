@@ -1,4 +1,5 @@
 import { AssistantCommandDiscovery } from '../../platform/nlAssistant/discoveryCache';
+import { takeOverStopSignals } from './stopSignals';
 import { commandDiscoveryRevision } from '../../platform/nlAssistant/discoveryRevision';
 import { pluginTextReceipt } from '../../platform/outbox/pluginTextReceipt';
 import { pluginDeploymentConfig } from '../../platform/pluginRuntime/runtime/pluginDeploymentConfig';
@@ -3784,12 +3785,10 @@ async function main(): Promise<void> {
 
   activePluginRuntime.startMonitor(() => shutdown());
 
-  // Keep listening after the first signal. dumb-init forwards a stop to the whole process group and the
-  // supervisor forwards it again, so this process gets SIGTERM twice; with a once-listener the second one
-  // took Node's default action and killed the runtime before it marked its drain, closed its workers or
-  // stopped Chromium (which then left a stale profile lock). shutdown() ignores repeats.
-  process.on('SIGINT', shutdown);
-  process.on('SIGTERM', shutdown);
+  // The drain is the only stop handler: library listeners (Prisma's binary engine kills its query engine on
+  // the first SIGTERM) are removed, and a repeated signal is ignored by shutdown() instead of killing the
+  // process. See stopSignals.ts.
+  takeOverStopSignals(shutdown);
 }
 
 void main().catch(async (error) => {

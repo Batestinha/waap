@@ -22,7 +22,12 @@ export function createWhatsappClient(config: AppConfig): unknown {
 
 export function createPuppeteerOptions(config: Pick<AppConfig, 'PUPPETEER_ARGS' | 'PUPPETEER_EXECUTABLE_PATH'>): Record<string, unknown> {
   const options: Record<string, unknown> = {
-    headless: true
+    headless: true,
+    // The runtime's shutdown() closes the client and its browser in order. Puppeteer's own signal handlers would
+    // kill Chromium at the first SIGTERM, before the drain, and leave a stale profile lock.
+    handleSIGINT: false,
+    handleSIGTERM: false,
+    handleSIGHUP: false
   };
   const environment = chromiumEnvironment();
   if (environment) options.env = environment;
