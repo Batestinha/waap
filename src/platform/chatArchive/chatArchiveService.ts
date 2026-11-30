@@ -3380,7 +3380,7 @@ export class ChatArchiveService {
   private groupChatWhere(chatId: string): Prisma.GroupRegistryWhereUniqueInput {
     return {
       runtimeBindingId_chatId: {
-        runtimeBindingId: this.readBindingFilter(),
+        runtimeBindingId: this.runtimeBindingId,
         chatId
       }
     };

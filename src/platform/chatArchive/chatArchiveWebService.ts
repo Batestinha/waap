@@ -216,7 +216,7 @@ export class ChatArchiveWebService {
     }
     if (request.op === 'messages' || request.op === 'view') {
       const selectedWhere = request.op === 'view' && request.includeTimelineEvents
-        ? await this.withTimelineEventTargets(where, request)
+        ? await this.withTimelineEventTargets(where, request, windows)
         : where;
       return { kind: 'json', body: await this.messages(request, chat, windows, selectedWhere, now, grants.identityIds, authorization) };
     }
@@ -547,7 +547,8 @@ export class ChatArchiveWebService {
   /** Old targets stay in the live page when a reaction or object-state row moved inside since/until. */
   private async withTimelineEventTargets(
     where: Prisma.WaMessageSearchDocumentWhereInput,
-    request: Extract<ChatArchiveWebRequest, { op: 'view' }>
+    request: Extract<ChatArchiveWebRequest, { op: 'view' }>,
+    windows: readonly Window[]
   ): Promise<Prisma.WaMessageSearchDocumentWhereInput> {
     if (!request.since && !request.until) return where;
     const since = request.since ? new Date(request.since) : undefined;
