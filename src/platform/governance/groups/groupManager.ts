@@ -11,12 +11,8 @@ import { logger } from '../../logging/logger';
 import { ensureRuntimeBinding, ensureWhatsAppAccount, resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
 import {
   isCoverageFrozen,
-  legacyTopologyCoverageDecision,
   providerOutcomeAsDecision,
-  sameTopologyCoverageDecision,
-  TopologyCoverageOwnershipReader,
   type TopologyCoverageDecision,
-  type TopologyCoverageOwner,
   type TopologyCoverageProvider,
   type TopologyCoverageRoot,
   type TopologyCoverageTrigger
@@ -47,7 +43,11 @@ const groupInspectionInclude = Prisma.validator<Prisma.GroupRegistryInclude>()({
     }
   },
   communityMetadata: true,
-  communityPolicy: true
+  topologyCoverageGrants: {
+    orderBy: { updatedAt: 'desc' },
+    take: 1,
+    select: { enabled: true, createdAt: true, updatedAt: true }
+  }
 });
 
 const groupCommunityMetadataSelect = Prisma.validator<Prisma.GroupCommunityMetadataSelect>()({
@@ -208,7 +208,7 @@ export interface GroupScopeCoveredEvent {
   groupDisplayName?: string | undefined;
   managementMode: ManagementMode;
   source: 'community-inheritance';
-  /** The plugin that requested the derived link; absent for the legacy writer. */
+  /** The plugin that requested the derived link; absent on links made before plugins decided coverage. */
   derivedByPluginId?: string | undefined;
   communityGroupWid: string;
   linkedParentChatId: string;
@@ -225,13 +225,12 @@ export interface GroupManagerOptions {
    * plugin-owned root change is queued for the runtime.
    */
   topologyCoverage?: TopologyCoverageProvider | undefined;
-  /** Test seam; production reads TopologyCoverageOwnership. */
-  topologyCoverageOwner?: (() => Promise<TopologyCoverageOwner>) | undefined;
 }
 
 function derivedRootInclude(whatsAppAccountId: string) {
   return {
-    communityPolicy: true,
+    // Any grant, enabled or not: a disabled one still withdraws derived links.
+    topologyCoverageGrants: { select: { id: true }, take: 1 },
     scopes: {
       where: { directlyAttached: true, scope: { whatsAppAccountId } },
       include: {
@@ -250,8 +249,6 @@ function derivedRootInclude(whatsAppAccountId: string) {
 export class GroupManager {
   private readonly identityAddresses: IdentityAddressService;
   private readonly access: IdentityAccessService;
-  private readonly coverageOwnership: TopologyCoverageOwnershipReader;
-  private readonly recordedShadowDecisions = new Set<string>();
 
   constructor(
     private readonly db: PrismaClient = prisma,
@@ -262,14 +259,6 @@ export class GroupManager {
   ) {
     this.identityAddresses = new IdentityAddressService(db);
     this.access = new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
-    this.coverageOwnership = new TopologyCoverageOwnershipReader(db, this.runtimeBindingId);
-  }
-
-  async topologyCoverageOwner(): Promise<TopologyCoverageOwner> {
-    if (this.options.topologyCoverageOwner) {
-      return this.options.topologyCoverageOwner();
-    }
-    return (await this.coverageOwnership.read()).owner;
   }
 
   async setGroupSubject(chatId: string, subject: string, transport: TransportAdapter): Promise<void> {
@@ -529,7 +518,6 @@ export class GroupManager {
     const group = await this.db.groupRegistry.findUnique({
       where: this.groupChatWhere(chatId),
       include: {
-        communityPolicy: true,
         scopes: {
           where: {
             directlyAttached: true,
@@ -553,14 +541,11 @@ export class GroupManager {
     if (!group) {
       return { kind: 'not-found', chatId };
     }
-    if (await this.topologyCoverageOwner() === 'plugin') {
-      const view = await this.pluginCoveragePolicyView(group);
-      return {
-        kind: 'ok',
-        policy: toCommunityInheritancePolicySummary(group, { enabled: view.enabled, ...(view.updatedAt ? { updatedAt: view.updatedAt } : {}) })
-      };
-    }
-    return { kind: 'ok', policy: toCommunityInheritancePolicySummary(group) };
+    const view = await this.pluginCoveragePolicyView(group);
+    return {
+      kind: 'ok',
+      policy: toCommunityInheritancePolicySummary(group, { enabled: view.enabled, ...(view.updatedAt ? { updatedAt: view.updatedAt } : {}) })
+    };
   }
 
   private async pluginCoveragePolicyView(group: { id: string; chatId: string; displayName: string | null }) {
@@ -591,45 +576,7 @@ export class GroupManager {
       return { kind: 'not-found', chatId };
     }
 
-    const owner = await this.topologyCoverageOwner();
-    if (owner === 'plugin') {
-      return this.setPluginCoveragePolicy(group, enabled, actorWid, transport);
-    }
-
-    const policy = await this.db.communityInheritancePolicy.upsert({
-      where: { communityGroupId: group.id },
-      create: {
-        communityGroupId: group.id,
-        enabled
-      },
-      update: { enabled },
-      include: { communityGroup: true }
-    });
-    await this.auditCommunityPolicyMutation(actorWid, policy.communityGroupId, 'group.community.inheritance.set', {
-      chatId,
-      enabled
-    });
-    if (owner === 'shadow' && this.options.topologyCoverage) {
-      // Keep the plugin's policy in step so the shadow comparison stays meaningful.
-      const actor = await this.identityAddresses.ensureIdentity(actorWid).catch(() => undefined);
-      await this.options.topologyCoverage.changePolicy({
-        root: group,
-        enabled,
-        ...(actor ? { actorIdentityId: actor.id } : {})
-      }).catch((error) => {
-        logger.warn({ error, chatId }, 'Unable to mirror the community inheritance policy to its plugin owner');
-      });
-    }
-    if (policy.enabled) {
-      await this.autoEnrollKnownCommunityChildren(policy.communityGroup, transport);
-    } else {
-      await this.removeInheritedCommunityScopes(policy.communityGroupId);
-    }
-    const inheritedScopes = await this.directCommunityScopes(policy.communityGroupId);
-    return {
-      kind: 'updated',
-      policy: toCommunityInheritancePolicySummary(policy.communityGroup, policy, inheritedScopes)
-    };
+    return this.setPluginCoveragePolicy(group, enabled, actorWid, transport);
   }
 
   private async setPluginCoveragePolicy(
@@ -640,7 +587,7 @@ export class GroupManager {
   ): Promise<CommunityInheritancePolicyMutationResult> {
     const provider = this.options.topologyCoverage;
     if (!provider) {
-      throw new Error('The account runtime must apply this change because a plugin owns community inheritance.');
+      throw new Error('The account runtime must apply this change because a plugin decides community inheritance.');
     }
     const actor = await this.identityAddresses.ensureIdentity(actorWid);
     const view = await provider.changePolicy({ root: group, enabled, actorIdentityId: actor.id });
@@ -653,7 +600,7 @@ export class GroupManager {
     if (view.enabled) {
       await this.autoEnrollKnownCommunityChildren(group, transport);
     } else {
-      await this.removeInheritedCommunityScopes(group.id, true);
+      await this.removeInheritedCommunityScopes(group.id);
     }
     const inheritedScopes = await this.directCommunityScopes(group.id);
     return {
@@ -841,7 +788,7 @@ export class GroupManager {
     await this.db.scopeGroup.deleteMany({
       where: { groupId: group.id }
     });
-    if (group.communityPolicy?.enabled) {
+    if (group.topologyCoverageGrants?.[0]?.enabled) {
       await this.removeInheritedCommunityScopes(group.id);
     }
     const updated = await this.db.groupRegistry.update({
@@ -997,11 +944,6 @@ export class GroupManager {
       select: {
         id: true,
         chatId: true,
-        communityPolicy: {
-          select: {
-            enabled: true
-          }
-        },
         topologyCoverageGrants: {
           where: { enabled: true },
           select: { id: true }
@@ -1013,7 +955,7 @@ export class GroupManager {
       create: { scopeId, groupId: group.id, directlyAttached: true },
       update: { directlyAttached: true }
     });
-    if (await this.rootCoverageActive(group)) {
+    if (this.rootCoverageActive(group)) {
       await this.autoEnrollKnownCommunityChildren(group);
     }
   }
@@ -1024,11 +966,6 @@ export class GroupManager {
       select: {
         id: true,
         chatId: true,
-        communityPolicy: {
-          select: {
-            enabled: true
-          }
-        },
         topologyCoverageGrants: {
           where: { enabled: true },
           select: { id: true }
@@ -1061,7 +998,7 @@ export class GroupManager {
     } else {
       await this.db.scopeGroup.delete({ where: { id: link.id } });
     }
-    if (await this.rootCoverageActive(group)) {
+    if (this.rootCoverageActive(group)) {
       await this.autoEnrollKnownCommunityChildren(group);
     }
     return 1;
@@ -1082,18 +1019,13 @@ export class GroupManager {
       select: {
         id: true,
         chatId: true,
-        communityPolicy: {
-          select: {
-            enabled: true
-          }
-        },
         topologyCoverageGrants: {
           where: { enabled: true },
           select: { id: true }
         }
       }
     });
-    if (await this.rootCoverageActive(group)) {
+    if (this.rootCoverageActive(group)) {
       await this.autoEnrollKnownCommunityChildren(group);
     }
   }
@@ -1538,7 +1470,7 @@ export class GroupManager {
         enrollmentStatus: { not: EnrollmentStatus.LEFT },
         OR: [
           { communityMetadata: { is: { isCommunity: true } } },
-          { communityPolicy: { isNot: null } }
+          { topologyCoverageGrants: { some: {} } }
         ]
       },
       select: {
@@ -1617,7 +1549,7 @@ export class GroupManager {
           enrollmentStatus: { not: EnrollmentStatus.LEFT },
           OR: [
             { communityMetadata: { is: { isCommunity: true } } },
-            { communityPolicy: { isNot: null } }
+            { topologyCoverageGrants: { some: {} } }
           ]
         },
         select: {
@@ -1760,24 +1692,15 @@ export class GroupManager {
     }).groupDiscoverySuppression;
   }
 
-  /**
-   * Whether a change to this root must recompute its children. The legacy
-   * writer follows its policy row; a plugin owner follows the operator grant.
-   */
-  private async rootCoverageActive(group: {
-    communityPolicy?: { enabled: boolean } | null | undefined;
-    topologyCoverageGrants?: Array<{ id: string }> | undefined;
-  }): Promise<boolean> {
-    if (await this.topologyCoverageOwner() === 'plugin') {
-      return (group.topologyCoverageGrants?.length ?? 0) > 0;
-    }
-    return Boolean(group.communityPolicy?.enabled);
+  /** Whether a change to this root must recompute its children: it follows the operator's grant. */
+  private rootCoverageActive(group: { topologyCoverageGrants?: Array<{ id: string }> | undefined }): boolean {
+    return (group.topologyCoverageGrants?.length ?? 0) > 0;
   }
 
   private async autoEnrollKnownCommunityChildren(communityGroup: {
     chatId: string;
   }, transport?: TransportAdapter | undefined): Promise<void> {
-    if (!this.options.topologyCoverage && await this.topologyCoverageOwner() === 'plugin') {
+    if (!this.options.topologyCoverage) {
       await this.queueTopologyCoverageRequest(communityGroup.chatId, 'root-changed');
       return;
     }
@@ -1903,91 +1826,40 @@ export class GroupManager {
         .map((link) => ({ id: link.scope.id, name: link.scope.name, kind: link.scope.kind }))
     };
     const child = { ...group, isCommunityAnnounce: metadata.isCommunityAnnounce };
-    const owner = await this.topologyCoverageOwner();
-
-    if (owner === 'plugin') {
-      const provider = this.options.topologyCoverage;
-      if (!provider) {
-        await this.queueTopologyCoverageRequest(linkedParentChatId, `child:${chatId}`);
-        return;
-      }
-      const outcome = await provider.decide({ child, root, trigger, dryRun: false });
-      if (outcome.kind === 'not-authorized') {
-        return;
-      }
-      if (outcome.kind === 'denied') {
-        // A failed or out-of-bounds provider grants nothing new and keeps what exists.
-        await this.audit.record({
-          groupId: group.id,
-          action: 'group.coverage.denied',
-          targetJson: { chatId, communityChatId: communityGroup.chatId, pluginId: outcome.pluginId, trigger },
-          metadataJson: { reason: outcome.reason }
-        });
-        return;
-      }
-      const decision = providerOutcomeAsDecision(outcome)!;
-      await this.applyTopologyCoverage(group, communityGroup, root, decision, linkedParentChatId, outcome.pluginId);
-      return;
-    }
-
-    const legacyDecision = legacyTopologyCoverageDecision({ child, root, policy: communityGroup.communityPolicy });
-    if (owner === 'shadow') {
-      await this.recordShadowCoverage(child, root, trigger, legacyDecision);
-    }
-    if (!legacyDecision) {
-      return;
-    }
-    await this.applyTopologyCoverage(group, communityGroup, root, legacyDecision, linkedParentChatId, undefined);
-  }
-
-  private async recordShadowCoverage(
-    child: { id: string; chatId: string; displayName: string | null; enrollmentStatus: EnrollmentStatus; managementMode: ManagementMode; isCommunityAnnounce?: boolean | null | undefined },
-    root: TopologyCoverageRoot,
-    trigger: TopologyCoverageTrigger,
-    legacyDecision: TopologyCoverageDecision | undefined
-  ): Promise<void> {
     const provider = this.options.topologyCoverage;
     if (!provider) {
+      // Without a grant no plugin may decide, so only an authorized root needs the runtime.
+      if ((communityGroup.topologyCoverageGrants?.length ?? 0) > 0) {
+        await this.queueTopologyCoverageRequest(linkedParentChatId, `child:${chatId}`);
+      }
       return;
     }
-    try {
-      const outcome = await provider.decide({ child, root, trigger, dryRun: true });
-      const pluginDecision = providerOutcomeAsDecision(outcome);
-      const matched = outcome.kind !== 'denied' && sameTopologyCoverageDecision(legacyDecision, pluginDecision);
-      const pluginId = 'pluginId' in outcome ? outcome.pluginId : '';
-      const fingerprint = JSON.stringify([child.id, root.id, matched, legacyDecision ?? null, outcome]);
-      if (matched && this.recordedShadowDecisions.has(fingerprint)) {
-        return;
-      }
-      this.recordedShadowDecisions.add(fingerprint);
-      if (this.recordedShadowDecisions.size > 5_000) {
-        this.recordedShadowDecisions.clear();
-      }
-      await this.db.topologyCoverageShadowDecision.create({
-        data: {
-          runtimeBindingId: this.runtimeBindingId,
-          childGroupId: child.id,
-          rootGroupId: root.id,
-          pluginId,
-          trigger,
-          matched,
-          legacyJson: (legacyDecision ?? { untouched: true }) as unknown as Prisma.InputJsonValue,
-          pluginJson: outcome as unknown as Prisma.InputJsonValue
-        }
-      });
-    } catch (error) {
-      logger.warn({ error, chatId: child.chatId }, 'Shadow topology coverage comparison failed');
+    const outcome = await provider.decide({ child, root, trigger, dryRun: false });
+    if (outcome.kind === 'not-authorized') {
+      return;
     }
+    if (outcome.kind === 'denied') {
+      // A failed or out-of-bounds provider grants nothing new and keeps what exists.
+      await this.audit.record({
+        groupId: group.id,
+        action: 'group.coverage.denied',
+        targetJson: { chatId, communityChatId: communityGroup.chatId, pluginId: outcome.pluginId, trigger },
+        metadataJson: { reason: outcome.reason }
+      });
+      return;
+    }
+    const decision = providerOutcomeAsDecision(outcome)!;
+    await this.applyTopologyCoverage(group, communityGroup, root, decision, linkedParentChatId, outcome.pluginId);
   }
 
-  /** Host enforcement and bookkeeping shared by every coverage writer. */
+  /** Host enforcement and bookkeeping for a plugin decision. */
   private async applyTopologyCoverage(
     group: { id: string; chatId: string; displayName: string | null; enrollmentStatus: EnrollmentStatus; managementMode: ManagementMode },
     communityGroup: { id: string; chatId: string; managementMode: ManagementMode },
     root: TopologyCoverageRoot,
     decision: TopologyCoverageDecision,
     linkedParentChatId: string,
-    derivedByPluginId: string | undefined
+    derivedByPluginId: string
   ): Promise<void> {
     const chatId = group.chatId;
     const allowedScopeIds = new Set(root.attachedScopes.map((scope) => scope.id));
@@ -2103,7 +1975,7 @@ export class GroupManager {
     childGroupId: string,
     communityGroupId: string,
     inheritedScopeIds: string[],
-    derivedByPluginId?: string | undefined
+    derivedByPluginId: string
   ): Promise<void> {
     const desiredScopeIds = new Set(inheritedScopeIds);
     const existing = await this.db.scopeGroup.findMany({
@@ -2128,9 +2000,7 @@ export class GroupManager {
       if (link.directlyAttached) {
         await this.db.scopeGroup.update({
           where: { id: link.id },
-          data: derivedByPluginId
-            ? { inheritedFromCommunityGroupId: null, derivedByPluginId: null, derivedAt: null }
-            : { inheritedFromCommunityGroupId: null }
+          data: { inheritedFromCommunityGroupId: null, derivedByPluginId: null, derivedAt: null }
         });
       } else {
         await this.db.scopeGroup.delete({ where: { id: link.id } });
@@ -2144,32 +2014,30 @@ export class GroupManager {
             groupId: childGroupId
           }
         },
-        // The legacy writer's rows stay exactly as before; only a plugin writer
-        // records provenance.
+        // Every derived link records the plugin that asked for it.
         create: {
           scopeId,
           groupId: childGroupId,
           directlyAttached: false,
           inheritedFromCommunityGroupId: communityGroupId,
-          ...(derivedByPluginId ? { derivedByPluginId, derivedAt: new Date() } : {})
+          derivedByPluginId,
+          derivedAt: new Date()
         },
         update: {
           inheritedFromCommunityGroupId: communityGroupId,
-          ...(derivedByPluginId ? { derivedByPluginId } : {})
+          derivedByPluginId
         }
       });
     }
   }
 
-  private async removeInheritedCommunityScopes(communityGroupId: string, clearProvenance = false): Promise<void> {
+  private async removeInheritedCommunityScopes(communityGroupId: string): Promise<void> {
     await this.db.scopeGroup.updateMany({
       where: {
         inheritedFromCommunityGroupId: communityGroupId,
         directlyAttached: true
       },
-      data: clearProvenance
-        ? { inheritedFromCommunityGroupId: null, derivedByPluginId: null, derivedAt: null }
-        : { inheritedFromCommunityGroupId: null }
+      data: { inheritedFromCommunityGroupId: null, derivedByPluginId: null, derivedAt: null }
     });
     await this.db.scopeGroup.deleteMany({
       where: {
@@ -2282,6 +2150,8 @@ export class GroupManager {
 }
 
 function toGroupInspectionSummary(group: GroupInspectionRecord, latestCapability: GroupCapabilitySummary | null): GroupInspectionSummary {
+  // The root's inheritance state is its latest coverage grant.
+  const coverageGrant = group.topologyCoverageGrants?.[0];
   return {
     id: group.id,
     chatId: group.chatId,
@@ -2307,12 +2177,12 @@ function toGroupInspectionSummary(group: GroupInspectionRecord, latestCapability
     ...(group.communityMetadata
       ? { communityMetadata: toGroupCommunityMetadataSummary(group.communityMetadata) }
       : {}),
-    ...(group.communityPolicy
+    ...(coverageGrant
       ? {
           communityPolicy: {
-            enabled: group.communityPolicy.enabled,
-            createdAt: group.communityPolicy.createdAt,
-            updatedAt: group.communityPolicy.updatedAt
+            enabled: coverageGrant.enabled,
+            createdAt: coverageGrant.createdAt,
+            updatedAt: coverageGrant.updatedAt
           }
         }
       : {}),
@@ -2457,13 +2327,8 @@ function toCommunityInheritancePolicySummary(
     scopes?: Array<{
       scope: Pick<GroupScopeSummary, 'id' | 'name' | 'kind'>;
     }>;
-    communityPolicy?: {
-      enabled: boolean;
-      createdAt?: Date | undefined;
-      updatedAt?: Date | undefined;
-    } | null;
   },
-  policy: { enabled: boolean; createdAt?: Date | undefined; updatedAt?: Date | undefined } | null | undefined = communityGroup.communityPolicy,
+  policy: { enabled: boolean; createdAt?: Date | undefined; updatedAt?: Date | undefined } | null | undefined,
   inheritedScopes = communityGroup.scopes?.map((link) => link.scope) ?? []
 ): CommunityInheritancePolicySummary {
   return {

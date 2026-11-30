@@ -10,11 +10,7 @@ async communityForScope(scopeId: string): Promise<PluginConsoleChoice | null> {
     const policyGroup = await this.db.groupRegistry.findFirst({
       where: {
         runtimeBindingId: context.runtimeBindingId,
-        communityPolicy: {
-          is: {
-            enabled: true
-          }
-        },
+        topologyCoverageGrants: { some: { enabled: true } },
         scopes: {
           some: {
             scopeId,
@@ -192,11 +188,7 @@ async children(communityGroup: PluginConsoleChoice | null): Promise<PluginConsol
       where: {
         runtimeBindingId: context.runtimeBindingId,
         enrollmentStatus: EnrollmentStatus.ENROLLED,
-        communityPolicy: {
-          is: {
-            enabled: true
-          }
-        },
+        topologyCoverageGrants: { some: { enabled: true } },
         scopes: {
           some: {
             scopeId: { in: scopeIds },

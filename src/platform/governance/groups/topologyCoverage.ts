@@ -3,11 +3,8 @@ import { EnrollmentStatus, ManagementMode, type PrismaClient } from '@prisma/cli
 /**
  * Derived scope coverage: a group WhatsApp links below a root may be covered by
  * the root's explicit scopes. WABP observes the link and enforces the limits;
- * the writer that decides is either the legacy host policy or a plugin.
+ * the plugin an operator authorized for the root decides.
  */
-export type TopologyCoverageOwner = 'legacy' | 'shadow' | 'plugin';
-
-export const TOPOLOGY_COVERAGE_OWNERS: readonly TopologyCoverageOwner[] = ['legacy', 'shadow', 'plugin'];
 
 export type TopologyCoverageTrigger = 'event' | 'child-registered' | 'discovery' | 'root-changed' | 'reconcile';
 
@@ -76,29 +73,6 @@ export interface TopologyCoverageProvider {
   }): Promise<TopologyCoveragePolicyView>;
 }
 
-/**
- * The legacy rule, kept as a pure function so shadow mode can compare it with a
- * plugin's answer: an enabled policy covers every non-ignored child with the
- * root's explicit community scopes, enrolls it and copies the root's mode.
- * `undefined` means the legacy writer leaves the child alone (no policy row).
- */
-export function legacyTopologyCoverageDecision(input: {
-  child: Pick<TopologyCoverageChild, 'enrollmentStatus'>;
-  root: TopologyCoverageRoot;
-  policy: { enabled: boolean } | null | undefined;
-}): TopologyCoverageDecision | undefined {
-  if (!input.policy || isCoverageFrozen(input.child.enrollmentStatus)) {
-    return undefined;
-  }
-  const communityScopes = input.policy.enabled
-    ? input.root.attachedScopes.filter((scope) => scope.kind === 'COMMUNITY_LIKE').map((scope) => scope.id)
-    : [];
-  if (isCoverageBlocked(input.child.enrollmentStatus) || communityScopes.length === 0) {
-    return { scopeIds: [], enroll: false, managementMode: 'keep' };
-  }
-  return { scopeIds: communityScopes, enroll: true, managementMode: 'inherit-root' };
-}
-
 export function isCoverageBlocked(status: EnrollmentStatus): boolean {
   return status === EnrollmentStatus.IGNORED || status === EnrollmentStatus.LEFT;
 }
@@ -159,24 +133,6 @@ export function validateTopologyCoverageDecision(
   };
 }
 
-export function sameTopologyCoverageDecision(
-  left: TopologyCoverageDecision | undefined,
-  right: TopologyCoverageDecision | undefined
-): boolean {
-  if (!left || !right) {
-    return left === right;
-  }
-  const leftScopes = [...left.scopeIds].sort();
-  const rightScopes = [...right.scopeIds].sort();
-  if (leftScopes.length !== rightScopes.length || leftScopes.some((scopeId, index) => scopeId !== rightScopes[index])) {
-    return false;
-  }
-  if (leftScopes.length === 0) {
-    return true;
-  }
-  return left.enroll === right.enroll && left.managementMode === right.managementMode;
-}
-
 export function providerOutcomeAsDecision(outcome: TopologyCoverageProviderOutcome): TopologyCoverageDecision | undefined {
   switch (outcome.kind) {
     case 'not-authorized':
@@ -190,19 +146,28 @@ export function providerOutcomeAsDecision(outcome: TopologyCoverageProviderOutco
 }
 
 /**
- * Ownership is read once per process. Switching owners is recorded with a
- * runtime revision and takes effect when the bot and worker restart, so two
- * writers never run in one process.
+ * Which loaded plugin provides coverage. A binding may record an explicit choice
+ * (TopologyCoverageOwnership.pluginId, set when several plugins subscribe to
+ * `group.topology`); otherwise the only provider is used. Read once per process.
  */
-export class TopologyCoverageOwnershipReader {
-  private cached: Promise<{ owner: TopologyCoverageOwner; pluginId?: string | undefined }> | undefined;
+export class TopologyCoverageProviderChoice {
+  private cached: Promise<string | undefined> | undefined;
 
   constructor(
     private readonly db: PrismaClient,
     private readonly runtimeBindingId: string
   ) {}
 
-  read(): Promise<{ owner: TopologyCoverageOwner; pluginId?: string | undefined }> {
+  /** The recorded plugin, or the single candidate; undefined when none or ambiguous. */
+  async pluginId(candidates: readonly string[]): Promise<string | undefined> {
+    const recorded = await this.recorded();
+    if (recorded) {
+      return candidates.includes(recorded) ? recorded : undefined;
+    }
+    return candidates.length === 1 ? candidates[0] : undefined;
+  }
+
+  private recorded(): Promise<string | undefined> {
     this.cached ??= this.load().catch((error) => {
       this.cached = undefined;
       throw error;
@@ -210,15 +175,14 @@ export class TopologyCoverageOwnershipReader {
     return this.cached;
   }
 
-  private async load(): Promise<{ owner: TopologyCoverageOwner; pluginId?: string | undefined }> {
+  private async load(): Promise<string | undefined> {
     const delegate = (this.db as PrismaClient & {
       topologyCoverageOwnership?: PrismaClient['topologyCoverageOwnership'] | undefined;
     }).topologyCoverageOwnership;
     if (!delegate) {
-      return { owner: 'legacy' };
+      return undefined;
     }
     const row = await delegate.findUnique({ where: { runtimeBindingId: this.runtimeBindingId } });
-    const owner = TOPOLOGY_COVERAGE_OWNERS.find((candidate) => candidate === row?.owner) ?? 'legacy';
-    return { owner, ...(row?.pluginId ? { pluginId: row.pluginId } : {}) };
+    return row?.pluginId ?? undefined;
   }
 }

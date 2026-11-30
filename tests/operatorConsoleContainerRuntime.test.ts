@@ -721,7 +721,7 @@ describe('operator console container runtime catalog', () => {
           displayName: 'Topomare Community',
           scopeIds: ['scope-1'],
           communityMetadata: { isCommunity: true },
-          communityPolicy: { enabled: true }
+          coverageGrant: { enabled: true }
         },
         {
           id: 'announcements',
@@ -1265,6 +1265,40 @@ describe('operator console container runtime catalog', () => {
     await expect(accountRuntimes.startBot('.env.bot-a'))
       .rejects.toThrow('Production account lifecycle requires the host lifecycle broker');
     expect(commands).toHaveLength(0);
+  });
+
+  it('puts the previous always-on intent back when a broker start or restart fails', async () => {
+    const db = fakeDb();
+    db.state.runtimeBindings.push({
+      id: 'binding-a', whatsAppSessionId: 'session-a', whatsAppAccountId: 'account-a',
+      envFile: '.env.bot-a', appPort: 3210, appBaseUrl: 'http://wabp-binding-a-bot:3210',
+      autoRecoverEnabled: false, desiredRunning: false
+    });
+    const seen: Array<{ action: string; desired: boolean | undefined }> = [];
+    const broker: LifecycleBroker = {
+      request: async (action, runtimeBindingId) => {
+        seen.push({ action, desired: db.state.runtimeBindings[0]?.desiredRunning });
+        if (action === 'status') {
+          return { schemaVersion: 'topomare.wabp.lifecycle-result.v1', action, runtimeBindingId, requestId: 'test-request',
+            status: 'succeeded', exitCode: 0, output: JSON.stringify({ schemaVersion: 1, runtimeBindingId, health: false, ready: false }) };
+        }
+        throw new Error('runtime start could not be prepared');
+      }
+    };
+    const { accountRuntimes } = fixtureInstances({
+      envFile: '.env.bot-a', db, lifecycleBroker: broker,
+      envText: 'WHATSAPP_SESSION_ID=session-a\nRUNTIME_BINDING_ID=binding-a\nWHATSAPP_ACCOUNT_ID=account-a\nAPP_PORT=3210\nACCOUNT_RUNTIME_HOST_PORT=3210\nWABP_BOT_NETWORK_ALIAS=wabp-binding-a-bot\nAPP_BASE_URL=http://wabp-binding-a-bot:3210\n',
+      healthResponding: async () => false
+    });
+    await expect(accountRuntimes.startBot('.env.bot-a')).rejects.toThrow('could not be prepared');
+    expect(db.state.runtimeBindings[0]).toMatchObject({ desiredRunning: false });
+    await expect(accountRuntimes.restartBot('.env.bot-a')).rejects.toThrow('could not be prepared');
+    expect(db.state.runtimeBindings[0]).toMatchObject({ desiredRunning: false });
+    // The intent was recorded while the broker worked, as recovery needs.
+    expect(seen.filter(({ action }) => action !== 'status').every(({ desired }) => desired === true)).toBe(true);
+    db.state.runtimeBindings[0]!.desiredRunning = true;
+    await expect(accountRuntimes.restartBot('.env.bot-a')).rejects.toThrow('could not be prepared');
+    expect(db.state.runtimeBindings[0]).toMatchObject({ desiredRunning: true });
   });
 
   it('records always-on intent before broker start and stop actions', async () => {
@@ -2893,7 +2927,7 @@ function fakeDb(seed: {
       isCommunity?: boolean | null | undefined;
       isCommunityAnnounce?: boolean | null | undefined;
     } | null | undefined;
-    communityPolicy?: {
+    coverageGrant?: {
       enabled: boolean;
     } | null | undefined;
   }> | undefined;
@@ -2967,7 +3001,7 @@ function fakeDb(seed: {
         isCommunity?: boolean | null | undefined;
         isCommunityAnnounce?: boolean | null | undefined;
       } | null | undefined;
-      communityPolicy?: {
+      coverageGrant?: {
         enabled: boolean;
       } | null | undefined;
     }>;
@@ -3013,7 +3047,7 @@ function fakeDb(seed: {
       managementMode: group.managementMode ?? 'MANAGE',
       scopeIds: group.scopeIds ?? [],
       ...(group.communityMetadata !== undefined ? { communityMetadata: group.communityMetadata } : {}),
-      ...(group.communityPolicy !== undefined ? { communityPolicy: group.communityPolicy } : {})
+      ...(group.coverageGrant !== undefined ? { coverageGrant: group.coverageGrant } : {})
     })),
     pluginInstallations: (seed.pluginInstallations ?? []).map((installation) => ({
       id: `installation-${installation.pluginId}`,
@@ -3438,7 +3472,7 @@ function fakeDb(seed: {
         return group ? groupRecord(group, {
           select: input.select,
           includeScopes: Boolean(input.include?.scopes),
-          includeCommunityPolicy: Boolean(input.include?.communityPolicy)
+          includeCoverageGrants: Boolean(input.include?.topologyCoverageGrants)
         }) : null;
       }
     },
@@ -3559,10 +3593,11 @@ function matchesGroupWhere(group: ReturnType<typeof fakeDb>['state']['groups'][n
   if (typeof where.enrollmentStatus === 'string' && group.enrollmentStatus !== where.enrollmentStatus) {
     return false;
   }
-  const communityPolicy = where.communityPolicy as { is?: { enabled?: boolean } } | undefined;
-  if (communityPolicy?.is) {
-    if (!group.communityPolicy) return false;
-    if (communityPolicy.is.enabled !== undefined && group.communityPolicy.enabled !== communityPolicy.is.enabled) return false;
+  // The seed's coverageGrant stands for the root's inheritance grant (TopologyCoverageGrant).
+  const grants = where.topologyCoverageGrants as { some?: { enabled?: boolean } } | undefined;
+  if (grants?.some) {
+    if (!group.coverageGrant) return false;
+    if (grants.some.enabled !== undefined && group.coverageGrant.enabled !== grants.some.enabled) return false;
   }
   const communityMetadata = where.communityMetadata as {
     is?: { linkedParentChatId?: string; isCommunity?: boolean; isCommunityAnnounce?: boolean };
@@ -3590,7 +3625,7 @@ function groupRecord(
   options: {
     select?: Record<string, boolean> | undefined;
     includeScopes?: boolean | undefined;
-    includeCommunityPolicy?: boolean | undefined;
+    includeCoverageGrants?: boolean | undefined;
   }
 ) {
   const record: Record<string, unknown> = {
@@ -3601,7 +3636,7 @@ function groupRecord(
     enrollmentStatus: group.enrollmentStatus,
     managementMode: group.managementMode,
     communityMetadata: group.communityMetadata ?? null,
-    communityPolicy: group.communityPolicy ?? null,
+    topologyCoverageGrants: group.coverageGrant ? [{ id: `grant:${group.id}`, ...group.coverageGrant }] : [],
     scopes: group.scopeIds.map((scopeId) => ({
       id: `${scopeId}:${group.id}`,
       scopeId,
@@ -3612,8 +3647,8 @@ function groupRecord(
   if (!options.includeScopes) {
     record.scopes = [];
   }
-  if (!options.includeCommunityPolicy) {
-    record.communityPolicy = null;
+  if (!options.includeCoverageGrants) {
+    record.topologyCoverageGrants = [];
   }
   if (!options.select) {
     return record;

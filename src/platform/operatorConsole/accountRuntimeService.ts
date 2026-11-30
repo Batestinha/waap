@@ -1087,8 +1087,11 @@ export class OperatorConsoleAccountRuntimeService {
         this.appendRuntimeLog(envFile, 'Temporarily starting the designated bot for WhatsApp Web compatibility checks.');
       }
       if (this.lifecycleBroker) {
-        if (!temporary) await this.setDesiredRunning(metadata.runtimeBindingId, true);
-        await this.runBrokerLifecycle(envFile, metadata, 'start');
+        if (temporary) {
+          await this.runBrokerLifecycle(envFile, metadata, 'start');
+        } else {
+          await this.withDesiredRunning(metadata.runtimeBindingId, () => this.runBrokerLifecycle(envFile, metadata, 'start'));
+        }
         return true;
       }
       this.assertUnbrokeredLifecycleAllowed();
@@ -1221,8 +1224,7 @@ export class OperatorConsoleAccountRuntimeService {
     this.prepareLocalAuthPermissions(envFile, metadata, envMap);
     if (this.lifecycleBroker) {
       await this.assertNoBindingConfigDrift(envFile, metadata);
-      await this.setDesiredRunning(metadata.runtimeBindingId, true);
-      await this.runBrokerLifecycle(envFile, metadata, 'restart');
+      await this.withDesiredRunning(metadata.runtimeBindingId, () => this.runBrokerLifecycle(envFile, metadata, 'restart'));
       return;
     }
     this.assertUnbrokeredLifecycleAllowed();
@@ -2494,6 +2496,23 @@ export class OperatorConsoleAccountRuntimeService {
       }
       return value as unknown as BotRecoveryState;
     } catch { return null; }
+  }
+
+  /**
+   * Records the always-on intent before a broker start or restart (the broker's recovery reads it),
+   * and puts the previous intent back when that lifecycle fails, so a failed start leaves nothing behind.
+   */
+  private async withDesiredRunning(runtimeBindingId: string, lifecycle: () => Promise<unknown>): Promise<void> {
+    const previous = await this.db.runtimeBinding.findUnique({ where: { id: runtimeBindingId }, select: { desiredRunning: true } });
+    await this.setDesiredRunning(runtimeBindingId, true);
+    try {
+      await lifecycle();
+    } catch (error) {
+      if (previous && !previous.desiredRunning) {
+        await this.setDesiredRunning(runtimeBindingId, false).catch(() => undefined);
+      }
+      throw error;
+    }
   }
 
   private async setDesiredRunning(runtimeBindingId: string, desiredRunning: boolean): Promise<void> {

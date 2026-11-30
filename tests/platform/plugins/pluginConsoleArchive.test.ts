@@ -20,8 +20,8 @@ function fixture() {
         where.whatsAppAccountId === 'account-fixture' && where.parentScopeId.in.includes('scope-root')
           ? [{ id: 'scope-child' }] : [])
     },
-    groupRegistry: { findMany: vi.fn(async ({ where }: { where: { runtimeBindingId: string; communityPolicy?: unknown } }) =>
-      where.runtimeBindingId !== 'runtime-fixture' || where.communityPolicy ? [] : [{ id: 'group-fixture',
+    groupRegistry: { findMany: vi.fn(async ({ where }: { where: { runtimeBindingId: string; topologyCoverageGrants?: unknown } }) =>
+      where.runtimeBindingId !== 'runtime-fixture' || where.topologyCoverageGrants ? [] : [{ id: 'group-fixture',
         chatId: 'owned@g.us', displayName: 'Fixture group', communityMetadata: { linkedParentChatId: 'community@g.us' },
         scopes: [{ scope: { id: 'scope-child', name: 'Fixture child', kind: 'COMMUNITY_LIKE' } }] }]) }
   };

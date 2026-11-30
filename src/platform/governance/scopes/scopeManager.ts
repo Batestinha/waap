@@ -77,7 +77,11 @@ const scopeDumpInclude = Prisma.validator<Prisma.ScopeInclude>()({
       group: {
         include: {
           communityMetadata: true,
-          communityPolicy: true,
+          topologyCoverageGrants: {
+            orderBy: { updatedAt: 'desc' },
+            take: 1,
+            select: { enabled: true, createdAt: true, updatedAt: true }
+          },
           capabilitySnapshots: {
             orderBy: { checkedAt: 'desc' },
             take: 1
@@ -1194,16 +1198,17 @@ function toDump(
       createdAt: rateLimit.createdAt,
       updatedAt: rateLimit.updatedAt
     })),
+    // The visible inheritance state of a root is its coverage grant.
     communityPolicies: asArray(scope.groups)
-      .filter((link) => link.directlyAttached && link.group.communityPolicy)
+      .filter((link) => link.directlyAttached && link.group.topologyCoverageGrants?.[0])
       .map((link) => ({
       communityGroup: {
         chatId: link.group.chatId,
         displayName: link.group.displayName
       },
-      enabled: link.group.communityPolicy!.enabled,
-      createdAt: link.group.communityPolicy!.createdAt,
-      updatedAt: link.group.communityPolicy!.updatedAt
+      enabled: link.group.topologyCoverageGrants![0]!.enabled,
+      createdAt: link.group.topologyCoverageGrants![0]!.createdAt,
+      updatedAt: link.group.topologyCoverageGrants![0]!.updatedAt
     })),
     auditLogs: asArray(scope.auditLogs).map((log) => ({
       id: log.id,
@@ -1240,10 +1245,10 @@ function toDumpGroup(link: ScopeDumpRecord['groups'][number]): ScopeDumpGroupSum
       metadataSource: group.communityMetadata.metadataSource,
       observedAt: group.communityMetadata.observedAt
     } : null,
-    communityPolicy: group.communityPolicy ? {
-      enabled: group.communityPolicy.enabled,
-      createdAt: group.communityPolicy.createdAt,
-      updatedAt: group.communityPolicy.updatedAt
+    communityPolicy: group.topologyCoverageGrants?.[0] ? {
+      enabled: group.topologyCoverageGrants[0].enabled,
+      createdAt: group.topologyCoverageGrants[0].createdAt,
+      updatedAt: group.topologyCoverageGrants[0].updatedAt
     } : null,
     ...(latestCapability ? {
       latestCapability: {
