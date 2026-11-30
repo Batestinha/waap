@@ -205,6 +205,18 @@ function pruned(state: PrivateMessageSafetyState, now: number, policy: PrivateMe
  * long hold never waits inline first. Recording happens on admission, before the send: a message that
  * then fails still counts, which errs on the slow side.
  */
+/**
+ * Host-only marker for the MFA service's login-code sends (the code and its explanation). It is a
+ * Symbol on purpose: plugin send options cross a JSON bridge and can't carry one, so no plugin can
+ * claim the exemption. `sensitiveContent` keeps only its archive/origin meaning.
+ */
+export const HOST_AUTHENTICATION_CODE_SEND: unique symbol = Symbol('wabp.host-authentication-code-send');
+
+/** Spread into the send options of a host login-code send. */
+export function hostAuthenticationCodeSend(): { [HOST_AUTHENTICATION_CODE_SEND]: true } {
+  return { [HOST_AUTHENTICATION_CODE_SEND]: true };
+}
+
 export function decidePrivateMessage(
   previous: PrivateMessageSafetyState,
   input: {
@@ -377,10 +389,10 @@ export class PrivateMessageSafety {
   }
 
   /** Waits out short spacing; throws PrivateMessageHeldError when the message must not go now. */
-  async admit(chatId: string, options: { sensitiveContent?: string | undefined } = {}): Promise<PrivateMessageAudience> {
-    // An authentication code (and its explanation) has its own recipient and account limits in the MFA
+  async admit(chatId: string, options: { hostAuthenticationCode?: boolean | undefined } = {}): Promise<PrivateMessageAudience> {
+    // A host login code (and its explanation) has its own recipient and account limits in the MFA
     // service and must arrive within seconds; it skips only the spacing wait and still counts as a send.
-    const skipSpacing = options.sensitiveContent === 'authentication-code';
+    const skipSpacing = options.hostAuthenticationCode === true;
     const policy = validatePrivateMessageSafetyPolicy({ ...await this.options.policy() });
     const isContact = await this.isKnownContact(chatId);
     const jitterMs = Math.floor(this.random() * (policy.spacingJitterMs + 1));

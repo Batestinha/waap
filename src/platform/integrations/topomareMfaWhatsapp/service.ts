@@ -1,3 +1,4 @@
+import { hostAuthenticationCodeSend } from '../../transport/privateMessageSafety';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { markPrivateMessageRequester } from '../../transport/privateMessageSafety';
 import { z } from 'zod';
@@ -484,6 +485,7 @@ export class TopomareMfaWhatsappService {
         () => this.transport.sendText(address.deliveryChatId, text, {
           idempotencyKey: sendKey,
           sensitiveContent: 'authentication-code',
+          ...hostAuthenticationCodeSend(),
           requiredProviderId: 'whatsmeow',
           requiredRemoteChatId: address.deliveryChatId,
           waitForServerAck: true,
@@ -533,6 +535,7 @@ export class TopomareMfaWhatsappService {
         const reply = await runBeforeDeadline(() => this.transport.sendText(address.deliveryChatId, explanation!, {
           idempotencyKey: `${sendKey}:explanation`,
           sensitiveContent: 'authentication-code',
+          ...hostAuthenticationCodeSend(),
           requiredProviderId: 'whatsmeow', requiredRemoteChatId: address.deliveryChatId,
           quotePolicy: requiredQuotePolicy(result.messageId!, address.deliveryChatId, 'OTP explanation'),
           quotedMessageText: text,

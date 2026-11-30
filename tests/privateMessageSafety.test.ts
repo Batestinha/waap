@@ -14,6 +14,7 @@ import {
   markPrivateRequester,
   notePrivateThrottle,
   privateSendTargetChatId,
+  hostAuthenticationCodeSend,
   type PrivateMessageSafetyState
 } from '../src/platform/transport/privateMessageSafety';
 import { privateMessageSafetyPolicyFromSetting } from '../src/platform/config/configModel';
@@ -131,10 +132,10 @@ describe('PrivateMessageSafety', () => {
     return { guard, sleeps, advance: (ms: number) => { now += ms; } };
   }
 
-  it('sends a login code and its explanation back to back under the Standard policy, still counting both', async () => {
+  it('sends a host login code and its explanation back to back under the Standard policy, still counting both', async () => {
     const { guard, sleeps } = safety({ known: ['member@lid'] });
-    await expect(guard.admit('member@lid', { sensitiveContent: 'authentication-code' })).resolves.toBe('contact');
-    await expect(guard.admit('member@lid', { sensitiveContent: 'authentication-code' })).resolves.toBe('contact');
+    await expect(guard.admit('member@lid', { hostAuthenticationCode: true })).resolves.toBe('contact');
+    await expect(guard.admit('member@lid', { hostAuthenticationCode: true })).resolves.toBe('contact');
     expect(sleeps).toEqual([]);
     // An ordinary private message right after still waits the account-wide spacing.
     await expect(guard.admit('member@lid')).resolves.toBe('contact');
@@ -150,7 +151,34 @@ describe('PrivateMessageSafety', () => {
     expect(sent.state.lastSendAt).toBe(T0);
   });
 
-  it('passes the send options of an authentication code from the router to the safety check', async () => {
+  it('exempts only the host marker: a plugin-set authentication-code label still waits for spacing', async () => {
+    const adapter = new MockTransportAdapter();
+    vi.spyOn(adapter, 'sendText').mockResolvedValue({ messageId: 'm1' } as never);
+    let now = T0;
+    const sleeps: number[] = [];
+    const guard = new PrivateMessageSafety({
+      accountId: 'account-1', store: new MemoryPrivateMessageSafetyStore(), policy: () => policy,
+      isKnownContact: async () => true, now: () => now, sleep: async (ms) => { sleeps.push(ms); now += ms; }, random: () => 0
+    });
+    const transport = createTransportRouter([{ id: 'whatsmeow', adapter, capabilities: transportCapabilitySet(['sendText']) }], {
+      identityAddresses: { resolveDeliveryAddress: async (wid: string) => wid, resolveGroupParticipantAddress: async (wid: string) => wid, resolveMentionAddress: async (wid: string) => wid },
+      groupControlGovernor: createTestGroupControlGovernorRuntime(),
+      privateMessageSafety: guard
+    });
+    // Plugin path: options cross a JSON bridge, so only the label can arrive.
+    const pluginOptions = JSON.parse(JSON.stringify({ sensitiveContent: 'authentication-code', ...hostAuthenticationCodeSend() }));
+    await transport.sendText('member@lid', 'first', pluginOptions);
+    await transport.sendText('member@lid', 'second', pluginOptions);
+    expect(sleeps).toEqual([policy.privateSpacingMs]);
+    // MFA path: code and explanation back to back, no wait.
+    now += HOUR;
+    sleeps.length = 0;
+    await transport.sendText('member@lid', 'code', { sensitiveContent: 'authentication-code', ...hostAuthenticationCodeSend() });
+    await transport.sendText('member@lid', 'explanation', { sensitiveContent: 'authentication-code', ...hostAuthenticationCodeSend() });
+    expect(sleeps).toEqual([]);
+  });
+
+  it('passes only the host marker from the router to the safety check', async () => {
     const admit = vi.fn(async () => 'contact' as const);
     const adapter = new MockTransportAdapter();
     vi.spyOn(adapter, 'sendText').mockResolvedValue({ messageId: 'm1' } as never);
@@ -159,9 +187,9 @@ describe('PrivateMessageSafety', () => {
       groupControlGovernor: createTestGroupControlGovernorRuntime(),
       privateMessageSafety: { admit, noteSendFailure: vi.fn(), markRequester: vi.fn(), close: vi.fn() } as never
     });
-    await transport.sendText('member@lid', 'code', { sensitiveContent: 'authentication-code' });
-    await transport.sendText('member@lid', 'hello');
-    expect(admit.mock.calls).toEqual([['member@lid', { sensitiveContent: 'authentication-code' }], ['member@lid', { sensitiveContent: undefined }]]);
+    await transport.sendText('member@lid', 'code', { sensitiveContent: 'authentication-code', ...hostAuthenticationCodeSend() });
+    await transport.sendText('member@lid', 'label only', { sensitiveContent: 'authentication-code' });
+    expect(admit.mock.calls).toEqual([['member@lid', { hostAuthenticationCode: true }], ['member@lid', { hostAuthenticationCode: false }]]);
   });
 
   it('waits out the short spacing inline and holds a second first contact', async () => {

@@ -50,7 +50,7 @@ import {
   OUTBOUND_DOCUMENT_MAX_BYTES
 } from './transportFileLoader';
 import type { GroupControlGovernorRuntime } from './groupControlGovernor';
-import { privateSendTargetChatId, type PrivateMessageSafety } from './privateMessageSafety';
+import { privateSendTargetChatId, type PrivateMessageSafety, HOST_AUTHENTICATION_CODE_SEND } from './privateMessageSafety';
 
 export const TRANSPORT_PROVIDER_STATUS_TIMEOUT_MS = 2_000;
 
@@ -504,9 +504,9 @@ class TransportRouterCore {
     // Every private message passes the account's private message safety first, whoever sends it.
     const privateChatId = this.privateMessageSafety ? privateSendTargetChatId(methodName, args) : undefined;
     if (privateChatId) {
-      const sendOptions = methodName === 'sendText' ? args[2] as { sensitiveContent?: unknown } | undefined : undefined;
+      const sendOptions = methodName === 'sendText' ? args[2] as Record<PropertyKey, unknown> | undefined : undefined;
       await this.privateMessageSafety!.admit(privateChatId, {
-        sensitiveContent: typeof sendOptions?.sensitiveContent === 'string' ? sendOptions.sensitiveContent : undefined
+        hostAuthenticationCode: sendOptions?.[HOST_AUTHENTICATION_CODE_SEND] === true
       });
     }
     try {

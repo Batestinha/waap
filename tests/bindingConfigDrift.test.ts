@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { bindingConfigDrift, bindingConfigDriftSettingKey, CONSOLE_ONLY_DRIFT_KEYS } from '../src/platform/config/bindingConfigDrift';
 import { recordBindingConfigDrift } from '../src/platform/config/bindingConfigDriftRecord';
+import { appConfigSchema } from '../src/platform/config/runtimeConfig';
+import { BINDING_CONFIG_DRIFT_DEFAULTS } from '../src/platform/config/bindingConfigDrift';
 
 describe('env vs RuntimeBindingConfig drift', () => {
   it('compares effective values: a row-absent key is no override, an env-absent key is its default', () => {
@@ -32,6 +34,17 @@ describe('env vs RuntimeBindingConfig drift', () => {
       'TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE', 'TOPOMARE_MFA_WHATSAPP_CONFIG_GID'
     ]);
     expect(bindingConfigDrift(env, row, { skip: CONSOLE_ONLY_DRIFT_KEYS })).not.toContain('START_ON_OPERATOR_CONSOLE_BOOT');
+  });
+
+  it('uses the runtime config schema defaults, so an env-absent key never false-positives', () => {
+    const shape = appConfigSchema.shape as Record<string, { safeParse(value: unknown): { success: boolean; data?: unknown } }>;
+    const checked = Object.entries(BINDING_CONFIG_DRIFT_DEFAULTS).filter(([key]) => shape[key]);
+    expect(checked.length).toBeGreaterThanOrEqual(20);
+    for (const [key, expected] of checked) {
+      const parsed = shape[key]!.safeParse(undefined);
+      const actual = parsed.success ? parsed.data : undefined;
+      expect([key, actual === undefined || actual === null ? '' : typeof actual === 'boolean' ? String(actual) : String(actual)]).toEqual([key, expected]);
+    }
   });
 
   it('treats a missing row or a non-object row as no drift', () => {
