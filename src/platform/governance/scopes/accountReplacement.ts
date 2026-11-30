@@ -201,7 +201,7 @@ export async function moveScopeJobs(input: {
   /** `pluginId:jobName` types removed from the source instead of moved (recorded in the result). */
   drop?: ReadonlySet<string> | undefined;
   now?: Date | undefined;
-}): Promise<{ moved: number; skipped: number; dropped: Array<{ id: string | undefined; type: string }> }> {
+}): Promise<{ moved: number; skipped: number; dropped: Array<{ id: string | undefined; type: string }>; renumbered: Array<{ from: string; to: string | undefined }> }> {
   const plan = await planScopeJobs(input.source, input.scopeIds);
   if (plan.active) throw new Error(`${plan.active} job(s) of the scope are running on the source; stop the source runtime first.`);
   const now = (input.now ?? new Date()).getTime();
@@ -209,6 +209,7 @@ export async function moveScopeJobs(input: {
   let moved = 0;
   let skipped = 0;
   const dropped: Array<{ id: string | undefined; type: string }> = [];
+  const renumbered: Array<{ from: string; to: string | undefined }> = [];
   for (const job of ((await input.source.getJobs([...MOVABLE_STATES])) as unknown as QueuedJob[]).filter((item) => forScope(item, scopes))) {
     if (input.drop?.has(jobType(job))) {
       await job.remove();
@@ -219,15 +220,18 @@ export async function moveScopeJobs(input: {
     if (typeof payload.groupId === 'string') payload.groupId = input.groupMap.get(payload.groupId) ?? payload.groupId;
     const { delay: _delay, repeat, jobId: _jobId, ...opts } = job.opts;
     if (repeat) { skipped += 1; continue; }
-    await input.target.add(job.name, { ...job.data, payload } as never, {
+    // BullMQ refuses integer custom ids; such a job (one the queue numbered itself) gets a new number.
+    const keepId = job.id && !/^\d+$/u.test(job.id) ? job.id : undefined;
+    const added = await input.target.add(job.name, { ...job.data, payload } as never, {
       ...opts,
-      ...(job.id ? { jobId: job.id } : {}),
+      ...(keepId ? { jobId: keepId } : {}),
       delay: Math.max(0, job.timestamp + (job.delay ?? 0) - now)
     });
+    if (job.id && !keepId) renumbered.push({ from: job.id, to: (added as { id?: string } | undefined)?.id });
     await job.remove();
     moved += 1;
   }
-  return { moved, skipped, dropped };
+  return { moved, skipped, dropped, renumbered };
 }
 
 /** What a copy of a scope (made before transfers existed) was used for, before it is removed. */

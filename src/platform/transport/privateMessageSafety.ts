@@ -34,6 +34,14 @@ export interface PrivateMessageSafetyPolicy {
   strikeResetAfterMs: number;
   /** How long a command or assistant invocation lets the bot answer the requester privately. */
   requesterWindowMs: number;
+  /**
+   * People who just joined a managed group chose to be there but never wrote to the bot. Their
+   * messages (a welcome) don't use the first-contact cap; they have this daily budget of their own,
+   * still inside the hourly new-chat budget and the per-person daily limit.
+   */
+  newcomersPerDay: number;
+  /** How long after joining someone counts as a newcomer. */
+  newcomerWindowMs: number;
   /** Spacing shorter than this is waited out inline; anything longer holds the message. */
   maxInlineWaitMs: number;
 }
@@ -53,7 +61,9 @@ export const DEFAULT_PRIVATE_MESSAGE_SAFETY_POLICY: PrivateMessageSafetyPolicy =
   maxThrottlePauseMs: DAY,
   strikeResetAfterMs: DAY,
   requesterWindowMs: 6 * HOUR,
-  maxInlineWaitMs: 15_000
+  maxInlineWaitMs: 15_000,
+  newcomersPerDay: 15,
+  newcomerWindowMs: DAY
 });
 
 /** Preset values; Standard is the default. Slower presets halve and quarter the budgets. */
@@ -66,7 +76,8 @@ export const PRIVATE_MESSAGE_SAFETY_PRESET_POLICIES: Record<'standard' | 'cautio
     newChatMessagesPerHour: 10,
     privateSpacingMs: 4_000,
     spacingJitterMs: 4_000,
-    throttlePauseMs: 12 * HOUR
+    throttlePauseMs: 12 * HOUR,
+    newcomersPerDay: 8
   },
   'extra-cautious': {
     ...DEFAULT_PRIVATE_MESSAGE_SAFETY_POLICY,
@@ -76,7 +87,8 @@ export const PRIVATE_MESSAGE_SAFETY_PRESET_POLICIES: Record<'standard' | 'cautio
     newChatMessagesPerHour: 5,
     privateSpacingMs: 8_000,
     spacingJitterMs: 8_000,
-    throttlePauseMs: DAY
+    throttlePauseMs: DAY,
+    newcomersPerDay: 4
   }
 };
 
@@ -92,7 +104,9 @@ export const PRIVATE_MESSAGE_SAFETY_BOUNDS: Record<keyof PrivateMessageSafetyPol
   maxThrottlePauseMs: { min: 30 * MINUTE, max: 3 * DAY },
   strikeResetAfterMs: { min: HOUR, max: 3 * DAY },
   requesterWindowMs: { min: 10 * MINUTE, max: DAY },
-  maxInlineWaitMs: { min: 0, max: MINUTE }
+  maxInlineWaitMs: { min: 0, max: MINUTE },
+  newcomersPerDay: { min: 0, max: 40 },
+  newcomerWindowMs: { min: HOUR, max: 3 * DAY }
 };
 
 export function validatePrivateMessageSafetyPolicy(policy: PrivateMessageSafetyPolicy): PrivateMessageSafetyPolicy {
@@ -108,11 +122,12 @@ export function validatePrivateMessageSafetyPolicy(policy: PrivateMessageSafetyP
   return policy;
 }
 
-export type PrivateMessageAudience = 'contact' | 'requester' | 'first-contact';
+export type PrivateMessageAudience = 'contact' | 'requester' | 'newcomer' | 'first-contact';
 export type PrivateMessageHoldReason =
   | 'throttle-pause'
   | 'hourly-limit'
   | 'first-contact-daily-limit'
+  | 'newcomer-daily-limit'
   | 'first-contact-spacing'
   | 'per-contact-daily-limit'
   | 'spacing'
@@ -167,10 +182,14 @@ export interface PrivateMessageSafetyState {
   strikes?: { count: number; lastAt: number } | undefined;
   /** Requesters allowed until the given time. */
   requesters: Record<string, number>;
+  /** Newcomers (joined a managed group) until the given time. */
+  newcomers?: Record<string, number> | undefined;
+  /** Newcomer messages of the last 24 hours: [chat, time]. */
+  newcomerSends?: Array<[string, number]> | undefined;
 }
 
 export function emptyPrivateMessageSafetyState(): PrivateMessageSafetyState {
-  return { v: 1, newChatSends: [], firstContacts: [], recipientSends: {}, requesters: {} };
+  return { v: 1, newChatSends: [], firstContacts: [], recipientSends: {}, requesters: {}, newcomers: {}, newcomerSends: [] };
 }
 
 export type PrivateMessageSafetyOutcome =
@@ -188,6 +207,10 @@ function pruned(state: PrivateMessageSafetyState, now: number, policy: PrivateMe
   for (const [chatId, until] of Object.entries(state.requesters ?? {})) {
     if (until > now) requesters[chatId] = until;
   }
+  const newcomers: Record<string, number> = {};
+  for (const [chatId, until] of Object.entries(state.newcomers ?? {})) {
+    if (until > now) newcomers[chatId] = until;
+  }
   return {
     v: 1,
     ...(state.lastSendAt !== undefined ? { lastSendAt: state.lastSendAt } : {}),
@@ -196,7 +219,9 @@ function pruned(state: PrivateMessageSafetyState, now: number, policy: PrivateMe
     recipientSends,
     ...(state.pauseUntil !== undefined && state.pauseUntil > now ? { pauseUntil: state.pauseUntil } : {}),
     ...(state.strikes && now - state.strikes.lastAt < policy.strikeResetAfterMs ? { strikes: state.strikes } : {}),
-    requesters
+    requesters,
+    newcomers,
+    newcomerSends: (state.newcomerSends ?? []).filter(([, time]) => time > now - DAY)
   };
 }
 
@@ -228,14 +253,26 @@ export function decidePrivateMessage(
   const { chatId, now, policy } = input;
   const state = pruned(previous, now, policy);
   const audience: PrivateMessageAudience = input.isContact ? 'contact'
-    : (state.requesters[chatId] ?? 0) > now ? 'requester' : 'first-contact';
+    : (state.requesters[chatId] ?? 0) > now ? 'requester'
+      : (state.newcomers?.[chatId] ?? 0) > now ? 'newcomer' : 'first-contact';
   const hold = (untilMs: number, reason: PrivateMessageHoldReason) =>
     ({ state, outcome: { kind: 'hold' as const, untilMs, reason, audience } });
 
   let newFirstContact = false;
-  if (audience === 'first-contact' && state.pauseUntil !== undefined) return hold(state.pauseUntil, 'throttle-pause');
+  if ((audience === 'first-contact' || audience === 'newcomer') && state.pauseUntil !== undefined) return hold(state.pauseUntil, 'throttle-pause');
   if (audience !== 'contact' && state.newChatSends.length >= policy.newChatMessagesPerHour) {
     return hold(Math.min(...state.newChatSends) + HOUR, 'hourly-limit');
+  }
+  let newNewcomer = false;
+  if (audience === 'newcomer') {
+    const sends = state.recipientSends[chatId] ?? [];
+    if (sends.length >= policy.messagesPerFirstContactPerDay) return hold(Math.min(...sends) + DAY, 'per-contact-daily-limit');
+    const messaged = state.newcomerSends ?? [];
+    newNewcomer = !messaged.some(([id]) => id === chatId);
+    // The budget counts people, so a multi-part welcome to one newcomer is one.
+    if (newNewcomer && messaged.length >= policy.newcomersPerDay) {
+      return hold(Math.min(...messaged.map(([, time]) => time)) + DAY, 'newcomer-daily-limit');
+    }
   }
   if (audience === 'first-contact') {
     const sends = state.recipientSends[chatId] ?? [];
@@ -258,9 +295,10 @@ export function decidePrivateMessage(
   }
   const next: PrivateMessageSafetyState = { ...state, lastSendAt: now };
   if (audience !== 'contact') next.newChatSends = [...state.newChatSends, now];
-  if (audience === 'first-contact') {
+  if (audience === 'first-contact' || audience === 'newcomer') {
     next.recipientSends = { ...state.recipientSends, [chatId]: [...(state.recipientSends[chatId] ?? []), now] };
     if (newFirstContact) next.firstContacts = [...state.firstContacts, [chatId, now]];
+    if (newNewcomer) next.newcomerSends = [...(state.newcomerSends ?? []), [chatId, now]];
   }
   return { state: next, outcome: { kind: 'send', audience } };
 }
@@ -271,6 +309,12 @@ export function notePrivateThrottle(previous: PrivateMessageSafetyState, now: nu
   const count = (state.strikes?.count ?? 0) + 1;
   const pauseMs = Math.min(policy.throttlePauseMs * 2 ** (count - 1), policy.maxThrottlePauseMs);
   return { ...state, strikes: { count, lastAt: now }, pauseUntil: Math.max(state.pauseUntil ?? 0, now + pauseMs) };
+}
+
+/** Someone joined (or was approved into, or added to) a managed group: for a while they count as a newcomer. */
+export function markPrivateNewcomer(previous: PrivateMessageSafetyState, chatId: string, now: number, policy: PrivateMessageSafetyPolicy): PrivateMessageSafetyState {
+  const state = pruned(previous, now, policy);
+  return { ...state, newcomers: { ...state.newcomers, [chatId]: Math.max(state.newcomers?.[chatId] ?? 0, now + policy.newcomerWindowMs) } };
 }
 
 export function markPrivateRequester(previous: PrivateMessageSafetyState, chatId: string, now: number, policy: PrivateMessageSafetyPolicy): PrivateMessageSafetyState {
@@ -439,6 +483,14 @@ export class PrivateMessageSafety {
       .catch((error: unknown) => this.options.logger?.warn({ error }, 'Could not record a private message requester'));
   }
 
+  /** The person just joined a managed group: a welcome to them uses the newcomer budget, not the first-contact cap. */
+  async markNewcomer(chatId: string | undefined): Promise<void> {
+    if (!chatId || !privateSendTargetChatId('sendText', [chatId])) return;
+    const policy = validatePrivateMessageSafetyPolicy({ ...await this.options.policy() });
+    await this.options.store.update(this.options.accountId, (state) => ({ state: markPrivateNewcomer(state, chatId, this.now(), policy), result: undefined }))
+      .catch((error: unknown) => this.options.logger?.warn({ error }, 'Could not record a private message newcomer'));
+  }
+
   async close(): Promise<void> {
     await this.options.store.close();
   }
@@ -463,6 +515,10 @@ export function setActivePrivateMessageSafety(safety: PrivateMessageSafety | und
 
 export function markPrivateMessageRequester(chatId: string | undefined): Promise<void> {
   return activePrivateMessageSafety?.markRequester(chatId) ?? Promise.resolve();
+}
+
+export function markPrivateMessageNewcomer(chatId: string | undefined): Promise<void> {
+  return activePrivateMessageSafety?.markNewcomer(chatId) ?? Promise.resolve();
 }
 
 /** Known contacts from the archive: someone who sent this binding a private message at least once. */

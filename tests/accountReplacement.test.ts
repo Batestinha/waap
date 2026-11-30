@@ -29,7 +29,7 @@ describe('scope job move', () => {
     const target = queue();
     await expect(planScopeJobs(source as never, ['scope-a'])).resolves.toEqual({ movable: 1, active: 0, byPlugin: { 'vendor.events': 1 }, byType: { 'vendor.events:remind': 1 } });
     await expect(moveScopeJobs({ source: source as never, target: target as never, scopeIds: ['scope-a'], groupMap: new Map([['group-a1', 'group-b1']]), now: new Date(31_000) }))
-      .resolves.toEqual({ moved: 1, skipped: 0, dropped: [] });
+      .resolves.toEqual({ moved: 1, skipped: 0, dropped: [], renumbered: [] });
     expect(target.added).toEqual([{ name: 'plugin.job', data: { type: 'plugin.job', payload: { pluginId: 'vendor.events', jobName: 'remind', scopeId: 'scope-a', groupId: 'group-b1' } },
       opts: { attempts: 3, jobId: 'event%3Aremind%3A1', delay: 30_000 } }]);
     expect(mine.remove).toHaveBeenCalledOnce();
@@ -43,9 +43,19 @@ describe('scope job move', () => {
     const source = queue({ delayed: [welcome, remind] });
     const target = queue();
     await expect(moveScopeJobs({ source: source as never, target: target as never, scopeIds: ['scope-a'], groupMap: new Map(),
-      drop: new Set(['vendor.welcome:catch-up.batch']) })).resolves.toEqual({ moved: 1, skipped: 0, dropped: [{ id: 'catch-up', type: 'vendor.welcome:catch-up.batch' }] });
+      drop: new Set(['vendor.welcome:catch-up.batch']) })).resolves.toEqual({ moved: 1, skipped: 0, dropped: [{ id: 'catch-up', type: 'vendor.welcome:catch-up.batch' }], renumbered: [] });
     expect(welcome.remove).toHaveBeenCalledOnce();
     expect(target.added.map((row) => (row.opts as { jobId: string }).jobId)).toEqual(['remind']);
+  });
+
+  it('gives a queue-numbered job a new id, since BullMQ refuses integer custom ids', async () => {
+    const numbered = job('1550931', { pluginId: 'vendor.welcome', jobName: 'scope.help.changed', scopeId: 'scope-a' });
+    const source = queue({ delayed: [numbered] });
+    const target = queue();
+    target.add.mockImplementationOnce(async (name: string, data: unknown, opts: Record<string, unknown>) => { target.added.push({ name, data, opts }); return { id: '1202' }; });
+    await expect(moveScopeJobs({ source: source as never, target: target as never, scopeIds: ['scope-a'], groupMap: new Map() }))
+      .resolves.toEqual({ moved: 1, skipped: 0, dropped: [], renumbered: [{ from: '1550931', to: '1202' }] });
+    expect(target.added[0]?.opts).not.toHaveProperty('jobId');
   });
 
   it('refuses while a job of the scope is running on the source', async () => {

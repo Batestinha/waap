@@ -261,6 +261,7 @@ async function main(): Promise<void> {
     },
     identity: wid => identityAddresses.resolveStableIdentity(wid),
     onGroupAbsent: groupWid => groupManager.markLeftFromAuthoritativeAbsence(groupWid).then(() => undefined),
+    onGroupUnreadable: groupWid => logger.warn({ groupWid }, 'Scope membership left out a group the bot is not a member of'),
   });
   const chatArchiveAccess = new ChatArchiveAccessService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, undefined,
     hostChatReadConfinements(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, new PrismaAuditLogger(prisma)));

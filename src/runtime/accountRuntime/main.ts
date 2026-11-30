@@ -74,7 +74,7 @@ import {
   getOutboxQueueName
 } from '../../platform/outbox/outboxDeliveryQueue';
 import { createRuntimeTransport } from '../../platform/transport/factory';
-import { archivedPrivateContactLookup, markPrivateMessageRequester } from '../../platform/transport/privateMessageSafety';
+import { archivedPrivateContactLookup, markPrivateMessageNewcomer, markPrivateMessageRequester } from '../../platform/transport/privateMessageSafety';
 import { commandConversationTransport } from '../../adminBot/router/commandConversationTransport';
 import {
   mentionsFromWids,
@@ -298,6 +298,7 @@ const PRIMARY_TRANSPORT_PROVIDER_REFRESH_INTERVAL_MS = 10_000;
 const GROUP_STATE_REFRESH_INTERVAL_MS = 15 * 60 * 1000;
 const OBJECT_STATE_ARCHIVE_RECOVERY_INTERVAL_MS = 30_000;
 const OBJECT_STATE_ARCHIVE_RECOVERY_BATCH_SIZE = 250;
+const NEWCOMER_ACTIONS = new Set<NormalizedParticipantChangeEvent['action']>(['join', 'add', 'membership_approved']);
 const GROUP_PARTICIPANT_SYNC_ACTIONS = new Set<NormalizedParticipantChangeEvent['action']>([
   'join',
   'leave',
@@ -2123,6 +2124,26 @@ async function main(): Promise<void> {
       });
   };
 
+  // Joiners of a managed group chose to be there: a welcome to them uses the newcomer budget of the
+  // private-message guard, not the first-contact cap. Never the bot itself.
+  const markGroupNewcomers = async (event: NormalizedParticipantChangeEvent): Promise<void> => {
+    if (!NEWCOMER_ACTIONS.has(event.action) || !event.affectedWids.length) return;
+    try {
+      const group = await prisma.groupRegistry.findUnique({
+        where: { runtimeBindingId_chatId: { runtimeBindingId: config.RUNTIME_BINDING_ID, chatId: event.chatId } },
+        select: { enrollmentStatus: true, managementMode: true }
+      });
+      if (group?.enrollmentStatus !== 'ENROLLED' || group.managementMode !== 'MANAGE') return;
+      for (const wid of event.affectedWids) {
+        const address = await identityAddresses.resolve(wid).catch(() => undefined);
+        if (!address?.deliveryChatId || (currentBotIdentityId && address.identityId === currentBotIdentityId)) continue;
+        await markPrivateMessageNewcomer(address.deliveryChatId);
+      }
+    } catch (error) {
+      logger.warn({ eventId: event.id, chatId: event.chatId, error }, 'Could not record group newcomers');
+    }
+  };
+
   const syncParticipantChangeMembership = async (event: NormalizedParticipantChangeEvent): Promise<void> => {
     if (!GROUP_PARTICIPANT_SYNC_ACTIONS.has(event.action)) {
       return;
@@ -3713,6 +3734,7 @@ async function main(): Promise<void> {
       onParticipantChange: async (event) => {
         await groupManager.ensureCommunityInheritanceForGroup(event.chatId, transport);
         await syncParticipantChangeMembership(event);
+        await markGroupNewcomers(event);
         await pluginEventDispatcher.dispatchParticipantChange({
           event,
           botIdentityIds: currentBotIdentityId ? [currentBotIdentityId] : [],

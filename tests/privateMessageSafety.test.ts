@@ -11,6 +11,7 @@ import {
   RedisPrivateMessageSafetyStore,
   decidePrivateMessage,
   emptyPrivateMessageSafetyState,
+  markPrivateNewcomer,
   markPrivateRequester,
   notePrivateThrottle,
   privateSendTargetChatId,
@@ -80,6 +81,35 @@ describe('private message safety decisions', () => {
     expect(step(state, 'r@lid', T0 + 30 * MINUTE).outcome)
       .toEqual({ kind: 'hold', untilMs: T0 + HOUR, reason: 'hourly-limit', audience: 'requester' });
     expect(step(state, 'r@lid', T0 + 7 * HOUR).outcome.audience).toBe('first-contact');
+  });
+
+  it('welcomes newcomers from their own daily budget instead of the first-contact cap, counting people not messages', () => {
+    let state = emptyPrivateMessageSafetyState();
+    for (let index = 0; index < 20; index += 1) state = markPrivateNewcomer(state, `new-${index}@lid`, T0, policy);
+    let sent = 0;
+    for (let index = 0; index < 20; index += 1) {
+      for (let part = 0; part < 2; part += 1) {
+        const decided = step(state, `new-${index}@lid`, T0 + (index * 2 + part) * 3 * MINUTE);
+        if (decided.outcome.kind === 'send') { sent += 1; state = decided.state; expect(decided.outcome.audience).toBe('newcomer'); }
+        else expect(decided.outcome).toMatchObject({ kind: 'hold', reason: 'newcomer-daily-limit', audience: 'newcomer' });
+      }
+    }
+    // 15 newcomers (two parts each), far beyond the 3 first contacts a day.
+    expect(sent).toBe(policy.newcomersPerDay * 2);
+    expect(state.firstContacts).toEqual([]);
+  });
+
+  it('keeps the throttle pause and the window for newcomers', () => {
+    let state = markPrivateNewcomer(emptyPrivateMessageSafetyState(), 'new@lid', T0, policy);
+    state = notePrivateThrottle(state, T0, policy);
+    expect(step(state, 'new@lid', T0 + MINUTE).outcome).toMatchObject({ kind: 'hold', reason: 'throttle-pause', audience: 'newcomer' });
+    const later = markPrivateNewcomer(emptyPrivateMessageSafetyState(), 'late@lid', T0, policy);
+    expect(step(later, 'late@lid', T0 + policy.newcomerWindowMs + MINUTE).outcome).toMatchObject({ audience: 'first-contact' });
+  });
+
+  it('reads stored state written before newcomers existed', () => {
+    const old = { v: 1, newChatSends: [], firstContacts: [], recipientSends: {}, requesters: {} } as unknown as PrivateMessageSafetyState;
+    expect(step(old, 'someone@lid', T0).outcome).toEqual({ kind: 'send', audience: 'first-contact' });
   });
 
   it('pauses first contacts after WhatsApp throttles, doubling on a streak, and leaves contacts alone', () => {
