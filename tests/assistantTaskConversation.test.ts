@@ -8,7 +8,7 @@ import {
   ASSISTANT_TASK_INPUT_PURPOSE, acceptPrivateTaskAnswer, assistantInteractionPolicy, assistantTaskQuotedMessageId,
   runConfirmedAssistant, taskContinuation
 } from '../src/plugins/official/nl-assistant/taskWorkflow';
-import { CommandConversationService } from '../src/adminBot/router/commandConversation';
+import { CommandConversationService, commandConversationExecution } from '../src/adminBot/router/commandConversation';
 import type { CommandInteractionPolicy } from '../packages/plugin-sdk/src/command-interaction';
 import type { FlowPromptLock } from '../packages/plugin-sdk/src/flow-prompts';
 import { commandConversationDatabase } from './support/commandConversationDatabase';
@@ -134,6 +134,40 @@ describe('assistant group task conversations', () => {
     const task = (await f.store.list())[0]!;
     const conversation = taskContinuation(task).conversation!;
     expect(f.promptChoice.mock.calls[0]![0]).toMatchObject({ commandConversationId: conversation.id, subjectId: task.id });
+  });
+
+  it.each([['declared', true], ['undeclared', false]] as const)('runs an approved %s command inside the task conversation only when it declares its policy', async (_label, declared) => {
+    const f = fixture();
+    const guided = { kind: 'guided', conversationAudience: 'requester', resultAudience: 'requester' } as const;
+    Object.assign(f.context.assistantConfig, { allowCommandExecution: true });
+    Object.assign(f.context, {
+      commandInventory: () => [{ namespace: 'event', subcommand: 'new', metadata: { plane: 'group_operation', conversation: 'group_to_private', ...(declared ? { interactionPolicy: guided } : {}) } }],
+      preflightCommand: vi.fn(async () => ({ status: 'allowed', binding: 'binding-1' }))
+    });
+    const seen: unknown[] = [];
+    const executeApproved = vi.fn(async (toolCall: { id: string; name: string; input: unknown }) => {
+      seen.push(commandConversationExecution.getStore());
+      return { ...toolCall, status: 'ok' as const, content: { outcome: 'executed', handled: true } };
+    });
+    const commandTool = { descriptor: { name: 'command.execute', description: 'Run a command', inputSchema: {}, outputSchema: {}, mutation: 'durable', dangerous: false, approval: 'always' },
+      inputSchema: z.object({ body: z.string(), targetId: z.string().optional() }), outputSchema: z.unknown(), run: () => ({ content: {} }) };
+    const registry = new StaticAssistantToolRegistry([commandTool as never]);
+    const run = (turns: AssistantModelTurn[], existing?: Awaited<ReturnType<typeof f.store.get>>) => runConfirmedAssistant({
+      question: f.context.message.body, context: f.context.context, config: f.context.assistantConfig, toolContext: f.context,
+      registry, run: existing, tools: registry.list().map((tool) => tool.descriptor),
+      model: { decide: vi.fn(async () => turns.shift() ?? { kind: 'final', text: 'Done.' }) }, executeTool: vi.fn(), executeApproved
+    });
+    const step = { id: 'event', tool: 'command.execute', input: { body: '/event new' }, inputs: [] };
+    await run([{ kind: 'tool_calls', calls: [{ id: 'propose', name: 'assistant.task.propose', input: { summary: 'Create the event.', steps: [step] } }] }]);
+    const proposed = (await f.store.list())[0]!;
+    const conversation = taskContinuation(proposed).conversation!;
+    expect(conversation.policy).toEqual(guided);
+    expect(await f.store.approve(proposed.id, 'requester', proposed.state.proposalDigest!, 'confirm')).toBe(true);
+    await run([{ kind: 'tool_calls', calls: [{ id: 'run', name: 'command.execute', input: step.input }] }], await f.store.get(proposed.id));
+    expect(executeApproved).toHaveBeenCalledOnce();
+    // An unmigrated command keeps its own handling, even though its implied policy shaped the task.
+    if (declared) expect(seen[0]).toMatchObject({ id: conversation.id, policy: guided });
+    else expect(seen[0]).toBeUndefined();
   });
 
   it('combines the task policy with the commands it prepares', () => {
