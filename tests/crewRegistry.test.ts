@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CREWS_SETTING_KEY, CrewRegistry, crewRoleOf, parseCrewDocument } from '../src/platform/governance/crews/crewRegistry';
+import { CREWS_SETTING_KEY, CrewRegistry, crewRoleOf, crewWorkersOf, parseCrewDocument } from '../src/platform/governance/crews/crewRegistry';
 
 const MAG = 'bot-wa-mag';
 const GIZ = 'bot-wa-giz';
@@ -118,6 +118,24 @@ describe('CrewRegistry', () => {
     expect(readiness.configDrift).toEqual(['TOPOMARE_MFA_WHATSAPP_ENABLED']);
     expect(readiness.ready).toBe(false);
     expect(readiness.running).toBe(true);
+  });
+
+  it('lists an employer\'s workers for plugins, with whether each is running, and nothing for others', async () => {
+    const { db } = fakeDb();
+    const crews = new CrewRegistry(db as never, { record: vi.fn(async () => undefined) });
+    const { crewId } = await crews.create({ employerBindingId: GIZ, actor });
+    await crews.addWorker({ crewId, workerBindingId: TB1, actor });
+    await crews.addWorker({ crewId, workerBindingId: MAG, actor });
+    const sessions: Record<string, string> = { [TB1]: 'READY', [MAG]: 'READY' };
+    db.runtimeBinding.findMany.mockImplementation((async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.map((id) => ({
+      id, desiredRunning: id !== TB1, displayName: id, whatsAppSession: { state: sessions[id] },
+      account: { identityId: `identity-${id}`, wid: id === MAG ? null : `${id}@s.whatsapp.net`, displayName: id.toUpperCase() }
+    }))) as never);
+    expect(await crewWorkersOf(db as never, GIZ)).toEqual([
+      { runtimeBindingId: TB1, identityId: `identity-${TB1}`, wid: `${TB1}@s.whatsapp.net`, displayName: TB1.toUpperCase(), running: false }
+    ]);
+    expect(await crewWorkersOf(db as never, TB1)).toEqual([]);
+    expect(await crewWorkersOf(db as never, 'bot-none')).toEqual([]);
   });
 
   it('ignores malformed stored crews', () => {

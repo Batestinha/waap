@@ -42,7 +42,8 @@ import type {
   PluginPrivateMessageRoute,
   PluginPrivatePollVoteRoute,
   PluginPollVotePluginEvent,
-  PluginRuntimeHooks
+  PluginRuntimeHooks,
+  PluginScopeTransferredEvent
 } from '../types';
 import type { PluginAction } from './pluginActionTypes';
 import { PluginActionExecutor } from './pluginActionExecutor';
@@ -887,6 +888,30 @@ export class PluginEventDispatcher {
         jobName: input.jobName,
         payload: input.payload,
         runAt: input.runAt ?? new Date()
+      })
+    });
+  }
+
+  /** Core API 0.3.45: a scope moved to this account (scopeTransferNotices.ts delivers it, at least once). */
+  async dispatchScopeTransfer(input: {
+    scopeId: string; transferId: string; fromRuntimeBindingId: string; toRuntimeBindingId: string;
+    fromBotIdentityId?: string | undefined; toBotIdentityId?: string | undefined; transferredAt: Date; receivedAt?: Date | undefined;
+  }): Promise<void> {
+    const receivedAt = input.receivedAt ?? new Date();
+    await this.dispatchToPlugins({
+      subscription: 'scope.transferred',
+      hookName: 'onScopeTransfer',
+      scopes: [{ scopeId: input.scopeId }],
+      buildEvent: (plugin): PluginScopeTransferredEvent => ({
+        pluginId: plugin.manifest.pluginId,
+        scopeId: input.scopeId,
+        receivedAt,
+        transferId: input.transferId,
+        fromRuntimeBindingId: input.fromRuntimeBindingId,
+        toRuntimeBindingId: input.toRuntimeBindingId,
+        ...(input.fromBotIdentityId ? { fromBotIdentityId: input.fromBotIdentityId } : {}),
+        ...(input.toBotIdentityId ? { toBotIdentityId: input.toBotIdentityId } : {}),
+        transferredAt: input.transferredAt
       })
     });
   }

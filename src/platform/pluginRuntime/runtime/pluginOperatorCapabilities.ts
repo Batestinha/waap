@@ -18,6 +18,7 @@ export function createPluginOperatorCapabilities(input: {
   actions: Pick<PluginActionExecutor, 'executeMany'>;
   transport: PluginOperatorCapabilities['transport'];
   getCurrentBotIdentityId(): string | undefined;
+  crewWorkers?: (() => Promise<import('../../../../packages/plugin-sdk/src/operator-actions').PluginCrewWorker[]>) | undefined;
 }): PluginOperatorCapabilities {
   const assertScope = async (scopeId: string) => {
     const scope = await input.db.scope.findFirst({ where: { id: scopeId, whatsAppAccountId: input.accountId }, select: { id: true } });
@@ -58,6 +59,7 @@ export function createPluginOperatorCapabilities(input: {
       sendDocument: (chatId, file, options) => input.transport.sendDocument(chatId, file, options)
     },
     getCurrentBotIdentityId: input.getCurrentBotIdentityId,
+    crewWorkers: async () => input.crewWorkers ? input.crewWorkers() : [],
     resolveCoveredGroup,
     archive: {
       assertRecipient,

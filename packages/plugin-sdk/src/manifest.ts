@@ -38,7 +38,8 @@ export const PLUGIN_EVENT_SUBSCRIPTIONS = [
   'delivery.authorize',
   'poll.vote',
   'plugin.job',
-  'group.dismantled'
+  'group.dismantled',
+  'scope.transferred'
 ] as const;
 
 export type PluginEventSubscription = (typeof PLUGIN_EVENT_SUBSCRIPTIONS)[number];

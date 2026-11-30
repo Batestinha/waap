@@ -817,6 +817,35 @@ describe('PluginEventDispatcher', () => {
     }));
   });
 
+  it('tells subscribed plugins that a scope moved to this account (onScopeTransfer)', async () => {
+    const onScopeTransfer = vi.fn(async () => [{ type: 'message.sendText' as const, chatId: 'group@g.us', text: 'hi' }]);
+    const skipped = vi.fn();
+    const actionExecutor = actionExecutorMock();
+    const dispatcher = dispatcherFor({
+      plugins: [
+        plugin('onboarding.plugin', ['scope.transferred'], { onScopeTransfer }),
+        plugin('other.plugin', ['message'], { onScopeTransfer: skipped })
+      ],
+      manager: managerMock({ enabled: { 'onboarding.plugin': true, 'other.plugin': true } }),
+      actionExecutor
+    });
+
+    await dispatcher.dispatchScopeTransfer({
+      scopeId: 'scope-1', transferId: 'transfer-1', fromRuntimeBindingId: 'bot-giz', toRuntimeBindingId: 'bot-mag',
+      fromBotIdentityId: 'identity-giz', toBotIdentityId: 'identity-mag',
+      transferredAt: new Date('2026-12-01T12:00:00.000Z'), receivedAt: new Date('2026-12-01T12:00:05.000Z')
+    });
+
+    expect(onScopeTransfer).toHaveBeenCalledWith(expect.objectContaining({
+      pluginId: 'onboarding.plugin', scopeId: 'scope-1', transferId: 'transfer-1',
+      fromRuntimeBindingId: 'bot-giz', toRuntimeBindingId: 'bot-mag', fromBotIdentityId: 'identity-giz', toBotIdentityId: 'identity-mag'
+    }));
+    expect(skipped).not.toHaveBeenCalled();
+    expect(actionExecutor.executeMany).toHaveBeenCalledWith(expect.objectContaining({
+      pluginId: 'onboarding.plugin', scopeId: 'scope-1', actions: [{ type: 'message.sendText', chatId: 'group@g.us', text: 'hi' }]
+    }));
+  });
+
   it('exposes scoped chat archive export to subscribed hooks without allowing an authorization bypass', async () => {
     const exportChatArchive = vi.fn(async () => ({
       filename: 'group-archive.html',

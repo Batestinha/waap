@@ -234,6 +234,23 @@ export interface PluginGroupDismantledEvent extends PluginBaseEvent {
   source?: PluginGroupDismantleSource | undefined;
 }
 
+/**
+ * Core API 0.3.45, subscription `scope.transferred`: the scope moved to this bot account ("Move a community",
+ * a takeover). Delivered on the RECEIVING account, once the transfer is applied, and on its next start if it
+ * was not running then. Delivery is at least once: handle a repeated `transferId` as a no-op. The scope ID is
+ * unchanged; host rows keyed by it already follow the new account. Use it for plugin-owned state that names
+ * or depends on the bot (for example a group named after the bot).
+ */
+export interface PluginScopeTransferredEvent extends PluginBaseEvent {
+  transferId: string;
+  fromRuntimeBindingId: string;
+  toRuntimeBindingId: string;
+  /** The bots' WhatsApp identities, when known. */
+  fromBotIdentityId?: string | undefined;
+  toBotIdentityId?: string | undefined;
+  transferredAt: Date;
+}
+
 export interface PluginRuntimeHooks {
   /** Called only after the host verifies its account identity, before workers start. */
   onRuntimeReady?(event: {
@@ -254,6 +271,10 @@ export interface PluginRuntimeHooks {
   ): Promise<PluginAction[] | void> | PluginAction[] | void;
   onGroupScopeCovered?(
     event: PluginGroupScopeCoveredEvent
+  ): Promise<PluginAction[] | void> | PluginAction[] | void;
+  /** Core API 0.3.45, subscription `scope.transferred` (see PluginScopeTransferredEvent). */
+  onScopeTransfer?(
+    event: PluginScopeTransferredEvent
   ): Promise<PluginAction[] | void> | PluginAction[] | void;
   /** Pre-routing coverage decision for subscription `group.topology`. Bounded by a host timeout. */
   resolveTopologyCoverage?(

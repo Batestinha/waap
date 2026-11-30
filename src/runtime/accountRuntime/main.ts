@@ -77,6 +77,8 @@ import {
   type OutboxDeliveryQueue
 } from '../../platform/outbox/outboxDeliveryQueue';
 import { CrewPrivateDelivery } from '../../platform/governance/crews/crewPrivateDelivery';
+import { crewWorkersOf } from '../../platform/governance/crews/crewRegistry';
+import { ScopeTransferNotices } from '../../platform/governance/scopes/scopeTransferNotices';
 import { createRuntimeTransport } from '../../platform/transport/factory';
 import { archivedPrivateContactLookup, createRedisPrivateMessageSafetyStore, markPrivateMessageNewcomer, markPrivateMessageRequester } from '../../platform/transport/privateMessageSafety';
 import { commandConversationTransport } from '../../adminBot/router/commandConversationTransport';
@@ -1834,6 +1836,7 @@ async function main(): Promise<void> {
       });
       startGroupStateRefreshTimer();
       startTopologyCoverageRequestDrain();
+      startScopeTransferNotices();
       void rootsWithRetiredInheritanceOnly(prisma, config.RUNTIME_BINDING_ID).then((roots) => {
         if (roots.length > 0) {
           logger.error({ roots }, 'Community roots kept only a retired host inheritance policy; they inherit nothing until an operator enables inheritance again');
@@ -2222,7 +2225,33 @@ async function main(): Promise<void> {
     topologyCoverageDrainTimer.unref();
   };
 
+  // Core API 0.3.45: tell this account's plugins about scopes moved to it (onScopeTransfer), at ready and every 2 min.
+  const scopeTransferNotices = new ScopeTransferNotices({
+    db: prisma,
+    bindingId: config.RUNTIME_BINDING_ID,
+    dispatch: async (notice) => {
+      if (!pluginEventDispatcher) throw new Error('Plugins are not loaded yet');
+      await pluginEventDispatcher.dispatchScopeTransfer(notice);
+    },
+    logger
+  });
+  let scopeTransferNoticeTimer: ReturnType<typeof setInterval> | undefined;
+  const deliverScopeTransferNotices = (): void => {
+    if (runtimeDraining) return;
+    void scopeTransferNotices.deliverPending().catch((error) => {
+      logger.warn({ error: describeRuntimeError(error) }, 'Scope transfer notices failed');
+    });
+  };
+  const startScopeTransferNotices = (): void => {
+    deliverScopeTransferNotices();
+    if (scopeTransferNoticeTimer) return;
+    scopeTransferNoticeTimer = setInterval(deliverScopeTransferNotices, 120_000);
+    scopeTransferNoticeTimer.unref();
+  };
+
   const stopGroupStateRefreshTimer = (): void => {
+    clearInterval(scopeTransferNoticeTimer);
+    scopeTransferNoticeTimer = undefined;
     clearTimeout(topologyCoverageDrainTimer);
     topologyCoverageDrainTimer = undefined;
     clearInterval(groupStateRefreshTimer);
@@ -3081,7 +3110,8 @@ async function main(): Promise<void> {
       operator: createPluginOperatorCapabilities({ db: prisma, accountId: config.WHATSAPP_ACCOUNT_ID,
         manifest: plugin.manifest, scopeResolver: pluginScopeResolver, archive: chatArchiveExporter,
         archivePolicy: () => runtimeConfig.chatArchivePolicy(config), canReadArchive,
-        actions: pluginActionExecutor, transport, getCurrentBotIdentityId: () => currentBotIdentityId }),
+        actions: pluginActionExecutor, transport, getCurrentBotIdentityId: () => currentBotIdentityId,
+        crewWorkers: () => crewWorkersOf(prisma, config.RUNTIME_BINDING_ID) }),
       commandContext: () => pluginCommandContextFor(plugin, assistantTools),
       runtimeContext: () => pluginEventDispatcher.runtimeContextForPlugin(plugin.manifest.pluginId),
       contacts: createPluginContactCapabilities({

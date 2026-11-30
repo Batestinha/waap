@@ -81,6 +81,41 @@ export function crewRoleOf(document: CrewDocument, bindingId: string): { crew: C
   return undefined;
 }
 
+/** A worker bot as plugins see it (operator capability `crewWorkers`, Core API 0.3.45). */
+export interface CrewWorkerView {
+  runtimeBindingId: string;
+  identityId: string;
+  wid: string;
+  displayName?: string | undefined;
+  /** The operator wants it running and its WhatsApp session is ready. */
+  running: boolean;
+}
+
+/**
+ * The workers of the crew whose employer is `employerBindingId`, in crew order; [] when it employs no crew.
+ * Workers without a known WhatsApp identity yet (never linked) are left out: a plugin can't add them anywhere.
+ */
+export async function crewWorkersOf(db: Pick<PrismaClient, 'botSetting' | 'runtimeBinding'>, employerBindingId: string): Promise<CrewWorkerView[]> {
+  const membership = crewRoleOf(await readCrews(db), employerBindingId);
+  if (membership?.role !== 'employer' || !membership.crew.workers.length) return [];
+  const ids = membership.crew.workers.map((worker) => worker.bindingId);
+  const bindings = await db.runtimeBinding.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, desiredRunning: true, displayName: true, whatsAppSession: { select: { state: true } },
+      account: { select: { identityId: true, wid: true, displayName: true } } }
+  });
+  const byId = new Map(bindings.map((binding) => [binding.id, binding]));
+  return ids.flatMap((id): CrewWorkerView[] => {
+    const binding = byId.get(id);
+    const identityId = binding?.account?.identityId;
+    const wid = binding?.account?.wid;
+    if (!binding || !identityId || !wid) return [];
+    const displayName = binding.account?.displayName ?? binding.displayName ?? undefined;
+    return [{ runtimeBindingId: id, identityId, wid, ...(displayName ? { displayName } : {}),
+      running: Boolean(binding.desiredRunning) && String(binding.whatsAppSession?.state) === 'READY' }];
+  });
+}
+
 export class CrewRegistry {
   constructor(private readonly db: Db, private readonly audit: Audit, private readonly now: () => Date = () => new Date()) {}
 
