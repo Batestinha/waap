@@ -1,9 +1,11 @@
 import type { PluginPackageManifest } from '../../pluginRuntime/manager/pluginPackageManifest';
 import { defineControl } from './define';
 import type { ControlDescriptor } from './types';
+import type { OperatorConsolePluginPanel } from '../../pluginRuntime/manager/pluginOperatorConsoleMetadata';
+import { legacyInstalledPluginPanels } from './legacyInstalledPluginPanels';
 
-// Host-rendered panels are not config paths. Preserve their backend metadata when
-// an installed package declares the operation used by the existing console view.
+// Panels are not config paths. Plugins declare them (operatorConsole.panels); packages released
+// before that keep the host's historical panel through the legacy adapter.
 export function installedPluginPanelDescriptors(manifest: PluginPackageManifest): ControlDescriptor[] {
   // Gallery upload permissions are rendered alongside the account binding.
   const operations = (manifest.operationPermissions ?? []).filter(operation => operation.action !== 'piwigo-gallery.upload');
@@ -20,42 +22,41 @@ export function installedPluginPanelDescriptors(manifest: PluginPackageManifest)
     auditExemptReason: 'Changes use the audited permission reconciliation action.',
     relatedCommandIds: [], relatedActionIds: []
   })] : [];
-  if (manifest.pluginId !== 'official.community-events' || !manifest.consoleOperations.some((operation) =>
-    operation.operationId === 'official.community-events.officialEventsForScope' && operation.access === 'read'
-  )) {
-    return permissions;
-  }
-  return [...permissions, defineControl({
-    id: 'plugin.official.community-events.eventsPanel',
-    label: 'Events',
-    description: 'Published events recorded for this scope.',
+  const declared = manifest.operatorConsole.panels ?? [];
+  const panels = declared.length
+    ? declared
+      .filter((panel) => manifest.consoleOperations.some((operation) =>
+        operation.operationId === `${manifest.pluginId}.${panel.stateOperation}` && operation.access === 'read'))
+      .map((panel) => declaredPanelDescriptor(manifest, panel))
+    : legacyInstalledPluginPanels(manifest);
+  return [...permissions, ...panels];
+}
+
+/** A panel the plugin declared in its manifest, rendered by its builder on the shared operation route. */
+function declaredPanelDescriptor(manifest: PluginPackageManifest, panel: OperatorConsolePluginPanel): ControlDescriptor {
+  return defineControl({
+    id: `plugin.${manifest.pluginId}.${panel.id}`,
+    label: panel.label,
+    description: panel.description,
     plane: 'plugin-scope-config',
     domain: 'plugin-management',
-    section: manifest.name,
-    order: 68,
+    section: panel.section ?? manifest.name,
+    order: panel.order,
     visibility: 'bot_admin',
     configurable: false,
-    storage: { kind: 'internal', reason: 'Scoped events are read from the plugin database; event actions use their audited endpoints.' },
+    storage: { kind: 'internal', reason: 'The plugin reads and changes this panel through its declared console operations.' },
     schema: { type: 'object', properties: {} },
     ui: {
       widget: 'builder',
-      builderId: 'official.community-events.events.v1',
-      // The shared plugin operation route; event ids travel as query placeholders.
-      builderEndpoints: {
-        state: '/api/v1/plugins/official.community-events/:scopeId/operations/officialEventsForScope',
-        terminate: '/api/v1/plugins/official.community-events/:scopeId/operations/terminateOfficialEvent?eventId=:eventId',
-        retryCancellationCleanup: '/api/v1/plugins/official.community-events/:scopeId/operations/retryOfficialEventCancellationCleanup?eventId=:eventId',
-        calendarHintReplay: '/api/v1/plugins/official.community-events/:scopeId/operations/replayOfficialEventCalendarHint?eventId=:eventId',
-        calendarDisposition: '/api/v1/plugins/official.community-events/:scopeId/operations/setOfficialEventCalendarDisposition?eventId=:eventId',
-        calendarOwnership: '/api/v1/plugins/official.community-events/:scopeId/operations/assignOfficialEventCalendarOwnership?eventId=:eventId'
-      },
-      helpText: 'Published events recorded for this scope.'
+      builderId: panel.builderId,
+      builderEndpoints: { ...panel.builderEndpoints },
+      ...(panel.helpText ? { helpText: panel.helpText } : {})
     },
     restartRequirement: 'NO_RESTART',
     dangerous: false,
     sensitivity: { sensitive: false, redact: 'none' },
-    auditExemptReason: 'Panel rendering is read-only; event actions are audited by their endpoints.',
-    relatedCommandIds: ['/event list', '/event edit', '/event cancel'],
+    auditExemptReason: 'Panel rendering is read-only; its actions are audited by the plugin operations they call.',
+    relatedCommandIds: [...panel.relatedCommandIds],
     relatedActionIds: []
-  })];
+  });
 }

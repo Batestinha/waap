@@ -1,0 +1,64 @@
+import { describe, expect, it } from 'vitest';
+import { pluginPackageManifestSchema, pluginPanelProblems } from '../src/platform/pluginRuntime/manager/pluginPackageManifest';
+import { installedPluginPanelDescriptors } from '../src/platform/operatorConsole/controlCatalog/installedPluginPanels';
+
+const operations = [
+  { operationId: 'vendor.events.eventsForScope', access: 'read', authorization: 'operator', description: 'List events' },
+  { operationId: 'vendor.events.terminate', access: 'mutation', authorization: 'operator', description: 'End an event' }
+];
+const panel = {
+  id: 'eventsPanel', label: 'Events', description: 'Published events.', order: 68,
+  builderId: 'vendor.events.events.v1', stateOperation: 'eventsForScope',
+  builderEndpoints: {
+    state: '/api/v1/plugins/vendor.events/:scopeId/operations/eventsForScope',
+    terminate: '/api/v1/plugins/vendor.events/:scopeId/operations/terminate?eventId=:eventId'
+  },
+  relatedCommandIds: ['/event list']
+};
+function manifest(overrides: Record<string, unknown> = {}) {
+  return {
+    schemaVersion: 2, pluginId: 'vendor.events', name: 'Vendor Events', description: 'Events.', author: { name: 'Vendor' },
+    kind: 'managed_group', version: '1.0.0', coreApiRange: '>=0.3.0', entrypoint: 'dist/index.js',
+    messageNamespace: 'vendor.events', descriptionKey: 'vendor.events.description', commands: ['/event list'],
+    eventSubscriptions: [], requiredPermissions: [], requiredBotCapabilities: [], dangerousActions: [], backgroundJobs: [],
+    cancellation: { workflows: [] }, dependencies: [], dataVersion: '1', consoleOperations: operations,
+    operatorConsole: { panels: [panel] }, ...overrides
+  };
+}
+
+describe('plugin-declared console panels', () => {
+  it('accepts a panel that only uses its own builder and declared operations, and renders it generically', () => {
+    const parsed = pluginPackageManifestSchema.parse(manifest());
+    const [descriptor] = installedPluginPanelDescriptors(parsed as never);
+    expect(descriptor).toMatchObject({
+      id: 'plugin.vendor.events.eventsPanel', label: 'Events', section: 'Vendor Events', order: 68, configurable: false,
+      ui: { widget: 'builder', builderId: 'vendor.events.events.v1', builderEndpoints: panel.builderEndpoints },
+      relatedCommandIds: ['/event list']
+    });
+  });
+
+  it("refuses another plugin's builder, foreign routes, undeclared operations and a mutating state", () => {
+    expect(pluginPanelProblems({ pluginId: 'vendor.events', consoleOperations: operations }, { ...panel, builderId: 'other.plugin.events.v1' }))
+      .toEqual([expect.stringContaining('outside vendor.events')]);
+    expect(pluginPanelProblems({ pluginId: 'vendor.events', consoleOperations: operations },
+      { ...panel, builderEndpoints: { state: panel.builderEndpoints.state, leak: '/api/v1/plugins/other.plugin/:scopeId/operations/read' } }))
+      .toEqual([expect.stringContaining('Panel endpoint leak')]);
+    expect(pluginPanelProblems({ pluginId: 'vendor.events', consoleOperations: operations },
+      { ...panel, builderEndpoints: { state: '/api/v1/plugins/vendor.events/:scopeId/operations/missing' } }))
+      .toEqual([expect.stringContaining('Panel endpoint state')]);
+    expect(pluginPanelProblems({ pluginId: 'vendor.events', consoleOperations: operations }, { ...panel, stateOperation: 'terminate' }))
+      .toEqual([expect.stringContaining('not a declared read operation')]);
+    expect(pluginPanelProblems({ pluginId: 'vendor.events', consoleOperations: operations }, { ...panel, builderId: 'generic.table.v1' })).toEqual([]);
+    expect(() => pluginPackageManifestSchema.parse(manifest({ operatorConsole: { panels: [{ ...panel, builderId: 'other.plugin.events.v1' }] } }))).toThrow();
+  });
+
+  it('keeps the historical Events panel only for Community Events packages that declare no panel', () => {
+    const legacy = pluginPackageManifestSchema.parse(manifest({
+      pluginId: 'official.community-events', messageNamespace: 'official.community-events', descriptionKey: 'official.community-events.description',
+      consoleOperations: [{ ...operations[0], operationId: 'official.community-events.officialEventsForScope' }], operatorConsole: {}
+    }));
+    expect(installedPluginPanelDescriptors(legacy as never).map(row => row.id)).toEqual(['plugin.official.community-events.eventsPanel']);
+    const declared = pluginPackageManifestSchema.parse(manifest({ operatorConsole: {} }));
+    expect(installedPluginPanelDescriptors(declared as never)).toEqual([]);
+  });
+});

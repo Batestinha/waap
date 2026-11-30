@@ -248,6 +248,27 @@ export const operatorConsoleInternalConfigPathSchema = z.object({
   reason: z.string().min(1).max(1000)
 }).strict();
 
+/**
+ * A console panel the plugin declares for itself: not a config path, rendered by a builder that
+ * reads and acts only through the plugin's own declared console operations (the shared route
+ * /api/v1/plugins/<pluginId>/:scopeId/operations/<operation>). Ids travel as query placeholders.
+ */
+export const operatorConsolePluginPanelSchema = z.object({
+  id: z.string().regex(/^[a-z][A-Za-z0-9-]*$/, 'Invalid operator-console panel id'),
+  label: z.string().min(1).max(120),
+  description: z.string().min(1).max(1000),
+  section: z.string().min(1).max(120).optional(),
+  order: z.number().int(),
+  builderId: z.string().regex(/^[a-z][a-z0-9-]*(\.[a-z0-9-]+)+\.v[0-9]+$/, 'Invalid builder id'),
+  /** The read operation whose presence makes the panel available, e.g. "eventsForScope". */
+  stateOperation: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]*$/),
+  builderEndpoints: z.record(z.string().regex(/^[A-Za-z][A-Za-z0-9]*$/), z.string().min(1).max(500)),
+  helpText: z.string().min(1).max(1000).optional(),
+  relatedCommandIds: z.array(z.string().min(1)).default([])
+}).strict();
+
+export type OperatorConsolePluginPanel = z.infer<typeof operatorConsolePluginPanelSchema>;
+
 export const pluginOperatorConsoleMetadataSchema = z.object({
   settings: z.object({
     sections: z.array(z.object({ id: z.string().regex(/^[a-z][a-z0-9-]*$/), title: z.string().min(1), controlIds: z.array(z.string().min(1)) }).strict()).min(1),
@@ -256,11 +277,13 @@ export const pluginOperatorConsoleMetadataSchema = z.object({
   configPaths: z.array(pluginConfigPathSchema).default([]),
   controls: z.array(operatorConsolePluginControlSchema).default([]),
   pages: z.array(operatorConsolePluginPageSchema).default([]),
+  panels: z.array(operatorConsolePluginPanelSchema).default([]),
   internalConfigPaths: z.array(operatorConsoleInternalConfigPathSchema).default([])
 }).strict().superRefine((metadata, ctx) => {
   addDuplicateIssues('configPaths', metadata.configPaths, ctx);
   addDuplicateIssues('controls', metadata.controls.map((control) => control.path), ctx);
   addDuplicateIssues('pages', metadata.pages.map((page) => page.id ?? page.path ?? page.title), ctx);
+  addDuplicateIssues('panels', metadata.panels.map((panel) => panel.id), ctx);
   addDuplicateIssues('internalConfigPaths', metadata.internalConfigPaths.map((entry) => entry.path), ctx);
 
   if (metadata.settings) {
