@@ -67,9 +67,6 @@
   "src/platform/operatorConsole/client/src/pages/plugins/PluginsPage.tsx": {
     "community-plugin-id": 1
   },
-  "src/platform/operatorConsole/controlCatalog/installedPluginPanels.ts": {
-    "community-plugin-id": 10
-  },
   "src/platform/operatorConsole/defaultModules.ts": {
     "community-plugin-id": 1
   },

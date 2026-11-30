@@ -442,6 +442,11 @@ export const pluginPackageManifestSchema = z.object({
       });
     }
   }
+  for (const [index, panel] of manifest.operatorConsole.panels.entries()) {
+    for (const problem of pluginPanelProblems(manifest, panel)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem, path: ['operatorConsole', 'panels', index] });
+    }
+  }
   for (const [index, control] of manifest.operatorConsole.controls.entries()) {
     if (control.pluginId && control.pluginId !== manifest.pluginId) {
       ctx.addIssue({
@@ -819,4 +824,31 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
 function isPathInside(candidate: string, root: string): boolean {
   const relative = path.relative(root, candidate);
   return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+}
+
+/**
+ * A declared panel may only use the plugin's own builder namespace (or a generic builder) and
+ * the plugin's own declared console operations on the shared route; its state operation reads.
+ */
+export function pluginPanelProblems(
+  manifest: { pluginId: string; consoleOperations: ReadonlyArray<{ operationId: string; access: string }> },
+  panel: { builderId: string; stateOperation: string; builderEndpoints: Record<string, string> }
+): string[] {
+  const problems: string[] = [];
+  if (!panel.builderId.startsWith(`${manifest.pluginId}.`) && !panel.builderId.startsWith('generic.')) {
+    problems.push(`Panel builder ${panel.builderId} is outside ${manifest.pluginId} and the generic builders`);
+  }
+  const operations = new Map(manifest.consoleOperations.map((operation) => [operation.operationId, operation.access]));
+  if (operations.get(`${manifest.pluginId}.${panel.stateOperation}`) !== 'read') {
+    problems.push(`Panel state operation ${panel.stateOperation} is not a declared read operation`);
+  }
+  const prefix = `/api/v1/plugins/${manifest.pluginId}/:scopeId/operations/`;
+  for (const [name, endpoint] of Object.entries(panel.builderEndpoints)) {
+    const match = endpoint.startsWith(prefix) ? /^([A-Za-z][A-Za-z0-9_-]*)(\?[A-Za-z0-9_]+=:[A-Za-z0-9_]+(&[A-Za-z0-9_]+=:[A-Za-z0-9_]+)*)?$/.exec(endpoint.slice(prefix.length)) : null;
+    if (!match || !operations.has(`${manifest.pluginId}.${match[1]}`)) {
+      problems.push(`Panel endpoint ${name} must call a declared operation of ${manifest.pluginId} on the shared route`);
+    }
+  }
+  if (!panel.builderEndpoints.state) problems.push('Panel endpoints must include state');
+  return problems;
 }
