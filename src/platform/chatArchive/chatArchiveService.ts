@@ -2716,11 +2716,15 @@ export class ChatArchiveService {
     return download && download.chatId === chatId ? { ...download, messageId: owner.message.waMsgId } : null;
   }
 
-  async getMediaDownload(mediaId: string, now: Date = new Date()): Promise<ChatArchiveMediaDownload | null> {
+  /**
+   * `runtimeBindingIds`: bindings whose archive the caller already authorized, e.g. the earlier bots
+   * of a community moved between accounts. Defaults to this binding only.
+   */
+  async getMediaDownload(mediaId: string, now: Date = new Date(), runtimeBindingIds?: readonly string[]): Promise<ChatArchiveMediaDownload | null> {
     const row = await this.db.waMessageMedia.findFirst({
       where: {
         id: mediaId,
-        runtimeBindingId: this.runtimeBindingId,
+        runtimeBindingId: runtimeBindingIds?.length ? { in: [...runtimeBindingIds] } : this.runtimeBindingId,
         redactedAt: null,
         storageKey: { not: null },
         OR: [

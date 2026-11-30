@@ -78,13 +78,33 @@ describe('archive web service authorization', () => {
     const result = await service.read(request({ op: 'chats', selection: { scopeId: 'scope' } }));
     expect(result).toMatchObject({ body: { items: [{ lastMessage: { authorName: 'Ana', text: 'A safe preview', sentAt: '2026-08-02T18:42:00.000Z' } }] } });
     expect(archive.messagePreviewsById).toHaveBeenCalledWith(expect.objectContaining({ searchDocumentIds: ['visible-last'] }));
-    expect(db.waMessageSearchDocument.findFirst.mock.calls[0]?.[0]).toMatchObject({ where: { AND: expect.arrayContaining([expect.objectContaining({ runtimeBindingId: 'runtime' }), { chatId: 'retired@g.us' }]) }, orderBy: [{ timestamp: 'desc' }, { id: 'desc' }] });
+    expect(db.waMessageSearchDocument.findFirst.mock.calls[0]?.[0]).toMatchObject({ where: { AND: expect.arrayContaining([expect.objectContaining({ redactedAt: null }), { chatId: 'retired@g.us' }]) }, orderBy: [{ timestamp: 'desc' }, { id: 'desc' }] });
 
     expect(result).toMatchObject({ body: { items: [{ id: 'retired', retired: true, community: { title: 'Neighbours' } }] } });
     expect(JSON.stringify(result)).not.toContain('@g.us');
     const body = (result as { body: { items: Array<{ community: { id: string } }> } }).body;
     expect(body.items[0]!.community.id).toMatch(/^community_[a-f0-9]{32}$/);
     expect(db.groupRegistry.findMany.mock.calls.map(call => call[0])).toEqual(expect.arrayContaining([expect.objectContaining({ where: { runtimeBindingId: 'runtime', chatId: { in: ['community@g.us'] } } })]));
+  });
+
+  it("reads a moved community's history from every bot it was linked through, each within its own window", async () => {
+    const moved = new Date('2026-11-30T15:26:45Z');
+    const { db, service } = harness(undefined, { windows: [
+      { chatId: 'group@g.us', runtimeBindingId: 'old-bot', validFrom: null, validUntil: moved },
+      { chatId: 'group@g.us', runtimeBindingId: 'runtime', validFrom: moved, validUntil: null }
+    ], groups: [{ chatId: 'group@g.us', displayName: 'Group', communityMetadata: { isHidden: false }, accessRecords: [] }] });
+    db.waChat.findMany.mockResolvedValue([
+      { id: 'old-chat', chatId: 'group@g.us', runtimeBindingId: 'old-bot', context: 'GROUP', displayName: 'Group', group: null },
+      { id: 'new-chat', chatId: 'group@g.us', runtimeBindingId: 'runtime', context: 'GROUP', displayName: 'Group', group: null }
+    ]);
+    const result = await service.read(request({ op: 'chats', selection: { scopeId: 'scope' } }));
+    expect(db.waChatArchiveScopeLink.findMany.mock.calls[0]?.[0]).toMatchObject({ where: { scopeId: 'scope' } });
+    expect(db.waChat.findMany.mock.calls[0]?.[0]).toMatchObject({ where: { runtimeBindingId: { in: ['old-bot', 'runtime'] } } });
+    // One chat row, the serving bot's.
+    expect((result as { body: { items: Array<{ id: string }> } }).body.items.map(item => item.id)).toEqual(['new-chat']);
+    const groupByWhere = JSON.stringify(db.waMessageSearchDocument.groupBy.mock.calls[0]?.[0] ?? {});
+    expect(groupByWhere).toContain('"runtimeBindingId":"old-bot"');
+    expect(groupByWhere).toContain('"runtimeBindingId":"runtime"');
   });
 
   it.each(['view', 'media-view'] as const)('loads avatars only for the authorized %s page', async op => {
