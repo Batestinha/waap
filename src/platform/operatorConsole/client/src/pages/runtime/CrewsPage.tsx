@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
-import { Alert, App, Button, Card, Empty, Input, List, Select, Space, Tag, Typography } from 'antd';
+import { Alert, App, Button, Card, Checkbox, Empty, Input, List, Select, Space, Tag, Typography } from 'antd';
 import { ArrowRightLeft, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { api, errorMessage } from '../../api/client';
@@ -108,9 +108,9 @@ export function CrewsPage(props: RoutedPageProps): ReactElement {
                       {readiness.running ? <Tag>Running</Tag> : <Tag>Stopped</Tag>}</Space>}
                     description={
                       <Space direction="vertical" className="full-width">
-                        <Select mode="multiple" style={{ minWidth: 280 }} value={worker.duties}
+                        <Checkbox.Group value={worker.duties}
                           options={(overview?.duties ?? []).map(duty => ({ value: duty, label: DUTY_LABELS[duty] ?? duty }))}
-                          onChange={duties => void step('crew.worker.duties', { crewId: crew.id, workerBindingId: worker.bindingId, duties })} />
+                          onChange={duties => void step('crew.worker.duties', { crewId: crew.id, workerBindingId: worker.bindingId, duties: duties as string[] })} />
                         <Typography.Text>
                           Groups the employer manages: {readiness.groups.total} · member of {readiness.groups.member} · admin of {readiness.groups.admin}
                           {readiness.lastReadyAt ? ` · last ready ${new Date(readiness.lastReadyAt).toLocaleString()}` : ''}
