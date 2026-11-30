@@ -2793,7 +2793,7 @@ export class OperatorConsoleOperationsService {
     actionId: string,
     body: unknown,
     runtimeBindingId: string,
-    options: { requireWhatsappReady?: boolean | undefined } = {}
+    options: RuntimeBridgeActionOptions = {}
   ): Promise<unknown> {
     const binding = await this.resolveRuntimeContext({ runtimeBindingId });
     if (!binding.envFile) {
@@ -2806,7 +2806,7 @@ export class OperatorConsoleOperationsService {
     actionId: string,
     body: unknown,
     envFile?: string | undefined,
-    options: { requireWhatsappReady?: boolean | undefined } = {}
+    options: RuntimeBridgeActionOptions = {}
   ): Promise<unknown> {
     const target = this.runtimeBridgeActionTarget(envFile);
     const status = await this.assertRuntimeBridgeTarget(target);
@@ -2822,9 +2822,13 @@ export class OperatorConsoleOperationsService {
       headers['x-wa-bot-admin-token'] = token;
     }
 
-    const timeoutMs = actionId === 'transport.privateProbes.status' ? 150_000 : actionId === 'group.liveDetail'
+    const timeoutMs = options.timeoutMs ?? (actionId === 'transport.privateProbes.status' ? 150_000 : actionId === 'group.liveDetail'
       ? RUNTIME_BRIDGE_LIVE_DETAIL_ACTION_TIMEOUT_MS
-      : undefined;
+      : undefined);
+    // The account keeps working when the console stops waiting, so say that instead of "unreachable".
+    const timedOutError = () => options.stillRunningOnTimeout
+      ? httpError(504, PLUGIN_CONSOLE_ACTION_STILL_RUNNING)
+      : new RuntimeBridgeTimeoutError(target.appBaseUrl, timeoutMs!, `action ${actionId}`);
     const controller = timeoutMs === undefined ? undefined : new AbortController();
     let timedOut = false;
     const timeout = timeoutMs === undefined
@@ -2847,11 +2851,7 @@ export class OperatorConsoleOperationsService {
         });
       } catch (error) {
         if (timedOut && timeoutMs !== undefined) {
-          throw new RuntimeBridgeTimeoutError(
-            target.appBaseUrl,
-            timeoutMs,
-            `action ${actionId}`
-          );
+          throw timedOutError();
         }
         const detail = error instanceof Error ? error.message : String(error);
         throw httpError(
@@ -2870,11 +2870,7 @@ export class OperatorConsoleOperationsService {
         payload = await response.json() as typeof payload;
       } catch (error) {
         if (timedOut && timeoutMs !== undefined) {
-          throw new RuntimeBridgeTimeoutError(
-            target.appBaseUrl,
-            timeoutMs,
-            `action ${actionId}`
-          );
+          throw timedOutError();
         }
         payload = null;
       }
@@ -3466,7 +3462,10 @@ export class OperatorConsoleOperationsService {
           await i18n.loadInstalledLanguagePacks();
           return (await i18n.resolveScopeLocale(scopeId)).locale;
         },
-        executeRuntimeAction: (actionId, input, options) => this.executeRuntimeBridgeActionForBinding(actionId, input, runtime.runtimeBindingId, options),
+        // Answers before the public gateway gives up on the request (about 100 s), so a long change is
+        // reported as still running rather than as a gateway error.
+        executeRuntimeAction: (actionId, input, options) => this.executeRuntimeBridgeActionForBinding(actionId, input, runtime.runtimeBindingId,
+          { ...options, timeoutMs: PLUGIN_CONSOLE_ACTION_WAIT_MS, stillRunningOnTimeout: true }),
         actorWid: () => this.operatorConsoleActorWid,
         actorIdentityId: () => this.ensureOperatorConsoleActorIdentityId(),
         audit: (actionId, input, target) => this.auditOperatorConsoleAction(actionId, input, target)
@@ -4383,6 +4382,18 @@ function summarizeNativeBulkResults(results: Array<{ status?: unknown }>): Recor
 function errorMessageText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
+
+interface RuntimeBridgeActionOptions {
+  requireWhatsappReady?: boolean | undefined;
+  /** How long to wait for the account; without it most actions wait as long as the request lasts. */
+  timeoutMs?: number | undefined;
+  /** On timeout, say the action may still finish in the account instead of calling the account unreachable. */
+  stillRunningOnTimeout?: boolean | undefined;
+}
+
+export const PLUGIN_CONSOLE_ACTION_WAIT_MS = 75_000;
+export const PLUGIN_CONSOLE_ACTION_STILL_RUNNING = 'This is still running in the account and may yet finish. '
+  + 'Wait a minute, then refresh to see whether it did before trying again: trying again could repeat it.';
 
 function isRetryableRuntimeBridgeFailure(error: unknown): boolean {
   if (!isRecord(error)) {
