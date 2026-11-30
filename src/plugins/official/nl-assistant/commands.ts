@@ -27,7 +27,7 @@ import {
   type PendingAssistantToolExecution
 } from './execution';
 import { summarizeOfficialPluginConfig } from './contextSummaries';
-import { ASSISTANT_TASK_APPROVAL_PURPOSE, assistantTaskCheckDelayMs, assistantTaskQuotedMessageId, recordAssistantTaskReply, registerAssistantTaskApproval, runConfirmedAssistant, taskContinuation } from './taskWorkflow';
+import { ASSISTANT_TASK_APPROVAL_PURPOSE, assistantTaskCheckDelayMs, assistantTaskQuotedMessageId, assistantTaskResultChat, recordAssistantTaskReply, registerAssistantTaskApproval, runConfirmedAssistant, taskContinuation } from './taskWorkflow';
 import { executeAssistantToolCall } from './execution';
 import { assistantMessages } from './messages';
 import { established, isMove, localTerm, type LearningMode } from '../../../platform/nlAssistant/personality';
@@ -128,8 +128,10 @@ export function registerAssistantCommands(
         model,
         executeTool: (call) => execute(call), executeApproved: (call, activeContext) => execute(call, activeContext, true),
         deliverOutcome: async (text, idempotencyKey) => {
+          const privateChat = await assistantTaskResultChat(context.flowEngine, run.id);
           const sent = await measureAssistantStage('delivery', { workflowId: run.id }, () =>
-            sender.sendText(pending.chatId, text, { idempotencyKey, quotedMessageId: assistantTaskQuotedMessageId(run, pending.message.id) }));
+            sender.sendText(privateChat ?? pending.chatId, text, { idempotencyKey,
+              ...(privateChat ? {} : { quotedMessageId: assistantTaskQuotedMessageId(run, pending.message.id) }) }));
           if (sent.messageId) await rememberAssistantTaskResponse(context, pending, text, sent.messageId);
           return sent.messageId;
         }
@@ -176,23 +178,25 @@ export function registerAssistantCommands(
     }
     if (result.text) {
       const store = context.assistantPersonality;
-      const audience = assistantReplyAudience({ ...pending, context: pending.message.context });
+      // A personal guided task answers where its conversation went; any other task answers where it was asked.
+      const resultChatId = await assistantTaskResultChat(context.flowEngine, run.id) ?? pending.chatId;
+      const audience = resultChatId === pending.chatId ? assistantReplyAudience({ ...pending, context: pending.message.context }) : undefined;
       const reply = audience && toolContext.context.caller.permission.allowed && toolContext.assistantConfig.enabled
         ? await personalizeReply({ store, botIdentityId: pending.botIdentityId, scopeId: pending.scopeId, audience,
           humour: toolContext.context.learnedPersonality?.humour, question: pending.message.body, locale: toolContext.context.responseLocale?.locale, result, config: toolContext.assistantConfig, model })
         : { text: result.text };
       const deliveryKey = `${run.id}:response:${run.revision}`;
       const sent = await measureAssistantStage('delivery', { workflowId: run.id }, () =>
-        sender.sendText(pending.chatId, reply.text, { idempotencyKey: deliveryKey }));
+        sender.sendText(resultChatId, reply.text, { idempotencyKey: deliveryKey }));
       if (sent.messageId) {
         await recordAssistantTaskReply(context.flowEngine, run.id, sent.messageId);
         await rememberAssistantTaskResponse(context, pending, reply.text, sent.messageId);
-        const deliveredChat = sent.deliveryChatId ?? sent.privateDeliveryFallback?.chatId ?? sent.remoteChatId ?? pending.chatId;
-        if (result.kind === 'final' && deliveredChat === pending.chatId) {
+        const deliveredChat = sent.deliveryChatId ?? sent.privateDeliveryFallback?.chatId ?? sent.remoteChatId ?? resultChatId;
+        if (result.kind === 'final' && deliveredChat === resultChatId) {
           const visual = await renderAssistantReplyChart(result.chart, toolContext.context.replyStyle, pending.message.body,
             toolContext.context.responseLocale?.locale);
-          if (visual) await sender.sendMedia(pending.chatId, visual, {
-            idempotencyKey: deliveryKey + ':chart', quotedMessageId: sent.messageId, requiredRemoteChatId: pending.chatId
+          if (visual) await sender.sendMedia(resultChatId, visual, {
+            idempotencyKey: deliveryKey + ':chart', quotedMessageId: sent.messageId, requiredRemoteChatId: resultChatId
           }).catch(error => logger.warn({ errorName: error instanceof Error ? error.name : 'unknown' }, 'Could not deliver assistant comparison chart'));
         }
         const address = deliveredChat === pending.groupWid && pending.botIdentityId && store?.address(pending.scopeId, deliveredChat, pending.botIdentityId);

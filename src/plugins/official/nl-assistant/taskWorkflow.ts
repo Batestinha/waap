@@ -1101,6 +1101,19 @@ export async function acceptPrivateTaskAnswer(engine: FlowEngine, lock: FlowProm
   return true;
 }
 
+/**
+ * Where a task's result goes: the requester's private chat when the group task's conversation has
+ * moved there and gives its result to the requester (a personal guided workflow); otherwise the
+ * requesting chat. A result never starts a move on its own.
+ */
+export async function assistantTaskResultChat(engine: FlowEngine | undefined, runId: string): Promise<string | undefined> {
+  const conversations = (engine as Partial<Pick<FlowEngine, 'commandConversations'>> | undefined)?.commandConversations;
+  const run = conversations ? await engine!.workflowRuns.get(runId) : undefined;
+  const conversation = run ? taskContinuation(run).conversation : undefined;
+  if (!conversations || !conversation || conversation.originContext !== 'group' || conversation.policy.resultAudience !== 'requester') return undefined;
+  return await conversations.movedToPrivate(conversation) ? conversation.requesterChatId : undefined;
+}
+
 /** The message a reply about this task quotes; an answer given privately is not a group message. */
 export function assistantTaskQuotedMessageId(run: WorkflowRunRecord, messageId: string): string {
   return messageId.startsWith('assistant-input:') ? run.state.sourceKey : messageId;

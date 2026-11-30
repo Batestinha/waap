@@ -110,8 +110,17 @@ An assistant task requested in a group has its own conversation with the request
   - An unmigrated same-chat command keeps the exchange in the group, as before.
 
 A private answer resumes the task with its original group context, so the group's
-authority does not change. Results stay in the chat where the task was requested.
-Commands the assistant runs keep their own interaction handling.
+authority does not change.
+
+Results:
+- A personal guided task gives its result to the requester privately, once its
+  conversation has moved there.
+- Other tasks answer where they were asked.
+- A result never starts a move on its own.
+
+The plugin's own publications, such as an event announcement or a poll, still go to
+their groups. Commands the assistant runs keep their own interaction handling unless they
+declare a policy; then they continue the task's conversation.
 
 A task requested in a private chat is unchanged.
 

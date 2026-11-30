@@ -5,7 +5,7 @@ import { parseAssistantConfig } from '../src/platform/nlAssistant/config';
 import { StaticAssistantToolRegistry, type AssistantToolContext } from '../src/platform/nlAssistant/tools';
 import type { AssistantModelTurn } from '../src/platform/nlAssistant/assistant';
 import {
-  ASSISTANT_TASK_INPUT_PURPOSE, acceptPrivateTaskAnswer, assistantInteractionPolicy, assistantTaskQuotedMessageId,
+  ASSISTANT_TASK_INPUT_PURPOSE, acceptPrivateTaskAnswer, assistantInteractionPolicy, assistantTaskQuotedMessageId, assistantTaskResultChat,
   runConfirmedAssistant, taskContinuation
 } from '../src/plugins/official/nl-assistant/taskWorkflow';
 import { CommandConversationService, commandConversationExecution } from '../src/adminBot/router/commandConversation';
@@ -168,6 +168,28 @@ describe('assistant group task conversations', () => {
     // An unmigrated command keeps its own handling, even though its implied policy shaped the task.
     if (declared) expect(seen[0]).toMatchObject({ id: conversation.id, policy: guided });
     else expect(seen[0]).toBeUndefined();
+  });
+
+  it('sends a result privately only once a personal guided conversation has moved there', async () => {
+    const f = fixture();
+    await f.run([{ kind: 'clarify', question: 'Which Saturday?' }]);
+    const task = (await f.store.list())[0]!;
+    // A brief task answers where it was asked.
+    expect(await assistantTaskResultChat(f.engine as never, task.id)).toBeUndefined();
+    const guided = { kind: 'guided', conversationAudience: 'requester', resultAudience: 'requester' } as const;
+    const conversation = { ...taskContinuation(task).conversation!, policy: guided };
+    await f.engine.commandConversations.classify(conversation);
+    const current = (await f.store.get(task.id))!;
+    current.state.continuation = { ...current.state.continuation, conversation } as never;
+    expect(await f.store.save(current)).toBe(true);
+    // Not moved yet: a result never starts the move on its own.
+    expect(await assistantTaskResultChat(f.engine as never, task.id)).toBeUndefined();
+    const sendText = vi.fn(async () => ({ messageId: 'notice' }));
+    await f.engine.commandConversations.beforePrivateDelivery(conversation, conversation.requesterChatId,
+      { sendText } as never, ((key: string) => key) as never);
+    expect(await assistantTaskResultChat(f.engine as never, task.id)).toBe(conversation.requesterChatId);
+    // Without conversation support the result keeps its chat.
+    expect(await assistantTaskResultChat({ workflowRuns: f.store } as never, task.id)).toBeUndefined();
   });
 
   it('combines the task policy with the commands it prepares', () => {
