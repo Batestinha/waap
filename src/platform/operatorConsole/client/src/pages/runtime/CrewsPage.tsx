@@ -135,11 +135,6 @@ export function CrewsPage(props: RoutedPageProps): ReactElement {
                     </Space>
                   </Space>
                 </List.Item>
-                          )} />
-                        ) : null}
-                      </Space>
-                    } />
-                </List.Item>
               );
             }} />
           <Space wrap style={{ marginTop: 12 }}>
