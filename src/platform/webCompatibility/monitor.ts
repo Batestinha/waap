@@ -3,7 +3,7 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { PRIVATE_PROBES } from '../transport/privateProbes';
 import { applyProbeReport, buildSchema, emptyReport, HOUR, REPORT_KEY, reportSchema, TARGET_KEY, targetSchema, type AccountReport, type Report, type Target } from './report';
-import { offlineSuiteBudgetMs, runWebCompatibilitySuites } from './suites';
+import { runWebCompatibilitySuites } from './suites';
 import type { ViewportResult } from './viewport';
 import { LEASE_KEY, leaseSchema, monitorLock, TEMPORARY_RUNTIME_KEY, temporaryRuntimeSchema } from './runtime';
 
@@ -153,6 +153,13 @@ export async function checkWebCompatibility(
 
 /** How long a stopping console waits for an interrupted check before the rest of its shutdown proceeds. */
 const STOP_WAIT_MS = 5_000;
+/**
+ * A check holds a short lease and renews it while it runs. If its console dies in any way, including SIGKILL,
+ * the lease lapses within minutes rather than after the whole lifecycle budget. The replacement then finishes
+ * any interrupted temporary runtime (temporaryRuntime.v1) and checks again.
+ */
+const LEASE_TTL_MS = 3 * 60_000;
+const LEASE_RENEW_MS = 60_000;
 
 export class WhatsAppWebCompatibilityMonitor {
   private readonly controller = new AbortController();
@@ -207,14 +214,14 @@ export class WhatsAppWebCompatibilityMonitor {
       const changedImage = previous.consoleImage !== consoleImage;
       const next = previous.checkedAt + HOUR - now;
       if (!temporary && !changedImage && next > 0 && JSON.stringify(targets) === JSON.stringify(previous.accounts.map(account => targetSchema.parse(account)))) return { delay: Math.min(next, 5 * 60_000) };
-      // Allow for two bounded host lifecycle actions and readiness on each designated account.
-      const lifecycleMinutes = 42 * targets.filter(account => account.designated).length;
-      const value = { owner, until: now + offlineSuiteBudgetMs + (4 + 7 * targets.length + 6 * targets.filter(t => t.groupName).length + lifecycleMinutes) * 60_000 };
+      const value = { owner, until: now + LEASE_TTL_MS };
       await tx.botSetting.upsert({ where: { key: LEASE_KEY }, create: { key: LEASE_KEY, valueJson: value }, update: { valueJson: value } });
       return { previous, targets, consoleImage, pendingStop: temporary && temporaryRuntimeSchema.parse(temporary.valueJson) };
     });
     if (claim.delay !== undefined) return claim.delay;
     this.currentOwner = owner;
+    const heartbeat = setInterval(() => { void this.renewLease(owner).catch(() => undefined); }, LEASE_RENEW_MS);
+    heartbeat.unref();
     try {
       if (claim.pendingStop) {
         const { sessionId, owner: previousOwner } = claim.pendingStop;
@@ -236,10 +243,21 @@ export class WhatsAppWebCompatibilityMonitor {
         await tx.botSetting.upsert({ where: { key: REPORT_KEY }, create: { key: REPORT_KEY, valueJson: value }, update: { valueJson: value } });
       });
     } finally {
+      clearInterval(heartbeat);
       if (this.currentOwner === owner) this.currentOwner = undefined;
       await this.db.botSetting.deleteMany({ where: { key: LEASE_KEY, valueJson: { path: ['owner'], equals: owner } } });
     }
     return 5 * 60_000;
+  }
+
+  private async renewLease(owner: string): Promise<void> {
+    await this.db.$transaction(async tx => {
+      await monitorLock(tx);
+      const lease = await tx.botSetting.findUnique({ where: { key: LEASE_KEY } });
+      if (leaseSchema.safeParse(lease?.valueJson).data?.owner !== owner) return;
+      const value = { owner, until: Date.now() + LEASE_TTL_MS };
+      await tx.botSetting.upsert({ where: { key: LEASE_KEY }, create: { key: LEASE_KEY, valueJson: value }, update: { valueJson: value } });
+    });
   }
 }
 
